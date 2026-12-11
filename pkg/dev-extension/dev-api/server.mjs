@@ -157,7 +157,7 @@ import {
 import { agentPlaces, agentPlacesAdopted } from './agent-places.mjs';
 import { agentBorrowedFor } from './agent-borrowed.mjs';
 import {
-  personPodObjects, personPodActions, personPodState, personPodBusy, personPodIdle, personPodRestart, personPodNamespace,
+  personPodObjects, personPodActions, personPodState, personPodUp, personPodBusy, personPodIdle, personPodRestart, personPodNamespace,
   personPodWaitingParse, personPodWaitingBody, personPodWaitingAdd, personPodWaitingDrop, personPodWaitingDue, personPodWaits,
   PERSON_POD_NAME, PERSON_POD_ANNOTATIONS, PERSON_POD_WAITING, PERSON_POD_KIND,
 } from './person-pod.mjs';
@@ -1187,10 +1187,13 @@ async function personPodLook(namespace) {
   ]);
 
   const state = personPodState({ deployment, pods: pods?.items || [], events: events?.items || [] });
+  const up = personPodUp(pods?.items || []);
 
-  personPodRunning.set(namespace, { at: Date.now(), running: state.state === 'running' });
+  // Two things (N=45): `up`, a pod to exec into and supervise, and the state's `running`, agents-api answering (Ready),
+  // which the drawer shows. Only that exec starts agents-api, so the supervisor reads `up` and never waits on Ready.
+  personPodRunning.set(namespace, { at: Date.now(), running: up });
 
-  return { deployment, state };
+  return { deployment, state, up };
 }
 
 /** Where `person`'s credential and login are (2.3): each kind's migration by 2.8's rule, from the registry's list. */
@@ -1213,9 +1216,14 @@ async function personAgentAnswer(req) {
   const person = await personHere(req);
   const adopted = agentPlacesAdopted(person);
   const namespace = adopted ? AGENT_NAMESPACE : personPodNamespace(person);
-  const { deployment, state } = await personPodLook(namespace);
+  const { deployment, state, up } = await personPodLook(namespace);
   let restart = { pending: false, workspaces: [], busy: [] };
 
+  // Up and not answering yet: agents-api is started by the supervisor's exec, asked now rather than at its next read
+  // (N=45). The drawer, which waits for `running`, makes no read of its own meanwhile.
+  if (!adopted && up && state.state !== 'running') {
+    agentsApiOwn.of(person.owner, namespace).call('/healthz').catch(() => null);
+  }
   if (!adopted && deployment) {
     const want = personPodObjects({
       person, ...(await personPodRoots.get()), trees: await personPodTreesFor(person),
@@ -2872,6 +2880,7 @@ async function partsPersonOf(req) {
 
     req.devPerson = person?.record === false && await people.adopted().catch(() => false) ? await personHere(req).catch((refused) => ({ ...person, refused })) : person;
     req.devPersonAt = Date.now();
+    await personPodKnown(req.devPerson);
   }
 }
 
@@ -10832,9 +10841,11 @@ function agentPodNamespaceOf(person) {
 }
 
 /**
- * Whether each person's pod runs, by namespace, as personPodLook last saw it (P3.4): a supervisor neither execs into
- * nor asks a pod that is stopped (agents-api.mjs `running`). Looked at again, in the background, once it is 5 s old,
- * so a start somebody asked for is seen while `patiently` waits for it.
+ * Whether each person's pod is up, by namespace, as personPodLook last saw it (P3.4): a supervisor neither execs into
+ * nor asks a pod that is not (agents-api.mjs `running`). Looked at again, in the background, once it is 5 s old,
+ * so a start somebody asked for is seen while `patiently` waits for it. One this process has not looked at yet is not
+ * up (`guess`) until it has: a dev-api just started once called every pod up, at 0 too (N=45). personPodKnown looks
+ * first for a request.
  */
 const personPodRunning = new Map();
 
@@ -10842,11 +10853,26 @@ function personPodRunningNow(namespace) {
   const held = personPodRunning.get(namespace);
 
   if (!held || Date.now() - held.at > 5_000) {
-    personPodRunning.set(namespace, { at: Date.now(), running: held ? held.running : true });
+    personPodRunning.set(namespace, held ? { ...held, at: Date.now() } : { at: Date.now(), running: false, guess: true });
     personPodLook(namespace).catch(() => null);
   }
 
   return personPodRunning.get(namespace).running;
+}
+
+/** `person`'s pod looked at, if this process has not yet, before a request of theirs reads it (N=45): one look at a time. */
+const personPodLooking = new Map();
+
+async function personPodKnown(person) {
+  const namespace = agentPodNamespaceOf(person);
+  const seen = namespace && personPodRunning.get(namespace);
+
+  if (namespace && (!seen || seen.guess)) {
+    if (!personPodLooking.has(namespace)) {
+      personPodLooking.set(namespace, personPodLook(namespace).catch(() => null).finally(() => personPodLooking.delete(namespace)));
+    }
+    await personPodLooking.get(namespace);
+  }
 }
 
 /** Each person's own pod's agents-api: its own URL, token and backoff (agents-api.mjs agentsApiPods). */
@@ -11107,6 +11133,8 @@ async function serveTerminal(req, socket, head, id, url, segment = '') {
   });
   // In the caller's own pod (P3.4), and counted while open, so their pod is not stopped under it.
   const person = await personOf(req).catch(() => null);
+
+  await personPodKnown(person);
   const up = await agentsApiFor(person).upgrade(`/conversations/terminal?${ query }`, { protocols });
 
   // The page went while agents-api was being asked: nothing to pass through to.
@@ -11204,6 +11232,8 @@ async function serveChat(req, socket, head, id, url, segment = '') {
     return;
   }
   const person = await personOf(req).catch(() => null);
+
+  await personPodKnown(person);
   const up = await agentsApiFor(person).upgrade(`/conversations/chat?id=${ encodeURIComponent(id) }&${ chatSocketQuery(ask) }`, { kind: 'chat' });
 
   // The page went while agents-api was being asked: nothing to pass through to.
@@ -11428,7 +11458,7 @@ function listingPods() {
     {
       owner: '', held: agentsHeld, running: true, adopted: true,
     },
-    ...[...agentsHeldPods].map(([owner, { namespace, held }]) => ({ owner, held, running: personPodRunning.get(namespace)?.running !== false })),
+    ...[...agentsHeldPods].map(([owner, { namespace, held }]) => ({ owner, held, running: !personPodDown(namespace) })),
   ];
 }
 
@@ -11441,7 +11471,14 @@ function listingUnheard(pod) {
     return '';
   }
 
-  return personPodRunning.get(personIdNamespace(personIdOf(pod)))?.running === false ? 'stopped' : 'unknown';
+  return personPodDown(personIdNamespace(personIdOf(pod))) ? 'stopped' : 'unknown';
+}
+
+/** Whether a person's pod was seen not up: one not looked at yet is not known to be (N=45's `guess`). */
+function personPodDown(namespace) {
+  const seen = personPodRunning.get(namespace);
+
+  return !!seen && !seen.guess && seen.running === false;
 }
 
 /**

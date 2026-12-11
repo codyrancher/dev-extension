@@ -335,6 +335,8 @@ async function devFetchRig() {
     'const notePageWrite = (write) => globalThis.p13Rig.writes.push(write);',
     'const notePageRead = (r) => globalThis.p13Rig.reads.push(r);',
     'const noteRancherAnswer = () => {};',
+    // An administrator's page (admin-hold.mjs): nothing is held.
+    'const holdForAdmin = async() => undefined;',
     'const devApiReadsReady = async() => (globalThis.p13Rig.ready ? globalThis.p13Rig.ready() : true);',
     'const fetch = (url, init) => globalThis.p13Rig.fetch(url, init);',
     fnOf(api, 'export async function devFetch('),
@@ -533,6 +535,7 @@ async function hubModule(name) {
   const real = (file) => pathToFileURL(path.join(PKG, file)).href;
 
   fs.writeFileSync(path.join(dir, 'page-calls.mjs'), 'export function countPageCall() {}\nexport function notePageStream(note) { globalThis.p13Hub.notes.push(note); }\n');
+  fs.writeFileSync(path.join(dir, 'admin-hold.mjs'), `${ read('admin-hold.mjs') }\n// An administrator's page: the shell has answered.\ntakeAdminAnswer(true);\n`);
   fs.writeFileSync(path.join(dir, 'api.mjs'), [
     `import { uiAggDevApiLoadUrl } from '${ real('ui-aggregator-write.mjs') }';`,
     `export const DEV_API = '${ DEV_API }';`,

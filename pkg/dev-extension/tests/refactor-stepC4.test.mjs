@@ -958,6 +958,8 @@ async function devFetchRig() {
     'const notePageRead = (read) => globalThis.devFetchRig.reads.push(read);',
     'const devApiReadsReady = async() => true;',
     'const noteRancherAnswer = (answer) => globalThis.devFetchRig.guard.push(answer);',
+    // An administrator's page (admin-hold.mjs): nothing is held.
+    'const holdForAdmin = async() => undefined;',
     'const fetch = (url, init) => globalThis.devFetchRig.fetch(url, init);',
     fnSlice(api, 'export async function devFetch(') + '\n}\n',
   ].join('\n'));

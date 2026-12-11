@@ -63,7 +63,7 @@ const RECORD = {
 
 /**
  * A page for someone: `record` what GET /me answers (null: none), `known` whether this page has read it yet, `admin`
- * the shell's isAdminUser. Answers the panel and what it asked of the agent.
+ * the shell's answer (isAdminUser, and installState as install-gate.ts marks it). Answers the panel and what it asked of the agent.
  */
 async function page({ record, known = true, admin = false }) {
   const woken = [];
@@ -80,7 +80,7 @@ async function page({ record, known = true, admin = false }) {
       },
     },
     '../me-record.mjs':      meRecord,
-    '../install-state':      { installState: { noAccess: false } },
+    '../install-state':      { installState: { noAccess: false, admin } },
     '../agent-now':          {
       agentNow: {
         agent: null, known: false, preview: '', pressing: '', pressed: '', downstream: {}, now: 0,
@@ -147,7 +147,8 @@ test('N=43: someone GET /me answers no record gets nothing, administrator or not
 
 test('N=43: the start line\'s quote of the pod\'s own words stays an administrator\'s, and Suggested work follows the record', () => {
   assert.match(script, /agentStartView\(this\.agentNow\.agent, \{ now: this\.agentNow\.now, admin: this\.admin, pressed: this\.agentNow\.pressed \}\)/);
-  assert.match(script, /admin\(\) \{\n\s+return isAdminUser\(this\.\$store\.getters\);\n\s+\},/);
+  // The shell's answer as installState keeps it: isAdminUser throws until the schemas load (N=45's page rig).
+  assert.match(script, /admin\(\) \{\n\s+return this\.install\.admin === true;\n\s+\},/);
   assert.equal((script.match(/this\.admin\b/g) || []).length, 1, 'the quote is its only use');
   const frame = read('components/home/HomeFrame.vue');
 

@@ -784,31 +784,18 @@ export const MU_P3_USER_ROUTES = [
 ];
 
 /**
- * Where a non-administrator never gets: a call made here passes the test whatever its route admits. A file, or
- * `file:function`. Each holds a check the scanner cannot see at the call (a computed, a watcher, a role set from the
- * check), so each line says which.
+ * Held at the request, not by the page (N=45). These are Workbench's pages and what only they draw, and the modules whose
+ * calls are theirs. Decision 17 had them here because the gate draws its `drawer` state in place of all of them for anyone
+ * who is not an administrator, and the drawer imports none of them. D's N=45 disproved it: the pages draw before the shell
+ * has answered whether the person is an administrator (an administrator's page is never held on a guess), and each read
+ * its own data as it mounted, so a non-administrator's page called my-work/queue, workspaces/setup, workspaces/status,
+ * the registrar and the aggregator's lists within seconds of each load. Every dev-api call these make goes through api.ts's
+ * devFetch or a watch on events.ts's hub, and admin-hold.mjs holds both until the answer: sent on an administrator's page,
+ * refused unsent on anyone else's. multiuser-p3-page-calls.test.mjs runs every Workbench route in that window at 1440x900
+ * and 390x844 and fails on any call outside the drawer's, and holds that none of these reaches dev-api any other way.
  */
-export const MU_P3_ADMIN_SURFACES = [
-  // startLiveFeed starts followSlot and followAsLiveTab only through whenAdmin, isAdminUser once management loads (decision 5).
-  'live-feed.ts',
-  // Its /live watch starts in the `admin` watcher, a computed of isAdminUser; DevShell draws it in the Workbench menu.
-  'components/LiveMenu.vue',
-  // Its /live and /tours watches start in the `admin` watcher, a computed of isAdminUser.
-  'components/LiveTourRow.vue',
-  // Reads the repo, the record and the migrations only in `updates.role === 'admin'`, the role watchUpdates sets from whenAdminKnown.
-  'release-updates.ts:tick',
-  // Its version actions (go back: /system/agent-pods) are drawn for `role === 'admin'` only (release-updates.mjs updatesView).
-  'release-updates.ts:runVersionAction',
-  // An install runs from live-feed's releaseHandOff (an administrator's tab) or an administrator's version action.
-  'release-install.ts',
-  // Its /live watch starts only when \`liveHere\`, which holds isAdminUser, turns true.
-  'components/WorkspaceTools.vue',
-  // Go back's agent pods: read only by runVersionAction's go-back, above.
-  'release-updates.ts:readAgentPods',
-
-  // Decision 17: Workbench's pages and what only they draw (DevShell's RouterView, its sidebar and its footer). The gate
-  // draws its \`drawer\` state in place of all of it on every route for anyone who is not an administrator (gate-view.mjs,
-  // DevShell's \`blockingSetup\`), and the drawer imports none of these.
+export const MU_P3_HELD_AT_REQUEST = [
+  // Workbench's pages and what only they draw (DevShell's RouterView, its sidebar and its footer).
   'agent-defs.ts',
   'automations.ts',
   'browser-contexts.ts',
@@ -829,9 +816,8 @@ export const MU_P3_ADMIN_SURFACES = [
   'rancher-master.ts',
   'strata/api.ts',
   'tools.ts',
-  // As above, and the drawer imports these only through modules it takes one pure helper from (run-action.ts's
-  // workspaceRoute, connect.ts's askState, ConnectSheet's homeRepo, ConversationTab's agentLabel, api.ts's re-exports):
-  // every call they make is a page's, My Work's, Next up's, a workspace's tabs', Settings' or Skills'.
+  // Modules the drawer takes one pure helper from (run-action.ts's workspaceRoute, connect.ts's askState, ConnectSheet's
+  // homeRepo, ConversationTab's agentLabel, api.ts's re-exports), whose calls are a page's.
   'actions-store.ts',
   'comment-style.ts',
   'github-store.ts',
@@ -845,29 +831,55 @@ export const MU_P3_ADMIN_SURFACES = [
   'workspace-status.ts:serverRefresh',
   'workspace-status.ts:serverStatuses',
   'workspace-status.ts:writeStage',
-  // The registrar, the workspaces' statuses and a workspace's media: read for the sidebar, the workspace pages and
-  // AgentEdit (listAllWorkspaces, workspaceStatuses, workspace-rail.ts, JiraTriage), all pages.
+  // The registrar and the workspaces' statuses, read for the sidebar, the workspace pages and AgentEdit.
   'api.ts:readRegistrarDoc',
   'api.ts:readWorkspaceStatusDoc',
-  'api.ts:workspaceMediaBase',
-  // A table, not a call: each read in it runs for a watch of its path, and each such watch is listed at its own site.
-  'events.ts:AGGREGATED_READS',
-  // Settings' save of the cluster's defaults.
+  // Settings' save of the cluster's defaults: Settings draws in the window too.
   'launch-defaults.ts:saveAgentDefaults',
-  // Finish opens from an administrator's control only: the drawer's waiting line offers its face to an administrator
-  // (AgentPanel's \`admin\`, finishFromPanel), ClusterSetup's card offers it on the administrator's form (finishAdmin; the
-  // other form's face is Try again), and the update road's version action is an administrator's (runVersionAction).
-  'finish-update.ts',
-  // The connect sheet's save, its cluster check and its browser sign-in and sign-out: the sheet opens only on an ask
-  // (connect.ts ask), and no drawer path asks one in phase 3 (the drawer's requireSetup asks for 'agent' alone, which
-  // is Claude Code's sign-in); the asks are Settings', My Work's, Tools', a workspace's and the bell's.
+  // The connect sheet's save, its cluster check and its browser and VPN sign-in: the sheet opens only on an ask, no drawer
+  // path asks one (the drawer's requireSetup asks for 'agent' alone), and the pages that ask draw in the window.
   'api.ts:saveSecrets',
   'connect.ts:checkFromCluster',
   'connect.ts:signOutBrowser',
   'github-signin.ts',
   'vpn.ts',
-  // A tour starts from What's new or Live dev's tour row (an administrator's); resumeTour plays only one this tab started.
+  // A tour starts from What's new or Live dev's tour row; resumeTour plays only one this tab started.
   'tour-play.ts',
+];
+
+/**
+ * Where a non-administrator's page calls nothing of the administrators': a call made here passes the test whatever its
+ * route admits. A file, or `file:function`. Those above are held at the request; each of the rest holds a check the
+ * scanner cannot see at the call (a computed, a watcher, a role set from the check), and says which. None depends on the
+ * gate drawing in place of a page (N=45), and each call is held at the request as well.
+ */
+export const MU_P3_ADMIN_SURFACES = [
+  // startLiveFeed starts followSlot and followAsLiveTab only through whenAdmin, isAdminUser once management loads (decision 5).
+  'live-feed.ts',
+  // Its /live watch starts in the `admin` watcher, a computed of isAdminUser; DevShell draws it in the Workbench menu.
+  'components/LiveMenu.vue',
+  // Its /live and /tours watches start in the `admin` watcher, a computed of isAdminUser.
+  'components/LiveTourRow.vue',
+  // Reads the repo, the record and the migrations only in `updates.role === 'admin'`, the role watchUpdates sets from whenAdminKnown.
+  'release-updates.ts:tick',
+  // Its version actions (go back: /system/agent-pods) are drawn for `role === 'admin'` only (release-updates.mjs updatesView).
+  'release-updates.ts:runVersionAction',
+  // An install runs from live-feed's releaseHandOff (an administrator's tab) or an administrator's version action.
+  'release-install.ts',
+  // Its /live watch starts only when \`liveHere\`, which holds isAdminUser, turns true.
+  'components/WorkspaceTools.vue',
+  // Go back's agent pods: read only by runVersionAction's go-back, above.
+  'release-updates.ts:readAgentPods',
+  // A workspace's media: the list is read through devFetch (workspace-rail.ts, JiraTriage), and each file's URL, which the
+  // browser loads as a src, is built from that list's entries, so a page refused the list has none.
+  'api.ts:workspaceMediaBase',
+  // A table, not a call: each read in it runs for a watch of its path, and each such watch is listed at its own site.
+  'events.ts:AGGREGATED_READS',
+  // Finish opens from an administrator's control only: the drawer's waiting line offers its face to an administrator
+  // (AgentPanel's \`admin\`, finishFromPanel), ClusterSetup's card offers it on the administrator's form (finishAdmin; the
+  // other form's face is Try again), and the update road's version action is an administrator's (runVersionAction).
+  'finish-update.ts',
+  ...MU_P3_HELD_AT_REQUEST,
 ];
 
 /** What the scan finds that is not a call to dev-api: a mount path, a CLI's own command, text to replace. */

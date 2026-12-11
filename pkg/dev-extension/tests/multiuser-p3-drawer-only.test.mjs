@@ -288,7 +288,8 @@ test('the bell, the release notice, housekeeping, the node\'s numbers and Finish
   // The bell's documents, the footer's node numbers and the drawer's Finish face: behind the check.
   assert.match(read('inbox.ts'), /const whenUp = \(up: boolean\) => \{\n\s+if \(!up \|\| watching \|\| installState\.admin !== true\) \{/);
   assert.match(read('inbox.ts'), /vueWatch\(\(\) => installState\.devApiReachable && installState\.admin === true, whenUp, \{ immediate: true \}\);/);
-  assert.match(read('components/UsageMeters.vue'), /if \(isAdminUser\(this\.\$store\.getters\)\) \{\n\s+this\.stopStats = watch\('\/system\/stats'/);
+  // Once the shell has answered (N=45: isAdminUser before the schemas load threw, and the hook stopped there).
+  assert.match(read('components/UsageMeters.vue'), /whenAdminKnown\(\)\.then\(\(admin\) => \{\n\s+if \(!admin \|\| this\.gone\) \{\n\s+return;\n\s+\}\n\s+this\.stopStats = watch\('\/system\/stats'/);
   const panel = read('components/AgentPanel.vue');
 
   assert.match(panel, /<SetupAction\n\s+v-if="whoseCopy\.face && admin"/);

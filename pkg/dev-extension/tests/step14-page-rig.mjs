@@ -85,6 +85,7 @@ export const workspaceMediaFileUrl = (w, f) => '/media/' + w + '/' + f;
 write('page-calls.mjs', 'export const countPageCall = () => {}; export const notePageStream = () => {}; export const setPrFramesProbe = () => {};\n');
 write('ui-aggregator-stream.mjs', "export const uiAggStreamUrl = () => 'wss://dashboard.test/events'; export const uiAggStreamProbe = async() => ({ absent: false, status: 426, why: '' }); export const uiAggStreamGroupKnown = () => true; export const uiAggStreamGroupReady = async() => true;\n");
 write('dev-log.mjs', 'export const note = () => {};\n');
+write('admin-hold.mjs', `${ read('admin-hold.mjs') }\n// An administrator's page: the shell has answered.\ntakeAdminAnswer(true);\n`);
 write('vue.mjs', `export { reactive } from '${ pathToFileURL(path.join(PKG, '..', '..', 'node_modules', '@vue', 'reactivity', 'index.js')).href }';\n`);
 write('events.ts', pointed(read('events.ts'), { './page-calls': './page-calls.mjs', './api': './api.mjs' }));
 write('github-store.ts', pointed(read('github-store.ts'), { vue: './vue.mjs', './api': './api.mjs', './events': './events.ts' }));

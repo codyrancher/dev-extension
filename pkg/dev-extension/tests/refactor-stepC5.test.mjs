@@ -934,6 +934,7 @@ async function hubModule(name) {
   fs.writeFileSync(path.join(dir, 'page-calls.mjs'), 'export function countPageCall() {}\nexport function notePageStream(note) { globalThis.c5Hub.notes.push(note); }\n');
   fs.writeFileSync(path.join(dir, 'api.mjs'), 'export const clusterBase = (c) => `/k8s/clusters/${ c }`;\nexport const DEV_API = \'/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy\';\nexport const devApiLoadUrl = (url) => url;\nexport async function devFetch() { return {}; }\nexport const readRegistrarDoc = async() => ({});\nexport const readWorkspaceStatusDoc = async() => ({});\n');
   fs.writeFileSync(path.join(dir, 'dev-log.mjs'), 'export function note(line) { globalThis.c5Hub.log.push(line); }\n');
+  fs.writeFileSync(path.join(dir, 'admin-hold.mjs'), `${ read('admin-hold.mjs') }\n// An administrator's page: the shell has answered.\ntakeAdminAnswer(true);\n`);
   fs.writeFileSync(path.join(dir, 'events.ts'), read('events.ts')
     .replace("from './page-calls';", "from './page-calls.mjs';")
     .replace("from './api';", "from './api.mjs';")

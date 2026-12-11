@@ -44,7 +44,7 @@ function serverPodsStatement(prefix) {
  */
 export const SERVER_PODS_ROUTING = ['agentPodNamespaceOf', 'agentsApiFor', 'agentsApiHere', 'agentsApiOf', 'listingPodOf', 'agentRootOf', 'personPodStream'];
 /** The per-person listing beside the adopted pod's: read each running pod's list, and merge them for the fold. */
-export const SERVER_PODS_LISTING = ['personPodListings', 'listingPods', 'listingUnheard'];
+export const SERVER_PODS_LISTING = ['personPodListings', 'listingPods', 'listingUnheard', 'personPodDown'];
 
 /**
  * The routing, `{ code, stubs, asked, act, streams }`, for a rig to add to its own code and stubs.
@@ -80,6 +80,8 @@ export function serverPods({ client, own = {}, person = null } = {}) {
       },
       partsPerson:     () => acting.person,
       personOf:        async(req) => (req && 'devPerson' in req ? req.devPerson : acting.person),
+      // A socket looks at its person's pod first if dev-api has not yet (N=45): these pods are the rig's, always up.
+      personPodKnown:  async() => {},
       personPodStreams: streams,
       personPodNamespace,
       personIdOf,

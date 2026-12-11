@@ -18,6 +18,7 @@ import {
 } from './install-state';
 import { readSetupFacts, setupSituation, adoptHere } from './install-setup';
 import { installNames } from './install-names';
+import { takeAdminAnswer } from './admin-hold.mjs';
 // Registers the readiness reads with install-state, for the installers to ask for.
 import './install-readiness';
 
@@ -46,6 +47,8 @@ export function whenAdminKnown(): Promise<boolean> {
           admin = false;
         }
         markAdmin(admin);
+        // What devFetch and the hub hold until now (admin-hold.mjs) goes, or is refused unsent.
+        takeAdminAnswer(admin);
         resolve(admin);
       })));
     });

@@ -70,6 +70,7 @@ import {
 } from './config/constants';
 import { noteRancherAnswer } from './session-guard';
 import { meRecordPlace, meRecordFinishForm } from './me-record.mjs';
+import { holdForAdmin } from './admin-hold.mjs';
 
 // The labels live in config/constants now, beside the Apps Plus names that use them; re-exported
 // so the components that always imported them from here keep working.
@@ -524,6 +525,10 @@ function devApiReadsReady(): Promise<boolean> {
 export async function devFetch(path: string, init?: RequestInit & { timeoutMs?: number; direct?: boolean }): Promise<Json> {
   const { timeoutMs, direct, ...rest } = init || {};
   const write = !!rest.method && rest.method !== 'GET';
+
+  // Multi-user phase 3, N=45: a route that is not the person's own waits for the shell's answer, and goes only on an
+  // administrator's page; anyone else's is refused here, unsent (admin-hold.mjs). The pages draw before that answer.
+  await holdForAdmin(path, rest.method);
   /*
    * Since step C4a a write to dev-api goes through ui-aggregator-api, which tells dev-api who the person
    * is: the same route, query and body, to the aggregator's devapis/proxy through Rancher's proxy, and

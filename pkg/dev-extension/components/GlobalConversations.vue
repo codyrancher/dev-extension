@@ -17,7 +17,7 @@
 // The conversations are the drawer's own (panelSessions), in the order the drawer last had them,
 // so the same three show up in the same order on both. Above them, the agent's start state as the drawer says it
 // (multi-user phase 3, design review 4.2), and a conversation opened while it is not up shows that in its body.
-import { isAdminUser } from '@shell/store/type-map';
+import { installState } from '../install-state';
 import {
   Box, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
 } from '../ui';
@@ -98,9 +98,12 @@ export default {
       { id: 'close', label: 'End', icon: 'icon-close', what: 'End this conversation' },
     ],
 
-    /** The drawer's start line (review 4.2): an administrator also reads the pod's own words. */
+    /**
+     * The drawer's start line (review 4.2): an administrator also reads the pod's own words, as the shell answered
+     * (installState), since isAdminUser throws until the shell's schemas load (N=45's page rig).
+     */
     agentLine() {
-      return agentStartView(this.agentNow.agent, { now: this.agentNow.now, admin: isAdminUser(this.$store.getters), pressed: this.agentNow.pressed });
+      return agentStartView(this.agentNow.agent, { now: this.agentNow.now, admin: installState.admin === true, pressed: this.agentNow.pressed });
     },
 
     agentBody() {

@@ -51,6 +51,7 @@ import {
 } from './ui-aggregator-stream.mjs';
 import { newsOf } from './dev-api/news.mjs';
 import { note } from './dev-log.mjs';
+import { adminAnswered, hubMayWatch } from './admin-hold.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -199,6 +200,17 @@ function pollAll() {
 }
 
 /**
+ * What the hub is asked for: every watched path on an administrator's page, and only the person's own until the page
+ * knows it is one (admin-hold.mjs, N=45). A watch of anything else polls meanwhile, and devFetch holds its read.
+ */
+function hubPaths(): string[] {
+  return [...watches.keys()].filter(hubMayWatch);
+}
+
+// Once the shell has answered, an administrator's page asks for the rest.
+adminAnswered().then(() => sendSubscription());
+
+/**
  * Tell the server what this page wants, once per turn of the event loop.
  *
  * A page that mounts six components registers six watches in one tick; sending six frames that
@@ -216,7 +228,7 @@ function sendSubscription() {
       return;
     }
 
-    const next = subscription(watches.keys(), sent);
+    const next = subscription(hubPaths(), sent);
 
     if (!next.changed) {
       return;
@@ -382,7 +394,7 @@ function notOpened(why: { absent: boolean, status: number, why: string }) {
 /** Where dev-api is listening for each transport, and for the socket, on which road (C5). */
 function endpoint(): string {
   if (transport === 'sse') {
-    const paths = [...watches.keys()].map((path) => `sub=${ encodeURIComponent(path) }`).join('&');
+    const paths = hubPaths().map((path) => `sub=${ encodeURIComponent(path) }`).join('&');
     const url = `${ DEV_API }/events/stream${ paths ? `?${ paths }` : '' }`;
 
     return streamAround ? url : devApiLoadUrl(url);
@@ -452,7 +464,7 @@ function connectStream() {
 
     return;
   }
-  sent = subscription(watches.keys(), '').sent;
+  sent = subscription(hubPaths(), '').sent;
   stream.onopen = () => {
     open = true;
     streamAround = false;

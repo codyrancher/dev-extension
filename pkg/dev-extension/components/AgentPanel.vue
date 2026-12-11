@@ -297,9 +297,13 @@ export default {
       return !!this.meNow.record?.owner;
     },
 
-    /** A Rancher administrator (the shell's own test): only for the start line's quote of the pod's own words. */
+    /**
+     * A Rancher administrator, as the shell answered (installState, from install-gate.ts's whenAdminKnown): only for the
+     * start line's quote of the pod's own words. Not isAdminUser here: the drawer comes back open before the shell's
+     * schemas load, and asked then it throws, which left a restored panel's render blank (N=45's page rig).
+     */
     admin() {
-      return isAdminUser(this.$store.getters);
+      return this.install.admin === true;
     },
 
     /**

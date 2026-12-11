@@ -60,6 +60,7 @@ async function hubRig(tag) {
   fs.writeFileSync(path.join(dir, 'page-calls.mjs'), 'export function countPageCall() {}\nexport function notePageStream(note) { globalThis.p3U1Hub.notes.push(note); }\n');
   fs.writeFileSync(path.join(dir, 'api.mjs'), `export const DEV_API = '${ UI_AGG_STREAM_DEV_API }';\nexport const devApiLoadUrl = (url) => url;\nexport async function devFetch() { return {}; }\nexport const readRegistrarDoc = async() => ({});\nexport const readWorkspaceStatusDoc = async() => ({});\n`);
   fs.writeFileSync(path.join(dir, 'dev-log.mjs'), 'export function note() {}\n');
+  fs.writeFileSync(path.join(dir, 'admin-hold.mjs'), `${ read('admin-hold.mjs') }\n// An administrator's page: the shell has answered.\ntakeAdminAnswer(true);\n`);
   fs.writeFileSync(path.join(dir, 'ui-aggregator-stream.mjs'), read('ui-aggregator-stream.mjs')
     .replace("from './ui-aggregator-api/names.mjs';", `from '${ real('ui-aggregator-api/names.mjs') }';`)
     .replace("from './ui-aggregator-group.mjs';", `from '${ real('ui-aggregator-group.mjs') }?${ tag }';`)

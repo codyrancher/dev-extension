@@ -275,6 +275,14 @@ export function personPodTreesOf(deployment) {
   return String(deployment?.metadata?.annotations?.[PERSON_POD_ANNOTATIONS.trees] || '').split(',').filter(Boolean);
 }
 
+/**
+ * Whether a person's pod is up: one of theirs runs, though agents-api may not answer in it yet. What dev-api execs into
+ * and supervises (agentPodIn's pick), so starting agents-api never waits on Ready, which waits on agents-api (N=45).
+ */
+export function personPodUp(pods = []) {
+  return (pods || []).some((p) => p?.status?.phase === 'Running' && !p?.metadata?.deletionTimestamp);
+}
+
 /** Whether a pod's Ready condition is true; a pod that reports none yet is not. */
 function personPodReady(pod) {
   return (pod?.status?.conditions || []).some((c) => c?.type === 'Ready' && c.status === 'True');

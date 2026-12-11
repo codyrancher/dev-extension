@@ -91,6 +91,8 @@ function parts({
 
       return made(req.caller.names[0]);
     },
+    // The person's pod looked at before their request reads it (N=45): nothing here reads a pod.
+    personPodKnown:      async() => {},
     kubeList:            (kind) => ({ instances: { items }, personRecords: { items: records }, personNamespaces: { items: [] } })[kind],
     personScopeRecords:  (configMaps) => configMaps,
     personScopeActive,

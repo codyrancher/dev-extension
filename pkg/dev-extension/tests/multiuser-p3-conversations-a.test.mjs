@@ -199,7 +199,7 @@ test('a stopped pod is never exec\'d or asked, and its conversations list as res
     agentsListingOne,
     personIdNamespace,
     personIdOf,
-  }, ['agentPodNamespaceOf', 'personPodListings', 'listingPods', 'listingUnheard'].map(slice).join('\n'), ['personPodListings', 'listingPods', 'listingUnheard']);
+  }, ['agentPodNamespaceOf', 'personPodListings', 'listingPods', 'listingUnheard', 'personPodDown'].map(slice).join('\n'), ['personPodListings', 'listingPods', 'listingUnheard']);
 
   await listing.personPodListings(true, new Map());
   assert.deepEqual(asked, [[NS_E, '/conversations']]);
@@ -213,6 +213,9 @@ test('a stopped pod is never exec\'d or asked, and its conversations list as res
   pods.delete(C.owner);
   assert.equal(listing.listingUnheard(C.owner), 'stopped');
   assert.equal(listing.listingUnheard(E.owner), '');
+  // One not looked at yet (personPodRunningNow's `guess`, N=45) is not known to be stopped.
+  running.set(NS_C, { at: Date.now(), running: false, guess: true });
+  assert.equal(listing.listingUnheard(C.owner), 'unknown');
   // Mutation: exec anyway (agentPodsRunning without the running test) - the first deepEqual fails.
 });
 
