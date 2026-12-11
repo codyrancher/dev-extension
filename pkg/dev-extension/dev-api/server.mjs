@@ -4323,9 +4323,9 @@ const OPENAPI = {
     '/system/migrations/{name}/apply': {
       post: {
         operationId: 'applyMigration',
-        summary:     'Apply the newest plan, named by its hash: `{"hash": "<hash>"}`, and for person-adopt the person chosen, `"person": "<user id>"` (or `?person=`).',
+        summary:     'Apply the newest plan, named by its hash: `{"hash": "<hash>"}`, or only some of its items: `{"hash": "<hash>", "ids": ["<item id>", ...]}`, and for person-adopt the person chosen, `"person": "<user id>"` (or `?person=`).',
         description: 'Starts at once and answers what it started; GET /system/migrations/{name} shows each item as it lands. Items already applied are skipped, so applying again does nothing.',
-        responses:   { 200: { description: '`{ name, hash, started, skipped }`.' }, 409: { description: 'No plan, a hash that is not the newest plan\'s, or it is running.' } },
+        responses:   { 200: { description: '`{ name, hash, started, skipped }`.' }, 400: { description: 'ids that are not items of the newest plan.' }, 409: { description: 'No plan, a hash that is not the newest plan\'s, or it is running.' } },
       },
     },
     '/system/migrations/{name}/restore': {
