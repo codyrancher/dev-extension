@@ -71,16 +71,47 @@ const OWN_SHAPES = OWN.map((call) => {
 });
 const own = (method, route) => OWN_SHAPES.some((s) => s.method === method && s.re.test(route));
 
-/** The calls outside the drawer's: dev-api routes and hub subscriptions not the person's, and any aggregator list. */
+/**
+ * Rancher Steve/k8s/v3 calls any signed-in user may make on a non-administrator's page, each with its reason (N=46).
+ * Every other `steve`, `k8s`, or `v3` call fails every non-administrator scenario.
+ */
+const ALLOWED_RANCHER_CALLS = [
+  { kind: 'v3', method: 'GET', re: /^\/v3\/users$/, why: 'GET /v3/users?me=true: Rancher answers the signed-in user\'s own record' },
+  { kind: 'v3', method: 'GET', re: /^\/v3\/clusters$/, why: 'GET /v3/clusters: Rancher lists clusters the signed-in user may see' },
+  { kind: 'v3', method: 'POST', re: /^\/v3\/token$/, why: 'POST /v3/token: any signed-in user mints their own agent credential token' },
+  { kind: 'v3', method: 'GET', re: /^\/v3\/tokens$/, why: 'GET /v3/tokens: any signed-in user lists their own tokens to revoke stale ones' },
+  { kind: 'v3', method: 'DELETE', re: /^\/v3\/tokens\/[^/]+$/, why: 'DELETE /v3/tokens/{id}: any signed-in user revokes their own stale agent token' },
+  { kind: 'steve', method: 'GET', re: /^\/v1\/uiplugins$/, why: 'GET /v1/uiplugins: Rancher lets every signed-in user read installed UI plugins' },
+];
+const allowedRancher = (c) => ALLOWED_RANCHER_CALLS.some((a) => a.kind === c.kind && a.method === c.method && a.re.test(c.route || ''));
+
+/** The calls outside the drawer's: dev-api routes and hub subscriptions not the person's, any aggregator list, and any disallowed Steve/k8s/v3 call. */
 function outside(result) {
-  return result.calls.filter((c) => ((c.kind === 'dev-api' || c.kind === 'hub') ? !own(c.method, c.route) : c.kind === 'aggregator'))
-    .map((c) => `${ c.at }ms ${ c.kind } ${ c.method } ${ c.route } (${ JSON.stringify(c.install) }) from ${ (c.stack || []).slice(0, 6).join(' <- ') }`);
+  return result.calls.filter((c) => {
+    if (c.kind === 'dev-api' || c.kind === 'hub') {
+      return !own(c.method, c.route);
+    }
+    if (c.kind === 'aggregator') {
+      return true;
+    }
+    if (c.kind === 'steve' || c.kind === 'k8s' || c.kind === 'v3') {
+      return !allowedRancher(c);
+    }
+
+    return false;
+  }).map((c) => `${ c.at }ms ${ c.kind } ${ c.method } ${ c.route || c.where } (${ JSON.stringify(c.install) }) from ${ (c.stack || []).slice(0, 6).join(' <- ') }`);
 }
+
+const SAMPLE_SESSION = { id: 'agent-1', title: 'Test', state: 'idle', cli: 'claude', by: 'panel' };
 
 // The scenarios, run at once: each is its own page.
 const SCENARIOS = {
   // D's N=45 first load: My Work with the drawer kept open on the Assistant, the shell loading management first.
   desktopDrawer: { size: 'desktop', path: `${ W }/my-work`, drawer: { active: 'assistant' }, runMs: 5000 },
+  // D's N=46: a non-administrator with a conversation open on its Terminal: attaches via /me/agent, never lists dev-agents.
+  desktopTerminal: {
+    size: 'desktop', path: `${ W }/my-work`, drawer: { active: 'agent-1', view: 'terminal' }, sessions: [SAMPLE_SESSION], runMs: 5000,
+  },
   // D's second: a phone's /dashboard/home (the login landing takes it to Workbench), the drawer kept open.
   phoneHome:     { size: 'phone', path: '/dashboard/home', drawer: { active: '' }, runMs: 5000 },
   // The phone's Conversations kept open in the tab, drawn before the answer is in.
@@ -101,12 +132,31 @@ const SCENARIOS = {
   },
   // The rig sees what it guards against: an administrator's My Work makes those very calls.
   admin:         { size: 'desktop', path: `${ W }/my-work`, admin: true, runMs: 5000 },
+  // An administrator's Terminal also attaches via /me/agent and never lists dev-agents (N=46).
+  adminTerminal: {
+    size: 'desktop', path: `${ W }/my-work`, admin: true, drawer: { active: 'agent-1', view: 'terminal' }, sessions: [SAMPLE_SESSION], runMs: 5000,
+  },
   // And an administrator's page drawn before the answer: what was held goes once the shell says yes, the hub included.
   adminWindow:   {
     size: 'desktop', path: `${ W }/my-work`, admin: true, managementAfterRoute: true, managementMs: 2500, runMs: 6000,
   },
 };
-const results = Promise.all(Object.entries(SCENARIOS).map(async([name, s]) => [name, await runPage(s)])).then(Object.fromEntries);
+// Run scenarios with bounded concurrency so parallel JSDOM processes do not starve each other's timers.
+const results = (async() => {
+  const entries = Object.entries(SCENARIOS);
+  const out = {};
+  let next = 0;
+
+  await Promise.all(Array.from({ length: 4 }, async() => {
+    while (next < entries.length) {
+      const [name, s] = entries[next++];
+
+      out[name] = await runPage(s);
+    }
+  }));
+
+  return out;
+})();
 
 test('the page holds the drawer\'s routes exactly, as A marked them own', async() => {
   const { PERSON_ROUTES } = await hold('list');
@@ -136,10 +186,28 @@ test('admin-hold: dev-api\'s routes by either road, the person\'s own let throug
     [`${ agg(UI_AGG_GROUP_NEUTRAL) }/workspaces`, 'GET', true, null],
     [`${ agg(UI_AGG_GROUP_FIRST) }/workspacestatuses`, 'GET', true, null],
     [`${ agg(UI_AGG_GROUP_NEUTRAL) }/whoamis`, 'GET', true, null],
-    // A group's discovery, Steve, Norman and the apiserver go at once.
+    // Workbench namespaces, Apps Plus CRDs, catalog apps/repos, global-data secrets, and admin Norman resources are held (N=46).
+    ['/k8s/clusters/local/v1/configmaps/dev-system/dev-settings', 'GET', true, null],
+    ['/k8s/clusters/local/v1/configmaps/dev-system/dev-my-work', 'GET', true, null],
+    ['/k8s/clusters/local/apis/apps/v1/namespaces/dev-agents/deployments/agent', 'GET', true, null],
+    ['/k8s/clusters/local/v1/secret/dev-agents/agent-credential', 'GET', true, null],
+    ['/k8s/clusters/local/v1/pods/dev-agents', 'GET', true, null],
+    ['/k8s/clusters/local/v1/namespaces/dev-lte-issue-1', 'GET', true, null],
+    ['/k8s/clusters/local/v1/apps.deployments/dev-lte-issue-1', 'GET', true, null],
+    ['/v1/appsplus.io.appinstances/lte-issue-1', 'GET', true, null],
+    ['/k8s/clusters/local/v1/appsplus.io.appinstances/lte-issue-1', 'GET', true, null],
+    ['/k8s/clusters/local/v1/catalog.cattle.io.apps/cattle-ui-plugin-system/dev-extension', 'GET', true, null],
+    ['/k8s/clusters/local/v1/catalog.cattle.io.clusterrepos', 'GET', true, null],
+    ['/v1/secrets/cattle-global-data/githubconfig-clientsecret', 'GET', true, null],
+    ['/v3/cloudcredentials', 'GET', true, null],
+    ['/v3/authconfigs/github', 'GET', true, null],
+    // A group's discovery, a person's own namespace, and Rancher's user, token, plugin and cluster APIs go at once.
     [`/k8s/clusters/local/apis/${ UI_AGG_GROUP_NEUTRAL }`, 'GET', false, null],
-    ['/k8s/clusters/local/v1/configmaps/dev-system/dev-settings', 'GET', false, null],
+    ['/k8s/clusters/local/v1/pods/dev-u-u-rigb', 'GET', false, null],
     ['/v3/users?me=true', 'GET', false, null],
+    ['/v3/tokens', 'GET', false, null],
+    ['/v3/clusters', 'GET', false, null],
+    ['/v1/uiplugins', 'GET', false, null],
   ];
 
   for (const [url, method, held, route] of cases) {
@@ -267,12 +335,13 @@ test('what is held at the request reaches dev-api by nothing but devFetch and th
 
 for (const [name, why] of [
   ['desktopDrawer', 'D\'s desktop load: My Work, the drawer kept open on the Assistant'],
+  ['desktopTerminal', 'D\'s N=46 load: My Work, the drawer kept open on a conversation\'s Terminal'],
   ['phoneHome', 'D\'s phone load of /dashboard/home, the drawer kept open'],
   ['phoneConversations', 'the phone\'s Conversations kept open, drawn before the answer'],
   ['desktopWindow', 'every Workbench route at 1440x900 while the shell has not answered, then its no'],
   ['phoneWindow', 'every Workbench route at 390x844 while the shell has not answered, then its no'],
 ]) {
-  test(`N=45 U1: ${ why }: nothing outside the drawer's routes, and no page error`, { timeout: 120_000 }, async() => {
+  test(`N=45/N=46 U1: ${ why }: nothing outside the drawer's routes or allowed Rancher calls, and no page error`, { timeout: 120_000 }, async() => {
     const result = (await results)[name];
 
     assert.deepEqual(outside(result), [], `${ name }: calls a person's page must not make`);
@@ -283,6 +352,10 @@ for (const [name, why] of [
     assert.equal(result.install.admin, false);
     assert.equal(result.install.drawerOnly, true);
     assert.match(result.text, DRAWER_ONLY);
+    if (name === 'desktopTerminal') {
+      assert.ok(result.calls.some((c) => c.kind === 'dev-api' && c.via === 'socket' && c.route === '/conversations/agent-1/terminal'), 'Terminal attached via /me/agent');
+      assert.ok(!result.calls.some((c) => String(c.where || '').includes('/v1/pods/dev-agents')), 'never listed dev-agents');
+    }
   });
 }
 
@@ -320,3 +393,43 @@ for (const [name, why] of [['admin', 'with the answer in before the page draws']
     assert.equal(result.install.admin, true);
   });
 }
+
+test('N=46: an administrator\'s Terminal also attaches via /me/agent and never lists dev-agents', { timeout: 120_000 }, async() => {
+  const result = (await results).adminTerminal;
+
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.install.admin, true);
+  assert.ok(result.calls.some((c) => c.kind === 'dev-api' && c.via === 'socket' && c.route === '/conversations/agent-1/terminal'), 'admin Terminal attaches via /me/agent');
+  assert.ok(!result.calls.some((c) => String(c.where || '').includes('/v1/pods/dev-agents')), 'admin Terminal never lists dev-agents either');
+});
+
+test('N=46: agentPod uses /me/agent and AgentPanel forkSession does not force a credential remint', () => {
+  const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
+  const agent = read('agent.ts');
+  const agentNowSrc = read('agent-now.ts');
+  const panel = read('components/AgentPanel.vue');
+  const installNamesSrc = read('install-names.ts');
+
+  assert.doesNotMatch(agent, /\/v1\/pods\/\$\{ AGENT_NS \}/);
+  assert.match(agent, /return readAgentPod\(\);/);
+  assert.match(agentNowSrc, /export function agentPodName\(/);
+  assert.match(agentNowSrc, /if \(agent\?\.state !== 'running'\) \{\n\s+return null;/);
+  assert.match(agentNowSrc, /readAgent\(agentNow\.agent\?\.state !== 'running'\)/);
+  assert.match(functionText(panel, 'forkSession'), /await this\.refresh\(\{ remint: false \}\);/);
+  assert.ok(installNamesSrc.indexOf('uiAggChooseGroup(group);') < installNamesSrc.indexOf('await agentPath()'), 'group chosen before held agentPath()');
+
+  // Exercise agentPodName directly on running, non-running, and malformed pod shapes.
+  const m = /export function agentPodName\([^)]*\)[^{]*(\{[\s\S]*?\n\})/.exec(agentNowSrc);
+
+  assert.ok(m, 'agentPodName body found');
+  const agentPodName = new Function(`return function agentPodName(agent) ${ m[1] };`)();
+
+  assert.equal(agentPodName({ state: 'running', pod: 'dev-u-u-rigb/agent' }), 'agent');
+  assert.equal(agentPodName({ state: 'running', pod: 'dev-agents/agent' }), 'agent');
+  assert.equal(agentPodName({ state: 'running', pod: 'agent' }), 'agent');
+  assert.equal(agentPodName({ state: 'running', pod: '' }), null);
+  assert.equal(agentPodName({ state: 'running', pod: 'dev-u-u-rigb/' }), null);
+  assert.equal(agentPodName({ state: 'starting', pod: 'dev-u-u-rigb/agent' }), null);
+  assert.equal(agentPodName({ state: 'stopped', pod: 'dev-u-u-rigb/agent' }), null);
+  assert.equal(agentPodName(null), null);
+});

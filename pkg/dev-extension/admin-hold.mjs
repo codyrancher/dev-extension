@@ -50,6 +50,11 @@ const SERVICE_PROXY = /\/services\/http:dev-api:\d+\/proxy(\/[^?#]*)?/;
 const DEVAPIS = /\/apis\/ui\.dev-extension[^/]*\/v1alpha1\/namespaces\/dev-system\/devapis\/([^/?#]+)\/proxy(\/[^?#]*)?/;
 const STREAMS = /\/apis\/ui\.dev-extension[^/]*\/v1alpha1\/namespaces\/dev-system\/streams\/[^/?#]+\/proxy(\/[^?#]*)?/;
 const AGGREGATED = /\/apis\/ui\.dev-extension[^/]*\/v1alpha1\//;
+// Steve and Kubernetes reads of Workbench's own namespaces (dev-system, dev-agents, workspace namespaces; never a
+// person's own `dev-u-*`), Rancher's `cattle-global-data`, Apps Plus CRDs, and catalog apps/repos: only administrators
+// may read them (N=46).
+const WORKBENCH_K8S = /\/(?:namespaces\/(?:dev-(?!u-)[^/?#]+|cattle-global-data)|v1\/[^/?#]+\/(?:dev-(?!u-)[^/?#]+|cattle-global-data)|v1\/(?:appsplus|catalog\.cattle)\.io\.[^/?#]+)(?:\/|$|\?)/;
+const ADMIN_NORMAN = /^\/v3\/(?:cloudcredentials|authconfigs)(?:\/|$|\?)/;
 
 /** dev-api's route a URL names, by its service proxy or the aggregator's devapis and streams proxies; null for any other URL. */
 export function devApiRouteOf(url) {
@@ -65,9 +70,10 @@ export function devApiRouteOf(url) {
 }
 
 /**
- * Whether a request waits for the answer: one of dev-api's routes that is not the person's, or a resource of
- * ui-aggregator-api's own (its workspaces, their statuses, whoami). A group's discovery, Rancher's and Kubernetes' own
- * APIs, and anything else go at once.
+ * Whether a request waits for the answer: one of dev-api's routes that is not the person's, a resource of
+ * ui-aggregator-api's own (its workspaces, their statuses, whoami), a Steve/Kubernetes read of Workbench's own
+ * namespaces (`dev-system`, `dev-agents`, `dev-lte-*`) or Apps Plus CRDs, or `/v3/cloudcredentials`. A group's
+ * discovery, Rancher's own user/token/plugin/cluster APIs, and anything else go at once.
  */
 export function heldForAdmin(url, method = 'GET') {
   const route = devApiRouteOf(url);
@@ -75,8 +81,9 @@ export function heldForAdmin(url, method = 'GET') {
   if (route !== null) {
     return !personRoute(method, route);
   }
+  const at = String(url || '').replace(/^[a-z]+:\/\/[^/]+/i, '');
 
-  return AGGREGATED.test(String(url || ''));
+  return AGGREGATED.test(at) || WORKBENCH_K8S.test(at) || ADMIN_NORMAN.test(at);
 }
 
 /**

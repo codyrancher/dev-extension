@@ -1284,7 +1284,8 @@ export default {
         // Not gated on setup: a fork continues a conversation whose CLI already ran (see WorkspaceRail's fork).
         const forked = await forkAgentSession(source);
 
-        await this.refresh();
+        // Keep the half-hour credential rule: forking inside an already-open panel must not force a fresh token mint.
+        await this.refresh({ remint: false });
         this.show(forked);
       } catch (e) {
         this.error = e?.message || String(e);

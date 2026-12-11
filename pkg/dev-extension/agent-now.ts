@@ -108,6 +108,26 @@ export async function readAgent(force = false): Promise<AgentAnswer | null> {
 }
 
 /**
+ * The running agent pod's name part from GET /me/agent (`<namespace>/<name>`), or null while the
+ * agent is not running (multi-user phase 3, N=46).
+ */
+export function agentPodName(agent: { state?: string; pod?: string } | null | undefined): string | null {
+  if (agent?.state !== 'running') {
+    return null;
+  }
+  const name = String(agent.pod || '').split('/').pop() || '';
+
+  return name || null;
+}
+
+/** The caller's running agent pod name from GET /me/agent, re-reading when not yet running. */
+export async function readAgentPod(): Promise<string | null> {
+  const agent = await readAgent(agentNow.agent?.state !== 'running');
+
+  return agentPodName(agent);
+}
+
+/**
  * "Try again" (`start`) or "Restart now" (`restart`). A call that does not answer at all is the page's own failure,
  * "Workbench's services aren't answering"; any other refusal is read again rather than guessed at.
  */

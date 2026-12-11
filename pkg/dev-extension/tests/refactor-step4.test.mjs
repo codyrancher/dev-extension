@@ -379,12 +379,11 @@ test('every pod lookup goes through the one memo, and every exec or proxy failur
   const agent = source('agent.ts');
   const api = source('api.ts');
 
-  // The agent pod's name is one lookup, not a LIST per read. (Its start time went with step A3: it
-  // was for the browser's copy of the state rules.)
-  assert.equal((agent.match(/\/v1\/pods\/\$\{ AGENT_NS \}/g) || []).length, 1);
-  assert.match(fnOf(agent, 'export async function agentPod(): Promise<string | null> {'), /return \(await agentPodNow\(\)\)\?\.name \|\| null;/);
+  // The agent pod's readiness comes from GET /me/agent (multi-user phase 3, N=46), never a Steve LIST
+  // of `dev-agents` (which non-administrators cannot read). Workspace pods still go through the memo.
+  assert.doesNotMatch(agent, /\/v1\/pods\/\$\{ AGENT_NS \}/);
+  assert.match(fnOf(agent, 'export async function agentPod(): Promise<string | null> {'), /return readAgentPod\(\);/);
   assert.doesNotMatch(agent, /agentPodStartedAt/);
-  assert.match(agent, /runningPods\.lookup\(`\$\{ AGENT_BASE \}\|\$\{ AGENT_NS \}`, AGENT_NS,/);
   assert.match(fnOf(api, 'export async function workspacePod(name: string): Promise<string | null> {'), /runningPods\.lookup\(`\$\{ BASE \}\|\$\{ namespace \}`, namespace,/);
 
   // Forgotten: an exec that could not reach the pod (pod.ts and api.ts), and a workspace started or

@@ -60,9 +60,12 @@ export function whenInstallNamesKnown(): Promise<boolean> {
 
         if (neutral !== null && first !== null) {
           const group = uiAggGroupFor({ neutral, first });
+
+          // Choose the aggregator group as soon as discovery answers, before agentPath() reads `dev-agents`
+          // (which admin-hold delays until the shell answers and refuses on non-administrator pages).
+          uiAggChooseGroup(group);
           const root = nodeRootFor({ agentPath: await agentPath(), group });
 
-          uiAggChooseGroup(group);
           useNodeRoot(root);
           Object.assign(installNames, {
             known: true, group, root, registered: neutral || first,

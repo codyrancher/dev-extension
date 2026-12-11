@@ -17,12 +17,12 @@
 // Its terminal is PodTerminal, and its panes are shell.sh, tmux and a claude loop - the same
 // scripts Extension Studio's dev-server pods run, carried here in seed/ for this pod.
 import {
-  AGENT_NS, AGENT_ACCOUNT, AGENT_IMAGE, AGENT_BASE, AGENT_OBJECT, AGENT_CONTAINER,
+  AGENT_NS, AGENT_ACCOUNT, AGENT_IMAGE, AGENT_OBJECT, AGENT_CONTAINER,
   namespaceBody, serviceAccountBody, clusterRoleBindingBody, AGENT_ROLE_BINDING,
 } from './pod';
 import { CHANNEL } from './channel';
 import { podStateText } from './pod-state';
-import { runningPods } from './pod-memo.mjs';
+import { agentPodName, readAgentPod } from './agent-now';
 import { NODE_AGENT, NODE_ROOT, NODE_WORKSPACES } from './node-folders.mjs';
 // What each conversation is doing, as dev-api's document says. agents-api works it out with the
 // one copy of the rules (agent-activity.mjs); nothing in the browser runs them any more. And how a
@@ -43,7 +43,7 @@ import { AGENT_FILES } from './seed.generated';
 // agents-api's since step A4b; see pane-fork.mjs for the order its three steps have to happen in.
 import { forkTitle } from './pane-fork.mjs';
 import { MCP_GUIDANCE, mcpSeedFiles, withMcpBoot } from './agent-mcp';
-import { devFetch, OUR_VERSION, VERSION_LABEL } from './api';
+import { OUR_VERSION, VERSION_LABEL } from './api';
 // One name, from the module that owns the Secret; credential.ts imports nothing from here, so
 // this is not a cycle.
 
@@ -441,31 +441,18 @@ export function ensureAgentSource(): Promise<void> {
   return ensureCurrent(all.filter((step) => step.id === 'agent-source'), all.map((step) => step.label).join(', '));
 }
 
+export { agentPodName };
+
 /**
- * The running agent pod - its name, and when it came up - or null while there isn't one.
+ * The caller's running agent pod name from GET /me/agent, or null while the agent is not running.
  *
- * `Running` rather than `Ready` is not the distinction it is for an extension - this pod has no
- * probes - but the shape is the same as extensionPod's on purpose, because the terminal polls
- * this the same way and a first boot is still installing tmux and claude for a minute or two.
- *
- * Remembered for a minute and forgotten when something sent to it fails (pod-memo.mjs): this was a
- * LIST before every read of the pod, a chat's poll included.
+ * Since multi-user phase 3 (N=46) every person's own agent pod lives in their namespace (or the
+ * adopted pod in `dev-agents`), and non-administrators cannot list pods in `dev-agents`. dev-api's
+ * `/me/agent` is the one authority for everyone, administrators included, and reports `running`
+ * only once agents-api answers.
  */
-function agentPodNow(): Promise<{ name: string; startedAt: number } | null> {
-  return runningPods.lookup(`${ AGENT_BASE }|${ AGENT_NS }`, AGENT_NS, async() => {
-    const pods = await devFetch(`${ AGENT_BASE }/v1/pods/${ AGENT_NS }`).catch(() => null);
-    const running = (pods?.data || []).find((pod: Json) => (
-      pod.metadata?.labels?.app === AGENT_OBJECT &&
-      pod.status?.phase === 'Running' &&
-      !pod.metadata?.deletionTimestamp
-    ));
-
-    return running ? { name: running.metadata.name, startedAt: Date.parse(running.status?.startTime || '') || 0 } : null;
-  });
-}
-
 export async function agentPod(): Promise<string | null> {
-  return (await agentPodNow())?.name || null;
+  return readAgentPod();
 }
 
 /**

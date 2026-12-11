@@ -113,6 +113,9 @@ const SERVICE = /^\/k8s\/clusters\/[^/]+\/api\/v1\/namespaces\/dev-system\/servi
 const STREAMS = /^\/k8s\/clusters\/local\/apis\/(ui\.dev-extension[^/]*)\/v1alpha1\/namespaces\/dev-system\/streams\/[^/?]+\/proxy(\/[^?]*)?/;
 const AGGREGATOR = /^\/k8s\/clusters\/local\/apis\/(ui\.dev-extension[^/]*)\/v1alpha1(?:\/namespaces\/[^/]+)?\/([a-z]+)(\/[^?]*)?/;
 const DISCOVERY = /^\/k8s\/clusters\/local\/apis\/(ui\.dev-extension[^/?]*)\/?(\?.*)?$/;
+const K8S_CLUSTER = /^\/k8s\/clusters\/([^/]+)\/(v1|api|apis)(\/[^?]*)?/;
+const STEVE_V1 = /^\/v1(\/[^?]*)?/;
+const NORMAN_V3 = /^\/v3(\/[^?]*)?/;
 
 /** A request's road and, for dev-api, its route. */
 function classify(method, url) {
@@ -128,7 +131,10 @@ function classify(method, url) {
   }
   m = STREAMS.exec(where);
   if (m) {
-    return { kind: 'dev-api', road: 'aggregator stream', where, route: (m[2] || '/').replace(/(.)\/$/, '$1') };
+    // The aggregator's stream proxy encodes query parameters as a trailing base64 segment on terminal/chat routes.
+    const route = (m[2] || '/').replace(/(.)\/$/, '$1').replace(/^(\/conversations\/[^/]+\/(?:terminal|chat))\/[^/]+$/, '$1');
+
+    return { kind: 'dev-api', road: 'aggregator stream', where, route };
   }
   m = SERVICE.exec(where);
   if (m) {
@@ -137,6 +143,15 @@ function classify(method, url) {
   m = AGGREGATOR.exec(where);
   if (m) {
     return { kind: 'aggregator', where, route: `/${ m[2] }${ m[3] || '' }` };
+  }
+  if (K8S_CLUSTER.test(where)) {
+    return { kind: 'k8s', where, route: where.split('?')[0] };
+  }
+  if (STEVE_V1.test(where)) {
+    return { kind: 'steve', where, route: where.split('?')[0] };
+  }
+  if (NORMAN_V3.test(where)) {
+    return { kind: 'v3', where, route: where.split('?')[0] };
   }
 
   return { kind: 'other', where };
@@ -161,13 +176,25 @@ function answer(method, call) {
       return [200, ME];
     }
     if (route === '/me/agent') {
-      return [200, { state: 'running', owner: ME.owner }];
+      return [200, {
+        state: 'running', owner: ME.owner, pod: `dev-u-${ ME.owner }/agent`, adopted: false,
+      }];
     }
     if (route === '/agents-api/sessions') {
-      return [200, { sessions: [] }];
+      const text = (scenario.sessions || []).map((s) => `${ s.id }\t${ s.title || s.id }${ s.cli ? `\t${ s.cli }` : '' }`).join('\n');
+
+      return [200, { ok: true, version: 3, text }];
+    }
+    if (route === '/agents-api/origins') {
+      const text = (scenario.sessions || []).map((s) => `${ s.id }\t${ s.by || 'panel' }`).join('\n');
+
+      return [200, { ok: true, version: 3, text }];
+    }
+    if (route.startsWith('/agents-api/')) {
+      return [200, { ok: true, version: 3, text: '' }];
     }
     if (route === '/conversations') {
-      return [200, { conversations: [] }];
+      return [200, { conversations: scenario.sessions || [] }];
     }
     if (route === '/assistant') {
       return [200, { messages: [] }];
@@ -400,6 +427,9 @@ console.debug = () => {};
 // The drawer as the last visit left it (drawer.ts's key).
 if (scenario.drawer) {
   window.localStorage.setItem('extension-studio.agent.drawer', JSON.stringify({ open: true, active: scenario.drawer.active || '', placement: 'right', geometry: {} }));
+  if (scenario.drawer.view && scenario.drawer.active) {
+    window.localStorage.setItem(`agents.view.${ scenario.drawer.active }`, scenario.drawer.view);
+  }
 }
 // The phone's Conversations kept open in this tab (DevShell's `conversations`, page-memory.mjs's key).
 if (scenario.conversationsOpen) {

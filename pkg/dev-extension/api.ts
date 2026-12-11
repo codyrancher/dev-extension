@@ -1242,7 +1242,7 @@ export async function getWorkspace(name: string): Promise<DevWorkspace | null> {
   ]);
 
   // A namespace without the label is not a workspace, whatever it is called.
-  if (record?.metadata?.labels?.[LABEL_WORKSPACE] !== name) {
+  if (!record || record.metadata?.labels?.[LABEL_WORKSPACE] !== name) {
     return null;
   }
 

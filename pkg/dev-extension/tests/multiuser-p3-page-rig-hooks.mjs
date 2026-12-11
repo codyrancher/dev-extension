@@ -87,8 +87,11 @@ function importedNames() {
   };
 
   walk(PKG);
-  // What the shell's own fetch mixin imports.
+  // What the shell's own fetch mixin imports, and dynamic xterm imports in PodTerminal.
   note('@shell/utils/error', 'normalizeError');
+  note('@xterm/xterm', 'Terminal');
+  note('@xterm/addon-fit', 'FitAddon');
+  note('@xterm/addon-canvas', 'CanvasAddon');
 
   return names;
 }
@@ -117,12 +120,22 @@ function standIn(spec, name) {
     importTypes:                        'function importTypes() {}',
     colorForState:                      'function colorForState() { return ""; }',
     stateDisplay:                       'function stateDisplay(s) { return String(s || ""); }',
+    EVENT_CONNECTED:                    '"connected"',
+    EVENT_CONNECTING:                   '"connecting"',
+    EVENT_DISCONNECTED:                 '"disconnected"',
+    EVENT_MESSAGE:                      '"message"',
+    EVENT_CONNECT_ERROR:                '"connect_error"',
+    Terminal:                           'class Terminal { constructor(opts = {}) { this.options = { ...opts }; this.cols = 80; this.rows = 24; this.parser = { registerOscHandler() {} }; } loadAddon() {} open() {} onData() {} attachCustomKeyEventHandler() {} registerLinkProvider() {} focus() {} write() {} dispose() {} clearTextureAtlas() {} }',
+    FitAddon:                           'class FitAddon { fit() {} proposeDimensions() { return { cols: 80, rows: 24 }; } }',
   };
 
   if (known[name]) {
     return known[name];
   }
   if (name === 'default') {
+    if (spec === '@shell/utils/socket') {
+      return 'class Socket { constructor(url) { this.url = url; this.listeners = {}; } addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); } removeEventListener(t, fn) { this.listeners[t] = (this.listeners[t] || []).filter((f) => f !== fn); } emit(t, e) { (this.listeners[t] || []).forEach((fn) => fn(e)); } connect() { this.ws = new WebSocket(this.url); this.ws.addEventListener("open", () => this.emit("connected", {})); } disconnect() { this.ws?.close(); } send() {} get socket() { return this.ws; } }';
+    }
     if (/\/components\//.test(spec) || /^@components\//.test(spec)) {
       return component(spec.split('/').pop());
     }
