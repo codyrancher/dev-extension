@@ -77,6 +77,27 @@ function migrateP2PersonAdopted(records) {
 }
 
 /**
+ * A record this migration wrote and an Undo restored: the only record its plan offers again, and its apply makes it
+ * active again.
+ */
+export function migrateP2PersonReadopted(record) {
+  return record?.adoptedBy === MIGRATE_P2_PERSON_NAME && record?.state === 'restored';
+}
+
+/**
+ * The records whose own places a Finish's copies (person-docs, secret-store, automation-defs) merge into, of `records`
+ * (a list or a Map): each active one, and while nobody is adopted, the one this migration restored, which its apply
+ * makes active before any copy runs. A removed record is never one. /system/counts takes its snapshot's people from
+ * here (N=30), so the count and the merge read the same places.
+ */
+export function migrateP2PersonMerged(records) {
+  const list = [...(records instanceof Map ? records.values() : records || [])];
+  const adopted = list.some((r) => personRecordActive(r) && r.adoptedBy === MIGRATE_P2_PERSON_NAME);
+
+  return list.filter((r) => personRecordActive(r) || (!adopted && migrateP2PersonReadopted(r)));
+}
+
+/**
  * Change user `userId`'s record: `change(record)` answers the next record, or null for no change. Read, checked as
  * person-record.mjs checks one, and written back by its resourceVersion, so another migration writing the same record
  * at the same moment is read again rather than overwritten. Answers `{ changed, record }`; `record` null for none.
@@ -208,7 +229,7 @@ async function migrateP2PersonPlan(deps) {
   const offerable = async(id) => {
     const record = records.get(id);
 
-    return (await admin(id)) === true && (!record || (record.adoptedBy === MIGRATE_P2_PERSON_NAME && record.state === 'restored'));
+    return (await admin(id)) === true && (!record || migrateP2PersonReadopted(record));
   };
   const describe = (id) => {
     const user = byId.get(id);

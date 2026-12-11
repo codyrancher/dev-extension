@@ -45,4 +45,8 @@
 // A's N=28 fix (same handoff), measured the same way over 49e9fb4990 with only server.mjs changed: +758. While undone,
 // what a person's own place holds counts whether or not their record still names the kind in `moved`, since an Undo's
 // restore takes it out and leaves the copy; someone with no copy is counted in the old place alone.
-export default { devApi: 40_168, aggregator: 0, extApi: 0 };
+//
+// A's N=30 fix (same handoff), measured the same way over 7ccf461efc with only server.mjs and migrate-p2-person.mjs
+// changed: +407. /system/counts takes its people from migrateP2PersonMerged, the records the next Finish's copies merge
+// into (the adopted person's restored record while undone), which person-adopt's offer shares.
+export default { devApi: 40_575, aggregator: 0, extApi: 0 };

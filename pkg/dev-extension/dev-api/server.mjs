@@ -158,7 +158,7 @@ import {
   migrateP1For, migrateP1Counts, migrateP1Effective, MIGRATE_P1_CONFIGMAP,
 } from './migrate-p1.mjs';
 import { MIGRATE_P2_REGISTRY, MIGRATE_P2_COPIED, migrateP2Copied } from './migrate-p2.mjs';
-import { MIGRATE_P2_PERSON, migrateP2PersonLiveNotes } from './migrate-p2-person.mjs';
+import { MIGRATE_P2_PERSON, migrateP2PersonLiveNotes, migrateP2PersonMerged } from './migrate-p2-person.mjs';
 import { MIGRATE_P2_STORE } from './migrate-p2-store.mjs';
 import { MIGRATE_P2_OWNERS, MIGRATE_P2_OWNERS_BY, migrateP2OwnersUnowned } from './migrate-p2-owners.mjs';
 import {
@@ -12529,11 +12529,11 @@ async function systemCounts() {
     migrationCanonical(),
   ]);
   // The per-person mode (multi-user phase 2, 2.8): stores, preferences and definitions by canonical owner, each person
-  // who reads a kind from their own namespace counted there and not in the old place too. Every active record, whether
-  // or not Finish is applied now (M8): a record made after a Finish since undone still holds what its person wrote, and
-  // the next Finish reads it again. A record Undo restored is not counted: its copies, which Undo leaves, repeat the
-  // old place's.
-  const persons = records && records.filter(personScopeActive);
+  // who reads a kind from their own namespace counted there and not in the old place too. The people are exactly those
+  // whose own places the next Finish's copies merge into (migrateP2PersonMerged, N=30): every active record, whether or
+  // not Finish is applied now (M8), and while undone the adopted person's restored one too. Its own place keeps what
+  // they wrote there while Finish was applied, and the next Finish merges the old place over it and keeps that.
+  const persons = records && migrateP2PersonMerged(records);
   // While person-adopt is not applied this is the snapshot Finish compares, so a copied kind is counted as the next
   // Finish will leave it (N=27): its copies merge key by key over the person's own place and keep the rest, so the
   // keys are the old place's and their own together, each once. Their own place alone said "5 saved preferences
