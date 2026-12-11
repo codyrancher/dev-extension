@@ -1,1 +1,1 @@
-0.3.911	19c4e946b44b0aed	A workspace that is already running no longer waits for its new image before a review or fix starts in it; it moves to the new image later, once that image is on its node.
+0.3.914	19c4e946b44b0aed	Each person gets their own agent and sign-in after one step in Settings → About; Conversation now shows stage actions at the bottom, and mobile sign-in and timer glitches are fixed.

@@ -9,6 +9,16 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.914",
+    "date": "2026-12-11",
+    "summary": "Each person gets their own agent and sign-in after one step in Settings → About; Conversation now shows stage actions at the bottom, and mobile sign-in and timer glitches are fixed."
+  },
+  {
+    "version": "0.3.913",
+    "date": "2026-12-11",
+    "summary": "Removes the old shared-storage fallbacks now that each person's work is in their own space; going back to an earlier version is no longer offered."
+  },
+  {
     "version": "0.3.911",
     "date": "2026-12-11",
     "summary": "A workspace that is already running no longer waits for its new image before a review or fix starts in it; it moves to the new image later, once that image is on its node."
@@ -147,16 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.881",
     "date": "2026-12-03",
     "summary": "Installing from GitHub works on Rancher v2.16, with the repository added as a Helm index, and idle Antigravity conversations are rested like Claude ones."
-  },
-  {
-    "version": "0.3.879",
-    "date": "2026-12-01",
-    "summary": "The agent drawer closes on a phone, Next up describes each button truthfully, and the menu and Tools explain themselves."
-  },
-  {
-    "version": "0.3.878",
-    "date": "2026-12-01",
-    "summary": "A smoother first run: My Work fills in sooner, sign-in links stay put, notes and the app builder explain themselves, and the setup screens are clearer."
   }
 ];
 

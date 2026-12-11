@@ -8,6 +8,8 @@
 # Ship adds the new version's line at the top. Then `node scripts/gen-release-notes.mjs` (the tests run --check, and a
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
+0.3.914 2026-12-11 Each person gets their own agent and sign-in after one step in Settings → About; Conversation now shows stage actions at the bottom, and mobile sign-in and timer glitches are fixed.
+0.3.913 2026-12-11 Removes the old shared-storage fallbacks now that each person's work is in their own space; going back to an earlier version is no longer offered.
 0.3.911 2026-12-11 A workspace that is already running no longer waits for its new image before a review or fix starts in it; it moves to the new image later, once that image is on its node.
 0.3.910 2026-12-11 Releases publish again: the release Job carries its own short proof for git, and a new workspace on a private repository gets its first checkout.
 0.3.909 2026-12-11 Finishing the update no longer warns that counts differ when it carries on after stopping partway, and still warns when a copy is really missing.

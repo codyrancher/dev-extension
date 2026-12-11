@@ -151,19 +151,19 @@ test('nextup-workspace-modal.md §3: a section\'s focus, a discussion\'s convers
 
 test('conversation-unread.md: unread until clicked, a question until answered, marks by conversation, on a visit only', async() => {
   const { conversationUnread, unreadByWorkspace, conversationReadAt } = await import('../conversation-unread.mjs');
+  const now = Date.parse('2026-11-27T16:00:00Z');
   const row = {
     id: 'c1', workspace: 'ws', title: 'Discuss comment #9', state: 'idle', event: 'Stop', changedAt: '2026-11-27T15:00:00Z',
   };
 
-  assert.equal(conversationUnread(row, {}), 'results', 'the agent spoke last and it was never read');
-  assert.equal(conversationUnread(row, { 'conv:c1': { seenAt: '2026-11-27T15:00:00Z' } }), '', 'read as of that turn');
-  assert.equal(conversationUnread({ ...row, changedAt: '2026-11-27T16:00:00Z' }, { 'conv:c1': { seenAt: '2026-11-27T15:00:00Z' } }), 'results', 'a new turn: unread again');
-  assert.equal(conversationUnread({ ...row, state: 'input' }, { 'conv:c1': { seenAt: '2099-01-01T00:00:00Z' } }), 'question', 'a question stays until answered');
-  assert.equal(conversationUnread({ ...row, state: 'working' }, {}), '');
-  assert.equal(conversationUnread({ ...row, event: 'SessionStart' }, {}), '', 'a session that only started has said nothing');
+  assert.equal(conversationUnread(row, {}, 0, now), 'results', 'the agent spoke last and it was never read');
+  assert.equal(conversationUnread(row, { 'conv:c1': { seenAt: '2026-11-27T15:00:00Z' } }, 0, now), '', 'read as of that turn');
+  assert.equal(conversationUnread({ ...row, changedAt: '2026-11-27T16:00:00Z' }, { 'conv:c1': { seenAt: '2026-11-27T15:00:00Z' } }, 0, now), 'results', 'a new turn: unread again');
+  assert.equal(conversationUnread({ ...row, state: 'input' }, { 'conv:c1': { seenAt: '2099-01-01T00:00:00Z' } }, 0, now), 'question', 'a question stays until answered');
+  assert.equal(conversationUnread({ ...row, state: 'working' }, {}, 0, now), '');
+  assert.equal(conversationUnread({ ...row, event: 'SessionStart' }, {}, 0, now), '', 'a session that only started has said nothing');
   // The baseline is for plain tabs only; a discussion the person started is unread until clicked, 14 days back.
   const since = Date.parse('2026-11-27T15:17:00Z');
-  const now = Date.parse('2026-11-27T16:00:00Z');
   const tab = {
     id: 'p-lte-pr-1_pr-1-review-1', state: 'idle', event: 'Notification', changedAt: '2026-11-27T02:00:00Z',
   };
@@ -179,7 +179,7 @@ test('conversation-unread.md: unread until clicked, a question until answered, m
   assert.equal(conversationUnread(anchored, { 'conv:p-issue-18062_rc-button-split-rc-button-split-vue-l23-2': { seenAt: '2026-11-27T02:11:20Z' } }, since, now), '', 'clicked: read');
   assert.equal(conversationReadAt({ 'conv:c1': { seenAt: 'x' } }, 'c1'), 'x');
   const { discussionKey } = await import('../workspace-link.mjs');
-  const by = unreadByWorkspace([row, { ...row, id: 'c2', state: 'input', title: 'Fix #1' }, { ...row, id: 'c3', workspace: '' }], {}, 0, discussionKey);
+  const by = unreadByWorkspace([row, { ...row, id: 'c2', state: 'input', title: 'Fix #1' }, { ...row, id: 'c3', workspace: '' }], {}, 0, discussionKey, now);
 
   assert.deepEqual(Object.keys(by), ['ws']);
   assert.deepEqual(by.ws.first, {
