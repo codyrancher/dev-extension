@@ -28,6 +28,7 @@
 //   users()          Rancher's users (`{ items }`)
 //   review(spec)     a SubjectAccessReview's status
 //   instances()      the AppInstances (`{ items }`), for their owner labels
+//   apps()           Apps Plus's Apps (`{ items }`), for which AppInstances are workspaces (the Workspaces tile)
 //   namespace        where the stores and preference documents are, dev-system
 //   secretOwner      DEV_SECRET_OWNER, '' when unset
 //   nothing()        whether there is nothing to adopt (server.mjs's rule for GET /me's `finish`)
@@ -69,6 +70,26 @@ export async function migrateP2PersonRecords(k8s) {
   ]);
 
   return { records: personRecordsFrom(configMaps?.items || [], namespaces?.items || []), namespaces: new Set((namespaces?.items || []).map((ns) => ns?.metadata?.name)) };
+}
+
+/**
+ * What makes an App a workspace's, as the page reads it (apps.ts appFrom): the label `dev.rancher.io/kind: workspace`
+ * (config/constants.ts APP_KIND_LABEL, APP_KIND_WORKSPACE), or a name the workspace App went by
+ * (LEGACY_WORKSPACE_APPS). This file cannot import the page's TypeScript, so a test holds these to it.
+ */
+export const MIGRATE_P2_PERSON_WORKSPACE_APPS = { label: 'dev.rancher.io/kind', value: 'workspace', legacy: ['rancher-workspace'] };
+
+/**
+ * Whether an AppInstance is a row of the Workspaces page (workspace-inventory.mjs isWorkspaceRow over the page's
+ * Apps): its App is a workspace App, a name one went by, or gone. A dashboard preview or a share is not. `apps` is Apps
+ * Plus's list of Apps.
+ */
+export function migrateP2PersonWorkspaceRow(instance, apps) {
+  const { label, value, legacy } = MIGRATE_P2_PERSON_WORKSPACE_APPS;
+  const name = String(instance?.spec?.app || '');
+  const app = (apps?.items || []).find((a) => a?.metadata?.name === name);
+
+  return legacy.includes(name) || !app || app.metadata?.labels?.[label] === value || legacy.includes(String(app.metadata?.name || ''));
 }
 
 /** The user person-adopt made active, or ''. */
@@ -177,15 +198,22 @@ async function migrateP2PersonAdopts(deps, { userId, users, instances }) {
   const maybe = (load) => Promise.resolve().then(load).catch(() => null);
   // `true` for what goes to whoever is adopted; else whether the owner it keeps or gets is this person.
   const theirs = (named) => (named ? !!userId && personIdOf(named, users) === userId : true);
-  const owners = await maybe(() => deps.owners?.());
+  const [owners, apps] = await Promise.all([maybe(() => deps.owners?.()), maybe(() => deps.apps?.())]);
   const counts = { notes: await maybe(() => deps.legacyNotes?.()) };
-  const workspaces = (instances?.items || []).filter((i) => {
+  // The rows the Workspaces page lists (design review R2-F1): a preview or a share beside a workspace carries its
+  // workspace label too, and is not one. Without the Apps nothing is said, rather than a number the page won't show.
+  const workspaces = apps && (instances?.items || []).filter((i) => {
     const name = String(i?.metadata?.name || '');
 
-    return name && i.metadata.labels?.['dev.rancher.io/workspace'] === name && !MIGRATE_P2_OWNERS_CLUSTER_WIDE.includes(name);
+    return name && i.metadata.labels?.['dev.rancher.io/workspace'] === name && !MIGRATE_P2_OWNERS_CLUSTER_WIDE.includes(name) && migrateP2PersonWorkspaceRow(i, apps);
   });
 
-  counts.workspaces = workspaces.filter((i) => theirs(String(i.metadata.labels?.['dev.rancher.io/owner'] || ''))).length;
+  // A's own, by any name of theirs. One with no owner is every person's to see, so it is nobody's to take over (R2-F1).
+  counts.workspaces = workspaces && workspaces.filter((i) => {
+    const owner = String(i.metadata.labels?.['dev.rancher.io/owner'] || '');
+
+    return !!owner && theirs(owner);
+  }).length;
   for (const kind of (owners?.kinds || []).filter((k) => MIGRATE_P2_PERSON_TILES.includes(k.kind))) {
     const records = await maybe(() => kind.list());
 

@@ -49,4 +49,8 @@
 // A's N=30 fix (same handoff), measured the same way over 7ccf461efc with only server.mjs and migrate-p2-person.mjs
 // changed: +407. /system/counts takes its people from migrateP2PersonMerged, the records the next Finish's copies merge
 // into (the adopted person's restored record while undone), which person-adopt's offer shares.
-export default { devApi: 40_575, aggregator: 0, extApi: 0 };
+//
+// A's R2-F1 fix (same handoff), measured the same way over 7a15581999 with only server.mjs and migrate-p2-person.mjs
+// changed: +737. The Workspaces tile counts the Workspaces page's rows (migrateP2PersonWorkspaceRow, the App's kind
+// label or an old name, MIGRATE_P2_PERSON_WORKSPACE_APPS) owned by the adopted person, and person-adopt reads the Apps.
+export default { devApi: 41_312, aggregator: 0, extApi: 0 };

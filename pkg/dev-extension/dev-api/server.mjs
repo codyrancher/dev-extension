@@ -12313,6 +12313,8 @@ const migrationsP2 = [
         method: 'POST', body: JSON.stringify({ apiVersion: 'authorization.k8s.io/v1', kind: 'SubjectAccessReview', spec }),
       })).status,
       instances:   () => k8s(INSTANCES),
+      // Apps Plus's Apps: which AppInstances are workspaces, as the Workspaces page tells them (R2-F1).
+      apps:        () => k8s(APPS),
       namespace:   NAMESPACE,
       secretOwner: process.env.DEV_SECRET_OWNER || '',
       nothing:     () => meNothingHeld.get(),

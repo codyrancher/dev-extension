@@ -8,7 +8,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 
-import { MIGRATE_P2_PERSON, MIGRATE_P2_PERSON_HINT_ADMINS, migrateP2PersonLiveNotes } from '../dev-api/migrate-p2-person.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  MIGRATE_P2_PERSON, MIGRATE_P2_PERSON_HINT_ADMINS, MIGRATE_P2_PERSON_WORKSPACE_APPS, migrateP2PersonLiveNotes, migrateP2PersonWorkspaceRow,
+} from '../dev-api/migrate-p2-person.mjs';
+import { isWorkspaceRow } from '../workspace-inventory.mjs';
 import { strataCreateNote, strataDeleteNote, strataInit } from '../dev-api/strata-store.mjs';
 import { migrateP2OwnersWant } from '../dev-api/migrate-p2-owners.mjs';
 import { personRecordLegacyPlaces, personRecordParse, PERSON_RECORD_PARTS } from '../dev-api/person-record.mjs';
@@ -33,6 +39,7 @@ const recordOf = (api, id) => personRecordParse(api.get(`/api/v1/namespaces/dev-
  */
 function site({
   stores = [], admins = [A, C, D, 'u-b4qkhsnliz'], secretOwner = '', nothing = false, by = '', legacyNotes = null, owners = null, instances = [], counts = null,
+  apps = [],
 } = {}) {
   const api = apiserver();
   const sar = reviews(admins);
@@ -47,6 +54,7 @@ function site({
     users:     async() => ({ items: USERS }),
     review:    sar.review,
     instances:   async() => ({ items: instances }),
+    apps:        async() => ({ items: apps }),
     namespace:   'dev-system',
     secretOwner,
     nothing:     async() => nothing,
@@ -270,8 +278,8 @@ test('N=24: the tiles count only what the person takes over, never another perso
 
   assert.equal(adoptOf(planned.report).userId, A);
   assert.deepEqual(entry.count, {
-    notes: 18, workspaces: 2, conversations: 4, automations: 2,
-  }, 'the old notes; lte-a and the unowned lte-old; two drawer rows, lte-a\'s and A\'s own; the unowned and A\'s automation');
+    notes: 18, workspaces: 1, conversations: 4, automations: 2,
+  }, 'the old notes; lte-a, and not the unowned lte-old, which every person sees (R2-F1); two drawer rows, lte-a\'s and A\'s own; the unowned and A\'s automation');
   // Adopting A wrote only A's record and home: nothing of C's or D's.
   assert.ok(s.api.writes.every((w) => !w.includes(`dev-u-${ D }`) && !w.includes(`dev-u-${ C }`) && !w.includes('dev-agent-')), JSON.stringify(s.api.writes));
   // And the owners migration keeps C's script and D's row theirs.
@@ -286,8 +294,8 @@ test('N=24: the tiles count only what the person takes over, never another perso
 
   assert.equal(adoptOf(report).userId, '');
   assert.deepEqual(MIGRATE_P2_PERSON.count(report), {
-    notes: 18, workspaces: 1, conversations: 2, automations: 1,
-  });
+    notes: 18, conversations: 2, automations: 1,
+  }, 'no workspace: lte-a is A\'s, who is not picked yet, and lte-old is nobody\'s');
 });
 
 test('N=25: the notes tile counts the old place\'s live notes, as its person lists them, not the deleted rows', () => {
@@ -395,4 +403,65 @@ test('the label is the registry\'s, and the module has every call the runner and
     assert.equal(typeof MIGRATE_P2_PERSON[call], 'function', call);
   }
   assert.doesNotMatch(MIGRATE_P2_PERSON.label, /migration|phase|ConfigMap|namespace|secret store|hash/i);
+});
+
+test('R2-F1: the Workspaces tile counts the rows the Workspaces page lists, A\'s own, and never a preview, a share or an unowned row', async() => {
+  const app = (name, kind = '') => ({ metadata: { name, labels: kind ? { 'dev.rancher.io/kind': kind } : {} } });
+  const on = (instance, appName) => ({ ...instance, spec: { app: appName } });
+  const apps = [app('lte-workspace', 'workspace'), app('dashboard-preview'), app('storybook-share'), app('rancher-share')];
+  const mine = personIdCanonical(A);
+  const s = site({
+    stores:    [A],
+    owners:    ownersOf({}),
+    apps,
+    instances: [
+      on(workspace('lte-mu-a-ws1', mine), 'lte-workspace'),
+      // Beside it, carrying its own name as its workspace label as both do: a dashboard preview and a Storybook share.
+      on(workspace('preview-lte-mu-a-ws1', mine), 'dashboard-preview'),
+      on(workspace('storybook-lte-mu-a-ws1', mine), 'storybook-share'),
+      // A tree left on disk with no owner and no App: every person sees it, so it is not A's to take over.
+      workspace('lte-mu-nobody'),
+    ],
+  });
+  const { planned, entry } = await s.finish('person-adopt');
+
+  assert.equal(adoptOf(planned.report).userId, A);
+  assert.equal(entry.count.workspaces, 1, JSON.stringify(entry.count));
+  assert.equal(planned.report.adopts.workspaces, 1, 'the done line repeats the same number');
+  // An App gone, or the name the workspace App went by, is still a workspace, as on the page.
+  const legacy = site({ stores: [A], owners: ownersOf({}), apps, instances: [on(workspace('lte-old-app', mine), 'rancher-workspace'), on(workspace('lte-gone-app', mine), 'removed-app')] });
+
+  assert.equal((await legacy.finish('person-adopt')).entry.count.workspaces, 2);
+  // Mutation: drop the App check (migrateP2PersonWorkspaceRow) - 3 here.
+});
+
+test('R2-F1: the Workspaces tile\'s rule is the page\'s: the same answer as isWorkspaceRow, and the same App label and old names', () => {
+  const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const constants = fs.readFileSync(path.join(PKG, 'config', 'constants.ts'), 'utf8');
+  const quoted = (name) => {
+    const m = new RegExp(`^export const ${ name } = (.+);$`, 'm').exec(constants);
+
+    assert.ok(m, `config/constants.ts has no ${ name }`);
+
+    return JSON.parse(m[1].replace(/'/g, '"'));
+  };
+
+  assert.deepEqual(MIGRATE_P2_PERSON_WORKSPACE_APPS, {
+    label: quoted('APP_KIND_LABEL'), value: quoted('APP_KIND_WORKSPACE'), legacy: quoted('LEGACY_WORKSPACE_APPS'),
+  });
+  // apps.ts appFrom's `workspace`, and isWorkspaceRow over it, against this file's rule, App by App.
+  const models = [
+    { metadata: { name: 'lte-workspace', labels: { 'dev.rancher.io/kind': 'workspace' } } },
+    { metadata: { name: 'dashboard-preview', labels: {} } },
+    { metadata: { name: 'rancher-workspace', labels: {} } },
+    { metadata: { name: 'other-kind', labels: { 'dev.rancher.io/kind': 'tool' } } },
+  ];
+  const page = new Map(models.map((m) => [m.metadata.name, {
+    id: m.metadata.name, workspace: m.metadata.labels['dev.rancher.io/kind'] === quoted('APP_KIND_WORKSPACE') || quoted('LEGACY_WORKSPACE_APPS').includes(m.metadata.name),
+  }]));
+
+  for (const appName of ['lte-workspace', 'dashboard-preview', 'rancher-workspace', 'other-kind', 'gone', '']) {
+    assert.equal(migrateP2PersonWorkspaceRow({ spec: { app: appName } }, { items: models }), isWorkspaceRow({ app: appName }, page, quoted('LEGACY_WORKSPACE_APPS')), appName);
+  }
+  assert.match(fs.readFileSync(path.join(PKG, 'apps.ts'), 'utf8'), /workspace: {3}model\.metadata\?\.labels\?\.\[APP_KIND_LABEL\] === APP_KIND_WORKSPACE \|\| LEGACY_WORKSPACE_APPS\.includes\(model\.metadata\?\.name\),/);
 });
