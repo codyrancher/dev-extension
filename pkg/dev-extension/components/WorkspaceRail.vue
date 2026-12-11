@@ -11,6 +11,13 @@ import Tab from '@shell/components/Tabbed/Tab';
 import ConversationTabbed from './tabbed/ConversationTabbed.vue';
 import ConversationTab from './tabbed/ConversationTab.vue';
 import StudioTerminal from './StudioTerminal.vue';
+import AgentStateBody from './agent/AgentStateBody.vue';
+import {
+  agentNow, agentPress, agentWake, agentNoteDownstream, readAgent,
+} from '../agent-now';
+import { agentStartBody, agentStartDownstream } from '../agent-start.mjs';
+import { finishRun } from '../finish-update';
+import { openAgentPanel } from '../overlay';
 import WorkspaceReview from './WorkspaceReview.vue';
 import WorkspacePr from './WorkspacePr.vue';
 import WorkspaceBrowser from './WorkspaceBrowser.vue';
@@ -116,7 +123,9 @@ import { watchGithubItem, githubStore } from '../github-store';
 import JiraTriage from './JiraTriage.vue';
 import AsyncButton from '@shell/components/AsyncButton';
 import { deleteWorkspace } from '../api';
-import { DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE } from '../config/constants';
+import {
+  DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE, WORKSPACE_ROUTE, AGENTS_ROUTE,
+} from '../config/constants';
 // `this.narrow`: on a phone the conversations are a card of buttons and the chat is a sheet,
 // which is not something a media query can express.
 import { NarrowMixin } from '../design/narrow';
