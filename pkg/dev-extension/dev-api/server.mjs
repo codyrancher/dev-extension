@@ -12539,7 +12539,8 @@ async function systemCounts() {
   // keys are the old place's and their own together, each once. Their own place alone said "5 saved preferences
   // before, 10 now" after keys had gone from it, and the old place alone says the same of anything kept there through
   // an Undo (N=15). Their reads are the old place's meanwhile (spec M7, plan 2.2): the PM's rule is for reads, not for
-  // this snapshot.
+  // this snapshot. Whatever their own place holds counts, whether or not `moved` still names the kind: an Undo's
+  // restore takes it out of `moved` and leaves the copy, which the next Finish merges into again (N=28).
   const undone = !!records && !personScopeAdopted(records);
   const ownerOf = (labels, fallback) => {
     const named = String(labels?.['dev.rancher.io/owner'] || fallback || '');
@@ -12570,18 +12571,34 @@ async function systemCounts() {
     return total(lists.map((runs) => (Array.isArray(runs) ? runs.length : 0)));
   };
   const own = (p, rest) => k8s(`/api/v1/namespaces/${ personIdNamespace(p.userId) }/${ rest }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  // Whose own place a kind is counted in: while undone everyone with a record, else those whose record moved it. While
+  // undone a person with no own copy is left to the old place (null).
+  const counted = (kind) => (undone ? persons : moved(kind));
+  const present = (list) => list.filter(Boolean);
   const [newStores, newPrefs, newDefinitions] = await Promise.all([
-    maybe(() => Promise.all(moved('secrets').map(async(p) => ({ owner: p.owner, data: (await own(p, `secrets/${ PERSON_ID_STORE_SECRET }`))?.data || {} })))),
-    maybe(() => Promise.all(moved('prefs').map(async(p) => ({ owner: p.owner, data: prefsWriteStored(await own(p, 'configmaps/prefs')) })))),
-    maybe(() => Promise.all(moved('automations').map(async(p) => {
+    maybe(() => Promise.all(counted('secrets').map(async(p) => {
+      const held = await own(p, `secrets/${ PERSON_ID_STORE_SECRET }`);
+
+      return undone && !held ? null : { owner: p.owner, data: held?.data || {} };
+    })).then(present)),
+    maybe(() => Promise.all(counted('prefs').map(async(p) => {
+      const held = await own(p, 'configmaps/prefs');
+
+      return undone && !held ? null : { owner: p.owner, data: prefsWriteStored(held) };
+    })).then(present)),
+    maybe(() => Promise.all(counted('automations').map(async(p) => {
       const names = ((await own(p, 'configmaps'))?.items || []).map((c) => String(c.metadata?.name || '')).filter((name) => name.startsWith('automation-'));
+
+      if (undone && !names.length) {
+        return null;
+      }
       // While undone, their old definitions too, by the name each copy takes (migrate-p2-automations.mjs's
       // migrateP2AutomationsName): one there already is the same automation.
       const old = !undone || !definitions ? [] : definitions.filter((c) => ownerOf(c.metadata?.labels, '') === p.owner)
         .map((c) => migrateP2AutomationsTarget(String(c.metadata?.labels?.['dev.rancher.io/agent'] || String(c.metadata?.name || '').replace(/^dev-agent-/, '')))).filter(Boolean);
 
       return { owner: p.owner, data: new Set([...names, ...old]).size };
-    }))),
+    })).then(present)),
   ]);
   const byOwner = (list) => Object.entries(list.reduce((sum, owner) => ({ ...sum, [owner]: (sum[owner] || 0) + 1 }), {})).map(([owner, data]) => ({ owner, data }));
   // A store's or preference document's keys by owner: each moved person's own, with the old place's under them while

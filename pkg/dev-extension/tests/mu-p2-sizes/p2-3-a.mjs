@@ -41,4 +41,8 @@
 // A's N=27 fix (same handoff), measured the same way over e28ce81d8a with only server.mjs changed: +715. While Finish
 // is undone, /system/counts counts a moved person's store keys, preference fields and automations as the next Finish
 // leaves them, the old place's and their own together, each once.
-export default { devApi: 39_410, aggregator: 0, extApi: 0 };
+//
+// A's N=28 fix (same handoff), measured the same way over 49e9fb4990 with only server.mjs changed: +758. While undone,
+// what a person's own place holds counts whether or not their record still names the kind in `moved`, since an Undo's
+// restore takes it out and leaves the copy; someone with no copy is counted in the old place alone.
+export default { devApi: 40_168, aggregator: 0, extApi: 0 };
