@@ -9,7 +9,7 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
-    "version": "0.3.905",
+    "version": "0.3.906",
     "date": "2026-12-11",
     "summary": "A pull request's Conversation has Needs you, Yours and All views; each thread says whose it is, and Yours shows only your threads with something new since your review."
   },

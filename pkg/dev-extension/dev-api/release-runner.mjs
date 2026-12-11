@@ -424,12 +424,13 @@ export const RELEASE_RUNNER_BUILD = [
   'fi',
   // The workspace image the image Job published (WORKSPACE_IMAGE_REF, by digest), written into the sha's
   // workspace-image.mjs after its tests and before the build, so the release names it. A source from before that
-  // line existed names none, and says so.
+  // line existed names none, and says so. Its own variable, IL: L is the logs folder the build below writes into, and
+  // reusing it sent the build's log to a path made of this line (0.3.904 and 0.3.905 published nothing).
   'if [ -n "${WORKSPACE_IMAGE_REF:-}" ]; then',
-  `  F="pkg/$PKG/workspace-image.mjs"; L="export const ${ RELEASE_RUNNER_IMAGE_CONSTANT } = "`,
-  '  if grep -q "^$L\'[^\']*\';\\$" "$F" 2>/dev/null; then',
-  '    sed -i "s#^$L\'[^\']*\';\\$#$L\'$WORKSPACE_IMAGE_REF\';#" "$F"',
-  '    grep -qxF "$L\'$WORKSPACE_IMAGE_REF\';" "$F" || fail "$F does not name $WORKSPACE_IMAGE_REF after it was written"',
+  `  F="pkg/$PKG/workspace-image.mjs"; IL="export const ${ RELEASE_RUNNER_IMAGE_CONSTANT } = "`,
+  '  if grep -q "^$IL\'[^\']*\';\\$" "$F" 2>/dev/null; then',
+  '    sed -i "s#^$IL\'[^\']*\';\\$#$IL\'$WORKSPACE_IMAGE_REF\';#" "$F"',
+  '    grep -qxF "$IL\'$WORKSPACE_IMAGE_REF\';" "$F" || fail "$F does not name $WORKSPACE_IMAGE_REF after it was written"',
   '    say "image: this release names $WORKSPACE_IMAGE_REF"',
   '  else',
   '    say "image: $F has no line for the released image, so this release names none ($WORKSPACE_IMAGE_REF is published)"',
