@@ -287,12 +287,17 @@ export default {
     NEW_CONVERSATION_CHOICES: () => NEW_CONVERSATION_CHOICES,
 
     /**
-     * Whether to show any of this at all.
-     *
-     * Rancher's own definition, read from what the user's schemas say they may PUT rather than
-     * from a global role name we would have to keep in step with Rancher's. See the note in
-     * agent-overlay.ts for why the gate is here as well as on the key handler.
+     * Whether to show any of this at all: GET /me answered a record, as overlay.ts asks before it builds the panel
+     * (multi-user phase 3, design review 5.1). Everyone with a record has an agent of their own, in their own pod and
+     * acting as their own account, Workbench's user role included; until phase 3 this was administrators only, which
+     * left that person's drawer empty and their agent never started (D's N=43). Here as well as on the chord, because
+     * Ask, the bell and the pages open the panel without asking.
      */
+    mayOpen() {
+      return !!this.meNow.record?.owner;
+    },
+
+    /** A Rancher administrator (the shell's own test): only for the start line's quote of the pod's own words. */
     admin() {
       return isAdminUser(this.$store.getters);
     },
@@ -572,8 +577,21 @@ export default {
       this.tokenTimer = setInterval(look, 5 * 60_000);
     },
 
+    /** Opened before this page read GET /me (Ask, a page's link): asked now, and opened if it answers a record. */
+    openOnRecord(open, { restored = false } = {}) {
+      if (open && !this.meNow.known) {
+        readMe().catch(() => undefined).then(() => {
+          if (this.mayOpen) {
+            this.setOpen(open, { restored });
+          }
+        });
+      }
+    },
+
     setOpen(open, { restored = false } = {}) {
-      if (!this.admin) {
+      if (!this.mayOpen) {
+        this.openOnRecord(open, { restored });
+
         return;
       }
       const wasOpen = this.open;
@@ -1380,12 +1398,11 @@ export default {
 
 <template>
   <!--
-    The admin check again, and not only on the key handler. A non-admin who reached this some
-    other way gets nothing rendered rather than a terminal that would open into a cluster-admin
-    ServiceAccount. See agent-overlay.ts for what this gate is and is not.
+    The record check again, and not only on the chord (mayOpen): someone GET /me answers no record who
+    reached this some other way gets nothing rendered. See overlay.ts for what this gate is.
   -->
   <DockPanel
-    v-if="open && admin"
+    v-if="open && mayOpen"
     :placement="placement"
     :size="placement === 'bottom' ? geometry.height : geometry.width"
     :dragging="!!drag"

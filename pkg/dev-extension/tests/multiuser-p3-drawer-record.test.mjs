@@ -1,0 +1,157 @@
+// D's N=43 (multi-user phase 3, review 5.1): the drawer is for everyone GET /me answers a record, Workbench's user role
+// included. overlay.ts built the panel for a record (P3.11), but AgentPanel.vue still drew only for a Rancher
+// administrator: a non-administrator's drawer held `<!---->`, agentWake never ran and their pod never started.
+//
+// Run here as the page runs it: AgentPanel.vue's own script, its imports stubbed, on a small stand-in for the instance
+// (its data, its computed values as getters, its methods), and me-record.mjs as it is.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import * as meRecord from '../me-record.mjs';
+
+const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
+const panelVue = read('components/AgentPanel.vue');
+const script = /<script>\n([\s\S]*?)\n<\/script>/.exec(panelVue)[1];
+const template = panelVue.slice(panelVue.indexOf('<template>'));
+
+/** Any import nobody stubbed: each name a function answering a settled promise, or a component. */
+const loose = new Proxy({}, { get: (target, name) => (name === 'default' ? {} : () => Promise.resolve()) });
+let loads = 0;
+
+/** AgentPanel.vue's options, each import taken from `stubs` by the path it names, or `loose`. */
+async function panelOptions(stubs) {
+  const js = script
+    .replace(/^import '[^']+';[^\n]*$/gm, '')
+    .replace(/^import\s*\{([^}]*)\}\s*from\s*'([^']+)';[^\n]*$/gm, (whole, names, from) => `const {${ names.replace(/\s+as\s+/g, ': ') }} = globalThis.__panelStub(${ JSON.stringify(from) });`)
+    .replace(/^import\s+(\w+)\s+from\s*'([^']+)';[^\n]*$/gm, (whole, name, from) => `const ${ name } = globalThis.__panelStub(${ JSON.stringify(from) }).default;`);
+
+  assert.doesNotMatch(js, /^import\b/m, 'every import is given');
+  globalThis.__panelStub = (from) => stubs[from] || loose;
+  loads++;
+
+  return (await import(`data:text/javascript;base64,${ Buffer.from(`${ js }\n// load ${ loads }\n`).toString('base64') }`)).default;
+}
+
+/** One instance: data, computed values as getters, methods bound; `$store` answers the shell's admin test. */
+function instanceOf(options) {
+  const vm = {
+    $store: { getters: {} }, $refs: {}, $emit: () => {}, $nextTick: (fn) => Promise.resolve().then(fn),
+  };
+
+  Object.assign(vm, options.data.call(vm));
+  for (const [name, fn] of Object.entries(options.computed || {})) {
+    Object.defineProperty(vm, name, { get: () => (typeof fn === 'function' ? fn : fn.get).call(vm), configurable: true });
+  }
+  for (const [name, fn] of Object.entries(options.methods || {})) {
+    vm[name] = fn.bind(vm);
+  }
+  // What opening does beyond the gate and the agent's start, which this test is not about.
+  for (const name of ['remember', 'followSignin', 'refresh', 'startPolling', 'stopPolling', 'watchToken']) {
+    vm[name] = () => Promise.resolve();
+  }
+
+  return vm;
+}
+
+const RECORD = {
+  owner: 'local---u-g2f2f', userId: 'u-g2f2f', name: 'Workbench user', agentPod: 'dev-u-u-g2f2f/agent', adopted: false, moved: [],
+};
+
+/**
+ * A page for someone: `record` what GET /me answers (null: none), `known` whether this page has read it yet, `admin`
+ * the shell's isAdminUser. Answers the panel and what it asked of the agent.
+ */
+async function page({ record, known = true, admin = false }) {
+  const woken = [];
+  const meNow = { record: known ? record : null, known, finish: '' };
+  const options = await panelOptions({
+    '@shell/store/type-map': { isAdminUser: () => admin },
+    '../api':                {
+      meNow,
+      readMe: async() => {
+        meNow.record = record;
+        meNow.known = true;
+
+        return record;
+      },
+    },
+    '../me-record.mjs':      meRecord,
+    '../install-state':      { installState: { noAccess: false } },
+    '../agent-now':          {
+      agentNow: {
+        agent: null, known: false, preview: '', pressing: '', pressed: '', downstream: {}, now: 0,
+      },
+      agentWake: async() => {
+        woken.push('wake');
+      },
+      readAgent:  async() => null,
+      agentPress: async() => undefined,
+    },
+    '../drawer':             {
+      readDrawerState: () => ({ open: false }), writeDrawerState: () => {}, drawerLive: { open: false }, arrange: (list) => list, PLACEMENTS: ['right'], DEFAULT_PLACEMENT: 'right', MIN_SIZE: 200, VIEWPORT_MARGIN: 0,
+    },
+    '../agent-signin.mjs':   { SIGNIN_DRAWER: {}, signinNeeded: () => false },
+    '../tab-order.mjs':      { readTabOrder: () => [], writeTabOrder: () => {}, orderedBy: (list) => list },
+    '../conversation-head':  { CONVERSATION_HEAD: 'head', createConversationHead: () => ({}) },
+    '../drawer-prompts':     { panelPrompts: async() => [] },
+  });
+
+  return { panel: instanceOf(options), woken };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test('N=43: someone with a record who is not an administrator gets the drawer, and their agent is woken', async() => {
+  const { panel, woken } = await page({ record: RECORD, admin: false });
+
+  assert.equal(panel.mayOpen, true);
+  panel.setOpen(true);
+  assert.equal(panel.open, true, 'opened');
+  assert.equal(panel.whose.state, 'own');
+  assert.deepEqual(woken, ['wake'], 'agentWake ran: a stopped pod is started');
+  // The root draws for exactly that: open, and the record.
+  assert.match(template, /<DockPanel\n\s+v-if="open && mayOpen"/);
+  assert.doesNotMatch(template, /v-if="open && admin"/);
+});
+
+test('N=43: opened before the page read GET /me (Ask, a page\'s link), it asks, and opens for a record', async() => {
+  const { panel, woken } = await page({ record: RECORD, known: false });
+
+  panel.setOpen(true);
+  assert.equal(panel.open, false, 'not before GET /me answered');
+  await settle();
+  assert.equal(panel.open, true);
+  assert.deepEqual(woken, ['wake']);
+});
+
+test('N=43: someone GET /me answers no record gets nothing, administrator or not, and no agent is woken', async() => {
+  for (const [admin, known] of [[false, true], [true, true], [false, false], [true, false]]) {
+    const { panel, woken } = await page({ record: null, admin, known });
+
+    panel.setOpen(true);
+    await settle();
+    assert.equal(panel.open, false, JSON.stringify({ admin, known }));
+    assert.equal(panel.mayOpen, false);
+    assert.deepEqual(woken, []);
+    // Nor through a toggle or the Assistant.
+    panel.toggle();
+    panel.showAssistant?.('');
+    await settle();
+    assert.equal(panel.open, false);
+  }
+});
+
+test('N=43: the start line\'s quote of the pod\'s own words stays an administrator\'s, and Suggested work follows the record', () => {
+  assert.match(script, /agentStartView\(this\.agentNow\.agent, \{ now: this\.agentNow\.now, admin: this\.admin, pressed: this\.agentNow\.pressed \}\)/);
+  assert.match(script, /admin\(\) \{\n\s+return isAdminUser\(this\.\$store\.getters\);\n\s+\},/);
+  assert.equal((script.match(/this\.admin\b/g) || []).length, 1, 'the quote is its only use');
+  const frame = read('components/home/HomeFrame.vue');
+
+  assert.match(frame, /suggests\(\) \{\n\s+return this\.widget\.type === 'next-up' && !!meNow\.record\?\.owner;\n\s+\},/);
+  assert.doesNotMatch(frame, /isAdminUser/);
+  assert.match(read('overlay.ts'), /recordKnown = !!me\?\.owner;/, 'the same signal the chord asks');
+});

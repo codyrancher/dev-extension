@@ -2,11 +2,11 @@
 // One widget on My Work: a collapsible section with its count and the widget's own content, which is
 // loaded only when it is open (home/widgets.ts). Whether it starts collapsed is the layout's; opening and
 // closing it here lasts the visit, since the layout is the ConfigMap's to say (home-layout.mjs).
-import { isAdminUser } from '@shell/store/type-map';
 import {
   Box, Section, UiButton, UiIcon, UiText,
 } from '../../ui';
 import { openAssistant } from '../../overlay';
+import { meNow } from '../../api';
 import { WIDGETS } from '../../home/widgets';
 import { WIDGET_TYPES } from '../../home-layout.mjs';
 import { home, serviceState } from '../../home/home-data';
@@ -73,10 +73,10 @@ export default {
   computed: {
     /**
      * The Workbench's Suggested work (the Assistant, spec step 1): the dock open on the Assistant, for anyone the
-     * dock opens for (Rancher's administrators, as its gate says).
+     * dock opens for: whoever GET /me answers a record, as its gate says (AgentPanel.vue mayOpen, D's N=43).
      */
     suggests() {
-      return this.widget.type === 'next-up' && isAdminUser(this.$store.getters);
+      return this.widget.type === 'next-up' && !!meNow.record?.owner;
     },
 
     entry() {

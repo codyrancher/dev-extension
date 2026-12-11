@@ -102,7 +102,7 @@ function isTyping(event: KeyboardEvent): boolean {
   return /^(input|textarea|select)$/i.test(target.tagName) || target.isContentEditable;
 }
 
-/** The panel, made the first time it is wanted so a non-admin never builds one. */
+/** The panel, made the first time it is wanted, so someone GET /me answers no record never builds one. */
 function panelInstance(): any {
   if (panel) {
     return panel;
