@@ -11,11 +11,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrateP1For, migrateP1Counts, migrateP1Effective } from '../dev-api/migrate-p1.mjs';
-import { MIGRATE_P2_COPIED, migrateP2Copied } from '../dev-api/migrate-p2.mjs';
+import { MIGRATE_P2_COPIED, migrateP2Copied, migrateP2Merge } from '../dev-api/migrate-p2.mjs';
 import {
   MIGRATE_P2_DOCS, MIGRATE_P2_DOCS_BY, MIGRATE_P2_DOCS_DEFAULTS, MIGRATE_P2_DOCS_SKILL_KEYS,
 } from '../dev-api/migrate-p2-docs.mjs';
-import { migrateP2AutomationsTarget } from '../dev-api/migrate-p2-automations.mjs';
+import { migrateP2AutomationsTarget, migrateP2AutomationsPlace } from '../dev-api/migrate-p2-automations.mjs';
+import { migrateP2StoreGroup } from '../dev-api/migrate-p2-store.mjs';
 import { migrateP2PersonMerged } from '../dev-api/migrate-p2-person.mjs';
 import { prefsWriteStored } from '../dev-api/prefs-writes.mjs';
 import { personScopeActive, personScopeAdopted } from '../dev-api/person-scope.mjs';
@@ -189,6 +190,9 @@ function world({
     migrateP1Effective,
     migrateP1Counts,
     migrateP2AutomationsTarget,
+    migrateP2AutomationsPlace,
+    migrateP2StoreGroup,
+    migrateP2Merge,
     migrateP2PersonMerged,
     personIdOf,
     personIdNamespace,
@@ -207,7 +211,7 @@ function world({
     migrateP2Copied,
   };
   const code = [
-    slice('migrationAdopted'), slice('migrationCanonical'), slice('personMovedSet'), slice('docsMigrationDocuments'), slice('docsMigrationDeps'),
+    slice('migrationAdopted'), slice('migrationCanonical'), slice('personMovedSet'), slice('docsMigrationPrefsOwner'), slice('docsMigrationDocuments'), slice('docsMigrationDeps'),
     slice('autoReadJson'), slice('systemCounts'),
     'return { docsMigrationDeps, systemCounts };',
   ].join('\n');
@@ -519,4 +523,201 @@ test('N=30: the count reads exactly the own places the next Finish\'s merge read
   }
   // Mutation: count `personScopeActive` records again - `restored` fails. Mutation: merge a removed record too
   // (`|| r.state === 'removed'`) - `removed` fails.
+});
+
+/**
+ * N=31: one site for the snapshot's three copied kinds, built for one person, A, whose things are in the old place,
+ * their own place or both, under the names each migration copies by (`dev-agent-<name>` to `automation-<name>`). C has
+ * a record and one automation of their own. `state` is A's record while Finish is undone: `restored` (A was adopted,
+ * and Undo took the owners migration's labels off A's old definitions, as D found), `active` (A's own record, C the
+ * one adopted), `none` (A has no record, C the one adopted) or `new` (nobody has a record person-adopt wrote, so the
+ * next Finish adopts A into a new one; A's definitions have no owner yet). With no record A has no own place, which a
+ * record is made with (N=30), so there `own` holds nothing of A's and `both` is the old place's. `finish()` is what the
+ * next Finish leaves, by each migration's rule: person-adopt's record made active, the owners migration's label on what
+ * has no owner, and each reached person's copies merged over their own place, key by key, their own kept.
+ */
+function site31({ kind, state, place }) {
+  const nsA = personIdNamespace('u-a');
+  const nsC = personIdNamespace('u-c');
+  const adoptedC = state === 'active' || state === 'none';
+  const objects = new Map([
+    [`/api/v1/namespaces/${ nsA }`, { metadata: { name: nsA, labels: { 'dev.rancher.io/kind': 'person', 'dev.rancher.io/user': 'u-a' } } }],
+    [`/api/v1/namespaces/${ nsC }`, { metadata: { name: nsC, labels: { 'dev.rancher.io/kind': 'person', 'dev.rancher.io/user': 'u-c' } } }],
+    [`/api/v1/namespaces/${ nsC }/configmaps/person`, recordOf('u-c', adoptedC ? { state: 'restored', adoptedBy: 'person-adopt' } : {})],
+    [`/api/v1/namespaces/${ nsC }/configmaps/automation-c-own`, { metadata: { name: 'automation-c-own' } }],
+  ]);
+
+  if (state === 'restored' || state === 'active') {
+    objects.set(`/api/v1/namespaces/${ nsA }/configmaps/person`, recordOf('u-a', state === 'restored' ? { state: 'restored', adoptedBy: 'person-adopt' } : {}));
+  }
+  const old = place !== 'own';
+  const own = place !== 'old' && (state === 'restored' || state === 'active');
+
+  if (kind === 'prefs') {
+    if (old) {
+      objects.set(`/api/v1/namespaces/dev-system/configmaps/dev-prefs-${ A }`, { metadata: { name: `dev-prefs-${ A }`, labels: { 'dev.rancher.io/owner': A } }, data: { 'prefs.json': JSON.stringify({ theme: 'dark', seen: 1 }) } });
+    }
+    if (own) {
+      objects.set(`/api/v1/namespaces/${ nsA }/configmaps/prefs`, { metadata: { name: 'prefs' }, data: { 'prefs.json': JSON.stringify({ theme: 'dark', focus: 'on' }) } });
+    }
+  }
+  if (kind === 'stores') {
+    if (old) {
+      // Under A's canonical name and under A's GitHub principal, which secret-store reads as A's too, by the users.
+      objects.set(`/api/v1/namespaces/dev-system/secrets/dev-secrets-${ A }`, { metadata: { name: `dev-secrets-${ A }`, labels: { 'dev.rancher.io/kind': 'secrets', 'dev.rancher.io/owner': A } }, data: { GH_TOKEN: 'RkFLRS0x', JIRA: 'RkFLRS0y' } });
+      objects.set('/api/v1/namespaces/dev-system/secrets/dev-secrets-github-user---4242', { metadata: { name: 'dev-secrets-github-user---4242', labels: { 'dev.rancher.io/kind': 'secrets' } }, data: { JIRA: 'RkFLRS0y', SLACK: 'RkFLRS0z' } });
+    }
+    if (own) {
+      objects.set(`/api/v1/namespaces/${ nsA }/secrets/${ PERSON_ID_STORE_SECRET }`, { metadata: { name: PERSON_ID_STORE_SECRET }, data: { GH_TOKEN: 'RkFLRS0x', FIGMA: 'RkFLRS00' } });
+    }
+  }
+  if (kind === 'automations') {
+    if (old) {
+      for (const name of ['one', 'two']) {
+        // A's while A was not the one adopted; nobody's once Undo took the owners migration's label off, or before any.
+        const labels = { 'dev.rancher.io/kind': 'agent', ...(state === 'restored' || state === 'new' ? {} : { 'dev.rancher.io/owner': A }) };
+
+        objects.set(`/api/v1/namespaces/dev-system/configmaps/dev-agent-${ name }`, { metadata: { name: `dev-agent-${ name }`, labels } });
+      }
+    }
+    if (own) {
+      for (const name of place === 'both' ? ['one', 'two'] : ['one', 'three']) {
+        objects.set(`/api/v1/namespaces/${ nsA }/configmaps/automation-${ name }`, { metadata: { name: `automation-${ name }` } });
+      }
+    }
+  }
+  const k8s = apiserver(objects);
+  const records = async() => [...objects].filter(([p]) => p.endsWith(`/configmaps/${ PERSON_ID_RECORD }`)).map(([, o]) => personRecordParse(o));
+  const users = { items: [{ metadata: { name: 'u-a' }, principalIds: ['local://u-a', 'github_user://4242'] }, { metadata: { name: 'u-c' }, principalIds: ['local://u-c'] }] };
+  const stubs = {
+    k8s,
+    fs,
+    path,
+    meUsers:                    { get: async() => users },
+    people:                     { scope: () => ({ path: () => '' }) },
+    peopleRecordsNow:           records,
+    NAMESPACE:                  'dev-system',
+    INSTANCES:                  '/instances',
+    LABEL_WORKSPACE:            'dev.rancher.io/workspace',
+    STRATA_DIR:                 NOWHERE,
+    STRATA_STORES:              { '': 'strata.db' },
+    AGENT_ROOT:                 NOWHERE,
+    AUTO_DIR:                   NOWHERE,
+    reviewStore:                () => NOWHERE,
+    conversationDoc:            async() => ({ items: {} }),
+    assistantDoc:               () => ({ messages: [] }),
+    readStoreDoc:               () => null,
+    assistantFile:              (root) => root,
+    secretStores:               { get: async() => ({ items: (await k8s('/api/v1/namespaces/dev-system/secrets')).items }) },
+    prefsWrites:                { read: async(owner) => ({ prefs: prefsWriteStored(objects.get(`/api/v1/namespaces/dev-system/configmaps/dev-prefs-${ owner }`)) }) },
+    countsUnowned:              async() => ({}),
+    migrationHash:              sha,
+    prefsWriteStored,
+    personScopeAdopted,
+    migrateP1Effective,
+    migrateP1Counts,
+    migrateP2AutomationsPlace,
+    migrateP2StoreGroup,
+    migrateP2Merge,
+    migrateP2PersonMerged,
+    personIdOf,
+    personIdNamespace,
+    personIdCanonical,
+    PERSON_ID_STORE_SECRET,
+  };
+  const keys = Object.keys(stubs);
+  // eslint-disable-next-line no-new-func
+  const { systemCounts } = new Function(...keys, [slice('migrationCanonical'), slice('docsMigrationPrefsOwner'), slice('autoReadJson'), slice('systemCounts'), 'return { systemCounts };'].join('\n'))(...keys.map((k) => stubs[k]));
+
+  async function finish() {
+    // person-adopt: the adopted record made active again.
+    const adopted = adoptedC ? 'u-c' : 'u-a';
+    const recordAt = (userId) => `/api/v1/namespaces/${ personIdNamespace(userId) }/configmaps/person`;
+
+    objects.set(recordAt(adopted), recordOf(adopted, { state: 'active', adoptedBy: 'person-adopt' }));
+    const reached = (await records()).filter((r) => r.state === 'active').map((r) => r.userId);
+    // owners: whatever has no owner is the adopted person's.
+    for (const [at, o] of objects) {
+      if (at.startsWith('/api/v1/namespaces/dev-system/configmaps/dev-agent-') && !o.metadata.labels['dev.rancher.io/owner']) {
+        o.metadata.labels['dev.rancher.io/owner'] = personIdCanonical(adopted);
+      }
+    }
+    for (const userId of reached) {
+      const owner = personIdCanonical(userId);
+      const ns = personIdNamespace(userId);
+      const stores = [...objects].filter(([at, o]) => at.startsWith('/api/v1/namespaces/dev-system/secrets/') && personIdOf(o.metadata.labels?.['dev.rancher.io/owner'] || o.metadata.name.replace(/^dev-secrets-/, ''), users) === userId)
+        .sort(([, a], [, b]) => Number(b.metadata.name === `dev-secrets-${ owner }`) - Number(a.metadata.name === `dev-secrets-${ owner }`));
+
+      if (stores.length) {
+        const at = `/api/v1/namespaces/${ ns }/secrets/${ PERSON_ID_STORE_SECRET }`;
+        const merged = stores.reduce((data, [, st]) => ({ ...st.data, ...data }), {});
+
+        objects.set(at, { metadata: { name: PERSON_ID_STORE_SECRET }, data: { ...merged, ...objects.get(at)?.data } });
+      }
+      const prefs = objects.get(`/api/v1/namespaces/dev-system/configmaps/dev-prefs-${ owner }`);
+
+      if (prefs) {
+        const at = `/api/v1/namespaces/${ ns }/configmaps/prefs`;
+
+        objects.set(at, { metadata: { name: 'prefs' }, data: { 'prefs.json': JSON.stringify({ ...prefsWriteStored(prefs), ...prefsWriteStored(objects.get(at)) }) } });
+      }
+      for (const [at, o] of [...objects]) {
+        if (at.startsWith('/api/v1/namespaces/dev-system/configmaps/dev-agent-') && o.metadata.labels['dev.rancher.io/owner'] === owner) {
+          const copy = `/api/v1/namespaces/${ ns }/configmaps/automation-${ o.metadata.name.replace(/^dev-agent-/, '') }`;
+
+          if (!objects.has(copy)) {
+            objects.set(copy, { metadata: { name: copy.split('/').pop() } });
+          }
+        }
+      }
+      objects.set(recordAt(userId), recordOf(userId, { ...personRecordParse(objects.get(recordAt(userId))), moved: ['secrets', 'prefs', 'automations'] }));
+    }
+  }
+
+  return { systemCounts, finish };
+}
+
+/** How much of one kind a snapshot holds: preference fields, store keys, or automations. */
+function amount31(counts, kind) {
+  const by = kind === 'prefs' ? counts.preferences : kind === 'stores' ? counts.secretStores : null;
+
+  return by ? Object.values(by).reduce((n, v) => n + (Array.isArray(v) ? v.length : Object.keys(v).length), 0) : counts.automations;
+}
+
+test('N=31: while undone each copied kind counts what the next Finish leaves, by the migration\'s own names, whatever A\'s record and wherever A\'s things are', async() => {
+  // The numbers after Finish: A's things once each by the merge's identity, and C's one automation.
+  const expected = {
+    prefs:       { old: 2, own: 2, both: 3 },
+    stores:      { old: 3, own: 2, both: 4 },
+    automations: { old: 3, own: 3, both: 3 },
+  };
+
+  for (const kind of ['prefs', 'stores', 'automations']) {
+    for (const state of ['restored', 'active', 'none', 'new']) {
+      for (const place of ['old', 'own', 'both']) {
+        const s = site31({ kind, state, place });
+        const before = await s.systemCounts();
+
+        await s.finish();
+        const after = await s.systemCounts();
+        const label = `${ kind }, A's record ${ state }, A's things in ${ place }`;
+
+        assert.equal(amount31(before.counts, kind), amount31(after.counts, kind), label);
+        assert.equal(finishUpdateCountsDiffer(before, after), null, label);
+        // With no record, A's things are the old place's alone.
+        const there = state === 'restored' || state === 'active' ? place : 'old';
+
+        if (there === place || place === 'both') {
+          assert.equal(amount31(after.counts, kind), expected[kind][there], label);
+        }
+      }
+    }
+  }
+  // D's numbers (phase2-checks.md N=31): A restored, two old definitions with no owner and A's two copies of them, C's
+  // one: 3 before, 3 after, not "5 automations before, 3 now".
+  const d = site31({ kind: 'automations', state: 'restored', place: 'both' });
+
+  assert.equal((await d.systemCounts()).counts.automations, 3);
+  // Mutations (migrate-p2.mjs migrateP2Merge and systemCounts' mergedDefinitions): union by raw key (the definition's
+  // own name for the copy's) - `both` fails; drop the old place - `old` fails; drop the new place - `own` fails.
 });

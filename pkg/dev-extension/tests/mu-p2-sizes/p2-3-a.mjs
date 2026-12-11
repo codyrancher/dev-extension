@@ -53,4 +53,10 @@
 // A's R2-F1 fix (same handoff), measured the same way over 7a15581999 with only server.mjs and migrate-p2-person.mjs
 // changed: +737. The Workspaces tile counts the Workspaces page's rows (migrateP2PersonWorkspaceRow, the App's kind
 // label or an old name, MIGRATE_P2_PERSON_WORKSPACE_APPS) owned by the adopted person, and person-adopt reads the Apps.
-export default { devApi: 41_312, aggregator: 0, extApi: 0 };
+//
+// A's N=31 fix (same handoff), measured the same way over 6668425747 with only server.mjs, migrate-p2.mjs,
+// migrate-p2-store.mjs and migrate-p2-automations.mjs changed: +1,961. While undone, /system/counts counts each copied
+// kind as the next Finish's merge leaves it, by each migration's own mapping (migrateP2StoreGroup,
+// docsMigrationPrefsOwner, migrateP2AutomationsPlace) over the merged people's own places (migrateP2Merge), in place of
+// its own union by raw key.
+export default { devApi: 43_273, aggregator: 0, extApi: 0 };

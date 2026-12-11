@@ -12,11 +12,12 @@ import { fileURLToPath } from 'node:url';
 import {
   migrateP1For, migrateP1Counts, migrateP1Effective, migrateP1Applied, MIGRATE_P1_REGISTRY,
 } from '../dev-api/migrate-p1.mjs';
-import { MIGRATE_P2_REGISTRY } from '../dev-api/migrate-p2.mjs';
+import { MIGRATE_P2_REGISTRY, migrateP2Merge } from '../dev-api/migrate-p2.mjs';
 import { migrateP2OwnersUnowned } from '../dev-api/migrate-p2-owners.mjs';
 import { prefsWriteStored } from '../dev-api/prefs-writes.mjs';
 import { personScopeActive, personScopeAdopted } from '../dev-api/person-scope.mjs';
-import { migrateP2AutomationsTarget } from '../dev-api/migrate-p2-automations.mjs';
+import { migrateP2AutomationsTarget, migrateP2AutomationsPlace } from '../dev-api/migrate-p2-automations.mjs';
+import { migrateP2StoreGroup } from '../dev-api/migrate-p2-store.mjs';
 import { migrateP2PersonMerged } from '../dev-api/migrate-p2-person.mjs';
 import { assistantDoc } from '../dev-api/assistant-messages.mjs';
 import { finishUpdateCountsDiffer } from '../finish-update.mjs';
@@ -146,6 +147,10 @@ function world() {
     personScopeAdopted,
     migrateP2PersonMerged,
     migrateP2AutomationsTarget,
+    migrateP2AutomationsPlace,
+    migrateP2StoreGroup,
+    migrateP2Merge,
+    meUsers:            { get: async() => ({ items: [] }) },
     migrationCanonical: async() => (owner) => ({ [A]: A, [LEGACY_A]: A, [B]: B, [C]: C }[owner] || ''),
     personIdNamespace,
     PERSON_ID_STORE_SECRET,
@@ -162,7 +167,7 @@ function world() {
     reviewStore:        () => old.artifacts,
     countsUnowned:      async() => ({ appinstances: 0 }),
     migrationHash:      sha,
-  }, [slice('autoReadJson'), slice('systemCounts')].join('\n'), ['systemCounts']);
+  }, [slice('autoReadJson'), slice('docsMigrationPrefsOwner'), slice('systemCounts')].join('\n'), ['systemCounts']);
   const finish = () => {
     // What secret-store, person-docs and automation-defs leave: A's things in A's namespace, the old ones kept.
     objects.set(`/api/v1/namespaces/${ ns }/secrets/${ PERSON_ID_STORE_SECRET }`, { data: { ...state.stores[1].data, ...state.stores[0].data } });

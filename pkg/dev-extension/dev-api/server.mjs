@@ -157,14 +157,14 @@ import { routeGuardFor, routeGuardOpenApi, ROUTE_GUARD_UNFINISHED } from './rout
 import {
   migrateP1For, migrateP1Counts, migrateP1Effective, MIGRATE_P1_CONFIGMAP,
 } from './migrate-p1.mjs';
-import { MIGRATE_P2_REGISTRY, MIGRATE_P2_COPIED, migrateP2Copied } from './migrate-p2.mjs';
+import { MIGRATE_P2_REGISTRY, MIGRATE_P2_COPIED, migrateP2Copied, migrateP2Merge } from './migrate-p2.mjs';
 import { MIGRATE_P2_PERSON, migrateP2PersonLiveNotes, migrateP2PersonMerged } from './migrate-p2-person.mjs';
-import { MIGRATE_P2_STORE } from './migrate-p2-store.mjs';
+import { MIGRATE_P2_STORE, migrateP2StoreGroup } from './migrate-p2-store.mjs';
 import { MIGRATE_P2_OWNERS, MIGRATE_P2_OWNERS_BY, migrateP2OwnersUnowned } from './migrate-p2-owners.mjs';
 import {
   MIGRATE_P2_DOCS, MIGRATE_P2_DOCS_BY, MIGRATE_P2_DOCS_DEFAULTS, MIGRATE_P2_DOCS_SKILL_KEYS, migrateP2DocsCarry,
 } from './migrate-p2-docs.mjs';
-import { MIGRATE_P2_AUTOMATIONS, migrateP2AutomationsTarget } from './migrate-p2-automations.mjs';
+import { MIGRATE_P2_AUTOMATIONS, migrateP2AutomationsPlace } from './migrate-p2-automations.mjs';
 import { MIGRATE_P1_PREVIEWS } from './migrate-p1-previews.mjs';
 import { aggHereFor } from './agg-here.mjs';
 import { MIGRATE_P1_TOKENS } from './migrate-p1-tokens.mjs';
@@ -12131,6 +12131,14 @@ async function personMovedSet(userId, kind, on) {
 }
 
 /**
+ * Whose a `dev-prefs-<owner>` document is to person-docs: its owner label's, else its name's, canonical; '' for nobody
+ * here, whose document stays where it is. /system/counts counts by it too, while Finish is undone (N=31).
+ */
+function docsMigrationPrefsOwner(canonical, metadata) {
+  return canonical(String(metadata?.labels?.['dev.rancher.io/owner'] || String(metadata?.name || '').slice('dev-prefs-'.length)));
+}
+
+/**
  * What person-docs copies, as it is now: each `dev-prefs-<owner>` by its uid, field by field, and the cluster's
  * defaults (comment style, agent defaults, actions, the person's skills and prompts, My Work) for the adopted person.
  */
@@ -12139,7 +12147,7 @@ async function docsMigrationDocuments(canonical) {
   const named = (name) => maps.find((c) => c.metadata?.name === name) || null;
   const fields = (c) => Object.fromEntries(Object.entries(prefsWriteStored(c)).map(([k, v]) => [k, JSON.stringify(v)]));
   const prefs = maps.filter((c) => String(c.metadata?.name || '').startsWith('dev-prefs-')).map((c) => {
-    const owner = canonical(String(c.metadata.labels?.['dev.rancher.io/owner'] || c.metadata.name.slice('dev-prefs-'.length)));
+    const owner = docsMigrationPrefsOwner(canonical, c.metadata);
 
     return owner && {
       id: `prefs:${ c.metadata.uid }`, kind: 'prefs', owner, sources: [String(c.metadata.uid)], targets: [{ to: 'prefs', units: fields(c) }],
@@ -12531,26 +12539,46 @@ async function systemCounts() {
     maybe(() => Promise.all(counted('automations').map(async(p) => {
       const names = ((await own(p, 'configmaps'))?.items || []).map((c) => String(c.metadata?.name || '')).filter((name) => name.startsWith('automation-'));
 
-      if (undone && !names.length) {
-        return null;
-      }
-      // While undone, their old definitions too, by the name each copy takes (migrate-p2-automations.mjs's
-      // migrateP2AutomationsName): one there already is the same automation.
-      const old = !undone || !definitions ? [] : definitions.filter((c) => ownerOf(c.metadata?.labels, '') === p.owner)
-        .map((c) => migrateP2AutomationsTarget(String(c.metadata?.labels?.['dev.rancher.io/agent'] || String(c.metadata?.name || '').replace(/^dev-agent-/, '')))).filter(Boolean);
-
-      return { owner: p.owner, data: new Set([...names, ...old]).size };
+      return undone && !names.length ? null : { owner: p.owner, data: Object.fromEntries(names.map((name) => [name, 1])) };
     })).then(present)),
   ]);
-  const byOwner = (list) => Object.entries(list.reduce((sum, owner) => ({ ...sum, [owner]: (sum[owner] || 0) + 1 }), {})).map(([owner, data]) => ({ owner, data }));
-  // A store's or preference document's keys by owner: each moved person's own, with the old place's under them while
-  // undone. The value counted for a key in both is their own; Finish compares how many, not which.
-  const effective = (old, copied) => {
-    const was = new Map(migrateP1Effective(old, []).map((o) => [o.owner, o.data]));
+  /*
+   * While undone, each copied kind as the next Finish's merge leaves it (N=31), by each migration's own identity for
+   * an item: the person it copies the item to and the unit it copies it as (secret-store's migrateP2StoreGroup, a key
+   * of each person's stores together; person-docs' docsMigrationPrefsOwner, a field; automation-defs' migrateP2AutomationsPlace,
+   * `automation-<name>`, a definition with no owner going to the person adopted), over each merged person's own place
+   * (migrate-p2.mjs migrateP2Merge). What a migration leaves where it is, or whose person has no record to reach, is
+   * counted where it is.
+   */
+  // Rancher's users, for an owner that is not a local principal; unread, a local one is still told.
+  const users = undone ? await maybe(() => meUsers.get()) : null;
+  const reached = new Set((persons || []).map((p) => p.owner));
+  const adoptedOwner = (persons || []).find((p) => p.adoptedBy === 'person-adopt')?.owner || '';
+  const to = (owner) => (owner && reached.has(owner) ? owner : '');
+  const mergedStores = () => {
+    const { stores: grouped, unplaced } = migrateP2StoreGroup(stores, users);
 
-    return migrateP1Effective(old, undone ? copied.map((c) => ({ owner: c.owner, data: { ...was.get(c.owner), ...c.data } })) : copied);
+    return migrateP2Merge([
+      ...grouped.map((st) => ({ to: to(st.owner), owner: st.owner, units: st.data })),
+      ...unplaced.map((st) => ({ to: '', owner: ownerOf(st.metadata?.labels, String(st.metadata?.name || '').replace(/^dev-secrets-/, '')), units: st.data || {} })),
+    ], newStores);
   };
-  const automations = definitions && newDefinitions && migrateP1Effective(byOwner(definitions.map((c) => ownerOf(c.metadata?.labels, ''))), newDefinitions).reduce((sum, d) => sum + d.data, 0);
+  const mergedPrefs = () => migrateP2Merge(prefs.map((p) => {
+    const owner = docsMigrationPrefsOwner(canonical, { name: p.name, labels: p.labels });
+
+    return { to: to(owner), owner: owner || ownerOf(p.labels, p.name.slice('dev-prefs-'.length)), units: p.fields };
+  }), newPrefs);
+  const mergedDefinitions = () => migrateP2Merge(definitions.map((c) => {
+    const place = migrateP2AutomationsPlace(c, users);
+    const owner = place.owner || adoptedOwner;
+
+    return { to: place.target ? to(owner) : '', owner: owner || ownerOf(c.metadata?.labels, ''), units: { [place.target || String(c.metadata?.name || '')]: 1 } };
+  }), newDefinitions);
+  const byOwner = (list) => Object.entries(list.reduce((sum, owner) => ({ ...sum, [owner]: (sum[owner] || 0) + 1 }), {})).map(([owner, data]) => ({ owner, data }));
+
+  const automations = definitions && newDefinitions && (undone
+    ? mergedDefinitions().reduce((sum, d) => sum + Object.keys(d.data).length, 0)
+    : migrateP1Effective(byOwner(definitions.map((c) => ownerOf(c.metadata?.labels, ''))), newDefinitions.map((d) => ({ owner: d.owner, data: Object.keys(d.data).length }))).reduce((sum, d) => sum + d.data, 0));
 
   return migrateP1Counts({
     workspaces,
@@ -12564,8 +12592,8 @@ async function systemCounts() {
     assistantMessages:   await maybe(() => total(places('artifacts', reviewStore()).map((root) => assistantDoc(readStoreDoc(assistantFile(root))).messages.length))),
     reviewDocuments:     await maybe(() => places('artifacts', reviewStore()).flatMap((root) => (fs.existsSync(root) ? dirs(root) : [])
       .filter((name) => /^(?:[\w.-]+__[\w.-]+-)?pr-\d+$/.test(name) && fs.existsSync(path.join(root, name, 'review'))))),
-    stores:              stores && newStores && effective(stores.map((st) => ({ owner: ownerOf(st.metadata?.labels, String(st.metadata?.name || '').replace(/^dev-secrets-/, '')), data: st.data || {} })), newStores),
-    prefs:               prefs && newPrefs && effective(prefs.map((p) => ({ owner: ownerOf(p.labels, p.name.slice('dev-prefs-'.length)), data: p.fields })), newPrefs).map((p) => ({ owner: p.owner, fields: p.data })),
+    stores:              stores && newStores && (undone ? mergedStores() : migrateP1Effective(stores.map((st) => ({ owner: ownerOf(st.metadata?.labels, String(st.metadata?.name || '').replace(/^dev-secrets-/, '')), data: st.data || {} })), newStores)),
+    prefs:               prefs && newPrefs && (undone ? mergedPrefs() : migrateP1Effective(prefs.map((p) => ({ owner: ownerOf(p.labels, p.name.slice('dev-prefs-'.length)), data: p.fields })), newPrefs)).map((p) => ({ owner: p.owner, fields: p.data })),
     unowned:             await countsUnowned(stores, prefs),
   }, migrationHash);
 }
