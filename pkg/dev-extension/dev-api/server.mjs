@@ -65,6 +65,7 @@ import {
   renderFingerprint, renderWanted, renderCandidates, renderSame, renderOwned, renderBundleBody, renderDue, renderRollGate,
 } from './render-bundles.mjs';
 import { startReading, startVerdict, startDecide } from '../workspace-start.mjs';
+import { deepenScript, parseDeepen } from '../review-deepen.mjs';
 import { stampVersion } from '../versioned-store.mjs';
 import {
   seedMark, workspaceTree, rootScript, nodeScript, rootCommand, nodeCommand, baseScript, seedCheckScript, seedCurrent, seedScript, toolsCheckScript, toolsMissing, toolsScript,
@@ -1023,7 +1024,9 @@ function personMade(person) {
 /**
  * Whose own data a request reaches (2.1, 2.2): the caller's record, which for the agent pod is its person's. Until
  * every migration R2 needs is applied nobody's, read or write: a 409 that says what is unfinished (P2.15, N=21).
- * After it, an administrator with no record has one made; a caller who is nobody's is refused.
+ * After it, someone with no record has one made when they may use Workbench in phase 3: an administrator, or anyone
+ * the apiserver lets use Workbench's API (`user`: Workbench's user ClusterRoles, decision 16, N=42). A caller who is
+ * nobody's, or neither, is refused.
  */
 async function personHere(req) {
   const person = await personOf(req);
@@ -1036,7 +1039,9 @@ async function personHere(req) {
   if (!person?.owner) {
     throw failure(403, 'This is a person\'s own, and this caller is nobody\'s.');
   }
-  if ((await routeGuard.caller(req))?.admin !== true) {
+  const caller = await routeGuard.caller(req);
+
+  if (caller?.admin !== true && caller?.user !== true) {
     throw failure(403, 'Only an administrator can use this yet.');
   }
 
@@ -4473,6 +4478,13 @@ const OPENAPI = {
         operationId: 'prepareWorkspace',
         summary:     'Prepare its pod - skills, gh, tokens, checkout - unless it already is for this pod and these skills. `?force=1` redoes it.',
         responses:   { 200: { description: '{prepared, skipped}.' }, 409: { description: 'Its pod is not up.' } },
+      },
+    },
+    '/workspaces/{name}/review/deepen': {
+      post: {
+        operationId: 'deepenWorkspaceReview',
+        summary:     'The Review tab\'s deepening: more of the checkout\'s default branch until it meets the branch\'s history, run under a setup proof so a private repository\'s fetch is answered. Moves no branch.',
+        responses:   { 200: { description: '{name, outcome: found|failed|none}.' }, 409: { description: 'Its pod is not up.' } },
       },
     },
     '/workspaces/{name}/running': {
@@ -12683,6 +12695,14 @@ const callerClass = callerClassFor({
   agentNamespace: AGENT_NAMESPACE,
   agentApp:       AGENT_APP,
   previewApp:     PREVIEW_APP,
+  // Using Workbench's API (N=42): a read of dev-api through the aggregator, which Workbench's user ClusterRoles grant.
+  workbench:      async() => {
+    const group = String((await aggHere()).groupVersion || '').split('/')[0];
+
+    return group ? {
+      verb: 'get', group, resource: 'devapis', subresource: 'proxy', namespace: NAMESPACE,
+    } : null;
+  },
 });
 
 const routeGuard = routeGuardFor({
@@ -13714,13 +13734,13 @@ const routes = [
   ['POST', /^\/system\/migrations\/([a-z0-9-]{1,60})\/restore$/, async(m, url, body) => migrationAnswered(await migrations.restore(m[1], body || {})), 'a'],
   ['GET', /^\/system\/counts$/, async() => systemCounts(), 'a'],
   // Multi-user P2.2: the caller's own record (GET /me/owner, its owner alone as text, is served before this table).
-  ['GET', /^\/me$/, async(m, url, body, req) => meAnswer(req), 'p'],
+  ['GET', /^\/me$/, async(m, url, body, req) => meAnswer(req), 'p:me'],
   // The caller's own agent pod (multi-user phase 3): which, its state, and where its credential and login are.
-  ['GET', /^\/me\/agent$/, async(m, url, body, req) => personAgentAnswer(req), 'p'],
-  ['GET', /^\/me\/private-workspaces$/, async(m, url, body, req) => privateMine(req), 'p'],
-  ['POST', /^\/me\/agent\/start$/, async(m, url, body, req) => personAgentStart(req), 'p'],
-  ['POST', /^\/me\/agent\/restart$/, async(m, url, body, req) => personAgentStart(req, { restart: true }), 'p'],
-  ['PUT', /^\/me\/agent-credential$/, async(m, url, body, req) => personAgentCredentialPut(req, body), 'p'],
+  ['GET', /^\/me\/agent$/, async(m, url, body, req) => personAgentAnswer(req), 'p:me'],
+  ['GET', /^\/me\/private-workspaces$/, async(m, url, body, req) => privateMine(req), 'p:me'],
+  ['POST', /^\/me\/agent\/start$/, async(m, url, body, req) => personAgentStart(req), 'p:me'],
+  ['POST', /^\/me\/agent\/restart$/, async(m, url, body, req) => personAgentStart(req, { restart: true }), 'p:me'],
+  ['PUT', /^\/me\/agent-credential$/, async(m, url, body, req) => personAgentCredentialPut(req, body), 'p:me'],
   /*
    * A new proof key (P1.6a): the current one becomes the previous, so a ticket or session signed a moment ago still
    * holds. ext-api reads its mount every 30 s, and the kubelet updates the mount within about a minute; until both
@@ -13787,7 +13807,7 @@ const routes = [
     const { value, staleSince } = await planUsageFor(await personOf(req).catch(() => null));
 
     return { claude: value?.claude || null, ...(value?.agy ? { agy: value.agy } : {}), staleSince };
-  }, 'p'],
+  }, 'p:me'],
   /*
    * The conversations as agents-api computes them, passed through with its version: the list the
    * document below is folded from, with the orphans the document leaves out.
@@ -13797,7 +13817,7 @@ const routes = [
 
     return agentsApi(workspace ? `/conversations?workspace=${ encodeURIComponent(workspace) }` : '/conversations');
   }, 'p'],
-  ['GET', /^\/conversations$/, async(m, url, body, req) => conversationsAnswer(url, req), 'p'],
+  ['GET', /^\/conversations$/, async(m, url, body, req) => conversationsAnswer(url, req), 'p:me'],
   // The Assistant's feed (assistant-messages.mjs): what dev-api said to the person, and the agents asking them now.
   // The caller's own (P2.9): their messages, and the conversations of theirs asking them.
   ['GET', /^\/assistant$/, async() => assistantAnswer(readStoreDoc(assistantFile()), Object.values((await conversationDoc()).items || {}).filter((c) => autoTakes(c.owner))), 'p'],
@@ -13865,7 +13885,7 @@ const routes = [
    * than at the next read. The id pattern is spelled out, as for /events, because it reaches a
    * path in the agent pod.
    */
-  ['POST', /^\/conversations$/, async(m, url, body, req) => conversationCreate(body, req), 'p'],
+  ['POST', /^\/conversations$/, async(m, url, body, req) => conversationCreate(body, req), 'p:me'],
   ['PATCH', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m, url, body) => conversationRename(m[1], body), 'p:conv1'],
   ['DELETE', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m) => conversationEnd(m[1]), 'p:conv1'],
   ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/queue$/, async(m, url, body) => conversationQueue(m[1], body), 'p:conv1'],
@@ -14374,6 +14394,8 @@ const routes = [
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/presence$/, async() => ({}), 'p:ws1'],
   // Prepare a workspace for a page that is opening it; cheap when it already is. `?force=1` redoes it.
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/prepare$/, async(m, url) => workspacePrepare(m[1], url.searchParams.get('force') === '1'), 'p:ws1'],
+  // The Review tab's deepening, run here under a setup proof: the page never holds one (r1-release-proof.md section 3).
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/review\/deepen$/, async(m) => workspaceReviewDeepen(m[1]), 'p:ws1'],
   // node_modules linked from the owner's template of the lockfile's hash, and the template made from a tree's own
   // install (tree-links.mjs, P1.9a): asked by that workspace's pod alone, which will not see the template itself.
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/node-modules$/, async(m, url) => treeLinks.install(m[1], url.searchParams.get('hash')), 'w:ws1'],
@@ -15433,7 +15455,7 @@ const handlerRoutes = [
   { method: 'GET', pattern: /^\/workspace\/(set\/)?([a-z0-9][a-z0-9-]*)\/media$/, cls: 'p:media1' },
   { method: 'GET', pattern: /^\/strata\/images\/([\w-]+)(\/thumbnail)?$/, cls: 'p' },
   { method: 'GET', pattern: /^\/jira-attachment\/(\d+)(?:\/.*)?$/, cls: 'p' },
-  { method: 'GET', pattern: /^\/me\/owner$/, cls: 'p' },
+  { method: 'GET', pattern: /^\/me\/owner$/, cls: 'p:me' },
   { method: 'GET', pattern: /^\/workspace\/(set\/)?([a-z0-9][a-z0-9-]*)\/media\/file$/, cls: 'p:media1' },
   { method: 'POST', pattern: /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/image$/, cls: 'p:conv1' },
   // The sockets (server.on('upgrade')): an upgrade is a GET.
@@ -20911,6 +20933,11 @@ async function conversationCreate(body, req) {
     if (owner && !names.has(owner)) {
       throw failure(403, 'This workspace isn\'t yours.');
     }
+    // One nobody owns (lte-live, rancher-master) is an administrator's to start in: the guard lets a person who is not
+    // one this far for their own drawer and private workspaces (N=42).
+    if (!owner && (await routeGuard.caller(req))?.admin !== true) {
+      throw failure(403, 'This workspace is nobody\'s, so only an administrator starts a conversation in it.');
+    }
     // Decision 13: a workspace on another cluster is the adopted pod's until phase 5, which mounts it; anyone else's pod
     // cannot reach it, and it never runs in the adopted pod as them.
     if (person && !agentPlacesAdopted(person) && (instance?.metadata?.labels?.[LABEL_CLUSTER] || 'local') !== 'local') {
@@ -22033,6 +22060,23 @@ async function inWorkspacePod(target, workspace, script, asNode = false, { proof
   const encoded = Buffer.from(asNode ? nodeScript(tree, body) : rootScript(tree, body), 'utf8').toString('base64');
 
   return podExec(target.namespace, target.pod, 'workspace', asNode ? nodeCommand(encoded, file) : rootCommand(encoded, file), WS_EXEC_MS);
+}
+
+/**
+ * POST /workspaces/<name>/review/deepen: more of the checkout's default branch, until it meets the branch's history
+ * (review-deepen.mjs). A dev-api step under a setup proof, as wsPrepare's checkout is, so a private repository's fetch
+ * is answered under GitHub proof enforce; the page asked it from its own exec, which carries no proof and never will
+ * (r1-release-proof.md section 3). The script and its directory are dev-api's own: the page sends neither.
+ */
+async function workspaceReviewDeepen(workspace) {
+  const target = await wsPodReady(workspace, () => {}, 0, { wake: false }).catch(() => null);
+
+  if (!target) {
+    throw failure(409, `${ workspace } has no pod that is up yet.`);
+  }
+  const out = String(await inWorkspacePod(target, workspace, deepenScript({ dir: `${ workspaceTree(workspace) }/dashboard` }), true, { proof: true }));
+
+  return { name: workspace, outcome: parseDeepen(out) || 'failed' };
 }
 
 /** The Rancher user an owner name stands for (person-id.mjs), '' for none. */

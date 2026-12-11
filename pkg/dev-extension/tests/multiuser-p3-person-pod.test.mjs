@@ -328,8 +328,8 @@ test('a conversation asked for in an unmounted workspace waits with its first me
 });
 
 test('POST /me/agent/restart acts on the caller\'s own pod only, and is a 409 for the adopted person', async() => {
-  assert.match(server, /\['POST', \/\^\\\/me\\\/agent\\\/restart\$\/, async\(m, url, body, req\) => personAgentStart\(req, \{ restart: true \}\), 'p'\],/);
-  assert.match(server, /\['POST', \/\^\\\/me\\\/agent\\\/start\$\/, async\(m, url, body, req\) => personAgentStart\(req\), 'p'\],/);
+  assert.match(server, /\['POST', \/\^\\\/me\\\/agent\\\/restart\$\/, async\(m, url, body, req\) => personAgentStart\(req, \{ restart: true \}\), 'p:me'\],/);
+  assert.match(server, /\['POST', \/\^\\\/me\\\/agent\\\/start\$\/, async\(m, url, body, req\) => personAgentStart\(req\), 'p:me'\],/);
   const code = server.slice(server.indexOf('async function personAgentStart('), server.indexOf('\n}\n', server.indexOf('async function personAgentStart(')) + 2);
   const applied = [];
   const make = (person) => new Function('personHere', 'agentPlacesAdopted', 'failure', 'noAgentPod', 'personPodApply', 'personAgentAnswer', // eslint-disable-line no-new-func

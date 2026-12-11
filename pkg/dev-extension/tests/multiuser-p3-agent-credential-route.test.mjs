@@ -140,7 +140,7 @@ test('a missing Secret is made with its place\'s label, one another tab made mea
 });
 
 test('the route is served, as a person\'s, for the page; and the aggregator forwards it', async() => {
-  assert.match(server, /\n {2}\['PUT', \/\^\\\/me\\\/agent-credential\$\/, async\(m, url, body, req\) => personAgentCredentialPut\(req, body\), 'p'\],\n/);
+  assert.match(server, /\n {2}\['PUT', \/\^\\\/me\\\/agent-credential\$\/, async\(m, url, body, req\) => personAgentCredentialPut\(req, body\), 'p:me'\],\n/);
   assert.match(server, /'\/me\/agent-credential': \{\n {6}put: \{\n {8}operationId: 'writeMyAgentCredential',/);
   const { uiAggDevApiAllowed } = await import('../ui-aggregator-api/dev-api-writes.mjs');
 

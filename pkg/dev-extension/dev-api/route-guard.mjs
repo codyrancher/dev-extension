@@ -12,6 +12,10 @@
 //     exists; an administrator is let through to the handler, which answers an absent object as it always has.
 //   - `p`: a person's data that has no owner yet in phase 1 (notes, automations, the Assistant, My Work, reviews)
 //     and the lists phase 2 filters per person (S19): an administrator's, for now.
+//   - `p:me`: the caller's own and nobody else's whoever asks (their record, their own agent pod, its credential and
+//     usage, their private workspaces, their conversations): as `p`, and also anyone who may use Workbench's API
+//     (`user`, caller-class.mjs) though not an administrator. In phase 3 that is only someone bound to Workbench's
+//     user ClusterRoles, which only the test Rancher does (phase3-plan.md decision 16); N=42.
 //   - `a`: what changes the whole cluster (system, settings, the rollout, a release, the VPN): administrators.
 //   - `w`: what only a workspace's or the agent's pod calls (the seed, the conversation doorbell, a Ship);
 //     `w:wsN` only the pod of the workspace captured at group N (its node_modules).
@@ -52,8 +56,8 @@
 // `ROUTE_GUARD_`. The caller, the object's owner and the Rancher user an owner names are handed in.
 import { OBJECT_OWNER_KINDS } from './object-owner.mjs';
 
-/** A route's class: `h`, `a`, `s`, `w`, `w:ws<group>`, `p`, or `p:<kind><group>`. */
-export const ROUTE_GUARD_CLASS = /^(?:h|a|s|w(?::ws[1-9])?|p(?::(?:ws|conv|tool|prefs|auto|share|media)[1-9])?)$/;
+/** A route's class: `h`, `a`, `s`, `w`, `w:ws<group>`, `p`, `p:me`, or `p:<kind><group>`. */
+export const ROUTE_GUARD_CLASS = /^(?:h|a|s|w(?::ws[1-9])?|p(?::(?:(?:ws|conv|tool|prefs|auto|share|media)[1-9]|me))?)$/;
 /** The modes. */
 export const ROUTE_GUARD_MODES = ['report', 'enforce'];
 /** Whether an unset mode enforces where the aggregator is (P1.4). On since R2 ships it (phase1-plan-rev1.md, Edit 3). */
@@ -79,7 +83,9 @@ export function routeGuardParse(cls) {
   const text = String(cls ?? '');
   const m = /^.:([a-z]+)(\d)$/.exec(text);
 
-  return ROUTE_GUARD_CLASS.test(text) ? { kind: text[0], object: m?.[1] || '', group: Number(m?.[2]) || 0 } : null;
+  return ROUTE_GUARD_CLASS.test(text) ? {
+    kind: text[0], object: m?.[1] || '', group: Number(m?.[2]) || 0, ...(text === 'p:me' ? { own: true } : {}),
+  } : null;
 }
 
 /** The mode a setting asks for; unset, enforce only by default and only where the aggregator is (`local`). */
@@ -199,6 +205,10 @@ export function routeGuardRule(caller, parsed, object = null) {
   }
   if (routeGuardAdminPasses(caller)) {
     return pass('administrator');
+  }
+  // A workspace acting for its owner is not the person, so it is never `user` here.
+  if (parsed?.own && caller.user === true && caller.class !== 'workspace') {
+    return pass('their own');
   }
 
   return refuse(403, { error: kind === 'a' ? 'Only an administrator can change this.' : 'Only an administrator can use this yet.' }, caller.admin === null ? 'administrator unknown' : 'not an administrator');

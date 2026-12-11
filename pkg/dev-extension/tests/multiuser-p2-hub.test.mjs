@@ -226,6 +226,8 @@ test('C\'s POST /conversations into A\'s workspace is 403; into C\'s own it goes
     },
     agentPlacesAdopted,
     LABEL_CLUSTER:       'dev.rancher.io/cluster',
+    // A and C are administrators here; since phase 3's N=42 a workspace nobody owns is an administrator's alone.
+    routeGuard:          { caller: async(req) => ({ class: 'person', admin: req.admin !== false }) },
   }, slice('conversationCreate'), ['conversationCreate']);
   const refused = await conversationCreate({ workspace: 'lte-a', cli: 'claude' }, { who: C }).catch((e) => e);
 
@@ -236,6 +238,7 @@ test('C\'s POST /conversations into A\'s workspace is 403; into C\'s own it goes
   // dev-api's own (no request) and a workspace nobody owns go on as before.
   assert.equal(await conversationCreate({ workspace: 'lte-a', cli: 'claude' }).catch((e) => e), went);
   assert.equal(await conversationCreate({ workspace: 'lte-live', cli: 'claude' }, { who: C }).catch((e) => e), went);
+  assert.equal((await conversationCreate({ workspace: 'lte-live', cli: 'claude' }, { who: C, admin: false }).catch((e) => e)).status, 403);
 });
 
 test('the credential asks: each person sees theirs, by any of their names; the route hands the person\'s names', () => {

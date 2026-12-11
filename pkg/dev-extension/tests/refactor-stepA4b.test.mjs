@@ -509,6 +509,8 @@ async function devApiRig(t, { agentsUrl = `http://127.0.0.1:${ port }`, deleting
     // Multi-user phase 2 (P2.6): nobody's request and no Installation, so a workspace is nobody's and nothing is stamped.
     personOf:          async() => null,
     installationNamed: async() => null,
+    // Since phase 3's N=42 a workspace nobody owns is an administrator's to start in: these requests are one's.
+    routeGuard:        { caller: async() => ({ class: 'person', admin: true }) },
     agentsHeld:      held,
     agentsListingEmpty,
     agentPlacesAdopted,

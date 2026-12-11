@@ -1121,7 +1121,7 @@ const WRITES = [
   ['POST /automations/local---u-a/a-1/run', true], ['DELETE /automations/local---u-a/a-1/runs', true],
   ['POST /workspaces', true], ['PATCH /prefs/user-1', true], ['PUT /workspaces/w-1/stage', true],
   ['POST /workspaces/w-1/setup/retry', true], ['POST /workspaces/w-1/rancher-token', true], ['POST /workspaces/w-1/rancher-token/claim', true],
-  ['POST /workspaces/w-1/presence', true], ['POST /workspaces/w-1/prepare', true], ['POST /workspaces/w-1/running', true],
+  ['POST /workspaces/w-1/presence', true], ['POST /workspaces/w-1/prepare', true], ['POST /workspaces/w-1/review/deepen', true], ['POST /workspaces/w-1/running', true],
   ['PUT /workspaces/w-1/role', true], ['DELETE /workspaces/w-1', true],
   ['PUT /rancher-master', true], ['DELETE /rancher-master', true],
   ['POST /tools/w-1/storybook', true], ['POST /tools/w-1/storybook/renew', true], ['DELETE /tools/w-1/storybook', true],

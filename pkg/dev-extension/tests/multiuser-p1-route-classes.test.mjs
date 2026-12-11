@@ -78,7 +78,7 @@ test('every route carries a class, and every class is one the guard can read', (
   }
   // As many classes as entries: none was missed by the reading above.
   const marked = server.slice(server.indexOf('\nconst routes = [\n'), server.indexOf('\n];\n', server.indexOf('\nconst routes = [\n')))
-    .match(/, '(?:h|a|s|[pw](?::[a-z]+\d)?)'\],$/gm).length;
+    .match(/, '(?:h|a|s|[pw](?::[a-z]+\d)?|p:me)'\],$/gm).length;
 
   assert.equal(marked, routes.length);
 });
@@ -155,7 +155,9 @@ test('the pod-only, administrator-only and person routes are the ones the plan n
     // route answers the gate's 409.
     a: ['GET /system/calls', 'GET /system/releases', 'GET /housekeeping', 'PUT /actions', 'PUT /skills/x', 'POST /vpn/login', 'POST /github/signin/request',
       'PUT /rancher-master', 'POST /live/hold/30', 'PUT /comment-style', 'PUT /agent-defaults', 'PUT /tours/intro', 'GET /system/health', 'GET /live'],
-    p: ['GET /workspaces', 'POST /workspaces', 'GET /conversations', 'GET /strata/notes', 'GET /my-work/queue', 'GET /whoami',
+    // Since phase 3's N=42 the caller's own routes are `p:me`: a person bound to Workbench's user roles reaches them.
+    'p:me': ['GET /me', 'GET /me/owner', 'GET /me/agent', 'PUT /me/agent-credential', 'GET /conversations', 'POST /conversations'],
+    p: ['GET /workspaces', 'POST /workspaces', 'GET /strata/notes', 'GET /my-work/queue', 'GET /whoami',
       'GET /agent-seed/rollout', 'GET /events/stream', 'GET /events', 'GET /jira-attachment/1/x.png', 'GET /my-work/pr/1/artifact', 'GET /nothing-serves-this'],
   };
 

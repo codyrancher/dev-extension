@@ -293,6 +293,7 @@ export const SITES = {
   'browser-contexts.ts:browserTabClose':              ['dev-api'],
   'vpn.ts:vpnLogin':                                  ['dev-api'],
   'vpn.ts:vpnLogout':                                 ['dev-api'],
+  'workspace-service.ts:deepenReviewVia':             ['dev-api'],
   'workspace-service.ts:deleteWorkspaceVia':          ['dev-api'],
   'workspace-service.ts:handRancherToken':            ['norman', 'dev-api'],
   'workspace-service.ts:prepareWorkspaceNow':         ['dev-api'],

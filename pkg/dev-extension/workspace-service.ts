@@ -193,6 +193,17 @@ export async function prepareWorkspaceNow(name: string, force = false): Promise<
 }
 
 /**
+ * The Review tab's deepening: more of the checkout's default branch until it meets the branch's history
+ * (review-deepen.mjs), run by dev-api under a setup proof, so a private repository's fetch is answered under GitHub
+ * proof enforce. The page never holds a proof. Answers `found`, `failed` or `none`.
+ */
+export async function deepenReviewVia(name: string): Promise<string> {
+  const answer = await call(`/workspaces/${ encodeURIComponent(name) }/review/deepen`, { method: 'POST', body: '{}', timeoutMs: 240_000 });
+
+  return String(answer?.outcome || '');
+}
+
+/**
  * Start or stop a workspace's pod. `manual` marks a start as a person's Restart, which dev-api then never restarts on
  * its own (workspace-start.mjs startVerdict's record); a dev-api from before that ignores the field.
  */

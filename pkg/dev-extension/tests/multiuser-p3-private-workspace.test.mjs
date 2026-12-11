@@ -237,7 +237,7 @@ test('a conversation is started only in one of the caller\'s own: a name they ha
   assert.ok(create.indexOf('await privateOwn(person, own)') < create.indexOf('await newConversation('));
   assert.match(create, /launch, own,\n\s+\}\);/);
   assert.match(create, /const asked = !ask\.workspace && !own && locationSlug/);
-  assert.match(server, /\['GET', \/\^\\\/me\\\/private-workspaces\$\/, async\(m, url, body, req\) => privateMine\(req\), 'p'\],/);
+  assert.match(server, /\['GET', \/\^\\\/me\\\/private-workspaces\$\/, async\(m, url, body, req\) => privateMine\(req\), 'p:me'\],/);
 });
 
 test('agents-api is asked for an `h-` id, and one it did not make so (an older agents-api) is ended, not kept', () => {

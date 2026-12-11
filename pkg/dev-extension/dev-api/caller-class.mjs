@@ -44,6 +44,11 @@
 // An administrator check that cannot be made (the apiserver refused the review, or could not be reached) is
 // `admin: null`: the guard counts it rather than guessing either way.
 //
+// A person, and the agent pod for one, also carry `user` (N=42): whether they may use Workbench's API at all, which
+// is an administrator, or anyone the apiserver lets `get` `devapis/proxy` in Workbench's namespace (`workbench()`'s
+// attributes): Workbench's user ClusterRoles grant it. In phase 3 only the test Rancher binds anyone to those who is
+// not an administrator (phase3-plan.md decision 16). The guard lets `user` through on the caller's own routes alone.
+//
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with `callerClass` or
 // `CALLER_CLASS_`. Every read of the apiserver is handed in.
 import { secretStoreOwnerName } from '../secret-stores.mjs';
@@ -181,11 +186,12 @@ function callerClassPersonPod(pod, userId, { agentApp, seen, unproven }) {
  * (management.cattle.io users), `review(spec)` (a SubjectAccessReview's status), `agentPerson(placement)` (the record that names
  * the agent pod, or for a person's own pod (`placement.userId`) that person's active record; null for none), `finish()` (what is unfinished before Finish: 'needed', 'setup', or '' once every migration R2
  * needs is applied, or when that cannot be told) and `verify({ proof, workspace, owner })` (a workspace command's proof: its
- * claims, or a throw saying why not).
+ * claims, or a throw saying why not), and `workbench()` (the resource attributes of using Workbench's API, or null
+ * while the aggregator's group is not known).
  */
 export function callerClassFor({
   pods, instance, tool = () => false, gone = () => undefined, peer = async() => false, users = async() => null, review, agentPerson = async() => null,
-  finish = async() => '', verify = null,
+  finish = async() => '', verify = null, workbench = async() => null,
   agentNamespace = 'dev-agents', agentApp = 'agent', previewApp = 'dashboard-preview', now = () => Date.now(),
 }) {
   const placed = new Map();
@@ -301,6 +307,37 @@ export function callerClassFor({
     return admin;
   }
 
+  /**
+   * Whether a user may use Workbench's API (N=42): an administrator (`admin`, as adminOf answered), or allowed what
+   * Workbench's user ClusterRoles grant. null when either cannot be told; false while the aggregator's group is unknown,
+   * since nobody reaches Workbench's API then.
+   */
+  async function userOf(subject, admin) {
+    if (admin !== false) {
+      return admin;
+    }
+    const key = `user ${ JSON.stringify([subject.user, [...(subject.groups || [])].sort()]) }`;
+    const held = admins.get(key);
+
+    if (held && held.until > now()) {
+      return held.admin;
+    }
+    let user;
+
+    try {
+      const attributes = await workbench();
+
+      counts.reviews += attributes ? 1 : 0;
+      user = attributes ? (await review({ ...subject, resourceAttributes: attributes }))?.allowed === true : false;
+    } catch {
+      counts.reviewsFailed += 1;
+      user = null;
+    }
+    keep(admins, key, { admin: user, until: now() + (user === null ? CALLER_CLASS_UNPLACED_MS : CALLER_CLASS_ADMIN_MS) });
+
+    return user;
+  }
+
   /** `{ finish }` while something is unfinished, else nothing: a caller after Finish is as it always was. */
   async function unfinished() {
     const left = String(await Promise.resolve().then(finish).catch(() => '') || '');
@@ -337,11 +374,14 @@ export function callerClassFor({
     const rows = await userRows();
     const user = String(record.userId || '') && Array.isArray(rows) && rows.some((u) => u?.metadata?.name === record.userId) ? String(record.userId) : await ownerUser(owner);
     const row = Array.isArray(rows) ? rows.find((u) => u?.metadata?.name === user) : null;
+    const subject = { user, groups: ['system:authenticated', 'system:cattle:authenticated'] };
+    const admin = user === null ? null : user === '' ? false : await adminOf(subject);
 
     return {
       ...placement,
       names:  [...new Set([...(user ? callerClassNames({ username: user, extra: { principalid: row?.principalIds || [] } }) : []), owner])],
-      admin:  user === null ? null : user === '' ? false : await adminOf({ user, groups: ['system:authenticated', 'system:cattle:authenticated'] }),
+      admin,
+      user:   user ? await userOf(subject, admin) : admin,
       person: owner,
       ...(await unfinished()),
     };
@@ -350,10 +390,12 @@ export function callerClassFor({
   /** A person the aggregator vouched for. */
   async function person(who) {
     const extra = who?.extra && typeof who.extra === 'object' ? who.extra : {};
+    const subject = { user: String(who?.username || ''), groups: who?.groups || [], extra, ...(who?.uid ? { uid: who.uid } : {}) };
+    const admin = await adminOf(subject);
 
     return {
       class: 'person', why: '', names: callerClassNames(who), username: String(who?.username || ''), namespace: '',
-      admin: await adminOf({ user: String(who?.username || ''), groups: who?.groups || [], extra, ...(who?.uid ? { uid: who.uid } : {}) }),
+      admin, user: await userOf(subject, admin),
       ...(await unfinished()),
     };
   }

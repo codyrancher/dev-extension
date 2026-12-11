@@ -11,8 +11,9 @@ import path from 'node:path';
 import {
   changeScript, parseChange, fileScript, parseFile, shellQuote, rangeOptions, rangeLabel, discussionTitle,
   parseDiscussionTitle, discussionOnPath, pickedLines, branchContext, linesLabel, stepTarget, CHANGE_TITLE,
-  BRANCH_START, WORKING_TREE, readReviewView, deepenScript, parseDeepen,
+  BRANCH_START, WORKING_TREE, readReviewView,
 } from '../branch-review.mjs';
+import { deepenScript, parseDeepen } from '../review-deepen.mjs';
 import { isDiscussion } from '../conversation-pick.mjs';
 import { fileTreeRows, filterFiles, treeKey } from '../components/code/file-tree.mjs';
 import { findInRows, markHtml } from '../components/code/code-search.mjs';

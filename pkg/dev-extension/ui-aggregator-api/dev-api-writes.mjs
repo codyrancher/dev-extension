@@ -71,11 +71,12 @@ const UI_AGG_ROUTE_PARTS = {
  * Since multi-user phase 2 (P2.13), a person's own copies under `/me/` (their store, defaults, row actions, prompts and
  * skills) and an automation named by its owner (`/automations/<owner>/<name>`), each widened in place of a new entry.
  *
- * Since multi-user phase 3, the caller's own agent: its start and restart (P3.2), and its Rancher token (P3.5).
+ * Since multi-user phase 3, the caller's own agent: its start and restart (P3.2), and its Rancher token (P3.5); and the
+ * Review tab's deepening, which dev-api runs under a setup proof (`/workspaces/<name>/review/deepen`).
  */
 export const UI_AGG_DEV_API_WRITES = [
   'POST /conversations', 'POST /conversations/refresh', 'PATCH|DELETE /conversations/:c', 'POST /conversations/:c/(start|rest|type|keys|thinking|image|fork|queue|context)', 'DELETE /conversations/:c/queue',
-  'POST /workspaces', 'DELETE /workspaces/:w', 'PUT /workspaces/:w/(role|stage)', 'POST /workspaces/:w/(setup/retry|prepare|running|rancher-token(/claim)?|presence|status/refresh|address-feedback)',
+  'POST /workspaces', 'DELETE /workspaces/:w', 'PUT /workspaces/:w/(role|stage)', 'POST /workspaces/:w/(setup/retry|prepare|running|rancher-token(/claim)?|presence|status/refresh|address-feedback|review/deepen)',
   'POST /system/migrations/:a/(plan|apply|restore)', 'POST /browser/contexts/:a(/:a)?',
   'POST /my-work/pr/:p/(comments|review-run|upload|review/submit|reply-drafts/send|ci/rerun)', 'PUT|DELETE /my-work/pr/:p/(comments|reply-drafts)/:n', 'POST /my-work/queue/refresh', 'PUT|DELETE /my-work/dependabot/reviews/:n',
   'POST /my-work/jira/:k/(apply|attach|recommendation/dismiss|run/:a)', 'PUT /my-work/jira/:k/recommendation',

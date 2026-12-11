@@ -391,7 +391,7 @@ const PAGE_DEV_API_WRITES = [
   ['POST', '/conversations/agent_lte-c4-2/start'], ['POST', '/conversations/agent-3/type'], ['POST', '/conversations/agent-3/keys'], ['POST', '/conversations/agent-3/thinking'],
   ['POST', '/conversations/agent-3/image'], ['POST', '/conversations/agent-3/fork'], ['POST', '/conversations/agent-3/queue'], ['POST', '/conversations/agent-3/context'],
   ['POST', '/workspaces'], ['PUT', '/workspaces/lte-c4/stage'], ['DELETE', '/workspaces/lte-c4'], ['PUT', '/workspaces/lte-c4/role'], ['POST', '/workspaces/lte-c4/setup/retry'],
-  ['POST', '/workspaces/lte-c4/prepare'], ['POST', '/workspaces/lte-c4/running'], ['POST', '/workspaces/lte-c4/rancher-token'], ['POST', '/workspaces/lte-c4/status/refresh'],
+  ['POST', '/workspaces/lte-c4/prepare'], ['POST', '/workspaces/lte-c4/review/deepen'], ['POST', '/workspaces/lte-c4/running'], ['POST', '/workspaces/lte-c4/rancher-token'], ['POST', '/workspaces/lte-c4/status/refresh'],
   // Since step 11: a tab's claim on a token's mint, and a workspace page saying it is shown.
   ['POST', '/workspaces/lte-c4/rancher-token/claim'], ['POST', '/workspaces/issue-c4/presence'],
   // Since step 14 a review's routes name its repository (`/my-work/pr/<owner>/<name>/<n>/...`), and its submit is one write.
@@ -1179,7 +1179,7 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
   // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);
   // C4b added an automation's save and removal, step 11 a token's claim and a workspace page's presence,
   // step 14 a review's submit; the Focus page's removal took its document's PUT out; Edit actions' Save (2026-12-01).
-  assert.equal(PAGE_DEV_API_WRITES.length, 106, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, onboarding P3's sign-out of the shared browser and credential check, the action buttons' document, and multi-user P2.13's eight writes under /me/, four by an automation's owner, and Finish's three, and phase 3's own agent's start, restart and token");
+  assert.equal(PAGE_DEV_API_WRITES.length, 107, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, onboarding P3's sign-out of the shared browser and credential check, the action buttons' document, and multi-user P2.13's eight writes under /me/, four by an automation's owner, and Finish's three, and phase 3's own agent's start, restart and token, and the Review tab's deepening under a setup proof");
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────

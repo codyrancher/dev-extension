@@ -10,6 +10,8 @@
 // Pure apart from workspace-diff.mjs, which is pure too, so node tests load it as it is
 // (tests/branch-review.test.mjs).
 import { parseWorkspaceDiff } from './workspace-diff.mjs';
+// The base search, shared with the deepening (review-deepen.mjs), which dev-api runs.
+import { REVIEW_MARK, REVIEW_FIND_BASE, REVIEW_DEEPEN_STAMP } from './review-deepen.mjs';
 
 /** A commit id as the pickers hand one over: nothing else ever reaches the shell. */
 export const SHA_RE = /^[0-9a-f]{7,40}$/;
@@ -21,7 +23,9 @@ export const WORKING_TREE = 'working-tree';
 /** How many untracked files are read into the diff, so a stray build output cannot flood it. */
 export const UNTRACKED_MAX = 40;
 
-const MARK = '@@RV:';
+const MARK = REVIEW_MARK;
+const FIND_BASE = REVIEW_FIND_BASE;
+const DEEPEN_STAMP = REVIEW_DEEPEN_STAMP;
 
 /** A string as one word for sh: single-quoted, with any single quote in it closed and escaped. */
 export function shellQuote(value) {
@@ -32,86 +36,7 @@ export function shortSha(sha) {
   return String(sha || '').slice(0, 7);
 }
 
-/**
- * Where a branch is looked for, in order: the remotes' own idea of their default branch, then the
- * usual names for it. A repository whose default is `main` has no `master`, and a pull request
- * into a release branch has neither as its base - see `FIND_BASE`.
- */
-export const BASE_CANDIDATES = [
-  '$(git symbolic-ref -q --short refs/remotes/upstream/HEAD)',
-  '$(git symbolic-ref -q --short refs/remotes/origin/HEAD)',
-  'upstream/main', 'upstream/master', 'origin/main', 'origin/master',
-];
-
-/**
- * Finds where the branch left the branch it came from: `$best` (the merge base), `$best_ref` (the
- * branch) and `$tried` (what was looked at), or `$best` empty when nothing connects; `$first` is
- * the first default candidate the checkout has, which is what `deepenScript` deepens.
- *
- * Of every candidate with a merge base, the one with the fewest commits between it and HEAD wins,
- * the first in the list on a tie: that is the branch this one was cut from. The twelve most recent
- * release branches are candidates too, after the defaults, so a pull request into one is diffed
- * against it (about 160ms for all twelve on rancher/dashboard).
- *
- * It only reads. A shallow clone whose default branch never meets the branch's history - the
- * workspaces of pull requests fetch the upstream branch one commit deep - is answered `SHALLOW`
- * (and `NOBASE`, if no release branch meets it either), and the view decides whether to fetch
- * more of it (`deepenScript`).
- */
-const FIND_BASE = String.raw`best=''; best_n=''; best_ref=''; tried=''
-try_ref() {
-  git rev-parse -q --verify "$1^{commit}" >/dev/null 2>&1 || return 0
-  case " $tried " in *" $1 "*) return 0;; esac
-  tried="$tried $1"
-  mb=$(git merge-base "$1" HEAD 2>/dev/null) || return 0
-  [ -n "$mb" ] || return 0
-  n=$(git rev-list --count "$mb..HEAD" 2>/dev/null || echo 999999)
-  if [ -z "$best" ] || [ "$n" -lt "$best_n" ]; then best="$mb"; best_n="$n"; best_ref="$1"; fi
-}
-cands="CANDIDATES"
-first=''
-for r in $cands; do
-  [ -z "$first" ] && git rev-parse -q --verify "$r^{commit}" >/dev/null 2>&1 && first="$r"
-  try_ref "$r"
-done`.replace('CANDIDATES', BASE_CANDIDATES.join(' '));
-
 const RELEASE_BASES = String.raw`for r in $(git for-each-ref --sort=-committerdate --count=12 --format='%(refname:short)' 'refs/remotes/upstream/release-*' 'refs/remotes/origin/release-*' 2>/dev/null); do try_ref "$r"; done`;
-
-/** Where the outcome of the last deepening is kept, so one that found nothing is not tried again on every read. */
-const DEEPEN_STAMP = 'stamp="$(git rev-parse --git-dir)/dev-review-deepen"';
-
-/**
- * The script that fetches more of a shallow clone's default branch until its history meets the
- * branch's, and says `found`, `failed` or `none` (nothing to deepen).
- *
- * `--refmap=` (empty) is what keeps it from being a change to the checkout: the fetch goes to
- * FETCH_HEAD only, and no remote-tracking branch moves. Without it git also updated
- * `upstream/master` to the remote's newest commit, under the agent working in that checkout. The
- * history it adds is below the clone's shallow boundary, which is the only other thing it changes.
- * Two tries, 200 and then 2000 commits deeper; the outcome is kept in the git directory, so the
- * view does not try again on its own after it has failed (it offers to).
- */
-export function deepenScript({ dir }) {
-  return [
-    `cd ${ shellQuote(dir) } 2>/dev/null || { echo "${ MARK }NOREPO"; exit 0; }`,
-    FIND_BASE,
-    DEEPEN_STAMP,
-    `[ -n "$best" ] && { echo found > "$stamp" 2>/dev/null; echo "${ MARK }DEEPEN found"; exit 0; }`,
-    `[ -n "$first" ] || { echo "${ MARK }DEEPEN none"; exit 0; }`,
-    "wait_for=''; command -v timeout >/dev/null 2>&1 && wait_for='timeout 90'",
-    'for depth in 200 2000; do',
-    '  $wait_for git fetch -q --refmap= --deepen=$depth "$(echo "$first" | cut -d/ -f1)" "$(echo "$first" | cut -d/ -f2-)" >/dev/null 2>&1',
-    "  tried=''; try_ref \"$first\"",
-    '  [ -n "$best" ] && break',
-    'done',
-    `if [ -n "$best" ]; then echo found > "$stamp" 2>/dev/null; echo "${ MARK }DEEPEN found"; else echo failed > "$stamp" 2>/dev/null; echo "${ MARK }DEEPEN failed"; fi`,
-  ].join('\n');
-}
-
-/** `found`, `failed` or `none` out of `deepenScript`'s answer; '' when it did not run. */
-export function parseDeepen(out) {
-  return new RegExp(`^${ MARK }DEEPEN (\\w+)`, 'm').exec(String(out || ''))?.[1] || '';
-}
 
 /** Untracked files that are never part of a change: what an install leaves in a repository that does not ignore it. */
 const NOT_A_CHANGE = "grep -v -E '(^|/)node_modules/'";

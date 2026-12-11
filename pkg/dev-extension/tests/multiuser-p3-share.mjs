@@ -7,6 +7,7 @@ import p3_1_c from './mu-p3-sizes/p3-1-c.mjs';
 import p3_2_a from './mu-p3-sizes/p3-2-a.mjs';
 import p3_2_a_tools from './mu-p3-sizes/p3-2-a-tools.mjs';
 import p3_3_a from './mu-p3-sizes/p3-3-a.mjs';
+import p3_3_a_users from './mu-p3-sizes/p3-3-a-users.mjs';
 import p3_4_a from './mu-p3-sizes/p3-4-a.mjs';
 import p3_4_c from './mu-p3-sizes/p3-4-c.mjs';
 import p3_5_a from './mu-p3-sizes/p3-5-a.mjs';
@@ -21,6 +22,7 @@ import p3_10_a_ids from './mu-p3-sizes/p3-10-a-ids.mjs';
 import p3_12_a from './mu-p3-sizes/p3-12-a.mjs';
 import p3_12_c from './mu-p3-sizes/p3-12-c.mjs';
 import p3_13_c_borrowed from './mu-p3-sizes/p3-13-c-borrowed.mjs';
+import p3_r1_deepen_b from './mu-p3-sizes/p3-r1-deepen-b.mjs';
 
 /** Every record, by its step, and by its builder where a step is shared ('P3.5 B'). */
 export const MU_P3_STEPS = {
@@ -28,6 +30,7 @@ export const MU_P3_STEPS = {
   'P3.2 A': p3_2_a,
   'P3.2 A (tools)': p3_2_a_tools,
   'P3.3 A': p3_3_a,
+  'P3.3 A (users)': p3_3_a_users,
   'P3.4 A': p3_4_a,
   'P3.4 C': p3_4_c,
   'P3.5 A': p3_5_a,
@@ -42,6 +45,7 @@ export const MU_P3_STEPS = {
   'P3.12 A': p3_12_a,
   'P3.12 C': p3_12_c,
   'P3.13 C (borrowed)': p3_13_c_borrowed,
+  'R1 proof B (deepen)': p3_r1_deepen_b,
 };
 
 /** The three services' growth over every step: `{ devApi, aggregator, extApi }`. */

@@ -138,15 +138,15 @@ test('a read of /me makes no record: meAnswer writes nothing (decision 15)', () 
   assert.doesNotMatch(slice('meAnswer'), /personEnsure|method: '(?:POST|PUT|PATCH)'|k8s\(/);
 });
 
-test('GET /me/owner is the owner alone, as text; both routes are a person\'s (class p)', () => {
+test('GET /me/owner is the owner alone, as text; both routes are a person\'s own (class p:me since phase 3\'s N=42)', () => {
   const at = server.indexOf('const meOwner = /^\\/me\\/owner$/.exec(url.pathname);');
   const handler = server.slice(at, server.indexOf('\n  }\n', at));
 
   assert.ok(at > 0);
   assert.match(handler, /const text = `\$\{ \(await meAnswer\(req\)\)\.owner \}\\n`;/);
   assert.match(handler, /'content-type': 'text\/plain; charset=utf-8'/);
-  assert.match(server, /\['GET', \/\^\\\/me\$\/, async\(m, url, body, req\) => meAnswer\(req\), 'p'\],/);
-  assert.match(server, /\{ method: 'GET', pattern: \/\^\\\/me\\\/owner\$\/, cls: 'p' \}/);
+  assert.match(server, /\['GET', \/\^\\\/me\$\/, async\(m, url, body, req\) => meAnswer\(req\), 'p:me'\],/);
+  assert.match(server, /\{ method: 'GET', pattern: \/\^\\\/me\\\/owner\$\/, cls: 'p:me' \}/);
 });
 
 test('nothing to adopt is read once for two GET /me, and again after a write (pm round 3 S4)', async() => {
