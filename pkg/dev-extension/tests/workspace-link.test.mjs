@@ -387,7 +387,8 @@ test('each of those keys lands in the Conversation tab: the walk, the face\'s Po
   // The walk is the Conversation tab's: whatever lands on one of its boxes switches to it first.
   assert.match(prView, /function withWalk\(then: \(walk: Json\) => void, tries = 0\) \{\n\s+tab\.value = 'conversation';/);
   assert.match(prView, /function landFirst\(kind[\s\S]{0,600}landBox\(at\);/);
-  assert.match(prView, /function landBox\(index: number, said = ''\) \{\n\s+withWalk\(/);
+  // A box's index is Needs you's: from Yours it goes there first.
+  assert.match(prView, /function landBox\(index: number, said = ''\) \{\n\s+if \(walkView\.value === 'yours'\) \{\n\s+setWalkView\('needs'\);\n\s+\}\n\s+withWalk\(/);
   assert.match(prView, /function landWalk\(key: string, said = '', tries = 0\) \{\n\s+const want = walkKeyOf\(key\);\n\n\s+withWalk\(/);
   assert.match(prView, /function landNeedsYou\(said = ''\) \{[\s\S]{0,400}tab\.value = 'conversation';/);
   assert.match(jump, /if \(key === 'first:finding'\) \{\n\s+landFirst\('finding'/);

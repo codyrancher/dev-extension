@@ -76,8 +76,8 @@ export function migrateP2Newest({
 export const MIGRATE_P2_COPIED = 'dev.rancher.io/migrated-hashes';
 
 /**
- * What a Finish's copies leave of one kind (N=31): /system/counts' snapshot while Finish is undone, which Finish
- * compares with the one after it. `old` is the old place's items as that kind's migration maps them, each `{ to, owner,
+ * What a Finish's copies leave of one kind (N=31): /system/counts' snapshot of each person who does not read it from
+ * their own place yet, whatever of Finish is applied (N=34), which Finish compares with the one after it. `old` is the old place's items as that kind's migration maps them, each `{ to, owner,
  * units }`: `to` the owner whose own place it is copied into, '' when it stays where it is, under `owner`. `own` is
  * each merged person's own place, `{ owner, data }`. A person's units are their own place's with each copied unit over
  * it, every unit once by its key, their own value kept (Finish compares how many, not which); what stays is counted

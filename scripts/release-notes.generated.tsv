@@ -1,1 +1,1 @@
-0.3.903	9c38f64ad4a411a1	Fixes keeping a person's Rancher token in their own namespace, which Workbench's API was not allowed to do.
+0.3.908	9c38f64ad4a411a1	After one step in Settings → About, each person here sees only their own work. If you go back to an earlier version, enter again any token you changed after that step.

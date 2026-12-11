@@ -9,6 +9,16 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.908",
+    "date": "2026-12-11",
+    "summary": "After one step in Settings → About, each person here sees only their own work. If you go back to an earlier version, enter again any token you changed after that step."
+  },
+  {
+    "version": "0.3.907",
+    "date": "2026-12-11",
+    "summary": "A pull request's Conversation has Needs you, Yours and All views; each thread says whose it is, and Yours shows only your threads with something new since your review."
+  },
+  {
     "version": "0.3.903",
     "date": "2026-12-10",
     "summary": "Fixes keeping a person's Rancher token in their own namespace, which Workbench's API was not allowed to do."
@@ -147,16 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.875",
     "date": "2026-11-30",
     "summary": "Pull request sections and review threads are clearer and easier to scan."
-  },
-  {
-    "version": "0.3.874",
-    "date": "2026-11-30",
-    "summary": "Queued messages with images or long lines stay in the queue without returning to the message box."
-  },
-  {
-    "version": "0.3.873",
-    "date": "2026-11-30",
-    "summary": "Queued messages with images or long lines stay in the queue without returning to the message box."
   }
 ];
 
