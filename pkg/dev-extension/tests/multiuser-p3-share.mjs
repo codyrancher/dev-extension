@@ -9,6 +9,7 @@ import p3_2_a_tools from './mu-p3-sizes/p3-2-a-tools.mjs';
 import p3_3_a from './mu-p3-sizes/p3-3-a.mjs';
 import p3_4_a from './mu-p3-sizes/p3-4-a.mjs';
 import p3_4_c from './mu-p3-sizes/p3-4-c.mjs';
+import p3_5_a from './mu-p3-sizes/p3-5-a.mjs';
 import p3_5_b from './mu-p3-sizes/p3-5-b.mjs';
 import p3_6_c from './mu-p3-sizes/p3-6-c.mjs';
 import p3_7_a from './mu-p3-sizes/p3-7-a.mjs';
@@ -29,6 +30,7 @@ export const MU_P3_STEPS = {
   'P3.3 A': p3_3_a,
   'P3.4 A': p3_4_a,
   'P3.4 C': p3_4_c,
+  'P3.5 A': p3_5_a,
   'P3.5 B': p3_5_b,
   'P3.6 C': p3_6_c,
   'P3.7 A': p3_7_a,

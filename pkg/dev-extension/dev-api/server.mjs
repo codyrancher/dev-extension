@@ -151,7 +151,7 @@ import {
 import { layoutStoreFor } from './layout-store.mjs';
 import {
   PERSON_RECORD_SELECTOR, PERSON_RECORD_KINDS, PERSON_RECORD_MOUNTS, personRecordParse, personRecordBody, personRecordActive, personRecordNamespaceTrusted,
-  personRecordMounts, personEnsure, PERSON_RECORD_UID,
+  personRecordMounts, personEnsure,
 } from './person-record.mjs';
 import { agentPlaces, agentPlacesAdopted } from './agent-places.mjs';
 import { agentBorrowedFor } from './agent-borrowed.mjs';
@@ -1242,6 +1242,57 @@ async function personAgentStart(req, { restart = false } = {}) {
   await personPodApply(person, { start: !restart, restart });
 
   return personAgentAnswer(req);
+}
+
+/**
+ * PUT /me/agent-credential (P3.5, S23): `{ spec: { token, user, tokenId } }`, the Rancher token the page minted for the
+ * caller's own agent, written into the place agentPlaces names for them and nowhere else: their own namespace's, or the
+ * adopted person's old place until its migration is applied. The person is the proven caller, never the body, and only
+ * their page writes it, not their pod or a workspace: before this route every panel wrote the one adopted pod's Secret,
+ * so its panes acted as whoever opened a panel last (N=41). The data is replaced and the rest kept, so the migration's
+ * record of what it copied stays on the copy. Answers the place, never the token, and never 404 or 405, which the page
+ * takes for a dev-api without this route.
+ */
+async function personAgentCredentialPut(req, body) {
+  if ((await routeGuard.caller(req))?.class !== 'person') {
+    throw failure(403, 'Only your own page writes your agent\'s Rancher token.');
+  }
+  const person = await personHere(req);
+  const { token, user = '', tokenId = '' } = body?.spec || {};
+
+  if (typeof token !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(token) || ![user, tokenId].every((v) => typeof v === 'string' && /^[\w:.@-]{0,128}$/.test(v))) {
+    throw failure(422, 'spec: token (printable, at most 512), user and tokenId (names, at most 128).');
+  }
+  if (!user || user !== person.userId) {
+    throw failure(403, `An agent's Rancher token is written only as its own person's: ${ user || 'none' } is not ${ person.userId || 'a Rancher user' }.`);
+  }
+  // The old place written is the phase 2 road taken, counted as an answer naming it is (agent-borrowed.mjs).
+  const place = agentBorrowed.places({ credential: (await personAgentPlaces(person))?.credential }).credential;
+
+  if (!place) {
+    throw failure(403, 'This person has no agent of their own.');
+  }
+  const b64 = (v) => Buffer.from(v).toString('base64');
+  const data = { token: b64(token), user: b64(user), tokenId: b64(tokenId) };
+  const at = `/api/v1/namespaces/${ place.namespace }/secrets`;
+  const patch = () => k8s(`${ at }/${ place.name }`, { method: 'PATCH', body: JSON.stringify({ data }) });
+
+  await patch().catch(async(e) => {
+    if (e?.status !== 404) {
+      throw e;
+    }
+    // Phase 2's label on the old place, as the page made it there; the migration's on a person's own.
+    const labels = place.namespace === AGENT_NAMESPACE ? { app: 'agent' } : { 'dev.rancher.io/owner': String(person.owner) };
+
+    await k8s(at, {
+      method: 'POST',
+      body:   JSON.stringify({
+        apiVersion: 'v1', kind: 'Secret', type: 'Opaque', metadata: { namespace: place.namespace, name: place.name, labels }, data,
+      }),
+    }).catch((made) => (made?.status === 409 ? patch() : Promise.reject(made)));
+  }).catch((e) => Promise.reject(failure(503, `Your agent's Rancher token could not be written to ${ place.namespace }/${ place.name }: ${ String(e?.message || e).slice(0, 200) }`)));
+
+  return { place: `${ place.namespace }/${ place.name }`, user, tokenId };
 }
 
 /**
@@ -4736,6 +4787,20 @@ const OPENAPI = {
         operationId: 'restartMyAgent',
         summary:     'Restart the caller\'s own agent pod now to mount the workspaces it waits for, stopping what runs in it; answers as GET /me/agent.',
         responses:   { 200: { description: 'The pod, as GET /me/agent.' }, 409: { description: 'The adopted person\'s pod, which is never restarted for a workspace.' } },
+      },
+    },
+    '/me/agent-credential': {
+      put: {
+        operationId: 'writeMyAgentCredential',
+        summary:     'The Rancher token the caller\'s own agent acts with, `{ spec: { token, user, tokenId } }`; answers `{ place, user, tokenId }`, never the token.',
+        description: 'Written where GET /me/agent\'s `places.credential` says, for the caller alone. Only the person\'s own page writes it: `user` must be theirs, and their agent pod or a workspace is refused.',
+        responses:   {
+          200: { description: 'Written: `place` is `<namespace>/<name>`.' },
+          403: { description: 'Not the caller\'s own `user`, or not their page.' },
+          409: { description: 'Workbench\'s update is not finished.' },
+          422: { description: 'The spec is not a token, user and token id.' },
+          503: { description: 'The migrations could not be read, or the Secret could not be written.' },
+        },
       },
     },
     '/me/private-workspaces': {
@@ -11232,9 +11297,10 @@ function agentRootOf(pod = '') {
 const privateHooksMade = new Set();
 
 /**
- * `person`'s hooks workspace (plan 2.9): its tree in their home, owned by the panes' user as the home is, and its
- * record in their namespace, each made when missing. Asked when their pod starts, and before their private workspaces
- * are listed or used, so the adopted person, whose pod nobody starts, has one too.
+ * `person`'s hooks workspace (plan 2.9): its record in their namespace, made when missing. Asked when their pod starts,
+ * and before their private workspaces are listed or used, so the adopted person, whose pod nobody starts, has one too.
+ * The record only: its tree is made by the pod, as the panes' user, when a conversation first starts in it
+ * (state-api.mjs privateTreeMade), since dev-api reads the adopted pod's home read-only (N=41: EROFS, and no record).
  */
 async function privateHooksEnsure(person) {
   const userId = String(person?.userId || personIdOf(person?.owner) || '');
@@ -11242,12 +11308,6 @@ async function privateHooksEnsure(person) {
 
   if (!body || privateHooksMade.has(userId)) {
     return;
-  }
-  const tree = `${ agentRootOf(listingPodOf(person)) }/${ PRIVATE_WORKSPACE_HOOKS }`;
-
-  for (const dir of [tree, `${ tree }/work`]) {
-    await fs.promises.mkdir(dir, { mode: 0o700 }).catch((e) => (e?.code === 'EEXIST' ? null : Promise.reject(e)));
-    await fs.promises.chown(dir, PERSON_RECORD_UID, PERSON_RECORD_UID);
   }
   await k8s(`/api/v1/namespaces/${ body.metadata.namespace }/configmaps`, { method: 'POST', body: JSON.stringify(body) })
     .catch((e) => (e?.status === 409 ? null : Promise.reject(e)));
@@ -13660,6 +13720,7 @@ const routes = [
   ['GET', /^\/me\/private-workspaces$/, async(m, url, body, req) => privateMine(req), 'p'],
   ['POST', /^\/me\/agent\/start$/, async(m, url, body, req) => personAgentStart(req), 'p'],
   ['POST', /^\/me\/agent\/restart$/, async(m, url, body, req) => personAgentStart(req, { restart: true }), 'p'],
+  ['PUT', /^\/me\/agent-credential$/, async(m, url, body, req) => personAgentCredentialPut(req, body), 'p'],
   /*
    * A new proof key (P1.6a): the current one becomes the previous, so a ticket or session signed a moment ago still
    * holds. ext-api reads its mount every 30 s, and the kubelet updates the mount within about a minute; until both

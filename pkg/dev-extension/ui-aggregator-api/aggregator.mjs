@@ -345,7 +345,7 @@ export function uiAggregator({
         return reply(res, 413, uiAggStatus(413, 'RequestEntityTooLarge', `${ target.resource } takes a body of at most ${ UI_AGG_KUBE_BODY_LIMIT } bytes`));
       }
       const answer = await uiAggKubeWrite({
-        method: req.method, target, query: url.searchParams, contentType: req.headers['content-type'], text, identity, asCaller,
+        method: req.method, target, query: url.searchParams, contentType: req.headers['content-type'], text, identity, asCaller, devApi,
       });
 
       state.borrowed.aggCredentialWrite += target.resource === UI_AGG_AGENT_CREDENTIALS ? 1 : 0;

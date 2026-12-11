@@ -68,13 +68,17 @@ function rig({ caller = C, records = [] } = {}) {
 
     return found;
   };
+  // dev-api reads the adopted pod's home read-only (N=41): anything it tries on the node is recorded and refused.
+  const erofs = (dir) => Object.assign(new Error(`EROFS: read-only file system, mkdir '${ dir }'`), { code: 'EROFS' });
   const fsStub = {
     promises: {
       mkdir: async(dir, opts) => {
-        made.push([dir, opts.mode]);
+        made.push([dir, opts?.mode]);
+        throw erofs(dir);
       },
       chown: async(dir, uid, gid) => {
         owned.push([dir, uid, gid]);
+        throw erofs(dir);
       },
     },
   };
@@ -95,7 +99,7 @@ function rig({ caller = C, records = [] } = {}) {
   };
 }
 
-test('N3.1: the hooks workspace is a ConfigMap with the label in its person\'s namespace, and a folder in their home: no namespace, pod or AppInstance', async() => {
+test('N3.1: the hooks workspace is a ConfigMap with the label in its person\'s namespace, and nothing else: no namespace, pod, AppInstance or folder', async() => {
   const r = rig();
 
   await r.privateHooksEnsure(C);
@@ -107,16 +111,66 @@ test('N3.1: the hooks workspace is a ConfigMap with the label in its person\'s n
   assert.deepEqual([body.metadata.namespace, body.metadata.name], ['dev-u-u-c', 'workspace-hooks']);
   assert.equal(body.metadata.labels['dev.rancher.io/kind'], 'private-workspace');
   assert.deepEqual(body.data.tree, '/workspace/hooks/work');
-  // C's pod mounts their home, `<nodeRoot>/users/u-c`, which dev-api sees under /dev-users.
-  assert.deepEqual(r.made, [['/dev-users/u-c/hooks', 0o700], ['/dev-users/u-c/hooks/work', 0o700]]);
-  assert.deepEqual(r.owned.map((o) => o.slice(1)), [[1000, 1000], [1000, 1000]], 'the panes\' user\'s, as the home is');
-  // The adopted person's home is the adopted pod's own /workspace.
+  // The tree is the pod's to make, as the panes' user (state-api.mjs privateTreeMade): dev-api touches no folder.
+  assert.deepEqual([r.made, r.owned], [[], []]);
+  // N=41: the adopted person, whose home dev-api mounts read-only, gets the record all the same.
   const a = rig({ caller: A });
 
   await a.privateHooksEnsure(A);
-  assert.deepEqual(a.made.map(([dir]) => dir), ['/agent-workspace/hooks', '/agent-workspace/hooks/work']);
-  assert.equal(a.calls[0].path, '/api/v1/namespaces/dev-u-u-a/configmaps');
+  assert.deepEqual(a.calls.map((c) => `${ c.method } ${ c.path }`), ['POST /api/v1/namespaces/dev-u-u-a/configmaps']);
+  assert.deepEqual((await a.privateMine({})).workspaces, [], 'listed from the record alone (none in this cluster yet)');
+  assert.equal(a.calls[1].path, privateWorkspaceListPath('u-a'));
   // Mutation: make the record in dev-system - the namespace assertions fail.
+  // Mutation: the old order, the tree made in the home first - EROFS throws before the POST, and A has no record.
+});
+
+test('N=41: the pod makes a private workspace\'s tree as the panes\' user, before any pane starts in it, and takes back one root made', (t) => {
+  const api = read('seed/agent/state-api.mjs');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'private-tree-'));
+
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const made = (uid) => {
+    const chowned = [];
+    const fsWrap = { mkdirSync: fs.mkdirSync, chownSync: (dir, u, g) => chowned.push([path.relative(home, dir), u, g]) };
+    const fn = new Function('fs', 'AGENT_ROOT', 'PANE_UID', 'process', `${ slice('privateTreeMade', api) }\nreturn privateTreeMade;`)(
+      fsWrap, home, 1000, { getuid: () => uid },
+    );
+
+    return { fn, chowned };
+  };
+  // As root, as agents-api runs in the pod: both folders made, and both the panes' user's.
+  const root = made(0);
+
+  root.fn('hooks');
+  assert.ok(fs.statSync(path.join(home, 'hooks/work')).isDirectory());
+  assert.deepEqual(root.chowned, [['hooks', 1000, 1000], ['hooks/work', 1000, 1000]]);
+  assert.equal(fs.statSync(path.join(home, 'hooks')).mode & 0o777, 0o700);
+  // D's tree (N=41): `hooks` made by root before, with `work` in it. Both are handed back, nothing is lost.
+  fs.writeFileSync(path.join(home, 'hooks/work/keep'), 'x');
+  const again = made(0);
+
+  again.fn('hooks');
+  assert.deepEqual(again.chowned, [['hooks', 1000, 1000], ['hooks/work', 1000, 1000]]);
+  assert.equal(fs.readFileSync(path.join(home, 'hooks/work/keep'), 'utf8'), 'x');
+  // Not root: made as this process's user, which is the panes' own, and nothing to hand back.
+  const plain = made(1000);
+
+  plain.fn('notes');
+  assert.equal(fs.statSync(path.join(home, 'notes/work')).uid, process.getuid());
+  assert.deepEqual(plain.chowned, []);
+  // Any other conversation has no tree.
+  const none = made(0);
+
+  none.fn('');
+  assert.deepEqual(none.chowned, []);
+  // Before shell.sh, whose `mkdir -p` as root left `hooks` root's: at a pane start and at a terminal.
+  const start = slice('paneStart', api);
+
+  assert.ok(start.indexOf('privateTreeMade(own)') > 0 && start.indexOf('privateTreeMade(own)') < start.indexOf('shell.sh'));
+  const upgrade = slice('terminalUpgrade', api);
+
+  assert.ok(upgrade.indexOf('privateTreeMade(ids.conversationPrivate') > 0 && upgrade.indexOf('privateTreeMade(ids.conversationPrivate') < upgrade.indexOf('openTerminal('));
+  // Mutation: drop the chown - the root rows fail. Mutation: make it after shell.sh's start - the order fails.
 });
 
 test('the hooks workspace is made the first time the person\'s pod starts, and before a private workspace is listed or used', () => {

@@ -128,20 +128,26 @@ test('oldSyncDaemon counts each pod\'s phase 2 sync that is running, once, and n
   // Mutation: key the once on the pod alone - the 42 is not counted.
 });
 
-/** A pod's agents-api, as state-api.mjs runs in it, over `root` as its /workspace. */
+/**
+ * A pod's agents-api, as state-api.mjs runs in it, over `root` as its /workspace. Its tmux is a stub that lists the
+ * sessions written to `<root>.tmux`, one a line, and answers as a pod with no tmux server when there is no such file.
+ */
 function agentsApi(t, root) {
   const seed = path.join(DIR, `seed-${ path.basename(root) }`);
+  const stubs = path.join(DIR, `stubs-${ path.basename(root) }`);
   const token = 'f'.repeat(64);
   const port = 22000 + (process.pid % 2000);
 
   fs.mkdirSync(seed, { recursive: true });
+  fs.mkdirSync(stubs, { recursive: true });
   for (const file of ['seed/agent/state-api.mjs', 'agent-reads.mjs', 'chat-read.mjs']) {
     fs.copyFileSync(path.join(EXT, file), path.join(seed, path.basename(file)));
   }
+  fs.writeFileSync(path.join(stubs, 'tmux'), `#!/bin/sh\n[ "$1" = list-sessions ] && [ -f '${ root }.tmux' ] && exec cat '${ root }.tmux'\necho 'no server running' >&2\nexit 1\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(seed, 'token'), token, { mode: 0o600 });
   const service = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
     env: {
-      ...process.env, STATE_API_PORT: String(port), STATE_API_SEED: seed, STATE_API_TOKEN_FILE: path.join(seed, 'token'), STATE_API_AGENT_ROOT: root,
+      ...process.env, PATH: `${ stubs }:${ process.env.PATH }`, STATE_API_PORT: String(port), STATE_API_SEED: seed, STATE_API_TOKEN_FILE: path.join(seed, 'token'), STATE_API_AGENT_ROOT: root,
     },
     stdio: 'ignore',
   });
@@ -160,32 +166,36 @@ function agentsApi(t, root) {
   };
 }
 
-test('agents-api reports the panes that kept the address while their conversation lasts, and dev-api counts each once', async(t) => {
+test('agents-api reports the panes that kept the address while their tmux session lasts, and dev-api counts each once', async(t) => {
   const root = path.join(DIR, 'workspace');
   const healthz = agentsApi(t, root);
   const borrowed = agentBorrowedFor();
 
-  fs.mkdirSync(path.join(root, '.panes'), { recursive: true });
-  assert.deepEqual((await healthz()).panesAddress, [], 'no record, none kept');
+  const sessions = (...names) => fs.writeFileSync(`${ root }.tmux`, names.map((name) => `${ name }\n`).join(''));
+
+  fs.mkdirSync(root, { recursive: true });
+  assert.deepEqual((await healthz()).panesAddress, [], 'no list, none kept');
   borrowed.health('dev-agents', await healthz());
   assert.equal(borrowed.report().paneAddress, 0);
 
-  // As shell.sh writes it: `<pane> <workspace>`, one line a pane. Only a pane whose record is still there is one.
+  // As shell.sh writes it: `<pane> <workspace>`, one line a pane. Only a pane whose tmux session is live is one, and
+  // with no tmux server none is.
   fs.writeFileSync(path.join(root, '.panes-address'), 'agent-3 fake-ws\nagent-4 fake-other\n../x fake-ws\n');
-  fs.writeFileSync(path.join(root, '.panes', 'agent-3'), '');
+  assert.deepEqual((await healthz()).panesAddress, [], 'no tmux server');
+  sessions('mc-agent-3', 'mc-../x');
   assert.deepEqual((await healthz()).panesAddress, [{ pane: 'agent-3', workspace: 'fake-ws' }]);
   borrowed.health('dev-agents', await healthz());
   borrowed.health('dev-agents', await healthz());
   assert.equal(borrowed.report().paneAddress, 1, 'one pane, read twice');
   assert.deepEqual(borrowed.where(), { paneAddress: ['fake-ws'] });
 
-  fs.writeFileSync(path.join(root, '.panes', 'agent-4'), '');
+  sessions('mc-agent-3', 'mc-agent-4');
   borrowed.health('dev-agents', await healthz());
   assert.equal(borrowed.report().paneAddress, 2);
   assert.deepEqual(borrowed.where(), { paneAddress: ['fake-other', 'fake-ws'] });
 
-  // Its conversation ended: the record is gone, and so is the line in the report.
-  fs.rmSync(path.join(root, '.panes', 'agent-3'));
+  // Its session ended, and so is its line in the report.
+  sessions('mc-agent-4');
   assert.deepEqual((await healthz()).panesAddress, [{ pane: 'agent-4', workspace: 'fake-other' }]);
 
   // The lock, as before, through the same answer: phase 2's daemon is counted, R1's is not.
@@ -198,8 +208,9 @@ test('agents-api reports the panes that kept the address while their conversatio
   fs.writeFileSync(path.join(root, '.login-sync.lock'), String(old.pid));
   borrowed.health('dev-agents', await healthz());
   assert.equal(borrowed.report().oldSyncDaemon, 1, 'phase 2\'s, running');
-  // Mutation: drop the `.panes/<pane>` check in panesAddress - agent-4 is reported before its record, and agent-3 after its end.
-  // Mutation: drop `panesAddress: panesAddress()` from /healthz - nothing is counted.
+  // Mutation: drop the live-session check in panesAddress - agent-3 is reported with no tmux server, and after its end.
+  // Mutation: count on the old `.panes/<pane>` record instead - nothing is reported, since none is written here.
+  // Mutation: drop `panesAddress: await panesAddress()` from /healthz - nothing is counted.
 });
 
 test('dev-api reads /healthz from the adopted pod and each running pod of a person, a minute apart, into /system/calls', async() => {

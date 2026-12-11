@@ -1464,6 +1464,30 @@ async function conversationOne(id, arrived) {
 }
 
 /**
+ * The workspace panes R1 let keep the apiserver's address (seed/shell.sh, plan 2.4), `[{ pane, workspace }]`, for
+ * dev-api's `borrowed.paneAddress`. Only a pane whose tmux session (`mc-<pane>`) is still live, so an ended one is not
+ * counted for ever. Not its `.panes/<pane>` record: shell.sh writes none for a shell pane, which takes the road all the
+ * same and went uncounted (N=41). No tmux server, or one that does not answer within 3 s, is no pane live.
+ */
+async function panesAddress() {
+  let lines;
+
+  try {
+    lines = fs.readFileSync(`${ AGENT_ROOT }/.panes-address`, 'utf8').split('\n').map((line) => line.trim().split(/\s+/))
+      .filter(([pane]) => /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(pane || ''));
+  } catch {
+    return [];
+  }
+  if (!lines.length) {
+    return [];
+  }
+  const run = await runOnce(asPaneUser(['tmux', 'list-sessions', '-F', '#{session_name}']), 3000);
+  const live = new Set(run.ok ? run.text.split('\n').map((name) => name.trim()) : []);
+
+  return lines.filter(([pane]) => live.has(`mc-${ pane }`)).map(([pane, workspace = '']) => ({ pane, workspace }));
+}
+
+/**
  * The text of one workspace's ready stamp, or '' when there is not a plain file to read.
  *
  * The one read in this file of something inside a tree, and it runs no tool to do it: this pod is
@@ -1607,21 +1631,6 @@ function loginSync() {
   }
 }
 
-/**
- * The workspace panes R1 let keep the apiserver's address (seed/shell.sh, plan 2.4), `[{ pane, workspace }]`, for
- * dev-api's `borrowed.paneAddress`. Only a pane whose record is still there (`.panes/<pane>`, gone when its
- * conversation ends), so an ended one is not counted for ever.
- */
-function panesAddress() {
-  try {
-    return fs.readFileSync(`${ AGENT_ROOT }/.panes-address`, 'utf8').split('\n').map((line) => line.trim().split(/\s+/))
-      .filter(([pane]) => /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(pane || '') && fs.existsSync(`${ AGENT_ROOT }/.panes/${ pane }`))
-      .map(([pane, workspace = '']) => ({ pane, workspace }));
-  } catch {
-    return [];
-  }
-}
-
 const ROUTES = [
   ['/healthz', async() => ({
     version:      VERSION,
@@ -1631,7 +1640,7 @@ const ROUTES = [
     host:         os.hostname(),
     reads:        [...cache.keys()],
     loginSync:    loginSync(),
-    panesAddress: panesAddress(),
+    panesAddress: await panesAddress(),
   })],
   // Which seed this process loaded and which is mounted now. A new path, so a process from before
   // it answers 404 and dev-api's supervisor replaces it: how the one stranded on 2026-11-15 was.
@@ -2365,6 +2374,30 @@ function privateWorkdir(ids, id) {
   return name ? `/workspace/${ name }/work` : '';
 }
 
+/**
+ * Private workspace `name`'s tree, `<name>/work` in this pod's home, made as the panes' user before a pane starts in it
+ * (N=41). dev-api reads the adopted pod's home read-only, so the pod makes it; and this process runs as root, where
+ * shell.sh's `mkdir -p` would leave `<name>` root's, which the pane cannot write beside its tree. A folder that a root
+ * mkdir already made is handed back. Nothing for '' (any other conversation).
+ */
+function privateTreeMade(name) {
+  if (!name) {
+    return;
+  }
+  for (const dir of [`${ AGENT_ROOT }/${ name }`, `${ AGENT_ROOT }/${ name }/work`]) {
+    try {
+      fs.mkdirSync(dir, { mode: 0o700 });
+    } catch (e) {
+      if (e?.code !== 'EEXIST') {
+        throw e;
+      }
+    }
+    if (process.getuid?.() === 0) {
+      fs.chownSync(dir, PANE_UID, PANE_UID);
+    }
+  }
+}
+
 /* ── A conversation's pane ──────────────────────────────────────────────────────────────────
  *
  * Typing into it, pressing its keys, starting it detached, writing an image where it can be
@@ -2497,6 +2530,13 @@ async function paneStart(input) {
       return { status: 500, error: 'This pod cannot start a pane: conversation-id.mjs is not in its seed.' };
     }
     const project = ids.conversationProject(id);
+    const own = ids.conversationPrivate?.(id) || '';
+
+    try {
+      privateTreeMade(own);
+    } catch (e) {
+      return { status: 500, error: `The tree of private workspace ${ own } could not be made: ${ e?.message || e }` };
+    }
     // The pane's own places, which is what shell.sh is given and records, whatever this process is pointed at.
     const where = project
       ? [`/workspaces/${ project }/dashboard`, '/workspace/.home', 'start', `/workspaces/${ project }/bin/dev-shell`]
@@ -3103,6 +3143,11 @@ async function terminalUpgrade(req, socket, head) {
   }
   if (socket.destroyed) {
     return;
+  }
+  try {
+    privateTreeMade(ids.conversationPrivate?.(id) || '');
+  } catch (e) {
+    return refuseUpgrade(socket, 500, `The tree of this private workspace could not be made: ${ e?.message || e }`);
   }
   const protocol = shared.terminalProtocols(req.headers['sec-websocket-protocol'])[0] || '';
 

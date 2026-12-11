@@ -183,6 +183,8 @@ export const SITES = {
   'conversations.ts:writeConversationImage':          ['dev-api'],
   'credential.ts:mintToken':                          ['norman'],
   'credential.ts:replaceSecret':                      ['fallback'],
+  // A token written nowhere (S23, D's N=41: a person with their own pod and a dev-api without PUT /me/agent-credential).
+  'credential.ts:revokeMinted':                       ['norman'],
   'credential.ts:revokeOthers':                       ['norman'],
   // Since multi-user P3.5 dev-api's PUT /me/agent-credential, and the aggregator's write on a dev-api without it.
   'credential.ts:writeSecret':                        ['dev-api', 'aggregator'],

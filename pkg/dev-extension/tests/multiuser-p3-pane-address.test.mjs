@@ -17,7 +17,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -337,3 +337,66 @@ test('a private workspace\'s pane gets the drawer\'s guide beside its tree, refr
   // Mutation: no name check - a/b/work's guide lands in a/b.
 });
 
+
+/**
+ * The pod's agents-api (state-api.mjs) over `root` as its /workspace, answering /healthz. Its tmux is a stub listing
+ * `live()`'s sessions, and a pod with no tmux server when that is empty.
+ */
+function agentsApi(t, root, live) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-p3-pane-api-'));
+  const token = 'e'.repeat(64);
+  const port = 24000 + (process.pid % 2000);
+  const list = path.join(dir, 'sessions');
+
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const file of ['seed/agent/state-api.mjs', 'agent-reads.mjs', 'chat-read.mjs']) {
+    fs.copyFileSync(path.join(PKG, file), path.join(dir, path.basename(file)));
+  }
+  fs.mkdirSync(path.join(dir, 'stubs'));
+  fs.writeFileSync(path.join(dir, 'stubs', 'tmux'), `#!/bin/sh\n[ "$1" = list-sessions ] && [ -s '${ list }' ] && exec cat '${ list }'\necho 'no server running' >&2\nexit 1\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'token'), token, { mode: 0o600 });
+  const service = spawn(process.execPath, [path.join(dir, 'state-api.mjs')], {
+    env: {
+      ...process.env, PATH: `${ path.join(dir, 'stubs') }:${ process.env.PATH }`, STATE_API_PORT: String(port), STATE_API_SEED: dir, STATE_API_TOKEN_FILE: path.join(dir, 'token'), STATE_API_AGENT_ROOT: root,
+    },
+    stdio: 'ignore',
+  });
+
+  t.after(() => service.kill('SIGKILL'));
+
+  return async() => {
+    fs.writeFileSync(list, live().map((name) => `${ name }\n`).join(''));
+    for (let i = 0; i < 100; i++) {
+      try {
+        return (await (await fetch(`http://127.0.0.1:${ port }/healthz`, { headers: { 'x-state-token': token } })).json()).panesAddress;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    throw new Error('agents-api did not answer');
+  };
+}
+
+test('a shell pane on the old road is reported while its tmux session lives, and a pane that names the pod\'s account never is', async(t) => {
+  const rig = paneRig(t);
+  const before = rig.tree('lte-alpha', false);
+  const after = rig.tree('lte-beta', true);
+  let live = [];
+  const reported = agentsApi(t, rig.agent, () => live);
+
+  // Both are shell-mode panes, as the test site's checks open them (N=41): shell.sh lists the first and records neither
+  // in .panes/, which is why that record could not be what is counted.
+  assert.match(rig.run('p-lte-alpha-1', { prefix: before }).pane, /^KUBERNETES_SERVICE_HOST=/m);
+  assert.ok(!hasAddress(rig.run('p-lte-beta-1', { prefix: after }).pane));
+  assert.equal(rig.listed(), 'p-lte-alpha-1 lte-alpha\n');
+  assert.ok(!fs.existsSync(path.join(rig.agent, '.panes', 'p-lte-alpha-1')), 'a shell pane has no .panes/ record');
+
+  live = ['mc-p-lte-alpha-1', 'mc-p-lte-beta-1'];
+  assert.deepEqual(await reported(), [{ pane: 'p-lte-alpha-1', workspace: 'lte-alpha' }], 'the live one on the old road, and not the one with A0\'s dev-shell');
+  // Mutation: count on the old `.panes/<pane>` record - this is [], the miss N=41 found.
+  live = ['mc-p-lte-beta-1'];
+  assert.deepEqual(await reported(), [], 'its session ended');
+  // Mutation: drop the live-session check - p-lte-alpha-1 is still reported here.
+  live = [];
+  assert.deepEqual(await reported(), [], 'no tmux server');
+});

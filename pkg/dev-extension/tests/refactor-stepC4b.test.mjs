@@ -336,12 +336,15 @@ function recorder(answer = () => ({ status: 200, body: { kind: 'Secret', metadat
   };
 }
 
+/** dev-api's GET /me/agent for the adopted person, whose credential is still in dev-agents (multi-user N=41). */
+const ADOPTED = { get: async() => ({ adopted: true, places: { credential: { namespace: 'dev-agents', name: 'agent-credential' } } }) };
+
 /** One write, as the route hands it to uiAggKubeWrite. */
 function write(at, {
   method = 'PATCH', body = {}, contentType = method === 'PATCH' ? MERGE : 'application/json', query = '', identity = me, rec = recorder(),
 } = {}) {
   return uiAggKubeWrite({
-    method, target: uiAggKubeTarget(at), query: new URLSearchParams(query), contentType, text: body === null ? '' : JSON.stringify(body), identity, asCaller: rec.asCaller,
+    method, target: uiAggKubeTarget(at), query: new URLSearchParams(query), contentType, text: body === null ? '' : JSON.stringify(body), identity, asCaller: rec.asCaller, devApi: ADOPTED,
   });
 }
 
@@ -484,7 +487,7 @@ test('the guard: an identity the front proxy did not vouch for is not acted as, 
     for (const identity of [copy, { ...me }, { user: { ...me.user }, frontProxy: 'system:auth-proxy' }]) {
       for (const [at, method, body] of [[PROPAGATE, 'PATCH', { spec: { propagate: true } }], [INSTALL, 'DELETE', null], [AGENT, 'PUT', { spec: { token: 't', user: 'user-abc12' } }]]) {
         const answer = await uiAggKubeWrite({
-          method, target: uiAggKubeTarget(at), query: new URLSearchParams(), contentType: method === 'PATCH' ? MERGE : 'application/json', text: body ? JSON.stringify(body) : '', identity, asCaller,
+          method, target: uiAggKubeTarget(at), query: new URLSearchParams(), contentType: method === 'PATCH' ? MERGE : 'application/json', text: body ? JSON.stringify(body) : '', identity, asCaller, devApi: ADOPTED,
         });
 
         assert.equal(answer.status, 403, `${ method } ${ at }`);

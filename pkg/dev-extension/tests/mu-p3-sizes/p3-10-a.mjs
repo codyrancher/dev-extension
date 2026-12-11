@@ -13,4 +13,6 @@
 // - devApi: dev-api's shipped source (part of AFTER_P5B_SCATTERED).
 // - aggregator: ui-aggregator-api as the PUT carries it. Untouched.
 // - extApi: external-services-api's shipped server. Untouched.
-export default { devApi: 7_174, aggregator: 0, extApi: 0 };
+// N=41 (D's check of 56f1a2e703) took 325 of it back out: dev-api writes the hooks record only, and the pod makes the
+// tree (1,705,197 to 1,704,872).
+export default { devApi: 6_849, aggregator: 0, extApi: 0 };

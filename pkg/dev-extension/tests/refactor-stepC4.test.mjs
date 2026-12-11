@@ -434,9 +434,9 @@ const PAGE_DEV_API_WRITES = [
 /**
  * The samples above that dev-api does not serve yet: each is held to the allowlist now, and to dev-api's routes once its
  * route is there. One dev-api serves is taken out of here, so none waits for ever. P2.11 (builder A, wave 3) served the
- * last of the `/me/` writes. Phase 3's agent token waits for P3.5's route (builder A, wave 2).
+ * last of the `/me/` writes, and P3.5's route (builder A, N=41) phase 3's agent token.
  */
-const AWAITING_P2_11 = new Set(['PUT /me/agent-credential']);
+const AWAITING_P2_11 = new Set([]);
 
 /**
  * The writes a person sends dev-api from outside the page, which the allowlist also forwards since multi-user P1's

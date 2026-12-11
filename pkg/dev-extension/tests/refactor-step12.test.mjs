@@ -1160,7 +1160,7 @@ const WRITES = [
   // Multi-user P2.11: a person's own defaults, secret store and My Work layout, the holder's like every other store write.
   ['PUT /me/comment-style', true], ['PUT /me/agent-defaults', true], ['PUT /me/actions', true], ['PUT /me/prompts/review-1', true],
   ['DELETE /me/prompts/review-1', true], ['PUT /me/skills/s-1', true], ['POST /me/skills/s-1/reset', true], ['PATCH /me/secrets', true],
-  ['POST /me/agent/start', true], ['POST /me/agent/restart', true],
+  ['POST /me/agent/start', true], ['POST /me/agent/restart', true], ['PUT /me/agent-credential', true],
   ['PUT /prefs/user-1/layout', true], ['DELETE /prefs/user-1/layout', true],
 ];
 

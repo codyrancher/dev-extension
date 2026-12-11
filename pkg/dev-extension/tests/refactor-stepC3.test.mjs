@@ -1030,8 +1030,10 @@ test('the process asks dev-api from the read routes alone: never its readiness, 
   const generated = read('ui-aggregator-api.generated.ts');
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
 
-  assert.equal((shipped.match(/devApi\.get\(/g) || []).length, 1, 'one call, in uiAggRead');
+  // Since multi-user N=41 the agent credential's writer asks too: GET /me/agent as the caller, before it writes.
+  assert.equal((shipped.match(/devApi\.get\(/g) || []).length, 2, 'one call in uiAggRead, one in uiAggAgentCredentialPlace');
   assert.match(fnSlice(shipped, 'async function uiAggRead('), /await devApi\.get\(identity, read\.path\)/);
+  assert.match(fnSlice(shipped, 'async function uiAggAgentCredentialPlace('), /await devApi\.get\(identity, '\/me\/agent'\)/);
   assert.match(aggregator, /const read = identity\.user \? uiAggReadTarget\(url\.pathname\) : null;/);
   assert.doesNotMatch(fnSlice(shipped, 'function uiAggReadiness('), /devApi/);
   for (const fn of ['async function run(', 'function tick(', 'async function syncTls(', 'async function listen(', 'function readiness(', 'function nextTickMs(']) {

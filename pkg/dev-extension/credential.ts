@@ -167,14 +167,35 @@ function secretBody(minted: MintedToken): Record<string, unknown> {
   };
 }
 
+/** What the panel says after "The agent has no Rancher identity:" when there is nowhere to put this person's (S23). */
+export const AGENT_CREDENTIAL_NOWHERE = 'Workbench can\'t store it for your own agent yet, so it was not written anywhere.';
+
+/**
+ * Whether GET /me/agent says the caller's agent is the adopted one in `dev-agents`, the pod the Secret before
+ * PUT /me/agent-credential belongs to. Read fresh, never a preview's; unread is no.
+ */
+async function agentAdoptedHere(): Promise<boolean> {
+  const agent = await devFetch(`${ DEV_API }/me/agent`, { timeoutMs: 8_000 }).catch(() => null);
+
+  return agent?.adopted === true && agent?.pod === `${ AGENT_NS }/${ AGENT_OBJECT }`;
+}
+
+/** A token that was written nowhere, revoked at once rather than left in the person's list until the next mint's sweep. */
+function revokeMinted(minted: MintedToken): Promise<unknown> {
+  return devFetch(`/v3/tokens/${ minted.id }`, { method: 'DELETE' }).catch(() => null);
+}
+
 /**
  * Put the credential where the pod will find it, replacing whatever was there.
  *
  * Since multi-user phase 3 (P3.5, S23) dev-api's PUT /me/agent-credential: it writes the place GET /me/agent names
  * for the proven caller only, refuses a `user` that is not theirs, and answers no token. Any failure but a 404 or 405
- * is shown. Those two are a dev-api without the route, for which the road before is the right one, and R2 deletes it:
- * through ui-aggregator-api as the person (`agentcredentials/agent-credential`, written whole into the one Secret the
- * pod reads), or through Steve (writeSecretViaSteve) while the aggregator is not there to ask.
+ * is shown. Those two are a dev-api without the route. Then the road before writes the one Secret in `dev-agents`,
+ * which is the adopted pod's, so it is taken only for the person GET /me/agent says that pod is (D's N=41: another
+ * person's panel wrote their token there, and the adopted person's agent acted as them). Anyone else's is an error
+ * the panel shows, and the token is revoked. The road before is through ui-aggregator-api as the person
+ * (`agentcredentials/agent-credential`, written whole into that Secret), or through Steve (writeSecretViaSteve) while
+ * the aggregator is not there to ask; R2 deletes it.
  */
 async function writeSecret(minted: MintedToken): Promise<void> {
   try {
@@ -187,6 +208,10 @@ async function writeSecret(minted: MintedToken): Promise<void> {
     if (e?.status !== 404 && e?.status !== 405) {
       throw e;
     }
+  }
+  if (!await agentAdoptedHere()) {
+    await revokeMinted(minted);
+    throw new Error(AGENT_CREDENTIAL_NOWHERE);
   }
   await uiAggKubeWriteOr({
     action:        `update ${ UI_AGG_AGENT_CREDENTIALS }`,
