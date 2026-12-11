@@ -18,7 +18,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pod-state-'));
 // stub does not have.
 fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `
 export const DEV_API = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
-export const devApiLoadUrl = (url) => url;
+export const devApiResponse = (url, init) => fetch(url, init);
 `);
 // Since step C5 the stream opens through ui-aggregator-api first (the real road module, taken from the
 // package), and notes which road it took (a stub that keeps the notes).
@@ -368,8 +368,8 @@ test('the client starts and replaces nothing, and knows no pod', () => {
   const client = fs.readFileSync(path.join(PKG, 'pod-state.ts'), 'utf8');
 
   assert.doesNotMatch(client, /podExec|state-api\.sh|forgetPod|x-state-token/);
-  // dev-api's base, and since multi-user P1.3 the byte helper that sends the read through ui-aggregator-api.
-  assert.match(client, /^import \{ DEV_API, devApiLoadUrl \} from '\.\/api';$/m);
+  // dev-api's base, and since multi-user P1.3 the read that goes through ui-aggregator-api (devFetch's road since phase 2).
+  assert.match(client, /^import \{ DEV_API, devApiResponse \} from '\.\/api';$/m);
   assert.match(client, /^export async function podStateText\(path: string\): Promise<string> \{$/m);
 });
 

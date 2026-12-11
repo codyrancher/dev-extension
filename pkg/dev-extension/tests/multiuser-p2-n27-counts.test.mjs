@@ -59,7 +59,8 @@ function apiserver(objects) {
       if (objects.has(at)) {
         return structuredClone(objects.get(at));
       }
-      if (/\/(configmaps|secrets)$/.test(at)) {
+      // A list is a namespace's; the store Secret is called `secrets`, and an absent one is a 404 as anywhere.
+      if (/\/namespaces\/[^/]+\/(configmaps|secrets)$/.test(at)) {
         return { items: [...objects].filter(([p]) => p.startsWith(`${ at }/`)).map(([, o]) => structuredClone(o)) };
       }
       throw gone();
@@ -212,20 +213,20 @@ function world({
   // eslint-disable-next-line no-new-func
   const { docsMigrationDeps, systemCounts } = new Function(...keys, code)(...keys.map((k) => stubs[k]));
 
+  const kept = {};
+  const runner = migrateP1For({
+    migrations: [{ ...MIGRATE_P2_DOCS, deps: docsMigrationDeps }],
+    read:       async() => ({ ...kept }),
+    write:      async(name, value) => {
+      kept[name] = JSON.stringify(value);
+    },
+    hash: sha,
+  });
+  const recordA = `/api/v1/namespaces/${ nsA }/configmaps/person`;
+
   /** Finish again, as far as preferences go: person-adopt makes A's record active and adopted, then person-docs. */
   async function finish() {
-    const at = `/api/v1/namespaces/${ nsA }/configmaps/person`;
-
-    objects.set(at, recordOf('u-a', { state: 'active', adoptedBy: 'person-adopt' }));
-    const kept = {};
-    const runner = migrateP1For({
-      migrations: [{ ...MIGRATE_P2_DOCS, deps: docsMigrationDeps }],
-      read:       async() => ({ ...kept }),
-      write:      async(name, value) => {
-        kept[name] = JSON.stringify(value);
-      },
-      hash: sha,
-    });
+    objects.set(recordA, recordOf('u-a', { state: 'active', adoptedBy: 'person-adopt' }));
     const planned = await runner.plan('person-docs');
 
     await runner.apply('person-docs', { hash: planned.body.hash });
@@ -233,6 +234,21 @@ function world({
 
     return (await runner.get('person-docs')).body.report.results;
   }
+
+  /**
+   * Undo, as far as preferences go: person-docs' restore of every item it applied, which takes `prefs` out of each
+   * record it is in (C's too) and leaves the copies; then person-adopt's, which leaves A's record restored.
+   */
+  async function undo() {
+    const results = (await runner.get('person-docs')).body.report.results;
+
+    await runner.restore('person-docs', { ids: Object.keys(results).filter((id) => results[id].state === 'applied') });
+    await runner.idle();
+    objects.set(recordA, recordOf('u-a', { state: 'restored', adoptedBy: 'person-adopt' }));
+  }
+
+  /** C's record's `moved`, as the copies and restores left it. */
+  const movedC = () => personRecordParse(objects.get(`/api/v1/namespaces/${ nsC }/configmaps/person`)).moved;
 
   /**
    * The rest of Finish for C, as secret-store and automation-defs copy (migrate-p2-store.mjs writes the units over the
@@ -255,7 +271,7 @@ function world({
     }
   }
   const w0 = {
-    objects, systemCounts, finish, copyRest, nsC,
+    objects, systemCounts, finish, undo, copyRest, movedC, nsC,
   };
 
   return w0;
@@ -351,4 +367,68 @@ test('N=27: once person-adopt is applied, each moved person is counted in their 
   assert.deepEqual(now.counts.preferences[C], ['theme']);
   assert.deepEqual(Object.keys(now.counts.secretStores[C]), ['github.token']);
   assert.equal(now.counts.automations, 1);
+});
+
+/** C's preference document in the old place, written as a tab from before the update writes it. */
+function oldPrefsC(w, prefs) {
+  const at = '/api/v1/namespaces/dev-system/configmaps/dev-prefs-local---u-c';
+
+  w.objects.set(at, { ...w.objects.get(at), data: { 'prefs.json': JSON.stringify(prefs) } });
+}
+
+test('N=28: Finish, a field saved only in C\'s own place, an Undo that takes `prefs` out of C\'s `moved`, a field saved only in the old place, Finish: the check passes ("11 saved preferences before, 12 now")', async() => {
+  const w = world({ old: { theme: 'dark' }, moved: ['secrets', 'docs', 'automations'] });
+
+  await w.finish();
+  assert.ok(w.movedC().includes('prefs'), 'the first Finish moved C\'s preferences');
+  // C saves interruptDuty where C reads it now, then an administrator undoes the update.
+  const ownAt = `/api/v1/namespaces/${ w.nsC }/configmaps/prefs`;
+
+  w.objects.set(ownAt, { ...w.objects.get(ownAt), data: { 'prefs.json': JSON.stringify({ ...ownPrefs(w), interruptDuty: 'on' }) } });
+  await w.undo();
+  assert.deepEqual(w.movedC(), ['secrets', 'docs', 'automations'], 'the restore took prefs out and left the copy');
+  // Undone, C reads the old place again and saves focus there.
+  oldPrefsC(w, { theme: 'dark', focus: { snoozed: {} } });
+  const before = await w.systemCounts();
+
+  assert.deepEqual(before.counts.preferences[C], ['focus', 'interruptDuty', 'theme']);
+  await w.finish();
+  assert.deepEqual(Object.keys(ownPrefs(w)).sort(), ['focus', 'interruptDuty', 'theme'], 'the merge kept C\'s own field and copied the old one');
+  const after = await w.systemCounts();
+
+  assert.deepEqual(after.counts.preferences[C], before.counts.preferences[C]);
+  assert.equal(finishUpdateCountsDiffer(before, after), null);
+});
+
+test('N=28: store keys and automations in C\'s own place count while undone after a restore took the kind out of `moved`', async() => {
+  const w = world({
+    old:         { theme: 'dark' },
+    moved:       ['docs'],
+    stores:      { old: { 'github.token': 'Zw==', 'jira.token': 'ag==' }, own: { 'jira.token': 'Sg==', 'figma.key': 'Zg==' } },
+    definitions: { old: ['triage', 'nightly'], own: ['triage', 'weekly'] },
+  });
+  const before = await w.systemCounts();
+
+  assert.deepEqual(Object.keys(before.counts.secretStores[C]), ['figma.key', 'github.token', 'jira.token']);
+  assert.equal(before.counts.automations, 3);
+  // Finish again: secret-store and automation-defs merge into C's own places, and move the kinds back.
+  await w.finish();
+  w.copyRest();
+  const at = `/api/v1/namespaces/${ w.nsC }/configmaps/person`;
+  const record = personRecordParse(w.objects.get(at));
+
+  w.objects.set(at, recordOf('u-c', { moved: [...record.moved, 'secrets', 'automations'] }));
+  const after = await w.systemCounts();
+
+  assert.deepEqual([Object.keys(after.counts.secretStores[C]).length, after.counts.automations], [3, 3]);
+  assert.equal(finishUpdateCountsDiffer(before, after), null);
+});
+
+test('N=28: while undone, someone with no copy of their own is counted in the old place alone', async() => {
+  const w = world({ old: { theme: 'dark', seen: 1 }, moved: [] });
+  const before = await w.systemCounts();
+
+  assert.deepEqual(before.counts.preferences[C], ['seen', 'theme']);
+  assert.equal(before.counts.secretStores?.[C], undefined, 'no store anywhere: not counted as an empty one');
+  assert.equal(before.counts.automations, 0);
 });
