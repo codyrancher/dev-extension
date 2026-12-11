@@ -111,7 +111,7 @@ test('each state of the sheet says design 2.1\'s words, in its update form', () 
   assert.equal(by.failed.face.label, 'Try again');
   if (FINISH_UPDATE_UNDO) {
     assert.deepEqual(by.done.caret, [{ id: 'undo', label: 'Undo this step' }]);
-    assert.match(words('counts-differ'), /Something is not where it was\.[\s\S]*214 notes before, 213 now\. Undo puts everything back as it was\. Nothing has been deleted\./);
+    assert.match(words('counts-differ'), /Something is not where it was\.[\s\S]*214 notes before, 213 now\. Workbench still has everything from before this step\. If something looks wrong, Undo puts it all back\./);
     assert.equal(by['counts-differ'].face.label, 'Undo');
     assert.deepEqual(by['counts-differ'].caret, [], '× keeps it as it is');
     assert.deepEqual(by.failed.caret, [{ id: 'undo', label: 'Undo the steps that finished' }]);
@@ -405,15 +405,27 @@ test('R2 has no Undo: its Failed state offers Go back in its place when there is
   const differ = finishUpdateSheet({ ...finishUpdatePreview('counts-differ'), undo: false, backTo: '0.3.10028' });
 
   assert.deepEqual(differ.blocks, [{
-    kind: 'status', state: 'warn', strong: true, text: 'Something is not where it was.', fix: '214 notes before, 213 now. Nothing has been deleted. To put it back, go back to 0.3.10028 and undo this step there.',
+    kind: 'status', state: 'warn', strong: true, text: 'Something is not where it was.', fix: '214 notes before, 213 now. Workbench still has everything from before this step. If something looks wrong, go back to 0.3.10028 and undo this step there.',
   }]);
   assert.deepEqual(differ.face, { id: 'go-back', label: 'Go back to 0.3.10028…', version: '0.3.10028' });
   assert.deepEqual(differ.caret, []);
   // With none: no face at all, × is the way out.
   const alone = finishUpdateSheet({ ...finishUpdatePreview('counts-differ'), undo: false, backTo: '' });
 
-  assert.equal(alone.blocks[0].fix, '214 notes before, 213 now. Nothing has been deleted.');
+  assert.equal(alone.blocks[0].fix, '214 notes before, 213 now. Workbench still has everything from before this step.');
   assert.equal(alone.face, null);
+  // Never "Nothing has been deleted" (the designer's phase2-captures-r2 review), in any form: with or without an earlier
+  // version, and in the Undo form, which R2 never reaches, so its source is read too.
+  for (const form of [{ undo: true }, { undo: false, backTo: '0.3.10028' }, { undo: false, backTo: '' }]) {
+    const said = finishUpdateSheet({ ...finishUpdatePreview('counts-differ'), ...form }).blocks.map((b) => `${ b.text } ${ b.fix || '' }`).join('\n');
+
+    assert.doesNotMatch(said, /Nothing has been deleted/, JSON.stringify(form));
+    assert.match(said, /Workbench still has everything from before this step\./, JSON.stringify(form));
+  }
+  const differCase = /case 'counts-differ': \{[\s\S]*?\n {4}break;\n {2}\}/.exec(fs.readFileSync(path.join(here, '..', 'finish-update.mjs'), 'utf8'))?.[0] || '';
+
+  assert.match(differCase, /If something looks wrong, Undo puts it all back\./);
+  assert.doesNotMatch(differCase, /Nothing has been deleted/);
   const vue = fs.readFileSync(path.join(here, '..', 'components/version/FinishUpdateSheet.vue'), 'utf8');
 
   assert.match(vue, /<template\n\s+v-if="sheet\.face"\n\s+#footer\n\s+>/);
@@ -424,7 +436,7 @@ test('R2 has no Undo: its Failed state offers Go back in its place when there is
   assert.ok(!failed.caret.some((r) => r.id === 'undo'));
   assert.deepEqual(finishUpdateSheet({ ...finishUpdatePreview('failed'), undo: false, backTo: '' }).caret, []);
   assert.deepEqual(finishUpdateSheet({ ...finishUpdatePreview('done'), undo: false }).caret, []);
-  assert.match(sheetWords(finishUpdateSheet({ ...finishUpdatePreview('counts-differ'), undo: false })).join('\n'), /214 notes before, 213 now\. Nothing has been deleted\./);
+  assert.match(sheetWords(finishUpdateSheet({ ...finishUpdatePreview('counts-differ'), undo: false })).join('\n'), /214 notes before, 213 now\. Workbench still has everything from before this step\./);
 });
 
 test('with `setup`, no sentence the card, the sheet, the ready card, the panel, the bell, the FYI item or /live shows says "update" about itself, and none offers Undo', () => {

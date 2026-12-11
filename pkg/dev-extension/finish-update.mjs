@@ -417,11 +417,11 @@ export function finishUpdateSheet(run) {
     const which = d ? `${ finishUpdateCount(d.before, words[0], words[1]) } before, ${ d.after } now. ` : '';
 
     // Without Undo (R2, R2-F2): put back by going back to the version before and undoing the step there, when there is
-    // one; with none, nothing to press, so no face and × is the way out.
-    const back = !undo && r.backTo ? ` To put it back, go back to ${ r.backTo } and undo this step there.` : '';
+    // one, and only if something looks wrong; with none, nothing to press, so no face and × is the way out.
+    const back = !undo && r.backTo ? ` If something looks wrong, go back to ${ r.backTo } and undo this step there.` : '';
 
     blocks.push({
-      kind: 'status', state: 'warn', strong: true, text: 'Something is not where it was.', fix: undo ? `${ which }Undo puts everything back as it was. Nothing has been deleted.` : `${ which }Nothing has been deleted.${ back }`,
+      kind: 'status', state: 'warn', strong: true, text: 'Something is not where it was.', fix: undo ? `${ which }Workbench still has everything from before this step. If something looks wrong, Undo puts it all back.` : `${ which }Workbench still has everything from before this step.${ back }`,
     });
     out.face = undo ? { id: 'undo-confirmed', label: 'Undo' } : r.backTo ? { id: 'go-back', label: `Go back to ${ r.backTo }…`, version: r.backTo } : null;
     break;
