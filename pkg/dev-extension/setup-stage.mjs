@@ -134,6 +134,8 @@ export function setupStageView(record, {
   const current = SETUP_STAGE_ROWS.findIndex((row) => row.steps.includes(record.step));
   const failed = record.state === 'failed';
   const waiting = record.state === 'waiting';
+  // A stopped setup's clock freezes where it stopped rather than ticking up for hours after it failed.
+  const endAt = failed ? (Date.parse(record.finishedAt || record.updatedAt || '') || Number(now)) : Number(now);
   let from = t0;
   let slow = false;
   const rows = SETUP_STAGE_ROWS.map((row, i) => {
@@ -150,7 +152,7 @@ export function setupStageView(record, {
       };
     }
     if (i === current) {
-      const elapsed = (Number(now) - from) / 1000;
+      const elapsed = Math.max(0, (endAt - from) / 1000);
 
       slow = !failed && !waiting && elapsed > 2 * usual.rows[row.id];
 
@@ -182,7 +184,7 @@ export function setupStageView(record, {
     problem,
     retry:    failed || waiting || slow,
     measured: usual.measured,
-    elapsed:  Math.max(0, Math.round((Number(now) - t0) / 1000)),
+    elapsed:  Math.max(0, Math.round((endAt - t0) / 1000)),
     all:      SETUP_STAGE_ALL,
   };
 }

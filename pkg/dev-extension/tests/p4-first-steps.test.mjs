@@ -298,10 +298,14 @@ test('9: the setup stage lists its steps, marks the current one, shows the measu
   assert.equal(slow.rows[1].state, 'warn');
   assert.match(slow.line, /^This is taking longer than usual\. You can close this\./);
   assert.equal(slow.retry, true);
-  const failed = setupStageView({ ...record, state: 'failed', error: 'ImagePullBackOff' }, { now: t0 + 20_000 });
+  const failed = setupStageView({
+    ...record, state: 'failed', error: 'ImagePullBackOff', finishedAt: iso(20),
+  }, { now: t0 + 9 * 3600_000 });
 
   assert.equal(failed.problem.sentence, 'Workbench could not check out octocat/reading-list and install its dependencies.');
   assert.equal(failed.problem.quote, 'ImagePullBackOff');
+  assert.equal(failed.rows[1].time, '17 s', 'a failed setup freezes its clock at finishedAt instead of ticking up for hours');
+  assert.equal(failed.elapsed, 20);
   assert.equal(setupStageView({ ...record, state: 'done' }), null);
   assert.match(setupStageView(record, { kind: 'review', now: t0 }).line, /when the findings are ready\.$/);
   // This Rancher's own history wins once it has finished setups of the same repository.
