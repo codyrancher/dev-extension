@@ -11,7 +11,9 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { migrateP1For, MIGRATE_P1_REGISTRY } from '../dev-api/migrate-p1.mjs';
 import { MIGRATE_P2_REGISTRY } from '../dev-api/migrate-p2.mjs';
-import { finishUpdateUndoAsk, finishUpdateUndoFailed, finishUpdateSheet } from '../finish-update.mjs';
+import {
+  finishUpdateUndoAsk, finishUpdateUndoFailed, finishUpdateSheet, FINISH_UPDATE_UNDO,
+} from '../finish-update.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -207,7 +209,8 @@ test('Undo the steps that finished, straight from the failed sheet: the stopped 
     await run.planFinish();
     await run.pressFinish();
     assert.equal(run.finishRun.state, 'failed');
-    assert.deepEqual(finishUpdateSheet(run.finishRun).caret, [{ id: 'undo', label: 'Undo the steps that finished' }]);
+    // Offered only where the release has Undo (R2-F2): R2's failed sheet has none, and its run still undoes as R1's.
+    assert.deepEqual(finishUpdateSheet(run.finishRun).caret, FINISH_UPDATE_UNDO ? [{ id: 'undo', label: 'Undo the steps that finished' }] : []);
     const docs = await entryOf(it.runner, 'person-docs');
 
     assert.deepEqual(Object.fromEntries(Object.entries(docs.report.results).map(([id, r]) => [id, r.state])), {

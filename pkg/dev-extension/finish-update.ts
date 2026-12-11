@@ -13,6 +13,7 @@ import { markFinish } from './install-state';
 import { meRecordFinishForm } from './me-record.mjs';
 import {
   finishUpdatePending, finishUpdateWhole, finishUpdateTiles, finishUpdateChoice, finishUpdateAdopted, finishUpdateCountsDiffer, finishUpdateFormFrom, finishUpdateUndoAsk, finishUpdateUndoFailed,
+  FINISH_UPDATE_UNDO,
 } from './finish-update.mjs';
 import { readKept, writeKept } from './page-memory.mjs';
 import { setFinishProbe } from './page-calls';
@@ -77,7 +78,8 @@ export const finishRun = reactive<{
   changed:    false,
   differ:     null,
   me:         '',
-  undo:       true,
+  // The release's own (R2-F2): R2 has no Undo, so neither has its run.
+  undo:       FINISH_UPDATE_UNDO,
   backTo:     '',
   migrations: null,
   seen:       readKept(FINISH_SEEN) === '1',

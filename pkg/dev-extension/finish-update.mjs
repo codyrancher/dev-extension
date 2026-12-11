@@ -303,7 +303,8 @@ function finishUpdateBecomes(others, whose) {
 export function finishUpdateSheet(run) {
   const r = run || {};
   const setup = r.form === 'setup';
-  const undo = r.undo !== undefined ? !!r.undo : FINISH_UPDATE_UNDO;
+  // Undo only in a release that has it (R2-F2): a run or a preview that says otherwise cannot turn it on.
+  const undo = FINISH_UPDATE_UNDO && (r.undo === undefined || !!r.undo);
   const choice = r.choice || { adopt: null, candidates: [], picked: '', hint: '', others: 0 };
   const picked = choice.candidates.find((c) => c.userId === r.picked) || null;
   const person = choice.candidates.length ? picked : choice.adopt;
