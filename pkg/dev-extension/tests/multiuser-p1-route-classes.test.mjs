@@ -192,12 +192,13 @@ test('the shipped server carries the classes and the guard on every road in', ()
   const has = (piece) => assert.ok(src.includes(piece), piece);
 
   has("[ 'GET', /^\\/$/, async () => ({\n  api: 'ok',");
-  has("}), 'h' ], [ 'GET', /^\\/system\\/health$/, async () => systemHealth.get(), 'a' ]");
+  // Since multi-user P3.7 the health route answers with the caller's own plan usage.
+  has("}), 'h' ], [ 'GET', /^\\/system\\/health$/, async (m, url, body, req) => systemHealthForCaller(await systemHealth.get(), (await planUsageFor(await personOf(req).catch(() => null), {\n  read: false\n})).value), 'a' ]");
   has('  const guarded = routeGuard.check(req, req.method, url.pathname);\n  const refused = routeGuard.enforcing() ? await guarded : null;\n');
   has('  if (!await upgradeGuarded(req, socket, url)) {');
   has('const asked = routeGuard.topic(client.req, path);');
-  // Multi-user P2.4 put `borrowed` after it.
-  has('    guard: routeGuard.report(),\n    borrowed: people.report()\n  };');
+  // Multi-user P2.4 put `borrowed` after it, and phase 3's R1 counters (agent-borrowed.mjs) into it.
+  has('    guard: routeGuard.report(),\n    borrowed: {\n      ...people.report(),\n      ...agentBorrowed.report()\n    },\n    borrowedWhere: agentBorrowed.where()\n  };');
   has('callers: routeGuard.recent()');
 });
 

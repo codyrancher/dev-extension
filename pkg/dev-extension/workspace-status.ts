@@ -27,7 +27,8 @@ import {
 } from './stage-derive.mjs';
 import { workspaceBackground } from './workspace-background.mjs';
 
-export type AgentState = 'working' | 'input' | 'idle' | 'finished' | 'none';
+/** `waiting`: a conversation dev-api holds until the person's agent restarts to reach its workspace (multi-user P3.11). */
+export type AgentState = 'working' | 'input' | 'idle' | 'finished' | 'waiting' | 'none';
 /**
  * `asking` is an agent stopped on a question; `attention` is everything else that wants a
  * person. Two tones rather than one because they are two different asks: a question blocks
@@ -240,6 +241,7 @@ const AGENT_LABEL: Record<AgentState, string> = {
   input:    'agent needs an answer',
   idle:     'agent idle',
   finished: 'agent finished',
+  waiting:  'agent waits for a restart',
   none:     '',
 };
 

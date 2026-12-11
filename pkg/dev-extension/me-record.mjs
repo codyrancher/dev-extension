@@ -57,6 +57,18 @@ export function meRecordAgentOwn(me, known) {
 }
 
 /**
+ * Whether the person's agent is the adopted one, `dev-agents/agent` (multi-user phase 3, decision 12): only that pod
+ * reaches the shared browser's GitHub session and the VPN until phase 4, so only its person is shown them. GET /me's
+ * `adopted`; from a dev-api of phase 2, which answers no `adopted`, an agent of one's own is the adopted one, since it
+ * was the only one. Null until GET /me answers; true with no record, as meRecordAgentOwn.
+ */
+export function meRecordAdopted(me, known) {
+  const own = meRecordAgentOwn(me, known);
+
+  return own === true && me && typeof me === 'object' && me.owner && typeof me.adopted === 'boolean' ? me.adopted : own;
+}
+
+/**
  * Whether a list keeps a row owned by `rowOwner` (design review B4, pm round 2 S5): every row until the person's record
  * is finished (meRecordFinished), then their own and those with no owner. The row's owner is compared as dev-api
  * writes it, canonical (`local---<id>`).

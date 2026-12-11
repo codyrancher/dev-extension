@@ -55,8 +55,8 @@ export const CONNECTION_AWS_POLICY = JSON.stringify({
 /** The region a new AWS key is checked in and its machines go to, unless the person says another. */
 /**
  * The account an agent CLI is signed in as, for its row: an email keeps its first two characters and its domain
- * (`co•••@example.com`), since everyone on this Rancher sees whose login they share; a name the CLI recorded
- * instead of an email is shown as it is.
+ * (`co•••@example.com`), so a screen shared or captured does not show it whole; a name the CLI recorded instead of an
+ * email is shown as it is.
  */
 export function connectionAccountShown(account) {
   const text = String(account || '').trim().slice(0, 200);
@@ -239,12 +239,11 @@ export const CONNECTIONS = {
     hint:     'saved',
     noun:     'sign-in',
     credential: 'Claude Code sign-in',
-    stops:    'Conversations, fixes and reviews will stop until you sign in again.',
+    stops:    'Your conversations, fixes and reviews will stop until you sign in again.',
     revoke:   { url: 'https://claude.ai/settings/account', label: 'claude.ai/settings/account', page: 'Open Claude\'s account page' },
     group:    'yours',
     checks:   'rancher',
     expects:  ['code', 'unknown'],
-    // One sign-in for everyone on this Rancher until per-person sign-in ships (decision D2's fallback): its `why` says so.
   },
   jira: {
     id:       'jira',
@@ -1025,10 +1024,15 @@ export function connectionExtras(id, { set = false } = {}) {
 
 /**
  * The rows that exist only for an agent of one's own (design B3, multi-user P2.13): Claude Code (and Antigravity, the
- * same row's Switch agent), the shared browser's GitHub session and the VPN. Without an agent of one's own they would be
- * another person's, borrowed, so they are absent.
+ * same row's Switch agent). Without an agent of one's own it would be another person's, borrowed, so it is absent.
  */
-export const CONNECTION_AGENT_ONLY = ['agent', 'browser', 'vpn'];
+export const CONNECTION_AGENT_ONLY = ['agent'];
+
+/**
+ * The rows only the adopted agent's person has until phase 4 (decision 12, design review 6.2): the shared browser's
+ * GitHub session and the VPN, which only `dev-agents/agent` reaches. Shown to anyone else they would be that person's.
+ */
+export const CONNECTION_ADOPTED_ONLY = ['browser', 'vpn'];
 
 /**
  * Settings → Connections' groups, from a `{ <id>: state }` map:
@@ -1038,11 +1042,13 @@ export const CONNECTION_AGENT_ONLY = ['agent', 'browser', 'vpn'];
  *     while `lab` is on; `lab` is that group's rows. The SUSE lab rows are never in `yours` or `fold`.
  *   - `agentOwn`: whether the person has an agent of their own (setup-status.ts); anything but true leaves out
  *     CONNECTION_AGENT_ONLY, null (not known yet) included, so they never flash in and out.
+ *   - `adopted`: whether that agent is the adopted one (setup-status.ts); anything but true leaves out
+ *     CONNECTION_ADOPTED_ONLY, the same way.
  */
 export function connectionGroups(states = {}, {
-  admin = false, settings = {}, now = Date.now(), lab = true, agentOwn = true,
+  admin = false, settings = {}, now = Date.now(), lab = true, agentOwn = true, adopted = true,
 } = {}) {
-  const absent = agentOwn === true ? [] : CONNECTION_AGENT_ONLY;
+  const absent = [...(agentOwn === true ? [] : CONNECTION_AGENT_ONLY), ...(adopted === true ? [] : CONNECTION_ADOPTED_ONLY)];
   const all = CONNECTION_ORDER.filter((id) => !absent.includes(id)).map((id) => connectionRow(id, { ...(states[id] || {}), admin, settings, now })).filter(Boolean);
   // The SUSE lab connections are in their own group, connected or not, and nowhere at all while it is off (C7).
   const labRows = lab ? all.filter((r) => CONNECTION_SUSE_LAB.includes(r.id)) : [];

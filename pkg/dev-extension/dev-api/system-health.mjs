@@ -12,8 +12,9 @@
 //     unavailable no namespace on the cluster finishes deleting), and the agent pod;
 //   - `github`: how many stores in dev-system have GH_TOKEN. A count, never the stores' names, which are
 //     people's ids. Nothing is chosen from it: since multi-user R2 a call is made for its person or not at all;
-//   - `cli`: whether the shared Claude login is signed in, and whether Antigravity is installed and
-//     answering, from the plan-usage read the sidebar's bar already makes (`/system/usage`);
+//   - `cli`: whether the caller's own Claude login is signed in, and whether Antigravity is installed and
+//     answering, from the plan-usage read their own pod's bar already makes (`/system/usage`; systemHealthForCaller,
+//     multi-user phase 3);
 //   - `callers`: whom dev-api's route guard refused, or would have in report mode, over the last day
 //     (route-guard.mjs; multi-user phase 1). Not counted in `attention`: in report mode nothing is refused, and
 //     the count is what an administrator reads before switching the guard to enforce, not news for every page.
@@ -72,6 +73,17 @@ export function systemHealthCli(usage) {
     claude: { ...systemHealthCliOf(usage?.claude, 'Claude'), plan: String(usage?.claude?.plan || ''), account: String(usage?.claude?.account || '') },
     agy:    systemHealthCliOf(usage?.agy, 'Antigravity'),
   };
+}
+
+/**
+ * The health one caller reads (multi-user phase 3, P3.7): `cli` from `usage`, their own pod's reading, and `attention`
+ * counting their own Claude signed out, never anyone else's. `health` is the read shared by everyone.
+ */
+export function systemHealthForCaller(health, usage) {
+  const cli = systemHealthCli(usage);
+  const out = (c) => (c?.claude?.state === 'signed-out' ? 1 : 0);
+
+  return { ...health, cli, attention: Number(health?.attention || 0) - out(health?.cli) + out(cli) };
 }
 
 /**

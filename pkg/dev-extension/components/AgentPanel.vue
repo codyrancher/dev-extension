@@ -101,6 +101,11 @@ import { ensureAgentCredential } from '../credential';
 import { requireSetup, watchSetupStatus, setupHealth } from '../setup-status';
 import { askAgentSignin, agentSignedInAt } from '../agent-signin';
 import { signinNeeded, SIGNIN_DRAWER } from '../agent-signin.mjs';
+import {
+  agentNow, readAgent, agentPress, agentWake,
+} from '../agent-now';
+import { agentStartView, agentStartBody, AGENT_START_COMPOSER } from '../agent-start.mjs';
+import AgentStateBody from './agent/AgentStateBody.vue';
 import { dashboardApp } from '../dashboard-app';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE, AGENTS_ROUTE,
@@ -178,7 +183,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText, SetupAction, FinishUpdateSheet, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, ConversationModal, ConversationViewSwitch,
+    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText, SetupAction, AgentStateBody, FinishUpdateSheet, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, ConversationModal, ConversationViewSwitch,
   },
 
   /** The tab strip is the header its conversation's Terminal/Chat switch goes in (conversation-head.ts). */
@@ -191,6 +196,9 @@ export default {
 
     return {
       connectAsk: askState,
+      /** The person's own agent (multi-user phase 3): starting, restarting, waiting for room or failed. */
+      agentNow,
+      AGENT_START_COMPOSER,
       /** Which CLI the plain press makes, from the preference; '' reads as claude. */
       defaultCli: '',
       /** The drawer's Rancher token ran out while it was open (sign-off F): said here once, never in the inbox. */
@@ -360,6 +368,19 @@ export default {
     /** Today's panel: the person's own agent. Until GET /me has settled nothing agent-only is drawn (design review R2-S1). */
     agentOwn() {
       return this.whose.state === 'own';
+    },
+
+    /**
+     * The agent's start state at the top of the Assistant (design review of phase 3, 4.1 and 4.2), or null while it runs
+     * or is unread: the pod's own words are an administrator's quote. Not for anyone else's panel.
+     */
+    agentLine() {
+      return this.agentOwn ? agentStartView(this.agentNow.agent, { now: this.agentNow.now, admin: this.admin, pressed: this.agentNow.pressed }) : null;
+    },
+
+    /** A conversation tab's body while the agent is not up (4.2, 3.4): drawer conversations are in no workspace. */
+    agentBody() {
+      return this.agentOwn ? agentStartBody(this.agentNow.agent, { now: this.agentNow.now, pressed: this.agentNow.pressed }) : null;
     },
 
     /** Design B3's line or R2-B2's waiting line, or null for today's panel. */
@@ -606,12 +627,24 @@ export default {
       if (!this.open || this.agentStarted || !this.agentOwn || DRAWER_PREVIEW === 'empty') {
         return;
       }
+      // Its start state, and a stopped agent started (review 5.2); an agent preview reads nothing else.
+      agentWake().catch(() => undefined);
+      if (this.agentNow.preview) {
+        return;
+      }
       this.agentStarted = true;
       // Opened by hand mints again; a panel that came back open with the page leaves it to the half-hour rule.
       this.refresh({ remint: this.remintOnStart });
       this.remintOnStart = false;
       this.startPolling();
       this.watchToken();
+    },
+
+    /** "Try again" on the agent's start line or a conversation's body; "Restart now" and its caret are the rail's. */
+    agentPick(row) {
+      if (row?.id === 'start' || row?.id === 'restart') {
+        agentPress(row.id).then(() => readAgent(true)).catch(() => undefined);
+      }
     },
 
     /** The waiting line's face: the Finish sheet, in its setup form when that is the step left. Read GET /me again once done. */
@@ -1426,7 +1459,7 @@ export default {
             size="sm"
             tone="muted"
           >
-            Reading the pod
+            Reading your conversations…
           </UiText>
           <!-- The open conversation's Terminal/Chat switch (its pane claimed tabHead); none on the Assistant's tab. -->
           <ConversationViewSwitch
@@ -1498,6 +1531,45 @@ export default {
           data-testid="assistant-scroller"
         >
           <Box :shrink="false">
+            <!--
+              The agent starting, restarting, waiting for room or failed (design review of phase 3, 4.2): the line, and
+              Try again where a press helps; an administrator also reads the pod's own words.
+            -->
+            <Box
+              v-if="agentLine"
+              pad="4"
+              data-testid="agent-panel-start-state"
+              :data-state="agentLine.state"
+            >
+              <Stack gap="3">
+                <UiStatusLine
+                  :state="agentLine.glyph"
+                  :strong="agentLine.glyph === 'error'"
+                >
+                  {{ agentLine.text }}
+                  <template
+                    v-if="agentLine.quote"
+                    #quote
+                  >
+                    {{ agentLine.quote }}
+                  </template>
+                  <template
+                    v-if="agentLine.fix"
+                    #fix
+                  >
+                    {{ agentLine.fix }}
+                  </template>
+                </UiStatusLine>
+                <SetupAction
+                  v-if="agentLine.action"
+                  :face="agentLine.action"
+                  :about="agentLine.text"
+                  :busy="!!agentNow.pressing"
+                  testid="agent-panel-try-again"
+                  @pick="agentPick({ id: $event })"
+                />
+              </Stack>
+            </Box>
             <!-- Signed out, nothing here can start: said first, with the one press that fixes it (2026-12-01b, N5). -->
             <Box pad-inline="4">
               <Row
@@ -1520,7 +1592,9 @@ export default {
                 </UiButton>
               </Row>
             </Box>
+            <!-- No composer while the agent failed: nothing sent could go anywhere (4.2). -->
             <AssistantComposer
+              v-if="!agentLine || agentLine.composer"
               ref="assistant"
               :view="assistantLive.view"
               :with-workbench="!!assistantLive.snapshot"
@@ -1535,6 +1609,19 @@ export default {
               @ask="askAssistant"
               @open-pending="openPending"
             />
+            <Box
+              v-if="agentLine && agentLine.composer"
+              pad-inline="4"
+            >
+              <UiText
+                as="p"
+                size="sm"
+                tone="muted"
+                data-testid="agent-panel-composer-note"
+              >
+                {{ AGENT_START_COMPOSER }}
+              </UiText>
+            </Box>
             <!--
               What dev-api says to the person (spec step 2a), under the ask (design round 1, 2026-12-02: the ask was
               1,200px down a full feed, under Suggested work's own press): the most pressing first.
@@ -1626,8 +1713,14 @@ export default {
             @close="error = ''"
           />
         </Box>
+        <AgentStateBody
+          v-if="agentBody"
+          :body="agentBody"
+          :busy="!!agentNow.pressing"
+          @pick="agentPick"
+        />
         <PodTerminal
-          v-if="seen.includes(session.id) && !narrow"
+          v-else-if="seen.includes(session.id) && !narrow"
           :session="session.id"
           :mode="session.cli || ''"
         />
@@ -1659,7 +1752,14 @@ export default {
           @close="error = ''"
         />
       </Box>
+      <AgentStateBody
+        v-if="agentBody"
+        :body="agentBody"
+        :busy="!!agentNow.pressing"
+        @pick="agentPick"
+      />
       <PodTerminal
+        v-else
         :key="phoneChatSession.id"
         :session="phoneChatSession.id"
         :mode="phoneChatSession.cli || ''"

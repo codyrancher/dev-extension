@@ -22,6 +22,7 @@ import { workspaceItemName } from './first-run-copy.mjs';
 import { wokeBy, reasonSnoozable } from './snooze-reasons.mjs';
 import { docsWorkRepoFor, docsWorkCodeRepoOf } from './docs-work.mjs';
 import { meRecordKeeps } from './me-record.mjs';
+import { conversationPrivate } from './conversation-id.mjs';
 
 export { workClassOf, workspaceClass, devRepos, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
 
@@ -447,7 +448,11 @@ export function agentItems(conversations = [], {
     if (!task) {
       continue;
     }
-    const drawer = c.kind === 'drawer' || !c.workspace;
+    // A private workspace's conversation (multi-user phase 3, `h-<name>-<n>`) has no workspace and is not the drawer's:
+    // its own origin, in its private workspace.
+    const privateName = conversationPrivate(c.id) || String(c.private || '');
+    const own = c.kind === 'private' || privateName ? privateName || 'a private workspace' : '';
+    const drawer = !own && (c.kind === 'drawer' || !c.workspace);
 
     out.push({
       key:          `conv:${ c.id }`,
@@ -456,11 +461,11 @@ export function agentItems(conversations = [], {
       cls:          workClassOf({ conversation: c.id, kind: c.kind, workspace: c.workspace, row: rows.get(c.workspace) }),
       conversation: c.id,
       workspace:    c.workspace || '',
-      origin:       drawer ? 'drawer' : 'workspace',
+      origin:       drawer ? 'drawer' : own ? 'private' : 'workspace',
       // The work's subject, never the workspace's name (agentTitle).
       title:        agentTitle(c, { status: statuses[c.workspace], row: rows.get(c.workspace), drawer }),
-      where:        drawer ? 'drawer' : `in ${ placeOf(c.workspace, rows.get(c.workspace), statuses[c.workspace]) }`,
-      place:        drawer ? '' : placeOf(c.workspace, rows.get(c.workspace), statuses[c.workspace]),
+      where:        drawer ? 'drawer' : `in ${ own || placeOf(c.workspace, rows.get(c.workspace), statuses[c.workspace]) }`,
+      place:        drawer ? '' : own || placeOf(c.workspace, rows.get(c.workspace), statuses[c.workspace]),
       needs:        TASKS[task].label,
       why:          c.said ? String(c.said).slice(0, 300) : '',
       // A report's time is its agent's last turn: what Done holds it to, and what a newer turn moves.

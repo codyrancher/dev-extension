@@ -94,7 +94,7 @@ test('what a page may read through dev-api is named, read by read, and nothing e
 });
 
 test('the route is GET only, documented, and not under the automation agents\' `/agents/`', () => {
-  assert.match(server, /const agentsApiPath = \/\^\\\/agents-api\\\/\(\[a-z-\]\+\)\$\/\.exec\(url\.pathname\);\n\n\s+if \(agentsApiPath && req\.method === 'GET'\) \{\n\s+return serveAgentsApi\(res, url\);/);
+  assert.match(server, /const agentsApiPath = \/\^\\\/agents-api\\\/\(\[a-z-\]\+\)\$\/\.exec\(url\.pathname\);\n\n\s+if \(agentsApiPath && req\.method === 'GET'\) \{\n\s+return serveAgentsApi\(res, url, req\);/);
   assert.match(server, /'\/agents-api\/\{route\}': \{/);
   assert.match(server, /operationId: 'readAgentsApiPassThrough'/);
   const serve = fnOf(server, 'async function serveAgentsApi(');
@@ -150,14 +150,15 @@ function fakeAgentsApi() {
 function passThrough(client) {
   const code = [fnOf(server, 'function send(res, status, body) {'), fnOf(server, 'async function serveAgentsApi('), 'return { serveAgentsApi, send };'].join('\n');
   // eslint-disable-next-line no-new-func
-  const built = new Function('agentsApiPassRoute', 'agentsApiClient', 'Readable', code)(agentsApiPassRoute, client, Readable);
+  // Since multi-user P3.4 each caller's own pod answers (agentsApiOf); here there is one, `client`.
+  const built = new Function('agentsApiPassRoute', 'agentsApiOf', 'Readable', code)(agentsApiPassRoute, async() => client, Readable);
 
   // dev-api's own dispatch, as the handler spells it (pinned above): GET and that shape, or its 404.
   return (req, res) => {
     const url = new URL(req.url, 'http://dev-api');
 
     if (/^\/agents-api\/([a-z-]+)$/.exec(url.pathname) && req.method === 'GET') {
-      return built.serveAgentsApi(res, url);
+      return built.serveAgentsApi(res, url, req);
     }
 
     return built.send(res, 404, { error: 'No such path.' });
@@ -717,7 +718,8 @@ test('the sidebar and the rail take the document, nothing stops a workspace auto
 test('the doorbell answers before the listing it starts, so a hook never waits out a read', () => {
   const route = server.slice(server.indexOf("['POST', /^\\/conversations\\/ring$/"), server.indexOf("['GET', /^\\/templates$/"));
 
-  assert.match(route, /listingTick\(CONVERSATION_ID\.test\(id\) \? \{ read: false, one: id \} : \{ fresh: true \}\)\s+\.catch\(/, 'started, its failure logged');
+  // Since multi-user P3.4 the listing is the ringing pod's (`pod`).
+  assert.match(route, /listingTick\(CONVERSATION_ID\.test\(id\) \? \{ read: false, one: id, pod \} : \{ fresh: true, pod \}\)\s+\.catch\(/, 'started, its failure logged');
   assert.doesNotMatch(route, /await listingTick/, 'not waited for');
   assert.match(route, /return \{ rung: true \};/);
   assert.match(server, /'\/conversations\/ring': \{/, 'documented');

@@ -53,16 +53,17 @@ while true; do
   RURL=$(cat "$SECRET/rancherUrl" 2>/dev/null)
   if [ -n "$TOKEN" ] && [ -n "$RURL" ]; then
     # Every downstream workspace and the cluster it runs on: dev-api's answer, else the local
-    # Installations as before. KUBECONFIG=/dev/null makes kubectl use this pod's own in-cluster
-    # service account against the local apiserver. A failed read here would truncate the list to
-    # empty, and an empty list would blank every downstream workspace to "starting" this tick (the
-    # node pass would iterate nothing). On any doubt do nothing this tick, exactly as dev-api skips
-    # when its Installation list read throws - do it BEFORE the rm so the previous state.json
-    # survives untouched (last-good) rather than being rebuilt from empty.
+    # Installations as before. KUBECONFIG=/seed/pod-kubeconfig makes kubectl use this pod's own
+    # service account against the local apiserver, by name (multi-user phase 3, I8). A failed read
+    # here would truncate the list to empty, and an empty list would blank every downstream
+    # workspace to "starting" this tick (the node pass would iterate nothing). On any doubt do
+    # nothing this tick, exactly as dev-api skips when its Installation list read throws - do it
+    # BEFORE the rm so the previous state.json survives untouched (last-good) rather than being
+    # rebuilt from empty.
     if curl -fsS -m 10 "$DEV_API/registrar/downstream" -o "$DIR/asked.json" 2>/dev/null &&
       node -e 'const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if (!Array.isArray(d.workspaces)) process.exit(1); for (const w of d.workspaces) console.log(`${ w.name } ${ w.cluster }`);' "$DIR/asked.json" > "$DIR/list" 2>/dev/null; then
       :
-    elif ! KUBECONFIG=/dev/null kubectl get appinstances.appsplus.io -A \
+    elif ! KUBECONFIG=/seed/pod-kubeconfig kubectl get appinstances.appsplus.io -A \
       -o jsonpath='{range .items[*]}{.metadata.labels.dev\.rancher\.io/workspace}{" "}{.metadata.labels.dev\.rancher\.io/cluster}{"\n"}{end}' </dev/null > "$DIR/list" 2>/dev/null; then
       sleep 15
       continue
@@ -123,9 +124,9 @@ while true; do
     ' "$DIR" 2>/dev/null || echo failed)
     stamp=$(date +%s)
     if [ "$said" = "changed" ] || [ "$said" = "failed" ] || [ $((stamp - written)) -ge "$HEARTBEAT" ]; then
-      KUBECONFIG=/dev/null kubectl -n "$NS" create configmap "$CM" \
+      KUBECONFIG=/seed/pod-kubeconfig kubectl -n "$NS" create configmap "$CM" \
         --from-file=state.json="$DIR/state.json" --dry-run=client -o yaml 2>/dev/null \
-        | KUBECONFIG=/dev/null kubectl apply -f - >/dev/null 2>&1 && written=$stamp
+        | KUBECONFIG=/seed/pod-kubeconfig kubectl apply -f - >/dev/null 2>&1 && written=$stamp
     fi
   fi
   sleep 15

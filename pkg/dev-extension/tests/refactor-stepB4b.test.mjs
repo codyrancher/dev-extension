@@ -1235,7 +1235,8 @@ test('agents-api and the agent pod\'s hashed files are as they were', () => {
   const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(path.join(here, '..', file))).digest('hex');
 
   assert.equal(sha('seed/agent/boot.sh'), '0111b73f26c4b9c0f379ff25d907ca7594803dd1eacdb4763dfd2e6618eaa111');
-  assert.equal(sha('seed/terminal-tools.sh'), 'b2007d0cc42266e1ba4ac74882149186bae9199e9ef280ab119aeac5e2fc9fe8');
+  // terminal-tools.sh rolls no pod since 2026-12-07 (agent.ts agentBootVersion); multi-user P3.2 added TOOLS_SHARED to it.
+  assert.equal(sha('seed/terminal-tools.sh'), 'd3b6170bef3057f336f5b699886651e0be4d7c0544b746a63ab3c2fd0bda8e92');
   assert.equal(sha('seed/tmux.conf'), '83dcb71db9ace93ae97854d30091623eb0c4de08c14509f7ad3013e350bc3d31');
 });
 

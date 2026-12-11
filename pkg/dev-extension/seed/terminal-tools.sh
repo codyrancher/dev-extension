@@ -76,14 +76,14 @@ have_claude() {
 # block every tab after it.
 have_tools() {
   command -v tmux >/dev/null 2>&1 &&
-    { [ "${TOOLS_NO_CLAUDE:-0}" = 1 ] || have_claude; } &&
+    { [ "${TOOLS_NO_CLAUDE:-0}" = 1 ] || [ -n "${TOOLS_SHARED:-}" ] || have_claude; } &&
     command -v kubectl >/dev/null 2>&1
 }
 
 # Antigravity, asked for and missing. Installed beside claude, but nothing waits for it: a pane held with it says so
 # itself when it is not there (agy-session.sh).
 want_agy() {
-  [ "${TOOLS_NO_CLAUDE:-0}" != 1 ] && [ "${TOOLS_AGY:-0}" = 1 ] && [ ! -x "$AGY_BIN" ]
+  [ "${TOOLS_NO_CLAUDE:-0}" != 1 ] && [ -z "${TOOLS_SHARED:-}" ] && [ "${TOOLS_AGY:-0}" = 1 ] && [ ! -x "$AGY_BIN" ]
 }
 
 # The lock's holder, and whether it is an install still running. From /proc rather than kill -0, which a caller that is
@@ -280,6 +280,11 @@ install_all() {
   # accumulate. They set TOOLS_NO_CLAUDE=1 and get tmux, kubectl and the rest.
   if [ "${TOOLS_NO_CLAUDE:-0}" = 1 ]; then
     echo "[tools] skipping the claude cli (TOOLS_NO_CLAUDE)"
+  elif [ -n "${TOOLS_SHARED:-}" ]; then
+    # A person's own pod (multi-user phase 3): claude and agy are the adopted pod's, copied to the node's shared folder
+    # and linked from this home (person-boot.sh). A pane started before the first copy says it has no claude, rather
+    # than download one into every person's home.
+    echo "[tools] claude and agy are the shared copies in $TOOLS_SHARED"
   elif ! have_claude; then
     install_zstd
     install_claude

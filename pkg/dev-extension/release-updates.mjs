@@ -80,6 +80,8 @@ export const RELEASE_UPDATES_PREVIEWS = [
   // Multi-user phase 2's Finish (P2.13 part 3): the step left, with a newer version waiting, in its setup form, and
   // Settings after Finish with Undo in its caret.
   'finish', 'finish-available', 'finish-setup', 'finished-undo',
+  // Multi-user phase 3's form (its design review 6.4): the adopted person's line, and someone else's finishing for them.
+  'finish-agent', 'finish-agent-for',
   ...RELEASE_UPDATES_FAILURES,
 ];
 
@@ -491,6 +493,7 @@ export function releaseUpdatesFloorLine(floor) {
  *   refused       Rancher's answer to this person's press when it said no (F3), or ''
  *   phase         installState.phase; now; origin
  *   migrations    GET /system/migrations' entries (multi-user P2.13), null unread; meRecord: GET /me's answer, null unread
+ *   adopted       whose person-adopt's record is, `{ userId, name }`, read once only phase 3's steps are left; null unread
  *   finishSeen    the Finish sheet has been opened once in this browser, so its face stops pulsing
  * Answers `{ state, name, statusText, tone, second, face, caret, blocks, inbox, target, ... }`.
  */
@@ -681,7 +684,11 @@ export function releaseUpdatesView(facts) {
   }
   case 'finish': {
     view.form = finishUpdateFormFrom(f.migrations, f.meRecord);
-    const words = finishUpdateVersion(view.form, installed);
+    // Phase 3's form names whose agent it is (its design review 6.4): the viewer's own when GET /me says they are the
+    // adopted person and the record is unread.
+    const words = finishUpdateVersion(view.form, installed, {
+      person: f.adopted || null, mine: f.adopted ? f.adopted.userId === String(f.meRecord?.userId || '') : f.meRecord?.adopted === true,
+    });
 
     view.statusText = words.status;
     view.tone = 'attention';
@@ -1319,10 +1326,12 @@ export function releaseUpdatesAllCopy() {
     }
   }
   out.push(RELEASE_UPDATES_RESUME_NOTE, 'No change needed', 'Goes back when this page reloads');
-  for (const form of ['needed', 'setup']) {
-    const words = finishUpdateVersion(form, '0.3.871');
+  for (const form of ['needed', 'setup', 'agent']) {
+    for (const who of [{}, { mine: true }, { person: { userId: 'u-alex', name: 'Alex Chen' } }]) {
+      const words = finishUpdateVersion(form, '0.3.871', who);
 
-    out.push(words.status, words.text, words.fix, words.face.label, words.bell, words.newer);
+      out.push(words.status, words.text, words.fix, words.face.label, words.bell, words.newer);
+    }
   }
   out.push('Undo finishing the update…');
   for (const kind of ['available', 'member-first', 'going-back', 'refused']) {

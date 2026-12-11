@@ -168,6 +168,7 @@ function recompute(): void {
     version:       versionItem(),
     me:            PREVIEW?.me || meNow.record,
     agentOwn:      src.setup ? src.setup.agentOwn : null,
+    adopted:       src.setup ? src.setup.adopted : null,
     now:           src.now,
   });
 

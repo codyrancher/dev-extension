@@ -28,15 +28,15 @@ set -e
 
 # Assume nothing about the environment. An MCP client may hand a server a bare one, and this
 # script needs three things that are normally inherited: a PATH that has kubectl, node and npx on it,
-# a HOME for npx to work in, and the two variables kubectl reads to find the apiserver from
-# inside a pod. Without them the key lookup below fails and the server exits before it speaks,
-# which the client reports as the connection closing rather than as anything diagnosable.
+# a HOME for npx to work in, and a kubeconfig for the key lookup. Without them the lookup below fails
+# and the server exits before it speaks, which the client reports as the connection closing rather
+# than as anything diagnosable. The kubeconfig is the pod's own account by name (multi-user phase 3,
+# I8): the store is read as the pod, and a pane has no apiserver address for kubectl to fall back on.
 PATH="\${PATH:-}:/workspace/.home/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export PATH
 : "\${HOME:=/workspace/.home}"
-: "\${KUBERNETES_SERVICE_HOST:=kubernetes.default.svc}"
-: "\${KUBERNETES_SERVICE_PORT:=443}"
-export HOME KUBERNETES_SERVICE_HOST KUBERNETES_SERVICE_PORT
+KUBECONFIG=/seed/pod-kubeconfig
+export HOME KUBECONFIG
 
 KEY=$(node /seed/person-store.mjs FIGMA_API_KEY 2>/dev/null || true)
 

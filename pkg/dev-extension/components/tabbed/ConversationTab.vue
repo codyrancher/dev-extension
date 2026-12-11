@@ -122,6 +122,8 @@ export default {
         input:    'asking',
         finished: 'done',
         idle:     'muted',
+        // Held until the agent restarts to reach its workspace: still, in the waiting token (phase 3 review, section 2).
+        waiting:  'waiting',
       };
 
       return map[this.agent] || 'muted';
@@ -250,7 +252,7 @@ export default {
         CLI has run yet, which has no mark.
       -->
       <CliMark
-        v-if="mark"
+        v-if="mark && agent !== 'waiting'"
         :mark="mark"
         :size="13"
         :status="agent && agent !== 'none' ? label : ''"
@@ -260,7 +262,8 @@ export default {
         size="sm"
         :tone="dotTone"
         :pulse="agent === 'working'"
-        :title="label"
+        :title="mark ? `${ mark.label } · ${ label }` : label"
+        :data-agent="agent"
       />
       <UiText
         size="md"

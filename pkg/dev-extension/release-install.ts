@@ -24,6 +24,7 @@
 import { CHANNEL } from './channel';
 import { clusterBase, devFetch, OUR_VERSION, DEV_API } from './api';
 import { finishUpdateHeld, finishUpdateNeedsOf } from './finish-update.mjs';
+import { goBackAgentsStopList } from './go-back-agents.mjs';
 import { log } from './dev-log.mjs';
 import { setReleaseInstallProbe } from './page-calls';
 import { RELEASE_PIN_NAMESPACE, RELEASE_PIN_NAME } from './release-pin.mjs';
@@ -263,9 +264,42 @@ function tell(news: Json): void {
 }
 
 /**
+ * Going back (multi-user P3.12): every pod phase 3 started that the version gone back to does not know is scaled to 0 by
+ * its Deployment's name first, from GET /system/agent-pods, since nothing there would place or stop it after. Nothing is
+ * deleted; their Deployments and everything of theirs stay for the next update. Answers what was stopped; one that
+ * cannot be is said in the log, and the install goes on.
+ */
+async function stopAgentsBefore(target: string): Promise<string[]> {
+  if (CHANNEL === 'live') {
+    return [];
+  }
+  const pods = await devFetch(`${ DEV_API }/system/agent-pods`, { timeoutMs: 15_000 }).catch(() => null);
+  const stopped: string[] = [];
+
+  for (const { namespace, name } of goBackAgentsStopList(Array.isArray(pods) ? pods : pods?.pods, target)) {
+    try {
+      await devFetch(`${ clusterBase('local') }/apis/apps/v1/namespaces/${ namespace }/deployments/${ name }/scale`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/merge-patch+json' }, body: JSON.stringify({ spec: { replicas: 0 } }),
+      });
+      stopped.push(`${ namespace }/${ name }`);
+    } catch (e) {
+      step('agent not stopped', `${ namespace }/${ name }: ${ String((e as Json)?.message || e).slice(0, 200) }`);
+    }
+  }
+  if (stopped.length) {
+    step('agents stopped', stopped.join(', '));
+  }
+
+  return stopped;
+}
+
+/**
  * The loop, once this tab holds the claim: install-local.sh's, step for step. Answers the record's last word.
  */
 async function installAs(wanted: Json): Promise<Json> {
+  if (wanted.purpose === 'rollback') {
+    await stopAgentsBefore(String(wanted.version));
+  }
   // A release (not a rollback) the UIPlugin already runs, or is past: nothing to upgrade, and the record says so.
   if (wanted.purpose === 'release') {
     const running = await pluginVersion();

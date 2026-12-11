@@ -21,6 +21,8 @@ import {
 import { personScopeFor, personScopeRecords, PERSON_SCOPE_BORROWED } from '../dev-api/person-scope.mjs';
 import { personRecordBody } from '../dev-api/person-record.mjs';
 import { callerClassFor } from '../dev-api/caller-class.mjs';
+import { personPodNamespace, PERSON_POD_NAME } from '../dev-api/person-pod.mjs';
+import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
 import {
   routeGuardFor, routeGuardFind, routeGuardParse, routeGuardRule, ROUTE_GUARD_UNFINISHED,
 } from '../dev-api/route-guard.mjs';
@@ -526,6 +528,9 @@ function finishing(state) {
     routeGuard:    { caller: async(req) => req.caller },
     personMade:    async(person) => made.push(person.owner) && { ...person, record: true },
     systemHealthUnfinished,
+    personPodNamespace,
+    PERSON_POD_NAME,
+    agentPlacesAdopted,
 
     personFinishRegistry: { get: async() => ('migrations' in state ? state.migrations : FINISHED_AFTER(5)) },
   }, ['personMigrationsOpen', 'personFinish', 'personUnsaved', 'personFinished', 'personHere', 'meNameOf', 'meAnswer'].map((n) => slice(n)).join('\n'),
@@ -565,7 +570,8 @@ function finishing(state) {
 
 test('before Finish every person route answers the gate\'s 409, in both forms, to a person, a proven workspace and the agent', async() => {
   // The scan: the guard's rule, and server.mjs hands the classifier personFinish and the agent pod's record.
-  assert.match(server, /agentPerson: {4}\(\) => people\.agent\(\),/);
+  // Since phase 3 (P3.3) a person's own pod is placed with its user id, and is its record's; the adopted pod's has none.
+  assert.match(server, /agentPerson: {4}\(placement\) => people\.agent\(String\(placement\?\.userId \|\| ''\)\),/);
   assert.match(server, /finish: {9}personFinish,/);
   const personal = ROUTES.filter((e) => routeGuardParse(e.cls)?.kind === 'p');
   const admin = ROUTES.filter((e) => routeGuardParse(e.cls)?.kind === 'a');
@@ -695,7 +701,8 @@ test('N=21: a Finish stopped after any of its first four steps keeps the gate, a
   assert.match(slice('personMigrationsOpen'), /systemHealthUnfinished\(await personFinishRegistry\.get\(\)\) !== false/);
   assert.match(slice('healthPersons'), /const list = await personFinishRegistry\.get\(\);/);
   assert.match(read('dev-api/system-health.mjs'), /const open = systemHealthUnfinished\(migrations\) === true;/);
-  assert.match(server, /return send\(res, e\.status \|\| 500, \{ error: e\.message, \.\.\.\(e\.status === 409 && e\.finish \? \{ finish: e\.finish \} : \{\}\) \}\);\n {2}\}\n\}\);/);
+  // Phase 3 (P3.3) puts a 409's `reason` beside it (decision 13's `downstream`).
+  assert.match(server, /return send\(res, e\.status \|\| 500, \{ error: e\.message, \.\.\.\(e\.status === 409 && e\.finish \? \{ finish: e\.finish \} : \{\}\), \.\.\.\(e\.status === 409 && e\.reason \? \{ reason: e\.reason \} : \{\}\) \}\);\n {2}\}\n\}\);/);
   // Mutations: personFinish back to person-adopt alone (`adopted !== false`), and steps 2 to 4 answer ''; the gate or
   // the health reading its own list (one without automation-defs), and step 4 has them disagree.
 });

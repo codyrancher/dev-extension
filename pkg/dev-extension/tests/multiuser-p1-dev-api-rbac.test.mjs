@@ -128,6 +128,10 @@ test('dev-api\'s ClusterRole: create on Roles, get and update on the reader Role
     {
       apiGroups: ['rbac.authorization.k8s.io'], resourceNames: ['person-reader', 'workspace-token-reader'], resources: ['rolebindings', 'roles'], verbs: ['get', 'update']
     },
+    // P3.8: the person pod's Role and the exec Role, read and put right by name (tests/multiuser-p2-dev-api-rbac.test.mjs).
+    {
+      apiGroups: ['rbac.authorization.k8s.io'], resourceNames: ['agent', 'dev-agent-exec'], resources: ['roles'], verbs: ['get', 'update']
+    },
   ]);
   assert.ok(rules.find((r) => r.resourceNames?.length && r.resources.includes('roles')).resourceNames.includes(PERSON_NAMESPACE_READER));
   assert.ok(rules.every((r) => !r.verbs.some((v) => ['bind', 'escalate', 'impersonate', '*'].includes(v))));

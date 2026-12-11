@@ -903,7 +903,7 @@ test('podTool answers a tool that is not running from the copy, and asks the api
 
 test('the conversation listing is lease-gated, and the holder reads its document once and then holds it', async() => {
   assert.match(fnOf(server, 'async function listingWork() {'), /if \(noAgentPod \|\| !auto\.holder\) \{\n\s+return;\n\s+\}/);
-  assert.match(fnOf(server, 'async function absorb(records, pod, podStartedMs, started) {'), /const doc = await conversationDoc\(!listingDocHeld\);\n\n\s+listingDocHeld = true;/);
+  assert.match(fnOf(server, 'async function absorb(records, pod, podStartedMs, started, unheard = () => \'\') {'), /const doc = await conversationDoc\(!listingDocHeld\);\n\n\s+listingDocHeld = true;/);
   // Since step 12 the Lease's keeper calls holderLost for every way the lease is lost, and holderTook on taking it.
   assert.match(fnOf(server, 'function holderLost(why) {'), /listingDocHeld = false;/, 'every way the lease is lost forgets the held document');
   assert.match(fnOf(server, 'function holderTook() {'), /auto\.holder = true;\n[\s\S]*\n\s+listingTick\(\)\.catch\(/, 'taking the lease lists at once');
@@ -989,7 +989,7 @@ test('registrar-state.sh asks dev-api, lists only when it cannot say, skips its 
   const list = script.indexOf('kubectl get appinstances.appsplus.io -A');
 
   assert.ok(ask > 0 && list > ask, 'asked first');
-  assert.match(script.slice(ask, list), /\n\s+elif ! KUBECONFIG=\/dev\/null $/);
+  assert.match(script.slice(ask, list), /\n\s+elif ! KUBECONFIG=\/seed\/pod-kubeconfig $/);
   assert.match(script, /if \[ ! -s "\$DIR\/downstream" \]; then\n\s+sleep 15\n\s+continue\n\s+fi/, 'nothing downstream: no node pass, no apply');
   assert.match(script, /if \[ "\$said" = "changed" \] \|\| \[ "\$said" = "failed" \] \|\| \[ \$\(\(stamp - written\)\) -ge "\$HEARTBEAT" \]; then/);
   assert.match(script, /process\.stdout\.write\(facts\(out\) === facts\(prev\) \? "same" : "changed"\);/);

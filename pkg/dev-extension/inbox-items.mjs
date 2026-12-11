@@ -36,11 +36,14 @@ const INBOX_SERVICE_NAMES = {
  */
 export const INBOX_ADMIN_ONLY = /^(service-|setup-|apiservice$|dev-version$|cli$|people-)/;
 
+/** The items that exist only for an agent of one's own (design B3, design review R2-S3): "Claude Code is signed out." */
+export const INBOX_AGENT_ONLY = ['cli'];
+
 /**
- * The items that exist only for an agent of one's own (design B3, design review R2-S3): "Claude Code is signed out.",
- * the shared browser's sign-in and the VPN's, asked by a workspace or by a conversation.
+ * The items only the adopted agent's person has until phase 4 (decision 12, design review 6.2): the shared browser's
+ * sign-in and the VPN's, asked by a workspace or by a conversation.
  */
-export const INBOX_AGENT_ONLY = ['cli', 'github-signin', 'ask-github-signin', 'vpn', 'ask-vpn'];
+export const INBOX_ADOPTED_ONLY = ['github-signin', 'ask-github-signin', 'vpn', 'ask-vpn'];
 
 /**
  * The FYI for the person an administrator finished Workbench's update for (design S9, design review R3-B1): GET /me's
@@ -137,6 +140,8 @@ export function inboxShort(text, max) {
  *   me            GET /me's answer, or null: its `finishedBy` is the FYI that someone else finished the update (S9)
  *   agentOwn      whether the person has an agent of their own (setup-status `agentOwn`): anything but true leaves
  *                 INBOX_AGENT_ONLY out, null (not known yet) included. Left out, as before phase 2: true
+ *   adopted       whether that agent is the adopted one (setup-status `adopted`): anything but true leaves
+ *                 INBOX_ADOPTED_ONLY out, the same way. Left out: true
  *   now           the time
  *
  * `install.admin === false` leaves INBOX_ADMIN_ONLY out.
@@ -304,8 +309,9 @@ export function inboxItems(src) {
   }
 
   const agentOwn = s.agentOwn === undefined ? true : s.agentOwn;
+  const adopted = s.adopted === undefined ? true : s.adopted;
   const shown = items.filter((item) => !(install.admin === false && INBOX_ADMIN_ONLY.test(item.id))
-    && !(agentOwn !== true && INBOX_AGENT_ONLY.includes(item.id)));
+    && !(agentOwn !== true && INBOX_AGENT_ONLY.includes(item.id)) && !(adopted !== true && INBOX_ADOPTED_ONLY.includes(item.id)));
 
   return shown.sort((a, b) => INBOX_GROUPS.indexOf(a.group) - INBOX_GROUPS.indexOf(b.group));
 }

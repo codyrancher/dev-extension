@@ -24,6 +24,56 @@ import { WS_GUID } from './ws-frame.mjs';
 
 /** The Service: agent.ts, agentsApiServiceBody. */
 export const AGENTS_API_URL = 'http://agents-api.dev-agents.svc:8111';
+
+/**
+ * A person's own pod's agents-api (multi-user phase 3, P3.4): the `agents-api` Service person-pod.mjs makes in their
+ * namespace, on the adopted pod's port; AGENTS_API_URL for the adopted pod. '' for a name no namespace has.
+ */
+export function agentsApiUrlOf(namespace) {
+  const ns = String(namespace || '');
+
+  if (ns === 'dev-agents') {
+    return AGENTS_API_URL;
+  }
+
+  return /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(ns) ? `http://agents-api.${ ns }.svc:8111` : '';
+}
+
+/**
+ * One supervisor per person's pod (P3.4, plan 2.5), each with its own URL, token and backoff. `of(person, namespace)`
+ * is that person's, made on first use by `make({ person, namespace, url })` (agentsApiSupervisor's deps), and made
+ * again when their pod is in another namespace. Nothing here finds a pod by a conversation's id: two pods may each
+ * hold an `agent-1`, so a route asks `of` for its caller's pod and resolves the id there alone.
+ */
+export function agentsApiPods({ make }) {
+  const pods = new Map();
+
+  function of(person, namespace) {
+    const who = String(person || '');
+    const url = agentsApiUrlOf(namespace);
+
+    if (!who || !url) {
+      return null;
+    }
+    const had = pods.get(who);
+
+    if (had?.url === url) {
+      return had.client;
+    }
+    const client = make({ person: who, namespace, url });
+
+    pods.set(who, { namespace, url, client });
+
+    return client;
+  }
+
+  return {
+    of,
+    each:   () => [...pods].map(([person, { namespace, client }]) => ({ person, namespace, client })),
+    forget: (person) => pods.delete(String(person || '')),
+    report: () => Object.fromEntries([...pods].map(([person, { namespace, client }]) => [person, { namespace, ...client.report() }])),
+  };
+}
 /**
  * The answer shape dev-api reads, as the service's VERSION says it.
  *
@@ -281,12 +331,13 @@ function agentsApiBase64(bytes) {
  *   holder?: () => boolean, log?: (line: string) => void, now?: () => number, readMs?: number,
  *   dial?: (options: { host: string, port: number }, kind: string) => import('node:net').Socket }} deps
  *   `exec` runs `sh /seed/state-api.sh <verb>` in the agent pod and hands back its stdout. `dial`
- *   opens a TCP socket (net.connect), for `upgrade`, told which kind of socket it is for.
+ *   opens a TCP socket (net.connect), for `upgrade`, told which kind of socket it is for. `running` is false while
+ *   the pod is stopped (P3.4): then nothing is exec'd or asked, and every call is refused at once.
  */
 export function agentsApiSupervisor({
   url = AGENTS_API_URL, want = AGENTS_API_VERSION, fetch: fetchFn, exec, holder = () => true,
   log = () => {}, now = () => Date.now(), readMs = AGENTS_API_READ_MS, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  dial = null,
+  dial = null, running = () => true,
 }) {
   const held = {
     token:      '',
@@ -311,6 +362,20 @@ export function agentsApiSupervisor({
     // The routes `patiently` callers are waiting for, by path, and since when: one spell each.
     waiting:    new Map(),
   };
+
+  /**
+   * A stopped pod is its person's to start (POST /me/agent/start, or an automation that starts it first): an exec
+   * would start the service in no pod, and a read would only wait out its timeout. `notYet` lets a patient caller
+   * wait for the start it asked for.
+   */
+  const stopped = () => running() === false;
+  const STOPPED = 'its person\'s agent is stopped';
+
+  function refuseStopped() {
+    return Object.assign(new Error(`agents-api: ${ STOPPED }`), {
+      status: 503, upstream: 0, stopped: true, notYet: 'stopped',
+    });
+  }
 
   async function ask(path, init = {}, timeoutMs = readMs) {
     try {
@@ -364,7 +429,7 @@ export function agentsApiSupervisor({
    * so a seed that lands in that time is picked up within about half a minute of landing.
    */
   function supervise(decision, lacking = false) {
-    if (!held.running) {
+    if (!held.running && !stopped()) {
       const verb = decision === 'token' ? 'status' : decision;
 
       held.backoffMs = lacking ? AGENTS_API_BACKOFF_MS : agentsApiBackoff(held.backoffMs);
@@ -441,6 +506,9 @@ export function agentsApiSupervisor({
    * one kind of read that waits on purpose (a pane coming up, `claude mcp list`'s health checks).
    */
   async function call(path, { timeoutMs = readMs, ...init } = {}) {
+    if (stopped()) {
+      throw refuseStopped();
+    }
     if (held.running) {
       await held.running;
     }
@@ -492,6 +560,9 @@ export function agentsApiSupervisor({
    * `payload`, for an image, whose name and conversation are then in `path`'s query.
    */
   async function write(path, payload = {}, { timeoutMs = AGENTS_API_WRITE_MS, bytes = null } = {}) {
+    if (stopped()) {
+      throw refuseStopped();
+    }
     if (held.running) {
       await held.running;
     }
@@ -577,7 +648,7 @@ export function agentsApiSupervisor({
         }
         if (!held.waiting.has(what)) {
           held.waiting.set(what, now());
-          log(e.notYet === 'lacking' ? `does not serve ${ what } yet; waiting for it (seed not synced?)` : `is not answering ${ what }; waiting for it (being replaced?)`);
+          log(e.notYet === 'lacking' ? `does not serve ${ what } yet; waiting for it (seed not synced?)` : e.notYet === 'stopped' ? `is stopped; waiting for it to start to ask ${ what }` : `is not answering ${ what }; waiting for it (being replaced?)`);
         }
         await sleep(Math.min(left, e.notYet === 'lacking' ? Math.max(AGENTS_API_PATIENCE_STEP_MS, held.retryAt - now() + 1_000) : AGENTS_API_PATIENCE_STEP_MS));
       }
@@ -599,6 +670,11 @@ export function agentsApiSupervisor({
    * service mean "not this route" and dev-api's own 404 mean "not passed through".
    */
   async function relay(path, { stream = false, signal } = {}) {
+    if (stopped()) {
+      return {
+        status: 0, version: 0, code: 'stopped', error: STOPPED,
+      };
+    }
     if (held.running) {
       await held.running;
     }
@@ -684,6 +760,11 @@ export function agentsApiSupervisor({
    * once more. Whatever that second answer is goes back for the caller to say to the page.
    */
   async function upgrade(path, { protocols = [], timeoutMs = AGENTS_API_UPGRADE_MS, kind = 'terminal' } = {}) {
+    if (stopped()) {
+      return {
+        status: 0, version: 0, code: 'stopped', error: STOPPED,
+      };
+    }
     if (held.running) {
       await held.running;
     }
@@ -863,6 +944,9 @@ export function agentsApiSupervisor({
    * replaces it or learns the token, as any read does.
    */
   async function follow(path, onFrame, { signal, silentMs = AGENTS_API_SILENT_MS } = {}) {
+    if (stopped()) {
+      return STOPPED;
+    }
     const stop = new AbortController();
     const halt = () => stop.abort();
     const stream = held.stream;
@@ -950,6 +1034,7 @@ export function agentsApiSupervisor({
   function report() {
     return {
       url,
+      running:     !stopped(),
       reachable:   held.reachable,
       ok:          held.ok,
       version:     held.version,

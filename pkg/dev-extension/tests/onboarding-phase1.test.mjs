@@ -254,7 +254,8 @@ test('the route is served, read for everyone at most every 15 s, watched on the 
   const server = read('dev-api/server.mjs');
 
   // An administrator's since multi-user R2 (P2.15), which it was in effect before: read before Finish too.
-  assert.match(server, /\['GET', \/\^\\\/system\\\/health\$\/, async\(\) => systemHealth\.get\(\), 'a'\],/);
+  // With `cli` the caller's own pod's since multi-user P3.7, from their reading as held, never a fresh exec.
+  assert.match(server, /\['GET', \/\^\\\/system\\\/health\$\/, async\(m, url, body, req\) => systemHealthForCaller\(await systemHealth\.get\(\), \(await planUsageFor\(await personOf\(req\)\.catch\(\(\) => null\), \{ read: false \}\)\)\.value\), 'a'\],/);
   assert.match(server, /\[\/\^\\\/system\\\/health\$\/, 30_000\],/);
   assert.match(server, /'\/system\/health': \{/);
   assert.match(server, /const systemHealth = heldFor\(SYSTEM_HEALTH_HOLD_MS, readSystemHealth\);/);

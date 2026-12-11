@@ -1008,7 +1008,9 @@ test('every install and reconciler site of step C4\'s table, and every entry poi
     'install-readiness.ts:kickWaitingPods', 'install-setup.ts:ensureNamespace', 'install-setup.ts:markSetupDone', 'install-setup.ts:patchMarker', 'install-setup.ts:runClusterCheck',
     'live-feed.ts:createLivePlugin', 'models/appsplus.io.appinstance.js:applyClusterDocument',
     'models/appsplus.io.appinstance.js:pruneBundles', 'models/appsplus.io.appinstance.js:writeBundle', 'pod.ts:createIfAbsent',
-    'ranchers.ts:ensureRancherHosts', 'release-install.ts:askUpgrade', 'release-install.ts:refreshChartRepo', 'release-install.ts:writeReleaseRecord',
+    'ranchers.ts:ensureRancherHosts', 'release-install.ts:askUpgrade', 'release-install.ts:refreshChartRepo',
+    // Multi-user P3.12: Go back's stop of the agents the release gone back to does not know.
+    'release-install.ts:stopAgentsBefore', 'release-install.ts:writeReleaseRecord',
   ], 'C4\'s install and reconciler sites, as Phase 2 found them, Phase 3 added (the live UIPlugin) and Phase 5c (the install hand-off): a new one is held below like these');
   for (const key of [...silent, ...ENTRY_POINTS]) {
     const [file, name] = key.split(':');

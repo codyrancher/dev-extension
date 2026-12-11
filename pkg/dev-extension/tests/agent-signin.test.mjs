@@ -250,7 +250,8 @@ test('the chat says Claude Code is not signed in, in those words, with Sign in (
 
   assert.equal(chatSignedOut({ messages: said }), true, 'the CLI\'s own error, last');
   assert.equal(chatSignedOut({ messages: [...said, { role: 'assistant', text: 'On it.' }] }), false, 'answered since');
-  assert.deepEqual(SIGNIN_CHAT, { line: 'Claude Code isn\'t signed in', action: 'Sign in' });
+  // Since multi-user phase 3 the person's own (design review of phase 3, 6.2).
+  assert.deepEqual(SIGNIN_CHAT, { line: 'You\'re not signed in to Claude Code', action: 'Sign in' });
 
   const chat = read('chat-conversation.ts');
   const words = chat.slice(chat.indexOf('const SAY_FAILURE'), chat.indexOf('};', chat.indexOf('const SAY_FAILURE')));

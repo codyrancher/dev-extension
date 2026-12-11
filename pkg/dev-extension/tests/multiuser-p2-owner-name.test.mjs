@@ -7,7 +7,7 @@
 // signed in with GitHub is `github_user://<n>`, so the page and dev-api named that person differently.
 //
 // Run against two people: one who signs in with GitHub and one local user. For each, all three places give the same
-// name, and the aggregator's store writer accepts a write to the store of that name from them and from nobody else.
+// name. (The aggregator's store writer, which took a write to that store from them alone, went in multi-user P3.5.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -17,9 +17,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { personIdCanonical, personIdOf } from '../person-id.mjs';
 import { secretOwnerForPerson } from '../secret-stores.mjs';
 import { callerClassNames } from '../dev-api/caller-class.mjs';
-import { uiAggKubeTarget, uiAggKubeWrite } from '../ui-aggregator-api/kube-writes.mjs';
-import { uiAggKubePath } from '../ui-aggregator-write.mjs';
-import { UI_AGG_SECRET_STORES } from '../ui-aggregator-api/names.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-name-'));
@@ -69,22 +66,6 @@ for (const [who, person] of Object.entries(PEOPLE)) {
     assert.equal(callerClassNames(person.caller)[0], person.owner, 'dev-api, first of the names it answers them as');
     assert.equal(secretOwnerForPerson([], person.caller), person.owner, 'the store a page\'s request is answered from, with none yet');
     assert.equal(secretOwnerForPerson([store('local---u-somebody')], person.caller), person.owner, 'somebody else\'s store is never theirs');
-  });
-
-  test(`${ who }: the aggregator writes the store of that name for them, and for nobody else`, async() => {
-    const write = (name, caller) => uiAggKubeWrite({
-      method:      'PATCH',
-      target:      uiAggKubeTarget(uiAggKubePath(UI_AGG_SECRET_STORES, { namespace: 'dev-system', name })),
-      query:       new URLSearchParams(),
-      contentType: 'application/merge-patch+json',
-      text:        JSON.stringify({ data: { GH_TOKEN: Buffer.from('FAKE').toString('base64') } }),
-      identity:    { user: caller },
-      asCaller:    async() => ({ status: 200, body: {} }),
-    });
-    const other = Object.values(PEOPLE).find((p) => p !== person);
-
-    assert.equal((await write(person.owner, person.caller)).status, 200);
-    assert.equal((await write(other.owner, person.caller)).status, 403);
   });
 }
 

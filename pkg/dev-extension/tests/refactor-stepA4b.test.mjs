@@ -28,6 +28,9 @@ import { conversationRequest, conversationText, CONVERSATION_TITLE_MAX, PROMPT_M
 import { conversationProject, locationSlug } from '../conversation-id.mjs';
 import { forkTitle } from '../pane-fork.mjs';
 import { execCallKey } from '../call-counter.mjs';
+import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
+import { agentsListingEmpty } from '../dev-api/agents-listing.mjs';
+import { serverPods } from './server-pods-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -412,7 +415,9 @@ test('a fork with nothing to copy is a 409 that says so; one elsewhere or onto i
 const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'newConversation', 'conversationsIn', 'paneOf', 'paneAlive', 'stageContext', 'queueFirstMessage',
   'unqueueMessage', 'markOrigin', 'heldConversations', 'endHeldConversation', 'paneWrite', 'paneStartStatus', 'wsStartPane',
   'conversationsRing', 'conversationsListFresh', 'conversationCli', 'conversationPaneStart', 'conversationPrepare', 'conversationCreate', 'conversationRename', 'conversationEnd',
-  'conversationQueue', 'conversationUnqueue', 'conversationContext', 'conversationStart', 'conversationFork', 'conversationScreen'];
+  'conversationQueue', 'conversationUnqueue', 'conversationContext', 'conversationStart', 'conversationFork', 'conversationScreen',
+  // Multi-user P3.4: whose pod a conversation is in, and what waits for that pod to restart.
+  'agentsHeldFor', 'conversationWaits', 'conversationUnwait'];
 
 /** The A4b block of the route table, as it ships. */
 function routeTable() {
@@ -474,8 +479,10 @@ async function devApiRig(t, { agentsUrl = `http://127.0.0.1:${ port }`, deleting
       return { out: `token ${ STATE_TOKEN }` };
     },
   });
+  // Since multi-user P3.4 a route goes to its caller's own pod: nobody here has one, so every route is the adopted pod's.
+  const pods = serverPods({ client });
   const stubs = {
-    agentsApiClient: client,
+    ...pods.stubs,
     podExec:         async(ns, pod, container, argv) => {
       execs.push(argv);
 
@@ -503,6 +510,8 @@ async function devApiRig(t, { agentsUrl = `http://127.0.0.1:${ port }`, deleting
     personOf:          async() => null,
     installationNamed: async() => null,
     agentsHeld:      held,
+    agentsListingEmpty,
+    agentPlacesAdopted,
     failure:         (status, message) => Object.assign(new Error(message), { status }),
     // Settings' defaults are none here: the CLI as asked, and what was asked for (launch-options.mjs).
     launchOfAsk:     async(cli, asked = {}) => ({
@@ -519,7 +528,8 @@ async function devApiRig(t, { agentsUrl = `http://127.0.0.1:${ port }`, deleting
     console:         { error: () => {}, log: () => {} },
   };
   const code = [
-    line('const CONVERSATION_ID ='), line('const CONVERSATION_FORK_MS ='), line('const PANE_START_WAIT_MS ='),
+    line('const CONVERSATION_ID ='), line('const CONVERSATION_FORK_MS ='), line('const PANE_START_WAIT_MS ='), line('const LABEL_CLUSTER ='),
+    line('const agentsHeldPods ='), pods.code,
     ...HELPERS.map(slice),
     `const routes = [\n${ routeTable() }];`,
   ].join('\n');
@@ -594,7 +604,7 @@ test('POST /conversations: made by agents-api, named, its context staged and its
   assert.equal(fs.readFileSync(inW('sessions/p-cr_scratch-1/.title'), 'utf8'), 'A scratch\n');
   assert.equal(fs.readFileSync(inW('sessions/p-cr_scratch-1.context.md'), 'utf8'), 'Lines 1-2');
   assert.equal(fs.readFileSync(inW('.queue/p-cr_scratch-1'), 'utf8'), 'Hello.');
-  assert.deepEqual(rig.rings, [{ read: false, one: 'p-cr_scratch-1' }], 'the one conversation read after the write');
+  assert.deepEqual(rig.rings, [{ read: false, one: 'p-cr_scratch-1', pod: '' }], 'the one conversation read after the write');
   assert.deepEqual(rig.panes(), [], 'not started unless asked');
 
   // The strip's +: started, the workspace prepared first, on the CLI asked for.
@@ -661,7 +671,7 @@ test('POST /conversations: what it refuses, and a conversation refused its conte
   }
   assert.ok(!fs.existsSync(inW('sessions/p-cx-1')), 'made and then ended: asking again makes one, not two');
   assert.ok(!fs.existsSync(inW('.queue/p-cx-1')), 'and nothing was queued for it');
-  assert.deepEqual(rig.rings, [{ fresh: true }]);
+  assert.deepEqual(rig.rings, [{ fresh: true, pod: '' }]);
 });
 
 test('POST /conversations: one whose pane did not start is kept, and the answer says so', async(t) => {
@@ -670,7 +680,7 @@ test('POST /conversations: one whose pane did not start is kept, and the answer 
 
   assert.deepEqual(made, { status: 502, answer: { error: `p-pf-1 was made, but its pane did not start: ${ START_FAILURE }` } });
   assert.ok(fs.existsSync(inW('sessions/p-pf-1')), 'there, with what it was given: opening it starts it');
-  assert.deepEqual(rig.rings, [{ read: false, one: 'p-pf-1' }]);
+  assert.deepEqual(rig.rings, [{ read: false, one: 'p-pf-1', pod: '' }]);
 });
 
 test('PATCH and DELETE /conversations/{id}: renamed and ended through agents-api, the document rung after each', async(t) => {
@@ -680,13 +690,13 @@ test('PATCH and DELETE /conversations/{id}: renamed and ended through agents-api
   rig.rings.length = 0;
   assert.deepEqual(await rig.ask('PATCH', `/conversations/${ id }`, { title: ' Scratch   two ' }), { status: 200, answer: { id, title: 'Scratch two' } });
   assert.equal(fs.readFileSync(inW(`sessions/${ id }/.title`), 'utf8'), 'Scratch two\n');
-  assert.deepEqual(rig.rings, [{ read: false, one: id }]);
+  assert.deepEqual(rig.rings, [{ read: false, one: id, pod: '' }], 'the adopted pod\'s list, its caller having none of their own');
   assert.deepEqual(await rig.ask('PATCH', '/conversations/p-re-99', { title: 'x' }), { status: 409, answer: { error: 'there is no conversation called p-re-99' } });
   assert.deepEqual(await rig.ask('PATCH', `/conversations/${ id }`, { title: ['x'] }), { status: 400, answer: { error: '"title" is a string.' } });
 
   assert.deepEqual(await rig.ask('DELETE', `/conversations/${ id }`), { status: 200, answer: { id, ended: true } });
   assert.ok(!fs.existsSync(inW('sessions', id)));
-  assert.deepEqual(rig.rings.at(-1), { fresh: true }, 'the whole list: an ended conversation has nothing of its own to read');
+  assert.deepEqual(rig.rings.at(-1), { fresh: true, pod: '' }, 'the whole list: an ended conversation has nothing of its own to read');
   assert.deepEqual(await rig.ask('DELETE', `/conversations/${ id }`), { status: 200, answer: { id, ended: true } }, 'ending what has gone does nothing, and says so as before');
   // Not an id, so not a route: the pattern is spelled out because the id reaches a path in the pod.
   assert.equal((await rig.ask('DELETE', '/conversations/..%2Fsessions')).status, 404);
@@ -722,7 +732,7 @@ test('POST /conversations/{id}/context and /start: staged through agents-api, an
   assert.deepEqual(await rig.ask('POST', `/conversations/${ id }/start`, {}), { status: 200, answer: { id, started: true } });
   assert.deepEqual(await rig.ask('POST', `/conversations/${ id }/start`, { cli: 'agy' }), { status: 200, answer: { id, started: true } });
   assert.deepEqual(rig.panes(), [paneArgv(id, 'st'), paneArgv(id, 'st', 'agy')], 'in the checkout, with the tunnel the page\'s own start left out');
-  assert.deepEqual(rig.rings, [{ read: false, one: id }, { read: false, one: id }]);
+  assert.deepEqual(rig.rings, [{ read: false, one: id, pod: '' }, { read: false, one: id, pod: '' }]);
   assert.deepEqual(await rig.ask('POST', `/conversations/${ id }/start`, { cli: 'gpt' }), { status: 400, answer: { error: '"cli" is "", "claude" or "agy".' } });
   assert.deepEqual(await rig.ask('POST', '/conversations/agent-41/start', { cli: 'claude' }), { status: 200, answer: { id: 'agent-41', started: true } });
   assert.deepEqual(rig.panes().at(-1), paneArgv('agent-41', '', '', 'claude'), 'the drawer\'s: no tunnel, then the CLI');
@@ -769,7 +779,7 @@ test('POST /conversations/{id}/fork through dev-api: made beside it, its history
   assert.match(fs.readFileSync(inW('sessions/p-fd_fork-2.id'), 'utf8'), UUID, 'claimed before the pane started');
   assert.equal(fs.readFileSync(inW('sessions/p-fd_fork-2/.title'), 'utf8'), 'Fork of Review #9\n');
   assert.deepEqual(rig.panes(), [paneArgv('p-fd_fork-2', 'fd')]);
-  assert.deepEqual(rig.rings, [{ read: false, one: 'p-fd_fork-2' }]);
+  assert.deepEqual(rig.rings, [{ read: false, one: 'p-fd_fork-2', pod: '' }]);
 
   // Held with agy, as the listing says: copied as agy's, and started on it.
   const agy = (await rig.ask('POST', '/conversations', { workspace: 'fd' })).answer.id;
@@ -801,7 +811,7 @@ test('a fork with no history is refused with why, and what was made for it is en
 
   assert.deepEqual(forked, { status: 409, answer: { error: 'That conversation has not said anything yet, so there is no history to fork. Ask it something first.' } });
   assert.deepEqual(fs.readdirSync(inW('sessions')).filter((d) => d.startsWith('p-fe_fork')), [], 'not left behind as a tab nobody asked for');
-  assert.deepEqual(rig.rings, [{ fresh: true }]);
+  assert.deepEqual(rig.rings, [{ fresh: true, pod: '' }]);
   assert.deepEqual(rig.panes(), []);
 });
 
@@ -843,7 +853,8 @@ test('the routes are dev-api\'s own: dispatched with their bodies, documented, a
     assert.match(server, new RegExp(`${ verb }: \\{\\n\\s+operationId: '${ op }'`), op);
   }
   // Each write is a helper dev-api's own workspace service uses, and so goes where it goes.
-  assert.match(slice('conversationCreate'), /const launch = await launchOfAsk\(ask\.cli, ask\.launch\);\n\s+const \{ id, title \} = await newConversation\(\{\n\s+workspace: ask\.workspace, location: locationSlug\(ask\.from\), title: ask\.title, launch,\n\s+\}\);/);
+  // Since multi-user P3.4 whether the caller's pod mounts the workspace yet is asked between the two (plan 2.1 rev 1).
+  assert.match(slice('conversationCreate'), /const launch = await launchOfAsk\(ask\.cli, ask\.launch\);\n(?:\s+\/\/.*\n)*\s+const waits = !!ask\.workspace && await conversationWaits\(person\);\n\s+const \{ id, title \} = await newConversation\(\{\n\s+workspace: ask\.workspace, location: locationSlug\(ask\.from\), title: ask\.title, launch, own,\n\s+\}\);/);
   assert.match(slice('conversationCreate'), /await stageContext\(id, ask\.context\);[\s\S]*await queueFirstMessage\(id, ask\.prompt\)/);
   assert.match(slice('conversationEnd'), /await endHeldConversation\(id\)/);
   assert.match(slice('conversationQueue'), /await queueFirstMessage\(id, text\)/);

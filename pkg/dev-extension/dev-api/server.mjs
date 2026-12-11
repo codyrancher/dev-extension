@@ -95,10 +95,11 @@ import { locationSlug, conversationProject } from '../conversation-id.mjs';
 import { POD_SETTLE_MS, hookAsks } from '../agent-activity.mjs';
 import {
   agentsApiSupervisor, agentsApiPassRoute, agentsApiReason, agentsApiLacking, AGENTS_API_URL, AGENTS_API_PASS_READS, AGENTS_API_PASS_STREAMS,
+  agentsApiPods,
 } from './agents-api.mjs';
 import {
   AGENTS_LISTING_FLOOR_MS, agentsListingEmpty, agentsListingRow, agentsListingState, agentsListingApply, agentsListingDue, agentsListingRetry, agentsListingUnseen,
-  agentsListingOne, agentsListingReborn,
+  agentsListingOne, agentsListingReborn, agentsListingKey, agentsListingMerge, agentsListingTurns,
 } from './agents-listing.mjs';
 import {
   SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, setupPlace, newSetup, addConversation, setupToStart, setupToConfirm,
@@ -149,15 +150,28 @@ import {
 } from './person-defaults.mjs';
 import { layoutStoreFor } from './layout-store.mjs';
 import {
-  PERSON_RECORD_SELECTOR, PERSON_RECORD_KINDS, personRecordParse, personRecordBody, personRecordActive, personRecordNamespaceTrusted,
-  personRecordMounts, personEnsure,
+  PERSON_RECORD_SELECTOR, PERSON_RECORD_KINDS, PERSON_RECORD_MOUNTS, personRecordParse, personRecordBody, personRecordActive, personRecordNamespaceTrusted,
+  personRecordMounts, personEnsure, PERSON_RECORD_UID,
 } from './person-record.mjs';
+import { agentPlaces, agentPlacesAdopted } from './agent-places.mjs';
+import { agentBorrowedFor } from './agent-borrowed.mjs';
+import {
+  personPodObjects, personPodActions, personPodState, personPodBusy, personPodIdle, personPodRestart, personPodNamespace,
+  personPodWaitingParse, personPodWaitingBody, personPodWaitingAdd, personPodWaitingDrop, personPodWaitingDue, personPodWaits,
+  PERSON_POD_NAME, PERSON_POD_ANNOTATIONS, PERSON_POD_WAITING, PERSON_POD_KIND,
+} from './person-pod.mjs';
 import { objectOwnerFor } from './object-owner.mjs';
+import {
+  privateWorkspaceBody, privateWorkspaceList, privateWorkspaceListPath, privateWorkspaceOwnsId, PRIVATE_WORKSPACE_HOOKS, PRIVATE_WORKSPACE_PREFIX,
+} from './private-workspaces.mjs';
 import { routeGuardFor, routeGuardOpenApi, ROUTE_GUARD_UNFINISHED } from './route-guard.mjs';
 import {
   migrateP1For, migrateP1Counts, migrateP1Effective, MIGRATE_P1_CONFIGMAP,
 } from './migrate-p1.mjs';
 import { MIGRATE_P2_REGISTRY, MIGRATE_P2_COPIED, migrateP2Copied } from './migrate-p2.mjs';
+import { MIGRATE_P3_REGISTRY, migrateP3Phased, migrateP3AgentCounts } from './migrate-p3.mjs';
+import { MIGRATE_P3_LOGIN } from './migrate-p3-login.mjs';
+import { MIGRATE_P3_CREDENTIAL } from './migrate-p3-credential.mjs';
 import { MIGRATE_P2_PERSON, migrateP2PersonLiveNotes } from './migrate-p2-person.mjs';
 import { MIGRATE_P2_STORE } from './migrate-p2-store.mjs';
 import { MIGRATE_P2_OWNERS, MIGRATE_P2_OWNERS_BY, migrateP2OwnersUnowned } from './migrate-p2-owners.mjs';
@@ -180,7 +194,7 @@ import {
 } from './review-docs.mjs';
 import { reviewSubmitFor } from './review-submit.mjs';
 import {
-  SYSTEM_HEALTH_HOLD_MS, SYSTEM_HEALTH_DEPLOYMENTS, systemHealthOf, systemHealthUnfinished,
+  SYSTEM_HEALTH_HOLD_MS, SYSTEM_HEALTH_DEPLOYMENTS, systemHealthOf, systemHealthUnfinished, systemHealthForCaller,
 } from './system-health.mjs';
 import { CREDENTIAL_ASK_MISSING, credentialAskAdd, credentialAskList } from './credential-asks.mjs';
 import {
@@ -876,8 +890,16 @@ async function meAnswer(req) {
   }
   await personFinished();
   const userId = String(person.userId || personIdOf(person.owner) || '');
+  // Since phase 3 (P3.3) everyone with a record has a pod of their own: the adopted person's is the one their record
+  // names, anyone else's is `dev-u-<id>/agent`, made at its first start. `adopted` says which (decision 12).
+  const own = personPodNamespace(person);
   const out = {
-    owner: person.owner, userId, name: String(person.displayName || await meNameOf(userId)), agentPod: String(person.agentPod || ''), moved: [...(person.moved || [])],
+    owner:    person.owner,
+    userId,
+    name:     String(person.displayName || await meNameOf(userId)),
+    agentPod: String(person.agentPod || (own ? `${ own }/${ PERSON_POD_NAME }` : '')),
+    adopted:  agentPlacesAdopted(person),
+    moved:    [...(person.moved || [])],
   };
 
   if (person.finishedBy && person.finishedBy !== person.owner) {
@@ -1025,6 +1047,312 @@ async function personHere(req) {
 function agentIsTheirs(person) {
   return !!person && person.agentPod === PERSON_SCOPE_AGENT_POD;
 }
+
+// -- A person's own agent pod (multi-user phase 3, P3.2 and P3.3) --------------------------------------------------
+//
+// person-pod.mjs builds it and decides what to send; this reads the cluster and sends it. POST /me/agent/start makes
+// what is missing and scales it to 1, POST /me/agent/restart applies a waiting template (a new tree) though something
+// runs, and the lease holder tends each running pod every minute: the seed copied again when it moves, a template
+// applied once nothing runs, and the pod stopped after two hours idle. The adopted person is never acted on: their pod
+// is `dev-agents/agent` (decision 4). GET /me/agent says which pod is the caller's, its state and where its person's
+// credential and login are (agent-places.mjs, the one place rule).
+
+/** Where the node keeps Workbench's folder (homes under `users/`, the shared tools under `tools/`) and the trees, off dev-api's own mounts. */
+const personPodRoots = heldFor(10 * 60_000, async() => {
+  const mounts = personRecordMounts(await k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments/dev-api`), 'api');
+  const node = (mount) => Object.keys(mounts).find((at) => mounts[at] === mount) || '';
+  const users = node(PERSON_RECORD_MOUNTS.users);
+  const treesRoot = node(PERSON_RECORD_MOUNTS.workspaces);
+
+  if (!/\/users$/.test(users) || !treesRoot) {
+    throw failure(503, 'dev-api cannot tell where the node keeps people\'s homes and trees, so no agent pod is made.');
+  }
+
+  return { nodeRoot: users.replace(/\/users$/, ''), treesRoot };
+});
+
+/** The trees `person`'s pod mounts: their workspaces on this cluster (decision 6; phase 6 adds what is shared with them). */
+async function personPodTreesFor(person) {
+  const instances = await installations('agent pods');
+
+  if (!instances) {
+    throw failure(503, 'dev-api could not read the workspaces, so it cannot say which your agent mounts.');
+  }
+  const names = new Set([person.owner, ...(person.names || [])].map(String).filter(Boolean));
+
+  return (instances.items || []).filter((i) => i.spec?.app !== PREVIEW_APP && i.spec?.namespace === `dev-${ i.metadata?.name }` &&
+    (i.metadata?.labels?.[LABEL_CLUSTER] || 'local') === 'local' && names.has(String(i.metadata?.labels?.['dev.rancher.io/owner'] || ''))).map((i) => i.metadata.name);
+}
+
+/**
+ * A person's own pod's conversations, from its agents-api (2.5) as the listing last heard them (agentsListingTurns), or
+ * null when they cannot be said: a list never heard, or none read for three floors. Null holds the pod as busy, so
+ * nothing is restarted or stopped on a guess.
+ */
+async function personPodConversations(person) {
+  const had = agentsHeldPods.get(String(person?.owner || ''));
+
+  return had?.held.rev && Date.now() - had.readAt < 3 * AGENTS_LISTING_FLOOR_MS ? agentsListingTurns(had.held) : null;
+}
+
+/** Each person's terminal and chat streams to their own pod, `{ open, at }` by user id: P3.4 counts them here as it routes them. */
+const personPodStreams = new Map();
+
+/** What runs in `person`'s pod that a restart would stop (person-pod.mjs personPodBusy). */
+async function personPodBusyOf(person) {
+  const [conversations, runs] = await Promise.all([
+    personPodConversations(person).catch(() => null),
+    people.run(person, async() => autoRunNames().flatMap((name) => autoRuns(name).filter((r) => LIVE_RUN_STATES.has(r.state)))).catch(() => null),
+  ]);
+
+  return personPodBusy({ conversations, runs });
+}
+
+/** Read one object of a pod's, null when absent. dev-api may make a Role it cannot read: unreadable is taken as absent, and its create's 409 says otherwise. */
+function personPodRead(at) {
+  return k8s(at).catch((e) => ([404, 403].includes(e?.status) ? null : Promise.reject(e)));
+}
+
+/**
+ * The adopted pod's claude and agy, copied to the node's shared tools folder (seed/agent/share-tools.sh) for a person's
+ * pod to link: it never installs its own (D2). Asked before each start or restart, at most every ten minutes, since an
+ * unchanged copy costs two `stat`s. A copy that did not happen is not held, so the next start asks again.
+ */
+const personPodTools = heldFor(10 * 60_000, async() => {
+  const pod = await agentPod();
+  const out = pod ? await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '/seed/share-tools.sh'], 120_000) : '';
+
+  if (!/^(shared|kept|missing|skipped) claude/m.test(out)) {
+    throw new Error(pod ? `share-tools.sh said: ${ out.trim().slice(-200) || 'nothing' }` : 'the adopted agent pod is not running');
+  }
+
+  return out.trim();
+});
+
+/**
+ * Bring `person`'s pod to what it should be, as personPodActions says, and say what was sent. `tend` is the minute's
+ * loop: it reads only the seed's copy and the Deployment, the rest having been made by the start.
+ */
+async function personPodApply(person, {
+  start = false, restart = false, idle = false, busy = null, state = null, tend = false,
+} = {}) {
+  if (!personPodNamespace(person)) {
+    return [];
+  }
+  if (start || restart) {
+    // A pod with no shared CLI still starts: its pane says claude is missing, which beats no pod at all.
+    await personPodTools.get().catch((e) => console.error(`[dev-api] agent pod of ${ person.owner }: the shared CLI was not copied: ${ e?.message || e }`));
+    // Its person's hooks workspace, the first time their pod starts (plan 2.9).
+    await privateHooksEnsure(person).catch((e) => console.error(`[dev-api] agent pod of ${ person.owner }: no hooks workspace: ${ e?.message || e }`));
+  }
+  const [roots, trees, seed] = await Promise.all([
+    personPodRoots.get(), personPodTreesFor(person), k8s(`/api/v1/namespaces/${ AGENT_NAMESPACE }/configmaps/${ AGENT_SEED_MAP }`),
+  ]);
+  const want = personPodObjects({
+    person, ...roots, trees, seed,
+  });
+  const read = await Promise.all(want.objects.map((o) => (tend && !['seed', 'deployment'].includes(o.key) ? true : personPodRead(`${ o.collection }/${ o.name }`))));
+  const at = (key) => read[want.objects.findIndex((o) => o.key === key)];
+  const have = { exists: want.objects.filter((o, i) => read[i]).map((o) => o.key), deployment: at('deployment'), seed: at('seed') };
+  const actions = personPodActions({
+    person, want, have, start, restart, idle, state, busy: busy || (have.deployment ? await personPodBusyOf(person) : null), version: releaseCopyState.release,
+  });
+
+  for (const action of actions) {
+    await k8s(action.path, { method: action.method, body: JSON.stringify(action.body) }).catch((e) => {
+      // Made meanwhile by another call: what it made is what was wanted.
+      if (!(action.method === 'POST' && e?.status === 409)) {
+        throw e;
+      }
+    });
+  }
+  if (actions.length) {
+    console.log(`[dev-api] agent pod of ${ person.owner }: ${ actions.map((a) => a.why).join('; ') }.`);
+  }
+
+  return actions;
+}
+
+/** A pod's Deployment, its pods and their events, and the state they make (person-pod.mjs personPodState). */
+async function personPodLook(namespace) {
+  const [deployment, pods, events] = await Promise.all([
+    personPodRead(`/apis/apps/v1/namespaces/${ namespace }/deployments/${ PERSON_POD_NAME }`),
+    k8s(`/api/v1/namespaces/${ namespace }/pods?labelSelector=app%3D${ PERSON_POD_NAME }`).catch(() => null),
+    k8s(`/api/v1/namespaces/${ namespace }/events?fieldSelector=${ encodeURIComponent('reason=FailedMount') }`).catch(() => null),
+  ]);
+
+  const state = personPodState({ deployment, pods: pods?.items || [], events: events?.items || [] });
+
+  personPodRunning.set(namespace, { at: Date.now(), running: state.state === 'running' });
+
+  return { deployment, state };
+}
+
+/** Where `person`'s credential and login are (2.3): each kind's migration by 2.8's rule, from the registry's list. */
+async function personAgentPlaces(person) {
+  const list = agentPlacesAdopted(person) ? await personFinishRegistry.get() : [];
+
+  if (!Array.isArray(list)) {
+    throw failure(503, 'dev-api could not read the migrations, so it cannot say where your agent\'s credential is; ask again.');
+  }
+  const applied = new Set(list.filter((m) => m?.applied).map((m) => m.name));
+
+  return agentPlaces(person, (name) => applied.has(name));
+}
+
+/**
+ * GET /me/agent (2.3, design review 7.2): `{ pod, adopted, state, reason, message, since, restart, places }`, the
+ * caller's own pod whether the page or the pod asks.
+ */
+async function personAgentAnswer(req) {
+  const person = await personHere(req);
+  const adopted = agentPlacesAdopted(person);
+  const namespace = adopted ? AGENT_NAMESPACE : personPodNamespace(person);
+  const { deployment, state } = await personPodLook(namespace);
+  let restart = { pending: false, workspaces: [], busy: [] };
+
+  if (!adopted && deployment) {
+    const want = personPodObjects({
+      person, ...(await personPodRoots.get()), trees: await personPodTreesFor(person),
+    });
+
+    restart = personPodRestart({ live: deployment, want, busy: await personPodBusyOf(person) });
+  }
+
+  // An old place named is the phase 2 road taken: R1's `borrowed` (agent-borrowed.mjs) counts each such answer.
+  return {
+    pod: `${ namespace }/${ PERSON_POD_NAME }`, adopted, ...state, restart, places: agentBorrowed.places(await personAgentPlaces(person)),
+  };
+}
+
+/** POST /me/agent/start and /restart: the caller's own pod, made and started, or restarted for its trees. */
+async function personAgentStart(req, { restart = false } = {}) {
+  const person = await personHere(req);
+
+  if (agentPlacesAdopted(person)) {
+    if (restart) {
+      throw failure(409, 'Your agent is this Rancher\'s original one: it mounts every workspace already, and is never restarted for one.');
+    }
+
+    return personAgentAnswer(req);
+  }
+  if (noAgentPod) {
+    throw failure(409, 'Agents run on the cluster Workbench is installed on, not this one.');
+  }
+  await personPodApply(person, { start: !restart, restart });
+
+  return personAgentAnswer(req);
+}
+
+/**
+ * The conversations waiting for `person`'s pod to restart (plan 2.1 rev 1), kept in their namespace so a dev-api restart
+ * keeps them, and changed by `change(list)` under the read's resourceVersion: two writers cannot both win.
+ */
+async function personPodWaiting(person, change = null) {
+  const namespace = personPodNamespace(person);
+  const at = `/api/v1/namespaces/${ namespace }/configmaps/${ PERSON_POD_WAITING }`;
+  const held = namespace ? await personPodRead(at) : null;
+  const list = personPodWaitingParse(held);
+
+  if (!namespace || !change) {
+    personPodWaitingIds.set(String(person?.owner || ''), new Set(list.map((w) => w.id)));
+
+    return list;
+  }
+  const next = change(list);
+  const body = JSON.stringify(personPodWaitingBody(namespace, next, held?.metadata?.resourceVersion));
+
+  await (held ? k8s(at, { method: 'PUT', body }) : k8s(`/api/v1/namespaces/${ namespace }/configmaps`, { method: 'POST', body }));
+  personPodWaitingIds.set(String(person?.owner || ''), new Set(next.map((w) => w.id)));
+
+  return next;
+}
+
+/** The ids each person's waiting conversations have, by owner, as last read or written: what their list marks `waiting`. */
+const personPodWaitingIds = new Map();
+
+/** `person`'s waiting ids, read once per process and then kept by every read and write of the list. */
+async function personPodWaitingOf(person) {
+  const owner = String(person?.owner || '');
+
+  if (!personPodWaitingIds.has(owner)) {
+    await personPodWaiting(person).catch(() => null);
+  }
+
+  return personPodWaitingIds.get(owner) || new Set();
+}
+
+/**
+ * A waiting conversation started, or its tab closed: it no longer waits. conversationCreate records one with
+ * personPodWaitingAdd when personPodWaits says the pod does not mount its workspace yet.
+ */
+async function personPodWaitingClosed(person, id) {
+  await personPodWaiting(person, (list) => personPodWaitingDrop(list, id));
+}
+
+/**
+ * Start a waiting conversation in its person's pod (P3.4): made there when it was asked for, with its first message
+ * queued, so this starts its pane, as that person, which opens with the message. Patient, since the pod has just come up.
+ */
+async function personPodConversationStart(person, entry) {
+  await people.run(person, async() => {
+    await conversationPaneStart(entry.id, '', { patient: true });
+    conversationsRing(entry.id);
+  });
+
+  return true;
+}
+
+/** Once the pod runs with their trees, each waiting conversation is started once, and dropped as it is. */
+async function personPodWaitingStart(person, { live, state }) {
+  for (const entry of personPodWaitingDue(await personPodWaiting(person), { live, state })) {
+    if (await personPodConversationStart(person, entry).catch(() => false)) {
+      await personPodWaitingClosed(person, entry.id);
+    }
+  }
+}
+
+/** The last moment each running pod ran something, as this process saw it, by user id; first sight counts as now. */
+const personPodSince = new Map();
+const PERSON_POD_EVERY_MS = 60_000;
+
+/**
+ * The lease holder's minute (2.1's lifecycle): each person's running pod tended, the adopted person's never. A pod
+ * whose busy state cannot be read is busy, so nothing is stopped or restarted on a guess.
+ */
+const personPodTick = singleFlight(async() => {
+  if (!auto.holder || noAgentPod) {
+    return;
+  }
+  for (const person of (await people.people().catch(() => null)) || []) {
+    const namespace = personPodNamespace(person);
+
+    if (!namespace) {
+      continue;
+    }
+    try {
+      const { deployment, state } = await personPodLook(namespace);
+
+      if (!Number(deployment?.spec?.replicas || 0)) {
+        personPodSince.delete(person.userId);
+        continue;
+      }
+      const busy = await personPodBusyOf(person);
+      const now = Date.now();
+      const streams = personPodStreams.get(person.userId) || { open: 0, at: 0 };
+      const since = Math.max(personPodSince.get(person.userId) || now, !busy.known || busy.items.length ? now : 0, Number(streams.at) || 0,
+        Date.parse(deployment.metadata?.annotations?.[PERSON_POD_ANNOTATIONS.since] || '') || 0);
+
+      personPodSince.set(person.userId, since);
+      await personPodApply(person, {
+        busy, state, idle: personPodIdle({ busy, streams: streams.open, since, now }), tend: true,
+      });
+      await personPodWaitingStart(person, { live: deployment, state });
+    } catch (e) {
+      console.log(`[dev-api] agent pod of ${ person.owner }: ${ e?.message || e }`);
+    }
+  }
+});
 
 /**
  * Whom the code running now acts for: the request being handled, else the person the loop runs for. The request comes
@@ -2298,11 +2626,13 @@ async function agentChoices() {
 
 /**
  * What a new conversation starts with: what it was asked for, else the defaults for its CLI. A value its
- * CLI does not take is the creator's mistake, and a 400 before anything is made.
+ * CLI does not take is the creator's mistake, and a 400 before anything is made. `person` is whose defaults: the
+ * acting person's, or the one named, for a conversation started later in its person's pod, by a loop that acts for
+ * nobody (multi-user phase 3, P3.9).
  */
-async function launchOfAsk(cli, asked = {}) {
+async function launchOfAsk(cli, asked = {}, person = partsPerson()) {
   // The creator's defaults (P2.11): a person's own, else the cluster's.
-  const launch = launchFor(await defaultsOf('agent-defaults'), { ...asked, ...(cli ? { cli } : {}) });
+  const launch = launchFor(await defaultsOf('agent-defaults', person), { ...asked, ...(cli ? { cli } : {}) });
   const problem = launchProblem(launch.cli, asked);
 
   if (problem) {
@@ -3689,10 +4019,13 @@ async function workspacePersonOf(name) {
  * refused, proven or not, so no workspace reads the agent person's own overrides (pm S15).
  */
 async function agentSeedSkills(req) {
-  if ((await routeGuard.caller(req))?.class !== 'agent') {
+  const caller = await routeGuard.caller(req);
+
+  if (caller?.class !== 'agent') {
     throw failure(403, 'Only the agent pod reads its person\'s skills.');
   }
-  const seed = await agentSeed(await people.agent());
+  // The pod's own person: since phase 3 a person's own pod (P3.2) reads theirs, by the user id its namespace names.
+  const seed = await agentSeed(await people.agent(String(caller.userId || '')));
 
   return Object.fromEntries(Object.entries(seed).filter(([at, text]) => at.startsWith('skills/') && typeof text === 'string'));
 }
@@ -4298,9 +4631,9 @@ const OPENAPI = {
     '/system/migrations': {
       get: {
         operationId: 'listMigrations',
-        summary:     'Multi-user phase 1\'s and phase 2\'s migrations: each one\'s step, whether this release has it, its newest plan and its items\' states.',
+        summary:     'Multi-user phase 1\'s, phase 2\'s and phase 3\'s migrations: each one\'s step and phase, whether this release has it, its newest plan and its items\' states.',
         description: 'Administrators. A migration this release does not have yet is listed with its step and `ready: false`. The reports are kept in the ConfigMap `configMap`. Since phase 2 each also has `label` (the Finish sheet\'s words), `count` (what its newest plan moves, by kind), `kept` (old objects and paths its applies left in place), `applied` (every item of the newest report applied or already; person-adopt: an active record it wrote exists) and `state` (none, planned, running, applied, partial, failed or restored), and person-adopt `setup` (nothing was adopted).',
-        responses:   { 200: { description: '`{ migrations: [{ name, step, label, title, ready, running, planned, applied, state, count, kept, setup }], configMap }`.' } },
+        responses:   { 200: { description: '`{ migrations: [{ name, step, phase, label, title, ready, running, planned, applied, state, count, kept, setup }], configMap }`, `phase` the number 1, 2 or 3.' } },
       },
     },
     '/system/migrations/{name}': {
@@ -4335,23 +4668,32 @@ const OPENAPI = {
         responses:   { 200: { description: '`{ name, started, left }`.' }, 400: { description: 'No ids.' }, 409: { description: 'Nothing here applied any of them.' } },
       },
     },
+    '/system/agent-pods': {
+      get: {
+        operationId: 'listAgentPods',
+        summary:     'Every agent pod: each person\'s that multi-user phase 3 made, and the adopted one (P3.12, for Go back).',
+        description: 'Administrators. `state` is GET /me/agent\'s, `running` how many conversations and automation runs a stop would cut off, `adopted` true for `dev-agents/agent`, and `version` the Workbench release that made the pod (written when its Deployment is made, never after), \'\' for the adopted one.',
+        responses:   { 200: { description: '`[{ owner, userId, name, pod, state, running, adopted, version }]`, `pod` as `<namespace>/<name>`.' } },
+      },
+    },
     '/system/counts': {
       get: {
         operationId: 'readSystemCounts',
         summary:     'How many of each kind of thing there is, to compare before and after a migration (spec M8).',
-        description: 'Workspaces, conversation folders and rows, notes, labels, line labels, automations and their runs, Assistant messages, review documents, each secret store\'s key names and a hash of each value, and each preference document\'s fields, by owner, each person\'s from where they read it. `hash` is the whole snapshot\'s; `unread` lists the kinds that could not be read; `unowned` counts, per kind of record, those with no owner.',
+        description: 'Workspaces, conversation folders and rows, notes, labels, line labels, automations and their runs, Assistant messages, review documents, each secret store\'s key names and a hash of each value, and each preference document\'s fields, by owner, each person\'s from where they read it, and each person\'s agent sign-in and Rancher token (`agentLogin`, `agentCredential`), a hash by owner, from where their pod reads them. `hash` is the whole snapshot\'s; `unread` lists the kinds that could not be read; `unowned` counts, per kind of record, those with no owner.',
         responses:   { 200: { description: '`{ counts, unowned, unread, hash }`.' } },
       },
     },
     '/me': {
       get: {
         operationId: 'readMe',
-        summary:     'The caller\'s own record (multi-user phase 2): `{ owner, userId, name, agentPod, moved }`, with `finishedBy` and `agentFor` when they apply.',
+        summary:     'The caller\'s own record (multi-user phase 2): `{ owner, userId, name, agentPod, adopted, moved }`, with `finishedBy` and `agentFor` when they apply.',
         description: [
           'A record exists only once the update is finished. Before that, and after an Undo, every caller is answered 409',
           '`{ error, finish }`, `finish` being `needed`, or `setup` when there is nothing to adopt, and the page draws the gate',
-          'from it. `agentFor` is the name of the person whose agent this Rancher\'s is, for a caller whose record names no',
-          'agent pod (\'\' when nobody\'s does). `finishedBy` is `{ owner, name, setup }` when another administrator\'s Finish',
+          'from it. `agentPod` is the caller\'s own agent pod (phase 3): `dev-agents/agent` for the person adopted from before',
+          '(`adopted: true`), else `dev-u-<id>/agent`. `agentFor` is the name of the person whose agent this Rancher\'s is, for a',
+          'caller with no pod (\'\' when nobody\'s is). `finishedBy` is `{ owner, name, setup }` when another administrator\'s Finish',
           'adopted them. Reading it never makes a record.',
         ].join('\n'),
         responses:   {
@@ -4360,6 +4702,48 @@ const OPENAPI = {
           409: { description: 'Workbench\'s update is not finished: `{ error, finish }`.' },
           503: { description: 'dev-api could not read the person records.' },
         },
+      },
+    },
+    '/me/agent': {
+      get: {
+        operationId: 'readMyAgent',
+        summary:     'The caller\'s own agent pod (multi-user phase 3): `{ pod, adopted, state, reason, message, since, restart, places }`.',
+        description: [
+          '`pod` is `dev-agents/agent` for the person adopted from before (`adopted: true`), else `dev-u-<id>/agent`. `state` is',
+          'stopped, starting, restarting, running, failed or no-room; a failure has `reason` (unplaceable, image, stopped, refused,',
+          'missing, slow) and the cluster\'s own `message`. `since` is when the current start or restart began. `restart` is',
+          '`{ pending, workspaces, busy }`: whether the pod waits to restart to mount `workspaces`, and what runs in it meanwhile',
+          '(`{ kind, id, title, state, workspace }`). `places` is `{ credential, login }`, each `{ namespace, name }`: where this',
+          'person\'s agent credential and Claude login are, the one place every reader and writer uses. The pod asks it too.',
+        ].join('\n'),
+        responses:   {
+          200: { description: 'The pod.' },
+          403: { description: 'The caller is not a person.' },
+          409: { description: 'Workbench\'s update is not finished: `{ error, finish }`.' },
+          503: { description: 'The records, the migrations or the workspaces could not be read.' },
+        },
+      },
+    },
+    '/me/agent/start': {
+      post: {
+        operationId: 'startMyAgent',
+        summary:     'Start the caller\'s own agent pod, making what it needs first; answers as GET /me/agent. The adopted person\'s always runs.',
+        responses:   { 200: { description: 'The pod, as GET /me/agent.' }, 409: { description: 'Not on this cluster, or the update is not finished.' } },
+      },
+    },
+    '/me/agent/restart': {
+      post: {
+        operationId: 'restartMyAgent',
+        summary:     'Restart the caller\'s own agent pod now to mount the workspaces it waits for, stopping what runs in it; answers as GET /me/agent.',
+        responses:   { 200: { description: 'The pod, as GET /me/agent.' }, 409: { description: 'The adopted person\'s pod, which is never restarted for a workspace.' } },
+      },
+    },
+    '/me/private-workspaces': {
+      get: {
+        operationId: 'readMyPrivateWorkspaces',
+        summary:     'The caller\'s own private workspaces (multi-user phase 3): `{ workspaces: [{ name, tree, made }] }`.',
+        description: 'A private workspace is a folder in its person\'s home, `tree` as their agent pod sees it, and a record in their namespace: no pod, tools or Installation. Every person has `hooks`, made the first time their pod starts. Only the caller\'s are listed, whoever the caller is.',
+        responses:   { 200: { description: 'The caller\'s.' }, 409: { description: 'Workbench\'s update is not finished.' } },
       },
     },
     '/me/owner': {
@@ -4446,7 +4830,10 @@ const OPENAPI = {
           '`borrowed` (multi-user phase 2) counts, `since` this process started, each time something was done for a person',
           'it was not proven to be. R2 deleted the fallbacks R1 counted, so `standingOwner`, `onlyStore`, `newestOwner` and',
           '`adminLegacyOwner` stay 0; `legacyPlace` counts a kind read where it was before the person had their own (no',
-          'record yet, or a copy migration that has not moved it).',
+          'record yet, or a copy migration that has not moved it). Phase 3\'s R1 adds `loginOldPlace` and',
+          '`credentialOldPlace` (an answer naming the adopted person\'s old place), `oldSyncDaemon` (phase 2\'s login sync',
+          'running in a pod) and `paneAddress` (a workspace pane that kept the apiserver\'s address; `borrowedWhere.paneAddress`',
+          'names its workspaces).',
         ].join('\n'),
         parameters:  [{ name: 'minutes', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 30 } }],
         responses:   { 200: { description: 'The rates.' } },
@@ -4603,13 +4990,25 @@ const OPENAPI = {
         operationId: 'readPlanUsage',
         summary:     'How much of the Claude plan\'s weekly allowance is used.',
         description: [
-          'What the CLI\'s own `/usage` reports, read in the agent pod with the shared Claude login',
+          'What the CLI\'s own `/usage` reports, read in the caller\'s own agent pod with their own Claude login',
           '(the token stays there) at most every five minutes: `claude.week` is the weekly limit',
           'across models as `{ percent, resetsAt }`, with the five-hour session and the per-model',
           'weekly limits beside it where the plan has them. A read that fails keeps the last numbers,',
-          'with `error` and `staleSince` saying so.',
+          'with `error` and `staleSince` saying so. Since multi-user phase 3 every caller reads their own (GET /me/usage).',
         ].join('\n'),
         responses: { 200: { description: 'The plan\'s windows, and when they were read.' } },
+      },
+    },
+    '/me/usage': {
+      get: {
+        operationId: 'readMyUsage',
+        summary:     'The caller\'s own plan usage (multi-user phase 3): `{ claude, agy, staleSince }`.',
+        description: [
+          '`claude` and `agy` are GET /system/usage\'s blocks, read in the caller\'s own pod with their own logins; `agy` is',
+          'absent until Antigravity has been read. While their pod is stopped nothing is read there, and the last reading is',
+          'served with `staleSince`, when it was taken; \'\' while the pod runs. Nobody else\'s reading is ever answered.',
+        ].join('\n'),
+        responses: { 200: { description: 'The caller\'s own plan usage.' } },
       },
     },
     '/conversations': {
@@ -4648,7 +5047,8 @@ const OPENAPI = {
           'thing said, and not drawn by the chat), `prompt` (queued for its pane to open with), `cli`',
           '(`claude` or `agy`, for its pane), `model`, `effort` and `mode` (what that CLI starts with, every',
           'time its pane starts; each not named is GET /agent-defaults\' for the CLI, and \'\' the CLI\'s own),',
-          '`by` (`panel` or `api`: whether the drawer lists it), `start`',
+          '`by` (`panel` or `api`: whether the drawer lists it), `private` (one of the caller\'s private workspaces,',
+          'GET /me/private-workspaces: the id is `h-<name>-<n>`, and its pane runs in their own pod, in its tree), `start`',
           '(start its pane detached now) and `prepare` (with `start`: start a stopped workspace and prepare',
           'it if its pod is up, never waiting for the pod; `prepared` says whether it was).',
           '',
@@ -8730,6 +9130,21 @@ const networkPolicySources = networkPolicyLoopSources({
 });
 
 /**
+ * Each person's own namespace their pod is made in (phase 3), from every active record whether or not Finish is
+ * applied now: a pod started before an Undo still runs, and its agents-api keeps its policy. The adopted person's is
+ * `dev-agents`. Records that cannot be read stop the tick, as installations do, rather than delete every one.
+ */
+async function networkPolicyPersonNamespaces() {
+  const records = await peopleRecordsNow();
+
+  if (!records) {
+    throw new Error('the person records could not be read');
+  }
+
+  return records.filter(personScopeActive).map(personPodNamespace).filter(Boolean);
+}
+
+/**
  * What the policies are made from. A workspace is an Installation in its own `dev-<name>` namespace, previews aside
  * (caller-class.mjs's rule). Installations that cannot be read stop the tick: with no owners, every tool would be cut
  * off from its own workspace, which no probe through the apiserver would see.
@@ -8756,6 +9171,7 @@ async function networkPolicyInputs() {
     // The shared browser is the agent pod's person's, as the agent pod is (P2.7): the record naming it.
     browserOwner:     String((await people.agent().catch(() => null))?.owner || ''),
     apiserverSources: await networkPolicySources.learn(),
+    personNamespaces: await networkPolicyPersonNamespaces(),
   };
 }
 
@@ -10075,14 +10491,22 @@ const QUESTION_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
  * explained and tested. It is spelled again here because this file is one self-contained
  * script in a ConfigMap and can import nothing from the bundle - so when one changes, both do.
  */
-const CONVERSATION_ID = /^(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/;
+// `h-` is a private workspace's (multi-user phase 3, conversation-id.mjs); every route below takes the same three bases.
+const CONVERSATION_ID = /^(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/;
 
 /** agents-api's list as last heard, by id (agentsListingApply): what a listing folds into the document. */
 let agentsHeld = agentsListingEmpty();
 /** When this process last asked agents-api for the whole list, answered or not: the floor's clock. */
 let listingReadAt = 0;
-/** What the next listing reads; see `listingTick`. */
-const listingWants = { read: false, fresh: false, ones: new Set() };
+/** What the next listing reads; see `listingTick`. `pods`: a person's own pod's asks, the same three, by owner (P3.4). */
+const listingWants = {
+  read: false, fresh: false, ones: new Set(), pods: new Map(),
+};
+/**
+ * Each person's own pod's list as last heard (P3.4, plan 2.5), `{ namespace, held, readAt }` by owner, folded in beside
+ * the adopted pod's (agentsHeld). A stopped pod's stays as it was last heard, and lists as resting (agentsListingMerge).
+ */
+const agentsHeldPods = new Map();
 /** The agent pod's name, which the document carries, looked up once for each container agents-api reports. */
 let agentPodSeen = { name: '', startedAt: '' };
 /** What this process knows about its own looking. In memory: a write per tick to say "nothing
@@ -10296,9 +10720,149 @@ const agentsApiClient = agentsApiSupervisor({
   },
 });
 
-/** One read of agents-api: the body of its answer, or a 503 that says why there is none. */
+/**
+ * One read of agents-api: the body of its answer, or a 503 that says why there is none. In the pod of whoever the code
+ * running now acts for (agentsApiHere): a conversation id means one thing in one pod (P3.4, plan 2.5).
+ */
 function agentsApi(path, init) {
-  return agentsApiClient.call(path, init);
+  return agentsApiHere().call(path, init);
+}
+
+/** The running agent pod in a person's own namespace, by the labels its Deployment gives it, or null. */
+async function agentPodIn(namespace) {
+  const selector = encodeURIComponent(`app=${ AGENT_APP },${ PERSON_POD_KIND.key }=${ PERSON_POD_KIND.value }`);
+  const pods = await k8s(`/api/v1/namespaces/${ namespace }/pods?labelSelector=${ selector }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+
+  return (pods?.items || []).find((pod) => pod.status?.phase === 'Running' && !pod.metadata?.deletionTimestamp) || null;
+}
+
+/**
+ * The running pod `person` works in (P3.4, plan 2.5), or null: their own `dev-u-<id>/agent`, or the adopted pod for
+ * the person adopted from before and for a caller with no record.
+ */
+async function agentPodOf(person) {
+  const namespace = agentPodNamespaceOf(person);
+
+  return namespace ? agentPodIn(namespace) : agentPod();
+}
+
+/**
+ * The namespace of `person`'s own pod, or '' for the adopted pod: theirs once they have a record (P3.3), and the adopted
+ * pod for the person adopted from before, and for everyone before Finish, as phase 2 ran them all there.
+ */
+function agentPodNamespaceOf(person) {
+  return person && person.record !== false ? personPodNamespace(person) : '';
+}
+
+/**
+ * Whether each person's pod runs, by namespace, as personPodLook last saw it (P3.4): a supervisor neither execs into
+ * nor asks a pod that is stopped (agents-api.mjs `running`). Looked at again, in the background, once it is 5 s old,
+ * so a start somebody asked for is seen while `patiently` waits for it.
+ */
+const personPodRunning = new Map();
+
+function personPodRunningNow(namespace) {
+  const held = personPodRunning.get(namespace);
+
+  if (!held || Date.now() - held.at > 5_000) {
+    personPodRunning.set(namespace, { at: Date.now(), running: held ? held.running : true });
+    personPodLook(namespace).catch(() => null);
+  }
+
+  return personPodRunning.get(namespace).running;
+}
+
+/** Each person's own pod's agents-api: its own URL, token and backoff (agents-api.mjs agentsApiPods). */
+const agentsApiOwn = agentsApiPods({
+  make: ({ person, namespace, url }) => agentsApiSupervisor({
+    url,
+    fetch:   (...args) => fetch(...args),
+    dial:    (options, kind = 'terminal') => {
+      outboundCalls.count(`ws:agents-api ${ kind }`);
+
+      return net.connect(options);
+    },
+    holder:  () => auto.holder,
+    log:     (line) => console.log(`[dev-api] agents-api (${ namespace }): ${ line }`),
+    running: () => personPodRunningNow(namespace),
+    exec:    async(verb) => {
+      const pod = await agentPodIn(namespace);
+
+      if (!pod) {
+        throw new Error(`${ person }'s agent pod is not running`);
+      }
+
+      return { pod: pod.metadata.name, out: await podExec(namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '/seed/state-api.sh', verb], 20_000) };
+    },
+  }),
+});
+
+/** R1's counters of the phase 2 roads still taken (agent-borrowed.mjs), in /system/calls beside `borrowed`. */
+const agentBorrowed = agentBorrowedFor();
+
+/**
+ * What agents-api reports for them, a minute apart: the adopted pod's /healthz and each running pod's, through the
+ * clients the listing uses. R2 (P3.13) deletes this with them.
+ */
+async function agentBorrowedTick() {
+  const pods = noAgentPod ? [] : [[AGENT_NAMESPACE, agentsApiClient]];
+
+  for (const person of (await people.people().catch(() => null)) || []) {
+    const namespace = agentPodNamespaceOf(person);
+
+    if (namespace && personPodRunning.get(namespace)?.running === true) {
+      pods.push([namespace, agentsApiOwn.of(person.owner, namespace)]);
+    }
+  }
+  for (const [namespace, client] of pods) {
+    agentBorrowed.health(namespace, await client.call('/healthz').catch(() => null));
+  }
+}
+
+/**
+ * The agents-api `person`'s conversations are in: their own pod's, or the adopted pod's (agentsApiClient) for the
+ * person adopted from before and for no person. A route resolves a conversation id here alone (plan 2.5): two pods
+ * may each hold an `agent-1`.
+ */
+function agentsApiFor(person) {
+  const namespace = agentPodNamespaceOf(person);
+
+  return namespace ? agentsApiOwn.of(person.owner, namespace) : agentsApiClient;
+}
+
+/** The agents-api of the person the code running now acts for: the request's, else the loop's (partsPerson). */
+function agentsApiHere() {
+  return agentsApiFor(partsPerson());
+}
+
+/** A request's person's agents-api, for a socket or a pass-through, which no route's dispatch reads the person for. */
+async function agentsApiOf(req) {
+  return agentsApiFor(await personOf(req).catch(() => null));
+}
+
+/**
+ * A terminal or chat opened to `person`'s own pod, counted for its idle stop (person-pod.mjs personPodIdle): open now,
+ * and when the last one opened or closed. The answer closes it, once.
+ */
+function personPodStream(person) {
+  const userId = agentPodNamespaceOf(person) ? String(person.userId || '') : '';
+  let open = !!userId;
+  const move = (by) => {
+    const held = personPodStreams.get(userId) || { open: 0, at: 0 };
+
+    personPodStreams.set(userId, { open: Math.max(0, held.open + by), at: Date.now() });
+  };
+
+  if (open) {
+    move(1);
+  }
+
+  return () => {
+    if (open) {
+      open = false;
+      move(-1);
+    }
+  };
 }
 
 /**
@@ -10313,7 +10877,7 @@ async function agentsApiStatus() {
   const answered = Date.parse(agentsApiClient.report().answeredAt) || 0;
 
   if (Date.now() - answered > AGENTS_LISTING_FLOOR_MS / 2) {
-    await agentsApi('/conversations').catch(() => {});
+    await agentsApiClient.call('/conversations').catch(() => {});
   }
 
   return {
@@ -10349,7 +10913,7 @@ async function agentsApiStatus() {
  * "nothing here passes it". A stream goes out as it arrives, nothing held, and ends when the page
  * goes: agents-api runs a watcher's reads for as long as its connection is open.
  */
-async function serveAgentsApi(res, url) {
+async function serveAgentsApi(res, url, req) {
   const pass = agentsApiPassRoute(url.pathname);
 
   if (!pass) {
@@ -10360,7 +10924,8 @@ async function serveAgentsApi(res, url) {
 
   res.on('close', () => gone.abort());
 
-  const answer = await agentsApiClient.relay(`${ pass.route }${ url.search || '' }`, { stream: pass.stream, signal: gone.signal });
+  // The caller's own pod's (P3.4): a conversation a route names is resolved there alone.
+  const answer = await (await agentsApiOf(req)).relay(`${ pass.route }${ url.search || '' }`, { stream: pass.stream, signal: gone.signal });
 
   if (!answer.status) {
     return send(res, 502, { error: `agents-api did not answer (${ answer.code || answer.error || 'no response' })` });
@@ -10440,7 +11005,9 @@ async function serveTerminal(req, socket, head, id, url, segment = '') {
   const query = new URLSearchParams({
     id, mode: ask.mode, cols: String(ask.cols), rows: String(ask.rows),
   });
-  const up = await agentsApiClient.upgrade(`/conversations/terminal?${ query }`, { protocols });
+  // In the caller's own pod (P3.4), and counted while open, so their pod is not stopped under it.
+  const person = await personOf(req).catch(() => null);
+  const up = await agentsApiFor(person).upgrade(`/conversations/terminal?${ query }`, { protocols });
 
   // The page went while agents-api was being asked: nothing to pass through to.
   if (socket.destroyed) {
@@ -10462,6 +11029,7 @@ async function serveTerminal(req, socket, head, id, url, segment = '') {
   if (head?.length) {
     up.socket.write(head);
   }
+  socket.on('close', personPodStream(person));
   relayTerminal(id, socket, up.socket);
 }
 
@@ -10535,7 +11103,8 @@ async function serveChat(req, socket, head, id, url, segment = '') {
 
     return;
   }
-  const up = await agentsApiClient.upgrade(`/conversations/chat?id=${ encodeURIComponent(id) }&${ chatSocketQuery(ask) }`, { kind: 'chat' });
+  const person = await personOf(req).catch(() => null);
+  const up = await agentsApiFor(person).upgrade(`/conversations/chat?id=${ encodeURIComponent(id) }&${ chatSocketQuery(ask) }`, { kind: 'chat' });
 
   // The page went while agents-api was being asked: nothing to pass through to.
   if (socket.destroyed) {
@@ -10557,6 +11126,7 @@ async function serveChat(req, socket, head, id, url, segment = '') {
   if (head?.length) {
     up.socket.write(head);
   }
+  socket.on('close', personPodStream(person));
   relayChat(id, socket, up.socket);
 }
 
@@ -10606,14 +11176,177 @@ function relayChat(id, page, upstream) {
  * Single-flighted by `once`, so an ask made while a listing runs is answered by the one after it,
  * which reads whatever the asks made meanwhile wanted.
  */
-function listingTick({ read = true, fresh = false, one = '' } = {}) {
-  listingWants.read = listingWants.read || read;
-  listingWants.fresh = listingWants.fresh || fresh;
+function listingTick({
+  read = true, fresh = false, one = '', pod = '',
+} = {}) {
+  // A person's own pod's ask (P3.4) reads that pod alone; the adopted pod's floor reads every running pod.
+  const wants = pod ? listingWants.pods.get(pod) || { read: false, fresh: false, ones: new Set() } : listingWants;
+
+  if (pod) {
+    listingWants.pods.set(pod, wants);
+  }
+  wants.read = wants.read || read;
+  wants.fresh = wants.fresh || fresh;
   if (one) {
-    listingWants.ones.add(one);
+    wants.ones.add(one);
   }
 
   return once(listingWork);
+}
+
+/** The pod a listing ask is for: '' for the adopted pod, else the owner of `person`'s own (P3.4). */
+function listingPodOf(person) {
+  return agentPodNamespaceOf(person) ? String(person.owner || '') : '';
+}
+
+/** The list `person`'s conversations are in, as last heard: their own pod's, else the adopted pod's (P3.4). */
+function agentsHeldFor(person) {
+  const pod = listingPodOf(person);
+
+  return pod ? agentsHeldPods.get(pod)?.held || agentsListingEmpty() : agentsHeld;
+}
+
+/** A conversation's row as `person` names it (P3.4, plan 2.5): their own pod's, else the adopted pod's, by its id. */
+async function conversationRowFor(person, id) {
+  return (await conversationDoc())?.items?.[agentsListingKey(id, listingPodOf(person))] || null;
+}
+
+/**
+ * The row the guard judges a conversation route by (P3.4): in the caller's own pod an id is theirs whether or not its
+ * row is listed yet, since the route reaches no other pod; elsewhere the adopted pod's row by its id, as in phase 2.
+ */
+async function conversationGuardRow(person, id) {
+  const pod = listingPodOf(person);
+
+  return pod ? { ...((await conversationRowFor(person, id)) || {}), owner: pod } : conversationRowFor(person, id);
+}
+
+/** Where a pod's /workspace is, as this pod sees it: the adopted pod's (AGENT_ROOT), or a person's home (P3.4). */
+function agentRootOf(pod = '') {
+  return pod ? `${ PERSON_RECORD_MOUNTS.users }/${ personIdOf(pod) }` : AGENT_ROOT;
+}
+
+// -- Private workspaces (multi-user phase 3, P3.10; private-workspaces.mjs) ----------------------------------------
+
+/** The people whose hooks workspace this process has made or found, so each start asks the cluster once. */
+const privateHooksMade = new Set();
+
+/**
+ * `person`'s hooks workspace (plan 2.9): its tree in their home, owned by the panes' user as the home is, and its
+ * record in their namespace, each made when missing. Asked when their pod starts, and before their private workspaces
+ * are listed or used, so the adopted person, whose pod nobody starts, has one too.
+ */
+async function privateHooksEnsure(person) {
+  const userId = String(person?.userId || personIdOf(person?.owner) || '');
+  const body = privateWorkspaceBody(userId, PRIVATE_WORKSPACE_HOOKS);
+
+  if (!body || privateHooksMade.has(userId)) {
+    return;
+  }
+  const tree = `${ agentRootOf(listingPodOf(person)) }/${ PRIVATE_WORKSPACE_HOOKS }`;
+
+  for (const dir of [tree, `${ tree }/work`]) {
+    await fs.promises.mkdir(dir, { mode: 0o700 }).catch((e) => (e?.code === 'EEXIST' ? null : Promise.reject(e)));
+    await fs.promises.chown(dir, PERSON_RECORD_UID, PERSON_RECORD_UID);
+  }
+  await k8s(`/api/v1/namespaces/${ body.metadata.namespace }/configmaps`, { method: 'POST', body: JSON.stringify(body) })
+    .catch((e) => (e?.status === 409 ? null : Promise.reject(e)));
+  privateHooksMade.add(userId);
+}
+
+/** GET /me/private-workspaces: the caller's own, from their own namespace, whoever the caller is. */
+async function privateMine(req) {
+  const person = await personHere(req);
+  const userId = String(person.userId || personIdOf(person.owner) || '');
+
+  await privateHooksEnsure(person).catch((e) => console.error(`[dev-api] ${ person.owner }: no hooks workspace: ${ e?.message || e }`));
+  const listed = await k8s(privateWorkspaceListPath(userId));
+
+  return { workspaces: privateWorkspaceList(listed?.items, userId) };
+}
+
+/** That `person` has private workspace `name`, or a 404: a conversation is started only in one of the caller's own. */
+async function privateOwn(person, name) {
+  const userId = String(person?.userId || personIdOf(person?.owner) || '');
+
+  await privateHooksEnsure(person).catch((e) => console.error(`[dev-api] ${ person?.owner }: no hooks workspace: ${ e?.message || e }`));
+  const record = await k8s(`/api/v1/namespaces/${ personIdNamespace(userId) }/configmaps/${ PRIVATE_WORKSPACE_PREFIX }${ name }`)
+    .catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+
+  if (!privateWorkspaceList(record ? [record] : [], userId).length) {
+    throw failure(404, `You have no private workspace called ${ name }.`);
+  }
+}
+
+/**
+ * Each person's own pod's list (P3.4, plan 2.5): every person's with the adopted pod's floor, and one pod's on its own
+ * doorbell, each into its own held list. A stopped pod is never asked: personPodTick says which run, and its supervisor
+ * asks nothing while one does not. A read that fails leaves the last list held.
+ */
+async function personPodListings(read, pods) {
+  const asked = new Map(pods);
+
+  if (read) {
+    for (const person of (await people.people().catch(() => null)) || []) {
+      const namespace = agentPodNamespaceOf(person);
+
+      if (namespace && personPodRunning.get(namespace)?.running === true && !asked.has(person.owner)) {
+        asked.set(person.owner, { read: true, fresh: false, ones: new Set() });
+      }
+    }
+  }
+  for (const [owner, wants] of asked) {
+    const person = await people.byOwner(owner).catch(() => null);
+    const namespace = agentPodNamespaceOf(person);
+
+    if (!namespace) {
+      continue;
+    }
+    const client = agentsApiOwn.of(owner, namespace);
+    const had = agentsHeldPods.get(owner) || { namespace, held: agentsListingEmpty(), readAt: 0 };
+    let fresh = wants.fresh || (!had.held.rev && wants.ones.size > 0);
+
+    for (const id of wants.read || fresh ? [] : wants.ones) {
+      const one = await client.call(`/conversations/one?id=${ encodeURIComponent(id) }`).catch(() => null);
+
+      if (!one?.ok) {
+        fresh = true;
+        break;
+      }
+      had.held = agentsListingOne(had.held, one).held;
+    }
+    if (wants.read || fresh) {
+      const answer = await client.call(fresh ? '/conversations/now' : '/conversations').catch(() => null);
+
+      if (answer?.ok) {
+        had.held = agentsListingApply(had.held, { ...answer, full: true }).held;
+        had.readAt = Date.now();
+      }
+    }
+    agentsHeldPods.set(owner, { ...had, namespace });
+  }
+}
+
+/** Every pod's list as one, for the fold (agents-listing.mjs agentsListingMerge): the adopted pod's, then each person's. */
+function listingPods() {
+  return [
+    {
+      owner: '', held: agentsHeld, running: true, adopted: true,
+    },
+    ...[...agentsHeldPods].map(([owner, { namespace, held }]) => ({ owner, held, running: personPodRunning.get(namespace)?.running !== false })),
+  ];
+}
+
+/**
+ * Whether a person's own pod's list is unheard by this process (P3.4): '' when it is held, `stopped` when the pod is
+ * known to be stopped, else `unknown`. Their rows are then not gone: nobody has said so.
+ */
+function listingUnheard(pod) {
+  if (agentsHeldPods.get(pod)?.held.rev) {
+    return '';
+  }
+
+  return personPodRunning.get(personIdNamespace(personIdOf(pod)))?.running === false ? 'stopped' : 'unknown';
 }
 
 /**
@@ -10622,7 +11355,7 @@ function listingTick({ read = true, fresh = false, one = '' } = {}) {
  * for), a read that failed, no list yet - and the caller reads the whole list after the ring instead.
  */
 async function agentsOne(id) {
-  const answer = await agentsApi(`/conversations/one?id=${ encodeURIComponent(id) }`).catch(() => null);
+  const answer = await agentsApiClient.call(`/conversations/one?id=${ encodeURIComponent(id) }`).catch(() => null);
 
   return answer?.ok ? answer : null;
 }
@@ -10641,10 +11374,13 @@ async function listingWork() {
   const started = Date.now();
   let { read, fresh } = listingWants;
   const ones = [...listingWants.ones];
+  const pods = listingWants.pods;
 
   listingWants.read = false;
   listingWants.fresh = false;
   listingWants.ones.clear();
+  listingWants.pods = new Map();
+  await personPodListings(read, pods);
 
   // The doorbell's conversations, each on its own, unless the whole list is being read anyway.
   if (!read && !fresh && ones.length) {
@@ -10664,11 +11400,11 @@ async function listingWork() {
     let answer;
 
     try {
-      answer = await agentsApi(fresh ? '/conversations/now' : '/conversations').catch((e) => {
+      answer = await agentsApiClient.call(fresh ? '/conversations/now' : '/conversations').catch((e) => {
         // A service started before the seed had the route: its list is still the newest there is.
         // The lease holder's ask replaces it (agentsApiDecision), once its backoff allows an exec.
         if (fresh && e.upstream === 404) {
-          return agentsApi('/conversations');
+          return agentsApiClient.call('/conversations');
         }
         throw e;
       });
@@ -10692,7 +11428,7 @@ async function listingWork() {
   if (!agentsHeld.rev) {
     return;
   }
-  await absorb([...agentsHeld.conversations.values()], await agentPodNamed(agentsHeld.podStartedAt), Date.parse(agentsHeld.podStartedAt) || 0, started);
+  await absorb(agentsListingMerge(listingPods()), await agentPodNamed(agentsHeld.podStartedAt), Date.parse(agentsHeld.podStartedAt) || 0, started, listingUnheard);
 }
 
 /** A listing that could not read the list: noted, the document left as it is. */
@@ -10842,8 +11578,12 @@ function foldOne(before, seen, state, now) {
  * Fold agents-api's list in: `records` is every conversation it holds, each a directory under the
  * agent pod's sessions, with the state it computed. A conversation the document holds that is not
  * among them has ended - its directory gone, as `sessions.sh end` leaves it - and so is `gone`.
+ *
+ * Since P3.4 the records are every pod's (agentsListingMerge), each under its `key`: its id in the adopted pod and
+ * `<id>@<owner>` in a person's own. `unheard(owner)` says a person's pod has no list held here yet ('' when it has):
+ * its rows are not gone, and rest when its pod is known to be stopped.
  */
-async function absorb(records, pod, podStartedMs, started) {
+async function absorb(records, pod, podStartedMs, started, unheard = () => '') {
   // Read from the ConfigMap the first time this process folds as the holder, and from memory after.
   const doc = await conversationDoc(!listingDocHeld);
 
@@ -10862,16 +11602,20 @@ async function absorb(records, pod, podStartedMs, started) {
     if (!row) {
       continue;
     }
-    seen.add(row.id);
-    rows.push(row);
+    const key = String(record.key || row.id);
+    // The person whose own pod holds it, '' in the adopted pod (agentsListingKey).
+    const own = key === row.id ? '' : key.slice(key.indexOf('@') + 1);
+
+    seen.add(key);
+    rows.push({ row, key });
     /*
      * The id ended and was handed out again since this row was written: a new conversation, which
      * inherits nothing from the row - not its counters, not its hook stamp - and is adopted, not
      * announced (foldOne with nothing before it). Its `bornAt` moves, which is how a client holding
      * the old one's counters learns they are not this one's.
      */
-    const reborn = agentsListingReborn(items[row.id], record);
-    const before = reborn ? null : items[row.id] || null;
+    const reborn = agentsListingReborn(items[key], record);
+    const before = reborn ? null : items[key] || null;
     const state = agentsListingState(record);
 
     // Doubt rather than news: agents-api has never had a believable state for it - a state file
@@ -10881,7 +11625,7 @@ async function absorb(records, pod, podStartedMs, started) {
       continue;
     }
 
-    const gap = watch.first && before && before.hookAt && before.hookAt !== row.at ? hookGap(row.id, before.hookAt, row.at, record.stamped ? row.born : '') : null;
+    const gap = watch.first && before && before.hookAt && before.hookAt !== row.at ? hookGap(row.id, before.hookAt, row.at, record.stamped ? row.born : '', `${ agentRootOf(own) }/sessions`) : null;
     // And the firing that ends the gap, where the state shows no edge for the fold to count it by.
     const unseen = agentsListingUnseen(before, row, state);
     const base = gap || unseen.stops || unseen.asks ? {
@@ -10894,13 +11638,13 @@ async function absorb(records, pod, podStartedMs, started) {
     if (SETTLED.has(state) && (!before || before.state !== state)) {
       // What it last said, read once, here: the browser reading it costs up to five execs, and the
       // transcript is on this mount already.
-      Object.assign(next, detailOf(row));
+      Object.assign(next, detailOf(row, agentRootOf(own), `${ agentRootOf(own) }/sessions`));
     }
     changed = changed || !before || next.stops !== before.stops || next.asks !== before.asks ||
       next.state !== before.state || next.alive !== before.alive || next.born !== before.born ||
       // What it was started with, written just after it was made: the chat's pill waits on it.
       JSON.stringify(next.launch || null) !== JSON.stringify(before.launch || null);
-    items[row.id] = next;
+    items[key] = next;
   }
 
   for (const [id, held] of Object.entries(items)) {
@@ -10912,6 +11656,18 @@ async function absorb(records, pod, podStartedMs, started) {
       continue;
     }
     if (seen.has(id)) {
+      continue;
+    }
+    // A person's own pod whose list this process has not heard: nothing says it ended. A stopped pod's rest (P3.4).
+    const quiet = id.includes('@') ? unheard(id.slice(id.indexOf('@') + 1)) : '';
+
+    if (quiet) {
+      if (quiet === 'stopped' && held.alive) {
+        items[id] = {
+          ...held, alive: false, resting: true, state: held.state === 'none' ? 'none' : 'idle', changedAt: now,
+        };
+        changed = true;
+      }
       continue;
     }
     /*
@@ -10951,13 +11707,13 @@ async function absorb(records, pod, podStartedMs, started) {
   if (ended.length) {
     console.log(`[dev-api] ${ ended.length } conversation(s) gone: ${ ended.slice(0, 12).join(' ') }${ ended.length > 12 ? ' ...' : '' }`);
   }
-  for (const row of rows) {
-    const next = items[row.id];
-    const before = (doc.items || {})[row.id];
+  for (const { key } of rows) {
+    const next = items[key];
+    const before = (doc.items || {})[key];
     const again = !!before && !!next && before.bornAt !== next.bornAt && before.state !== 'gone';
 
     if (next && (!before || before.state !== next.state || again)) {
-      console.log(`[dev-api] conversation ${ row.id }: ${ again ? 'reused, new' : before?.state || 'new' } -> ${ next.state }${ next.note ? ` (${ next.note })` : '' } (stops ${ next.stops }, asks ${ next.asks })`);
+      console.log(`[dev-api] conversation ${ key }: ${ again ? 'reused, new' : before?.state || 'new' } -> ${ next.state }${ next.note ? ` (${ next.note })` : '' } (stops ${ next.stops }, asks ${ next.asks })`);
     }
   }
 }
@@ -10987,7 +11743,7 @@ async function absorb(records, pod, podStartedMs, started) {
  * on from the previous conversation's (`sessions.sh end` leaves it, on purpose), and a firing from
  * before it is that conversation's, not this one's.
  */
-function hookGap(id, fromAt, toAt, bornAt = '') {
+function hookGap(id, fromAt, toAt, bornAt = '', sessions = AGENT_SESSIONS) {
   // Nothing from before the conversation's generation: a reused id's log starts with the last one's.
   const from = Math.max(Date.parse(fromAt || '') || 0, Date.parse(bornAt || '') || 0);
   const to = Date.parse(toAt || '') || 0;
@@ -10999,7 +11755,7 @@ function hookGap(id, fromAt, toAt, bornAt = '') {
   const out = { stops: 0, asks: 0 };
 
   try {
-    const lines = fs.readFileSync(`${ AGENT_SESSIONS }/${ id }.events.jsonl`, 'utf8').split('\n');
+    const lines = fs.readFileSync(`${ sessions }/${ id }.events.jsonl`, 'utf8').split('\n');
 
     // Backwards, and stopped at the first one old enough: the file holds up to five hundred lines
     // and only its tail can be newer than what the document already recorded.
@@ -11044,12 +11800,12 @@ function hookGap(id, fromAt, toAt, bornAt = '') {
  * is the generation of the conversation that holds the id now: a reused id's log starts with the
  * previous conversation's firings, which are not this one's.
  */
-function hookEvents(id, limit, bornAt = '') {
+function hookEvents(id, limit, bornAt = '', sessions = AGENT_SESSIONS) {
   const want = Math.min(Math.max(1, limit || 50), 200);
   const born = Date.parse(bornAt || '') || 0;
 
   try {
-    const lines = fs.readFileSync(`${ AGENT_SESSIONS }/${ id }.events.jsonl`, 'utf8').split('\n');
+    const lines = fs.readFileSync(`${ sessions }/${ id }.events.jsonl`, 'utf8').split('\n');
     const out = [];
 
     for (let n = lines.length - 1; n >= 0 && out.length < want; n--) {
@@ -11092,12 +11848,12 @@ function hookEvents(id, limit, bornAt = '') {
  * The last 128 KiB - several turns - because a transcript runs to many megabytes, and the first
  * line of that is dropped because it was cut in the middle.
  */
-function detailOf(row) {
-  const local = row.transcript.startsWith(AGENT_PREFIX) ? `${ AGENT_ROOT }/${ row.transcript.slice(AGENT_PREFIX.length) }` : '';
+function detailOf(row, root = AGENT_ROOT, sessions = AGENT_SESSIONS) {
+  const local = row.transcript.startsWith(AGENT_PREFIX) ? `${ root }/${ row.transcript.slice(AGENT_PREFIX.length) }` : '';
   const detail = { said: '', question: null };
 
   if (!local) {
-    return hookAsk(row, detail);
+    return hookAsk(row, detail, sessions);
   }
 
   const entries = [];
@@ -11166,7 +11922,7 @@ function detailOf(row) {
     }
   }
 
-  return hookAsk(row, detail);
+  return hookAsk(row, detail, sessions);
 }
 
 /**
@@ -11174,12 +11930,12 @@ function detailOf(row) {
  * Claude Code 2.1.339 a question tool's call reaches the transcript only with its answer, and without
  * this Next up called every waiting question "Permission to give". A subagent's is not the conversation's.
  */
-function hookAsk(row, detail) {
+function hookAsk(row, detail, sessions = AGENT_SESSIONS) {
   if (detail.question || !/^[\w.-]+$/.test(String(row?.id || ''))) {
     return detail;
   }
   try {
-    const hook = JSON.parse(fs.readFileSync(`${ AGENT_SESSIONS }/${ row.id }.state.json`, 'utf8'));
+    const hook = JSON.parse(fs.readFileSync(`${ sessions }/${ row.id }.state.json`, 'utf8'));
     const asked = hook?.permission;
     const up = hook?.event === 'PermissionRequest' || (hook?.event === 'Notification' && hook?.notification === 'permission_prompt');
 
@@ -11310,7 +12066,11 @@ async function conversationsAnswer(url, req) {
   const person = req ? await personOf(req).catch(() => null) : null;
   const mine = new Set([person?.owner, ...(person?.names || [])].filter(Boolean));
   const ownerOf = req ? await conversationOwnersOf() : null;
-  const conversations = Object.values(doc.items || {})
+  const pod = listingPodOf(person);
+  // One waiting for its pod's restart is listed so in its owner's list alone (P3.4, plan 2.1).
+  const waiting = pod ? await personPodWaitingOf(person) : new Set();
+  const conversations = Object.entries(doc.items || {})
+    .map(([key, c]) => (waiting.has(c.id) && key === agentsListingKey(c.id, pod) ? { ...c, state: 'waiting' } : c))
     .filter((c) => !ownerOf || mine.has(ownerOf(c)) || (!ownerOf(c) && caller?.admin === true))
     .filter((c) => !workspace || c.workspace === workspace)
     .filter((c) => !states.length || states.includes(c.state))
@@ -11851,7 +12611,7 @@ const callerClass = callerClassFor({
     method: 'POST', body: JSON.stringify({ apiVersion: 'authorization.k8s.io/v1', kind: 'SubjectAccessReview', spec }),
   })).status,
   // The agent pod is the person's whose record names it (P2.7), and nobody's before person-adopt.
-  agentPerson:    () => people.agent(),
+  agentPerson:    (placement) => people.agent(String(placement?.userId || '')),
   // Before person-adopt, what a person's route answers instead (P2.15): every caller carries it to the guard.
   finish:         personFinish,
   // A workspace command's proof (P1.6c): signed with dev-proof-key (wsProofKeys, read every minute), for the pod's
@@ -11870,8 +12630,9 @@ const routeGuard = routeGuardFor({
     person: req.devCaller || null, ip: req.socket?.remoteAddress, hop: req.headers?.[WRITE_FORWARD_HOP], from: req.headers?.[WRITE_FORWARD_FROM], proof: req.headers?.[PROOF_HEADER],
   }),
   // A conversation by conversationOwner (2.6): its row's stamp, else its workspace's, else the agent pod's person's.
+  // Since P3.4 an id names a conversation in the caller's own pod, if they have one, which is theirs (plan 2.5).
   objectOf:  objectOwnerFor({
-    instance: installationNamed, row: async(id) => (await conversationDoc())?.items?.[id] || null, agent: async() => (await people.agent())?.owner || '',
+    instance: installationNamed, row: async(id, caller) => conversationGuardRow(caller ? await people.forCaller(caller).catch(() => null) : null, id), agent: async() => (await people.agent())?.owner || '',
   }),
   tables:    () => [handlerRoutes, routes],
   setting:   () => devSettings().devApiCallerProof,
@@ -12281,6 +13042,12 @@ const migrationsP2 = [
     }),
   },
 ];
+// Multi-user phase 3's (P3.12, 2.10): the adopted person's agent sign-in and Rancher token into their own namespace,
+// in the registry's order, so Undo, last first, takes the token back before the sign-in.
+const migrationsP3 = [
+  { ...MIGRATE_P3_LOGIN, deps: () => ({ k8s, hash: migrationHash, adopted: () => people.agent() }) },
+  { ...MIGRATE_P3_CREDENTIAL, deps: () => ({ k8s, hash: migrationHash, adopted: () => people.agent() }) },
+];
 const migrations = migrateP1For({
   migrations: [
     { ...MIGRATE_P1_PREVIEWS, deps: async() => ({ k8s, instances: () => k8s(INSTANCES), groupVersion: (await aggHere()).groupVersion }) },
@@ -12299,9 +13066,11 @@ const migrations = migrateP1For({
       }),
     },
     ...migrationsP2,
+    ...migrationsP3,
   ],
-  // Multi-user phase 2's entries after phase 1's (2.8): listed from the start, each module added by its own step.
-  extra: MIGRATE_P2_REGISTRY,
+  // Multi-user phase 2's entries after phase 1's (2.8), and phase 3's after those (P3.12): listed from the start, each
+  // module added by its own step.
+  extra: [...MIGRATE_P2_REGISTRY, ...MIGRATE_P3_REGISTRY],
   read:  async() => (await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ MIGRATE_P1_CONFIGMAP }`).catch((e) => {
     if (e?.status === 404) {
       return null;
@@ -12532,6 +13301,13 @@ async function systemCounts() {
     return migrateP1Effective(old, undone ? copied.map((c) => ({ owner: c.owner, data: { ...was.get(c.owner), ...c.data } })) : copied);
   };
   const automations = definitions && newDefinitions && migrateP1Effective(byOwner(definitions.map((c) => ownerOf(c.metadata?.labels, ''))), newDefinitions).reduce((sum, d) => sum + d.data, 0);
+  // Phase 3's (P3.12): each person's agent sign-in and token where their pod reads them now, by the gate's list.
+  const agent = persons && await maybe(async() => {
+    const list = await personFinishRegistry.get();
+    const applied = new Set((list || []).filter((m) => m?.applied).map((m) => m.name));
+
+    return Array.isArray(list) ? migrateP3AgentCounts({ k8s, persons, applied: (name) => applied.has(name) }) : null;
+  });
 
   return migrateP1Counts({
     workspaces,
@@ -12548,6 +13324,8 @@ async function systemCounts() {
     stores:              stores && newStores && effective(stores.map((st) => ({ owner: ownerOf(st.metadata?.labels, String(st.metadata?.name || '').replace(/^dev-secrets-/, '')), data: st.data || {} })), newStores),
     prefs:               prefs && newPrefs && effective(prefs.map((p) => ({ owner: ownerOf(p.labels, p.name.slice('dev-prefs-'.length)), data: p.fields })), newPrefs).map((p) => ({ owner: p.owner, fields: p.data })),
     unowned:             await countsUnowned(stores, prefs),
+    agentLogin:          agent && agent.agentLogin,
+    agentCredential:     agent && agent.agentCredential,
   }, migrationHash);
 }
 
@@ -12810,7 +13588,8 @@ const routes = [
   // What is running and what needs a person's attention, for every page's status chip (system-health.mjs). An
   // administrator's, not a person's (multi-user R2, P2.15): before Finish GET /me answers the gate's 409, and the page
   // learns what is unfinished here, so the guard must not answer it 409 too. Only an administrator read it before.
-  ['GET', /^\/system\/health$/, async() => systemHealth.get(), 'a'],
+  // The shared read, with `cli` the caller's own pod's (P3.7): their reading as last held, never a fresh exec.
+  ['GET', /^\/system\/health$/, async(m, url, body, req) => systemHealthForCaller(await systemHealth.get(), (await planUsageFor(await personOf(req).catch(() => null), { read: false })).value), 'a'],
   // The apiserver's proxied request back to this pod (network-policy-loop.mjs): its source address is what the
   // NetworkPolicies let in for the person's tool pages. Only a nonce this process is waiting on is recorded.
   ['GET', /^\/system\/network-source$/, async(m, url, body, req) => {
@@ -12859,13 +13638,14 @@ const routes = [
   ['GET', /^\/system\/calls$/, async(m, url) => {
     const minutes = Number(url.searchParams.get('minutes')) || 5;
 
-    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport(), identity: identityBackfillReport(), guard: routeGuard.report(), borrowed: people.report() };
+    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport(), identity: identityBackfillReport(), guard: routeGuard.report(), borrowed: { ...people.report(), ...agentBorrowed.report() }, borrowedWhere: agentBorrowed.where() };
   }, 'a'],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus(), 'a'],
   // Multi-user phase 1 (P1.2): the migrations, each planned, applied by its plan's hash and put back by item, and the
   // M8 counts to compare before and after one.
-  ['GET', /^\/system\/migrations$/, async() => ({ migrations: await migrations.list(), configMap: `${ NAMESPACE }/${ MIGRATE_P1_CONFIGMAP }` }), 'a'],
+  ['GET', /^\/system\/migrations$/, async() => ({ migrations: migrateP3Phased(await migrations.list(), MIGRATE_P2_REGISTRY), configMap: `${ NAMESPACE }/${ MIGRATE_P1_CONFIGMAP }` }), 'a'],
+  ['GET', /^\/system\/agent-pods$/, () => systemAgentPods(), 'a'],
   // `?verify=1`: each item's object or path still where apply left it (M12), for the Finish sheet's last check.
   ['GET', /^\/system\/migrations\/([a-z0-9-]{1,60})$/, async(m, url) => migrationAnswered(await migrations.get(m[1], { verify: url.searchParams.get('verify') === '1' })), 'a'],
   ['POST', /^\/system\/migrations\/([a-z0-9-]{1,60})\/plan$/, async(m) => migrationAnswered(await migrations.plan(m[1])), 'a'],
@@ -12875,6 +13655,11 @@ const routes = [
   ['GET', /^\/system\/counts$/, async() => systemCounts(), 'a'],
   // Multi-user P2.2: the caller's own record (GET /me/owner, its owner alone as text, is served before this table).
   ['GET', /^\/me$/, async(m, url, body, req) => meAnswer(req), 'p'],
+  // The caller's own agent pod (multi-user phase 3): which, its state, and where its credential and login are.
+  ['GET', /^\/me\/agent$/, async(m, url, body, req) => personAgentAnswer(req), 'p'],
+  ['GET', /^\/me\/private-workspaces$/, async(m, url, body, req) => privateMine(req), 'p'],
+  ['POST', /^\/me\/agent\/start$/, async(m, url, body, req) => personAgentStart(req), 'p'],
+  ['POST', /^\/me\/agent\/restart$/, async(m, url, body, req) => personAgentStart(req, { restart: true }), 'p'],
   /*
    * A new proof key (P1.6a): the current one becomes the previous, so a ticket or session signed a moment ago still
    * holds. ext-api reads its mount every 30 s, and the kubelet updates the mount within about a minute; until both
@@ -12931,31 +13716,16 @@ const routes = [
    * fails keeps the last numbers it had, marked with when they are from, rather than drawing an
    * empty bar: an hour-old 40% is still more use than nothing.
    */
-  ['GET', /^\/system\/usage$/, async() => {
-    if (!planUsage.loaded) {
-      planUsage.loaded = true;
-      const saved = await readDoc(PLAN_USAGE_DOC, PLAN_USAGE_KEY).catch(() => null);
+  ['GET', /^\/system\/usage$/, async(m, url, body, req) => {
+    const { value, staleSince } = await planUsageFor(await personOf(req).catch(() => null));
 
-      if (saved && (saved.claude?.week || saved.agy?.week)) {
-        planUsage.value = saved;
-        const savedAt = Date.parse(saved.at || '') || 0;
+    return { ...(value || { claude: null, agy: null, at: '', ok: false }), ...(staleSince ? { staleSince } : {}) };
+  }, 'p'],
+  // The same, in the shape the per-person meters read (multi-user phase 3, P3.7).
+  ['GET', /^\/me\/usage$/, async(m, url, body, req) => {
+    const { value, staleSince } = await planUsageFor(await personOf(req).catch(() => null));
 
-        if (savedAt > 0) {
-          planUsage.at = savedAt;
-        }
-      }
-    }
-    if (Date.now() - planUsage.at > PLAN_USAGE_EVERY_MS && !planUsage.reading) {
-      planUsage.reading = readPlanUsage().finally(() => {
-        planUsage.at = Date.now();
-        planUsage.reading = null;
-      });
-    }
-    if (!planUsage.value && planUsage.reading) {
-      await planUsage.reading;
-    }
-
-    return planUsage.value || { claude: null, agy: null, at: '', ok: false };
+    return { claude: value?.claude || null, ...(value?.agy ? { agy: value.agy } : {}), staleSince };
   }, 'p'],
   /*
    * The conversations as agents-api computes them, passed through with its version: the list the
@@ -12981,8 +13751,8 @@ const routes = [
 
     return { ok: true, key: message.key, picks: message.picks.length };
   }, 'p'],
-  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m) => {
-    const held = (await conversationDoc()).items?.[m[1]];
+  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m) => {
+    const held = await conversationRowFor(partsPerson(), m[1]);
 
     if (!held) {
       throw failure(404, `No conversation called ${ m[1] }.`);
@@ -12992,20 +13762,22 @@ const routes = [
   }, 'p:conv1'],
   // The sequence, read off the hook's own log rather than from a log of our own. The id pattern
   // is spelled out rather than `[^/]+` because this one interpolates into a path.
-  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/events$/, async(m, url) => {
-    const held = agentsHeld.conversations.get(m[1]);
+  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/events$/, async(m, url) => {
+    const person = partsPerson();
+    const held = agentsHeldFor(person).conversations.get(m[1]);
 
-    return { id: m[1], ...hookEvents(m[1], Number(url.searchParams.get('limit') || 50), held?.stamped ? held.born : '') };
+    return { id: m[1], ...hookEvents(m[1], Number(url.searchParams.get('limit') || 50), held?.stamped ? held.born : '', `${ agentRootOf(listingPodOf(person)) }/sessions`) };
   }, 'p:conv1'],
   // Look now: a list agents-api reads after this ask, not one it made a moment before. Two callers:
   // the hook's doorbell, rung right after it wrote the state file of a turn that started or stopped, and a
   // page that has just set an agent working - without it the card it put aside comes back at the
   // counters it was put aside at, on top of somebody who has just dealt with it. At most one
   // listing in flight however many press it.
-  ['POST', /^\/conversations\/refresh$/, async() => {
-    await listingTick({ fresh: true });
+  ['POST', /^\/conversations\/refresh$/, async(m, url, body, req) => {
+    await listingTick({ fresh: true, pod: listingPodOf(partsPerson()) });
 
-    return conversationsAnswer(new URL('http://dev-api/conversations'));
+    // The caller's own, as GET /conversations answers them.
+    return conversationsAnswer(new URL('http://dev-api/conversations'), req);
   }, 'p'],
   // The hook's doorbell: the same look, answered before it is done. The hook runs inside claude's
   // turn - on UserPromptSubmit claude waits for it before the turn starts - and a refresh answers
@@ -13013,10 +13785,12 @@ const routes = [
   // for its whole one-second timeout. A hook that names its conversation (`?id=`) has that one
   // conversation read, which takes milliseconds rather than a run over every state file in the pod;
   // one that does not, a hook older than the parameter, has the whole list read as before.
-  ['POST', /^\/conversations\/ring$/, async(m, url) => {
+  ['POST', /^\/conversations\/ring$/, async(m, url, body, req) => {
     const id = url.searchParams.get('id') || '';
+    // The pod that rang (P3.4): a person's own pod is classified as theirs.
+    const pod = listingPodOf(await personOf(req).catch(() => null));
 
-    listingTick(CONVERSATION_ID.test(id) ? { read: false, one: id } : { fresh: true })
+    listingTick(CONVERSATION_ID.test(id) ? { read: false, one: id, pod } : { fresh: true, pod })
       .catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
 
     return { rung: true };
@@ -13031,34 +13805,34 @@ const routes = [
    * path in the agent pod.
    */
   ['POST', /^\/conversations$/, async(m, url, body, req) => conversationCreate(body, req), 'p'],
-  ['PATCH', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m, url, body) => conversationRename(m[1], body), 'p:conv1'],
-  ['DELETE', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m) => conversationEnd(m[1]), 'p:conv1'],
-  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/queue$/, async(m, url, body) => conversationQueue(m[1], body), 'p:conv1'],
-  ['DELETE', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/queue$/, async(m, url, body) => conversationUnqueue(m[1], body), 'p:conv1'],
-  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/context$/, async(m, url, body) => conversationContext(m[1], body), 'p:conv1'],
-  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/start$/, async(m, url, body) => conversationStart(m[1], body), 'p:conv1'],
-  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/rest$/, async(m) => conversationRest(m[1]), 'p:conv1'],
-  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/fork$/, async(m, url, body) => conversationFork(m[1], body), 'p:conv1'],
-  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/screen$/, async(m, url) => conversationScreen(m[1], url.searchParams.get('lines')), 'p:conv1'],
+  ['PATCH', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m, url, body) => conversationRename(m[1], body), 'p:conv1'],
+  ['DELETE', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/, async(m) => conversationEnd(m[1]), 'p:conv1'],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/queue$/, async(m, url, body) => conversationQueue(m[1], body), 'p:conv1'],
+  ['DELETE', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/queue$/, async(m, url, body) => conversationUnqueue(m[1], body), 'p:conv1'],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/context$/, async(m, url, body) => conversationContext(m[1], body), 'p:conv1'],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/start$/, async(m, url, body) => conversationStart(m[1], body), 'p:conv1'],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/rest$/, async(m) => conversationRest(m[1]), 'p:conv1'],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/fork$/, async(m, url, body) => conversationFork(m[1], body), 'p:conv1'],
+  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/screen$/, async(m, url) => conversationScreen(m[1], url.searchParams.get('lines')), 'p:conv1'],
   /*
    * A conversation's pane, as the page uses it (refactor step A5a): typed into, its keys pressed,
    * the chat's reads in its place and the thinking setting, each one call through agents-api where
    * the page exec'd. An image is the imperative route in the handler below, since its body is bytes.
    */
-  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/type$/, async(m, url, body) => conversationType(m[1], body), 'p:conv1'],
-  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/keys$/, async(m, url, body) => conversationKeys(m[1], body), 'p:conv1'],
-  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/read$/, async(m, url) => conversationRead(m[1], url), 'p:conv1'],
-  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/thinking$/, async(m, url, body) => conversationThinking(m[1], body), 'p:conv1'],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/type$/, async(m, url, body) => conversationType(m[1], body), 'p:conv1'],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/keys$/, async(m, url, body) => conversationKeys(m[1], body), 'p:conv1'],
+  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/read$/, async(m, url) => conversationRead(m[1], url), 'p:conv1'],
+  ['POST', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/thinking$/, async(m, url, body) => conversationThinking(m[1], body), 'p:conv1'],
   /*
    * A conversation's terminal is a WebSocket (serveTerminal, step A5b), served from the upgrade. A
    * plain GET of it is one whose Upgrade was dropped on the way, and says so where a browser's
    * failed handshake shows the status.
    */
-  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal(?:\/[A-Za-z0-9_-]+)?$/, async() => {
+  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal(?:\/[A-Za-z0-9_-]+)?$/, async() => {
     throw failure(426, 'A conversation\'s terminal is a WebSocket: open it with an Upgrade. If one was sent, something between the page and dev-api dropped it.');
   }, 'p:conv1'],
   // Its chat's push is one too (serveChat, step A5c); `/agents-api/chat` is the same read, asked for.
-  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat(?:\/[A-Za-z0-9_-]+)?$/, async() => {
+  ['GET', /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat(?:\/[A-Za-z0-9_-]+)?$/, async() => {
     throw failure(426, 'A conversation\'s chat is pushed on a WebSocket: open it with an Upgrade, or read it with GET /agents-api/chat.');
   }, 'p:conv1'],
   ['GET', /^\/templates$/, async() => ({ templates: await apps() }), 'p'],
@@ -14600,11 +15374,11 @@ const handlerRoutes = [
   { method: 'GET', pattern: /^\/jira-attachment\/(\d+)(?:\/.*)?$/, cls: 'p' },
   { method: 'GET', pattern: /^\/me\/owner$/, cls: 'p' },
   { method: 'GET', pattern: /^\/workspace\/(set\/)?([a-z0-9][a-z0-9-]*)\/media\/file$/, cls: 'p:media1' },
-  { method: 'POST', pattern: /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/image$/, cls: 'p:conv1' },
+  { method: 'POST', pattern: /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/image$/, cls: 'p:conv1' },
   // The sockets (server.on('upgrade')): an upgrade is a GET.
   { method: 'GET', pattern: /^\/events\/?$/, cls: 'p' },
-  { method: 'GET', pattern: /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal(?:\/([A-Za-z0-9_-]+))?$/, cls: 'p:conv1' },
-  { method: 'GET', pattern: /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat(?:\/([A-Za-z0-9_-]+))?$/, cls: 'p:conv1' },
+  { method: 'GET', pattern: /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal(?:\/([A-Za-z0-9_-]+))?$/, cls: 'p:conv1' },
+  { method: 'GET', pattern: /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat(?:\/([A-Za-z0-9_-]+))?$/, cls: 'p:conv1' },
 ];
 
 // ── Workspace teardown reconciler ────────────────────────────────────────────
@@ -15915,9 +16689,10 @@ function hubPublish(test) {
 /**
  * The topics whose answer is the same for everyone (multi-user phase 2, 2.5): one watch each, keyed by the empty
  * owner. Every other topic is keyed by its subscriber's person, so two people never share a loop's answer and each
- * loop reads with its own person's request. `/vpn` and `/agent-seed/rollout` are per person (pm B3).
+ * loop reads with its own person's request. `/vpn` and `/agent-seed/rollout` are per person (pm B3), and so is
+ * `/system/health` since its `cli` is the caller's own pod's (multi-user phase 3, P3.7).
  */
-const HUB_SHARED = new Set(['/registrar', '/system/stats', '/system/health', '/live', '/github/signin', '/browser/contexts']);
+const HUB_SHARED = new Set(['/registrar', '/system/stats', '/live', '/github/signin', '/browser/contexts']);
 
 /** The key a client's subscription to `path` is filed under: its person's owner name, or '' for a shared topic. */
 function hubKey(client, path) {
@@ -16636,9 +17411,7 @@ function holderTook() {
 function holderLost(why) {
   auto.holder = false;
   listingDocHeld = false;
-  if (resourceWatch.loops.size) {
-    stopResourceWatches();
-  }
+  stopEveryResourceWatch();
   console.log(`[dev-api] automations: no longer recording (${ why })`);
 }
 
@@ -16952,22 +17725,57 @@ function runVars(def, run, event, context, there) {
  * title, the prompt queued, the pane started detached - so it shows up in the drawer like any other.
  * Neither starts until the agent pod holds its person's Rancher credential (autoCredential).
  */
+/**
+ * Where `person`'s automations folder is in the pod their runs go to (P3.4): the adopted pod's shared folder, or its
+ * place in their own pod's home, which is where dev-api keeps it for them (autoPath) under the users mount.
+ */
+function autoDirInPod(person) {
+  const home = agentRootOf(listingPodOf(person));
+  const dir = autoPath();
+
+  return listingPodOf(person) && dir.startsWith(`${ home }/`) ? `${ AGENT_PREFIX }${ dir.slice(home.length + 1) }` : AUTO_DIR_IN_AGENT;
+}
+
+/** How long a run waits for its person's own pod to start (P3.4): the start's own timeout, after which it fails. */
+const AUTO_POD_WAIT_MS = 5 * 60_000;
+
+/**
+ * The running pod a run of `person`'s goes to (P3.4, plan 2.5): their own, started first when it is stopped and waited
+ * for, else the adopted pod. Null when it did not come up.
+ */
+async function autoPodFor(person) {
+  if (!agentPodNamespaceOf(person)) {
+    return agentPod();
+  }
+  let pod = await agentPodOf(person);
+
+  if (!pod) {
+    await personPodApply(person, { start: true });
+  }
+  for (const until = Date.now() + AUTO_POD_WAIT_MS; !pod && Date.now() < until;) {
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    pod = await agentPodOf(person);
+  }
+
+  return pod;
+}
+
 async function startAutoRun(def, run, event = null, context = null) {
-  // Decision 8: a run is made in its person's agent pod, and until phase 3 only the person the record names has one.
-  if (!agentIsTheirs(partsPerson())) {
+  // Decision 8: a run is made in its person's agent pod: the adopted pod, or since P3.4 their own.
+  if (!agentIsTheirs(partsPerson()) && !agentPodNamespaceOf(partsPerson())) {
     updateAutoRun(def.name, run.id, { state: AUTO_SKIPPED, note: AUTO_NOT_THEIRS, endedAt: new Date().toISOString() });
 
     return;
   }
   const dir = autoPath('runs', run.id);
-  const there = `${ AUTO_DIR_IN_AGENT }/runs/${ run.id }`;
+  const there = `${ autoDirInPod(partsPerson()) }/runs/${ run.id }`;
 
   try {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'event.json'), JSON.stringify(event || {
       source: 'manual', name: run.trigger, at: run.startedAt, payload: context || {},
     }, null, 2));
-    const pod = await agentPod();
+    const pod = await autoPodFor(partsPerson());
 
     if (!pod) {
       throw new Error('The agent pod is not running, so there is nowhere to run this.');
@@ -17090,7 +17898,8 @@ async function settleAutoRuns() {
         continue;
       }
       doc = doc || await conversationDoc().catch(() => null);
-      const item = doc?.items?.[run.conversation];
+      // Under its key: an agent run's conversation is in its person's own pod since P3.4 (agentsListingKey).
+      const item = doc?.items?.[agentsListingKey(run.conversation, listingPodOf(partsPerson()))];
 
       if (!item) {
         if (age > 10 * 60_000) {
@@ -18197,13 +19006,14 @@ async function stopAutoRun(id) {
   if (!run || run.kind !== 'script' || !LIVE_RUN_STATES.has(run.state)) {
     throw failure(409, 'That is not a script that is running.');
   }
-  const pod = await agentPod();
+  // In the pod it was started in: its person's (P3.4), never started for this.
+  const pod = await agentPodOf(partsPerson());
 
   if (pod) {
     // The run's directory is built inside the shell from the id rather than passed whole, so this
     // shell's own command line never contains the path pkill is looking for.
     await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, [
-      '/bin/sh', '-c', 'P="/workspaces/.automations/runs/$1/"; pkill -TERM -f "$P"; sleep 2; pkill -KILL -f "$P"; echo ok', 'stop', id,
+      '/bin/sh', '-c', 'P="$1/runs/$2/"; pkill -TERM -f "$P"; sleep 2; pkill -KILL -f "$P"; echo ok', 'stop', autoDirInPod(partsPerson()), id,
     ], 20_000);
   }
 
@@ -18965,17 +19775,39 @@ const RESOURCE_WATCH_LIMIT = 4000;
 const RESOURCE_BURST = 3;
 const RESOURCE_BURST_MS = 20_000;
 
-const resourceWatch = {
-  /** pathKey -> { abort, live, error, since } */
-  loops:     new Map(),
-  /** steve type -> { at, path, namespaced } | { at, error } */
-  types:     new Map(),
-  /** Kept on the disk: pathKey -> { id -> { rv, n, ns } }, and triggerKey -> { id -> matched }. */
-  seen:      null,
-  dirty:     false,
-  /** automation -> start times, for the burst limit. */
-  starts:    new Map(),
-};
+/** steve type -> { at, path, namespaced } | { at, error }: everyone's, since a type resolves the same for anybody. */
+const resourceWatchTypes = new Map();
+
+/**
+ * The resource watches of `person` (multi-user phase 3, P3.9): their own, kept with their automations (autoOf), so a
+ * change is matched against their automations and runs in their scope, as their schedules do, and one person's tick
+ * never stops another's watches. Until phase 3 there was one set, the adopted person's.
+ */
+function resourceWatchOf(person = partsPerson()) {
+  const held = autoOf(person);
+
+  held.resources = held.resources || {
+    /** pathKey -> { abort, live, error, since } */
+    loops:  new Map(),
+    /** Kept on the disk: pathKey -> { id -> { rv, n, ns } }, and triggerKey -> { id -> matched }. */
+    seen:   null,
+    dirty:  false,
+    /** automation -> start times, for the burst limit. */
+    starts: new Map(),
+  };
+
+  return held.resources;
+}
+
+/** The acting person's resource watches (resourceWatchOf), and the types everyone shares. */
+const resourceWatch = new Proxy({}, {
+  get: (none, key) => (key === 'types' ? resourceWatchTypes : resourceWatchOf()[key]),
+  set: (none, key, value) => {
+    resourceWatchOf()[key] = value;
+
+    return true;
+  },
+});
 
 const resourceSeenPath = () => autoPath('resource-watch.json');
 
@@ -19288,10 +20120,7 @@ async function watchResourcePath(pathKey, loop) {
 
 /** The watches every resource trigger wants: started, kept, and stopped when nothing wants them. */
 async function resourceTick(defs) {
-  // One set of watches for this process (P2.9): the adopted person's, whose phase 1's automations were.
-  if (!autoAdopted(partsPerson())) {
-    return;
-  }
+  // The acting person's watches, for their own automations (P3.9; resourceWatchOf).
   const triggers = await resourceTriggers(defs);
   const wanted = new Map();
 
@@ -19353,6 +20182,19 @@ function stopResourceWatches() {
   }
   resourceWatch.loops.clear();
   resourceWatch.seen = null;
+}
+
+/** Everyone's watches stopped, whoever is acting: the lease is the process's, and the watches are each person's. */
+function stopEveryResourceWatch() {
+  for (const held of autoPeople.values()) {
+    for (const loop of held.resources?.loops?.values() || []) {
+      loop.abort.abort();
+    }
+    if (held.resources) {
+      held.resources.loops.clear();
+      held.resources.seen = null;
+    }
+  }
 }
 
 // ── Workspaces: the one service that makes them, starts work in them, prepares and removes them ──
@@ -19553,7 +20395,7 @@ function wsLocked(name, fn) {
  * `opts.timeoutMs` for the one write that can take longer than the client's bound: a fork's copy.
  */
 function agentsApiWrite(path, payload, opts) {
-  return agentsApiClient.write(path, payload, opts);
+  return agentsApiHere().write(path, payload, opts);
 }
 
 /**
@@ -19562,12 +20404,19 @@ function agentsApiWrite(path, payload, opts) {
  * could not be written leaves the CLI's own defaults, which is said and is not a reason to fail.
  */
 async function newConversation({
-  workspace = '', location = '', title = '', launch = null,
+  workspace = '', location = '', title = '', launch = null, own = '',
 } = {}) {
-  const made = await agentsApiWrite('/conversations/new', { workspace, location, title });
+  // `private` only when asked: an agents-api from before it ignores the field, which the id below catches.
+  const made = await agentsApiWrite('/conversations/new', {
+    workspace, location, title, ...(own ? { private: own } : {}),
+  });
 
   if (!CONVERSATION_ID.test(String(made?.id || ''))) {
     throw new Error(`The agent pod answered "${ String(made?.id || '').slice(0, 80) }" when asked for a conversation.`);
+  }
+  if (own && !privateWorkspaceOwnsId(own, made.id)) {
+    await endHeldConversation(made.id).catch(() => false);
+    throw failure(503, `The agent pod made ${ made.id } for private workspace ${ own }: its agents-api is older than this Workbench, so ask again once it has been replaced.`);
   }
   if (made.error) {
     console.error(`[dev-api] conversation ${ made.id }: ${ made.error }`);
@@ -19708,7 +20557,7 @@ async function typeIntoPane(id, text, { patient = false } = {}) {
 function paneWrite(route, payload, opts, patient) {
   const write = () => agentsApiWrite(route, payload, opts);
 
-  return patient ? agentsApiClient.patiently(route, write) : write();
+  return patient ? agentsApiHere().patiently(route, write) : write();
 }
 
 /**
@@ -19882,7 +20731,9 @@ const CONVERSATION_FORK_MS = 150_000;
  * message or a staged context changes nothing in it.
  */
 function conversationsRing(id, { ended = false } = {}) {
-  listingTick(ended ? { fresh: true } : { read: false, one: id })
+  const pod = listingPodOf(partsPerson());
+
+  listingTick(ended ? { fresh: true, pod } : { read: false, one: id, pod })
     .catch((e) => console.error('[dev-api] conversation listing failed:', e.message || e));
 }
 
@@ -19970,6 +20821,8 @@ async function conversationPrepare(workspace) {
  */
 async function conversationCreate(body, req) {
   const ask = conversationRequest(body);
+  // A private workspace's (P3.10, plan 2.9): in the caller's own pod, in its tree there, and theirs alone.
+  const own = ask.private || '';
 
   if (ask.workspace && wsDeletingNames().has(ask.workspace)) {
     throw failure(409, `${ ask.workspace } is being deleted, so nothing is started in it.`);
@@ -19980,18 +20833,31 @@ async function conversationCreate(body, req) {
   const names = new Set([person?.owner, ...(person?.names || [])].filter(Boolean));
 
   // A drawer conversation runs in the agent pod, so it is its person's alone (decision 8); a workspace's runs in its pod.
-  if (!ask.workspace && person && !agentIsTheirs(person)) {
+  // Since P3.4 everyone with a record has a pod of their own, where theirs is made.
+  if (!ask.workspace && person && !agentIsTheirs(person) && !agentPodNamespaceOf(person)) {
     throw failure(403, await agentNotYours());
   }
+  if (own) {
+    if (!person?.owner) {
+      throw failure(403, 'A private workspace is a person\'s own, and this caller is nobody\'s.');
+    }
+    await privateOwn(person, own);
+  }
   if (ask.workspace && req) {
-    const owner = String((await installationNamed(ask.workspace))?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+    const instance = await installationNamed(ask.workspace);
+    const owner = String(instance?.metadata?.labels?.['dev.rancher.io/owner'] || '');
 
     if (owner && !names.has(owner)) {
       throw failure(403, 'This workspace isn\'t yours.');
     }
+    // Decision 13: a workspace on another cluster is the adopted pod's until phase 5, which mounts it; anyone else's pod
+    // cannot reach it, and it never runs in the adopted pod as them.
+    if (person && !agentPlacesAdopted(person) && (instance?.metadata?.labels?.[LABEL_CLUSTER] || 'local') !== 'local') {
+      throw Object.assign(failure(409, `${ ask.workspace } is on another cluster, where your agent can't run until a later Workbench update.`), { reason: 'downstream' });
+    }
   }
   // An ask of the Assistant's (spec step 2b) is held to the day's limit on asks, here where every one is made.
-  const asked = !ask.workspace && locationSlug(ask.from) === 'assistant';
+  const asked = !ask.workspace && !own && locationSlug(ask.from) === 'assistant';
 
   if (asked) {
     const cap = await assistantCapToday();
@@ -20001,8 +20867,11 @@ async function conversationCreate(body, req) {
     }
   }
   const launch = await launchOfAsk(ask.cli, ask.launch);
+  // A workspace the caller's running pod does not mount yet (plan 2.1 rev 1): made, kept waiting with its first
+  // message, and started once the pod has restarted with its tree, never now.
+  const waits = !!ask.workspace && await conversationWaits(person);
   const { id, title } = await newConversation({
-    workspace: ask.workspace, location: locationSlug(ask.from), title: ask.title, launch,
+    workspace: ask.workspace, location: locationSlug(ask.from), title: ask.title, launch, own,
   });
 
   if (asked) {
@@ -20023,9 +20892,18 @@ async function conversationCreate(body, req) {
   if (ask.by) {
     await markOrigin(id, ask.by).catch((e) => console.error(`[dev-api] conversation ${ id }: who started it was not written: ${ e.message || e }`));
   }
-  const prepared = ask.start && ask.prepare && ask.workspace ? await conversationPrepare(ask.workspace) : undefined;
+  const waiting = waits && waits(ask.workspace);
 
-  if (ask.start) {
+  if (waiting) {
+    await personPodWaiting(person, (list) => personPodWaitingAdd(list, {
+      id, workspace: ask.workspace, message: ask.prompt, at: new Date().toISOString(),
+    }));
+    // Restarted now if nothing of theirs runs; else by the minute's tend, once nothing does (decision 6).
+    personPodApply(person).catch((e) => console.error(`[dev-api] agent pod of ${ person.owner }: ${ e?.message || e }`));
+  }
+  const prepared = ask.start && !waiting && ask.prepare && ask.workspace ? await conversationPrepare(ask.workspace) : undefined;
+
+  if (ask.start && !waiting) {
     await conversationPaneStart(id, launch.cli).catch((e) => {
       conversationsRing(id);
       throw failure(paneStartStatus(e), `${ id } was made, but its pane did not start: ${ e.message || e }`);
@@ -20033,7 +20911,8 @@ async function conversationCreate(body, req) {
   }
   conversationsRing(id);
   await conversationsListFresh(id);
-  if (person?.owner) {
+  // A row of the adopted pod's (the stamp is keyed by id there); one in a person's own pod is theirs as it is listed.
+  if (person?.owner && !agentPodNamespaceOf(person)) {
     await conversationOwnersSet({ [id]: person.owner }).catch((e) => console.error(`[dev-api] conversation ${ id }: its owner was not written: ${ e.message || e }`));
   }
 
@@ -20041,12 +20920,30 @@ async function conversationCreate(body, req) {
     id,
     title,
     workspace: ask.workspace,
+    ...(own ? { private: own } : {}),
     cli:       launch.cli,
     ...Object.fromEntries(['model', 'effort', 'mode'].filter((k) => launch[k]).map((k) => [k, launch[k]])),
-    started:   ask.start,
+    started:   ask.start && !waiting,
+    ...(waiting ? { waiting: true } : {}),
     ...(prepared === undefined ? {} : { prepared }),
     ...(queued ? { queued } : {}),
   };
+}
+
+/**
+ * Whether a conversation `person` asks for waits for their pod (plan 2.1 rev 1): a test of a workspace name, given only
+ * when their own pod runs (personPodWaits on its live Deployment). A pod that is stopped starts with every tree of theirs
+ * (personPodApply recomputes them), so nothing waits for it; the adopted pod mounts every workspace.
+ */
+async function conversationWaits(person) {
+  const namespace = agentPodNamespaceOf(person);
+
+  if (!namespace) {
+    return null;
+  }
+  const { deployment, state } = await personPodLook(namespace);
+
+  return state.state === 'running' ? (workspace) => personPodWaits(deployment, workspace) : null;
 }
 
 /** `PATCH /conversations/{id}`: its title, `{ title }`. '' takes the name off, and the id's label shows again. */
@@ -20066,10 +20963,20 @@ async function conversationRename(id, body) {
  */
 async function conversationRest(id) {
   await agentsApiWrite('/conversations/rest', { id });
+  await conversationUnwait(id);
   conversationsRing(id);
   await conversationsListFresh(id);
 
   return { id, resting: true };
+}
+
+/** A conversation's tab closed: if it waited for its person's pod, it waits no more, and is never started (plan 2.1). */
+async function conversationUnwait(id) {
+  const person = partsPerson();
+
+  if (listingPodOf(person) && (await personPodWaitingOf(person)).has(id)) {
+    await personPodWaitingClosed(person, id);
+  }
 }
 
 /** `DELETE /conversations/{id}`: its pane, its directory and what was waiting for it, as housekeeping ends one. */
@@ -20077,6 +20984,7 @@ async function conversationEnd(id) {
   if (!(await endHeldConversation(id))) {
     throw failure(502, `${ id } could not be ended: agents-api did not say it was.`);
   }
+  await conversationUnwait(id);
   conversationsRing(id, { ended: true });
   await conversationsListFresh(id);
 
@@ -20139,7 +21047,7 @@ async function conversationStart(id, body) {
  * are optional: "Fork of <its title>", the CLI the listing says holds it, and the drawer's panel.
  */
 async function conversationFork(id, body) {
-  const held = agentsHeld.conversations.get(id) || null;
+  const held = agentsHeldFor(partsPerson()).conversations.get(id) || null;
   const cli = conversationCli(body) || (held?.cli === 'agy' ? 'agy' : '');
   const by = body?.by === 'api' ? 'api' : 'panel';
   const workspace = conversationProject(id);
@@ -23079,7 +23987,7 @@ const server = http.createServer(async(req, res) => {
   const agentsApiPath = /^\/agents-api\/([a-z-]+)$/.exec(url.pathname);
 
   if (agentsApiPath && req.method === 'GET') {
-    return serveAgentsApi(res, url);
+    return serveAgentsApi(res, url, req);
   }
 
   // One piece of evidence, as bytes rather than JSON: the file an agent attached to a comment,
@@ -23358,7 +24266,7 @@ const server = http.createServer(async(req, res) => {
   }
 
   // An image for a conversation's pane is its bytes, not JSON: see conversationImage.
-  const conversationImageTo = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/image$/.exec(url.pathname);
+  const conversationImageTo = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/image$/.exec(url.pathname);
 
   if (conversationImageTo && req.method === 'POST') {
     try {
@@ -23392,7 +24300,7 @@ const server = http.createServer(async(req, res) => {
 
     return send(res, 404, { error: 'No such path.' });
   } catch (e) {
-    return send(res, e.status || 500, { error: e.message, ...(e.status === 409 && e.finish ? { finish: e.finish } : {}) });
+    return send(res, e.status || 500, { error: e.message, ...(e.status === 409 && e.finish ? { finish: e.finish } : {}), ...(e.status === 409 && e.reason ? { reason: e.reason } : {}) });
   }
 });
 
@@ -23467,8 +24375,8 @@ server.on('upgrade', async(req, socket, head) => {
     return;
   }
   const wantsEvents = /^\/events\/?$/.exec(url.pathname);
-  const wantsTerminal = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal(?:\/([A-Za-z0-9_-]+))?$/.exec(url.pathname);
-  const wantsChat = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat(?:\/([A-Za-z0-9_-]+))?$/.exec(url.pathname);
+  const wantsTerminal = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal(?:\/([A-Za-z0-9_-]+))?$/.exec(url.pathname);
+  const wantsChat = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat(?:\/([A-Za-z0-9_-]+))?$/.exec(url.pathname);
 
   if (!(await upgradeGuarded(req, socket, url))) {
     return;
@@ -23515,20 +24423,44 @@ function runForHousekeeping(cmd, args) {
 }
 
 /**
- * One of sessions.sh's housekeeping verbs in the agent pod by exec, with nothing if there is no pod
- * to ask. podExec hands back only stdout. A conversation's own lifecycle is agents-api's, not this.
+ * One of sessions.sh's housekeeping verbs in every running agent pod by exec (P3.4, plan 2.5), each pod's stdout one
+ * after another, with nothing for a pod that did not answer or none to ask. A conversation's own lifecycle is
+ * agents-api's, not this.
  */
 async function askAgentSessions(...args) {
-  const pod = await agentPod();
+  const outs = await Promise.all((await agentPodsRunning()).map((pod) => podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '/seed/sessions.sh', ...args], 30_000).catch(() => '')));
 
-  return pod ? podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '/seed/sessions.sh', ...args], 30_000) : '';
+  return outs.join('\n');
 }
 
-/** How often the plan's usage is asked for, and what was last heard (persisted across restarts). See `/system/usage`. */
-const PLAN_USAGE_DOC = 'dev-plan-usage';
+/**
+ * The agent pods running now (P3.4, plan 2.5): the adopted pod, then each person's own that personPodTick last saw
+ * running. A stopped pod is never exec'd, so one that is stopping is not started again by a loop.
+ */
+async function agentPodsRunning() {
+  const pods = [await agentPod().catch(() => null)];
+
+  for (const person of (await people.people().catch(() => null)) || []) {
+    const namespace = agentPodNamespaceOf(person);
+
+    if (namespace && personPodRunning.get(namespace)?.running === true) {
+      pods.push(await agentPodIn(namespace).catch(() => null));
+    }
+  }
+
+  return pods.filter(Boolean);
+}
+
+/**
+ * How often the plan's usage is asked for, and what was last heard, by person (multi-user phase 3, P3.7, plan 2.6):
+ * each person's in their own namespace's `plan-usage`, read back after a restart. The adopted person's too: a reading
+ * is a cache of what their pod's CLI says, not something they made, so no migration moves it (2.8) and it has no old
+ * place to keep. `dev-system/dev-plan-usage`, phase 2's one shared reading, is neither written nor read now.
+ */
+const PLAN_USAGE_MAP = 'plan-usage';
 const PLAN_USAGE_KEY = 'usage.json';
 const PLAN_USAGE_EVERY_MS = 5 * 60_000;
-const planUsage = { at: 0, value: null, reading: null, loaded: false };
+const planUsages = new Map();
 
 /**
  * The aggregator's group and version, whose discovery answers whether its APIService is Available: the one the page
@@ -23570,7 +24502,8 @@ async function readSystemHealth() {
     agentDeployment,
     agentPods,
     stores,
-    usage:   planUsage.value,
+    // Nobody's: GET /system/health puts the caller's own `cli` in (systemHealthForCaller).
+    usage:   null,
     callers: routeGuard.recent(),
     rolls:   treeLinksGate.report(),
     network: networkPolicyLoop.report(),
@@ -23619,13 +24552,52 @@ async function healthPersons() {
 const healthPersonsHeld = heldFor(60_000, healthPersons);
 
 /**
+ * GET /system/agent-pods (P3.12, Go back's sheet): each person's agent pod phase 3 made, and the adopted one,
+ * `[{ owner, userId, name, pod, state, running, adopted, version }]`. `state` is GET /me/agent's, `running` how many
+ * conversations and runs a stop would cut off (personPodBusy's), `version` the Workbench release that made the pod,
+ * '' for the adopted one, which no phase 3 release made. A pod that cannot be read fails the answer rather than going
+ * missing from a list that is read to stop every pod.
+ */
+async function systemAgentPods() {
+  if (noAgentPod) {
+    return [];
+  }
+  const everyone = (await people.people()) || [];
+  const rows = everyone.some(agentPlacesAdopted) ? everyone : [{ agentPod: `${ AGENT_NAMESPACE }/${ PERSON_POD_NAME }`, owner: '', userId: '' }, ...everyone];
+  const pods = await Promise.all(rows.map(async(person) => {
+    const adopted = agentPlacesAdopted(person) || !person.owner;
+    const namespace = adopted ? AGENT_NAMESPACE : personPodNamespace(person);
+    const { deployment, state } = namespace ? await personPodLook(namespace) : {};
+
+    if (!deployment) {
+      return null;
+    }
+    const busy = person.owner && Number(deployment.spec?.replicas || 0) ? await personPodBusyOf(person) : null;
+    const userId = String(person.userId || '');
+
+    return {
+      owner:   String(person.owner || ''),
+      userId,
+      name:    userId ? String(person.displayName || await meNameOf(userId).catch(() => '')) : '',
+      pod:     `${ namespace }/${ PERSON_POD_NAME }`,
+      state:   String(state?.state || ''),
+      running: busy?.items?.length || 0,
+      adopted,
+      version: adopted ? '' : String(deployment.metadata?.annotations?.[PERSON_POD_ANNOTATIONS.version] || ''),
+    };
+  }));
+
+  return pods.filter(Boolean);
+}
+
+/**
  * A copy migration's `drift(newest, deps)`: a kept copy whose old place changed since it was applied (pm S8). Held
  * five minutes, since it reads every document the migration copies.
  */
 const healthDriftHeld = heldFor(5 * 60_000, async() => {
   const drift = [];
 
-  for (const m of migrationsP2.filter((one) => one.drift)) {
+  for (const m of [...migrationsP2, ...migrationsP3].filter((one) => one.drift)) {
     const newest = (await migrations.get(m.name).catch(() => null))?.body?.report;
 
     drift.push(...newest ? await Promise.resolve().then(async() => m.drift(newest, await m.deps())).catch(() => []) : []);
@@ -23637,13 +24609,82 @@ const healthDriftHeld = heldFor(5 * 60_000, async() => {
 const systemHealth = heldFor(SYSTEM_HEALTH_HOLD_MS, readSystemHealth);
 
 /**
- * The plan's usage, read in the agent pod by its seed script, kept when it cannot be read again.
+ * `person`'s plan usage as last read in their own pod: `{ value, staleSince }`. Read again there at most every five
+ * minutes when `read` (the meters' routes; health never execs), and never while their pod is stopped, when the last
+ * reading is served with `staleSince`, the time it was taken. No person, no reading: nobody is answered another's.
+ */
+async function planUsageFor(person, { read = true } = {}) {
+  const owner = String(person?.owner || '');
+
+  if (!owner) {
+    return { value: null, staleSince: '' };
+  }
+  if (!planUsages.has(owner)) {
+    planUsages.set(owner, {
+      at: 0, value: null, reading: null, loaded: false,
+    });
+  }
+  const held = planUsages.get(owner);
+
+  if (!held.loaded) {
+    held.loaded = true;
+    const saved = await planUsageLoad(person).catch(() => null);
+
+    if (saved && (saved.claude?.week || saved.agy?.week)) {
+      held.value = saved;
+      held.at = Date.parse(saved.at || '') || 0;
+    }
+  }
+  const namespace = agentPodNamespaceOf(person);
+  const stopped = !!namespace && !personPodRunningNow(namespace);
+
+  if (read && !stopped && Date.now() - held.at > PLAN_USAGE_EVERY_MS && !held.reading) {
+    held.reading = readPlanUsage(person, held).finally(() => {
+      held.at = Date.now();
+      held.reading = null;
+    });
+  }
+  if (read && !held.value && held.reading) {
+    await held.reading;
+  }
+
+  return { value: held.value, staleSince: stopped && held.value ? String(held.value.at || '') : '' };
+}
+
+/** The reading kept in `person`'s namespace, or null. */
+async function planUsageLoad(person) {
+  const namespace = personIdNamespace(String(person?.userId || ''));
+  const map = namespace ? await k8s(`/api/v1/namespaces/${ namespace }/configmaps/${ PLAN_USAGE_MAP }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e))) : null;
+
+  return JSON.parse(map?.data?.[PLAN_USAGE_KEY] || 'null');
+}
+
+/** Keep `value` in `person`'s namespace, labeled theirs; a person with no namespace keeps it in memory only. */
+async function planUsageSave(person, value) {
+  const namespace = personIdNamespace(String(person?.userId || ''));
+
+  if (!namespace) {
+    return;
+  }
+  const body = JSON.stringify({
+    apiVersion: 'v1',
+    kind:       'ConfigMap',
+    metadata:   { namespace, name: PLAN_USAGE_MAP, labels: { 'dev.rancher.io/owner': String(person.owner || '') } },
+    data:       { [PLAN_USAGE_KEY]: JSON.stringify(value) },
+  });
+
+  await k8s(`/api/v1/namespaces/${ namespace }/configmaps/${ PLAN_USAGE_MAP }`, { method: 'PUT', body })
+    .catch((e) => (e?.status === 404 ? k8s(`/api/v1/namespaces/${ namespace }/configmaps`, { method: 'POST', body }) : Promise.reject(e)));
+}
+
+/**
+ * The plan's usage, read in `person`'s pod by its seed script, kept in `held` when it cannot be read again.
  *
  * As the pane user's HOME, since the login is that home's. The last line of stdout is the answer;
  * a seed older than the script, or an exec cut off, gives none and changes nothing.
  */
-async function readPlanUsage() {
-  const pod = await agentPod().catch(() => null);
+async function readPlanUsage(person, held) {
+  const pod = await agentPodOf(person).catch(() => null);
 
   if (!pod) {
     return;
@@ -23660,26 +24701,26 @@ async function readPlanUsage() {
   if (!fresh?.claude) {
     return;
   }
-  const before = planUsage.value?.claude;
-  const beforeAgy = planUsage.value?.agy;
+  const before = held.value?.claude;
+  const beforeAgy = held.value?.agy;
   // Numbers that are no longer current beat no numbers: the bar stays, and says how old it is.
   const claude = fresh.claude.week || !before?.week
     ? fresh.claude
-    : { ...before, error: fresh.claude.error || 'could not be read', staleSince: planUsage.value.at };
+    : { ...before, error: fresh.claude.error || 'could not be read', staleSince: held.value.at };
   const agy = !fresh.agy
     ? (beforeAgy || null)
     : (fresh.agy.week || !beforeAgy?.week
       ? fresh.agy
-      : { ...beforeAgy, error: fresh.agy.error || 'could not be read', staleSince: planUsage.value.at });
+      : { ...beforeAgy, error: fresh.agy.error || 'could not be read', staleSince: held.value.at });
 
-  planUsage.value = {
+  held.value = {
     claude,
     ...(agy ? { agy } : {}),
-    at: (fresh.claude.week || fresh.agy?.week) ? fresh.at : (planUsage.value?.at || ''),
+    at: (fresh.claude.week || fresh.agy?.week) ? fresh.at : (held.value?.at || ''),
     ok: !!(claude.week || agy?.week),
   };
-  if (planUsage.value.ok) {
-    writeDoc(PLAN_USAGE_DOC, PLAN_USAGE_KEY, planUsage.value).catch(() => {});
+  if (held.value.ok) {
+    planUsageSave(person, held.value).catch(() => {});
   }
 }
 
@@ -23700,15 +24741,20 @@ async function endHeldConversation(id) {
 
 /** Screenshots whose conversation has ended, and loose ones no conversation still mentions. See sessions.sh. */
 async function sweepConversationImages() {
-  const swept = /^SWEPT (\d+) (\d+)$/m.exec(await askAgentSessions('sweep-images'));
+  const swept = [...(await askAgentSessions('sweep-images')).matchAll(/^SWEPT (\d+) (\d+)$/gm)];
 
-  return swept ? { owned: Number(swept[1]), loose: Number(swept[2]) } : null;
+  return swept.length ? { owned: agentPodsSum(swept, 1), loose: agentPodsSum(swept, 2) } : null;
 }
 
 async function reapTerminalClients() {
-  const reaped = /^REAPED (\d+) (\d+)$/m.exec(await askAgentSessions('reap-clients'));
+  const reaped = [...(await askAgentSessions('reap-clients')).matchAll(/^REAPED (\d+) (\d+)$/gm)];
 
-  return reaped ? { stuck: Number(reaped[1]), idle: Number(reaped[2]) } : null;
+  return reaped.length ? { stuck: agentPodsSum(reaped, 1), idle: agentPodsSum(reaped, 2) } : null;
+}
+
+/** Each pod's count of one kind, added up: one report line per pod (askAgentSessions). */
+function agentPodsSum(lines, group) {
+  return lines.reduce((n, line) => n + Number(line[group]), 0);
 }
 
 /**
@@ -23718,16 +24764,15 @@ async function reapTerminalClients() {
  */
 const REST_EVERY_MS = 5 * 60_000;
 const restIdle = singleFlight(async() => {
-  const pod = await agentPod();
+  // In every running pod, each its own (P3.4); one that does not answer leaves the others closed.
+  for (const pod of await agentPodsRunning()) {
+    const out = await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '/seed/sessions.sh', 'rest-idle'], 60_000)
+      .catch((e) => (console.error(`[dev-api] closing idle conversations in ${ pod.metadata.namespace } failed:`, e.message || e), ''));
+    const rested = out.split('\n').filter((line) => line.startsWith('RESTED '));
 
-  if (!pod) {
-    return;
-  }
-  const out = await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['/bin/sh', '/seed/sessions.sh', 'rest-idle'], 60_000);
-  const rested = out.split('\n').filter((line) => line.startsWith('RESTED '));
-
-  if (rested.length) {
-    console.log('[dev-api] closed idle conversations:', rested.map((line) => line.slice(7).trim()).join(' '));
+    if (rested.length) {
+      console.log(`[dev-api] closed idle conversations in ${ pod.metadata.namespace }:`, rested.map((line) => line.slice(7).trim()).join(' '));
+    }
   }
 });
 
@@ -23845,6 +24890,10 @@ server.listen(PORT, () => {
   // The NetworkPolicies (P1.10), on the holder: first once the Lease has settled and the informer has the tools.
   setTimeout(() => networkPolicyLoop.tick(), 45_000);
   setInterval(() => networkPolicyLoop.tick(), NETWORK_POLICY_LOOP_EVERY_MS);
+  // Each person's own agent pod, tended by the lease holder (P3.2).
+  setInterval(() => personPodTick().catch((e) => console.error('[dev-api] agent pods:', e?.message || e)), PERSON_POD_EVERY_MS);
+  // R1's counters agents-api reports (agent-borrowed.mjs), a minute apart.
+  setInterval(() => agentBorrowedTick().catch(() => {}), 60_000);
 
   // The shared browser's contexts: an idle workspace's closed with its tabs, and old strays in the default one.
   setInterval(() => browserContextsSweep().catch((e) => console.error('[dev-api] browser sweep failed:', e.message || e)), 5 * 60_000);

@@ -125,7 +125,6 @@ export const UI_AGG_WRITERS = 'ui-aggregator-api-devapis-writers';
  * Step C4b's resources (kube-writes.mjs): the page's remaining Kubernetes writes, each made as the caller
  * on one kind of object with a body this process builds from a few named fields. Each lives where the
  * object behind it lives, so a role in that namespace grants it, as one grants the object itself:
- *   - `secretstores/<owner>` in dev-system (patch): a person's secret store, `dev-secrets-<owner>`;
  *   - `cloudcredentials/<id>/propagate` in cattle-global-data (patch): whether a cloud credential is
  *     copied into the Rancher instances made from now on, one annotation on Rancher's own Secret;
  *   - `agentcredentials/agent-credential` in dev-agents (update): the Rancher token the agent pod's panes
@@ -134,7 +133,6 @@ export const UI_AGG_WRITERS = 'ui-aggregator-api-devapis-writers';
  *   - `installations/<name>`, cluster-scoped as an Apps Plus Installation is (delete): removing one this
  *     product made.
  */
-export const UI_AGG_SECRET_STORES = 'secretstores';
 export const UI_AGG_CLOUD_CREDENTIALS = 'cloudcredentials';
 export const UI_AGG_PROPAGATE = 'propagate';
 export const UI_AGG_AGENT_CREDENTIALS = 'agentcredentials';

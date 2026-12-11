@@ -160,6 +160,9 @@ function world() {
     reviewStore:        () => old.artifacts,
     countsUnowned:      async() => ({ appinstances: 0 }),
     migrationHash:      sha,
+    // Phase 3's two kinds (P3.12), read through the registry: no agent sign-ins or tokens in this world.
+    personFinishRegistry: { get: async() => [] },
+    migrateP3AgentCounts: async() => ({ agentLogin: [], agentCredential: [] }),
   }, [slice('autoReadJson'), slice('systemCounts')].join('\n'), ['systemCounts']);
   const finish = () => {
     // What secret-store, person-docs and automation-defs leave: A's things in A's namespace, the old ones kept.
@@ -204,7 +207,7 @@ test('a lost copy counts short, and with the people unreadable every kind a pers
   w.state.persons = null;
   const none = await w.systemCounts();
 
-  assert.deepEqual(none.unread, ['notes', 'labels', 'lineLabels', 'automations', 'automationRuns', 'assistantMessages', 'reviewDocuments', 'secretStores', 'preferences']);
+  assert.deepEqual(none.unread, ['notes', 'labels', 'lineLabels', 'automations', 'automationRuns', 'assistantMessages', 'reviewDocuments', 'secretStores', 'preferences', 'agentLogin', 'agentCredential']);
   assert.equal(none.counts.workspaces, 2);
 });
 

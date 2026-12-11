@@ -15,7 +15,7 @@ const instance = { metadata: { name: 'lte-pr-9' }, spec: { app: 'lte-workspace',
 
 test('the values: the App\'s, the Installation\'s on top, and the built-ins', () => {
   assert.deepEqual(mergeAppValues(app, instance), {
-    image: 'img:1', repo: 'rancher/other', app: 'lte-workspace', install: 'lte-pr-9', instance: 'lte-pr-9', cluster: 'lte-pr-9', namespace: 'dev-lte-pr-9',
+    image: 'img:1', repo: 'rancher/other', app: 'lte-workspace', install: 'lte-pr-9', instance: 'lte-pr-9', cluster: 'lte-pr-9', namespace: 'dev-lte-pr-9', sourceVolume: 'emptyDir: {}',
   });
 });
 

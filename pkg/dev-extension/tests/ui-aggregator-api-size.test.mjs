@@ -39,6 +39,9 @@
 // holds is the allowlist, which is data, and the checks that say no before dev-api is asked. Each step
 // records what it adds in tests/mu-p1-sizes/, and the older steps' tests measure that out as they do for
 // everything after Phase 5b, so this file is the one budget. About 3 KB is left once P1.3 lands.
+//
+// Multi-user's phase 2 left it at 95,844, 156 under. Phase 3's P3.5 deleted the person's secret store writer, which
+// dev-api's PATCH /me/secrets had replaced, before adding anything: 92,823, 3,177 under (tests/mu-p3-sizes/).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

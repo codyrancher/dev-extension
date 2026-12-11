@@ -16,6 +16,8 @@ import {
 } from '../person-id.mjs';
 import { extApiObjects } from '../ext-api-install.mjs';
 import { personNamespaceObjects } from '../dev-api/person-namespace.mjs';
+import { personPodNamespace, PERSON_POD_NAME } from '../dev-api/person-pod.mjs';
+import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const server = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
@@ -70,6 +72,9 @@ function me({
     migrations:    { get: async() => ({ body: { setup: adoptSetup } }) },
     people:        { adopted: async() => adopted, agent: async() => agent },
     ROUTE_GUARD_UNFINISHED,
+    personPodNamespace,
+    PERSON_POD_NAME,
+    agentPlacesAdopted,
 
     // Every migration R2 needs is applied once person-adopt is (N=21's partial Finish: multiuser-p2-nothing-borrowed).
     personMigrationsOpen: async() => false,
@@ -113,11 +118,16 @@ test('after Finish: neither legacy nor finish; finishedBy names who finished it,
   const c = await meAnswer({ who: C });
 
   assert.equal('finish' in c, false);
-  assert.equal(c.agentFor, 'Ana', 'A\'s display name, never C\'s or an id');
   assert.equal(c.name, 'cyd', 'no display name: the username');
-  assert.deepEqual(Object.keys(c).sort(), ['agentFor', 'agentPod', 'moved', 'name', 'owner', 'userId']);
+  // Since phase 3 (P3.3) C has a pod of their own, `dev-u-<id>/agent`, so nobody else's agent is named to them.
+  assert.deepEqual([c.agentPod, c.adopted, 'agentFor' in c], ['dev-u-u-c/agent', false, false]);
+  assert.deepEqual(Object.keys(c).sort(), ['adopted', 'agentPod', 'moved', 'name', 'owner', 'userId']);
+  // agentFor is for a caller with no pod (a record with no user id): whose the agent is, by display name.
+  const noPod = { ...recordOf(C), userId: '', displayName: 'Cyd' };
+
+  assert.equal((await me({ records: { [C]: noPod }, agent: adoptedA, adopted: true })({ who: C })).agentFor, 'Ana', 'A\'s display name, never C\'s or an id');
   // No record names the agent pod: an empty agentFor, so the page waits.
-  assert.equal((await me({ records: { [C]: recordOf(C) }, adopted: true })({ who: C })).agentFor, '');
+  assert.equal((await me({ records: { [C]: noPod }, adopted: true })({ who: C })).agentFor, '');
   // Somebody who finished it themselves is told nothing.
   assert.equal('finishedBy' in await me({ records: { [A]: { ...adoptedA, finishedBy: A } }, agent: adoptedA, adopted: true })({ who: A }), false);
   // Nobody's caller is refused.

@@ -1515,12 +1515,10 @@ export function dashboardPreviewApp(): Json {
             '        - name: site',
             '          emptyDir: {}',
             // The one build it serves, `<workspace>/share/<kind>` (see sourceDir), read-only at the path the
-            // build script reads it at, rather than every workspace's tree (multi-user P1.9b). A preview built
-            // from `ref` names `none`, which is an empty directory under the trees root.
+            // build script reads it at, rather than every workspace's tree (multi-user P1.9b): a Directory that
+            // must already be there. A preview built from `ref` mounts no tree (render-core.mjs, renderSourceVolume).
             '        - name: workspaces',
-            '          hostPath:',
-            '            path: /var/lib/rancher/dev-workspaces/${sourceDir}',
-            '            type: DirectoryOrCreate',
+            '          ${sourceVolume}',
             '',
           ].join('\n'),
         },

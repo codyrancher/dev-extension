@@ -418,6 +418,8 @@ test('server.mjs: taking the lease loads the disk then starts the holder\'s work
     rendersSoon:           () => calls.push('renders'),
     resourceWatch:         { loops: new Map([['/x', {}]]) },
     stopResourceWatches:   () => calls.push('watches stopped'),
+    // Every person's watches since P3.9, whoever acts as the lease is lost.
+    stopEveryResourceWatch: () => calls.push('watches stopped'),
     console:               { log: () => {}, error: () => {} },
     registrarAnswer:       async() => {
       registrar.reads += 1;
@@ -1158,6 +1160,7 @@ const WRITES = [
   // Multi-user P2.11: a person's own defaults, secret store and My Work layout, the holder's like every other store write.
   ['PUT /me/comment-style', true], ['PUT /me/agent-defaults', true], ['PUT /me/actions', true], ['PUT /me/prompts/review-1', true],
   ['DELETE /me/prompts/review-1', true], ['PUT /me/skills/s-1', true], ['POST /me/skills/s-1/reset', true], ['PATCH /me/secrets', true],
+  ['POST /me/agent/start', true], ['POST /me/agent/restart', true],
   ['PUT /prefs/user-1/layout', true], ['DELETE /prefs/user-1/layout', true],
 ];
 

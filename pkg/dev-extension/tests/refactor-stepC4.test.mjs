@@ -426,14 +426,17 @@ const PAGE_DEV_API_WRITES = [
   ['DELETE', '/automations/local---u-abc12/review-mine/runs'],
   // Since P2.13 part 3 the page's Finish the update: phase 2's steps by name, as GET /system/migrations lists them.
   ['POST', '/system/migrations/person-adopt/plan'], ['POST', '/system/migrations/owners/apply'], ['POST', '/system/migrations/automation-defs/restore'],
+  // Since multi-user phase 3 the caller's own agent: its start and restart (P3.2, the page's start states in P3.11) and
+  // its Rancher token (P3.5, credential.ts).
+  ['POST', '/me/agent/start'], ['POST', '/me/agent/restart'], ['PUT', '/me/agent-credential'],
 ];
 
 /**
  * The samples above that dev-api does not serve yet: each is held to the allowlist now, and to dev-api's routes once its
  * route is there. One dev-api serves is taken out of here, so none waits for ever. P2.11 (builder A, wave 3) served the
- * last of the `/me/` writes.
+ * last of the `/me/` writes. Phase 3's agent token waits for P3.5's route (builder A, wave 2).
  */
-const AWAITING_P2_11 = new Set([]);
+const AWAITING_P2_11 = new Set(['PUT /me/agent-credential']);
 
 /**
  * The writes a person sends dev-api from outside the page, which the allowlist also forwards since multi-user P1's
@@ -1168,15 +1171,15 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
   ]);
   assert.deepEqual(by('downstream'), ['previews.ts:rebuildPreview', 'rancher-master.ts:controlRancherMaster']);
   assert.deepEqual(by('trusted-code'), ['workspace-tools.ts:startBuilder']);
-  // writeInstanceValues since multi-user P1.7 (multiuser-p1-values-page.test.mjs).
+  // writeInstanceValues since multi-user P1.7 (multiuser-p1-values-page.test.mjs); saveSecrets not since P3.5.
   assert.deepEqual(by('aggregator'), [
-    'api.ts:saveSecrets', 'api.ts:setCloudCredentialPropagate', 'api.ts:writeInstanceValues', 'apps.ts:deleteInstance', 'apps.ts:deleteWorkspaceInstance', 'apps.ts:removeInstallation',
+    'api.ts:setCloudCredentialPropagate', 'api.ts:writeInstanceValues', 'apps.ts:deleteInstance', 'apps.ts:deleteWorkspaceInstance', 'apps.ts:removeInstallation',
     'credential.ts:writeSecret', 'ranchers.ts:deleteRancherInstance', 'ranchers.ts:storeAgentBearer', 'ui-aggregator.ts:scaleWorkspace',
   ]);
   // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);
   // C4b added an automation's save and removal, step 11 a token's claim and a workspace page's presence,
   // step 14 a review's submit; the Focus page's removal took its document's PUT out; Edit actions' Save (2026-12-01).
-  assert.equal(PAGE_DEV_API_WRITES.length, 103, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, onboarding P3's sign-out of the shared browser and credential check, the action buttons' document, and multi-user P2.13's eight writes under /me/, four by an automation's owner, and Finish's three");
+  assert.equal(PAGE_DEV_API_WRITES.length, 106, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, onboarding P3's sign-out of the shared browser and credential check, the action buttons' document, and multi-user P2.13's eight writes under /me/, four by an automation's owner, and Finish's three, and phase 3's own agent's start, restart and token");
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────

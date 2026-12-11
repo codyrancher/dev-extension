@@ -108,6 +108,8 @@ function liveConversation(conversation) {
  *   its own dev server.
  * - `resting`: up, with every conversation rested: the transcript is kept, nothing is in memory, and the next message
  *   or open wakes it (seed/agent/rest-idle.mjs).
+ * - `waiting`: a conversation of it that dev-api holds until the person's agent restarts to reach it (multi-user phase
+ *   3, design review 3.3); `waiting` is that conversation's id, for Open to land on its tab.
  * - the pod's own word while it is not settled: `starting`, `creating`, `removing`, `error`.
  *
  * `conversations` is dev-api's `/conversations` list; '' while it has not been heard, which is not a guess.
@@ -127,6 +129,11 @@ export function runStateOf(workspace, conversations) {
   if (state === 'starting') {
     return { state, live: ids };
   }
+  const waits = conversations.find((c) => c?.workspace === workspace.name && c.state === 'waiting');
+
+  if (waits && !ids.length) {
+    return { state: 'waiting', live: ids, waiting: String(waits.id || '') };
+  }
   if (ids.length || !identityOf(workspace).leased) {
     return { state: 'running', live: ids };
   }
@@ -138,6 +145,7 @@ export function runStateOf(workspace, conversations) {
 export const RUN_STATES = {
   running:  { label: 'Running', tone: 'default', what: 'Its agent is running, holding memory on the node' },
   resting:  { label: 'Resting', tone: 'muted', what: 'Its agent is resting: the conversation is kept, and opening it or sending a message wakes it' },
+  waiting:  { label: 'Waits for your agent', tone: 'waiting', what: 'Its conversation starts once your agent restarts, which happens by itself when nothing else is running. Open it to restart now.' },
   stopped:  { label: 'Stopped', tone: 'muted', what: 'Its pod is stopped; opening the workspace starts it again' },
   starting: { label: 'Starting', tone: 'muted', what: 'Its pod is starting' },
   creating: { label: 'Creating', tone: 'muted', what: 'It is being made' },

@@ -9,7 +9,7 @@ import ToolMark from './ToolMark.vue';
 import StrataMark from './StrataMark.vue';
 import ChatMark from './ChatMark.vue';
 import ClaudeLogo from './ClaudeLogo.vue';
-import { isAdminUser } from '@shell/store/type-map';
+import { meNow, readMe } from '../api';
 import { settingsSource } from '../settings-source';
 import { NarrowMixin } from '../design/narrow';
 import {
@@ -79,10 +79,11 @@ export default {
         },
         /*
          * The terminal drawer's conversations, on a phone only: a laptop opens those with the chord, a phone has no
-         * chord. The only entry that is not a page, which is why it carries an action. Admin only, as the drawer is.
+         * chord. The only entry that is not a page, which is why it carries an action. For anyone whose GET /me answers a
+         * record, as the drawer is (multi-user phase 3, design review 5.1).
          */
         {
-          label: 'Conversations', mark: 'ChatMark', action: 'conversations', phone: true, admin: true
+          label: 'Conversations', mark: 'ChatMark', action: 'conversations', phone: true, record: true
         },
         {
           label: 'Settings', icon: 'icon-gear', route: SETTINGS_ROUTE
@@ -94,12 +95,15 @@ export default {
   computed: {
     /** The entries this person on this screen gets. */
     shown() {
-      const admin = isAdminUser(this.$store.getters);
-
+      const record = !!meNow.record?.owner;
       const settings = settingsSource.settings;
 
-      return this.globals.filter((g) => (!g.phone || this.narrow) && (!g.admin || admin) && (!g.workspaces || this.workspaces) && (!g.setting || settings[g.setting]));
+      return this.globals.filter((g) => (!g.phone || this.narrow) && (!g.record || record) && (!g.workspaces || this.workspaces) && (!g.setting || settings[g.setting]));
     },
+  },
+
+  created() {
+    readMe().catch(() => undefined);
   },
 
   methods: {

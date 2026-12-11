@@ -3,7 +3,8 @@
 // Finish is dev-api's migrations, pressed by an administrator: each step not applied is planned (POST plan), the sheet
 // shows what becomes whose from the plans' counts, and the press applies each in registry order (POST apply with the
 // plan's hash, and the chooser's pick for person-adopt), following each until it stops running. /system/counts is read
-// before and after, and each step is verified (`?verify=1`). Undo restores what phase 2's steps applied, last first.
+// before and after, and each step is verified (`?verify=1`). Undo restores what phase 2's steps applied, last first,
+// or since multi-user phase 3 only phase 3's two (decision 14).
 // The words are finish-update.mjs's; the sheet is components/version/FinishUpdateSheet.vue.
 //
 // The run lives here, not in the sheet: × closes the sheet and the run goes on, and opening it again shows where it is.
@@ -13,14 +14,13 @@ import { markFinish } from './install-state';
 import { meRecordFinishForm } from './me-record.mjs';
 import {
   finishUpdatePending, finishUpdateWhole, finishUpdateTiles, finishUpdateChoice, finishUpdateAdopted, finishUpdateCountsDiffer, finishUpdateFormFrom, finishUpdateUndoAsk, finishUpdateUndoFailed,
+  finishUpdateUndoSteps, finishUpdateOwnSteps,
 } from './finish-update.mjs';
 import { readKept, writeKept } from './page-memory.mjs';
 import { setFinishProbe } from './page-calls';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-/** Phase 2's steps, in registry order: what Undo restores, last first. */
-const FINISH_PHASE2 = ['person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'];
 /** How often a running step is read while it runs, and how long one is followed before it is called stopped. */
 const FINISH_POLL_MS = 1500;
 const FINISH_FOLLOW_MS = 15 * 60_000;
@@ -39,7 +39,7 @@ interface FinishStep { name: string; label: string; hash: string; at: number }
 
 export const finishRun = reactive<{
   open: boolean;
-  form: 'needed' | 'setup';
+  form: 'needed' | 'setup' | 'agent';
   state: string;
   steps: FinishStep[];
   /** How many steps the whole Finish has, those applied before this plan included. */
@@ -58,6 +58,11 @@ export const finishRun = reactive<{
   backTo: string;
   /** GET /system/migrations' entries as last read, null unread (or not this person's to read). */
   migrations: Json[] | null;
+  /**
+   * The person person-adopt's record is for, `{ userId, name }`, read once phase 3's form is left (null unread): whose
+   * agent the version section's line names (design review of phase 3, 6.4).
+   */
+  adopted: Json;
   seen: boolean;
   /** `?finish-preview=` draws this instead, and nothing is pressed. */
   preview: string;
@@ -80,6 +85,7 @@ export const finishRun = reactive<{
   undo:       true,
   backTo:     '',
   migrations: null,
+  adopted:    null,
   seen:       readKept(FINISH_SEEN) === '1',
   preview:    '',
   busy:       false,
@@ -113,7 +119,15 @@ setFinishProbe(() => ({
 /** A failed call as `window.__devCalls.finish()` names it: its status and its message. */
 const failedCall = (e: Json) => [e?.status ? `HTTP ${ e.status }` : '', why(e)].filter(Boolean).join(': ');
 
-/** GET /system/migrations, kept for the version section and the install hold. A refusal (not an administrator) is null. */
+/** person-adopt's kept plan run: whose its record is (finish-update.mjs finishUpdateAdopted). */
+async function readAdopted(): Promise<Json> {
+  return finishUpdateAdopted((await api('/system/migrations/person-adopt').catch(() => null))?.report);
+}
+
+/**
+ * GET /system/migrations, kept for the version section and the install hold. A refusal (not an administrator) is null.
+ * With only phase 3's steps left, whose agent they are is read once too, for the version section's line.
+ */
 export async function readMigrations(): Promise<Json[] | null> {
   try {
     const answer = await api('/system/migrations');
@@ -123,6 +137,9 @@ export async function readMigrations(): Promise<Json[] | null> {
     if (e?.status === 403 || e?.status === 404) {
       finishRun.migrations = null;
     }
+  }
+  if (!finishRun.adopted && finishRun.migrations && finishUpdateFormFrom(finishRun.migrations, null) === 'agent') {
+    finishRun.adopted = (await readAdopted()).adopt;
   }
 
   return finishRun.migrations;
@@ -146,7 +163,7 @@ export function openFinish({
   if (finishRun.busy) {
     return;
   }
-  finishRun.form = form === 'setup' ? 'setup' : 'needed';
+  finishRun.form = form === 'setup' || form === 'agent' ? form : 'needed';
   if (undo) {
     finishRun.state = 'undo';
 
@@ -192,9 +209,10 @@ export async function planFinish(changed = false): Promise<void> {
     const list = await readMigrations() || first;
     const left = finishUpdatePending(list);
 
-    finishRun.form = finishUpdateFormFrom(list, me) as 'needed' | 'setup';
-    // Counted in the whole Finish (design review R5-S1): carried on after a stop at step 4, the sheet runs "Step 4 of 5".
-    const whole = finishUpdateWhole(list, FINISH_PHASE2);
+    finishRun.form = finishUpdateFormFrom(list, me) as 'needed' | 'setup' | 'agent';
+    // Counted in the whole Finish (design review R5-S1): carried on after a stop at step 4, the sheet runs "Step 4 of 5";
+    // phase 3's form counts its own two steps.
+    const whole = finishUpdateWhole(list, finishUpdateOwnSteps(list, finishRun.form));
 
     finishRun.steps = left.map((e: Json) => ({
       name: e.name, label: String(e.label || e.name), hash: String(plans[e.name]?.hash || e.planned?.hash || ''), at: whole.indexOf(e.name) + 1,
@@ -202,10 +220,11 @@ export async function planFinish(changed = false): Promise<void> {
     finishRun.total = whole.length;
     finishRun.done = 0;
     finishRun.failedAt = 0;
-    finishRun.tiles = finishUpdateTiles(list) as Record<string, number>;
+    // Phase 3's form moves no tile kind: person-adopt's old count would be read as this step's.
+    finishRun.tiles = finishRun.form === 'agent' ? {} : finishUpdateTiles(list) as Record<string, number>;
     // Carried on after a stop, person-adopt is applied and not planned again: the sheet still names whose the work
-    // becomes, the person its record is for (design review R4-M4).
-    finishRun.choice = plans['person-adopt'] ? finishUpdateChoice(plans['person-adopt'].report) : finishUpdateAdopted((await api('/system/migrations/person-adopt').catch(() => null))?.report);
+    // becomes, the person its record is for (design review R4-M4), as phase 3's form names whose agent it is.
+    finishRun.choice = plans['person-adopt'] ? finishUpdateChoice(plans['person-adopt'].report) : await readAdopted();
     finishRun.picked = finishRun.choice.picked;
     finishRun.changed = changed;
     finishRun.state = !left.length ? 'someone-finished' : finishRun.choice.candidates.length ? 'choose' : 'planned';
@@ -372,9 +391,11 @@ async function finished(): Promise<void> {
 }
 
 /**
- * Undo (R1): restore what phase 2's steps applied, last first (design 2.1). Each step is asked for exactly what its
- * runner says is restorable (finish-update.mjs's `finishUpdateUndoAsk`), so a step that stopped partway is undone, one
- * applied before a later plan of it is still put back, and a restore that failed is asked again by Try again.
+ * Undo (R1): restore what the update's steps applied, last first (design 2.1): phase 3's two where the registry has
+ * them, never person-adopt then (decision 14), else phase 2's (finish-update.mjs finishUpdateUndoSteps). Each step is
+ * asked for exactly what its runner says is restorable (finish-update.mjs's `finishUpdateUndoAsk`), so a step that
+ * stopped partway is undone, one applied before a later plan of it is still put back, and a restore that failed is
+ * asked again by Try again.
  */
 export async function pressUndo(): Promise<void> {
   if (finishRun.busy || finishRun.preview) {
@@ -384,7 +405,9 @@ export async function pressUndo(): Promise<void> {
   finishRun.state = 'undoing';
   finishRun.reason = '';
   try {
-    for (const name of [...FINISH_PHASE2].reverse()) {
+    const steps = finishUpdateUndoSteps(await readMigrations() || finishRun.migrations);
+
+    for (const name of [...steps].reverse()) {
       let entry = await api(`/system/migrations/${ name }`).catch((e: Json) => (e?.status === 404 ? null : Promise.reject(e)));
 
       if (entry?.running) {

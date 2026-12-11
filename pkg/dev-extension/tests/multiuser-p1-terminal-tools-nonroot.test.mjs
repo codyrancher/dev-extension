@@ -67,6 +67,7 @@ test('the image has what have_tools looks for: tmux in its packages, kubectl at 
 
   assert.ok(WORKSPACE_IMAGE_PACKAGES.includes('tmux'));
   assert.equal(path.dirname(WORKSPACE_IMAGE_KUBECTL.path), '/usr/local/bin', 'on every PATH a pod has');
-  assert.match(tools, /have_tools\(\) \{\n\s+command -v tmux >\/dev\/null 2>&1 &&\n\s+\{ \[ "\$\{TOOLS_NO_CLAUDE:-0\}" = 1 \] \|\| have_claude; \} &&\n\s+command -v kubectl >\/dev\/null 2>&1\n\}/,
+  // Multi-user P3.2 added the shared copy (TOOLS_SHARED) beside TOOLS_NO_CLAUDE: either means claude is not installed here.
+  assert.match(tools, /have_tools\(\) \{\n\s+command -v tmux >\/dev\/null 2>&1 &&\n\s+\{ \[ "\$\{TOOLS_NO_CLAUDE:-0\}" = 1 \] \|\| \[ -n "\$\{TOOLS_SHARED:-\}" \] \|\| have_claude; \} &&\n\s+command -v kubectl >\/dev\/null 2>&1\n\}/,
     'have_tools still asks for exactly tmux and kubectl when claude is not wanted');
 });

@@ -202,7 +202,8 @@ test('dev-api\'s ClusterRole: get, list, create and delete on ClusterRoleBinding
   assert.ok(rules.every((r) => !r.apiGroups.includes('*') && !r.resources.includes('*')));
   assert.ok(!rules.some((r) => r.resources.includes('clusterroles')), 'it makes no ClusterRole: that is a page installer\'s to make');
   // Since phase 2's Finish on N=14 it makes a person's two reader Roles (tests/multiuser-p2-dev-api-rbac.test.mjs).
-  assert.deepEqual(rules.filter((r) => r.resources.includes('roles')).map((r) => r.resourceNames || []), [[], ['person-reader', 'workspace-token-reader']]);
+  // And since phase 3's P3.8, the person pod's Role and the exec Role, by name.
+  assert.deepEqual(rules.filter((r) => r.resources.includes('roles')).map((r) => r.resourceNames || []), [[], ['person-reader', 'workspace-token-reader'], ['agent', 'dev-agent-exec']]);
 });
 
 test('the grants migration plans, applies and restores as dev-api: no call refused, and each restore passes the escalation check', async() => {

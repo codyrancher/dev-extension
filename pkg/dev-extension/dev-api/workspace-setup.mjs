@@ -25,6 +25,7 @@
 import {
   identityAsked, identityIs, identityLeasedName, identitySameRepo, identityHash,
 } from '../workspace-identity.mjs';
+import { privateWorkspaceAsked } from './private-workspaces.mjs';
 
 /** The steps of a setup, in order. A record is on the first one it has not finished. */
 export const SETUP_STEPS = ['bundle', 'namespace', 'pod', 'prepare', 'conversation', 'delivered'];
@@ -140,6 +141,11 @@ export function setupRequest(body) {
   }
   if (name.length > 40 || !WORKSPACE_NAME.test(name)) {
     throw setupBad(`"${ name.slice(0, 60) }" is not a workspace name: lowercase letters, digits and dashes, 40 at most, starting and ending with a letter or digit.`);
+  }
+  // A workspace's namespace is `dev-<name>`, and each person's own is `dev-u-<id>` (multi-user phase 3, decision 10):
+  // a workspace `u-<id>` would be put in theirs.
+  if (name.startsWith('u-')) {
+    throw setupBad(`"${ name }" starts with "u-", which is kept for people's own namespaces. Choose another name.`);
   }
   const repo = String(b.repo || '').trim();
 
@@ -313,6 +319,7 @@ function launchAsked(b) {
  * page's buttons give one - a title, where it was started, context the agent is given quietly, a
  * first message - and, when asked, starts its pane (`start`), the workspace prepared first
  * (`prepare`). `by` is who started a drawer conversation, which decides whether the drawer lists it.
+ * `private` is one of the caller's private workspaces (multi-user phase 3), only when one is named.
  */
 export function conversationRequest(body) {
   const b = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -332,8 +339,11 @@ export function conversationRequest(body) {
     throw setupBad('"by" is "panel" or "api".');
   }
 
+  const own = privateWorkspaceAsked(b);
+
   return {
     workspace,
+    ...(own ? { private: own } : {}),
     title:   conversationText(b, 'title', CONVERSATION_TITLE_MAX).replace(/\s+/g, ' ').trim(),
     from:    b.from && (typeof b.from === 'string' || typeof b.from === 'object') ? b.from : '',
     context: conversationText(b, 'context'),

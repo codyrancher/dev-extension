@@ -26,7 +26,7 @@
 // agent loses its credential when the token expires - which is the intended end of it, not a
 // bug to work around.
 import { AGENT_NS, AGENT_BASE, AGENT_OBJECT } from './pod';
-import { devFetch, meNow, readMe } from './api';
+import { DEV_API, devFetch, meNow, readMe } from './api';
 import { meRecordAgentOwn } from './me-record.mjs';
 import { notePageWrite } from './page-calls';
 import { uiAggKubePath, uiAggKubeWriteOr } from './ui-aggregator-write.mjs';
@@ -170,12 +170,24 @@ function secretBody(minted: MintedToken): Record<string, unknown> {
 /**
  * Put the credential where the pod will find it, replacing whatever was there.
  *
- * Since C4b through ui-aggregator-api, as the person: `agentcredentials/agent-credential`, which the
- * aggregator writes whole into the one Secret the pod reads (made when it is not there), from the three
- * values and nothing else. Through Steve as before (writeSecretViaSteve) only while the aggregator is
- * not there to ask; a 403 is shown.
+ * Since multi-user phase 3 (P3.5, S23) dev-api's PUT /me/agent-credential: it writes the place GET /me/agent names
+ * for the proven caller only, refuses a `user` that is not theirs, and answers no token. Any failure but a 404 or 405
+ * is shown. Those two are a dev-api without the route, for which the road before is the right one, and R2 deletes it:
+ * through ui-aggregator-api as the person (`agentcredentials/agent-credential`, written whole into the one Secret the
+ * pod reads), or through Steve (writeSecretViaSteve) while the aggregator is not there to ask.
  */
 async function writeSecret(minted: MintedToken): Promise<void> {
+  try {
+    await devFetch(`${ DEV_API }/me/agent-credential`, {
+      method: 'PUT', body: JSON.stringify({ spec: { token: minted.token, user: minted.userId, tokenId: minted.id } }),
+    });
+
+    return;
+  } catch (e: any) {
+    if (e?.status !== 404 && e?.status !== 405) {
+      throw e;
+    }
+  }
   await uiAggKubeWriteOr({
     action:        `update ${ UI_AGG_AGENT_CREDENTIALS }`,
     name:          AGENT_CREDENTIAL_SECRET,

@@ -3,7 +3,7 @@
 // once (2026-11-27) because only the answer was cached, not the read in flight.
 //
 // Since multi-user P2.1 (I2) the answer is `local---<user id>` whichever provider the person signed in with, the
-// name dev-api and the aggregator derive too. A person who signed in with GitHub was their first principal's,
+// name dev-api derives too. A person who signed in with GitHub was their first principal's,
 // `github-user---<n>`, and their store may still be under that name until Finish copies it: personDocOwner reads it
 // there only while the canonical one is missing, and counts each use.
 import test from 'node:test';
@@ -12,9 +12,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { uiAggKubeTarget, uiAggKubeWrite } from '../ui-aggregator-api/kube-writes.mjs';
-import { uiAggKubePath } from '../ui-aggregator-write.mjs';
-import { UI_AGG_SECRET_STORES } from '../ui-aggregator-api/names.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const api = fs.readFileSync(path.join(PKG, 'api.ts'), 'utf8');
@@ -89,28 +86,12 @@ test('a failed or empty read is not kept: the next ask reads again', async() => 
   assert.equal(owner.reads.length, 2);
 });
 
-test('a person who signed in with GitHub is local---<id>, as a local user is, and the aggregator writes that store for them', async() => {
+test('a person who signed in with GitHub is local---<id>, as a local user is', async() => {
   const github = await ownerWith(() => Promise.resolve({ data: [GITHUB_USER] }));
   const local = await ownerWith(() => Promise.resolve({ data: [{ id: 'u-abc', principalIds: ['local://u-abc'] }] }));
 
   assert.equal(await github.currentOwner(), 'local---u-abc', 'not github-user---583231, the principal Rancher lists first');
   assert.equal(await local.currentOwner(), 'local---u-abc');
-
-  // Rancher forwards only the session's own provider's principals: a GitHub session arrives with the GitHub one alone,
-  // and the aggregator adds the local one from the username the apiserver authenticated.
-  const identity = { user: { username: 'u-abc', extra: { principalid: ['github_user://583231'] } } };
-  const store = (name) => uiAggKubeWrite({
-    method:      'PATCH',
-    target:      uiAggKubeTarget(uiAggKubePath(UI_AGG_SECRET_STORES, { namespace: 'dev-system', name })),
-    query:       new URLSearchParams(),
-    contentType: 'application/merge-patch+json',
-    text:        JSON.stringify({ data: { GH_TOKEN: Buffer.from('FAKE').toString('base64') } }),
-    identity,
-    asCaller:    async() => ({ status: 200, body: {} }),
-  });
-
-  assert.equal((await store('local---u-abc')).status, 200);
-  assert.equal((await store('local---u-other')).status, 403, 'and nobody else\'s');
 });
 
 test('a store kept under the name from before phase 2 is used only while the canonical one is missing, and each use is counted', async() => {
@@ -157,7 +138,7 @@ test('the store is read only where Finish moved it; a save on a dev-api without 
   // Since R2 (P2.15) there is no place but the moved one: before Finish the read answers 409 (multiuser-p2-page).
   assert.match(body('export async function personDocPlace('), /if \(!namespace\) \{\n\s+throw notMovedYet\(\);\n\s+\}/);
   assert.doesNotMatch(api, /secretStoreName/);
-  assert.match(body('export async function saveSecrets('), /const owner = await personDocOwner\('secrets', 'dev-secrets-'\);/);
+  assert.match(body('export async function saveSecrets('), /\n {2}await saveSecretsViaSteve\(changes\);\n/);
   assert.match(body('async function saveSecretsViaSteve('), /const owner = await personDocOwner\('secrets', 'dev-secrets-'\);\n {2}const name = `dev-secrets-\$\{ owner \}`;/);
   assert.match(body('async function saveSecretsViaSteve('), /\[SECRET_OWNER_LABEL\]: owner \}/);
   assert.doesNotMatch(api, /principalIds\?\.\[0\] \|\|/, 'the first principal never names the owner again');

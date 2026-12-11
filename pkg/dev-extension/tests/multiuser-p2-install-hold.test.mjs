@@ -134,7 +134,7 @@ async function tabOf(cluster, source = read('release-install.ts')) {
   const later = [];
 
   fs.mkdirSync(dir);
-  for (const file of ['release-install.mjs', 'release-pin.mjs', 'dev-log.mjs', 'finish-update.mjs']) {
+  for (const file of ['release-install.mjs', 'release-pin.mjs', 'dev-log.mjs', 'finish-update.mjs', 'go-back-agents.mjs']) {
     fs.copyFileSync(path.join(PKG, file), path.join(dir, file));
   }
   globalThis[name] = { cluster, later, probe: null };

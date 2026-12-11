@@ -503,7 +503,7 @@ test('discovery: streams is a parent with its kind and no verbs, streams/proxy s
   const byName = Object.fromEntries(list.resources.map((r) => [r.name, r]));
 
   // After C4b's writes and, since multi-user P1.7, installationvalues (multiuser-p1-values-page.test.mjs).
-  assert.deepEqual(list.resources.slice(13), [
+  assert.deepEqual(list.resources.slice(12), [
     {
       name: 'streams', singularName: 'stream', namespaced: true, kind: 'Stream', verbs: [],
     },
@@ -511,7 +511,7 @@ test('discovery: streams is a parent with its kind and no verbs, streams/proxy s
       name: 'streams/proxy', singularName: '', namespaced: true, kind: 'StreamProxyOptions', verbs: ['get'],
     },
   ]);
-  assert.equal(list.resources.length, 15);
+  assert.equal(list.resources.length, 14);
   // The garbage collector and quota need list and watch, the namespace controller delete; none here.
   for (const r of [byName.streams, byName['streams/proxy']]) {
     assert.ok(!r.verbs.some((v) => ['list', 'watch', 'delete', 'deletecollection', 'create'].includes(v)), r.name);

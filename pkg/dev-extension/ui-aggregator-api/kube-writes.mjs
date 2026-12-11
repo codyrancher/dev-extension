@@ -8,12 +8,14 @@
 //   - one resource, one verb, one kind of object behind it, in the one namespace that object lives in;
 //   - the body sent on is built here from a few named fields of the request, never passed through, and
 //     each field is checked before anything is sent;
-//   - the object's name is checked: the person's own secret store, the agent pod's one credential, a
-//     cloud credential's name, an Installation this product made (and, since multi-user P1.7, the values
-//     Secret of one that names it);
+//   - the object's name is checked: the agent pod's one credential, a cloud credential's name, an
+//     Installation this product made (and, since multi-user P1.7, the values Secret of one that names it);
 //   - of the query, only `dryRun=All` is passed on, so a dry run stays one;
 //   - every call is made through impersonate.mjs's client, so the apiserver authorizes the person a
 //     second time for the object itself, and its 403 is theirs.
+//
+// A person's secret store was one of these until multi-user P3.5. Since phase 2 the page writes it through dev-api's
+// PATCH /me/secrets, which finds the store from the proven caller, so this process no longer writes it.
 //
 // A refusal made here is never a 404 or a 503: the page takes those two as "ui-aggregator-api is not
 // there" and makes the write the old way, which would route around the refusal. And a failure the
@@ -22,19 +24,17 @@
 
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_NAMESPACE, UI_AGG_ANSWERED_BY,
-  UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_AGENT_CREDENTIALS, UI_AGG_RANCHER_CREDENTIALS, UI_AGG_INSTALLATIONS,
+  UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_AGENT_CREDENTIALS, UI_AGG_RANCHER_CREDENTIALS, UI_AGG_INSTALLATIONS,
   UI_AGG_AGENTS_NAMESPACE, UI_AGG_CLOUD_NAMESPACE, UI_AGG_INSTALLATION_VALUES, UI_AGG_VALUES_ANNOTATION, UI_AGG_VALUES_PREFIX, UI_AGG_VALUES_KEYS,
 } from './names.mjs';
 import { uiAggStatus } from './documents.mjs';
 import { uiAggFieldManager } from './workspace-scale.mjs';
-import { uiAggOwnerName } from './owner-name.mjs';
 
 /** The most of a request body read: a Secret holds at most 1 MiB, and these bodies are a part of one. */
 export const UI_AGG_KUBE_BODY_LIMIT = 1024 * 1024;
 
-/** A name the apiserver takes (RFC 1123 label), and a Secret's data key. */
+/** A name the apiserver takes (RFC 1123 label), and a base64 value. */
 const UI_AGG_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
-const UI_AGG_DATA_KEY = /^[-._a-zA-Z0-9]{1,253}$/;
 const UI_AGG_BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
 /** The Apps Plus finalizer a teardown waits under, which dev-api takes off once the Bundles are gone. */
@@ -45,53 +45,6 @@ const uiAggB64 = (text) => Buffer.from(String(text), 'utf8').toString('base64');
 const uiAggBad = (code, reason, message) => ({ status: code, body: uiAggStatus(code, reason, message) });
 const uiAggInvalid = (message) => uiAggBad(422, 'Invalid', message);
 const uiAggIsObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
-
-/**
- * A person's secret store: `PATCH secretstores/<owner>` with `{ data: { <key>: <base64> | null } }`,
- * the keys that change and null for one to clear, as a merge patch of `dev-secrets-<owner>`'s data; a
- * store that is not there yet is made with the keys that are set. Only the person whose principal names
- * the store may write it: `<owner>` must be one of their principals, named as the page names its store
- * (owner-name.mjs), so this road reaches no one else's tokens.
- *
- * Their principals are the ones the front proxy forwarded and `local://<user>`. Rancher forwards only
- * the principals of the provider the session was made with: a person who signed in with GitHub arrives
- * with `github_user://…` alone, while the page names the store after the first of the user's
- * principalIds, `local://<user>` for a local user with GitHub linked. Every Rancher user has that local
- * principal, and `<user>` is the user the apiserver authenticated, so it is the person's own.
- */
-async function uiAggSecretStore({ name, body, identity, as }) {
-  const principals = [...(identity.user.extra?.principalid || []), `local://${ identity.user.username }`];
-
-  if (!principals.some((principal) => uiAggOwnerName(principal) === name)) {
-    return uiAggBad(403, 'Forbidden', `a secret store is written only by its own person: ${ name } is not one of ${ identity.user.username }'s principals`);
-  }
-  const data = body?.data;
-
-  if (!uiAggIsObject(data) || !Object.keys(data).length) {
-    return uiAggInvalid('data: the keys that change, each a base64 value or null to clear it');
-  }
-  for (const [key, value] of Object.entries(data)) {
-    if (!UI_AGG_DATA_KEY.test(key) || (value !== null && (typeof value !== 'string' || !UI_AGG_BASE64.test(value)))) {
-      return uiAggInvalid(`data.${ key }: a key of letters, digits, '-', '_' and '.', with a base64 value or null`);
-    }
-  }
-  const at = uiAggSecrets(UI_AGG_NAMESPACE);
-  const metadata = { namespace: UI_AGG_NAMESPACE, name: `dev-secrets-${ name }`, labels: { 'dev.rancher.io/kind': 'secrets', 'dev.rancher.io/owner': name } };
-  const merge = () => as({
-    method: 'PATCH', path: `${ at }/${ metadata.name }`, merge: true, body: { metadata: { labels: metadata.labels }, data }, note: `${ Object.keys(data).length } keys`,
-  });
-  let answer = await merge();
-
-  if (answer.status === 404) {
-    answer = await as({
-      method: 'POST', path: at, body: { apiVersion: 'v1', kind: 'Secret', type: 'Opaque', metadata, data: Object.fromEntries(Object.entries(data).filter(([, value]) => value !== null)) }, note: 'create',
-    });
-    // Another tab made it between the two: merge into theirs, as the first call would have.
-    answer = answer.status === 409 ? await merge() : answer;
-  }
-
-  return answer;
-}
 
 /**
  * Whether a cloud credential is copied into the Rancher instances made from now on:
@@ -119,8 +72,13 @@ function uiAggPropagate({ name, body, as }) {
  * `{ spec: { token, user, tokenId } }`, written whole into the one Secret the pod reads, replacing what
  * was there (the later tab's token is the right one; the other is revoked by the page) or made when it
  * is not. The token is never logged.
+ *
+ * Since multi-user phase 3 the page writes it through dev-api's PUT /me/agent-credential; this stays in R1 for a
+ * tab from before R1 and goes in R2. S23: only the caller's own token, `user` the user the apiserver authenticated.
  */
-async function uiAggAgentCredential({ name, body, as }) {
+async function uiAggAgentCredential({
+  name, body, identity, as,
+}) {
   const { token, user = '', tokenId = '' } = body?.spec || {};
 
   if (name !== 'agent-credential') {
@@ -128,6 +86,9 @@ async function uiAggAgentCredential({ name, body, as }) {
   }
   if (typeof token !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(token) || ![user, tokenId].every((v) => typeof v === 'string' && /^[\w:.@-]{0,128}$/.test(v))) {
     return uiAggInvalid('spec: token (printable, at most 512), user and tokenId (names, at most 128)');
+  }
+  if (user !== identity.user.username) {
+    return uiAggBad(403, 'Forbidden', `an agent credential is written only as its own user: ${ user || 'none' } is not ${ identity.user.username }`);
   }
   // Whichever tab writes last is the one that should win.
   return uiAggPutSecret(as, UI_AGG_AGENTS_NAMESPACE, {
@@ -262,7 +223,6 @@ async function uiAggInstallationValues({ name, body, as }) {
 
 /** Each resource: where it lives ('' is cluster-scoped), its one method, its kind, and what it does. */
 const UI_AGG_KUBE_WRITES = {
-  [UI_AGG_SECRET_STORES]:                                    { namespace: UI_AGG_NAMESPACE, method: 'PATCH', kind: 'SecretStore', make: uiAggSecretStore },
   [`${ UI_AGG_CLOUD_CREDENTIALS }/${ UI_AGG_PROPAGATE }`]:   { namespace: UI_AGG_CLOUD_NAMESPACE, method: 'PATCH', kind: 'CloudCredentialPropagation', make: uiAggPropagate },
   [UI_AGG_AGENT_CREDENTIALS]:                                { namespace: UI_AGG_AGENTS_NAMESPACE, method: 'PUT', kind: 'AgentCredential', make: uiAggAgentCredential },
   [UI_AGG_RANCHER_CREDENTIALS]:                              { namespace: UI_AGG_AGENTS_NAMESPACE, method: 'POST', kind: 'RancherCredential', make: uiAggRancherCredential },

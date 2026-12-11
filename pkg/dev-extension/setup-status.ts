@@ -20,7 +20,7 @@ import { installState } from './install-state';
 import {
   setSecretKeys, secretValue, currentOwner, devFetch, DEV_API, meNow, readMe,
 } from './api';
-import { meRecordAgentOwn } from './me-record.mjs';
+import { meRecordAgentOwn, meRecordAdopted } from './me-record.mjs';
 import { readPrefs, onPrefs, patchPrefs } from './prefs';
 import { watch as watchApi } from './events';
 import { setupStatusOf, setupCredentialMissing } from './setup-status.mjs';
@@ -83,6 +83,11 @@ export interface SetupStatus {
    * dev-api from before phase 2), null until GET /me answers. What exists only for an agent is drawn only when true.
    */
   agentOwn: boolean | null;
+  /**
+   * That agent is the adopted one, `dev-agents/agent` (multi-user phase 3, decision 12): the shared browser's GitHub
+   * session and the VPN are shown only when true, until phase 4. Null until GET /me answers.
+   */
+  adopted: boolean | null;
   /** The person's record is finished: GET /me answered a record without `finish`. */
   finished: boolean;
 }
@@ -103,7 +108,7 @@ const sources = reactive<{
 
 const listeners = new Set<(s: SetupStatus) => void>();
 let started = false;
-let current: SetupStatus = withStarts(setupStatusOf({ install: installState, agentOwn: null }));
+let current: SetupStatus = withStarts(setupStatusOf({ install: installState, agentOwn: null, adopted: null }));
 let lastRead = 0;
 let reading: Promise<void> | null = null;
 
@@ -151,6 +156,7 @@ function recompute(): void {
     read:       sources.read,
     me:         meNow.record,
     agentOwn:   meRecordAgentOwn(meNow.record, meNow.known),
+    adopted:    meRecordAdopted(meNow.record, meNow.known),
   }));
   for (const listener of [...listeners]) {
     try {

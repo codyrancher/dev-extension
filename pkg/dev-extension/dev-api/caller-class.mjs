@@ -11,7 +11,11 @@
 //   - agent: the address belongs to exactly one pod, and that pod is the agent Deployment's, running, in its
 //     namespace, not on the host's network. Since phase 2 (P2.7) it acts as the person whose record names it, with
 //     that person's names, and it is an administrator only when they are: their own SubjectAccessReview, no longer
-//     `true`. With no record naming it, it acts for nobody.
+//     `true`. With no record naming it, it acts for nobody. Since phase 3 (P3.2, 2.2) a person's own pod is one too:
+//     the one running pod in `dev-u-<id>` labeled `app=agent` and `dev.rancher.io/kind=agent-pod`, made by the
+//     ReplicaSet of the Deployment `agent` (person-pod.mjs), which acts as the person `<id>` while their record is
+//     active and names no other pod. Any other pod in a `dev-u-` namespace is unproven, never a workspace: a workspace
+//     named `u-<id>` is refused at create (decision 10), so the rule below never reads that namespace as one.
 //   - workspace: the address belongs to exactly one pod in `dev-<ws>`, not on the host's network, and the
 //     Installation `<ws>` exists for exactly that namespace (the rule ext-api's credential service places a
 //     workspace by). It is not a person: anyone with a shell in the pod is this caller, so it acts as nobody, and a
@@ -43,7 +47,7 @@
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with `callerClass` or
 // `CALLER_CLASS_`. Every read of the apiserver is handed in.
 import { secretStoreOwnerName } from '../secret-stores.mjs';
-import { personIdCanonical } from '../person-id.mjs';
+import { personIdCanonical, personIdValid, PERSON_ID_NAMESPACE_PREFIX } from '../person-id.mjs';
 
 /** How long a pod that placed (agent or workspace) is believed by its address. */
 export const CALLER_CLASS_PLACED_MS = 15_000;
@@ -122,6 +126,9 @@ export function callerClassPlace(pods, {
   if (namespace === agentNamespace) {
     return pod.metadata?.labels?.app === agentApp && pod.status?.phase === 'Running' ? { ...seen, class: 'agent', why: '' } : unproven(`not the agent pod in ${ namespace }`);
   }
+  if (namespace.startsWith(PERSON_ID_NAMESPACE_PREFIX)) {
+    return callerClassPersonPod(pod, namespace.slice(PERSON_ID_NAMESPACE_PREFIX.length), { agentApp, seen, unproven });
+  }
   const workspace = /^dev-(.+)$/.exec(namespace)?.[1] || '';
 
   if (!workspace || tool || /^dev-preview-/.test(namespace) || instance?.spec?.app === previewApp) {
@@ -142,11 +149,37 @@ export function callerClassPlace(pods, {
 }
 
 /**
+ * A pod in a person's namespace `dev-u-<id>` (phase 3, 2.2): the agent for `<id>` when it is their pod, made as
+ * person-pod.mjs makes it, and unproven otherwise. Its controller is the Deployment's ReplicaSet, which the Deployment
+ * names `agent-<pod-template-hash>`, and the pod carries that hash.
+ */
+function callerClassPersonPod(pod, userId, { agentApp, seen, unproven }) {
+  const labels = pod.metadata?.labels || {};
+  const owner = (pod.metadata?.ownerReferences || []).find((o) => o?.controller === true);
+  const hash = String(labels['pod-template-hash'] || '');
+
+  if (!personIdValid(userId)) {
+    return unproven(`dev-u-${ userId } is not a person's namespace`);
+  }
+  if (labels.app !== agentApp || labels['dev.rancher.io/kind'] !== 'agent-pod') {
+    return unproven(`not the agent pod in dev-u-${ userId }`);
+  }
+  if (owner?.kind !== 'ReplicaSet' || !hash || owner.name !== `${ agentApp }-${ hash }`) {
+    return unproven(`not made by the Deployment ${ agentApp } in dev-u-${ userId }`);
+  }
+  if (pod.status?.phase !== 'Running') {
+    return unproven(`the agent pod in dev-u-${ userId } is not running`);
+  }
+
+  return { ...seen, class: 'agent', why: '', userId };
+}
+
+/**
  * The classifier. Handed in: `pods(ip)` (the pods whose status.podIP is the address), `instance(name)` (an
  * Installation or null), `tool(namespace)` (whether it is a tool's), `gone(placement)` (true once the informer's
  * copy no longer holds that pod, undefined when it cannot say), `peer(ip)` (a dev-api pod's address), `users()`
- * (management.cattle.io users), `review(spec)` (a SubjectAccessReview's status), `agentPerson()` (the record that names
- * the agent pod, or null), `finish()` (what is unfinished before Finish: 'needed', 'setup', or '' once every migration R2
+ * (management.cattle.io users), `review(spec)` (a SubjectAccessReview's status), `agentPerson(placement)` (the record that names
+ * the agent pod, or for a person's own pod (`placement.userId`) that person's active record; null for none), `finish()` (what is unfinished before Finish: 'needed', 'setup', or '' once every migration R2
  * needs is applied, or when that cannot be told) and `verify({ proof, workspace, owner })` (a workspace command's proof: its
  * claims, or a throw saying why not).
  */
@@ -196,7 +229,7 @@ export function callerClassFor({
     }
     const first = (found || []).find(callerClassLive);
     const namespace = String(first?.metadata?.namespace || '');
-    const workspace = namespace === agentNamespace ? '' : /^dev-(.+)$/.exec(namespace)?.[1] || '';
+    const workspace = namespace === agentNamespace || namespace.startsWith(PERSON_ID_NAMESPACE_PREFIX) ? '' : /^dev-(.+)$/.exec(namespace)?.[1] || '';
     const named = workspace ? await Promise.resolve(instance(workspace)).catch(() => null) : null;
     const placement = callerClassPlace(found, {
       instance: named || null, tool: !!(namespace && tool(namespace)), agentNamespace, agentApp, previewApp,
@@ -278,21 +311,26 @@ export function callerClassFor({
   /**
    * The agent pod's caller (P2.7): the person its record names, under every name they go by (callerClassNames, from
    * their Rancher user's principals), an administrator by their own review. A record whose owner names no Rancher
-   * user keeps its names and is no administrator. With no record it is nobody's, and `finish` says why.
+   * user keeps its names and is no administrator. With no record it is nobody's, and `finish` says why. A person's own
+   * pod (phase 3) is the same for the record of its namespace's person.
    */
   async function agentCaller(placement) {
     let record;
 
     try {
-      record = await agentPerson();
+      record = await agentPerson(placement);
     } catch (e) {
       return {
         ...placement, names: [], admin: null, person: '', why: `the person records could not be read: ${ String(e?.message || e).slice(0, 120) }`,
       };
     }
+    // A person's own pod is theirs alone: a record for anyone else is no record (2.2).
+    if (placement.userId && String(record?.userId || '') !== placement.userId) {
+      record = null;
+    }
     if (!record?.owner) {
       return {
-        ...placement, names: [], admin: false, person: '', why: 'no person record names the agent pod', finish: '', ...(await unfinished()),
+        ...placement, names: [], admin: false, person: '', why: placement.userId ? `no active person record for ${ placement.userId }` : 'no person record names the agent pod', finish: '', ...(await unfinished()),
       };
     }
     const owner = String(record.owner);

@@ -1586,14 +1586,52 @@ async function readyStamp(workspace) {
   return stamp;
 }
 
+/**
+ * The login sync's lock (seed/claude-credentials.mjs): `{ pid, version, alive }`, or null with no lock. Version 0 is
+ * phase 2's daemon, which keeps pushing to the old place; dev-api counts one alive as `oldSyncDaemon` (plan 2.6).
+ */
+function loginSync() {
+  try {
+    const [pid = 0, version = 0] = fs.readFileSync(`${ AGENT_ROOT }/.login-sync.lock`, 'utf8').trim().split(/\s+/).map((n) => Number(n) || 0);
+    let alive = false;
+
+    try {
+      alive = pid > 0 && process.kill(pid, 0);
+    } catch (e) {
+      alive = e?.code === 'EPERM';
+    }
+
+    return { pid, version, alive };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The workspace panes R1 let keep the apiserver's address (seed/shell.sh, plan 2.4), `[{ pane, workspace }]`, for
+ * dev-api's `borrowed.paneAddress`. Only a pane whose record is still there (`.panes/<pane>`, gone when its
+ * conversation ends), so an ended one is not counted for ever.
+ */
+function panesAddress() {
+  try {
+    return fs.readFileSync(`${ AGENT_ROOT }/.panes-address`, 'utf8').split('\n').map((line) => line.trim().split(/\s+/))
+      .filter(([pane]) => /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(pane || '') && fs.existsSync(`${ AGENT_ROOT }/.panes/${ pane }`))
+      .map(([pane, workspace = '']) => ({ pane, workspace }));
+  } catch {
+    return [];
+  }
+}
+
 const ROUTES = [
   ['/healthz', async() => ({
-    version: VERSION,
-    ok:      true,
-    pid:     process.pid,
-    uptime:  Date.now() - startedAt,
-    host:    os.hostname(),
-    reads:   [...cache.keys()],
+    version:      VERSION,
+    ok:           true,
+    pid:          process.pid,
+    uptime:       Date.now() - startedAt,
+    host:         os.hostname(),
+    reads:        [...cache.keys()],
+    loginSync:    loginSync(),
+    panesAddress: panesAddress(),
   })],
   // Which seed this process loaded and which is mounted now. A new path, so a process from before
   // it answers 404 and dev-api's supervisor replaces it: how the one stranded on 2026-11-15 was.
@@ -1994,7 +2032,8 @@ const ROUTES = [
  */
 
 /** A conversation's id, as conversation-id.mjs and dev-api spell it; the only id a write takes. */
-const CONVERSATION = /^(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/;
+// `h-` is a private workspace's (multi-user phase 3, conversation-id.mjs).
+const CONVERSATION = /^(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/;
 /** A workspace's name and where a conversation was started from, as sessions.sh checks them. */
 const PROJECT = /^[a-z0-9]([a-z0-9-]{0,118}[a-z0-9])?$/;
 const LOCATION = /^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$/;
@@ -2145,6 +2184,8 @@ const WRITES = [
   ['/conversations/new', async(input) => {
     const { out, refusal } = fields(input, {
       workspace: { pattern: PROJECT, max: 120, required: false },
+      // A private workspace's (multi-user phase 3): its id is `h-<name>-<n>`, asked of sessions.sh as `private:<name>`.
+      private:   { pattern: PROJECT, max: 40, required: false },
       location:  { pattern: LOCATION, max: 48, required: false },
       title:     { required: false },
     });
@@ -2152,7 +2193,10 @@ const WRITES = [
     if (refusal) {
       return refusal;
     }
-    const made = await runWrite(['new', out.workspace, out.location]);
+    if (out.workspace && out.private) {
+      return { status: 400, error: 'A conversation is a workspace\'s or a private workspace\'s, not both.' };
+    }
+    const made = await runWrite(['new', out.private ? `private:${ out.private }` : out.workspace, out.location]);
 
     if (made.status !== 200) {
       return made;
@@ -2250,13 +2294,14 @@ const WRITES = [
       return { status: 500, error: 'This pod cannot fork a conversation: pane-fork.mjs is not in its seed.' };
     }
     const project = lib.conversationProject(out.source);
+    const own = privateWorkdir(lib, out.source);
 
-    if (out.id === out.source || lib.conversationProject(out.id) !== project) {
+    if (out.id === out.source || lib.conversationProject(out.id) !== project || privateWorkdir(lib, out.id) !== own) {
       return { status: 400, error: 'A fork is another conversation in the same place as the one it forks.' };
     }
     // The directory claude keeps a conversation's transcripts in is named for the pane's working
     // directory as the pane sees it, which is these paths whatever this process is pointed at.
-    const workdir = project ? `/workspaces/${ project }/dashboard` : '/workspace/conversations';
+    const workdir = project ? `/workspaces/${ project }/dashboard` : own || '/workspace/conversations';
     const agy = (out.cli || conversationFold.list?.conversations.find((c) => c.id === out.source)?.cli) === 'agy';
     const script = lib.forkScript({
       sessions:   SESSIONS_DIR,
@@ -2307,7 +2352,17 @@ const WRITES = [
 async function paneForks() {
   const [fork, ids] = await Promise.all([seedImport('pane-fork.mjs', '/conversations/fork is not served'), seedImport('conversation-id.mjs')]);
 
-  return fork && ids ? { forkScript: fork.forkScript, conversationProject: ids.conversationProject } : null;
+  return fork && ids ? { forkScript: fork.forkScript, conversationProject: ids.conversationProject, conversationPrivate: ids.conversationPrivate } : null;
+}
+
+/**
+ * A private workspace's conversation's directory as its pane sees it, `/workspace/<name>/work`, or '' for any other id
+ * (multi-user phase 3, plan 2.9). Its tree is in this pod's home and has no pod of its own, so its pane has no tunnel.
+ */
+function privateWorkdir(ids, id) {
+  const name = ids?.conversationPrivate?.(id) || '';
+
+  return name ? `/workspace/${ name }/work` : '';
 }
 
 /* ── A conversation's pane ──────────────────────────────────────────────────────────────────
@@ -2363,9 +2418,11 @@ function seedModule(name) {
 
 /** A conversation's working directory as this process reaches it: its workspace's checkout, or the drawer's shared one. */
 async function paneWorkdir(id) {
-  const project = (await seedModule('conversation-id.mjs'))?.conversationProject(id) ?? null;
+  const ids = await seedModule('conversation-id.mjs');
+  const project = ids?.conversationProject(id) ?? null;
+  const own = ids?.conversationPrivate?.(id) || '';
 
-  return project === null ? '' : project ? `${ WORKSPACES }/${ project }/dashboard` : `${ AGENT_ROOT }/conversations`;
+  return project === null ? '' : project ? `${ WORKSPACES }/${ project }/dashboard` : `${ AGENT_ROOT }/${ own ? `${ own }/work` : 'conversations' }`;
 }
 
 /**
@@ -2443,7 +2500,7 @@ async function paneStart(input) {
     // The pane's own places, which is what shell.sh is given and records, whatever this process is pointed at.
     const where = project
       ? [`/workspaces/${ project }/dashboard`, '/workspace/.home', 'start', `/workspaces/${ project }/bin/dev-shell`]
-      : ['/workspace/conversations', '/workspace/.home', 'start', ...(cli ? [''] : [])];
+      : [privateWorkdir(ids, id) || '/workspace/conversations', '/workspace/.home', 'start', ...(cli ? [''] : [])];
 
     return runMapped(['/bin/sh', `${ SEED }/shell.sh`, id, ...where, ...(cli ? [cli] : [])], { label: 'shell.sh start', timeoutMs: PANE_START_MS });
   }, () => ({ started: true }))(input);
@@ -3054,7 +3111,7 @@ async function terminalUpgrade(req, socket, head) {
   }));
   answered = Date.now();
   openTerminal(socket, head, {
-    id, project: ids.conversationProject(id), ...ask, binary: protocol === shared.TERMINAL_V4, frames, shared,
+    id, project: ids.conversationProject(id), own: privateWorkdir(ids, id), ...ask, binary: protocol === shared.TERMINAL_V4, frames, shared,
   });
 }
 
@@ -3078,12 +3135,12 @@ function resizeLine(data) {
  * relay prints goes out in the chunk it was read in, so typing costs one hop more than the exec did.
  */
 function openTerminal(socket, head, {
-  id, project, mode, cols, rows, binary, frames, shared,
+  id, project, own = '', mode, cols, rows, binary, frames, shared,
 }) {
   // The pane's own places, as a pane start gives them (paneStart): what shell.sh is given and records.
   const places = project
     ? [`/workspaces/${ project }/dashboard`, '/workspace/.home', mode, `/workspaces/${ project }/bin/dev-shell`]
-    : ['/workspace/conversations', '/workspace/.home', mode];
+    : [own || '/workspace/conversations', '/workspace/.home', mode];
   // The exec ran with the container's environment; this process's own settings are none of the pane's business.
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('STATE_API_')));
   const term = {

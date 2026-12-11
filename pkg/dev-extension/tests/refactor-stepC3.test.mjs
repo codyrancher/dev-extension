@@ -814,11 +814,11 @@ test('discovery is honest and static: workspaces and workspacestatuses say get a
     name: 'workspacestatuses', singularName: 'workspacestatus', namespaced: true, kind: 'WorkspaceStatus', verbs: ['get', 'list'],
   });
   // C4a's devapis and devapis/proxy after C3's (refactor-stepC4.test.mjs checks them), C4b's writes
-  // after those (refactor-stepC4b.test.mjs), multi-user P1.7's installationvalues after them
-  // (multiuser-p1-values-page.test.mjs), and C5's streams last (refactor-stepC5.test.mjs).
+  // after those (refactor-stepC4b.test.mjs; secretstores went in multi-user P3.5), multi-user P1.7's
+  // installationvalues after them (multiuser-p1-values-page.test.mjs), and C5's streams last (refactor-stepC5.test.mjs).
   assert.deepEqual(list.resources.map((r) => r.name), [
     'whoami', 'workspaces', 'workspaces/scale', 'workspacestatuses', 'devapis', 'devapis/proxy',
-    'secretstores', 'cloudcredentials', 'cloudcredentials/propagate', 'agentcredentials', 'ranchercredentials', 'installations',
+    'cloudcredentials', 'cloudcredentials/propagate', 'agentcredentials', 'ranchercredentials', 'installations',
     'installationvalues', 'streams', 'streams/proxy',
   ]);
   // The namespace controller deletes what says delete; the garbage collector watches what says delete,
@@ -1013,7 +1013,7 @@ test('dev-api asks the gate before any route, records the believed caller on the
   assert.match(server, /review: async\(token, audience\) => \(await k8s\('\/apis\/authentication\.k8s\.io\/v1\/tokenreviews', \{[\s\S]*?spec: \{ token, audiences: \[audience\] \}/);
   // Step 10 added the informer's counters after the gate's.
   // Step 10 added the informer's line, step 11 the renders, step 12 the lease and the writes passed on.
-  assert.match(server, /return \{ \.\.\.outboundCalls\.report\(minutes\), inbound: inboundCalls\.report\(minutes\), callers: callerIdentity\.report\(\)(, informer: kube\.report\(\))?(, renders: renderReport\(\))?(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))?(, reviewAliases: reviewAliasReport\(\))?(, identity: identityBackfillReport\(\))?(, guard: routeGuard\.report\(\))?(, borrowed: people\.report\(\))? \};/);
+  assert.match(server, /return \{ \.\.\.outboundCalls\.report\(minutes\), inbound: inboundCalls\.report\(minutes\), callers: callerIdentity\.report\(\)(, informer: kube\.report\(\))?(, renders: renderReport\(\))?(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))?(, reviewAliases: reviewAliasReport\(\))?(, identity: identityBackfillReport\(\))?(, guard: routeGuard\.report\(\))?(, borrowed: (people\.report\(\)|\{ \.\.\.people\.report\(\), \.\.\.agentBorrowed\.report\(\) \}, borrowedWhere: agentBorrowed\.where\(\)))? \};/);
   // The shipped bundle carries the gate, and still none of the aggregator's code.
   const shipped = devApiSource();
 

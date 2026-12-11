@@ -715,7 +715,8 @@ test('dev-api exposes it, documents it, and only the lease holder supervises', (
   assert.match(server, /holder: \(\) => auto\.holder,/);
   assert.match(server, /\['\/bin\/sh', '\/seed\/state-api\.sh', verb\]/);
   // Since A2 the conversation listing's reads are what supervise it (refactor-stepA2.test.mjs).
-  assert.match(server, /agentsApi\(fresh \? '\/conversations\/now' : '\/conversations'\)/);
+  // The adopted pod's own client since multi-user P3.4 (each person's pod is read through its own).
+  assert.match(server, /agentsApiClient\.call\(fresh \? '\/conversations\/now' : '\/conversations'\)/);
   assert.match(server, /setInterval\(listingFloor, AGENTS_LISTING_FLOOR_MS \/ 4\);/);
 });
 

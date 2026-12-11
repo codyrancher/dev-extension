@@ -12,7 +12,7 @@
 //
 // Copied flat into /seed by gen-seed.mjs with the two modules it imports, which import nothing.
 import { activityBucket } from './agent-activity.mjs';
-import { conversationProject, conversationLabel, isConversationId } from './conversation-id.mjs';
+import { conversationProject, conversationPrivate, conversationLabel, isConversationId } from './conversation-id.mjs';
 
 /** What a title may hold, as sessions.sh's title_of cuts it. */
 const TITLE_MAX = 200;
@@ -430,7 +430,8 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
     moved,
     record: {
       id:           dir.id,
-      kind:         workspace ? 'workspace' : 'drawer',
+      // A private workspace's (multi-user phase 3) has no workspace and is not the drawer's.
+      kind:         workspace ? 'workspace' : conversationPrivate(dir.id) ? 'private' : 'drawer',
       workspace,
       title:        dir.title,
       cli:          dir.cli,

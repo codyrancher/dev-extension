@@ -126,11 +126,19 @@ export function personScopeFor({
     return seen.adopted ? seen.all.filter(personScopeActive) : [];
   }
 
-  /** The person the agent pod acts for: the record naming it, once person-adopt is applied; else null. */
-  async function agent() {
+  /**
+   * The person the agent pod acts for: the record naming it, once person-adopt is applied; else null. With `userId`,
+   * the person a pod of their own acts for (phase 3, P3.2): their active record, unless it names the adopted pod,
+   * whose person has no other.
+   */
+  async function agent(userId = '') {
     const seen = await read();
 
-    return seen?.adopted ? seen.all.find((r) => personScopeActive(r) && r.agentPod === PERSON_SCOPE_AGENT_POD) || null : null;
+    if (!seen?.adopted) {
+      return null;
+    }
+
+    return seen.all.find((r) => personScopeActive(r) && (userId ? r.userId === userId && r.agentPod !== PERSON_SCOPE_AGENT_POD : r.agentPod === PERSON_SCOPE_AGENT_POD)) || null;
   }
 
   /**
@@ -161,7 +169,7 @@ export function personScopeFor({
 
   /**
    * The person a classified caller acts for (2.2; caller-class.mjs's answer): a person by their user id and names, the
-   * agent pod's person, a workspace's person (the one its proof names, else its Installation's owner), and nobody for
+   * agent pod's person (a person's own pod's, by the user id its namespace names), a workspace's person (the one its proof names, else its Installation's owner), and nobody for
    * a service or an unproven caller. A person is answered under the canonical name, whatever record matched.
    */
   async function forCaller(caller) {
@@ -178,7 +186,7 @@ export function personScopeFor({
       return found.record === false ? { ...found, userId: String(caller.username || found.userId || '') } : { ...found, names };
     }
     case 'agent':
-      return agent();
+      return agent(String(caller.userId || ''));
     case 'workspace':
       return byOwner(caller.proof?.person || caller.owner || '');
     default:

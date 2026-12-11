@@ -232,7 +232,8 @@ test('N4: an open sheet tells a sign-in that went away from one it could not loo
 test('N4: the button\'s menu always has Get a new link; Not now keeps the page; Get a new link starts over', () => {
   const sheet = read('components/AgentSignin.vue');
 
-  assert.match(sheet, /return this\.step === 'url' \? \[\{ id: 'over', label: this\.copy\.newLink \}\] : \[\];/);
+  // While the agent itself is not up (multi-user phase 3), the face is its Try again and there is no link to replace.
+  assert.match(sheet, /return this\.step === 'url' && !this\.agentLine \? \[\{ id: 'over', label: this\.copy\.newLink \}\] : \[\];/);
   assert.match(sheet, /:face-disabled="disabled && step !== 'checking'"/, 'only the face waits for a code; the caret stays live');
   assert.doesNotMatch(sheet, /:disabled="disabled && step !== 'checking'"/);
   assert.match(sheet, /return this\.step === 'url' \? signinLinkAge\(this\.ask\.at, this\.now\) : '';/);
@@ -302,8 +303,9 @@ test('N8: the Agent CLI card says whether Claude Code is signed in, with Sign in
   const out = agentSigninRow({ cli: { claude: { state: 'signed-out' } } });
 
   assert.deepEqual([out.state, out.statusText, out.tone, out.face.label], ['signed-out', 'Not signed in', 'attention', 'Sign in']);
-  assert.match(out.note, /^No conversation, fix or review can start until Claude Code is signed in\.$/);
-  assert.equal(agentSigninRow({ cli: { claude: { state: 'signed-out' } } }, { cli: 'agy' }).note, 'Conversations held with Claude Code cannot start until it is signed in.', 'Antigravity\'s still start');
+  // Since multi-user phase 3 the person's own (design review of phase 3, 6.2).
+  assert.match(out.note, /^None of your conversations, fixes or reviews can start until you sign in to Claude Code\.$/);
+  assert.equal(agentSigninRow({ cli: { claude: { state: 'signed-out' } } }, { cli: 'agy' }).note, 'Your Claude Code conversations can\'t start until you sign in to it.', 'Antigravity\'s still start');
   const inside = agentSigninRow({ cli: { claude: { state: 'signed-in', account: 'someone@example.com', plan: 'Max' } } });
 
   assert.deepEqual([inside.statusText, inside.tone, inside.face.label], ['Signed in', 'done', 'Open the agent']);

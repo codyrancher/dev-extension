@@ -178,8 +178,8 @@ test('the plan\'s first line says who keeps their own once a person is named: ev
   assert.equal(line(finishUpdateSheet({ ...mixed, choice: { ...mixed.choice, others: 1, otherIds: ['u-alex'] }, picked: 'u-alex' })), `${ FIRST } Everything here today becomes Alex Chen's.`);
   assert.equal(line(finishUpdateSheet({ ...mixed, picked: 'u-dana' })), `${ FIRST } The 4 other people who used Workbench here keep their own work. Everything else here becomes yours.`, 'a pick not among them leaves the count');
 
-  // The setup form names no other people, as before.
-  assert.equal(line(finishUpdateSheet({ ...finishUpdatePreview('setup-planned'), choice: { ...finishUpdatePreview('setup-planned').choice, others: 3 } })), 'It acts as you, with your access, until each person has an agent of their own.');
+  // The setup form names no other people, as before (in phase 3's words, its design review 6.4).
+  assert.equal(line(finishUpdateSheet({ ...finishUpdatePreview('setup-planned'), choice: { ...finishUpdatePreview('setup-planned').choice, others: 3 } })), 'It acts as you, with your access. Everyone else gets an agent of their own when they first use one.');
 
   // The previews draw both forms for a capture: `planned-alone` and `planned-one`, from the same fixtures.
   assert.equal(line(finishUpdateSheet(finishUpdatePreview('planned-alone'))), `${ FIRST } Everything here today becomes yours.`);
@@ -224,7 +224,8 @@ test('a Finish carried on after a stop counts the whole Finish: "Step 4 of 5", t
   assert.deepEqual(finishUpdateWhole(list, PHASE2), ['tree-relink', ...PHASE2]);
   assert.deepEqual(finishUpdateWhole(list.map((e) => ({ ...e, applied: true })), PHASE2), PHASE2, 'all applied: still the whole');
   assert.deepEqual(finishUpdateWhole(null, PHASE2), []);
-  assert.deepEqual(Object.keys(FINISH_UPDATE_PREVIEW_VARIANTS), ['planned-alone', 'planned-one', 'running-carried']);
+  // Phase 3 adds its form's (multiuser-p3-finish.test.mjs).
+  assert.deepEqual(Object.keys(FINISH_UPDATE_PREVIEW_VARIANTS), ['planned-alone', 'planned-one', 'running-carried', 'agent-planned-for']);
 });
 
 test('the setup form says design review R3-B1\'s words: no tiles, no other people, no progress bar and no Undo', () => {
@@ -233,13 +234,14 @@ test('the setup form says design review R3-B1\'s words: no tiles, no other peopl
 
   assert.equal(by.planned.title, 'Finish setting up');
   assert.equal(by.planned.face.label, 'Finish setting up');
-  assert.match(words('planned'), /This step says whose the agent on this Rancher is\.\nIt acts as you, with your access, until each person has an agent of their own\./);
+  // Phase 3's words (its design review 6.4): each person gets an agent of their own.
+  assert.match(words('planned'), /This step says whose the agent Workbench set up is\.\nIt acts as you, with your access\. Everyone else gets an agent of their own when they first use one\./);
   const chooser = by.choose.blocks.find((b) => b.kind === 'chooser');
 
   assert.equal(chooser.label, 'Whose is the agent here?');
   assert.equal(chooser.hint, 'It acts as them, with their access.');
   assert.equal(chooser.value, 'u-dana', 'the presser is preselected (decision 15)');
-  assert.match(sheetWords(finishUpdateSheet({ ...finishUpdatePreview('setup-choose'), picked: 'u-alex' })).join('\n'), /It acts as Alex Chen, with their access, until/);
+  assert.match(sheetWords(finishUpdateSheet({ ...finishUpdatePreview('setup-choose'), picked: 'u-alex' })).join('\n'), /It acts as Alex Chen, with their access\. Everyone else gets an agent of their own when they first use one\./);
   assert.match(words('running'), /Finishing setup…/);
   assert.match(words('done'), /Workbench is set up\.\nThe agent here acts as you\./);
   assert.match(words('failed'), /Setup didn't finish\.[\s\S]*Nothing was changed\. Try again\./);

@@ -20,6 +20,7 @@ import {
   agentsListingOne, agentsListingReborn,
 } from '../dev-api/agents-listing.mjs';
 import { agentsApiSupervisor, agentsApiFrames, AGENTS_API_VERSION } from '../dev-api/agents-api.mjs';
+import { serverPods, serverPodsBlock, serverPodsListing } from './server-pods-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -132,19 +133,30 @@ test('a record\'s state is taken as agents-api computed it; doubt and anything u
  * listingTick and everything it calls, out of server.mjs, against a fake agents-api and a fake
  * document. `api` answers a path or throws; the document is what `writeConversations` last wrote.
  */
-function listing({ api, pod = { metadata: { name: 'agent-abc' } }, items = {}, clock = { t: NOW } } = {}) {
+function listing({
+  api, pod = { metadata: { name: 'agent-abc' } }, items = {}, clock = { t: NOW }, people = [], own = {}, running = new Map(),
+} = {}) {
   const calls = [];
   const writes = [];
   const lines = [];
   let doc = {
     v: 1, epoch: 'e1', at: '', pod: '', items,
   };
-  const stubs = {
-    agentsApi: async(p) => {
-      calls.push(p);
+  // The adopted pod's list is read through its own client (multi-user P3.4), and each person's own pod beside it.
+  const pods = serverPods({
+    client: {
+      call: async(p) => {
+        calls.push(p);
 
-      return api(p);
+        return api(p);
+      },
     },
+    own,
+  });
+  const perPerson = serverPodsListing({ people, running });
+  const stubs = {
+    ...pods.stubs,
+    ...perPerson.stubs,
     agentPod:            async() => pod,
     conversationDoc:     async() => doc,
     // Since step 10 only the process holding the automations lease lists: this one does.
@@ -179,11 +191,11 @@ function listing({ api, pod = { metadata: { name: 'agent-abc' } }, items = {}, c
     console:             { log: (l) => lines.push(l), error: (...l) => lines.push(l.join(' ')) },
   };
   const code = [
-    line('let agentsHeld ='), line('let listingReadAt ='), line('const listingWants ='), line('let agentPodSeen ='),
+    line('let agentsHeld ='), line('let listingReadAt ='), serverPodsBlock('const listingWants ='), line('let agentPodSeen ='),
     line('let watch ='), line('let ticking ='), line('let tickingAgain ='), line('let noAgentPod ='), line('let listingDocHeld ='),
     line('const STALE_MS ='), line('const GONE_TTL_MS ='), line('const ITEM_CAP ='), line('const SETTLED ='),
     slice('listingTick'), slice('agentsOne'), slice('listingWork'), slice('listingFailed'), slice('agentPodNamed'), slice('agentsFrame'),
-    slice('foldOne'), slice('absorb'), slice('once'), slice('note'), slice('freshness'),
+    slice('foldOne'), slice('absorb'), slice('once'), slice('note'), slice('freshness'), pods.code, perPerson.code,
     'return { listingTick, agentsFrame, freshness, now: () => ({ agentsHeld, listingReadAt, watch, agentPodSeen }), noPod: () => { noAgentPod = true; } };',
   ].join('\n');
   const names = Object.keys(stubs);
@@ -212,6 +224,42 @@ test('the listing reads agents-api and folds each record into the document\'s it
   assert.equal(pod, 'agent-abc', 'the pod name, looked up once for the container');
   assert.equal(startedAt, NOW - 3600_000, 'when the container started, as agents-api said');
   assert.equal(l.now().watch.ok, true);
+});
+
+test('multi-user P3.4: a person\'s own running pod is read through its own client and folded beside the adopted pod\'s', async() => {
+  const person = { owner: 'local---u-fake1', userId: 'u-fake1', agentPod: '' };
+  const theirs = [];
+  const running = new Map([['dev-u-u-fake1', { running: true }]]);
+  const l = listing({
+    api:    async() => answer([record('agent-1', 'working')]),
+    people: [person],
+    running,
+    own:    {
+      [person.owner]: {
+        call: async(p) => {
+          theirs.push(p);
+
+          return answer([record('agent-1', 'idle', { event: 'Stop' })]);
+        },
+      },
+    },
+  });
+
+  await l.listingTick();
+  assert.deepEqual(l.calls, ['/conversations'], 'the adopted pod\'s list, from the adopted pod');
+  assert.deepEqual(theirs, ['/conversations'], 'theirs, from theirs');
+  const { items } = l.doc();
+
+  assert.equal(items['agent-1'].state, 'working');
+  assert.equal(items[`agent-1@${ person.owner }`].state, 'idle', 'two pods may each hold an agent-1');
+  assert.equal(items[`agent-1@${ person.owner }`].owner, person.owner);
+
+  // A stopped pod is never asked; its rows stay as last heard, resting.
+  running.set('dev-u-u-fake1', { running: false });
+  l.clock.t += 10_000;
+  await l.listingTick();
+  assert.deepEqual(theirs, ['/conversations']);
+  assert.equal(l.doc().items[`agent-1@${ person.owner }`].alive, false);
 });
 
 test('a turn that ends moves stops once; one that asks moves asks; doubt moves nothing', async() => {
@@ -350,7 +398,8 @@ test('the doorbell asks for a list read after it rang; a service without that ro
 
   await down.listingTick({ fresh: true });
   assert.deepEqual(down.calls, ['/conversations/now'], 'an outage is not retried down another path');
-  assert.match(server, /\['POST', \/\^\\\/conversations\\\/refresh\$\/, async\(\) => \{\n\s+await listingTick\(\{ fresh: true \}\);/);
+  // The caller's own pod's list since multi-user P3.4: '' (the adopted pod's) for a caller with none of their own.
+  assert.match(server, /\['POST', \/\^\\\/conversations\\\/refresh\$\/, async\(m, url, body, req\) => \{\n\s+await listingTick\(\{ fresh: true, pod: listingPodOf\(partsPerson\(\)\) \}\);/);
 });
 
 test('an ask made while a listing runs gets the one after it, with what it asked for', async() => {
@@ -750,7 +799,9 @@ test('dev-api\'s client follows the real stream into the list it holds', async()
 test('nothing in dev-api execs states-all; the listing reads agents-api and follows its stream', () => {
   assert.doesNotMatch(server, /'states-all'/);
   assert.doesNotMatch(slice('listingTick') + slice('listingWork'), /podExec|states-all/);
-  assert.match(slice('listingWork'), /agentsApi\(fresh \? '\/conversations\/now' : '\/conversations'\)/);
+  // The adopted pod's own client since multi-user P3.4; a person's own pod's list is read through theirs.
+  assert.match(slice('listingWork'), /agentsApiClient\.call\(fresh \? '\/conversations\/now' : '\/conversations'\)/);
+  assert.match(slice('personPodListings'), /client\.call\(fresh \? '\/conversations\/now' : '\/conversations'\)/);
   assert.match(slice('followAgents'), /agentsApiClient\.follow\('\/conversations\/stream', agentsFrame\)/);
   assert.match(server, /setTimeout\(\(\) => followAgents\(\)/);
   // The pod is looked up for what is done in it, not asked for with an exec nobody read.

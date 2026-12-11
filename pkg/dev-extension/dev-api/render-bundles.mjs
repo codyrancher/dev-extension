@@ -30,6 +30,20 @@ import { renderAppTemplates, renderValuesSecretName, renderSecretValues } from '
  */
 export const RENDER_VERSION = 1;
 
+/**
+ * The renderer each built-in arrived with, after the first. An App whose templates use one is fingerprinted with that
+ * version, so an Installation an older dev-api rendered from it (the `${...}` left as written) is rendered again once a
+ * dev-api that knows it runs, and every other Installation keeps the fingerprint it carries.
+ */
+export const RENDER_BUILT_IN_SINCE = { sourceVolume: 2 };
+
+/** The renderer version an App's render depends on: RENDER_VERSION, or the newest built-in its templates use. */
+export function renderVersionOf(app) {
+  const templates = (app?.spec?.templates || []).map((t) => t?.content || '').join('\n');
+
+  return Object.entries(RENDER_BUILT_IN_SINCE).reduce((v, [name, since]) => (templates.includes(`\${${ name }}`) ? Math.max(v, since) : v), RENDER_VERSION);
+}
+
 /** Where the local cluster's Bundles live, and the workspace Apps Plus falls back to for a cluster it does not know. */
 export const RENDER_LOCAL_WORKSPACE = 'fleet-local';
 
@@ -80,7 +94,7 @@ export function renderFingerprint(app, instance, secret = null) {
   const instancePart = renderCanonical({ name: instance?.metadata?.name || '', spec: instance?.spec || {} });
   const values = renderValuesSecretName(instance) ? `.${ renderHash(`${ secret?.metadata?.uid || '' }/${ secret?.metadata?.resourceVersion || '' }`) }` : '';
 
-  return `${ RENDER_VERSION }.${ renderHash(appPart) }.${ renderHash(instancePart) }${ values }`;
+  return `${ renderVersionOf(app) }.${ renderHash(appPart) }.${ renderHash(instancePart) }${ values }`;
 }
 
 /**

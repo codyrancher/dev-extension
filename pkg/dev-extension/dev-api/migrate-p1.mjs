@@ -108,6 +108,7 @@ export function migrateP1Counts(sources, hash) {
   // does not. Phase 1's sources name none and are keyed by name, as they were.
   const stores = Array.isArray(sources.stores) ? Object.fromEntries(sources.stores.map((s) => [s.owner || s.name, Object.fromEntries(sorted(Object.keys(s.data || {})).map((k) => [k, hash(String(s.data[k])).slice(0, 16)]))]).sort(([a], [b]) => a.localeCompare(b))) : null;
   const prefs = Array.isArray(sources.prefs) ? Object.fromEntries(sources.prefs.map((p) => [p.owner || p.name, sorted(Object.keys(p.fields || {}))]).sort(([a], [b]) => a.localeCompare(b))) : null;
+  const owned = (list) => (Array.isArray(list) ? Object.fromEntries(list.map((o) => [o.owner, hash(String(o.value)).slice(0, 16)]).sort(([a], [b]) => a.localeCompare(b))) : null);
   const counts = {
     workspaces:          n(sources.workspaces),
     conversationFolders: n(sources.conversationFolders),
@@ -121,6 +122,10 @@ export function migrateP1Counts(sources, hash) {
     reviewDocuments:     n(sources.reviewDocuments),
     secretStores:        stores,
     preferences:         prefs,
+    // Multi-user phase 3's (P3.12, 2.10): each person's agent sign-in and Rancher token where they are read now, by
+    // owner, as the 16-hex hash of what a copy carries. Only when a caller counts them, so earlier snapshots keep their
+    // shape and their hash.
+    ...['agentLogin', 'agentCredential'].filter((k) => k in sources).reduce((sum, k) => ({ ...sum, [k]: owned(sources[k]) }), {}),
   };
   const unread = Object.keys(counts).filter((k) => counts[k] === null);
   // M9: the records of each of 2.6's kinds with no owner. Beside the counts, not in them: the owners migration takes it

@@ -29,6 +29,7 @@ import { conversationText } from '../dev-api/workspace-setup.mjs';
 import { conversationProject } from '../conversation-id.mjs';
 import { paneSendScript, paneReadyScript, PANE_SEND_RESULTS } from '../pane-send.mjs';
 import { expandImages } from '../draft-images.mjs';
+import { serverPods } from './server-pods-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -604,7 +605,7 @@ function routeTable() {
 
   assert.ok(start > 0 && end > start, 'the routes are where they were put');
 
-  return `${ lineOf(server, "  ['POST', /^\\/conversations\\/(agent(?:_[a-z0-9-]+)?-\\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\\d+)\\/start$/") }\n${ server.slice(start, end) }`;
+  return `${ lineOf(server, "  ['POST', /^\\/conversations\\/(agent(?:_[a-z0-9-]+)?-\\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\\d+)\\/start$/") }\n${ server.slice(start, end) }`;
 }
 
 /** The imperative route an image takes, as the handler spells its pattern. */
@@ -659,8 +660,10 @@ async function devApiRig(t, { agentsFetch = null, clock = null } = {}) {
       }
     },
   });
+  // Since multi-user P3.4 a route goes to its caller's own pod: nobody here has one, so every route is the adopted pod's.
+  const pods = serverPods({ client });
   const stubs = {
-    agentsApiClient: client,
+    ...pods.stubs,
     podExec:         async(ns, pod, container, argv) => {
       execs.push(argv);
 
@@ -675,7 +678,7 @@ async function devApiRig(t, { agentsFetch = null, clock = null } = {}) {
   };
   const code = [
     lineOf(server, 'const CONVERSATION_ID ='), lineOf(server, 'const PANE_START_WAIT_MS ='), lineOf(server, 'const CONVERSATION_READS ='),
-    lineOf(server, 'const CONVERSATION_READ_MS ='), lineOf(server, 'const CONVERSATION_IMAGE_MAX ='),
+    lineOf(server, 'const CONVERSATION_READ_MS ='), lineOf(server, 'const CONVERSATION_IMAGE_MAX ='), pods.code,
     ...HELPERS.map(slice),
     `const routes = [\n${ routeTable() }];`,
     `const imageRoute = ${ IMAGE_ROUTE };`,

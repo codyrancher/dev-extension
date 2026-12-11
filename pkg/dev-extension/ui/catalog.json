@@ -178,8 +178,8 @@
     },
     "UiEmptyState": {
       "source": "ui/base/UiEmptyState.vue",
-      "purpose": "Centered empty state with optional icon, description, and actions",
-      "props": ["icon", "title", "description"],
+      "purpose": "Centered empty state with optional icon, description, and actions; `state` (running, waiting, error) draws UiStatusLine's glyph for that state at 24px in its soft status color in place of `icon` (running spins), from the one map in ui/status-states.mjs",
+      "props": ["icon", "state", "title", "description", "fill"],
       "slots": ["actions"],
       "replaces": ["div.empty"]
     },
@@ -514,7 +514,7 @@
     },
     "UiStatusLine": {
       "source": "ui/base/UiStatusLine.vue",
-      "purpose": "One line of a checklist or a state: a 16px glyph for `state` (ok, warn, error, running, idle as a hollow ring, info), the sentence, and under it the cluster's reason (`quote`, mono, a rule on its left) and what to do (`fix`); `trail` is a muted, aria-hidden time in tabular figures right after the sentence (a row's \"· 40 s\", so a live region does not speak it every second); quiet when it passed or informs, body ink when it warns or failed; never a dot",
+      "purpose": "One line of a checklist or a state: a 16px glyph for `state` (ok, warn, error, running, waiting as a still clock that resolves by itself, idle as a hollow ring, info; each state's glyph, color and spoken word are ui/status-states.mjs's), the sentence, and under it the cluster's reason (`quote`, mono, a rule on its left) and what to do (`fix`); `trail` is a muted, aria-hidden time in tabular figures right after the sentence (a row's \"· 40 s\", so a live region does not speak it every second); quiet when it passed or informs, body ink when it warns or failed; never a dot",
       "props": ["state", "strong", "spoken"],
       "slots": ["default", "quote", "fix", "trail"],
       "replaces": ["UiDot + text", "li with a status icon"]

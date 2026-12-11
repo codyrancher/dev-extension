@@ -134,9 +134,10 @@ export default {
         states.browser = { ...states.browser, setup: this.browserSetup };
       }
 
-      // Without an agent of one's own (design B3), and until that is known, the agent-only rows are absent.
+      // Without an agent of one's own (design B3), and until that is known, the agent-only rows are absent; the shared
+      // browser and the VPN are the adopted agent's person's alone until phase 4 (decision 12).
       return connectionGroups(states, {
-        admin: this.ctx.admin, settings: this.ctx.settings, lab: this.labOn, agentOwn: this.status ? this.status.agentOwn : null,
+        admin: this.ctx.admin, settings: this.ctx.settings, lab: this.labOn, agentOwn: this.status ? this.status.agentOwn : null, adopted: this.status ? this.status.adopted : null,
       });
     },
 

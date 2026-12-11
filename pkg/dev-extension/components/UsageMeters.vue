@@ -13,10 +13,10 @@
 // The plans are the agent's (design B3, multi-user P2.13): without an agent of one's own they are another person's
 // usage, so only the node's memory and disk are drawn, and until GET /me has said, neither plan is.
 import { watch } from '../events';
-import { meNow, readMe } from '../api';
+import { meNow, readMe, devFetch, DEV_API } from '../api';
 import { meRecordAgentOwn } from '../me-record.mjs';
 import {
-  Box, Row, Stack, UiIcon, UiProgressBar
+  Box, Row, Stack, UiIcon, UiProgressBar, UiText
 } from '../ui';
 import CliMark from './CliMark.vue';
 import { cliMark } from '../agent-clis.mjs';
@@ -30,6 +30,14 @@ function kept(key) {
   }
 }
 
+/**
+ * A plan read that says its CLI is not signed in, or its login expired: the read's own words, as /system/health reads
+ * them (dev-api/system-health.mjs).
+ */
+function usageSignedOut(block) {
+  return /not signed in|has expired|login has expired/i.test(String(block?.error || ''));
+}
+
 /** Kept for the next load; a full or disabled storage only means the bars start empty next time. */
 function keep(key, value) {
   try {
@@ -41,7 +49,7 @@ export default {
   name: 'UsageMeters',
 
   components: {
-    Box, CliMark, Row, Stack, UiIcon, UiProgressBar
+    Box, CliMark, Row, Stack, UiIcon, UiProgressBar, UiText
   },
 
   props: {
@@ -57,8 +65,11 @@ export default {
     return {
       /** `{ memTotal, memUsed, diskTotal, diskUsed, ok }` from dev-api's `/system/stats`. */
       stats: kept('dev.systemStats'),
-      /** dev-api's `/system/usage`: the Claude and agy plan windows. */
-      usage: kept('dev.planUsage'),
+      /**
+       * dev-api's GET /me/usage (multi-user phase 3, P3.7): the person's own Claude and agy plan windows, and
+       * `staleSince` while their agent is stopped. Kept per person, so one browser never shows another's numbers.
+       */
+      usage: null,
     };
   },
 
@@ -81,46 +92,59 @@ export default {
       if (!this.agentOwn) {
         return out;
       }
-      const at = (iso, how) => {
+      const clock = (iso) => {
         const when = iso ? new Date(iso) : null;
 
-        return when && !Number.isNaN(when.getTime()) ? when.toLocaleString([], how) : '';
+        return when && !Number.isNaN(when.getTime()) ? when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+      };
+      // How old the numbers are (design review of phase 3, 6.3): never the read's own error, which is not the person's.
+      const old = (block) => {
+        if (this.usage?.staleSince) {
+          return `, as of ${ clock(this.usage.staleSince) }, while your agent is stopped`;
+        }
+
+        return block.staleSince ? `, as of ${ clock(block.staleSince) }; newer numbers couldn't be read` : '';
+      };
+      const at = (iso) => {
+        const when = iso ? new Date(iso) : null;
+
+        return when && !Number.isNaN(when.getTime()) ? when.toLocaleString([], {
+          weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'
+        }) : '';
       };
       const claude = this.usage?.claude;
 
-      if (claude?.week) {
+      if (claude?.week && !usageSignedOut(claude)) {
         const week = claude.week;
-        const resets = at(week.resetsAt, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+        const resets = at(week.resetsAt);
         const beside = [
           claude.session && `five-hour session ${ claude.session.percent }%`,
           claude.opus && `Opus week ${ claude.opus.percent }%`,
           claude.sonnet && `Sonnet week ${ claude.sonnet.percent }%`,
         ].filter(Boolean);
-        const old = claude.staleSince ? ` · as of ${ at(claude.staleSince, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) }, since ${ claude.error || 'it could not be read' }` : '';
 
         out.push({
           label:   'CLD',
           percent: week.percent,
           value:   `${ week.percent }% wk`,
-          title:   `Claude${ claude.plan ? ` (${ claude.plan })` : '' }: ${ week.percent }% of this week's limit used${ resets ? `, resets ${ resets }` : '' }${ beside.length ? ` · ${ beside.join(' · ') }` : '' }${ old }`,
+          title:   `Your Claude plan${ claude.plan ? ` (${ claude.plan })` : '' }: ${ week.percent }% of this week's limit used${ resets ? `, resets ${ resets }` : '' }${ beside.length ? ` · ${ beside.join(' · ') }` : '' }${ old(claude) }`,
         });
       }
       const agy = this.usage?.agy;
 
-      if (agy?.week) {
+      if (agy?.week && !usageSignedOut(agy)) {
         const week = agy.week;
-        const resets = at(week.resetsAt, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+        const resets = at(week.resetsAt);
         const beside = [
           agy.session && `five-hour session ${ agy.session.percent }%`,
           agy.claudeWeek && `Claude/GPT week ${ agy.claudeWeek.percent }%`,
         ].filter(Boolean);
-        const old = agy.staleSince ? ` · as of ${ at(agy.staleSince, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) }, since ${ agy.error || 'it could not be read' }` : '';
 
         out.push({
           label:   'AGY',
           percent: week.percent,
           value:   `${ week.percent }% wk`,
-          title:   `Antigravity: ${ week.percent }% of this week's limit used (${ 100 - week.percent }% left)${ resets ? `, resets ${ resets }` : '' }${ beside.length ? ` · ${ beside.join(' · ') }` : '' }${ old }`,
+          title:   `Your Antigravity plan: ${ week.percent }% of this week's limit used (${ 100 - week.percent }% left)${ resets ? `, resets ${ resets }` : '' }${ beside.length ? ` · ${ beside.join(' · ') }` : '' }${ old(agy) }`,
         });
       }
 
@@ -159,7 +183,14 @@ export default {
       };
       const tone = (p) => (p > 80 ? 'error' : 'accent');
       const plan = (id, name, u, weekTitle) => {
-        if (!u?.week) {
+        // Signed out, or never signed in to Claude: "Signed out" in the bar's place. Antigravity never signed in is
+        // absent; one whose login expired says so as Claude's does (design review of phase 3, 6.3).
+        if (usageSignedOut(u) && (id === 'claude' || /expired/i.test(u.error))) {
+          return {
+            id, name, mark: cliMark(id), signedOut: true, title: `${ name }: you're not signed in`, rows: [],
+          };
+        }
+        if (!u?.week || usageSignedOut(u)) {
           return null;
         }
         const s = u.session;
@@ -207,23 +238,31 @@ export default {
     }, { every: 10000 });
     // dev-api asks the plans at most every five minutes whatever this asks, so the minute is only how soon a new
     // number is seen.
-    readMe().catch(() => undefined);
-    this.stopUsage = watch('/system/usage', (seen) => {
-      // GET /me not answered yet (dev-api was down when this mounted): asked again with each push.
+    readMe().then((me) => {
+      this.usage ||= me?.owner ? kept(`dev.planUsage.${ me.owner }`) : null;
+    }).catch(() => undefined);
+    this.stopUsage = watch('/me/usage', (seen) => {
+      // GET /me not answered yet (dev-api was down when this mounted): asked again with each read.
       if (!meNow.known) {
         readMe().catch(() => undefined);
       }
-      if (seen?.claude?.week || seen?.agy?.week) {
-        const merged = {
-          ...(this.usage || {}),
-          ...(seen.claude?.week ? { claude: seen.claude } : {}),
-          ...(seen.agy?.week ? { agy: seen.agy } : {}),
-        };
+      const owner = meNow.record?.owner;
 
-        this.usage = merged;
-        keep('dev.planUsage', merged);
+      if (!owner || !seen || typeof seen !== 'object') {
+        return;
       }
-    }, { every: 60000 });
+      // A read that says signed out is kept too: it is what the bar's place says. One that says nothing keeps the last.
+      const has = (b) => !!b && (!!b.week || usageSignedOut(b));
+      const merged = {
+        ...(this.usage || {}),
+        ...(has(seen.claude) ? { claude: seen.claude } : {}),
+        ...(has(seen.agy) ? { agy: seen.agy } : {}),
+        staleSince: String(seen.staleSince || ''),
+      };
+
+      this.usage = merged;
+      keep(`dev.planUsage.${ owner }`, merged);
+    }, { every: 60000, read: () => devFetch(`${ DEV_API }/me/usage`, { timeoutMs: 10_000 }) });
   },
 
   beforeUnmount() {
@@ -295,7 +334,20 @@ export default {
         max-width="200px"
         :shrink="false"
       >
-        <Stack gap="1">
+        <UiText
+          v-if="group.signedOut"
+          v-clean-tooltip="{ content: group.title, placement: 'top' }"
+          size="sm"
+          tone="muted"
+          :aria-label="group.title"
+          data-testid="dev-usage-signed-out"
+        >
+          Signed out
+        </UiText>
+        <Stack
+          v-else
+          gap="1"
+        >
           <UiProgressBar
             v-for="row in group.rows"
             :key="row.label"
@@ -351,7 +403,19 @@ export default {
         />
       </Box>
       <Box fill>
-        <Stack gap="1">
+        <UiText
+          v-if="group.signedOut"
+          size="sm"
+          tone="muted"
+          :title="group.title"
+          data-testid="dev-usage-signed-out"
+        >
+          Signed out
+        </UiText>
+        <Stack
+          v-else
+          gap="1"
+        >
           <UiProgressBar
             v-for="row in group.rows"
             :key="row.label"

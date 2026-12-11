@@ -110,7 +110,8 @@ test('the card\'s words, both forms: an administrator\'s finishes it, anyone els
   const setupAdmin = finishUpdateCard({ form: 'setup', admin: true, link: LINK });
 
   assert.equal(setupAdmin.heading, 'One step left to set up Workbench');
-  assert.equal(setupAdmin.text, 'Workbench keeps each person\'s work separate. For now this Rancher has one agent, and it acts as one person, with their access. This step says who.');
+  // Phase 3's words (its design review 6.4).
+  assert.equal(setupAdmin.text, 'Workbench keeps each person\'s work and agent separate. This step says whose the agent it set up is.');
   assert.deepEqual(setupAdmin.face, { id: 'finish', label: 'Finish setting up' });
   const setupMember = finishUpdateCard({ form: 'setup', admin: false, link: LINK });
 

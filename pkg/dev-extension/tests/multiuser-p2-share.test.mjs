@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { MU_P1 } from './multiuser-p1-share.mjs';
 import { MU_P2, MU_P2_STEPS } from './multiuser-p2-share.mjs';
+import { MU_P3 } from './multiuser-p3-share.mjs';
 import { AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR, AFTER_P5B_EXT_SCATTERED } from './after-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -43,9 +44,10 @@ test('the sums are what the records add up to, and the after-Phase-5b shares car
   for (const k of SERVICES) {
     assert.equal(MU_P2[k], Object.values(MU_P2_STEPS).reduce((n, s) => n + s[k], 0));
   }
-  assert.equal(AFTER_P5B_SCATTERED, 71_900 + MU_P1.devApi + MU_P2.devApi);
-  assert.equal(AFTER_P5B_AGGREGATOR, 548 + MU_P1.aggregator + MU_P2.aggregator);
-  assert.equal(AFTER_P5B_EXT_SCATTERED, 2_750 + MU_P1.extApi + MU_P2.extApi);
+  // Phase 3's sums follow phase 2's (multiuser-p3-share.mjs).
+  assert.equal(AFTER_P5B_SCATTERED, 71_900 + MU_P1.devApi + MU_P2.devApi + MU_P3.devApi);
+  assert.equal(AFTER_P5B_AGGREGATOR, 548 + MU_P1.aggregator + MU_P2.aggregator + MU_P3.aggregator);
+  assert.equal(AFTER_P5B_EXT_SCATTERED, 2_750 + MU_P1.extApi + MU_P2.extApi + MU_P3.extApi);
 });
 
 test('P2.0 itself changes no shipped bundle, and the page-only halves record nothing', () => {
@@ -56,15 +58,17 @@ test('P2.0 itself changes no shipped bundle, and the page-only halves record not
 });
 
 // The seven pins of dev-api's soft line (coordinator decision 5): P2.0 moved the six live dev ones, and A's wave 1
-// moved refactor-step21's when its own bytes crossed 520,000.
+// moved refactor-step21's when its own bytes crossed 520,000. Multi-user phase 3 moved all seven to 640,000 (its
+// decision 11) when R1's wave 3 crossed 590,000.
 const PINS = ['livedev-phase0b', 'livedev-phase1', 'livedev-phase3', 'livedev-phase5a', 'livedev-phase5b', 'livedev-phase5c', 'refactor-step21'];
 
-test('the seven soft-line pins say 590,000 and why, and none still says 520,000', () => {
+test('the seven soft-line pins say 640,000 and why, and none still says 590,000 or 520,000', () => {
   for (const pin of PINS) {
     const src = fs.readFileSync(path.join(here, `${ pin }.test.mjs`), 'utf8');
 
-    assert.ok(src.includes('assert.ok(devApiAsSent() < 590_000,'), `${ pin } holds dev-api under 590,000`);
-    assert.ok(!src.includes('devApiAsSent() < 520_000'), `${ pin } no longer holds it under 520,000`);
+    assert.ok(src.includes('assert.ok(devApiAsSent() < 640_000,'), `${ pin } holds dev-api under 640,000`);
+    assert.ok(src.includes('Multi-user phase 3 (its decision 11, 2026-12-11)'), `${ pin } says why`);
+    assert.ok(!src.includes('devApiAsSent() < 590_000') && !src.includes('devApiAsSent() < 520_000'), `${ pin } no longer holds it under an older line`);
     assert.ok(src.includes('about 515,700 before multi-user phase 2, about 581,000 after it'), `${ pin }'s message says where phase 2 starts and ends`);
   }
 });

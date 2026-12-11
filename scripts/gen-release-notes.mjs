@@ -6,10 +6,12 @@
 //   node scripts/gen-release-notes.mjs           write them
 //   node scripts/gen-release-notes.mjs --check   fail when either is stale, or a summary is wrong or missing
 //
-// The agent boot hash is a fingerprint of what the agent pod runs once when it starts (seed/agent/boot.sh,
-// seed/terminal-tools.sh, seed/tmux.conf and agent-mcp.ts's withMcpBoot, the parts agent.ts's agentBootVersion
-// covers): when two releases' hashes differ, updating from one to the other restarts the agent pod, and every
-// running conversation stops. Dev says so before the person presses Update.
+// The agent boot hash is a fingerprint of what the agent pod runs once when it starts: seed/agent/boot.sh with
+// agent-mcp.ts's withMcpBoot spliced in, and seed/tmux.conf, which are what agent.ts's agentBootVersion hashes onto
+// the pod template. When two releases' hashes differ, updating from one to the other restarts the agent pod, and
+// every running conversation stops; Dev says so before the person presses Update. terminal-tools.sh is not one of
+// them: shell.sh runs it again on every pane start, so it rolls no pod (2026-12-07). Phase 3 took it out here too,
+// so a change to it warns of no restart (tests/multiuser-p3-boot-hash.test.mjs keeps the two sets the same).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,7 +44,7 @@ function agentBoot() {
   const end = start < 0 ? -1 : mcp.indexOf('\n}\n', start);
   const hash = crypto.createHash('sha256');
 
-  for (const part of ['seed/agent/boot.sh', 'seed/terminal-tools.sh', 'seed/tmux.conf']) {
+  for (const part of ['seed/agent/boot.sh', 'seed/tmux.conf']) {
     hash.update(`${ part }\n${ read(part) }\n`);
   }
   hash.update(start < 0 ? '' : mcp.slice(start, end < 0 ? undefined : end));

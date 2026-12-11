@@ -229,13 +229,14 @@ const INDEX = { entries: { 'dev-extension': Array.from({ length: 200 }, (_, i) =
 
 /**
  * Steve as the hand-off sees it: dev-release with resourceVersions, the ClusterRepo and its index, the catalog's action
- * and the UIPlugin; and dev-api's GET /system/migrations (`migrations`, or none: a 404), which multi-user's hold reads.
+ * and the UIPlugin; and dev-api's GET /system/migrations (`migrations`, or none: a 404), which multi-user's hold reads,
+ * and its GET /system/agent-pods (`agentPods`, or none: a 404) with the Deployments' scale, which a rollback stops (P3.12).
  */
 function fakeSteve({
-  data = null, plugin = '0.3.899', answers = [], flipAfter = 1, index = INDEX, migrations = null,
+  data = null, plugin = '0.3.899', answers = [], flipAfter = 1, index = INDEX, migrations = null, agentPods = null,
 } = {}) {
   const s = {
-    cm: data ? { id: 'dev-system/dev-release', metadata: { namespace: 'dev-system', name: 'dev-release', resourceVersion: '10' }, data: clone(data) } : null, rv: 10, log: [], plugin, answers: [...answers], pending: '', flip: 0, growls: [], index, migrations,
+    cm: data ? { id: 'dev-system/dev-release', metadata: { namespace: 'dev-system', name: 'dev-release', resourceVersion: '10' }, data: clone(data) } : null, rv: 10, log: [], plugin, answers: [...answers], pending: '', flip: 0, growls: [], index, migrations, agentPods,
   };
 
   s.fetch = async(tab, url, init = {}) => {
@@ -285,6 +286,16 @@ function fakeSteve({
 
       return { migrations: clone(s.migrations) };
     }
+    if (url === '/dev-api/system/agent-pods' && method === 'GET') {
+      if (!s.agentPods) {
+        throw fail(404);
+      }
+
+      return clone(s.agentPods);
+    }
+    if (/^\/k8s\/clusters\/local\/apis\/apps\/v1\/namespaces\/[^/]+\/deployments\/[^/]+\/scale$/.test(url) && method === 'PATCH') {
+      return {};
+    }
     if (url === UPGRADE && method === 'POST') {
       const answer = s.answers.length ? s.answers.shift() : 201;
 
@@ -324,7 +335,7 @@ async function tabOf(steve, { version = '0.3.899', channel = 'stable' } = {}) {
   const name = `tab-${ ++tabs }`;
   const later = [];
 
-  for (const file of ['release-install.mjs', 'release-pin.mjs', 'dev-log.mjs', 'finish-update.mjs']) {
+  for (const file of ['release-install.mjs', 'release-pin.mjs', 'dev-log.mjs', 'finish-update.mjs', 'go-back-agents.mjs']) {
     fs.copyFileSync(path.join(PKG, file), path.join(dir, file));
   }
   globalThis.__p5c = globalThis.__p5c || {};
@@ -490,10 +501,22 @@ test('six upgrades refused is `failed`, said with install-local.sh; a UIPlugin a
 });
 
 test('the rollback: the release the pin names, upgraded back to as the person; the pin stays; a release installed later than a pin clears it', async() => {
-  const steve = fakeSteve({ data: { pin: '0.3.899', reason: '0.3.900 failed its checks', at: 'then' }, plugin: '0.3.900' });
+  // The agents phase 3 started that 0.3.899 does not know: Cam's runs and is stopped first; the adopted pod, Dana's
+  // (already stopped) and Eli's (started by 0.3.899 itself) are left alone (P3.12).
+  const agentPods = [
+    { owner: 'Alex', userId: 'u-a', pod: 'dev-agents/agent', state: 'running', running: 1, runs: 0, adopted: true, version: '0.3.900' },
+    { owner: 'Cam', userId: 'u-c', pod: 'dev-u-u-c/agent', state: 'running', running: 2, runs: 1, adopted: false, version: '0.3.900' },
+    { owner: 'Dana', userId: 'u-d', pod: 'dev-u-u-d/agent', state: 'stopped', running: 0, runs: 0, adopted: false, version: '0.3.900' },
+    { owner: 'Eli', userId: 'u-e', pod: 'dev-u-u-e/agent', state: 'running', running: 0, runs: 0, adopted: false, version: '0.3.899' },
+  ];
+  const steve = fakeSteve({ data: { pin: '0.3.899', reason: '0.3.900 failed its checks', at: 'then' }, plugin: '0.3.900', agentPods });
   const tab = await tabOf(steve, { version: '0.3.900' });
 
   await tab.hear({ state: 'rolling-back', version: '0.3.900', rollback: { to: '0.3.899', reason: 'labels' } });
+  const scaled = steve.log.filter((r) => r.method === 'PATCH' && r.url.endsWith('/scale'));
+
+  assert.deepEqual(scaled.map((r) => [r.url, r.body]), [['/k8s/clusters/local/apis/apps/v1/namespaces/dev-u-u-c/deployments/agent/scale', '{"spec":{"replicas":0}}']]);
+  assert.ok(steve.log.indexOf(scaled[0]) < steve.log.findIndex((r) => r.url === UPGRADE), 'stopped before the upgrade');
   assert.equal(steve.log.find((r) => r.url === UPGRADE).body, releaseInstallUpgradeBody('0.3.899'));
   assert.equal(steve.plugin, '0.3.899');
   assert.equal(steve.record().purpose, 'rollback');
@@ -502,11 +525,12 @@ test('the rollback: the release the pin names, upgraded back to as the person; t
   assert.deepEqual(steve.growls.map((g) => g[2]), ['0.3.900 failed its checks', 'Rolled back to 0.3.899'], 'told it is rolling back, then that it is done');
 
   // The next release, installed over the pin: the pin goes in the same write as `installed`.
-  const next = fakeSteve({ data: { pin: '0.3.899', reason: 'r', at: 'then' }, plugin: '0.3.899' });
+  const next = fakeSteve({ data: { pin: '0.3.899', reason: 'r', at: 'then' }, plugin: '0.3.899', agentPods });
   const nextTab = await tabOf(next);
 
   await nextTab.hear({ state: 'ready', version: '0.3.901' });
   assert.equal(next.record().state, 'installed');
+  assert.deepEqual(next.log.filter((r) => /agent-pods|\/scale$/.test(r.url)), [], 'a release forward stops no agent');
   assert.equal(next.cm.data.pin, '');
   assert.match(next.cm.data.reason, /^cleared: 0\.3\.901 was installed after the pin to 0\.3\.899$/);
 });
@@ -1316,8 +1340,10 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5c\'s piece
   // moved its line from 445,000 to 450,000) took it past 515,000, so its line moved by main's same 5,000, to 520,000.
   // About 515,700 before multi-user phase 2, whose plan adds about 65,000 as sent (about 581,000 after it): its line
   // moved to 590,000 (coordinator decision 5, 2026-12-09).
+  // Multi-user phase 3 (its decision 11, 2026-12-11): about 593,200 as sent in R1's wave 3, about 607,000 after R1 by its
+  // plan's estimate: its line moved to 640,000.
   // The budget is 900,000.
-  assert.ok(devApiAsSent() < 590_000, `about 358,600, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it (${ devApiAsSent() })`);
+  assert.ok(devApiAsSent() < 640_000, `about 358,600, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it (${ devApiAsSent() })`);
   const devSource = devApiSource();
   const share = livedevP5cShare(devSource);
 

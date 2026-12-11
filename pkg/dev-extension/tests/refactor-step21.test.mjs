@@ -607,7 +607,8 @@ test('the agent pod\'s 15-minute artifact loop does nothing: keep-artifacts.sh i
 
   assert.match(boot, /\/bin\/sh \/seed\/keep-artifacts\.sh \/workspaces 2>&1 \|\| true\n\s+sleep 900/);
   assert.equal(file('seed/agent/boot.sh'), '0111b73f26c4b9c0f379ff25d907ca7594803dd1eacdb4763dfd2e6618eaa111');
-  assert.equal(file('seed/terminal-tools.sh'), 'b2007d0cc42266e1ba4ac74882149186bae9199e9ef280ab119aeac5e2fc9fe8');
+  // terminal-tools.sh rolls no pod since 2026-12-07 (agent.ts agentBootVersion); multi-user P3.2 added TOOLS_SHARED to it.
+  assert.equal(file('seed/terminal-tools.sh'), 'd3b6170bef3057f336f5b699886651e0be4d7c0544b746a63ab3c2fd0bda8e92');
   assert.equal(file('seed/tmux.conf'), '83dcb71db9ace93ae97854d30091623eb0c4de08c14509f7ad3013e350bc3d31');
   // The seed the page ships carries the no-op.
   assert.match(read('seed.generated.ts'), /"keep-artifacts\.sh": "#!\/bin\/sh\\n# Retired in step 21[^"]*\\nexit 0\\n"/);
@@ -899,7 +900,9 @@ test('the sizes: dev-api as sent under its budget and grown by step 21\'s pieces
   // moved its line from 445,000 to 450,000) took it past 515,000, so its line moved by main's same 5,000, to 520,000.
   // The budget is 900,000.
   // Multi-user phase 2's soft line (decision 5), as P2.0 moved the six live dev pins to.
-  assert.ok(devApiAsSent() < 590_000, 'about 318,000 as step 17 left it, about 332,600 since live dev\'s Phase 5a, about 348,400 since its Phase 5b, about 358,600 since its Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace\'s start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it');
+  // Multi-user phase 3 (its decision 11, 2026-12-11): about 593,200 as sent in R1's wave 3, about 607,000 after R1 by its
+  // plan's estimate: its line moved to 640,000.
+  assert.ok(devApiAsSent() < 640_000, 'about 318,000 as step 17 left it, about 332,600 since live dev\'s Phase 5a, about 348,400 since its Phase 5b, about 358,600 since its Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace\'s start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it');
   const devSource = devApiSource();
   const share = step21Share(devSource);
 

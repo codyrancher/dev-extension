@@ -54,15 +54,34 @@ FOR_USER=${2:-}
 NAMESPACE=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace 2>/dev/null || echo dev-agents)
 SECRET=${AGENT_CREDENTIAL_SECRET:-agent-credential}
 
+# Where it is, as dev-api says (multi-user phase 3, plan 2.7): the adopted person's stays where phase 2 left it until
+# its migration is applied, and is in their own namespace after. By the login sync's cache of GET /me/agent, as the
+# pane user, whose cache it is; with no answer ever, the pod's own namespace's, as before. The seed's copy beside
+# this one, which is /seed's in the pod.
+if [ -z "${AGENT_CREDENTIAL_SECRET:-}" ] && command -v node >/dev/null 2>&1; then
+  AS=''
+  [ "$(id -u)" = 0 ] && AS='setpriv --reuid=1000 --regid=1000 --init-groups'
+  PLACE=$($AS env "HOME=$HOME_DIR" node "$(dirname "$0")/claude-credentials.mjs" place credential 2>/dev/null || true)
+  # Two names, each a Kubernetes name, or the default stands.
+  case "$PLACE" in
+    *' '*)
+      case "${PLACE%% *}/${PLACE#* }" in
+        *[!a-z0-9/-]*|/*|*/) ;;
+        *) NAMESPACE=${PLACE%% *}; SECRET=${PLACE#* } ;;
+      esac
+      ;;
+  esac
+fi
+
 say() {
   echo "[rancher] $1"
 }
 
 # The ServiceAccount, explicitly, because the file this script is about to write would otherwise
-# be the credential it uses to read its own replacement. `KUBECONFIG` naming nothing sends
-# kubectl to the in-cluster config, which is the SA - checked in the pod rather than assumed.
+# be the credential it uses to read its own replacement. By its name (multi-user phase 3, I8): a pane
+# has no apiserver address for an empty KUBECONFIG to fall back on, and this runs in one.
 sa_kubectl() {
-  KUBECONFIG=/dev/null kubectl "$@"
+  KUBECONFIG=/seed/pod-kubeconfig kubectl "$@"
 }
 
 # How this ends when it cannot give the credential: quietly for a pane, with a status for an unattended run.

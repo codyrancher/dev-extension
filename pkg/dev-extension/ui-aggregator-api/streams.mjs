@@ -48,7 +48,7 @@ import {
 import { uiAggStatus } from './documents.mjs';
 
 /** A conversation's id as dev-api's routes take it, and an ask in the path as dev-api reads one. */
-const UI_AGG_STREAM_ID = '(?:agent(?:_[a-z0-9-]+)?-\\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\\d+)';
+const UI_AGG_STREAM_ID = '(?:agent(?:_[a-z0-9-]+)?-\\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\\d+)';
 const UI_AGG_STREAM_ASK = '(?:/[A-Za-z0-9_-]{1,2048})?';
 
 /** Each kind of stream: the one dev-api route it opens, and whether that is a WebSocket. */

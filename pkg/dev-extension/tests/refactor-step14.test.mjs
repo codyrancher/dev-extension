@@ -1034,8 +1034,9 @@ test('the aggregator forwards a review\'s keyed writes and its submit, and still
   // sign-in, code and cancel). And one more: closing a workspace's browser context, or one tab, from Tools.
   // Onboarding P3 added one entry (a credential checked from the cluster, `POST /connections/check`), and the
   // Focus page's removal took one out (`PUT /focus`). Multi-user P1's verification added three (a conversation's queue
-  // taken back, a migration's actions, a browser context made) and widened one (address-feedback).
-  assert.equal(UI_AGG_DEV_API_WRITES.length, 41, 'no entry added by step 14: two widened');
+  // taken back, a migration's actions, a browser context made) and widened one (address-feedback). Multi-user P3.5 added
+  // two (the caller's own agent's start and restart, and its Rancher token).
+  assert.equal(UI_AGG_DEV_API_WRITES.length, 43, 'no entry added by step 14: two widened');
 });
 
 test('the sizes: dev-api as sent under its budget and grown by step 14\'s pieces; the aggregator by its one part and one alternative', () => {

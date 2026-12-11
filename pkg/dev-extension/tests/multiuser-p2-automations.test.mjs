@@ -23,6 +23,7 @@ import {
   AUTOMATION_BURST, SCRIPT_TIMEOUT_S, SCRIPT_TIMEOUT_MAX_S, actionOf, evaluateEvent,
 } from '../dev-api/automation-rules.mjs';
 import { MIGRATE_P2_OWNERS, MIGRATE_P2_OWNERS_BY, migrateP2OwnersUnowned } from '../dev-api/migrate-p2-owners.mjs';
+import { serverPods } from './server-pods-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const server = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
@@ -89,9 +90,24 @@ function rig({ records = [recordA, recordC], defs = [cm('dev-u-u-a', def('review
     legacy:  { paths: { automations: `${ NODE }/dev-workspaces/.automations` } },
     mounts:  { workspaces, users, nodeWorkspaces: `${ NODE }/dev-workspaces` },
   });
-  const said = { pods: 0, env: [], credentials: [] };
+  const said = {
+    pods: 0, own: [], env: [], credentials: [],
+  };
   const AUTO_DIR = path.join(workspaces, '.automations');
+  // Since multi-user P3.4 a run goes to its person's own pod (autoPodFor), the adopted person's to the adopted pod: by
+  // the shipped routing, whose `partsPerson` the rig's own (sliced below, over `people`) replaces.
+  const pods = serverPods();
   const fns = built({
+    ...pods.stubs,
+    // Each person's own pod, running: the run is made there.
+    agentPodOf:          async(person) => {
+      said.own.push(person.owner);
+
+      return { metadata: { namespace: `dev-u-${ person.userId }`, name: 'agent-0' } };
+    },
+    personPodApply:      async() => {
+      throw new Error('the rig\'s pods are running already');
+    },
     AUTO_DIR,
     AUTO_DIR_IN_AGENT:   '/workspaces/.automations',
     AUTO_EVENTS_KEEP:    2000,
@@ -149,6 +165,7 @@ function rig({ records = [recordA, recordC], defs = [cm('dev-u-u-a', def('review
     readStoreDoc:        (file) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null),
     writeStoreDoc:       (file, doc) => fs.writeFileSync(file, JSON.stringify(doc)),
   }, [
+    pods.code, line('const AGENT_PREFIX = '), line('const AUTO_POD_WAIT_MS = '), slice('autoDirInPod'), slice('autoPodFor'),
     slice('partsPerson'), line('const partsOwner = '), slice('partsAt'), slice('personOwns'), slice('agentIsTheirs'),
     line('const AUTO_SHARED = '), line('const autoPeople = '), slice('autoOf'), statement('const auto = new Proxy('), slice('autoAdopted'), slice('autoTakes'),
     line('const AUTO_SKIPPED = '), line('const AUTO_NOT_THEIRS = '), line('const autoPath = '), slice('freshAutoState'), slice('autoReadJson'), slice('autoWriteJson'), slice('autoDiskMark'),
@@ -219,7 +236,7 @@ test('an event on A\'s poll runs only A\'s automations, and with A\'s Team; C\'s
   assert.deepEqual(r.said.credentials, ['u-a'], 'run with A\'s Rancher credential');
 });
 
-test('a run for someone whose agent this is not is recorded as not run, with design B3\'s words, and nothing reaches the agent pod', async() => {
+test('multi-user P3.4: a run of someone else\'s is made in their own pod, never the adopted one; the adopted person\'s in the adopted pod', async() => {
   const r = rig();
   const { run } = await r.as(recordC, () => r.requestAutoRun('review-mine'));
 
@@ -227,14 +244,16 @@ test('a run for someone whose agent this is not is recorded as not run, with des
   const [kept] = await r.as(recordC, () => r.autoRuns('review-mine'));
 
   assert.equal(kept.id, run.id);
-  // Design review W4: not `failed`, and the note without the state's own words (multiuser-p2-agent-own has the rest).
-  assert.equal(kept.state, 'skipped');
-  assert.equal(kept.note, 'Your own agent isn\'t on this Rancher yet.');
-  assert.equal(r.said.pods, 0);
+  // Phase 2 skipped it (multiuser-p2-agent-own has the skip, now for someone with no record): phase 3 runs it.
+  assert.notEqual(kept.state, 'skipped');
+  assert.deepEqual(r.said.own, [C], 'in C\'s own pod');
+  assert.equal(r.said.pods, 0, 'nothing reaches the adopted pod');
+  assert.deepEqual(r.said.credentials, ['u-c'], 'with C\'s credential');
   // A's runs, from the same route as A.
   await r.as(recordA, () => r.requestAutoRun('review-mine'));
   await r.settle();
   assert.equal(r.said.pods, 1);
+  assert.deepEqual(r.said.own, [C]);
 });
 
 test('an owner-named route: only that owner passes the guard, even past an administrator; it runs as them; no record is 409', async() => {
@@ -315,7 +334,8 @@ test('server.mjs: the loops run for each person, workspace events go to whoever\
   assert.match(slice('autoRecordEach'), /recordAutoEvents\(events\.filter\(\(e\) => autoTakes\(workspaceOwnerOf\(e\.workspace\)\)\)\.map\(\(e\) => \(\{ \.\.\.e \}\)\)\)/);
   assert.match(slice('autoStagesMoved'), /return people\.run\(null, async\(\) => \{/);
   assert.match(slice('workspaceCostTick'), /await autoRecordEach\(events\);/);
-  assert.match(slice('resourceTick'), /if \(!autoAdopted\(partsPerson\(\)\)\) \{\n\s+return;\n\s+\}/);
+  // Since P3.9 every person's resource triggers watch for them (resourceWatchOf; multiuser-p3-pod-person.test.mjs).
+  assert.doesNotMatch(slice('resourceTick'), /autoAdopted/);
   assert.match(slice('holderTook'), /autoPeople\.clear\(\);\n\s+autoLoad\(\);/);
   assert.match(server, /kube\.add\('agentDefs', \{ path: '\/api\/v1\/configmaps',/);
   for (const route of ['mutes', 'team']) {

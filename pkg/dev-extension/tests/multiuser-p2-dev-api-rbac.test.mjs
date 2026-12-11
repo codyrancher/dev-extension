@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import {
   personNamespaceEnsure, personNamespaceObjects, personNamespaceTokenWrite, PERSON_NAMESPACE_READER, PERSON_NAMESPACE_PERSON_READER,
 } from '../dev-api/person-namespace.mjs';
+import { personPodObjects, personPodExecRole, PERSON_POD_NAME, PERSON_POD_EXEC } from '../dev-api/person-pod.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -129,6 +130,10 @@ test('dev-api\'s ClusterRole: create on Roles, get and update on the two reader 
     {
       apiGroups: ['rbac.authorization.k8s.io'], resourceNames: ['person-reader', 'workspace-token-reader'], resources: ['rolebindings', 'roles'], verbs: ['get', 'update']
     },
+    // P3.8: the person pod's Role and the exec Role, read and put right by name (tests/multiuser-p2-dev-api-rbac.test.mjs).
+    {
+      apiGroups: ['rbac.authorization.k8s.io'], resourceNames: ['agent', 'dev-agent-exec'], resources: ['roles'], verbs: ['get', 'update']
+    },
   ]);
   // The names are person-namespace.mjs's own; api.ts spells them out so the page bundle does not take in that module.
   assert.deepEqual([PERSON_NAMESPACE_PERSON_READER, PERSON_NAMESPACE_READER], ['person-reader', 'workspace-token-reader']);
@@ -191,4 +196,30 @@ test('without the rules, the same 403 as N=14; a Role granting what dev-api does
     body:   JSON.stringify({ metadata: { namespace: NS, name: 'wider' }, rules: [{ apiGroups: [''], resources: ['nodes'], verbs: ['delete'] }] }),
   }), /not currently held/);
   assert.deepEqual(refused, ['get roles/admin', 'escalate roles/wider']);
+});
+
+test('P3.8 (A\'s request): dev-api reads the person pod\'s Role and the exec Role and puts them right, by name, refused nothing; another Role stays out of reach', async() => {
+  const { k8s, objects, refused } = cluster([...devApiRules(), ...EDIT]);
+  const want = personPodObjects({
+    person: { userId: USER, owner: `local---${ USER }` }, nodeRoot: '/var/lib/rancher', treesRoot: '/var/lib/rancher/trees',
+  });
+  const role = want.objects.find((o) => o.key === 'role').body;
+  const exec = personPodExecRole('dev-lte-ws1');
+  const at = (body) => `${ RBAC }/namespaces/${ body.metadata.namespace }/roles/${ body.metadata.name }`;
+
+  assert.deepEqual([role.metadata.name, exec.metadata.name], [PERSON_POD_NAME, PERSON_POD_EXEC]);
+  assert.deepEqual([PERSON_POD_NAME, PERSON_POD_EXEC], ['agent', 'dev-agent-exec'], 'api.ts spells them out');
+  for (const body of [role, exec]) {
+    // Made once, as before; then read, and a Role someone narrowed is put back with its resourceVersion.
+    await k8s(`${ RBAC }/namespaces/${ body.metadata.namespace }/roles`, { method: 'POST', body: JSON.stringify({ ...body, rules: [] }) });
+    const live = await k8s(at(body));
+
+    await k8s(at(body), { method: 'PUT', body: JSON.stringify({ ...body, metadata: { ...body.metadata, resourceVersion: live.metadata.resourceVersion } }) });
+    assert.deepEqual(objects.get(at(body)).rules, body.rules, body.metadata.name);
+  }
+  assert.deepEqual(refused, [], 'no 403 on read, and no escalation: both grant only what dev-api holds');
+  // Only those names: a Role called anything else is neither read nor rewritten.
+  await assert.rejects(k8s(`${ RBAC }/namespaces/${ NS }/roles/admin`), { status: 403 });
+  await assert.rejects(k8s(`${ RBAC }/namespaces/${ NS }/roles/admin`, { method: 'PUT', body: JSON.stringify({ metadata: { namespace: NS, name: 'admin' }, rules: [] }) }), { status: 403 });
+  assert.deepEqual(refused, ['get roles/admin', 'update roles/admin']);
 });

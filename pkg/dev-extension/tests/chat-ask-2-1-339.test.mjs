@@ -161,11 +161,12 @@ test('dev-api\'s listing takes a waiting question from the hook state, so Next u
   const osMod = await import('node:os');
   const pathMod = await import('node:path');
   const server = fsMod.readFileSync(new URL('../dev-api/server.mjs', import.meta.url), 'utf8');
-  const at = server.indexOf('function hookAsk(row, detail) {');
+  const at = server.indexOf('function hookAsk(row, detail, sessions = AGENT_SESSIONS) {');
   const source = server.slice(at, server.indexOf('\n}\n', at) + 2);
 
   assert.ok(at > 0);
-  assert.match(server, /function detailOf\(row\) \{[\s\S]*?return hookAsk\(row, detail\);[\s\S]*?return hookAsk\(row, detail\);\n\}/, 'both of detailOf\'s ordinary returns go through it');
+  // Since multi-user P3.4 a person's pod's hook files are under their own root, so both take its sessions folder.
+  assert.match(server, /function detailOf\(row, root = AGENT_ROOT, sessions = AGENT_SESSIONS\) \{[\s\S]*?return hookAsk\(row, detail, sessions\);[\s\S]*?return hookAsk\(row, detail, sessions\);\n\}/, 'both of detailOf\'s ordinary returns go through it');
   const dir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'hook-ask-'));
   // eslint-disable-next-line no-new-func
   const hookAsk = new Function('fs', 'AGENT_SESSIONS', 'QUESTION_TOOLS', `${ source }\nreturn hookAsk;`)(fsMod, dir, new Set(['AskUserQuestion', 'ExitPlanMode']));

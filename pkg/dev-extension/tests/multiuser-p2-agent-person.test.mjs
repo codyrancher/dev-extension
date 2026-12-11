@@ -20,6 +20,8 @@ import {
 import { objectOwnerFor } from '../dev-api/object-owner.mjs';
 import { personDefaultsFor } from '../dev-api/person-defaults.mjs';
 import { PERSON_SCOPE_AGENT_POD } from '../dev-api/person-scope.mjs';
+import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
+import { serverPods } from './server-pods-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const server = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
@@ -201,7 +203,10 @@ test('an administrator does not pass on another person\'s preferences or automat
 /** server.mjs's conversationCreate, its refusal and the words, over a record per caller and the Rancher users. */
 function creating({ agent, userList = users }) {
   const reached = [];
+  // Since multi-user P3.4 whether a caller has a pod of their own (agentPodNamespaceOf) is the shipped routing's.
+  const pods = serverPods();
   const fns = built({
+    ...pods.stubs,
     conversationRequest: (body) => ({
       workspace: String(body.workspace || ''), from: String(body.from || ''), title: '', cli: '', launch: {}, context: '', prompt: '',
     }),
@@ -218,7 +223,9 @@ function creating({ agent, userList = users }) {
     people:               { agent: async() => agent },
     meUsers:             { get: async() => ({ items: userList }) },
     PERSON_SCOPE_AGENT_POD,
-  }, [slice('agentNotYours'), slice('agentIsTheirs'), slice('conversationCreate')].join('\n'), ['conversationCreate', 'agentNotYours']);
+    agentPlacesAdopted,
+    LABEL_CLUSTER:       'dev.rancher.io/cluster',
+  }, [pods.code, slice('agentNotYours'), slice('agentIsTheirs'), slice('conversationCreate')].join('\n'), ['conversationCreate', 'agentNotYours']);
 
   return { ...fns, reached };
 }
@@ -232,9 +239,11 @@ const recordC = {
 
 test('C\'s drawer conversation and Ask are refused with decision 8\'s body, naming A and never an id; A\'s go on', async() => {
   const { conversationCreate, reached } = creating({ agent: recordA });
+  // Since multi-user P3.4 everyone with a record has a pod of their own, so decision 8 refuses only somebody with none.
+  const noRecord = { owner: C, userId: 'u-c', names: [C], record: false };
 
   for (const from of ['', 'assistant']) {
-    await assert.rejects(conversationCreate({ from }, { person: recordC }), (e) => {
+    await assert.rejects(conversationCreate({ from }, { person: noRecord }), (e) => {
       assert.equal(e.status, 403);
       assert.equal(e.message, 'Your own agent isn\'t on this Rancher yet. The one here acts only for Ana.');
       assert.doesNotMatch(e.message, /u-a|local---/);
@@ -249,7 +258,11 @@ test('C\'s drawer conversation and Ask are refused with decision 8\'s body, nami
   await assert.rejects(conversationCreate({ workspace: 'lte-c' }, { person: recordC }), (e) => e.reached === true);
   // Something dev-api starts itself (no request) and a service caller (no person) are no person's to refuse.
   await assert.rejects(conversationCreate({}, null), (e) => e.reached === true);
-  assert.equal(reached.length, 3);
+  // C with a record: their drawer conversation and Ask are made, in their own pod (multi-user P3.4).
+  for (const from of ['', 'assistant']) {
+    await assert.rejects(conversationCreate({ from }, { person: recordC }), (e) => e.reached === true, from);
+  }
+  assert.equal(reached.length, 5);
 });
 
 test('decision 8\'s words: the display name, else the username, else no name at all; never an id', async() => {

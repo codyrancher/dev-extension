@@ -103,7 +103,7 @@ function setupAgentStep(prefs, health) {
   const signin = health?.cli?.[cli];
 
   if (signin?.state === 'signed-out') {
-    return { ...step, state: 'todo', label: `Sign ${ name } in`, detail: `${ signin.detail } Conversations stop at a sign-in prompt until someone signs it in.` };
+    return { ...step, state: 'todo', label: `Sign ${ name } in`, detail: `${ signin.detail } Your conversations stop at a sign-in prompt until you sign in.` };
   }
 
   // Not done before anyone has signed in (P3, 3.2): only a sign-in the plan-usage read saw counts.
@@ -142,6 +142,8 @@ function setupIntegrationStep(id, keys, later) {
  *   me        GET /me's answer (multi-user P2.2), or null: whether the person's record is finished
  *   agentOwn  whether they have an agent of their own (me-record.mjs meRecordAgentOwn): true, false, or null while
  *             GET /me has not answered. Left out, as before phase 2: true
+ *   adopted   whether that agent is the adopted one (me-record.mjs meRecordAdopted), the same way: what reaches the
+ *             shared browser and the VPN until phase 4 (decision 12). Left out: true
  */
 export function setupStatusOf(src) {
   const s = src || {};
@@ -206,6 +208,7 @@ export function setupStatusOf(src) {
     // open things as they are needed), never by redirecting anybody.
     adminSetupNeeded:    admin && checked && (['needs-consent', 'bootstrapping'].includes(phase) || cluster.state === 'failed'),
     agentOwn,
+    adopted:             s.adopted === undefined ? true : s.adopted,
     // The person's record is finished (multi-user P2.13). Since R2 every queue is its person's own, so nothing here says
     // whose GitHub a list is read with.
     finished:            meRecordFinished(s.me),

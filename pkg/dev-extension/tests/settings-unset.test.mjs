@@ -195,15 +195,16 @@ test('the checkout and the environment: no GitHub login is no credentials line, 
 test('the agent session\'s guides are templates: a person\'s values where theirs were, and nothing dangling without them', () => {
   const session = read('seed/agent/session-claude.md');
   const dev = read('agent-seed/CLAUDE.dev.md');
+  // The adopted pod with the live checkout mounted, which is where the guide names the repository (multi-user P3.9).
   const full = sessionTemplateValues({
-    gitName: 'Mona Lisa', gitEmail: 'octocat@example.com', githubLogin: 'octocat', extensionRepo: 'octo-org/dev-extension', attribution: 'none',
+    gitName: 'Mona Lisa', gitEmail: 'octocat@example.com', githubLogin: 'octocat', extensionRepo: 'octo-org/dev-extension', attribution: 'none', adoptedPod: true, liveBuild: true,
   });
   const filled = renderSessionTemplate(session, full);
 
   assert.match(filled, /a checkout of `octo-org\/dev-extension`\), on every save/);
   assert.match(filled, /## Attribution\n\nCommits and pull requests you make from here are octocat's own work/);
   assert.match(filled, /`Co-authored-by: Mona Lisa <octocat@example\.com>` is the person's own identity/);
-  for (const values of [sessionTemplateValues(), sessionTemplateValues({ githubLogin: 'octocat' })]) {
+  for (const values of [sessionTemplateValues({ liveBuild: true }), sessionTemplateValues({ githubLogin: 'octocat', liveBuild: true })]) {
     const bare = renderSessionTemplate(session, values);
 
     assert.ok(!bare.includes('{{') && !bare.includes('}}'), 'no placeholder left');
@@ -219,10 +220,12 @@ test('the agent session\'s guides are templates: a person\'s values where theirs
   }
   // The files the agent pod's template hashes are as they were (tests/refactor-stepB4a.test.mjs pins the same).
   assert.equal(sha('seed/agent/boot.sh'), '0111b73f26c4b9c0f379ff25d907ca7594803dd1eacdb4763dfd2e6618eaa111');
-  assert.equal(sha('seed/terminal-tools.sh'), 'b2007d0cc42266e1ba4ac74882149186bae9199e9ef280ab119aeac5e2fc9fe8');
+  // terminal-tools.sh rolls no pod since 2026-12-07 (agent.ts agentBootVersion); multi-user P3.2 added TOOLS_SHARED to it.
+  assert.equal(sha('seed/terminal-tools.sh'), 'd3b6170bef3057f336f5b699886651e0be4d7c0544b746a63ab3c2fd0bda8e92');
   assert.equal(sha('seed/tmux.conf'), '83dcb71db9ace93ae97854d30091623eb0c4de08c14509f7ad3013e350bc3d31');
   // A pane renders it after the credential is written, and without node takes the markers out.
-  assert.match(read('seed/shell.sh'), /node \/seed\/session-render\.mjs \/seed\/session-claude\.md > "\$WORKDIR\/CLAUDE\.md\.new"/);
+  // Into the pane's directory, or a private workspace's folder beside its tree (multi-user P3.10, GUIDE_DIR).
+  assert.match(read('seed/shell.sh'), /node \/seed\/session-render\.mjs \/seed\/session-claude\.md > "\$GUIDE_DIR\/CLAUDE\.md\.new"/);
 });
 
 test('a Rancher tool\'s admin password: made for each tool, at least 20 characters, never a literal, and read back from its Secret', () => {

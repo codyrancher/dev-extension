@@ -14,10 +14,14 @@ import {
   meRecordAgentOwn, meRecordPanel, meRecordPanelCopy, meRecordKeeps, ME_RECORD_PANEL_PREVIEWS,
 } from '../me-record.mjs';
 import { setupStatusOf, setupMine } from '../setup-status.mjs';
-import { connectionGroups, CONNECTION_AGENT_ONLY, CONNECTIONS } from '../connections.mjs';
+import {
+  connectionGroups, CONNECTION_AGENT_ONLY, CONNECTION_ADOPTED_ONLY, CONNECTIONS,
+} from '../connections.mjs';
 import {
   inboxItems, inboxFinishedByTitle, INBOX_AGENT_ONLY, INBOX_ADMIN_ONLY,
 } from '../inbox-items.mjs';
+import { PERSON_SCOPE_AGENT_POD } from '../dev-api/person-scope.mjs';
+import { serverPods } from './server-pods-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -79,14 +83,16 @@ test('Connections: Claude Code, the GitHub browser session and the VPN are absen
   const states = {
     github: { set: true }, agent: { set: true }, vpn: { set: true }, browser: { signedIn: true }, jira: { set: true },
   };
+  // Phase 2's someone else has no agent of their own, and so is not the adopted agent's person either (since phase 3 the
+  // browser and the VPN follow `adopted`, multiuser-p3-your-rows.test.mjs).
   const ids = (agentOwn) => {
-    const g = connectionGroups(states, { admin: true, agentOwn });
+    const g = connectionGroups(states, { admin: true, agentOwn, adopted: agentOwn });
 
     return [...g.yours, ...g.fold, ...g.shared, ...g.lab].map((r) => r.id);
   };
 
-  assert.deepEqual(CONNECTION_AGENT_ONLY, ['agent', 'browser', 'vpn']);
-  for (const id of CONNECTION_AGENT_ONLY) {
+  assert.deepEqual([...CONNECTION_AGENT_ONLY, ...CONNECTION_ADOPTED_ONLY], ['agent', 'browser', 'vpn']);
+  for (const id of [...CONNECTION_AGENT_ONLY, ...CONNECTION_ADOPTED_ONLY]) {
     assert.ok(ids(true).includes(id), `${ id } for the agent's own person`);
     assert.ok(!ids(false).includes(id), `${ id } absent for someone else (B3)`);
     assert.ok(!ids(null).includes(id), `${ id } absent while unknown (R2-S1)`);
@@ -109,6 +115,7 @@ test('the bell: without an agent of one\'s own, none of the three agent kinds (R
     vpn:      { at: '2026-12-10T00:00:00Z' },
     signin:   { at: '2026-12-10T00:00:00Z' },
     agentOwn,
+    adopted:  agentOwn,
     now:      Date.parse('2026-12-10T01:00:00Z'),
   });
   const ids = (agentOwn) => inboxItems(src(agentOwn)).map((i) => i.id);
@@ -292,20 +299,37 @@ function serverPart(head) {
  * startAutoRun's two ways of not running and updateAutoRun's Assistant hook, as they ship, over a person (`theirs`, the
  * agent is theirs or not), a credential answer (`missing`) and a store that records every Assistant message.
  */
-function runRig({ theirs, missing = '' }) {
+function runRig({ person, missing = '' }) {
   const runs = [{ id: 'r1', automation: 'review-mine', state: 'starting', note: '' }];
   const said = [];
-  const fns = new Function(
-    'agentIsTheirs', 'partsPerson', 'partsOwner', 'autoRuns', 'autoSaveRuns', 'assistantChange', 'upsertMessage', 'runMessage',
-    'autoPath', 'AUTO_DIR_IN_AGENT', 'fs', 'path', 'agentPod', 'autoCredential', 'wsPersonId',
-    [
-      serverPart('const AUTO_SKIPPED = '), serverPart('const AUTO_NOT_THEIRS = '), serverPart('function assistantRunMoved('),
-      serverPart('function updateAutoRun('), serverPart('async function startAutoRun('), 'return { startAutoRun, updateAutoRun, AUTO_NOT_THEIRS };',
-    ].join('\n'),
-  )(
-    () => theirs, () => C, () => C.owner, () => runs, () => {}, (change) => said.push(change({ messages: [] })), (doc, m) => m, (run) => ({ key: run.id, state: run.state }),
-    (...parts) => path.join(dir, 'auto', ...parts), '/workspace/.automations', fs, path, async() => ({ metadata: { namespace: 'dev-agents', name: 'agent-0' } }), async() => missing, async() => '',
-  );
+  // Since multi-user P3.4 a run goes to its person's own pod, or the adopted pod for the adopted person: by the shipped
+  // routing, and agentIsTheirs as it ships, so whose agent it is comes from `person` alone.
+  const pods = serverPods({ person });
+  const stubs = {
+    ...pods.stubs,
+    PERSON_SCOPE_AGENT_POD,
+    partsOwner:      () => person.owner,
+    autoRuns:        () => runs,
+    autoSaveRuns:    () => {},
+    assistantChange: (change) => said.push(change({ messages: [] })),
+    upsertMessage:   (doc, m) => m,
+    runMessage:      (run) => ({ key: run.id, state: run.state }),
+    autoPath:        (...parts) => path.join(dir, 'auto', ...parts),
+    AUTO_DIR_IN_AGENT: '/workspace/.automations',
+    fs,
+    path,
+    agentPod:        async() => ({ metadata: { namespace: 'dev-agents', name: 'agent-0' } }),
+    autoCredential:  async() => missing,
+    wsPersonId:      async() => '',
+  };
+  const names = Object.keys(stubs);
+  // eslint-disable-next-line no-new-func
+  const fns = new Function(...names, [
+    serverPart('const AUTO_SKIPPED = '), serverPart('const AUTO_NOT_THEIRS = '), serverPart('const AGENT_PREFIX = '), serverPart('const AUTO_POD_WAIT_MS = '),
+    pods.code, serverPart('function agentIsTheirs('), serverPart('function autoDirInPod('), serverPart('async function autoPodFor('),
+    serverPart('function assistantRunMoved('), serverPart('function updateAutoRun('), serverPart('async function startAutoRun('),
+    'return { startAutoRun, updateAutoRun, AUTO_NOT_THEIRS };',
+  ].join('\n'))(...names.map((n) => stubs[n]));
 
   return { ...fns, runs, said };
 }
@@ -313,15 +337,16 @@ function runRig({ theirs, missing = '' }) {
 test('a run that did not run (design review W4): `skipped`, "didn\'t run" in the idle tone over its note, and no Assistant message', async() => {
   const { runStateWord, runStateTone, RUN_LIVE_STATES } = await import('../automation-run-state.mjs');
 
-  // Someone without an agent of their own (C): the state, the designer's note, and nothing said in the Assistant.
-  const notTheirs = runRig({ theirs: false });
+  // Someone without an agent of their own: since multi-user P3.4 everyone with a record has one, so somebody with no
+  // record yet. The state, the designer's note, and nothing said in the Assistant.
+  const notTheirs = runRig({ person: { ...C, record: false } });
 
   await notTheirs.startAutoRun({ name: 'review-mine', action: 'agent' }, notTheirs.runs[0]);
   assert.deepEqual([notTheirs.runs[0].state, notTheirs.runs[0].note], ['skipped', 'Your own agent isn\'t on this Rancher yet.']);
   assert.ok(notTheirs.runs[0].endedAt);
   assert.deepEqual(notTheirs.said, [], 'no Assistant message for a run that did not run');
   // Without the person's credential in their own agent (F29.2): the same state, its own note, and nothing said either.
-  const noCredential = runRig({ theirs: true, missing: 'Your agent is still installing its tools. Run it again in a minute.' });
+  const noCredential = runRig({ person: A, missing: 'Your agent is still installing its tools. Run it again in a minute.' });
 
   await noCredential.startAutoRun({ name: 'review-mine', action: 'script' }, noCredential.runs[0]);
   assert.deepEqual([noCredential.runs[0].state, noCredential.runs[0].note], ['skipped', 'Your agent is still installing its tools. Run it again in a minute.']);
@@ -374,10 +399,11 @@ test('no Assistant count on the panel\'s tab or the header while the panel has n
 test('Tools: the Browser card keeps its name and description; its status, sign-in line and face are the agent\'s person\'s (W5)', () => {
   const tools = read('pages/Tools.vue');
 
-  assert.match(tools, /agentOwn\(\) \{\n\s+return meRecordAgentOwn\(meNow\.record, meNow\.known\) === true;/, 'unknown draws none of them');
-  assert.match(tools, /v-if="tool\.kind === 'browser' && agentOwn && browserBadge"\n\s+:tone="browserBadge\.tone"[\s\S]{0,120}data-testid="tools-browser-state"/, 'its status');
-  assert.match(tools, /v-if="tool\.kind === 'browser' && agentOwn && browserFace"[\s\S]{0,300}testid="tools-browser-action"/, 'its face');
-  assert.match(tools, /v-if="tool\.kind === 'browser' && agentOwn && \(browserComing \|\| browserDown \|\| sessionLine\.text\)"/, 'its lines, the sign-in line among them');
+  // Since phase 3 the adopted agent's person's (decision 12), whose pod alone reaches the browser until phase 4.
+  assert.match(tools, /adoptedAgent\(\) \{\n\s+return meRecordAdopted\(meNow\.record, meNow\.known\) === true;/, 'unknown draws none of them');
+  assert.match(tools, /v-if="tool\.kind === 'browser' && adoptedAgent && browserBadge"\n\s+:tone="browserBadge\.tone"[\s\S]{0,120}data-testid="tools-browser-state"/, 'its status');
+  assert.match(tools, /v-if="tool\.kind === 'browser' && adoptedAgent && browserFace"[\s\S]{0,300}testid="tools-browser-action"/, 'its face');
+  assert.match(tools, /v-if="tool\.kind === 'browser' && adoptedAgent && \(browserComing \|\| browserDown \|\| sessionLine\.text\)"/, 'its lines, the sign-in line among them');
   // The name and the description are every card's, whoever reads them.
   assert.match(tools, /<Section\n\s+v-for="tool in tools"\n\s+:key="tool\.kind"\n\s+boxed\n\s+:title="tool\.label"/);
   assert.match(tools, /<UiText\n\s+as="p"\n\s+tone="muted"\n\s+>\n\s+\{\{ tool\.what \}\}/);

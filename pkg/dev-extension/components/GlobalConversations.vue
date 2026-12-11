@@ -15,10 +15,16 @@
 // back one layer at a time: conversation, list, page. The conversation's layer keeps its own entry.
 //
 // The conversations are the drawer's own (panelSessions), in the order the drawer last had them,
-// so the same three show up in the same order on both.
+// so the same three show up in the same order on both. Above them, the agent's start state as the drawer says it
+// (multi-user phase 3, design review 4.2), and a conversation opened while it is not up shows that in its body.
+import { isAdminUser } from '@shell/store/type-map';
 import {
-  Box, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiText,
+  Box, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
 } from '../ui';
+import SetupAction from './setup/SetupAction.vue';
+import AgentStateBody from './agent/AgentStateBody.vue';
+import { agentNow, agentPress, agentWake, readAgent } from '../agent-now';
+import { agentStartView, agentStartBody } from '../agent-start.mjs';
 import PodTerminal from './PodTerminal';
 import ConversationModal from './ConversationModal.vue';
 import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
@@ -45,13 +51,14 @@ export default {
   name: 'GlobalConversations',
 
   components: {
-    Box, ConversationModal, NewConversationModal, PodTerminal, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiText,
+    AgentStateBody, Box, ConversationModal, NewConversationModal, PodTerminal, Row, SetupAction, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
   },
 
   emits: ['close'],
 
   data() {
     return {
+      agentNow,
       sessions:   [],
       loading:    true,
       /** How many rows the list had last time (page-memory.mjs): the rows held while it is read, so New conversation stays put. */
@@ -89,6 +96,15 @@ export default {
       { id: 'close', label: 'End', icon: 'icon-close', what: 'End this conversation' },
     ],
 
+    /** The drawer's start line (review 4.2): an administrator also reads the pod's own words. */
+    agentLine() {
+      return agentStartView(this.agentNow.agent, { now: this.agentNow.now, admin: isAdminUser(this.$store.getters), pressed: this.agentNow.pressed });
+    },
+
+    agentBody() {
+      return agentStartBody(this.agentNow.agent, { now: this.agentNow.now, pressed: this.agentNow.pressed });
+    },
+
     /** Looked up fresh, so a refresh that replaces the list cannot strand the open one. */
     chatSession() {
       return this.sessions.find((s) => s.id === this.chat) || null;
@@ -101,6 +117,7 @@ export default {
     }).catch(() => {});
     window.addEventListener('popstate', this.onPop);
     this.push();
+    agentWake().catch(() => undefined);
     this.refresh();
     this.timer = setInterval(() => this.pollStates(), STATES_POLL_MS);
   },
@@ -111,6 +128,13 @@ export default {
   },
 
   methods: {
+    /** "Try again", from the start line or a conversation's body. */
+    agentPick(row) {
+      if (row?.id === 'start') {
+        agentPress('start').then(() => readAgent(true)).catch(() => undefined);
+      }
+    },
+
     // -----------------------------------------------------------------------
     // Layers, and the back gesture
     //
@@ -350,6 +374,39 @@ export default {
     @close="back"
   >
     <Stack gap="3">
+        <Stack
+          v-if="agentLine"
+          gap="3"
+          data-testid="conversations-start-state"
+          :data-state="agentLine.state"
+        >
+          <UiStatusLine
+            :state="agentLine.glyph"
+            :strong="agentLine.glyph === 'error'"
+          >
+            {{ agentLine.text }}
+            <template
+              v-if="agentLine.quote"
+              #quote
+            >
+              {{ agentLine.quote }}
+            </template>
+            <template
+              v-if="agentLine.fix"
+              #fix
+            >
+              {{ agentLine.fix }}
+            </template>
+          </UiStatusLine>
+          <SetupAction
+            v-if="agentLine.action"
+            :face="agentLine.action"
+            :about="agentLine.text"
+            :busy="!!agentNow.pressing"
+            testid="conversations-try-again"
+            @pick="agentPick({ id: $event })"
+          />
+        </Stack>
         <UiText
           v-if="error"
           as="p"
@@ -465,7 +522,14 @@ export default {
     :title="chatSession.title || 'Conversation'"
     @close="closeChat"
   >
+    <AgentStateBody
+      v-if="agentBody"
+      :body="agentBody"
+      :busy="!!agentNow.pressing"
+      @pick="agentPick"
+    />
     <PodTerminal
+      v-else
       :key="chatSession.id"
       :session="chatSession.id"
       :mode="chatSession.cli || ''"

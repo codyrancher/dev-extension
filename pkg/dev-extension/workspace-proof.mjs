@@ -103,16 +103,21 @@ function proofOpen(crypto, keys, text, kind) {
   return claims;
 }
 
-/** The checks a ticket and a session share: in time, for this workspace, for its owner now. */
-function proofHolds(claims, { workspace, owner, at, what }) {
+/**
+ * The checks a ticket and a session share: in time, for this workspace, for its owner now. `may(person)`, when given,
+ * says instead who may run commands in the workspace now (multi-user phase 3, P3.8: its owner, or a member who may).
+ */
+function proofHolds(claims, {
+  workspace, owner, may, at, what,
+}) {
   if (claims.x <= at) {
     throw proofFail(403, what === 'ticket' ? 'That ticket has expired: a ticket is good for ten seconds, so run the command again.' : 'This command\'s proof has expired; run the command again.');
   }
   if (claims.w !== workspace) {
     throw proofFail(403, `That ${ what } is for another workspace.`);
   }
-  if (claims.p !== String(owner || '')) {
-    throw proofFail(403, `That ${ what } names somebody who is not this workspace's owner now.`);
+  if (may ? !may(claims.p) : claims.p !== String(owner || '')) {
+    throw proofFail(403, may ? `That ${ what } names somebody who may not run commands in this workspace now.` : `That ${ what } names somebody who is not this workspace's owner now.`);
   }
 }
 
@@ -238,12 +243,12 @@ export function proofReplayGuard({ now = () => Date.now() } = {}) {
  * Answers `{ session, claims, expires }`.
  */
 export function proofRedeem({
-  crypto, keys, ticket, workspace, owner = '', guard, now = Date.now(),
+  crypto, keys, ticket, workspace, owner = '', may = null, guard, now = Date.now(),
 }) {
   const claims = proofOpen(crypto, keys, ticket, PROOF_TICKET);
 
   proofHolds(claims, {
-    workspace, owner, at: now, what: 'ticket',
+    workspace, owner, may, at: now, what: 'ticket',
   });
   if (!guard.take(claims.n)) {
     guard.revoke(claims.n);
@@ -264,7 +269,7 @@ export function proofRedeem({
  * and its owner now. Answers its claims, or throws 403 (503 with no key).
  */
 export function proofVerify({
-  crypto, keys, proof, kind = PROOF_SESSION, workspace, owner = '', guard = null, now = Date.now(),
+  crypto, keys, proof, kind = PROOF_SESSION, workspace, owner = '', may = null, guard = null, now = Date.now(),
 }) {
   const claims = proofOpen(crypto, keys, proof, kind);
 
@@ -272,7 +277,7 @@ export function proofVerify({
     throw proofFail(403, 'This command\'s proof was revoked: the ticket it came from was used twice.');
   }
   proofHolds(claims, {
-    workspace, owner, at: now, what: kind === PROOF_TICKET ? 'ticket' : 'proof',
+    workspace, owner, may, at: now, what: kind === PROOF_TICKET ? 'ticket' : 'proof',
   });
 
   return claims;
@@ -284,7 +289,7 @@ export function proofVerify({
  * which says what to do.
  */
 export function proofSessionCheck({
-  crypto, keys, headers, workspace, owner = '', guard = null, now = Date.now(),
+  crypto, keys, headers, workspace, owner = '', may = null, guard = null, now = Date.now(),
 }) {
   const proof = String(headers?.[PROOF_HEADER] || '').trim();
 
@@ -293,6 +298,6 @@ export function proofSessionCheck({
   }
 
   return proofVerify({
-    crypto, keys, proof, workspace, owner, guard, now,
+    crypto, keys, proof, workspace, owner, may, guard, now,
   });
 }

@@ -14,6 +14,11 @@
 // a workspace is answered with its owner's token and no one else's, and nothing in the request can
 // say otherwise: the namespace is the apiserver's word, the owner the Installation's.
 //
+// Multi-user phase 3 (P3.8, plan 2.8) answers the command's actor rather than the owner: the proof names the person who
+// started the command, and the routes read that person's store once `mayRun` says they may run commands in the
+// workspace now (its owner, in phase 3; phase 6 adds its members). A request with no proof, which `report` still
+// answers, is the owner's as before.
+//
 // Multi-user P1.6 adds the Rancher token the same way (`/credentials/rancher`): a person's one workspace
 // token, kept in their private namespace (`dev-u-<id>/workspace-token`, ../person-id.mjs), never in a
 // tree. It is given only to a command that carries a proof that its person started it (spec 2.1 and
@@ -120,10 +125,13 @@ function credLocal(found) {
  *   (workspace-proof.mjs, proofKeyParse); with none, no proof holds and no Rancher token is given
  * @param {object} [deps.crypto] node:crypto, for the proofs
  * @param {() => string} [deps.githubProof] CRED_GITHUB_PROOF_MODES: whether git, gh and whoami refuse a request with no proof
+ * @param {(where: { workspace: string, owner: string }, person: string) => boolean} [deps.mayRun] whether `person` may run
+ *   commands in the workspace now: its owner. A workspace with none takes a proof naming nobody, which no store answers (S18).
  * @param {() => number} [deps.now]
  */
 export function credentialService({
-  installation, token, viewer, rancherToken = async() => '', proofKeys = () => null, crypto = null, githubProof = () => 'report', now = () => Date.now(),
+  installation, token, viewer, rancherToken = async() => '', proofKeys = () => null, crypto = null, githubProof = () => 'report',
+  mayRun = (where, person) => person === where.owner, now = () => Date.now(),
 }) {
   const placed = new Map();
   const guard = proofReplayGuard({ now });
@@ -185,15 +193,15 @@ export function credentialService({
     return where;
   }
 
-  /** The token, or a refusal that says why there is none. Never returned with anything around it but git's own lines. */
-  async function tokenFor(where) {
-    if (!where.owner) {
+  /** `actor`'s token, or a refusal that says why there is none. Never returned with anything around it but git's own lines. */
+  async function tokenFor(actor) {
+    if (!actor) {
       throw failure(404, 'This workspace has no owner, so it is given nobody\'s GitHub token.');
     }
-    const value = String(await token(where.owner) || '');
+    const value = String(await token(actor) || '');
 
     if (!value) {
-      throw failure(404, `No GitHub token is saved for ${ where.owner }: they save one in Workbench's Settings. One saved before Workbench's update is read once they have opened Workbench.`);
+      throw failure(404, `No GitHub token is saved for ${ actor }: they save one in Workbench's Settings. One saved before Workbench's update is read once they have opened Workbench.`);
     }
     // A token is one line of printable characters; one that is not would break git's format, and
     // could add a line of its own to it.
@@ -205,16 +213,24 @@ export function credentialService({
   }
 
   /** The login to give git as the user name: the token's own, as `.git-credentials` had it, else what GitHub takes from anybody. */
-  async function login(where) {
-    const name = String(await Promise.resolve().then(() => viewer(where.owner)).catch(() => '') || '');
+  async function login(actor) {
+    const name = String(await Promise.resolve().then(() => viewer(actor)).catch(() => '') || '');
 
     return /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(name) ? name : CRED_ANY_USER;
   }
 
   /**
-   * The proof a route asks of its request (multi-user P1.6a and b), checked against the workspace's owner now. A
-   * request with none, or with one that does not hold, is counted; it is refused when `required`.
+   * Whose request it is: the person the proof names, once they may run commands in the workspace now (P3.8), or the
+   * owner for a request whose proof is absent or does not hold. A request with none, or with one that does not hold,
+   * is counted; it is refused when `required`.
    */
+  function actorOf(where, headers, route, required) {
+    const claims = proven(where, headers, route, required);
+
+    return { actor: claims ? String(claims.p || '') : where.owner, claims };
+  }
+
+  /** The proof's claims, checked against who may run commands in the workspace now; null when it does not hold. */
   function proven(where, headers, route, required) {
     if (!headers?.[PROOF_HEADER]) {
       counts.noProof++;
@@ -226,7 +242,7 @@ export function credentialService({
     }
     try {
       return proofSessionCheck({
-        crypto, keys: proofKeys(), headers, workspace: where.workspace, owner: where.owner, guard, now: now(),
+        crypto, keys: proofKeys(), headers, workspace: where.workspace, owner: where.owner, may: (person) => mayRun(where, person), guard, now: now(),
       });
     } catch (e) {
       if (!e?.noProof) {
@@ -250,10 +266,11 @@ export function credentialService({
     return place(workspace, required || headers?.[PROOF_HEADER] ? { within: CRED_OWNER_CHECK_MS } : {});
   }
 
-  function answered(route, where) {
+  function answered(route, where, actor) {
     counts[route]++;
+    // The actor only where it is not the owner, which in phase 3 it never is.
     lastAnswer = {
-      workspace: where.workspace, owner: where.owner, route, at: new Date(now()).toISOString(),
+      workspace: where.workspace, owner: where.owner, ...(actor !== where.owner ? { actor } : {}), route, at: new Date(now()).toISOString(),
     };
   }
 
@@ -272,11 +289,11 @@ export function credentialService({
       }
       const where = await placeFor(workspace, headers, githubProof() === 'enforce');
 
-      proven(where, headers, 'git', githubRequired(where));
-      const password = await tokenFor(where);
-      const username = await login(where);
+      const { actor } = actorOf(where, headers, 'git', githubRequired(where));
+      const password = await tokenFor(actor);
+      const username = await login(actor);
 
-      answered('git', where);
+      answered('git', where, actor);
 
       return `protocol=https\nhost=${ CRED_HOST }\nusername=${ username }\npassword=${ password }\n`;
     } catch (e) {
@@ -289,10 +306,10 @@ export function credentialService({
     try {
       const where = await placeFor(workspace, headers, githubProof() === 'enforce');
 
-      proven(where, headers, 'gh', githubRequired(where));
-      const value = await tokenFor(where);
+      const { actor } = actorOf(where, headers, 'gh', githubRequired(where));
+      const value = await tokenFor(actor);
 
-      answered('gh', where);
+      answered('gh', where, actor);
 
       return `${ value }\n`;
     } catch (e) {
@@ -301,28 +318,28 @@ export function credentialService({
   }
 
   /**
-   * GET /credentials/rancher: the Rancher token kept for the workspace's owner and a newline, for the
-   * helper's kubectl credential and `rancher-credential-dev token`. Only the owner's: a workspace with
+   * GET /credentials/rancher: the Rancher token kept for the proof's person and a newline, for the
+   * helper's kubectl credential and `rancher-credential-dev token`. Only theirs: a workspace with
    * no owner gets none, and nothing else is borrowed. The proof is required, and checked before anything
    * is read.
    */
   async function rancher(workspace, { headers = {} } = {}) {
     try {
       const where = await placeFor(workspace, headers, true);
+      const { actor } = actorOf(where, headers, 'rancher', true);
 
-      proven(where, headers, 'rancher', true);
-      if (!where.owner) {
+      if (!actor) {
         throw failure(404, `${ workspace } has no owner recorded, so it is given nobody's Rancher token.`);
       }
-      const value = String(await rancherToken(where.owner) || '').trim();
+      const value = String(await rancherToken(actor) || '').trim();
 
       if (!value) {
-        throw failure(404, `No Rancher token is kept for ${ where.owner } yet: one is kept when they next open a workspace from their own page.`);
+        throw failure(404, `No Rancher token is kept for ${ actor } yet: one is kept when they next open a workspace from their own page.`);
       }
       if (!PERSON_ID_TOKEN_SHAPE.test(value)) {
         throw failure(500, 'The kept Rancher token is not one Rancher minted, so it is not passed on.');
       }
-      answered('rancher', where);
+      answered('rancher', where, actor);
 
       return `${ value }\n`;
     } catch (e) {
@@ -334,14 +351,14 @@ export function credentialService({
   async function whoami(workspace, { headers = {} } = {}) {
     try {
       const where = await placeFor(workspace, headers, githubProof() === 'enforce');
-      const claims = proven(where, headers, 'whoami', githubRequired(where));
-      // A workspace with no owner is nobody's: no store is read for it.
-      const value = where.owner ? String(await token(where.owner) || '') : '';
+      const { actor, claims } = actorOf(where, headers, 'whoami', githubRequired(where));
+      // Nobody's request (a workspace with no owner, and no proof): no store is read for it.
+      const value = actor ? String(await token(actor) || '') : '';
 
-      answered('whoami', where);
+      answered('whoami', where, actor);
 
       return {
-        workspace: where.workspace, owner: where.owner, login: value ? await login(where) : '', hasToken: !!value, ...(claims ? { proof: claims.o } : {}),
+        workspace: where.workspace, owner: where.owner, ...(actor !== where.owner ? { actor } : {}), login: value ? await login(actor) : '', hasToken: !!value, ...(claims ? { proof: claims.o } : {}),
       };
     } catch (e) {
       throw refuse(e, workspace, 'whoami');
@@ -360,7 +377,7 @@ export function credentialService({
 
       try {
         made = proofRedeem({
-          crypto, keys: proofKeys(), ticket: String(input || '').trim(), workspace: where.workspace, owner: where.owner, guard, now: now(),
+          crypto, keys: proofKeys(), ticket: String(input || '').trim(), workspace: where.workspace, owner: where.owner, may: (person) => mayRun(where, person), guard, now: now(),
         });
       } catch (e) {
         if (e?.reused) {

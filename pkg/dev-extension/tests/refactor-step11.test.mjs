@@ -627,7 +627,7 @@ test('the wiring: Installation and App events and the lease ask for the check; t
   // Renders are on /system/calls, counted since the start so one can be counted exactly.
   // Step 12 put the lease's and the forwarded writes' counters after it.
   // Step 14 put the number-only review routes' callers after those, and step 17 its backfill's record.
-  assert.match(server, /informer: kube\.report\(\), renders: renderReport\(\)(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))?(, reviewAliases: reviewAliasReport\(\))?(, identity: identityBackfillReport\(\))?(, guard: routeGuard\.report\(\))?(, borrowed: people\.report\(\))? \};/);
+  assert.match(server, /informer: kube\.report\(\), renders: renderReport\(\)(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))?(, reviewAliases: reviewAliasReport\(\))?(, identity: identityBackfillReport\(\))?(, guard: routeGuard\.report\(\))?(, borrowed: (people\.report\(\)|\{ \.\.\.people\.report\(\), \.\.\.agentBorrowed\.report\(\) \}, borrowedWhere: agentBorrowed\.where\(\)))? \};/);
 });
 
 // ── The token claim ─────────────────────────────────────────────────────────────────────────────

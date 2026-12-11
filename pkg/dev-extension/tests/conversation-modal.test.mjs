@@ -86,9 +86,9 @@ test('a discussion names what it is about: "Discussing: <file>:<line>", the whol
 test('every entry point opens its conversation in ConversationModal at a phone\'s width', () => {
   const entries = {
     // The drawer's (and the phone drawer's) Conversations list: the chat over the list.
-    'components/GlobalConversations.vue': /<ConversationModal\n\s+v-if="chatSession"\n\s+:title="chatSession\.title \|\| 'Conversation'"\n\s+@close="closeChat"\n\s+>\n\s+<PodTerminal/,
+    'components/GlobalConversations.vue': /<ConversationModal\n\s+v-if="chatSession"\n\s+:title="chatSession\.title \|\| 'Conversation'"\n\s+@close="closeChat"\n\s+>\n\s+(?:<AgentStateBody\n[^>]*\/>\n\s+)?<PodTerminal/,
     // The agent panel (Ctrl+Shift+`, Ask, Next up, the inbox, First steps, Settings): over the drawer.
-    'components/AgentPanel.vue':          /<ConversationModal\n\s+v-if="narrow && phoneChatSession"[\s\S]{0,700}<PodTerminal\n\s+:key="phoneChatSession\.id"/,
+    'components/AgentPanel.vue':          /<ConversationModal\n\s+v-if="narrow && phoneChatSession"[\s\S]{0,1000}<PodTerminal\n\s+(?:v-else\n\s+)?:key="phoneChatSession\.id"/,
     // A workspace's conversations and its larger view.
     'components/WorkspaceRail.vue':       /<ConversationModal\n\s+v-if="narrow && phoneChat"\n\s+:title="phoneChatName"/,
     // A discussion of a finding, a thread, a reply, lines, a Jira conclusion.
@@ -110,7 +110,8 @@ test('every entry point opens its conversation in ConversationModal at a phone\'
   // On a phone the drawer's tabs hold no pane: the dialog does, and the drawer comes up on the Assistant.
   const panel = read('components/AgentPanel.vue');
 
-  assert.match(panel, /<PodTerminal\n\s+v-if="seen\.includes\(session\.id\) && !narrow"/);
+  // After the agent's state body, which takes the pane's place while the agent is not up (multi-user phase 3).
+  assert.match(panel, /<PodTerminal\n\s+v-else-if="seen\.includes\(session\.id\) && !narrow"/);
   assert.match(panel, /if \(open && !wasOpen && this\.narrow\) \{\n\s+this\.active = ASSISTANT_TAB;/);
   assert.match(panel, /if \(this\.narrow\) \{\n\s+this\.phoneChat = id;\n\s+\}/);
   assert.match(read('overlay.ts'), /instance\.openAsked\?\.\(session, \{ wasOpen \}\);/, 'a drawer opened for one conversation goes again with it');

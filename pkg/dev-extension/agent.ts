@@ -113,6 +113,10 @@ export function agentSourceFiles(): Record<string, string> {
   const files: Record<string, string> = { ...AGENT_FILES, ...mcpSeedFiles() };
 
   files['boot.sh'] = withMcpBoot(files['boot.sh'] || '');
+  // A person's own pod (multi-user phase 3) starts the same refresher, so its servers follow its own person's keys.
+  if (files['person-boot.sh']) {
+    files['person-boot.sh'] = withMcpBoot(files['person-boot.sh']);
+  }
   // Appended rather than replaced: the file is the agent's, and this is one more thing in it.
   if (files['session-claude.md'] && !files['session-claude.md'].includes('## Figma')) {
     files['session-claude.md'] += MCP_GUIDANCE;

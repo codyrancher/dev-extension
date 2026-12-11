@@ -66,18 +66,39 @@ export function renderValuesHold(instance, secret) {
   return name && !secret ? `its values Secret ${ RENDER_VALUES_NAMESPACE }/${ name } does not exist yet` : '';
 }
 
+/** The node's directory of workspace trees, one directory per workspace. */
+export const RENDER_TREES_ROOT = '/var/lib/rancher/dev-workspaces';
+
+/** A workspace's own build of a kind, as the Share tab leaves it: `<workspace>/share/<kind>` (previews.ts shareSourceDir). */
+const RENDER_SHARE_DIR = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?\/share\/(dashboard|storybook)$/;
+
+/**
+ * The volume a preview reads its build from (the built-in `sourceVolume`), as one line of YAML. A `sourceDir` that is
+ * a workspace's build mounts that directory, which must already be there: `Directory`, so a missing one leaves the
+ * pod waiting rather than having the kubelet make an empty one, root-owned, that the Workspaces page then lists. A
+ * build from `ref` (`none`), or anything that is not a workspace's build, mounts no tree at all.
+ */
+export function renderSourceVolume(sourceDir) {
+  const dir = String(sourceDir ?? '');
+
+  return RENDER_SHARE_DIR.test(dir) ? `hostPath: { path: ${ RENDER_TREES_ROOT }/${ dir }, type: Directory }` : 'emptyDir: {}';
+}
+
 /**
  * The App's defaults, the Installation's overrides on top, its values Secret's on top of those (`secretValues`,
  * renderSecretValues of it; the Secret is where a credential is, so it wins over a copy left in spec.values while
- * the migration moves it), and the values the pair knows about itself.
+ * the migration moves it), and the values the pair knows about itself, which none of those can override.
  */
 export function mergeAppValues(app, instance, secretValues = {}) {
   const namespace = instance?.spec?.namespace || 'default';
-
-  return {
+  const given = {
     ...(app?.spec?.values || {}),
     ...(instance?.spec?.values || {}),
     ...(secretValues || {}),
+  };
+
+  return {
+    ...given,
     app:      app?.metadata?.name || instance?.spec?.app || '',
     install:  instance?.metadata?.name || '',
     // The name `install` had before Installations were called that; an App still using it renders.
@@ -85,6 +106,7 @@ export function mergeAppValues(app, instance, secretValues = {}) {
     // The cluster an Installation provisions, so its resource and cluster templates agree on it.
     cluster:  instance?.clusterName || instance?.spec?.provisionCluster?.name || instance?.metadata?.name || '',
     namespace,
+    sourceVolume: renderSourceVolume(given.sourceDir),
   };
 }
 
@@ -127,7 +149,7 @@ export function rendersInBrowser(instance) {
 }
 
 /** Names nobody has to give an Installation that provisions no cluster: render.ts's BUILT_IN_VALUES. */
-export const RENDER_BUILT_INS = ['app', 'install', 'cluster', 'namespace', 'cloudCredential', 'instance'];
+export const RENDER_BUILT_INS = ['app', 'install', 'cluster', 'namespace', 'cloudCredential', 'instance', 'sourceVolume'];
 
 /** Whether a value is given: something other than empty. */
 function renderValueSet(bag, key) {

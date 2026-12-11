@@ -23,7 +23,7 @@ import { listRanchers } from '../ranchers';
 import {
   devFetch, globalBrowserUrl, DEV_API, listAllWorkspaces, registrarState, meNow, readMe
 } from '../api';
-import { meRecordKeeps, meRecordAgentOwn } from '../me-record.mjs';
+import { meRecordKeeps, meRecordAdopted } from '../me-record.mjs';
 import { ask as askConnect } from '../connect';
 import { CONNECTIONS } from '../connections.mjs';
 import { browserSessionLine, browserSessionPreview, BROWSER_SESSION_PATH } from '../browser-session.mjs';
@@ -161,11 +161,12 @@ export default {
     },
 
     /**
-     * The person has an agent of their own (true only once GET /me has said): the Browser card's status, its lines and
-     * its face are theirs. Anyone else keeps its name and description (design B3, design review W5).
+     * The person's agent is the adopted one (true only once GET /me has said): until phase 4 only it reaches the shared
+     * browser, so the Browser card's status, its lines and its face are theirs alone. Anyone else keeps its name and
+     * description (design B3, design review W5; multi-user phase 3, decision 12).
      */
-    agentOwn() {
-      return meRecordAgentOwn(meNow.record, meNow.known) === true;
+    adoptedAgent() {
+      return meRecordAdopted(meNow.record, meNow.known) === true;
     },
 
     /** The browser card's status for its github.com session, and whether to offer Sign in (browser-session.mjs). */
@@ -874,7 +875,7 @@ export default {
             {{ tool.inUse }} of {{ tool.limit }} in use
           </UiBadge>
           <UiBadge
-            v-if="tool.kind === 'browser' && agentOwn && browserBadge"
+            v-if="tool.kind === 'browser' && adoptedAgent && browserBadge"
             :tone="browserBadge.tone"
             :title="browserBadge.title || ''"
             data-testid="tools-browser-state"
@@ -890,7 +891,7 @@ export default {
         </template>
         <template #actions>
           <UiSplitButton
-            v-if="tool.kind === 'browser' && agentOwn && browserFace"
+            v-if="tool.kind === 'browser' && adoptedAgent && browserFace"
             variant="secondary"
             small
             :options="[browserFace]"
@@ -931,7 +932,7 @@ export default {
 
         <!-- The shared browser: P2's A3 says a browser that did not start during setup here, with Retry. -->
         <Stack
-          v-if="tool.kind === 'browser' && agentOwn && (browserComing || browserDown || sessionLine.text)"
+          v-if="tool.kind === 'browser' && adoptedAgent && (browserComing || browserDown || sessionLine.text)"
           gap="2"
         >
           <SharedBrowserState :starting="browserStarting" />

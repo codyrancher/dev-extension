@@ -2,10 +2,13 @@
 // Go back to an earlier version by choice (onboarding P5, U29, the design's 2.5; F9's "Finish going back" with A3's
 // copy): what going back does, that updates pause until Resume updates, and whether the agent restarts, all before the
 // press. Opening it only reads. The face is the danger variant: it restarts Dev's services.
+// Since multi-user phase 3 (its design review 6.5) the agent line is up to two or three: the viewer's own agent first,
+// then the first agent's when it restarts, then everyone else's that the version stops (go-back-agents.mjs).
 import {
   Row, Stack, UiModal, UiRadioGroup, UiSplitButton, UiStatusLine, UiText,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
+import { goBackAgentsLines } from '../../go-back-agents.mjs';
 
 export default {
   name: 'GoBackSheet',
@@ -25,6 +28,11 @@ export default {
     servicesOnly: { type: Boolean, default: false },
     /** Running conversations on this Rancher, or null when unread. */
     conversations: { type: Number, default: null },
+    /** GET /system/agent-pods, `[{ owner, userId, name, state, running, adopted, version }]`, or null when unread. */
+    pods: { type: Array, default: null },
+    /** The viewer's user id, and whether they are the adopted person (GET /me's `adopted`, null unknown). */
+    me: { type: String, default: '' },
+    adopted: { type: Boolean, default: null },
     /** "Versions older than X are no longer on the chart site.", when some were dropped. */
     dropped: { type: String, default: '' },
     /** "Versions older than R1 aren't offered…", when this Rancher has run a phase 1 release (release-floor.mjs). */
@@ -43,20 +51,10 @@ export default {
       return this.choices.find((c) => c.version === this.chosen) || this.choices[0] || { version: '' };
     },
 
-    agentLine() {
-      const r = this.choice.restarts;
-
-      if (r === false) {
-        return { state: 'info', text: 'The agent does not restart. Running conversations continue.' };
-      }
-      if (this.conversations === null || r === null || r === undefined) {
-        return { state: 'warn', text: 'The agent may restart. Any running conversations will stop; they can be resumed afterwards.' };
-      }
-      if (!this.conversations) {
-        return { state: 'info', text: 'The agent restarts. No conversations are running now.' };
-      }
-
-      return { state: 'warn', text: `The agent restarts. ${ this.conversations === 1 ? '1 conversation is running now and will stop; it can be resumed afterwards.' : `${ this.conversations } conversations are running now and will stop; they can be resumed afterwards.` }` };
+    agentLines() {
+      return goBackAgentsLines({
+        target: this.choice.version, restarts: this.choice.restarts ?? null, conversations: this.conversations, me: this.me, adopted: this.adopted, pods: this.pods,
+      });
     },
 
     options() {
@@ -90,11 +88,19 @@ export default {
           Workbench stays on {{ choice.version }} until you press Resume updates.
         </UiStatusLine>
         <UiStatusLine
-          :state="agentLine.state"
+          v-for="line in agentLines"
+          :key="line.id"
+          :state="line.state"
           :spoken="''"
-          data-testid="go-back-agent"
+          :data-testid="line.id === 'own' ? 'go-back-agent' : `go-back-agent-${ line.id }`"
         >
-          {{ agentLine.text }}
+          {{ line.text }}
+          <template
+            v-if="line.fix"
+            #fix
+          >
+            {{ line.fix }}
+          </template>
         </UiStatusLine>
       </Stack>
       <UiRadioGroup

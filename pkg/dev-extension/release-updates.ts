@@ -74,6 +74,8 @@ export const updates = reactive<{
   recordUnreadable: boolean;
   live: Json;
   conversations: number | null;
+  /** GET /system/agent-pods (multi-user phase 3, P3.12): every person's agent pod, for Go back's lines; null unread. */
+  agentPods: Json[] | null;
   refused: string;
   refusedVersion: string;
   lastRan: string;
@@ -98,6 +100,7 @@ export const updates = reactive<{
   recordUnreadable: false,
   live:             null,
   conversations:    null,
+  agentPods:        null,
   refused:          '',
   refusedVersion:   '',
   lastRan:          '',
@@ -222,6 +225,18 @@ export async function countRunningConversations(): Promise<number | null> {
   return updates.conversations;
 }
 
+/**
+ * Every person's agent pod, for Go back's lines (go-back-agents.mjs): null when dev-api cannot say, as one from before
+ * multi-user phase 3, which answers 404 and has only the one agent.
+ */
+export async function readAgentPods(): Promise<Json[] | null> {
+  const answer = await devFetch(`${ DEV_API }/system/agent-pods`, { timeoutMs: 8_000 }).catch(() => null);
+
+  updates.agentPods = Array.isArray(answer) ? answer : Array.isArray(answer?.pods) ? answer.pods : null;
+
+  return updates.agentPods;
+}
+
 /** The facts release-updates.mjs draws from, as read now. */
 function facts(): Json {
   const configMap = updates.configMap || null;
@@ -278,6 +293,7 @@ function facts(): Json {
     phase:         installState.phase,
     // Multi-user P2.13 part 3: the steps Finish applies, whose they are, and whether its face still asks to be pressed.
     migrations:    finishRun.migrations,
+    adopted:       finishRun.adopted,
     meRecord:      meNow.record,
     finishSeen:    finishRun.seen,
     stampedOnly:   stampedOnlySources(),
@@ -852,6 +868,7 @@ export async function runVersionAction(id: string, view: Json, row: Json = {}): 
   case 'finish-back':
   case 'bundle-back-sheet':
     countRunningConversations().catch(() => undefined);
+    readAgentPods().catch(() => undefined);
     versionSheet.open = 'go-back';
     versionSheet.props = {
       installed:    view?.installed,

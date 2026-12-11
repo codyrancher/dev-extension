@@ -288,7 +288,10 @@ export default {
         movedOn:  movedAt ? new Date(movedAt).toLocaleString() : '',
         cost:     cost?.known ? `$${ cost.usd.toFixed(2) }` : '',
         actions:  inventoryActions(run),
-        to:       { name: WORKSPACE_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: name } },
+        // A conversation that waits for the agent's restart: Open lands on its tab (design review of phase 3, 3.3).
+        to:       {
+          name: WORKSPACE_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: name }, ...(run.waiting ? { query: { open: 'conversation', focus: run.waiting } } : {}),
+        },
       };
     },
 

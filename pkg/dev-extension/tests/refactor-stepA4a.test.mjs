@@ -31,6 +31,7 @@ import {
   agentsApiSupervisor, agentsApiDecision, agentsApiUnsent, agentsApiRefusal, AGENTS_API_VERSION,
 } from '../dev-api/agents-api.mjs';
 import { POD_SETTLE_MS, hookAsks } from '../agent-activity.mjs';
+import { serverPods, serverPodsListing } from './server-pods-rig.mjs';
 import { isDiscussion, pickConversation } from '../conversation-pick.mjs';
 import { locationSlug } from '../conversation-id.mjs';
 import { addConversation, newSetup, setupRequest } from '../dev-api/workspace-setup.mjs';
@@ -61,6 +62,15 @@ function line(prefix) {
   assert.ok(at >= 0, `server.mjs has no ${ prefix }`);
 
   return server.slice(at, server.indexOf('\n', at));
+}
+
+/** A statement of server.mjs that runs over lines, from where `prefix` starts it to its closing `};`. */
+function block(prefix) {
+  const at = server.search(new RegExp(`^${ prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }`, 'm'));
+
+  assert.ok(at >= 0, `server.mjs has no ${ prefix }`);
+
+  return server.slice(at, server.indexOf('\n};\n', at) + 3);
 }
 
 function built(stubs, code, names) {
@@ -907,8 +917,10 @@ function lifecycleRig() {
       return { out: `token ${ STATE_TOKEN }` };
     },
   });
+  // Since multi-user P3.4 a route goes to its caller's own pod (agentsApiHere): here nobody has one, so the adopted pod's.
+  const pods = serverPods({ client });
   const stubs = {
-    agentsApiClient:  client,
+    ...pods.stubs,
     launchOfAsk:      async(cli, asked = {}) => ({
       cli, model: '', effort: '', mode: '', ...asked,
     }),
@@ -932,7 +944,7 @@ function lifecycleRig() {
     AGENT_DIR:         '/workspace',
     console:           { error: () => {}, log: () => {} },
   };
-  const code = helperCode('wsConversation');
+  const code = `${ helperCode('wsConversation') }\n${ pods.code }`;
 
   return {
     ...built(stubs, code, ['wsConversation', 'firstMessageState', 'heldConversations', 'endHeldConversation', 'paneOf', 'unqueueMessage']),
@@ -1042,6 +1054,8 @@ test('dev-api execs none of a conversation\'s lifecycle, and since A5a neither i
   // started or a message typed: those are agents-api's routes since A5a (refactor-stepA5a.test.mjs).
   assert.deepEqual(agentExecSites(), {
     agentsApiClient:         ['state-api.sh'],
+    // Multi-user P3.4: agents-api's own start in each person's own pod, as the adopted pod's above.
+    agentsApiOwn:            ['state-api.sh'],
     startAutoRun:            ['sh -c'],
     // Multi-user N=17: the run's person's Rancher credential, written before either kind of run (F29.2).
     autoCredential:          ['rancher-credential.sh'],
@@ -1054,6 +1068,8 @@ test('dev-api execs none of a conversation\'s lifecycle, and since A5a neither i
     sweepConversationImages: ['sessions.sh sweep-images'],
     reapTerminalClients:     ['sessions.sh reap-clients'],
     restIdle:                ['sessions.sh rest-idle'],
+    // Multi-user P3.2: the adopted pod's claude and agy copied for every person's own pod, before one starts.
+    personPodTools:          ['share-tools.sh'],
   });
   assert.match(slice('typeIntoPane'), /await paneWrite\('\/conversations\/type', \{ id, text \}, \{\}, patient\)/);
   assert.match(slice('wsStartPane'), /await paneWrite\('\/conversations\/start', \{ id, cli \}, \{ timeoutMs: PANE_START_WAIT_MS \}, patient\)/);
@@ -1104,12 +1120,21 @@ function listingRig({ api, items = {}, gap = () => null }) {
     v: 1, epoch: 'e1', at: '', pod: '', items,
   };
   const clock = { t: NOW };
-  const stubs = {
-    agentsApi: async(p) => {
-      calls.push(p);
+  // The adopted pod's list is read through its own client (multi-user P3.4); nobody here has a pod of their own, so the
+  // per-person listing, as it ships, reads nothing beside it.
+  const pods = serverPods({
+    client: {
+      call: async(p) => {
+        calls.push(p);
 
-      return api(p);
+        return api(p);
+      },
     },
+  });
+  const perPerson = serverPodsListing();
+  const stubs = {
+    ...pods.stubs,
+    ...perPerson.stubs,
     agentPod:           async() => ({ metadata: { name: 'agent-abc' } }),
     conversationDoc:    async() => doc,
     // Since step 10 only the process holding the automations lease lists: this one does.
@@ -1145,10 +1170,11 @@ function listingRig({ api, items = {}, gap = () => null }) {
     console: { log: () => {}, error: () => {} },
   };
   const code = [
-    line('let agentsHeld ='), line('let listingReadAt ='), line('const listingWants ='), line('let agentPodSeen ='),
+    line('let agentsHeld ='), line('let listingReadAt ='), block('const listingWants ='), line('let agentPodSeen ='),
     line('let watch ='), line('let ticking ='), line('let tickingAgain ='), line('let noAgentPod ='), line('let listingDocHeld ='),
     line('const GONE_TTL_MS ='), line('const ITEM_CAP ='), line('const SETTLED ='),
     ...['listingTick', 'agentsOne', 'listingWork', 'listingFailed', 'agentPodNamed', 'agentsFrame', 'foldOne', 'absorb', 'once', 'note'].map(slice),
+    pods.code, perPerson.code,
   ].join('\n');
   const rig = built(stubs, `${ code }\nconst held = () => agentsHeld;\nconst first = (v) => { watch = { ...watch, first: v }; };`, ['listingTick', 'agentsFrame', 'held', 'first']);
 
@@ -1185,7 +1211,9 @@ test('the doorbell folds the one conversation agents-api read after it, and leav
   const route = server.slice(server.indexOf("['POST', /^\\/conversations\\/ring$/"), server.indexOf("['GET', /^\\/templates$/"));
 
   assert.match(route, /const id = url\.searchParams\.get\('id'\) \|\| '';/);
-  assert.match(route, /listingTick\(CONVERSATION_ID\.test\(id\) \? \{ read: false, one: id \} : \{ fresh: true \}\)/);
+  // For the pod that rang since multi-user P3.4: a person's own pod is read on its own.
+  assert.match(route, /const pod = listingPodOf\(await personOf\(req\)\.catch\(\(\) => null\)\);/);
+  assert.match(route, /listingTick\(CONVERSATION_ID\.test\(id\) \? \{ read: false, one: id, pod \} : \{ fresh: true, pod \}\)/);
   list = [];
 });
 
@@ -1291,8 +1319,9 @@ test('the gap a restart leaves is read from the conversation\'s generation on, n
     fs.rmSync(dir, { recursive: true, force: true });
   }
   // The route reads the generation of the conversation that holds the id now.
-  assert.match(server, /hookEvents\(m\[1\], Number\(url\.searchParams\.get\('limit'\) \|\| 50\), held\?\.stamped \? held\.born : ''\)/);
-  assert.match(slice('absorb'), /hookGap\(row\.id, before\.hookAt, row\.at, record\.stamped \? row\.born : ''\)/);
+  // Since multi-user P3.4, in the sessions folder of the pod the conversation is in.
+  assert.match(server, /hookEvents\(m\[1\], Number\(url\.searchParams\.get\('limit'\) \|\| 50\), held\?\.stamped \? held\.born : '', `\$\{ agentRootOf\(listingPodOf\(person\)\) \}\/sessions`\)/);
+  assert.match(slice('absorb'), /hookGap\(row\.id, before\.hookAt, row\.at, record\.stamped \? row\.born : '', `\$\{ agentRootOf\(own\) \}\/sessions`\)/);
 });
 
 // ── A route agents-api does not serve: the client's 503, and no exec ───────────────────────
@@ -1327,8 +1356,10 @@ function routeRig(route) {
       return { out: `state-api ${ verb }\ntoken ${ 'f'.repeat(32) }\n` };
     },
   });
+  // Since multi-user P3.4 a route goes to its caller's own pod (agentsApiHere): here nobody has one, so the adopted pod's.
+  const pods = serverPods({ client });
   const stubs = {
-    agentsApiClient: client,
+    ...pods.stubs,
     podExec:         async(ns, name, container, argv) => {
       execs.push(argv.join(' '));
 
@@ -1342,7 +1373,7 @@ function routeRig(route) {
   const names = LIFECYCLE.map(([name]) => name);
 
   return {
-    ...built(stubs, helperCode(), names), execs, logs, asked, supervised,
+    ...built(stubs, `${ helperCode() }\n${ pods.code }`, names), execs, logs, asked, supervised,
   };
 }
 

@@ -63,9 +63,7 @@ const reactive = <T>(o: T): T => o;
 const DEV_API = '/api';
 const DEFAULT_CLUSTER = 'local';
 const DEV_SYSTEM_NAMESPACE = 'dev-system';
-const UI_AGG_SECRET_STORES = 'secretstores';
 const clusterBase = (c: string) => '/k8s/clusters/' + c;
-const uiAggKubePath = (r: string, o: Json) => '/agg/' + r + '/' + o.namespace + '/' + o.name;
 const devFetch = (u: string, init: Json = {}) => { it.calls.push([init.method || 'GET', u, init.body ? JSON.parse(init.body) : undefined]); return it.answer(u, init); };
 const currentOwner = async() => ${ JSON.stringify(owner) };
 const personDocOwner = async(kind: string, prefix: string) => { it.docOwners.push(kind + ' ' + prefix); return ${ JSON.stringify(legacyName || owner) }; };
@@ -74,8 +72,7 @@ const note = (k: string, t: string) => it.notes.push(t);
 const encodeSecret = (v: string) => 'b64:' + v;
 const decodeSecret = (v: string) => v.replace(/^b64:/, '');
 const notePageWrite = () => {};
-const saveSecretsViaSteve = async() => { it.kube.push('steve'); };
-const uiAggKubeWriteOr = async(o: Json) => { it.kube.push(o.action + ' ' + o.name); return o.viaAggregator(); };
+const saveSecretsViaSteve = async(changes: Json) => { it.kube.push(['steve', changes]); };
 ${ apiSlice('/** GET /me\'s answer (multi-user P2.2)', '/** Forget the cached store.') }
 ${ apiSlice('async function readSecretStoreNow(', '\n}\n') }
 }
@@ -179,7 +176,7 @@ test('the store and preferences: their own namespace once moved, and before then
   assert.deepEqual(broken.rig.notes, ['The store could not be read: 500'], 'any other failure is said');
 });
 
-test('saveSecrets: PATCH /me/secrets with the values in plain and null to clear, nothing of its answer kept; the aggregator\'s road only on a 404 or 405', async() => {
+test('saveSecrets: PATCH /me/secrets with the values in plain and null to clear, nothing of its answer kept; Steve only on a 404 or 405, never the aggregator (P3.5)', async() => {
   const { rig, saveSecrets } = await apiRig(() => Promise.resolve({ changed: ['GH_TOKEN', 'JIRA_TOKEN'], at: '2026-12-10T00:00:00Z', data: { GH_TOKEN: 'leaked' } }));
 
   await saveSecrets({ GH_TOKEN: 'ghp_NEW', JIRA_TOKEN: '' });
@@ -191,9 +188,10 @@ test('saveSecrets: PATCH /me/secrets with the values in plain and null to clear,
   for (const status of [404, 405]) {
     const old = await apiRig((u) => (u === '/api/me/secrets' ? fail(status) : Promise.resolve({})));
 
-    await old.saveSecrets({ GH_TOKEN: 'ghp_NEW' });
-    assert.deepEqual(old.rig.calls.map((c) => c[1]), ['/api/me/secrets', '/k8s/clusters/local/agg/secretstores/dev-system/local---u-abc12'], String(status));
-    assert.deepEqual(old.rig.calls[1][2], { data: { GH_TOKEN: 'b64:ghp_NEW' } });
+    await old.saveSecrets({ GH_TOKEN: 'ghp_NEW', JIRA_TOKEN: '' });
+    assert.deepEqual(old.rig.calls.map((c) => c[1]), ['/api/me/secrets'], String(status));
+    assert.deepEqual(old.rig.kube, [['steve', { GH_TOKEN: 'ghp_NEW', JIRA_TOKEN: '' }]], 'the store as before phase 2, changes as given');
+    assert.equal(old.rig.forgot, 2, 'forgotten before and after');
   }
   // Mutation: fall back on any failure, and a refused write (403) would be retried by another road. It is not.
   const refused = await apiRig(() => fail(403));

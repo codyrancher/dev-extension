@@ -11,10 +11,12 @@
 //
 // Where the values come from, each read with the opener's own Rancher token (~/.rancher/env), so it is
 // nothing they could not read themselves:
-//   - gitName, gitEmail, attribution: GIT_NAME, GIT_EMAIL and AGENT_ATTRIBUTION in their secret store,
-//     dev-system/dev-secrets-<principal>; AGENT_ATTRIBUTION=none means no AI attribution lines;
+//   - gitName, gitEmail, attribution: GIT_NAME, GIT_EMAIL and AGENT_ATTRIBUTION in the pod's person's secret
+//     store (storePath); AGENT_ATTRIBUTION=none means no AI attribution lines;
 //   - githubLogin: their GitHub principal on this Rancher;
 //   - extensionRepo: the cluster's settings, dev-system/dev-settings.
+// And two from the pod itself (multi-user phase 3, P3.9): adoptedPod, whether this is the pod adopted from before
+// rather than a person's own pod in `dev-u-<id>`, and liveBuild, whether Workbench's live checkout is mounted here.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -35,7 +37,7 @@ export function renderSessionTemplate(text, values = {}) {
 
 /** The values a template is rendered with, from what was read; booleans are derived here so the template stays plain. */
 export function sessionTemplateValues({
-  gitName = '', gitEmail = '', githubLogin = '', extensionRepo = '', attribution = '',
+  gitName = '', gitEmail = '', githubLogin = '', extensionRepo = '', attribution = '', adoptedPod = false, liveBuild = false,
 } = {}) {
   const clean = (v, re) => (re.test(String(v || '').trim()) ? String(v).trim() : '');
   const values = {
@@ -49,7 +51,27 @@ export function sessionTemplateValues({
     ...values,
     gitIdentity:     !!(values.gitName && values.gitEmail),
     noAiAttribution: String(attribution || '').trim().toLowerCase() === 'none',
+    adoptedPod:      adoptedPod === true,
+    liveBuild:       liveBuild === true,
   };
+}
+
+/** Where a pod reads its own namespace, and where Workbench's live checkout is when this pod mounts it. */
+export const SESSION_POD_NAMESPACE = '/var/run/secrets/kubernetes.io/serviceaccount/namespace';
+export const SESSION_LIVE_BUILD = '/workspaces/lte-live/dashboard';
+
+/**
+ * What the pod says of itself. A person's own pod is in their namespace, `dev-u-<id>`; the adopted pod is in
+ * `dev-agents`, and a pod whose namespace cannot be read is taken to be that one, as every pod was before phase 3.
+ */
+export function sessionPodFacts({ namespaceFile = SESSION_POD_NAMESPACE, liveDir = SESSION_LIVE_BUILD } = {}) {
+  let namespace = '';
+
+  try {
+    namespace = fs.readFileSync(namespaceFile, 'utf8').trim();
+  } catch { /* not in a pod */ }
+
+  return { namespace, adoptedPod: !/^dev-u-/.test(namespace), liveBuild: fs.existsSync(liveDir) };
 }
 
 /** `KEY=value` lines, as ~/.rancher/env writes them. */
@@ -76,12 +98,39 @@ async function storeOwner(principal) {
   return uiAggOwnerName ? uiAggOwnerName(principal) : '';
 }
 
+/**
+ * The path of the pod's person's secret store, as Rancher serves it, or '' for none (multi-user phase 3, P3.9). A
+ * person's own pod is in their namespace, and their store is `secrets` beside it. The adopted pod asks dev-api whose it
+ * is (person-store.mjs, which the Figma server's key is read through too). Before Finish dev-api answers for nobody,
+ * and the store is the one named after the principal, as phase 1 read it.
+ */
+export async function storePath({ namespace = '', principal = '', me = async() => null } = {}) {
+  if (/^dev-u-[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(namespace)) {
+    return `/k8s/clusters/local/api/v1/namespaces/${ namespace }/secrets/secrets`;
+  }
+  const record = await me().catch(() => null);
+
+  if (record?.userId) {
+    const { personStorePlace } = await import('./person-store.mjs').catch(() => ({}));
+    const place = personStorePlace ? personStorePlace(record) : null;
+
+    return place ? `/k8s/clusters/local/api/v1/namespaces/${ place.namespace }/secrets/${ place.name }` : '';
+  }
+  const owner = principal ? await storeOwner(principal) : '';
+
+  return owner ? `/k8s/clusters/local/api/v1/namespaces/dev-system/secrets/dev-secrets-${ owner }` : '';
+}
+
 /** Everything the template can use, read as the person; anything unreadable is simply unset. */
-export async function readSessionValues({ home = process.env.HOME || '', fetchImpl = fetch, timeoutMs = 4000 } = {}) {
+export async function readSessionValues({
+  home = process.env.HOME || '', fetchImpl = fetch, timeoutMs = 4000, pod = sessionPodFacts(),
+  api = process.env.CLAUDE_HARNESS_API || 'http://dev-api.dev-system.svc.cluster.local:8080',
+} = {}) {
   const { RANCHER_URL: base = '', RANCHER_TOKEN: token = '' } = readEnvFile(path.join(home, '.rancher', 'env'));
+  const facts = { adoptedPod: pod.adoptedPod, liveBuild: pod.liveBuild };
 
   if (!base || !token) {
-    return sessionTemplateValues();
+    return sessionTemplateValues(facts);
   }
   const get = async(p) => {
     const r = await fetchImpl(`${ base }${ p }`, { headers: { Authorization: `Bearer ${ token }` }, signal: AbortSignal.timeout(timeoutMs) });
@@ -94,8 +143,16 @@ export async function readSessionValues({ home = process.env.HOME || '', fetchIm
     get('/k8s/clusters/local/api/v1/namespaces/dev-system/configmaps/dev-settings').catch(() => null),
   ]);
   const principal = me?.data?.[0]?.principalIds?.[0] || me?.data?.[0]?.id || '';
-  const owner = principal ? await storeOwner(principal) : '';
-  const store = owner ? await get(`/k8s/clusters/local/api/v1/namespaces/dev-system/secrets/dev-secrets-${ owner }`).catch(() => null) : null;
+  const place = await storePath({
+    namespace: pod.namespace,
+    principal,
+    me:        async() => {
+      const r = await fetchImpl(`${ api }/me`, { signal: AbortSignal.timeout(timeoutMs) });
+
+      return r.ok ? r.json() : null;
+    },
+  });
+  const store = place ? await get(place).catch(() => null) : null;
   const secret = (key) => {
     try {
       return Buffer.from(String(store?.data?.[key] || ''), 'base64').toString('utf8');
@@ -106,6 +163,7 @@ export async function readSessionValues({ home = process.env.HOME || '', fetchIm
   const github = (principals?.data || []).find((p) => p?.me && p?.provider === 'github' && p?.principalType === 'user');
 
   return sessionTemplateValues({
+    ...facts,
     gitName:       secret('GIT_NAME'),
     gitEmail:      secret('GIT_EMAIL'),
     attribution:   secret('AGENT_ATTRIBUTION'),
@@ -116,7 +174,7 @@ export async function readSessionValues({ home = process.env.HOME || '', fetchIm
 
 async function main(argv) {
   const template = fs.readFileSync(argv[0], 'utf8');
-  const values = await readSessionValues().catch(() => sessionTemplateValues());
+  const values = await readSessionValues().catch(() => sessionTemplateValues(sessionPodFacts()));
 
   process.stdout.write(renderSessionTemplate(template, values));
 }

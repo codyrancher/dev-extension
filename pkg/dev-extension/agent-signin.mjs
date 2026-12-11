@@ -8,12 +8,12 @@
 //
 // The sign-in is Claude Code's own, as /login does it, in a conversation of its own in the agent pod: started,
 // told /login, its first method chosen (a Claude account), its sign-in page read off its screen for the sheet to
-// link, and the code the person pastes typed back into it. The shared-login daemon (seed/claude-credentials.mjs)
-// shares what it saves with every pod, as it does for a /login typed by hand.
+// link, and the code the person pastes typed back into it. The login daemon (seed/claude-credentials.mjs) keeps what
+// it saves in the person's own place, as it does for a /login typed by hand.
 //
-// What it must never do is start a login where Claude Code is signed in: on a cluster that shares one login from
-// the claude-credentials Secret, a second login would replace everybody's. So it starts only when dev-api's health
-// says the CLI is signed out, and it types /login only into a claude whose own screen says "Not logged in"; any
+// Since multi-user phase 3 each person's agent has its own login (D3), and the sign-in runs in the caller's own pod.
+// It still never starts a login where Claude Code is signed in: it starts only when dev-api's health says the
+// caller's CLI is signed out, and it types /login only into a claude whose own screen says "Not logged in"; any
 // other screen ends its conversation and answers "already signed in".
 //
 // Plain JavaScript with the flow's reads and writes handed in (`io`), so tests/agent-signin.test.mjs can drive
@@ -64,11 +64,11 @@ export const SIGNIN_COPY = {
   approve:  'Approve, and copy the code it shows. A Claude subscription or a Console account works.',
   field:    'Paste the code',
   starting: 'Starting Claude Code\'s sign-in…',
-  installing: 'Installing Claude Code in the agent pod. A new agent pod does this once, and the sign-in carries on by itself when it is done.',
-  installSlow: 'Claude Code is still being installed in the agent pod. Try again in a few minutes: the install carries on by itself.',
+  installing: 'Getting Claude Code ready for your agent. The sign-in carries on by itself when it is.',
+  installSlow: 'Claude Code is still being made ready for your agent. Try again in a few minutes; it carries on by itself.',
   checking: 'Checking the code with Claude…',
   done:     'Signed in to Claude Code.',
-  already:  'Claude Code is already signed in.',
+  already:  'You\'re already signed in to Claude Code.',
   refused:  'That code was not accepted. Codes work once: start over for a new sign-in page.',
   failed:   'The sign-in could not start.',
   newLink:  'Get a new link',
@@ -78,14 +78,14 @@ export const SIGNIN_COPY = {
 
 /** The Agent CLI card's line while Claude Code is signed out (2026-12-01b, N8), and the drawer's (N5). */
 export const SIGNIN_AGENT_CLI = {
-  signedOut: 'No conversation, fix or review can start until Claude Code is signed in.',
+  signedOut: 'None of your conversations, fixes or reviews can start until you sign in to Claude Code.',
   // Another CLI chosen: its conversations still start, Claude Code's do not.
-  signedOutOther: 'Conversations held with Claude Code cannot start until it is signed in.',
+  signedOutOther: 'Your Claude Code conversations can\'t start until you sign in to it.',
 };
 export const SIGNIN_DRAWER = { line: 'Sign in to Claude Code to talk to your agent.', action: 'Sign in' };
 
 /** What the chat says when the conversation's Claude Code is signed out (C8), and its button. */
-export const SIGNIN_CHAT = { line: 'Claude Code isn\'t signed in', action: 'Sign in' };
+export const SIGNIN_CHAT = { line: 'You\'re not signed in to Claude Code', action: 'Sign in' };
 
 /** The steps the sheet draws, in the order a sign-in meets them; `?signin-preview=<step>` draws any of them. */
 export const SIGNIN_STEPS = ['starting', 'installing', 'url', 'checking', 'done', 'already', 'refused', 'failed', 'expired'];

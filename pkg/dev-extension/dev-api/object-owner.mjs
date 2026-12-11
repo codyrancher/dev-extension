@@ -55,19 +55,20 @@ export function objectOwnerWorkspace(kind, a, b) {
 }
 
 /**
- * `of(kind, a, b)`: `{ kind, workspace, exists, owner }` for the object a route names. `instance(name)` answers
- * the Installation, or null when there is none; a read that fails counts as none. `row(id)` answers a conversation's
- * row (its stamped `owner`), and `agent()` the owner the agent pod acts for, for an unstamped drawer conversation.
+ * `of(kind, a, b, caller)`: `{ kind, workspace, exists, owner }` for the object a route names. `instance(name)`
+ * answers the Installation, or null when there is none; a read that fails counts as none. `row(id, caller)` answers a
+ * conversation's row as the caller names it (its stamped `owner`; since phase 3 in the caller's own pod), and `agent()`
+ * the owner the agent pod acts for, for an unstamped drawer conversation.
  */
 export function objectOwnerFor({ instance, row = () => null, agent = () => '' }) {
-  return async function of(kind, a, b) {
+  return async function of(kind, a, b, caller = null) {
     if (kind === 'prefs' || kind === 'auto') {
       return {
         kind, workspace: '', exists: true, owner: String(a || ''),
       };
     }
     const workspace = objectOwnerWorkspace(kind, a, b);
-    const stamped = kind === 'conv' ? String((await Promise.resolve(row(String(a || ''))).catch(() => null))?.owner || '') : '';
+    const stamped = kind === 'conv' ? String((await Promise.resolve(row(String(a || ''), caller)).catch(() => null))?.owner || '') : '';
 
     if (stamped) {
       // Stamped at conversationCreate, which refuses a workspace the caller does not own, so it is the workspace's

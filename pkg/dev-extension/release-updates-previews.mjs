@@ -319,6 +319,22 @@ export function releaseUpdatesPreviewFacts(id, base = {}) {
     set({ migrations, meRecord: null, ...(id === 'finish-available' ? { index: upTo('0.3.871') } : {}) });
     break;
   }
+  // Multi-user phase 3: phase 2's steps applied and phase 3's two left, as the adopted person (Alex Chen) and as
+  // someone finishing for them.
+  case 'finish-agent':
+  case 'finish-agent-for': {
+    const migrations = [
+      ...['grants', 'tokens', 'values', 'owners-p1', 'previews', 'credential-asks'].map((name) => ({ name, phase: 1 })),
+      ...['person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'].map((name) => ({ name, phase: 2 })),
+    ].map((e) => ({
+      ...e, applied: true, running: null, state: 'applied',
+    })).concat(['agent-login', 'agent-credential'].map((name) => ({
+      name, phase: 3, applied: false, running: null, state: 'none',
+    })));
+
+    set({ migrations, meRecord: { owner: 'local---u-alex', userId: id === 'finish-agent' ? 'u-alex' : 'u-dana' }, adopted: { userId: 'u-alex', name: 'Alex Chen' } });
+    break;
+  }
   case 'bundle-missing': {
     const record = releaseUpdatesPreviewRecord({ state: 'installed', at: iso(5 * 60_000), startedAt: iso(6 * 60_000) }, now);
 

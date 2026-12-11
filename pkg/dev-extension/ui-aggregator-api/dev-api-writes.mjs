@@ -36,7 +36,7 @@ import { uiAggStatus } from './documents.mjs';
 
 /** The parts of a route a pattern may name: dev-api's own patterns for them, or a little wider. */
 const UI_AGG_ROUTE_PARTS = {
-  ':c':  '(?:agent(?:_[a-z0-9-]+)?-\\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\\d+)',
+  ':c':  '(?:agent(?:_[a-z0-9-]+)?-\\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\\d+)',
   ':w':  '[a-z0-9][a-z0-9-]{0,120}',
   ':n':  '\\d+',
   ':p':  '(?:[\\w.-]+/[\\w.-]+/)?\\d+',
@@ -70,6 +70,8 @@ const UI_AGG_ROUTE_PARTS = {
  *
  * Since multi-user phase 2 (P2.13), a person's own copies under `/me/` (their store, defaults, row actions, prompts and
  * skills) and an automation named by its owner (`/automations/<owner>/<name>`), each widened in place of a new entry.
+ *
+ * Since multi-user phase 3, the caller's own agent: its start and restart (P3.2), and its Rancher token (P3.5).
  */
 export const UI_AGG_DEV_API_WRITES = [
   'POST /conversations', 'POST /conversations/refresh', 'PATCH|DELETE /conversations/:c', 'POST /conversations/:c/(start|rest|type|keys|thinking|image|fork|queue|context)', 'DELETE /conversations/:c/queue',
@@ -81,6 +83,7 @@ export const UI_AGG_DEV_API_WRITES = [
   'POST /automations/events/poll', 'PUT /automations/(mutes|team)', 'PUT /(me/)?(comment-style|agent-defaults)', 'POST /automations/runs/:r/stop', 'POST /automations/(:o/)?:a/run', 'DELETE /automations/(:o/)?:a/runs', 'PUT|DELETE /automations/(:o/)?:a',
   'POST|DELETE /tools/:w/:a', 'POST /tools/:w/:a/renew', 'POST /vpn/(login|logout|dismiss)', 'POST /github/signin/(dismiss|login|otp|cancel|signout)', 'POST /connections/check', 'DELETE /browser/(contexts|tabs)/:id(/:id)?', 'PUT|DELETE /rancher-master',
   'PUT /(me/)?skills/:a', 'POST /(me/)?skills/:a/reset', 'PUT|DELETE /(me/)?(prompts/:id|actions)', 'PATCH /(prefs/:o|me/secrets)',
+  'POST /me/agent/(start|restart)', 'PUT /me/agent-credential',
   'POST /strata/(notes|labels|backup)', 'PUT|DELETE /strata/(notes|labels)/:id', 'POST /strata/notes/:id/(restore|labels|line-labels|images)', 'DELETE /strata/notes/:id/labels/:id', 'DELETE /strata/(line-labels|images)/:id',
 ].map((entry) => {
   const [methods, route] = entry.split(' ');

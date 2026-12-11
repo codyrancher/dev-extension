@@ -1,5 +1,12 @@
 <script>
 // Centered empty state with optional icon, description, and actions slot.
+//
+// `state` (multi-user phase 3, design review G7): `running`, `waiting` or `error` draws UiStatusLine's glyph for that
+// state (ui/status-states.mjs) at the icon's place, 24px, in its soft status color, so a body whose agent starts,
+// waits or failed says which; `running` spins. `icon` is ignored when `state` is set. The title stays in body ink and
+// the description muted.
+import { uiStatusState } from '../status-states.mjs';
+
 export default {
   name: 'UiEmptyState',
 
@@ -7,6 +14,13 @@ export default {
     icon: {
       type:    String,
       default: '',
+    },
+
+    /** `running`, `waiting` or `error`, or '' for `icon` as it is. */
+    state: {
+      type:      String,
+      default:   '',
+      validator: (v) => ['', 'running', 'waiting', 'error'].includes(v),
     },
 
     title: {
@@ -25,6 +39,18 @@ export default {
       default: false,
     },
   },
+
+  // `this.$props.state`, never `this.state`: Rancher's shell gives every component a `state` of its own (the fetch
+  // mixin's), which a component's `this` finds before its prop.
+  computed: {
+    look() {
+      return this.$props.state ? uiStatusState(this.$props.state) : null;
+    },
+
+    glyph() {
+      return this.look ? this.look.glyph : this.icon;
+    },
+  },
 };
 </script>
 
@@ -34,8 +60,10 @@ export default {
     :class="{ 'ui-empty--fill': fill }"
   >
     <i
-      v-if="icon"
-      :class="`icon ${ icon } ui-empty__icon`"
+      v-if="glyph"
+      :class="`icon ${ glyph } ui-empty__icon`"
+      :style="look ? { color: `var(${ look.token })` } : null"
+      :data-state="$props.state || null"
       aria-hidden="true"
     />
     <p

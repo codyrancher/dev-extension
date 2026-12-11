@@ -30,7 +30,7 @@ import {
 } from './ui-aggregator-install.mjs';
 import {
   UI_AGG_NAME, UI_AGG_APISERVICE, UI_AGG_CALLERS, UI_AGG_GROUP, UI_AGG_SERVICE_PORT, UI_AGG_STATE_PATH, UI_AGG_SCALERS, UI_AGG_READERS, UI_AGG_WRITERS, UI_AGG_ANSWERED_BY,
-  UI_AGG_KUBE_WRITERS, UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_CLOUD_NAMESPACE, UI_AGG_STREAMERS, UI_AGG_GROUP_VERSION,
+  UI_AGG_KUBE_WRITERS, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_CLOUD_NAMESPACE, UI_AGG_STREAMERS, UI_AGG_GROUP_VERSION,
   UI_AGG_ANSWERED_HEADER, UI_AGG_INSTALLATION_VALUES, UI_AGG_VALUES_ANNOTATION, UI_AGG_VALUES_PREFIX,
 } from './ui-aggregator-api/names.mjs';
 import {
@@ -2539,11 +2539,6 @@ export async function secretValue(key: string): Promise<string> {
  * A key whose field was left alone is not in `changes` and is not touched, which is what stops
  * opening Settings and saving from blanking a value nobody could see. A key set to '' is a
  * deliberate clear.
- *
- * Since C4b through ui-aggregator-api, as the person: a merge patch of the keys that change (null
- * clears one) to their own store, `secretstores/<owner>`, which the aggregator makes into a merge patch
- * of `dev-secrets-<owner>` only when <owner> is one of the person's own principals. Through Steve as
- * before (saveSecretsViaSteve) only while the aggregator is not there to ask; a 403 is shown.
  */
 export async function saveSecrets(changes: Record<string, string>): Promise<void> {
   if (!Object.keys(changes).length) {
@@ -2557,8 +2552,8 @@ export async function saveSecrets(changes: Record<string, string>): Promise<void
   /*
    * Since multi-user phase 2, dev-api's PATCH /me/secrets (through the aggregator, as the person): it writes where the
    * store is read, theirs once Finish moved it, and answers the key names it changed and never a value, so nothing of
-   * the answer is kept. `null` clears a key. The road below is the one before phase 2, taken only when dev-api answers
-   * that it has no such route.
+   * the answer is kept. `null` clears a key. Through Steve as before phase 2 (saveSecretsViaSteve) only when dev-api
+   * answers that it has no such route. The aggregator's road for the store went in multi-user P3.5.
    */
   try {
     await devFetch(`${ DEV_API }/me/secrets`, {
@@ -2573,26 +2568,17 @@ export async function saveSecrets(changes: Record<string, string>): Promise<void
       throw e;
     }
   }
-  const owner = await personDocOwner('secrets', 'dev-secrets-');
-  const data = Object.fromEntries(Object.entries(changes).map(([key, value]) => [key, value === '' ? null : encodeSecret(value)]));
-
-  // The local cluster, never BASE - the store is one per-user Secret on this Rancher's own
-  // cluster; writing it wherever BASE happened to point would strand it. Matches readSecretStore.
-  await uiAggKubeWriteOr({
-    action:        `patch ${ UI_AGG_SECRET_STORES }`,
-    name:          owner,
-    viaAggregator: () => devFetch(`${ clusterBase(DEFAULT_CLUSTER) }${ uiAggKubePath(UI_AGG_SECRET_STORES, { namespace: DEV_SYSTEM_NAMESPACE, name: owner }) }`, {
-      method: 'PATCH', headers: { 'Content-Type': 'application/merge-patch+json' }, body: JSON.stringify({ data }),
-    }),
-    viaSteve: () => saveSecretsViaSteve(changes),
-    note:     notePageWrite,
-  });
+  await saveSecretsViaSteve(changes);
 
   // Again, because a read that started during the write above would have cached what it replaced.
   forgetSecretStore();
 }
 
-/** The store written through Steve, as before C4b: read, merge the keys that changed, replace or create. */
+/**
+ * The store written through Steve, as before C4b: read, merge the keys that changed, replace or create. The local
+ * cluster, never BASE: the store is one per-user Secret on this Rancher's own cluster, and writing it wherever BASE
+ * happened to point would strand it.
+ */
 async function saveSecretsViaSteve(changes: Record<string, string>): Promise<void> {
   const owner = await personDocOwner('secrets', 'dev-secrets-');
   const name = `dev-secrets-${ owner }`;
@@ -3476,6 +3462,12 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       { apiGroups: ['rbac.authorization.k8s.io'], resources: ['roles'], verbs: ['create'] },
       {
         apiGroups: ['rbac.authorization.k8s.io'], resourceNames: ['person-reader', 'workspace-token-reader'], resources: ['rolebindings', 'roles'], verbs: ['get', 'update']
+      },
+      // Multi-user P3.8 (dev-api/person-pod.mjs): a person's pod's Role `agent` in their `dev-u-<id>`, and `dev-agent-exec`
+      // in each of their workspace namespaces, read and put right when they differ, not only made once. By name; their
+      // bindings are `rolebindings` above. Both grant only what this role and `edit` hold, so no `escalate`.
+      {
+        apiGroups: ['rbac.authorization.k8s.io'], resourceNames: ['agent', 'dev-agent-exec'], resources: ['roles'], verbs: ['get', 'update']
       },
       // Multi-user P1.8's grants migration (dev-api/migrate-p1-grants.mjs, spec S10): it lists the cluster's
       // bindings, deletes the stale `dev-global-terminal` one by uid, and on restore makes it again. No `bind`:

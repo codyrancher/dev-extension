@@ -9,6 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { routeGuardFor } from '../dev-api/route-guard.mjs';
 import { objectOwnerFor } from '../dev-api/object-owner.mjs';
 import { credentialAskList } from '../dev-api/credential-asks.mjs';
+import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
+import { agentsListingKey } from '../dev-api/agents-listing.mjs';
+import { serverPods } from './server-pods-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const server = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
@@ -75,24 +78,25 @@ test('each person\'s topic is a watch of its own, read with their request; a sha
   }
   const of = (topic) => [...h.watches.values()].filter((w) => w.path === topic);
 
-  for (const topic of ['/conversations', '/secrets/asks', '/vpn', '/agent-seed/rollout']) {
+  // `/system/health` is per person since P3.7: its `cli` is the caller's own pod's.
+  for (const topic of ['/conversations', '/secrets/asks', '/vpn', '/agent-seed/rollout', '/system/health']) {
     assert.equal(of(topic).length, 2, topic);
     assert.deepEqual(of(topic).map((w) => w.req.owner), [A, C], `${ topic }: each loop reads as its own subscriber`);
   }
-  for (const topic of ['/registrar', '/system/health', '/live']) {
+  for (const topic of ['/registrar', '/live']) {
     assert.equal(of(topic).length, 1, topic);
     assert.equal(of(topic)[0].subs.size, 2);
   }
   // A query string does not make a shared topic personal.
-  h.join(a, '/system/health?x=1');
-  h.join(c, '/system/health?x=1');
-  assert.equal(of('/system/health?x=1').length, 1);
+  h.join(a, '/live?x=1');
+  h.join(c, '/live?x=1');
+  assert.equal(of('/live?x=1').length, 1);
 });
 
 test('HUB_SHARED is the plan\'s list, and each of its topics is answered without reading who asks', () => {
   const shared = built({}, line('const HUB_SHARED'), ['HUB_SHARED']).HUB_SHARED;
 
-  assert.deepEqual([...shared].sort(), ['/browser/contexts', '/github/signin', '/live', '/registrar', '/system/health', '/system/stats']);
+  assert.deepEqual([...shared].sort(), ['/browser/contexts', '/github/signin', '/live', '/registrar', '/system/stats']);
   // Byte for byte the same answer to A and C: each route's handler takes no request, and what it calls reads no person.
   for (const topic of shared) {
     const pattern = `['GET', /^${ topic.replace(/\//g, '\\/') }$/, async() => `;
@@ -127,7 +131,13 @@ function lists() {
     [AGENT]: { owner: AGENT, names: [AGENT] },
   };
 
+  // Since multi-user P3.4 a caller's own pod's rows are keyed by owner (listingPodOf): these people have no user id, so
+  // every row here is the adopted pod's, as in phase 2.
+  const pods = serverPods();
+
   return built({
+    ...pods.stubs,
+    agentsListingKey,
     conversationDoc: async() => ({ items: rows }),
     routeGuard:      { caller: async(req) => ({ admin: req.who === AGENT }) },
     personOf:        async(req) => people[req.who],
@@ -136,7 +146,7 @@ function lists() {
     INSTANCES:       '',
     people:          { agent: async() => ({ owner: AGENT }) },
     freshness:       () => ({}),
-  }, [slice('conversationOwnersOf'), slice('conversationsAnswer')].join('\n'), ['conversationsAnswer', 'conversationOwnersOf']);
+  }, [pods.code, slice('conversationOwnersOf'), slice('conversationsAnswer')].join('\n'), ['conversationsAnswer', 'conversationOwnersOf']);
 }
 
 test('the list shows each person their rows: stamped, their workspace\'s, and the drawer\'s for the agent pod\'s person', async() => {
@@ -214,6 +224,8 @@ test('C\'s POST /conversations into A\'s workspace is 403; into C\'s own it goes
     launchOfAsk:         async() => {
       throw went;
     },
+    agentPlacesAdopted,
+    LABEL_CLUSTER:       'dev.rancher.io/cluster',
   }, slice('conversationCreate'), ['conversationCreate']);
   const refused = await conversationCreate({ workspace: 'lte-a', cli: 'claude' }, { who: C }).catch((e) => e);
 

@@ -8,47 +8,49 @@
 // the last extension to claim it silently wins.
 //
 // ---------------------------------------------------------------------------
-// Who this is offered to, and why that is a decision rather than an omission.
+// Who this is offered to (multi-user phase 3, design review 5.1): anyone whose GET /me answers a record, which is
+// everyone with an agent of their own, in its own pod and its own namespace, acting with their own access. It is asked
+// on the first press (or the first restore) and kept for the page's life. Anyone else gets nothing: no disabled button,
+// no refusal, no hint that a chord is there. A control that only ever says no is noise.
 //
-// The pane runs as the `agent` ServiceAccount in `dev-agents`, which is bound to cluster-admin. The
-// exec WebSocket is authenticated as whoever is looking at the page, so Kubernetes refuses
-// anybody without exec rights in that namespace - but exec in one namespace is not
-// cluster-admin, and a user with edit on `dev-agents`, or a project containing it, has the
-// first without the second. For them this chord is a one-keystroke privilege escalation, so the
-// affordance is offered to Rancher admins only, and to everybody else it does not exist: no
-// disabled button, no refusal, no hint that a chord is there. A control that only ever says no
-// is noise.
-//
-// Say the honest thing about what that gate is: it is a UI gate, not a security boundary. A
-// non-admin with exec rights in this namespace can still reach the pod with `kubectl`, and
-// nothing in a browser can stop that. The real fix is to scope the pod's ServiceAccount below
-// cluster-admin, and it is not done here because the agent's whole usefulness is that it can
-// reach every extension pod and ask the cluster anything - a narrower grant is a design, not a
-// smaller number.
+// Until phase 3 this was administrators only, because every pane ran as one cluster-admin account in `dev-agents`, and
+// exec there was a one-keystroke escalation for anyone else. A person's own pod runs as their own account.
 // ---------------------------------------------------------------------------
 import { createApp } from 'vue';
-import { isAdminUser } from '@shell/store/type-map';
 import AgentPanel from './components/AgentPanel.vue';
 import { readDrawerState } from './drawer';
 import { startAgentSession } from './agent';
 import { writeDraft } from './page-memory.mjs';
-import { dashboardApp, dashboardStore, whenDashboardStore } from './dashboard-app';
+import { dashboardApp, whenDashboardStore } from './dashboard-app';
 import { listenFirstStepsAsk } from './first-steps-ask';
+import { readMe, meNow } from './api';
+
+/**
+ * Whether GET /me answers a record: asked once, and kept once dev-api has answered either way (a 403 or a 404 is no
+ * record). A failure that is not an answer is asked again on the next press.
+ */
+let recordKnown: boolean | null = null;
+
+async function hasRecord(): Promise<boolean> {
+  if (recordKnown === null) {
+    const me = await readMe().catch(() => null);
+
+    if (meNow.known) {
+      recordKnown = !!me?.owner;
+    }
+
+    return !!me?.owner;
+  }
+
+  return recordKnown;
+}
 
 /**
  * Put the drawer back the way this browser left it.
  *
- * Only when it was open: a person who closed it gets nothing built, no store watched and no
- * request made, which is every page load for everybody who does not use this.
- *
- * The wait is the awkward part and it is not avoidable. This runs while the bundle is being
- * evaluated, which on a cold load is before Rancher has fetched the schemas `isAdminUser` reads,
- * so asking now would answer "not an admin" for an admin and silently drop the drawer. Watching
- * the store answers the moment the schemas land, and stops watching as soon as it has - a timer
- * polling for the same thing would either be too slow to feel like a restore or still running an
- * hour later.
+ * Only when it was open: a person who closed it gets nothing built and no request made, which is every page load for
+ * everybody who does not use this. It waits for the dashboard's app, then for GET /me, not for the schemas.
  */
-let stopWaitingForAdmin: (() => void) | null = null;
 let stopWaitingForApp: (() => void) | null = null;
 
 function restoreDrawer(): void {
@@ -56,27 +58,14 @@ function restoreDrawer(): void {
     return;
   }
 
-  stopWaitingForApp = whenDashboardStore((store) => {
-    if (isAdmin()) {
-      panelInstance();
-
-      return;
-    }
-
-    stopWaitingForAdmin = store.watch(
-      () => isAdminUser(store.getters),
-      (admin: boolean) => {
-        if (!admin) {
-          return;
-        }
-
-        stopWaitingForAdmin?.();
-        stopWaitingForAdmin = null;
-        // The panel reads the stored state itself when it mounts, so building it is the whole
-        // of reopening it - which keeps one owner for "was it open" rather than two.
+  stopWaitingForApp = whenDashboardStore(() => {
+    stopWaitingForApp = null;
+    hasRecord().then((ok) => {
+      // The panel reads the stored state itself when it mounts, so building it is the whole of reopening it.
+      if (ok) {
         panelInstance();
-      },
-    );
+      }
+    });
   });
 }
 
@@ -94,12 +83,6 @@ const HOST_ID = 'extension-studio-agent-overlay';
 
 let panel: any = null;
 let listening = false;
-
-function isAdmin(): boolean {
-  const store = dashboardStore();
-
-  return !!store && isAdminUser(store.getters);
-}
 
 /**
  * Whether this keystroke is somebody typing rather than asking for the panel.
@@ -191,12 +174,16 @@ function onKeyDown(event: KeyboardEvent): void {
     return;
   }
 
-  if (isTyping(event) || !isAdmin()) {
+  if (isTyping(event) || recordKnown === false) {
     return;
   }
 
   event.preventDefault();
-  panelInstance().toggle();
+  hasRecord().then((ok) => {
+    if (ok) {
+      panelInstance().toggle();
+    }
+  });
 }
 
 /**
@@ -277,8 +264,6 @@ export function registerAgentOverlay(): () => void {
 
   return () => {
     stopAsk();
-    stopWaitingForAdmin?.();
-
     stopWaitingForApp?.();
     stopWaitingForApp = null;
 
@@ -309,8 +294,6 @@ if (hot) {
   hot.accept();
 
   hot.dispose(() => {
-    stopWaitingForAdmin?.();
-
     stopWaitingForApp?.();
     stopWaitingForApp = null;
 

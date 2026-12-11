@@ -29,12 +29,23 @@
 #   p2-env     DEV_SECRET_OWNER alone, as p2 sets it: again on R1 after R2 deleted it (the R2 plan's second round)
 #   p2-show    read only: what of the above is there, by count and name, never a value
 #
+# Phase 3 (designs/multi-user/phase3-plan.md 5.1 and 5.2), on phase 2's R2 with Finish applied, made once each:
+#   p3         each person's FAKE git name, email and attribution (F25.3); A's FAKE Figma key, and a Confluence token
+#              for A only, C's taken out (F32); a note each for A and C (F33.2); a model in A's defaults only (F36.1);
+#              FAKE Claude logins, A's in A's local file and C's kept for F27.1; FAKE transcript and session files in
+#              A's home (F26.5); A's FAKE plan-usage reading (F15.2)
+#   p3-bind-b  decision 16, test only: B bound to Workbench's five aggregator ClusterRoles (5.1 step 5)
+#   p3-demote-c  C's administrator binding (labeled wb.test/role=phase2) taken away, and C bound as B is (step 6)
+#   p3-restore-c C's test-only bindings taken away, and C an administrator again (labeled wb.test/role=phase2)
+#   p3-unbind-b  B's test-only bindings taken away, once phase 3's checks and captures are done
+#   p3-show    read only: what of the above is there, by name, and who is bound to what
+#
 # Everything it makes carries the label wb.test/seed=<criterion>, and every made-up value starts with FAKE (after a
 # token's own prefix, as in ghp_FAKE-...), so nothing here is ever mistaken for a credential. Every write goes through
 # scripts/test-site-env.sh's functions, which refuse anything but `multiuser`.
 set -euo pipefail
 
-[ $# -eq 3 ] || { sed -n '6,32p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+[ $# -eq 3 ] || { sed -n '6,/^set -euo pipefail/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/test-site-env.sh
 . "$ROOT/scripts/test-site-env.sh" "$1" "$2"
@@ -348,6 +359,201 @@ store_key() {
 # Whether a store Secret holds a key, without reading its value.
 store_has() { mu -n dev-system get secret "$1" -o go-template="{{if index .data \"$2\"}}yes{{end}}" 2>/dev/null; }
 
+# Phase 3's seeds sit here, before phase 2's, so phase 2's part (from p2_d to the dispatch) is what it was; they use
+# the helpers above.
+# ── Phase 3 (designs/multi-user/phase3-plan.md 5.1 and 5.2) ───────────────────────────────────────────────────────────────
+B_ID=u-g2f2f
+# Decision 16: the five ClusterRoles ui-aggregator-install.mjs makes and binds to no one, which phase 5 binds in
+# Workbench's own role. Here B, and C while demoted, are bound to them on the test Rancher only; it never ships.
+P3_ROLES="workspace-scale workspace-readers devapis-writers kube-writers streams"
+P3_ROLE=wb.test/role
+
+# Whether a person's own store (dev-u-<id>/secrets, phase 2's) holds a key, without reading its value.
+own_has() { mu -n "dev-u-$1" get secret secrets -o go-template="{{if index .data \"$2\"}}yes{{end}}" 2>/dev/null; }
+
+# Keys of a person's own store, as Settings saves them: PATCH /me/secrets as them.
+p3_keys() {
+  call "$1" PATCH /me/secrets "{\"data\":$2}" | jf 'j.changed' >&2
+  echo >&2
+}
+
+# A user's test-only bindings, one ClusterRoleBinding per role, labeled so p3-show and the unbinds find them.
+p3_bind() {
+  local id=$1 r
+  for r in $P3_ROLES; do
+    mu apply -f - >/dev/null <<EOF
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: wb-test-p3-$id-$r
+  labels: { $LABEL: p3-bind, $P3_ROLE: p3-test-only, wb.test/user: $id }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: ui-aggregator-api-$r }
+subjects: [{ apiGroup: rbac.authorization.k8s.io, kind: User, name: $id }]
+EOF
+  done
+  say "  $id: $(mu get clusterrolebindings -l "$P3_ROLE=p3-test-only,wb.test/user=$id" -o name | wc -l) test-only bindings"
+}
+p3_unbind() {
+  mu delete clusterrolebindings -l "$P3_ROLE=p3-test-only,wb.test/user=$1" --ignore-not-found >/dev/null
+  say "  $1: $(mu get clusterrolebindings -l "$P3_ROLE=p3-test-only,wb.test/user=$1" -o name | wc -l) test-only bindings left"
+}
+# What the apiserver says a user may do, by SubjectAccessReview: `kubectl auth can-i --as` through Rancher's proxy
+# answers for the kubeconfig's own administrator. An administrator's `*` on `*`, and one verb of each of the five roles.
+p3_sar() {
+  local id=$1 verb=$2 resource=$3 sub=${4:-} ns=${5:-} group=${6:-}
+  json '({ apiVersion: "authorization.k8s.io/v1", kind: "SubjectAccessReview", spec: { user: a[0], groups: ["system:authenticated", "system:cattle:authenticated"],
+    resourceAttributes: { verb: a[1], resource: a[2], subresource: a[3], namespace: a[4], group: a[5] } } })' "$id" "$verb" "$resource" "$sub" "$ns" "$group" \
+    | mu create -f - -o jsonpath='{.status.allowed}' | sed 's/^true$/yes/; s/^false$/no/; s/^$/no/'
+}
+p3_can() {
+  local id=$1 group
+  group=$(mu get apiservices -o jsonpath='{range .items[?(@.spec.service.name=="ui-aggregator-api")]}{.spec.group}{"\n"}{end}' | first)
+  echo "  $id: * on * $(p3_sar "$id" '*' '*' '' '' '*')," \
+    "get streams/proxy $(p3_sar "$id" get streams proxy dev-system "$group")," \
+    "create devapis/proxy $(p3_sar "$id" create devapis proxy dev-system "$group")," \
+    "list workspaces $(p3_sar "$id" list workspaces '' '' "$group")," \
+    "patch workspaces/scale $(p3_sar "$id" patch workspaces scale '' "$group")," \
+    "update agentcredentials $(p3_sar "$id" update agentcredentials '' dev-system "$group")"
+}
+# Until the apiserver says `want` (yes or no) to `*` on `*` for a user: Rancher makes and takes away an administrator's
+# ClusterRoleBinding a moment after its GlobalRoleBinding.
+p3_admin_until() {
+  local id=$1 want=$2 i
+  for i in $(seq 60); do
+    [ "$(p3_sar "$id" '*' '*' '' '' '*')" = "$want" ] && return 0
+    sleep 2
+  done
+  say "  $id: * on * is still not '$want' after 120 s"
+  return 1
+}
+
+p3_bind_b() {
+  say "B bound to Workbench's five aggregator ClusterRoles, test only (decision 16, 5.1 step 5)"
+  p3_bind "$B_ID"
+  p3_can "$B_ID" >&2
+}
+p3_unbind_b() {
+  say "B's test-only bindings taken away (5.1 step 6, once phase 3's checks and captures are done)"
+  p3_unbind "$B_ID"
+  p3_can "$B_ID" >&2
+}
+p3_demote_c() {
+  local g
+  say "C demoted: C's administrator binding (labeled $P3_ROLE=phase2) taken away, then C bound as B is (5.1 step 6)"
+  for g in $(mu get globalrolebindings -l "$P3_ROLE=phase2" -o jsonpath="{range .items[?(@.userName==\"$C_ID\")]}{.metadata.name}{\"\\n\"}{end}"); do
+    [ "$(mu get globalrolebinding "$g" -o jsonpath='{.globalRoleName}')" = admin ] || continue
+    mu delete globalrolebinding "$g" >/dev/null
+    say "  deleted GlobalRoleBinding $g (admin, $C_ID)"
+  done
+  p3_admin_until "$C_ID" no
+  p3_bind "$C_ID"
+  p3_can "$C_ID" >&2
+}
+p3_restore_c() {
+  local made name
+  say "C restored: C's test-only bindings taken away, and C an administrator again (labeled $P3_ROLE=phase2)"
+  p3_unbind "$C_ID"
+  if [ -z "$(mu get globalrolebindings -o jsonpath="{range .items[?(@.userName==\"$C_ID\")]}{.globalRoleName}{\"\\n\"}{end}" | grep -x admin)" ]; then
+    # Through Rancher's API, as testbed makes A one, so Rancher records who made it.
+    made=$(mu_rancher mu-d POST /v3/globalrolebindings "{\"globalRoleId\":\"admin\",\"userId\":\"$C_ID\"}")
+    name=$(printf '%s\n' "$made" | tail -n +2 | jf 'j.id')
+    [ -n "$name" ] || { say "  Rancher answered $(printf '%s\n' "$made" | first) to the GlobalRoleBinding"; return 1; }
+    mu label --overwrite globalrolebinding "$name" "$P3_ROLE=phase2" >/dev/null
+    say "  made GlobalRoleBinding $name (admin, $C_ID), labeled $P3_ROLE=phase2"
+  fi
+  p3_admin_until "$C_ID" yes
+  p3_can "$C_ID" >&2
+}
+
+# A FAKE Claude login: the shape the CLI keeps in .claude/.credentials.json, so the plumbing that moves one has
+# something to move. Its tokens sign nothing in.
+p3_login() {
+  json '({ claudeAiOauth: { accessToken: `sk-ant-oat01-FAKE-p3-${ a[0] }`, refreshToken: `sk-ant-ort01-FAKE-p3-${ a[0] }`,
+    expiresAt: Date.now() + 365 * 86400000, scopes: ["user:inference", "user:profile"], subscriptionType: "FAKE" } })' "$1"
+}
+
+p3() {
+  local u title notes have
+  say "git name, email and attribution in A's, B's and C's stores (F25.3). Attribution is 'none' or not, so A's is"
+  say "  'none' and B's and C's 'credit', and the names and emails tell all three apart"
+  [ "$(own_has "$A_ID" GIT_NAME)" = yes ] || p3_keys mu-a '{"GIT_NAME":"FAKE-p3 Test A","GIT_EMAIL":"fake-p3-a@example.invalid","AGENT_ATTRIBUTION":"none"}'
+  [ "$(own_has "$C_ID" GIT_NAME)" = yes ] || p3_keys mu-c '{"GIT_NAME":"FAKE-p3 Test C","GIT_EMAIL":"fake-p3-c@example.invalid","AGENT_ATTRIBUTION":"credit"}'
+  # B reaches no Workbench route without p3-bind-b, so B's keys are written where PATCH /me/secrets writes them.
+  if [ "$(own_has "$B_ID" GIT_NAME)" != yes ]; then
+    mu -n "dev-u-$B_ID" get secret secrets >/dev/null || { say "  B has no own store (dev-u-$B_ID/secrets): Finish first"; return 1; }
+    mu -n "dev-u-$B_ID" patch secret secrets --type merge -p "$(json '({ metadata: { annotations: { [a[0]]: "GIT_NAME,GIT_EMAIL,AGENT_ATTRIBUTION" } },
+      stringData: { GIT_NAME: "FAKE-p3 Test B", GIT_EMAIL: "fake-p3-b@example.invalid", AGENT_ATTRIBUTION: "credit" } })' "$LABEL-p3")" >/dev/null
+    say "  B's three keys, in dev-u-$B_ID/secrets"
+  fi
+
+  say "A's FAKE Figma key (F32.1) and A's Confluence token (F32.2); C keeps neither"
+  [ "$(own_has "$A_ID" FIGMA_API_KEY)" = yes ] || p3_keys mu-a '{"FIGMA_API_KEY":"figd_FAKE-p3-a"}'
+  [ "$(own_has "$A_ID" CONFLUENCE_TOKEN)" = yes ] || p3_keys mu-a '{"CONFLUENCE_TOKEN":"FAKE-p3-a-confluence"}'
+  have=$(for u in FIGMA_API_KEY CONFLUENCE_TOKEN; do [ "$(own_has "$C_ID" "$u")" = yes ] && printf '"%s":null,' "$u"; done)
+  [ -z "$have" ] || p3_keys mu-c "{${have%,}}"
+
+  say "a note each for A and C, titled apart (F33.2)"
+  for u in a c; do
+    title="FAKE-p3 note of Test ${u^^}"
+    notes=$(call "mu-$u" GET /strata/notes)
+    [ -n "$(printf '%s' "$notes" | jf "(j.notes || j).find((n) => n.title === '$title')?.id")" ] \
+      || call "mu-$u" POST /strata/notes "$(json '({ title: a[0], markdown: `${ a[0] }: only its owner reads it` })' "$title")" >/dev/null
+  done
+
+  say "a model in A's own defaults (opus; the cluster's is sonnet), none in C's (F36.1)"
+  call mu-a PUT /me/agent-defaults '{"claude":{"model":"opus"}}' >/dev/null
+  say "  C's own defaults: $(mu -n "dev-u-$C_ID" get configmap defaults -o go-template='{{range $k, $v := .data}}{{$k}} {{end}}' 2>/dev/null || echo none)"
+
+  say "FAKE Claude logins (F27.1's half): both kept in wb-test-site/mu-p3-fake-logins, A's put in A's local file"
+  if ! mu -n wb-test-site get secret mu-p3-fake-logins >/dev/null 2>&1; then
+    mu -n wb-test-site create secret generic mu-p3-fake-logins --from-literal=a.json="$(p3_login a)" --from-literal=c.json="$(p3_login c)" >/dev/null
+    mu -n wb-test-site label secret mu-p3-fake-logins "$LABEL=p3" >/dev/null
+  fi
+  # Never over a login that is not one of these: the test Rancher has never had a real one, and must not lose one.
+  mu -n wb-test-site get secret mu-p3-fake-logins -o jsonpath='{.data.a\.json}' | base64 -d \
+    | mu -n dev-agents exec -i deploy/agent -- sh -c 'f=/workspace/.home/.claude/.credentials.json
+if [ -e "$f" ]; then cat >/dev/null; grep -q FAKE-p3-a "$f" && echo "A'"'"'s local file: already the FAKE login" || echo "A'"'"'s local file: a login is there, left alone"
+else (umask 077; cat > "$f") && chown 1000:1000 "$f" && echo "A'"'"'s local file: the FAKE login written, $(wc -c < "$f") bytes"; fi' >&2
+
+  say "FAKE transcript and session files in A's home (F26.5)"
+  mu -n dev-agents exec deploy/agent -- sh -c 'set -e
+mkdir -p /workspace/sessions/agent-99 /workspace/.home/.claude/projects/x
+[ -e /workspace/sessions/agent-99/FAKE-p3-session.txt ] || echo "FAKE-p3: a session file of Test A (F26.5)" > /workspace/sessions/agent-99/FAKE-p3-session.txt
+[ -e /workspace/.home/.claude/projects/x/fake.jsonl ] || echo "{\"type\":\"FAKE-p3\",\"text\":\"a transcript line of Test A (F26.5)\"}" > /workspace/.home/.claude/projects/x/fake.jsonl
+chown -R 1000:1000 /workspace/sessions/agent-99 /workspace/.home/.claude/projects/x
+ls -ln /workspace/sessions/agent-99/FAKE-p3-session.txt /workspace/.home/.claude/projects/x/fake.jsonl | awk "{print \$3\":\"\$4, \$9}"' >&2
+
+  # Where phase 3 keeps a person's reading (server.mjs, PLAN_USAGE_MAP): a FAKE one, so a meter has A's to show.
+  say "A's FAKE plan-usage reading, dev-u-$A_ID/plan-usage (F15.2)"
+  mu -n "dev-u-$A_ID" get configmap plan-usage >/dev/null 2>&1 || mu apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: plan-usage
+  namespace: dev-u-$A_ID
+  labels: { dev.rancher.io/owner: $A_OWNER, $LABEL: p3 }
+data:
+  usage.json: '$(json '({ claude: { plan: "FAKE-p3", week: { percent: 42, resetsAt: "2027-01-04T00:00:00Z" }, session: { percent: 7, resetsAt: "2026-12-31T05:00:00Z" }, opus: null, sonnet: null }, agy: null, at: new Date().toISOString() })')'
+EOF
+}
+
+# Read only: phase 3's seeds by name and presence, never a value, and who is bound to what.
+p3_show() {
+  local u id key
+  for u in "A $A_ID" "B $B_ID" "C $C_ID"; do
+    set -- $u
+    echo "$1's own store: $(for key in GIT_NAME GIT_EMAIL AGENT_ATTRIBUTION FIGMA_API_KEY CONFLUENCE_TOKEN; do [ "$(own_has "$2" "$key")" = yes ] && printf '%s ' "$key"; done)"
+  done
+  echo "notes: $(for u in a c; do printf '%s %s; ' "${u^^}" "$(mu_api "mu-$u" GET /strata/notes | tail -n +2 | jf 'Array.isArray(j.notes || j) ? (j.notes || j).filter((n) => /^FAKE-p3 /.test(n.title)).map((n) => n.title).join(", ") || "none" : `(unread: ${ j.error || "no list" })`')"; done)"
+  echo "own defaults: A $(mu -n "dev-u-$A_ID" get configmap defaults -o go-template='{{range $k, $v := .data}}{{$k}} {{end}}' 2>/dev/null || echo none); C $(mu -n "dev-u-$C_ID" get configmap defaults -o go-template='{{range $k, $v := .data}}{{$k}} {{end}}' 2>/dev/null || echo none)"
+  echo "FAKE logins kept: $(mu -n wb-test-site get secret mu-p3-fake-logins -o go-template='{{range $k, $v := .data}}{{$k}} {{end}}' 2>/dev/null || echo none)"
+  echo "A's home: $(mu -n dev-agents exec deploy/agent -- sh -c 'for f in .home/.claude/.credentials.json sessions/agent-99/FAKE-p3-session.txt .home/.claude/projects/x/fake.jsonl; do [ -e /workspace/$f ] && printf "%s " "$f"; done; grep -q FAKE-p3 /workspace/.home/.claude/.credentials.json 2>/dev/null && printf "(the login is the FAKE one)"' 2>/dev/null)"
+  echo "A's plan-usage: $(mu -n "dev-u-$A_ID" get configmap plan-usage -o jsonpath='{.metadata.labels.wb\.test/seed}' 2>/dev/null || echo none)"
+  echo "test-only bindings: $(mu get clusterrolebindings -l "$P3_ROLE=p3-test-only" -o jsonpath='{range .items[*]}{.metadata.name}{" "}{end}')"
+  echo "administrator GlobalRoleBindings of B and C: $(mu get globalrolebindings -o jsonpath="{range .items[?(@.globalRoleName==\"admin\")]}{.userName}{\" \"}{.metadata.name}{\" \"}{.metadata.labels.wb\\.test/role}{\"\\n\"}{end}" | awk -v b="$B_ID" -v c="$C_ID" '$1 == b || $1 == c' | paste -sd, -)"
+  for id in "$B_ID" "$C_ID"; do p3_can "$id"; done
+}
+
 # D's, with kubectl in dev-system and through D's own routes, before R1.
 p2_d() {
   local actions
@@ -544,6 +750,13 @@ case "$WHAT" in
   p2-c-confluence) p2_c_confluence ;;
   p2-env) p2_env ;;
   p2-show) p2_show ;;
+  # Phase 3's log in as the test users; the tokens that made go at the end.
+  p3) p3; mu_done >&2 ;;
+  p3-bind-b) p3_bind_b ;;
+  p3-unbind-b) p3_unbind_b ;;
+  p3-demote-c) p3_demote_c ;;
+  p3-restore-c) p3_restore_c; mu_done >&2 ;;
+  p3-show) p3_show; mu_done >&2 ;;
   testbed) testbed ;;
   s6) s6 ;;
   check-s6) check_s6 ;;

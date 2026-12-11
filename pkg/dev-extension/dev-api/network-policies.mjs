@@ -92,13 +92,19 @@ const networkPoliciesTcp = (...ports) => ports.map((port) => ({ protocol: 'TCP',
  * agents-api answers dev-api alone: every page and workspace reaches a conversation through dev-api. The shared
  * browser, the same owner's in phase 1, still reaches the agent pod's other ports, because a review opens a dev server
  * the agent runs there (https://<agent pod ip>:8005) in that browser; it is kept off 8111 like everyone else.
+ *
+ * A person's own pod (phase 3, `dev-u-<id>`, person-pod.mjs) gets the same rule in its namespace without the browser's:
+ * nothing but dev-api reaches it at all, as the plan's 2.1 has it.
  */
-export function networkPoliciesAgentsApi() {
+export function networkPoliciesAgentsApi(namespace = NETWORK_POLICIES_AGENT_NS) {
   const agentsApi = NETWORK_POLICIES_PORTS.agentsApi;
+  const browser = namespace === NETWORK_POLICIES_AGENT_NS ?
+    [{ from: [networkPoliciesBrowser()], ports: [{ protocol: 'TCP', port: 1, endPort: agentsApi - 1 }, { protocol: 'TCP', port: agentsApi + 1, endPort: 65535 }] }] :
+    [];
 
-  return networkPoliciesObject(NETWORK_POLICIES_AGENT_NS, 'dev-agents-api', 'agents-api', { matchLabels: { app: NETWORK_POLICIES_PODS.agent } }, [
+  return networkPoliciesObject(namespace, 'dev-agents-api', 'agents-api', { matchLabels: { app: NETWORK_POLICIES_PODS.agent } }, [
     { from: [networkPoliciesDevApi()], ports: networkPoliciesTcp(agentsApi) },
-    { from: [networkPoliciesBrowser()], ports: [{ protocol: 'TCP', port: 1, endPort: agentsApi - 1 }, { protocol: 'TCP', port: agentsApi + 1, endPort: 65535 }] },
+    ...browser,
   ]);
 }
 
@@ -154,6 +160,7 @@ export function networkPoliciesTool({
  * - `tools`: `{ namespace, workspace }`, the tool namespaces.
  * - `browserOwner`: whose the shared browser is (the standing owner in phase 1).
  * - `apiserverSources`: the apiserver's source addresses.
+ * - `personNamespaces`: each person's own namespace their pod is made in (phase 3), for agents-api's rule there.
  *
  * A person's workspace namespaces are those of every workspace they own, and their tool namespaces those of every
  * tool of those workspaces, so a workspace or a tool reaches its owner's other workspaces' and tools' tools, as it
@@ -166,12 +173,14 @@ export function networkPoliciesTool({
  * only by a test, to give the check a wrong one.
  */
 export function networkPoliciesWanted({
-  workspaces = [], tools = [], browserOwner = '', apiserverSources = [], tool = networkPoliciesTool,
+  workspaces = [], tools = [], browserOwner = '', apiserverSources = [], personNamespaces = [], tool = networkPoliciesTool,
 } = {}) {
   const { byOwner, toolsByOwner, ownerOf } = networkPoliciesOwners(workspaces, tools);
   const wanted = [
     networkPoliciesAgentsApi(),
     networkPoliciesGithubBrowser({ ownerNamespaces: byOwner.get(String(browserOwner || '')) || [], apiserverSources }),
+    // Each person's own pod's (phase 3), in the namespace their pod is made in.
+    ...[...new Set(personNamespaces.map(String).filter((n) => n && n !== NETWORK_POLICIES_AGENT_NS))].sort().map(networkPoliciesAgentsApi),
   ];
 
   for (const t of [...tools].sort((a, b) => String(a?.namespace).localeCompare(String(b?.namespace)))) {
@@ -279,7 +288,9 @@ export function networkPoliciesProbe(policy, { service = '', port = 0, path = '/
   const rule = policy?.metadata?.labels?.[NETWORK_POLICIES_LABEL];
 
   if (rule === 'agents-api') {
-    return { via: 'direct', namespace: NETWORK_POLICIES_AGENT_NS, service: 'agents-api', port: NETWORK_POLICIES_PORTS.agentsApi, path: '/' };
+    return {
+      via: 'direct', namespace: String(policy.metadata?.namespace || NETWORK_POLICIES_AGENT_NS), service: 'agents-api', port: NETWORK_POLICIES_PORTS.agentsApi, path: '/',
+    };
   }
   if (rule === 'github-browser') {
     return { via: 'proxy', namespace: NETWORK_POLICIES_DEV_SYSTEM, service: NETWORK_POLICIES_PODS.browser, port: NETWORK_POLICIES_PORTS.browserDesktop, path: '/' };

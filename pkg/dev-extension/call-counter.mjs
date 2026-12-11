@@ -202,7 +202,7 @@ export function execCallKey(namespace, command) {
   // One key per kind of call, not per run: a script written under a fresh name each time
   // (`.dev-mwgtw2wg0a7114.sh`) and a conversation id as the argument would each make a row a run.
   const file = named ? named[1].replace(/^\.dev-[a-z0-9]+\.sh$/, '.dev-*.sh') : '';
-  const arg = named?.[2] && /^(agent(_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(_[a-z0-9-]+)?-\d+)$/.test(named[2]) ? '<conversation>' : named?.[2];
+  const arg = named?.[2] && /^(agent(_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(_[a-z0-9-]+)?-\d+)$/.test(named[2]) ? '<conversation>' : named?.[2];
   const what = named ? `${ file }${ arg ? ` ${ arg }` : '' }` : ['git', 'tmux', 'node', 'kubectl', 'tools', 'dev-server'].includes(program) && words[1] ? `${ program } ${ words[1] }` : program;
 
   return `exec:${ where } ${ what }`;

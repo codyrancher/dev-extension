@@ -107,6 +107,8 @@ export const SITES = {
   'agent-defs.ts:runAutomation':                      ['dev-api'],
   'agent-defs.ts:saveAgent':                          ['dev-api'],
   'agent-defs.ts:saveAgentViaSteve':                  ['fallback'],
+  // Multi-user P3.11: the caller's own agent started or restarted (POST /me/agent/start, /me/agent/restart).
+  'agent-now.ts:agentPress':                          ['dev-api'],
   'agent.ts:endAgentSession':                         ['dev-api'],
   'agent.ts:forkAgentSession':                        ['dev-api'],
   'agent.ts:queueSessionPrompt':                      ['dev-api'],
@@ -122,8 +124,8 @@ export const SITES = {
   'api.ts:rollDeployment':                            ['install'],
   // Multi-user R2 (P2.15, pm B4): DEV_SECRET_OWNER taken off dev-api's Deployment, ordered by version.
   'api.ts:dropSecretOwnerEnv':                        ['install'],
-  // Since multi-user P2.13 dev-api's PATCH /me/secrets first, and the aggregator's store write on a dev-api without it.
-  'api.ts:saveSecrets':                               ['dev-api', 'aggregator'],
+  // Since multi-user P2.13 dev-api's PATCH /me/secrets, and saveSecretsViaSteve on a dev-api without it; since P3.5 no aggregator road.
+  'api.ts:saveSecrets':                               ['dev-api', 'fallback'],
   'api.ts:saveSecretsViaSteve':                       ['fallback'],
   'api.ts:setCloudCredentialPropagate':               ['aggregator'],
   'api.ts:setCloudCredentialPropagateViaSteve':       ['fallback'],
@@ -182,7 +184,8 @@ export const SITES = {
   'credential.ts:mintToken':                          ['norman'],
   'credential.ts:replaceSecret':                      ['fallback'],
   'credential.ts:revokeOthers':                       ['norman'],
-  'credential.ts:writeSecret':                        ['aggregator'],
+  // Since multi-user P3.5 dev-api's PUT /me/agent-credential, and the aggregator's write on a dev-api without it.
+  'credential.ts:writeSecret':                        ['dev-api', 'aggregator'],
   'credential.ts:writeSecretViaSteve':                ['fallback'],
   'ensure.ts:replaceIfStale':                         ['install'],
   // Multi-user P2.13 part 3: Finish the update plans, applies and restores each step left, as the person.
@@ -227,6 +230,8 @@ export const SITES = {
   // refresh and the catalog's upgrade, install-local.sh's loop in the page (decisions 5 and 9).
   'release-install.ts:askUpgrade':                    ['install'],
   'release-install.ts:refreshChartRepo':              ['install'],
+  // Multi-user P3.12: going back scales the agents phase 3 started to 0 before the upgrade.
+  'release-install.ts:stopAgentsBefore':              ['install'],
   'release-install.ts:writeReleaseRecord':            ['install'],
   'reviews.ts:addComment':                            ['dev-api'],
   'reviews.ts:approveAndMerge':                       ['dev-api'],

@@ -171,7 +171,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, ConversationModal, ConversationViewSwitch, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, DiscussionContext, WorkspaceSetupStage, TrustSheet,
+    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, AgentStateBody, ConversationModal, ConversationViewSwitch, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, DiscussionContext, WorkspaceSetupStage, TrustSheet,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -238,6 +238,8 @@ export default {
 
   data() {
     return {
+      /** The person's own agent (multi-user phase 3, agent-now.ts): its start, restart and waiting states. */
+      agentNow,
       /** Why you can trust it (components/trust/TrustSheet.vue), open over this workspace at its stage. */
       trustOpen: false,
       /** The GitHub login this dashboard acts as (github.ts githubLogin): whether the pull request is the person's own. */
@@ -1546,6 +1548,8 @@ export default {
       this.closedMarks = prefs?.closedConversations || {};
     });
     this.load();
+    // The agent's state for this workspace's bodies; a preview draws its own (multi-user phase 3).
+    readAgent().catch(() => undefined);
     this.timers = [
       // The agents every fifteen seconds; GitHub every five minutes and after an action - not
       // on every tick, which overlapped itself on a big PR.
@@ -3152,6 +3156,49 @@ export default {
      * still there - the terminal below attaches to it once the next `refreshLive` sees it alive.
      * Nothing is started until this is pressed: opening the workspace never revives an agent.
      */
+    /**
+     * A conversation's body while the person's agent is not up (multi-user phase 3; design review 3.2, 4.2, 3.4, 10.1):
+     * a workspace on another cluster, the restart it waits for, or the agent starting, restarting, waiting for room or
+     * failed. Null draws the conversation as today, which is also what an unread GET /me/agent draws.
+     */
+    agentBodyOf(conversation) {
+      if (this.agentNow.downstream[this.workspace.name]) {
+        return agentStartDownstream(finishRun.adopted?.name || '');
+      }
+      const restart = this.agentNow.agent?.restart;
+      // A preview's restart waits for whichever workspace it is looked at on.
+      const here = (restart?.workspaces || []).includes(this.workspace.name) || !!this.agentNow.preview;
+      const waits = conversation?.agent === 'waiting' || (!!restart?.pending && here);
+
+      return agentStartBody(this.agentNow.agent, { now: this.agentNow.now, pressed: this.agentNow.pressed, waits });
+    },
+
+    /**
+     * A body's press: Try again, Restart now, or a caret row opening what the restart waits for (review 3.2): a drawer
+     * conversation in the drawer, one in this workspace on its tab, one in another workspace on that workspace's page on
+     * its tab, never a second modal, and a run on the Automations page.
+     */
+    agentPick(row) {
+      if (row?.id === 'start' || row?.id === 'restart') {
+        agentPress(row.id).catch(() => undefined);
+
+        return;
+      }
+      if (row?.kind === 'run') {
+        this.$router.push({
+          name: AGENTS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER }, query: { run: row.target }, hash: '#events',
+        }).catch(() => {});
+      } else if (row?.kind === 'conversation' && !row.workspace) {
+        openAgentPanel(row.target);
+      } else if (row?.kind === 'conversation' && row.workspace === this.workspace.name) {
+        this.showConversation(row.target);
+      } else if (row?.kind === 'conversation') {
+        this.$router.push({
+          name: WORKSPACE_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: row.workspace }, query: { open: 'conversation', focus: row.target },
+        }).catch(() => {});
+      }
+    },
+
     async resumeConversation(conversation) {
       if (this.resuming) {
         return;
@@ -3159,6 +3206,9 @@ export default {
       this.resuming = conversation.id;
       try {
         const workspace = conversation.workspace || this.workspace.name;
+
+        // A stopped agent starts when one of its conversations is opened (review 5.2).
+        await agentWake().catch(() => undefined);
         const setup = workspaceSetups.byName[workspace];
 
         /*
@@ -3178,7 +3228,10 @@ export default {
         focusConversation(conversation.id);
         await this.refreshLive();
       } catch (e) {
-        this.noteError(e);
+        // A workspace on another cluster is its body's to say (10.1), not an error.
+        if (!agentNoteDownstream(this.workspace.name, e)) {
+          this.noteError(e);
+        }
       } finally {
         this.resuming = '';
       }
@@ -3278,7 +3331,9 @@ export default {
         focusConversation(started.id);
         await this.refreshLive();
       } catch (e) {
-        this.noteError(e);
+        if (!agentNoteDownstream(this.workspace.name, e)) {
+          this.noteError(e);
+        }
       } finally {
         this.starting = false;
       }
@@ -4511,8 +4566,14 @@ export default {
             :label="`${ c.title || 'Conversation' }${ unread[c.id] === 'question' ? ', asking you a question' : unread[c.id] ? ', unread reply' : '' }`"
             :weight="railConversations.length - i"
           >
+            <AgentStateBody
+              v-if="shownConversation && shownConversation.id === c.id && agentBodyOf(c)"
+              :body="agentBodyOf(c)"
+              :busy="!!agentNow.pressing"
+              @pick="agentPick"
+            />
             <StudioTerminal
-              v-if="shownConversation && shownConversation.id === c.id && c.alive && !popped"
+              v-else-if="shownConversation && shownConversation.id === c.id && c.alive && !popped"
               :key="c.id"
               :session="c.id"
               :command="c.attach.command"
@@ -5079,8 +5140,14 @@ export default {
       fill
       :data-conversation="phoneChat"
     >
+      <AgentStateBody
+        v-if="phoneChatConversation && agentBodyOf(phoneChatConversation)"
+        :body="agentBodyOf(phoneChatConversation)"
+        :busy="!!agentNow.pressing"
+        @pick="agentPick"
+      />
       <StudioTerminal
-        v-if="phoneChatConversation && phoneChatConversation.alive"
+        v-else-if="phoneChatConversation && phoneChatConversation.alive"
         :key="phoneChat"
         :session="phoneChat"
         :command="phoneChatConversation.attach.command"

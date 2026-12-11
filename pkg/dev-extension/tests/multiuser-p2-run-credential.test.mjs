@@ -20,6 +20,8 @@ import { fileURLToPath } from 'node:url';
 
 import { actionOf, envFile, scriptWrapper } from '../dev-api/automation-rules.mjs';
 import { personIdCanonical } from '../person-id.mjs';
+import { PERSON_RECORD_AGENT_POD } from '../dev-api/person-record.mjs';
+import { serverPods } from './server-pods-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const server = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
@@ -118,31 +120,63 @@ function credential(at, user = '') {
   return { status: r.status, said: r.stdout.trim() };
 }
 
-/** server.mjs's startAutoRun and autoCredential, run against the pod above, for a person `person`. */
+/**
+ * server.mjs's startAutoRun and autoCredential, run against the pod above, for a person `person`. Since multi-user P3.4 a
+ * run goes to its person's own pod, or the adopted pod for the adopted person: where, by the shipped routing.
+ */
 function runner(at, person) {
   const runs = {};
   const said = { execs: [], conversations: 0 };
-  const fns = new Function(
-    'AUTO_NOT_THEIRS', 'AUTO_DIR_IN_AGENT', 'AGENT_CONTAINER', 'NAMESPACE', 'PORT', 'auto', 'fs', 'path', 'actionOf', 'envFile', 'scriptWrapper', 'chownTree',
-    'agentIsTheirs', 'partsPerson', 'autoPath', 'agentPod', 'podExec', 'updateAutoRun', 'wsPersonId', 'fillTemplate', 'runVars', 'newConversation',
-    'queueFirstMessage', 'markOrigin', 'conversationPaneStart',
-    `${ server.split('\n').find((l) => l.startsWith('const AUTO_SKIPPED = ')) }\n${ block('const AUTO_NO_CREDENTIAL = {') }\n${ slice('autoCredential') }\n${ slice('startAutoRun') }\nreturn { startAutoRun, AUTO_NO_CREDENTIAL };`,
-  )(
-    'not theirs', at.auto, 'agent', 'dev-system', 8080, { state: { team: [] } }, fs, path, actionOf, envFile, (dir, t) => at.local(scriptWrapper(dir, t)), () => {},
-    () => true, () => person, (...parts) => path.join(at.auto, ...parts), async() => ({ metadata: { namespace: 'dev-agents', name: 'agent-0' } }),
-    async(ns, name, container, argv) => {
+  const pods = serverPods({ person });
+  const stubs = {
+    ...pods.stubs,
+    AUTO_NOT_THEIRS:       'not theirs',
+    AUTO_DIR_IN_AGENT:     at.auto,
+    AGENT_CONTAINER:       'agent',
+    NAMESPACE:             'dev-system',
+    PORT:                  8080,
+    auto:                  { state: { team: [] } },
+    fs,
+    path,
+    actionOf,
+    envFile,
+    scriptWrapper:         (dir, t) => at.local(scriptWrapper(dir, t)),
+    chownTree:             () => {},
+    agentIsTheirs:         () => true,
+    autoPath:              (...parts) => path.join(at.auto, ...parts),
+    agentPod:              async() => ({ metadata: { namespace: 'dev-agents', name: 'agent-0' } }),
+    // Nobody here has a pod of their own: a run that reached for one would find none.
+    agentPodOf:            async() => null,
+    personPodApply:        async() => {
+      throw new Error('the rig starts no person\'s own pod');
+    },
+    podExec:               async(ns, name, container, argv) => {
       said.execs.push(argv.join(' '));
 
       return spawnSync(at.local(argv[0]), argv.slice(1).map(at.local), { env: at.env, encoding: 'utf8' }).stdout;
     },
-    (name, id, patch) => Object.assign(runs[id] ||= {}, patch), async() => '', (t) => t, () => ({}),
-    async() => {
+    updateAutoRun:         (name, id, patch) => Object.assign(runs[id] ||= {}, patch),
+    wsPersonId:            async() => '',
+    fillTemplate:          (t) => t,
+    runVars:               () => ({}),
+    newConversation:       async() => {
       said.conversations++;
 
       return { id: 'c1' };
     },
-    async() => {}, async() => {}, async() => {},
-  );
+    queueFirstMessage:     async() => {},
+    markOrigin:            async() => {},
+    conversationPaneStart: async() => {},
+  };
+  const code = [
+    server.split('\n').find((l) => l.startsWith('const AUTO_SKIPPED = ')), block('const AUTO_NO_CREDENTIAL = {'),
+    server.split('\n').find((l) => l.startsWith('const AGENT_PREFIX = ')), server.split('\n').find((l) => l.startsWith('const AUTO_POD_WAIT_MS = ')),
+    pods.code, slice('autoDirInPod'), slice('autoPodFor'), slice('autoCredential'), slice('startAutoRun'),
+    'return { startAutoRun, AUTO_NO_CREDENTIAL };',
+  ].join('\n');
+  const names = Object.keys(stubs);
+  // eslint-disable-next-line no-new-func
+  const fns = new Function(...names, code)(...names.map((n) => stubs[n]));
   const start = async(def) => {
     const run = { id: `r${ Date.now().toString(36) }abcdef`, trigger: 'manual', startedAt: new Date().toISOString() };
 
@@ -163,7 +197,8 @@ async function finished(dir) {
   return fs.existsSync(path.join(dir, 'exit')) ? fs.readFileSync(path.join(dir, 'exit'), 'utf8').trim() : null;
 }
 
-const RECORD_A = { owner: A, userId: UA, agentPod: 'agent' };
+// The adopted person, whose runs are made in the adopted pod (since multi-user P3.4 anyone else's go to their own).
+const RECORD_A = { owner: A, userId: UA, agentPod: PERSON_RECORD_AGENT_POD };
 const SCRIPT = { action: 'script', script: 'kubectl auth whoami\n. ~/.rancher/env\necho "env $RANCHER_TOKEN"\necho "in-cluster ${KUBERNETES_SERVICE_HOST:-none}"\n' };
 
 test('A\'s script runs with A\'s credential: its kubectl and ~/.rancher/env are A\'s, with no pane ever started', async() => {

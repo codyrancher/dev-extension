@@ -9,6 +9,7 @@ import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 import * as liveTool from '../live-tool.mjs';
+import { renderSourceVolume } from '../render-core.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -107,6 +108,9 @@ export function renderApp(app, values = {}) {
   const all = {
     ...app.spec.values, install: 'lte-x', namespace: 'dev-lte-x', app: app.metadata.name, instance: 'lte-x', ...values,
   };
+
+  // The built-in render-core.mjs works out from the values, as mergeAppValues does.
+  all.sourceVolume = renderSourceVolume(all.sourceDir);
   const text = (t) => t.replace(/\$\{([A-Za-z0-9_]+)\}/g, (m, k) => (k in all ? String(all[k]) : m));
 
   return app.spec.templates.flatMap((t) => yaml.loadAll(text(t.content)).filter(Boolean));

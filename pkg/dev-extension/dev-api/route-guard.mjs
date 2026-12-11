@@ -269,7 +269,8 @@ export function routeGuardFor({
     if (parsed.kind === 'w' && parsed.object) {
       object = { workspace: found.match[parsed.group] };
     } else if (parsed.object && acting.class !== 'service' && acting.class !== 'unproven' && (acting.class !== 'workspace' || acting.proof || asOwner)) {
-      object = await objectOf(parsed.object, found.match[parsed.group], found.match[parsed.group + 1]);
+      // The caller too: since phase 3 a conversation id is resolved in the caller's own pod (P3.4).
+      object = await objectOf(parsed.object, found.match[parsed.group], found.match[parsed.group + 1], acting);
     }
 
     return { decision: routeGuardRule(acting, parsed, object), asOwner };
