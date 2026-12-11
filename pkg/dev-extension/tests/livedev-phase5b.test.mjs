@@ -326,6 +326,8 @@ function runnerRig({ holder = true } = {}) {
     releaseVerifyLook:     async() => {},
     releaseVerifyKick:     () => {},
     secretFromStores:      async(key) => ({ GIT_NAME: 'Owner', GIT_EMAIL: 'owner@example.invalid' })[key] || '',
+    // No proof key, so the Job carries no release proof (R1): r1-release-proof.test.mjs makes one with a key.
+    wsProofKeys:           null,
     liveSlotBound:         async() => binding.value,
     callerOf:              async() => caller,
     // The person the Ship's proof names (multi-user P2.12): recorded on the entry, and the lock's.

@@ -270,6 +270,8 @@ function rig() {
     RELEASE_VERIFY_OWNER_KEYS,
     WORKSPACES_ROOT:         '/nowhere',
     workspaceOwnerOf:        (name) => ({ 'ws-a': A, 'ws-c': C })[name] || '',
+    // The Job's release proof (R1), made in r1-release-proof.test.mjs; none here.
+    releaseRunnerProof:      async() => '',
     path,
     fs:                      { lstatSync: () => ({ isFile: () => true, size: 10 }), readFileSync: () => '[user]\n\temail = x@example.invalid\n' },
     console:                 { log() {}, error() {} },

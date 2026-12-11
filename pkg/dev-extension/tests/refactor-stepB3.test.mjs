@@ -524,12 +524,16 @@ test('an existing workspace is provisioned exactly as before step B3, byte for b
     workspace: 'issue-1', rancher: 'token-abcde:xyz', github: '', login: 'alice', browser: '', browserCdp: 'http://x', githubCdp: 'http://y', devApi: 'http://z',
   })), BEFORE_B3.envNoGh);
   assert.equal(sha(environmentScript({ ...ENV_ARGS, helper: false })), BEFORE_B3.env, 'helper: false is the old script too');
-  assert.equal(sha(checkoutScript({
+  // R1 added one line, the first checkout when there is no HEAD (r1-release-proof.test.mjs), which does nothing in a
+  // tree that has one, as every existing workspace's does: the rest is B3's, byte for byte.
+  const beforeR1 = (script) => script.split('\n').filter((line) => !line.startsWith('if [ -n "$REPO" ] && ! git rev-parse -q --verify HEAD')).join('\n');
+
+  assert.equal(sha(beforeR1(checkoutScript({
     name: 'A', email: 'a@x', fork: 'alice', github: 'FAKE_GH_VALUE', pr: 12, repo: 'rancher/dashboard',
-  })), BEFORE_B3.co);
-  assert.equal(sha(checkoutScript({
+  }))), BEFORE_B3.co);
+  assert.equal(sha(beforeR1(checkoutScript({
     name: '', email: '', fork: 'alice', github: '', pr: 0, repo: '',
-  })), BEFORE_B3.co2);
+  }))), BEFORE_B3.co2);
   assert.equal(sha(toolsCheckScript()), BEFORE_B3.tc);
   assert.equal(sha(toolsScript(BOTH_TOOLS)), BEFORE_B3.ts);
   assert.deepEqual(toolsMissing('gh '), [{ tool: 'jq', version: JQ_VERSION }]);

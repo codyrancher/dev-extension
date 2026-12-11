@@ -19,6 +19,9 @@ import {
 } from '../dev-api/render-bundles.mjs';
 import { MIGRATE_P1_REGISTRY } from '../dev-api/migrate-p1.mjs';
 import { MIGRATE_P1_VALUES } from '../dev-api/migrate-p1-values.mjs';
+import {
+  newSetup, addConversation, setupRequest, setupToStart, setupToConfirm, setupAdvance, setupFailed, setupDue, setupNoted, SETUP_STEPS,
+} from '../dev-api/workspace-setup.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const server = fs.readFileSync(path.join(here, '..', 'dev-api', 'server.mjs'), 'utf8');
@@ -318,7 +321,11 @@ test('a render that would restart a workspace pod asks the gate first, and write
   assert.equal(c.instances.get('lte-a').metadata.annotations[RENDERED_INPUTS], stamp);
   assert.match(content(c, 'lte-a'), /image: one/);
   assert.equal(r.renderReport().last.at(-1).detail, 'lte-a waits to restart its pod: 1 conversation open on it');
-  await assert.rejects(r.wsRenderBundle('lte-a', { why: 'setup', force: true }), /waits to restart its pod/);
+  // A setup goes on with the pod there is (R1): it writes nothing and stamps nothing either, so the check rolls it later.
+  assert.equal(await r.wsRenderBundle('lte-a', { why: 'setup', force: true }), 'waiting');
+  assert.equal(c.writes().length, before);
+  assert.equal(c.instances.get('lte-a').metadata.annotations[RENDERED_INPUTS], stamp);
+  assert.match(content(c, 'lte-a'), /image: one/);
 
   answer = { roll: true };
   assert.equal(await r.wsRenderBundle('lte-a', { why: 'changed' }), 'wrote');
@@ -329,6 +336,130 @@ test('a render that would restart a workspace pod asks the gate first, and write
   c.apps.set('lte-workspace', { ...WORKSPACE_APP, spec: { ...WORKSPACE_APP.spec, templates: [...WORKSPACE_APP.spec.templates, { name: 'cm.yaml', content: 'kind: ConfigMap' }] } });
   assert.equal(await r.wsRenderBundle('lte-a', { why: 'changed' }), 'wrote');
   assert.deepEqual(asked, []);
+});
+
+/**
+ * server.mjs's setup steps and their runner (WS_STEPS, wsSetupRun) over the renderer above: its bundle step is the real
+ * render, and the steps after it are stubs that log what they were handed. `pod` is the pod the workspace runs, from the
+ * Bundle it was last rendered from, as Fleet would deploy it.
+ */
+function setupRunner(c, r, name) {
+  const did = [];
+  const record = newSetup(setupRequest({ name, repo: 'rancher/dashboard' }), { name, created: false });
+  const setup = { records: new Map([[name, record]]) };
+  const pod = () => ({ namespace: `dev-${ name }`, pod: `${ name }-0`, image: /image: (\S+)/.exec(content(c, name) || '')?.[1] || '' });
+
+  addConversation(record, { id: `p-${ name }-1`, title: 'Review #1', delivery: 'queued' }, { prompt: 'Review it' });
+  // The request that came in over a workspace already made: the setup starts at its first step again.
+  Object.assign(record, { step: SETUP_STEPS[0], state: 'working' });
+  const deps = {
+    wsSetup:           setup,
+    setupDue,
+    setupNoted,
+    setupAdvance,
+    setupFailed,
+    setupToStart,
+    setupToConfirm,
+    wsSetupSave:       () => {},
+    workspaceMoved:    () => {},
+    NeedsDashboard:    class NeedsDashboard extends Error {},
+    console:           { log: () => {}, error: () => {} },
+    wsRenderBundle:    r.wsRenderBundle,
+    wsFinishNamespace: async(ws) => did.push(`namespace ${ ws }`),
+    wsPodReady:        async() => {
+      did.push(`pod ${ pod().image }`);
+
+      return pod();
+    },
+    WS_POD_WAIT_MS:    0,
+    wsPrepareOnce:     async(target) => did.push(`prepare ${ target.pod } ${ target.image }`),
+    wsStartPane:       async(ws, id) => did.push(`start ${ id }`),
+    DELIVERY_WAIT_MS:  0,
+    firstMessageState: async() => 'taken',
+    typeIntoPane:      async() => 'SENT',
+    unqueueMessage:    async() => {},
+    PANE_SEND_FAILURE: {},
+  };
+  const code = `${ server.slice(server.indexOf('const WS_STEPS = {'), server.indexOf('\n};\n', server.indexOf('const WS_STEPS = {')) + 4) }\n${ fnOf('async function wsSetupRun(name) {') }\nreturn wsSetupRun;`;
+  const names = Object.keys(deps);
+  const run = new Function(...names, code)(...names.map((n) => deps[n]));
+
+  return { record, did, run: () => run(name) };
+}
+
+test('R1: a setup over a workspace whose pod is there goes on with that pod to delivered while the gate holds its restart', async() => {
+  const c = fakeCluster();
+  let answer = { roll: true };
+  const r = renderer(c, { gate: { check: async() => answer } });
+
+  c.apps.set('lte-workspace', WORKSPACE_APP);
+  c.instances.set('lte-pr-1', workspace('lte-pr-1', 'node'));
+  assert.equal(await r.wsRenderBundle('lte-pr-1', { why: 'setup', force: true }), 'wrote');
+  const stamp = c.instances.get('lte-pr-1').metadata.annotations[RENDERED_INPUTS];
+  const before = c.writes().length;
+
+  // lte-pr-20073: rendered by an older release, and the App's pod template since moved to an image its node cannot pull.
+  c.instances.get('lte-pr-1').spec.values.image = 'dev-workspace';
+  answer = { roll: false, waiting: 'image', why: 'waiting for dev-workspace to be on its node' };
+  const setup = setupRunner(c, r, 'lte-pr-1');
+
+  await setup.run();
+  assert.equal(setup.record.state, 'done', setup.record.error);
+  assert.deepEqual(Object.keys(setup.record.done), SETUP_STEPS);
+  assert.equal(setup.record.attempts, 0);
+  // `prepare` asks for the pod again: both are the one running the image it had.
+  assert.deepEqual(setup.did, ['namespace lte-pr-1', 'pod node', 'pod node', 'prepare lte-pr-1-0 node', 'start p-lte-pr-1-1']);
+  assert.ok(setup.record.conversations[0].takenAt, 'its first message taken');
+  // Nothing written and nothing stamped, so 'waiting' is not taken for rendered: the check still finds it due.
+  assert.equal(c.writes().length, before);
+  assert.equal(c.instances.get('lte-pr-1').metadata.annotations[RENDERED_INPUTS], stamp);
+  assert.equal(r.renderReport().last.at(-1).detail, 'lte-pr-1 waits to restart its pod: waiting for dev-workspace to be on its node');
+
+  // The image reaches the node: the render check rolls the pod, as P1.9a designed it.
+  answer = { roll: true };
+  await r.renderCheck();
+  await sleep(80);
+  await r.renderCheck();
+  assert.match(content(c, 'lte-pr-1'), /image: dev-workspace/);
+  assert.notEqual(c.instances.get('lte-pr-1').metadata.annotations[RENDERED_INPUTS], stamp);
+  // Mutation: renderWaiting throwing for the setup whatever `goOn` says - the setup stops at `bundle`, failing.
+});
+
+test('R1: a first render asks no gate, a values Secret not written still fails the setup\'s step, and so does a target with no Bundle yet', async() => {
+  const c = fakeCluster();
+  const asked = [];
+  const r = renderer(c, {
+    gate: {
+      check: async(name) => {
+        asked.push(name);
+
+        return { roll: false, waiting: 'image', why: 'waiting for two to be on its node' };
+      },
+    },
+  });
+
+  // No Bundle: nothing to restart, so the gate is never asked and the setup writes it, whatever the gate would say.
+  c.apps.set('lte-workspace', WORKSPACE_APP);
+  c.instances.set('lte-b', workspace('lte-b', 'one'));
+  assert.equal(await r.wsRenderBundle('lte-b', { why: 'setup', force: true }), 'wrote');
+  assert.deepEqual(asked, []);
+  assert.match(content(c, 'lte-b'), /image: one/);
+  assert.ok(c.instances.get('lte-b').metadata.annotations[RENDERED_INPUTS]);
+
+  // A new target beside the one there is: its pod is not there yet, so the setup's step still fails and is tried again.
+  c.instances.get('lte-b').spec.values.image = 'two';
+  c.instances.get('lte-b').spec.targets.push({ clusterName: 'down-1' });
+  const fleetOf = new Map([['local', 'fleet-local'], ['down-1', 'fleet-default']]);
+
+  await assert.rejects(r.wsRenderBundle('lte-b', { why: 'setup', force: true, fleetOf }), /^Error: lte-b waits to restart its pod: waiting for two to be on its node$/);
+  assert.equal(c.bundles.has('fleet-default/apps-plus-lte-b'), false);
+  assert.match(content(c, 'lte-b'), /image: one/);
+
+  // The values Secret's hold (P1.7) is the setup's to wait for, as before.
+  c.apps.set('preview', PREVIEW_APP);
+  c.instances.set('preview-g', preview('preview-g'));
+  await assert.rejects(r.wsRenderBundle('preview-g', { why: 'setup', force: true }), /is not rendered yet: its values Secret/);
+  // Mutation: `goOn: true` whatever the Bundles - the first rejects fails.
 });
 
 test('server.mjs: the values migration is the runner\'s with the apiserver and sha256, and no Secret is watched', () => {

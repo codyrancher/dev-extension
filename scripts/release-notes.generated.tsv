@@ -1,1 +1,1 @@
-0.3.908	9c38f64ad4a411a1	After one step in Settings → About, each person here sees only their own work. If you go back to an earlier version, enter again any token you changed after that step.
+0.3.911	9c38f64ad4a411a1	A workspace that is already running no longer waits for its new image before a review or fix starts in it; it moves to the new image later, once that image is on its node.
