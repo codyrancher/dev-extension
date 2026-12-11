@@ -42,7 +42,7 @@ function sheetWords(sheet) {
 }
 
 /** Every state of a form, as the previews draw it. */
-/** Each state's sheet; `undo` as R1 (true) or R2 (false), the release's own when left out. */
+/** Each state's sheet; `undo` as the run would say it, which the sheet takes only where the release has Undo (R2-F2). */
 function everyState(form, { undo } = {}) {
   return (form === 'setup' ? FINISH_UPDATE_SETUP_STATES : FINISH_UPDATE_STATES).map((state) => {
     const run = finishUpdatePreview(form === 'setup' ? `setup-${ state }` : state);
@@ -67,7 +67,7 @@ function everyLabel() {
 }
 
 test('each state of the sheet says design 2.1\'s words, in its update form', () => {
-  // R1's words, Undo's included: the sheet is mu/phase2's too. R2's own are 'R2 has no Undo' below (R2-F2).
+  // R1's words, Undo's included, where the release has Undo: the test is mu/phase2's too. R2's are 'R2 has no Undo' below.
   const by = Object.fromEntries(everyState('needed', { undo: true }).map(({ state, sheet }) => [state, sheet]));
   const words = (state) => sheetWords(by[state]).join('\n');
 
@@ -107,14 +107,16 @@ test('each state of the sheet says design 2.1\'s words, in its update form', () 
   assert.equal(by.running.face.label, 'Finishing…');
   assert.match(words('done'), /The update is finished\.[\s\S]*Everything is where it was: 26 workspaces, 59 conversations, 214 notes, 5 automations and 9 connections\./);
   assert.equal(by.done.doneLabel, 'Finished');
-  assert.deepEqual(by.done.caret, [{ id: 'undo', label: 'Undo this step' }]);
-  assert.match(words('counts-differ'), /Something is not where it was\.[\s\S]*214 notes before, 213 now\. Undo puts everything back as it was\. Nothing has been deleted\./);
-  assert.equal(by['counts-differ'].face.label, 'Undo');
-  assert.deepEqual(by['counts-differ'].caret, [], '× keeps it as it is');
   assert.match(words('failed'), /The update stopped at step 3 of 5\.[\s\S]*Nothing was lost\. Try again carries on from step 3\./);
   assert.equal(by.failed.face.label, 'Try again');
-  assert.deepEqual(by.failed.caret, [{ id: 'undo', label: 'Undo the steps that finished' }]);
-  assert.deepEqual(finishUpdateSheet({ ...finishUpdatePreview('failed'), failedAt: 1, undo: true }).caret, by.failed.caret, 'at any step');
+  if (FINISH_UPDATE_UNDO) {
+    assert.deepEqual(by.done.caret, [{ id: 'undo', label: 'Undo this step' }]);
+    assert.match(words('counts-differ'), /Something is not where it was\.[\s\S]*214 notes before, 213 now\. Undo puts everything back as it was\. Nothing has been deleted\./);
+    assert.equal(by['counts-differ'].face.label, 'Undo');
+    assert.deepEqual(by['counts-differ'].caret, [], '× keeps it as it is');
+    assert.deepEqual(by.failed.caret, [{ id: 'undo', label: 'Undo the steps that finished' }]);
+    assert.deepEqual(finishUpdateSheet({ ...finishUpdatePreview('failed'), failedAt: 1, undo: true }).caret, by.failed.caret, 'at any step');
+  }
   // The Undo states are a sheet of their own (the designer's captures review, M3).
   for (const state of ['undo', 'undoing', 'undone', 'undo-failed']) {
     assert.equal(by[state].title, FINISH_UPDATE_UNDO_TITLE, state);
@@ -521,7 +523,9 @@ test('a chart that needs steps applied is held until GET /system/migrations answ
  * finish-update.ts with its imports replaced: a dev-api that keeps each entry, answers plans with a hash and a report,
  * runs an apply or a restore for one read, and counts; GET /me; and the gate's markFinish.
  */
-async function runRig({ setup = false, failAt = '', conflictOnce = '', candidates = [] } = {}) {
+async function runRig({
+  setup = false, failAt = '', conflictOnce = '', candidates = [], countsAfter = null,
+} = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'finish-'));
   const names = ['grants', 'person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'];
   const it = {
@@ -553,7 +557,12 @@ async function runRig({ setup = false, failAt = '', conflictOnce = '', candidate
       return { owner: 'local---u-dana', userId: 'u-dana', name: 'Dana', ...(it.finished ? {} : { finish: setup ? 'setup' : 'needed' }) };
     }
     if (p === '/system/counts') {
-      return { counts: { workspaces: 3, notes: 9 } };
+      // `countsAfter`: what every read after the plan's first finds (counts-differ).
+      const later = it.countsRead && countsAfter;
+
+      it.countsRead = true;
+
+      return later || { counts: { workspaces: 3, notes: 9 } };
     }
     if (p === '/system/migrations') {
       return { migrations: names.map((n) => entryOut(it.entries[n])) };
@@ -697,6 +706,63 @@ test('the run: plans each step left, applies each in order with its hash, checks
   } finally {
     done();
   }
+});
+
+test('R2-F2: the run carries the release\'s Undo from its first value through a stop, and the sheet offers Undo only with it', async() => {
+  const offered = (sheet) => [sheet.face, ...(sheet.caret || [])].map((row) => row?.id || '').filter((id) => /^undo/.test(id));
+  const until = async(ok) => {
+    for (let i = 0; i < 200 && !ok(); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.ok(ok());
+  };
+  // D's N=32 on R2: a card's Finish, opened with a version to go back to, stopped at person-docs.
+  const failing = await runRig({ failAt: 'person-docs' });
+
+  try {
+    assert.equal(failing.run.finishRun.undo, FINISH_UPDATE_UNDO, 'its first value is the release\'s');
+    failing.run.openFinish({ form: 'needed', backTo: '0.3.10032' });
+    await until(() => failing.run.finishRun.state === 'planned');
+    await failing.run.pressFinish();
+    assert.equal(failing.run.finishRun.state, 'failed');
+    assert.equal(failing.run.finishRun.undo, FINISH_UPDATE_UNDO, 'and through a stop');
+    const failed = finishUpdateSheet(failing.run.finishRun);
+
+    if (FINISH_UPDATE_UNDO) {
+      assert.deepEqual(offered(failed), ['undo'], 'R1 still offers it');
+    } else {
+      assert.deepEqual(offered(failed), []);
+      assert.deepEqual(failed.caret, [{ id: 'go-back', label: 'Go back to 0.3.10032…', version: '0.3.10032' }]);
+    }
+    // Whatever a run says, the release decides.
+    assert.deepEqual(offered(finishUpdateSheet({ ...failing.run.finishRun, undo: true })), FINISH_UPDATE_UNDO ? ['undo'] : []);
+    // Try again, to Done.
+    failing.it.failAt = '';
+    await failing.run.pressFinish();
+    assert.equal(failing.run.finishRun.state, 'done');
+    assert.deepEqual(offered(finishUpdateSheet(failing.run.finishRun)), FINISH_UPDATE_UNDO ? ['undo'] : [], 'Done');
+  } finally {
+    failing.done();
+  }
+  // Counts that differ after the last step.
+  const differing = await runRig({ countsAfter: { counts: { workspaces: 3, notes: 8 } } });
+
+  try {
+    differing.run.openFinish({ form: 'needed', backTo: '0.3.10032' });
+    await until(() => differing.run.finishRun.state === 'planned');
+    await differing.run.pressFinish();
+    assert.equal(differing.run.finishRun.state, 'counts-differ');
+    const differ = finishUpdateSheet(differing.run.finishRun);
+
+    assert.deepEqual(offered(differ), FINISH_UPDATE_UNDO ? ['undo-confirmed'] : [], 'counts-differ');
+    if (!FINISH_UPDATE_UNDO) {
+      assert.deepEqual(differ.face, { id: 'go-back', label: 'Go back to 0.3.10032…', version: '0.3.10032' });
+    }
+  } finally {
+    differing.done();
+  }
+  // Mutation: `undo: true` as the run's first value again - fails on R2.
+  // Mutation: the sheet taking `r.undo` alone again - fails on R2.
 });
 
 test('the run: a source changed under the press is planned again and said; a step that fails stops there and Try again carries on from it', async() => {
