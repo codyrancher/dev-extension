@@ -75,7 +75,7 @@ import {
   credentialProofScript,
 } from '../workspace-credential.mjs';
 import {
-  proofMint, proofVerify, proofKeyParse, proofKeyMake, proofKeyRotate, PROOF_KEY_SECRET, PROOF_HEADER,
+  proofMint, proofVerify, proofKeyParse, proofKeyMake, proofKeyRotate, PROOF_KEY_SECRET, PROOF_HEADER, proofReleaseMint,
 } from '../workspace-proof.mjs';
 import {
   personIdOf, personIdNamespace, personIdCanonical, PERSON_ID_TOKEN_SHAPE, PERSON_ID_STORE_SECRET, PERSON_ID_RECORD,
@@ -213,6 +213,7 @@ import {
   releaseRunnerTake, releaseRunnerDecide, releaseRunnerLockStale, releaseRunnerJob, releaseRunnerSteps, releaseRunnerOutcome, releaseRunnerLog,
   releaseRunnerView, releaseRunnerNote, releaseRunnerRepoUrlOf,
   releaseRunnerImageRepo, releaseRunnerImageJob, releaseRunnerImageOf, RELEASE_RUNNER_IMAGE_SECRET, RELEASE_RUNNER_IMAGE_FILES, RELEASE_RUNNER_IMAGE_NAMESPACE,
+  RELEASE_RUNNER_DEADLINE_SECONDS,
 } from './release-runner.mjs';
 import {
   RELEASE_VERIFY_SETTLING, RELEASE_VERIFY_CHECK_MS, RELEASE_VERIFY_AGGREGATOR, RELEASE_VERIFY_RESTORE_MS, releaseVerifyRechecks,
@@ -9680,6 +9681,26 @@ async function releaseRunnerStart(state, entry) {
   }
 }
 
+/**
+ * The release Job's proof (R1; handoffs/r1-release-proof.md): external-services-api enforces the proof on git, so
+ * `fetch` and `push` carry one, for the workspace's owner now, naming the Job and ending at its deadline. '' with no
+ * key or no Installation, and then enforce refuses the Job, as it did 0.3.909's.
+ */
+async function releaseRunnerProof(lock) {
+  const instance = wsProofKeys ? await k8s(`${ INSTANCES }/${ lock.workspace }`).catch(() => null) : null;
+
+  if (!instance) {
+    return '';
+  }
+  try {
+    return proofReleaseMint({
+      crypto, keys: wsProofKeys, workspace: lock.workspace, person: String(instance.metadata?.labels?.['dev.rancher.io/owner'] || ''), job: lock.job, seconds: RELEASE_RUNNER_DEADLINE_SECONDS,
+    }).proof;
+  } catch {
+    return '';
+  }
+}
+
 /** The release Job, made in the workspace's namespace; `image` is the published workspace image, or ''. */
 async function releaseRunnerMakeJob(state, lock, image) {
   const job = releaseRunnerJob({
@@ -9691,6 +9712,7 @@ async function releaseRunnerMakeJob(state, lock, image) {
     gitName:   await secretFromStores('GIT_NAME', lock.owner || '').catch(() => ''),
     gitEmail:  await secretFromStores('GIT_EMAIL', lock.owner || '').catch(() => ''),
     image,
+    proof:     await releaseRunnerProof(lock),
   });
   const at = `/apis/batch/v1/namespaces/${ lock.namespace }/jobs`;
 
@@ -21439,7 +21461,8 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
   for (let tries = 1; (out.includes('CHECKOUT-PENDING') || out.includes('NO-CHECKOUT')) && tries < WS_CHECKOUT_TRIES; tries++) {
     say(ctx.pr ? 'waiting for the pull request to check out' : 'waiting for the clone');
     await new Promise((resolve) => setTimeout(resolve, WS_CHECKOUT_RETRY_MS));
-    out = String(await inWorkspacePod(target, workspace, script, true));
+    // Under the proof as the first try is: its fetch asks the credential service, which enforces it (R1).
+    out = String(await inWorkspacePod(target, workspace, script, true, { proof: true }));
   }
 
   if (!out.includes('CHECKOUT-OK') && !out.includes('NO-CHECKOUT')) {

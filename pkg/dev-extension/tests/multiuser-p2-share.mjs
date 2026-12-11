@@ -32,6 +32,7 @@ import p2_15_a from './mu-p2-sizes/p2-15-a.mjs';
 import p2_15_b from './mu-p2-sizes/p2-15-b.mjs';
 import p2_15_c from './mu-p2-sizes/p2-15-c.mjs';
 import p2_15_d from './mu-p2-sizes/p2-15-d.mjs';
+import p2_r1 from './mu-p2-sizes/p2-r1.mjs';
 
 /** Every record, by its step, and by its builder where a step is shared ('P2.1 A'). */
 export const MU_P2_STEPS = {
@@ -64,6 +65,8 @@ export const MU_P2_STEPS = {
   'P2.15 B':p2_15_b,
   'P2.15 C':p2_15_c,
   'P2.15 D':p2_15_d,
+  // R1's fix (0.3.909's release failed under enforce): handoffs/r1-release-proof.md.
+  'P2.R1':  p2_r1,
 };
 
 /** The three services' growth over every step: `{ devApi, aggregator, extApi }`. */

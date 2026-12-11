@@ -47,6 +47,9 @@ export const CRED_REDEEM_PATH = '/credentials/proofs/redeem';
 export const CRED_TICKET_MAX = 4096;
 /** What a reuse leaves at dev-api, which revokes nothing: said with it on /system/credentials. */
 export const CRED_REUSE_DEV_API = 'dev-api still takes the session the first use was given; rotate the proof key (POST /system/proof-key/rotate) to end it there';
+/** The routes a release Job's proof holds on (R1): its git, and whoami, which it logs. Never gh or rancher. */
+export const CRED_RELEASE_ROUTES = ['git', 'whoami'];
+
 /** Whether git, gh and whoami ask for the proof (P1.6b): `report` answers and counts, `enforce` refuses. */
 export const CRED_GITHUB_PROOF_MODES = ['report', 'enforce'];
 
@@ -213,9 +216,10 @@ export function credentialService({
 
   /**
    * The proof a route asks of its request (multi-user P1.6a and b), checked against the workspace's owner now. A
-   * request with none, or with one that does not hold, is counted; it is refused when `required`.
+   * request with none, or with one that does not hold, is counted; it is refused when `required`. A release Job's
+   * proof holds on git and whoami alone, from a pod of that Job (`pod`, the caller's token's; R1).
    */
-  function proven(where, headers, route, required) {
+  function proven(where, headers, route, required, pod = '') {
     if (!headers?.[PROOF_HEADER]) {
       counts.noProof++;
       const key = `${ where.workspace } ${ route }`;
@@ -226,7 +230,7 @@ export function credentialService({
     }
     try {
       return proofSessionCheck({
-        crypto, keys: proofKeys(), headers, workspace: where.workspace, owner: where.owner, guard, now: now(),
+        crypto, keys: proofKeys(), headers, workspace: where.workspace, owner: where.owner, guard, now: now(), release: CRED_RELEASE_ROUTES.includes(route) ? { pod } : null,
       });
     } catch (e) {
       if (!e?.noProof) {
@@ -261,7 +265,7 @@ export function credentialService({
    * POST /credentials/git: git's request in, git's answer out. A host other than github.com is
    * answered with nothing, which is git's "not mine": it tries its next helper, or asks.
    */
-  async function git(workspace, input, { headers = {} } = {}) {
+  async function git(workspace, input, { headers = {}, pod = '' } = {}) {
     const fields = credParse(input);
 
     try {
@@ -272,7 +276,7 @@ export function credentialService({
       }
       const where = await placeFor(workspace, headers, githubProof() === 'enforce');
 
-      proven(where, headers, 'git', githubRequired(where));
+      proven(where, headers, 'git', githubRequired(where), pod);
       const password = await tokenFor(where);
       const username = await login(where);
 
@@ -331,10 +335,10 @@ export function credentialService({
   }
 
   /** GET /credentials/whoami: who this service takes the caller for, and whose GitHub login it would be given. No token. */
-  async function whoami(workspace, { headers = {} } = {}) {
+  async function whoami(workspace, { headers = {}, pod = '' } = {}) {
     try {
       const where = await placeFor(workspace, headers, githubProof() === 'enforce');
-      const claims = proven(where, headers, 'whoami', githubRequired(where));
+      const claims = proven(where, headers, 'whoami', githubRequired(where), pod);
       // A workspace with no owner is nobody's: no store is read for it.
       const value = where.owner ? String(await token(where.owner) || '') : '';
 

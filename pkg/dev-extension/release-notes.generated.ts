@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.910",
+    "date": "2026-12-11",
+    "summary": "Releases publish again: the release Job carries its own short proof for git, and a new workspace on a private repository gets its first checkout."
+  },
+  {
     "version": "0.3.909",
     "date": "2026-12-11",
     "summary": "Finishing the update no longer warns that counts differ when it carries on after stopping partway, and still warns when a copy is really missing."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.877",
     "date": "2026-12-01",
     "summary": "Install straight from GitHub, sign in to Claude Code from a sheet, the Workbench name everywhere, and the fixes from a fresh-install test."
-  },
-  {
-    "version": "0.3.876",
-    "date": "2026-12-01",
-    "summary": "Dev is now Workbench, with a status footer, one split button for every action that you can edit, calmer tooltips, and simpler setup and connection screens."
   }
 ];
 

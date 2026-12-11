@@ -1,1 +1,1 @@
-0.3.909	9c38f64ad4a411a1	Finishing the update no longer warns that counts differ when it carries on after stopping partway, and still warns when a copy is really missing.
+0.3.910	9c38f64ad4a411a1	Releases publish again: the release Job carries its own short proof for git, and a new workspace on a private repository gets its first checkout.

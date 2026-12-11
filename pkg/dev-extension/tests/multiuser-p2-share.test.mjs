@@ -18,6 +18,8 @@ const SERVICES = ['devApi', 'aggregator', 'extApi'];
 const BUILDERS = {
   0: 'D', 1: 'ABC', 2: 'ABC', 3: 'ACD', 4: 'A', 5: 'C', 6: 'A', 7: 'ABC',
   8: 'A', 9: 'A', 10: 'A', 11: 'ABD', 12: 'A', 13: 'B', 14: 'D', 15: 'ABCD',
+  // Not a step of the plan: R1's fix, after R1 was installed (handoffs/r1-release-proof.md).
+  R1: 'C',
 };
 
 const recordFile = (step) => `p2-${ step.slice(3).replace(' ', '-').toLowerCase() }.mjs`;

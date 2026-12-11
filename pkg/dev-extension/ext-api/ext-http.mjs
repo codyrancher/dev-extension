@@ -306,9 +306,10 @@ export function extHttpHandler({
    * A workspace's own account: the credential routes, as that workspace, and nothing else. A
    * refusal is JSON through `send` like any other, and says only what was wrong.
    */
-  async function credential(req, res, url, workspace) {
-    // Multi-user P1.6: each route is handed the request's headers, for the proof its command carries.
-    const asked = { headers: req.headers };
+  async function credential(req, res, url, workspace, pod = '') {
+    // Multi-user P1.6: each route is handed the request's headers, for the proof its command carries; and the pod the
+    // caller's token is bound to, which a release Job's proof must be one of its own (R1).
+    const asked = { headers: req.headers, pod };
 
     if (req.method === 'POST' && url.pathname === CRED_GIT_PATH) {
       return extHttpSecret(res, head, await credentials.git(workspace, (await extHttpBytes(req, CRED_INPUT_MAX)).toString('utf8'), asked));
@@ -355,7 +356,7 @@ export function extHttpHandler({
         return send(res, allowed.status, { error: allowed.reason }, { [EXT_HTTP_REFUSED]: '1' });
       }
       if (allowed.workspace) {
-        return await credential(req, res, url, allowed.workspace);
+        return await credential(req, res, url, allowed.workspace, allowed.pod || '');
       }
       // A workspace's credentials go to the workspace's own account, never to another caller's.
       if (url.pathname.startsWith('/credentials/')) {

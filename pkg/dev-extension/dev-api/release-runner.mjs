@@ -482,9 +482,12 @@ export const RELEASE_RUNNER_PUSH = [
 /**
  * The Job, as dev-api makes it in the experiment workspace's namespace. `helper` is B3's credential helper as text
  * (workspace-credential.mjs credentialHelperSource), `remote` where git fetches and pushes (GitHub's https URL).
+ * `proof` is the Job's release proof (workspace-proof.mjs proofReleaseMint): `fetch` and `push` alone carry it, with
+ * their pod's name and uid, which the helper binds its token to, since external-services-api enforces the proof on git
+ * and takes this one only from the Job's own pod (R1).
  */
 export function releaseRunnerJob({
-  version, sha, workspace, helper, remote = `https://github.com/${ releaseRunnerRepo() }.git`, gitName = '', gitEmail = '', repoUrl = RELEASE_RUNNER_REPO_URL, image = '',
+  version, sha, workspace, helper, remote = `https://github.com/${ releaseRunnerRepo() }.git`, gitName = '', gitEmail = '', repoUrl = RELEASE_RUNNER_REPO_URL, image = '', proof = '',
 }) {
   const name = releaseRunnerJobName(version);
   const labels = { app: 'dev-release', 'dev.rancher.io/release': version, 'dev.rancher.io/workspace': workspace };
@@ -498,6 +501,15 @@ export function releaseRunnerJob({
     ...more,
   ];
   const release = { name: 'release', mountPath: '/release' };
+  // What the two steps that ask the credential service carry besides the helper (R1).
+  const git = [
+    { name: 'RELEASE_GIT_HELPER', value: helper },
+    ...(proof ? [
+      { name: 'RELEASE_GIT_PROOF', value: proof },
+      { name: 'RELEASE_POD_NAME', valueFrom: { fieldRef: { apiVersion: 'v1', fieldPath: 'metadata.name' } } },
+      { name: 'RELEASE_POD_UID', valueFrom: { fieldRef: { apiVersion: 'v1', fieldPath: 'metadata.uid' } } },
+    ] : []),
+  ];
   // The workspace account's token, where a pod has it by default, in the two steps that ask the credential service.
   const account = { name: 'account', mountPath: '/var/run/secrets/kubernetes.io/serviceaccount', readOnly: true };
   const step = (stepName, image, script, more = {}) => ({
@@ -530,7 +542,7 @@ export function releaseRunnerJob({
             runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, runAsNonRoot: true,
           },
           initContainers: [
-            step('fetch', RELEASE_RUNNER_IMAGES.node, RELEASE_RUNNER_FETCH, { env: env([{ name: 'RELEASE_GIT_HELPER', value: helper }]), volumeMounts: [release, account] }),
+            step('fetch', RELEASE_RUNNER_IMAGES.node, RELEASE_RUNNER_FETCH, { env: env(git), volumeMounts: [release, account] }),
             step('build', RELEASE_RUNNER_IMAGES.node, RELEASE_RUNNER_BUILD, {
               env: env([
                 { name: 'YARN_CACHE_FOLDER', value: '/yarn-cache' }, { name: 'GATE_SECONDS', value: String(RELEASE_RUNNER_GATE_SECONDS) },
@@ -548,7 +560,7 @@ export function releaseRunnerJob({
             }),
           ],
           containers: [
-            step('push', RELEASE_RUNNER_IMAGES.node, RELEASE_RUNNER_PUSH, { env: env([{ name: 'RELEASE_GIT_HELPER', value: helper }]), volumeMounts: [release, account] }),
+            step('push', RELEASE_RUNNER_IMAGES.node, RELEASE_RUNNER_PUSH, { env: env(git), volumeMounts: [release, account] }),
           ],
           volumes: [
             { name: 'release', emptyDir: { sizeLimit: '6Gi' } },
