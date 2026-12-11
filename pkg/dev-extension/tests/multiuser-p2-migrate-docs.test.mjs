@@ -508,7 +508,7 @@ test('dev-api\'s own writes: each document labeled with its owner and written-by
     migrateP2Copied,
   };
   const code = [
-    slice('migrationAdopted'), slice('migrationCanonical'), slice('personMovedSet'), slice('docsMigrationDocuments'), slice('docsMigrationDeps'),
+    slice('migrationAdopted'), slice('migrationCanonical'), slice('personMovedSet'), slice('docsMigrationPrefsOwner'), slice('docsMigrationDocuments'), slice('docsMigrationDeps'),
     'return { docsMigrationDeps };',
   ].join('\n');
   const keys = Object.keys(stubs);

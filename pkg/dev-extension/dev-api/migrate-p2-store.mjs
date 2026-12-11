@@ -56,16 +56,27 @@ async function migrateP2StoreOld(deps) {
     deps.k8s(`/api/v1/namespaces/${ namespace }/secrets?labelSelector=${ encodeURIComponent('dev.rancher.io/kind=secrets') }`),
     Promise.resolve().then(() => deps.users?.()).catch(() => null),
   ]);
-  const people = new Map();
-  let unplaced = 0;
+  const { stores, unplaced } = migrateP2StoreGroup(list?.items || [], users);
 
-  for (const secret of list?.items || []) {
+  return { stores, unplaced: unplaced.length, users };
+}
+
+/**
+ * The old stores (`secrets`, dev-system's) by the person each is copied to: `stores` as migrateP2StoreOld answers them,
+ * and `unplaced`, those whose owner names nobody, which stay where they are. /system/counts counts by this too, so its
+ * snapshot while Finish is undone holds each key under the person the next Finish copies it to (N=31).
+ */
+export function migrateP2StoreGroup(secrets, users) {
+  const people = new Map();
+  const unplaced = [];
+
+  for (const secret of secrets || []) {
     const name = String(secret?.metadata?.name || '');
     const named = String(secret?.metadata?.labels?.['dev.rancher.io/owner'] || '') || (name.startsWith('dev-secrets-') ? name.slice('dev-secrets-'.length) : '');
     const userId = personIdOf(named, users);
 
     if (!userId) {
-      unplaced += 1;
+      unplaced.push(secret);
       continue;
     }
     const owner = personIdCanonical(userId);
@@ -89,7 +100,7 @@ async function migrateP2StoreOld(deps) {
     };
   });
 
-  return { stores, unplaced, users };
+  return { stores, unplaced };
 }
 
 /** A person's new store, `dev-u-<id>/secrets`, or null when there is none. */
