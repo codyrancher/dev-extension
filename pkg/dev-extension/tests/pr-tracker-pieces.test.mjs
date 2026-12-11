@@ -86,10 +86,11 @@ test('FindingsSection is the view\'s walk alone: no heading, pager, footer, link
 
 test('FindingsSection: the decisions its host calls through a ref, and the counts it emits', () => {
   // The host's face, J, K and N, and "Go through".
-  assert.match(section, /next\(\) \{\n\s+return this\.toNextToGo\(\) !== false;/);
+  // In Yours, where nothing is to go, N is the next box.
+  assert.match(section, /next\(\) \{\n\s+return this\.view === 'yours' \? this\.step\(1\) !== false : this\.toNextToGo\(\) !== false;/);
   assert.match(section, /goBox\(i, said = ''\) \{/);
   assert.match(section, /step\(by = 1\) \{\n\s+return this\.goBox\(stepBox\(this\.boxes\.length, this\.walkAt, by\)\);/);
-  assert.match(section, /toGo\(\) \{\n\s+const box = this\.boxes\[this\.walkAt\]\?\.state === 'todo' \? this\.walkAt : nextToGoBox\(this\.boxes, this\.walkAt\);/);
+  assert.match(section, /toGo\(\) \{\n\s+return this\.inNeeds\(\(\) => \{\n\s+const box = this\.boxes\[this\.walkAt\]\?\.state === 'todo' \? this\.walkAt : nextToGoBox\(this\.boxes, this\.walkAt\);/);
   assert.match(section, /land\(key, said = ''\) \{/);
   assert.match(section, /this\.confirmPost\(post \? post\[1\] : FINDING_VERDICTS\.some\(\(v\) => v\.id === id\) \? id : this\.verdictNow\);/);
   assert.match(section, /async send\(how = 'send'\) \{/);

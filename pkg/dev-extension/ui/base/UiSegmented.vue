@@ -6,6 +6,10 @@
 // for the one on show. At 760 and under every segment is a 44px square target at least, and draws its `short` words
 // when it has some, so a phone's header keeps its room for the title. It holds no state: the caller says which is on
 // show and hears which was pressed.
+//
+// A segment may carry a `count`, drawn after its words as a tab's is (UiTabBar), and then named "Yours, 4" with its
+// `title` the hover text; a count of null draws none (still being read). `fill` takes the row's width and shares it
+// equally between the segments, which a phone draws 44 tall: a pull request's Needs you, Yours and All.
 export default {
   name: 'UiSegmented',
 
@@ -16,7 +20,10 @@ export default {
       default: '',
     },
 
-    /** `{ id, label, short?, title? }` per view: `short` is drawn at a phone's width, `title` is its name and hover text. */
+    /**
+     * `{ id, label, short?, title?, count? }` per view: `short` is drawn at a phone's width, `title` is its name and hover
+     * text, or with a `count` key its hover text alone, the name being "label, count".
+     */
     options: {
       type:    Array,
       default: () => [],
@@ -33,6 +40,12 @@ export default {
       type:    String,
       default: '',
     },
+
+    /** The row's whole width, the segments sharing it equally; 44 tall at 760 and under. */
+    fill: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   emits: ['update:modelValue'],
@@ -43,6 +56,19 @@ export default {
         this.$emit('update:modelValue', id);
       }
     },
+
+    hasCount(o) {
+      return o.count !== undefined && o.count !== null && o.count !== '';
+    },
+
+    /** A segment's name: "Yours, 4" when it counts something, else its title or words, as before counts. */
+    nameOf(o) {
+      if (!('count' in o)) {
+        return o.title || o.label;
+      }
+
+      return this.hasCount(o) ? `${ o.label }, ${ o.count }` : o.label;
+    },
   },
 };
 </script>
@@ -50,6 +76,7 @@ export default {
 <template>
   <div
     class="ui-segmented"
+    :class="{ 'ui-segmented--fill': fill }"
     role="group"
     :aria-label="label || null"
     :data-testid="testid || null"
@@ -61,7 +88,7 @@ export default {
       class="ui-segmented__seg"
       :class="{ 'ui-segmented__seg--on': o.id === modelValue }"
       :aria-pressed="o.id === modelValue ? 'true' : 'false'"
-      :aria-label="o.title || o.label"
+      :aria-label="nameOf(o)"
       :data-testid="testid ? `${ testid }-${ o.id }` : null"
       v-clean-tooltip="o.title || undefined"
       @click="pick(o.id)"
@@ -76,6 +103,11 @@ export default {
         class="ui-segmented__words ui-segmented__words--short"
         aria-hidden="true"
       >{{ o.short }}</span>
+      <span
+        v-if="hasCount(o)"
+        class="ui-segmented__count"
+        aria-hidden="true"
+      >{{ o.count }}</span>
     </button>
   </div>
 </template>
@@ -132,6 +164,40 @@ export default {
 
   &__words--short { display: none; }
 
+  // A count after the words, on a faint fill of the text color, as a tab's count is drawn (UiTabBar).
+  &__count {
+    min-width:     16px;
+    margin-left:   var(--dev-space-1);
+    padding:       0 5px;
+    border-radius: 8px;
+    background:    color-mix(in srgb, var(--body-text) 9%, transparent);
+    color:         var(--body-text);
+    font-size:     10px;
+    font-weight:   600;
+    line-height:   16px;
+    text-align:    center;
+  }
+
+  &__seg--on &__count {
+    background: color-mix(in srgb, var(--dev-accent) 16%, transparent);
+    color:      var(--dev-accent);
+  }
+
+  // `fill`: the row's width, every segment an equal share of it.
+  &--fill {
+    display: flex;
+    flex:    1 1 auto;
+    width:   100%;
+  }
+
+  &--fill &__seg {
+    flex:       1 1 0;
+    min-width:  0;
+    min-height: 24px;
+    padding:    0 var(--dev-space-3);
+    font-size:  12px;
+  }
+
   // A phone: every segment a 44px square target at least, with the short words where there are some.
   @media (max-width: 760px) {
     &__seg {
@@ -142,6 +208,18 @@ export default {
 
     &__words--long { display: none; }
     &__words--short { display: inline; }
+
+    &--fill &__seg {
+      min-width:  0;
+      min-height: 44px;
+      font-size:  14px;
+    }
+
+    &__count {
+      min-width:   20px;
+      font-size:   12px;
+      line-height: 20px;
+    }
   }
 }
 </style>

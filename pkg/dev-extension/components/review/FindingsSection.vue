@@ -14,6 +14,13 @@
  * `decide(verdict)`, `send(how)`, `markAll()` and `shipWithout()` through a ref, and reads `tally` (also emitted as it
  * changes) and `walk` (where the walk is). The host keeps the open discussions with the rest of its view
  * (`discussing`, `sessions`, and their events): deep links and the person's other devices move them.
+ *
+ * Three views of the walk, by a switch over the strip (the person, 2026-12-11: "make it easy for me to both see all the
+ * comments and quickly go through what's relevant to the review comments I made"; walk.mjs walkMode): Needs you (as
+ * above), Yours (the person's threads with something new since their review, a box each, the rest of theirs folded)
+ * and All (every thread whole). Every card says whose it is and what happened to it since (walk.mjs headBadges). The
+ * view is the host's (`mode`, `update:mode`), which keeps it in the address; a landing the view does not hold moves to
+ * one that does (walk.mjs landMode), and the face's presses go through Needs you.
  */
 import {
   updateComment, deleteComment, amendPrComment, sendReplyDrafts, markReplyDraft, approveWithNothing, DEFAULT_REPO,
@@ -25,7 +32,8 @@ import {
 } from '../../review-findings';
 import { SHIP_WITHOUT, ageShort } from '../pr/pr-view.mjs';
 import {
-  walkBoxes, walkCounts, nextToGoBox, stepBox, spyIndex, walkTarget, quietLine, threadKey,
+  walkBoxes, walkCounts, nextToGoBox, stepBox, spyIndex, walkTarget, quietLine, threadKey, walkMode, yoursBoxes, yoursCounts, walkSwitch,
+  landMode, foldedSummary, headBadges, reviewDay, WALK_MODES,
 } from './walk.mjs';
 import { attend } from '../../design/attention';
 import { postEffectLine, replySendQuestion, REVIEW_NOTE_BOX, REVIEW_NOTE_LINE } from '../../review-post.mjs';
@@ -37,7 +45,8 @@ import CommentDiscussion from '../pr/CommentDiscussion.vue';
 import DiscussButton from '../DiscussButton.vue';
 import { discussPress } from '../../discussion-button.mjs';
 import {
-  Box, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiFeedRow, UiIconButton, UiMenu, UiText, UiTextarea, UiToast,
+  Box, Card, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiEmptyState, UiFeedRow, UiIconButton, UiMenu, UiSegmented, UiSkeleton,
+  UiText, UiTextarea, UiToast,
 } from '../../ui';
 
 /**
@@ -50,8 +59,8 @@ export default {
   name: 'FindingsSection',
 
   components: {
-    Box, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiFeedRow, UiIconButton, UiMenu, UiText, UiTextarea, UiToast,
-    ThreadCard, CommentDiscussion, DiscussButton,
+    Box, Card, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiEmptyState, UiFeedRow, UiIconButton, UiMenu, UiSegmented, UiSkeleton,
+    UiText, UiTextarea, UiToast, ThreadCard, CommentDiscussion, DiscussButton,
   },
 
   mixins: [ask, NarrowMixin],
@@ -145,13 +154,41 @@ export default {
       type:    Object,
       default: null,
     },
+    /** The walk's view (walk.mjs WALK_MODES): `needs`, `yours` or `all`; the host keeps it and hears `update:mode`. */
+    mode: {
+      type:    String,
+      default: 'needs',
+    },
+    /** The person's GitHub login: whose threads are "Yours", and whose messages say "You". '' offers no Yours. */
+    viewer: {
+      type:    String,
+      default: '',
+    },
+    /** When the person last submitted a review here (sinceReview's `at`), '' before their first. */
+    since: {
+      type:    String,
+      default: '',
+    },
+    /** Whether what Yours is counted from (the threads' states, the files changed since the review) has been read. */
+    yoursReady: {
+      type:    Boolean,
+      default: true,
+    },
+    /**
+     * What could not be read, `{ id, text }` each, one muted line over Yours's list ("so changed code isn't marked"):
+     * `files` (the commits since the review) or `states` (resolved or outdated), and Yours's empty state claims no more.
+     */
+    notes: {
+      type:    Array,
+      default: () => [],
+    },
   },
 
   /**
    * `posted` is `(notice, task)`: `task` the task-done kind the host tells Next up, 'findings-posted' or, for "Ship it
    * without comments", 'review-submitted'.
    */
-  emits: ['discuss', 'discuss-finding', 'session', 'changed', 'refresh', 'posted', 'notice', 'error', 'shot', 'tally', 'walk', 'in-diff'],
+  emits: ['discuss', 'discuss-finding', 'session', 'changed', 'refresh', 'posted', 'notice', 'error', 'shot', 'tally', 'walk', 'in-diff', 'update:mode'],
 
   data() {
     return {
@@ -236,13 +273,114 @@ export default {
 
     /* ── The walk (`walk`) ── */
 
-    /** One box per thing that needs the person, in the order they are drawn (walk.mjs). */
+    /** The view on show: one of walk.mjs WALK_MODES, and never Yours when it is not offered. */
+    view() {
+      const offered = this.switchOptions.map((o) => o.id);
+
+      return WALK_MODES.includes(this.mode) && (this.mode !== 'yours' || offered.includes('yours')) ? this.mode : 'needs';
+    },
+
+    /** The walk's parts, as walk.mjs walkMode takes them. */
+    parts() {
+      const it = this.it || {};
+
+      return {
+        attention: it.attention || this.items, quiet: it.quiet || [], all: it.all || [], gone: it.gone || [], findings: it.findings || [], since: !!this.since,
+      };
+    },
+
+    /** What the view draws whole (`items`) and folds to one row (`folded`). */
+    shown() {
+      return this.walk ? walkMode(this.view, this.parts) : { items: this.items, folded: [] };
+    },
+
+    shownItems() {
+      return this.shown.items;
+    },
+
+    /** One box per thing that needs the person, in the order they are drawn (walk.mjs); in Yours one per thread in the pass. */
     boxes() {
-      return this.walk ? walkBoxes(this.items, this.skippedItems) : [];
+      return this.walk ? this.boxesOf(this.view, this.shownItems) : [];
     },
 
     walkSaid() {
-      return walkCounts(this.boxes, this.items);
+      return walkCounts(this.walk ? walkBoxes(this.items, this.skippedItems) : [], this.items);
+    },
+
+    /** What Yours adds up to (walk.mjs yoursCounts): its line, and the switch's count. */
+    yoursSaid() {
+      return yoursCounts(this.walk ? walkMode('yours', this.parts).items : []);
+    },
+
+    /** The strip's line in the view on show: Needs you's names the new threads of yours; Yours's what happened to them. */
+    stripParts() {
+      return this.view === 'yours' ? this.yoursSaid.summaryParts : this.walkSaid.summaryParts;
+    },
+
+    stripSummary() {
+      return this.stripParts.map((p) => p.text).join('');
+    },
+
+    /** The strip is drawn while it has boxes: none while Yours is read, whose line then says so over its placeholders. */
+    stripShown() {
+      return this.walk && this.boxes.length > 0 && !this.yoursLoading;
+    },
+
+    /**
+     * The switch's segments (walk.mjs walkSwitch); none while nothing has been said at all. Yours has no count while it
+     * is read, nor before the person's first review, when it lists their threads with nothing marked new.
+     */
+    switchOptions() {
+      const it = this.it || {};
+      const threads = (it.all || []).length;
+
+      if (!this.walk || (!threads && !this.items.length && !this.skippedItems.length)) {
+        return [];
+      }
+
+      return walkSwitch({
+        counts: this.walkSaid, yoursCount: this.since && this.yoursReady ? this.yoursSaid.count : null, threads, viewer: this.viewer, own: this.ownPr,
+      });
+    },
+
+    /** "Dec 9": the day of the person's review, as the since badges and Yours's empty state say it. */
+    sinceDay() {
+      return reviewDay(this.since);
+    },
+
+    /** Two placeholder cards while Yours is read: no count is drawn and then corrected. */
+    yoursLoading() {
+      return this.walk && this.view === 'yours' && !!this.since && !this.yoursReady;
+    },
+
+    /** Yours with nothing in it: why (no threads of theirs, or none with anything new), as an empty state; '' otherwise. */
+    yoursEmpty() {
+      if (!this.walk || this.view !== 'yours' || this.shownItems.length || this.yoursLoading) {
+        return '';
+      }
+
+      return this.shown.folded.length ? 'nothing-new' : 'none';
+    },
+
+    /** What Yours's empty state says, for each way it is empty. */
+    yoursEmptySaid() {
+      if (this.yoursEmpty === 'nothing-new') {
+        const on = this.sinceDay ? ` on ${ this.sinceDay }` : '';
+        const unread = new Set(this.notes.map((n) => n.id));
+
+        // What could not be read is not claimed: without the threads' states only replies are known, without the
+        // commits since the review no changed code (the design review, 2026-12-11).
+        if (unread.has('states')) {
+          return { title: 'No replies on your threads', description: `Nobody has replied since your review${ on }.` };
+        }
+        if (unread.has('files')) {
+          return { title: 'No replies on your threads', description: `Nobody has replied or resolved them since your review${ on }.` };
+        }
+
+        return { title: 'None of your threads has anything new', description: `Nobody has replied, changed their code or resolved them since your review${ on }.` };
+      }
+
+      return { title: 'You haven\'t commented on this pull request', description: 'Your threads show here once you comment. All has everyone\'s.' };
     },
 
     /** The thread the current box is in, drawn as the one the person is at. */
@@ -252,26 +390,30 @@ export default {
 
     /** Where the staged review starts: the first finding, under "Your review · staged". */
     firstFinding() {
-      return this.walk ? this.items.findIndex((c) => c.local) : -1;
+      return this.walk ? this.shownItems.findIndex((c) => c.local) : -1;
     },
 
+    /** The threads the view folds: Needs you's that need nothing, Yours's of the person's with nothing new. */
     quietItems() {
-      return this.walk ? (this.it?.quiet || []) : [];
+      return this.walk ? this.shown.folded : [];
     },
 
-    /** "3 threads that need nothing (answered, resolved)". */
+    /** "3 threads that need nothing (no reply yet, resolved)", or Yours's "2 of your threads have nothing new". */
     quietSummary() {
-      const n = this.quietItems.length;
-      const why = [...new Set(this.quietItems.map((c) => ({ answered: 'answered', resolved: 'resolved', bot: 'bots' })[c.walk?.why] || 'settled'))];
+      return foldedSummary(this.view, this.quietItems, { empty: !!this.yoursEmpty });
+    },
 
-      return `${ n } thread${ n === 1 ? '' : 's' } that need${ n === 1 ? 's' : '' } nothing (${ why.join(', ') })`;
+    /** The Skipped row: Needs you's and All's, since findings are not in Yours. */
+    skippedShown() {
+      return this.view === 'yours' ? [] : this.skippedItems;
     },
 
     /** Each folded thread's one line, and the look of its kind. */
     quietLines() {
       return this.quietItems.map((c) => {
-        const line = quietLine(c);
-        const look = c.walk?.why === 'resolved' ? { icon: 'icon-checkmark', hue: 'green' } : c.walk?.why === 'bot' ? { icon: 'icon-quick-action', hue: 'mauve' } : c.review ? { icon: 'icon-show', hue: 'green' } : { icon: 'icon-comment', hue: 'blue' };
+        const line = quietLine(c, { viewer: this.viewer });
+        const why = c.walk?.fold || c.walk?.why;
+        const look = why === 'resolved' ? { icon: 'icon-checkmark', hue: 'green' } : why === 'bot' ? { icon: 'icon-quick-action', hue: 'mauve' } : c.review ? { icon: 'icon-show', hue: 'green' } : { icon: 'icon-comment', hue: 'blue' };
 
         return {
           key: threadKey(c), card: c, ...line, ...look, age: ageShort(line.at),
@@ -350,9 +492,36 @@ export default {
     'boxes.length'() {
       this.$nextTick(() => this.spy());
     },
+
+    /**
+     * Another view: nothing in it is current until the spy says, its folded row starts closed (open in Yours when that is
+     * all there is), and All starts with the Skipped row open.
+     */
+    view(now) {
+      this.walkAt = -1;
+      this.quietOpen = now === 'yours' && this.yoursEmpty === 'nothing-new';
+      this.quietRows = {};
+      if (now === 'all' && this.skippedItems.length) {
+        this.skippedOpen = true;
+      }
+      this.$nextTick(() => this.spy());
+    },
+
+    /** Yours with nothing new in it: the person's threads under it start open, since they are all it has. */
+    yoursEmpty(now) {
+      if (now === 'nothing-new') {
+        this.quietOpen = true;
+      }
+    },
   },
 
   mounted() {
+    if (this.yoursEmpty === 'nothing-new') {
+      this.quietOpen = true;
+    }
+    if (this.view === 'all' && this.skippedItems.length) {
+      this.skippedOpen = true;
+    }
     if (!this.commentStyle) {
       readCommentStyle().then((s) => {
         this.style = s;
@@ -373,6 +542,50 @@ export default {
     /** Something a card changed that only a fresh read draws (a draft discarded): the host reads its column again. */
     refresh() {
       this.$emit('refresh');
+    },
+
+    /* ── The views ───────────────────────────────────────────────────────────────────── */
+
+    /** A view's boxes for what it draws: Yours one per thread in the pass (none before a review), the others as before. */
+    boxesOf(mode, items) {
+      if (mode === 'yours') {
+        return this.since ? yoursBoxes(items) : [];
+      }
+
+      return walkBoxes(items, this.skippedItems);
+    },
+
+    /** What a view holds, as walk.mjs walkTarget and landMode take it: its boxes and every thread it draws or folds. */
+    listsOf(mode) {
+      const { items, folded } = walkMode(mode, this.parts);
+
+      return {
+        boxes:   this.boxesOf(mode, items),
+        threads: [...items.map((c) => this.keyOf(c)), ...folded.map((c) => threadKey(c)), ...(mode === 'yours' ? [] : this.skippedItems.map((c) => `l:${ c.id }`))],
+      };
+    },
+
+    /** The switch pressed: the host keeps the view (in the address) and gives it back as `mode`. */
+    setView(mode) {
+      if (mode !== this.view) {
+        this.$emit('update:mode', mode);
+      }
+    },
+
+    /** `then` in Needs you: the face's presses are about what is to go, which Yours does not draw. */
+    inNeeds(then) {
+      if (this.view !== 'yours') {
+        return then();
+      }
+      this.$emit('update:mode', 'needs');
+      this.$nextTick(() => then());
+
+      return true;
+    },
+
+    /** A card's head row (walk.mjs headBadges): whose thread, and what happened to it since the person's review. */
+    headOf(c) {
+      return this.walk ? headBadges(c, { day: this.sinceDay }) : [];
     },
 
     /* ── Where you are ───────────────────────────────────────────────────────────────── */
@@ -515,9 +728,11 @@ export default {
 
     /** The host's "Review": the box in view when it is still to go, else the next one that is; false with none. */
     toGo() {
-      const box = this.boxes[this.walkAt]?.state === 'todo' ? this.walkAt : nextToGoBox(this.boxes, this.walkAt);
+      return this.inNeeds(() => {
+        const box = this.boxes[this.walkAt]?.state === 'todo' ? this.walkAt : nextToGoBox(this.boxes, this.walkAt);
 
-      return box >= 0 ? this.goBox(box) : false;
+        return box >= 0 ? this.goBox(box) : false;
+      });
     },
 
     /**
@@ -525,7 +740,23 @@ export default {
      * walk does not hold it. A folded thread is opened first.
      */
     land(key, said = '') {
-      const threads = [...this.items.map((c) => this.keyOf(c)), ...this.quietItems.map((c) => threadKey(c)), ...this.skippedItems.map((c) => `l:${ c.id }`)];
+      const lists = Object.fromEntries(this.switchOptions.map((o) => [o.id, this.listsOf(o.id)]));
+      const to = this.walk && lists[this.view] ? landMode(key, this.view, lists) : this.view;
+
+      // Another view holds it (walk.mjs landMode): that view, then the landing, once it is drawn.
+      if (to !== this.view && walkTarget(key, lists[to])) {
+        this.$emit('update:mode', to);
+        this.$nextTick(() => this.landHere(key, said));
+
+        return true;
+      }
+
+      return this.landHere(key, said);
+    },
+
+    /** Land on what a key names in the view on show; false when it does not hold it. A folded thread is opened first. */
+    landHere(key, said = '') {
+      const threads = [...this.shownItems.map((c) => this.keyOf(c)), ...this.quietItems.map((c) => threadKey(c)), ...this.skippedShown.map((c) => `l:${ c.id }`)];
       const want = walkTarget(key, { boxes: this.boxes, threads });
 
       if (!want) {
@@ -767,9 +998,12 @@ export default {
 
     /* ── The decision ────────────────────────────────────────────────────────────────── */
 
-    /** The host's N: the next one to go after the current box, going round, its Mark good focused; false with none. */
+    /**
+     * The host's N: the next one to go after the current box, going round, its Mark good focused; false with none. In
+     * Yours, where nothing is to go, the next box.
+     */
     next() {
-      return this.toNextToGo() !== false;
+      return this.view === 'yours' ? this.step(1) !== false : this.toNextToGo() !== false;
     },
 
     /**
@@ -785,7 +1019,7 @@ export default {
         return;
       }
       if (!this.tally?.ready) {
-        this.toNextToGo();
+        this.inNeeds(() => this.toNextToGo());
 
         return;
       }
@@ -808,7 +1042,7 @@ export default {
         return;
       }
       if (how !== 'rerequest' && !t.ready) {
-        this.toNextToGo();
+        this.inNeeds(() => this.toNextToGo());
 
         return;
       }
@@ -964,23 +1198,95 @@ export default {
     :data-section="sec ? sec.id : null"
   >
     <template v-if="it">
+      <!-- The walk's views: what needs the person, their own threads with something new, every thread. A phone's is full width. -->
+      <Row
+        v-if="walk && switchOptions.length"
+        align="center"
+        :fill="narrow"
+        data-testid="walk-view-row"
+      >
+        <UiSegmented
+          :model-value="view"
+          :options="switchOptions"
+          :fill="narrow"
+          label="Show the conversation's threads"
+          testid="walk-view"
+          @update:model-value="setView"
+        />
+      </Row>
       <!--
         The walk's strip: every box in sight, a summary line over them, ‹ and › at its end; the host's sticky bar
         carries its condensed form once this has scrolled away.
       -->
       <UiAttentionStrip
-        v-if="walk && boxes.length"
+        v-if="stripShown"
         ref="grid"
         :items="boxes"
         :current="walkAt"
-        :summary="walkSaid.summary"
-        label="What needs you on this pull request"
+        :summary="stripSummary"
+        :summary-parts="stripParts"
+        :label="view === 'yours' ? 'Your threads with something new' : 'What needs you on this pull request'"
+        :view="view === 'yours' ? 'Your threads' : ''"
         data-walk-grid
         @go="(i) => goBox(i)"
       />
-      <!-- Every finding skipped: approved on GitHub without them, which is what the section says now. -->
+      <!-- Yours: what could not be read, and that nothing is new before a first review, each one muted line. -->
+      <template v-if="walk && view === 'yours'">
+        <UiText
+          v-for="note in notes"
+          :key="note.id"
+          size="sm"
+          tone="muted"
+          data-testid="walk-yours-note"
+        >
+          {{ note.text }}
+        </UiText>
+        <UiText
+          v-if="!since && shownItems.length"
+          size="sm"
+          tone="muted"
+          data-testid="walk-yours-first"
+        >
+          Nothing is marked new until you've submitted a review here.
+        </UiText>
+        <UiEmptyState
+          v-if="yoursEmpty"
+          :title="yoursEmptySaid.title"
+          :description="yoursEmptySaid.description"
+          data-testid="walk-yours-empty"
+        />
+        <Stack
+          v-if="yoursLoading"
+          gap="3"
+          data-testid="walk-yours-loading"
+        >
+          <UiText
+            size="sm"
+            tone="muted"
+            role="status"
+          >
+            Reading what changed since your review…
+          </UiText>
+          <Card
+            v-for="n in 2"
+            :key="n"
+            pad="3"
+            flat
+          >
+            <Stack gap="2">
+              <UiSkeleton
+                size="meta"
+                width="40%"
+              />
+              <UiSkeleton width="90%" />
+              <UiSkeleton width="70%" />
+            </Stack>
+          </Card>
+        </Stack>
+      </template>
+      <!-- Every finding skipped: approved on GitHub without them, which is what the section says now. Yours has no findings. -->
       <UiText
-        v-if="shippedSaid"
+        v-if="shippedSaid && view !== 'yours'"
         tone="done"
         data-testid="findings-shipped"
       >
@@ -989,12 +1295,13 @@ export default {
 
       <!-- The threads, their findings and discussions, and the skipped row: as tall as they are, scrolled by the host. -->
       <Box
+        v-if="!yoursLoading"
         scroll="none"
         data-testid="findings-scroller"
       >
         <Stack gap="3">
           <template
-            v-for="(c, j) in items"
+            v-for="(c, j) in shownItems"
             :key="c.id || j"
           >
             <!-- The walk's staged review: the findings go out together as one review of yours, at the end of the conversation. -->
@@ -1015,9 +1322,14 @@ export default {
                 staged, not on GitHub yet
               </UiText>
             </Row>
+            <!-- Yours is the quick pass: each card opens on what is new, its code shut and its earlier messages behind a press. -->
             <ThreadCard
               :thread="c"
+              :head="headOf(c)"
+              :viewer="walk ? viewer : ''"
               :bare="!!c.reviewReply && !c.review"
+              :latest="walk && view === 'yours' ? 'new' : false"
+              :code-shut="walk && view === 'yours'"
               :pr="prNumber"
               :repo="repo"
               :workspace="workspace"
@@ -1180,7 +1492,7 @@ export default {
 
           <!-- The findings "Ship it without comments" set aside: folded, each one restorable to go through and post. -->
           <UiDisclosure
-            v-if="skippedItems.length"
+            v-if="skippedShown.length"
             v-model:open="skippedOpen"
             row
             data-testid="findings-skipped"
@@ -1244,8 +1556,9 @@ export default {
           </UiDisclosure>
 
           <!--
-            The walk's threads that need nothing (resolved, answered, a bot's, settled): one folded row after the ones
-            that need the person, and inside it each thread one line, opened in place to the whole thread.
+            The view's folded threads (Needs you's that need nothing: no reply yet, the person spoke last, resolved, a
+            bot's, settled; Yours's of the person's with nothing new): one row after the ones drawn whole, and inside
+            it each thread one line, opened in place to the whole thread.
           -->
           <UiDisclosure
             v-if="quietItems.length"
@@ -1275,13 +1588,15 @@ export default {
                   <UiBadge
                     v-if="q.badge"
                     size="sm"
-                    :tone="q.badge === 'resolved' ? 'done' : 'muted'"
+                    :tone="q.tone || 'muted'"
                   >
                     {{ q.badge }}
                   </UiBadge>
                 </template>
                 <ThreadCard
                   :thread="q.card"
+                  :head="headOf(q.card)"
+                  :viewer="viewer"
                   :pr="prNumber"
                   :repo="repo"
                   :workspace="workspace"

@@ -8,6 +8,7 @@
 # Ship adds the new version's line at the top. Then `node scripts/gen-release-notes.mjs` (the tests run --check, and a
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
+0.3.904 2026-12-11 A pull request's Conversation has Needs you, Yours and All views; each thread says whose it is, and Yours shows only your threads with something new since your review.
 0.3.903 2026-12-10 Fixes keeping a person's Rancher token in their own namespace, which Workbench's API was not allowed to do.
 0.3.902 2026-12-10 A migration can be applied to some of its items first, so one can be checked before the rest.
 0.3.901 2026-12-10 Fixes a restart that, when refused, could delete every Workbench pod instead of its own; a refused restart now waits for the next page.
