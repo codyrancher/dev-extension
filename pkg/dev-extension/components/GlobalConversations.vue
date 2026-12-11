@@ -82,6 +82,8 @@ export default {
       entries:    0,
       /** The mark the list's entry was pushed with (history-entry.mjs): the key alone is also on the entries a reload left. */
       entryMark:  '',
+      /** Quietly retrying the agent credential after a transient failure once session reads succeed. */
+      retryingIdentity: false,
       timer:      null,
     };
   },
@@ -203,6 +205,7 @@ export default {
           this.error = `The agent has no Rancher identity: ${ e?.message || e }`;
         });
         this.sessions = arrange(await panelSessions(), readDrawerState().order || []);
+        this.recoverIdentity();
         writeKept('conversations-count', String(this.sessions.length));
         // The conversation open over the list before this tab was reloaded, opened again while it lasts.
         const kept = readKept('conversations-chat', 'session');
@@ -236,7 +239,23 @@ export default {
         const at = now.get(s.id);
 
         // No state is dev-api not having said (agentSessions): the dot keeps what it had.
-        return at ? { ...s, title: this.renaming === s.id ? s.title : at.title, state: at.state ?? s.state } : { ...s, state: 'none' };
+        return at ? { ...s, title: this.renaming === s.id ? s.title : at.title, state: at.state ?? s.state, cli: at.cli || s.cli } : { ...s, state: 'none' };
+      });
+      this.recoverIdentity();
+    },
+
+    /** Retry the agent credential quietly once network reads succeed so a transient mobile error does not stick. */
+    recoverIdentity() {
+      if (this.retryingIdentity || !this.error.startsWith('The agent has no Rancher identity:')) {
+        return;
+      }
+      this.retryingIdentity = true;
+      ensureAgentCredential({ force: false }).then(() => {
+        if (this.error.startsWith('The agent has no Rancher identity:')) {
+          this.error = '';
+        }
+      }).catch(() => {}).finally(() => {
+        this.retryingIdentity = false;
       });
     },
 

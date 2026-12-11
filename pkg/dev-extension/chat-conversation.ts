@@ -85,7 +85,7 @@ import {
 import { podStateText, PodStateUnavailable } from './pod-state';
 import {
   startConversationPane, typeIntoConversation, pressConversationKeys, readConversationPlace, conversationReady, setConversationThinking, writeConversationImage,
-  conversationChatUrl, onConversations, conversationLaunch, restConversation,
+  conversationChatUrl, conversationsHeard, onConversations, conversationLaunch, restConversation,
 } from './conversations';
 import { conversationCostIn, chatCost } from './conversation-cost.mjs';
 import { freeImageChar, expandImages, markImages } from './draft-images.mjs';
@@ -517,7 +517,7 @@ export function useConversation(source: () => ConversationSource) {
   const shellAt = computed(() => argv.value.indexOf('/seed/shell.sh'));
   const paneId = computed(() => (shellAt.value >= 0 ? argv.value[shellAt.value + 1] : from.value.session));
   /** dev-api's conversations document, as last heard (onConversations, below): each pane's cost and CLI. */
-  const heardList = ref<any>(null);
+  const heardList = ref<any>(conversationsHeard.answer || null);
   /*
    * The pane's CLI. First what the pane itself runs, from its own record as dev-api's document carries it
    * (agents-api reads it off the pane); then what its command names (shell.sh's fourth argument); then what
@@ -534,6 +534,26 @@ export function useConversation(source: () => ConversationSource) {
     const named = shellAt.value >= 0 ? argv.value[shellAt.value + 4] : '';
 
     return named === 'agy' || (named !== 'claude' && from.value.mode === 'agy') ? 'agy' : 'claude';
+  });
+  /** Whether the pane's CLI is known from dev-api's list, an explicit caller mode/command, or a completed poll. */
+  const cliKnown = computed<boolean>(() => {
+    const listed = (heardList.value?.conversations || []).find((c: any) => c?.id === paneId.value)?.cli;
+
+    if (listed === 'agy' || listed === 'claude') {
+      return true;
+    }
+    if (from.value.mode === 'agy' || from.value.mode === 'claude') {
+      return true;
+    }
+    if (from.value.command?.length && shellAt.value >= 0) {
+      const named = argv.value[shellAt.value + 4];
+
+      if (named === 'agy' || named === 'claude') {
+        return true;
+      }
+    }
+
+    return !!polledAt.value;
   });
   const workdir = computed(() => (shellAt.value >= 0 && argv.value[shellAt.value + 2]) || '/workspace/conversations');
   const paneHome = computed(() => (shellAt.value >= 0 && argv.value[shellAt.value + 3]) || from.value.home || '/workspace/.home');
@@ -1110,7 +1130,7 @@ export function useConversation(source: () => ConversationSource) {
    * Claude Code says it is not signed in, in its footer or as the last thing the conversation said (C8): the chat
    * says so in those words, with Sign in, rather than whatever a send then failed with. `?signin-preview=chat` draws it.
    */
-  const signedOut = computed(() => (SIGNIN_PREVIEW === 'chat' && cli.value !== 'agy') || chatSignedOut({ cli: cli.value, screen: paneText.value, messages: messages.value }));
+  const signedOut = computed(() => (SIGNIN_PREVIEW === 'chat' && cli.value !== 'agy') || chatSignedOut({ cli: cliKnown.value ? cli.value : '', screen: paneText.value, messages: messages.value }));
 
   /**
    * When a subagent last wrote, said the way a turn's own stamp says it.
@@ -4201,6 +4221,7 @@ export function useConversation(source: () => ConversationSource) {
     paneText,
     paneTail,
     signedOut,
+    cliKnown,
     attached,
     alive,
     polledAt,

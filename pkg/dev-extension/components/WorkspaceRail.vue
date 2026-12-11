@@ -4585,6 +4585,7 @@ export default {
               v-else-if="shownConversation && shownConversation.id === c.id && c.alive && !popped"
               :key="c.id"
               :session="c.id"
+              :mode="c.cli || ''"
               :command="c.attach.command"
             />
             <!-- Setup starts this conversation itself: until it has, there is nothing to open (W4). -->
@@ -4640,6 +4641,49 @@ export default {
             </UiButton>
           </template>
         </UiEmptyState>
+        <!-- Stage actions at the bottom of the Conversation tab too, driven by the current stage. -->
+        <Divider v-if="railShown && steps.length" />
+        <Box
+          v-if="railShown && steps.length"
+          compact
+          pad="3"
+          role="group"
+          :aria-label="action ? action.headline : 'Actions'"
+          data-testid="dev-conversation-stage-actions"
+        >
+          <Row justify="end">
+            <ActionButton
+              :button="railButton"
+              :vars="railVars"
+              :disabled="!!busy"
+              variant="primary"
+              :block="false"
+              :sheet="false"
+              :sheet-title="title"
+              :more-label="`More actions for ${ workspace.name }`"
+              data-testid="dev-conversation-stage-primary"
+              @run="runRailAction"
+            >
+              <template #default="{ face }">
+                <UiSpinner
+                  v-if="busy"
+                  size="sm"
+                />
+                <UiIcon
+                  v-else-if="railDone"
+                  name="icon-checkmark"
+                  size="sm"
+                />
+                <UiIcon
+                  v-else-if="face && face.kind !== 'builtin'"
+                  name="icon-ai"
+                  size="sm"
+                />
+                {{ railDone ? doneLabel() : (face ? face.label : 'Edit actions…') }}
+              </template>
+            </ActionButton>
+          </Row>
+        </Box>
       </Box>
     </template>
 
@@ -5116,9 +5160,53 @@ export default {
             <StudioTerminal
               v-if="c.id === currentConversation"
               :session="c.id"
+              :mode="c.cli || ''"
               :command="c.attach.command"
             />
           </template>
+        </Box>
+        <Divider v-if="railShown && steps.length" />
+        <Box
+          v-if="railShown && steps.length"
+          compact
+          pad="3"
+          :safe-bottom="narrow"
+          role="group"
+          :aria-label="action ? action.headline : 'Actions'"
+          data-testid="dev-conversation-stage-actions-popped"
+        >
+          <Row :justify="narrow ? undefined : 'end'">
+            <ActionButton
+              :button="railButton"
+              :vars="railVars"
+              :disabled="!!busy"
+              variant="primary"
+              :block="narrow"
+              :sheet="narrow"
+              :sheet-title="title"
+              :more-label="`More actions for ${ workspace.name }`"
+              data-testid="dev-conversation-stage-primary-popped"
+              @run="runRailAction"
+            >
+              <template #default="{ face }">
+                <UiSpinner
+                  v-if="busy"
+                  size="sm"
+                />
+                <UiIcon
+                  v-else-if="railDone"
+                  name="icon-checkmark"
+                  size="sm"
+                />
+                <UiIcon
+                  v-else-if="face && face.kind !== 'builtin'"
+                  name="icon-ai"
+                  size="sm"
+                />
+                {{ railDone ? doneLabel() : (face ? face.label : 'Edit actions…') }}
+              </template>
+            </ActionButton>
+          </Row>
         </Box>
       </Stack>
     </ConversationModal>
@@ -5145,37 +5233,84 @@ export default {
     :about="workspace.name"
     @close="closePhoneChat"
   >
-    <Box
+    <Stack
+      gap="0"
       fill
-      :data-conversation="phoneChat"
     >
-      <AgentStateBody
-        v-if="phoneChatConversation && agentBodyOf(phoneChatConversation)"
-        :body="agentBodyOf(phoneChatConversation)"
-        :busy="!!agentNow.pressing"
-        @pick="agentPick"
-      />
-      <StudioTerminal
-        v-else-if="phoneChatConversation && phoneChatConversation.alive"
-        :key="phoneChat"
-        :session="phoneChat"
-        :command="phoneChatConversation.attach.command"
-      />
-      <UiEmptyState
-        v-else-if="phoneChatConversation"
-        description="This conversation is not running right now. Its history is kept — open it to read it and carry on."
+      <Box
+        fill
+        :data-conversation="phoneChat"
       >
-        <template #actions>
-          <UiButton
-            variant="primary"
-            :disabled="resuming === phoneChat"
-            @click="resumeConversation(phoneChatConversation)"
-          >
-            {{ resuming === phoneChat ? 'Opening…' : 'Open conversation' }}
-          </UiButton>
-        </template>
-      </UiEmptyState>
-    </Box>
+        <AgentStateBody
+          v-if="phoneChatConversation && agentBodyOf(phoneChatConversation)"
+          :body="agentBodyOf(phoneChatConversation)"
+          :busy="!!agentNow.pressing"
+          @pick="agentPick"
+        />
+        <StudioTerminal
+          v-else-if="phoneChatConversation && phoneChatConversation.alive"
+          :key="phoneChat"
+          :session="phoneChat"
+          :mode="phoneChatConversation.cli || ''"
+          :command="phoneChatConversation.attach.command"
+        />
+        <UiEmptyState
+          v-else-if="phoneChatConversation"
+          description="This conversation is not running right now. Its history is kept — open it to read it and carry on."
+        >
+          <template #actions>
+            <UiButton
+              variant="primary"
+              :disabled="resuming === phoneChat"
+              @click="resumeConversation(phoneChatConversation)"
+            >
+              {{ resuming === phoneChat ? 'Opening…' : 'Open conversation' }}
+            </UiButton>
+          </template>
+        </UiEmptyState>
+      </Box>
+      <Divider v-if="railShown && steps.length" />
+      <Box
+        v-if="railShown && steps.length"
+        compact
+        pad="3"
+        safe-bottom
+        role="group"
+        :aria-label="action ? action.headline : 'Actions'"
+        data-testid="dev-conversation-stage-actions-phone"
+      >
+        <ActionButton
+          :button="railButton"
+          :vars="railVars"
+          :disabled="!!busy"
+          variant="primary"
+          block
+          sheet
+          :sheet-title="title"
+          :more-label="`More actions for ${ workspace.name }`"
+          data-testid="dev-conversation-stage-primary-phone"
+          @run="runRailAction"
+        >
+          <template #default="{ face }">
+            <UiSpinner
+              v-if="busy"
+              size="sm"
+            />
+            <UiIcon
+              v-else-if="railDone"
+              name="icon-checkmark"
+              size="sm"
+            />
+            <UiIcon
+              v-else-if="face && face.kind !== 'builtin'"
+              name="icon-ai"
+              size="sm"
+            />
+            {{ railDone ? doneLabel() : (face ? face.label : 'Edit actions…') }}
+          </template>
+        </ActionButton>
+      </Box>
+    </Stack>
   </ConversationModal>
   </Box>
 

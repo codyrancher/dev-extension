@@ -304,7 +304,7 @@ export function signinScreen(screen) {
  * @param {{ cli?: string, screen?: string, messages?: object[] }} o
  */
 export function chatSignedOut({ cli = 'claude', screen = '', messages = [] } = {}) {
-  if (cli === 'agy') {
+  if (cli !== 'claude') {
     return false;
   }
   if (/Not logged in/i.test(bottomOf(screen))) {

@@ -283,7 +283,18 @@ export async function mintsForThisPerson(): Promise<boolean> {
 /** The mint this page owes the person once they are here (see ensureAgentCredential), asked for once. */
 let mintOnVisit: (() => void) | null = null;
 
-export async function ensureAgentCredential({ force = false }: { force?: boolean } = {}): Promise<string> {
+/** Wait once before retrying a transient browser network failure (e.g. mobile wake or 5G handoff). */
+const TRANSIENT_RETRY_DELAY_MS = 800;
+
+function isTransientNetworkError(e: any): boolean {
+  return !!e && !e.status && e.message !== AGENT_CREDENTIAL_NOWHERE;
+}
+
+function pauseRetry(ms: number): Promise<void> {
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
+export async function ensureAgentCredential({ force = false, retryDelayMs = TRANSIENT_RETRY_DELAY_MS }: { force?: boolean; retryDelayMs?: number } = {}): Promise<string> {
   const last = lastMint();
 
   if (!force && last && Date.now() - last.at < REMINT_AFTER_MS) {
@@ -312,9 +323,33 @@ export async function ensureAgentCredential({ force = false }: { force?: boolean
   }
   // Said before the mint, so a second tab loading in the same moment sees it and leaves this one to it.
   writeKept(MINTED_KEY, JSON.stringify({ at: Date.now(), userId: last?.userId || '' }));
-  const minted = await mintToken();
+  let minted: MintedToken;
 
-  await writeSecret(minted);
+  try {
+    try {
+      minted = await mintToken();
+    } catch (e: any) {
+      if (!isTransientNetworkError(e)) {
+        throw e;
+      }
+      await pauseRetry(retryDelayMs);
+      minted = await mintToken();
+    }
+
+    try {
+      await writeSecret(minted);
+    } catch (e: any) {
+      if (!isTransientNetworkError(e)) {
+        throw e;
+      }
+      await pauseRetry(retryDelayMs);
+      await writeSecret(minted);
+    }
+  } catch (e) {
+    // Roll back the optimistic stamp so a failed mint does not suppress non-forced mints for REMINT_AFTER_MS.
+    writeKept(MINTED_KEY, last ? JSON.stringify(last) : '');
+    throw e;
+  }
 
   // After the new one is in place, so a failure here leaves the agent working with a spare
   // token rather than leaves it with none.

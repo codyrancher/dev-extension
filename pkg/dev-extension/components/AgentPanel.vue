@@ -201,6 +201,10 @@ export default {
       AGENT_START_COMPOSER,
       /** Which CLI the plain press makes, from the preference; '' reads as claude. */
       defaultCli: '',
+      /** Whether readPrefs() has settled, so signedOut() does not default to claude before prefs load. */
+      prefsLoaded: false,
+      /** Quietly retrying the agent credential after a transient failure once session reads succeed. */
+      retryingIdentity: false,
       /** The drawer's Rancher token ran out while it was open (sign-off F): said here once, never in the inbox. */
       tokenEnded: false,
       /** The new-conversation dialog, open (NewConversationModal). */
@@ -412,6 +416,10 @@ export default {
 
     /** Claude Code is read signed out, and it is what this person's conversations run: the empty panel asks for the sign-in first. */
     signedOut() {
+      if (!this.prefsLoaded && DRAWER_PREVIEW !== 'empty') {
+        return false;
+      }
+
       return signinNeeded(this.cliHealth, { cli: this.defaultCli || 'claude', signedInAt: agentSignedInAt() });
     },
 
@@ -508,7 +516,9 @@ export default {
     // Which CLI this person holds conversations with, for the split button's plain press.
     readPrefs().then((prefs) => {
       this.defaultCli = DRAWER_PREVIEW === 'empty' ? '' : prefs.cli || '';
-    }).catch(() => undefined);
+    }).catch(() => undefined).finally(() => {
+      this.prefsLoaded = true;
+    });
     // The viewport this was stored against is not necessarily this one.
     this.clamp();
     window.addEventListener('resize', this.clamp);
@@ -842,6 +852,7 @@ export default {
         const kept = this.sessions.filter((s) => this.optimisticIds.includes(s.id) && !have.has(s.id));
 
         this.sessions = [...arrange(fetched, this.order), ...kept];
+        this.recoverIdentity();
       } catch (e) {
         // A list that could not be read is not a pod with no conversations: the tabs stay as they
         // were, and the panel says why they may not be current.
@@ -928,7 +939,24 @@ export default {
         // A conversation the pod no longer reports has ended elsewhere; its dot goes quiet until
         // the next full refresh drops the tab. No state at all is dev-api not having said, and the
         // dot keeps what it had rather than going quiet over an agent that may be working.
-        return now ? { ...session, title: now.title, state: now.state ?? session.state } : { ...session, state: 'none' };
+        return now ? { ...session, title: now.title, state: now.state ?? session.state, cli: now.cli || session.cli } : { ...session, state: 'none' };
+      });
+      this.recoverIdentity();
+    },
+
+    /** Retry the agent credential quietly once session reads succeed so a transient mobile error does not stick. */
+    recoverIdentity() {
+      if (this.retryingIdentity || !this.error.startsWith('The agent has no Rancher identity:')) {
+        return;
+      }
+      this.retryingIdentity = true;
+      ensureAgentCredential({ force: false }).then((id) => {
+        this.identity = id;
+        if (this.error.startsWith('The agent has no Rancher identity:')) {
+          this.error = '';
+        }
+      }).catch(() => {}).finally(() => {
+        this.retryingIdentity = false;
       });
     },
 

@@ -88,8 +88,8 @@ export default {
      * and a page that asks for none is byte-for-byte what it was.
      */
     skin:      { type: String, default: '' },
-    /** Which CLI holds this conversation: the pane resolves it, this is told. */
-    mode:      { type: String, default: 'claude' },
+    /** Which CLI holds this conversation: the pane resolves it, this is told; empty until known. */
+    mode:      { type: String, default: '' },
     command:   { type: Array, default: null },
     findPod:   { type: Function, default: null },
     namespace: { type: String, required: true },
@@ -338,18 +338,18 @@ export default {
     },
     /** Whether the status row's left has anything to say; without, the cost and the controls hold the row alone. */
     statusLeft() {
-      return !!((this.view === 'main' && this.anyWorking) || this.signedOut || this.pasting || this.restingShown || this.goneShown);
+      return !!((this.view === 'main' && this.anyWorking) || (this.signedOut && this.isClaude) || this.pasting || this.restingShown || this.goneShown);
     },
     /**
      * Resting, said once a read has landed: before it the transcript may be this browser's kept copy, and the state unread.
      * Not while a restart from the update line runs, whose rest is the first half of it: that line says "Restarting".
      */
     restingShown() {
-      return !!(this.polledAt && this.state.phase === 'absent' && this.messages.length) && this.restart.step !== 'restarting';
+      return !!(this.polledAt && this.cliKnown && this.state.phase === 'absent' && this.messages.length) && this.restart.step !== 'restarting';
     },
-    /** "Not running", but not between a restart's stop and its start. */
+    /** "Not running", but not before a poll and CLI have settled or between a restart's stop and its start. */
     goneShown() {
-      return !!this.pane.gone && this.restart.step !== 'restarting';
+      return !!(this.polledAt && this.cliKnown && this.pane.gone) && this.restart.step !== 'restarting';
     },
     /** The subagent whose transcript is on show. */
     viewedRow() {
@@ -2191,7 +2191,7 @@ export default {
             </UiButton>
             <!-- What is left of the line: its words truncate here, with the whole of them in their title. -->
             <Box
-              v-if="signedOut || pasting || restingShown || goneShown"
+              v-if="(signedOut && isClaude) || pasting || restingShown || goneShown"
               fill
             >
               <Row
@@ -2206,7 +2206,7 @@ export default {
                 >
                   <!-- Claude Code signed out says so first: whatever a send failed with after it is that (C8). -->
                   <UiText
-                    v-if="signedOut"
+                    v-if="signedOut && isClaude"
                     size="sm"
                     tone="error"
                     data-testid="chat-signed-out"

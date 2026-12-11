@@ -364,6 +364,15 @@ export default {
       return this.mode || named || this.prefCli || 'claude';
     },
 
+    /** Known CLI passed to ChatPane, left empty until mode, command, or launch identifies it. */
+    chatMode() {
+      const argv = this.command || [];
+      const at = argv.indexOf('/seed/shell.sh');
+      const named = at >= 0 && ['claude', 'agy'].includes(argv[at + 4]) ? argv[at + 4] : '';
+
+      return this.mode || named || this.prefCli || '';
+    },
+
     statusText() {
       return {
         waiting:    this.waitingText,
@@ -1539,7 +1548,7 @@ export default {
       ref="chat"
       :skin="skin"
       :session="session"
-      :mode="runs"
+      :mode="chatMode"
       :command="command"
       :find-pod="findPod"
       :namespace="namespace"
