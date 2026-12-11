@@ -9,7 +9,7 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
-    "version": "0.3.912",
+    "version": "0.3.913",
     "date": "2026-12-11",
     "summary": "Removes the old shared-storage fallbacks now that each person's work is in their own space; going back to an earlier version is no longer offered."
   },
