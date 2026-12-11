@@ -66,7 +66,8 @@ test('checks: the newest run of each name, failing first, then running, then pas
 });
 
 test('thread states by the comment that starts each thread', () => {
-  assert.deepEqual(threadStates([{ commentId: 7, resolved: true, outdated: false }, { commentId: null, resolved: true }]), { 7: { resolved: true, outdated: false } });
+  assert.deepEqual(threadStates([{ commentId: 7, resolved: true, outdated: false }, { commentId: null, resolved: true }]), { 7: { resolved: true, outdated: false, resolvedBy: '' } });
+  assert.equal(threadStates([{ commentId: 8, resolved: true, resolvedBy: 'dev' }])[8].resolvedBy, 'dev', 'who resolved it, when GitHub says');
 });
 
 const thread = (id, at, extra = {}) => ({
@@ -326,11 +327,14 @@ test('the sentence names the blocker and who (§4.1)', () => {
   };
 
   assert.equal(prStatusLine({ own: false, viewer: 'me', meta: theirs, reviewers: reviewerStates(theirs, []) }).lead, 'Your review is requested.');
-  const d = prStatusLine({
+  const d0 = {
     own: false, viewer: 'me', meta: { ...theirs, reviewers: [], ci: { failing: 2 } }, myReview: { state: 'CHANGES_REQUESTED', at: '2026-11-20T00:00:00Z' }, since: { shas: [1, 2, 3, 4, 5, 6] }, threads: { mine: 5, mineAnswered: 3 }, reviewers: [],
-  });
+  };
+  const d = prStatusLine(d0);
 
-  assert.equal(said(d), '6 commits since your review. Your 5 threads: 3 answered, 2 not. 2 checks failing');
+  // The reviewer's thread clause is the walk's Yours (pr-walk-ownership.test.mjs), not this older count.
+  assert.equal(said(d), '6 commits since your review. 2 checks failing');
+  assert.equal(said(prStatusLine({ ...d0, yours: { mine: 5, count: 2, summary: '1 replied, 1 code changed' } })), '6 commits since your review. Your 5 threads: 1 replied, 1 code changed. 2 checks failing');
   assert.equal(prStatusLine({
     own: false, viewer: 'me', meta: { ...theirs, reviewers: [] }, myReview: { state: 'APPROVED', at: '2026-11-24T12:00:00Z' }, reviewers: [], now: NOW,
   }).lead, 'You approved 3 d ago.');

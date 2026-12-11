@@ -116,7 +116,9 @@ test('the counts: Conversation the walk\'s (to go and new, nothing twice); Commi
   // Thread 1 has a new comment; thread 3 a drafted reply to go and a new comment, counted once, as the reply.
   assert.deepEqual(boxes.map((b) => [b.key, b.state, b.fresh]), [['t:1', 'new', false], ['rd:50', 'todo', true]]);
   assert.equal(counts.count, 2);
-  assert.equal(counts.summary, '0 of 1 marked good · 2 new');
+  // Both new threads are the person's (they started 1 and 3), and the line says so.
+  assert.equal(counts.summary, '0 of 1 marked good · 2 new (2 yours)');
+  assert.equal(counts.yours, 2);
 
   const ci = { total: 5, failing: 1, pending: 0 };
   const walk = { count: counts.count, title: walkTitle(counts, attention.length + quiet.length) };

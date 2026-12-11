@@ -92,7 +92,7 @@ import {
   repliesTally, itemTally, shipWithoutQuestion, shippedLine, postFindings, uploadsIn, uploadBlocker
 } from '../review-findings';
 import {
-  walkThreads, walkBoxes, walkCounts, walkTitle, reviewCardOf
+  walkThreads, walkBoxes, walkCounts, walkTitle, reviewCardOf, walkMode, yoursBoxes, yoursHeadline, WALK_MODES
 } from './review/walk.mjs';
 import { postBothAsComments, bothQuestion } from '../review-post.mjs';
 import {
@@ -108,6 +108,8 @@ import PrViewLoading from './pr/PrViewLoading.vue';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
 type LocalComment = LocalCommentData;
+/** The Conversation walk's views (walk.mjs WALK_MODES). */
+type WalkModeId = 'needs' | 'yours' | 'all';
 
 const props = defineProps<{
   workspace: Json;
@@ -227,6 +229,8 @@ const shownTab = computed(() => (tabDecided.value || detail.value ? tab.value : 
 const ghReviews = ref<Json[] | null>(null);
 const runs = ref<Json[] | null>(null);
 const threadList = ref<Json[]>([]);
+/** Whether the threads' resolved and outdated states have been read: what the walk's Yours view waits for. */
+const threadsRead = ref<'loading' | 'ok' | 'error'>('loading');
 /** What each attachment in the bodies is (`video/mp4`, `image/png`), so a recording is drawn as one. */
 const kinds = ref<Record<string, string>>({});
 const commentStyle = ref<Json | null>(null);
@@ -350,7 +354,13 @@ function readExtras() {
     readKeys.threads = threadsKey;
     prThreads(number.value, repo.value).then((got) => {
       threadList.value = got;
-    }).catch(() => { /* threads are drawn without their resolved state */ });
+      threadsRead.value = 'ok';
+    }).catch(() => {
+      // Threads are drawn without their resolved state; Yours says it marks only replies, until a read works.
+      if (threadsRead.value !== 'ok') {
+        threadsRead.value = 'error';
+      }
+    });
   }
   // The events and the milestone move with the pull request's own update time; the review ids with its comments.
   const eventsKey = `${ d.meta?.updatedAt || '' }:${ (d.reviews || []).length }`;
@@ -523,6 +533,10 @@ watch(() => props.focus, (key) => {
 
 onBeforeUnmount(() => {
   unmounted = true;
+  // The view is this pull request view's: a closed one leaves the address as it found it, so the next one starts in Needs you.
+  if (walkModeFromUrl() !== 'needs') {
+    window.history.replaceState(window.history.state, '', walkUrl('needs'));
+  }
   stopNoting();
   stopShared();
   stopPr?.();
@@ -675,6 +689,50 @@ const sinceReview = computed(() => sinceReviewOf({ reviews: reviewList.value, co
 /** The first commit pushed after the person's last review: the Commits tab's "New since your review" starts there. */
 const firstNewCommit = computed(() => sinceReview.value?.shas?.[0] || '');
 
+/**
+ * The paths the commits since the person's last review changed (walk.mjs sinceOf's `changed`, "Code changed"), read
+ * once per head and set of commits: none since is an empty set, and null while it is read or when it could not be, when
+ * nothing is said to have changed.
+ */
+const sinceFiles = ref<Set<string> | null>(null);
+const sinceFilesRead = ref<'idle' | 'loading' | 'ok' | 'error'>('idle');
+let sinceFilesKey = '';
+
+// ── The walk's view: Needs you, Yours or All, kept in the address as `?walk=` (replaced, never a new entry) ──
+/** The view the address names; Needs you when it names none. */
+function walkModeFromUrl(): WalkModeId {
+  const want = typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('walk') || '';
+
+  return (WALK_MODES as string[]).includes(want) ? want as WalkModeId : 'needs';
+}
+
+/** This address with `walk` set to a view, or taken off for Needs you. */
+function walkUrl(mode: WalkModeId): string {
+  const url = new URL(window.location.href);
+
+  if (mode === 'needs') {
+    url.searchParams.delete('walk');
+  } else {
+    url.searchParams.set('walk', mode);
+  }
+
+  return `${ url.pathname }${ url.search }${ url.hash }`;
+}
+
+const walkView = ref<WalkModeId>(walkModeFromUrl());
+
+/**
+ * Another view, said in the address without a new history entry and without the router, whose every change of route
+ * closes a workspace's modal: a reload, a link copied from here and the workspace modal's link land in it.
+ */
+function setWalkView(mode: WalkModeId) {
+  if (!(WALK_MODES as string[]).includes(mode) || mode === walkView.value) {
+    return;
+  }
+  walkView.value = mode;
+  window.history.replaceState(window.history.state, '', walkUrl(mode));
+}
+
 /** The range picker's preset: the commits pushed after your last review, read as one diff. */
 function selectSinceReview() {
   const shas = sinceReview.value?.shas || [];
@@ -717,7 +775,7 @@ const threadCards = computed<Json[]>(() => allCards.value.filter((c: Json) => !c
 const reviewIds = ref<Record<string, number>>({});
 const reviewComments = computed<Json[]>(() => (detail.value?.reviewComments || []).map((c: Json) => (reviewIds.value[c.id] ? { ...c, reviewId: reviewIds.value[c.id] } : c)));
 const threadById = computed(() => new Map(threadCards.value.map((c) => [Number(c.id), c])));
-const states = computed<Record<string, { resolved: boolean; outdated: boolean }>>(() => threadStates(threadList.value));
+const states = computed<Record<string, { resolved: boolean; outdated: boolean; resolvedBy: string }>>(() => threadStates(threadList.value));
 
 const fileViews = computed<FileView[]>(() => {
   if (!detail.value) {
@@ -1956,6 +2014,42 @@ const state = computed(() => prState(detail.value?.meta || {}));
 const checklistDone = computed(() => checklist(String(detail.value?.meta?.body || '')));
 /** The reviews, with their words once GitHub has answered, and the store's verdicts until then. */
 const reviewList = computed<Json[]>(() => ghReviews.value || (detail.value?.reviews || []).map((r: Json, i: number) => ({ ...r, id: `s${ i }`, body: '' })));
+
+// Read once per head and set of commits since the review (sinceFiles above). Here rather than beside sinceReview: an
+// immediate watch reads sinceReview at once, and sinceReview reads reviewList, which is not defined until this line.
+watch(() => [number.value, sinceReview.value?.at || '', (sinceReview.value?.shas || []).join(','), detail.value?.meta?.headSha || ''].join('|'), (key) => {
+  const shas: string[] = sinceReview.value?.shas || [];
+
+  if (key === sinceFilesKey || !number.value) {
+    return;
+  }
+  sinceFilesKey = key;
+  if (!sinceReview.value) {
+    sinceFiles.value = null;
+    sinceFilesRead.value = 'idle';
+
+    return;
+  }
+  if (!shas.length) {
+    sinceFiles.value = new Set();
+    sinceFilesRead.value = 'ok';
+
+    return;
+  }
+  sinceFiles.value = null;
+  sinceFilesRead.value = 'loading';
+  commitsDiff(number.value, shas, repo.value).then((r) => {
+    if (sinceFilesKey === key) {
+      sinceFiles.value = new Set((r?.files || []).map((f: Json) => normPath(f.path)));
+      sinceFilesRead.value = 'ok';
+    }
+  }).catch(() => {
+    if (sinceFilesKey === key) {
+      sinceFilesRead.value = 'error';
+    }
+  });
+}, { immediate: true });
+
 const reviewerRows = computed(() => reviewerStates(detail.value?.meta || {}, reviewList.value));
 /** The reviewer whose reviews are open in full (ApprovalDetails), from their chip in the header. */
 const reviewOf = ref<Json | null>(null);
@@ -2135,8 +2229,8 @@ const walkItem = computed<Json>(() => {
   const gone = ghReviews.value ? beyond.value.unplaced : [];
   const goneIds = new Set(gone.map((d: Json) => Number(d.id)));
   const extra = allCards.value.filter((c: Json) => c.reviewReply && (c.drafts || []).length && !c.drafts.every((d: Json) => goneIds.has(Number(d.id))));
-  const { attention, quiet } = walkThreads({
-    items: timelineItems.value, states: states.value, viewer: viewerLogin(), own: ownPr.value, since: sinceReview.value?.at || '', marks: marks.value, reviewCards: reviewCards.value, extra,
+  const { attention, quiet, all } = walkThreads({
+    items: timelineItems.value, states: states.value, viewer: viewerLogin(), own: ownPr.value, since: sinceReview.value?.at || '', marks: marks.value, reviewCards: reviewCards.value, extra, sinceFiles: sinceFiles.value,
   });
   const goneCards = gone.map((d: Json) => ({
     id: `gone-${ d.id }`, gone: true, reviewReply: true, who: d.who, where: 'review', path: '', line: 0, body: '', at: d.at, answered: false, lastBy: d.who, lastByAuthor: false, thread: [], fresh: false,
@@ -2150,8 +2244,9 @@ const walkItem = computed<Json>(() => {
     markItem(c, `l:${ c.id }`);
   }
 
+  // `attention`, `all`, `gone` and `findings` are the parts the walk's other views are drawn from (walk.mjs walkMode).
   return reactive({
-    kind: 'walk', paged: false, items: [...attention, ...goneCards, ...findings.items], quiet, skipped: findings.skipped || [],
+    kind: 'walk', paged: false, items: [...attention, ...goneCards, ...findings.items], quiet, skipped: findings.skipped || [], attention, all, gone: goneCards, findings: findings.items,
   });
 });
 
@@ -2160,6 +2255,43 @@ const walkBoxList = computed<Json[]>(() => (walkItem.value ? walkBoxes(walkItem.
 const walkSaid = computed(() => walkCounts(walkBoxList.value, walkItem.value?.items || []));
 /** Something of the person's not sent: a finding or a drafted reply, or comments in a review on GitHub. */
 const walkUnsent = computed(() => walkSaid.value.staged > 0 || pendingOnGithub.value > 0);
+
+/** Whether Yours is offered (walk.mjs walkSwitch): with the person's login, and not on their own pull request. */
+const yoursOffered = computed(() => !!viewerLogin() && !ownPr.value);
+/** Whether what Yours counts from has been read: the threads' states, and the files the commits since the review changed. */
+const yoursReady = computed(() => !sinceReview.value || (threadsRead.value !== 'loading' && sinceFilesRead.value !== 'loading'));
+/** What Yours could not read, each said in one muted line over its list. */
+const yoursNotes = computed(() => [
+  sinceFilesRead.value === 'error' ? { id: 'files', text: 'Couldn\'t read the commits since your review, so changed code isn\'t marked.' } : null,
+  threadsRead.value === 'error' ? { id: 'states', text: 'Couldn\'t read which threads are resolved or outdated, so only replies are marked.' } : null,
+].filter(Boolean));
+/**
+ * The header's clause about the person's threads (pr-view.mjs prStatusLine `yours`), in Yours's numbers: how many
+ * threads they have said something in, what is new in them since their review, who mentioned them, and whether something
+ * it counts from could not be read. Null where Yours says nothing yet: not offered, before their first review, or while
+ * it is read.
+ */
+const yoursHead = computed(() => {
+  if (!yoursOffered.value || !sinceReview.value || !yoursReady.value || !walkItem.value) {
+    return null;
+  }
+
+  return { ...yoursHeadline(walkItem.value.all || []), unread: yoursNotes.value.length > 0 };
+});
+/** The boxes of the view on show, for the sticky bar's condensed strip: FindingsSection draws the same. */
+const viewBoxes = computed<Json[]>(() => {
+  if (walkView.value !== 'yours' || !yoursOffered.value || !walkItem.value) {
+    return walkBoxList.value;
+  }
+  if (!sinceReview.value || !yoursReady.value) {
+    return [];
+  }
+  const it = walkItem.value;
+
+  return yoursBoxes(walkMode('yours', {
+    attention: it.attention, quiet: it.quiet, all: it.all, gone: it.gone, findings: it.findings, since: true,
+  }).items);
+});
 
 /** An item's marker carries its discussion's question (`asking`) or unread answer (`fresh`). */
 function markItem(c: Json, key: string) {
@@ -2335,9 +2467,7 @@ const requestedAt = computed(() => {
 const threadCounts = computed(() => {
   const open = feed.value.filter((e) => e.thread && e.kind === 'thread' && e.counted && !e.resolved);
 
-  return {
-    open: open.length, waitOnYou: open.filter((e) => e.needsYou).length, mine: open.filter((e) => e.thread.mine).length, mineAnswered: open.filter((e) => e.thread.mine && e.needsYou).length,
-  };
+  return { open: open.length, waitOnYou: open.filter((e) => e.needsYou).length };
 });
 /** Whether an unsent finding was filed after the newest commit since the person's review: a pass over them has run. */
 const findingAfterNewCommits = computed(() => {
@@ -2359,6 +2489,7 @@ const viewState = computed(() => ({
   since:                  ownPr.value ? null : sinceReview.value,
   myReview:               myReview.value,
   threads:                threadCounts.value,
+  yours:                  yoursHead.value,
   checklist:              checklistDone.value,
   runFailed:              run.value?.state === 'failed',
   replies:                repliesCount.value,
@@ -2640,6 +2771,10 @@ function goClause(to: string) {
     jumpToKey('tab:checks');
   } else if (to === 'needs-you') {
     jumpToKey('first:needs-you');
+  } else if (to === 'yours') {
+    // The person's threads: the Conversation tab, in Yours.
+    tab.value = 'conversation';
+    setWalkView('yours');
   } else if (to === 'description') {
     jumpToKey('description');
   } else if (to === 'agent') {
@@ -2731,8 +2866,11 @@ function landWalk(key: string, said = '', tries = 0) {
   });
 }
 
-/** One box of the walk landed: its item in view, its Mark good focused, said. */
+/** One box of the walk landed: its item in view, its Mark good focused, said. Its index is Needs you's, so it goes there. */
 function landBox(index: number, said = '') {
+  if (walkView.value === 'yours') {
+    setWalkView('needs');
+  }
   withWalk((walk) => walk.goBox(index, said));
 }
 
@@ -3055,7 +3193,8 @@ function discussionAround(box: HTMLElement): HTMLElement[] | null {
  */
 function landDefault() {
   whenRead(() => {
-    if (interacted || unmounted || firstReview.value) {
+    // Opened in Yours (a reload, a link): it stays there, at the top of the pass, rather than going to Needs you's first box.
+    if (interacted || unmounted || firstReview.value || walkView.value === 'yours') {
       return;
     }
     // The walk's first box still to go, else its first thread with new comments or waiting on an answer.
@@ -3849,17 +3988,18 @@ function commitUrl(sha: string): string {
                 opens every box under it.
               -->
               <Box
-                v-if="tab === 'conversation' && walkBoxList.length && !walkGrid"
+                v-if="tab === 'conversation' && viewBoxes.length && !walkGrid"
                 fill
                 min-width="240px"
                 data-testid="pr-walk-condensed"
               >
                 <UiAttentionStrip
                   condensed
-                  :items="walkBoxList"
+                  :items="viewBoxes"
                   :current="walkAt"
-                  :summary="walkSaid.summary"
-                  label="What needs you on this pull request"
+                  :summary="walkView === 'yours' ? '' : walkSaid.summary"
+                  :label="walkView === 'yours' ? 'Your threads with something new' : 'What needs you on this pull request'"
+                  :view="walkView === 'yours' ? 'Your threads' : ''"
                   @go="(i) => walkRef && walkRef.goBox(i)"
                 />
               </Box>
@@ -3936,6 +4076,11 @@ function commitUrl(sha: string): string {
                 :sessions="sectionSessions"
                 :states="states"
                 :raised="raised"
+                :mode="walkView"
+                :viewer="viewerLogin()"
+                :since="sinceReview ? sinceReview.at : ''"
+                :yours-ready="yoursReady"
+                :notes="yoursNotes"
                 :collapsed="trackerCollapsed"
                 :own="ownPr"
                 @walk="onWalk"
@@ -3949,6 +4094,7 @@ function commitUrl(sha: string): string {
                 @error="toast($event, 'error')"
                 @shot="emit('shot', $event)"
                 @in-diff="threadInDiff"
+                @update:mode="setWalkView"
               />
               <UiText
                 v-if="walkItem && !walkItem.items.length && !walkItem.quiet.length && !walkItem.skipped.length"

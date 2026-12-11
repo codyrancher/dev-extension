@@ -165,13 +165,13 @@ export function draftsBeyondThreads(replyDrafts = [], threads = [], reviews = []
   return { byReview, unplaced };
 }
 
-/** Resolved and outdated, by the id of the comment that starts each thread (dev-api's `/threads`). */
+/** Resolved, outdated and who resolved it ('' when unknown), by the id of the comment that starts each thread (dev-api's `/threads`). */
 export function threadStates(threads = []) {
   const out = {};
 
   for (const t of threads) {
     if (t && t.commentId != null) {
-      out[t.commentId] = { resolved: !!t.resolved, outdated: !!t.outdated };
+      out[t.commentId] = { resolved: !!t.resolved, outdated: !!t.outdated, resolvedBy: t.resolvedBy || '' };
     }
   }
 
@@ -697,11 +697,41 @@ function checksClause(ci = {}) {
 }
 
 /**
+ * A reviewer's clause about their threads and who mentioned them, in the Conversation walk's Yours numbers
+ * (walk.mjs yoursHeadline), so the header and the walk give one answer. The person's threads come first, counted
+ * only by what happened in them: "Your 3 threads: 1 replied, 2 code changed", "Your thread: replied", or "...:
+ * nothing new", or, when something Yours counts from could not be read (`unread`), "...: no replies", which is all
+ * that is known. A mention is somebody else's comment, said after them by who made it, as the head row names who
+ * replied: ", and dev mentioned you", "... and a and b mentioned you", "... and 3 people mentioned you", or alone
+ * where the person has no thread. `yours` is `{ mine, count, summary, mentionedBy, unread }`; none before their
+ * first review, while Yours is read (`count` null), or where Yours is not offered (`yours` null). It links to Yours,
+ * and asks for attention while Yours has anything in it.
+ */
+function yoursClause(yours) {
+  if (!yours || yours.count == null) {
+    return null;
+  }
+  const who = yours.mentionedBy || [];
+  const mention = !who.length ? '' : `${ who.length > 2 ? `${ who.length } people` : who.join(' and ') } mentioned you`;
+  // One thread can only have one of anything, so it is said without the count: "Your thread: replied".
+  const whose = yours.mine === 1 ? 'Your thread' : `Your ${ yours.mine } threads`;
+  const said = yours.mine === 1 ? String(yours.summary || '').replace(/^1 /, '') : yours.summary;
+  const mine = !yours.mine ? '' : `${ whose }: ${ yours.count ? said : yours.unread ? 'no replies' : 'nothing new' }`;
+
+  if (!mine && !mention) {
+    return null;
+  }
+
+  return { text: mine && mention ? `${ mine }, and ${ mention }` : mine || mention, tone: yours.count || who.length ? 'attention' : 'muted', to: 'yours' };
+}
+
+/**
  * The one sentence under the title that names what blocks the merge, and who (pr-modal design §4.1): a lead, with
- * its dot's tone, and at most two clauses, each a place in the view (`to`: checks, needs-you, description, agent) or
- * none. `state` is what the view has read:
+ * its dot's tone, and at most two clauses, each a place in the view (`to`: checks, needs-you, yours, description,
+ * agent) or none. `state` is what the view has read:
  * `{ own, viewer, meta, reviewers (reviewerStates), requestedAt { login: iso }, mergedBy, since (sinceReviewOf),
- * myReview { state, at }, threads { open, waitOnYou, mine, mineAnswered }, checklist { ticked, total }, runFailed, now }`.
+ * myReview { state, at }, threads { open, waitOnYou }, yours { mine, count, summary, mentionedBy, unread } (yoursClause),
+ * checklist { ticked, total }, runFailed, now }`.
  */
 export function prStatusLine(state = {}) {
   const m = state.meta || {};
@@ -725,11 +755,10 @@ export function prStatusLine(state = {}) {
         clauses.push({ text: `Checklist ${ list.ticked }/${ list.total }`, tone: 'attention', to: 'description' });
       }
     } else {
-      if (t.mine) {
-        const answered = t.mineAnswered || 0;
-        const words = t.mine === 1 ? `Your thread: ${ answered ? 'answered' : 'not answered' }` : `Your ${ t.mine } threads: ${ answered === t.mine ? 'all answered' : answered ? `${ answered } answered, ${ t.mine - answered } not` : 'none answered' }`;
+      const yours = yoursClause(state.yours);
 
-        clauses.push({ text: words, tone: answered ? 'attention' : 'muted', to: 'needs-you' });
+      if (yours) {
+        clauses.push(yours);
       }
       if (checks) {
         clauses.push(checks);

@@ -3105,7 +3105,10 @@ function reviewDocUnwatch() {
 // Looked at once a minute: a directory stays watched at most that long after its last page.
 setInterval(reviewDocUnwatch, 60_000).unref();
 
-/** Every review thread on the pull request, with the id a reply is filed against. */
+/**
+ * Every review thread on the pull request, with the id a reply is filed against. `resolvedBy` is who resolved it (GitHub
+ * says who but not when): the walk's Yours counts a thread of the person's resolved by somebody else.
+ */
 async function prThreads(num, repo) {
   const [owner, name] = repo.split('/');
   const data = await graphql(`
@@ -3114,7 +3117,7 @@ async function prThreads(num, repo) {
         pullRequest(number: $num) {
           reviewThreads(first: 100) {
             nodes {
-              id isResolved isOutdated
+              id isResolved isOutdated resolvedBy { login }
               comments(first: 100) { nodes { databaseId body author { login } createdAt path line } }
             }
           }
@@ -3130,6 +3133,7 @@ async function prThreads(num, repo) {
     return {
       threadId:   t.id,
       resolved:   t.isResolved,
+      resolvedBy: t.resolvedBy?.login || null,
       outdated:   t.isOutdated,
       path:       first.path || null,
       line:       first.line ?? null,
@@ -5825,7 +5829,7 @@ const OPENAPI = {
       get: {
         operationId: 'listPrThreads',
         summary:     'Every review thread on the PR on GitHub: `commentId` is what a reply is drafted against.',
-        responses:   { 200: { description: '`{ threads: [{ threadId, commentId, path, line, author, body, replies, lastAuthor, lastBody, lastAt, resolved, outdated }] }`.' } },
+        responses:   { 200: { description: '`{ threads: [{ threadId, commentId, path, line, author, body, replies, lastAuthor, lastBody, lastAt, resolved, resolvedBy, outdated }] }`; `resolvedBy` is the login that resolved it.' } },
       },
     },
     '/my-work/pr/{num}/reply-draft': {

@@ -85,7 +85,8 @@ test('the attention set: staged, new, the agent asking, pending on GitHub, waiti
   // Why a quiet one is folded.
   assert.equal(quietWhy(card(10, [msg(13, 'bot[bot]', '')])), 'bot');
   assert.equal(quietWhy(card(11, [msg(14, 'dev', '')]), { states: { 11: { resolved: true } } }), 'resolved');
-  assert.equal(quietWhy(card(12, [msg(15, 'dev', ''), msg(16, 'me', '')]), { viewer: 'me' }), 'answered');
+  // The person's own: they spoke last, or nobody but them (and bots) has; anyone else's is settled.
+  assert.equal(quietWhy(card(12, [msg(15, 'dev', ''), msg(16, 'me', '')]), { viewer: 'me' }), 'spoke-last');
   assert.equal(quietWhy(card(13, [msg(17, 'dev', '')]), { viewer: 'me' }), 'settled');
 });
 
@@ -109,7 +110,7 @@ test('the walk: threads in the order they were said, reviews with words as threa
   });
 
   assert.deepEqual(attention.map((c) => [c.walk.key, c.walk.reason]), [['t:3', 'staged'], ['t:1', 'new'], ['t:review-77', 'staged']]);
-  assert.deepEqual(quiet.map((c) => [c.walk.key, c.walk.why]), [['t:review-9', 'answered'], ['t:2', 'answered']]);
+  assert.deepEqual(quiet.map((c) => [c.walk.key, c.walk.why]), [['t:review-9', 'no-reply'], ['t:2', 'no-reply']]);
   assert.equal(attention[1].thread[1].isNew, true);
   // A review card: its words one message, its verdict, no replies of its own.
   const rc = reviewCards.get(9);
@@ -251,11 +252,11 @@ test('a `tab` in a link: the pull request view on that tab, an old Findings or R
 test('a folded thread\'s one line: what it was about, where, who spoke last, why it is folded', () => {
   const line = quietLine({
     ...card(1, [msg(1, 'dev', '2026-11-01T00:00:00Z', { body: '**Use** the `token` ![x](y.png)' }), msg(2, 'me', '2026-11-02T00:00:00Z', { body: 'Done' })]),
-    walk: { key: 't:1', why: 'answered' },
+    walk: { key: 't:1', why: 'spoke-last' },
   });
 
   assert.deepEqual(line, {
-    title: 'Use the token', place: 'a.vue:1', words: 'me: Done', badge: 'answered', at: '2026-11-02T00:00:00Z',
+    title: 'Use the token', place: 'a.vue:1', words: 'me: Done', badge: 'you spoke last', tone: 'muted', at: '2026-11-02T00:00:00Z',
   });
   assert.equal(quietLine({ where: 'discussion', thread: [msg(3, 'rev', '', { body: '' })] }).title, 'A comment');
   assert.equal(quietLine({ review: { id: 1 }, thread: [msg(4, 'rev', '')], walk: { why: 'settled' } }).place, 'Review');
@@ -289,7 +290,7 @@ test('UiAttentionStrip: every box in sight, wrapping, 44 on a phone; condensed f
   assert.match(strip, /@media \(max-width: 760px\) \{[\s\S]{0,200}--ui-strip-box: 44px;/, '44 targets on a phone');
   assert.match(strip, /&--current \{\n\s+outline: {8}2px solid var\(--body-text\);/, 'the current box ringed');
   assert.match(strip, /min-width: {13}0;\n\s+padding: {15}3px;\n\s+\}/, 'room for the ring, so a clipping parent never cuts it');
-  for (const tone of ['attention', 'done', 'info', 'idle']) {
+  for (const tone of ['attention', 'done', 'info', 'idle', 'waiting']) {
     assert.match(strip, new RegExp(`--ui-strip-tone: var\\(--status-${ tone }\\);`), tone);
   }
   assert.match(strip, /:aria-current="i === current \? 'true' : null"/);
@@ -302,7 +303,7 @@ test('UiAttentionStrip: every box in sight, wrapping, 44 on a phone; condensed f
   assert.doesNotMatch(strip, /overflow-x:\s*(auto|scroll)/);
   const catalog = JSON.parse(read('../ui/catalog.json'));
 
-  assert.deepEqual(catalog.base.UiAttentionStrip.props, ['items', 'current', 'summary', 'condensed', 'label']);
+  assert.deepEqual(catalog.base.UiAttentionStrip.props, ['items', 'current', 'summary', 'summaryParts', 'condensed', 'label', 'view']);
   assert.match(read('../ui/base/index.ts'), /export \{ default as UiAttentionStrip \} from '\.\/UiAttentionStrip\.vue';/);
 });
 
@@ -316,7 +317,8 @@ test('the walk drawn: staged items dashed in their state\'s color inside their t
   assert.match(card, /:rule="threaded && k > 0 \? 'left' : ''"/);
   assert.match(card, /:tone="threaded \? 'accent' : 'attention'"\n\s+data-testid="dev-new-pill"/);
   // The section: the strip over the threads, the staged review under its heading, the quiet threads folded after.
-  assert.match(section, /<UiAttentionStrip\n\s+v-if="walk && boxes\.length"/);
+  assert.match(section, /<UiAttentionStrip\n\s+v-if="stripShown"/);
+  assert.match(section, /return this\.walk && this\.boxes\.length > 0 && !this\.yoursLoading;/);
   assert.match(section, /data-testid="walk-staged-review"[\s\S]{0,200}Your review[\s\S]{0,200}staged, not on GitHub yet/);
   assert.ok(section.indexOf('data-testid="walk-quiet"') > section.indexOf('data-testid="findings-skipped"'), 'the quiet threads after the ones that need you');
   assert.match(section, /\{\{ quietSummary \}\} · \{\{ quietOpen \? 'Hide' : 'Show' \}\}/);

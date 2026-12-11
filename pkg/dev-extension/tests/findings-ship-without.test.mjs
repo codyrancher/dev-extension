@@ -75,7 +75,7 @@ test('dev-api keeps a finding skipped, and never posts one', () => {
 });
 
 test('the skipped findings: a folded "Skipped (N)" row, each restorable, with Undo', () => {
-  assert.match(section, /<UiDisclosure\n\s+v-if="skippedItems\.length"\n\s+v-model:open="skippedOpen"\n\s+row\n\s+data-testid="findings-skipped"\n\s+>\n\s+<template #summary>\n\s+Skipped \(\{\{ skippedItems\.length \}\}\)/);
+  assert.match(section, /<UiDisclosure\n\s+v-if="skippedShown\.length"\n\s+v-model:open="skippedOpen"\n\s+row\n\s+data-testid="findings-skipped"\n\s+>\n\s+<template #summary>\n\s+Skipped \(\{\{ skippedItems\.length \}\}\)/);
   assert.match(section, /data-testid="finding-restore"\n\s+@click="restore\(\[row\.c\]\)"/);
   assert.match(section, /data-testid="findings-restore-all"\n\s+@click="restore\(skippedItems\)"/);
   assert.match(section, /async restore\(list\) \{\n\s+const done = await this\.setSkipped\(list, 'pending'\);\n\n\s+if \(done\) \{\n\s+this\.undo = \{ restored: list\.slice\(0, done\) \};/, 'back to pending, one write each, then Undo');

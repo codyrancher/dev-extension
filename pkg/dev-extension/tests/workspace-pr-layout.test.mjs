@@ -92,6 +92,7 @@ test('the sentence over the tabs as a status row; Overview: the reviewers strip 
 });
 
 test('the conversation: one walk with no sections or filters, the ⓘ popover beside the tabs, the boxes condensed into the tab bar', () => {
+  // The walk's own Needs you / Yours / All switch is FindingsSection's (pr-walk-ownership.test.mjs), not the host's.
   assert.doesNotMatch(template, /aria-label="Which comments to show"/, 'no Needs you / Waiting / Everything picker');
   assert.doesNotMatch(template, /v-for="sec in sections"|v-for="k in sec\.kinds"|setKinds\(|partOn\(/, 'the sections and their filters went (2026-12-05)');
   assert.doesNotMatch(pr, /feedSections|sectionShown|setSectionKinds|chipCounts|filterEntries/);
@@ -103,9 +104,10 @@ test('the conversation: one walk with no sections or filters, the ⓘ popover be
   assert.doesNotMatch(template, /:clamp=|clamp-label=|Show the whole description/);
   assert.doesNotMatch(pr, /descOpen|descWhole/);
   // Once the grid has scrolled away the boxes go on in the tab bar's StickyBar, condensed to one row.
-  assert.match(template, /v-if="tab === 'conversation' && walkBoxList\.length && !walkGrid"[\s\S]{0,200}<UiAttentionStrip\n\s+condensed\n\s+:items="walkBoxList"\n\s+:current="walkAt"/);
+  // They are the boxes of the walk's view on show (Yours's in Yours).
+  assert.match(template, /v-if="tab === 'conversation' && viewBoxes\.length && !walkGrid"[\s\S]{0,200}<UiAttentionStrip\n\s+condensed\n\s+:items="viewBoxes"\n\s+:current="walkAt"/);
   // The bar fills the rest of the row (the person, 2026-12-05: "just have the pagination fill the row").
-  assert.match(template, /v-if="tab === 'conversation' && walkBoxList\.length && !walkGrid"\n\s+fill\n\s+min-width="240px"/);
+  assert.match(template, /v-if="tab === 'conversation' && viewBoxes\.length && !walkGrid"\n\s+fill\n\s+min-width="240px"/);
   assert.ok(template.indexOf('<UiAttentionStrip') < template.indexOf('</StickyBar>'), 'inside the tab bar');
   assert.match(template, /@walk="onWalk"/);
   // Overview's activity is still rows opened in place.

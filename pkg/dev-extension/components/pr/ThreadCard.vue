@@ -74,8 +74,13 @@ const props = withDefaults(defineProps<{
    * drafted replies and their actions alone; the feed draws the thread's own.
    */
   threadActions?: boolean;
-  /** Only the last message, with a press for the ones before it: the conversation's "Earlier replies" off. */
-  latest?: boolean;
+  /**
+   * Only the last message, with a press for the ones before it: the conversation's "Earlier replies" off. `'new'` (the
+   * walk's Yours): from the first message new since the person's review, else from their own last word, else the last.
+   */
+  latest?: boolean | 'new';
+  /** Start with the code shut, one place row to open it from (the walk's Yours, which opens on what is new). */
+  codeShut?: boolean;
   /**
    * Only the messages: replies drafted to what has no thread - a review's own summary - drawn under it
    * with the same Mark good, Edit, Discuss and Discard, and without a place, code or a Reply of its own.
@@ -89,8 +94,16 @@ const props = withDefaults(defineProps<{
   staged?: boolean;
   /** Threaded: each reply under the one before it on a left rule, and a "New since your review" rule before the first new one. */
   threaded?: boolean;
+  /**
+   * The head row (the walk, 2026-12-11: "which are my comments vs Phil's"): whose thread it is and what happened to it
+   * since the person's review, as walk.mjs headBadges says them, `{ id, text, tone, title }` each. A state the head row
+   * says ('resolved', 'changed') is not said again on the place line.
+   */
+  head?: { id: string; text: string; tone: string; title: string; edge?: boolean }[];
+  /** The person's GitHub login: their messages say "You" with an accent initial, everyone else's a muted one. */
+  viewer?: string;
 }>(), {
-  commentStyle: null, discussing: () => ({}), sessions: () => ({}), selected: false, state: null, code: true, inDiff: false, raised: null, collapsed: () => ({}), threadActions: true, bare: false, latest: false, staged: false, threaded: false,
+  commentStyle: null, discussing: () => ({}), sessions: () => ({}), selected: false, state: null, code: true, inDiff: false, raised: null, collapsed: () => ({}), threadActions: true, bare: false, latest: false, codeShut: false, staged: false, threaded: false, head: () => [], viewer: '',
 });
 
 const emit = defineEmits<{
@@ -118,6 +131,16 @@ const stopNarrow = onNarrowChange((now) => {
 onBeforeUnmount(stopNarrow);
 
 const c = computed(() => props.thread || {});
+
+/** Whether the head row says a state, which the place line then leaves out: each state said once per card. */
+function headSays(id: string): boolean {
+  return (props.head || []).some((b) => b.id === id);
+}
+
+/** A message the person posted (not a draft an agent wrote for them): it says "You". */
+function isViewer(t: Json): boolean {
+  return !!props.viewer && !t.rd && String(t.who || '').toLowerCase() === props.viewer.toLowerCase();
+}
 /**
  * A card of drafts answering a comment that is no longer on the pull request: nothing to place it, reply to
  * or send it into, so it shows why and offers only Discard.
@@ -203,8 +226,22 @@ const messages = computed<Json[]>(() => {
 
 /** The earlier messages shown after all, by a press, while `latest` hides them. */
 const earlierShown = ref(false);
-/** The messages drawn: under `latest`, the last of them until the person asks for the rest. */
-const shownMessages = computed<Json[]>(() => (props.latest && !earlierShown.value ? messages.value.slice(-1) : messages.value));
+/** Where `latest` starts the messages: the last one, or under `'new'` the first new one, else the person's last word. */
+const latestFrom = computed(() => {
+  const all = messages.value;
+  const last = Math.max(0, all.length - 1);
+
+  if (props.latest !== 'new') {
+    return last;
+  }
+  const fresh = all.findIndex((t: Json) => t.isNew && !t.pending);
+  const me = String(props.viewer || '').toLowerCase();
+  const mine = me ? all.map((t: Json) => !t.rd && String(t.who || '').toLowerCase() === me).lastIndexOf(true) : -1;
+
+  return fresh >= 0 ? fresh : mine >= 0 ? mine : last;
+});
+/** The messages drawn: under `latest`, from where it starts until the person asks for the rest. */
+const shownMessages = computed<Json[]>(() => (props.latest && !earlierShown.value ? messages.value.slice(latestFrom.value) : messages.value));
 const earlierHidden = computed(() => messages.value.length - shownMessages.value.length);
 /** Threaded: the first message drawn that is new since the person's review, which the "New since your review" rule goes before. */
 const firstNew = computed(() => (props.threaded ? shownMessages.value.findIndex((t: Json) => t.isNew && !t.pending) : -1));
@@ -256,11 +293,11 @@ function holdDiscussion(key: string, el: any) {
 }
 
 // ── The code the thread is on ──
-// Shut once it is answered or resolved: what is left to read there is the conversation.
+// Shut once it is answered or resolved, or from the start under `codeShut`: what is left to read there is the conversation.
 const codeOpened = ref<boolean | null>(null);
 /** A comment under the pull request is on no line: there is no code to show or hide. */
 const hasCode = computed(() => props.code && c.value.where !== 'discussion');
-const codeOpen = computed(() => codeOpened.value ?? !(c.value.answered || props.state?.resolved));
+const codeOpen = computed(() => codeOpened.value ?? !(props.codeShut || c.value.answered || props.state?.resolved));
 const moreAbove = ref<Json[]>([]);
 const moreBelow = ref<Json[]>([]);
 const rows = computed(() => [...moreAbove.value, ...(c.value.rows || []), ...moreBelow.value]);
@@ -570,6 +607,26 @@ defineExpose({ quoteReply });
     :selected="selected"
   >
     <Stack gap="3">
+      <!-- Whose thread it is, then what happened to it since the person's review: the first thing on the card. -->
+      <Row
+        v-if="head.length"
+        gap="2"
+        align="center"
+        wrap
+        data-testid="dev-thread-head"
+      >
+        <UiBadge
+          v-for="b in head"
+          :key="b.id"
+          size="xs"
+          :tone="b.tone"
+          :edge="!!b.edge"
+          :title="b.title"
+          :data-head="b.id"
+        >
+          {{ b.text }}
+        </UiBadge>
+      </Row>
       <UiBanner
         v-if="gone"
         color="warning"
@@ -628,15 +685,16 @@ defineExpose({ quoteReply });
             >
               {{ c.review.label }}
             </UiBadge>
+            <!-- Not on a phone, where the row is the path's room: the messages are on screen, or counted by "Show N earlier". -->
             <UiBadge
-              v-if="(c.thread || []).length > 1"
+              v-if="!narrow && (c.thread || []).length > 1"
               size="xs"
               tone="muted"
             >
               {{ c.thread.length }} messages
             </UiBadge>
             <UiBadge
-              v-if="state?.resolved"
+              v-if="state?.resolved && !headSays('resolved')"
               size="xs"
               tone="done"
               title="Resolved on GitHub"
@@ -644,7 +702,7 @@ defineExpose({ quoteReply });
               resolved
             </UiBadge>
             <UiBadge
-              v-if="state?.outdated"
+              v-if="state?.outdated && !headSays('changed')"
               size="xs"
               tone="muted"
               title="The lines it is on have changed since it was written"
@@ -792,18 +850,20 @@ defineExpose({ quoteReply });
                       agent
                     </UiText>
                   </template>
+                  <!-- The person's own say "You" over an accent initial; everyone else keeps their login over a muted one. -->
                   <template v-else>
                     <UiBadge
                       size="xs"
-                      tone="accent"
+                      :tone="isViewer(t) || !viewer ? 'accent' : 'muted'"
                     >
                       {{ (t.who || '?').slice(0, 1).toUpperCase() }}
                     </UiBadge>
                     <UiText
                       size="xs"
                       weight="semibold"
+                      :title="isViewer(t) ? t.who : undefined"
                     >
-                      {{ t.who }}
+                      {{ isViewer(t) ? 'You' : t.who }}
                     </UiText>
                   </template>
                   <UiBadge
