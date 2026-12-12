@@ -1,1 +1,1 @@
-0.3.914	19c4e946b44b0aed	Each person gets their own agent and sign-in after one step in Settings → About; Conversation now shows stage actions at the bottom, and mobile sign-in and timer glitches are fixed.
+0.3.915	19c4e946b44b0aed	Removes the old shared-agent fallbacks now that each person's sign-in and credential live in their own space, and guards agent credentials against direct edits.

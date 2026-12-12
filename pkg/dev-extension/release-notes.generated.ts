@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.915",
+    "date": "2026-12-12",
+    "summary": "Removes the old shared-agent fallbacks now that each person's sign-in and credential live in their own space, and guards agent credentials against direct edits."
+  },
+  {
     "version": "0.3.914",
     "date": "2026-12-11",
     "summary": "Each person gets their own agent and sign-in after one step in Settings → About; Conversation now shows stage actions at the bottom, and mobile sign-in and timer glitches are fixed."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.882",
     "date": "2026-12-03",
     "summary": "Workbench signs you out when your Rancher session ends, the chat asks for a credential only when one is really missing, and a review that finishes with nothing to post no longer stays on Agent review."
-  },
-  {
-    "version": "0.3.881",
-    "date": "2026-12-03",
-    "summary": "Installing from GitHub works on Rancher v2.16, with the repository added as a Helm index, and idle Antigravity conversations are rested like Claude ones."
   }
 ];
 
