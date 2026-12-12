@@ -9,7 +9,7 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
-    "version": "0.3.918",
+    "version": "0.3.919",
     "date": "2026-12-12",
     "summary": "Everyone now gets their own GitHub browser, Ranchers and tool limits, and Settings separates your own from this Rancher's. Finish the update in Settings → About."
   },
