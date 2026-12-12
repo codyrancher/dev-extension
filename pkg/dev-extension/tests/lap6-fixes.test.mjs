@@ -54,7 +54,7 @@ test('T2: Tools says Checking and offers nothing until the row is read, then the
   assert.match(tools, /browserChecking: \{\n\s+immediate: true,/, 'its clock moves from the start, so the minute ends');
   assert.match(tools, /clearInterval\(this\.browserCheckTimer\);\n\s+clearTimeout\(this\.settleTimer\);/);
   // The old wording is the down state's only, and unchanged.
-  assert.match(tools, /v-if="browserDown"\n\s+state="warn"\n\s+data-testid="tools-browser-down"/);
+  assert.match(tools, /<template v-if="browserDown">[\s\S]{0,80}<UiStatusLine\n\s+state="warn"\n\s+data-testid="tools-browser-down"/);
   assert.match(section, /\{ upAt: this\.browserUpAt, openedAt: this\.openedAt, now: this\.now \}/);
   assert.match(section, /\['reading', 'starting', 'checking'\]\.includes\(this\.browserReading\)/);
 });

@@ -5,4 +5,4 @@
 // - aggregator: kube-writes.mjs (uiAggPropagate GET + field.cattle.io/creatorId ownership check) + dev-api-writes.mjs
 //   (Phase 4 write routes in UI_AGG_DEV_API_WRITES). Exact.
 // - extApi: untouched.
-export default { devApi: 0, aggregator: 470, extApi: 0 };
+export default { devApi: 0, aggregator: 455, extApi: 0 };
