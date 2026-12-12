@@ -16,10 +16,10 @@
 
 /**
  * Whether this release can put the steps back. R1 can; R2 reads only the new places, so it has no Undo, and its Failed
- * state offers Go back in its place (pm round 2 S6; the designer's R2 captures review, R2-F2). Phase 4 R1 restores
- * phase 4's `browser-adopt` step alone (finishUpdateUndoSteps never reaches phase 3 or person-adopt).
+ * state offers Go back in its place (pm round 2 S6; the designer's R2 captures review, R2-F2). Phase 4 R2 (P4.11)
+ * drops Undo now that `browser-adopt` is applied and pre-Finish fallbacks are gone.
  */
-export const FINISH_UPDATE_UNDO = true;
+export const FINISH_UPDATE_UNDO = false;
 
 /** The kinds the sheet's tiles show, in order, with their words for one and for many. */
 export const FINISH_UPDATE_TILES = [

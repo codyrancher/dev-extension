@@ -109,15 +109,14 @@ export function networkPoliciesAgentsApi(namespace = NETWORK_POLICIES_AGENT_NS) 
 }
 
 /**
- * The shared browser: CDP and the desktop from the agent pod, dev-api and the browser owner's own workspace
- * namespaces, and the desktop alone from the apiserver, which is how the page shows it (decision 4's exception, until
- * phase 4's relay). Nobody else's pod reaches either port.
+ * The adopted browser (`dev-system/github-browser`): CDP (9222) and the desktop (3000) from dev-api alone,
+ * and the desktop alone from the apiserver (phase 4 R2, P4.11: closes phase 1's S11 workspace-pod exception;
+ * all CDP goes through dev-api's proof-checked relay). Nobody else's pod reaches either port.
  */
-export function networkPoliciesGithubBrowser({ ownerNamespaces = [], apiserverSources = [] } = {}) {
-  const owners = networkPoliciesNamespaces(ownerNamespaces);
+export function networkPoliciesGithubBrowser({ apiserverSources = [] } = {}) {
   const sources = networkPoliciesSources(apiserverSources);
   const ingress = [{
-    from:  [networkPoliciesAgent(), networkPoliciesDevApi(), ...(owners ? [owners] : [])],
+    from:  [networkPoliciesDevApi()],
     ports: networkPoliciesTcp(NETWORK_POLICIES_PORTS.browserCdp, NETWORK_POLICIES_PORTS.browserDesktop),
   }];
 
@@ -191,13 +190,13 @@ export function networkPoliciesTool({
  * only by a test, to give the check a wrong one.
  */
 export function networkPoliciesWanted({
-  workspaces = [], tools = [], browserOwner = '', apiserverSources = [], personNamespaces = [], tool = networkPoliciesTool,
+  workspaces = [], tools = [], apiserverSources = [], personNamespaces = [], tool = networkPoliciesTool,
 } = {}) {
   const { byOwner, toolsByOwner, ownerOf } = networkPoliciesOwners(workspaces, tools);
   const personNs = [...new Set(personNamespaces.map(String).filter((n) => n && n !== NETWORK_POLICIES_AGENT_NS))].sort();
   const wanted = [
     networkPoliciesAgentsApi(),
-    networkPoliciesGithubBrowser({ ownerNamespaces: byOwner.get(String(browserOwner || '')) || [], apiserverSources }),
+    networkPoliciesGithubBrowser({ apiserverSources }),
     // Each person's own pod's (phase 3) and browser pod's (phase 4), in the namespace their pods live in.
     ...personNs.map(networkPoliciesAgentsApi),
     ...personNs.map((ns) => networkPoliciesPersonBrowser(ns, { apiserverSources })),

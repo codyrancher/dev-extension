@@ -226,7 +226,7 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const strataTableRowKey = ', 'function strataTableRow(')
     + afterP5bPiece(src, 'function strataPutTableRow(', 'function strataPutTableRow(')
     + afterP5bPiece(src, 'function automationEventNames(', 'function automationEventNames(')
-    + afterP5bPiece(src, 'const GITHUB_SIGNIN_DOC = ', 'async function browserContextsSweep(')
+    + afterP5bPiece(src, 'const GITHUB_SIGNIN_ASK_MS = ', 'async function browserContextsSweep(')
     + afterP5bPiece(src, 'const REPLY_THREADS_QUERY = ', 'async function replyDraftsRerequest(')
     + afterP5bPiece(src, 'const reviewScopeAt = ', 'function reviewScopeOf(')
     + afterP5bPiece(src, 'const CI_FLAKES_SEED = ', 'function ciVerdictOf(')

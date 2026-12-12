@@ -99,27 +99,24 @@ test('agents-api answers dev-api alone, on 8111; the shared browser reaches the 
   }
 });
 
-test('the browser: 9222 and 3000 from the agent pod, dev-api and its owner\'s workspaces; 3000 alone from the apiserver', () => {
+test('the browser (P4.11 R2, S11 closed): 9222 and 3000 from dev-api alone; 3000 alone from the apiserver; all workspaces denied', () => {
   const p = networkPoliciesWanted(world)[1];
 
   for (const port of [9222, 3000]) {
-    for (const from of [AGENT, DEV_API, A_WS1, A_WS2]) {
-      assert.equal(admits(p, from, BROWSER, port), true, `${ JSON.stringify(from) } on ${ port }`);
-    }
-    for (const from of [C_WS, C_SCRATCH]) {
-      assert.equal(admits(p, from, BROWSER, port), false, `another person's ${ JSON.stringify(from) } on ${ port }`);
+    assert.equal(admits(p, DEV_API, BROWSER, port), true, `dev-api on ${ port }`);
+    for (const from of [AGENT, A_WS1, A_WS2, C_WS, C_SCRATCH]) {
+      assert.equal(admits(p, from, BROWSER, port), false, `${ JSON.stringify(from) } denied on ${ port } (S11 closed)`);
     }
   }
   assert.equal(admits(p, APISERVER, BROWSER, 3000), true, 'the page shows the desktop through the service proxy');
   assert.equal(admits(p, APISERVER, BROWSER, 9222), false, 'the debugging port is never reached that way');
-  assert.deepEqual(p.spec.ingress[0].from[2], { namespaceSelector: { matchExpressions: [{ key: NAME, operator: 'In', values: ['dev-mu-a-ws1', 'dev-mu-a-ws2'] }] } });
 });
 
-test('the browser with no owner workspaces and no apiserver address: no empty In, no empty rule', () => {
+test('the browser with no apiserver address: dev-api only, no empty In, no empty rule', () => {
   const p = networkPoliciesGithubBrowser();
 
   assert.equal(p.spec.ingress.length, 1);
-  assert.equal(p.spec.ingress[0].from.length, 2, 'the agent pod and dev-api only');
+  assert.equal(p.spec.ingress[0].from.length, 1, 'dev-api only (S11 closed)');
   assert.equal(JSON.stringify(p).includes('"values":[]'), false);
 });
 

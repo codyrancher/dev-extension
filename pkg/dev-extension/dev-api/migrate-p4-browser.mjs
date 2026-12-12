@@ -46,28 +46,22 @@ export function migrateP4Phased(list, phase2 = [], phase3 = []) {
 
 /**
  * Where `person`'s browser sign-in asks and context records live.
- * Adopted person reads `dev-system/dev-github-signin` and `dev-system/dev-browser-contexts` until
- * `browser-adopt` is applied; everyone else (and the adopted person after Finish) reads `dev-u-<id>/*`.
+ * Always the person's own namespace `dev-u-<id>/*` (phase 4 R2, P4.11; pre-Finish `dev-system` fallbacks removed).
  */
-export function migrateP4BrowserPlaces(person, applied = false) {
+export function migrateP4BrowserPlaces(person) {
   if (!person) {
     return null;
   }
   const ns = personIdNamespace(String(person.userId || ''));
-  const legacy = personBrowserAdopted(person) && (!applied || person.record === false);
 
-  if (!legacy && !ns) {
+  if (!ns) {
     return null;
   }
 
   return {
-    legacy,
-    signin: legacy
-      ? { ...MIGRATE_P4_BROWSER_OLD.signin, legacy: true }
-      : { namespace: ns, ...MIGRATE_P4_BROWSER_NEW.signin, legacy: false },
-    contexts: legacy
-      ? { ...MIGRATE_P4_BROWSER_OLD.contexts, legacy: true }
-      : { namespace: ns, ...MIGRATE_P4_BROWSER_NEW.contexts, legacy: false },
+    legacy:   false,
+    signin:   { namespace: ns, ...MIGRATE_P4_BROWSER_NEW.signin, legacy: false },
+    contexts: { namespace: ns, ...MIGRATE_P4_BROWSER_NEW.contexts, legacy: false },
   };
 }
 
@@ -351,12 +345,12 @@ async function migrateP4BrowserVerify(item, deps) {
 }
 
 /** M8 counts for `signinAsks` and `browserContexts` across all `persons`. */
-export async function migrateP4BrowserCounts({ k8s, persons, applied = false }) {
+export async function migrateP4BrowserCounts({ k8s, persons }) {
   const signinAsks = [];
   const browserContexts = [];
 
   for (const person of persons || []) {
-    const places = migrateP4BrowserPlaces(person, applied);
+    const places = migrateP4BrowserPlaces(person);
 
     if (!places) {
       continue;

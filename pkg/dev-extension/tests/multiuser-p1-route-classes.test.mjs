@@ -205,8 +205,8 @@ test('the shipped server carries the classes and the guard on every road in', ()
   has('  const guarded = routeGuard.check(req, req.method, url.pathname);\n  const refused = routeGuard.enforcing() ? await guarded : null;\n');
   has('  if (!await upgradeGuarded(req, socket, url)) {');
   has('const asked = routeGuard.topic(client.req, path);');
-  // Multi-user P2.4 put `borrowed` after it; phase 4 R1 (P4.2) adds `browserDirect`.
-  has('    guard: routeGuard.report(),\n    borrowed: {\n      ...people.report(),\n      browserDirect: borrowedBrowserDirect\n    }\n  };');
+  // Multi-user P2.4 put `borrowed` after it; phase 4 R2 (P4.11) removes `browserDirect` back to `people.report()`.
+  has('    guard: routeGuard.report(),\n    borrowed: people.report()\n  };');
   has('callers: routeGuard.recent()');
 });
 

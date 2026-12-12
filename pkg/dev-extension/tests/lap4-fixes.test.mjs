@@ -55,7 +55,7 @@ test('N1: while the shared browser downloads, Settings says what Tools says and 
   const starting = { ...row, downloading: null };
 
   assert.equal(settings(starting).statusText, 'Starting');
-  assert.match(settings(starting).note, /^The shared browser is starting\. Sign in to github\.com once it is up\.$/);
+  assert.match(settings(starting).note, /^Your agents' browser is starting\. Sign in to github\.com once it is up\.$/);
   assert.equal(tools(starting).state, 'coming');
 });
 

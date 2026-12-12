@@ -7343,16 +7343,6 @@ const UPLOAD_TYPES = {
  */
 const uploadCache = new Map();
 
-/** Count of legacy `dev-system` browser asks/contexts reads before `browser-adopt` finishes (P4.2, R1). */
-let borrowedBrowserDirect = 0;
-
-/** Whether phase 4's `browser-adopt` migration is applied. */
-async function browserAdoptApplied() {
-  const list = await personFinishRegistry.get().catch(() => null);
-
-  return !!list?.find((m) => m.name === MIGRATE_P4_BROWSER_NAME)?.applied;
-}
-
 /**
  * Chromium's CDP refuses a Host header that is not localhost or an IP: its anti DNS-rebinding
  * guard. Each person's browser is reached by service name across the cluster, so resolve it first.
@@ -7441,19 +7431,13 @@ async function githubBrowserSignOut(person = null) {
 }
 
 /*
- * Each person's GitHub browser sign-in asks (P4.2): kept in `dev-u-<id>/github-signin` (or
- * `dev-system/dev-github-signin` for the adopted person until `browser-adopt` is applied).
+ * Each person's GitHub browser sign-in asks (P4.2 / R2 P4.11): kept in `dev-u-<id>/github-signin`.
  */
-const GITHUB_SIGNIN_DOC = 'dev-github-signin';
-const GITHUB_SIGNIN_KEY = 'signin.json';
 const GITHUB_SIGNIN_ASK_MS = 12 * 60 * 60_000;
 
 async function browserDocRead(place) {
   if (!place) {
     return null;
-  }
-  if (place.legacy) {
-    borrowedBrowserDirect += 1;
   }
   const cm = await k8s(`/api/v1/namespaces/${ place.namespace }/configmaps/${ place.name }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
   const raw = cm?.data?.[place.key];
@@ -7470,12 +7454,6 @@ async function browserDocRead(place) {
 
 async function browserDocWrite(place, value, owner = '') {
   if (!place) {
-    return;
-  }
-  if (place.legacy) {
-    borrowedBrowserDirect += 1;
-    await writeDoc(place.name, place.key, value);
-
     return;
   }
   const at = `/api/v1/namespaces/${ place.namespace }/configmaps`;
@@ -7499,25 +7477,19 @@ async function browserDocWrite(place, value, owner = '') {
   }
 }
 
-async function browserStatePlaces(person) {
-  return migrateP4BrowserPlaces(person, await browserAdoptApplied());
-}
-
 async function githubSigninAsks(person = null) {
-  const places = person ? await browserStatePlaces(person) : null;
-  const doc = (places ? await browserDocRead(places.signin).catch(() => null) : await readDoc(GITHUB_SIGNIN_DOC, GITHUB_SIGNIN_KEY).catch(() => null)) || {};
+  const places = migrateP4BrowserPlaces(person);
+  const doc = (places ? await browserDocRead(places.signin).catch(() => null) : null) || {};
 
   return (Array.isArray(doc.asks) ? doc.asks : []).filter((a) => Date.now() - (Date.parse(a.at) || 0) < GITHUB_SIGNIN_ASK_MS);
 }
 
 /** Write `person`'s asks and tell their pages watching /github/signin. */
 async function githubSigninWrite(asks, person = null) {
-  const places = person ? await browserStatePlaces(person) : null;
+  const places = migrateP4BrowserPlaces(person);
 
   if (places) {
     await browserDocWrite(places.signin, { asks }, String(person.owner || ''));
-  } else {
-    await writeDoc(GITHUB_SIGNIN_DOC, GITHUB_SIGNIN_KEY, { asks });
   }
   hubPublish((p) => p === '/github/signin');
 }
@@ -7635,30 +7607,25 @@ function githubLoginFor(person) {
 }
 
 // ---------------------------------------------------------------------------
-// Per-person workspace browser contexts (P4.2): filed in `dev-u-<id>/browser-contexts` (or
-// `dev-system/dev-browser-contexts` for the adopted person until `browser-adopt` is applied).
+// Per-person workspace browser contexts (P4.2 / R2 P4.11): filed in `dev-u-<id>/browser-contexts`.
 
-const BROWSER_CONTEXTS_DOC = 'dev-browser-contexts';
-const BROWSER_CONTEXTS_KEY = 'contexts.json';
 /** One ask per person+workspace at a time: two agents of one review asking at once must not make two contexts. */
 const browserContextAsks = new Map();
 /** When each of the default context's tabs was first seen, for the sweep (browserContextsSweepPlan). */
 let browserTabsFirstSeen = {};
 
 async function browserContextRecords(person = null) {
-  const places = person ? await browserStatePlaces(person) : null;
-  const doc = (places ? await browserDocRead(places.contexts).catch(() => null) : await readDoc(BROWSER_CONTEXTS_DOC, BROWSER_CONTEXTS_KEY).catch(() => null)) || {};
+  const places = migrateP4BrowserPlaces(person);
+  const doc = (places ? await browserDocRead(places.contexts).catch(() => null) : null) || {};
 
   return doc.contexts && typeof doc.contexts === 'object' ? doc.contexts : {};
 }
 
 async function browserContextsWrite(contexts, person = null) {
-  const places = person ? await browserStatePlaces(person) : null;
+  const places = migrateP4BrowserPlaces(person);
 
   if (places) {
     await browserDocWrite(places.contexts, { contexts }, String(person.owner || ''));
-  } else {
-    await writeDoc(BROWSER_CONTEXTS_DOC, BROWSER_CONTEXTS_KEY, { contexts });
   }
   hubPublish((p) => p === '/browser/contexts');
 }
@@ -7901,7 +7868,8 @@ async function browserContextsSweep() {
   if (!auto.holder) {
     return;
   }
-  const records = await browserContextRecords();
+  const adopted = await people.agent().catch(() => null);
+  const records = await browserContextRecords(adopted);
   let session;
 
   try {
@@ -7937,7 +7905,7 @@ async function browserContextsSweep() {
     if (plan.dispose.length || plan.forget.length) {
       const gone = new Set([...plan.dispose, ...plan.forget]);
 
-      await browserContextsWrite(Object.fromEntries(Object.entries(await browserContextRecords()).filter(([workspace]) => !gone.has(workspace))));
+      await browserContextsWrite(Object.fromEntries(Object.entries(await browserContextRecords(adopted)).filter(([workspace]) => !gone.has(workspace))), adopted);
     }
     if (plan.dispose.length || plan.closeTabs.length) {
       console.log(`[dev-api] browser sweep: closed ${ plan.dispose.length } idle workspace context(s) (${ plan.dispose.join(', ') || 'none' }) and ${ plan.closeTabs.length } stray tab(s)`);
@@ -9601,8 +9569,6 @@ async function networkPolicyInputs() {
         namespace: ns.metadata.name, workspace: ns.metadata?.labels?.[LABEL_TOOL_OF] || '', kind, port: TOOL_PORTS[kind] || 0, scheme: TOOL_SCHEMES[kind] || 'http',
       };
     }),
-    // The shared browser is the agent pod's person's, as the agent pod is (P2.7): the record naming it.
-    browserOwner:     String((await people.agent().catch(() => null))?.owner || ''),
     apiserverSources: await networkPolicySources.learn(),
     personNamespaces: await networkPolicyPersonNamespaces(),
   };
@@ -13868,8 +13834,8 @@ async function systemCounts() {
   const automations = definitions && newDefinitions && mergedDefinitions().reduce((sum, d) => sum + Object.keys(d.data).length, 0);
   // Phase 3's (P3.12 / R2 P3.13): each person's agent sign-in and token in their own namespace.
   const agent = persons && await maybe(() => migrateP3AgentCounts({ k8s, persons }));
-  // Phase 4's (P4.10): each person's GitHub browser sign-in asks and contexts.
-  const browser = persons && await maybe(async() => migrateP4BrowserCounts({ k8s, persons, applied: await browserAdoptApplied() }));
+  // Phase 4's (P4.10 / R2 P4.11): each person's GitHub browser sign-in asks and contexts.
+  const browser = persons && await maybe(() => migrateP4BrowserCounts({ k8s, persons }));
 
   return migrateP1Counts({
     workspaces,
@@ -14300,7 +14266,7 @@ const routes = [
   ['GET', /^\/system\/calls$/, async(m, url) => {
     const minutes = Number(url.searchParams.get('minutes')) || 5;
 
-    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport(), identity: identityBackfillReport(), guard: routeGuard.report(), borrowed: { ...people.report(), browserDirect: borrowedBrowserDirect } };
+    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport(), identity: identityBackfillReport(), guard: routeGuard.report(), borrowed: people.report() };
   }, 'a'],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus(), 'a'],

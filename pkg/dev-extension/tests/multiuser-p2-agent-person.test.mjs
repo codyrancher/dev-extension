@@ -304,6 +304,7 @@ test('the route is class w, so the agent pod calls it with no credential, and se
 
   assert.doesNotMatch(wired, /standingOwner/);
   assert.match(wired, /agentPerson:/);
-  assert.match(server, /browserOwner: +String\(\(await people\.agent\(\)/);
+  // Phase 4 R2 (P4.11) closes S11 so networkPolicyInputs no longer computes browserOwner.
+  assert.doesNotMatch(server, /browserOwner:/);
   assert.match(slice('treeLinksStanding'), /people\.agent\(\)/);
 });

@@ -231,7 +231,7 @@ test('P4.9 DevShell.vue gates LiveMenu, LiveTourRow, switcher pulse, and VpnLogi
 // ── P4.10: browser-adopt Finish form and GoBackSheet browser lines ───────────────────────────────────
 
 test('P4.10 finish-update.mjs supports browser-adopt form with exact Designer §2.2 copy', () => {
-  assert.equal(FINISH_UPDATE_UNDO, true);
+  assert.equal(FINISH_UPDATE_UNDO, false);
   assert.equal(FINISH_UPDATE_BROWSER_LABEL, 'Keep the GitHub browser session with its person');
   assert.ok(FINISH_UPDATE_BROWSER_STATES.includes('planned'));
   assert.ok(!FINISH_UPDATE_BROWSER_STATES.includes('choose'));

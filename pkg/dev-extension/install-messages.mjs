@@ -555,7 +555,7 @@ export function installBrowserToolsLine(row, now, tail = INSTALL_BROWSER_TAIL) {
   const end = tail ? ` ${ tail }` : '';
 
   if (!download?.pulling) {
-    return `The shared browser is starting.${ end }`;
+    return `Your agents' browser is starting.${ end }`;
   }
   const what = `${ download.image }${ download.size ? ` (${ download.size })` : '' }`;
   const elapsed = download.since ? `, ${ installDuration(now - download.since) } so far` : '';

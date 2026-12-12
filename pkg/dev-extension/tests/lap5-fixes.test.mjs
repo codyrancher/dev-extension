@@ -65,11 +65,11 @@ test('R2: downloading to up, with the failed read from the download held over, n
   const tools = installBrowserAccount(arrived, at('04:27:36'), { starting: true });
 
   assert.deepEqual({ state: tools.state, words: tools.words }, { state: 'coming', words: 'Starting' });
-  assert.equal(tools.sentence, `The shared browser is starting. ${ INSTALL_BROWSER_TAIL }`);
+  assert.equal(tools.sentence, `Your agents' browser is starting. ${ INSTALL_BROWSER_TAIL }`);
   const settings = settingsRow(arrived, true);
 
   assert.equal(settings.statusText, 'Starting');
-  assert.equal(settings.note, 'The shared browser is starting. Sign in to github.com once it is up.');
+  assert.equal(settings.note, 'Your agents\' browser is starting. Sign in to github.com once it is up.');
   assert.equal(settings.face, null, 'no Sign in while it starts');
 
   // It answers: the session and the contexts are drawn.

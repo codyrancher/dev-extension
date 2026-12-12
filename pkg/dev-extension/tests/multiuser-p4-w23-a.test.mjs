@@ -264,12 +264,12 @@ test('P4.10: MIGRATE_P4_REGISTRY, migrateP4Phased, and migrateP4BrowserPlaces fo
   const adopted = { owner: 'local---u-alice', userId: 'u-alice', agentPod: 'dev-agents/agent' };
   const other = { owner: 'local---u-bob', userId: 'u-bob' };
 
-  assert.equal(migrateP4BrowserPlaces(adopted, false).legacy, true);
-  assert.equal(migrateP4BrowserPlaces(adopted, false).signin.namespace, 'dev-system');
-  assert.equal(migrateP4BrowserPlaces(adopted, true).legacy, false);
-  assert.equal(migrateP4BrowserPlaces(adopted, true).signin.namespace, 'dev-u-u-alice');
-  assert.equal(migrateP4BrowserPlaces(other, false).legacy, false);
-  assert.equal(migrateP4BrowserPlaces(other, false).signin.namespace, 'dev-u-u-bob');
+  // Phase 4 R2 (P4.11): pre-Finish dev-system fallback removed; adopted person always reads dev-u-<id>.
+  assert.equal(migrateP4BrowserPlaces(adopted).legacy, false);
+  assert.equal(migrateP4BrowserPlaces(adopted).signin.namespace, 'dev-u-u-alice');
+  assert.equal(migrateP4BrowserPlaces(adopted).contexts.namespace, 'dev-u-u-alice');
+  assert.equal(migrateP4BrowserPlaces(other).legacy, false);
+  assert.equal(migrateP4BrowserPlaces(other).signin.namespace, 'dev-u-u-bob');
 });
 
 test('P4.10: browser-adopt plan/apply/verify/restore/M2/M13/M8 keep dev-system/github-browser untouched', async() => {
@@ -311,11 +311,11 @@ test('P4.10: browser-adopt plan/apply/verify/restore/M2/M13/M8 keep dev-system/g
   };
   const deps = { k8s, hash: sha256, adopted: async() => alice, browserPath: '/var/lib/rancher/dev/browser' };
 
-  // M8 counts before Finish.
-  const beforeCounts = await migrateP4BrowserCounts({ k8s, persons: [alice], applied: false });
+  // M8 counts in R2 read only dev-u-<id> (empty before apply, populated after apply).
+  const beforeCounts = await migrateP4BrowserCounts({ k8s, persons: [alice] });
 
-  assert.equal(beforeCounts.signinAsks.length, 1);
-  assert.equal(beforeCounts.browserContexts.length, 1);
+  assert.equal(beforeCounts.signinAsks.length, 0);
+  assert.equal(beforeCounts.browserContexts.length, 0);
 
   // Plan reads only, writes nothing.
   const plan = await MIGRATE_P4_BROWSER.plan(deps);
@@ -335,11 +335,12 @@ test('P4.10: browser-adopt plan/apply/verify/restore/M2/M13/M8 keep dev-system/g
   assert.equal(updatedPerson.browser, 'dev-system/github-browser');
   assert.equal(updatedPerson.browserPath, '/var/lib/rancher/dev/browser');
 
-  // Verify (M12) passes and M8 counts after Finish match before Finish.
+  // Verify (M12) passes and M8 counts after Finish find the migrated asks & contexts in dev-u-<id>.
   assert.deepEqual(await MIGRATE_P4_BROWSER.verify(plan.items[0], deps), { ok: true });
-  const afterCounts = await migrateP4BrowserCounts({ k8s, persons: [alice], applied: true });
+  const afterCounts = await migrateP4BrowserCounts({ k8s, persons: [alice] });
 
-  assert.deepEqual(afterCounts, beforeCounts);
+  assert.equal(afterCounts.signinAsks.length, 1);
+  assert.equal(afterCounts.browserContexts.length, 1);
 
   // Restore (Undo, M7) writes nothing.
   const writesBeforeRestore = writes.length;

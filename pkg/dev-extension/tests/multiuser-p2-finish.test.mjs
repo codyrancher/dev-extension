@@ -393,8 +393,8 @@ test('after an update\'s Finish, Undo stays in the caret while the next version 
 });
 
 test('R2 has no Undo: its Failed state offers Go back in its place when there is an earlier version, and nothing when there is not', () => {
-  // Phase 4 R1 flips FINISH_UPDATE_UNDO back to true for browser-adopt; undo: false still exercises R2's no-Undo path.
-  assert.equal(FINISH_UPDATE_UNDO, true);
+  // Phase 4 R2 (P4.11) flips FINISH_UPDATE_UNDO back to false now that browser-adopt fallbacks are removed.
+  assert.equal(FINISH_UPDATE_UNDO, false);
   assert.equal(finishUpdateUndoable(releaseUpdatesPreviewFacts('finished-undo', {}).migrations), FINISH_UPDATE_UNDO);
   // No state of R2's sheet offers Undo, as its face or in its caret; Undo's own states are never reached.
   for (const { state, sheet } of everyState('needed', { undo: false }).filter((s) => !s.state.startsWith('undo'))) {
