@@ -113,7 +113,18 @@ async function browserRelayResolve(host, lookup) {
 export async function browserRelayHttp({
   req, res, target, upstreamPath, lookup, httpModule, timeoutMs = 15_000,
 }) {
-  const ip = await browserRelayResolve(target.host, lookup);
+  let ip;
+
+  try {
+    ip = await browserRelayResolve(target.host, lookup);
+  } catch (e) {
+    if (!res.headersSent) {
+      res.writeHead(503, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: `Your agents' browser is not reachable: ${ e?.message || e }` }));
+    }
+
+    return;
+  }
 
   return new Promise((resolve) => {
     let settled = false;
@@ -123,50 +134,59 @@ export async function browserRelayHttp({
         resolve();
       }
     };
-    const upstream = httpModule.request({
-      host:    ip,
-      port:    target.port,
-      method:  req.method,
-      path:    upstreamPath,
-      headers: { host: BROWSER_RELAY_HOST, accept: req.headers?.accept || '*/*' },
-      timeout: timeoutMs,
-    }, (upRes) => {
-      const chunks = [];
-      const contentType = String(upRes.headers?.['content-type'] || '');
-
-      upRes.on('data', (c) => chunks.push(c));
-      upRes.on('end', () => {
-        const raw = Buffer.concat(chunks);
-        const isJson = contentType.includes('json') || upstreamPath.startsWith('/json');
-        const body = isJson ? Buffer.from(browserRelayRewriteBody(raw.toString('utf8'), req.headers?.host), 'utf8') : raw;
-
-        if (!res.headersSent) {
-          res.writeHead(upRes.statusCode || 502, {
-            'content-type':   contentType || 'application/json',
-            'content-length': body.length,
-            'cache-control':  'no-store',
-          });
-        }
-        res.end(body);
-        done();
-      });
-      upRes.on('error', () => {
-        if (!res.headersSent) {
-          res.writeHead(502, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ error: 'The browser closed the CDP response.' }));
-        }
-        done();
-      });
-    });
-
-    upstream.on('timeout', () => upstream.destroy(new Error('CDP request timed out.')));
-    upstream.on('error', (e) => {
+    const fail = (e) => {
       if (!res.headersSent) {
         res.writeHead(503, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: `Your agents' browser is not answering: ${ e?.message || e }` }));
       }
       done();
-    });
+    };
+    let upstream;
+
+    try {
+      upstream = httpModule.request({
+        host:    ip,
+        port:    target.port,
+        method:  req.method,
+        path:    upstreamPath,
+        headers: { host: BROWSER_RELAY_HOST, accept: req.headers?.accept || '*/*' },
+        timeout: timeoutMs,
+      }, (upRes) => {
+        const chunks = [];
+        const contentType = String(upRes.headers?.['content-type'] || '');
+
+        upRes.on('data', (c) => chunks.push(c));
+        upRes.on('end', () => {
+          const raw = Buffer.concat(chunks);
+          const isJson = contentType.includes('json') || upstreamPath.startsWith('/json');
+          const body = isJson ? Buffer.from(browserRelayRewriteBody(raw.toString('utf8'), req.headers?.host), 'utf8') : raw;
+
+          if (!res.headersSent) {
+            res.writeHead(upRes.statusCode || 502, {
+              'content-type':   contentType || 'application/json',
+              'content-length': body.length,
+              'cache-control':  'no-store',
+            });
+          }
+          res.end(body);
+          done();
+        });
+        upRes.on('error', () => {
+          if (!res.headersSent) {
+            res.writeHead(502, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ error: 'The browser closed the CDP response.' }));
+          }
+          done();
+        });
+      });
+    } catch (e) {
+      fail(e);
+
+      return;
+    }
+
+    upstream.on('timeout', () => upstream.destroy(new Error('CDP request timed out.')));
+    upstream.on('error', fail);
     req.on?.('close', () => {
       if (!res.writableEnded) {
         upstream.destroy();
@@ -185,7 +205,9 @@ export async function browserRelayUpgrade({
   try {
     ip = await browserRelayResolve(target.host, lookup);
   } catch (e) {
-    socket.end(`HTTP/1.1 503 Service Unavailable\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n${ JSON.stringify({ error: `Your agents' browser is not reachable: ${ e?.message || e }` }) }`);
+    if (!socket.destroyed && socket.writable) {
+      socket.end(`HTTP/1.1 503 Service Unavailable\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n${ JSON.stringify({ error: `Your agents' browser is not reachable: ${ e?.message || e }` }) }`);
+    }
 
     return;
   }
@@ -203,7 +225,17 @@ export async function browserRelayUpgrade({
       lines.push(`${ h }: ${ val }`);
     }
   }
-  const upstream = netModule.connect({ host: ip, port: target.port });
+  let upstream;
+
+  try {
+    upstream = netModule.connect({ host: ip, port: target.port });
+  } catch (e) {
+    if (!socket.destroyed && socket.writable) {
+      socket.end(`HTTP/1.1 503 Service Unavailable\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n${ JSON.stringify({ error: `Your agents' browser is not answering: ${ e?.message || e }` }) }`);
+    }
+
+    return;
+  }
 
   upstream.on('connect', () => {
     upstream.write(`${ lines.join('\r\n') }\r\n\r\n`);

@@ -13566,7 +13566,7 @@ const migrationsP4 = [
       k8s,
       hash:        migrationHash,
       adopted:     () => people.agent(),
-      browserPath: `${ (await personNodeRoots().catch(() => null))?.nodeRoot || '/var/lib/rancher/dev-extension' }/browser`,
+      browserPath: `${ (await personPodRoots.get().catch(() => null))?.nodeRoot || '/var/lib/rancher/dev-extension' }/browser`,
     }),
   },
 ];
@@ -15097,7 +15097,7 @@ const routes = [
       limits:      { perPerson: configured.perPerson, cluster: configured.cluster },
       clusterFull,
     };
-  }, 'p'],
+  }, 'p:me'],
   ['GET', /^\/tools\/([a-z0-9-]+)$/, async(m) => ({ workspace: m[1], tools: await toolsOf(m[1]) }), 'p:ws1'],
   // Fresh, and kept for the /tools reads: the Tools page changes pause and pin on the master's own
   // cluster, out of dev-api's sight, and reads this back to see them take effect.
@@ -24882,11 +24882,17 @@ const server = http.createServer(async(req, res) => {
     if (!target) {
       return send(res, 404, { error: 'No browser pod for caller.' });
     }
-    const { lookup } = await import('node:dns/promises');
+    try {
+      const { lookup } = await import('node:dns/promises');
 
-    await browserRelayHttp({
-      req, res, target, upstreamPath, lookup, httpModule: http,
-    });
+      await browserRelayHttp({
+        req, res, target, upstreamPath, lookup, httpModule: http,
+      });
+    } catch (e) {
+      if (!res.headersSent) {
+        return send(res, 503, { error: `Your agents' browser is not reachable: ${ e?.message || e }` });
+      }
+    }
 
     return;
   }

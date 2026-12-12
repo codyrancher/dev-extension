@@ -378,3 +378,49 @@ test('shipped dev-api bundle includes browserRelay, toolSlotCheck, systemFsList,
   assert.ok(shipped.includes('async function systemFsList('));
   assert.ok(shipped.includes('MIGRATE_P4_BROWSER'));
 });
+
+test('N=50 regressions: browserRelayHttp ENOTFOUND returns 503 without throwing, /browser/cdp matches server.mjs, browser-adopt uses personPodRoots, GET /tools and GET /defaults/layout are p:me', async() => {
+  // (a) ENOTFOUND on browserRelayHttp answers 503 JSON without throwing/crashing.
+  let statusCode = 0;
+  let headers = {};
+  let body = '';
+  const fakeRes = {
+    headersSent: false,
+    writeHead(code, h) {
+      statusCode = code;
+      headers = h;
+      this.headersSent = true;
+    },
+    end(chunk) {
+      body = String(chunk || '');
+    },
+  };
+  const enotfound = Object.assign(new Error('getaddrinfo ENOTFOUND browser.dev-u-u-mg272.svc.cluster.local'), { code: 'ENOTFOUND' });
+
+  await assert.doesNotReject(() => browserRelayHttp({
+    req:          { method: 'GET', headers: {} },
+    res:          fakeRes,
+    target:       { host: 'browser.dev-u-u-mg272.svc.cluster.local', port: 9222 },
+    upstreamPath: '/json/version',
+    lookup:       async() => {
+      throw enotfound;
+    },
+    httpModule: http,
+  }));
+  assert.equal(statusCode, 503);
+  assert.equal(headers['content-type'], 'application/json');
+  assert.match(JSON.parse(body).error, /ENOTFOUND/);
+
+  // (b) /browser/cdp/json/version matches server.mjs handlerRoutes and HTTP/WS relay patterns.
+  assert.match(serverSrc, /\{ method: 'GET', pattern: \/\^\\\/browser\\\/cdp\(\?:\\\/\.\*\)\?\$\/, cls: 'p:me' \}/);
+  assert.match(serverSrc, /const wantsCdp = \/\^\\\/browser\\\/cdp\(\?:\\\/\.\*\)\?\$\/\.exec\(url\.pathname\);/);
+  assert.ok(/^\/browser\/cdp(?:\/.*)?$/.test('/browser/cdp/json/version'));
+
+  // (c) browser-adopt plan deps in server.mjs uses personPodRoots.get() and never undefined personNodeRoots.
+  assert.doesNotMatch(serverSrc, /\bpersonNodeRoots\b/);
+  assert.match(serverSrc, /MIGRATE_P4_BROWSER[\s\S]{0,300}personPodRoots\.get\(\)/);
+
+  // (d) GET /tools and GET /defaults/layout are both class p:me in server.mjs.
+  assert.match(serverSrc, /\['GET', \/\^\\\/defaults\\\/layout\$\/, async\(\) => defaultsLayoutRead\(\), 'p:me'\],/);
+  assert.match(serverSrc, /\['GET', \/\^\\\/tools\$\/, [\s\S]*?clusterFull,\n {4}\};\n {2}\}, 'p:me'\],/);
+});

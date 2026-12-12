@@ -161,7 +161,7 @@ test('the pod-only, administrator-only and person routes are the ones the plan n
     // N=44 adds the drawer's: the pass-through to their own pod, the event socket, the Assistant, the list's refresh.
     'p:me': ['GET /me', 'GET /me/owner', 'GET /me/agent', 'GET /me/browser', 'POST /me/browser/start', 'GET /me/ranchers/ec2', 'PUT /me/ranchers/ec2',
       'GET /github/signin', 'POST /github/signin/request', 'POST /github/signin/signout', 'GET /browser/contexts', 'DELETE /browser/tabs/ABCDEF0123456789', 'GET /browser/cdp/json/version',
-      'GET /defaults/layout', 'GET /settings', 'GET /vpn', 'PUT /me/agent-credential', 'GET /conversations', 'POST /conversations',
+      'GET /defaults/layout', 'GET /settings', 'GET /vpn', 'GET /tools', 'PUT /me/agent-credential', 'GET /conversations', 'POST /conversations',
       'GET /agents-api/sessions', 'GET /events/stream', 'GET /events', 'GET /assistant', 'POST /conversations/refresh'],
     p: ['GET /workspaces', 'POST /workspaces', 'GET /strata/notes', 'GET /my-work/queue', 'GET /whoami',
       'GET /agent-seed/rollout', 'GET /jira-attachment/1/x.png', 'GET /my-work/pr/1/artifact', 'GET /nothing-serves-this'],

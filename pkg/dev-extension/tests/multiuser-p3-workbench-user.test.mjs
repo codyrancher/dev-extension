@@ -152,7 +152,7 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
   assert.ok(usage, 'GET /me/usage');
   assert.match(server, /\['GET', \/\^\\\/system\\\/agent-tools\$\/, [\s\S]{0,200}?\n {2}\}, 'p:me'\],/);
   assert.match(server, /\['POST', \/\^\\\/conversations\\\/refresh\$\/, [\s\S]{0,300}?\n {2}\}, 'p:me'\],/);
-  assert.equal((server.match(/'p:me'/g) || []).length, 36, 'and no other');
+  assert.equal((server.match(/'p:me'/g) || []).length, 37, 'and no other');
 });
 
 /** personHere as server.mjs has it: `person` with no record yet, `caller` as the guard classified them. */

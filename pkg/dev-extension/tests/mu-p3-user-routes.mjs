@@ -674,7 +674,7 @@ export const MU_P3_USER_ROUTES = [
     from: ['components/UsageMeters.vue:mounted (hub)'],
   },
   {
-    call: 'GET /tools', now: 'p', where: 'Tools and Ranchers', decision: 'admin',
+    call: 'GET /tools', now: 'p:me', where: 'Tools and Ranchers', decision: 'own',
     from: ['tools.ts:allTools'],
   },
   {

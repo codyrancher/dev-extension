@@ -23,7 +23,7 @@ import { listRanchers } from '../ranchers';
 import {
   devFetch, globalBrowserUrl, DEV_API, listAllWorkspaces, registrarState, meNow, readMe
 } from '../api';
-import { meRecordKeeps, meRecordAgentOwn } from '../me-record.mjs';
+import { meRecordKeeps, meRecordAgentOwn, meRecordAdopted } from '../me-record.mjs';
 import { installState, sharedBrowserRow } from '../install-state';
 import { ask as askConnect } from '../connect';
 import { CONNECTIONS } from '../connections.mjs';
@@ -180,6 +180,11 @@ export default {
      */
     agentOwn() {
       return meRecordAgentOwn(meNow.record, meNow.known) === true;
+    },
+
+    /** Whether the person's browser pod is the adopted `dev-system/github-browser` deployment. */
+    browserAdopted() {
+      return meRecordAdopted(meNow.record, meNow.known) === true;
     },
 
     /** The browser card's status for its github.com session, and whether to offer Sign in (browser-session.mjs). */
@@ -989,18 +994,35 @@ export default {
           v-if="tool.kind === 'browser' && agentOwn && (browserComing || browserDown || sessionLine.text)"
           gap="2"
         >
-          <SharedBrowserState :starting="browserStarting" />
-          <UiStatusLine
-            v-if="browserDown"
-            state="warn"
-            data-testid="tools-browser-down"
-          >
-            Your agents' browser is not answering.<template v-if="isAdmin && browserDeployment"> Redeploy <UiLink
-              :href="browserDeployment"
+          <SharedBrowserState
+            v-if="browserAdopted"
+            :starting="browserStarting"
+          />
+          <template v-if="browserDown">
+            <UiStatusLine
+              state="warn"
+              data-testid="tools-browser-down"
             >
-              github-browser
-            </UiLink> in Rancher.</template>
-          </UiStatusLine>
+              Your agents' browser is not answering.<template v-if="isAdmin && browserAdopted && browserDeployment"> Redeploy <UiLink
+                :href="browserDeployment"
+              >
+                github-browser
+              </UiLink> in Rancher.</template>
+            </UiStatusLine>
+            <Row
+              v-if="!browserAdopted"
+              justify="end"
+            >
+              <UiButton
+                variant="secondary"
+                size="small"
+                data-testid="tools-browser-start"
+                @click="signInBrowser"
+              >
+                Start browser
+              </UiButton>
+            </Row>
+          </template>
           <UiStatusLine
             v-else-if="!browserComing && sessionLine.text"
             state="warn"

@@ -247,7 +247,23 @@ test('P4.6 ui-aggregator-install.mjs & api.ts: workbench-defaults-editor Cluster
 // ── P4.7: settings-source.ts uses GET /settings and PATCH /settings ─────────────────────────────
 
 test('P4.7 settings-source.ts & ui-aggregator-api: reads GET /settings, writes PATCH /settings, no direct Steve read', async() => {
-  assert.ok(uiAggDevApiAllowed('PATCH', '/settings'), 'ui-aggregator-api forwards PATCH /settings');
+  for (const [method, route] of [
+    ['POST', '/me/browser/start'],
+    ['PUT', '/defaults/layout'],
+    ['DELETE', '/defaults/layout'],
+    ['PATCH', '/settings'],
+    ['PUT', '/agent-defaults'],
+    ['PUT', '/comment-style'],
+    ['PUT', '/actions'],
+    ['PUT', '/skills/my-skill'],
+    ['PUT', '/tours/intro'],
+    ['PUT', '/me/ranchers/ec2'],
+    ['POST', '/github/signin/login'],
+    ['DELETE', '/browser/tabs/tab1'],
+    ['POST', '/live/hold/10'],
+  ]) {
+    assert.ok(uiAggDevApiAllowed(method, route), `ui-aggregator-api forwards ${ method } ${ route }`);
+  }
 
   const src = read('settings-source.ts');
 

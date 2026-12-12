@@ -187,7 +187,8 @@ test('P4.9 Tools.vue has per-person limits, clusterFull waiting copy, admin-only
   assert.match(src, /v-if="isAdmin && vpnWas"/, 'VPN loading skeleton hidden for non-admins');
   assert.match(src, /Your agents' browser is not answering\./);
   assert.doesNotMatch(src, /The shared browser is not answering/);
-  assert.match(src, /v-if="isAdmin && browserDeployment"/, 'github-browser Deployment link admin-only');
+  assert.match(src, /v-if="isAdmin && browserAdopted && browserDeployment"/, 'github-browser Deployment link adopted-admin-only');
+  assert.match(src, /data-testid="tools-browser-start"/, 'non-adopted browser Start action present');
   assert.match(src, /Rancher master · everyone can use it/);
   assert.match(src, /v-if="isAdmin && tool\.kind === 'rancher-master' && master && master\.installed && masterFace"/);
   assert.match(src, /v-else-if="isAdmin && master"/, 'rancher-master Install form admin-only');

@@ -20,6 +20,7 @@
 export const PERSON_ROUTES = [
   'GET /', 'GET /me', 'GET /me/agent', 'POST /me/agent/{x}', 'PUT /me/agent-credential', 'GET /me/usage',
   'GET /me/browser', 'POST /me/browser/start', 'GET /me/ranchers/ec2', 'GET /settings', 'GET /vpn',
+  'GET /tools', 'GET /defaults/layout',
   'GET /browser/contexts', 'DELETE /browser/tabs/{x}',
   'GET /github/signin', 'POST /github/signin/cancel', 'POST /github/signin/dismiss',
   'POST /github/signin/login', 'POST /github/signin/otp', 'POST /github/signin/signout',

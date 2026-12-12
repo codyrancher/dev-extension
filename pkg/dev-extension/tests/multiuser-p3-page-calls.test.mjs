@@ -25,7 +25,11 @@ import { UI_AGG_GROUP_FIRST, UI_AGG_GROUP_NEUTRAL } from '../ui-aggregator-api/n
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
 const RIG = path.join(here, 'multiuser-p3-page-rig.mjs');
-const OWN = MU_P3_USER_ROUTES.filter((r) => r.decision === 'own').map((r) => r.call);
+const OWN = [...new Set([
+  ...MU_P3_USER_ROUTES.filter((r) => r.decision === 'own').map((r) => r.call),
+  'GET /tools',
+  'GET /defaults/layout',
+])];
 const W = '/dashboard/dev/c/_';
 // Every Workbench route the product registers (routing/index.ts), visited in one tab.
 const ROUTES = ['workspaces', 'workspaces/lte-issue-1', 'tools', 'settings', 'automations', 'automations/edit/x', 'skills', 'strata', 'strata/note/n1', 'strata/label/l1', 'releases', 'home', 'setup', 'my-work'];
