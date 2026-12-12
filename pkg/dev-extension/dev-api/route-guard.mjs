@@ -88,18 +88,18 @@ export function routeGuardParse(cls) {
   } : null;
 }
 
-/** The mode a setting asks for; unset, enforce only by default and only where the aggregator is (`local`). */
-export function routeGuardMode(value, { local = false, byDefault = ROUTE_GUARD_ENFORCE_BY_DEFAULT } = {}) {
+/** The mode a setting asks for; unset, enforces by default on every cluster (P5.6 removes the downstream exemption). */
+export function routeGuardMode(value, { byDefault = ROUTE_GUARD_ENFORCE_BY_DEFAULT } = {}) {
   const mode = String(value || '').trim();
 
-  return ROUTE_GUARD_MODES.includes(mode) ? mode : byDefault && local === true ? 'enforce' : 'report';
+  return ROUTE_GUARD_MODES.includes(mode) ? mode : byDefault ? 'enforce' : 'report';
 }
 
-/** The workspace mode a setting asks for; unset, enforce only by default and only where the aggregator is (`local`). */
-export function routeGuardWorkspaceMode(value, { local = false, byDefault = ROUTE_GUARD_WORKSPACE_ENFORCE_BY_DEFAULT } = {}) {
+/** The workspace mode a setting asks for; unset, enforces by default on every cluster (P5.6 removes the downstream exemption). */
+export function routeGuardWorkspaceMode(value, { byDefault = ROUTE_GUARD_WORKSPACE_ENFORCE_BY_DEFAULT } = {}) {
   const mode = String(value || '').trim();
 
-  return ROUTE_GUARD_WORKSPACE_MODES.includes(mode) ? mode : byDefault && local === true ? 'enforce' : 'compat';
+  return ROUTE_GUARD_WORKSPACE_MODES.includes(mode) ? mode : byDefault ? 'enforce' : 'compat';
 }
 
 /**

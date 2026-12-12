@@ -165,15 +165,60 @@ const TREE_CACHES = ['yarn', 'npm', 'cypress', 'playwright'];
 /** The node's git store (seed/agent/git-store.sh), at the path a tree's alternates name. */
 const TREE_STORE = '/workspaces/.store/git/dashboard.git';
 
+/** Pod Security `baseline` labels applied to every projected workspace and non-privileged tool namespace (P5.2, S15). */
+export const BASELINE_POD_SECURITY_LABELS: Record<string, string> = {
+  'pod-security.kubernetes.io/enforce':         'baseline',
+  'pod-security.kubernetes.io/enforce-version': 'latest',
+};
+
+/** Rancher project annotation on projected workspace and non-privileged tool namespaces (P5.2, F17.1). */
+export const PROJECT_ID_ANNOTATION = 'field.cattle.io/projectId';
+
+/** Tool kinds that stay outside any Rancher project and `baseline` Pod Security (S16: privileged Rancher, live build). */
+export const EXEMPT_PROJECT_TOOLS = new Set(['rancher', 'extension-live']);
+
+/** Deterministic PVC names for a workspace's static PV/PVC mounts (P5.2, S15). */
+export function treePvcNames(tree: string): { tree: string; cache: string; store: string } {
+  return {
+    tree:  `ws-tree-${ tree }`,
+    cache: `ws-cache-${ tree }`,
+    store: `ws-store-ro-${ tree }`,
+  };
+}
+
 /**
  * The volumes a pod working on one tree has, and where its containers mount them. `tree` is the substitution that
  * names it (`${install}` in the workspace, `${workspace}` in a tool). The store's objects are read-only and are what
  * a tree's `.git/objects/info/alternates` names; `objects: false` leaves them out, for a pod that runs no git.
  *
- * DirectoryOrCreate throughout, as the whole root was: a node with no store (another cluster's) gets empty
- * directories the kubelet owns, which nothing here then reads, and git-store.sh builds a mirror into one in place.
+ * When `pvc: true` (P5.2, S15), emits `persistentVolumeClaim` volumes so pods pass `baseline` Pod Security with zero
+ * `hostPath` volumes while binding the exact same on-node paths through static PVs. When `pvc: false` (legacy pre-Finish
+ * fallback until R2), uses `hostPath` with DirectoryOrCreate as before.
  */
-export function treeVolumes(tree: string, { caches = true, objects = true } = {}): { volumes: Json[]; mounts: Json[] } {
+export function treeVolumes(tree: string, {
+  caches = true, objects = true, pvc = false, cacheClaim = '', storeClaim = '',
+} = {}): { volumes: Json[]; mounts: Json[] } {
+  if (pvc) {
+    const claims = treePvcNames(tree);
+    const volumes: Json[] = [{ name: 'tree', persistentVolumeClaim: { claimName: claims.tree } }];
+    const mounts: Json[] = [{ name: 'tree', mountPath: `/workspaces/${ tree }` }];
+
+    if (caches) {
+      volumes.push({ name: 'cache', persistentVolumeClaim: { claimName: cacheClaim || claims.cache } });
+      for (const c of TREE_CACHES) {
+        mounts.push({ name: 'cache', mountPath: `/workspaces/.shared/${ c }`, subPath: c });
+      }
+    }
+    if (objects) {
+      volumes.push({ name: 'store-objects', persistentVolumeClaim: { claimName: storeClaim || claims.store, readOnly: true } });
+      mounts.push({
+        name: 'store-objects', mountPath: `${ TREE_STORE }/objects`, subPath: 'objects', readOnly: true,
+      });
+    }
+
+    return { volumes, mounts };
+  }
+
   const host = (name: string, path: string) => ({ name, hostPath: { path: `${ TREES_ROOT }/${ path }`, type: 'DirectoryOrCreate' } });
   const volumes = [host('tree', tree)];
   const mounts: Json[] = [{ name: 'tree', mountPath: `/workspaces/${ tree }` }];
@@ -355,9 +400,25 @@ export function treeOwnerContainer(tree: { mounts: Json[] }, indent: number, scr
 /** The store's volume, which only tree-owner mounts. */
 export const TREE_STORE_VOLUME = { name: 'store', hostPath: { path: `${ TREES_ROOT }/${ TREE_STORE.slice('/workspaces/'.length) }`, type: 'DirectoryOrCreate' } };
 
-export function lteWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED): Json {
+/** The store's volume in PVC mode (`pvc: true`, S15) or legacy hostPath mode (`pvc: false`). */
+export function treeStoreVolume(tree: string, { pvc = false, storeClaim = '' } = {}): Json {
+  if (pvc) {
+    return { name: 'store', persistentVolumeClaim: { claimName: storeClaim || treePvcNames(tree).store, readOnly: true } };
+  }
+
+  return TREE_STORE_VOLUME;
+}
+
+export function lteWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED, {
+  pvc = false, projectId = '', cacheClaim = '', storeClaim = '',
+} = {}): Json {
   const nonroot = !!released;
-  const tree = treeVolumes('${install}');
+  const tree = treeVolumes('${install}', { pvc, cacheClaim, storeClaim });
+  const storeVolume = treeStoreVolume('${install}', { pvc, storeClaim });
+  const baselineLabels = projectId
+    ? Object.entries(BASELINE_POD_SECURITY_LABELS).map(([k, v]) => `    ${ k }: ${ v }`)
+    : [];
+  const projectAnnotations = projectId ? [`    ${ PROJECT_ID_ANNOTATION }: ${ projectId }`] : [];
   return {
     apiVersion: 'appsplus.io/v1alpha1',
     kind:       'App',
@@ -370,6 +431,7 @@ export function lteWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED): Js
         image:       nonroot ? released : 'node:24',
         hostCluster: 'local',
         rancherUrl:  'https://$(NODE_IP)',
+        ...(projectId ? { projectId } : {}),
       },
       valueLabels: {
         repo:        'GitHub repository to clone',
@@ -387,12 +449,14 @@ export function lteWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED): Js
             '  name: ${namespace}',
             '  labels:',
             WORKSPACE_LABELS,
+            ...baselineLabels,
             '  annotations:',
             // No server here, so no port of its own. The annotations are still written, because
             // every list in this product reads them, and they name where a dev server *would*
             // be - which is the tool's Service, in the tool's namespace.
             `    ${ WORKSPACE_PORT_ANNOTATION }: "8005"`,
             `    ${ WORKSPACE_SCHEME_ANNOTATION }: https`,
+            ...projectAnnotations,
             '',
           ].join('\n'),
         },
@@ -544,7 +608,7 @@ export function lteWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED): Js
             '            timeoutSeconds: 5',
             '            failureThreshold: 720',
             '      volumes:',
-            ...(nonroot ? yamlItems([...tree.volumes, TREE_STORE_VOLUME], 8) : [
+            ...(nonroot ? yamlItems([...tree.volumes, storeVolume], 8) : [
               '        - name: work',
               '          hostPath:',
               '            path: /var/lib/rancher/dev-workspaces',
@@ -585,15 +649,21 @@ function template(name: string, object: Json): Json {
   return { name, content: `${ JSON.stringify(object, null, 2) }\n` };
 }
 
-/** A tool's namespace: labelled for the sweep, annotated with where it is served. */
-function toolNamespaceTemplate(kind: string, port: number, scheme: string): Json {
+/** A tool's namespace: labelled for the sweep, annotated with where it is served, and optionally placed in a project with `baseline` Pod Security (never for exempt tools like `rancher` or `extension-live`, S16). */
+export function toolNamespaceTemplate(kind: string, port: number, scheme: string, { projectId = '' } = {}): Json {
+  const projected = !!projectId && !EXEMPT_PROJECT_TOOLS.has(kind);
+
   return template('namespace.json', {
     apiVersion: 'v1',
     kind:       'Namespace',
     metadata:   {
       name:        '${namespace}',
-      labels:      toolLabels(kind),
-      annotations: { [WORKSPACE_PORT_ANNOTATION]: String(port), [WORKSPACE_SCHEME_ANNOTATION]: scheme },
+      labels:      { ...toolLabels(kind), ...(projected ? BASELINE_POD_SECURITY_LABELS : {}) },
+      annotations: {
+        [WORKSPACE_PORT_ANNOTATION]:   String(port),
+        [WORKSPACE_SCHEME_ANNOTATION]: scheme,
+        ...(projected ? { [PROJECT_ID_ANNOTATION]: projectId } : {}),
+      },
     },
   });
 }

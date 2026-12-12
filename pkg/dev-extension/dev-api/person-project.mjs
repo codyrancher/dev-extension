@@ -1,0 +1,185 @@
+// Per-person Rancher project creation without creator RBAC, and S16 private-namespace exclusion
+// (multi-user phase 5, P5.2; designs/multi-user/phase5-plan.md §0.3, §2.2, §3 P5.2).
+//
+// Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with
+// `personProject` or `PERSON_PROJECT_`.
+import { personIdValid, personIdNamespace, PERSON_ID_NAMESPACE_PREFIX } from '../person-id.mjs';
+import { admissionConfigParse, admissionConfigSync, ADMISSION_CONFIG_MAP } from './admission-config.mjs';
+
+export const PERSON_PROJECT_CLUSTER = 'local';
+export const PERSON_PROJECT_KIND = 'person-project';
+export const PERSON_PROJECT_ANNOTATION = 'field.cattle.io/projectId';
+export const PERSON_PROJECT_CREATOR_RBAC = 'authz.management.cattle.io/creator-role-bindings';
+export const PERSON_PROJECT_OWNER_ROLES = ['project-owner', 'workbench-owner'];
+
+/** Display name for a person's Rancher project (`Workbench: <display name>`). */
+export function personProjectDisplayName(displayName, userId) {
+  const name = String(displayName || '').trim() || String(userId || '').trim();
+
+  return `Workbench: ${ name }`;
+}
+
+/**
+ * Namespaces that must NEVER be placed inside a Rancher project (S16):
+ * `dev-system`, `dev-agents`, `dev-u-*`, `dev-lte-live`, `dev-lte-live-*`, and `dev-*-rancher`.
+ */
+export function personProjectIsExcludedNamespace(namespace) {
+  const ns = String(namespace || '').trim();
+
+  if (!ns) {
+    return true;
+  }
+  if (ns === 'dev-system' || ns === 'dev-agents' || ns === 'dev-lte-live') {
+    return true;
+  }
+  if (ns.startsWith(PERSON_ID_NAMESPACE_PREFIX) || ns.startsWith('dev-lte-live-')) {
+    return true;
+  }
+  if (/^dev-.+-rancher$/.test(ns)) {
+    return true;
+  }
+
+  return false;
+}
+
+/** Verify a private/excluded namespace carries no `field.cattle.io/projectId` annotation or label (S16). */
+export function personProjectAssertUnprojected(nsObj) {
+  const name = String(nsObj?.metadata?.name || '');
+  const hasAnn = !!nsObj?.metadata?.annotations?.[PERSON_PROJECT_ANNOTATION];
+  const hasLbl = !!nsObj?.metadata?.labels?.[PERSON_PROJECT_ANNOTATION];
+
+  if (personProjectIsExcludedNamespace(name) && (hasAnn || hasLbl)) {
+    throw Object.assign(new Error(`Namespace ${ name } must stay outside any Rancher project (S16).`), { status: 409 });
+  }
+
+  return true;
+}
+
+/** Build the management.cattle.io/v3 Project manifest without creator RBAC (N1.1). */
+export function personProjectBody({ userId, displayName = '', clusterName = PERSON_PROJECT_CLUSTER }) {
+  if (!personIdValid(userId)) {
+    throw Object.assign(new Error(`"${ userId }" is not a valid Rancher user id.`), { status: 400 });
+  }
+
+  return {
+    apiVersion: 'management.cattle.io/v3',
+    kind:       'Project',
+    metadata:   {
+      generateName: 'p-',
+      namespace:    clusterName,
+      labels:       {
+        'app.kubernetes.io/part-of': 'dev-extension',
+        'dev.rancher.io/kind':       PERSON_PROJECT_KIND,
+        'dev.rancher.io/user':       userId,
+      },
+      annotations: {
+        'field.cattle.io/creatorId':   userId,
+        [PERSON_PROJECT_CREATOR_RBAC]: '{"created":[]}',
+      },
+    },
+    spec: {
+      clusterName,
+      displayName: personProjectDisplayName(displayName, userId),
+    },
+  };
+}
+
+/** Build one ProjectRoleTemplateBinding for the project's owner (`project-owner` or `workbench-owner`). */
+export function personProjectBindingBody({
+  projectId, userId, roleTemplateName, clusterName = PERSON_PROJECT_CLUSTER,
+}) {
+  return {
+    apiVersion: 'management.cattle.io/v3',
+    kind:       'ProjectRoleTemplateBinding',
+    metadata:   {
+      name:      `wb-${ roleTemplateName }-${ userId }`.slice(0, 63),
+      namespace: projectId,
+      labels:    {
+        'app.kubernetes.io/part-of': 'dev-extension',
+        'dev.rancher.io/kind':       'person-project-owner',
+        'dev.rancher.io/user':       userId,
+      },
+    },
+    projectName: `${ clusterName }:${ projectId }`,
+    roleTemplateName,
+    userName:    userId,
+  };
+}
+
+/**
+ * Ensure a Rancher project (`Workbench: <displayName>`) exists for `userId` with `userId` as its
+ * only owner (no creator RBAC for dev-api or D), verify `dev-u-<userId>` stays unprojected (S16),
+ * and record the project in `dev-system/workbench-admission`.
+ */
+export async function personProjectEnsure({
+  k8s, userId, displayName = '', clusterName = PERSON_PROJECT_CLUSTER, systemNamespace = 'dev-system', syncAdmission = true,
+}) {
+  if (!personIdValid(userId)) {
+    throw Object.assign(new Error(`"${ userId }" is not a valid Rancher user id.`), { status: 400 });
+  }
+  // Verify the person's private namespace (if present) stays outside any project (S16).
+  const privateNs = await k8s(`/api/v1/namespaces/${ personIdNamespace(userId) }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+
+  if (privateNs) {
+    personProjectAssertUnprojected(privateNs);
+  }
+  const projectsPath = `/apis/management.cattle.io/v3/namespaces/${ clusterName }/projects`;
+  const list = await k8s(`${ projectsPath }?labelSelector=${ encodeURIComponent(`dev.rancher.io/kind=${ PERSON_PROJECT_KIND },dev.rancher.io/user=${ userId }`) }`).catch(() => ({ items: [] }));
+  let project = (list?.items || []).find((p) => !p?.metadata?.deletionTimestamp) || null;
+  let created = false;
+
+  if (!project) {
+    project = await k8s(projectsPath, {
+      method: 'POST',
+      body:   JSON.stringify(personProjectBody({ userId, displayName, clusterName })),
+    });
+    created = true;
+  }
+  const projectId = String(project?.metadata?.name || '');
+
+  if (!projectId) {
+    throw Object.assign(new Error(`Project creation for ${ userId } returned no project id.`), { status: 500 });
+  }
+  // Remove any auto-created creator PRTB that does not belong to `userId` (N1.1).
+  const prtbPath = `/apis/management.cattle.io/v3/namespaces/${ projectId }/projectroletemplatebindings`;
+  const existingPrtbs = (await k8s(prtbPath).catch(() => ({ items: [] })))?.items || [];
+
+  for (const prtb of existingPrtbs) {
+    const boundUser = String(prtb?.userName || '');
+    const role = String(prtb?.roleTemplateName || '');
+
+    if (boundUser && boundUser !== userId && role === 'project-owner') {
+      await k8s(`${ prtbPath }/${ prtb.metadata.name }`, { method: 'DELETE' }).catch(() => null);
+    }
+  }
+  // Ensure the owner's two bindings (`project-owner` and `workbench-owner`).
+  for (const roleTemplateName of PERSON_PROJECT_OWNER_ROLES) {
+    const has = existingPrtbs.some((p) => p?.userName === userId && p?.roleTemplateName === roleTemplateName && !p?.metadata?.deletionTimestamp);
+
+    if (!has) {
+      await k8s(prtbPath, {
+        method: 'POST',
+        body:   JSON.stringify(personProjectBindingBody({
+          projectId, userId, roleTemplateName, clusterName,
+        })),
+      }).catch((e) => (e?.status === 409 ? null : Promise.reject(e)));
+    }
+  }
+  // Sync dev-system/workbench-admission with this project so S28 protects it immediately.
+  if (syncAdmission) {
+    const cm = await k8s(`/api/v1/namespaces/${ systemNamespace }/configmaps/${ ADMISSION_CONFIG_MAP }`).catch(() => null);
+    const parsed = admissionConfigParse(cm);
+
+    parsed.projects[projectId] = userId;
+    await admissionConfigSync({
+      k8s, namespace: systemNamespace, projects: parsed.projects, admins: parsed.admins,
+    }).catch(() => null);
+  }
+
+  return {
+    projectId,
+    fullProjectId: `${ clusterName }:${ projectId }`,
+    displayName:   String(project?.spec?.displayName || personProjectDisplayName(displayName, userId)),
+    created,
+  };
+}

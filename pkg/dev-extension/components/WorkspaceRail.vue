@@ -130,7 +130,7 @@ import {
 // which is not something a media query can express.
 import { NarrowMixin } from '../design/narrow';
 import {
-  Box, Card, Grid, Row, Section, Spacer, Stack, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea,
+  Box, Card, Grid, Row, Section, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea,
   Divider, UiMenu, UiNavItem, // ── workspace design ── a phone's conversations as rows
 } from '../ui';
 
@@ -180,7 +180,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Box, Card, Grid, Row, Section, Spacer, Stack, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, AgentStateBody, ConversationModal, ConversationViewSwitch, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, DiscussionContext, WorkspaceSetupStage, TrustSheet,
+    Box, Card, Grid, Row, Section, Spacer, Stack, StickyBar, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, AgentStateBody, ConversationModal, ConversationViewSwitch, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, DiscussionContext, WorkspaceSetupStage, TrustSheet,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -4267,18 +4267,16 @@ export default {
         One action alone is the face with no caret, as a Next up card's. On a phone it is the row's full width, 44.
         With nothing that makes sense to press (action-applies.mjs), a phone has no row at all rather than an empty one.
       -->
-      <component
-        :is="narrow ? 'Stack' : 'Row'"
-        v-if="!narrow || (railShown && steps.length)"
-        :gap="narrow ? 4 : 5"
-        :align="narrow ? 'stretch' : 'center'"
-        :justify="narrow ? undefined : 'between'"
-        :wrap="!narrow"
+      <Row
+        v-if="!narrow"
+        :gap="5"
+        align="center"
+        justify="between"
+        wrap
         data-testid="dev-stage-row"
       >
         <!-- The links take what the action leaves and wrap inside it, rather than dropping to a line of their own. -->
         <Box
-          v-if="!narrow"
           fill
           min-width="240px"
         >
@@ -4311,9 +4309,6 @@ export default {
             :vars="railVars"
             :disabled="!!busy"
             variant="primary"
-            :block="narrow"
-            :sheet="narrow"
-            :sheet-title="title"
             :more-label="`More actions for ${ workspace.name }`"
             data-testid="dev-stage-primary"
             @run="runRailAction"
@@ -4337,7 +4332,7 @@ export default {
             </template>
           </ActionButton>
         </Box>
-      </component>
+      </Row>
 
       <!--
         ── workspace design ── On a phone, one row per conversation, each a split button whose press opens
@@ -4443,7 +4438,7 @@ export default {
         </SplitButton>
       </Stack>
 
-      <!-- ── workspace design ── on a phone the review links come last, as a list of rows. -->
+      <!-- ── workspace design ── on a phone the review links sit below conversations, followed by the sticky action bar (F18.8). -->
       <WorkspaceLinks
         v-if="narrow"
         :sections="forReviewLinks"
@@ -4462,6 +4457,44 @@ export default {
         @error="noteError"
         @prompt="onPrPrompt"
       />
+      <StickyBar
+        v-if="narrow && railShown && steps.length"
+        edge="bottom"
+        role="group"
+        :aria-label="action ? action.headline : 'Actions'"
+        data-testid="dev-stage-phone-bar"
+      >
+        <ActionButton
+          :button="railButton"
+          :vars="railVars"
+          :disabled="!!busy"
+          variant="primary"
+          block
+          sheet
+          :sheet-title="title"
+          :more-label="`More actions for ${ workspace.name }`"
+          data-testid="dev-stage-primary"
+          @run="runRailAction"
+        >
+          <template #default="{ face }">
+            <UiSpinner
+              v-if="busy"
+              size="sm"
+            />
+            <UiIcon
+              v-else-if="railDone"
+              name="icon-checkmark"
+              size="sm"
+            />
+            <UiIcon
+              v-else-if="face && face.kind !== 'builtin'"
+              name="icon-ai"
+              size="sm"
+            />
+            {{ railDone ? doneLabel() : (face ? face.label : 'Edit actions…') }}
+          </template>
+        </ActionButton>
+      </StickyBar>
       <ApprovalDetails
         v-if="approvalOpen"
         :approvals="approvalNotes && approvalNotes.key === `${ repo }#${ status && status.pr }` ? approvalNotes.notes : []"

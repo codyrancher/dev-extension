@@ -7,7 +7,7 @@
 // the pods and ReplicaSets of each Deployment, and the APIService Kubernetes registers for a CRD's group.
 //
 // Plain JavaScript; imports only other plain modules.
-import { uiAggregatorObjects, UI_AGG_AUTH_READER } from './ui-aggregator-install.mjs';
+import { uiAggregatorObjects, workbenchAccessObjects, UI_AGG_AUTH_READER } from './ui-aggregator-install.mjs';
 import { extApiObjects, EXT_API_NAME } from './ext-api-install.mjs';
 import { UI_AGG_NAME, UI_AGG_TLS_SECRET } from './ui-aggregator-api/names.mjs';
 import { nodeFolders, NODE_WORKSPACES } from './node-folders.mjs';
@@ -25,12 +25,13 @@ export const INSTALL_APPS = [
 /** The hostPath folders on the node (agent.ts, api.ts's github-browser, lte.ts's workspaces), under the names this cluster uses. */
 export const installFolders = () => nodeFolders();
 
+const CLUSTER_SCOPED_KINDS = new Set(['APIService', 'RoleTemplate', 'ValidatingAdmissionPolicy', 'ValidatingAdmissionPolicyBinding']);
 const obj = (kind, name, namespace = '') => ({ kind, name, namespace });
 const fromBuilder = (objects, ns) => Object.entries(objects)
   .filter(([key, v]) => key !== 'labels' && v)
   .map(([, v]) => (typeof v === 'function' ? v('') : v))
   .filter((b) => b?.kind && b?.metadata?.name)
-  .map((b) => obj(b.kind, b.metadata.name, b.kind.startsWith('Cluster') || b.kind === 'APIService' ? '' : (b.metadata.namespace || ns)));
+  .map((b) => obj(b.kind, b.metadata.name, b.kind.startsWith('Cluster') || CLUSTER_SCOPED_KINDS.has(b.kind) ? '' : (b.metadata.namespace || ns)));
 
 /** The six items of the consent card, in its order, with their objects. */
 export function installCreates() {
@@ -119,6 +120,11 @@ export function installCreatesText(items = installCreates()) {
 export const INSTALL_ROW_COVERS = {
   cluster: [], rbac: [], extApi: ['services'], devApi: ['services'], uiAgg: ['api'], apps: ['types'], agent: ['agent', 'folders'], browser: ['browser'],
 };
+
+/** The Phase 5 (P5.1) multi-user access objects (ClusterRole, RoleTemplates, S28/S29 admission policies). */
+export function installAccessObjects(ns = INSTALL_NS) {
+  return fromBuilder(workbenchAccessObjects({ namespace: ns }), ns);
+}
 
 /** The auth-reader binding's name, re-exported for the readiness reads. */
 export const INSTALL_AUTH_READER = UI_AGG_AUTH_READER;

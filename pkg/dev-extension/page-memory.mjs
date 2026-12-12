@@ -16,6 +16,8 @@
  * guarded, and a browser that will not remember is a page that behaves as it did before.
  */
 
+import { scopedKey } from './local-scope.mjs';
+
 export const DRAFT_KEY = 'mc-chat.drafts';
 export const DRAFT_KEEP_MS = 14 * 24 * 60 * 60_000;
 export const DRAFT_SAVE_MS = 400;
@@ -30,9 +32,9 @@ function pageStore(kind) {
   }
 }
 
-function draftsIn(store) {
+function draftsIn(store, owner) {
   try {
-    const all = JSON.parse(store?.getItem(DRAFT_KEY) || '{}');
+    const all = JSON.parse(store?.getItem(scopedKey(DRAFT_KEY, owner)) || '{}');
 
     return all && typeof all === 'object' && !Array.isArray(all) ? all : {};
   } catch {
@@ -41,19 +43,19 @@ function draftsIn(store) {
 }
 
 /** The draft kept for `key` (a conversation's pane id), or ''. */
-export function readDraft(key, { store = pageStore('local'), now = Date.now() } = {}) {
-  const kept = key ? draftsIn(store)[key] : null;
+export function readDraft(key, { store = pageStore('local'), now = Date.now(), owner } = {}) {
+  const kept = key ? draftsIn(store, owner)[key] : null;
 
   return kept && now - (Number(kept.at) || 0) < DRAFT_KEEP_MS ? String(kept.text || '') : '';
 }
 
 /** Keep `text` as `key`'s draft; nothing but whitespace forgets it. Old drafts go on every write. */
-export function writeDraft(key, text, { store = pageStore('local'), now = Date.now() } = {}) {
+export function writeDraft(key, text, { store = pageStore('local'), now = Date.now(), owner } = {}) {
   if (!key || !store) {
     return;
   }
   try {
-    const all = draftsIn(store);
+    const all = draftsIn(store, owner);
 
     for (const [k, v] of Object.entries(all)) {
       if (now - (Number(v?.at) || 0) >= DRAFT_KEEP_MS) {
@@ -65,7 +67,7 @@ export function writeDraft(key, text, { store = pageStore('local'), now = Date.n
     } else {
       delete all[key];
     }
-    store.setItem(DRAFT_KEY, JSON.stringify(all));
+    store.setItem(scopedKey(DRAFT_KEY, owner), JSON.stringify(all));
   } catch {
     // A browser that will not remember is not a box that fails.
   }
@@ -101,23 +103,24 @@ export function draftSaver(save, ms = DRAFT_SAVE_MS) {
 }
 
 /** A value kept across a refresh: `session` for this tab alone, `local` for this browser. '' when none. */
-export function readKept(key, kind = 'local') {
+export function readKept(key, kind = 'local', { owner } = {}) {
   try {
-    return pageStore(kind)?.getItem(`dev-extension.${ key }`) || '';
+    return pageStore(kind)?.getItem(scopedKey(`dev-extension.${ key }`, owner)) || '';
   } catch {
     return '';
   }
 }
 
 /** Keep `value` under `key`; '' forgets it. */
-export function writeKept(key, value, kind = 'local') {
+export function writeKept(key, value, kind = 'local', { owner } = {}) {
   try {
     const store = pageStore(kind);
+    const full = scopedKey(`dev-extension.${ key }`, owner);
 
     if (value) {
-      store?.setItem(`dev-extension.${ key }`, String(value));
+      store?.setItem(full, String(value));
     } else {
-      store?.removeItem(`dev-extension.${ key }`);
+      store?.removeItem(full);
     }
   } catch {
     // Not kept, then.

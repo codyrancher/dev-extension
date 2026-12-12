@@ -17,6 +17,7 @@ CM=dev-workspaces-downstream
 LOCAL=local
 DIR=/workspace/.registrar
 DEV_API=${DEV_API_URL:-http://dev-api.dev-system.svc:8080}
+PROOF_DIR=${DEV_DOWNSTREAM_PROOF_DIR:-/var/run/dev-downstream-proof}
 HEARTBEAT=600
 PIDFILE=/tmp/.registrar-state.pid
 PATH=/workspace/.home/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH
@@ -60,7 +61,23 @@ while true; do
     # nothing this tick, exactly as dev-api skips when its Installation list read throws - do it
     # BEFORE the rm so the previous state.json survives untouched (last-good) rather than being
     # rebuilt from empty.
-    if curl -fsS -m 10 "$DEV_API/registrar/downstream" -o "$DIR/asked.json" 2>/dev/null &&
+    # Attach a signed downstream proof header via curl stdin (-K -) when a downstream proof key is
+    # mounted (multi-user phase 5, S1 downstream), keeping the proof out of process argv.
+    PROOF_CFG=
+    if [ -r "$PROOF_DIR/current" ]; then
+      PROOF=$(node -e '
+        const fs = require("fs"), crypto = require("crypto");
+        const raw = fs.readFileSync(process.argv[1]);
+        const key = raw.length === 32 ? raw : Buffer.from(raw.toString("utf8").trim(), "base64");
+        if (key.length !== 32) process.exit(1);
+        const claims = { o: "registrar", x: Date.now() + 60000, n: crypto.randomBytes(16).toString("base64url") };
+        const head = "d1." + Buffer.from(JSON.stringify(claims), "utf8").toString("base64url");
+        const sig = crypto.createHmac("sha256", key).update(head).digest("base64url");
+        process.stdout.write(head + "." + sig);
+      ' "$PROOF_DIR/current" 2>/dev/null)
+      [ -n "$PROOF" ] && PROOF_CFG="header = \"x-dev-proof: $PROOF\""
+    fi
+    if printf '%s\n' "$PROOF_CFG" | curl -fsS -m 10 "$DEV_API/registrar/downstream" -K - -o "$DIR/asked.json" 2>/dev/null &&
       node -e 'const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if (!Array.isArray(d.workspaces)) process.exit(1); for (const w of d.workspaces) console.log(`${ w.name } ${ w.cluster }`);' "$DIR/asked.json" > "$DIR/list" 2>/dev/null; then
       :
     elif ! KUBECONFIG=/seed/pod-kubeconfig kubectl get appinstances.appsplus.io -A \

@@ -62,16 +62,16 @@ test('P2.0 itself changes no shipped bundle, and the page-only halves record not
 
 // The seven pins of dev-api's soft line (coordinator decision 5): P2.0 moved the six live dev ones, and A's wave 1
 // moved refactor-step21's when its own bytes crossed 520,000. Multi-user phase 3 moved all seven to 640,000 (its
-// decision 11) when R1's wave 3 crossed 590,000.
+// decision 11) when R1's wave 3 crossed 590,000. Multi-user phase 5 moved all seven to 700,000 (Q1, 2026-12-12).
 const PINS = ['livedev-phase0b', 'livedev-phase1', 'livedev-phase3', 'livedev-phase5a', 'livedev-phase5b', 'livedev-phase5c', 'refactor-step21'];
 
-test('the seven soft-line pins say 640,000 and why, and none still says 590,000 or 520,000', () => {
+test('the seven soft-line pins say 700,000 and why, and none still says 640,000, 590,000 or 520,000', () => {
   for (const pin of PINS) {
     const src = fs.readFileSync(path.join(here, `${ pin }.test.mjs`), 'utf8');
 
-    assert.ok(src.includes('assert.ok(devApiAsSent() < 640_000,'), `${ pin } holds dev-api under 640,000`);
-    assert.ok(src.includes('Multi-user phase 3 (its decision 11, 2026-12-11)'), `${ pin } says why`);
-    assert.ok(!src.includes('devApiAsSent() < 590_000') && !src.includes('devApiAsSent() < 520_000'), `${ pin } no longer holds it under an older line`);
+    assert.ok(src.includes('assert.ok(devApiAsSent() < 700_000,'), `${ pin } holds dev-api under 700,000`);
+    assert.ok(src.includes('Multi-user phase 5 (Q1, 2026-12-12)'), `${ pin } says why`);
+    assert.ok(!src.includes('devApiAsSent() < 640_000') && !src.includes('devApiAsSent() < 590_000') && !src.includes('devApiAsSent() < 520_000'), `${ pin } no longer holds it under an older line`);
     assert.ok(src.includes('about 515,700 before multi-user phase 2, about 581,000 after it'), `${ pin }'s message says where phase 2 starts and ends`);
   }
 });

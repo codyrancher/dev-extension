@@ -145,7 +145,10 @@ import {
 import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs';
 import { callerIdentityGate } from './caller-identity.mjs';
 import { callerWriteName } from './caller-writes.mjs';
-import { callerClassFor } from './caller-class.mjs';
+import { callerClassFor, callerClassDownstreamVerify, CALLER_CLASS_DOWNSTREAM_SECRET } from './caller-class.mjs';
+import { admissionConfigNamespaceProvenance } from './admission-config.mjs';
+import { personProjectIsExcludedNamespace } from './person-project.mjs';
+import { treeVolumesEnsure, treeVolumesDelete, treeVolumesNamespacePatch } from './tree-volumes.mjs';
 import {
   personScopeFor, personScopeRecords, personScopeActive, personScopeAdopted, PERSON_SCOPE_AGENT_POD,
 } from './person-scope.mjs';
@@ -13076,6 +13079,10 @@ const callerClass = callerClassFor({
   verify:         ({ proof, workspace, owner }) => proofVerify({
     crypto, keys: wsProofKeys, proof, workspace, owner,
   }),
+  verifyDownstream: ({ proof }) => callerClassDownstreamVerify({
+    crypto, keys: wsDownstreamProofKeys, proof,
+  }),
+  namespaceObj:   (ns) => k8s(`/api/v1/namespaces/${ ns }`).catch(() => null),
   agentNamespace: AGENT_NAMESPACE,
   agentApp:       AGENT_APP,
   previewApp:     PREVIEW_APP,
@@ -22533,9 +22540,16 @@ async function wsFinishNamespace(name, title, say) {
     }
   }
   const trimmed = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const inst = await k8s(`${ INSTANCES }/${ name }`).catch(() => null);
+  const projectId = String(inst?.spec?.values?.projectId || '');
+  const nsPatch = treeVolumesNamespacePatch({ workspace: name, namespace, projectId, baseline: true });
 
   if (trimmed) {
-    await k8s(`/api/v1/namespaces/${ namespace }`, { method: 'PATCH', body: JSON.stringify({ metadata: { annotations: { [TITLE_ANNOTATION]: trimmed } } }) }).catch(() => {});
+    nsPatch.metadata.annotations = { ...(nsPatch.metadata.annotations || {}), [TITLE_ANNOTATION]: trimmed };
+  }
+  await k8s(`/api/v1/namespaces/${ namespace }`, { method: 'PATCH', body: JSON.stringify(nsPatch) }).catch(() => {});
+  if ((inst?.spec?.values?.pvc || projectId) && !personProjectIsExcludedNamespace(namespace)) {
+    await treeVolumesEnsure({ k8s, workspace: name, namespace }).catch((e) => console.error(`[dev-api] workspace ${ name }: tree volumes could not be ensured:`, e.message || e));
   }
 
   return WS_TERMINAL_FILES.filter((f) => !seed[f]);
@@ -22609,7 +22623,9 @@ async function wsPodReady(name, say, waitMs = WS_POD_WAIT_MS, { wanted = () => t
  * by another replica reaches this one. ext-api mounts the same Secret to check them. Never logged.
  */
 let wsProofKeys = null;
+let wsDownstreamProofKeys = null;
 const WS_PROOF_KEY_PATH = `/api/v1/namespaces/${ NAMESPACE }/secrets/${ PROOF_KEY_SECRET }`;
+const WS_DOWNSTREAM_KEY_PATH = `/api/v1/namespaces/${ NAMESPACE }/secrets/${ CALLER_CLASS_DOWNSTREAM_SECRET }`;
 
 async function proofKeyEnsure() {
   let secret = await k8s(WS_PROOF_KEY_PATH).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
@@ -22627,6 +22643,11 @@ async function proofKeyEnsure() {
     }).catch((e) => (e?.status === 409 ? k8s(WS_PROOF_KEY_PATH) : Promise.reject(e)));
   }
   wsProofKeys = proofKeyParse(secret?.data || {}) || wsProofKeys;
+  const dsSecret = await k8s(WS_DOWNSTREAM_KEY_PATH).catch(() => null);
+
+  if (dsSecret) {
+    wsDownstreamProofKeys = proofKeyParse(dsSecret?.data || {}) || wsDownstreamProofKeys;
+  }
 
   return wsProofKeys;
 }
@@ -23818,6 +23839,13 @@ async function wsStartAnswer(name) {
  * the Deployment is written, so no read in between finds it stopped and ends the new record.
  */
 async function wsStartAsked(name, running, manual = false) {
+  if (running) {
+    const nsObj = await k8s(`/api/v1/namespaces/dev-${ name }`).catch(() => null);
+
+    if (nsObj && !personProjectIsExcludedNamespace(`dev-${ name }`) && !admissionConfigNamespaceProvenance(nsObj, name) && nsObj.metadata?.labels?.[LABEL_WORKSPACE] !== name) {
+      throw failure(409, `Namespace dev-${ name } is not managed by Workbench and cannot be started.`);
+    }
+  }
   // Theirs stands over a restart still to finish, whichever they asked for.
   wsStartUnfinished.delete(wsStarts.get(name));
   const answer = await workspaceRunning(name, running);
@@ -24201,6 +24229,7 @@ async function workspaceDelete(name, { tree = false } = {}) {
     }
   }
   await k8s(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ NAMESPACE }/rolebindings/creds-${ WS_SA }-${ namespace }`, { method: 'DELETE' }).catch(() => null);
+  await treeVolumesDelete({ k8s, workspace: name, namespace }).catch(() => null);
   if (!instance && hasNamespace) {
     await k8s(`/api/v1/namespaces/${ namespace }`, { method: 'DELETE' }).catch(() => null);
   }

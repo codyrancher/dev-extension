@@ -59,9 +59,8 @@ import { readTabOrder, writeTabOrder, orderedBy } from '../tab-order.mjs';
 import Tab from '@shell/components/Tabbed/Tab';
 import ConversationTabbed from './tabbed/ConversationTabbed.vue';
 import ConversationTab from './tabbed/ConversationTab.vue';
-import { readPrefs } from '../prefs';
+import { readPrefs, onPrefs } from '../prefs';
 import SIcon from './ui/SIcon.vue';
-import SMenu from './ui/SMenu.vue';
 import {
   Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText
 } from '../ui';
@@ -162,28 +161,13 @@ function reservationSheet() {
   return sheet;
 }
 
-/**
- * The placement row, in the order a browser's devtools draws the same choice.
- *
- * Three of its four. A separate window was built and taken out again: a real popup means the
- * terminal, its WebSocket and a Vue app in a second document with no access to the dashboard's
- * store, and the floating panel that stood in for it was a fourth thing to position, drag,
- * clamp and persist for no use anybody had. What remains of it is the fallback in
- * agent-drawer.ts, which turns a stored `window` back into `bottom`.
- */
-const PLACEMENT_CHOICES = [
-  { id: 'left', icon: 'dockLeft', label: 'Dock left' },
-  { id: 'bottom', icon: 'dockBottom', label: 'Dock bottom' },
-  { id: 'right', icon: 'dockRight', label: 'Dock right' },
-];
-
 export default {
   name: 'AgentPanel',
 
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText, SetupAction, AgentStateBody, FinishUpdateSheet, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, ConversationModal, ConversationViewSwitch,
+    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText, SetupAction, AgentStateBody, FinishUpdateSheet, PodTerminal, SIcon, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, ConversationModal, ConversationViewSwitch,
   },
 
   /** The tab strip is the header its conversation's Terminal/Chat switch goes in (conversation-head.ts). */
@@ -457,12 +441,6 @@ export default {
       return (this.prompts || []).filter((prompt) => !/^What should I work on/i.test(prompt));
     },
 
-    menuItems() {
-      return [{
-        id: 'placement', label: 'Placement', choices: PLACEMENT_CHOICES, value: this.placement,
-      }];
-    },
-
   },
 
   /**
@@ -513,12 +491,18 @@ export default {
   },
 
   mounted() {
-    // Which CLI this person holds conversations with, for the split button's plain press.
-    readPrefs().then((prefs) => {
-      this.defaultCli = DRAWER_PREVIEW === 'empty' ? '' : prefs.cli || '';
-    }).catch(() => undefined).finally(() => {
+    // Which CLI this person holds conversations with, and where the agent panel opens (Settings -> Agent CLI, F25.4).
+    const applyPrefs = (prefs) => {
+      this.defaultCli = DRAWER_PREVIEW === 'empty' ? '' : prefs?.cli || '';
+      if (prefs?.drawerPlacement && PLACEMENTS.includes(prefs.drawerPlacement) && prefs.drawerPlacement !== this.placement) {
+        this.movePanel(prefs.drawerPlacement);
+      }
+    };
+
+    readPrefs().then(applyPrefs).catch(() => undefined).finally(() => {
       this.prefsLoaded = true;
     });
+    this.stopPrefs = onPrefs(applyPrefs);
     // The viewport this was stored against is not necessarily this one.
     this.clamp();
     window.addEventListener('resize', this.clamp);
@@ -542,6 +526,7 @@ export default {
     this.stopPendingWatch?.();
     this.endGrab();
     this.stopSignin?.();
+    this.stopPrefs?.();
     window.removeEventListener('resize', this.clamp);
   },
 
@@ -712,12 +697,6 @@ export default {
         geometry:  this.geometry,
         order:     this.order,
       });
-    },
-
-    onMenu(id) {
-      if (PLACEMENTS.includes(id)) {
-        this.movePanel(id);
-      }
     },
 
     /** The conversations menu, which is the tab row on a phone. */
@@ -1519,14 +1498,6 @@ export default {
             :session="active"
           />
 
-          <SMenu
-            v-if="!noAccess"
-            :items="menuItems"
-            icon="more"
-            :icon-size="12"
-            aria-label="Agent panel options"
-            @select="onMenu"
-          />
           <UiIconButton
             icon="icon-close"
             size="bar"

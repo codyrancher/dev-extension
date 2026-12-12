@@ -19,6 +19,7 @@
 // (shell assets/styles/global/_layout.scss), which is how two of the old boxes came to be 48px
 // tall at the top for no reason anybody chose.
 import Card from './Card.vue';
+import { NarrowMixin } from './narrow';
 import { SPACE, spaceVar } from './tokens';
 
 const step = (value) => value === null || SPACE.includes(Number(value));
@@ -30,6 +31,8 @@ export default {
   name: 'Section',
 
   components: { Card },
+
+  mixins: [NarrowMixin],
 
   props: {
     title: {
@@ -138,6 +141,13 @@ export default {
       type:    String,
       default: '',
     },
+
+    /** Where the `#actions` slot sits on phone (`<= 760px`): `'head'` (default) or `'foot'` (full-width at bottom, G5). */
+    phoneActions: {
+      type:      String,
+      default:   'head',
+      validator: (v) => ['head', 'foot'].includes(v),
+    },
   },
 
   emits: ['update:open', 'go'],
@@ -156,6 +166,10 @@ export default {
     /** Whether the body is drawn: always, unless the section folds and is shut. */
     body() {
       return !this.collapsible || this.shown;
+    },
+
+    actionsAtFoot() {
+      return this.phoneActions === 'foot' && this.narrow;
     },
 
     pressable() {
@@ -223,7 +237,7 @@ export default {
     :is="root"
     v-bind="rootProps"
     class="dev-section"
-    :class="[`dev-section--${ variant }`, { 'dev-section--inline': inline, 'dev-section--boxed': boxed }]"
+    :class="[`dev-section--${ variant }`, { 'dev-section--inline': inline, 'dev-section--boxed': boxed, 'dev-section--phone-actions-foot': phoneActions === 'foot' }]"
     :style="rootStyle"
   >
     <component
@@ -281,7 +295,7 @@ export default {
       </div>
       <!-- Its own controls, which are not the head's press. -->
       <div
-        v-if="$slots.actions"
+        v-if="$slots.actions && !actionsAtFoot"
         ref="actions"
         class="dev-section__actions"
       >
@@ -299,6 +313,14 @@ export default {
     </component>
 
     <slot v-if="body" />
+
+    <div
+      v-if="$slots.actions && actionsAtFoot && body"
+      ref="actions"
+      class="dev-section__foot-actions"
+    >
+      <slot name="actions" />
+    </div>
   </component>
 </template>
 
@@ -449,6 +471,18 @@ h4.dev-section__title { font-size: 13px; }
     gap:            var(--dev-space-3) !important;
 
     > .dev-section__head { flex: none; }
+  }
+
+  .dev-section--phone-actions-foot .dev-section__foot-actions {
+    display:        flex;
+    flex-direction: column;
+    gap:            var(--dev-space-2);
+    width:          100%;
+    margin-top:     var(--dev-space-3);
+
+    > * {
+      width: 100%;
+    }
   }
 }
 </style>

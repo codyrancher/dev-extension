@@ -86,6 +86,26 @@ export const UI_AGG_AUTH_READER = 'ui-aggregator-api-auth-reader';
 /** The ClusterRole an administrator may bind to let a non-admin edit cluster defaults (P4.6, F40.4-F40.5). Bound to no one by default. */
 export const WORKBENCH_DEFAULTS_EDITOR = 'workbench-defaults-editor';
 
+/** The ClusterRole bound to people (or a Rancher group) given access to Workbench (P5.1, F1, N1). */
+export const WORKBENCH_USER = 'workbench-user';
+
+/** The three Rancher project RoleTemplates for Workbench projects (P5.1, S28, N1.1, N2.9). */
+export const WORKBENCH_OWNER_ROLE = 'workbench-owner';
+export const WORKBENCH_COLLABORATOR_ROLE = 'workbench-collaborator';
+export const WORKBENCH_VIEWER_ROLE = 'workbench-viewer';
+export const WORKBENCH_ROLE_TEMPLATES = [WORKBENCH_OWNER_ROLE, WORKBENCH_COLLABORATOR_ROLE, WORKBENCH_VIEWER_ROLE];
+
+/** ConfigMap in dev-system holding Workbench project owners and cluster admins for admission policies (P5.1, S28, S29). */
+export const WORKBENCH_ADMISSION_CM = 'workbench-admission';
+
+/** S28 ValidatingAdmissionPolicy name and refusal wording (design.md §4.5, Designer §2.3). */
+export const WORKBENCH_ROLES_POLICY = 'workbench-roles.dev.rancher.io';
+export const WORKBENCH_ROLES_REFUSAL = 'This is a Workbench project, so it shares only through Workbench roles. Choose Workbench viewer or Workbench collaborator.';
+
+/** S29 ValidatingAdmissionPolicy name and refusal wording. */
+export const WORKBENCH_NAMESPACES_POLICY = 'workbench-namespaces.dev.rancher.io';
+export const WORKBENCH_NAMESPACES_REFUSAL = 'Only Workbench or an administrator can create or change dev-* or dev.rancher.io/* namespaces.';
+
 /**
  * Where the APIService sorts among groups. Rancher's own `ext.cattle.io` and metrics-server use 100;
  * only the order of groups that serve the same resource names depends on it, and nothing else serves
@@ -298,6 +318,24 @@ export const UI_AGG_OWNED = {
     versionPriority:       o?.spec?.versionPriority,
     insecureSkipTLSVerify: !!o?.spec?.insecureSkipTLSVerify,
   }),
+  roleTemplate: (o) => uiAggCanonical({
+    displayName:       o?.displayName || '',
+    description:       o?.description || '',
+    context:           o?.context || '',
+    roleTemplateNames: o?.roleTemplateNames || [],
+    rules:             (o?.rules || []).map((r) => ({ ...r, resourceNames: r.resourceNames || [] })),
+  }),
+  admissionPolicy: (o) => uiAggCanonical({
+    failurePolicy:    o?.spec?.failurePolicy || 'Fail',
+    paramKind:        o?.spec?.paramKind || null,
+    matchConstraints: o?.spec?.matchConstraints || null,
+    validations:      o?.spec?.validations || [],
+  }),
+  admissionBinding: (o) => uiAggCanonical({
+    policyName:        o?.spec?.policyName || '',
+    validationActions: o?.spec?.validationActions || [],
+    paramRef:          o?.spec?.paramRef || null,
+  }),
 };
 
 /**
@@ -309,9 +347,198 @@ export function uiAggMerge(kind, live, wanted) {
   if (kind === 'rules') {
     return { ...live, rules: wanted.rules };
   }
-  if (kind === 'service') {
+  if (kind === 'roleTemplate') {
+    return {
+      ...live,
+      displayName:       wanted.displayName,
+      description:       wanted.description,
+      context:           wanted.context,
+      roleTemplateNames: wanted.roleTemplateNames,
+      rules:             wanted.rules,
+    };
+  }
+  if (kind === 'service' || kind === 'admissionPolicy' || kind === 'admissionBinding') {
     return { ...live, spec: { ...live.spec, ...wanted.spec } };
   }
 
   return { ...live, spec: { ...live.spec, ...wanted.spec, insecureSkipTLSVerify: false, caBundle: live.spec?.caBundle || wanted.spec.caBundle } };
+}
+
+/**
+ * Phase 5 (P5.1) multi-user access objects: the `workbench-user` ClusterRole, the three Rancher project
+ * RoleTemplates (`workbench-owner`, `workbench-collaborator`, `workbench-viewer`), and the S28/S29
+ * ValidatingAdmissionPolicy + Binding pairs. Separate from `uiAggregatorObjects()` until the setup
+ * installer wires them in, keeping the setup consent snapshot consistent.
+ *
+ * @param {{ namespace?: string }} [options]
+ */
+export function workbenchAccessObjects({ namespace = 'dev-system' } = {}) {
+  const labels = { app: UI_AGG_NAME };
+  const rbac = 'rbac.authorization.k8s.io';
+
+  return {
+    workbenchUserRole: {
+      apiVersion: `${ rbac }/v1`,
+      kind:       'ClusterRole',
+      metadata:   { name: WORKBENCH_USER, labels },
+      rules:      [
+        { apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_WORKSPACES }/${ UI_AGG_SCALE }`], verbs: ['get', 'patch', 'update'] },
+        { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_WORKSPACES, UI_AGG_STATUSES], verbs: ['get', 'list'] },
+        { apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_DEVAPIS }/${ UI_AGG_PROXY }`], verbs: ['get', 'create', 'update', 'patch', 'delete'] },
+        { apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_CLOUD_CREDENTIALS }/${ UI_AGG_PROPAGATE }`], verbs: ['patch'] },
+        { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_RANCHER_CREDENTIALS], verbs: ['create'] },
+        { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_INSTALLATIONS], verbs: ['delete'] },
+        { apiGroups: [UI_AGG_GROUP], resources: [UI_AGG_INSTALLATION_VALUES], verbs: ['update'] },
+        { apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_STREAMS }/${ UI_AGG_PROXY }`], verbs: ['get'] },
+      ],
+    },
+    workbenchViewerRoleTemplate: {
+      apiVersion:        'management.cattle.io/v3',
+      kind:              'RoleTemplate',
+      metadata:          { name: WORKBENCH_VIEWER_ROLE, labels },
+      displayName:       'Workbench viewer',
+      description:       'Sees the owner\'s workspaces and reads their conversations.',
+      context:           'project',
+      builtin:           false,
+      external:          false,
+      hidden:            false,
+      locked:            false,
+      administrative:    false,
+      roleTemplateNames: [],
+      rules:             [
+        { apiGroups: [''], resources: ['pods', 'pods/log', 'services', 'configmaps', 'events'], verbs: ['get', 'list', 'watch'] },
+        { apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list', 'watch'] },
+      ],
+    },
+    workbenchCollaboratorRoleTemplate: {
+      apiVersion:        'management.cattle.io/v3',
+      kind:              'RoleTemplate',
+      metadata:          { name: WORKBENCH_COLLABORATOR_ROLE, labels },
+      displayName:       'Workbench collaborator',
+      description:       'Works in the owner\'s workspaces as themselves, and can change the code the owner\'s commands run, so can act with the owner\'s GitHub and Rancher access through it.',
+      context:           'project',
+      builtin:           false,
+      external:          false,
+      hidden:            false,
+      locked:            false,
+      administrative:    false,
+      roleTemplateNames: [],
+      rules:             [
+        { apiGroups: [''], resources: ['pods', 'pods/log', 'services', 'configmaps', 'events'], verbs: ['get', 'list', 'watch'] },
+        { apiGroups: [''], resources: ['pods/exec'], verbs: ['create', 'get'] },
+        { apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list', 'watch'] },
+        { apiGroups: ['apps'], resources: ['deployments/scale'], verbs: ['get', 'update', 'patch'] },
+      ],
+    },
+    workbenchOwnerRoleTemplate: {
+      apiVersion:        'management.cattle.io/v3',
+      kind:              'RoleTemplate',
+      metadata:          { name: WORKBENCH_OWNER_ROLE, labels },
+      displayName:       'Workbench owner',
+      description:       'The person this project belongs to. Not for anyone else.',
+      context:           'project',
+      builtin:           false,
+      external:          false,
+      hidden:            false,
+      locked:            false,
+      administrative:    false,
+      roleTemplateNames: [],
+      rules:             [
+        { apiGroups: [''], resources: ['pods', 'pods/log', 'services', 'configmaps', 'events'], verbs: ['get', 'list', 'watch'] },
+        { apiGroups: [''], resources: ['pods/exec'], verbs: ['create', 'get'] },
+        { apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list', 'watch'] },
+        { apiGroups: ['apps'], resources: ['deployments/scale'], verbs: ['get', 'update', 'patch'] },
+      ],
+    },
+    workbenchRolesPolicy: {
+      apiVersion: 'admissionregistration.k8s.io/v1',
+      kind:       'ValidatingAdmissionPolicy',
+      metadata:   { name: WORKBENCH_ROLES_POLICY, labels },
+      spec:       {
+        failurePolicy:    'Fail',
+        paramKind:        { apiVersion: 'v1', kind: 'ConfigMap' },
+        matchConstraints: {
+          resourceRules: [{
+            apiGroups:   ['management.cattle.io'],
+            apiVersions: ['v3'],
+            operations:  ['CREATE', 'UPDATE'],
+            resources:   ['projectroletemplatebindings'],
+          }],
+        },
+        validations: [{
+          expression: [
+            "!(has(params.data) && ('project.' + object.projectName) in params.data)",
+            "object.roleTemplateName in ['workbench-viewer', 'workbench-collaborator']",
+            "(has(object.userName) && object.userName == params.data['project.' + object.projectName] && object.roleTemplateName in ['project-owner', 'workbench-owner'])",
+          ].join(' || '),
+          message: WORKBENCH_ROLES_REFUSAL,
+        }],
+      },
+    },
+    workbenchRolesBinding: {
+      apiVersion: 'admissionregistration.k8s.io/v1',
+      kind:       'ValidatingAdmissionPolicyBinding',
+      metadata:   { name: WORKBENCH_ROLES_POLICY, labels },
+      spec:       {
+        policyName:        WORKBENCH_ROLES_POLICY,
+        validationActions: ['Deny'],
+        paramRef:          { name: WORKBENCH_ADMISSION_CM, namespace, parameterNotFoundAction: 'Allow' },
+      },
+    },
+    workbenchNamespacesPolicy: {
+      apiVersion: 'admissionregistration.k8s.io/v1',
+      kind:       'ValidatingAdmissionPolicy',
+      metadata:   { name: WORKBENCH_NAMESPACES_POLICY, labels },
+      spec:       {
+        failurePolicy:    'Fail',
+        paramKind:        { apiVersion: 'v1', kind: 'ConfigMap' },
+        matchConstraints: {
+          resourceRules: [{
+            apiGroups:   [''],
+            apiVersions: ['v1'],
+            operations:  ['CREATE', 'UPDATE'],
+            resources:   ['namespaces'],
+          }],
+        },
+        validations: [{
+          expression: [
+            "!(object.metadata.name.startsWith('dev-') || (has(object.metadata.labels) && object.metadata.labels.exists(k, k.startsWith('dev.rancher.io/'))) || (has(object.metadata.annotations) && object.metadata.annotations.exists(k, k.startsWith('dev.rancher.io/'))))",
+            "request.userInfo.username in ['system:serviceaccount:dev-system:dev-api', 'system:serviceaccount:cattle-fleet-system:fleet-agent', 'system:serviceaccount:cattle-fleet-local-system:fleet-agent']",
+            "'system:masters' in request.userInfo.groups",
+            "(has(params.data) && ('admin.' + request.userInfo.username) in params.data)",
+          ].join(' || '),
+          message: WORKBENCH_NAMESPACES_REFUSAL,
+        }],
+      },
+    },
+    workbenchNamespacesBinding: {
+      apiVersion: 'admissionregistration.k8s.io/v1',
+      kind:       'ValidatingAdmissionPolicyBinding',
+      metadata:   { name: WORKBENCH_NAMESPACES_POLICY, labels },
+      spec:       {
+        policyName:        WORKBENCH_NAMESPACES_POLICY,
+        validationActions: ['Deny'],
+        paramRef:          { name: WORKBENCH_ADMISSION_CM, namespace, parameterNotFoundAction: 'Allow' },
+      },
+    },
+  };
+}
+
+/** Installer hook: the three Workbench project RoleTemplates to ensure on local (P5.1, S28, N1.1). */
+export function uiAggregatorRoleTemplates(objects = workbenchAccessObjects()) {
+  return [
+    { type: 'management.cattle.io.roletemplates', owned: 'roleTemplate', body: objects.workbenchViewerRoleTemplate },
+    { type: 'management.cattle.io.roletemplates', owned: 'roleTemplate', body: objects.workbenchCollaboratorRoleTemplate },
+    { type: 'management.cattle.io.roletemplates', owned: 'roleTemplate', body: objects.workbenchOwnerRoleTemplate },
+  ];
+}
+
+/** Installer hook: the S28 and S29 ValidatingAdmissionPolicy and Binding objects to ensure on local (P5.1). */
+export function uiAggregatorAdmissionPolicies(objects = workbenchAccessObjects()) {
+  return [
+    { type: 'admissionregistration.k8s.io.validatingadmissionpolicies', owned: 'admissionPolicy', body: objects.workbenchRolesPolicy },
+    { type: 'admissionregistration.k8s.io.validatingadmissionpolicybindings', owned: 'admissionBinding', body: objects.workbenchRolesBinding },
+    { type: 'admissionregistration.k8s.io.validatingadmissionpolicies', owned: 'admissionPolicy', body: objects.workbenchNamespacesPolicy },
+    { type: 'admissionregistration.k8s.io.validatingadmissionpolicybindings', owned: 'admissionBinding', body: objects.workbenchNamespacesBinding },
+  ];
 }

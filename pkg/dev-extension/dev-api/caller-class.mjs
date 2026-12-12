@@ -53,6 +53,7 @@
 // `CALLER_CLASS_`. Every read of the apiserver is handed in.
 import { secretStoreOwnerName } from '../secret-stores.mjs';
 import { personIdCanonical, personIdValid, PERSON_ID_NAMESPACE_PREFIX } from '../person-id.mjs';
+import { admissionConfigNamespaceProvenance } from './admission-config.mjs';
 
 /** How long a pod that placed (agent or workspace) is believed by its address. */
 export const CALLER_CLASS_PLACED_MS = 15_000;
@@ -68,6 +69,70 @@ export const CALLER_CLASS_DEFAULTS_ATTRS = { verb: 'update', group: 'dev.rancher
 export const CALLER_CLASS_HELD_MAX = 512;
 /** Every class there is, in the order /system/calls counts them. */
 export const CALLER_CLASS_NAMES = ['person', 'agent', 'workspace', 'service', 'unproven'];
+/** Shared HMAC Secret name in dev-system for downstream dev-api caller proofs (P5.6, S1 downstream). */
+export const CALLER_CLASS_DOWNSTREAM_SECRET = 'dev-downstream-proof';
+/** Prefix for downstream dev-api caller proofs (`d1.<payload>.<sig>`). */
+export const CALLER_CLASS_DOWNSTREAM_PREFIX = 'd1';
+const CALLER_CLASS_DOWNSTREAM_SHAPE = /^d1\.([A-Za-z0-9_-]{1,1600})\.([A-Za-z0-9_-]{43})$/;
+
+/** Mint a signed downstream caller proof (`d1.<payload>.<sig>`) using the shared cluster HMAC key (P5.6). */
+export function callerClassDownstreamMint({
+  crypto, keys, actor = 'dev-api', cluster = '', at = Date.now(), ttlMs = 60_000,
+}) {
+  if (!crypto || !keys?.current) {
+    throw Object.assign(new Error('No downstream proof key is available.'), { status: 503 });
+  }
+  const claims = {
+    a: String(actor || 'dev-api'),
+    ...(cluster ? { c: String(cluster) } : {}),
+    x: Number(at) + Number(ttlMs),
+  };
+  const head = `${ CALLER_CLASS_DOWNSTREAM_PREFIX }.${ Buffer.from(JSON.stringify(claims), 'utf8').toString('base64url') }`;
+  const sig = crypto.createHmac('sha256', keys.current).update(head).digest('base64url');
+
+  return `${ head }.${ sig }`;
+}
+
+/** Verify a signed downstream caller proof (`d1.<payload>.<sig>`) against `dev-downstream-proof` keys (P5.6). */
+export function callerClassDownstreamVerify({
+  crypto, keys, proof, cluster = '', at = Date.now(),
+}) {
+  const m = CALLER_CLASS_DOWNSTREAM_SHAPE.exec(String(proof || '').trim());
+
+  if (!m) {
+    throw Object.assign(new Error('Not a downstream caller proof.'), { status: 401 });
+  }
+  if (!crypto || !keys?.current) {
+    throw Object.assign(new Error('No downstream proof key is loaded.'), { status: 503 });
+  }
+  const head = `${ CALLER_CLASS_DOWNSTREAM_PREFIX }.${ m[1] }`;
+  const given = Buffer.from(m[2], 'base64url');
+  const ok = [keys.current, keys.previous].filter(Boolean).some((key) => {
+    const want = Buffer.from(crypto.createHmac('sha256', key).update(head).digest('base64url'), 'base64url');
+
+    return want.length === given.length && crypto.timingSafeEqual(want, given);
+  });
+
+  if (!ok) {
+    throw Object.assign(new Error('Downstream proof signature does not match.'), { status: 401 });
+  }
+  let claims = null;
+
+  try {
+    claims = JSON.parse(Buffer.from(m[1], 'base64url').toString('utf8'));
+  } catch { /* handled below */ }
+  if (!claims || typeof claims !== 'object' || !claims.a || !Number.isFinite(claims.x)) {
+    throw Object.assign(new Error('Downstream proof claims are invalid.'), { status: 401 });
+  }
+  if (claims.x <= at) {
+    throw Object.assign(new Error('Downstream proof has expired.'), { status: 401 });
+  }
+  if (cluster && claims.c && claims.c !== cluster) {
+    throw Object.assign(new Error('Downstream proof is for another cluster.'), { status: 401 });
+  }
+
+  return claims;
+}
 
 /**
  * The owner names a person acts as. The canonical one, `local---<user id>` (I2), comes first: it is the name every
@@ -113,7 +178,7 @@ function callerClassLive(pod) {
  * named for the namespace (null when there is none), `tool` whether the namespace is a tool's.
  */
 export function callerClassPlace(pods, {
-  instance = null, tool = false, agentNamespace = 'dev-agents', agentApp = 'agent', previewApp = 'dashboard-preview',
+  instance = null, tool = false, namespaceObj = null, clusterId = '', agentNamespace = 'dev-agents', agentApp = 'agent', previewApp = 'dashboard-preview',
 } = {}) {
   const live = (pods || []).filter(callerClassLive);
   const pod = live[0];
@@ -150,6 +215,16 @@ export function callerClassPlace(pods, {
 
   if (placedIn && placedIn !== namespace) {
     return unproven(`the Installation ${ workspace } is for ${ placedIn }`);
+  }
+  if (clusterId && Array.isArray(instance.spec?.targets) && instance.spec.targets.length > 0) {
+    const hits = instance.spec.targets.some((t) => t?.clusterName === clusterId || t?.clusterId === clusterId);
+
+    if (!hits) {
+      return unproven(`the Installation ${ workspace } does not target cluster ${ clusterId }`);
+    }
+  }
+  if (namespaceObj && !admissionConfigNamespaceProvenance(namespaceObj, workspace)) {
+    return unproven(`${ namespace } lacks Workbench provenance`);
   }
 
   return {
@@ -194,8 +269,8 @@ function callerClassPersonPod(pod, userId, { agentApp, seen, unproven }) {
  * while the aggregator's group is not known).
  */
 export function callerClassFor({
-  pods, instance, tool = () => false, gone = () => undefined, peer = async() => false, users = async() => null, review, agentPerson = async() => null,
-  finish = async() => '', verify = null, workbench = async() => null,
+  pods, instance, tool = () => false, namespaceObj = null, clusterId = '', gone = () => undefined, peer = async() => false, users = async() => null, review, agentPerson = async() => null,
+  finish = async() => '', verify = null, verifyDownstream = null, workbench = async() => null,
   agentNamespace = 'dev-agents', agentApp = 'agent', previewApp = 'dashboard-preview', now = () => Date.now(),
 }) {
   const placed = new Map();
@@ -241,8 +316,9 @@ export function callerClassFor({
     const namespace = String(first?.metadata?.namespace || '');
     const workspace = namespace === agentNamespace || namespace.startsWith(PERSON_ID_NAMESPACE_PREFIX) ? '' : /^dev-(.+)$/.exec(namespace)?.[1] || '';
     const named = workspace ? await Promise.resolve(instance(workspace)).catch(() => null) : null;
+    const nsObj = workspace && namespaceObj ? await Promise.resolve(namespaceObj(namespace)).catch(() => null) : null;
     const placement = callerClassPlace(found, {
-      instance: named || null, tool: !!(namespace && tool(namespace)), agentNamespace, agentApp, previewApp,
+      instance: named || null, tool: !!(namespace && tool(namespace)), namespaceObj: nsObj, clusterId, agentNamespace, agentApp, previewApp,
     });
 
     placement.watched = !!first?.metadata?.labels?.['dev.rancher.io/workspace'];
@@ -533,6 +609,25 @@ export function callerClassFor({
       return {
         class: 'service', why: 'a dev-api pod', names: [], admin: true, namespace: '', ip,
       };
+    }
+    const rawProof = String(proof || '').trim();
+
+    if (verifyDownstream && rawProof.startsWith(`${ CALLER_CLASS_DOWNSTREAM_PREFIX }.`)) {
+      try {
+        const claims = await verifyDownstream({ proof: rawProof });
+
+        counts.proofs += 1;
+
+        return {
+          class: 'service', why: 'downstream proof', actor: String(claims?.a || 'dev-api'), names: [], admin: true, namespace: '', ip, forwarded,
+        };
+      } catch (e) {
+        counts.proofsRefused += 1;
+
+        return {
+          class: 'unproven', why: `downstream proof refused: ${ String(e?.message || e).slice(0, 120) }`, names: [], admin: false, namespace: '', ip, forwarded,
+        };
+      }
     }
     const placement = await place(ip);
 

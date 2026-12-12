@@ -113,11 +113,6 @@ export function credIsGithub(fields) {
   return fields.protocol === 'https' && String(fields.host || '').toLowerCase() === CRED_HOST;
 }
 
-/** Whether an Installation runs on this cluster: no target, or only `local`. A downstream one keeps git's old answer (decision 11). */
-function credLocal(found) {
-  return (found?.spec?.targets || []).every((target) => !target?.clusterName || target.clusterName === 'local');
-}
-
 /**
  * @param {object} deps
  * @param {(workspace: string) => Promise<object|null>} deps.installation the workspace's Installation, null when there is none
@@ -186,7 +181,7 @@ export function credentialService({
       throw failure(403, `The Installation called ${ workspace } is for the namespace ${ namespace }, not dev-${ workspace }.`);
     }
     const label = String(found.metadata?.labels?.[CRED_OWNER_LABEL] || '').trim();
-    const where = { workspace, owner: CRED_OWNER_RE.test(label) ? label : '', local: credLocal(found) };
+    const where = { workspace, owner: CRED_OWNER_RE.test(label) ? label : '' };
 
     if (placed.size >= CRED_PLACED_MAX) {
       placed.delete(placed.keys().next().value);
@@ -260,9 +255,9 @@ export function credentialService({
     }
   }
 
-  /** Whether git, gh and whoami refuse a request with no proof: in `enforce`, for a workspace on this cluster. */
-  function githubRequired(where) {
-    return githubProof() === 'enforce' && where.local;
+  /** Whether git, gh and whoami refuse a request with no proof: in `enforce`, for every workspace (local and downstream). */
+  function githubRequired() {
+    return githubProof() === 'enforce';
   }
 
   /** Where a proof is asked, the owner is read again if it was read more than a few seconds ago. */
@@ -293,7 +288,7 @@ export function credentialService({
       }
       const where = await placeFor(workspace, headers, githubProof() === 'enforce');
 
-      const { actor } = actorOf(where, headers, 'git', githubRequired(where), pod);
+      const { actor } = actorOf(where, headers, 'git', githubRequired(), pod);
       const password = await tokenFor(actor);
       const username = await login(actor);
 
@@ -310,7 +305,7 @@ export function credentialService({
     try {
       const where = await placeFor(workspace, headers, githubProof() === 'enforce');
 
-      const { actor } = actorOf(where, headers, 'gh', githubRequired(where));
+      const { actor } = actorOf(where, headers, 'gh', githubRequired());
       const value = await tokenFor(actor);
 
       answered('gh', where, actor);
@@ -355,7 +350,7 @@ export function credentialService({
   async function whoami(workspace, { headers = {}, pod = '' } = {}) {
     try {
       const where = await placeFor(workspace, headers, githubProof() === 'enforce');
-      const { actor, claims } = actorOf(where, headers, 'whoami', githubRequired(where), pod);
+      const { actor, claims } = actorOf(where, headers, 'whoami', githubRequired(), pod);
       // Nobody's request (a workspace with no owner, and no proof): no store is read for it.
       const value = actor ? String(await token(actor) || '') : '';
 
