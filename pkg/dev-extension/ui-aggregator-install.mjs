@@ -83,6 +83,9 @@ import { uiAggGroupEnv } from './ui-aggregator-group.mjs';
 /** The RoleBinding in kube-system that lets the process read the front proxy's settings. */
 export const UI_AGG_AUTH_READER = 'ui-aggregator-api-auth-reader';
 
+/** The ClusterRole an administrator may bind to let a non-admin edit cluster defaults (P4.6, F40.4-F40.5). Bound to no one by default. */
+export const WORKBENCH_DEFAULTS_EDITOR = 'workbench-defaults-editor';
+
 /**
  * Where the APIService sorts among groups. Rancher's own `ext.cattle.io` and metrics-server use 100;
  * only the order of groups that serve the same resource names depends on it, and nothing else serves
@@ -189,6 +192,12 @@ export function uiAggregatorObjects({ namespace }) {
       kind:       'ClusterRole',
       metadata:   { name: UI_AGG_STREAMERS, labels },
       rules: [{ apiGroups: [UI_AGG_GROUP], resources: [`${ UI_AGG_STREAMS }/${ UI_AGG_PROXY }`], verbs: ['get'] }],
+    },
+    defaultsEditorRole: {
+      apiVersion: `${ rbac }/v1`,
+      kind:       'ClusterRole',
+      metadata:   { name: WORKBENCH_DEFAULTS_EDITOR, labels },
+      rules:      [{ apiGroups: ['dev.rancher.io'], resources: ['defaults'], verbs: ['update'] }],
     },
     deployment: {
       apiVersion: 'apps/v1',

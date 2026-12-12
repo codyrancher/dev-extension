@@ -31,11 +31,43 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { personStoreData, personStoreValue } from './person-store.mjs';
+import { personStoreData, personStoreMe, personStoreValue } from './person-store.mjs';
 
 const REGION = process.env.AWS_REGION || 'us-west-2';
 /** How this script recognises its own instances, and nothing else's. */
 const TAG = 'dev.rancher.io/rancher';
+/** Owner tag stamped on EC2 Rancher instances and records (multi-user phase 4, F24.1). */
+export const OWNER_TAG = 'dev.rancher.io/owner';
+
+/** Build the EC2 TagSpecification entries for a new instance, stamping dev.rancher.io/owner when known. */
+export function buildCreateTags(name, owner = '') {
+  const tags = {
+    'TagSpecification.1.ResourceType': 'instance',
+    'TagSpecification.1.Tag.1.Key':    'Name',
+    'TagSpecification.1.Tag.1.Value':  name,
+    'TagSpecification.1.Tag.2.Key':    TAG,
+    'TagSpecification.1.Tag.2.Value':  name,
+  };
+
+  if (owner) {
+    tags['TagSpecification.1.Tag.3.Key'] = OWNER_TAG;
+    tags['TagSpecification.1.Tag.3.Value'] = owner;
+  }
+
+  return tags;
+}
+
+/** Where this person's EC2 Rancher record and bootstrap password Secret live. */
+export function recordTarget(me) {
+  const id = String(me?.userId || '');
+  const valid = /^[a-z0-9]([a-z0-9-]{0,55}[a-z0-9])?$/.test(id);
+
+  if (valid && me?.adopted === false) {
+    return { namespace: `dev-u-${ id }`, configMap: 'rancher-ec2' };
+  }
+
+  return { namespace: 'dev-system', configMap: 'dev-rancher-ec2' };
+}
 
 /**
  * The credential, read from the one place it already lives.
@@ -44,12 +76,18 @@ const TAG = 'dev.rancher.io/rancher';
  * Read through kubectl with this pod's own ServiceAccount rather than copied anywhere: there is
  * no second store to rotate, and nothing here ever prints it.
  */
-function credential(name) {
+function credential(name, creatorId = '') {
   const clean = String(name || '').replace(/^cattle-global-data:/, '').trim();
   const raw = execFileSync('kubectl', [
     'get', 'secret', '-n', 'cattle-global-data', clean, '-o', 'json',
   ], { encoding: 'utf8' });
-  const data = JSON.parse(raw).data || {};
+  const parsed = JSON.parse(raw);
+  const secretCreator = (parsed.metadata?.annotations || {})['field.cattle.io/creatorId'] || '';
+
+  if (creatorId && secretCreator && secretCreator !== creatorId) {
+    throw new Error(`${ name } belongs to another user`);
+  }
+  const data = parsed.data || {};
   const get = (key) => Buffer.from(data[`amazonec2credentialConfig-${ key }`] || '', 'base64').toString('utf8').trim();
   const id = get('accessKey');
   const secret = get('secretKey');
@@ -403,11 +441,7 @@ async function create(cred, name, opts) {
     // GiB, and etcd inside this container is what everything else waits behind.
     'BlockDeviceMapping.1.Ebs.VolumeType':         'gp3',
     'BlockDeviceMapping.1.Ebs.DeleteOnTermination': 'true',
-    'TagSpecification.1.ResourceType':             'instance',
-    'TagSpecification.1.Tag.1.Key':                'Name',
-    'TagSpecification.1.Tag.1.Value':              name,
-    'TagSpecification.1.Tag.2.Key':                TAG,
-    'TagSpecification.1.Tag.2.Value':              name,
+    ...buildCreateTags(name, opts.owner),
   };
 
   if (sg) {
@@ -447,7 +481,7 @@ async function create(cred, name, opts) {
 
   // Kept in a Secret, not the ConfigMap the dashboard reads: `configure` needs it minutes
   // later, and asking somebody to copy a password out of a log is how it ends up in one.
-  savePassword(name, password);
+  savePassword(name, password, opts.target?.namespace);
 
   console.log(JSON.stringify({
     name, instanceId: id, ami, password, state: 'pending',
@@ -483,6 +517,7 @@ async function list(cred) {
 
     return {
       name:  tags.map((t) => (one(t, 'key') === TAG ? one(t, 'value') : '')).find(Boolean) || '',
+      owner: tags.map((t) => (one(t, 'key') === OWNER_TAG ? one(t, 'value') : '')).find(Boolean) || '',
       id:    m[1],
       state: one(one(block, 'instanceState'), 'name'),
       ip:    one(block, 'ipAddress'),
@@ -585,38 +620,43 @@ async function answering(ip) {
   }
 }
 
-async function record(cred) {
+async function record(cred, { owner = '', target = { namespace: 'dev-system', configMap: 'dev-rancher-ec2' } } = {}) {
   const instances = await list(cred);
+  const owned = owner ? instances.filter((i) => !i.owner || i.owner === owner) : instances;
   const health = Object.fromEntries(await Promise.all(
-    instances.filter((i) => i.ip).map(async(i) => [i.id, await answering(i.ip)]),
+    owned.filter((i) => i.ip).map(async(i) => [i.id, await answering(i.ip)]),
   ));
   const doc = JSON.stringify({
     at: new Date().toISOString(),
-    instances: instances.filter((i) => i.name).map((i) => ({
+    instances: owned.filter((i) => i.name).map((i) => ({
       up: !!health[i.id],
       // The sslip name, not the bare address: that is the name the Let's Encrypt certificate
       // is issued for, so it is the only one a browser opens without a warning.
-      name: i.name, instanceId: i.id, state: i.state, ip: i.ip, url: i.ip ? `https://${ hostFor(i.ip) }` : '',
+      name: i.name, owner: i.owner || owner, instanceId: i.id, state: i.state, ip: i.ip, url: i.ip ? `https://${ hostFor(i.ip) }` : '',
     })),
   });
 
   // Rendered once and applied through a pipe, so it is a create-or-update rather than a create
   // that fails the second time.
   const yaml = execFileSync('kubectl', [
-    'create', 'configmap', 'dev-rancher-ec2', '-n', 'dev-system',
+    'create', 'configmap', target.configMap, '-n', target.namespace,
     `--from-literal=instances.json=${ doc }`, '--dry-run=client', '-o', 'yaml',
   ], { encoding: 'utf8' });
 
   // The LABELLED output is what gets applied. Piping `yaml` here instead was a label that was
   // computed, printed to nowhere and dropped - the ConfigMap landed unlabelled and nothing
   // selecting on the label could find it.
-  const labelled = execFileSync('kubectl', [
-    'label', '--local', '-f', '-', 'dev.rancher.io/kind=rancher-ec2', '--dry-run=client', '-o', 'yaml',
-  ], { encoding: 'utf8', input: yaml });
+  const labelArgs = ['label', '--local', '-f', '-', 'dev.rancher.io/kind=rancher-ec2'];
+
+  if (owner) {
+    labelArgs.push(`${ OWNER_TAG }=${ owner }`);
+  }
+  labelArgs.push('--dry-run=client', '-o', 'yaml');
+  const labelled = execFileSync('kubectl', labelArgs, { encoding: 'utf8', input: yaml });
 
   execFileSync('kubectl', ['apply', '-f', '-'], { encoding: 'utf8', input: labelled });
 
-  return instances;
+  return owned;
 }
 
 // ── Making it a Rancher somebody can actually use ──────────────────────────────────────────
@@ -779,7 +819,7 @@ async function configure(cred, name, opts) {
   }
   const host = hostFor(found.ip);
   const url = `https://${ found.ip }`;
-  const password = opts.password || readPassword(name);
+  const password = opts.password || readPassword(name, opts.target?.namespace);
 
   if (!password) {
     throw new Error(`no bootstrap password for ${ name }; pass RANCHER_EC2_PASSWORD`);
@@ -865,14 +905,16 @@ async function configure(cred, name, opts) {
    * from, and copying the object the working path already copies is one fewer shape to get
    * wrong.
    */
-  for (const cc of propagatedCredentials()) {
+  const creds = propagatedCredentials();
+
+  for (const cc of creds) {
     await api(url, token, '/v1/secrets', 'POST', {
       type:       'Opaque',
       metadata:   { name: cc.name, namespace: 'cattle-global-data', annotations: cc.annotations },
       data:       cc.data,
     }).catch(() => undefined); // already there on a second run
   }
-  const copied = propagatedCredentials().length;
+  const copied = creds.length;
 
   done.push(copied ? `${ copied } cloud credential(s) copied` : 'no cloud credentials marked to propagate');
 
@@ -889,49 +931,74 @@ async function configure(cred, name, opts) {
  * annotations Kubernetes and Helm add are dropped; `field.cattle.io/name` is kept, because
  * without it the credential shows in Rancher's list with no name.
  */
-function propagatedCredentials() {
-  try {
-    const raw = execFileSync('kubectl', [
-      'get', 'secrets', '-n', 'cattle-global-data',
-      '-l', 'dev.rancher.io/propagate-to-instances', '-o', 'json',
-    ], { encoding: 'utf8' });
-    let items = JSON.parse(raw).items || [];
+/**
+ * Filter cattle-global-data Secrets to those marked to propagate AND created by `creatorId` (F24.2, F35.1-F35.2).
+ * Fails closed: an empty `creatorId` returns no credentials.
+ */
+export function filterPropagatedCredentials(items, creatorId) {
+  const want = String(creatorId || '').trim();
 
-    // The marker is an annotation on these, not a label, so the selector above matches nothing
-    // and everything has to be read and filtered. Kept as a selector too in case they are ever
-    // labelled: a narrower server-side read is better when it works.
-    if (!items.length) {
-      items = (JSON.parse(execFileSync('kubectl', [
-        'get', 'secrets', '-n', 'cattle-global-data', '-o', 'json',
-      ], { encoding: 'utf8' })).items || [])
-        .filter((x) => (x.metadata?.annotations || {})['dev.rancher.io/propagate-to-instances'] === 'true');
-    }
+  if (!want || !Array.isArray(items)) {
+    return [];
+  }
 
-    return items.map((x) => ({
+  return items
+    .filter((x) => {
+      const ann = x?.metadata?.annotations || {};
+
+      return ann['dev.rancher.io/propagate-to-instances'] === 'true' && ann['field.cattle.io/creatorId'] === want;
+    })
+    .map((x) => ({
       name:        x.metadata.name,
       data:        x.data || {},
       annotations: Object.fromEntries(Object.entries(x.metadata.annotations || {})
         .filter(([k]) => k.startsWith('field.cattle.io/'))),
     }));
+}
+
+export function propagatedCredentials({ creatorId = String(personStoreMe()?.userId || ''), items } = {}) {
+  if (items) {
+    return filterPropagatedCredentials(items, creatorId);
+  }
+  if (!String(creatorId || '').trim()) {
+    return [];
+  }
+  try {
+    const raw = execFileSync('kubectl', [
+      'get', 'secrets', '-n', 'cattle-global-data',
+      '-l', 'dev.rancher.io/propagate-to-instances', '-o', 'json',
+    ], { encoding: 'utf8' });
+    let listItems = JSON.parse(raw).items || [];
+
+    // The marker is an annotation on these, not a label, so the selector above matches nothing
+    // and everything has to be read and filtered. Kept as a selector too in case they are ever
+    // labelled: a narrower server-side read is better when it works.
+    if (!listItems.length) {
+      listItems = JSON.parse(execFileSync('kubectl', [
+        'get', 'secrets', '-n', 'cattle-global-data', '-o', 'json',
+      ], { encoding: 'utf8' })).items || [];
+    }
+
+    return filterPropagatedCredentials(listItems, creatorId);
   } catch {
     return [];
   }
 }
 
 /** The bootstrap password, kept where only an admin can read it - never in the ConfigMap. */
-function savePassword(name, password) {
+function savePassword(name, password, namespace = 'dev-system') {
   const yaml = execFileSync('kubectl', [
-    'create', 'secret', 'generic', `dev-rancher-ec2-${ name }`, '-n', 'dev-system',
+    'create', 'secret', 'generic', `dev-rancher-ec2-${ name }`, '-n', namespace,
     `--from-literal=password=${ password }`, '--dry-run=client', '-o', 'yaml',
   ], { encoding: 'utf8' });
 
   execFileSync('kubectl', ['apply', '-f', '-'], { encoding: 'utf8', input: yaml });
 }
 
-function readPassword(name) {
+function readPassword(name, namespace = 'dev-system') {
   try {
     const b64 = execFileSync('kubectl', [
-      'get', 'secret', '-n', 'dev-system', `dev-rancher-ec2-${ name }`, '-o', 'jsonpath={.data.password}',
+      'get', 'secret', '-n', namespace, `dev-rancher-ec2-${ name }`, '-o', 'jsonpath={.data.password}',
     ], { encoding: 'utf8' }).trim();
 
     return b64 ? Buffer.from(b64, 'base64').toString('utf8') : '';
@@ -973,8 +1040,12 @@ export function savedAwsNetwork() {
 
 async function main() {
   const [verb, name] = process.argv.slice(2);
+  const me = personStoreMe();
   const awsNet = savedAwsNetwork();
   const opts = {
+    owner:         String(me?.owner || ''),
+    userId:        String(me?.userId || ''),
+    target:        recordTarget(me),
     credential:    process.env.RANCHER_EC2_CREDENTIAL || String(awsNet.credential || ''),
     region:        process.env.AWS_REGION || String(awsNet.region || ''),
     vpcId:         process.env.RANCHER_EC2_VPC || String(awsNet.vpc || ''),
@@ -992,9 +1063,9 @@ async function main() {
   };
 
   if (!opts.credential) {
-    throw new Error('RANCHER_EC2_CREDENTIAL must name a cattle-global-data secret (a cc-xxxxx)');
+    throw new Error('RANCHER_EC2_CREDENTIAL must name a cattle-global-data secret (a cc-xxxxx), or save your AWS network in Settings');
   }
-  const cred = credential(opts.credential);
+  const cred = credential(opts.credential, opts.userId);
 
   if (opts.region) {
     cred.region = opts.region;
@@ -1013,7 +1084,7 @@ async function main() {
       await checkImage(process.env.RANCHER_EC2_REGISTRY, opts.image);
     }
     await create(cred, name, opts);
-    await record(cred).catch(() => undefined);
+    await record(cred, opts).catch(() => undefined);
   } else if (verb === 'orphans') {
     const rows = await orphans(cred);
 
@@ -1029,7 +1100,7 @@ async function main() {
   } else if (verb === 'sync') {
     // What boot.sh runs on a timer: the account is the truth, this copies it where the
     // dashboard can see it.
-    console.log(JSON.stringify(await record(cred), null, 1));
+    console.log(JSON.stringify(await record(cred, opts), null, 1));
   } else if (verb === 'list') {
     console.log(JSON.stringify(await list(cred), null, 1));
   } else if (verb === 'delete') {
@@ -1037,7 +1108,7 @@ async function main() {
       throw new Error('delete needs a name');
     }
     await remove(cred, name);
-    await record(cred).catch(() => undefined);
+    await record(cred, opts).catch(() => undefined);
   } else {
     console.error('usage: rancher-ec2.mjs create <name> | configure <name> | list | orphans | sync | delete <name>');
     process.exit(2);

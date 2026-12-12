@@ -2316,6 +2316,7 @@ const SECRET_KIND_LABEL = 'dev.rancher.io/kind';
 const SECRET_OWNER_LABEL = 'dev.rancher.io/owner';
 
 let secretOwner = '';
+let currentUserIdCache = '';
 /**
  * The name the page gave the person before multi-user phase 2, when it differs from `secretOwner`: their first
  * principal's, `github-user---<n>` for someone who signed in with GitHub. Their store and preferences can still be
@@ -2352,6 +2353,7 @@ export async function currentOwner(): Promise<string> {
     const user = me?.data?.[0];
     const first = user?.principalIds?.[0] ? sanitiseOwner(user.principalIds[0]) : '';
 
+    currentUserIdCache = String(user?.id || '');
     secretOwner = user?.id ? sanitiseOwner(`local://${ user.id }`) : '';
     legacyOwner = first !== secretOwner ? first : '';
 
@@ -2361,6 +2363,15 @@ export async function currentOwner(): Promise<string> {
   });
 
   return secretOwnerReading;
+}
+
+/** The logged-in Rancher user's id (`u-...` / `user-...`), cached alongside currentOwner(). */
+export async function currentUserId(): Promise<string> {
+  if (!currentUserIdCache) {
+    await currentOwner();
+  }
+
+  return currentUserIdCache;
 }
 
 /** Which of a person's documents personDocOwner has looked for, by `<kind>/<prefix>`, once per page. */
@@ -3807,6 +3818,8 @@ export async function ensureUiAggregatorApi(): Promise<void> {
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_KUBE_WRITERS, objects.kubeWritersRole, 'rules', base);
   // C5: who may open the page's streams through it, aggregated into edit and admin, as services/proxy is.
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_STREAMERS, objects.streamsRole, 'rules', base);
+  // P4.6: who may edit cluster defaults without full admin rights (F40.4-F40.5); bound to no one by default.
+  await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, objects.defaultsEditorRole.metadata.name, objects.defaultsEditorRole, 'rules', base);
   // Made marked as rolled onto the source this load holds (rollOntoSource): `ensure` only creates.
   Object.assign(objects.deployment.spec.template.metadata, { annotations: sourceAnnotations(base, namespace, UI_AGG_NAME) });
   await ensure('apps.deployments', namespace, UI_AGG_NAME, objects.deployment, base);
@@ -4434,13 +4447,20 @@ function credentialDriver(credential: Json): string {
  * Steve, data and all: other people's credentials, and the cluster's own secrets beside them.
  */
 async function cloudCredentials(): Promise<CloudCredential[]> {
-  const list = await devFetch('/v3/cloudcredentials?limit=-1').catch(() => null);
+  const [list, me] = await Promise.all([
+    devFetch('/v3/cloudcredentials?limit=-1').catch(() => null),
+    currentUserId().catch(() => ''),
+  ]);
 
-  // A Norman id is `<namespace>:<Secret name>`. Only cattle-global-data's: the propagate mark and the manifest address
-  // the Secret there, by name.
+  if (!me) {
+    return [];
+  }
+
+  // A Norman id is `<namespace>:<Secret name>`. Only cattle-global-data's and only the caller's own
+  // (field.cattle.io/creatorId === current user id, F35.1 / F24.2).
   return ((list?.data || []) as Json[])
     .map((credential) => ({ credential, at: String(credential?.id || '').split(':') }))
-    .filter(({ at: [namespace, name] }) => namespace === CLOUD_CRED_NS && !!name)
+    .filter(({ credential, at: [namespace, name] }) => namespace === CLOUD_CRED_NS && !!name && (credential?.annotations?.['field.cattle.io/creatorId'] || credential?.creatorId) === me)
     .map(({ credential, at: [, id] }) => ({
       id,
       name:      String(credential.name || id),

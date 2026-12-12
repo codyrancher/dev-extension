@@ -31,7 +31,7 @@ import { socketAskParams } from '../socket-ask.mjs';
 import { toolPasswordValues, toolPasswordOf, TOOL_PASSWORD_SECRET } from '../tool-password.mjs';
 import {
   devSettings, devSettingsFrom, devSettingsUse, devSettingsReader, devSettingsMissing, DEV_SETTINGS_HOLD_MS,
-  devSettingsSkills, devSettingsSkillsDefault, DEV_SETTINGS_PLUGIN,
+  devSettingsSkills, devSettingsSkillsDefault, DEV_SETTINGS_PLUGIN, DEV_SETTINGS_KEYS, DEV_SETTINGS_NAMESPACE, DEV_SETTINGS_MAP,
 } from '../dev-settings.mjs';
 import { newsOf } from './news.mjs';
 import {
@@ -149,7 +149,7 @@ import {
 import {
   personDefaultsFor, personDefaultsOwn, PERSON_DEFAULTS_MAP, PERSON_DEFAULTS_KEYS, PERSON_DEFAULTS_SKILLS,
 } from './person-defaults.mjs';
-import { layoutStoreFor } from './layout-store.mjs';
+import { layoutStoreFor, layoutStoreCheck, LAYOUT_STORE_CLUSTER, LAYOUT_STORE_KEY } from './layout-store.mjs';
 import {
   PERSON_RECORD_SELECTOR, PERSON_RECORD_KINDS, PERSON_RECORD_MOUNTS, personRecordParse, personRecordBody, personRecordActive, personRecordNamespaceTrusted,
   personRecordMounts, personEnsure,
@@ -160,6 +160,11 @@ import {
   personPodWaitingParse, personPodWaitingBody, personPodWaitingAdd, personPodWaitingDrop, personPodWaitingDue, personPodWaits,
   PERSON_POD_NAME, PERSON_POD_ANNOTATIONS, PERSON_POD_WAITING, PERSON_POD_KIND,
 } from './person-pod.mjs';
+import {
+  personBrowserAdopted, personBrowserNamespace, personBrowserPlace, personBrowserObjects, personBrowserState, personBrowserActions,
+  PERSON_BROWSER_NAME, PERSON_BROWSER_SERVICES_SRC,
+} from './person-browser.mjs';
+import { vpnAllowLoopFor, VPN_ALLOW_EVERY_MS } from './vpn-allow.mjs';
 import { objectOwnerFor } from './object-owner.mjs';
 import {
   privateWorkspaceBody, privateWorkspaceList, privateWorkspaceListPath, privateWorkspaceOwnsId, PRIVATE_WORKSPACE_HOOKS, PRIVATE_WORKSPACE_PREFIX,
@@ -1222,8 +1227,85 @@ async function personAgentStart(req, { restart = false } = {}) {
     throw failure(409, 'Agents run on the cluster Workbench is installed on, not this one.');
   }
   await personPodApply(person, { start: !restart, restart });
+  if (!restart) {
+    await personBrowserApply(person, { start: true }).catch((e) => console.error(`[dev-api] browser pod of ${ person.owner }: ${ e?.message || e }`));
+  }
 
   return personAgentAnswer(req);
+}
+
+/** A person's browser Deployment, pods, and FailedMount events, as personBrowserState reads them (P4.1). */
+async function personBrowserLook(namespace, name) {
+  const [deployment, pods, events] = await Promise.all([
+    personPodRead(`/apis/apps/v1/namespaces/${ namespace }/deployments/${ name }`),
+    k8s(`/api/v1/namespaces/${ namespace }/pods?labelSelector=app%3D${ name }`).catch(() => null),
+    k8s(`/api/v1/namespaces/${ namespace }/events?fieldSelector=${ encodeURIComponent('reason=FailedMount') }`).catch(() => null),
+  ]);
+
+  return { deployment, state: personBrowserState({ deployment, pods: pods?.items || [], events: events?.items || [] }) };
+}
+
+/** Bring a non-adopted person's browser pod to the desired state (`start` or `idle`). Never touches the adopted browser. */
+async function personBrowserApply(person, { start = false, idle = false } = {}) {
+  if (!personBrowserNamespace(person)) {
+    return [];
+  }
+  const [roots, src] = await Promise.all([
+    personPodRoots.get(),
+    start ? personPodRead(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ PERSON_BROWSER_SERVICES_SRC }`) : null,
+  ]);
+  const want = personBrowserObjects({
+    person, nodeRoot: roots.nodeRoot, services: src, apiserverSources: networkPolicySources.known(),
+  });
+
+  if (!want) {
+    return [];
+  }
+  const read = await Promise.all(want.objects.map((o) => (idle && o.key !== 'deployment' ? true : personPodRead(`${ o.collection }/${ o.name }`))));
+  const at = (key) => read[want.objects.findIndex((o) => o.key === key)];
+  const have = { exists: want.objects.filter((o, i) => read[i]).map((o) => o.key), deployment: at('deployment'), services: at('services') };
+  const actions = personBrowserActions({
+    person, want, have, start, idle, version: releaseCopyState.release,
+  });
+
+  for (const action of actions) {
+    await k8s(action.path, { method: action.method, body: JSON.stringify(action.body) }).catch((e) => {
+      if (!(action.method === 'POST' && e?.status === 409)) {
+        throw e;
+      }
+    });
+  }
+  if (actions.length) {
+    console.log(`[dev-api] browser pod of ${ person.owner }: ${ actions.map((a) => a.why).join('; ') }.`);
+  }
+
+  return actions;
+}
+
+/** GET /me/browser (P4.1): where the caller's own GitHub browser is served and its pod state. */
+async function personBrowserAnswer(req) {
+  const person = await personHere(req);
+  const place = personBrowserPlace(person);
+  const { state } = await personBrowserLook(place.namespace, place.service);
+
+  return {
+    pod: `${ place.namespace }/${ place.service }`, namespace: place.namespace, service: place.service, adopted: place.adopted, desktopUrl: place.desktopPath, ...state,
+  };
+}
+
+/** POST /me/browser/start (P4.1): start the caller's own browser pod on demand; adopted browser is untouched. */
+async function personBrowserStart(req) {
+  const person = await personHere(req);
+
+  if (personBrowserAdopted(person)) {
+    return personBrowserAnswer(req);
+  }
+  if (noAgentPod) {
+    throw failure(409, 'Browsers run on the cluster Workbench is installed on, not this one.');
+  }
+  await personBrowserApply(person, { start: true });
+
+  return personBrowserAnswer(req);
 }
 
 /**
@@ -1375,9 +1457,14 @@ const personPodTick = singleFlight(async() => {
         Date.parse(deployment.metadata?.annotations?.[PERSON_POD_ANNOTATIONS.since] || '') || 0);
 
       personPodSince.set(person.userId, since);
+      const idle = personPodIdle({ busy, streams: streams.open, since, now });
+
       await personPodApply(person, {
-        busy, state, idle: personPodIdle({ busy, streams: streams.open, since, now }), tend: true,
+        busy, state, idle, tend: true,
       });
+      if (idle) {
+        await personBrowserApply(person, { idle: true }).catch((e) => console.log(`[dev-api] browser pod of ${ person.owner }: ${ e?.message || e }`));
+      }
       await personPodWaitingStart(person, { live: deployment, state });
     } catch (e) {
       console.log(`[dev-api] agent pod of ${ person.owner }: ${ e?.message || e }`);
@@ -4781,6 +4868,20 @@ const OPENAPI = {
         responses:   { 200: { description: 'The pod, as GET /me/agent.' }, 409: { description: 'The adopted person\'s pod, which is never restarted for a workspace.' } },
       },
     },
+    '/me/browser': {
+      get: {
+        operationId: 'readMyBrowser',
+        summary:     'The caller\'s own GitHub browser pod (multi-user phase 4): `{ pod, namespace, service, adopted, desktopUrl, state, reason, message, since }`.',
+        responses:   { 200: { description: 'The browser pod.' } },
+      },
+    },
+    '/me/browser/start': {
+      post: {
+        operationId: 'startMyBrowser',
+        summary:     'Start the caller\'s own GitHub browser pod on demand; answers as GET /me/browser. The adopted browser is untouched.',
+        responses:   { 200: { description: 'The browser pod, as GET /me/browser.' }, 409: { description: 'Not on this cluster.' } },
+      },
+    },
     '/me/agent-credential': {
       put: {
         operationId: 'writeMyAgentCredential',
@@ -6304,6 +6405,15 @@ const OPENAPI = {
     '/agent-defaults': {
       get: { operationId: 'agentDefaults', summary: 'What a new conversation\'s CLI starts with when its creator does not say: `{ cli, claude: { model, effort, mode }, agy: { ... } }`, \'\' for the CLI\'s own default. POST /conversations and a workspace message take `model`, `effort` and `mode` to start one otherwise.', responses: { 200: { description: 'The defaults.' } } },
       put: { operationId: 'agentDefaultsSave', summary: 'Change the defaults: `{ cli?, claude?, agy? }`, each CLI\'s fields merged. A value the CLI does not take is a 400.', responses: { 200: { description: 'The defaults kept.' }, 400: { description: 'A value its CLI does not take.' } } },
+    },
+    '/defaults/layout': {
+      get:    { operationId: 'clusterLayoutRead', summary: 'Cluster default My Work layout (`dev-system/dev-my-work`): `{ layout, source }`.', responses: { 200: { description: 'The layout.' } } },
+      put:    { operationId: 'clusterLayoutWrite', summary: 'Write the cluster default My Work layout (`a:defaults`): YAML text or `{ layout, readme? }`.', responses: { 200: { description: 'The layout kept.' }, 400: { description: 'Invalid YAML layout.' } } },
+      delete: { operationId: 'clusterLayoutDelete', summary: 'Reset the cluster default My Work layout back to built-in (`a:defaults`).', responses: { 200: { description: '{ layout: "", source: "default" }' } } },
+    },
+    '/settings': {
+      get:   { operationId: 'clusterSettingsRead', summary: 'Non-secret cluster settings (`dev-system/dev-settings`), readable by any Workbench user.', responses: { 200: { description: 'The settings.' } } },
+      patch: { operationId: 'clusterSettingsPatch', summary: 'Merge validated non-secret keys into `dev-system/dev-settings` (administrators only).', responses: { 200: { description: 'The updated settings.' }, 400: { description: 'Unknown or invalid setting key.' } } },
     },
     '/agent-defaults/choices': {
       get: { operationId: 'agentChoices', summary: 'What each CLI offers to start with, read from it in the agent pod: `{ claude: { models: [{ value, label, efforts }], efforts, modes }, agy: { ... } }`. agy\'s models are one per family, each with the efforts it has.', responses: { 200: { description: 'The choices.' } } },
@@ -12747,6 +12857,7 @@ const routeGuard = routeGuardFor({
   objectOf:  objectOwnerFor({
     instance: installationNamed, row: async(id, caller) => conversationGuardRow(caller ? await people.forCaller(caller).catch(() => null) : null, id), agent: async() => (await people.agent())?.owner || '',
   }),
+  defaultsEditor: callerClass.defaultsOf,
   tables:    () => [handlerRoutes, routes],
   setting:   () => devSettings().devApiCallerProof,
   // A workspace's pod on a person's route without a proof that holds (rev1, Edit 5; P1.6c): its owner and counted in
@@ -13712,6 +13823,104 @@ async function layoutChange(owner, change) {
   return answer;
 }
 
+const CLUSTER_SETTINGS_ALLOWED = new Set([...Object.keys(DEV_SETTINGS_KEYS), 'toolLimits']);
+
+/** GET /defaults/layout (P4.6): cluster default My Work layout (`dev-system/dev-my-work`). */
+async function defaultsLayoutRead() {
+  const cm = await k8s(`/api/v1/namespaces/${ LAYOUT_STORE_CLUSTER.namespace }/configmaps/${ LAYOUT_STORE_CLUSTER.name }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  const raw = cm?.data?.[LAYOUT_STORE_KEY];
+  const layout = typeof raw === 'string' && raw.trim() ? raw : '';
+
+  return { layout, source: layout ? 'cluster' : 'default' };
+}
+
+/** PUT /defaults/layout (P4.6, `a:defaults`): write `dev-system/dev-my-work` and publish layout updates. */
+async function defaultsLayoutWrite(text, readme) {
+  const why = layoutStoreCheck(text);
+
+  if (why) {
+    throw failure(400, why);
+  }
+  const data = { [LAYOUT_STORE_KEY]: text, ...(typeof readme === 'string' ? { README: readme } : {}) };
+  const base = `/api/v1/namespaces/${ LAYOUT_STORE_CLUSTER.namespace }/configmaps`;
+
+  try {
+    await k8s(`${ base }/${ LAYOUT_STORE_CLUSTER.name }`, { method: 'PATCH', body: JSON.stringify({ data }) });
+  } catch (e) {
+    if (e?.status !== 404) {
+      throw e;
+    }
+    await k8s(base, {
+      method: 'POST',
+      body:   JSON.stringify({ apiVersion: 'v1', kind: 'ConfigMap', metadata: { namespace: LAYOUT_STORE_CLUSTER.namespace, name: LAYOUT_STORE_CLUSTER.name }, data }),
+    });
+  }
+  hubPublish((p) => p === '/defaults/layout' || /^\/prefs\/[^/]+\/layout$/.test(p));
+
+  return { layout: text, source: 'cluster' };
+}
+
+/** DELETE /defaults/layout (P4.6, `a:defaults`): remove `dev-system/dev-my-work` and publish layout updates. */
+async function defaultsLayoutDelete() {
+  await k8s(`/api/v1/namespaces/${ LAYOUT_STORE_CLUSTER.namespace }/configmaps/${ LAYOUT_STORE_CLUSTER.name }`, { method: 'DELETE' }).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  hubPublish((p) => p === '/defaults/layout' || /^\/prefs\/[^/]+\/layout$/.test(p));
+
+  return { layout: '', source: 'default' };
+}
+
+/** GET /settings (P4.7): non-secret cluster settings readable by every Workbench user. */
+async function clusterSettingsRead() {
+  return devSettingsRefresh();
+}
+
+/** PATCH /settings (P4.7, `a`): merge validated non-secret keys into `dev-system/dev-settings` and publish. */
+async function clusterSettingsPatch(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw failure(400, 'Send a JSON object of setting keys.');
+  }
+  const entries = Object.entries(body);
+
+  if (!entries.length) {
+    throw failure(400, 'No setting keys were given.');
+  }
+  const data = {};
+
+  for (const [key, value] of entries) {
+    if (!CLUSTER_SETTINGS_ALLOWED.has(key)) {
+      throw failure(400, `Unknown setting key: ${ key }.`);
+    }
+    if (value === null || value === undefined || value === '') {
+      data[key] = '';
+    } else if (Array.isArray(value)) {
+      data[key] = value.map(String).join(',');
+    } else if (typeof value === 'object') {
+      data[key] = JSON.stringify(value);
+    } else {
+      const text = String(value).trim();
+
+      data[key] = key === 'jiraBase' || key === 'confluenceBase' ? text.replace(/\/+$/, '') : text;
+    }
+  }
+  const base = `/api/v1/namespaces/${ DEV_SETTINGS_NAMESPACE }/configmaps`;
+
+  try {
+    await k8s(`${ base }/${ DEV_SETTINGS_MAP }`, { method: 'PATCH', body: JSON.stringify({ data }) });
+  } catch (e) {
+    if (e?.status !== 404) {
+      throw e;
+    }
+    await k8s(base, {
+      method: 'POST',
+      body:   JSON.stringify({ apiVersion: 'v1', kind: 'ConfigMap', metadata: { namespace: DEV_SETTINGS_NAMESPACE, name: DEV_SETTINGS_MAP }, data }),
+    });
+  }
+  const next = await devSettingsRefresh(true);
+
+  hubPublish((p) => p === '/settings');
+
+  return next;
+}
+
 /** The person scope an owner name in a path is (P2.11): their record's, so its `moved` says where their documents are. */
 async function prefsScopeOf(owner) {
   return people.scope(await people.byOwner(owner));
@@ -13821,6 +14030,13 @@ const routes = [
   ['GET', /^\/me\/private-workspaces$/, async(m, url, body, req) => privateMine(req), 'p:me'],
   ['POST', /^\/me\/agent\/start$/, async(m, url, body, req) => personAgentStart(req), 'p:me'],
   ['POST', /^\/me\/agent\/restart$/, async(m, url, body, req) => personAgentStart(req, { restart: true }), 'p:me'],
+  ['GET', /^\/me\/browser$/, async(m, url, body, req) => personBrowserAnswer(req), 'p:me'],
+  ['POST', /^\/me\/browser\/start$/, async(m, url, body, req) => personBrowserStart(req), 'p:me'],
+  ['GET', /^\/defaults\/layout$/, async() => defaultsLayoutRead(), 'p:me'],
+  ['PUT', /^\/defaults\/layout$/, routeText(async(m, url, body) => defaultsLayoutWrite(typeof body?.text === 'string' ? body.text : body?.layout, body?.readme)), 'a:defaults'],
+  ['DELETE', /^\/defaults\/layout$/, async() => defaultsLayoutDelete(), 'a:defaults'],
+  ['GET', /^\/settings$/, async() => clusterSettingsRead(), 'p:me'],
+  ['PATCH', /^\/settings$/, async(m, url, body) => clusterSettingsPatch(body), 'a'],
   ['PUT', /^\/me\/agent-credential$/, async(m, url, body, req) => personAgentCredentialPut(req, body), 'p:me'],
   /*
    * A new proof key (P1.6a): the current one becomes the previous, so a ticket or session signed a moment ago still
@@ -14031,7 +14247,7 @@ const routes = [
     await actionsDocWrite(actionsChecked(body));
 
     return { ok: true };
-  }, 'a'],
+  }, 'a:defaults'],
   ['GET', /^\/prompts$/, async() => ({ prompts: await defaultsOf('prompts') }), 'p'],
   // A key is a skill's name or an action's method name, and the methods are camelCase
   // (`reviewAgain`), so a lowercase-only pattern answered every action's save with a 404.
@@ -14130,7 +14346,7 @@ const routes = [
     kickSeedRollout();
 
     return saved;
-  }, 'a'],
+  }, 'a:defaults'],
   ['POST', /^\/skills\/([a-z0-9-]+)\/reset$/, async(m, url, body) => {
     if (!SKILL_NAME.test(m[1])) {
       throw failure(400, 'Not a skill name.');
@@ -14144,7 +14360,7 @@ const routes = [
     kickSeedRollout();
 
     return { ok: true, version: await seedVersion(defaultsPerson()) };
-  }, 'a'],
+  }, 'a:defaults'],
   // One piece of a comment's evidence, on GitHub's CDN and ready to embed. The review panel asks
   // for this as it submits, so a screenshot or a recording lands in the comment itself rather
   // than as a sentence naming a path nobody reading the PR can reach.
@@ -14218,7 +14434,15 @@ const routes = [
 
     return { mutes };
   }, 'p'],
-  ['GET', /^\/vpn$/, async(m, url, body, req) => vpnStatus(await personOf(req)), 'p'],
+  ['GET', /^\/vpn$/, async(m, url, body, req) => {
+    const caller = await routeGuard.caller(req);
+
+    if (caller?.admin !== true) {
+      return { phase: 'unavailable', adminOnly: true, asks: [] };
+    }
+
+    return vpnStatus(await personOf(req));
+  }, 'p:me'],
   ['POST', /^\/vpn\/request$/, async(m, url, body, req) => vpnRequest(req, body || {}, url.searchParams.get('wait')), 'a'],
   ['POST', /^\/vpn\/login$/, async(m, url, body, req) => vpnLogin(req, body || {}), 'a'],
   ['POST', /^\/vpn\/logout$/, async() => {
@@ -15452,13 +15676,13 @@ const routes = [
   ['GET', /^\/comment-style$/, async() => defaultsOf('comment-style'), 'p'],
   ['GET', /^\/lab$/, async(m, url, body, req) => labStatus(url.searchParams, await personOf(req)), 'p'],
   ['GET', /^\/releases$/, async(m, url, body, req) => releasesGet(url, await personOf(req)), 'p'],
-  ['PUT', /^\/comment-style$/, async(m, url, body) => commentStyleSave(body || {}), 'a'],
+  ['PUT', /^\/comment-style$/, async(m, url, body) => commentStyleSave(body || {}), 'a:defaults'],
   ['GET', /^\/agent-defaults$/, async() => defaultsOf('agent-defaults'), 'p'],
-  ['PUT', /^\/agent-defaults$/, async(m, url, body) => agentDefaultsSave(body || {}), 'a'],
+  ['PUT', /^\/agent-defaults$/, async(m, url, body) => agentDefaultsSave(body || {}), 'a:defaults'],
   ['GET', /^\/agent-defaults\/choices$/, async() => agentChoices(), 'p'],
   ['GET', /^\/tours$/, async() => tours(), 'p'],
   ['GET', /^\/tours\/([a-z0-9][a-z0-9-]{0,63})$/, async(m) => tourRead(m[1]), 'p'],
-  ['PUT', /^\/tours\/([a-z0-9][a-z0-9-]{0,63})$/, async(m, url, body) => tourSave(m[1], body), 'a'],
+  ['PUT', /^\/tours\/([a-z0-9][a-z0-9-]{0,63})$/, async(m, url, body) => tourSave(m[1], body), 'a:defaults'],
   ['POST', /^\/comment-style\/check$/, async(m, url, body) => ({ problems: commentStyleProblems(String(body?.body || ''), await defaultsOf('comment-style'), { review: !!body?.review }) }), 'p'],
   ['POST', /^\/ci\/flakes$/, async(m, url, body) => ciFlakeAdd(body || {}), 'p'],
   ['DELETE', /^\/ci\/flakes\/([a-z0-9-]+)$/, async(m) => ({ flakes: await ciFlakesWrite((await ciFlakes()).filter((f) => f.id !== m[1])) }), 'p'],
@@ -16859,7 +17083,7 @@ function hubPublish(test) {
  * loop reads with its own person's request. `/vpn` and `/agent-seed/rollout` are per person (pm B3), and so is
  * `/system/health` since its `cli` is the caller's own pod's (multi-user phase 3, P3.7).
  */
-const HUB_SHARED = new Set(['/registrar', '/system/stats', '/live', '/github/signin', '/browser/contexts']);
+const HUB_SHARED = new Set(['/registrar', '/system/stats', '/live', '/github/signin', '/browser/contexts', '/settings']);
 
 /** The key a client's subscription to `path` is filed under: its person's owner name, or '' for a shared topic. */
 function hubKey(client, path) {
@@ -24099,6 +24323,7 @@ async function vpnLogin(req, body = {}) {
       await vpnWriteDoc({
         ...doc, asks: [], dismissedAt: '', lastLogin: { at: new Date().toISOString(), since: state.since },
       });
+      vpnAllowLoop.tick(true).catch(() => {});
     }
 
     return state;
@@ -24107,6 +24332,52 @@ async function vpnLogin(req, body = {}) {
     vpnChanged();
   }
 }
+
+/** Admin pod IP allowlist pushed to `dev-vpn`'s `POST /allow-ips` on the Lease holder (P4.3). */
+const vpnAllowLoop = vpnAllowLoopFor({
+  inputs: async() => {
+    const [podsRes, instRes, toolRes, records] = await Promise.all([
+      k8s('/api/v1/pods?fieldSelector=status.phase%3DRunning'),
+      installations('vpn allow'),
+      Promise.resolve(kubeList('toolNamespaces') || k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`)).catch(() => null),
+      peopleRecordsNow().catch(() => []),
+    ]);
+    const adminOwners = new Set();
+    const adminUsers = new Set();
+
+    for (const rec of (records || []).filter(personScopeActive)) {
+      const userId = String(rec.userId || '');
+
+      if (!userId) {
+        continue;
+      }
+      const isAdmin = await callerClass.adminOf({ user: userId, groups: ['system:authenticated', 'system:cattle:authenticated'] });
+
+      if (isAdmin === true) {
+        adminUsers.add(userId);
+        if (rec.owner) {
+          adminOwners.add(String(rec.owner));
+        }
+      }
+    }
+
+    return {
+      pods:           podsRes?.items || [],
+      instances:      instRes?.items || [],
+      toolNamespaces: toolRes?.items || [],
+      adminOwners,
+      adminUsers,
+      devSystem:      NAMESPACE,
+      agentNamespace: AGENT_NAMESPACE,
+      agentApp:       AGENT_APP,
+    };
+  },
+  push:   async(ips) => {
+    await vpnControl('POST', '/allow-ips', { ips }, 5_000).catch(() => null);
+  },
+  holder: () => auto.holder,
+  log:    (line) => console.error(`[dev-api] ${ line }`),
+});
 
 const server = http.createServer(async(req, res) => {
   const url = new URL(req.url, 'http://dev-api');
@@ -25077,6 +25348,8 @@ server.listen(PORT, () => {
   setInterval(() => networkPolicyLoop.tick(), NETWORK_POLICY_LOOP_EVERY_MS);
   // Each person's own agent pod, tended by the lease holder (P3.2).
   setInterval(() => personPodTick().catch((e) => console.error('[dev-api] agent pods:', e?.message || e)), PERSON_POD_EVERY_MS);
+  // VPN admin-only pod IP allowlist, pushed by the lease holder (P4.3).
+  setInterval(() => vpnAllowLoop.tick().catch((e) => console.error('[dev-api] vpn allow:', e?.message || e)), VPN_ALLOW_EVERY_MS);
 
   // The shared browser's contexts: an idle workspace's closed with its tabs, and old strays in the default one.
   setInterval(() => browserContextsSweep().catch((e) => console.error('[dev-api] browser sweep failed:', e.message || e)), 5 * 60_000);

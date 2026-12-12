@@ -60,6 +60,10 @@ export const CALLER_CLASS_PLACED_MS = 15_000;
 export const CALLER_CLASS_UNPLACED_MS = 5_000;
 /** How long an administrator check, and the list of Rancher users an owner is looked up in, are held. */
 export const CALLER_CLASS_ADMIN_MS = 60_000;
+/** How long a workbench-defaults-editor SAR check is held: short so removing the binding takes effect within 60 s (F40.5). */
+export const CALLER_CLASS_DEFAULTS_MS = 30_000;
+/** SubjectAccessReview attributes for `workbench-defaults-editor` (F40.4, F40.5). */
+export const CALLER_CLASS_DEFAULTS_ATTRS = { verb: 'update', group: 'dev.rancher.io', resource: 'defaults' };
 /** Addresses and administrator answers held at once; the oldest goes first. */
 export const CALLER_CLASS_HELD_MAX = 512;
 /** Every class there is, in the order /system/calls counts them. */
@@ -338,6 +342,58 @@ export function callerClassFor({
     return user;
   }
 
+  /**
+   * Whether a user may edit cluster defaults (F40.4, F40.5): an administrator, or allowed `update` on
+   * `dev.rancher.io/defaults` (`workbench-defaults-editor` ClusterRole). Cached 30 s per user so revocation
+   * takes effect within 60 s. Asked lazily by route-guard.mjs only on `a:defaults` routes.
+   */
+  async function defaultsOf(subject, admin = false) {
+    if (admin !== false) {
+      return admin;
+    }
+    if (!subject?.user) {
+      return false;
+    }
+    const key = `defaults ${ JSON.stringify([subject.user, [...(subject.groups || [])].sort()]) }`;
+    const held = admins.get(key);
+
+    if (held && held.until > now()) {
+      return held.admin;
+    }
+    let allowed;
+
+    try {
+      counts.reviews += 1;
+      allowed = (await review({ ...subject, resourceAttributes: CALLER_CLASS_DEFAULTS_ATTRS }))?.allowed === true;
+    } catch {
+      counts.reviewsFailed += 1;
+      allowed = null;
+    }
+    keep(admins, key, { admin: allowed, until: now() + (allowed === null ? CALLER_CLASS_UNPLACED_MS : CALLER_CLASS_DEFAULTS_MS) });
+
+    return allowed;
+  }
+
+  /** Whether a classified caller may edit cluster defaults (`a:defaults`). */
+  async function defaultsFor(caller) {
+    if (!caller || caller.admin === true || caller.class === 'service') {
+      return true;
+    }
+    if (caller.admin === null) {
+      return null;
+    }
+    if (typeof caller.defaultsEditor === 'boolean' || caller.defaultsEditor === null) {
+      return caller.defaultsEditor;
+    }
+    if (caller.subject) {
+      return defaultsOf(caller.subject, caller.admin);
+    }
+    const owner = caller.person || (caller.names || [])[0] || '';
+    const user = caller.username || (owner ? await ownerUser(owner) : '');
+
+    return user === null ? null : user ? defaultsOf({ user, groups: ['system:authenticated', 'system:cattle:authenticated'] }, false) : false;
+  }
+
   /** `{ finish }` while something is unfinished, else nothing: a caller after Finish is as it always was. */
   async function unfinished() {
     const left = String(await Promise.resolve().then(finish).catch(() => '') || '');
@@ -397,7 +453,7 @@ export function callerClassFor({
 
     return {
       class: 'person', why: '', names: callerClassNames(who), username: String(who?.username || ''), namespace: '',
-      admin, user: await userOf(subject, admin),
+      admin, user: await userOf(subject, admin), subject,
       ...(await unfinished()),
     };
   }
@@ -499,6 +555,6 @@ export function callerClassFor({
   }
 
   return {
-    of, place, forget, ownerUser, report,
+    of, place, forget, ownerUser, adminOf, defaultsOf: defaultsFor, report,
   };
 }

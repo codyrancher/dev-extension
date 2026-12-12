@@ -56,8 +56,8 @@
 // `ROUTE_GUARD_`. The caller, the object's owner and the Rancher user an owner names are handed in.
 import { OBJECT_OWNER_KINDS } from './object-owner.mjs';
 
-/** A route's class: `h`, `a`, `s`, `w`, `w:ws<group>`, `p`, `p:me`, or `p:<kind><group>`. */
-export const ROUTE_GUARD_CLASS = /^(?:h|a|s|w(?::ws[1-9])?|p(?::(?:(?:ws|conv|tool|prefs|auto|share|media)[1-9]|me))?)$/;
+/** A route's class: `h`, `a`, `a:defaults`, `s`, `w`, `w:ws<group>`, `p`, `p:me`, or `p:<kind><group>`. */
+export const ROUTE_GUARD_CLASS = /^(?:h|a(?::defaults)?|s|w(?::ws[1-9])?|p(?::(?:(?:ws|conv|tool|prefs|auto|share|media)[1-9]|me))?)$/;
 /** The modes. */
 export const ROUTE_GUARD_MODES = ['report', 'enforce'];
 /** Whether an unset mode enforces where the aggregator is (P1.4). On since R2 ships it (phase1-plan-rev1.md, Edit 3). */
@@ -84,7 +84,7 @@ export function routeGuardParse(cls) {
   const m = /^.:([a-z]+)(\d)$/.exec(text);
 
   return ROUTE_GUARD_CLASS.test(text) ? {
-    kind: text[0], object: m?.[1] || '', group: Number(m?.[2]) || 0, ...(text === 'p:me' ? { own: true } : {}),
+    kind: text[0], object: m?.[1] || '', group: Number(m?.[2]) || 0, ...(text === 'p:me' ? { own: true } : {}), ...(text === 'a:defaults' ? { defaults: true } : {}),
   } : null;
 }
 
@@ -206,9 +206,15 @@ export function routeGuardRule(caller, parsed, object = null) {
   if (routeGuardAdminPasses(caller)) {
     return pass('administrator');
   }
+  if (parsed?.defaults && caller.defaultsEditor === true) {
+    return pass('defaults editor');
+  }
   // A workspace acting for its owner is not the person, so it is never `user` here.
   if (parsed?.own && caller.user === true && caller.class !== 'workspace') {
     return pass('their own');
+  }
+  if (parsed?.defaults) {
+    return refuse(403, { error: 'You cannot change this on this Rancher: it is shared, and only someone who can edit Workbench\'s settings can change it.' }, caller.defaultsEditor === null ? 'defaults editor unknown' : 'not a defaults editor');
   }
 
   return refuse(403, { error: kind === 'a' ? 'Only an administrator can change this.' : 'Only an administrator can use this yet.' }, caller.admin === null ? 'administrator unknown' : 'not an administrator');
@@ -225,7 +231,7 @@ export function routeGuardRule(caller, parsed, object = null) {
  *   - `topic(req, path)`: the same for a hub subscription, as a GET by the subscriber.
  */
 export function routeGuardFor({
-  classify, objectOf, tables, setting = () => '', workspaceSetting = () => '', local = async() => false, byDefault = ROUTE_GUARD_ENFORCE_BY_DEFAULT,
+  classify, objectOf, defaultsEditor = null, tables, setting = () => '', workspaceSetting = () => '', local = async() => false, byDefault = ROUTE_GUARD_ENFORCE_BY_DEFAULT,
   workspaceByDefault = ROUTE_GUARD_WORKSPACE_ENFORCE_BY_DEFAULT, shape = (p) => p, now = () => Date.now(), log = () => {},
 }) {
   const seen = {};
@@ -273,7 +279,7 @@ export function routeGuardFor({
     const parsed = routeGuardParse(found?.cls) || routeGuardParse('p');
     const personal = !['h', 'w', 's'].includes(parsed.kind);
     const asOwner = caller.class === 'workspace' && !caller.proof && personal && workspaceMode() !== 'enforce' ? workspaceMode() : '';
-    const acting = asOwner ? { ...caller, ...caller.asOwner, acting: 'owner' } : caller;
+    let acting = asOwner ? { ...caller, ...caller.asOwner, acting: 'owner' } : caller;
     let object = null;
 
     if (parsed.kind === 'w' && parsed.object) {
@@ -281,6 +287,8 @@ export function routeGuardFor({
     } else if (parsed.object && acting.class !== 'service' && acting.class !== 'unproven' && (acting.class !== 'workspace' || acting.proof || asOwner)) {
       // The caller too: since phase 3 a conversation id is resolved in the caller's own pod (P3.4).
       object = await objectOf(parsed.object, found.match[parsed.group], found.match[parsed.group + 1], acting);
+    } else if (parsed.defaults && defaultsEditor && acting.admin === false && acting.class !== 'service' && acting.class !== 'unproven' && (acting.class !== 'workspace' || acting.proof || asOwner) && acting.defaultsEditor === undefined) {
+      acting = { ...acting, defaultsEditor: await defaultsEditor(acting) };
     }
 
     return { decision: routeGuardRule(acting, parsed, object), asOwner };

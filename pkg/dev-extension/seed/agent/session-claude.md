@@ -162,16 +162,14 @@ curl -s -X DELETE "$API/prefs/$(curl -s $API/me/owner)/layout"                  
 ```
 
 The cluster's default is what everyone without a layout of their own sees: change it only when asked to change
-it for everyone. Writing it needs the right to create and update ConfigMaps in `dev-system`. Before writing, run
-`kubectl auth can-i update configmap/dev-my-work -n dev-system`; on `no`, write nothing and answer only "You
-cannot change My Work's layout on this Rancher: it is shared, and only someone who can edit Workbench's settings
-can change it."
+it for everyone. dev-api enforces who may write it (an administrator, or someone bound to
+`workbench-defaults-editor`). On a `403` answer, write nothing else and answer only "You cannot change My
+Work's layout on this Rancher: it is shared, and only someone who can edit Workbench's settings can change it."
 
 ```bash
-kubectl -n dev-system get configmap dev-my-work -o jsonpath='{.data.layout\.yaml}'   # NotFound: the built-in default
-kubectl -n dev-system create configmap dev-my-work --from-file=layout.yaml=/tmp/layout.yaml \
-  --from-file=README=/tmp/README --dry-run=client -o yaml | kubectl apply -f -         # write it whole
-kubectl -n dev-system delete configmap dev-my-work                                     # back to the built-in default
+curl -s "$API/defaults/layout"                                      # the cluster default (or built-in)
+curl -s -X PUT "$API/defaults/layout" --data-binary @/tmp/layout.yaml  # write it whole
+curl -s -X DELETE "$API/defaults/layout"                            # back to the built-in default
 ```
 
 A new person's `setup` widget is their First steps list. Asked to show it again after Hide first steps:

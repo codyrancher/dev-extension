@@ -9,7 +9,7 @@
 import { instancePasswordValues, newInstanceRandomBytes } from './instance-password';
 import {
   devFetch, clusterBase, cloudCredentialsManifest, secretValue, readSecretStore, readClusters, DEV_SYSTEM_NAMESPACE, DEV_API,
-  instanceValuesAnnotation, writeInstanceValues,
+  instanceValuesAnnotation, writeInstanceValues, currentOwner,
 } from './api';
 import { CHANNEL } from './channel';
 import { APP_INSTANCE } from './config/constants';
@@ -83,27 +83,32 @@ export const RANCHER_STEPS = ['cluster asked for', 'node provisioning', 'Rancher
  * work with its own delivery path.
  */
 async function ec2Ranchers(): Promise<RancherTarget[]> {
-  const cm = await devFetch(`${ clusterBase('local') }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/dev-rancher-ec2`).catch(() => null);
+  let doc: Json = await devFetch(`${ DEV_API }/me/ranchers/ec2`).catch(() => null);
 
-  try {
-    const doc = JSON.parse(cm?.data?.['instances.json'] || '{}');
-
-    return (doc.instances || []).map((i: Json): RancherTarget => ({
-      id:     `ec2:${ i.name }`,
-      name:   i.name,
-      url:    i.url || '',
-      kind:   'instance',
-      // `running` is the instance, not Rancher - the box can be up a few minutes before the
-      // container answers - so it reads as installing until there is an address to go to.
-      phase:  i.state === 'running' && i.url ? 'ready' : (i.state === 'running' ? 'installing' : 'created'),
-      step:   i.state === 'running' && i.url ? 3 : 1,
-      detail: i.state === 'running' ? '' : `EC2 instance ${ i.state }`,
-      since:  doc.at || '',
-      nodeIp: i.ip || '',
-    }));
-  } catch {
+  if (!doc) {
     return [];
   }
+  if (typeof doc === 'string') {
+    try {
+      doc = JSON.parse(doc);
+    } catch {
+      return [];
+    }
+  }
+
+  return (doc.instances || []).map((i: Json): RancherTarget => ({
+    id:     `ec2:${ i.name }`,
+    name:   i.name,
+    url:    i.url || '',
+    kind:   'instance',
+    // `running` is the instance, not Rancher - the box can be up a few minutes before the
+    // container answers - so it reads as installing until there is an address to go to.
+    phase:  i.state === 'running' && i.url ? 'ready' : (i.state === 'running' ? 'installing' : 'created'),
+    step:   i.state === 'running' && i.url ? 3 : 1,
+    detail: i.state === 'running' ? '' : `EC2 instance ${ i.state }`,
+    since:  doc.at || '',
+    nodeIp: i.ip || '',
+  }));
 }
 
 export async function listRanchers(store: Store): Promise<RancherTarget[]> {
@@ -111,42 +116,41 @@ export async function listRanchers(store: Store): Promise<RancherTarget[]> {
     // Its own address, not the page's: read through a share, the origin is the share's name.
     id: 'host', name: 'This Rancher', url: await ownRancherUrl(store), kind: 'host', phase: 'host', step: 3, detail: 'the Rancher this dashboard is on', since: '',
   }];
+  const owner = await currentOwner().catch(() => '');
   const instances: Json[] = await store.dispatch('management/findAll', { type: APP_INSTANCE }).catch(() => []);
-  const ranchers = instances.filter((instance) => [RANCHER_HA_APP, RANCHER_SINGLE_APP].includes(instance.spec?.app));
+  const ranchers = instances.filter((instance) => [RANCHER_HA_APP, RANCHER_SINGLE_APP].includes(instance.spec?.app) && !!owner && instance.metadata?.labels?.['dev.rancher.io/owner'] === owner);
 
-  if (!ranchers.length) {
-    return out;
-  }
+  if (ranchers.length) {
+    const [clusters, bundles, machines] = await Promise.all([
+      readClusters().then((r: Json) => r?.data || []).catch(() => []) as Promise<Json[]>,
+      store.dispatch('management/findAll', { type: 'fleet.cattle.io.bundle' }).catch(() => []) as Promise<Json[]>,
+      // The CAPI machines the parent owns for its provisioning-and-cleanup link. Read here rather
+      // than from each instance's downstream, because the parent's view of an instance's cluster
+      // cannot be relied on - so this is the one view of the node that is readable whatever the
+      // cluster agent is doing.
+      //
+      // It used to say the agent disconnecting was "expected, not a fault". It is a fault, it was
+      // always a fault, and saying otherwise here is most of why it went unfixed for weeks. See
+      // the Service note in apps-rancher.ts 30-service.yaml: with no `cattle-system/rancher`
+      // Service the parent's agent started a second Rancher inside itself and died doing it,
+      // every five minutes, on every instance ever built.
+      devFetch('/v1/cluster.x-k8s.io.machines').then((r: Json) => r?.data || []).catch(() => []) as Promise<Json[]>,
+    ]);
 
-  const [clusters, bundles, machines] = await Promise.all([
-    readClusters().then((r: Json) => r?.data || []).catch(() => []) as Promise<Json[]>,
-    store.dispatch('management/findAll', { type: 'fleet.cattle.io.bundle' }).catch(() => []) as Promise<Json[]>,
-    // The CAPI machines the parent owns for its provisioning-and-cleanup link. Read here rather
-    // than from each instance's downstream, because the parent's view of an instance's cluster
-    // cannot be relied on - so this is the one view of the node that is readable whatever the
-    // cluster agent is doing.
-    //
-    // It used to say the agent disconnecting was "expected, not a fault". It is a fault, it was
-    // always a fault, and saying otherwise here is most of why it went unfixed for weeks. See
-    // the Service note in apps-rancher.ts 30-service.yaml: with no `cattle-system/rancher`
-    // Service the parent's agent started a second Rancher inside itself and died doing it,
-    // every five minutes, on every instance ever built.
-    devFetch('/v1/cluster.x-k8s.io.machines').then((r: Json) => r?.data || []).catch(() => []) as Promise<Json[]>,
-  ]);
+    for (const instance of ranchers) {
+      const name = instance.metadata?.name;
+      const cluster = clusters.find((c) => c.name === name || c.id === name);
+      const bundle = bundles.find((b) => b.metadata?.name === `apps-plus-${ name }`);
+      const machine = machines.find((m) => m.metadata?.labels?.['cluster.x-k8s.io/cluster-name'] === name);
 
-  for (const instance of ranchers) {
-    const name = instance.metadata?.name;
-    const cluster = clusters.find((c) => c.name === name || c.id === name);
-    const bundle = bundles.find((b) => b.metadata?.name === `apps-plus-${ name }`);
-    const machine = machines.find((m) => m.metadata?.labels?.['cluster.x-k8s.io/cluster-name'] === name);
-
-    if (instance.metadata?.deletionTimestamp) {
-      out.push({
-        id: `instance:${ name }`, name, url: '', kind: 'instance', phase: 'removing', step: 0, detail: 'Removing, with its cluster and node', since: instance.metadata.deletionTimestamp,
-      });
-      continue;
+      if (instance.metadata?.deletionTimestamp) {
+        out.push({
+          id: `instance:${ name }`, name, url: '', kind: 'instance', phase: 'removing', step: 0, detail: 'Removing, with its cluster and node', since: instance.metadata.deletionTimestamp,
+        });
+        continue;
+      }
+      out.push(await instanceTargetKept(name, instance.metadata?.creationTimestamp || '', cluster, bundle, machine));
     }
-    out.push(await instanceTargetKept(name, instance.metadata?.creationTimestamp || '', cluster, bundle, machine));
   }
 
   // And the ones made directly on EC2, which have no Installation to be found by the loop
@@ -783,9 +787,14 @@ export async function createRancherInstance(store: Store, name: string, app = RA
       delete values[key];
     }
   }
+  const owner = await currentOwner().catch(() => '');
   const instance = await store.dispatch('management/create', {
     type:     APP_INSTANCE,
-    metadata: { name: clean, labels: { 'dev.rancher.io/kind': 'rancher' }, annotations: instanceValuesAnnotation(clean) },
+    metadata: {
+      name:        clean,
+      labels:      { 'dev.rancher.io/kind': 'rancher', ...(owner ? { 'dev.rancher.io/owner': owner } : {}) },
+      annotations: instanceValuesAnnotation(clean),
+    },
     spec:     {
       app, provisionCluster: { enabled: true }, targets: [], values,
     },

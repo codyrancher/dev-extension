@@ -31,6 +31,33 @@ import {
 export const VPN_NAME = 'dev-vpn';
 /** On the node's network, so a port nothing else there is likely to hold. */
 export const VPN_CONTROL_PORT = 18091;
+/** Filter-table FORWARD chain enforcing admin-only access to the shared VPN tunnel (F22.2-F22.3). */
+export const VPN_ALLOW_CHAIN = 'DEV_VPN_ALLOW';
+
+/** Strict IPv4 address check for pod IPs added to DEV_VPN_ALLOW. */
+export function vpnValidIp(ip) {
+  const m = String(ip || '').trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+
+  return !!m && m.slice(1).every((n) => Number(n) <= 255);
+}
+
+/**
+ * Atomic iptables-restore (--noflush) ruleset for DEV_VPN_ALLOW: allow only the listed pod IPs
+ * and default-DROP everything else leaving through tun+.
+ */
+export function vpnAllowRules(ips = []) {
+  const valid = [...new Set((Array.isArray(ips) ? ips : []).map((ip) => String(ip || '').trim()).filter(vpnValidIp))].sort();
+
+  return [
+    '*filter',
+    `:${ VPN_ALLOW_CHAIN } - [0:0]`,
+    `-F ${ VPN_ALLOW_CHAIN }`,
+    ...valid.map((ip) => `-A ${ VPN_ALLOW_CHAIN } -s ${ ip }/32 -j ACCEPT`),
+    `-A ${ VPN_ALLOW_CHAIN } -j DROP`,
+    'COMMIT',
+    '',
+  ].join('\n');
+}
 
 /**
  * A profile's settings beside its server, as a desktop's NetworkManager runs a typical OpenVPN profile with a
@@ -108,19 +135,24 @@ export function vpnConfig(server, dir) {
   ].join('\n');
 }
 
-/* global net, http, fs, spawn, vpnConfig */
+/* global net, http, fs, spawn, execFileSync, vpnConfig, VPN_ALLOW_CHAIN, vpnValidIp, vpnAllowRules */
 /**
  * The controller, as it runs in the pod. Never called here: shipped as text (vpnControllerSource),
- * where `net`, `http`, `fs` and `spawn` are the pod file's own imports.
+ * where `net`, `http`, `fs`, `spawn` and `execFileSync` are the pod file's own imports.
  */
 function vpnControllerMain() {
   const TOKEN = process.env.VPN_TOKEN || '';
   const RUN = process.env.VPN_RUN_DIR || '/run/vpn';
   const BIN = process.env.VPN_OPENVPN || 'openvpn';
+  const IPTABLES = process.env.VPN_IPTABLES || 'iptables';
+  const IPTABLES_RESTORE = process.env.VPN_IPTABLES_RESTORE || 'iptables-restore';
   let child = null;
   let sock = null;
   let session = null;
   let log = [];
+  let allow = {
+    count: 0, ips: [], applied: false, at: '', error: '',
+  };
   let state = {
     phase: 'need-login', note: 'Nobody has logged in since the VPN pod started.', since: '', address: '', server: '', at: new Date().toISOString(),
   };
@@ -130,6 +162,48 @@ function vpnControllerMain() {
     log.push(`${ new Date().toISOString() } ${ line }`);
     log = log.slice(-200);
   };
+
+  function ensureForwardHooks() {
+    const hooks = [
+      ['-i', 'tun+', '-m', 'conntrack', '--ctstate', 'ESTABLISHED,RELATED', '-j', 'ACCEPT'],
+      ['-o', 'tun+', '-j', VPN_ALLOW_CHAIN],
+    ];
+
+    for (let i = 0; i < hooks.length; i++) {
+      try {
+        execFileSync(IPTABLES, ['-C', 'FORWARD', ...hooks[i]], { stdio: 'ignore' });
+      } catch {
+        execFileSync(IPTABLES, ['-I', 'FORWARD', String(i + 1), ...hooks[i]], { stdio: 'ignore' });
+      }
+    }
+  }
+
+  function applyAllowIps(ips = []) {
+    const valid = [...new Set(ips.map((ip) => String(ip || '').trim()).filter(vpnValidIp))].sort();
+
+    try {
+      execFileSync(IPTABLES_RESTORE, ['--noflush'], { input: vpnAllowRules(valid), encoding: 'utf8', stdio: ['pipe', 'ignore', 'pipe'] });
+      ensureForwardHooks();
+      allow = {
+        count: valid.length, ips: valid, applied: true, at: new Date().toISOString(), error: '',
+      };
+      note(`allow-ips: ${ valid.length } ip(s) applied`);
+
+      return { ok: true, ...allow };
+    } catch (e) {
+      const msg = String(e?.stderr || e?.message || e).trim().slice(0, 200);
+
+      allow = {
+        count: valid.length, ips: valid, applied: false, at: new Date().toISOString(), error: msg,
+      };
+      note(`allow-ips failed: ${ msg }`);
+
+      return { ok: false, ...allow };
+    }
+  }
+
+  // Install DEV_VPN_ALLOW fail-closed (default DROP) before openvpn can ever start.
+  applyAllowIps([]);
   const setState = (s) => {
     const connected = s.phase === 'connected';
 
@@ -266,7 +340,19 @@ function vpnControllerMain() {
       })();
 
       if (req.method === 'GET' && req.url === '/status') {
-        return send(res, 200, { ...state, log: log.slice(-30) });
+        return send(res, 200, {
+          ...state, allow: { count: allow.count, applied: allow.applied, at: allow.at }, log: log.slice(-30),
+        });
+      }
+      if (req.method === 'POST' && req.url === '/allow-ips') {
+        const list = Array.isArray(body) ? body : body.ips;
+
+        if (!Array.isArray(list)) {
+          return send(res, 400, { error: 'ips must be an array' });
+        }
+        const result = applyAllowIps(list);
+
+        return send(res, result.ok ? 200 : 500, result);
       }
       if (req.method === 'POST' && req.url === '/logout') {
         stop('Logged out.');
@@ -305,8 +391,11 @@ export function vpnControllerSource() {
     "import net from 'node:net';",
     "import http from 'node:http';",
     "import fs from 'node:fs';",
-    "import { spawn } from 'node:child_process';",
+    "import { spawn, execFileSync } from 'node:child_process';",
     `const VPN_SERVER_DEFAULTS = ${ JSON.stringify(VPN_SERVER_DEFAULTS) };`,
+    `const VPN_ALLOW_CHAIN = ${ JSON.stringify(VPN_ALLOW_CHAIN) };`,
+    vpnValidIp.toString(),
+    vpnAllowRules.toString(),
     `const vpnB64 = ${ vpnB64.toString() };`,
     `const vpnUnb64 = ${ vpnUnb64.toString() };`,
     mgmtQuote.toString(),
@@ -337,7 +426,7 @@ export function vpnStartScript() {
   return [
     '#!/bin/sh',
     'set -eu',
-    'apk add --no-cache openvpn >/dev/null 2>&1 || { echo "could not install openvpn"; exit 1; }',
+    'apk add --no-cache openvpn iptables >/dev/null 2>&1 || { echo "could not install openvpn"; exit 1; }',
     `export VPN_CONTROL_PORT=${ VPN_CONTROL_PORT }`,
     'exec node /app/controller.mjs',
     '',

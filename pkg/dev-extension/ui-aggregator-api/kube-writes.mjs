@@ -52,7 +52,9 @@ const uiAggIsObject = (value) => !!value && typeof value === 'object' && !Array.
  * of one annotation on Rancher's own Secret in cattle-global-data, and nothing else of it. The page used
  * to send the whole Secret back, the credential's data included, to change that one annotation.
  */
-function uiAggPropagate({ name, body, as }) {
+async function uiAggPropagate({
+  name, body, identity, as,
+}) {
   const on = body?.spec?.propagate;
 
   if (!/^cc-[a-z0-9]{1,60}$/.test(name)) {
@@ -61,9 +63,20 @@ function uiAggPropagate({ name, body, as }) {
   if (typeof on !== 'boolean') {
     return uiAggInvalid('spec.propagate: true or false');
   }
+  const at = `${ uiAggSecrets(UI_AGG_CLOUD_NAMESPACE) }/${ name }`;
+  const got = await as({ method: 'GET', path: at });
+
+  if (got.status !== 200) {
+    return got;
+  }
+  const creator = got.body?.metadata?.annotations?.['field.cattle.io/creatorId'];
+
+  if (!creator || creator !== identity?.user?.username) {
+    return uiAggBad(403, 'Forbidden', `${ name } does not belong to this user`);
+  }
 
   return as({
-    method: 'PATCH', path: `${ uiAggSecrets(UI_AGG_CLOUD_NAMESPACE) }/${ name }`, merge: true, body: { metadata: { annotations: { 'dev.rancher.io/propagate-to-instances': on ? 'true' : null } } }, note: `propagate ${ on }`,
+    method: 'PATCH', path: at, merge: true, body: { metadata: { annotations: { 'dev.rancher.io/propagate-to-instances': on ? 'true' : null } } }, note: `propagate ${ on }`,
   });
 }
 

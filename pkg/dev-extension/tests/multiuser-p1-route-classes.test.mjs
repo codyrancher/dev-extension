@@ -78,7 +78,7 @@ test('every route carries a class, and every class is one the guard can read', (
   }
   // As many classes as entries: none was missed by the reading above.
   const marked = server.slice(server.indexOf('\nconst routes = [\n'), server.indexOf('\n];\n', server.indexOf('\nconst routes = [\n')))
-    .match(/, '(?:h|a|s|[pw](?::[a-z]+\d)?|p:me)'\],$/gm).length;
+    .match(/, '(?:h|a(?::defaults)?|s|[pw](?::[a-z]+\d)?|p:me)'\],$/gm).length;
 
   assert.equal(marked, routes.length);
 });
@@ -153,11 +153,12 @@ test('the pod-only, administrator-only and person routes are the ones the plan n
     w: ['GET /agent-seed', 'GET /agent-seed/version', 'POST /conversations/ring', 'POST /live/shipped'],
     // GET /system/health and GET /live since multi-user R2 (P2.15): the page reads them before Finish, when a person
     // route answers the gate's 409.
-    a: ['GET /system/calls', 'GET /system/releases', 'GET /housekeeping', 'PUT /actions', 'PUT /skills/x', 'POST /vpn/login', 'POST /github/signin/request',
-      'PUT /rancher-master', 'POST /live/hold/30', 'PUT /comment-style', 'PUT /agent-defaults', 'PUT /tours/intro', 'GET /system/health', 'GET /live'],
+    a: ['GET /system/calls', 'GET /system/releases', 'GET /housekeeping', 'POST /vpn/login', 'POST /github/signin/request',
+      'PUT /rancher-master', 'POST /live/hold/30', 'GET /system/health', 'GET /live', 'PATCH /settings'],
+    'a:defaults': ['PUT /actions', 'PUT /skills/x', 'POST /skills/x/reset', 'PUT /comment-style', 'PUT /agent-defaults', 'PUT /tours/intro', 'PUT /defaults/layout', 'DELETE /defaults/layout'],
     // Since phase 3's N=42 the caller's own routes are `p:me`: a person bound to Workbench's user roles reaches them.
     // N=44 adds the drawer's: the pass-through to their own pod, the event socket, the Assistant, the list's refresh.
-    'p:me': ['GET /me', 'GET /me/owner', 'GET /me/agent', 'PUT /me/agent-credential', 'GET /conversations', 'POST /conversations',
+    'p:me': ['GET /me', 'GET /me/owner', 'GET /me/agent', 'GET /me/browser', 'POST /me/browser/start', 'GET /defaults/layout', 'GET /settings', 'GET /vpn', 'PUT /me/agent-credential', 'GET /conversations', 'POST /conversations',
       'GET /agents-api/sessions', 'GET /events/stream', 'GET /events', 'GET /assistant', 'POST /conversations/refresh'],
     p: ['GET /workspaces', 'POST /workspaces', 'GET /strata/notes', 'GET /my-work/queue', 'GET /whoami',
       'GET /agent-seed/rollout', 'GET /jira-attachment/1/x.png', 'GET /my-work/pr/1/artifact', 'GET /nothing-serves-this'],

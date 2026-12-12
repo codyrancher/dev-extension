@@ -13,13 +13,13 @@ export const NETWORK_POLICIES_LABEL = 'dev.rancher.io/network-policy';
 /** Where the shared pieces run, and the labels their pods carry (api.ts and agent.ts make them). */
 export const NETWORK_POLICIES_DEV_SYSTEM = 'dev-system';
 export const NETWORK_POLICIES_AGENT_NS = 'dev-agents';
-export const NETWORK_POLICIES_PODS = { devApi: 'dev-api', agent: 'agent', browser: 'github-browser' };
+export const NETWORK_POLICIES_PODS = { devApi: 'dev-api', agent: 'agent', browser: 'github-browser', personBrowser: 'browser' };
 
 /** agents-api on the agent pod, and the shared browser's two ports: CDP, and the desktop a person watches. */
 export const NETWORK_POLICIES_PORTS = { agentsApi: 8111, browserCdp: 9222, browserDesktop: 3000 };
 
 /** The rules, by name: each is one policy, or one per tool namespace. */
-export const NETWORK_POLICIES_RULES = ['agents-api', 'github-browser', 'tool'];
+export const NETWORK_POLICIES_RULES = ['agents-api', 'github-browser', 'person-browser', 'tool'];
 
 const NETWORK_POLICIES_NAME_KEY = 'kubernetes.io/metadata.name';
 
@@ -129,6 +129,24 @@ export function networkPoliciesGithubBrowser({ ownerNamespaces = [], apiserverSo
 }
 
 /**
+ * A person's own GitHub browser pod (`dev-u-<id>/browser`, phase 4 P4.1): admits only dev-api on 9222 and 3000,
+ * and apiserverSources on 3000 (for the KasmVNC desktop proxy). Never admits any workspace, agent, or other person's pod.
+ */
+export function networkPoliciesPersonBrowser(namespace, { apiserverSources = [] } = {}) {
+  const sources = networkPoliciesSources(apiserverSources);
+  const ingress = [{
+    from:  [networkPoliciesDevApi()],
+    ports: networkPoliciesTcp(NETWORK_POLICIES_PORTS.browserCdp, NETWORK_POLICIES_PORTS.browserDesktop),
+  }];
+
+  if (sources.length) {
+    ingress.push({ from: sources, ports: networkPoliciesTcp(NETWORK_POLICIES_PORTS.browserDesktop) });
+  }
+
+  return networkPoliciesObject(String(namespace), 'dev-browser', 'person-browser', { matchLabels: { app: NETWORK_POLICIES_PODS.personBrowser } }, ingress);
+}
+
+/**
  * A tool's namespace (`dev-<ws>-<kind>`): every port, from its owner's workspace namespaces and the owner's other tool
  * namespaces, the agent pod, dev-api, the shared browser, the apiserver, and the tool's own other pods (a tool may be
  * more than one pod, as Rancher's is). The owner's tools reach each other because that is how they are used: an e2e
@@ -176,11 +194,13 @@ export function networkPoliciesWanted({
   workspaces = [], tools = [], browserOwner = '', apiserverSources = [], personNamespaces = [], tool = networkPoliciesTool,
 } = {}) {
   const { byOwner, toolsByOwner, ownerOf } = networkPoliciesOwners(workspaces, tools);
+  const personNs = [...new Set(personNamespaces.map(String).filter((n) => n && n !== NETWORK_POLICIES_AGENT_NS))].sort();
   const wanted = [
     networkPoliciesAgentsApi(),
     networkPoliciesGithubBrowser({ ownerNamespaces: byOwner.get(String(browserOwner || '')) || [], apiserverSources }),
-    // Each person's own pod's (phase 3), in the namespace their pod is made in.
-    ...[...new Set(personNamespaces.map(String).filter((n) => n && n !== NETWORK_POLICIES_AGENT_NS))].sort().map(networkPoliciesAgentsApi),
+    // Each person's own pod's (phase 3) and browser pod's (phase 4), in the namespace their pods live in.
+    ...personNs.map(networkPoliciesAgentsApi),
+    ...personNs.map((ns) => networkPoliciesPersonBrowser(ns, { apiserverSources })),
   ];
 
   for (const t of [...tools].sort((a, b) => String(a?.namespace).localeCompare(String(b?.namespace)))) {
@@ -294,6 +314,9 @@ export function networkPoliciesProbe(policy, { service = '', port = 0, path = '/
   }
   if (rule === 'github-browser') {
     return { via: 'proxy', namespace: NETWORK_POLICIES_DEV_SYSTEM, service: NETWORK_POLICIES_PODS.browser, port: NETWORK_POLICIES_PORTS.browserDesktop, path: '/' };
+  }
+  if (rule === 'person-browser') {
+    return { via: 'proxy', namespace: String(policy.metadata?.namespace || ''), service: NETWORK_POLICIES_PODS.personBrowser, port: NETWORK_POLICIES_PORTS.browserDesktop, path: '/' };
   }
   if (rule === 'tool' && service && port) {
     return { via: 'proxy', namespace: policy.metadata.namespace, service: String(service), port: Number(port), path };
