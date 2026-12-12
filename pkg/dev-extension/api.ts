@@ -438,6 +438,12 @@ export interface DevWorkspace {
   /** What the Deployment is scaled to, and what it actually has. */
   replicas: number;
   ready: number;
+  /** The owner key (e.g. `local---u-4xw7c`), when known. */
+  owner?: string;
+  /** Human-readable display name of the workspace owner, when known. */
+  ownerDisplayName?: string;
+  /** Whether the owner's Workbench access has been removed. */
+  ownerRemoved?: boolean;
   /**
    * Which minute of a long start this is in, in the pod's own words.
    *
@@ -3459,9 +3465,16 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       // The route guard's administrator check (multi-user P1.1, dev-api/caller-class.mjs): whether a person, or a
       // workspace's owner, may do `*` on `*`.
       { apiGroups: ['authorization.k8s.io'], resources: ['subjectaccessreviews'], verbs: ['create'] },
-      // Which Rancher user a workspace's owner label names (caller-class.mjs, callerClassOwnerUser), so a label that
-      // names nobody counts as unowned rather than refusing the person their own workspace.
-      { apiGroups: ['management.cattle.io'], resources: ['users'], verbs: ['get', 'list'] },
+      // Which Rancher user, group or global role binding a workspace's owner or access check names.
+      { apiGroups: ['management.cattle.io'], resources: ['users', 'groups', 'globalrolebindings'], verbs: ['get', 'list'] },
+      // Multi-user Phase 5: per-person Rancher projects and Workbench project role bindings (P5.1, P5.3).
+      {
+        apiGroups: ['management.cattle.io'], resources: ['projects', 'projectroletemplatebindings'], verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+      },
+      // Multi-user Phase 5 (P5.2, S15): per-workspace PV/PVC tree volumes.
+      {
+        apiGroups: [''], resources: ['persistentvolumes', 'persistentvolumeclaims'], verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+      },
       // delete + patch: the teardown reconciler removes a `dev-<name>` namespace whose
       // Installation is gone, and strips a workspace label stranded on a shared namespace. `watch`
       // for the workspace and tool namespaces (step 10).
@@ -3528,13 +3541,21 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       {
         apiGroups: ['rbac.authorization.k8s.io'], resourceNames: ['agent', 'dev-agent-exec'], resources: ['roles'], verbs: ['get', 'update']
       },
-      // Multi-user P1.8's grants migration (dev-api/migrate-p1-grants.mjs, spec S10): it lists the cluster's
-      // bindings, deletes the stale `dev-global-terminal` one by uid, and on restore makes it again. No `bind`:
-      // the apiserver lets an account make a binding only to rights it holds itself, and dev-api holds every
-      // right in `dev-global-terminal` cluster-wide (this role and `edit`; measured with SubjectAccessReviews on
-      // 2026-12-09). With `bind` it could hand any ClusterRole, cluster-admin included, to anyone.
+      // Multi-user P1.8's grants migration and Phase 5 `workbench-user` ClusterRoleBindings (P5.1, P5.4).
+      // `bind` is scoped by resourceNames to `workbench-user` alone so dev-api can grant Workbench access
+      // without being able to bind any other ClusterRole (such as cluster-admin).
       {
-        apiGroups: ['rbac.authorization.k8s.io'], resources: ['clusterrolebindings'], verbs: ['get', 'list', 'create', 'delete']
+        apiGroups: ['rbac.authorization.k8s.io'], resources: ['clusterrolebindings'], verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+      },
+      {
+        apiGroups: ['rbac.authorization.k8s.io'], resourceNames: ['workbench-user'], resources: ['clusterroles'], verbs: ['bind']
+      },
+      {
+        apiGroups: ['rbac.authorization.k8s.io'], resources: ['clusterroles'], verbs: ['get', 'list']
+      },
+      // Multi-user Phase 5 (P5.1): read S28/S29 ValidatingAdmissionPolicies and their bindings for status checks.
+      {
+        apiGroups: ['admissionregistration.k8s.io'], resources: ['validatingadmissionpolicies', 'validatingadmissionpolicybindings'], verbs: ['get', 'list']
       },
       // The Fleet layer under a workspace. The teardown reconciler reads Bundles to tell a live
       // workspace from a torn-down one, and deletes a BundleDeployment orphaned by a UI delete -
@@ -3682,7 +3703,7 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
  * APIService's caBundle) never reads as a change. `restamp` writes the label even when nothing else
  * differs: the APIService's label is the cheap read that says the whole install is this release's.
  */
-async function ensureVersioned(type: string, namespace: string | null, name: string, body: Json, owned: 'rules' | 'service' | 'apiService', base: string, restamp = false): Promise<void> {
+async function ensureVersioned(type: string, namespace: string | null, name: string, body: Json, owned: 'rules' | 'service' | 'apiService' | 'roleTemplate' | 'admissionPolicy' | 'admissionBinding', base: string, restamp = false): Promise<void> {
   // A live build never writes this: its version can outrank the release's (channel.ts).
   if (CHANNEL === 'live') {
     return;
@@ -3820,6 +3841,19 @@ export async function ensureUiAggregatorApi(): Promise<void> {
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, UI_AGG_STREAMERS, objects.streamsRole, 'rules', base);
   // P4.6: who may edit cluster defaults without full admin rights (F40.4-F40.5); bound to no one by default.
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, objects.defaultsEditorRole.metadata.name, objects.defaultsEditorRole, 'rules', base);
+  // P5.1: workbench-user ClusterRole, dev-system/workbench-admission ConfigMap, three Rancher project RoleTemplates,
+  // and S28/S29 ValidatingAdmissionPolicies + Bindings. Each ensureVersioned/ensure call logs its own failure via
+  // noteInstall without aborting the rest of ensureUiAggregatorApi.
+  const access = objects.installAccess();
+
+  await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, access.workbenchUserRole.metadata.name, access.workbenchUserRole, 'rules', base);
+  await ensure('configmaps', namespace, access.admissionConfigMap.metadata.name, access.admissionConfigMap, base);
+  for (const tpl of access.roleTemplates) {
+    await ensureVersioned(tpl.type, null, tpl.body.metadata.name, tpl.body, tpl.owned, base);
+  }
+  for (const policy of access.admissionPolicies) {
+    await ensureVersioned(policy.type, null, policy.body.metadata.name, policy.body, policy.owned, base);
+  }
   // Made marked as rolled onto the source this load holds (rollOntoSource): `ensure` only creates.
   Object.assign(objects.deployment.spec.template.metadata, { annotations: sourceAnnotations(base, namespace, UI_AGG_NAME) });
   await ensure('apps.deployments', namespace, UI_AGG_NAME, objects.deployment, base);

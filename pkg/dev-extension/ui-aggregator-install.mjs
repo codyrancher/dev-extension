@@ -277,6 +277,17 @@ export function uiAggregatorObjects({ namespace }) {
         versionPriority:      UI_AGG_PRIORITY,
       },
     }),
+    /** Phase 5 (P5.1) multi-user access objects to ensure alongside the aggregator. */
+    installAccess: () => {
+      const access = workbenchAccessObjects({ namespace });
+
+      return {
+        workbenchUserRole:  access.workbenchUserRole,
+        admissionConfigMap: workbenchAdmissionConfigMap({ namespace }),
+        roleTemplates:      uiAggregatorRoleTemplates(access),
+        admissionPolicies:  uiAggregatorAdmissionPolicies(access),
+      };
+    },
   };
 }
 
@@ -520,6 +531,23 @@ export function workbenchAccessObjects({ namespace = 'dev-system' } = {}) {
         validationActions: ['Deny'],
         paramRef:          { name: WORKBENCH_ADMISSION_CM, namespace, parameterNotFoundAction: 'Allow' },
       },
+    },
+  };
+}
+
+/** Initial dev-system/workbench-admission ConfigMap so S28/S29 paramRef resolves immediately on install (P5.1). */
+export function workbenchAdmissionConfigMap({ namespace = 'dev-system' } = {}) {
+  return {
+    apiVersion: 'v1',
+    kind:       'ConfigMap',
+    metadata:   {
+      namespace,
+      name:   WORKBENCH_ADMISSION_CM,
+      labels: { 'app.kubernetes.io/part-of': 'dev-extension', 'dev.rancher.io/kind': 'admission-config' },
+    },
+    data: {
+      projects: '{}',
+      admins:   '[]',
     },
   };
 }

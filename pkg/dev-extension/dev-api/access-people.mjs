@@ -4,7 +4,7 @@
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with
 // `accessPeople` or `ACCESS_PEOPLE_`.
 import {
-  personIdCanonical, personIdNamespace, personIdValid, PERSON_ID_RECORD,
+  personIdCanonical, personIdNamespace, personIdOf, personIdValid, PERSON_ID_RECORD,
 } from '../person-id.mjs';
 import { personProjectEnsure, PERSON_PROJECT_KIND, PERSON_PROJECT_CLUSTER } from './person-project.mjs';
 import { PERSON_RECORD_KEY } from './person-record.mjs';
@@ -20,6 +20,88 @@ const ACCESS_PEOPLE_CRB_API = '/apis/rbac.authorization.k8s.io/v1/clusterrolebin
 
 function accessPeopleFail(status, message) {
   return Object.assign(new Error(message), { status });
+}
+
+function accessPeopleIsStatus(err, code) {
+  return Number(err?.status ?? err?.statusCode ?? err?.code) === code;
+}
+
+/** Whether a Rancher user object is an internal system account (e.g. `system://local` or "System account for ..."). */
+export function accessPeopleIsSystemAccount(user) {
+  if (!user || typeof user !== 'object') {
+    return false;
+  }
+  const principals = Array.isArray(user.principalIds) ? user.principalIds : [];
+
+  if (principals.some((p) => String(p || '').startsWith('system://'))) {
+    return true;
+  }
+  const label = String(user.displayName || user.name || '');
+
+  return label.startsWith('System account for ');
+}
+
+/** Build a map from canonical owner / userId to human display name from Rancher users and person records. */
+export function accessPeopleOwnerDisplayNames({ users = [], records = [] } = {}) {
+  const map = new Map();
+
+  for (const u of users || []) {
+    const uid = String(u?.metadata?.name || '').trim();
+    const label = String(u?.displayName || u?.name || u?.username || '').trim();
+
+    if (uid && label) {
+      map.set(uid, label);
+      const canonical = personIdCanonical(uid);
+
+      if (canonical) {
+        map.set(canonical, label);
+      }
+    }
+  }
+  for (const r of records || []) {
+    const label = String(r?.displayName || '').trim();
+
+    if (!label) {
+      continue;
+    }
+    const owner = String(r?.owner || '').trim();
+    const uid = String(r?.userId || '').trim();
+
+    if (owner) {
+      map.set(owner, label);
+    }
+    if (uid) {
+      map.set(uid, label);
+      const canonical = personIdCanonical(uid);
+
+      if (canonical) {
+        map.set(canonical, label);
+      }
+    }
+  }
+
+  return map;
+}
+
+/** Resolve a workspace owner string to a human display name, falling back to `owner` when unknown. */
+export function accessPeopleResolveOwnerDisplayName(owner, { users = [], records = [], map = null } = {}) {
+  const key = String(owner || '').trim();
+
+  if (!key) {
+    return '';
+  }
+  const lookup = map instanceof Map ? map : accessPeopleOwnerDisplayNames({ users, records });
+
+  if (lookup.has(key)) {
+    return lookup.get(key);
+  }
+  const uid = personIdOf(key, { items: users });
+
+  if (uid && lookup.has(uid)) {
+    return lookup.get(uid);
+  }
+
+  return key;
 }
 
 /** Deterministic ClusterRoleBinding name for a user's `workbench-user` grant. */
@@ -69,20 +151,48 @@ export function accessPeopleCrbBody({
 
 async function accessPeopleUpsertCrb(k8s, body) {
   const name = body.metadata.name;
-  const existing = await k8s(`${ ACCESS_PEOPLE_CRB_API }/${ name }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  const itemUrl = `${ ACCESS_PEOPLE_CRB_API }/${ name }`;
+  const existing = await k8s(itemUrl).catch((e) => (accessPeopleIsStatus(e, 404) ? null : Promise.reject(e)));
 
-  if (!existing) {
-    await k8s(ACCESS_PEOPLE_CRB_API, { method: 'POST', body: JSON.stringify(body) })
-      .catch((e) => (e?.status === 409 ? k8s(`${ ACCESS_PEOPLE_CRB_API }/${ name }`, { method: 'PUT', body: JSON.stringify(body) }) : Promise.reject(e)));
+  if (!existing?.metadata?.name) {
+    try {
+      await k8s(ACCESS_PEOPLE_CRB_API, { method: 'POST', body: JSON.stringify(body) });
+
+      return { created: true };
+    } catch (e) {
+      if (!accessPeopleIsStatus(e, 409)) {
+        throw e;
+      }
+      const latest = await k8s(itemUrl).catch((err) => (accessPeopleIsStatus(err, 404) ? null : Promise.reject(err)));
+
+      if (!latest?.metadata?.name) {
+        await k8s(ACCESS_PEOPLE_CRB_API, { method: 'POST', body: JSON.stringify(body) });
+
+        return { created: true };
+      }
+      await k8s(itemUrl, {
+        method: 'PUT',
+        body:   JSON.stringify({ ...body, metadata: { ...body.metadata, resourceVersion: latest.metadata?.resourceVersion } }),
+      });
+
+      return { created: false };
+    }
+  }
+  try {
+    await k8s(itemUrl, {
+      method: 'PUT',
+      body:   JSON.stringify({ ...body, metadata: { ...body.metadata, resourceVersion: existing.metadata?.resourceVersion } }),
+    });
+
+    return { created: false };
+  } catch (e) {
+    if (!accessPeopleIsStatus(e, 404)) {
+      throw e;
+    }
+    await k8s(ACCESS_PEOPLE_CRB_API, { method: 'POST', body: JSON.stringify(body) });
 
     return { created: true };
   }
-  await k8s(`${ ACCESS_PEOPLE_CRB_API }/${ name }`, {
-    method: 'PUT',
-    body:   JSON.stringify({ ...body, metadata: { ...body.metadata, resourceVersion: existing.metadata?.resourceVersion } }),
-  });
-
-  return { created: false };
 }
 
 /** Read all `workbench-user` ClusterRoleBindings for users and groups. */
@@ -137,7 +247,7 @@ export async function accessPeopleList({
   for (const u of users || []) {
     const uid = String(u?.metadata?.name || '');
 
-    if (uid && await isAdmin(uid)) {
+    if (uid && !accessPeopleIsSystemAccount(u) && await isAdmin(uid)) {
       ids.add(uid);
     }
   }
@@ -146,6 +256,10 @@ export async function accessPeopleList({
 
   for (const userId of [...ids].sort()) {
     const u = userById.get(userId);
+
+    if (accessPeopleIsSystemAccount(u)) {
+      continue;
+    }
     const rec = recordById.get(userId);
     const admin = await isAdmin(userId);
     const direct = directSet.has(userId);
@@ -279,7 +393,7 @@ export async function accessPeopleRevokeWorkloads({
   const crbName = accessPeopleUserCrbName(uid);
   const deletedCrb = await k8s(`${ ACCESS_PEOPLE_CRB_API }/${ crbName }`, { method: 'DELETE' })
     .then(() => true)
-    .catch((e) => (e?.status === 404 ? false : Promise.reject(e)));
+    .catch((e) => (accessPeopleIsStatus(e, 404) ? false : Promise.reject(e)));
 
   if (deletedCrb) {
     removedBindings.push(`ClusterRoleBinding/${ crbName }`);
@@ -376,7 +490,7 @@ export async function accessPeopleRevokeGroup({
   const crbName = match ? match.crbName : accessPeopleGroupCrbName(gid, hash);
 
   await k8s(`${ ACCESS_PEOPLE_CRB_API }/${ crbName }`, { method: 'DELETE' })
-    .catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+    .catch((e) => (accessPeopleIsStatus(e, 404) ? null : Promise.reject(e)));
   const swept = typeof sweepRevocations === 'function' ? await sweepRevocations().catch(() => null) : null;
 
   return {
@@ -401,7 +515,7 @@ export async function accessPeopleSetGroup({
 
   for (const prev of groupBindings) {
     if (prev.crbName && prev.crbName !== granted.crbName) {
-      await k8s(`${ ACCESS_PEOPLE_CRB_API }/${ prev.crbName }`, { method: 'DELETE' }).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+      await k8s(`${ ACCESS_PEOPLE_CRB_API }/${ prev.crbName }`, { method: 'DELETE' }).catch((e) => (accessPeopleIsStatus(e, 404) ? null : Promise.reject(e)));
       replaced = true;
     }
   }
@@ -417,7 +531,7 @@ export async function accessPeopleClearGroup({ k8s, sweepRevocations = null }) {
 
   for (const g of groupBindings) {
     if (g.crbName) {
-      await k8s(`${ ACCESS_PEOPLE_CRB_API }/${ g.crbName }`, { method: 'DELETE' }).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+      await k8s(`${ ACCESS_PEOPLE_CRB_API }/${ g.crbName }`, { method: 'DELETE' }).catch((e) => (accessPeopleIsStatus(e, 404) ? null : Promise.reject(e)));
       removed.push(g.id || g.crbName);
     }
   }
@@ -589,7 +703,7 @@ export function accessPeopleSearchRancherUsers({ users = [], query = '', limit =
   for (const u of users || []) {
     const id = String(u?.metadata?.name || '');
 
-    if (!id) {
+    if (!id || accessPeopleIsSystemAccount(u)) {
       continue;
     }
     const username = String(u?.username || '');

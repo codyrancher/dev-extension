@@ -118,7 +118,7 @@ export async function personProjectEnsure({
     throw Object.assign(new Error(`"${ userId }" is not a valid Rancher user id.`), { status: 400 });
   }
   // Verify the person's private namespace (if present) stays outside any project (S16).
-  const privateNs = await k8s(`/api/v1/namespaces/${ personIdNamespace(userId) }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  const privateNs = await k8s(`/api/v1/namespaces/${ personIdNamespace(userId) }`).catch((e) => (Number(e?.status ?? e?.statusCode ?? e?.code) === 404 ? null : Promise.reject(e)));
 
   if (privateNs) {
     personProjectAssertUnprojected(privateNs);
@@ -162,7 +162,7 @@ export async function personProjectEnsure({
         body:   JSON.stringify(personProjectBindingBody({
           projectId, userId, roleTemplateName, clusterName,
         })),
-      }).catch((e) => (e?.status === 409 ? null : Promise.reject(e)));
+      }).catch((e) => (Number(e?.status ?? e?.statusCode ?? e?.code) === 409 ? null : Promise.reject(e)));
     }
   }
   // Sync dev-system/workbench-admission with this project so S28 protects it immediately.

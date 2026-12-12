@@ -183,13 +183,14 @@ export default {
 
         for (const row of this.shown) {
           const key = row.isMine ? '__you__' : String(row.workspace.owner || row.ownerName || 'unknown');
+          const displayOwner = String(row.workspace.ownerDisplayName || row.ownerName || row.workspace.owner || 'Unknown').trim() || 'Unknown';
 
           if (!byOwner.has(key)) {
             byOwner.set(key, {
               id:      key,
-              label:   row.isMine ? 'You' : (row.ownerRemoved ? `${ row.ownerName } · no longer has access` : row.ownerName),
+              label:   row.isMine ? 'You' : (row.ownerRemoved ? `${ displayOwner } · no longer has access` : displayOwner),
               isMine:  row.isMine,
-              sortKey: row.isMine ? '' : String(row.ownerName || '').toLowerCase(),
+              sortKey: row.isMine ? '' : displayOwner.toLowerCase(),
               rows:    [],
             });
           }
@@ -349,7 +350,7 @@ export default {
       const movedAt = lastMovedAt(workspace, status, conversations);
       const cost = this.heard ? workspaceCostIn(this.heard, name) : null;
       const isMine = meRecordKeeps(meNow.record, workspace.owner);
-      const ownerName = String(workspace.ownerDisplayName || workspace.ownerName || workspace.owner || 'Unknown');
+      const ownerName = String(workspace.ownerDisplayName || workspace.ownerName || workspace.owner || 'Unknown').trim() || 'Unknown';
       const ownerRemoved = Boolean(workspace.ownerRemoved || workspace.ownerState === 'removed');
       // A workspace's lifecycle colors its disc where it is not up (stopped quiet, failing or going red); otherwise the
       // disc and the stage share what the work wants of you (attentionTone).
@@ -445,7 +446,7 @@ export default {
 
     /** Admin-with-reason action on another person's workspace (design.md §7.3, F18.6). */
     async adminAct(row, actionId) {
-      const owner = row.ownerName || 'this person';
+      const owner = String(row.workspace?.ownerDisplayName || row.ownerName || row.workspace?.owner || 'this person').trim() || 'this person';
       const first = owner.split(/\s+/)[0] || owner;
 
       this.error = '';

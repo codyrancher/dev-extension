@@ -16,6 +16,11 @@ import {
 import { goBackAccessLine } from '../go-back-agents.mjs';
 import { gateView } from '../gate-view.mjs';
 import { installCreates } from '../install-objects.mjs';
+import {
+  WORKBENCH_USER, WORKBENCH_OWNER_ROLE, WORKBENCH_COLLABORATOR_ROLE, WORKBENCH_VIEWER_ROLE,
+  WORKBENCH_ROLES_POLICY, WORKBENCH_NAMESPACES_POLICY, WORKBENCH_ADMISSION_CM, UI_AGG_AGGREGATE_LABEL,
+} from '../ui-aggregator-install.mjs';
+import { variantFile, load, K } from './livedev-installers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkg = path.join(here, '..');
@@ -233,4 +238,99 @@ test('Workspaces Mine/All, admin-with-reason, S32, Setup consent & Remove table 
   assert.match(removeSrc, /UiRowTable/);
   assert.match(removeSrc, /remove-dev-per-person/);
   assert.match(removeSrc, /Removes Workbench for/);
+});
+
+test('N=54 Blocker 1: ensureUiAggregatorApi wires P5.1 access objects (workbench-user, RoleTemplates, S28/S29 policies, workbench-admission)', async() => {
+  const api = read('api.ts');
+  const fn = api.slice(api.indexOf('export async function ensureUiAggregatorApi('), api.indexOf('\n}\n', api.indexOf('export async function ensureUiAggregatorApi(')));
+
+  assert.match(fn, /objects\.installAccess\(\)/, 'ensureUiAggregatorApi invokes installAccess()');
+  assert.match(fn, /access\.workbenchUserRole/);
+  assert.match(fn, /access\.admissionConfigMap/);
+  assert.match(fn, /access\.roleTemplates/);
+  assert.match(fn, /access\.admissionPolicies/);
+
+  // Run ensureUiAggregatorApi for real over the fake Steve cluster and verify all 4 kinds + admission ConfigMap are created.
+  const file = variantFile('p5-w2-b-access', { api, ensure: read('ensure.ts'), apps: read('apps.ts') });
+  const { state } = await load(file, {}, { run: 'p5-w2-b-fresh' });
+
+  const userRole = state.get(`${ K }/v1/rbac.authorization.k8s.io.clusterroles/${ WORKBENCH_USER }`);
+
+  assert.ok(userRole, 'ClusterRole/workbench-user created');
+  assert.deepEqual(
+    Object.keys(userRole.metadata?.labels || {}).filter((k) => UI_AGG_AGGREGATE_LABEL.test(k)),
+    [],
+    'workbench-user carries zero aggregate-to-* labels',
+  );
+
+  const admissionCm = state.get(`${ K }/v1/configmaps/dev-system/${ WORKBENCH_ADMISSION_CM }`);
+
+  assert.ok(admissionCm, 'ConfigMap/dev-system/workbench-admission created');
+  assert.equal(admissionCm.data.projects, '{}');
+  assert.equal(admissionCm.data.admins, '[]');
+
+  for (const name of [WORKBENCH_VIEWER_ROLE, WORKBENCH_COLLABORATOR_ROLE, WORKBENCH_OWNER_ROLE]) {
+    const tpl = state.get(`${ K }/v1/management.cattle.io.roletemplates/${ name }`);
+
+    assert.ok(tpl, `RoleTemplate/${ name } created`);
+    assert.deepEqual(tpl.roleTemplateNames, [], `${ name } inherits no stock RoleTemplates`);
+  }
+
+  for (const name of [WORKBENCH_ROLES_POLICY, WORKBENCH_NAMESPACES_POLICY]) {
+    const policy = state.get(`${ K }/v1/admissionregistration.k8s.io.validatingadmissionpolicies/${ name }`);
+    const binding = state.get(`${ K }/v1/admissionregistration.k8s.io.validatingadmissionpolicybindings/${ name }`);
+
+    assert.ok(policy, `ValidatingAdmissionPolicy/${ name } created`);
+    assert.ok(binding, `ValidatingAdmissionPolicyBinding/${ name } created`);
+    assert.equal(binding.spec.paramRef.name, WORKBENCH_ADMISSION_CM);
+  }
+});
+
+test('N=54 Blocker 2: dev-api ClusterRole includes Phase 5 RBAC rules and ensureRules updates existing roles when rules differ', () => {
+  const api = read('api.ts');
+  const ensure = api.slice(api.indexOf('export async function ensureWorkspaceApi('));
+  const role = ensure.slice(
+    ensure.indexOf("await ensureApiRules('rbac.authorization.k8s.io.clusterroles', API_NAME, {"),
+    ensure.indexOf("await ensureApi('rbac.authorization.k8s.io.clusterrolebindings', null, API_NAME, {"),
+  );
+  const rulesText = role.slice(role.indexOf('rules:') + 'rules:'.length, role.lastIndexOf('],') + 1);
+  // eslint-disable-next-line no-new-func
+  const rules = new Function('API_NAME', `return ${ rulesText };`)('dev-api');
+  const has = (group, resource, verbs, resourceNames) => rules.some((r) => r.apiGroups.includes(group) &&
+    r.resources.includes(resource) &&
+    verbs.every((v) => r.verbs.includes(v)) &&
+    (!resourceNames || resourceNames.every((n) => (r.resourceNames || []).includes(n))));
+
+  assert.ok(has('management.cattle.io', 'projects', ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']), 'projects CRUD');
+  assert.ok(has('management.cattle.io', 'projectroletemplatebindings', ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']), 'PRTBs CRUD');
+  assert.ok(has('management.cattle.io', 'users', ['get', 'list']), 'users get/list');
+  assert.ok(has('management.cattle.io', 'groups', ['get', 'list']), 'groups get/list');
+  assert.ok(has('management.cattle.io', 'globalrolebindings', ['get', 'list']), 'globalrolebindings get/list');
+  assert.ok(has('rbac.authorization.k8s.io', 'clusterrolebindings', ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']), 'clusterrolebindings CRUD');
+  assert.ok(has('rbac.authorization.k8s.io', 'clusterroles', ['get', 'list']), 'clusterroles get/list');
+  assert.ok(has('rbac.authorization.k8s.io', 'clusterroles', ['bind'], ['workbench-user']), 'clusterroles bind scoped to workbench-user');
+  assert.ok(has('', 'persistentvolumes', ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']), 'PVs CRUD');
+  assert.ok(has('', 'persistentvolumeclaims', ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']), 'PVCs CRUD');
+  assert.ok(has('admissionregistration.k8s.io', 'validatingadmissionpolicies', ['get', 'list']), 'VAPs get/list');
+  assert.ok(has('admissionregistration.k8s.io', 'validatingadmissionpolicybindings', ['get', 'list']), 'VAPBindings get/list');
+
+  // ensureRules updates an existing ClusterRole via PUT when rules differ (Phase 4 -> Phase 5 upgrade).
+  const ensureRulesFn = api.slice(api.indexOf('async function ensureRules('), api.indexOf('\n}\n', api.indexOf('async function ensureRules(')));
+
+  assert.match(ensureRulesFn, /JSON\.stringify\(existing\.rules\) !== JSON\.stringify\(body\.rules\)/);
+  assert.match(ensureRulesFn, /method: 'PUT'/);
+});
+
+test('N=54 Polish 1: DevWorkspace type and WorkspacesPage prefer ownerDisplayName in All group headers and admin-with-reason dialog', () => {
+  const api = read('api.ts');
+  const iface = api.slice(api.indexOf('export interface DevWorkspace {'), api.indexOf('\n}\n', api.indexOf('export interface DevWorkspace {')));
+
+  assert.match(iface, /owner\?:\s*string;/);
+  assert.match(iface, /ownerDisplayName\?:\s*string;/);
+
+  const wsSrc = read('pages/WorkspacesPage.vue');
+
+  assert.match(wsSrc, /const displayOwner = String\(row\.workspace\.ownerDisplayName \|\| row\.ownerName \|\| row\.workspace\.owner \|\| 'Unknown'\)\.trim\(\)/);
+  assert.match(wsSrc, /const ownerName = String\(workspace\.ownerDisplayName \|\| workspace\.ownerName \|\| workspace\.owner \|\| 'Unknown'\)\.trim\(\)/);
+  assert.match(wsSrc, /const owner = String\(row\.workspace\?\.ownerDisplayName \|\| row\.ownerName \|\| row\.workspace\?\.owner \|\| 'this person'\)\.trim\(\)/);
 });

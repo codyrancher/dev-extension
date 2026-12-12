@@ -10,6 +10,9 @@ import {
   ACCESS_PEOPLE_CLUSTER_ROLE,
   accessPeopleUserCrbName,
   accessPeopleGroupCrbName,
+  accessPeopleIsSystemAccount,
+  accessPeopleOwnerDisplayNames,
+  accessPeopleResolveOwnerDisplayName,
   accessPeopleList,
   accessPeopleGrantUser,
   accessPeopleRevokeUser,
@@ -523,4 +526,130 @@ test('P5.11: project-adopt excludes S16 namespaces, runs plan/apply/verify/resto
   assert.deepEqual(restored.restored, ['dev-ws-a']);
   assert.equal(store.get('/api/v1/namespaces/dev-ws-a').metadata.annotations['field.cattle.io/projectId'], undefined);
   assert.equal(store.has(`/apis/management.cattle.io/v3/namespaces/local/projects/${ applied.projectId }`), true);
+});
+
+// -- N=54 live blockers & polish: CRB 404 create, system account filtering, ownerDisplayName --
+
+test('P5.3 (N=54): granting user/group creates missing workbench-user CRB on 404 and revoking missing CRB is idempotent', async() => {
+  const crbName = accessPeopleUserCrbName('u-new');
+  const { k8s, store, calls } = makeFakeK8s();
+  // Wrap k8s to also test statusCode-only 404 errors on GET/DELETE.
+  const wrappedK8s = async(url, init = {}) => {
+    try {
+      return await k8s(url, init);
+    } catch (e) {
+      if (e?.status === 404) {
+        throw Object.assign(new Error(e.message), { statusCode: 404 });
+      }
+      throw e;
+    }
+  };
+
+  const granted = await accessPeopleGrantUser({
+    k8s: wrappedK8s, userId: 'u-new', displayName: 'Test New', syncAdmission: false,
+  });
+
+  assert.equal(granted.ok, true);
+  assert.equal(store.has(`/apis/rbac.authorization.k8s.io/v1/clusterrolebindings/${ crbName }`), true);
+  assert.equal(calls.some((c) => c.method === 'GET' && c.url.endsWith(`/clusterrolebindings/${ crbName }`)), true);
+  assert.equal(calls.some((c) => c.method === 'POST' && c.url.endsWith('/clusterrolebindings')), true);
+
+  // Race: GET sees an existing CRB, but PUT returns 404 because it was deleted concurrently -> falls back to POST.
+  let putHit = false;
+  const raceK8s = async(url, init = {}) => {
+    const method = (init.method || 'GET').toUpperCase();
+
+    if (method === 'PUT' && url.includes('/clusterrolebindings/') && !putHit) {
+      putHit = true;
+      store.delete(url);
+      throw Object.assign(new Error('Not found on PUT'), { status: 404 });
+    }
+
+    return k8s(url, init);
+  };
+  const regranted = await accessPeopleGrantUser({
+    k8s: raceK8s, userId: 'u-new', displayName: 'Test New Updated', syncAdmission: false,
+  });
+
+  assert.equal(regranted.ok, true);
+  assert.equal(putHit, true);
+  assert.equal(store.has(`/apis/rbac.authorization.k8s.io/v1/clusterrolebindings/${ crbName }`), true);
+
+  // Revoking when CRB is already deleted is idempotent (404 ignored).
+  store.delete(`/apis/rbac.authorization.k8s.io/v1/clusterrolebindings/${ crbName }`);
+  const revoked = await accessPeopleRevokeUser({
+    k8s: wrappedK8s, userId: 'u-new', actorUserId: 'u-admin', isAdmin: async() => false,
+  });
+
+  assert.equal(revoked.ok, true);
+  assert.equal(revoked.removedBindings.some((b) => b.startsWith('ClusterRoleBinding/')), false);
+
+  // Group grant creates CRB on 404 and clear/revoke ignores missing CRB.
+  const grp = await accessPeopleGrantGroup({
+    k8s: wrappedK8s, groupId: 'github_org://rancher', displayName: 'Rancher', hash: sha256,
+  });
+
+  assert.equal(grp.ok, true);
+  assert.equal(store.has(`/apis/rbac.authorization.k8s.io/v1/clusterrolebindings/${ grp.crbName }`), true);
+  store.delete(`/apis/rbac.authorization.k8s.io/v1/clusterrolebindings/${ grp.crbName }`);
+  const cleared = await accessPeopleClearGroup({ k8s: wrappedK8s });
+
+  assert.equal(cleared.ok, true);
+  const revokedGrp = await accessPeopleRevokeGroup({
+    k8s: wrappedK8s, groupId: 'github_org://rancher', hash: sha256,
+  });
+
+  assert.equal(revokedGrp.ok, true);
+});
+
+test('P5.3 (N=54): GET /people and GET /people/search filter out Rancher internal system accounts', async() => {
+  const { k8s } = makeFakeK8s();
+  const users = [
+    { metadata: { name: 'u-admin' }, username: 'admin', displayName: 'Default Admin', principalIds: ['local://u-admin'] },
+    { metadata: { name: 'u-testa' }, username: 'testa', displayName: 'Test A', principalIds: ['local://u-testa'] },
+    { metadata: { name: 'u-b4qkhsnliz' }, username: '', displayName: 'System account for Cluster local', principalIds: ['system://local', 'local://u-b4qkhsnliz'] },
+    { metadata: { name: 'u-sysonly' }, username: 'sys-bot', displayName: 'Internal Bot', principalIds: ['system://c-m-123'] },
+    { metadata: { name: 'u-sysname' }, username: '', displayName: 'System account for Cluster c-123', principalIds: ['local://u-sysname'] },
+  ];
+
+  assert.equal(accessPeopleIsSystemAccount(users[0]), false);
+  assert.equal(accessPeopleIsSystemAccount(users[2]), true);
+  assert.equal(accessPeopleIsSystemAccount(users[3]), true);
+  assert.equal(accessPeopleIsSystemAccount(users[4]), true);
+
+  const listed = await accessPeopleList({
+    k8s,
+    users,
+    records: [{ userId: 'u-testa', owner: 'local---u-testa', displayName: 'Test A', state: 'active' }],
+    isAdmin: async(uid) => uid === 'u-admin' || uid === 'u-b4qkhsnliz' || uid === 'u-sysonly' || uid === 'u-sysname',
+  });
+
+  assert.deepEqual(listed.people.map((p) => p.userId), ['u-admin', 'u-testa']);
+
+  const searched = accessPeopleSearchRancherUsers({ users, query: '' });
+
+  assert.deepEqual(searched.users.map((u) => u.id), ['u-admin', 'u-testa']);
+  assert.deepEqual(accessPeopleSearchRancherUsers({ users, query: 'System account' }).users, []);
+});
+
+test('P5.4 (N=54): ownerDisplayName resolves Rancher users and person records for GET /workspaces?scope=all', () => {
+  const users = [
+    { metadata: { name: 'u-4xw7c' }, username: 'testa', displayName: 'Test A', principalIds: ['local://u-4xw7c'] },
+    { metadata: { name: 'u-admin' }, username: 'admin', displayName: 'Default Admin', principalIds: ['local://u-admin'] },
+    { metadata: { name: 'u-gh1' }, username: 'gh1', displayName: 'Test C', principalIds: ['github_user://999', 'local://u-gh1'] },
+  ];
+  const records = [
+    { userId: 'u-rec1', owner: 'local---u-rec1', displayName: 'Record Person' },
+  ];
+  const map = accessPeopleOwnerDisplayNames({ users, records });
+
+  assert.equal(accessPeopleResolveOwnerDisplayName('local---u-4xw7c', { users, map }), 'Test A');
+  assert.equal(accessPeopleResolveOwnerDisplayName('local---u-admin', { users, map }), 'Default Admin');
+  assert.equal(accessPeopleResolveOwnerDisplayName('github-user---999', { users, map }), 'Test C');
+  assert.equal(accessPeopleResolveOwnerDisplayName('local---u-rec1', { users, map }), 'Record Person');
+  assert.equal(accessPeopleResolveOwnerDisplayName('local---u-unknown', { users, map }), 'local---u-unknown');
+  assert.equal(accessPeopleResolveOwnerDisplayName('', { users, map }), '');
+
+  // Confirm server.mjs wires ownerDisplayName into GET /workspaces.
+  assert.match(serverSource, /ownerDisplayName:\s*accessPeopleResolveOwnerDisplayName\(/);
 });

@@ -153,6 +153,7 @@ import {
   accessPeopleGrantGroup, accessPeopleRevokeGroup, accessPeopleSetGroup, accessPeopleClearGroup,
   accessPeopleStopAgent, accessPeopleRemoveData, accessPeopleRemoveOldCopy, accessPeopleRevocationSweep,
   accessPeopleSearchRancherUsers, accessPeopleSearchRancherGroups, accessPeopleCheck,
+  accessPeopleOwnerDisplayNames, accessPeopleResolveOwnerDisplayName,
 } from './access-people.mjs';
 import { treeVolumesEnsure, treeVolumesDelete, treeVolumesNamespacePatch } from './tree-volumes.mjs';
 import {
@@ -15068,6 +15069,12 @@ const routes = [
     // The informer's Installations that carry the label, as the LIST with that selector answered.
     const held = kube.list('instances')?.filter((i) => i.metadata?.labels?.[LABEL_WORKSPACE]);
     const list = held ? { items: held } : await k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`);
+    const [usersRes, records] = await Promise.all([
+      meUsers.get().catch(() => null),
+      people.people().catch(() => []),
+    ]);
+    const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
+    const ownerNames = accessPeopleOwnerDisplayNames({ users, records: records || [] });
 
     return {
       workspaces: (list.items || [])
@@ -15079,20 +15086,25 @@ const routes = [
 
           return wsOwner ? mine.has(wsOwner) : caller?.admin === true;
         })
-        .map((instance) => ({
-          name:      instance.metadata.labels[LABEL_WORKSPACE],
-          namespace: instance.spec?.namespace || `dev-${ instance.metadata.labels[LABEL_WORKSPACE] }`,
-          app:       instance.spec?.app || '',
-          cluster:   instance.metadata.labels[LABEL_CLUSTER] || 'local',
-          // Which repository it is for, so a caller that can now choose one can also read back
-          // what it got. Resolved the same way workspaceFromInstance resolves it, because a
-          // second answer to "which repository is this workspace for" is how the pages came to
-          // ask GitHub about the wrong one.
-          repo:      String(instance.spec?.values?.repo || '') || DEFAULT_REPO,
-          createdAt: instance.metadata.creationTimestamp,
-          // Who made it (LABEL_OWNER), so a page can tell a person's first workspace from anybody's (setup-status).
-          owner:     String(instance.metadata.labels['dev.rancher.io/owner'] || ''),
-        })),
+        .map((instance) => {
+          const owner = String(instance.metadata.labels['dev.rancher.io/owner'] || '');
+
+          return {
+            name:             instance.metadata.labels[LABEL_WORKSPACE],
+            namespace:        instance.spec?.namespace || `dev-${ instance.metadata.labels[LABEL_WORKSPACE] }`,
+            app:              instance.spec?.app || '',
+            cluster:          instance.metadata.labels[LABEL_CLUSTER] || 'local',
+            // Which repository it is for, so a caller that can now choose one can also read back
+            // what it got. Resolved the same way workspaceFromInstance resolves it, because a
+            // second answer to "which repository is this workspace for" is how the pages came to
+            // ask GitHub about the wrong one.
+            repo:             String(instance.spec?.values?.repo || '') || DEFAULT_REPO,
+            createdAt:        instance.metadata.creationTimestamp,
+            // Who made it (LABEL_OWNER), so a page can tell a person's first workspace from anybody's (setup-status).
+            owner,
+            ownerDisplayName: accessPeopleResolveOwnerDisplayName(owner, { users, map: ownerNames }),
+          };
+        }),
     };
   }, 'p'],
   // Step 17: the workspaces that are one piece of work, by their identity labels (workspacesForAnswer).
