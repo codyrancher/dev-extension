@@ -1013,14 +1013,17 @@ export default {
               v-if="!browserAdopted"
               justify="end"
             >
-              <UiButton
+              <UiSplitButton
                 variant="secondary"
-                size="small"
-                data-testid="tools-browser-start"
-                @click="signInBrowser"
+                small
+                :options="[{ id: 'start', label: 'Start browser' }]"
+                value="start"
+                label="Start browser"
+                testid="tools-browser-start"
+                @pick="signInBrowser"
               >
                 Start browser
-              </UiButton>
+              </UiSplitButton>
             </Row>
           </template>
           <UiStatusLine
