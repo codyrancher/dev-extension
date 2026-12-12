@@ -137,6 +137,8 @@ test('the Tools page lists the tools of the viewer\'s own and unowned workspaces
     'const TOOL_ORDER = [\'storybook\'];',
     'const TOOLS = { storybook: { label: \'Storybook\', icon: \'\', what: \'\', multitenant: true } };',
     'const START_COMMANDS = {};',
+    'const TOOL_LIMIT_PLURALS = {};',
+    'const DEFAULT_PER_PERSON_LIMITS = {};',
     'const toolLimit = () => 5;',
   ].join('\n'));
   // A tool held by a workspace the list does not name has no owner known: kept, as a row with no owner is.
@@ -151,10 +153,10 @@ test('the Tools page lists the tools of the viewer\'s own and unowned workspaces
     const [storybook] = page.computed.tools.call(self);
 
     assert.deepEqual(storybook.instances.map((i) => i.workspace), [...kept, 'lte-unlisted'], why);
-    assert.equal(storybook.inUse, 5, 'the ceiling is the cluster\'s, so is what takes it');
+    assert.equal(storybook.inUse, kept.length + 1, 'P4.4: inUse counts the viewer\'s own instances against the per-person limit');
   }
   // What it reads before it draws: the list (for the owners) and GET /me, with the tools.
-  assert.match(read('pages/Tools.vue'), /await Promise\.all\(\[this\.sources\.allTools\(\), listAllWorkspaces\(\)\.catch\(\(\) => \[\]\), readMe\(\)\.catch\(\(\) => null\)\]\)/);
+  assert.match(read('pages/Tools.vue'), /await Promise\.all\(\[\s*this\.sources\.allTools\(\),[\s\S]{0,120}listAllWorkspaces\(\)\.catch\(\(\) => \[\]\),\s*readMe\(\)\.catch\(\(\) => null\),?\s*\]\)/);
 });
 
 // ── My Work: the list the widgets read, Next up and First steps ─────────────────────────────────

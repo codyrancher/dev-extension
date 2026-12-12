@@ -114,15 +114,45 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
   const usage = /\['GET', \/\^\\\/me\\\/usage\$\/, async\(m, url, body, req\) => \{\n[\s\S]{0,600}?\n {2}\}, 'p:me'\],/.test(server);
 
   assert.deepEqual(own.sort(), [
-    'GET \\/assistant', 'GET \\/conversations', 'GET \\/me', 'GET \\/me\\/agent', 'GET \\/me\\/private-workspaces', 'POST \\/conversations',
-    'POST \\/me\\/agent\\/restart', 'POST \\/me\\/agent\\/start', 'PUT \\/me\\/agent-credential',
+    'DELETE \\/browser\\/tabs\\/([A-Za-z0-9]+)',
+    'GET \\/assistant',
+    'GET \\/browser\\/contexts',
+    'GET \\/conversations',
+    'GET \\/defaults\\/layout',
+    'GET \\/github\\/signin',
+    'GET \\/me',
+    'GET \\/me\\/agent',
+    'GET \\/me\\/browser',
+    'GET \\/me\\/private-workspaces',
+    'GET \\/me\\/ranchers\\/ec2',
+    'GET \\/settings',
+    'POST \\/conversations',
+    'POST \\/github\\/signin\\/cancel',
+    'POST \\/github\\/signin\\/login',
+    'POST \\/github\\/signin\\/otp',
+    'POST \\/github\\/signin\\/request',
+    'POST \\/github\\/signin\\/signout',
+    'POST \\/me\\/agent\\/restart',
+    'POST \\/me\\/agent\\/start',
+    'POST \\/me\\/browser\\/start',
+    'PUT \\/me\\/agent-credential',
+    'PUT \\/me\\/ranchers\\/ec2',
   ]);
-  // N=44: the drawer's, each the caller's own (multiuser-p3-user-routes.test.mjs holds the page's whole list).
-  assert.deepEqual(ownHandler, ['GET \\/events\\/stream\\/?', 'GET \\/agents-api\\/([a-z-]+)', 'GET \\/me\\/owner', 'GET \\/events\\/?']);
+  // N=44: the drawer's and browser CDP relay, each the caller's own (multiuser-p3-user-routes.test.mjs holds the page's whole list).
+  assert.deepEqual(ownHandler, [
+    'GET \\/events\\/stream\\/?',
+    'GET \\/agents-api\\/([a-z-]+)',
+    'GET \\/me\\/owner',
+    'GET \\/browser\\/cdp(?:\\/.*)?',
+    'PUT \\/browser\\/cdp(?:\\/.*)?',
+    'POST \\/browser\\/cdp(?:\\/.*)?',
+    'DELETE \\/browser\\/cdp(?:\\/.*)?',
+    'GET \\/events\\/?',
+  ]);
   assert.ok(usage, 'GET /me/usage');
   assert.match(server, /\['GET', \/\^\\\/system\\\/agent-tools\$\/, [\s\S]{0,200}?\n {2}\}, 'p:me'\],/);
   assert.match(server, /\['POST', \/\^\\\/conversations\\\/refresh\$\/, [\s\S]{0,300}?\n {2}\}, 'p:me'\],/);
-  assert.equal((server.match(/'p:me'/g) || []).length, 16, 'and no other');
+  assert.equal((server.match(/'p:me'/g) || []).length, 36, 'and no other');
 });
 
 /** personHere as server.mjs has it: `person` with no record yet, `caller` as the guard classified them. */

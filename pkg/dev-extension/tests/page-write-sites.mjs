@@ -160,6 +160,8 @@ export const SITES = {
   'certs.ts:ensureOn':                                ['install'],
   'components/BuilderPanel.vue:createApp':            ['apps-plus'],
   'components/BuilderPanel.vue:save':                 ['apps-plus'],
+  // Multi-user P4.9: start the caller's own browser pod (POST /me/browser/start) before GitHub sign-in.
+  'components/GithubSignin.vue:ensureBrowserReady':   ['dev-api'],
   // Onboarding P3's asks: a check from the cluster and the browser's sign-out through dev-api, the fork through
   // dev-api's GitHub writes, an address only an administrator sets, and a token Dev made revoked as its person.
   'connect.ts:checkAws':                              ['rancher-credential'],
@@ -257,6 +259,8 @@ export const SITES = {
   'comment-style.ts:saveCommentStyle':                ['dev-api'],
   'launch-defaults.ts:saveAgentDefaults':             ['dev-api'],
   'skills.ts:resetPromptTemplate':                    ['dev-api'],
+  // Multi-user P4.7: cluster settings patched through dev-api (PATCH /settings).
+  'settings-source.ts:patchDevSettings':              ['dev-api'],
   'skills.ts:resetSkill':                             ['dev-api'],
   'skills.ts:savePromptTemplate':                     ['dev-api'],
   'skills.ts:saveSkill':                              ['dev-api'],

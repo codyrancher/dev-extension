@@ -712,6 +712,7 @@ function preparing({ helper, owner = 'alice' }) {
       return 'ENV';
     },
     cdpBase:              async() => 'http://cdp',
+    browserRelayUrl:      (base) => `${ base }/browser/cdp`,
     GITHUB_BROWSER_CDP:   'http://github-browser',
     DEV_API_FOR_PODS:     'http://dev-api',
     NeedsDashboard:       class NeedsDashboard extends Error {},

@@ -52,25 +52,25 @@ test('decision 12: GET /me\'s `adopted` decides the browser and VPN; having an a
   assert.equal(meRecordAdopted(null, true), true, 'no record (a dev-api before phase 2): the one agent, as before');
   assert.equal(meRecordAdopted({ owner: 'local---u-alex', agentPod: 'dev-agents/agent' }, true), true, 'phase 2\'s dev-api: an agent of one\'s own was the adopted one');
   assert.equal(meRecordAdopted({ owner: 'local---u-dana', agentPod: '' }, true), false);
-  assert.deepEqual(CONNECTION_AGENT_ONLY, ['agent']);
-  assert.deepEqual(CONNECTION_ADOPTED_ONLY, ['browser', 'vpn']);
-  assert.deepEqual(INBOX_AGENT_ONLY, ['cli']);
-  assert.deepEqual(INBOX_ADOPTED_ONLY, ['github-signin', 'ask-github-signin', 'vpn', 'ask-vpn']);
+  assert.deepEqual(CONNECTION_AGENT_ONLY, ['agent', 'browser']);
+  assert.deepEqual(CONNECTION_ADOPTED_ONLY, []);
+  assert.deepEqual(INBOX_AGENT_ONLY, ['cli', 'github-signin', 'ask-github-signin']);
+  assert.deepEqual(INBOX_ADOPTED_ONLY, []);
   const states = {
     github: { set: true }, agent: { set: true }, vpn: { set: true }, browser: { signedIn: true },
   };
-  const ids = (me) => {
-    const g = connectionGroups(states, { admin: true, agentOwn: meRecordAgentOwn(me, true), adopted: meRecordAdopted(me, true) });
+  const ids = (me, { admin = true } = {}) => {
+    const g = connectionGroups(states, { admin, agentOwn: meRecordAgentOwn(me, true), adopted: meRecordAdopted(me, true) });
 
     return [...g.yours, ...g.fold, ...g.shared, ...g.lab].map((r) => r.id);
   };
 
-  assert.ok(ids(OTHER).includes('agent'), 'D has their own Claude Code row');
-  assert.ok(!ids(OTHER).includes('browser') && !ids(OTHER).includes('vpn'), 'and no GitHub browser session or VPN row');
-  assert.ok(['agent', 'browser', 'vpn'].every((id) => ids(ADOPTED).includes(id)), 'A has all three');
+  assert.ok(ids(OTHER, { admin: false }).includes('agent') && ids(OTHER, { admin: false }).includes('browser'), 'D has their own Claude Code and GitHub browser rows');
+  assert.ok(!ids(OTHER, { admin: false }).includes('vpn'), 'non-admin D has no VPN row');
+  assert.ok(['agent', 'browser', 'vpn'].every((id) => ids(ADOPTED, { admin: true }).includes(id)), 'admin A has all three');
   // The bell, the same way.
-  const bell = (me) => inboxItems({
-    install:  { admin: true },
+  const bell = (me, { admin = true } = {}) => inboxItems({
+    install:  { admin },
     setup:    { steps: [{ id: 'agent', state: 'todo', label: 'Sign Claude Code in', detail: 'Claude Code is signed out.' }] },
     asks:     [{ service: 'vpn', at: '2026-12-10T00:00:00Z' }, { service: 'github-signin', at: '2026-12-10T00:00:00Z' }],
     vpn:      { at: '2026-12-10T00:00:00Z' },
@@ -80,10 +80,10 @@ test('decision 12: GET /me\'s `adopted` decides the browser and VPN; having an a
     now:      NOW,
   }).map((i) => i.id);
 
-  assert.ok(bell(OTHER).includes('cli'), 'D is told their own Claude Code is signed out');
-  assert.deepEqual(bell(OTHER).filter((id) => INBOX_ADOPTED_ONLY.includes(id)), [], 'and none of the four');
-  assert.ok(['cli', 'vpn', 'github-signin'].every((id) => bell(ADOPTED).includes(id)));
-  // Setup's status carries it through, and the Tools page's Browser card follows it.
+  assert.ok(bell(OTHER, { admin: true }).includes('cli') && bell(OTHER, { admin: false }).includes('github-signin'), 'D is told their own Claude Code and browser session');
+  assert.ok(!bell(OTHER, { admin: false }).includes('vpn'), 'non-admin D has no VPN bell item');
+  assert.ok(['cli', 'vpn', 'github-signin'].every((id) => bell(ADOPTED, { admin: true }).includes(id)));
+  // Setup's status carries it through, and the Tools page's Browser card follows agentOwn in phase 4.
   assert.equal(setupStatusOf({ adopted: false }).adopted, false);
   assert.equal(setupStatusOf({}).adopted, true, 'left out, as before phase 3');
   assert.match(read('setup-status.ts'), /adopted: {4}meRecordAdopted\(meNow\.record, meNow\.known\),/);
@@ -91,9 +91,8 @@ test('decision 12: GET /me\'s `adopted` decides the browser and VPN; having an a
   assert.match(read('components/connect/ConnectionsSection.vue'), /adopted: this\.status \? this\.status\.adopted : null,/);
   const tools = read('pages/Tools.vue');
 
-  assert.match(tools, /adoptedAgent\(\) \{\n\s+return meRecordAdopted\(meNow\.record, meNow\.known\) === true;/);
-  assert.equal((tools.match(/tool\.kind === 'browser' && adoptedAgent && /g) || []).length, 3, 'its status, its lines and its face');
-  assert.doesNotMatch(code(tools), /meRecordAgentOwn/);
+  assert.match(tools, /agentOwn\(\) \{\n\s+return meRecordAgentOwn\(meNow\.record, meNow\.known\) === true;/);
+  assert.equal((tools.match(/tool\.kind === 'browser' && agentOwn && /g) || []).length, 3, 'its status, its lines and its face');
 });
 
 test('review 6.2: Claude Code\'s and Antigravity\'s words say "your", and no row anyone but the adopted person sees speaks for everyone', () => {
@@ -116,8 +115,8 @@ test('review 6.2: Claude Code\'s and Antigravity\'s words say "your", and no row
   }).join('\n');
 
   assert.doesNotMatch(seen, /everyone on this Rancher|for everyone|anyone on this Rancher|everybody/i);
-  // The adopted person still has the browser's, which does sign everyone's agents out of github.com.
-  assert.match(connectionRemoveText('browser', { admin: true }).title, /for everyone on this Rancher/);
+  // Phase 4: each person has their own agents' browser, so its sign-out speaks for their agents, not everyone.
+  assert.match(connectionRemoveText('browser', { admin: true }).title, /in your agents' browser/);
   // The comments that said one sign-in serves everyone are gone.
   assert.doesNotMatch(read('connections.mjs'), /One sign-in for everyone|whose login they share/);
   assert.doesNotMatch(read('agent-signin.mjs'), /would replace everybody's/);
@@ -165,7 +164,7 @@ test('decision 14: Undo restores phase 3\'s two, last first, and never person-ad
   assert.match(ts, /const steps = finishUpdateUndoSteps\(await readMigrations\(\) \|\| finishRun\.migrations\);\n\n\s+for \(const name of \[\.\.\.steps\]\.reverse\(\)\) \{/);
   assert.doesNotMatch(code(ts), /FINISH_PHASE2/);
   assert.match(ts, /const whole = finishUpdateWhole\(list, finishUpdateOwnSteps\(list, finishRun\.form\)\);/);
-  assert.match(ts, /finishRun\.tiles = finishRun\.form === 'agent' \? \{\} : finishUpdateTiles\(list\)/);
+  assert.match(ts, /finishRun\.tiles = finishRun\.form === 'agent' \|\| finishRun\.form === 'browser' \? \{\} : finishUpdateTiles\(list\)/);
 });
 
 /** What a sheet says, as a person reads it. */
@@ -195,7 +194,7 @@ test('review 6.4: the sheet in phase 3\'s form gives the agent its sign-ins, wit
 
   assert.equal(running.blocks[0].fix, 'Step 2 of 2. Keep this page open until it\'s done.');
   assert.match(words(finishUpdateSheet(finishUpdatePreview('agent-failed'))).join('\n'), /The update stopped at step 2 of 2\./);
-  const done = finishUpdateSheet({ ...finishUpdatePreview('agent-done'), tiles: { workspaces: 26 } });
+  const done = finishUpdateSheet({ ...finishUpdatePreview('agent-done'), tiles: { workspaces: 26 }, undo: false });
 
   assert.equal(done.blocks[0].text, 'The update is finished.');
   assert.equal(done.blocks[0].fix, 'Everything is where it was.');
@@ -218,7 +217,7 @@ test('review 6.4: the sheet in phase 3\'s form gives the agent its sign-ins, wit
 
 test('review 6.4: phase 3\'s count words, the setup form\'s new words, and About\'s line', () => {
   assert.deepEqual(finishUpdateCountsDiffer({ counts: { agentCredential: 1 } }, { counts: { agentCredential: 0 } }), { kind: 'agentCredential', before: 1, after: 0 });
-  assert.match(words(finishUpdateSheet(finishUpdatePreview('agent-counts-differ'))).join('\n'), /^1 agent's Rancher token before, 0 now\. Workbench still has everything from before this step\. If something looks wrong, go back to 0\.3\.899 and undo this step there\./m);
+  assert.match(words(finishUpdateSheet({ ...finishUpdatePreview('agent-counts-differ'), undo: false })).join('\n'), /^1 agent's Rancher token before, 0 now\. Workbench still has everything from before this step\. If something looks wrong, go back to 0\.3\.899 and undo this step there\./m);
   assert.match(words(finishUpdateSheet({ ...finishUpdatePreview('agent-counts-differ'), differ: { kind: 'agentLogin', before: 2, after: 1 } })).join('\n'), /^2 Claude Code sign-ins before, 1 now\./m);
   // The setup form (a fresh install).
   const setup = finishUpdateSheet(finishUpdatePreview('setup-planned'));
@@ -245,7 +244,7 @@ test('review 6.4: phase 3\'s count words, the setup form\'s new words, and About
       kind: 'status', state: 'warn', text: line, fix: 'Until then Workbench works as it does now.', id: 'finish',
     }, id);
   }
-  assert.match(read('finish-update.ts'), /if \(!finishRun\.adopted && finishRun\.migrations && finishUpdateFormFrom\(finishRun\.migrations, null\) === 'agent'\) \{\n\s+finishRun\.adopted = \(await readAdopted\(\)\)\.adopt;/);
+  assert.match(read('finish-update.ts'), /if \(!finishRun\.adopted && finishRun\.migrations && \['agent', 'browser'\]\.includes\(finishUpdateFormFrom\(finishRun\.migrations, null\)\)\) \{\n\s+finishRun\.adopted = \(await readAdopted\(\)\)\.adopt;/);
   assert.match(read('release-updates.ts'), /adopted: {7}finishRun\.adopted,/);
 });
 

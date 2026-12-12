@@ -506,8 +506,8 @@ test('the section is in the Dev dropdown, drawn by LiveMenu for an admin; no pag
   const shellVue = read('pages/DevShell.vue');
   const popover = shellVue.slice(shellVue.indexOf('<UiPopover'), shellVue.indexOf('</UiPopover>'));
 
-  // Since the onboarding work it is also told whether live differs from stable, which DevShell follows (live-differs.mjs).
-  assert.match(popover, /<LiveMenu\s+:live-diff="liveDiff"\s+@close="menu = false"\s+\/>/);
+  // Since the onboarding work it is also told whether live differs from stable, which DevShell follows (live-differs.mjs); P4.8 gates it on install.admin === true.
+  assert.match(popover, /<LiveMenu\s+(?:v-if="install\.admin === true"\s+)?:live-diff="liveDiff"\s+@close="menu = false"\s+\/>/);
   assert.ok(popover.indexOf('<LiveMenu') > popover.indexOf('label="Interrupt duty"') && popover.indexOf('<LiveMenu') < popover.indexOf('Back to Rancher'), 'after Interrupt duty, before the way back to Rancher');
   const menuScript = scriptOf(read('components/LiveMenu.vue'));
 

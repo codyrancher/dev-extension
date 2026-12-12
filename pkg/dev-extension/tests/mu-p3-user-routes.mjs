@@ -126,7 +126,7 @@ export const MU_P3_USER_ROUTES = [
     from: ['automations.ts:setTeam'],
   },
   {
-    call: 'GET /browser/contexts', now: 'p', where: 'Tools and Ranchers', decision: 'admin',
+    call: 'GET /browser/contexts', now: 'p:me', where: 'Tools and Ranchers', decision: 'own',
     from: ['pages/Tools.vue:browserPhase', 'pages/Tools.vue:browserStarting', 'pages/Tools.vue:mounted (hub)'],
   },
   {
@@ -134,7 +134,7 @@ export const MU_P3_USER_ROUTES = [
     from: ['browser-contexts.ts:browserContextClose'],
   },
   {
-    call: 'DELETE /browser/tabs/{x}', now: 'p', where: 'Tools and Ranchers', decision: 'admin',
+    call: 'DELETE /browser/tabs/{x}', now: 'p:me', where: 'Tools and Ranchers', decision: 'own',
     from: ['browser-contexts.ts:browserTabClose'],
   },
   {
@@ -262,27 +262,27 @@ export const MU_P3_USER_ROUTES = [
     from: ['reviews.ts:githubBrowserSession', 'setup-status.ts:credentialMissingNow'],
   },
   {
-    call: 'GET /github/signin', now: 'p', where: 'Settings and setup; the bell; every page: DevShell; Tools and Ranchers; My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /github/signin', now: 'p:me', where: 'Settings and setup; the bell; every page: DevShell; Tools and Ranchers; My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['components/connect/ConnectionsSection.vue:load', 'components/connect/ConnectionsSection.vue:readBrowserSession', 'inbox.ts:follow (hub)', 'pages/DevShell.vue:mounted (hub)', 'pages/Tools.vue:browserPhase', 'pages/Tools.vue:browserStarting', 'pages/Tools.vue:mounted (hub)', 'pages/Tools.vue:signInBrowser', 'reviews.ts:api'],
   },
   {
-    call: 'POST /github/signin/cancel', now: 'a', where: 'Settings and setup', decision: 'admin',
+    call: 'POST /github/signin/cancel', now: 'p:me', where: 'Settings and setup', decision: 'own',
     from: ['github-signin.ts:githubSigninCancel'],
   },
   {
-    call: 'POST /github/signin/dismiss', now: 'a', where: 'Settings and setup', decision: 'admin',
+    call: 'POST /github/signin/dismiss', now: 'p:me', where: 'Settings and setup', decision: 'own',
     from: ['github-signin.ts:githubSigninDismiss'],
   },
   {
-    call: 'POST /github/signin/login', now: 'a', where: 'Settings and setup', decision: 'admin',
+    call: 'POST /github/signin/login', now: 'p:me', where: 'Settings and setup', decision: 'own',
     from: ['github-signin.ts:githubSigninLogin'],
   },
   {
-    call: 'POST /github/signin/otp', now: 'a', where: 'Settings and setup', decision: 'admin',
+    call: 'POST /github/signin/otp', now: 'p:me', where: 'Settings and setup', decision: 'own',
     from: ['github-signin.ts:githubSigninOtp'],
   },
   {
-    call: 'POST /github/signin/signout', now: 'a', where: 'Settings and setup', decision: 'admin',
+    call: 'POST /github/signin/signout', now: 'p:me', where: 'Settings and setup', decision: 'own',
     from: ['connect.ts:signOutBrowser'],
   },
   {
@@ -702,8 +702,29 @@ export const MU_P3_USER_ROUTES = [
     from: ['tour-play.ts:fetchTour'],
   },
   {
-    call: 'GET /vpn', now: 'p', where: 'Settings and setup; the bell; every page: DevShell; Tools and Ranchers', decision: 'admin',
+    call: 'GET /vpn', now: 'p:me', where: 'Settings and setup; the bell; every page: DevShell; Tools and Ranchers', decision: 'own',
     from: ['components/connect/ConnectionsSection.vue:load', 'inbox.ts:follow (hub)', 'pages/DevShell.vue:mounted (hub)', 'pages/Tools.vue:mounted (hub)'],
+  },
+  // Phase 4 routes: per-person browser (P4.1), per-person EC2 ranchers (P4.5), shared settings read (P4.7), admin-only fs (P4.8).
+  {
+    call: 'GET /me/browser', now: 'p:me', where: 'Settings and setup; Tools and Ranchers', decision: 'own',
+    from: ['components/GithubSignin.vue:ensureBrowserReady', 'components/GithubSignin.vue:pollBrowserReady'],
+  },
+  {
+    call: 'POST /me/browser/start', now: 'p:me', where: 'Settings and setup; Tools and Ranchers', decision: 'own',
+    from: ['components/GithubSignin.vue:ensureBrowserReady'],
+  },
+  {
+    call: 'GET /me/ranchers/ec2', now: 'p:me', where: 'Tools and Ranchers', decision: 'own',
+    from: ['ranchers.ts:ec2Ranchers'],
+  },
+  {
+    call: 'GET /settings', now: 'p:me', where: 'Settings and setup', decision: 'own',
+    from: ['settings-source.ts:SETTINGS_PATH'],
+  },
+  {
+    call: 'GET /system/fs', now: 'a', where: 'Files explorer', decision: 'admin',
+    from: ['components/FileExplorer.vue:read'],
   },
   {
     call: 'POST /vpn/dismiss', now: 'a', where: 'Settings and setup', decision: 'admin',
@@ -880,6 +901,8 @@ export const MU_P3_ADMIN_SURFACES = [
   // (AgentPanel's \`admin\`, finishFromPanel), ClusterSetup's card offers it on the administrator's form (finishAdmin; the
   // other form's face is Try again), and the update road's version action is an administrator's (runVersionAction).
   'finish-update.ts',
+  // P4.8: FileExplorer.vue checks `this.install.admin === false` before calling GET /system/fs.
+  'components/FileExplorer.vue:read',
   ...MU_P3_HELD_AT_REQUEST,
 ];
 

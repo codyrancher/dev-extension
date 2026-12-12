@@ -76,6 +76,7 @@ test('no page module builds a dev-api URL outside devFetch\'s two roads and the 
     'events.ts:const url = `${ DEV_API }/events/stream${ paths ? `?${ paths }` : \'\' }`;',
     'pod-state.ts:const PASS = `${ DEV_API }/agents-api`;',
     'prefs.ts:const DEV_API_PREFS = `${ DEV_API }/prefs/`;',
+    'settings-source.ts:export const SETTINGS_PATH = `${ DEV_API }/settings`;',
     // Not a URL anything loads: the form a picture drawn before the switch has, turned back into Strata's path.
     'strata/api.ts:const kept = [devApiUrl(\'/strata/images/\'), `${ DEV_API }/strata/images/`].reduce((text, drawn) => text.split(drawn).join(IMAGE_PATH), html);',
   ]);

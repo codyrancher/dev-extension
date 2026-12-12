@@ -79,8 +79,8 @@ test('N1: a browser that failed, or whose download was cut off, is said the same
     assert.equal(onSettings.tone, 'attention');
     assert.equal(onSettings.note, `${ head } ${ fix } Sign in to github.com once it is up.`);
     assert.match(fix, /Retry the shared browser/, 'the fix names the button beside it');
-    assert.deepEqual(onSettings.face, { id: 'retry-browser', label: 'Retry the shared browser' });
-    assert.equal(settings(row, { admin: false }).face, null);
+    assert.deepEqual(onSettings.face, { id: 'retry-browser', label: 'Retry your agents\' browser' });
+    assert.deepEqual(settings(row, { admin: false }).face, { id: 'retry-browser', label: 'Retry your agents\' browser' });
   }
 });
 

@@ -142,6 +142,7 @@ async function cloudModule() {
   fs.writeFileSync(path.join(dir, 'cloud.ts'), [
     'type Json = any;',
     'const clusterBase = (c: string) => `/k8s/clusters/${ c }`;',
+    'const currentUserId = async() => \'u-alice\';',
     'const devFetch = (...args: any[]) => (globalThis as any).p113.devFetch(...args);',
     sliceOf(api, 'const CLOUD_CRED_NS =', ';\n'),
     sliceOf(api, 'const PROPAGATE_ANNOTATION =', ';\n'),
@@ -163,10 +164,13 @@ const V3 = {
   type: 'collection',
   data: [
     {
-      id: 'cattle-global-data:cc-aws01', name: 'team aws', type: 'cloudCredential', amazonec2credentialConfig: { region: 'us-east-1' }, annotations: { 'dev.rancher.io/propagate-to-instances': 'true' },
+      id: 'cattle-global-data:cc-aws01', name: 'team aws', creatorId: 'u-alice', type: 'cloudCredential', amazonec2credentialConfig: { region: 'us-east-1' }, annotations: { 'dev.rancher.io/propagate-to-instances': 'true' },
     },
     {
-      id: 'cattle-global-data:cc-do001', name: 'digitalocean', type: 'cloudCredential', digitaloceancredentialConfig: {}, annotations: {},
+      id: 'cattle-global-data:cc-do001', name: 'digitalocean', creatorId: 'u-alice', type: 'cloudCredential', digitaloceancredentialConfig: {}, annotations: {},
+    },
+    {
+      id: 'cattle-global-data:cc-other-person', name: 'bob aws', creatorId: 'u-bob', type: 'cloudCredential', amazonec2credentialConfig: {}, annotations: { 'dev.rancher.io/propagate-to-instances': 'true' },
     },
     {
       id: 'p-abcde:cc-other', name: 'elsewhere', type: 'cloudCredential', amazonec2credentialConfig: {}, annotations: { 'dev.rancher.io/propagate-to-instances': 'true' },

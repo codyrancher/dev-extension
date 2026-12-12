@@ -125,7 +125,7 @@ function rig() {
     slice('aiSkillsUnreadable'), slice('aiSkillsCommit'), slice('aiSkillsFiles'), slice('aiSkillsRead'),
     slice('releaseRunnerVersionAt'), slice('releaseRunnerMakeJob'), slice('releaseVerifyShipCheck'),
     'const routes = [',
-    line("  ['GET', /^\\/lab$/"), line("  ['GET', /^\\/releases$/"), line("  ['GET', /^\\/vpn$/"),
+    line("  ['GET', /^\\/lab$/"), line("  ['GET', /^\\/releases$/"), statement("  ['GET', /^\\/vpn$/", "  }, 'p:me'],"),
     statement("  ['GET', /^\\/skills$/", "  }, 'p'],"),
     '];',
   ].join('\n');
@@ -137,6 +137,7 @@ function rig() {
     heldFor,
     personOf:                async(req) => req?.person || null,
     personOwnerOf:           async(req) => String(req?.person?.owner || ''),
+    routeGuard:              { caller: async() => ({ admin: true }) },
     CREDENTIAL_ASK_MISSING,
     credentialAskAdd,
     credentialAskList,
@@ -498,7 +499,7 @@ test('server.mjs: the routes hand the request\'s person in; every read of a rele
   for (const pin of [
     /\['GET', \/\^\\\/lab\$\/, async\(m, url, body, req\) => labStatus\(url\.searchParams, await personOf\(req\)\), 'p'\],/,
     /\['GET', \/\^\\\/releases\$\/, async\(m, url, body, req\) => releasesGet\(url, await personOf\(req\)\), 'p'\],/,
-    /\['GET', \/\^\\\/vpn\$\/, async\(m, url, body, req\) => vpnStatus\(await personOf\(req\)\), 'p'\],/,
+    /\['GET', \/\^\\\/vpn\$\/, async\(m, url, body, req\) => \{[\s\S]*?return vpnStatus\(await personOf\(req\)\);\n  \}, 'p:me'\],/,
     /const releasesHeld = releasesHeldBy\(\(person\) => heldFor\(RELEASES_TTL_MS, \(\) => people\.run\(person, \(\) => releasesRead\(devSettings\(\)\.releasePlanning, person\)\)\)\);/,
     // A pull request's checks are the reader's; the images, read from public registries, stay one for everyone.
     /const releasesTests = releasesHeldBy\(\(\) => new Map\(\)\);\nconst releasesPrime = new Map\(\);\nconst releasesStagingDates = new Map\(\);/,
@@ -514,7 +515,8 @@ test('server.mjs: the routes hand the request\'s person in; every read of a rele
   const vpnRequest = slice('vpnRequest');
   const sync = slice('syncAutomationsFromRepo');
 
-  assert.match(shipped, /if \(taken\.added\) \{\n\s+taken\.entry\.owner = String\(\(await personOf\(req\)\)\?\.owner \|\| ''\);/);
+  // P4.8: releaseRunnerShipped authors as lte-live's verified admin owner when set, else falls back to personOf(req).
+  assert.match(shipped, /if \(taken\.added\) \{[\s\S]*?taken\.entry\.owner = slotOwnerOk \? slotOwner : String\(\(await personOf\(req\)\)\?\.owner \|\| ''\);/);
   assert.match(start, /owner: entry\.owner \|\| '',\n\s+\};/);
   assert.match(pass, /entry\.version = await releaseRunnerVersionAt\(entry\.sha, entry\.owner\);/);
   assert.match(pass, /const waiting = state\.shipped\.filter\(\(e\) => e\.state === 'pending'\)\.pop\(\);\n.*\{ owner: waiting\?\.owner \}/);

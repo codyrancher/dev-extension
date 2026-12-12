@@ -404,7 +404,7 @@ test('the path: each resource where its object lives; anything else is not one o
 test('the guard: the person the front proxy named, and only them, whatever the request says; without the front proxy nothing is sent', async() => {
   // A cloud credential's propagation since multi-user P3.5, which took the person's secret store away from here.
   const CC = '/api/v1/namespaces/cattle-global-data/secrets/cc-abc12';
-  const state = apiserverState({ [CC]: { kind: 'Secret', metadata: { name: 'cc-abc12', namespace: 'cattle-global-data', annotations: {} }, data: { secretKey: 'c2VjcmV0' } } });
+  const state = apiserverState({ [CC]: { kind: 'Secret', metadata: { name: 'cc-abc12', namespace: 'cattle-global-data', annotations: { 'field.cattle.io/creatorId': 'user-abc12' } }, data: { secretKey: 'c2VjcmV0' } } });
   const apiserver = await fakeApiserver(state);
   const lines = [];
   const { agg, port, ca } = await serving(apiserver, lines);
@@ -427,8 +427,10 @@ test('the guard: the person the front proxy named, and only them, whatever the r
     assert.deepEqual(answer.body, {
       kind: 'CloudCredentialPropagation', apiVersion: UI_AGG_GROUP_VERSION, metadata: { name: 'cc-abc12', namespace: 'cattle-global-data' }, dryRun: true,
     }, 'the name, never the data');
-    assert.equal(state.seen.length, 1);
-    const [call] = state.seen;
+    assert.equal(state.seen.length, 2, 'GET ownership check then PATCH');
+    assert.equal(state.seen[0].method, 'GET');
+    assert.equal(state.seen[0].path, CC);
+    const call = state.seen[1];
 
     assert.equal(call.method, 'PATCH');
     assert.equal(call.path, CC);
@@ -450,7 +452,7 @@ test('the guard: the person the front proxy named, and only them, whatever the r
 
       assert.equal(refused.status, 401, JSON.stringify(over));
     }
-    assert.equal(state.seen.length, 1, 'nothing more reached the apiserver');
+    assert.equal(state.seen.length, 2, 'nothing more reached the apiserver');
     // A service account, or a member of system:masters, is not acted as (impersonate.mjs): nothing sent.
     for (const who of [{ 'X-Remote-User': 'system:serviceaccount:dev-system:x' }, { 'X-Remote-Group': ['system:masters'] }]) {
       const refused = await ask(port, ca, { at: PROPAGATE, headers: { ...person, ...who }, body: on });
@@ -458,12 +460,12 @@ test('the guard: the person the front proxy named, and only them, whatever the r
       assert.equal(refused.status, 403);
       assert.ok(!refused.body[UI_AGG_ANSWERED_BY], 'the process\'s own refusal is not the apiserver\'s');
     }
-    assert.equal(state.seen.length, 1);
+    assert.equal(state.seen.length, 2);
     // A body over the limit: 413, nothing sent.
     const big = await ask(port, ca, { at: PROPAGATE, body: { ...on, pad: 'A'.repeat(UI_AGG_KUBE_BODY_LIMIT) } });
 
     assert.equal(big.status, 413);
-    assert.equal(state.seen.length, 1);
+    assert.equal(state.seen.length, 2);
   } finally {
     await agg.stop();
     await apiserver.close();
@@ -528,17 +530,27 @@ test('every write: its namespace, its one method, a dry run kept dry, its conten
 });
 
 test('cloudcredentials/propagate: a cloud credential by name, a boolean, and one annotation patched, nothing else of the Secret', async() => {
+  const owned = (req) => (req.method === 'GET' ? { status: 200, body: { metadata: { annotations: { 'field.cattle.io/creatorId': 'user-abc12' } } } } : { status: 200, body: {} });
+
   for (const [on, value] of [[true, 'true'], [false, null]]) {
-    const rec = recorder();
+    const rec = recorder(owned);
     const answer = await write(PROPAGATE, { body: { spec: { propagate: on }, data: { stolen: 'eA==' }, metadata: { annotations: { other: 'x' } } }, rec });
 
     assert.equal(answer.status, 200);
     assert.deepEqual(answer.body.metadata, { name: 'cc-abc12', namespace: 'cattle-global-data' });
-    assert.equal(rec.calls.length, 1);
-    assert.equal(rec.calls[0].method, 'PATCH');
-    assert.equal(rec.calls[0].path, '/api/v1/namespaces/cattle-global-data/secrets/cc-abc12?fieldManager=ui-aggregator-api%3Auser-abc12');
-    assert.deepEqual(rec.calls[0].body, { metadata: { annotations: { 'dev.rancher.io/propagate-to-instances': value } } });
+    assert.equal(rec.calls.length, 2);
+    assert.equal(rec.calls[0].method, 'GET');
+    assert.equal(rec.calls[1].method, 'PATCH');
+    assert.equal(rec.calls[1].path, '/api/v1/namespaces/cattle-global-data/secrets/cc-abc12?fieldManager=ui-aggregator-api%3Auser-abc12');
+    assert.deepEqual(rec.calls[1].body, { metadata: { annotations: { 'dev.rancher.io/propagate-to-instances': value } } });
   }
+  // A credential owned by another user is refused with 403 and never patched (P4.5).
+  const foreignRec = recorder(() => ({ status: 200, body: { metadata: { annotations: { 'field.cattle.io/creatorId': 'user-other' } } } }));
+  const foreign = await write(PROPAGATE, { body: { spec: { propagate: true } }, rec: foreignRec });
+
+  assert.equal(foreign.status, 403);
+  assert.equal(foreignRec.calls.length, 1);
+  assert.equal(foreignRec.calls[0].method, 'GET');
   for (const [at, body, status] of [
     [PROPAGATE.replace('cc-abc12', 'my-secret'), { spec: { propagate: true } }, 400],
     [PROPAGATE.replace('cc-abc12', 'cc-ABC'), { spec: { propagate: true } }, 400],

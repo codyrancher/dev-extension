@@ -1162,6 +1162,9 @@ const WRITES = [
   ['DELETE /me/prompts/review-1', true], ['PUT /me/skills/s-1', true], ['POST /me/skills/s-1/reset', true], ['PATCH /me/secrets', true],
   ['POST /me/agent/start', true], ['POST /me/agent/restart', true], ['PUT /me/agent-credential', true],
   ['PUT /prefs/user-1/layout', true], ['DELETE /prefs/user-1/layout', true],
+  // Multi-user phase 4: per-person browser start (P4.1), EC2 ranchers (P4.5), cluster default layout (P4.6), cluster settings (P4.7).
+  ['POST /me/browser/start', true], ['PUT /me/ranchers/ec2', true],
+  ['PUT /defaults/layout', true], ['DELETE /defaults/layout', true], ['PATCH /settings', true],
 ];
 
 test('the static list of the writes the holder makes, against every write route server.mjs serves', () => {

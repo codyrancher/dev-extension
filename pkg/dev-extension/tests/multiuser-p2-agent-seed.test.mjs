@@ -235,8 +235,10 @@ test('the guide writes the person\'s own layout through dev-api, and the cluster
 
   assert.ok(section.includes('curl -s -X PUT "$API/prefs/$(curl -s $API/me/owner)/layout" --data-binary @/tmp/layout.yaml'));
   assert.ok(section.includes('curl -s -X DELETE "$API/prefs/$(curl -s $API/me/owner)/layout"'));
-  assert.ok(section.indexOf('kubectl auth can-i update configmap/dev-my-work -n dev-system') < section.indexOf('kubectl -n dev-system create configmap dev-my-work'));
-  assert.match(section.replace(/\s+/g, ' '), /on `no`, write nothing and answer only "You cannot change My Work's layout on this Rancher: it is shared, and only someone who can edit Workbench's settings can change it\."/);
+  // Phase 4 (P4.6): cluster default layout goes through dev-api /defaults/layout (admin or workbench-defaults-editor) rather than kubectl.
+  assert.ok(section.includes('curl -s -X PUT "$API/defaults/layout" --data-binary @/tmp/layout.yaml'));
+  assert.ok(section.includes('curl -s -X DELETE "$API/defaults/layout"'));
+  assert.match(section.replace(/\s+/g, ' '), /On a `403` answer, write nothing else and answer only "You cannot change My Work's layout on this Rancher: it is shared, and only someone who can edit Workbench's settings can change it\."/);
   assert.doesNotMatch(section, /\| *jq\b|<owner>/, 'no jq, and no owner for the agent to work out');
 });
 

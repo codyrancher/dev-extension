@@ -331,6 +331,10 @@ function runnerRig({ holder = true } = {}) {
     liveSlotBound:         async() => binding.value,
     callerOf:              async() => caller,
     // The person the Ship's proof names (multi-user P2.12): recorded on the entry, and the lock's.
+    // P4.8: releaseRunnerShipped checks lte-live's owner label (verified admin) first, falling back to personOf(req).
+    installationNamed:     async() => null,
+    personIdOf:            (s) => s,
+    callerClass:           { adminOf: async() => false },
     personOf:              async() => ({ owner: 'local---u-ship' }),
     githubRaw:             async(apiPath) => {
       github.reads.push(apiPath);

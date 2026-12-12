@@ -252,7 +252,7 @@ test('B3: no skills repository is said on My Work\'s setup card with the sheet t
 test('W5: Tools\' Browser card and Settings read the session from one answer, and Tools offers Sign in when it is signed out', () => {
   assert.equal(BROWSER_SESSION_PATH, '/github/signin');
   assert.deepEqual(browserSessionLine(null), { state: 'unread', label: '', title: '', text: '' }, 'nothing said before it is read');
-  assert.deepEqual(browserSessionLine({ signedIn: false }), { state: 'signed-out', label: 'Signed out of GitHub', title: '', text: 'Sign in so agents can upload evidence to GitHub.' });
+  assert.deepEqual(browserSessionLine({ signedIn: false }), { state: 'signed-out', label: 'Signed out of GitHub', title: '', text: 'Sign in so your agents can upload evidence to GitHub.' });
   assert.deepEqual(browserSessionLine({ signedIn: true, login: 'octocat' }), { state: 'signed-in', label: 'Signed in', title: 'Signed in to GitHub as @octocat', text: '' }, 'nothing to do, so no line; the account on hover, so the badge and Open browser share a phone\'s row');
   const tools = read('pages/Tools.vue');
 
@@ -262,8 +262,8 @@ test('W5: Tools\' Browser card and Settings read the session from one answer, an
   assert.match(tools, /browserMenu\(\) \{\n\s+return this\.browserFace\?\.id === 'sign-in' \? \[\{ id: 'open', label: 'Open browser' \}\] : \[\];/, 'and Open browser is behind its caret');
   assert.match(tools, /if \(id === 'sign-in'\) \{\n\s+this\.signInBrowser\(\);\n\s+\} else \{\n\s+this\.openBrowser\(\);/);
   assert.match(tools, /openBrowser\(\) \{\n\s+window\.open\(globalBrowserUrl\(\), '_blank', 'noopener'\);/, 'the shared Chromium in a tab of its own, as before (the person, 2026-12-05)');
-  // Only for the adopted agent's person (design review W5, phase 3's decision 12; multiuser-p2-agent-own has the rest).
-  assert.match(tools, /<UiSplitButton\n\s+v-if="tool\.kind === 'browser' && adoptedAgent && browserFace"/);
+  // Only for a person with their own agent (phase 4: every person with an agent gets their own browser).
+  assert.match(tools, /<UiSplitButton\n\s+v-if="tool\.kind === 'browser' && agentOwn && browserFace"/);
   assert.match(tools, /if \(await askConnect\('browser'\)\) \{/);
   assert.match(read('components/connect/ConnectionsSection.vue'), /devFetch\(`\$\{ DEV_API \}\$\{ BROWSER_SESSION_PATH \}`\)/);
 });
@@ -357,7 +357,7 @@ test('C7: the SUSE lab connections are a group of their own, behind "Show SUSE l
 
   assert.ok(![...off.yours, ...off.fold, ...off.lab].some((r) => CONNECTION_SUSE_LAB.includes(r.id)), 'nowhere while off');
   assert.ok(!off.services.some((g) => g.id === 'suse-lab'));
-  const on = connectionGroups({ jira: { set: true, meta: { checkedAt: '2026-12-01T00:00:00Z' } } }, { lab: true });
+  const on = connectionGroups({ jira: { set: true, meta: { checkedAt: '2026-12-01T00:00:00Z' } } }, { lab: true, admin: true });
 
   assert.deepEqual(on.services.find((g) => g.id === 'suse-lab').rows.map((r) => r.id), CONNECTION_SUSE_LAB);
   assert.equal(on.services.find((g) => g.id === 'suse-lab').label, 'SUSE lab');

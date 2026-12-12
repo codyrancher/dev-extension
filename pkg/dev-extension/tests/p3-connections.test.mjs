@@ -49,10 +49,10 @@ test('every ask says its title, what it is, what it is for, field label and succ
     jira:   ['Connect Jira', 'A personal access token for Jira on jira.example.com.', 'During interrupt duty your agents read and update the bugs in your team\'s Jira queue with it, to triage, reproduce and fix them. My Work\'s Jira list uses it too.', ['Paste the token'], 'Connected as mona.'],
     confluence: ['Connect Confluence', 'A personal access token for Confluence on wiki.example.com.', 'Your agents read the interrupt duty notes and the lab page for reaching Harvester and the shared lab instances with it. It also lets them search Confluence for you.', ['Paste the token'], 'Connected as mona.'],
     figma:  ['Connect Figma', 'A personal access token for your Figma account.', 'Your agents view the designs UX provides in the Figma frames linked from issues and pull requests, build to them, and check a change against them in review.', ['Paste the token (starts with figd_)'], 'Connected as mona.'],
-    browser: ['Sign in to the GitHub browser session', 'A github.com sign-in for the shared browser.', 'Agents drive the shared browser to record repros and upload evidence to GitHub, and uploading needs this sign-in.', ['Username', 'Password', 'Two-factor code'], 'Signed in to github.com as @mona.'],
+    browser: ['Sign in to the GitHub browser session', 'A github.com sign-in for your agents\' browser.', 'Your agents drive it to record repros and upload evidence to GitHub as you, and uploading needs this sign-in.', ['Username', 'Password', 'Two-factor code'], 'Signed in to github.com as @mona.'],
     registry: ['Sign in to the SUSE registry', 'Your login for the SUSE registry.', 'It is used to provision Rancher Prime instances and to get access to Prime apps.', ['Username', 'Password'], 'Signed in to registry.rancher.com as mona.'],
     aws:    ['Connect AWS', 'An access key for your AWS account.', 'It is used to provision clusters and Rancher instances to develop and verify against.', ['Access key ID', 'Secret access key', 'Network'], ''],
-    vpn:    ['Connect a VPN', 'The profile and login for your VPN.', 'Agents reach the shared Harvester instances in the lab through it, to develop or review against.', ['Profile file', 'Username', 'Password'], 'Connected to vpn.example.com as mona.'],
+    vpn:    ['Connect a VPN', 'The profile and login for your VPN.', 'Your agents reach the shared Harvester instances in the lab through it, to develop or review against.', ['Profile file', 'Username', 'Password'], 'Connected to vpn.example.com as mona.'],
   };
 
   for (const [id, [title, what, why, labels, success]] of Object.entries(want)) {
@@ -227,7 +227,7 @@ test('Connections\' rows: status in words, the second line in its order, one spl
 });
 
 test('the groups: in use first in section 3\'s order, the rest folded, GitHub alone outside the fold when nothing is connected', () => {
-  const empty = connectionGroups({}, { now: NOW });
+  const empty = connectionGroups({}, { now: NOW, admin: true });
 
   // Claude Code is never folded either: no agent starts without it (2026-12-01b, N8).
   assert.deepEqual(empty.yours.map((r) => r.id), ['github', 'agent']);
@@ -255,7 +255,7 @@ test('Remove says what stops and where to revoke, and that Dev cannot (criterion
   assert.deepEqual(connectionRemoveText('github'), {
     title: 'Remove your GitHub token?', stops: 'My Work lists, pushes from your workspaces and Notes backup will stop.', revoke: { url: 'https://github.com/settings/tokens', label: 'github.com/settings/tokens' }, face: 'Remove', done: 'Removed. Revoke it at GitHub to finish.',
   });
-  assert.equal(connectionRemoveText('browser').title, 'Sign out of github.com for everyone on this Rancher?');
+  assert.equal(connectionRemoveText('browser').title, 'Sign out of github.com in your agents\' browser?');
   assert.equal(connectionRemoveText('made-token', { token: { name: 'Workspace lte-issue-12345' } }).stops, 'The workspace lte-issue-12345 loses its access to this Rancher until you open it again.');
   assert.equal(connectionRemoveText('jira', { settings: { jiraBase: 'https://jira.example.com' } }).revoke.url, 'https://jira.example.com/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens');
 });

@@ -206,7 +206,7 @@ test('P4.5 ranchers.ts: listRanchers filters out other owners and unowned instan
     devFetch:     async(url) => {
       fetchCalls.push(url);
       if (url === '/dev-api/me/ranchers/ec2') {
-        return { at: '2026-12-12T00:00:00Z', instances: [{ name: 'alice-ec2', state: 'running', url: 'https://alice-ec2.example', ip: '1.2.3.4' }] };
+        return { at: '2026-12-12T00:00:00Z', instances: [{ name: 'alice-ec2', state: 'running', url: 'https://alice-ec2.example', ip: '192.0.2.4' }] };
       }
 
       return { data: [] };

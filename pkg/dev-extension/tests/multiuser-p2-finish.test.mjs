@@ -228,8 +228,8 @@ test('a Finish carried on after a stop counts the whole Finish: "Step 4 of 5", t
   assert.deepEqual(finishUpdateWhole(list, PHASE2), ['tree-relink', ...PHASE2]);
   assert.deepEqual(finishUpdateWhole(list.map((e) => ({ ...e, applied: true })), PHASE2), PHASE2, 'all applied: still the whole');
   assert.deepEqual(finishUpdateWhole(null, PHASE2), []);
-  // Phase 3 adds its form's (multiuser-p3-finish.test.mjs).
-  assert.deepEqual(Object.keys(FINISH_UPDATE_PREVIEW_VARIANTS), ['planned-alone', 'planned-one', 'running-carried', 'agent-planned-for']);
+  // Phase 3 and phase 4 add their forms' (multiuser-p3-finish.test.mjs, multiuser-p4-w23-b.test.mjs).
+  assert.deepEqual(Object.keys(FINISH_UPDATE_PREVIEW_VARIANTS), ['planned-alone', 'planned-one', 'running-carried', 'agent-planned-for', 'browser-planned-for']);
 });
 
 test('the setup form says design review R3-B1\'s words: no tiles, no other people, no progress bar and no Undo', () => {
@@ -393,8 +393,8 @@ test('after an update\'s Finish, Undo stays in the caret while the next version 
 });
 
 test('R2 has no Undo: its Failed state offers Go back in its place when there is an earlier version, and nothing when there is not', () => {
-  // Phase 3 R2 flips FINISH_UPDATE_UNDO back to false: R2 reads only the new places and has no Undo.
-  assert.equal(FINISH_UPDATE_UNDO, false);
+  // Phase 4 R1 flips FINISH_UPDATE_UNDO back to true for browser-adopt; undo: false still exercises R2's no-Undo path.
+  assert.equal(FINISH_UPDATE_UNDO, true);
   assert.equal(finishUpdateUndoable(releaseUpdatesPreviewFacts('finished-undo', {}).migrations), FINISH_UPDATE_UNDO);
   // No state of R2's sheet offers Undo, as its face or in its caret; Undo's own states are never reached.
   for (const { state, sheet } of everyState('needed', { undo: false }).filter((s) => !s.state.startsWith('undo'))) {

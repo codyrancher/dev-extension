@@ -96,7 +96,8 @@ test('each person\'s topic is a watch of its own, read with their request; a sha
 test('HUB_SHARED is the plan\'s list, and each of its topics is answered without reading who asks', () => {
   const shared = built({}, line('const HUB_SHARED'), ['HUB_SHARED']).HUB_SHARED;
 
-  assert.deepEqual([...shared].sort(), ['/browser/contexts', '/github/signin', '/live', '/registrar', '/system/stats']);
+  // P4.2 made /browser/contexts and /github/signin per-person; P4.7 added /settings as a cluster-wide shared topic.
+  assert.deepEqual([...shared].sort(), ['/live', '/registrar', '/settings', '/system/stats']);
   // Byte for byte the same answer to A and C: each route's handler takes no request, and what it calls reads no person.
   for (const topic of shared) {
     const pattern = `['GET', /^${ topic.replace(/\//g, '\\/') }$/, async() => `;

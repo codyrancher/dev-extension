@@ -46,6 +46,10 @@ const DRAWER = [
   'POST /conversations/{x}/type', 'GET /agents-api/chat', 'GET /agents-api/commands', 'GET /agents-api/earlier', 'GET /agents-api/options',
   'GET /agents-api/origins', 'GET /agents-api/project-sessions', 'GET /agents-api/report', 'GET /agents-api/sessions', 'GET /agents-api/stream',
   'GET /agents-api/thinking', 'GET /assistant', 'GET /system/agent-tools', 'GET /events', 'GET /events/stream',
+  // Phase 4: per-person browser (P4.1/P4.2), admin-gated /vpn status (P4.3), per-person EC2 ranchers (P4.5), shared settings read (P4.7).
+  'GET /me/browser', 'POST /me/browser/start', 'GET /browser/contexts', 'DELETE /browser/tabs/{x}',
+  'GET /github/signin', 'POST /github/signin/cancel', 'POST /github/signin/dismiss', 'POST /github/signin/login',
+  'POST /github/signin/otp', 'POST /github/signin/signout', 'GET /vpn', 'GET /me/ranchers/ec2', 'GET /settings',
 ];
 
 /** Decided `admin`, and the page still calls them for anyone: each must still be ungated, so its line goes with B's gate. */

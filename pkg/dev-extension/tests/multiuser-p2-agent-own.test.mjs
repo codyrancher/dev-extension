@@ -91,7 +91,8 @@ test('Connections: Claude Code, the GitHub browser session and the VPN are absen
     return [...g.yours, ...g.fold, ...g.shared, ...g.lab].map((r) => r.id);
   };
 
-  assert.deepEqual([...CONNECTION_AGENT_ONLY, ...CONNECTION_ADOPTED_ONLY], ['agent', 'browser', 'vpn']);
+  // Phase 4: browser moved to CONNECTION_AGENT_ONLY (per-person browser), VPN moved to CONNECTION_ADMIN_ONLY.
+  assert.deepEqual([...CONNECTION_AGENT_ONLY, ...CONNECTION_ADOPTED_ONLY], ['agent', 'browser']);
   for (const id of [...CONNECTION_AGENT_ONLY, ...CONNECTION_ADOPTED_ONLY]) {
     assert.ok(ids(true).includes(id), `${ id } for the agent's own person`);
     assert.ok(!ids(false).includes(id), `${ id } absent for someone else (B3)`);
@@ -120,11 +121,13 @@ test('the bell: without an agent of one\'s own, none of the three agent kinds (R
   });
   const ids = (agentOwn) => inboxItems(src(agentOwn)).map((i) => i.id);
 
-  for (const id of ['cli', 'vpn', 'ask-vpn', 'github-signin']) {
+  // Phase 4: cli and github-signin are per-person agent-only; vpn and ask-vpn moved to INBOX_ADMIN_ONLY.
+  for (const id of ['cli', 'github-signin']) {
     assert.ok(ids(true).includes(id), `${ id } for the agent's own person`);
     assert.ok(!ids(false).includes(id), `${ id } absent for someone else`);
     assert.ok(!ids(null).includes(id), `${ id } absent while unknown`);
   }
+  assert.ok(INBOX_ADMIN_ONLY.test('vpn') && INBOX_ADMIN_ONLY.test('ask-vpn'), 'VPN bell items are admin-only in phase 4');
   assert.ok(ids(undefined).includes('cli'), 'left out, as before phase 2');
   assert.ok(ids(false).includes('ask-jira'), 'their own asks stay');
   assert.ok(INBOX_AGENT_ONLY.includes('cli'));
@@ -394,11 +397,11 @@ test('no Assistant count on the panel\'s tab or the header while the panel has n
 test('Tools: the Browser card keeps its name and description; its status, sign-in line and face are the agent\'s person\'s (W5)', () => {
   const tools = read('pages/Tools.vue');
 
-  // Since phase 3 the adopted agent's person's (decision 12), whose pod alone reaches the browser until phase 4.
-  assert.match(tools, /adoptedAgent\(\) \{\n\s+return meRecordAdopted\(meNow\.record, meNow\.known\) === true;/, 'unknown draws none of them');
-  assert.match(tools, /v-if="tool\.kind === 'browser' && adoptedAgent && browserBadge"\n\s+:tone="browserBadge\.tone"[\s\S]{0,120}data-testid="tools-browser-state"/, 'its status');
-  assert.match(tools, /v-if="tool\.kind === 'browser' && adoptedAgent && browserFace"[\s\S]{0,300}testid="tools-browser-action"/, 'its face');
-  assert.match(tools, /v-if="tool\.kind === 'browser' && adoptedAgent && \(browserComing \|\| browserDown \|\| sessionLine\.text\)"/, 'its lines, the sign-in line among them');
+  // Since phase 4 each person with an agent has their own browser (agentOwn).
+  assert.match(tools, /agentOwn\(\) \{\n\s+return meRecordAgentOwn\(meNow\.record, meNow\.known\) === true;/, 'unknown draws none of them');
+  assert.match(tools, /v-if="tool\.kind === 'browser' && agentOwn && browserBadge"\n\s+:tone="browserBadge\.tone"[\s\S]{0,120}data-testid="tools-browser-state"/, 'its status');
+  assert.match(tools, /v-if="tool\.kind === 'browser' && agentOwn && browserFace"[\s\S]{0,300}testid="tools-browser-action"/, 'its face');
+  assert.match(tools, /v-if="tool\.kind === 'browser' && agentOwn && \(browserComing \|\| browserDown \|\| sessionLine\.text\)"/, 'its lines, the sign-in line among them');
   // The name and the description are every card's, whoever reads them.
   assert.match(tools, /<Section\n\s+v-for="tool in tools"\n\s+:key="tool\.kind"\n\s+boxed\n\s+:title="tool\.label"/);
   assert.match(tools, /<UiText\n\s+as="p"\n\s+tone="muted"\n\s+>\n\s+\{\{ tool\.what \}\}/);

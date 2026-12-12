@@ -716,7 +716,7 @@ test('the backfill moves no render, no status and no Bundle: the fingerprint, re
   assert.match(fnOf(server, 'async function k8s(path, init = {}) {'), /'content-type': init\.method === 'PATCH' \? 'application\/merge-patch\+json' : 'application\/json',/);
   // On the holder, on its own clock, first a little after the lease; its record on /system/calls.
   assert.match(server.slice(server.indexOf('server.listen(PORT')), /setTimeout\(identityBackfillClock, 15_000\);/);
-  assert.match(server, /reviewAliases: reviewAliasReport\(\), identity: identityBackfillReport\(\)(, guard: routeGuard\.report\(\))?(, borrowed: (people\.report\(\)|\{ \.\.\.people\.report\(\), \.\.\.agentBorrowed\.report\(\) \}, borrowedWhere: agentBorrowed\.where\(\)))? \};/);
+  assert.match(server, /reviewAliases: reviewAliasReport\(\), identity: identityBackfillReport\(\)(, guard: routeGuard\.report\(\))?(, borrowed: (people\.report\(\)|\{ \.\.\.people\.report\(\), \.\.\.agentBorrowed\.report\(\) \}, borrowedWhere: agentBorrowed\.where\(\)|\{ \.\.\.people\.report\(\), browserDirect: borrowedBrowserDirect \}))? \};/);
   assert.match(fnOf(server, 'function identityBackfillClock() {'), /if \(!identityBackfillState\.done\) \{\n\s+setTimeout\(identityBackfillClock, IDENTITY_BACKFILL_EVERY_MS\);/);
 });
 

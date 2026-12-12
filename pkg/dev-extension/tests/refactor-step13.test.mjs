@@ -826,6 +826,11 @@ test('every page site that writes the preferences makes one patchPrefs per save,
       // that filter, so their own saves are gone; the same call lets their old keys go once (oldChoiceOps).
       /patchPrefs\(\[\.\.\.ops, \.\.\.this\.oldChoiceOps\(\)\]\)\.catch\(/,
     ],
+    // Multi-user P4.9: played tours synced to per-person prefs (one-time localStorage migration + markPlayed).
+    'tour-play.ts': [
+      /patchPrefs\(\[\{ op: 'set', path: 'playedTours', value: legacy \}\]\)\.catch\(/,
+      /patchPrefs\(\[\{ op: 'set', path: 'playedTours', value: ids \}\]\)\.catch\(/,
+    ],
   };
   const files = [];
   const walk = (dir) => {

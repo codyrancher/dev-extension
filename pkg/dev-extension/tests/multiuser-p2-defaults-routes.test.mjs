@@ -340,10 +340,10 @@ test('PUT /agent-defaults, everyone\'s, is an administrator\'s; PUT /me/agent-de
   const classOf = (method, p) => routeGuardFind([r.routes], method, p)?.cls;
 
   r.api.put('configmaps', NS, 'dev-agent-defaults', { 'defaults.json': JSON.stringify({ claude: { model: 'sonnet' } }) });
-  // The guard: the cluster's route is class a, so a person who is not an administrator is refused it.
-  assert.equal(classOf('PUT', '/agent-defaults'), 'a');
-  assert.equal(routeGuardRule(r.callers.C, routeGuardParse('a')).status, 403);
-  assert.equal(routeGuardRule(r.callers.A, routeGuardParse('a')).pass, true);
+  // The guard: the cluster's route is class a:defaults (P4.6: admins and delegated defaults editors), so a plain person is refused it.
+  assert.equal(classOf('PUT', '/agent-defaults'), 'a:defaults');
+  assert.equal(routeGuardRule(r.callers.C, routeGuardParse('a:defaults')).status, 403);
+  assert.equal(routeGuardRule(r.callers.A, routeGuardParse('a:defaults')).pass, true);
   for (const p of ['/me/agent-defaults', '/me/comment-style', '/me/actions', '/me/prompts/review', '/me/skills/my-pr-review', '/me/secrets']) {
     assert.equal(classOf(p === '/me/secrets' ? 'PATCH' : 'PUT', p), 'p', p);
   }
@@ -662,12 +662,17 @@ test('server.mjs: every reader of a default is the acting person\'s, the seed an
   // The layout's topic, and the old routes kept as everyone's.
   assert.match(server, /\[\/\^\\\/prefs\\\/\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\\\/layout\$\/, 5_000\],/);
   for (const p of ['comment-style', 'agent-defaults']) {
-    assert.match(server, new RegExp(`\\['PUT', \\/\\^\\\\\\/${ p }\\$\\/, [^\\n]+, 'a'\\],`), p);
+    assert.match(server, new RegExp(`\\['PUT', \\/\\^\\\\\\/${ p }\\$\\/, [^\\n]+, 'a:defaults'\\],`), p);
   }
-  for (const head of ["  ['PUT', /^\\/actions$/, ", "  ['PUT', /^\\/prompts\\/([A-Za-z0-9-]+)$/, ", "  ['DELETE', /^\\/prompts\\/([A-Za-z0-9-]+)$/, ", "  ['PUT', /^\\/skills\\/([a-z0-9-]+)$/, "]) {
+  for (const [head, cls] of [
+    ["  ['PUT', /^\\/actions$/, ", 'a:defaults'],
+    ["  ['PUT', /^\\/prompts\\/([A-Za-z0-9-]+)$/, ", 'a'],
+    ["  ['DELETE', /^\\/prompts\\/([A-Za-z0-9-]+)$/, ", 'a'],
+    ["  ['PUT', /^\\/skills\\/([a-z0-9-]+)$/, ", 'a:defaults'],
+  ]) {
     const at = server.indexOf(head);
 
     assert.ok(at > 0, head);
-    assert.ok(server.indexOf("'a'],\n", at) < server.indexOf('\n  [', at + 1), `${ head }: class a`);
+    assert.ok(server.indexOf(`'${ cls }'],\n`, at) < server.indexOf('\n  [', at + 1), `${ head }: class ${ cls }`);
   }
 });

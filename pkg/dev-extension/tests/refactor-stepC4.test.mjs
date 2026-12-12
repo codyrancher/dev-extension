@@ -1096,7 +1096,7 @@ test('the page\'s wiring: devFetch forwards, the error says whose a failure was,
 // same sites to the entry gate's rule.
 
 /** How a function reaches dev-api: one of the page's dev-api helpers, each of which is devFetch to dev-api's service proxy. */
-const DEV_API_ROAD = /\b(?:devApi|api|call|conversationApi|writeGithub|gh|rest)(?:<[^>]*>)?\(|DEV_API|devApiUrl|strataPath|proxy\/prefs\//;
+const DEV_API_ROAD = /\b(?:devApi|api|call|conversationApi|writeGithub|gh|rest)(?:<[^>]*>)?\(|DEV_API|SETTINGS_PATH|devApiUrl|strataPath|proxy\/prefs\//;
 
 /** How a function reaches ui-aggregator-api's resources made as the person: C2's scale, C4b's writes. */
 const AGGREGATOR_ROAD = /workspaceScalePath\(name\)|uiAggKubePath\(|removeInstallation\(/;
@@ -1134,7 +1134,11 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
     const text = read(file);
     const at = text.search(new RegExp(`(?:function\\*? |^\\s*(?:async\\s+)?|^\\s*|const )${ name }\\b`, 'm'));
     // To the function's own closing brace, alone on its line: a type in its signature closes with `} &`.
-    const body = text.slice(at, text.indexOf('\n}\n', at) + 2);
+    // Vue component methods are indented and close with `<indent>},` rather than column-0 `}`.
+    const lineStart = text.lastIndexOf('\n', at) + 1;
+    const indent = /^(\s*)/.exec(text.slice(lineStart))[1];
+    const closeAt = indent ? text.indexOf(`\n${ indent }},`, at) : text.indexOf('\n}\n', at);
+    const body = text.slice(at, closeAt >= 0 ? closeAt + indent.length + 2 : text.indexOf('\n}\n', at) + 2);
 
     if (where.includes('dev-api')) {
       assert.match(body, DEV_API_ROAD, `${ key } reaches dev-api through devFetch`);

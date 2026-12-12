@@ -61,7 +61,7 @@ test('R2: GET /me/agent always answers each person\'s own namespace, and R1\'s b
   // R1's borrowed module, tick, and /system/calls fields are removed in R2.
   assert.equal(fs.existsSync(path.join(EXT, 'dev-api', 'agent-borrowed.mjs')), false, 'agent-borrowed.mjs deleted');
   assert.doesNotMatch(server, /agent-borrowed|agentBorrowed|borrowedWhere|loginOldPlace|credentialOldPlace|oldSyncDaemon|paneAddress/);
-  assert.match(server, /borrowed: people\.report\(\) \};/, '/system/calls keeps phase 2 borrowed shape');
+  assert.match(server, /borrowed: \{ \.\.\.people\.report\(\), browserDirect: borrowedBrowserDirect \} \};/, '/system/calls keeps phase 2 borrowed shape plus P4.2 browserDirect');
 });
 
 /** The adopted pod as a directory: its seed (this rancher-credential.sh and the login sync beside it), kubectl, curl and the Secrets. */

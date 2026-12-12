@@ -72,7 +72,7 @@ test('Settings is Sections: the head that folds is written once, in Section, and
   assert.match(settings, /<Section[^>]*\bboxed\b[^>]*\bcollapsible\b/);
   // Onboarding P4: Skills is one row saying where they come from (SkillsRow), and its Open skills is the page.
   assert.match(settings, /<Section\n\s*boxed\n\s*title="Skills"\n\s*icon="icon-file"[\s\S]{0,200}>\n\s*<SkillsRow \/>/, 'Skills is its row');
-  assert.match(settings, /<Section\n\s*boxed\n\s*go\n\s*title="Filesystem"[\s\S]*?@go="showFiles = true"/, 'Filesystem opens its dialog');
+  assert.match(settings, /<Section\n\s*(?:v-if="isAdmin"\n\s*)?boxed\n\s*go\n\s*title="Filesystem"[\s\S]*?@go="showFiles = true"/, 'Filesystem opens its dialog');
   assert.match(settings, /variant="label"/, 'a group of fields is headed by a caption');
   assert.doesNotMatch(settings, /role="button"|@keydown\.space|dev-settings__card|dev-settings__group-title/);
   for (const id of ['settings-creds-toggle', 'settings-cli-toggle', 'settings-team-toggle', 'settings-team', 'settings-team-list', 'settings-skills', 'settings-files']) {
