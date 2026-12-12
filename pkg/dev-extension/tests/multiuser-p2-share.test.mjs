@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { MU_P1 } from './multiuser-p1-share.mjs';
 import { MU_P2, MU_P2_STEPS } from './multiuser-p2-share.mjs';
 import { MU_P3 } from './multiuser-p3-share.mjs';
+import { MU_P4 } from './multiuser-p4-share.mjs';
 import { AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR, AFTER_P5B_EXT_SCATTERED } from './after-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -47,9 +48,9 @@ test('the sums are what the records add up to, and the after-Phase-5b shares car
     assert.equal(MU_P2[k], Object.values(MU_P2_STEPS).reduce((n, s) => n + s[k], 0));
   }
   // Phase 3's sums follow phase 2's (multiuser-p3-share.mjs).
-  assert.equal(AFTER_P5B_SCATTERED, 71_900 + MU_P1.devApi + MU_P2.devApi + MU_P3.devApi);
-  assert.equal(AFTER_P5B_AGGREGATOR, 548 + MU_P1.aggregator + MU_P2.aggregator + MU_P3.aggregator);
-  assert.equal(AFTER_P5B_EXT_SCATTERED, 2_750 + MU_P1.extApi + MU_P2.extApi + MU_P3.extApi);
+  assert.equal(AFTER_P5B_SCATTERED, 71_900 + MU_P1.devApi + MU_P2.devApi + MU_P3.devApi + MU_P4.devApi);
+  assert.equal(AFTER_P5B_AGGREGATOR, 548 + MU_P1.aggregator + MU_P2.aggregator + MU_P3.aggregator + MU_P4.aggregator);
+  assert.equal(AFTER_P5B_EXT_SCATTERED, 2_750 + MU_P1.extApi + MU_P2.extApi + MU_P3.extApi + MU_P4.extApi);
 });
 
 test('P2.0 itself changes no shipped bundle, and the page-only halves record nothing', () => {

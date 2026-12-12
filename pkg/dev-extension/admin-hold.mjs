@@ -18,7 +18,12 @@
  * own objects. `{x}` is one segment. tests/mu-p3-user-routes.mjs marks exactly these `own` (held equal by the test).
  */
 export const PERSON_ROUTES = [
-  'GET /', 'GET /me', 'GET /me/agent', 'POST /me/agent/{x}', 'PUT /me/agent-credential', 'GET /me/usage', 'GET /prefs/{x}', 'PATCH /prefs/{x}',
+  'GET /', 'GET /me', 'GET /me/agent', 'POST /me/agent/{x}', 'PUT /me/agent-credential', 'GET /me/usage',
+  'GET /me/browser', 'POST /me/browser/start', 'GET /me/ranchers/ec2', 'GET /settings', 'GET /vpn',
+  'GET /browser/contexts', 'DELETE /browser/tabs/{x}',
+  'GET /github/signin', 'POST /github/signin/cancel', 'POST /github/signin/dismiss',
+  'POST /github/signin/login', 'POST /github/signin/otp', 'POST /github/signin/signout',
+  'GET /prefs/{x}', 'PATCH /prefs/{x}',
   'GET /conversations', 'POST /conversations', 'POST /conversations/refresh', 'DELETE /conversations/{x}', 'PATCH /conversations/{x}',
   'GET /conversations/{x}/chat', 'POST /conversations/{x}/context', 'POST /conversations/{x}/fork', 'POST /conversations/{x}/image',
   'POST /conversations/{x}/keys', 'POST /conversations/{x}/queue', 'GET /conversations/{x}/read', 'POST /conversations/{x}/rest',
