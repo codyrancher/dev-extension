@@ -1008,6 +1008,8 @@ test('every install and reconciler site of step C4\'s table, and every entry poi
     'install-readiness.ts:kickWaitingPods', 'install-setup.ts:ensureNamespace', 'install-setup.ts:markSetupDone', 'install-setup.ts:patchMarker', 'install-setup.ts:runClusterCheck',
     'live-feed.ts:createLivePlugin', 'models/appsplus.io.appinstance.js:applyClusterDocument',
     'models/appsplus.io.appinstance.js:pruneBundles', 'models/appsplus.io.appinstance.js:writeBundle', 'pod.ts:createIfAbsent',
+    // Multi-user P3.13 (Q2): ValidatingAdmissionPolicy guarding agent-credential Secrets.
+    'pod.ts:ensureAgentCredentialPolicy',
     'ranchers.ts:ensureRancherHosts', 'release-install.ts:askUpgrade', 'release-install.ts:refreshChartRepo',
     // Multi-user P3.12: Go back's stop of the agents the release gone back to does not know.
     'release-install.ts:stopAgentsBefore', 'release-install.ts:writeReleaseRecord',

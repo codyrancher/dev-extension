@@ -1,1 +1,1 @@
-0.3.915	19c4e946b44b0aed	Removes the old shared-agent fallbacks now that each person's sign-in and credential live in their own space, and guards agent credentials against direct edits.
+0.3.916	19c4e946b44b0aed	Removes the old shared-agent fallbacks now that each person's sign-in and credential live in their own space, and guards agent credentials against direct edits.
