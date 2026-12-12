@@ -228,8 +228,8 @@ test('a Finish carried on after a stop counts the whole Finish: "Step 4 of 5", t
   assert.deepEqual(finishUpdateWhole(list, PHASE2), ['tree-relink', ...PHASE2]);
   assert.deepEqual(finishUpdateWhole(list.map((e) => ({ ...e, applied: true })), PHASE2), PHASE2, 'all applied: still the whole');
   assert.deepEqual(finishUpdateWhole(null, PHASE2), []);
-  // Phase 3 and phase 4 add their forms' (multiuser-p3-finish.test.mjs, multiuser-p4-w23-b.test.mjs).
-  assert.deepEqual(Object.keys(FINISH_UPDATE_PREVIEW_VARIANTS), ['planned-alone', 'planned-one', 'running-carried', 'agent-planned-for', 'browser-planned-for']);
+  // Phase 3, phase 4 and phase 5 add their forms' (multiuser-p3-finish.test.mjs, multiuser-p4-w23-b.test.mjs, multiuser-p5-w2-b.test.mjs).
+  assert.deepEqual(Object.keys(FINISH_UPDATE_PREVIEW_VARIANTS), ['planned-alone', 'planned-one', 'running-carried', 'agent-planned-for', 'browser-planned-for', 'project-planned-for']);
 });
 
 test('the setup form says design review R3-B1\'s words: no tiles, no other people, no progress bar and no Undo', () => {

@@ -69,6 +69,12 @@ export default {
       default: false,
     },
 
+    /** True when an administrator views another person's workspace: hides Open on tools/previews (S32 as D). */
+    adminView: {
+      type:    Boolean,
+      default: false,
+    },
+
     /**
      * The repository the workspace is a checkout of. The live build runs on a checkout of this extension's own
      * repository (lte-live, always on: agents/docs/live-dev/plan.md, "Always on"), and that workspace's strip carries one
@@ -785,7 +791,7 @@ export default {
         wrap
       >
         <UiLink
-          v-if="opened.tool.href && opened.tool.tool.ready"
+          v-if="!adminView && opened.tool.href && opened.tool.tool.ready"
           :href="opened.tool.href"
           external
         >
@@ -802,6 +808,7 @@ export default {
         -->
         <template v-if="opened.tool.tool.running && !opened.tool.tool.shared">
           <UiButton
+            v-if="!adminView"
             variant="secondary"
             size="small"
             :disabled="!!busy"

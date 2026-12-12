@@ -563,11 +563,15 @@ export function callerClassFor({
   async function workspaceCaller(placement, proof = '') {
     const owner = placement.owner || '';
     const user = owner ? await ownerUser(owner) : '';
+    const ownerSubject = { user, groups: ['system:authenticated', 'system:cattle:authenticated'] };
+    const ownerAdmin = user === null ? null : user === '' ? true : await adminOf(ownerSubject);
+    const ownerUserAccess = user === null ? null : user === '' ? true : await userOf(ownerSubject, ownerAdmin);
     const asOwner = {
       names: owner ? [owner] : [],
       // Nobody's workspace, or one whose owner label names nobody (written under an older derivation), is an
       // administrator's: that is the spec's "an unowned record counts as an administrator's".
-      admin: user === null ? null : user === '' ? true : await adminOf({ user, groups: ['system:authenticated', 'system:cattle:authenticated'] }),
+      admin: ownerAdmin,
+      user:  ownerUserAccess,
     };
     const { claims, why } = await proven(placement, proof);
 
@@ -577,6 +581,7 @@ export function callerClassFor({
       ...(why ? { proofRefused: why } : {}),
       names:   claims ? asOwner.names : [],
       admin:   claims ? asOwner.admin : false,
+      user:    claims ? asOwner.user : false,
       asOwner,
       ...(await unfinished()),
     };

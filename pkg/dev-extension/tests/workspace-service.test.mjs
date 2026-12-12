@@ -771,9 +771,9 @@ test('the page makes, deletes and starts workspaces only through dev-api, and st
 
   assert.match(body('createWorkspace'), /requestWorkspace\(/);
   assert.doesNotMatch(body('createWorkspace'), /management\/create|createWorkspaceInstance/);
-  assert.match(body('deleteWorkspace'), /deleteWorkspaceVia\(name, true\)/);
-  // Step C2: a stop is made as the person (refactor-stepC2.test.mjs); dev-api's route is its fallback.
-  assert.match(body('setWorkspaceRunning'), /if \(running\) \{\s+await setWorkspaceRunningVia\(name, true\);/);
+  assert.match(body('deleteWorkspace'), /deleteWorkspaceVia\(name, true, reason\)/);
+  // Step C2 / Phase 5: a stop without an admin reason is made as the person (refactor-stepC2.test.mjs); dev-api's route is its fallback (and used when an admin reason is supplied).
+  assert.match(body('setWorkspaceRunning'), /if \(running \|\| reason\) \{\s+await setWorkspaceRunningVia\(name, running, \{ reason \}\);/);
   assert.match(body('setWorkspaceRunning'), /await stopWorkspace\(name, \(\) => setWorkspaceRunningVia\(name, false\)\);/);
   assert.match(body('setWorkspaceRole'), /setWorkspaceRoleVia\(/);
   for (const gone of ['ensureWorkspaceReady', 'ensureWorkspaceOnOpen', 'startPendingConversations', 'queuedNotStarted']) {
@@ -876,6 +876,7 @@ test('a DELETE removes only a workspace: dev-system and dev-agents are named the
     wsTokensHeld:         () => [],
     tokenRevoke:          { revoke: async() => [] },
     wsKept:               () => {},
+    treeVolumesDelete:    async() => {},
   };
   const workspaceDelete = built(stubs, slice('workspaceDelete'), 'workspaceDelete');
 

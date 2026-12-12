@@ -56,10 +56,15 @@ const FINISH_UPDATE_COUNT_WORDS = {
   // Multi-user phase 4's two (its design review §2.2).
   githubSigninAsks:    ['GitHub sign-in request', 'GitHub sign-in requests'],
   browserContexts:     ['browser session', 'browser sessions'],
+  // Multi-user phase 5's count key (its design review §2.2).
+  projectedWorkspaces: ['workspace in a project', 'workspaces in a project'],
 };
 
 /** Registry label for phase 4's browser-adopt migration (failure note only, design review §2.2). */
 export const FINISH_UPDATE_BROWSER_LABEL = 'Keep the GitHub browser session with its person';
+
+/** Registry label for phase 5's project-adopt migration (failure note only, phase 5 design review §2.2). */
+export const FINISH_UPDATE_PROJECT_LABEL = 'Move existing workspaces into their person\'s Rancher project';
 
 /** The states each form's sheet can be in, for `?finish-preview=<state>` and `setup-<state>` and the copy test. */
 export const FINISH_UPDATE_STATES = ['loading', 'could-not-plan', 'planned', 'choose', 'changed', 'running', 'done', 'counts-differ', 'failed', 'undo', 'undoing', 'undone', 'undo-failed', 'someone-finished'];
@@ -68,6 +73,8 @@ export const FINISH_UPDATE_SETUP_STATES = ['loading', 'could-not-plan', 'planned
 export const FINISH_UPDATE_AGENT_STATES = ['loading', 'could-not-plan', 'planned', 'changed', 'running', 'done', 'counts-differ', 'failed', 'undo', 'undoing', 'undone', 'undo-failed', 'someone-finished'];
 /** Phase 4's form chooses no one: the adopted person keeps dev-system/github-browser in place. */
 export const FINISH_UPDATE_BROWSER_STATES = ['loading', 'could-not-plan', 'planned', 'changed', 'running', 'done', 'counts-differ', 'failed', 'undo', 'undoing', 'undone', 'undo-failed', 'someone-finished'];
+/** Phase 5's form chooses no one: the adopted person's workspaces move into their own Rancher project. */
+export const FINISH_UPDATE_PROJECT_STATES = ['loading', 'could-not-plan', 'planned', 'changed', 'running', 'done', 'counts-differ', 'failed', 'undo', 'undoing', 'undone', 'undo-failed', 'someone-finished'];
 
 /** Phase 2's steps, in registry order: what Undo restores, last first, where no step is phase 3's. */
 export const FINISH_UPDATE_PHASE2 = ['person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'];
@@ -105,6 +112,11 @@ export function finishUpdatePhaseSteps(migrations, phase) {
  * phase 4 is scoped strictly to phase 4), else phase 3's two where the registry has them, else phase 2's.
  */
 export function finishUpdateUndoSteps(migrations) {
+  const p5 = finishUpdatePhaseSteps(migrations, 5);
+
+  if (p5.length) {
+    return p5;
+  }
   const p4 = finishUpdatePhaseSteps(migrations, 4);
 
   if (p4.length) {
@@ -116,10 +128,13 @@ export function finishUpdateUndoSteps(migrations) {
 }
 
 /**
- * The steps the whole Finish counts in its form, for "Step 1 of N": phase 4's in the `browser` form, phase 3's in
- * the `agent` form, phase 2's otherwise.
+ * The steps the whole Finish counts in its form, for "Step 1 of N": phase 5's in the `project` form, phase 4's in the
+ * `browser` form, phase 3's in the `agent` form, phase 2's otherwise.
  */
 export function finishUpdateOwnSteps(migrations, form) {
+  if (form === 'project') {
+    return finishUpdatePhaseSteps(migrations, 5);
+  }
   if (form === 'browser') {
     return finishUpdatePhaseSteps(migrations, 4);
   }
@@ -128,14 +143,18 @@ export function finishUpdateOwnSteps(migrations, form) {
 }
 
 /**
- * Which form Finish takes: `browser` when every step left is phase 4's (`browser-adopt`), `agent` when every step left
- * is phase 3's, `setup` when there is nothing to adopt, else `needed`.
+ * Which form Finish takes: `project` when every step left is phase 5's (`project-adopt`), `browser` when every step
+ * left is phase 4's (`browser-adopt`), `agent` when every step left is phase 3's, `setup` when there is nothing to
+ * adopt, else `needed`.
  */
 export function finishUpdateFormFrom(migrations, me) {
   const list = Array.isArray(migrations) ? migrations : [];
   const left = finishUpdatePending(list);
   const adopt = list.find((e) => e?.name === 'person-adopt');
 
+  if (left.length && left.every((e) => e.phase === 5)) {
+    return 'project';
+  }
   if (left.length && left.every((e) => e.phase === 4)) {
     return 'browser';
   }
@@ -368,6 +387,23 @@ function finishUpdateBrowserOf(person, mine) {
 }
 
 /**
+ * Whose workspaces the `project` form adopts (phase 5 design review §2.2):
+ *   mine:   { subject: 'your workspaces', target: 'your own Rancher project' }
+ *   named:  { subject: "Alex Chen's workspaces", target: 'their own Rancher project' }
+ *   unread: { subject: "Workbench's first workspaces", target: "their owner's own Rancher project" }
+ */
+function finishUpdateProjectOf(person, mine) {
+  if (mine) {
+    return { subject: 'your workspaces', target: 'your own Rancher project' };
+  }
+  if (person?.name) {
+    return { subject: `${ person.name }'s workspaces`, target: 'their own Rancher project' };
+  }
+
+  return { subject: 'Workbench\'s first workspaces', target: 'their owner\'s own Rancher project' };
+}
+
+/**
  * What becomes whose, once a person is named (design review R5-M1): everything, or with other people who keep their
  * own, everything else.
  */
@@ -394,7 +430,8 @@ export function finishUpdateSheet(run) {
   const setup = r.form === 'setup';
   const agent = r.form === 'agent';
   const browser = r.form === 'browser';
-  const singleStep = agent || browser;
+  const project = r.form === 'project';
+  const singleStep = agent || browser || project;
   // Undo only in a release that has it (R2-F2): a run or a preview that says otherwise cannot turn it on.
   const undo = FINISH_UPDATE_UNDO && (r.undo === undefined || !!r.undo);
   const choice = r.choice || { adopt: null, candidates: [], picked: '', hint: '', others: 0 };
@@ -414,6 +451,14 @@ export function finishUpdateSheet(run) {
   };
   const options = choice.candidates.map((c) => ({ value: c.userId, label: c.username ? `${ c.name } (${ c.username })` : c.name }));
   const head = () => {
+    if (project) {
+      const p = finishUpdateProjectOf(person, mine);
+
+      blocks.push({ kind: 'text', text: `This step moves ${ p.subject } into ${ p.target }.` });
+      blocks.push({ kind: 'secondary', text: 'From now on each person\'s workspaces live in their own Rancher project. Running workspaces restart once; open conversations keep running, and your files stay where they are.' });
+
+      return;
+    }
     if (browser) {
       const b = finishUpdateBrowserOf(person, mine);
 
@@ -640,6 +685,13 @@ export function finishUpdatePanel(form) {
  * (`{ userId, name }`, null unread) and `mine` whether that is the viewer. The bell is phase 2's.
  */
 export function finishUpdateVersion(form, version, { person = null, mine = false } = {}) {
+  if (form === 'project') {
+    const p = finishUpdateProjectOf(person, mine);
+
+    return {
+      status: 'One step left', text: `One more step moves ${ p.subject } into ${ p.target }.`, fix: 'Until then Workbench works as it does now.', face: { id: 'finish', label: 'Finish the update' }, bell: `Workbench ${ version } needs one more step to finish its update.`, newer: 'Finish this update before installing the next one.',
+    };
+  }
   if (form === 'browser') {
     const b = finishUpdateBrowserOf(person, mine);
 
@@ -681,10 +733,12 @@ export const FINISH_UPDATE_PREVIEW_VARIANTS = {
   'agent-planned-for':   { state: 'planned', form: 'agent', me: 'u-dana' },
   // Phase 4's form as someone finishing for the adopted person sees it (design review §2.2).
   'browser-planned-for': { state: 'planned', form: 'browser', me: 'u-dana' },
+  // Phase 5's form as someone finishing for the adopted person sees it (phase 5 design review §2.2).
+  'project-planned-for': { state: 'planned', form: 'project', me: 'u-dana' },
 };
 
 /**
- * The run `?finish-preview=<state>` (and `setup-<state>`, `agent-<state>`, `browser-<state>`, and a variant's id) draws: what a Rancher
+ * The run `?finish-preview=<state>` (and `setup-<state>`, `agent-<state>`, `browser-<state>`, `project-<state>`, and a variant's id) draws: what a Rancher
  * with A's work and two other people would give in that state, run through the same words, so each state can be
  * captured without a cluster. Null for an id that is not one. A preview changes what is drawn and nothing else.
  */
@@ -694,10 +748,32 @@ export function finishUpdatePreview(id) {
   const setup = !variant && asked.startsWith('setup-');
   const agent = variant ? variant.form === 'agent' : asked.startsWith('agent-');
   const browser = variant ? variant.form === 'browser' : asked.startsWith('browser-');
-  const state = variant ? variant.state : browser ? asked.slice(8) : setup || agent ? asked.slice(6) : asked;
+  const project = variant ? variant.form === 'project' : asked.startsWith('project-');
+  const state = variant ? variant.state : (browser || project) ? asked.slice(8) : setup || agent ? asked.slice(6) : asked;
 
-  if (!(setup ? FINISH_UPDATE_SETUP_STATES : browser ? FINISH_UPDATE_BROWSER_STATES : agent ? FINISH_UPDATE_AGENT_STATES : FINISH_UPDATE_STATES).includes(state)) {
+  if (!(setup ? FINISH_UPDATE_SETUP_STATES : project ? FINISH_UPDATE_PROJECT_STATES : browser ? FINISH_UPDATE_BROWSER_STATES : agent ? FINISH_UPDATE_AGENT_STATES : FINISH_UPDATE_STATES).includes(state)) {
     return null;
+  }
+  if (project) {
+    return {
+      form:     'project',
+      state,
+      steps:    [{ name: 'project-adopt', hash: '', at: 1 }],
+      total:    1,
+      done:     0,
+      failedAt: state === 'failed' ? 1 : 0,
+      reason:   state === 'could-not-plan' ? 'dev-api answered 503: no endpoints available for service "dev-api"' : state === 'failed' ? `${ FINISH_UPDATE_PROJECT_LABEL }: the apiserver answered 409.` : state === 'undo-failed' ? 'The record could not be put back: the apiserver answered 409.' : '',
+      tiles:    {},
+      choice:   {
+        adopt: { userId: 'u-alex', name: 'Alex Chen' }, candidates: [], picked: '', hint: '', others: 0,
+      },
+      picked:  '',
+      changed: state === 'changed',
+      differ:  state === 'counts-differ' ? { kind: 'projectedWorkspaces', before: 3, after: 2 } : null,
+      me:      variant?.me || 'u-alex',
+      backTo:  '0.3.920',
+      preview: asked,
+    };
   }
   if (browser) {
     return {

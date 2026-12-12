@@ -88,8 +88,8 @@ test('this release enforces both by default, where the aggregator is', () => {
   assert.equal(guard.ROUTE_GUARD_ENFORCE_BY_DEFAULT, true);
   assert.equal(guard.ROUTE_GUARD_WORKSPACE_ENFORCE_BY_DEFAULT, true);
   assert.equal(guard.routeGuardWorkspaceMode('', { local: true }), 'enforce');
-  assert.equal(guard.routeGuardWorkspaceMode('', { local: false }), 'compat', 'downstream: a workspace there has no proof to give (decision 11)');
-  assert.equal(guard.routeGuardWorkspaceMode(''), 'compat', 'not known to be where the aggregator is');
+  assert.equal(guard.routeGuardWorkspaceMode('', { local: false }), 'enforce', 'P5.6: downstream enforces by default too');
+  assert.equal(guard.routeGuardWorkspaceMode(''), 'enforce', 'P5.6: enforces by default on every cluster');
   assert.equal(guard.routeGuardWorkspaceMode('', { local: true, byDefault: false }), 'compat', 'before the release that ships P1.6c\'s enforce');
 });
 
@@ -120,13 +120,13 @@ test('nothing set, where the aggregator is: S1, S2, I7, F20.1, F23.2 and F42.1 h
   assert.equal(g.recent().warn, undefined, 'enforcing as it should: nothing to warn of');
 });
 
-test('nothing set, downstream: dev-api only counts, and a workspace acts as its owner', async() => {
+test('nothing set, downstream: dev-api enforces by default (P5.6)', async() => {
   const { g, call } = await guardFor({ local: false });
 
-  assert.equal(g.enforcing(), false);
-  assert.equal(await call(scratch, 'GET', '/conversations'), null);
-  assert.equal(await call(bare, 'GET', '/prefs/local---u-a'), null);
-  assert.equal(g.report().workspaceCompat.count, 1);
+  assert.equal(g.enforcing(), true);
+  assert.equal((await call(scratch, 'GET', '/conversations'))?.status, 401);
+  assert.equal((await call(bare, 'GET', '/prefs/local---u-a'))?.status, 403);
+  assert.equal(g.report().workspaceCompat.count, 0);
 });
 
 test('a setting still wins, either way', async() => {
@@ -158,7 +158,7 @@ test('the settings say what unset now means', async() => {
 
 test('mutation: a workspace mode that stays compat when unset lets a bare exec act as A, which the I7 test refuses', async() => {
   const source = fs.readFileSync(MODULE, 'utf8');
-  const from = "byDefault && local === true ? 'enforce' : 'compat'";
+  const from = "byDefault ? 'enforce' : 'compat'";
 
   assert.equal(source.split(from).length, 2);
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mu-flip-mutant-')), 'route-guard.mjs');

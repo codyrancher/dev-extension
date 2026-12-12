@@ -345,7 +345,7 @@ test('the page: the start view in place of the old notice, Restart sent as manua
   const restart = page.slice(page.indexOf('    restartWorkspace() {'), page.indexOf('    /** D\'s Stop it'));
 
   assert.match(restart, /await setWorkspaceRunning\(this\.wsName, false\);\n\s+await setWorkspaceRunningVia\(this\.wsName, true, \{ manual: true \}\)/);
-  assert.match(read('workspace-service.ts'), /body: JSON\.stringify\(manual \? \{ running, manual: true \} : \{ running \}\)/);
+  assert.match(read('workspace-service.ts'), /const payload: Record<string, Json> = \{ running \};\n\n\s+if \(manual\) \{\n\s+payload\.manual = true;\n\s+\}\n\s+if \(reason\) \{\n\s+payload\.reason = reason;\n\s+\}[\s\S]{0,240}body:\s+JSON\.stringify\(payload\)/);
   // A refused start is said, from the visit's start and from a press.
   assert.match(page, /setWorkspaceRunning\(this\.wsName, true, this\.workspace\.cluster\)\n\s+\.then\(\(\) => this\.startAsked\(\), \(e\) => this\.startRefused\(e\)\)/);
   assert.match(page, /startRefused\(e\) \{\n\s+this\.refused = \{ message: e\?\.message \|\| String\(e\) \};/);

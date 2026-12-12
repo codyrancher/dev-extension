@@ -1336,13 +1336,13 @@ export async function setWorkspaceRole(name: string, role: string): Promise<void
  * ServiceAccount and bindings, the terminal scripts) with its own account before it scales, and
  * moving those is step C4's, through dev-api's interface with the caller attached.
  */
-export async function setWorkspaceRunning(name: string, running: boolean, cluster?: string): Promise<void> {
+export async function setWorkspaceRunning(name: string, running: boolean, cluster?: string, reason = ''): Promise<void> {
   // Both paths act on the local cluster, where every workspace's Deployment is.
   void cluster;
   const { setWorkspaceRunningVia } = await import('./workspace-service');
 
-  if (running) {
-    await setWorkspaceRunningVia(name, true);
+  if (running || reason) {
+    await setWorkspaceRunningVia(name, running, { reason });
   } else {
     const { stopWorkspace } = await import('./ui-aggregator');
 
@@ -1512,7 +1512,7 @@ export async function runHousekeepingFallback(workspaces: { name: string; cluste
  * shared credentials, since that lives in the product's own namespace. It is deleted here so a
  * deleted workspace leaves nothing behind that names it.
  */
-export async function deleteWorkspace(store: Store, name: string): Promise<void> {
+export async function deleteWorkspace(store: Store, name: string, reason = ''): Promise<void> {
   // By dev-api, all of it: the conversations (in the agent pod, which nothing else takes), the
   // tools, the Installation and the Bundle and namespace it takes, the shares, the credentials
   // binding, and the tree on the node with its artifacts kept first. A part that is already gone
@@ -1520,7 +1520,7 @@ export async function deleteWorkspace(store: Store, name: string): Promise<void>
   void store;
   const { deleteWorkspaceVia } = await import('./workspace-service');
 
-  await deleteWorkspaceVia(name, true);
+  await deleteWorkspaceVia(name, true, reason);
 }
 
 /**
@@ -4548,4 +4548,111 @@ export async function cloudCredentialsManifest(): Promise<string> {
   }
 
   return docs.join('\n');
+}
+
+// ── Multi-user Phase 5: Access gate, People & All-workspaces scope ───────────────────────────────────
+
+export interface AccessCheckResult {
+  allowed: boolean;
+  removed?: boolean;
+  groupName?: string;
+}
+
+/** Check whether the signed-in Rancher user has Workbench access (GET /access/check). */
+export async function checkAccess(): Promise<AccessCheckResult> {
+  try {
+    const res = await devFetch(`${ DEV_API }/access/check`, { timeoutMs: 8_000 });
+
+    if (res && typeof res === 'object' && typeof res.allowed === 'boolean') {
+      return {
+        allowed:   res.allowed,
+        removed:   Boolean(res.removed),
+        groupName: String(res.groupName || ''),
+      };
+    }
+  } catch (e: Json) {
+    if (Number(e?.status) === 403) {
+      return { allowed: false, removed: Boolean(e?.removed), groupName: String(e?.groupName || '') };
+    }
+  }
+
+  return { allowed: false };
+}
+
+/** List every workspace across all people (administrators only, GET /workspaces?scope=all). */
+export async function listWorkspacesAll(): Promise<DevWorkspace[]> {
+  const res = await devFetch(`${ DEV_API }/workspaces?scope=all`, { timeoutMs: 10_000 });
+
+  return Array.isArray(res?.workspaces) ? res.workspaces : (Array.isArray(res) ? res : []);
+}
+
+/** List people and groups with Workbench access (administrators only, GET /people). */
+export async function listPeople(): Promise<Json> {
+  return devFetch(`${ DEV_API }/people`, { timeoutMs: 10_000 });
+}
+
+/** Search Rancher users for Give access combobox (GET /people/search?q=). */
+export async function searchRancherUsers(query: string): Promise<Json[]> {
+  const res = await devFetch(`${ DEV_API }/people/search?q=${ encodeURIComponent(query) }`, { timeoutMs: 8_000 });
+
+  return Array.isArray(res?.users) ? res.users : (Array.isArray(res) ? res : []);
+}
+
+/** Search Rancher groups for Group access combobox (GET /people/groups?q=). */
+export async function searchRancherGroups(query: string): Promise<Json[]> {
+  const res = await devFetch(`${ DEV_API }/people/groups?q=${ encodeURIComponent(query) }`, { timeoutMs: 8_000 });
+
+  return Array.isArray(res?.groups) ? res.groups : (Array.isArray(res) ? res : []);
+}
+
+/** Give one Rancher user access to Workbench (POST /people). */
+export async function givePersonAccess(userId: string): Promise<Json> {
+  return devFetch(`${ DEV_API }/people`, { method: 'POST', body: JSON.stringify({ userId }) });
+}
+
+/** Remove one person's Workbench access with a required reason (DELETE /people/:id). */
+export async function removePersonAccess(userId: string, reason: string): Promise<Json> {
+  return devFetch(`${ DEV_API }/people/${ encodeURIComponent(userId) }`, {
+    method:  'DELETE',
+    headers: { 'x-dev-admin-reason': reason },
+    body:    JSON.stringify({ reason }),
+  });
+}
+
+/** Restore a removed person's Workbench access (POST /people/:id/restore). */
+export async function restorePersonAccess(userId: string): Promise<Json> {
+  return devFetch(`${ DEV_API }/people/${ encodeURIComponent(userId) }/restore`, { method: 'POST', body: '{}' });
+}
+
+/** Stop a person's agent pod with a required reason (POST /people/:id/stop-agent). */
+export async function stopPersonAgent(userId: string, reason: string): Promise<Json> {
+  return devFetch(`${ DEV_API }/people/${ encodeURIComponent(userId) }/stop-agent`, {
+    method:  'POST',
+    headers: { 'x-dev-admin-reason': reason },
+    body:    JSON.stringify({ reason }),
+  });
+}
+
+/** Remove a removed person's kept data with a required reason (DELETE /people/:id/data). */
+export async function removePersonData(userId: string, reason: string): Promise<Json> {
+  return devFetch(`${ DEV_API }/people/${ encodeURIComponent(userId) }/data`, {
+    method:  'DELETE',
+    headers: { 'x-dev-admin-reason': reason },
+    body:    JSON.stringify({ reason }),
+  });
+}
+
+/** Remove one old copy from the adopted person's sheet (DELETE /people/:id/old-copies/:kind). */
+export async function removeOldCopy(userId: string, kind: string): Promise<Json> {
+  return devFetch(`${ DEV_API }/people/${ encodeURIComponent(userId) }/old-copies/${ encodeURIComponent(kind) }`, { method: 'DELETE' });
+}
+
+/** Set the Rancher group that has access to Workbench (PUT /people/group). */
+export async function setAccessGroup(groupId: string, name?: string): Promise<Json> {
+  return devFetch(`${ DEV_API }/people/group`, { method: 'PUT', body: JSON.stringify({ groupId, ...(name ? { name } : {}) }) });
+}
+
+/** Stop using the Rancher group for Workbench access (DELETE /people/group). */
+export async function clearAccessGroup(): Promise<Json> {
+  return devFetch(`${ DEV_API }/people/group`, { method: 'DELETE' });
 }

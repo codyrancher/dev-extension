@@ -78,7 +78,7 @@ test('every route carries a class, and every class is one the guard can read', (
   }
   // As many classes as entries: none was missed by the reading above.
   const marked = server.slice(server.indexOf('\nconst routes = [\n'), server.indexOf('\n];\n', server.indexOf('\nconst routes = [\n')))
-    .match(/, '(?:h|a(?::defaults)?|s|[pw](?::[a-z]+\d)?|p:me)'\],$/gm).length;
+    .match(/, '(?:h|a(?::defaults)?|s|[pw](?::[a-z]+\d)?|p:(?:me|gate))'\],$/gm).length;
 
   assert.equal(marked, routes.length);
 });

@@ -103,7 +103,7 @@ test('a workspace is one pod in dev-<ws> whose Installation exists for that name
   assert.equal(ws.proof, null);
   assert.deepEqual(ws.names, []);
   assert.equal(ws.admin, false);
-  assert.deepEqual(ws.asOwner, { names: ['local---u-bob'], admin: false }, 'u-bob is not an administrator');
+  assert.deepEqual(ws.asOwner, { names: ['local---u-bob'], admin: false, user: false }, 'u-bob is not an administrator');
   for (const [ip, why] of [['10.0.1.2', /no Installation/], ['10.0.1.3', /not a workspace/], ['10.0.1.4', /not a workspace/], ['10.0.1.5', /not a workspace/], ['10.0.1.6', /is for dev-elsewhere/], ['10.0.1.7', /not a workspace/]]) {
     const caller = await c.of({ ip });
 

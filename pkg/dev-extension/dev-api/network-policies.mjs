@@ -18,8 +18,8 @@ export const NETWORK_POLICIES_PODS = { devApi: 'dev-api', agent: 'agent', browse
 /** agents-api on the agent pod, and the shared browser's two ports: CDP, and the desktop a person watches. */
 export const NETWORK_POLICIES_PORTS = { agentsApi: 8111, browserCdp: 9222, browserDesktop: 3000 };
 
-/** The rules, by name: each is one policy, or one per tool namespace. */
-export const NETWORK_POLICIES_RULES = ['agents-api', 'github-browser', 'person-browser', 'tool'];
+/** The rules, by name: each is one policy, or one per tool/workspace namespace. */
+export const NETWORK_POLICIES_RULES = ['agents-api', 'github-browser', 'person-browser', 'tool', 'workspace'];
 
 const NETWORK_POLICIES_NAME_KEY = 'kubernetes.io/metadata.name';
 
@@ -189,11 +189,35 @@ export function networkPoliciesTool({
  * cut the owner's own pods off would otherwise be written and kept. `tool` builds a tool's policy, and is handed in
  * only by a test, to give the check a wrong one.
  */
+/**
+ * A workspace's namespace (`dev-<ws>`, S30): Ingress only, blocking cross-owner pod-to-pod traffic between `dev-*`
+ * namespaces while preserving all DNS/egress and required traffic to `dev-system` (`dev-api`, `external-services-api`).
+ * Admits same-namespace pods, the owner's own workspace/tool/agent namespaces, `dev-api`, and the apiserver proxy.
+ */
+export function networkPoliciesWorkspace({
+  namespace, ownerNamespaces = [], toolNamespaces = [], agentNamespace = '', apiserverSources = [],
+}) {
+  const own = String(namespace);
+  const peerNs = [...ownerNamespaces, ...toolNamespaces, ...(agentNamespace ? [agentNamespace] : [])].filter((n) => String(n || '') && String(n) !== own);
+  const owners = networkPoliciesNamespaces(peerNs);
+
+  return networkPoliciesObject(own, 'dev-workspace', 'workspace', {}, [{
+    from: [
+      { podSelector: {} },
+      ...(owners ? [owners] : []),
+      ...(agentNamespace ? [] : [networkPoliciesAgent()]),
+      networkPoliciesDevApi(),
+      ...networkPoliciesSources(apiserverSources),
+    ],
+  }]);
+}
+
 export function networkPoliciesWanted({
-  workspaces = [], tools = [], apiserverSources = [], personNamespaces = [], tool = networkPoliciesTool,
+  workspaces = [], tools = [], apiserverSources = [], personNamespaces = [], includeWorkspaces = false, tool = networkPoliciesTool,
 } = {}) {
   const { byOwner, toolsByOwner, ownerOf } = networkPoliciesOwners(workspaces, tools);
   const personNs = [...new Set(personNamespaces.map(String).filter((n) => n && n !== NETWORK_POLICIES_AGENT_NS))].sort();
+  const personNsSet = new Set(personNs);
   const wanted = [
     networkPoliciesAgentsApi(),
     networkPoliciesGithubBrowser({ apiserverSources }),
@@ -210,6 +234,26 @@ export function networkPoliciesWanted({
       namespace: t.namespace, ownerNamespaces: known ? byOwner.get(owner) || [] : [], toolNamespaces: known ? toolsByOwner.get(owner) || [] : [], apiserverSources,
     }));
   }
+  if (includeWorkspaces) {
+    for (const w of [...workspaces].sort((a, b) => String(a?.namespace).localeCompare(String(b?.namespace)))) {
+      const ns = String(w?.namespace || '');
+      const owner = String(w?.owner || '');
+
+      if (!ns) {
+        continue;
+      }
+      const uid = /^local---(.+)$/.exec(owner)?.[1] || '';
+      const userAgentNs = uid && personNsSet.has(`dev-u-${ uid }`) ? `dev-u-${ uid }` : '';
+
+      wanted.push(networkPoliciesWorkspace({
+        namespace:       ns,
+        ownerNamespaces: owner ? byOwner.get(owner) || [] : [],
+        toolNamespaces:  owner ? toolsByOwner.get(owner) || [] : [],
+        agentNamespace:  userAgentNs,
+        apiserverSources,
+      }));
+    }
+  }
   const problems = networkPoliciesProblems(wanted, { workspaces, tools });
 
   if (problems.length) {
@@ -217,6 +261,39 @@ export function networkPoliciesWanted({
   }
 
   return wanted;
+}
+
+/**
+ * S30 invariant check: verify cross-owner isolation holds even if owner A deletes every NetworkPolicy in A's own
+ * project namespaces, and verify every workspace policy blocks other owners while keeping Ingress-only egress open.
+ */
+export function networkPoliciesVerifyS30(policies, { workspaces = [], tools = [] } = {}) {
+  const { byOwner, toolsByOwner } = networkPoliciesOwners(workspaces, tools);
+  const everyone = [...new Set([...byOwner.keys(), ...toolsByOwner.keys()])].filter(Boolean);
+  const problems = [...networkPoliciesProblems(policies, { workspaces, tools })];
+
+  for (const w of workspaces || []) {
+    const ns = String(w?.namespace || '');
+    const owner = String(w?.owner || '');
+    const policy = (policies || []).find((p) => p?.metadata?.namespace === ns && p?.metadata?.labels?.[NETWORK_POLICIES_LABEL] === 'workspace');
+
+    if (!ns || !owner || !policy) {
+      continue;
+    }
+    if ((policy.spec?.policyTypes || []).includes('Egress')) {
+      problems.push(`${ ns } must not restrict Egress (DNS and dev-system traffic must remain open)`);
+    }
+    const others = everyone
+      .filter((o) => o !== owner)
+      .flatMap((o) => [...(byOwner.get(o) || []), ...(toolsByOwner.get(o) || [])])
+      .filter((otherNs) => otherNs && networkPoliciesAdmits(policy, { namespace: otherNs, labels: {} }));
+
+    if (others.length) {
+      problems.push(`${ ns } lets in another person's ${ others.join(', ') }`);
+    }
+  }
+
+  return problems;
 }
 
 /** Each owner's workspace namespaces and tool namespaces, and each workspace's owner. A tool of no workspace has none. */

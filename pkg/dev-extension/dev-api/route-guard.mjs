@@ -56,8 +56,14 @@
 // `ROUTE_GUARD_`. The caller, the object's owner and the Rancher user an owner names are handed in.
 import { OBJECT_OWNER_KINDS } from './object-owner.mjs';
 
-/** A route's class: `h`, `a`, `a:defaults`, `s`, `w`, `w:ws<group>`, `p`, `p:me`, or `p:<kind><group>`. */
-export const ROUTE_GUARD_CLASS = /^(?:h|a(?::defaults)?|s|w(?::ws[1-9])?|p(?::(?:(?:ws|conv|tool|prefs|auto|share|media)[1-9]|me))?)$/;
+/** A route's class: `h`, `a`, `a:defaults`, `s`, `w`, `w:ws<group>`, `p`, `p:me`, `p:gate`, or `p:<kind><group>`. */
+export const ROUTE_GUARD_CLASS = /^(?:h|a(?::defaults)?|s|w(?::ws[1-9])?|p(?::(?:(?:ws|conv|tool|prefs|auto|share|media)[1-9]|me|gate))?)$/;
+/** Refusal message for a signed-in Rancher user without Workbench access (P5.4). */
+export const ROUTE_GUARD_NO_ACCESS_MESSAGE = 'You do not have access to Workbench.';
+/** Header carrying an administrator's reason when acting on another person's workspace (P5.5, F18.6). */
+export const ROUTE_GUARD_ADMIN_REASON_HEADER = 'x-dev-admin-reason';
+/** Refusal message when an administrator acts on another person's workspace without a reason (P5.5, F18.6). */
+export const ROUTE_GUARD_ADMIN_REASON_MESSAGE = 'A non-empty reason is required to act on another person\'s workspace as an administrator.';
 /** The modes. */
 export const ROUTE_GUARD_MODES = ['report', 'enforce'];
 /** Whether an unset mode enforces where the aggregator is (P1.4). On since R2 ships it (phase1-plan-rev1.md, Edit 3). */
@@ -84,7 +90,7 @@ export function routeGuardParse(cls) {
   const m = /^.:([a-z]+)(\d)$/.exec(text);
 
   return ROUTE_GUARD_CLASS.test(text) ? {
-    kind: text[0], object: m?.[1] || '', group: Number(m?.[2]) || 0, ...(text === 'p:me' ? { own: true } : {}), ...(text === 'a:defaults' ? { defaults: true } : {}),
+    kind: text[0], object: m?.[1] || '', group: Number(m?.[2]) || 0, ...(text === 'p:me' ? { own: true } : {}), ...(text === 'p:gate' ? { gate: true } : {}), ...(text === 'a:defaults' ? { defaults: true } : {}),
   } : null;
 }
 
@@ -155,11 +161,52 @@ export const ROUTE_GUARD_UNFINISHED = {
   setup:  'Workbench\'s setup isn\'t finished, so it shows nobody\'s work yet. An administrator finishes it on any Workbench page.',
 };
 
+/** Extract and trim the admin-with-reason string from request header or body (P5.5, F18.6). */
+export function routeGuardAdminReason(req, body = null) {
+  const fromHeader = req?.headers?.[ROUTE_GUARD_ADMIN_REASON_HEADER];
+  const raw = fromHeader !== undefined ? fromHeader : body?.reason;
+
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+/** Whether a request explicitly asks to act as administrator on another person's resource (P5.5, F18.6). */
+export function routeGuardAsAdmin(req, body = null) {
+  if (req?.headers && Object.prototype.hasOwnProperty.call(req.headers, ROUTE_GUARD_ADMIN_REASON_HEADER)) {
+    return true;
+  }
+  const rawUrl = String(req?.url || '');
+  const qIndex = rawUrl.indexOf('?');
+
+  if (qIndex >= 0) {
+    const params = new URLSearchParams(rawUrl.slice(qIndex + 1));
+
+    if (params.get('as-admin') === '1' || params.get('as-admin') === 'true' || params.get('scope') === 'all') {
+      return true;
+    }
+  }
+
+  return body?.asAdmin === true || typeof body?.reason === 'string';
+}
+
+/** Build a structured admin-with-reason audit entry with no secrets (P5.5, F18.6). */
+export function routeGuardAdminAudit({
+  actor = '', targetOwner = '', action = '', resource = '', reason = '', at = new Date().toISOString(),
+}) {
+  return {
+    at:          String(at),
+    actor:       String(actor || ''),
+    targetOwner: String(targetOwner || ''),
+    action:      String(action || ''),
+    resource:    String(resource || ''),
+    reason:      String(reason || '').trim().slice(0, 500),
+  };
+}
+
 /**
  * The decision table: `{ pass: true, why }`, or `{ pass: false, status, body, why }`. `object` is the named object's
  * `{ exists, owner }` for a `p:<kind>` route.
  */
-export function routeGuardRule(caller, parsed, object = null) {
+export function routeGuardRule(caller, parsed, object = null, opts = null) {
   const pass = (why) => ({ pass: true, why });
   const refuse = (status, body, why) => ({
     pass: false, status, body, why,
@@ -181,6 +228,10 @@ export function routeGuardRule(caller, parsed, object = null) {
   if (kind === 'w') {
     return caller.class === 'agent' || caller.class === 'workspace' ? pass('pod') : refuse(403, { error: 'Only a workspace\'s pod or the agent pod calls this.' }, 'not a pod');
   }
+  // Access gate (`GET /access/check`) stays open to any authenticated Rancher user so the UI can render the Access gate (P5.4).
+  if (parsed?.gate) {
+    return pass('access gate');
+  }
   const unfinished = (why) => refuse(409, { error: ROUTE_GUARD_UNFINISHED[caller.finish], finish: caller.finish }, why);
 
   if (caller.class === 'agent' && caller.person === '' && caller.admin !== null) {
@@ -192,12 +243,29 @@ export function routeGuardRule(caller, parsed, object = null) {
   if (kind === 'p' && ROUTE_GUARD_UNFINISHED[caller.finish]) {
     return unfinished('before Finish');
   }
+  // `/me` identity check stays open to any signed-in Rancher user after Finish so the UI can render the Access gate (P5.4).
+  if (parsed?.own && opts?.pathname === '/me' && caller.class === 'person') {
+    return pass('identity check');
+  }
   if (parsed?.object) {
     if (object?.owner && (caller.names || []).includes(object.owner)) {
       return pass('owner');
     }
     if (routeGuardAdminPasses(caller, object)) {
       return pass('administrator');
+    }
+    // P5.5 (F18.6): administrator acting on another person's workspace with explicit as-admin / reason.
+    if (caller.admin === true && object?.exists && object?.owner && (opts?.asAdmin || opts?.adminReason)) {
+      const reason = String(opts?.adminReason || '').trim();
+
+      if (!reason) {
+        return refuse(400, { error: ROUTE_GUARD_ADMIN_REASON_MESSAGE }, 'admin reason required');
+      }
+
+      return pass('admin-with-reason');
+    }
+    if (caller.admin === true && opts?.adminBodyReason && object?.exists && object?.owner) {
+      return pass('admin-body-reason');
     }
 
     return refuse(403, { error: `no such ${ OBJECT_OWNER_KINDS[parsed.object] } here, or not yours` },
@@ -209,15 +277,18 @@ export function routeGuardRule(caller, parsed, object = null) {
   if (parsed?.defaults && caller.defaultsEditor === true) {
     return pass('defaults editor');
   }
-  // A workspace acting for its owner is not the person, so it is never `user` here.
-  if (parsed?.own && caller.user === true && caller.class !== 'workspace') {
-    return pass('their own');
+  // P5.4: open non-admin `p` and `p:me` routes to any Rancher user holding Workbench access (`caller.user === true`).
+  if (kind === 'p' && caller.user === true && (caller.class !== 'workspace' || !!caller.proof)) {
+    return pass(parsed?.own ? 'their own' : 'workbench user');
   }
   if (parsed?.defaults) {
     return refuse(403, { error: 'You cannot change this on this Rancher: it is shared, and only someone who can edit Workbench\'s settings can change it.' }, caller.defaultsEditor === null ? 'defaults editor unknown' : 'not a defaults editor');
   }
+  if (kind === 'p' && caller.class === 'person' && caller.admin === false && caller.user === false) {
+    return refuse(403, { error: ROUTE_GUARD_NO_ACCESS_MESSAGE }, 'no workbench access');
+  }
 
-  return refuse(403, { error: kind === 'a' ? 'Only an administrator can change this.' : 'Only an administrator can use this yet.' }, caller.admin === null ? 'administrator unknown' : 'not an administrator');
+  return refuse(403, { error: kind === 'a' ? 'Only an administrator can change this.' : ROUTE_GUARD_NO_ACCESS_MESSAGE }, caller.admin === null ? 'administrator unknown' : 'not an administrator');
 }
 
 /**
@@ -232,7 +303,7 @@ export function routeGuardRule(caller, parsed, object = null) {
  */
 export function routeGuardFor({
   classify, objectOf, defaultsEditor = null, tables, setting = () => '', workspaceSetting = () => '', local = async() => false, byDefault = ROUTE_GUARD_ENFORCE_BY_DEFAULT,
-  workspaceByDefault = ROUTE_GUARD_WORKSPACE_ENFORCE_BY_DEFAULT, shape = (p) => p, now = () => Date.now(), log = () => {},
+  workspaceByDefault = ROUTE_GUARD_WORKSPACE_ENFORCE_BY_DEFAULT, shape = (p) => p, now = () => Date.now(), log = () => {}, audit = null,
 }) {
   const seen = {};
   const counted = new Map();
@@ -275,7 +346,7 @@ export function routeGuardFor({
   }
 
   /** The decision, and the workspace mode it was made under when a workspace with no proof acted as its owner. */
-  async function decide(caller, found) {
+  async function decide(caller, found, req = null, method = '', pathname = '') {
     const parsed = routeGuardParse(found?.cls) || routeGuardParse('p');
     const personal = !['h', 'w', 's'].includes(parsed.kind);
     const asOwner = caller.class === 'workspace' && !caller.proof && personal && workspaceMode() !== 'enforce' ? workspaceMode() : '';
@@ -290,8 +361,25 @@ export function routeGuardFor({
     } else if (parsed.defaults && defaultsEditor && acting.admin === false && acting.class !== 'service' && acting.class !== 'unproven' && (acting.class !== 'workspace' || acting.proof || asOwner) && acting.defaultsEditor === undefined) {
       acting = { ...acting, defaultsEditor: await defaultsEditor(acting) };
     }
+    const adminReason = routeGuardAdminReason(req);
+    const asAdmin = routeGuardAsAdmin(req);
+    const adminBodyReason = parsed.object === 'ws' && ((method === 'POST' && /^\/workspaces\/[^/]+\/running$/.test(pathname)) || (method === 'DELETE' && /^\/workspaces\/[^/]+$/.test(pathname)));
+    const decision = routeGuardRule(acting, parsed, object, {
+      pathname, adminReason, asAdmin, adminBodyReason,
+    });
 
-    return { decision: routeGuardRule(acting, parsed, object), asOwner };
+    if (decision.pass && decision.why === 'admin-with-reason' && typeof audit === 'function') {
+      audit(routeGuardAdminAudit({
+        at:          new Date(now()).toISOString(),
+        actor:       acting.username || (acting.names || [])[0] || acting.class,
+        targetOwner: object?.owner || '',
+        action:      `${ method || 'GET' } ${ shape(pathname) }`,
+        resource:    found?.match?.[parsed.group] || pathname,
+        reason:      adminReason,
+      }));
+    }
+
+    return { decision, asOwner };
   }
 
   /** A workspace's call that passed as its owner for want of a proof, by route and workspace. */
@@ -348,7 +436,7 @@ export function routeGuardFor({
         return null;
       }
       const caller = await callerFor(req);
-      const { decision, asOwner } = await decide(caller, found);
+      const { decision, asOwner } = await decide(caller, found, req, method, pathname);
 
       seen[caller.class] = (seen[caller.class] || 0) + 1;
       note(caller, decision, route);

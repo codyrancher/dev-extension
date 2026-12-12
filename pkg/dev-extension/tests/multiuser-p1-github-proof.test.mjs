@@ -132,8 +132,11 @@ test('enforce: no proof is refused, saying to use dev-shell; its session is answ
   assert.equal((await at.ask('sa-alice', CRED_GH_PATH, { proof: session })).text, `${ GITHUB }\n`);
   // Git asking about a host that is not GitHub is still "not mine", with or without a proof.
   assert.equal((await at.ask('sa-alice', CRED_GIT_PATH, { body: 'protocol=https\nhost=example.com\n\n' })).text, '');
-  // Decision 11: the downstream workspace answers as before, and is still counted.
-  assert.equal((await at.ask('sa-far', CRED_GH_PATH)).text, `${ GITHUB }\n`);
+  // P5.6: downstream workspaces are no longer exempt from proof enforcement.
+  const farRefused = await at.ask('sa-far', CRED_GH_PATH);
+
+  assert.equal(farRefused.status, 403);
+  assert.equal(JSON.parse(farRefused.text).error, 'This command carries no proof; run it through dev-shell.');
   assert.equal(at.credentials.report().proofs.noProofBy['lte-far gh'], 1);
 });
 

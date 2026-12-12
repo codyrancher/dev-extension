@@ -743,7 +743,7 @@ function lookups(items, dirs = [], repos = {}) {
   return built(stubs, code, ['workspacePlaces', 'workspaceIdentities', 'workspaceIdentity', 'workspacesWith', 'workspacesForAnswer']);
 }
 
-test('GET /workspaces/for: the workspaces that are the work, by their labels, newest first; the repository\'s own; a bug\'s anywhere; a tree by its name', () => {
+test('GET /workspaces/for: the workspaces that are the work, by their labels, newest first; the repository\'s own; a bug\'s anywhere; a tree by its name', async() => {
   const items = [
     labelled('lte-pr-222', { context: { pr: 222 }, created: '2026-11-01T00:00:00Z' }),
     labelled('lte-pr-222-harvester-ui-extension', { repo: HARVESTER, context: { pr: 222 }, created: '2026-11-15T00:00:00Z' }),
@@ -755,7 +755,7 @@ test('GET /workspaces/for: the workspaces that are the work, by their labels, ne
   const l = lookups(items, ['old-pr-9', 'lte-pr-222'], { 'old-pr-9': HARVESTER });
   const ask = (query) => l.workspacesForAnswer(new URL(`http://x/workspaces/for?${ query }`));
 
-  assert.deepEqual(ask('repo=rancher/dashboard&pr=222'), {
+  assert.deepEqual(await ask('repo=rancher/dashboard&pr=222'), {
     repo: DEFAULT,
     pr:   222,
     issue: 0,
@@ -764,25 +764,25 @@ test('GET /workspaces/for: the workspaces that are the work, by their labels, ne
       name: 'lte-pr-222', repo: DEFAULT, createdAt: '2026-11-01T00:00:00Z', kind: 'review', pr: 222, leased: true,
     }],
   });
-  assert.deepEqual(ask(`repo=${ HARVESTER }&pr=222`).workspaces.map((w) => w.name), ['lte-pr-222-harvester-ui-extension']);
-  assert.deepEqual(ask('pr=222').workspaces.map((w) => w.name), ['lte-pr-222'], 'rancher/dashboard when no repository is named');
+  assert.deepEqual((await ask(`repo=${ HARVESTER }&pr=222`)).workspaces.map((w) => w.name), ['lte-pr-222-harvester-ui-extension']);
+  assert.deepEqual((await ask('pr=222')).workspaces.map((w) => w.name), ['lte-pr-222'], 'rancher/dashboard when no repository is named');
   // A leased fix whose name had no room for `lte-`: found by its labels (a name guess, `lte-issue-19999`, missed it);
   // the preview named for it is no piece of work.
-  assert.deepEqual(ask('issue=19999').workspaces, [{
+  assert.deepEqual((await ask('issue=19999')).workspaces, [{
     name: LONG, repo: DEFAULT, createdAt: '2026-11-02T00:00:00Z', kind: 'fix', issue: 19999, leased: true,
   }]);
-  assert.deepEqual(ask('bug=sure-12').workspaces.map((w) => w.name), ['lte-sure-12'], 'a Jira key is one anywhere');
-  assert.deepEqual(ask('bug=SURE-12&repo=rancher/dashboard').workspaces, [], 'unless a repository is named');
+  assert.deepEqual((await ask('bug=sure-12')).workspaces.map((w) => w.name), ['lte-sure-12'], 'a Jira key is one anywhere');
+  assert.deepEqual((await ask('bug=SURE-12&repo=rancher/dashboard')).workspaces, [], 'unless a repository is named');
   // A tree with no Installation, by its name. An Installation with no labels was read by its name too
   // (TRANSITIONAL) until step 21, which made it `other`: it is no review of #5 to this route.
-  assert.deepEqual(ask('pr=5').workspaces, []);
-  assert.deepEqual(ask(`repo=${ HARVESTER }&pr=9`).workspaces.map((w) => [w.name, w.labelled]), [['old-pr-9', false]]);
-  assert.deepEqual(ask('pr=404').workspaces, [], 'no workspace is an answer');
+  assert.deepEqual((await ask('pr=5')).workspaces, []);
+  assert.deepEqual((await ask(`repo=${ HARVESTER }&pr=9`)).workspaces.map((w) => [w.name, w.labelled]), [['old-pr-9', false]]);
+  assert.deepEqual((await ask('pr=404')).workspaces, [], 'no workspace is an answer');
   for (const bad of ['', 'pr=1&issue=2', 'repo=nope&pr=1', 'pr=abc']) {
-    assert.throws(() => ask(bad), (e) => e.status === 400, bad);
+    await assert.rejects(() => ask(bad), (e) => e.status === 400, bad);
   }
   // The route, before any route that could take `for` for a workspace's name, and its spec.
-  const route = server.indexOf("['GET', /^\\/workspaces\\/for$/, async(m, url) => workspacesForAnswer(url), 'p'],");
+  const route = server.indexOf("['GET', /^\\/workspaces\\/for$/, async(m, url, body, req) => workspacesForAnswer(url, req), 'p'],");
 
   assert.ok(route > 0 && route < server.indexOf("['POST', /^\\/workspaces$/,"));
   const spec = server.slice(server.indexOf("'/workspaces/for': {"), server.indexOf("'/workspaces/setup': {"));

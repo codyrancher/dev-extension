@@ -93,7 +93,7 @@ test('meRecordKeeps, the one rule: every row until the record is finished, then 
 });
 
 test('the Workspaces page keeps the viewer\'s own and unowned rows once finished, and every row before', async() => {
-  const page = await pageComputed('pages/WorkspacesPage.vue', ['rows() {']);
+  const page = await pageComputed('pages/WorkspacesPage.vue', ['mineRows() {']);
 
   for (const [record, kept, why] of CASES) {
     page.meNow.record = record;
@@ -102,7 +102,7 @@ test('the Workspaces page keeps the viewer\'s own and unowned rows once finished
       workspaces: [...ROWS, { name: 'share-x', owner: ME, app: 'preview' }], apps: [{ id: 'preview', workspace: false }, { id: 'lte-workspace', workspace: true }], heard: null, rowOf: (w) => w,
     };
 
-    assert.deepEqual(names(page.computed.rows.call(self)), kept, why);
+    assert.deepEqual(names(page.computed.mineRows.call(self)), kept, why);
   }
 });
 

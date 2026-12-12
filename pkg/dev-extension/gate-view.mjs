@@ -23,7 +23,7 @@ export function gateView({
 } = {}) {
   const p = String(preview || '');
 
-  if (p === 'notice' || p === 'remove-review' || p === 'no-access' || p === 'drawer') {
+  if (p === 'notice' || p === 'remove-review' || p === 'no-access' || p === 'access-removed') {
     return p;
   }
   if (p === 'down') {
@@ -43,9 +43,7 @@ export function gateView({
   if (noAccess) {
     return 'no-access';
   }
-  if (drawerOnly) {
-    return 'drawer';
-  }
+  void drawerOnly;
   if (removalDone) {
     return 'removed';
   }

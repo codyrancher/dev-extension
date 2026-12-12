@@ -4,7 +4,7 @@
 // the face before the word (and, when cloud Ranchers exist, a choice about them) moves focus to what is missing and
 // deletes nothing. `reinstall` is "Remove everything first" (1.7): the extension is kept and setup follows.
 import {
-  Row, Stack, UiButton, UiCheckbox, UiField, UiInput, UiModal, UiRadioGroup, UiSkeleton, UiStatusLine, UiText,
+  Row, Stack, UiButton, UiCheckbox, UiField, UiInput, UiModal, UiRadioGroup, UiRowTable, UiSkeleton, UiStatusLine, UiText,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
 import { readRemovalFacts, startRemoval } from '../../install-remove';
@@ -14,7 +14,7 @@ export default {
   name: 'RemoveDevSheet',
 
   components: {
-    Row, Stack, UiButton, UiCheckbox, UiField, UiInput, UiModal, UiRadioGroup, UiSkeleton, UiStatusLine, UiText,
+    Row, Stack, UiButton, UiCheckbox, UiField, UiInput, UiModal, UiRadioGroup, UiRowTable, UiSkeleton, UiStatusLine, UiText,
   },
 
   mixins: [NarrowMixin],
@@ -47,6 +47,29 @@ export default {
 
     groups() {
       return this.facts ? removalGroups({ ...this.facts, reinstall: this.reinstall }) : [];
+    },
+
+    /** Per-person footprint rows (design.md §7.5, F2.3) when provided by readRemovalFacts / previewFacts. */
+    perPersonRows() {
+      const list = Array.isArray(this.facts?.perPerson) ? this.facts.perPerson : [];
+
+      return list.map((p, i) => ({
+        key:  String(p.userId || p.name || i),
+        line: `${ p.name || p.username || 'Someone' } · ${ p.workspaces ?? 0 } workspaces · ${ p.conversations ?? 0 } conversations · ${ p.notes ?? 0 } notes`,
+      }));
+    },
+
+    perPersonLead() {
+      const list = Array.isArray(this.facts?.perPerson) ? this.facts.perPerson : [];
+
+      if (!list.length) {
+        return '';
+      }
+      const ws = list.reduce((s, p) => s + Number(p.workspaces || 0), 0);
+      const conv = list.reduce((s, p) => s + Number(p.conversations || 0), 0);
+      const notes = list.reduce((s, p) => s + Number(p.notes || 0), 0);
+
+      return `Removes Workbench for ${ list.length } ${ list.length === 1 ? 'person' : 'people' }: ${ ws } workspaces, ${ conv } conversations and ${ notes } notes.`;
     },
 
     stays() {
@@ -139,6 +162,27 @@ export default {
           gap="3"
           data-testid="remove-dev-groups"
         >
+          <UiText
+            v-if="perPersonLead"
+            as="p"
+            weight="medium"
+            data-testid="remove-dev-per-person-lead"
+          >
+            {{ perPersonLead }}
+          </UiText>
+          <UiRowTable
+            v-if="perPersonRows.length"
+            :columns="['minmax(0, 1fr)']"
+            :rows="perPersonRows"
+            label="What is removed for each person"
+            data-testid="remove-dev-per-person"
+          >
+            <template #cell="{ row }">
+              <UiText size="sm">
+                {{ row.line }}
+              </UiText>
+            </template>
+          </UiRowTable>
           <UiText
             size="sm"
             weight="semibold"

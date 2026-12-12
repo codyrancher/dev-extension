@@ -175,6 +175,7 @@ test('the one place rule (R2): nothing in dev-api but agent-places.mjs names a p
 
 test('GET /me answers `adopted`, true only for the person whose record names dev-agents/agent, and everyone\'s own pod', async() => {
   const meAnswer = (person, admin = true) => built({
+    routeGuard:         { caller: async() => null },
     personOf:           async() => person,
     failure,
     personFinished:     async() => {},

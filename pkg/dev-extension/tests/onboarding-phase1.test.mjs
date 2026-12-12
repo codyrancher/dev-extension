@@ -468,9 +468,9 @@ test('admin is asked once management has loaded, never assumed; only an admin\'s
   assert.match(read('main.ts'), /whenInstallAllowed\(async\(\) => \{\n[\s\S]*?if \(!\(await whenClusterChecked\(\)\)\) \{\n\s+return;\n\s+\}\n[\s\S]*?if \(!setupRunning\(\)\) \{\n\s+await whenServicesInstalled\(AGENT_AFTER_SERVICES_MS\);\n\s+\}\n\s+setInstallStep\('agent', 'running'\);\n\s+ensureAgent\(\)/);
   assert.doesNotMatch(read('main.ts'), /whenLoggedIn\(\(\) => \{\n\s+setInstallStep\('agent'/);
   assert.match(gate, /return Number\(e\?\.status\) !== 404;/, 'only a missing dev-api Deployment asks for consent');
-  // P2: the consent card's items come from install-objects.mjs, which the installers' own builders feed.
-  assert.match(read('install-objects.mjs'), /An agent pod with full control of this cluster/);
-  assert.match(read('install-objects.mjs'), /privileged and bound to cluster-admin/);
+  // P2 / Phase 5 F2.2: the consent card's items come from install-objects.mjs, which the installers' own builders feed.
+  assert.match(read('install-objects.mjs'), /An agent pod for each person, while they use it/);
+  assert.match(read('install-objects.mjs'), /full control of this cluster/);
 });
 
 // ── 11. The queue's login: gone in R2 (P2.15), with the line that named whose queue it was ────────────

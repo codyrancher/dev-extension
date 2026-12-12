@@ -1036,7 +1036,8 @@ test('the aggregator forwards a review\'s keyed writes and its submit, and still
   // Focus page's removal took one out (`PUT /focus`). Multi-user P1's verification added three (a conversation's queue
   // taken back, a migration's actions, a browser context made) and widened one (address-feedback). Multi-user P3.5 added
   // two (the caller's own agent's start and restart, and its Rancher token).
-  assert.equal(UI_AGG_DEV_API_WRITES.length, 43, 'no entry added by step 14: two widened');
+  // Multi-user P5 added 7 People & access write routes (`/people*`).
+  assert.equal(UI_AGG_DEV_API_WRITES.length, 50, 'no entry added by step 14: two widened (+7 in phase 5)');
 });
 
 test('the sizes: dev-api as sent under its budget and grown by step 14\'s pieces; the aggregator by its one part and one alternative', () => {

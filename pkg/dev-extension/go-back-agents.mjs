@@ -164,3 +164,39 @@ export function goBackAgentsLines({
 
   return lines;
 }
+
+/**
+ * Phase 5 Go-back non-admin access warning (phase 5 design review §2.2): appended after agent/browser lines only when
+ * `target` is older than Phase 5 R1 (`phase5Version`) and at least one active non-admin person has access.
+ */
+export function goBackAccessLine({ target = '', people = null, phase5Version = '' } = {}) {
+  if (phase5Version && target && releaseInstallCompare(target, phase5Version) >= 0) {
+    return null;
+  }
+  const active = (Array.isArray(people) ? people : []).filter((p) => p && !p.admin && p.access !== 'admin' && p.state !== 'removed');
+
+  if (!active.length) {
+    return null;
+  }
+  const names = active.map((p) => String(p.name || p.displayName || p.username || p.userId || 'Someone'));
+
+  if (names.length === 1) {
+    return {
+      id:    'access',
+      state: 'warn',
+      text:  `${ names[0] } loses access to Workbench until it is updated again.`,
+      fix:   'Their agent and browser stop, and everything they have is kept.',
+    };
+  }
+  const shown = names.slice(0, GO_BACK_AGENTS_NAMED);
+  const more = names.length - shown.length;
+  const parts = more > 0 ? [...shown, `${ more } ${ more === 1 ? 'other' : 'others' }`] : shown;
+  const joined = parts.length > 1 ? `${ parts.slice(0, -1).join(', ') } and ${ parts[parts.length - 1] }` : parts.join('');
+
+  return {
+    id:    'access',
+    state: 'warn',
+    text:  `${ joined } lose access to Workbench until it is updated again.`,
+    fix:   'Their agents and browsers stop, and everything they have is kept.',
+  };
+}

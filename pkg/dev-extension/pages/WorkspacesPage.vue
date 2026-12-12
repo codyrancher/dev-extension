@@ -13,14 +13,15 @@
 // The older table page (Workspaces.vue) is kept beside it, unrouted.
 import {
   Box, Page, Row, Stack, UiActionSheet, UiBanner, UiButton, UiChip, UiDialog, UiDot, UiEmptyState, UiHeading, UiInput,
-  UiLink, UiRowTable, UiSkeleton, UiSplitButton, UiText,
+  UiLink, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText,
 } from '../ui';
 import ask from '../components/ask';
 import { NarrowMixin } from '../design/narrow';
 import { everyWhileShown } from '../read-pacing.mjs';
 import {
-  listAllWorkspaces, takeRegistrar, registrarState, deleteWorkspace, setWorkspaceRunning, meNow, readMe,
+  listAllWorkspaces, listWorkspacesAll, takeRegistrar, registrarState, deleteWorkspace, setWorkspaceRunning, meNow, readMe,
 } from '../api';
+import { installState } from '../install-state';
 import { meRecordKeeps } from '../me-record.mjs';
 import { listApps } from '../apps';
 import { watch } from '../events';
@@ -71,7 +72,7 @@ export default {
 
   components: {
     Box, Page, Row, Stack, UiActionSheet, UiBanner, UiButton, UiChip, UiDialog, UiDot, UiEmptyState, UiHeading, UiInput,
-    UiLink, UiRowTable, UiSkeleton, UiSplitButton, UiText,
+    UiLink, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText,
   },
 
   mixins: [ask, NarrowMixin],
@@ -79,6 +80,10 @@ export default {
   data() {
     return {
       workspaces:   registrarState.list?.workspaces || [],
+      allWorkspaces: [],
+      allLoaded:     false,
+      scope:         'mine',
+      install:       installState,
       listed:       !!registrarState.list,
       apps:         [],
       appsRead:     false,
@@ -102,6 +107,18 @@ export default {
   },
 
   computed: {
+    isAdmin() {
+      return this.install.admin === true;
+    },
+
+    /** Scope tabs for administrators only: Mine and All. */
+    scopeTabs() {
+      return [
+        { id: 'mine', label: 'Mine', count: this.mineRows.length },
+        { id: 'all', label: 'All', count: this.allLoaded ? this.allRows.length : this.mineRows.length },
+      ];
+    },
+
     /**
      * Until the list, the apps, and what groups each row (dev-api's statuses and the agents' states) are in, the page
      * draws its skeleton: its rows, its lede and its chips are then drawn once, in their groups.
@@ -112,11 +129,7 @@ export default {
       return PREVIEW === 'loading' || !this.listed || !this.appsRead || (!grouped && !this.waited && this.workspaces.length > 0);
     },
 
-    /**
-     * Every workspace as a row, in no order yet: from Finish on, only the viewer's own and those with no owner
-     * (P2.13 part 2, me-record.mjs meRecordKeeps), which are what dev-api lets them open.
-     */
-    rows() {
+    mineRows() {
       if (PREVIEW === 'none') {
         return [];
       }
@@ -125,18 +138,69 @@ export default {
 
       return this.workspaces
         .filter((workspace) => meRecordKeeps(meNow.record, workspace.owner) && isWorkspaceRow(workspace, apps, LEGACY_WORKSPACE_APPS))
-        .map((workspace) => this.rowOf(workspace, conversations));
+        .map((workspace) => this.rowOf(workspace, conversations, false));
+    },
+
+    allRows() {
+      if (PREVIEW === 'none') {
+        return [];
+      }
+      const apps = new Map(this.apps.map((app) => [app.id, app]));
+      const conversations = this.heard ? (this.heard.conversations || []) : null;
+      const source = this.allLoaded ? this.allWorkspaces : this.workspaces;
+
+      return source
+        .filter((workspace) => isWorkspaceRow(workspace, apps, LEGACY_WORKSPACE_APPS))
+        .map((workspace) => this.rowOf(workspace, conversations, true));
+    },
+
+    /** Every workspace in the active scope (Mine, or All for administrators). */
+    rows() {
+      return this.isAdmin && this.scope === 'all' ? this.allRows : this.mineRows;
     },
 
     /** What is shown: the search and the chips applied. */
     shown() {
-      return this.rows.filter((row) => workspaceHits(row.workspace, row.status, this.search) &&
-        (!this.only.running || row.run.state === 'running') &&
-        (!this.only.role || row.role === this.only.role));
+      const q = this.search.trim().toLowerCase();
+
+      return this.rows.filter((row) => {
+        const hit = workspaceHits(row.workspace, row.status, this.search) ||
+          (this.scope === 'all' && q && (
+            String(row.ownerName || '').toLowerCase().includes(q) ||
+            String(row.workspace.owner || '').toLowerCase().includes(q)
+          ));
+
+        return hit &&
+          (!this.only.running || row.run.state === 'running') &&
+          (!this.only.role || row.role === this.only.role);
+      });
     },
 
-    /** The groups that have rows, each in its own order. */
+    /** The groups that have rows: attention groups in Mine, owner groups in All (You first, then alphabetical). */
     groups() {
+      if (this.isAdmin && this.scope === 'all') {
+        const byOwner = new Map();
+
+        for (const row of this.shown) {
+          const key = row.isMine ? '__you__' : String(row.workspace.owner || row.ownerName || 'unknown');
+
+          if (!byOwner.has(key)) {
+            byOwner.set(key, {
+              id:      key,
+              label:   row.isMine ? 'You' : (row.ownerRemoved ? `${ row.ownerName } · no longer has access` : row.ownerName),
+              isMine:  row.isMine,
+              sortKey: row.isMine ? '' : String(row.ownerName || '').toLowerCase(),
+              rows:    [],
+            });
+          }
+          byOwner.get(key).rows.push(row);
+        }
+
+        return [...byOwner.values()]
+          .sort((a, b) => (a.isMine === b.isMine ? a.sortKey.localeCompare(b.sortKey) : (a.isMine ? -1 : 1)))
+          .map((g) => ({ ...g, rows: g.rows.sort(inventoryOrder) }));
+      }
+
       return INVENTORY_GROUPS
         .map((group) => ({ ...group, rows: this.shown.filter((row) => row.group === group.id).sort(inventoryOrder) }))
         .filter((group) => group.rows.length);
@@ -149,6 +213,13 @@ export default {
       }
       const count = `${ this.rows.length } workspace${ this.rows.length === 1 ? '' : 's' }`;
       const held = runSummary(this.rows.map((row) => row.run.state));
+
+      if (this.isAdmin && this.scope === 'all') {
+        const owners = new Set(this.rows.map((r) => (r.isMine ? '__you__' : String(r.workspace.owner || r.ownerName || '')))).size;
+        const ofPeople = `${ count } of ${ owners } ${ owners === 1 ? 'person' : 'people' }`;
+
+        return held ? `${ ofPeople } · ${ held }` : ofPeople;
+      }
 
       return held ? `${ count } · ${ held }` : count;
     },
@@ -188,6 +259,14 @@ export default {
 
     sheetRow() {
       return this.sheetFor ? this.rows.find((row) => row.name === this.sheetFor) || null : null;
+    },
+  },
+
+  watch: {
+    scope(next) {
+      if (next === 'all' && this.isAdmin) {
+        this.readAll();
+      }
     },
   },
 
@@ -244,10 +323,23 @@ export default {
       try {
         this.take(await listAllWorkspaces());
       } catch { /* the watch says so on its next frame */ }
+      if (this.isAdmin && this.scope === 'all') {
+        await this.readAll();
+      }
+    },
+
+    async readAll() {
+      try {
+        const rows = await listWorkspacesAll();
+
+        this.allWorkspaces = rows;
+        this.allLoaded = true;
+        workspaceStatuses(rows).catch(() => {});
+      } catch { /* keep last known list */ }
     },
 
     /** One workspace as a row: what it is about, what it needs, what it holds, when it moved, what it cost. */
-    rowOf(workspace, conversations) {
+    rowOf(workspace, conversations, inAllScope = false) {
       const name = workspace.name;
       const status = knownStatus(name);
       const agent = status?.agent || agentOf(name);
@@ -256,40 +348,59 @@ export default {
       const run = this.deleting[name] ? { state: 'removing', live: [] } : runStateOf(workspace, conversations);
       const movedAt = lastMovedAt(workspace, status, conversations);
       const cost = this.heard ? workspaceCostIn(this.heard, name) : null;
+      const isMine = meRecordKeeps(meNow.record, workspace.owner);
+      const ownerName = String(workspace.ownerDisplayName || workspace.ownerName || workspace.owner || 'Unknown');
+      const ownerRemoved = Boolean(workspace.ownerRemoved || workspace.ownerState === 'removed');
       // A workspace's lifecycle colors its disc where it is not up (stopped quiet, failing or going red); otherwise the
       // disc and the stage share what the work wants of you (attentionTone).
       const lifecycle = { stopped: 'muted', removing: 'error', error: 'error' }[run.state];
       const tone = lifecycle || (status ? TONE[attentionTone({ ...status, agent })] || 'muted' : (agent === 'working' ? 'working' : 'muted'));
+      let actions = inventoryActions(run);
+
+      if (inAllScope && !isMine) {
+        if (ownerRemoved) {
+          actions = [];
+        } else {
+          actions = [
+            { id: run.state === 'stopped' ? 'admin-start' : 'admin-stop', label: run.state === 'stopped' ? 'Start the workspace…' : 'Stop the workspace…' },
+            { id: 'admin-div', divider: true },
+            { id: 'admin-delete', label: 'Delete the workspace…', danger: true },
+          ];
+        }
+      }
 
       return {
-        key:      name,
+        key:          name,
         name,
         workspace,
         status,
         title,
         stage,
-        next:     status ? wordsAfterStage(statusLine(status), stage) : '',
+        isMine,
+        ownerName,
+        ownerRemoved,
+        next:         status ? wordsAfterStage(statusLine(status), stage) : '',
         tone,
-        dotTitle: lifecycle ? RUN_STATES[run.state].what : (status ? attentionReason({ ...status, agent }) : ''),
+        dotTitle:     lifecycle ? RUN_STATES[run.state].what : (status ? attentionReason({ ...status, agent }) : ''),
         // Only what is out of the ordinary: an agent at work or waiting on you. Idle is every other row.
-        signal:   agent === 'working' || agent === 'input' ? { words: agentLabel(agent), tone: agent === 'input' ? 'asking' : 'working' } : null,
-        fresh:    !!(this.seenLoaded && unread(name, status)),
-        refs:     workRefs(status?.links),
-        cluster:  workspace.cluster && workspace.cluster !== 'local' ? workspace.cluster : '',
-        role:     roleOf(workspace),
-        group:    inventoryGroup(status, agent),
-        rank:     attentionRank(status ? { ...status, agent } : { agent }),
+        signal:       agent === 'working' || agent === 'input' ? { words: agentLabel(agent), tone: agent === 'input' ? 'asking' : 'working' } : null,
+        fresh:        !!(this.seenLoaded && unread(name, status)),
+        refs:         workRefs(status?.links),
+        cluster:      workspace.cluster && workspace.cluster !== 'local' ? workspace.cluster : '',
+        role:         roleOf(workspace),
+        group:        inventoryGroup(status, agent),
+        rank:         attentionRank(status ? { ...status, agent } : { agent }),
         run,
-        runLabel: RUN_STATES[run.state]?.label || '',
-        runTone:  RUN_STATES[run.state]?.tone || 'muted',
-        runWhat:  runStateWhat(run, workspace),
+        runLabel:     RUN_STATES[run.state]?.label || '',
+        runTone:      RUN_STATES[run.state]?.tone || 'muted',
+        runWhat:      runStateWhat(run, workspace),
         movedAt,
-        moved:    movedAt ? ago(new Date(Math.min(movedAt, this.now)).toISOString()) : '',
-        movedOn:  movedAt ? new Date(movedAt).toLocaleString() : '',
-        cost:     cost?.known ? `$${ cost.usd.toFixed(2) }` : '',
-        actions:  inventoryActions(run),
+        moved:        movedAt ? ago(new Date(Math.min(movedAt, this.now)).toISOString()) : '',
+        movedOn:      movedAt ? new Date(movedAt).toLocaleString() : '',
+        cost:         cost?.known ? `$${ cost.usd.toFixed(2) }` : '',
+        actions,
         // A conversation that waits for the agent's restart: Open lands on its tab (design review of phase 3, 3.3).
-        to:       {
+        to:           {
           name: WORKSPACE_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, workspace: name }, ...(run.waiting ? { query: { open: 'conversation', focus: run.waiting } } : {}),
         },
       };
@@ -326,6 +437,66 @@ export default {
       }
       if (id === 'delete') {
         return this.remove(row);
+      }
+      if (id === 'admin-stop' || id === 'admin-start' || id === 'admin-delete') {
+        return this.adminAct(row, id);
+      }
+    },
+
+    /** Admin-with-reason action on another person's workspace (design.md §7.3, F18.6). */
+    async adminAct(row, actionId) {
+      const owner = row.ownerName || 'this person';
+      const first = owner.split(/\s+/)[0] || owner;
+
+      this.error = '';
+      try {
+        if (actionId === 'admin-stop') {
+          const reason = await this.askText({
+            title:        `Stop ${ owner }'s workspace?`,
+            message:      `${ row.title } stops; its conversations are kept and wake when ${ first } opens it. ${ first } sees that you stopped it, and why.`,
+            input:        true,
+            inputLabel:   'Why',
+            placeholder:  `${ first } sees this`,
+            confirmLabel: 'Stop it',
+            work:         (r) => setWorkspaceRunning(row.name, false, undefined, r),
+          });
+
+          if (reason !== null) {
+            await this.read();
+          }
+        } else if (actionId === 'admin-start') {
+          const reason = await this.askText({
+            title:        `Start ${ owner }'s workspace?`,
+            message:      `${ row.title } starts again. ${ first } sees that you started it, and why.`,
+            input:        true,
+            inputLabel:   'Why',
+            placeholder:  `${ first } sees this`,
+            confirmLabel: 'Start it',
+            work:         (r) => setWorkspaceRunning(row.name, true, undefined, r),
+          });
+
+          if (reason !== null) {
+            await this.read();
+          }
+        } else if (actionId === 'admin-delete') {
+          const reason = await this.askText({
+            title:        `Delete ${ owner }'s workspace?`,
+            message:      `${ row.title } is deleted; its pull request and ${ first }'s transcripts stay. ${ first } sees that you deleted it, and why.`,
+            input:        true,
+            inputLabel:   'Why',
+            placeholder:  `${ first } sees this`,
+            confirmLabel: 'Delete',
+            danger:       true,
+            work:         (r) => deleteWorkspace(this.$store, row.name, r),
+          });
+
+          if (reason !== null) {
+            this.deleting = { ...this.deleting, [row.name]: true };
+            await this.read();
+          }
+        }
+      } catch (e) {
+        this.error = `${ row.title }: ${ e?.message || e }`;
       }
     },
 
@@ -392,6 +563,14 @@ export default {
       <UiSkeleton width="16em" />
     </template>
     <Stack gap="4">
+      <UiTabBar
+        v-if="isAdmin"
+        v-model="scope"
+        :tabs="scopeTabs"
+        size="sm"
+        aria-label="Whose workspaces"
+        data-testid="dev-workspaces-scope"
+      />
       <Row
         gap="3"
         align="center"
@@ -407,8 +586,8 @@ export default {
             type="search"
             icon="icon-search"
             clearable
-            placeholder="Find a workspace"
-            aria-label="Find a workspace by title, issue or PR number"
+            :placeholder="scope === 'all' ? 'Find a workspace or person' : 'Find a workspace'"
+            :aria-label="scope === 'all' ? 'Find a workspace by title, issue, PR number or owner' : 'Find a workspace by title, issue or PR number'"
             data-testid="dev-workspaces-search"
             @keydown.esc.prevent="search = ''"
           />
@@ -510,11 +689,14 @@ export default {
       <UiEmptyState
         v-else-if="!rows.length"
         icon="icon-folder"
-        title="No workspaces yet"
-        :description="emptySentence"
+        :title="scope === 'all' ? 'Nobody has a workspace yet' : 'No workspaces yet'"
+        :description="scope === 'all' ? '' : emptySentence"
         data-testid="dev-workspaces-empty"
       >
-        <template #actions>
+        <template
+          v-if="scope !== 'all'"
+          #actions
+        >
           <UiText>
             Start one from <UiLink
               :to="myWorkLink"
@@ -527,7 +709,7 @@ export default {
       <UiEmptyState
         v-else-if="!groups.length"
         icon="icon-search"
-        :title="search.trim() ? `No workspace matches “${ search.trim() }”` : 'No workspace matches these filters'"
+        :title="search.trim() ? (scope === 'all' ? `No workspace or person matches “${ search.trim() }”` : `No workspace matches “${ search.trim() }”`) : 'No workspace matches these filters'"
         data-testid="dev-workspaces-no-matches"
       >
         <template #actions>

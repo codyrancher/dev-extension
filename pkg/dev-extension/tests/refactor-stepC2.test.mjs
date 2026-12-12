@@ -734,7 +734,7 @@ test('the page stops through the aggregator, as the person, through Rancher\'s p
   // api.ts: the start is dev-api's; the stop is the aggregator's with dev-api's route as the fallback.
   const running = fnSlice(api, 'export async function setWorkspaceRunning(');
 
-  assert.match(running, /if \(running\) \{\s+await setWorkspaceRunningVia\(name, true\);\s+\} else \{\s+const \{ stopWorkspace \} = await import\('\.\/ui-aggregator'\);\s+await stopWorkspace\(name, \(\) => setWorkspaceRunningVia\(name, false\)\);/);
+  assert.match(running, /if \(running \|\| reason\) \{\s+await setWorkspaceRunningVia\(name, running, \{ reason \}\);\s+\} else \{\s+const \{ stopWorkspace \} = await import\('\.\/ui-aggregator'\);\s+await stopWorkspace\(name, \(\) => setWorkspaceRunningVia\(name, false\)\);/);
   assert.match(running, /forgetPod\(workspaceNamespace\(name\)\);/);
   // Every stop the page makes is that function: the list, the detail page's restart, the idle spin-down.
   assert.match(read('pages/Workspaces.vue'), /setWorkspaceRunning\(workspace\.name, false\)/);

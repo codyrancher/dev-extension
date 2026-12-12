@@ -148,6 +148,12 @@ import { callerWriteName } from './caller-writes.mjs';
 import { callerClassFor, callerClassDownstreamVerify, CALLER_CLASS_DOWNSTREAM_SECRET } from './caller-class.mjs';
 import { admissionConfigNamespaceProvenance } from './admission-config.mjs';
 import { personProjectIsExcludedNamespace } from './person-project.mjs';
+import {
+  ACCESS_PEOPLE_REVOKE_EVERY_MS, accessPeopleBindings, accessPeopleList, accessPeopleGrantUser, accessPeopleRevokeUser,
+  accessPeopleGrantGroup, accessPeopleRevokeGroup, accessPeopleSetGroup, accessPeopleClearGroup,
+  accessPeopleStopAgent, accessPeopleRemoveData, accessPeopleRemoveOldCopy, accessPeopleRevocationSweep,
+  accessPeopleSearchRancherUsers, accessPeopleSearchRancherGroups, accessPeopleCheck,
+} from './access-people.mjs';
 import { treeVolumesEnsure, treeVolumesDelete, treeVolumesNamespacePatch } from './tree-volumes.mjs';
 import {
   personScopeFor, personScopeRecords, personScopeActive, personScopeAdopted, PERSON_SCOPE_AGENT_POD,
@@ -179,7 +185,9 @@ import { objectOwnerFor } from './object-owner.mjs';
 import {
   privateWorkspaceBody, privateWorkspaceList, privateWorkspaceListPath, privateWorkspaceOwnsId, PRIVATE_WORKSPACE_HOOKS, PRIVATE_WORKSPACE_PREFIX,
 } from './private-workspaces.mjs';
-import { routeGuardFor, routeGuardOpenApi, ROUTE_GUARD_UNFINISHED } from './route-guard.mjs';
+import {
+  routeGuardFor, routeGuardOpenApi, ROUTE_GUARD_UNFINISHED, routeGuardAdminReason, routeGuardAdminAudit, ROUTE_GUARD_ADMIN_REASON_MESSAGE,
+} from './route-guard.mjs';
 import {
   migrateP1For, migrateP1Counts, MIGRATE_P1_CONFIGMAP,
 } from './migrate-p1.mjs';
@@ -190,6 +198,9 @@ import { MIGRATE_P3_CREDENTIAL } from './migrate-p3-credential.mjs';
 import {
   MIGRATE_P4_BROWSER_NAME, MIGRATE_P4_REGISTRY, MIGRATE_P4_BROWSER, migrateP4Phased, migrateP4BrowserPlaces, migrateP4BrowserCounts,
 } from './migrate-p4-browser.mjs';
+import {
+  MIGRATE_P5_REGISTRY, MIGRATE_P5_PROJECT, migrateP5Phased,
+} from './migrate-p5-project.mjs';
 import { MIGRATE_P2_PERSON, migrateP2PersonLiveNotes, migrateP2PersonMerged } from './migrate-p2-person.mjs';
 import { MIGRATE_P2_STORE, migrateP2StoreGroup } from './migrate-p2-store.mjs';
 import { MIGRATE_P2_OWNERS, MIGRATE_P2_OWNERS_BY, migrateP2OwnersUnowned } from './migrate-p2-owners.mjs';
@@ -902,6 +913,15 @@ const meNothingHeld = heldFor(60_000, async() => {
 });
 
 async function meAnswer(req) {
+  const caller = req ? await routeGuard.caller(req).catch(() => null) : null;
+
+  if (caller?.class === 'person' && caller.admin === false && caller.user === false) {
+    const uid = String(caller.username || '');
+    const allRecs = await people.people().catch(() => []);
+    const rec = (allRecs || []).find((r) => r.userId === uid) || null;
+
+    return accessPeopleCheck({ caller, record: rec });
+  }
   const person = await personOf(req);
 
   if (!person?.owner) {
@@ -4969,6 +4989,135 @@ const OPENAPI = {
         summary:     'How many of each kind of thing there is, to compare before and after a migration (spec M8).',
         description: 'Workspaces, conversation folders and rows, notes, labels, line labels, automations and their runs, Assistant messages, review documents, each secret store\'s key names and a hash of each value, and each preference document\'s fields, by owner, each person\'s from where they read it, and each person\'s agent sign-in and Rancher token (`agentLogin`, `agentCredential`), a hash by owner, from where their pod reads them. `hash` is the whole snapshot\'s; `unread` lists the kinds that could not be read; `unowned` counts, per kind of record, those with no owner.',
         responses:   { 200: { description: '`{ counts, unowned, unread, hash }`.' } },
+      },
+    },
+    '/access': {
+      get: {
+        operationId: 'listAccess',
+        summary:     'List people and Rancher groups with Workbench access (admin only).',
+        responses:   { 200: { description: '`{ users, groups }`.' } },
+      },
+    },
+    '/access/users': {
+      post: {
+        operationId: 'grantUserAccess',
+        summary:     'Give a Rancher user Workbench access, creating their workbench-user binding and Workbench project.',
+        responses:   { 200: { description: '`{ ok, userId, owner, crbName, project }`.' } },
+      },
+    },
+    '/access/users/{id}': {
+      delete: {
+        operationId: 'revokeUserAccess',
+        summary:     'Remove a user\'s Workbench access and scale down their workloads (S18).',
+        responses:   { 200: { description: '`{ ok, userId, scaledDown, removedBindings }`.' } },
+      },
+    },
+    '/access/groups': {
+      post: {
+        operationId: 'grantGroupAccess',
+        summary:     'Give a Rancher group Workbench access via workbench-user ClusterRoleBinding.',
+        responses:   { 200: { description: '`{ ok, id, name, crbName }`.' } },
+      },
+    },
+    '/access/groups/{id}': {
+      delete: {
+        operationId: 'revokeGroupAccess',
+        summary:     'Remove a Rancher group\'s Workbench access and sweep revoked users.',
+        responses:   { 200: { description: '`{ ok, id, crbName }`.' } },
+      },
+    },
+    '/access/rancher-users': {
+      get: {
+        operationId: 'searchRancherUsers',
+        summary:     'Search Rancher users by query substring (`?q=`).',
+        responses:   { 200: { description: '`{ users }`.' } },
+      },
+    },
+    '/access/rancher-groups': {
+      get: {
+        operationId: 'searchRancherGroups',
+        summary:     'Search Rancher groups by query substring (`?q=`).',
+        responses:   { 200: { description: '`{ groups }`.' } },
+      },
+    },
+    '/access/check': {
+      get: {
+        operationId: 'checkAccess',
+        summary:     'Check whether the authenticated caller has Workbench access.',
+        responses:   { 200: { description: '`{ authenticated, allowed, access, admin, userId, owner, removed, groupName, accessVia }`.' } },
+      },
+    },
+    '/people': {
+      get: {
+        operationId: 'listPeople',
+        summary:     'List people and the configured Rancher group with Workbench access (admin only).',
+        responses:   { 200: { description: '`{ people, group, users, groups }`.' } },
+      },
+      post: {
+        operationId: 'givePersonAccess',
+        summary:     'Give a Rancher user Workbench access.',
+        responses:   { 200: { description: '`{ ok, userId, owner, crbName, project }`.' } },
+      },
+    },
+    '/people/search': {
+      get: {
+        operationId: 'searchPeople',
+        summary:     'Search Rancher users by query substring (`?q=`).',
+        responses:   { 200: { description: '`{ users }`.' } },
+      },
+    },
+    '/people/groups': {
+      get: {
+        operationId: 'searchPeopleGroups',
+        summary:     'Search Rancher groups by query substring (`?q=`).',
+        responses:   { 200: { description: '`{ groups }`.' } },
+      },
+    },
+    '/people/group': {
+      put: {
+        operationId: 'setAccessGroup',
+        summary:     'Set the Rancher group that grants Workbench access.',
+        responses:   { 200: { description: '`{ ok, id, name, crbName }`.' } },
+      },
+      delete: {
+        operationId: 'clearAccessGroup',
+        summary:     'Remove the configured Rancher group for Workbench access and sweep revoked users.',
+        responses:   { 200: { description: '`{ ok, removed }`.' } },
+      },
+    },
+    '/people/{id}': {
+      delete: {
+        operationId: 'removePersonAccess',
+        summary:     'Remove a person\'s Workbench access with a reason and scale down their workloads (S18).',
+        responses:   { 200: { description: '`{ ok, userId, scaledDown, removedBindings }`.' } },
+      },
+    },
+    '/people/{id}/restore': {
+      post: {
+        operationId: 'restorePersonAccess',
+        summary:     'Restore a removed person\'s Workbench access.',
+        responses:   { 200: { description: '`{ ok, userId, owner, crbName, project }`.' } },
+      },
+    },
+    '/people/{id}/stop-agent': {
+      post: {
+        operationId: 'stopPersonAgent',
+        summary:     'Stop a person\'s agent pod with a required reason.',
+        responses:   { 200: { description: '`{ ok, userId, target, stopped }`.' } },
+      },
+    },
+    '/people/{id}/data': {
+      delete: {
+        operationId: 'removePersonData',
+        summary:     'Remove a removed person\'s kept data with a required reason.',
+        responses:   { 200: { description: '`{ ok, userId, removed }`.' } },
+      },
+    },
+    '/people/{id}/old-copies/{kind}': {
+      delete: {
+        operationId: 'removePersonOldCopy',
+        summary:     'Remove one old copy from an adopted person\'s sheet.',
+        responses:   { 200: { description: '`{ ok, userId, kind }`.' } },
       },
     },
     '/me': {
@@ -9572,8 +9721,9 @@ async function networkPolicyInputs() {
         namespace: ns.metadata.name, workspace: ns.metadata?.labels?.[LABEL_TOOL_OF] || '', kind, port: TOOL_PORTS[kind] || 0, scheme: TOOL_SCHEMES[kind] || 'http',
       };
     }),
-    apiserverSources: await networkPolicySources.learn(),
-    personNamespaces: await networkPolicyPersonNamespaces(),
+    apiserverSources:  await networkPolicySources.learn(),
+    personNamespaces:  await networkPolicyPersonNamespaces(),
+    includeWorkspaces: true,
   };
 }
 
@@ -12529,7 +12679,12 @@ async function conversationsAnswer(url, req) {
   // One waiting for its pod's restart is listed so in its owner's list alone (P3.4, plan 2.1).
   const waiting = pod ? await personPodWaitingOf(person) : new Set();
   const conversations = Object.entries(doc.items || {})
-    .map(([key, c]) => (waiting.has(c.id) && key === agentsListingKey(c.id, pod) ? { ...c, state: 'waiting' } : c))
+    .map(([key, c]) => {
+      const base = waiting.has(c.id) && key === agentsListingKey(c.id, pod) ? { ...c, state: 'waiting' } : c;
+      const rowOwner = ownerOf ? ownerOf(base) : String(base.owner || '');
+
+      return rowOwner && base.owner !== rowOwner ? { ...base, owner: rowOwner } : base;
+    })
     .filter((c) => !ownerOf || mine.has(ownerOf(c)) || (!ownerOf(c) && caller?.admin === true))
     .filter((c) => !workspace || c.workspace === workspace)
     .filter((c) => !states.length || states.includes(c.state))
@@ -13116,6 +13271,7 @@ const routeGuard = routeGuardFor({
   local:     async() => [200, 503].includes((await aggHere()).status),
   shape:     shapeOf,
   log:       (line) => console.error(`[dev-api] guard: ${ line }`),
+  audit:     (entry) => console.log(`[dev-api] admin-audit ${ JSON.stringify(entry) }`),
 });
 
 /*
@@ -13543,6 +13699,20 @@ const migrationsP4 = [
     }),
   },
 ];
+// Multi-user phase 5's (P5.11): adopt the standing owner's existing workspaces into their Rancher project without restarting pods (M10).
+const migrationsP5 = [
+  {
+    ...MIGRATE_P5_PROJECT,
+    deps: () => ({
+      k8s,
+      hash:          migrationHash,
+      adopted:       () => people.agent(),
+      instances:     async() => (await k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`).catch(() => ({ items: [] })))?.items || [],
+      namespaces:    async() => (await k8s('/api/v1/namespaces').catch(() => ({ items: [] })))?.items || [],
+      instancesPath: INSTANCES,
+    }),
+  },
+];
 const migrations = migrateP1For({
   migrations: [
     { ...MIGRATE_P1_PREVIEWS, deps: async() => ({ k8s, instances: () => k8s(INSTANCES), groupVersion: (await aggHere()).groupVersion }) },
@@ -13563,9 +13733,10 @@ const migrations = migrateP1For({
     ...migrationsP2,
     ...migrationsP3,
     ...migrationsP4,
+    ...migrationsP5,
   ],
-  // Multi-user phase 2's entries after phase 1's (2.8), phase 3's after those (P3.12), and phase 4's last (P4.10).
-  extra: [...MIGRATE_P2_REGISTRY, ...MIGRATE_P3_REGISTRY, ...MIGRATE_P4_REGISTRY],
+  // Multi-user phase 2's entries after phase 1's (2.8), phase 3's after those (P3.12), phase 4's (P4.10), and phase 5's last (P5.11).
+  extra: [...MIGRATE_P2_REGISTRY, ...MIGRATE_P3_REGISTRY, ...MIGRATE_P4_REGISTRY, ...MIGRATE_P5_REGISTRY],
   read:  async() => (await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ MIGRATE_P1_CONFIGMAP }`).catch((e) => {
     if (e?.status === 404) {
       return null;
@@ -14279,7 +14450,82 @@ const routes = [
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus(), 'a'],
   // Multi-user phase 1 (P1.2): the migrations, each planned, applied by its plan's hash and put back by item, and the
   // M8 counts to compare before and after one.
-  ['GET', /^\/system\/migrations$/, async() => ({ migrations: migrateP4Phased(await migrations.list(), MIGRATE_P2_REGISTRY, MIGRATE_P3_REGISTRY), configMap: `${ NAMESPACE }/${ MIGRATE_P1_CONFIGMAP }` }), 'a'],
+  ['GET', /^\/system\/migrations$/, async() => ({ migrations: migrateP5Phased(await migrations.list(), MIGRATE_P2_REGISTRY, MIGRATE_P3_REGISTRY, MIGRATE_P4_REGISTRY), configMap: `${ NAMESPACE }/${ MIGRATE_P1_CONFIGMAP }` }), 'a'],
+  // People & access API (multi-user phase 5, P5.3).
+  ['GET', /^\/access$/, async() => accessPeopleListNow(), 'a'],
+  ['GET', /^\/people$/, async() => accessPeopleListNow(), 'a'],
+  ['GET', /^\/people\/search$/, async(m, url) => accessPeopleSearchUsersNow(url), 'a'],
+  ['GET', /^\/people\/groups$/, async(m, url) => accessPeopleSearchGroupsNow(url), 'a'],
+  ['PUT', /^\/people\/group$/, async(m, url, body) => accessPeopleSetGroup({
+    k8s,
+    groupId:          String(body?.groupId || body?.id || ''),
+    displayName:      String(body?.displayName || body?.name || ''),
+    hash:             migrationHash,
+    sweepRevocations: () => accessPeopleSweepRun(),
+  }), 'a'],
+  ['DELETE', /^\/people\/group$/, async() => accessPeopleClearGroup({
+    k8s,
+    sweepRevocations: () => accessPeopleSweepRun(),
+  }), 'a'],
+  ['POST', /^\/people$/, async(m, url, body, req) => accessPeopleGrantUserNow(body?.userId, body?.displayName, req), 'a'],
+  ['DELETE', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})$/, async(m, url, body, req) => accessPeopleRevokeUserNow(m[1], body, req), 'a'],
+  ['POST', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})\/restore$/, async(m, url, body, req) => accessPeopleGrantUserNow(m[1], body?.displayName, req), 'a'],
+  ['POST', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})\/stop-agent$/, async(m, url, body, req) => {
+    const [caller, recs] = await Promise.all([routeGuard.caller(req).catch(() => null), people.people().catch(() => [])]);
+
+    return accessPeopleStopAgent({
+      k8s,
+      userId:      m[1],
+      actorUserId: String(caller?.username || ''),
+      reason:      routeGuardAdminReason(req, body),
+      record:      (recs || []).find((r) => r.userId === m[1]) || null,
+      audit:       (entry) => console.log(`[dev-api] admin-audit ${ JSON.stringify(routeGuardAdminAudit(entry)) }`),
+    });
+  }, 'a'],
+  ['DELETE', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})\/data$/, async(m, url, body, req) => {
+    const [caller, recs] = await Promise.all([routeGuard.caller(req).catch(() => null), people.people().catch(() => [])]);
+
+    return accessPeopleRemoveData({
+      k8s,
+      userId:      m[1],
+      actorUserId: String(caller?.username || ''),
+      reason:      routeGuardAdminReason(req, body),
+      record:      (recs || []).find((r) => r.userId === m[1]) || null,
+      isAdmin:     async(uid) => (await callerClass.adminOf({ user: uid, groups: ['system:authenticated', 'system:cattle:authenticated'] }).catch(() => false)) === true,
+      instances:   async() => (await k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`).catch(() => ({ items: [] })))?.items || [],
+      audit:       (entry) => console.log(`[dev-api] admin-audit ${ JSON.stringify(routeGuardAdminAudit(entry)) }`),
+    });
+  }, 'a'],
+  ['DELETE', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})\/old-copies\/([a-z0-9-]{1,40})$/, async(m) => accessPeopleRemoveOldCopy({
+    k8s, userId: m[1], kind: m[2],
+  }), 'a'],
+  ['POST', /^\/access\/users$/, async(m, url, body, req) => accessPeopleGrantUserNow(body?.userId, body?.displayName, req), 'a'],
+  ['DELETE', /^\/access\/users\/([a-z0-9][a-z0-9._-]{0,120})$/, async(m, url, body, req) => accessPeopleRevokeUserNow(m[1], body, req), 'a'],
+  ['POST', /^\/access\/groups$/, async(m, url, body) => accessPeopleGrantGroup({
+    k8s,
+    groupId:     String(body?.groupId || body?.id || ''),
+    displayName: String(body?.displayName || body?.name || ''),
+    hash:        migrationHash,
+  }), 'a'],
+  ['DELETE', /^\/access\/groups\/([^\/]{1,200})$/, async(m) => accessPeopleRevokeGroup({
+    k8s,
+    groupId:          decodeURIComponent(m[1]),
+    hash:             migrationHash,
+    sweepRevocations: () => accessPeopleSweepRun(),
+  }), 'a'],
+  ['GET', /^\/access\/rancher-users$/, async(m, url) => accessPeopleSearchUsersNow(url), 'a'],
+  ['GET', /^\/access\/rancher-groups$/, async(m, url) => accessPeopleSearchGroupsNow(url), 'a'],
+  ['GET', /^\/access\/check$/, async(m, url, body, req) => {
+    const [caller, allRecs, bindings] = await Promise.all([
+      routeGuard.caller(req).catch(() => null),
+      people.people().catch(() => []),
+      accessPeopleBindings(k8s).catch(() => ({ groupBindings: [] })),
+    ]);
+    const uid = String(caller?.username || '');
+    const rec = (allRecs || []).find((r) => r.userId === uid) || null;
+
+    return accessPeopleCheck({ caller, record: rec, groupName: bindings?.groupBindings?.[0]?.name || '' });
+  }, 'p:gate'],
   ['GET', /^\/system\/fs$/, async(m, url) => systemFsList(url), 'a'],
   ['GET', /^\/system\/fs\/file$/, async(m, url) => systemFsFile(url), 'a'],
   ['GET', /^\/system\/agent-pods$/, () => systemAgentPods(), 'a'],
@@ -14811,30 +15057,46 @@ const routes = [
     last:         lastHousekeeping,
     keeps:        wsKeeps,
   }), 'a'],
-  ['GET', /^\/workspaces$/, async() => {
+  ['GET', /^\/workspaces$/, async(m, url, body, req) => {
+    const [caller, person] = await Promise.all([
+      routeGuard.caller(req).catch(() => null),
+      personOf(req).catch(() => null),
+    ]);
+    // S32 & P5.4: default to caller's own workspaces (`scope=mine`), even for admins; `scope=all` is admin-only.
+    const scopeAll = url.searchParams.get('scope') === 'all' && caller?.admin === true;
+    const mine = new Set([person?.owner, ...(caller?.names || [])].filter(Boolean));
     // The informer's Installations that carry the label, as the LIST with that selector answered.
     const held = kube.list('instances')?.filter((i) => i.metadata?.labels?.[LABEL_WORKSPACE]);
     const list = held ? { items: held } : await k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`);
 
     return {
-      workspaces: (list.items || []).map((instance) => ({
-        name:      instance.metadata.labels[LABEL_WORKSPACE],
-        namespace: instance.spec?.namespace || `dev-${ instance.metadata.labels[LABEL_WORKSPACE] }`,
-        app:       instance.spec?.app || '',
-        cluster:   instance.metadata.labels[LABEL_CLUSTER] || 'local',
-        // Which repository it is for, so a caller that can now choose one can also read back
-        // what it got. Resolved the same way workspaceFromInstance resolves it, because a
-        // second answer to "which repository is this workspace for" is how the pages came to
-        // ask GitHub about the wrong one.
-        repo:      String(instance.spec?.values?.repo || '') || DEFAULT_REPO,
-        createdAt: instance.metadata.creationTimestamp,
-        // Who made it (LABEL_OWNER), so a page can tell a person's first workspace from anybody's (setup-status).
-        owner:     String(instance.metadata.labels['dev.rancher.io/owner'] || ''),
-      })),
+      workspaces: (list.items || [])
+        .filter((instance) => {
+          if (scopeAll) {
+            return true;
+          }
+          const wsOwner = String(instance.metadata?.labels?.['dev.rancher.io/owner'] || '');
+
+          return wsOwner ? mine.has(wsOwner) : caller?.admin === true;
+        })
+        .map((instance) => ({
+          name:      instance.metadata.labels[LABEL_WORKSPACE],
+          namespace: instance.spec?.namespace || `dev-${ instance.metadata.labels[LABEL_WORKSPACE] }`,
+          app:       instance.spec?.app || '',
+          cluster:   instance.metadata.labels[LABEL_CLUSTER] || 'local',
+          // Which repository it is for, so a caller that can now choose one can also read back
+          // what it got. Resolved the same way workspaceFromInstance resolves it, because a
+          // second answer to "which repository is this workspace for" is how the pages came to
+          // ask GitHub about the wrong one.
+          repo:      String(instance.spec?.values?.repo || '') || DEFAULT_REPO,
+          createdAt: instance.metadata.creationTimestamp,
+          // Who made it (LABEL_OWNER), so a page can tell a person's first workspace from anybody's (setup-status).
+          owner:     String(instance.metadata.labels['dev.rancher.io/owner'] || ''),
+        })),
     };
   }, 'p'],
   // Step 17: the workspaces that are one piece of work, by their identity labels (workspacesForAnswer).
-  ['GET', /^\/workspaces\/for$/, async(m, url) => workspacesForAnswer(url), 'p'],
+  ['GET', /^\/workspaces\/for$/, async(m, url, body, req) => workspacesForAnswer(url, req), 'p'],
   /*
    * The one way a workspace is made, has work started in it, or is removed - for the pages, the
    * automations and an agent alike. See "Workspaces: the one service" below, and setupRequest in
@@ -14855,10 +15117,30 @@ const routes = [
   ['DELETE', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})\/layout$/, async(m) => layoutChange(m[1], (person) => layoutStore.remove(person)), 'p:prefs1'],
   // A stage held by hand, or let go: the one write of a manual stage since step 9 (stage-writes.mjs).
   ['PUT', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/stage$/, async(m, url, body, req) => stageChoose(m[1], body, req), 'p:ws1'],
-  ['GET', /^\/workspaces\/setup$/, async() => {
+  ['GET', /^\/workspaces\/setup$/, async(m, url, body, req) => {
     wsSetupLoad();
+    const [caller, person] = await Promise.all([
+      routeGuard.caller(req).catch(() => null),
+      personOf(req).catch(() => null),
+    ]);
+    const scopeAll = url.searchParams.get('scope') === 'all' && caller?.admin === true;
+    const mine = new Set([person?.owner, ...(caller?.names || [])].filter(Boolean));
+    const held = kube.list('instances') || [];
+    const ownerByWs = new Map(held.map((i) => [String(i.metadata?.labels?.[LABEL_WORKSPACE] || i.metadata?.name || ''), String(i.metadata?.labels?.['dev.rancher.io/owner'] || '')]));
 
-    return { setups: [...wsSetup.records.values()].map(setupSummary).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))) };
+    return {
+      setups: [...wsSetup.records.values()]
+        .filter((r) => {
+          if (scopeAll) {
+            return true;
+          }
+          const wsOwner = ownerByWs.get(String(r?.name || '')) || '';
+
+          return wsOwner ? mine.has(wsOwner) : caller?.admin === true;
+        })
+        .map(setupSummary)
+        .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))),
+    };
   }, 'p'],
   ['GET', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/setup$/, async(m) => {
     wsSetupLoad();
@@ -15008,7 +15290,11 @@ const routes = [
     });
   }, 'p:ws1'],
   // Start or stop one: `{"running": true|false}`, and `"manual": true` for a person's Restart (wsStartAsked).
-  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/running$/, async(m, url, body) => wsStartAsked(m[1], body?.running !== false, body?.manual === true), 'p:ws1'],
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/running$/, async(m, url, body, req) => {
+    await wsRequireAdminReasonIfOther(m[1], req, body, `POST /workspaces/${ m[1] }/running`);
+
+    return wsStartAsked(m[1], body?.running !== false, body?.manual === true);
+  }, 'p:ws1'],
   // Where a local workspace's start is, for its page to draw while it has no running pod (wsStartAnswer).
   ['GET', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/start$/, async(m) => wsStartAnswer(m[1]), 'p:ws1'],
   // Which nav group it is in: `{"role": "review"}`.
@@ -15019,7 +15305,11 @@ const routes = [
    * tree stays, listed as a workspace with nothing running, until somebody deletes it from the page -
    * what an agent giving back a workspace it borrowed wants.
    */
-  ['DELETE', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})$/, async(m, url) => workspaceDelete(m[1], { tree: url.searchParams.get('tree') === '1' }), 'p:ws1'],
+  ['DELETE', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})$/, async(m, url, body, req) => {
+    await wsRequireAdminReasonIfOther(m[1], req, body, `DELETE /workspaces/${ m[1] }`);
+
+    return workspaceDelete(m[1], { tree: url.searchParams.get('tree') === '1' });
+  }, 'p:ws1'],
 
   // -- Tools ---------------------------------------------------------------------------------
   //
@@ -21960,7 +22250,7 @@ function workspacesWith(want) {
  * workspace of the same number. `repo` is rancher/dashboard when not given, and a bug's is compared only
  * when it is. An empty list is an answer, not a 404.
  */
-function workspacesForAnswer(url) {
+async function workspacesForAnswer(url, req = null) {
   const q = url.searchParams;
   const repo = String(q.get('repo') || '').trim();
   const pr = Number(q.get('pr')) || 0;
@@ -21974,15 +22264,30 @@ function workspacesForAnswer(url) {
     throw failure(400, 'Ask for one piece of work: ?pr=, ?issue= or ?bug=, with ?repo= (rancher/dashboard when absent).');
   }
   const want = { repo, pr, issue, bug };
+  const caller = req ? await routeGuard.caller(req).catch(() => null) : null;
+  const person = req ? await personOf(req).catch(() => null) : null;
+  const scopeAll = q.get('scope') === 'all' && caller?.admin === true;
+  const mine = new Set([person?.owner, ...(caller?.names || [])].filter(Boolean));
+  const held = kube.list('instances') || [];
+  const ownerByWs = new Map(held.map((i) => [String(i.metadata?.labels?.[LABEL_WORKSPACE] || i.metadata?.name || ''), String(i.metadata?.labels?.['dev.rancher.io/owner'] || '')]));
 
   return {
     repo:       repo || (bug ? '' : DEFAULT_REPO),
     pr,
     issue,
     bug,
-    workspaces: workspacesWith(want).map((w) => ({
-      name: w.name, repo: w.repo || '', createdAt: w.createdAt, ...identityRow(w.identity),
-    })),
+    workspaces: workspacesWith(want)
+      .filter((w) => {
+        if (!req || scopeAll) {
+          return true;
+        }
+        const wsOwner = ownerByWs.get(w.name) || '';
+
+        return wsOwner ? mine.has(wsOwner) : caller?.admin === true;
+      })
+      .map((w) => ({
+        name: w.name, repo: w.repo || '', createdAt: w.createdAt, ...identityRow(w.identity),
+      })),
   };
 }
 
@@ -23352,8 +23657,17 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
       }
       instance = await wsMakeInstallation(name, { ...asked, app }, owner, instances);
       created = true;
-    } else if (asked.role && instance.metadata?.labels?.[LABEL_ROLE] !== asked.role) {
-      await workspaceRole(name, asked.role).catch(() => {});
+    } else {
+      // F17.4: if a workspace with this name already belongs to another person, refuse with 409 naming nobody.
+      const existingOwner = String(instance.metadata?.labels?.['dev.rancher.io/owner'] || '');
+      const callerOwner = req ? await secretOwnerOf(req).catch(() => '') : String(person || (await personActing())?.owner || '');
+
+      if (existingOwner && callerOwner && existingOwner !== callerOwner) {
+        throw failure(409, 'That workspace name is taken.');
+      }
+      if (asked.role && instance.metadata?.labels?.[LABEL_ROLE] !== asked.role) {
+        await workspaceRole(name, asked.role).catch(() => {});
+      }
     }
 
     // The setup first: a workspace just made is carried through whatever happens to the message,
@@ -23838,6 +24152,150 @@ async function wsStartAnswer(name) {
  * Restart, a stop then a start) leaves nothing to restart automatically; a stop ends it. Kept once
  * the Deployment is written, so no read in between finds it stopped and ends the new record.
  */
+/** F18.6: when an administrator acts on another person's workspace, require a non-empty reason and emit a structured audit line. */
+async function wsRequireAdminReasonIfOther(name, req, body, action) {
+  const caller = req ? await routeGuard.caller(req).catch(() => null) : null;
+
+  if (!caller || caller.admin !== true) {
+    return;
+  }
+  const inst = await k8s(`${ INSTANCES }/${ name }`).catch(() => null);
+  const targetOwner = String(inst?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+
+  if (!targetOwner || (caller.names || []).includes(targetOwner)) {
+    return;
+  }
+  const reason = routeGuardAdminReason(req, body);
+
+  if (!reason) {
+    throw failure(400, ROUTE_GUARD_ADMIN_REASON_MESSAGE);
+  }
+  console.log(`[dev-api] admin-audit ${ JSON.stringify(routeGuardAdminAudit({
+    actor: caller.username || (caller.names || [])[0] || caller.class, targetOwner, action, resource: name, reason,
+  })) }`);
+}
+
+/** Shared handlers for `/people*` and `/access*` routes (P5.3). */
+async function accessPeopleListNow() {
+  const [usersRes, instances, records] = await Promise.all([
+    meUsers.get().catch(() => null),
+    k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`).then((l) => l?.items || []).catch(() => []),
+    people.people().catch(() => []),
+  ]);
+  const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
+
+  return accessPeopleList({
+    k8s,
+    users,
+    records:   records || [],
+    instances,
+    isAdmin:   async(uid) => (await callerClass.adminOf({ user: uid, groups: ['system:authenticated', 'system:cattle:authenticated'] }).catch(() => false)) === true,
+  });
+}
+
+async function accessPeopleGrantUserNow(userId, displayName, req) {
+  const caller = req ? await routeGuard.caller(req).catch(() => null) : null;
+
+  return accessPeopleGrantUser({
+    k8s,
+    userId:       String(userId || ''),
+    displayName:  String(displayName || ''),
+    actorUserId:  String(caller?.username || ''),
+    ensurePerson: async({ userId: uid }) => personMade({ userId: uid }).catch(() => null),
+  });
+}
+
+async function accessPeopleRevokeUserNow(userId, body, req) {
+  const caller = await routeGuard.caller(req).catch(() => null);
+  const usersRes = await meUsers.get().catch(() => null);
+  const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
+  const isAdmin = async(uid) => (await callerClass.adminOf({ user: uid, groups: ['system:authenticated', 'system:cattle:authenticated'] }).catch(() => false)) === true;
+
+  return accessPeopleRevokeUser({
+    k8s,
+    userId,
+    actorUserId: String(caller?.username || ''),
+    reason:      routeGuardAdminReason(req, body),
+    isAdmin,
+    adminCount:  async() => {
+      let n = 0;
+
+      for (const u of users) {
+        if (u?.metadata?.name && await isAdmin(u.metadata.name)) {
+          n += 1;
+        }
+      }
+
+      return n;
+    },
+    instances:   async() => (await k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`).catch(() => ({ items: [] })))?.items || [],
+  });
+}
+
+async function accessPeopleSearchUsersNow(url) {
+  const usersRes = await meUsers.get().catch(() => null);
+
+  return accessPeopleSearchRancherUsers({
+    users: Array.isArray(usersRes) ? usersRes : (usersRes?.items || []),
+    query: url.searchParams.get('q') || '',
+    limit: Number(url.searchParams.get('limit')) || 25,
+  });
+}
+
+async function accessPeopleSearchGroupsNow(url) {
+  const list = await k8s('/apis/management.cattle.io/v3/groups').catch(() => ({ items: [] }));
+
+  return accessPeopleSearchRancherGroups({
+    groups: list?.items || [],
+    query:  url.searchParams.get('q') || '',
+    limit:  Number(url.searchParams.get('limit')) || 25,
+  });
+}
+
+/** S18 revocation sweep: scale down workloads of any user who no longer has Workbench access. */
+async function accessPeopleSweepRun() {
+  const [records, instances, bindings] = await Promise.all([
+    people.people().catch(() => []),
+    k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`).then((l) => l?.items || []).catch(() => []),
+    accessPeopleBindings(k8s).catch(() => ({ userBindings: [], groupBindings: [] })),
+  ]);
+  const directSet = new Set((bindings.userBindings || []).map((b) => b.userId));
+  const hasGroup = (bindings.groupBindings || []).length > 0;
+
+  return accessPeopleRevocationSweep({
+    k8s,
+    records:   records || [],
+    instances,
+    hasAccess: async(uid) => {
+      if (directSet.has(uid)) {
+        return true;
+      }
+      const subject = { user: uid, groups: ['system:authenticated', 'system:cattle:authenticated'] };
+
+      if ((await callerClass.adminOf(subject).catch(() => false)) === true) {
+        return true;
+      }
+      if (hasGroup) {
+        const res = await k8s('/apis/authorization.k8s.io/v1/subjectaccessreviews', {
+          method: 'POST',
+          body:   JSON.stringify({
+            apiVersion: 'authorization.k8s.io/v1',
+            kind:       'SubjectAccessReview',
+            spec:       { user: uid, resourceAttributes: { namespace: NAMESPACE, verb: 'get', group: 'ui.dev-extension.rancher.io', resource: 'devapis', subresource: 'proxy' } },
+          }),
+        }).catch(() => null);
+
+        if (res?.status?.allowed === true) {
+          return true;
+        }
+      }
+
+      return false;
+    },
+    log: (line) => console.log(`[dev-api] access-revoke: ${ line }`),
+  });
+}
+
 async function wsStartAsked(name, running, manual = false) {
   if (running) {
     const nsObj = await k8s(`/api/v1/namespaces/dev-${ name }`).catch(() => null);
@@ -25735,6 +26193,12 @@ server.listen(PORT, () => {
   setInterval(() => personPodTick().catch((e) => console.error('[dev-api] agent pods:', e?.message || e)), PERSON_POD_EVERY_MS);
   // VPN admin-only pod IP allowlist, pushed by the lease holder (P4.3).
   setInterval(() => vpnAllowLoop.tick().catch((e) => console.error('[dev-api] vpn allow:', e?.message || e)), VPN_ALLOW_EVERY_MS);
+  // S18 access revocation loop (60 s interval, lease holder only, P5.3).
+  setInterval(() => {
+    if (auto.holder) {
+      accessPeopleSweepRun().catch((e) => console.error('[dev-api] access revoke:', e?.message || e));
+    }
+  }, ACCESS_PEOPLE_REVOKE_EVERY_MS);
 
   // The shared browser's contexts: an idle workspace's closed with its tabs, and old strays in the default one.
   setInterval(() => browserContextsSweep().catch((e) => console.error('[dev-api] browser sweep failed:', e.message || e)), 5 * 60_000);

@@ -317,7 +317,8 @@ test('R22: the objects on the card equal what a read-only listing of a fresh Ran
   const observed = JSON.parse(read('tests/p2-fresh-objects.json'));
 
   observed.objects = observed.objects.map((k) => k.replace('<UI_AGG_APISERVICE>', UI_AGG_APISERVICE));
-  const listed = new Set(installObjectKeys().map((k) => k.replace('dev-prefs-<each person>', 'dev-prefs-*')));
+  // Phase 5 per-person agent namespaces/deployments (`dev-u-<each person>`) are created on demand per person, not by initial single-user setup.
+  const listed = new Set(installObjectKeys().filter((k) => !k.includes('dev-u-<each person>')).map((k) => k.replace('dev-prefs-<each person>', 'dev-prefs-*')));
   const seen = new Set(observed.objects.map((k) => k.replace(/dev-prefs-[\w-]+$/, 'dev-prefs-*')));
 
   assert.deepEqual([...seen].filter((k) => !listed.has(k)).sort(), [], 'made by setup but not on the card');

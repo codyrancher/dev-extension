@@ -22,6 +22,7 @@ import { openAgentPanel } from '../overlay';
 import SkillsRow from '../components/connect/SkillsRow.vue';
 import RemoveDevSection from '../components/setup/RemoveDevSection.vue';
 import DevVersionSection from '../components/version/DevVersionSection.vue';
+import PeopleSection from '../components/settings/PeopleSection.vue';
 import { versionSheet, runnerOn } from '../release-updates';
 import { readPrefs, patchPrefs } from '../prefs';
 import { CLI_CHOICES } from '../agent-clis.mjs';
@@ -44,7 +45,7 @@ export default {
   name: 'DevSettings',
 
   components: {
-    AsyncButton, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields, ConnectionsSection, ConnectionRow, SkillsRow, RemoveDevSection, DevVersionSection,
+    AsyncButton, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields, ConnectionsSection, ConnectionRow, SkillsRow, RemoveDevSection, DevVersionSection, PeopleSection,
     Page, Section, Stack, Row, Grid, Box, Divider,
     UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCode, UiCheckbox, UiRadioGroup, UiModal, UiList,
   },
@@ -786,6 +787,8 @@ export default {
         label="For everyone on this Rancher"
         data-testid="settings-everyone-divider"
       />
+
+      <PeopleSection v-if="isAdmin" />
 
       <Section
         v-if="isAdmin || canEditDefaults"

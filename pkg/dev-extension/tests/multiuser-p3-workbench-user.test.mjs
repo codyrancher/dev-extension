@@ -94,13 +94,21 @@ test('N=42: the guard lets a user through on their own routes (`p:me`) alone, an
   assert.deepEqual(routeGuardRule(person(false, true), me), { pass: true, why: 'their own' });
   assert.deepEqual(routeGuardRule({ ...person(false, true), class: 'agent', person: 'local---u-b' }, me), { pass: true, why: 'their own' });
   assert.equal(routeGuardRule(person(true, true), me).why, 'administrator');
-  for (const [caller, why] of [[person(false, false), 'not an administrator'], [person(null, null), 'administrator unknown'], [{ ...person(false, true), class: 'workspace', proof: true }, 'not an administrator']]) {
+  for (const [caller, err, why] of [
+    [person(false, false), 'You do not have access to Workbench.', 'no workbench access'],
+    [person(null, null), 'You do not have access to Workbench.', 'administrator unknown'],
+    [{ ...person(false, true), class: 'workspace', proof: true }, null, 'their own'],
+  ]) {
     const out = routeGuardRule(caller, me);
 
-    assert.deepEqual([out.pass, out.status, out.body.error, out.why], [false, 403, 'Only an administrator can use this yet.', why], JSON.stringify(caller));
+    if (err === null) {
+      assert.deepEqual([out.pass, out.why], [true, why], JSON.stringify(caller));
+    } else {
+      assert.deepEqual([out.pass, out.status, out.body.error, out.why], [false, 403, err, why], JSON.stringify(caller));
+    }
   }
-  // Every other person's route is still an administrator's alone.
-  assert.equal(routeGuardRule(person(false, true), routeGuardParse('p')).status, 403);
+  // Phase 5 (P5.4): non-admin workbench-user passes `p` routes, while `a` stays admin-only.
+  assert.equal(routeGuardRule(person(false, true), routeGuardParse('p')).pass, true);
   assert.equal(routeGuardRule(person(false, true), routeGuardParse('a')).status, 403);
   // Before Finish a user gets what is unfinished, as everyone does.
   assert.equal(routeGuardRule({ ...person(false, true), finish: 'needed' }, me).status, 409);

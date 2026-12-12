@@ -21,7 +21,7 @@ const DESCRIPTION = 'Ask one of this Rancher\'s administrators to give you acces
 function* states() {
   const phases = ['idle', 'needs-consent', 'bootstrapping', 'upgrading', 'ready', 'degraded', 'needs-admin', 'needs-finish'];
 
-  for (const preview of ['', 'progress', 'consent', 'checks-running', 'down', 'finish', 'finish-member', 'ready', 'ready-setup', 'removing', 'removed', 'notice', 'remove-review', 'no-access', 'drawer', 'nope']) {
+  for (const preview of ['', 'progress', 'consent', 'checks-running', 'down', 'finish', 'finish-member', 'ready', 'ready-setup', 'removing', 'removed', 'notice', 'remove-review', 'no-access', 'access-removed', 'nope']) {
     for (const phase of phases) {
       for (const admin of [true, false, null]) {
         for (const checked of [true, false]) {
@@ -55,14 +55,14 @@ test('the gate holds the pages exactly when it has something to draw: every view
   // Each view has its drawing: two in DevShell's frame, the rest ClusterSetup's cards.
   const gate = shell.slice(shell.indexOf('v-if="blockingSetup"'), shell.indexOf('<RouterView v-else />'));
 
-  assert.match(gate, /v-if="gate === 'no-access'"[\s\S]*?<UiEmptyState[\s\S]*?<UiLoading\n\s+v-else-if="gate === 'checking'"[\s\S]*?<Box\n\s+v-else\n[\s\S]*?<ClusterSetup :preview="setupPreview" \/>/);
+  assert.match(gate, /v-if="gate === 'no-access' \|\| gate === 'access-removed'"[\s\S]*?<AccessGate[\s\S]*?v-else-if="gate === 'checking'"[\s\S]*?<AccessGate[\s\S]*?<Box\n\s+v-else\n[\s\S]*?<ClusterSetup :preview="setupPreview" \/>/);
   for (const view of views) {
-    if (view === 'no-access' || view === 'checking' || view === 'drawer') {
+    if (view === 'no-access' || view === 'access-removed' || view === 'checking') {
       continue;
     }
     assert.match(setup, new RegExp(`v-(else-)?if="view === '${ view }'"`), `ClusterSetup draws ${ view }`);
   }
-  assert.deepEqual([...views].sort(), ['blocked', 'checking', 'consent', 'drawer', 'finish', 'no-access', 'notice', 'progress', 'ready', 'remove-review', 'removed', 'removing']);
+  assert.deepEqual([...views].sort(), ['access-removed', 'blocked', 'checking', 'consent', 'finish', 'no-access', 'notice', 'progress', 'ready', 'remove-review', 'removed', 'removing']);
   // The one way in before (N=21): a `?setup-gate=` the gate does not know held the page with nothing in it. Now it
   // changes nothing.
   assert.equal(gateView({ preview: 'nope', phase: 'ready', admin: true, checked: true }), '');
@@ -84,16 +84,18 @@ test('no access: the one state on every Workbench page, before Finish and after,
     assert.match(children, new RegExp(`component: *${ page },`), `${ page } is drawn inside DevShell`);
   }
   assert.equal(routes.match(/component: *DevShell\b/g).length, 1, 'one shell, every page under it');
-  // Its frame and words: no bar, nav, bell or footer (AppShell bare), the gate's 640px frame, the lock, one way out.
+  // Its frame and words: no bar, nav, bell or footer (AppShell bare), the gate's 640px frame, AccessGate (Phase 5 §6.5).
   const shell = read('pages/DevShell.vue');
-  const state = shell.slice(shell.indexOf('v-if="gate === \'no-access\'"'), shell.indexOf('</Box>', shell.indexOf('v-if="gate === \'no-access\'"')));
+  const state = shell.slice(shell.indexOf('v-if="gate === \'no-access\' || gate === \'access-removed\'"'), shell.indexOf('</Box>', shell.indexOf('v-if="gate === \'no-access\' || gate === \'access-removed\'"')));
+  const accessGate = read('components/AccessGate.vue');
 
   assert.match(shell, /<AppShell\n\s+:bare="blockingSetup"/);
   assert.match(shell, /v-if="!narrow && !blockingSetup"\n\s+#footer/);
-  assert.match(state, /fill\n\s+center\n\s+pad="6"\n\s+max-width="640px"/);
-  assert.match(state, /<UiEmptyState\n\s+icon="icon-lock"\n\s+title="You can't open Workbench"\n\s+:description="noAccessWords\.description"\n\s+fill\n/);
-  assert.match(state, /<UiSplitButton\n\s+variant="primary"\n\s+:options="\[\{ id: 'back', label: 'Back to Rancher' \}\]"\n\s+label="Back to Rancher"\n\s+testid="dev-no-access-back"\n\s+@pick="toRancher"/);
-  assert.doesNotMatch(state, /UiLoading|UiLink|<ClusterSetup/, 'no loader, and the way out said once');
+  assert.match(state, /pad="6"\n\s+max-width="640px"/);
+  assert.match(state, /<AccessGate/);
+  assert.doesNotMatch(state, /UiLoading|<ClusterSetup/, 'no loader, and the way out said once');
+  assert.match(accessGate, /Back to Rancher/);
+  assert.match(accessGate, /You don\\'t have access to Workbench yet/);
   assert.equal(ME_RECORD_NO_ACCESS.title, TITLE);
   assert.equal(ME_RECORD_NO_ACCESS.description, DESCRIPTION);
   // On a phone the empty state's actions go full width to the foot (UiEmptyState's `fill`).
@@ -214,7 +216,7 @@ test('nothing is read after the answer that decided it: the shell starts nothing
   assert.match(agentPanel, /data-testid="assistant-tab"\n\s+>\n\s+\{\{ firstTabLabel \}\}/, 'the tab says it');
   assert.match(agentPanel, /:name="ASSISTANT_TAB"\n\s+:label="firstTabLabel"/, 'and its name says it too');
   assert.match(agentPanel, /<UiBadge\n\s+v-if="feedView\.badge\.count && !noAccess"/, 'no count');
-  assert.match(agentPanel, /<SMenu\n\s+v-if="!noAccess"\n\s+:items="menuItems"/, 'no options menu');
+  assert.doesNotMatch(agentPanel, /<SMenu\b/, 'no options menu (removed in Phase 5 F25.4)');
   assert.match(agentPanel, /<UiIconButton\n\s+icon="icon-close"[\s\S]*?data-testid="agent-panel-close"/, 'the × stays, drawn for everyone');
   assert.equal(meRecordPanelCopy(panel).face, undefined, 'no button in the body');
   assert.match(agentPanel, /<SetupAction\n\s+v-if="whoseCopy\.face && admin"/);

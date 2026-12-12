@@ -56,7 +56,7 @@ const stranger = {
 };
 
 /** A guard over the tables above, classifying each request by its `caller` property. */
-function guard({ mode = 'report', workspace = '', clock } = {}) {
+function guard({ mode = 'report', workspace = 'compat', clock } = {}) {
   const logged = [];
   const g = routeGuardFor({
     classify:         (req) => req.caller,
@@ -187,8 +187,9 @@ test('report mode never changes an answer: every refusal is null, nothing waits 
   });
 
   assert.equal((await enforcing.check({ caller: alice }, 'GET', '/workspaces/lte-a/setup')).status, 503);
-  assert.equal(routeGuardMode(''), 'report');
-  assert.equal(routeGuardMode('ENFORCE'), 'report', 'only the exact word');
+  assert.equal(routeGuardMode(''), 'enforce');
+  assert.equal(routeGuardMode('', { byDefault: false }), 'report');
+  assert.equal(routeGuardMode('ENFORCE', { byDefault: false }), 'report', 'only the exact word');
 });
 
 test('the counters /system/calls shows: by class, route and where from; the last few; bounded', async() => {
@@ -289,8 +290,9 @@ test('a workspace is not a person: compat acts as its owner and counts it, repor
 
   assert.equal(await counting.check({ caller: wsB }, 'POST', '/tools/lte-b/rancher'), null);
   assert.equal(counting.report().wouldRefuse['workspace POST /tools/{name}/rancher dev-lte-b'].why, 'no proof');
-  assert.equal(routeGuardWorkspaceMode(''), 'compat');
-  assert.equal(routeGuardWorkspaceMode('ENFORCE'), 'compat', 'only the exact word');
+  assert.equal(routeGuardWorkspaceMode(''), 'enforce');
+  assert.equal(routeGuardWorkspaceMode('', { byDefault: false }), 'compat');
+  assert.equal(routeGuardWorkspaceMode('ENFORCE', { byDefault: false }), 'compat', 'only the exact word');
   assert.equal(routeGuardWorkspaceMode(' report '), 'report');
 });
 

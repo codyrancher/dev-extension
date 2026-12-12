@@ -1,0 +1,660 @@
+// People & access API, workbench-user ClusterRoleBindings, and S18 revocation loop
+// (multi-user phase 5, P5.3; designs/multi-user/phase5-plan.md §2.3, §3 P5.3).
+//
+// Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with
+// `accessPeople` or `ACCESS_PEOPLE_`.
+import {
+  personIdCanonical, personIdNamespace, personIdValid, PERSON_ID_RECORD,
+} from '../person-id.mjs';
+import { personProjectEnsure, PERSON_PROJECT_KIND, PERSON_PROJECT_CLUSTER } from './person-project.mjs';
+import { PERSON_RECORD_KEY } from './person-record.mjs';
+
+export const ACCESS_PEOPLE_CLUSTER_ROLE = 'workbench-user';
+export const ACCESS_PEOPLE_CRB_USER_PREFIX = 'workbench-user-u-';
+export const ACCESS_PEOPLE_CRB_GROUP_PREFIX = 'workbench-user-g-';
+export const ACCESS_PEOPLE_KIND_USER = 'workbench-access-user';
+export const ACCESS_PEOPLE_KIND_GROUP = 'workbench-access-group';
+export const ACCESS_PEOPLE_REVOKE_EVERY_MS = 60_000;
+
+const ACCESS_PEOPLE_CRB_API = '/apis/rbac.authorization.k8s.io/v1/clusterrolebindings';
+
+function accessPeopleFail(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+
+/** Deterministic ClusterRoleBinding name for a user's `workbench-user` grant. */
+export function accessPeopleUserCrbName(userId) {
+  return `${ ACCESS_PEOPLE_CRB_USER_PREFIX }${ String(userId || '').toLowerCase().replace(/[^a-z0-9-]/g, '-') }`.slice(0, 63).replace(/-+$/, '');
+}
+
+/** Deterministic ClusterRoleBinding name for a Rancher group's `workbench-user` grant. */
+export function accessPeopleGroupCrbName(groupId, hash) {
+  const raw = String(groupId || '').trim();
+  const digest = typeof hash === 'function' ? String(hash(raw)).slice(0, 16) : raw.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16);
+
+  return `${ ACCESS_PEOPLE_CRB_GROUP_PREFIX }${ digest }`.slice(0, 63);
+}
+
+/** Build a `workbench-user` ClusterRoleBinding manifest for a User or Group subject. */
+export function accessPeopleCrbBody({
+  name, kind, subjectKind, subjectName, displayName = '',
+}) {
+  return {
+    apiVersion: 'rbac.authorization.k8s.io/v1',
+    kind:       'ClusterRoleBinding',
+    metadata:   {
+      name,
+      labels: {
+        'app.kubernetes.io/part-of': 'dev-extension',
+        'dev.rancher.io/kind':       kind,
+        ...(subjectKind === 'User' ? { 'dev.rancher.io/user': subjectName } : {}),
+      },
+      annotations: {
+        ...(subjectKind === 'Group' ? { 'dev.rancher.io/group': subjectName } : {}),
+        ...(displayName ? { 'dev.rancher.io/display-name': String(displayName) } : {}),
+      },
+    },
+    roleRef: {
+      apiGroup: 'rbac.authorization.k8s.io',
+      kind:     'ClusterRole',
+      name:     ACCESS_PEOPLE_CLUSTER_ROLE,
+    },
+    subjects: [{
+      apiGroup: 'rbac.authorization.k8s.io',
+      kind:     subjectKind,
+      name:     subjectName,
+    }],
+  };
+}
+
+async function accessPeopleUpsertCrb(k8s, body) {
+  const name = body.metadata.name;
+  const existing = await k8s(`${ ACCESS_PEOPLE_CRB_API }/${ name }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+
+  if (!existing) {
+    await k8s(ACCESS_PEOPLE_CRB_API, { method: 'POST', body: JSON.stringify(body) })
+      .catch((e) => (e?.status === 409 ? k8s(`${ ACCESS_PEOPLE_CRB_API }/${ name }`, { method: 'PUT', body: JSON.stringify(body) }) : Promise.reject(e)));
+
+    return { created: true };
+  }
+  await k8s(`${ ACCESS_PEOPLE_CRB_API }/${ name }`, {
+    method: 'PUT',
+    body:   JSON.stringify({ ...body, metadata: { ...body.metadata, resourceVersion: existing.metadata?.resourceVersion } }),
+  });
+
+  return { created: false };
+}
+
+/** Read all `workbench-user` ClusterRoleBindings for users and groups. */
+export async function accessPeopleBindings(k8s) {
+  const list = await k8s(`${ ACCESS_PEOPLE_CRB_API }?labelSelector=${ encodeURIComponent('app.kubernetes.io/part-of=dev-extension') }`).catch(() => ({ items: [] }));
+  const userBindings = [];
+  const groupBindings = [];
+
+  for (const crb of list?.items || []) {
+    if (crb?.metadata?.deletionTimestamp || crb?.roleRef?.name !== ACCESS_PEOPLE_CLUSTER_ROLE) {
+      continue;
+    }
+    const kind = crb?.metadata?.labels?.['dev.rancher.io/kind'];
+
+    for (const subj of crb?.subjects || []) {
+      if (subj?.kind === 'User' && (kind === ACCESS_PEOPLE_KIND_USER || crb.metadata?.name?.startsWith(ACCESS_PEOPLE_CRB_USER_PREFIX))) {
+        userBindings.push({
+          userId: String(subj.name || ''), crbName: String(crb.metadata.name || ''), displayName: String(crb.metadata?.annotations?.['dev.rancher.io/display-name'] || ''),
+        });
+      } else if (subj?.kind === 'Group' && (kind === ACCESS_PEOPLE_KIND_GROUP || crb.metadata?.name?.startsWith(ACCESS_PEOPLE_CRB_GROUP_PREFIX))) {
+        groupBindings.push({
+          id:          String(crb.metadata?.annotations?.['dev.rancher.io/group'] || subj.name || ''),
+          name:        String(crb.metadata?.annotations?.['dev.rancher.io/display-name'] || subj.name || ''),
+          crbName:     String(crb.metadata.name || ''),
+        });
+      }
+    }
+  }
+
+  return { userBindings, groupBindings };
+}
+
+/** List people and groups with Workbench access (`GET /people`, `GET /access`). */
+export async function accessPeopleList({
+  k8s, users = [], records = [], instances = [], isAdmin = async() => false,
+}) {
+  const { userBindings, groupBindings } = await accessPeopleBindings(k8s);
+  const directSet = new Set(userBindings.map((b) => b.userId));
+  const recordById = new Map((records || []).map((r) => [String(r.userId || ''), r]));
+  const userById = new Map((users || []).map((u) => [String(u?.metadata?.name || ''), u]));
+  const wsCounts = new Map();
+
+  for (const inst of instances || []) {
+    const owner = String(inst?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+
+    if (owner) {
+      wsCounts.set(owner, (wsCounts.get(owner) || 0) + 1);
+    }
+  }
+  const ids = new Set([...directSet, ...recordById.keys()]);
+
+  for (const u of users || []) {
+    const uid = String(u?.metadata?.name || '');
+
+    if (uid && await isAdmin(uid)) {
+      ids.add(uid);
+    }
+  }
+  const primaryGroup = groupBindings[0] || null;
+  const people = [];
+
+  for (const userId of [...ids].sort()) {
+    const u = userById.get(userId);
+    const rec = recordById.get(userId);
+    const admin = await isAdmin(userId);
+    const direct = directSet.has(userId);
+    const owner = personIdCanonical(userId);
+    const access = admin ? 'admin' : direct ? 'direct' : rec?.state === 'active' ? 'group' : 'none';
+    const state = admin || direct || rec?.state === 'active' ? 'active' : 'removed';
+    const displayName = String(rec?.displayName || u?.displayName || u?.name || u?.username || userId);
+    const removedKinds = new Set(Array.isArray(rec?.oldCopiesRemoved) ? rec.oldCopiesRemoved : []);
+    const oldCopies = Array.isArray(rec?.oldCopies) ? rec.oldCopies.filter((c) => c && !removedKinds.has(c.kind)) : [];
+
+    people.push({
+      userId,
+      owner,
+      username:        String(u?.username || userId),
+      name:            displayName,
+      displayName,
+      admin,
+      access,
+      state,
+      ...(access === 'group' && primaryGroup ? { groupName: primaryGroup.name } : {}),
+      agentState:      rec?.agentState || (rec ? 'stopped' : 'never'),
+      projectId:       String(rec?.projectId || ''),
+      ...(rec?.projectId ? { projectName: `Workbench: ${ displayName }` } : {}),
+      workspacesCount: wsCounts.get(owner) || 0,
+      ...(rec?.givenBy ? { givenBy: rec.givenBy } : {}),
+      ...(rec?.givenAt ? { givenOn: rec.givenAt } : {}),
+      ...(rec?.removedBy ? { removedBy: rec.removedBy } : {}),
+      ...(rec?.removedAt ? { removedOn: rec.removedAt } : {}),
+      ...(oldCopies.length ? { oldCopies } : {}),
+    });
+  }
+
+  return {
+    people, group: primaryGroup, users: people, groups: groupBindings,
+  };
+}
+
+/** Give a Rancher user Workbench access (`POST /people`, `POST /access/users`): bind `workbench-user`, ensure person record & Rancher project. */
+export async function accessPeopleGrantUser({
+  k8s, userId, displayName = '', actorUserId = '', ensurePerson = null, syncAdmission = true,
+}) {
+  const uid = String(userId || '').trim();
+
+  if (!personIdValid(uid)) {
+    throw accessPeopleFail(400, `"${ uid }" is not a valid Rancher user id.`);
+  }
+  const crbName = accessPeopleUserCrbName(uid);
+  const body = accessPeopleCrbBody({
+    name: crbName, kind: ACCESS_PEOPLE_KIND_USER, subjectKind: 'User', subjectName: uid, displayName,
+  });
+
+  await accessPeopleUpsertCrb(k8s, body);
+  if (typeof ensurePerson === 'function') {
+    await ensurePerson({ userId: uid, displayName });
+  }
+  const project = await personProjectEnsure({
+    k8s, userId: uid, displayName, syncAdmission,
+  });
+
+  // Persist projectId onto dev-u-<id>/person if present.
+  await accessPeoplePatchRecord(k8s, uid, {
+    projectId: project.projectId, state: 'active', ...(actorUserId ? { givenBy: String(actorUserId), givenAt: new Date().toISOString() } : {}),
+  }).catch(() => null);
+
+  return {
+    ok: true, userId: uid, owner: personIdCanonical(uid), crbName, project,
+  };
+}
+
+async function accessPeoplePatchRecord(k8s, userId, fields) {
+  const ns = personIdNamespace(userId);
+  const url = `/api/v1/namespaces/${ ns }/configmaps/${ PERSON_ID_RECORD }`;
+  const cm = await k8s(url).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+
+  if (!cm?.data?.[PERSON_RECORD_KEY]) {
+    return false;
+  }
+  const parsed = JSON.parse(cm.data[PERSON_RECORD_KEY]);
+  const next = { ...parsed, ...fields };
+
+  await k8s(url, {
+    method: 'PUT',
+    body:   JSON.stringify({ ...cm, data: { ...(cm.data || {}), [PERSON_RECORD_KEY]: `${ JSON.stringify(next, null, 2) }\n` } }),
+  });
+
+  return true;
+}
+
+/**
+ * S18 revocation: scale down a revoked user's agent, browser, and workspace Deployments to 0,
+ * and remove their `workbench-user` CRB and Workbench PRTBs without touching any tree data or PVCs.
+ */
+export async function accessPeopleRevokeWorkloads({
+  k8s, userId, instances = async() => [], clusterName = PERSON_PROJECT_CLUSTER,
+}) {
+  const uid = String(userId || '').trim();
+  const owner = personIdCanonical(uid);
+  const userNs = personIdNamespace(uid);
+  const scaledDown = [];
+  const removedBindings = [];
+  const scaleZero = async(ns, name) => {
+    const dep = await k8s(`/apis/apps/v1/namespaces/${ ns }/deployments/${ name }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+
+    if (dep && Number(dep?.spec?.replicas ?? 1) !== 0) {
+      await k8s(`/apis/apps/v1/namespaces/${ ns }/deployments/${ name }`, {
+        method: 'PATCH',
+        body:   JSON.stringify({ spec: { replicas: 0 } }),
+      });
+      scaledDown.push(`${ ns }/${ name }`);
+    }
+  };
+
+  if (userNs) {
+    await scaleZero(userNs, 'agent').catch(() => null);
+    await scaleZero(userNs, 'browser').catch(() => null);
+  }
+  const allInstances = typeof instances === 'function' ? await instances().catch(() => []) : (instances || []);
+
+  for (const inst of allInstances || []) {
+    if (String(inst?.metadata?.labels?.['dev.rancher.io/owner'] || '') !== owner) {
+      continue;
+    }
+    const wsName = String(inst?.metadata?.labels?.['dev.rancher.io/workspace'] || inst?.metadata?.name || '');
+    const wsNs = String(inst?.spec?.namespace || (wsName ? `dev-${ wsName }` : ''));
+
+    if (wsNs && wsName) {
+      await scaleZero(wsNs, `dev-${ wsName }`).catch(() => null);
+    }
+  }
+  // Remove user's workbench-user ClusterRoleBinding if present.
+  const crbName = accessPeopleUserCrbName(uid);
+  const deletedCrb = await k8s(`${ ACCESS_PEOPLE_CRB_API }/${ crbName }`, { method: 'DELETE' })
+    .then(() => true)
+    .catch((e) => (e?.status === 404 ? false : Promise.reject(e)));
+
+  if (deletedCrb) {
+    removedBindings.push(`ClusterRoleBinding/${ crbName }`);
+  }
+  // Remove Workbench PRTBs in the person's project (leaving project & data/PVCs intact).
+  const projectsPath = `/apis/management.cattle.io/v3/namespaces/${ clusterName }/projects`;
+  const projects = (await k8s(`${ projectsPath }?labelSelector=${ encodeURIComponent(`dev.rancher.io/kind=${ PERSON_PROJECT_KIND },dev.rancher.io/user=${ uid }`) }`).catch(() => ({ items: [] })))?.items || [];
+
+  for (const proj of projects) {
+    const pid = String(proj?.metadata?.name || '');
+
+    if (!pid) {
+      continue;
+    }
+    const prtbPath = `/apis/management.cattle.io/v3/namespaces/${ pid }/projectroletemplatebindings`;
+    const prtbs = (await k8s(prtbPath).catch(() => ({ items: [] })))?.items || [];
+
+    for (const prtb of prtbs) {
+      if (String(prtb?.userName || '') === uid && prtb?.metadata?.name) {
+        await k8s(`${ prtbPath }/${ prtb.metadata.name }`, { method: 'DELETE' }).catch(() => null);
+        removedBindings.push(`ProjectRoleTemplateBinding/${ pid }/${ prtb.metadata.name }`);
+      }
+    }
+  }
+
+  return {
+    userId: uid, scaledDown, removedBindings,
+  };
+}
+
+/** Remove a user's direct Workbench access (`DELETE /access/users/:id`) with self-lockout / last-admin protection. */
+export async function accessPeopleRevokeUser({
+  k8s, userId, actorUserId = '', reason = '', isAdmin = async() => false, adminCount = async() => 1, instances = async() => [], markRemoved = null,
+}) {
+  const uid = String(userId || '').trim();
+
+  if (!personIdValid(uid)) {
+    throw accessPeopleFail(400, `"${ uid }" is not a valid Rancher user id.`);
+  }
+  if (actorUserId && String(actorUserId) === uid) {
+    throw accessPeopleFail(409, 'You cannot remove your own Workbench access.');
+  }
+  if (await isAdmin(uid)) {
+    const count = await adminCount().catch(() => 1);
+
+    throw accessPeopleFail(409, count <= 1
+      ? 'Cannot remove the last administrator\'s Workbench access.'
+      : 'Administrators always have Workbench access and cannot be removed here.');
+  }
+  if (typeof markRemoved === 'function') {
+    await markRemoved(uid, { reason: String(reason || '').trim(), by: actorUserId });
+  } else {
+    await accessPeoplePatchRecord(k8s, uid, {
+      state: 'removed', ...(reason ? { removedReason: String(reason).trim() } : {}), ...(actorUserId ? { removedBy: String(actorUserId) } : {}), removedAt: new Date().toISOString(),
+    }).catch(() => null);
+  }
+  const result = await accessPeopleRevokeWorkloads({ k8s, userId: uid, instances });
+
+  return { ok: true, ...result };
+}
+
+/** Give a Rancher group Workbench access (`POST /access/groups`). */
+export async function accessPeopleGrantGroup({
+  k8s, groupId, displayName = '', hash,
+}) {
+  const gid = String(groupId || '').trim();
+
+  if (!gid) {
+    throw accessPeopleFail(400, 'Group id is required.');
+  }
+  const crbName = accessPeopleGroupCrbName(gid, hash);
+  const body = accessPeopleCrbBody({
+    name: crbName, kind: ACCESS_PEOPLE_KIND_GROUP, subjectKind: 'Group', subjectName: gid, displayName: displayName || gid,
+  });
+
+  await accessPeopleUpsertCrb(k8s, body);
+
+  return {
+    ok: true, id: gid, name: displayName || gid, crbName,
+  };
+}
+
+/** Remove a Rancher group's Workbench access (`DELETE /access/groups/:id`) and trigger revocation sweep. */
+export async function accessPeopleRevokeGroup({
+  k8s, groupId, hash, sweepRevocations = null,
+}) {
+  const gid = String(groupId || '').trim();
+
+  if (!gid) {
+    throw accessPeopleFail(400, 'Group id is required.');
+  }
+  const { groupBindings } = await accessPeopleBindings(k8s);
+  const match = groupBindings.find((g) => g.id === gid || g.crbName === gid);
+  const crbName = match ? match.crbName : accessPeopleGroupCrbName(gid, hash);
+
+  await k8s(`${ ACCESS_PEOPLE_CRB_API }/${ crbName }`, { method: 'DELETE' })
+    .catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  const swept = typeof sweepRevocations === 'function' ? await sweepRevocations().catch(() => null) : null;
+
+  return {
+    ok: true, id: match?.id || gid, crbName, ...(swept ? { swept } : {}),
+  };
+}
+
+/** Replace the configured Rancher group for Workbench access (`PUT /people/group`). */
+export async function accessPeopleSetGroup({
+  k8s, groupId, displayName = '', hash, sweepRevocations = null,
+}) {
+  const gid = String(groupId || '').trim();
+
+  if (!gid) {
+    throw accessPeopleFail(400, 'Group id is required.');
+  }
+  const { groupBindings } = await accessPeopleBindings(k8s);
+  const granted = await accessPeopleGrantGroup({
+    k8s, groupId: gid, displayName, hash,
+  });
+  let replaced = false;
+
+  for (const prev of groupBindings) {
+    if (prev.crbName && prev.crbName !== granted.crbName) {
+      await k8s(`${ ACCESS_PEOPLE_CRB_API }/${ prev.crbName }`, { method: 'DELETE' }).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+      replaced = true;
+    }
+  }
+  const swept = replaced && typeof sweepRevocations === 'function' ? await sweepRevocations().catch(() => null) : null;
+
+  return { ...granted, ...(swept ? { swept } : {}) };
+}
+
+/** Remove every configured Rancher group for Workbench access (`DELETE /people/group`). */
+export async function accessPeopleClearGroup({ k8s, sweepRevocations = null }) {
+  const { groupBindings } = await accessPeopleBindings(k8s);
+  const removed = [];
+
+  for (const g of groupBindings) {
+    if (g.crbName) {
+      await k8s(`${ ACCESS_PEOPLE_CRB_API }/${ g.crbName }`, { method: 'DELETE' }).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+      removed.push(g.id || g.crbName);
+    }
+  }
+  const swept = typeof sweepRevocations === 'function' ? await sweepRevocations().catch(() => null) : null;
+
+  return { ok: true, removed, ...(swept ? { swept } : {}) };
+}
+
+/** Stop one person's agent pod with a required reason (`POST /people/:id/stop-agent`). */
+export async function accessPeopleStopAgent({
+  k8s, userId, actorUserId = '', reason = '', record = null, audit = null,
+}) {
+  const uid = String(userId || '').trim();
+  const why = String(reason || '').trim();
+
+  if (!personIdValid(uid)) {
+    throw accessPeopleFail(400, `"${ uid }" is not a valid Rancher user id.`);
+  }
+  if (!why) {
+    throw accessPeopleFail(400, 'A non-empty reason is required to stop a person\'s agent.');
+  }
+  const podRef = String(record?.agentPod || '');
+  const [ns, name] = podRef.includes('/') ? podRef.split('/') : [personIdNamespace(uid), 'agent'];
+  const dep = await k8s(`/apis/apps/v1/namespaces/${ ns }/deployments/${ name }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  let stopped = false;
+
+  if (dep && Number(dep?.spec?.replicas ?? 1) !== 0) {
+    await k8s(`/apis/apps/v1/namespaces/${ ns }/deployments/${ name }`, {
+      method: 'PATCH',
+      body:   JSON.stringify({ spec: { replicas: 0 } }),
+    });
+    stopped = true;
+  }
+  await accessPeoplePatchRecord(k8s, uid, {
+    stoppedBy: actorUserId, stoppedReason: why, stoppedAt: new Date().toISOString(),
+  }).catch(() => null);
+  if (typeof audit === 'function') {
+    audit({
+      actor: actorUserId, targetOwner: personIdCanonical(uid), action: 'POST /people/:id/stop-agent', resource: `${ ns }/${ name }`, reason: why,
+    });
+  }
+
+  return {
+    ok: true, userId: uid, target: `${ ns }/${ name }`, stopped,
+  };
+}
+
+/** Remove a removed person's kept data with a required reason (`DELETE /people/:id/data`). */
+export async function accessPeopleRemoveData({
+  k8s, userId, actorUserId = '', reason = '', record = null, isAdmin = async() => false, instances = async() => [], audit = null,
+}) {
+  const uid = String(userId || '').trim();
+  const why = String(reason || '').trim();
+
+  if (!personIdValid(uid)) {
+    throw accessPeopleFail(400, `"${ uid }" is not a valid Rancher user id.`);
+  }
+  if (!why) {
+    throw accessPeopleFail(400, 'A non-empty reason is required to remove a person\'s data.');
+  }
+  if (await isAdmin(uid) || record?.state === 'active') {
+    throw accessPeopleFail(409, 'Remove this person\'s access before removing their data.');
+  }
+  const owner = personIdCanonical(uid);
+  const removed = [];
+  const allInstances = typeof instances === 'function' ? await instances().catch(() => []) : (instances || []);
+
+  for (const inst of allInstances || []) {
+    if (String(inst?.metadata?.labels?.['dev.rancher.io/owner'] || '') !== owner) {
+      continue;
+    }
+    const wsName = String(inst?.metadata?.name || '');
+
+    if (wsName) {
+      await k8s(`/apis/appsplus.io/v1alpha1/appinstances/${ wsName }`, { method: 'DELETE' }).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+      removed.push(`workspace/${ wsName }`);
+    }
+  }
+  const userNs = personIdNamespace(uid);
+
+  if (userNs) {
+    await k8s(`/api/v1/namespaces/${ userNs }`, { method: 'DELETE' }).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+    removed.push(`namespace/${ userNs }`);
+  }
+  if (typeof audit === 'function') {
+    audit({
+      actor: actorUserId, targetOwner: owner, action: 'DELETE /people/:id/data', resource: userNs || uid, reason: why,
+    });
+  }
+
+  return { ok: true, userId: uid, removed };
+}
+
+/** Remove one old copy from an adopted person's record (`DELETE /people/:id/old-copies/:kind`). */
+export async function accessPeopleRemoveOldCopy({ k8s, userId, kind }) {
+  const uid = String(userId || '').trim();
+  const k = String(kind || '').trim();
+
+  if (!personIdValid(uid)) {
+    throw accessPeopleFail(400, `"${ uid }" is not a valid Rancher user id.`);
+  }
+  if (!/^[a-z0-9-]{1,40}$/.test(k)) {
+    throw accessPeopleFail(400, `"${ k }" is not a valid old-copy kind.`);
+  }
+  const ns = personIdNamespace(uid);
+  const url = `/api/v1/namespaces/${ ns }/configmaps/${ PERSON_ID_RECORD }`;
+  const cm = await k8s(url).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+
+  if (cm?.data?.[PERSON_RECORD_KEY]) {
+    const parsed = JSON.parse(cm.data[PERSON_RECORD_KEY]);
+    const prev = Array.isArray(parsed.oldCopiesRemoved) ? parsed.oldCopiesRemoved : [];
+    const next = { ...parsed, oldCopiesRemoved: [...new Set([...prev, k])] };
+
+    await k8s(url, {
+      method: 'PUT',
+      body:   JSON.stringify({ ...cm, data: { ...(cm.data || {}), [PERSON_RECORD_KEY]: `${ JSON.stringify(next, null, 2) }\n` } }),
+    });
+  }
+
+  return { ok: true, userId: uid, kind: k };
+}
+
+/**
+ * S18 periodic revocation sweep (60 s interval + immediate on group removal):
+ * scales down workloads and removes Workbench bindings for any user who no longer has Workbench access.
+ */
+export async function accessPeopleRevocationSweep({
+  k8s, records = [], hasAccess = async() => true, instances = async() => [], markRemoved = null, log = () => {},
+}) {
+  const revoked = [];
+  let checked = 0;
+
+  for (const rec of records || []) {
+    const uid = String(rec?.userId || '').trim();
+
+    if (!uid) {
+      continue;
+    }
+    checked += 1;
+    const allowed = await hasAccess(uid).catch(() => true);
+
+    if (allowed) {
+      continue;
+    }
+    if (rec.state === 'active') {
+      if (typeof markRemoved === 'function') {
+        await markRemoved(uid, { reason: 'access revoked' }).catch(() => null);
+      } else {
+        await accessPeoplePatchRecord(k8s, uid, { state: 'removed', removedAt: new Date().toISOString() }).catch(() => null);
+      }
+    }
+    const res = await accessPeopleRevokeWorkloads({ k8s, userId: uid, instances });
+
+    if (res.scaledDown.length || res.removedBindings.length || rec.state === 'active') {
+      revoked.push(res);
+      log(`revoked ${ uid }: scaled=${ res.scaledDown.join(',') || 'none' } bindings=${ res.removedBindings.join(',') || 'none' }`);
+    }
+  }
+
+  return { checked, revoked };
+}
+
+/** Search Rancher users by query substring (`GET /access/rancher-users?q=`). */
+export function accessPeopleSearchRancherUsers({ users = [], query = '', limit = 25 }) {
+  const q = String(query || '').trim().toLowerCase();
+  const max = Math.max(1, Math.min(100, Number(limit) || 25));
+  const out = [];
+
+  for (const u of users || []) {
+    const id = String(u?.metadata?.name || '');
+
+    if (!id) {
+      continue;
+    }
+    const username = String(u?.username || '');
+    const displayName = String(u?.displayName || u?.name || username || id);
+
+    if (q && ![id, username, displayName].some((f) => f.toLowerCase().includes(q))) {
+      continue;
+    }
+    out.push({
+      id, username, displayName, enabled: u?.enabled !== false,
+    });
+    if (out.length >= max) {
+      break;
+    }
+  }
+
+  return { users: out };
+}
+
+/** Search Rancher groups by query substring (`GET /access/rancher-groups?q=`). */
+export function accessPeopleSearchRancherGroups({ groups = [], query = '', limit = 25 }) {
+  const q = String(query || '').trim().toLowerCase();
+  const max = Math.max(1, Math.min(100, Number(limit) || 25));
+  const out = [];
+
+  for (const g of groups || []) {
+    const id = String(g?.id || g?.metadata?.name || '');
+
+    if (!id) {
+      continue;
+    }
+    const name = String(g?.name || g?.displayName || id);
+    const provider = String(g?.provider || (id.includes('://') ? id.split('://')[0] : 'local'));
+
+    if (q && ![id, name, provider].some((f) => f.toLowerCase().includes(q))) {
+      continue;
+    }
+    out.push({
+      id, name, provider, detail: provider,
+    });
+    if (out.length >= max) {
+      break;
+    }
+  }
+
+  return { groups: out };
+}
+
+/** Self-check answer for `GET /access/check` (available to any authenticated Rancher user). */
+export function accessPeopleCheck({ caller, record = null, groupName = '' }) {
+  const authenticated = Boolean(caller && caller.class !== 'unproven');
+  const admin = caller?.admin === true;
+  const access = authenticated && (admin || caller?.user === true || caller?.class === 'service');
+  const userId = String(caller?.username || record?.userId || '');
+  const owner = String((caller?.names || [])[0] || record?.owner || (userId ? personIdCanonical(userId) : ''));
+
+  return {
+    authenticated,
+    allowed:   access,
+    access,
+    admin,
+    userId,
+    owner,
+    removed:   !access && record?.state === 'removed',
+    groupName: String(groupName || record?.groupName || ''),
+    accessVia: admin ? 'admin' : access ? (record?.state === 'active' ? 'direct' : 'group') : 'none',
+  };
+}

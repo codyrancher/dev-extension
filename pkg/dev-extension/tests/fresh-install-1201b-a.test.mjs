@@ -341,7 +341,7 @@ test('N13: the Workspaces page with none says what a workspace is and how one is
   const page = read('pages/WorkspacesPage.vue');
 
   assert.match(page, /emptySentence\(\) \{\n\s+return FIRST_RUN_EMPTY\.workspaces;/);
-  assert.match(page, /title="No workspaces yet"\n\s+:description="emptySentence"/);
+  assert.match(page, /:title="scope === 'all' \? 'Nobody has a workspace yet' : 'No workspaces yet'"\n\s+:description="scope === 'all' \? '' : emptySentence"/);
   assert.match(page, /Start one from <UiLink\n\s+:to="myWorkLink"\n\s+data-testid="dev-workspaces-empty-my-work"/);
   assert.match(page, /return \{ name: MY_WORK_ROUTE, params: \{ product: DEV_PRODUCT, cluster: BLANK_CLUSTER \} \};/);
   assert.match(read('components/DevList.vue'), /<slot name="empty">\n\s+\{\{ empty \}\}\n\s+<\/slot>/, 'the column keeps "None yet"');

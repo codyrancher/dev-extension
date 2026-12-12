@@ -38,6 +38,7 @@ import { toggleAgentPanel, openAgentPanel } from '../overlay';
 import { followAssistant, assistantView } from '../assistant';
 import { drawerLive } from '../drawer';
 import ClusterSetup from '../components/setup/ClusterSetup.vue';
+import AccessGate from '../components/AccessGate.vue';
 import {
   askState, registerAskHost, ask as askFor, dailyCheck, suseLabShown,
 } from '../connect';
@@ -85,7 +86,7 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, WhatsNewSheet, LiveTourRow, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, AccessGate, LiveMenu, WhatsNewSheet, LiveTourRow, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText
   },
 
   data() {
@@ -599,6 +600,13 @@ export default {
       }
     },
 
+    /** Access gate poll succeeded: lift the gate and re-probe dev-api. */
+    onAccessGranted() {
+      this.install.noAccess = false;
+      this.install.accessRemoved = false;
+      probeDevApiHealth();
+    },
+
     /** Back to Rancher: its home page, which is where its own nav starts. */
     toRancher() {
       window.location.href = '/dashboard/home';
@@ -880,80 +888,31 @@ export default {
       fill
       align="center"
     >
-      <!-- Someone with no road to Workbench (design review R4-M1): the one way out, said once; on a phone at the foot. -->
+      <!-- Signed-in Rancher user without Workbench access or whose access was removed (design.md §6.5, F1.1, F1.3). -->
       <Box
-        v-if="gate === 'no-access'"
-        fill
-        center
+        v-if="gate === 'no-access' || gate === 'access-removed'"
         pad="6"
         max-width="640px"
       >
-        <UiEmptyState
-          icon="icon-lock"
-          title="You can't open Workbench"
-          :description="noAccessWords.description"
-          fill
-          data-testid="dev-no-access"
-        >
-          <template #actions>
-            <UiSplitButton
-              variant="primary"
-              :options="[{ id: 'back', label: 'Back to Rancher' }]"
-              label="Back to Rancher"
-              testid="dev-no-access-back"
-              @pick="toRancher"
-            >
-              Back to Rancher
-            </UiSplitButton>
-          </template>
-        </UiEmptyState>
-      </Box>
-      <!-- Not an administrator, with a record (decision 17, design review §12): the drawer is theirs, the pages are not yet. -->
-      <Box
-        v-else-if="gate === 'drawer'"
-        fill
-        center
-        pad="6"
-        max-width="640px"
-      >
-        <UiEmptyState
-          icon="icon-terminal"
-          :title="drawerWords.title"
-          :description="narrow ? drawerWords.phoneDescription : drawerWords.description"
-          fill
-          data-testid="dev-drawer-only"
-        >
-          <template #actions>
-            <UiSplitButton
-              variant="primary"
-              :block="narrow"
-              :more-sheet="narrow"
-              :options="[{ id: 'open', label: narrow ? drawerWords.phoneFace : drawerWords.face }]"
-              value="open"
-              :menu="[{ id: 'back', label: drawerWords.back }]"
-              :label="narrow ? drawerWords.phoneFace : drawerWords.face"
-              testid="dev-drawer-only-open"
-              @pick="drawerPick"
-              @more="drawerSheet = true"
-            >
-              {{ narrow ? drawerWords.phoneFace : drawerWords.face }}
-            </UiSplitButton>
-          </template>
-        </UiEmptyState>
-        <!-- A phone's caret is an action sheet (design review §12). -->
-        <UiActionSheet
-          v-if="narrow && drawerSheet"
-          :title="drawerWords.phoneFace"
-          :items="[{ id: 'back', label: drawerWords.back }]"
-          @pick="drawerPick"
-          @close="drawerSheet = false"
+        <AccessGate
+          :removed="gate === 'access-removed' || Boolean(install.accessRemoved)"
+          :group-name="install.accessGroup || ''"
+          :no-poll="Boolean(setupPreview)"
+          @granted="onAccessGranted"
         />
       </Box>
       <!-- Not an administrator, before dev-api has said whether they may open Workbench: the pages are not drawn on a guess. -->
-      <UiLoading
+      <Box
         v-else-if="gate === 'checking'"
-        data-testid="dev-gate-checking"
-      />
+        pad="6"
+        max-width="640px"
+      >
+        <AccessGate
+          checking
+          no-poll
+          data-testid="dev-gate-checking"
+        />
+      </Box>
       <Box
         v-else
         pad="6"

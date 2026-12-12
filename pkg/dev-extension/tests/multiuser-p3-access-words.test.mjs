@@ -28,14 +28,13 @@ test('the no-access state asks for access, and the page reads the panel\'s words
   assert.deepEqual(meRecordPanelCopy({ state: 'no-access' }), { tone: 'info', line: 'You can\'t open Workbench', fix: ASK });
 
   const shell = read('pages/DevShell.vue');
-  const state = shell.slice(shell.indexOf('v-if="gate === \'no-access\'"'), shell.indexOf('</Box>', shell.indexOf('v-if="gate === \'no-access\'"')));
+  const accessGate = read('components/AccessGate.vue');
+  const state = shell.slice(shell.indexOf('v-if="gate === \'no-access\' || gate === \'access-removed\'"'), shell.indexOf('</Box>', shell.indexOf('v-if="gate === \'no-access\' || gate === \'access-removed\'"')));
 
-  assert.match(shell, /^import \{ ME_RECORD_NO_ACCESS(, ME_RECORD_DRAWER_ONLY)? \} from '\.\.\/me-record\.mjs';$/m);
-  assert.match(shell, /^\s+noAccessWords:\s+ME_RECORD_NO_ACCESS,$/m);
-  assert.match(state, /\n\s+:description="noAccessWords\.description"\n/);
-  assert.doesNotMatch(state, /\sdescription="/, 'no words of its own');
-  assert.match(state, /title="You can't open Workbench"/);
-  assert.match(state, /label="Back to Rancher"/);
+  assert.match(state, /<AccessGate/);
+  assert.match(accessGate, /You don\\'t have access to Workbench yet/);
+  assert.match(accessGate, /An administrator of this Rancher turns Workbench on for each person/);
+  assert.match(accessGate, /Back to Rancher/);
 });
 
 test('the administrator\'s setup step says who can use Workbench', () => {

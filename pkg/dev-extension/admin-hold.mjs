@@ -18,7 +18,7 @@
  * own objects. `{x}` is one segment. tests/mu-p3-user-routes.mjs marks exactly these `own` (held equal by the test).
  */
 export const PERSON_ROUTES = [
-  'GET /', 'GET /me', 'GET /me/agent', 'POST /me/agent/{x}', 'PUT /me/agent-credential', 'GET /me/usage',
+  'GET /', 'GET /access/check', 'GET /me', 'GET /me/agent', 'POST /me/agent/{x}', 'PUT /me/agent-credential', 'GET /me/usage',
   'GET /me/browser', 'POST /me/browser/start', 'GET /me/ranchers/ec2', 'GET /settings', 'GET /vpn',
   'GET /tools', 'GET /defaults/layout',
   'GET /browser/contexts', 'DELETE /browser/tabs/{x}',

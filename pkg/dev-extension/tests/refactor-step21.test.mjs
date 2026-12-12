@@ -271,6 +271,7 @@ function serverRig(root, rancher, { installations = [], holders = [] } = {}) {
     wsDeletingMark:     (name, fields) => calls.push(`MARK ${ name } ${ fields.step || fields.error || '' }`),
     wsListMoved:        () => {},
     wsTeardownKick:     (name) => kicked.push(name),
+    treeVolumesDelete:  async() => {},
     k8s:                async(p, init = {}) => {
       const method = init.method || 'GET';
 

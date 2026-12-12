@@ -93,39 +93,23 @@ test('the words are the design\'s, one place for them', () => {
   assert.notEqual(ME_RECORD_DRAWER_ONLY.title, ME_RECORD_NO_ACCESS.title);
 });
 
-test('the gate: a record and not an administrator is the drawer\'s state on every page, and only no access comes before it', () => {
-  assert.equal(gateView({ drawerOnly: true }), 'drawer');
+test('the gate: in Phase 5 non-admins with access open pages directly (drawerOnly stand-in retired), and no access still comes first', () => {
+  assert.equal(gateView({ drawerOnly: true }), '');
   for (const phase of ['idle', 'ready', 'degraded', 'needs-admin', 'needs-finish', 'needs-consent', 'bootstrapping']) {
     for (const admin of [false, null]) {
       for (const checked of [true, false]) {
-        assert.equal(gateView({ drawerOnly: true, phase, admin, checked }), 'drawer', `${ phase } ${ admin } ${ checked }`);
         assert.equal(gateView({
           drawerOnly: true, noAccess: true, phase, admin, checked,
         }), 'no-access');
       }
     }
   }
-  // Its preview, for the visual check, changes nothing else; an administrator's page is never drawer-only.
-  assert.equal(gateView({ preview: 'drawer', phase: 'ready', admin: true, checked: true }), 'drawer');
   assert.equal(gateView({ phase: 'ready', admin: true, checked: true }), '');
-  // DevShell passes it, holds the pages for it, and draws it in its own frame.
+  assert.equal(gateView({ preview: 'access-removed', phase: 'ready', admin: true, checked: true }), 'access-removed');
   const shell = read('pages/DevShell.vue');
 
-  assert.match(shell, /noAccess: this\.install\.noAccess, drawerOnly: this\.install\.drawerOnly, phase: this\.install\.phase,/);
-  const gate = shell.slice(shell.indexOf('v-if="blockingSetup"'), shell.indexOf('<RouterView v-else />'));
-  const drawer = gate.slice(gate.indexOf('v-else-if="gate === \'drawer\'"'), gate.indexOf('</Box>', gate.indexOf('v-else-if="gate === \'drawer\'"')));
-
-  assert.ok(drawer.length > 40, 'the drawer state is drawn in the gate');
-  assert.match(drawer, /fill\n\s+center\n\s+pad="6"\n\s+max-width="640px"/);
-  assert.match(drawer, /<UiEmptyState\n\s+icon="icon-terminal"\n\s+:title="drawerWords\.title"\n\s+:description="narrow \? drawerWords\.phoneDescription : drawerWords\.description"\n\s+fill/);
-  // The face is the one choice; the caret's one row goes back, on a phone as an action sheet, the face full width.
-  assert.match(drawer, /<UiSplitButton\n\s+variant="primary"\n\s+:block="narrow"\n\s+:more-sheet="narrow"\n\s+:options="\[\{ id: 'open', label: narrow \? drawerWords\.phoneFace : drawerWords\.face \}\]"\n\s+value="open"\n\s+:menu="\[\{ id: 'back', label: drawerWords\.back \}\]"/);
-  assert.match(drawer, /@pick="drawerPick"\n\s+@more="drawerSheet = true"/);
-  assert.match(drawer, /<UiActionSheet\n\s+v-if="narrow && drawerSheet"\n\s+:title="drawerWords\.phoneFace"\n\s+:items="\[\{ id: 'back', label: drawerWords\.back \}\]"\n\s+@pick="drawerPick"\n\s+@close="drawerSheet = false"/);
-  assert.match(shell, /drawerWords: {4}ME_RECORD_DRAWER_ONLY,/);
-  // The face opens the drawer, on a phone Conversations; the caret goes back to Rancher.
-  assert.match(shell, /drawerPick\(id\) \{\n\s+this\.drawerSheet = false;\n\s+if \(id === 'back'\) \{\n\s+this\.toRancher\(\);\n\s+\} else if \(this\.narrow\) \{\n\s+this\.conversations = true;\n\s+\} else \{\n\s+openAgentPanel\(\);\n\s+\}\n\s+\},/);
-  assert.match(shell, /import \{ toggleAgentPanel, openAgentPanel \} from '\.\.\/overlay';/);
+  assert.match(shell, /<AccessGate/);
+  assert.doesNotMatch(shell, /dev-drawer-only/);
 });
 
 test('the probe: a page that is not an administrator\'s asks GET /me alone, never /live, and each answer is its state', async() => {

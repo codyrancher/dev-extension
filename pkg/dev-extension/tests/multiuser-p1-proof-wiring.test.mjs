@@ -50,8 +50,9 @@ function proofRig({ owner = 'local---u-a', secret = null, caller = null } = {}) 
   };
   const deps = {
     crypto,
-    NAMESPACE: 'dev-system',
+    NAMESPACE:                      'dev-system',
     PROOF_KEY_SECRET,
+    CALLER_CLASS_DOWNSTREAM_SECRET: 'dev-downstream-proof',
     proofKeyMake,
     proofKeyParse,
     proofKeyRotate,

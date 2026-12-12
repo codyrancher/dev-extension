@@ -207,8 +207,20 @@ export async function deepenReviewVia(name: string): Promise<string> {
  * Start or stop a workspace's pod. `manual` marks a start as a person's Restart, which dev-api then never restarts on
  * its own (workspace-start.mjs startVerdict's record); a dev-api from before that ignores the field.
  */
-export async function setWorkspaceRunningVia(name: string, running: boolean, { manual = false }: { manual?: boolean } = {}): Promise<void> {
-  await call(`/workspaces/${ encodeURIComponent(name) }/running`, { method: 'POST', body: JSON.stringify(manual ? { running, manual: true } : { running }) });
+export async function setWorkspaceRunningVia(name: string, running: boolean, { manual = false, reason = '' }: { manual?: boolean; reason?: string } = {}): Promise<void> {
+  const payload: Record<string, Json> = { running };
+
+  if (manual) {
+    payload.manual = true;
+  }
+  if (reason) {
+    payload.reason = reason;
+  }
+  await call(`/workspaces/${ encodeURIComponent(name) }/running`, {
+    method:  'POST',
+    headers: reason ? { 'x-dev-admin-reason': reason } : undefined,
+    body:    JSON.stringify(payload),
+  });
 }
 
 /** dev-api's reading of a start (GET /workspaces/<name>/start; workspace-start.mjs startVerdict, with its record). */
@@ -258,8 +270,13 @@ export async function setWorkspaceRoleVia(name: string, role: string): Promise<v
 }
 
 /** Remove a workspace: everything it holds, and with `tree` its tree on the node (artifacts kept). */
-export async function deleteWorkspaceVia(name: string, tree = true): Promise<Json> {
-  return call(`/workspaces/${ encodeURIComponent(name) }${ tree ? '?tree=1' : '' }`, { method: 'DELETE', timeoutMs: 300_000 });
+export async function deleteWorkspaceVia(name: string, tree = true, reason = ''): Promise<Json> {
+  return call(`/workspaces/${ encodeURIComponent(name) }${ tree ? '?tree=1' : '' }`, {
+    method:    'DELETE',
+    timeoutMs: 300_000,
+    headers:   reason ? { 'x-dev-admin-reason': reason } : undefined,
+    ...(reason ? { body: JSON.stringify({ reason }) } : {}),
+  });
 }
 
 /** This page's name for itself when it claims a token's mint, so dev-api can tell one tab from another. */

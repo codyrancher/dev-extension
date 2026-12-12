@@ -375,7 +375,7 @@ test('agents-api\'s policy per person\'s namespace: dev-api alone on 8111, and t
   assert.equal(networkPoliciesProbe(adopted).namespace, 'dev-agents');
   assert.deepEqual(want().objects.find((o) => o.key === 'policy').body, networkPoliciesAgentsApi('dev-u-u-b'));
   // The wiring writes one for every active record's namespace, Finish applied or not, and stops on an unread list.
-  assert.match(server, /personNamespaces: await networkPolicyPersonNamespaces\(\),/);
+  assert.match(server, /personNamespaces:\s+await networkPolicyPersonNamespaces\(\),/);
 });
 
 test('the exec Role and binding a person\'s pod gets in each workspace namespace it owns (wired in P3.8)', () => {

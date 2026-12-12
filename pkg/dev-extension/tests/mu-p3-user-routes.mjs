@@ -802,6 +802,55 @@ export const MU_P3_USER_ROUTES = [
     call: 'GET /workspaces/status', now: 'p', where: 'the sidebar, Workspaces and a workspace; every page: the event socket', decision: 'admin',
     from: ['api.ts:readWorkspaceStatusDoc', 'components/WorkspaceRail.vue:mounted (hub)', 'events.ts:AGGREGATED_READS (hub)', 'workspace-status.ts:serverStatuses (hub)'],
   },
+  // Phase 5: Access gate & Settings -> People (P5.3, P5.4).
+  {
+    call: 'GET /access/check', now: 'p:gate', where: 'every page: Access gate', decision: 'own',
+    from: ['api.ts:checkAccess'],
+  },
+  {
+    call: 'GET /people', now: 'a', where: 'Settings -> People', decision: 'admin',
+    from: ['api.ts:listPeople'],
+  },
+  {
+    call: 'POST /people', now: 'a', where: 'Settings -> People', decision: 'admin',
+    from: ['api.ts:givePersonAccess'],
+  },
+  {
+    call: 'DELETE /people/{x}', now: 'a', where: 'Settings -> People', decision: 'admin',
+    from: ['api.ts:removePersonAccess'],
+  },
+  {
+    call: 'DELETE /people/{x}/data', now: 'a', where: 'Settings -> People', decision: 'admin',
+    from: ['api.ts:removePersonData'],
+  },
+  {
+    call: 'DELETE /people/{x}/old-copies/{x}', now: 'a', where: 'Settings -> People', decision: 'admin',
+    from: ['api.ts:removeOldCopy'],
+  },
+  {
+    call: 'POST /people/{x}/restore', now: 'a', where: 'Settings -> People', decision: 'admin',
+    from: ['api.ts:restorePersonAccess'],
+  },
+  {
+    call: 'POST /people/{x}/stop-agent', now: 'a', where: 'Settings -> People', decision: 'admin',
+    from: ['api.ts:stopPersonAgent'],
+  },
+  {
+    call: 'DELETE /people/group', now: 'a', where: 'Settings -> People', decision: 'admin',
+    from: ['api.ts:clearAccessGroup'],
+  },
+  {
+    call: 'PUT /people/group', now: 'a', where: 'Settings -> People', decision: 'admin',
+    from: ['api.ts:setAccessGroup'],
+  },
+  {
+    call: 'GET /people/groups', now: 'a', where: 'Settings -> People', decision: 'admin',
+    from: ['api.ts:searchRancherGroups'],
+  },
+  {
+    call: 'GET /people/search', now: 'a', where: 'Settings -> People', decision: 'admin',
+    from: ['api.ts:searchRancherUsers'],
+  },
 ];
 
 /**
@@ -903,6 +952,10 @@ export const MU_P3_ADMIN_SURFACES = [
   'finish-update.ts',
   // P4.8: FileExplorer.vue checks `this.install.admin === false` before calling GET /system/fs.
   'components/FileExplorer.vue:read',
+  // P5.3: People & access helpers in api.ts are only called from Settings -> People (rendered only for administrators).
+  'api.ts:listPeople', 'api.ts:searchRancherUsers', 'api.ts:searchRancherGroups', 'api.ts:givePersonAccess',
+  'api.ts:removePersonAccess', 'api.ts:restorePersonAccess', 'api.ts:stopPersonAgent', 'api.ts:removePersonData',
+  'api.ts:removeOldCopy', 'api.ts:setAccessGroup', 'api.ts:clearAccessGroup',
   ...MU_P3_HELD_AT_REQUEST,
 ];
 

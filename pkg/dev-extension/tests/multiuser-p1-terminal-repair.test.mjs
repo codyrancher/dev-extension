@@ -130,7 +130,9 @@ async function finishing(seedFiles, heldFiles) {
   const deps = {
     k8s: async(url, init) => {
       if (init?.method) {
-        writes.push([init.method, url, Object.keys(JSON.parse(init.body).data || {}).sort()]);
+        if (url.includes('dev-terminal')) {
+          writes.push([init.method, url, Object.keys(JSON.parse(init.body).data || {}).sort()]);
+        }
 
         return {};
       }
@@ -151,7 +153,11 @@ async function finishing(seedFiles, heldFiles) {
     AGENT_SEED_MAP:    server.match(/^const AGENT_SEED_MAP = '([a-z-]+)';$/m)[1],
     WS_TERMINAL_MAP:   'dev-terminal',
     WS_TERMINAL_FILES,
-    TITLE_ANNOTATION:  'dev.rancher.io/title',
+    TITLE_ANNOTATION:                 'dev.rancher.io/title',
+    INSTANCES:                        '/apis/appsplus.io/v1alpha1/appinstances',
+    treeVolumesNamespacePatch:        () => ({ metadata: {} }),
+    personProjectIsExcludedNamespace: () => true,
+    treeVolumesEnsure:                async() => {},
   };
   const names = Object.keys(deps);
   const finish = new Function(...names, `${ code }\nreturn wsFinishNamespace;`)(...names.map((n) => deps[n]));

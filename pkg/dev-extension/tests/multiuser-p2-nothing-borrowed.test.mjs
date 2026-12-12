@@ -26,6 +26,7 @@ import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
 import {
   routeGuardFor, routeGuardFind, routeGuardParse, routeGuardRule, ROUTE_GUARD_UNFINISHED,
 } from '../dev-api/route-guard.mjs';
+import { accessPeopleCheck } from '../dev-api/access-people.mjs';
 import { personIdOf, personIdCanonical } from '../person-id.mjs';
 import { extPersonStoresFor } from '../ext-api/person-store.mjs';
 import { extHttpHandler } from '../ext-api/ext-http.mjs';
@@ -525,8 +526,9 @@ function finishing(state) {
     meUsers:       { get: async() => ({ items: [] }) },
     migrations:    { get: async() => null },
     personOf:      async(req) => people.forCaller(req.caller),
-    routeGuard:    { caller: async(req) => req.caller },
-    personMade:    async(person) => made.push(person.owner) && { ...person, record: true },
+    routeGuard:        { caller: async(req) => req.caller },
+    accessPeopleCheck,
+    personMade:        async(person) => made.push(person.owner) && { ...person, record: true },
     systemHealthUnfinished,
     personPodNamespace,
     PERSON_POD_NAME,
@@ -573,7 +575,7 @@ test('before Finish every person route answers the gate\'s 409, in both forms, t
   // Since phase 3 (P3.3) a person's own pod is placed with its user id, and is its record's; the adopted pod's has none.
   assert.match(server, /agentPerson: {4}\(placement\) => people\.agent\(String\(placement\?\.userId \|\| ''\)\),/);
   assert.match(server, /finish: {9}personFinish,/);
-  const personal = ROUTES.filter((e) => routeGuardParse(e.cls)?.kind === 'p');
+  const personal = ROUTES.filter((e) => routeGuardParse(e.cls)?.kind === 'p' && !routeGuardParse(e.cls)?.gate);
   const admin = ROUTES.filter((e) => routeGuardParse(e.cls)?.kind === 'a');
 
   assert.ok(personal.length > 150 && admin.length > 30, `${ personal.length } person routes, ${ admin.length } an administrator's`);

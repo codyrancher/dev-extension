@@ -179,7 +179,7 @@ export function uiAggDevApiClient({
    * top of this file for which failure is which). Never rejects.
    */
   async function write(identity, {
-    method, path, type = '', from, limit = UI_AGG_DEV_API_BODY_LIMIT, waitMs = UI_AGG_DEV_API_WRITE_MS,
+    method, path, type = '', reason = '', from, limit = UI_AGG_DEV_API_BODY_LIMIT, waitMs = UI_AGG_DEV_API_WRITE_MS,
   }) {
     const fail = (status, reason, why) => {
       counts.failed += 1;
@@ -207,7 +207,7 @@ export function uiAggDevApiClient({
         agent:   false,
         timeout: waitMs,
         headers: {
-          accept: 'application/json', authorization: `Bearer ${ bearer }`, [UI_AGG_CALLER_HEADER]: uiAggCallerHeader(identity), ...(type ? { 'content-type': type } : {}),
+          accept: 'application/json', authorization: `Bearer ${ bearer }`, [UI_AGG_CALLER_HEADER]: uiAggCallerHeader(identity), ...(type ? { 'content-type': type } : {}), ...(reason ? { 'x-dev-admin-reason': reason } : {}),
         },
       }, (response) => {
         const chunks = [];

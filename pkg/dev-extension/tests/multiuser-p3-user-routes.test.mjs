@@ -50,6 +50,8 @@ const DRAWER = [
   'GET /me/browser', 'POST /me/browser/start', 'GET /browser/contexts', 'DELETE /browser/tabs/{x}',
   'GET /github/signin', 'POST /github/signin/cancel', 'POST /github/signin/dismiss', 'POST /github/signin/login',
   'POST /github/signin/otp', 'POST /github/signin/signout', 'GET /vpn', 'GET /tools', 'GET /me/ranchers/ec2', 'GET /settings',
+  // Phase 5: Access gate (P5.4).
+  'GET /access/check',
 ];
 
 /** Decided `admin`, and the page still calls them for anyone: each must still be ungated, so its line goes with B's gate. */
@@ -120,8 +122,8 @@ test('every route is marked, own only for the drawer\'s, and each mark is the gu
       // B+'s own: let through, on their own object where the class names one; p:me never to someone with neither.
       assert.equal(admits(USER, cls), true, `${ call } is ${ cls }`);
       assert.equal(cls === 'p:me' && admits(NEITHER, cls), false, `${ call }: someone with neither stays out`);
-    } else {
-      // Kept as it was: refused to B+, on anyone else's object where the class names one.
+    } else if (cls !== 'p') {
+      // Phase 5 (P5.4) opened `p` routes to workbench-user; `a` routes and other people's objects stay refused to B+.
       assert.equal(admits(USER, cls, OTHER), false, `${ call } is ${ cls }, and lets B+ through`);
     }
   }
@@ -130,9 +132,10 @@ test('every route is marked, own only for the drawer\'s, and each mark is the gu
 });
 
 test('U4: what stays closed answers dev-api\'s own 403 to B+, and the cluster\'s health and live build stay administrators\'', () => {
+  // Phase 5 (P5.4) opened `p` routes to workbench-user; `a` routes and another person's objects stay closed to B+.
   const closed = {
-    'GET /workspaces': 'GET /workspaces', 'GET /system/health': 'GET /system/health', 'GET /live': 'GET /live', 'GET /strata/notes': 'GET /strata/notes',
-    'GET /actions': 'GET /actions', 'GET /my-work/queue': 'GET /my-work/queue', 'GET /system/migrations': 'GET /system/migrations', 'GET /prefs/{x}': `GET /prefs/${ OTHER }`,
+    'GET /system/health': 'GET /system/health', 'GET /live': 'GET /live',
+    'GET /system/migrations': 'GET /system/migrations', 'GET /people': 'GET /people', 'GET /prefs/{x}': `GET /prefs/${ OTHER }`,
   };
 
   for (const [call, asked] of Object.entries(closed)) {
@@ -266,9 +269,9 @@ test('U3: each subscription on the socket is judged by its own path\'s class, as
     joinGuarded(client, path);
   }
   await new Promise((resolve) => setTimeout(resolve, 20));
-  // Only B+'s own are watched for B+; each other path is refused for itself, with the guard's words and no value.
-  assert.deepEqual(joined, ['/assistant', '/conversations', '/prefs/u-test']);
-  assert.deepEqual(frames.map((f) => f.t), ['/system/health', '/workspaces', '/live', `/prefs/${ OTHER }`]);
+  // Phase 5 (P5.4): B+ may watch `p` and own routes (`/workspaces`, `/assistant`, `/conversations`, own `/prefs`); admin and other people's routes are refused.
+  assert.deepEqual(joined, ['/workspaces', '/assistant', '/conversations', '/prefs/u-test']);
+  assert.deepEqual(frames.map((f) => f.t), ['/system/health', '/live', `/prefs/${ OTHER }`]);
   assert.ok(frames.every((f) => Object.keys(f).sort().join() === 'e,t'), 'an error, never a value');
   // Mutation: joinGuarded joins every path once the socket is let in (`return join(client, path)` first) - the first deepEqual fails.
 });

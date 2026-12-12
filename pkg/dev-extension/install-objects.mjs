@@ -41,11 +41,12 @@ export function installCreates() {
   return [
     {
       id:      'agent',
-      title:   'An agent pod with full control of this cluster',
-      text:    'Where coding agents run. It is privileged and bound to cluster-admin, so anyone who can open a shell in it can do anything on this cluster.',
+      title:   'An agent pod for each person, while they use it',
+      text:    'Where each person\'s coding agents run, with that person\'s own access. Each person also gets a Rancher project named Workbench: <their name>. An administrator\'s agent pod also has full control of this cluster, so anyone who can open a shell in it can do anything here.',
       objects: [
         obj('Namespace', INSTALL_AGENT_NS), obj('Deployment', 'agent', INSTALL_AGENT_NS), obj('ServiceAccount', 'agent', INSTALL_AGENT_NS), obj('ConfigMap', 'agent', INSTALL_AGENT_NS),
         obj('Service', 'agents-api', INSTALL_AGENT_NS), obj('ClusterRoleBinding', 'dev-agents-cluster-admin'),
+        obj('Namespace', 'dev-u-<each person>'), obj('Deployment', 'agent', 'dev-u-<each person>'),
       ],
     },
     {

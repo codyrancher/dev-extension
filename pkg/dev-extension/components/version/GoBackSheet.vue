@@ -8,7 +8,9 @@ import {
   Row, Stack, UiModal, UiRadioGroup, UiSplitButton, UiStatusLine, UiText,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
-import { goBackAgentsLines, goBackAgentsStops, GO_BACK_AGENTS_NAMED } from '../../go-back-agents.mjs';
+import {
+  goBackAgentsLines, goBackAgentsStops, goBackAccessLine, GO_BACK_AGENTS_NAMED,
+} from '../../go-back-agents.mjs';
 
 /** "Cam Ruiz's", "Cam Ruiz's and Dana Shah's", "A's, B's, C's and 2 others'". */
 function browserOwnerNames(names) {
@@ -41,6 +43,10 @@ export default {
     pods: { type: Array, default: null },
     /** Non-adopted browser pods (`dev-u-<id>/browser`) that may stop when going back before Phase 4 R1. */
     browserPods: { type: Array, default: null },
+    /** Active people (`[{ name, admin, access, state }]`) to warn when going back before Phase 5 R1. */
+    people: { type: Array, default: null },
+    /** The Phase 5 R1 version boundary; targets older than this lose non-admin access. */
+    phase5Version: { type: String, default: '' },
     /** The viewer's user id, and whether they are the adopted person (GET /me's `adopted`, null unknown). */
     me: { type: String, default: '' },
     adopted: { type: Boolean, default: null },
@@ -119,6 +125,10 @@ export default {
       return lines;
     },
 
+    accessLine() {
+      return goBackAccessLine({ target: this.choice.version, people: this.people, phase5Version: this.phase5Version });
+    },
+
     options() {
       return this.choices.map((c) => ({ value: c.version, label: `${ c.version }${ c.ran ? ` · ${ c.ran }` : '' }` }));
     },
@@ -177,6 +187,20 @@ export default {
             #fix
           >
             {{ line.fix }}
+          </template>
+        </UiStatusLine>
+        <UiStatusLine
+          v-if="accessLine"
+          :state="accessLine.state"
+          :spoken="''"
+          data-testid="go-back-access"
+        >
+          {{ accessLine.text }}
+          <template
+            v-if="accessLine.fix"
+            #fix
+          >
+            {{ accessLine.fix }}
           </template>
         </UiStatusLine>
       </Stack>

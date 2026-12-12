@@ -72,6 +72,8 @@ function me({
     migrations:    { get: async() => ({ body: { setup: adoptSetup } }) },
     people:        { adopted: async() => adopted, agent: async() => agent },
     ROUTE_GUARD_UNFINISHED,
+    routeGuard:        { caller: async() => null },
+    accessPeopleCheck: () => ({}),
     personPodNamespace,
     PERSON_POD_NAME,
     agentPlacesAdopted,

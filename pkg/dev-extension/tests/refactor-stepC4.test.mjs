@@ -429,6 +429,10 @@ const PAGE_DEV_API_WRITES = [
   // Since multi-user phase 3 the caller's own agent: its start and restart (P3.2, the page's start states in P3.11) and
   // its Rancher token (P3.5, credential.ts).
   ['POST', '/me/agent/start'], ['POST', '/me/agent/restart'], ['PUT', '/me/agent-credential'],
+  // Multi-user phase 5: People & access API (P5.3).
+  ['POST', '/people'], ['DELETE', '/people/u-abc'], ['POST', '/people/u-abc/restore'],
+  ['POST', '/people/u-abc/stop-agent'], ['DELETE', '/people/u-abc/data'], ['DELETE', '/people/u-abc/old-copies/secrets'],
+  ['PUT', '/people/group'], ['DELETE', '/people/group'],
 ];
 
 /**
@@ -446,6 +450,8 @@ const OUTSIDE_DEV_API_WRITES = [
   ['POST', '/system/migrations/grants/plan'], ['POST', '/system/migrations/grants/apply'], ['POST', '/system/migrations/grants/restore'],
   ['DELETE', '/conversations/agent-3/queue'], ['POST', '/browser/contexts/lte-pr-1'], ['POST', '/browser/contexts/lte-pr-1/reviewer-2'],
   ['POST', '/workspaces/lte-c4/address-feedback'],
+  // Multi-user phase 5: /access/* aliases for People & access API.
+  ['POST', '/access/users'], ['DELETE', '/access/users/u-abc'], ['POST', '/access/groups'], ['DELETE', '/access/groups/g-1'],
 ];
 
 /** dev-api's routes, as server.mjs declares them: the table, and the imperative routes before it (as tests/openapi.test.mjs reads them). */
@@ -1185,7 +1191,7 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
   // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);
   // C4b added an automation's save and removal, step 11 a token's claim and a workspace page's presence,
   // step 14 a review's submit; the Focus page's removal took its document's PUT out; Edit actions' Save (2026-12-01).
-  assert.equal(PAGE_DEV_API_WRITES.length, 107, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, onboarding P3's sign-out of the shared browser and credential check, the action buttons' document, and multi-user P2.13's eight writes under /me/, four by an automation's owner, and Finish's three, and phase 3's own agent's start, restart and token, and the Review tab's deepening under a setup proof");
+  assert.equal(PAGE_DEV_API_WRITES.length, 115, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, onboarding P3's sign-out of the shared browser and credential check, the action buttons' document, and multi-user P2.13's eight writes under /me/, four by an automation's owner, and Finish's three, and phase 3's own agent's start, restart and token, and the Review tab's deepening under a setup proof, and phase 5's eight People & access writes");
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────

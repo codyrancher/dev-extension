@@ -85,6 +85,8 @@ export const UI_AGG_DEV_API_WRITES = [
   'POST|DELETE /tools/:w/:a', 'POST /tools/:w/:a/renew', 'POST /vpn/(login|logout|dismiss)', 'POST /github/signin/(dismiss|login|otp|cancel|signout)', 'POST /connections/check', 'DELETE /browser/(contexts|tabs)/:id(/:id)?', 'PUT|DELETE /(rancher-master|defaults/layout)',
   'PUT /((me/)?skills|tours)/:a', 'POST /(me/)?skills/:a/reset', 'PUT|DELETE /(me/)?(prompts/:id|actions)', 'PATCH /(prefs/:o|me/secrets|settings)',
   'POST /me/(agent/(start|restart)|browser/start)', 'PUT /me/(agent-credential|ranchers/ec2)',
+  'POST /access/(users|groups)', 'DELETE /access/(users|groups)/:id',
+  'POST /people', 'DELETE /people/:id', 'POST /people/:id/(restore|stop-agent)', 'DELETE /people/:id/(data|old-copies/:a)', 'PUT|DELETE /people/group',
   'POST /strata/(notes|labels|backup)', 'PUT|DELETE /strata/(notes|labels)/:id', 'POST /strata/notes/:id/(restore|labels|line-labels|images)', 'DELETE /strata/notes/:id/labels/:id', 'DELETE /strata/(line-labels|images)/:id',
 ].map((entry) => {
   const [methods, route] = entry.split(' ');
@@ -137,9 +139,9 @@ export function uiAggDevApiRefusal({ method, target, devApi }) {
  * the URL's query as it came (with its `?`), `from` the request, `devApi` dev-api.mjs's client.
  */
 export function uiAggDevApiWrite({
-  method, target, search = '', type, from, identity, devApi,
+  method, target, search = '', type, reason = '', from, identity, devApi,
 }) {
   return uiAggDevApiRefusal({ method, target, devApi }) || devApi.write(identity, {
-    method, path: `${ target.path }${ search }`, type, from,
+    method, path: `${ target.path }${ search }`, type, reason, from,
   });
 }

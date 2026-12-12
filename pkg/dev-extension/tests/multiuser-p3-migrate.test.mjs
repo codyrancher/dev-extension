@@ -348,8 +348,8 @@ test('Undo walks agent-credential then agent-login and nothing else; GET /system
   assert.deepEqual(left.filter((m) => !m.applied).map((m) => m.name), ['agent-login', 'agent-credential'], 'person-adopt and the rest stay applied');
   // With phase 3's left alone, the sheet takes phase 3's form.
   assert.equal(finishUpdateFormFrom(left, {}), 'agent');
-  assert.match(server, /\['GET', \/\^\\\/system\\\/migrations\$\/, async\(\) => \(\{ migrations: migrateP4Phased\(await migrations\.list\(\), MIGRATE_P2_REGISTRY, MIGRATE_P3_REGISTRY\),/);
-  assert.match(server, /extra: \[\.\.\.MIGRATE_P2_REGISTRY, \.\.\.MIGRATE_P3_REGISTRY, \.\.\.MIGRATE_P4_REGISTRY\],/);
+  assert.match(server, /\['GET', \/\^\\\/system\\\/migrations\$\/, async\(\) => \(\{ migrations: migrateP5Phased\(await migrations\.list\(\), MIGRATE_P2_REGISTRY, MIGRATE_P3_REGISTRY, MIGRATE_P4_REGISTRY\),/);
+  assert.match(server, /extra: \[\.\.\.MIGRATE_P2_REGISTRY, \.\.\.MIGRATE_P3_REGISTRY, \.\.\.MIGRATE_P4_REGISTRY, \.\.\.MIGRATE_P5_REGISTRY\],/);
   assert.match(server, /const migrationsP3 = \[\n {2}\{ \.\.\.MIGRATE_P3_LOGIN, deps: [^\n]*\n {2}\{ \.\.\.MIGRATE_P3_CREDENTIAL, deps: /);
 });
 

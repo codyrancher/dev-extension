@@ -355,7 +355,8 @@ for (const [name, why] of [
     assert.ok(result.calls.some((c) => c.kind === 'dev-api' && c.route === '/me' && c.status === 200), `${ name }: GET /me`);
     assert.equal(result.install.admin, false);
     assert.equal(result.install.drawerOnly, true);
-    assert.match(result.text, DRAWER_ONLY);
+    // Phase 5 opens Workbench pages to non-admins with access (no drawer-only stand-in).
+    assert.doesNotMatch(result.text, DRAWER_ONLY);
     if (name === 'desktopTerminal') {
       assert.ok(result.calls.some((c) => c.kind === 'dev-api' && c.via === 'socket' && c.route === '/conversations/agent-1/terminal'), 'Terminal attached via /me/agent');
       assert.ok(!result.calls.some((c) => String(c.where || '').includes('/v1/pods/dev-agents')), 'never listed dev-agents');

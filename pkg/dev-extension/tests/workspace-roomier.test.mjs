@@ -106,14 +106,15 @@ test('one findings section, the pull request view\'s walk: the rail draws none s
 
 test('the stage\'s actions are one split button at the right end of the row, the links on the left', () => {
   const rail = read('components/WorkspaceRail.vue');
-  const row = rail.slice(rail.indexOf('data-testid="dev-stage-row"'), rail.indexOf('</component>', rail.indexOf('data-testid="dev-stage-row"')));
+  const row = rail.slice(rail.indexOf('data-testid="dev-stage-row"'), rail.indexOf('</Row>', rail.indexOf('data-testid="dev-stage-row"')));
+  const phoneBar = rail.slice(rail.indexOf('data-testid="dev-stage-phone-bar"'), rail.indexOf('</StickyBar>', rail.indexOf('data-testid="dev-stage-phone-bar"')));
 
   assert.ok(row.indexOf('<WorkspaceLinks') < row.indexOf('data-testid="dev-stage-primary"'), 'the links first, the action last');
-  assert.match(rail, /:justify="narrow \? undefined : 'between'"\n\s+:wrap="!narrow"\n\s+data-testid="dev-stage-row"/);
+  assert.match(rail, /justify="between"\n\s+wrap\n\s+data-testid="dev-stage-row"/);
   assert.equal((row.match(/<ActionButton/g) || []).length, 1, 'one split button');
   assert.doesNotMatch(row, /actionLayout\.rest|<UiButton/, 'no second button beside it');
   assert.match(rail, /const actions = \[\.\.\.asActions\(lead\), \.\.\.others\.flatMap\(asActions\)\];/, 'every other action in its caret, in the row\'s order');
   // Every action of the stage in its caret, the face among them marked (the person, 2026-12-01: nothing hidden).
   assert.match(row, /:button="railButton"/, 'the stage\'s action button, from the one table');
-  assert.match(row, /:block="narrow"/, 'the full width on a phone');
+  assert.match(phoneBar, /\bblock\b/, 'the full width on a phone (StickyBar, F18.8)');
 });

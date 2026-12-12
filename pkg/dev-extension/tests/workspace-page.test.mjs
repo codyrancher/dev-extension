@@ -95,7 +95,7 @@ test('the Workspaces page is an inventory of its own: grouped by what needs you,
   assert.match(page, /<UiRowTable\n\s+:columns="columns"\n\s+:head="i === 0 \? head : \[\]"\n\s+:rows="group\.rows"\n\s+:label="group\.label"\n\s+press\n\s+@press="open"/);
   assert.match(page, /return this\.narrow \? \[\] : \['Workspace', 'Stage', 'State', 'Last moved', 'Chats', ''\];/);
   // Stage and the nav's tones, read from the one store; an agent only when it is working or asking.
-  assert.match(page, /signal: {3}agent === 'working' \|\| agent === 'input' \?/);
+  assert.match(page, /signal:\s+agent === 'working' \|\| agent === 'input' \?/);
   assert.match(page, /const status = knownStatus\(name\);/);
   // The search is the nav's; the role is a chip, not a heading.
   assert.match(page, /workspaceHits\(row\.workspace, row\.status, this\.search\)/);

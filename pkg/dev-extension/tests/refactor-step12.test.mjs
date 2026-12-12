@@ -1165,6 +1165,11 @@ const WRITES = [
   // Multi-user phase 4: per-person browser start (P4.1), EC2 ranchers (P4.5), cluster default layout (P4.6), cluster settings (P4.7).
   ['POST /me/browser/start', true], ['PUT /me/ranchers/ec2', true],
   ['PUT /defaults/layout', true], ['DELETE /defaults/layout', true], ['PATCH /settings', true],
+  // Multi-user phase 5: People & access API (P5.3).
+  ['PUT /people/group', true], ['DELETE /people/group', true],
+  ['POST /people', true], ['DELETE /people/u-1', true], ['POST /people/u-1/restore', true],
+  ['POST /people/u-1/stop-agent', true], ['DELETE /people/u-1/data', true], ['DELETE /people/u-1/old-copies/secrets', true],
+  ['POST /access/users', true], ['DELETE /access/users/u-1', true], ['POST /access/groups', true], ['DELETE /access/groups/g-1', true],
 ];
 
 test('the static list of the writes the holder makes, against every write route server.mjs serves', () => {

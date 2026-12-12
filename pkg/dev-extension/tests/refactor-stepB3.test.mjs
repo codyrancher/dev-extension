@@ -477,16 +477,16 @@ test('the owner is the Installation\'s, held a minute; a refusal is not held; gi
     now:    () => clock.now,
   });
 
-  // `local`: on this cluster, which multi-user P1.6b's proof is asked of (a downstream workspace is exempt).
-  assert.deepEqual(await svc.place('lte-x'), { workspace: 'lte-x', owner: 'carol', local: true });
+  // Phase 5 (P5.6) removed the downstream exemption, so `place()` returns `{ workspace, owner }`.
+  assert.deepEqual(await svc.place('lte-x'), { workspace: 'lte-x', owner: 'carol' });
   clock.now = 59_000;
-  assert.deepEqual(await svc.place('lte-x'), { workspace: 'lte-x', owner: 'carol', local: true });
+  assert.deepEqual(await svc.place('lte-x'), { workspace: 'lte-x', owner: 'carol' });
   assert.equal(reads.length, 1);
   clock.now = 61_000;
   installations = {};
   await assert.rejects(svc.place('lte-x'), (e) => e.status === 403, 'read again after a minute, and gone');
   installations = { 'lte-x': { metadata: { labels: { 'dev.rancher.io/owner': 'carol' } } } };
-  assert.deepEqual(await svc.place('lte-x'), { workspace: 'lte-x', owner: 'carol', local: true }, 'the refusal was not held; no namespace said is not a mismatch');
+  assert.deepEqual(await svc.place('lte-x'), { workspace: 'lte-x', owner: 'carol' }, 'the refusal was not held; no namespace said is not a mismatch');
   assert.equal(reads.length, 3);
 
   // The token is asked for as the owner, and with no login known git is given GitHub's any-user name.

@@ -94,7 +94,7 @@ test('a workspace pod with a proof that holds is the person it names, with that 
   assert.deepEqual(proven.proof, { person: A, origin: 'dev-shell' });
   assert.deepEqual(proven.names, [A]);
   assert.equal(proven.admin, true, 'u-a is an administrator here');
-  assert.deepEqual(proven.asOwner, { names: [A], admin: true });
+  assert.deepEqual(proven.asOwner, { names: [A], admin: true, user: true });
   assert.deepEqual(c.report().proofs, 1);
 });
 
@@ -171,7 +171,7 @@ test('a non-administrator\'s proof is that person and no more', async() => {
   const shell = { ip: '10.0.0.1', headers: { [PROOF_HEADER]: session('lte-a', A) } };
 
   assert.equal(await g.check({ ...shell }, 'GET', `/prefs/${ A }`), null);
-  assert.deepEqual((await g.check({ ...shell }, 'GET', '/strata/notes'))?.body, { error: 'Only an administrator can use this yet.' });
+  assert.deepEqual((await g.check({ ...shell }, 'GET', '/strata/notes'))?.body, { error: 'You do not have access to Workbench.' });
 });
 
 test('compat and report still serve a call with no proof, or a refused one, as the owner; counted apart', async() => {

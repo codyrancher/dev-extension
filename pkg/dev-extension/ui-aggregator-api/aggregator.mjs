@@ -379,7 +379,7 @@ export function uiAggregator({
 
     try {
       answer = await uiAggDevApiWrite({
-        method: req.method, target, search: url.search, type: req.headers['content-type'], from: req, identity, devApi,
+        method: req.method, target, search: url.search, type: req.headers['content-type'], reason: String(req.headers['x-dev-admin-reason'] || ''), from: req, identity, devApi,
       });
     } catch (e) {
       answer = { status: 500, body: uiAggStatus(500, 'InternalError', String(e?.message || e)) };
