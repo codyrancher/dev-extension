@@ -58,7 +58,7 @@ import { CHANNEL, LIVE_NOTE_EVENT, liveNoteNow } from '../channel'; // ── th
 import LiveMenu from '../components/LiveMenu.vue';
 import WhatsNewSheet from '../components/tour/WhatsNewSheet.vue';
 import { unplayedWhatsNew, whatsNewShown, workbenchMenuLabel } from '../whats-new.mjs';
-import { playedTours } from '../tour-play';
+import { playedTours, syncPlayedTours } from '../tour-play';
 import { releaseNotice } from '../release-notice';
 import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
 import LiveTourRow from '../components/LiveTourRow.vue';
@@ -173,8 +173,11 @@ export default {
       return assistantView().badge;
     },
 
-    /** The newest thing waiting for a VPN login, if the tunnel is down. */
+    /** The newest thing waiting for a VPN login, if the tunnel is down (administrators only until F22.4). */
     vpnLatestAsk() {
+      if (this.install.admin !== true || this.vpn?.adminOnly) {
+        return '';
+      }
       const asks = this.vpn && this.vpn.phase !== 'connected' ? this.vpn.asks || [] : [];
 
       return asks.length ? asks[asks.length - 1].at : '';
@@ -223,11 +226,12 @@ export default {
     },
 
     /**
-     * The slow pulse (nextup-cards-v3.md §4.2): in a stable tab while live differs in a way the person has not seen in
-     * the Dev menu, and the menu is closed. It stops in live tabs, where you already are.
+     * The slow pulse (nextup-cards-v3.md §4.2): in an admin's stable tab while live differs in a way the person has not
+     * seen in the Dev menu, and the menu is closed. It stops in live tabs, where you already are, and never shows for
+     * non-admins (F43, design §7.1).
      */
     pulse() {
-      return this.switcherSeen !== null && switcherPulses(this.liveDiff, { liveTab: this.liveTab, seenFp: this.switcherSeen, menuOpen: this.menu });
+      return this.install.admin === true && this.switcherSeen !== null && switcherPulses(this.liveDiff, { liveTab: this.liveTab, seenFp: this.switcherSeen, menuOpen: this.menu });
     },
 
     /**
@@ -408,6 +412,7 @@ export default {
       dailyCheck().catch(() => undefined);
     });
     loadAnswered();
+    void syncPlayedTours();
     if (this.liveTab) {
       this.stopPill = hideLivePillWhileMounted();
       // ── theme ── the live note follows the badge's
@@ -711,8 +716,9 @@ export default {
                   </template>
                   What's new
                 </UiMenuItem>
-                <!-- In a Live tab only: the tour of what this Live build has that the installed version does not (live-tour.mjs). -->
+                <!-- In an admin's Live tab only: the tour of what this Live build has that the installed version does not (live-tour.mjs, F43). -->
                 <LiveTourRow
+                  v-if="install.admin === true"
                   :live-diff="liveDiff"
                   @close="menu = false"
                 />
@@ -756,10 +762,11 @@ export default {
                   </UiText>
                 </template>
                 <!--
-                  Live dev, for an admin (decision 5): where the always-on build on lte-live stands, and switching this
-                  tab to it. Nothing to start or stop. It draws nothing for anyone else; the Live badge is the way back.
+                  Live dev, for an admin (decision 5, F43, design §7.2): where the always-on build on lte-live stands,
+                  and switching this tab to it. Nothing to start or stop. Hidden for non-admins.
                 -->
                 <LiveMenu
+                  v-if="install.admin === true"
                   :live-diff="liveDiff"
                   @close="menu = false"
                 />
@@ -989,7 +996,7 @@ export default {
         @close="closeCreate"
       />
       <VpnLogin
-        v-if="vpnPrompt"
+        v-if="install.admin === true && vpnPrompt"
         :status="vpn"
         @close="closeVpn"
       />

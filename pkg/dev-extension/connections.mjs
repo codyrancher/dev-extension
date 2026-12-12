@@ -312,7 +312,7 @@ export const CONNECTIONS = {
     provider: 'VPN',
     title:    'Connect a VPN',
     what:     'The profile and login for your VPN.',
-    why:      'Agents reach the shared Harvester instances in the lab through it, to develop or review against.',
+    why:      'Your agents reach the shared Harvester instances in the lab through it, to develop or review against.',
     create:   'Choose the .ovpn file your VPN gave you.',
     steps:    [
       { id: 'profile', fields: [{ key: 'VPN_PROFILE', label: 'Profile file', kind: 'file' }] },
@@ -378,8 +378,8 @@ export const CONNECTIONS = {
     provider: 'github.com',
     host:     'github.com',
     title:    'Sign in to the GitHub browser session',
-    what:     'A github.com sign-in for the shared browser.',
-    why:      `Agents drive the shared browser to ${ SHARED_BROWSER_USE }, and uploading needs this sign-in.`,
+    what:     'A github.com sign-in for your agents\' browser.',
+    why:      `Your agents drive it to ${ SHARED_BROWSER_USE } as you, and uploading needs this sign-in.`,
     steps:    [
       { id: 'login', fields: [{ key: 'GITHUB_USERNAME', label: 'Username', kind: 'text' }, { key: 'GITHUB_PASSWORD', label: 'Password', kind: 'password' }] },
       { id: 'otp', fields: [{ key: 'GITHUB_OTP', label: 'Two-factor code', kind: 'code' }] },
@@ -388,9 +388,9 @@ export const CONNECTIONS = {
     hint:     'saved',
     noun:     'sign-in',
     credential: 'github.com session',
-    stops:    'Recordings cannot be attached until someone signs in again.',
+    stops:    'Your agents can\'t attach recordings until you sign in again.',
     revoke:   { url: 'https://github.com/settings/sessions', label: 'github.com/settings/sessions', page: 'Open GitHub\'s sessions page' },
-    group:    'shared',
+    group:    'yours',
     checks:   'rancher',
     expects:  ['unknown', 'code'],
   },
@@ -412,7 +412,7 @@ export const CONNECTIONS = {
     credential: 'GitHub OAuth app client secret',
     stops:      'New Ranchers and share hosts will fall back to this Rancher\'s own GitHub login secret (if any), or local login only.',
     revoke:     { url: 'https://github.com/settings/developers', label: 'github.com/settings/developers', page: 'Open GitHub\'s OAuth Apps page' },
-    group:      'shared',
+    group:      'yours',
     checks:     'browser',
     expects:    ['unknown'],
   },
@@ -430,7 +430,7 @@ export const CONNECTIONS = {
     noun:       'email address',
     credential: 'Let\'s Encrypt contact email',
     stops:      'New public shares will use the ingress controller\'s self-signed certificate.',
-    group:      'shared',
+    group:      'yours',
     checks:     'browser',
     expects:    ['unknown'],
   },
@@ -1023,16 +1023,20 @@ export function connectionExtras(id, { set = false } = {}) {
 }
 
 /**
- * The rows that exist only for an agent of one's own (design B3, multi-user P2.13): Claude Code (and Antigravity, the
- * same row's Switch agent). Without an agent of one's own it would be another person's, borrowed, so it is absent.
+ * The rows that exist only for an agent of one's own (design B3, multi-user P2.13, P4.9): Claude Code (and
+ * Antigravity, the same row's Switch agent) and the person's agents' GitHub browser session.
  */
-export const CONNECTION_AGENT_ONLY = ['agent'];
+export const CONNECTION_AGENT_ONLY = ['agent', 'browser'];
 
 /**
- * The rows only the adopted agent's person has until phase 4 (decision 12, design review 6.2): the shared browser's
- * GitHub session and the VPN, which only `dev-agents/agent` reaches. Shown to anyone else they would be that person's.
+ * The rows only an administrator has until per-person VPNs (F22.4, design §9.1): the VPN.
  */
-export const CONNECTION_ADOPTED_ONLY = ['browser', 'vpn'];
+export const CONNECTION_ADMIN_ONLY = ['vpn'];
+
+/**
+ * Legacy export kept empty in phase 4: browser moved to CONNECTION_AGENT_ONLY and VPN to CONNECTION_ADMIN_ONLY.
+ */
+export const CONNECTION_ADOPTED_ONLY = [];
 
 /**
  * Settings → Connections' groups, from a `{ <id>: state }` map:
@@ -1048,7 +1052,11 @@ export const CONNECTION_ADOPTED_ONLY = ['browser', 'vpn'];
 export function connectionGroups(states = {}, {
   admin = false, settings = {}, now = Date.now(), lab = true, agentOwn = true, adopted = true,
 } = {}) {
-  const absent = [...(agentOwn === true ? [] : CONNECTION_AGENT_ONLY), ...(adopted === true ? [] : CONNECTION_ADOPTED_ONLY)];
+  const absent = [
+    ...(agentOwn === true ? [] : CONNECTION_AGENT_ONLY),
+    ...(admin === true ? [] : CONNECTION_ADMIN_ONLY),
+    ...(adopted === true ? [] : CONNECTION_ADOPTED_ONLY),
+  ];
   const all = CONNECTION_ORDER.filter((id) => !absent.includes(id)).map((id) => connectionRow(id, { ...(states[id] || {}), admin, settings, now })).filter(Boolean);
   // The SUSE lab connections are in their own group, connected or not, and nowhere at all while it is off (C7).
   const labRows = lab ? all.filter((r) => CONNECTION_SUSE_LAB.includes(r.id)) : [];
@@ -1151,7 +1159,7 @@ export function connectionSharedRow(id, {
       tone:        failing ? 'attention' : 'secondary',
       line:        [],
       note:        [setup.sentence, failing ? setup.message?.fix : '', 'Sign in to github.com once it is up.'].filter(Boolean).join(' '),
-      face:        failing && admin ? { id: 'retry-browser', label: 'Retry the shared browser' } : null,
+      face:        failing ? { id: 'retry-browser', label: 'Retry your agents\' browser' } : null,
       caret:       [],
       use,
       sourceUrl:   def.revoke?.url || '',
@@ -1237,7 +1245,7 @@ export function connectionRemoveText(id, ctx = {}) {
 
   if (id === 'browser') {
     return {
-      title: 'Sign out of github.com for everyone on this Rancher?', stops: def.stops, revoke: def.revoke, face: 'Sign out', done: 'Signed out. Close its session at GitHub to finish.',
+      title: 'Sign out of github.com in your agents\' browser?', stops: def.stops, revoke: def.revoke, face: 'Sign out', done: 'Signed out. Close its session at GitHub to finish.',
     };
   }
 
@@ -1431,7 +1439,7 @@ export function connectionInboxItem(id, {
       return { id: `connection-${ id }`, group: 'needs', title: 'Claude Code is signed out.', action: 'Sign in' };
     }
     if (id === 'browser') {
-      return { id: `connection-${ id }`, group: 'needs', title: 'The shared github.com session ended.', action: 'Sign in' };
+      return { id: `connection-${ id }`, group: 'needs', title: 'Your agents\' github.com session ended.', action: 'Sign in' };
     }
     if (id === 'vpn') {
       return { id: `connection-${ id }`, group: 'needs', title: 'Your VPN session ended.', action: 'Enter a new code' };

@@ -23,13 +23,13 @@ import { listRanchers } from '../ranchers';
 import {
   devFetch, globalBrowserUrl, DEV_API, listAllWorkspaces, registrarState, meNow, readMe
 } from '../api';
-import { meRecordKeeps, meRecordAdopted } from '../me-record.mjs';
+import { meRecordKeeps, meRecordAgentOwn } from '../me-record.mjs';
+import { installState, sharedBrowserRow } from '../install-state';
 import { ask as askConnect } from '../connect';
 import { CONNECTIONS } from '../connections.mjs';
 import { browserSessionLine, browserSessionPreview, BROWSER_SESSION_PATH } from '../browser-session.mjs';
 import VpnLogin from '../components/VpnLogin.vue';
 import SharedBrowserState from '../components/setup/SharedBrowserState.vue';
-import { sharedBrowserRow } from '../install-state';
 import {
   installBrowserComing, installBrowserPhase, installBrowserArrived, installBrowserReading, INSTALL_BROWSER_ASK_EVERY_MS, INSTALL_BROWSER_ROW_WAIT_MS,
 } from '../install-messages.mjs';
@@ -74,6 +74,12 @@ const SETTLE_WAIT_MS = 4000;
 
 /** Whether the last visit had a VPN section (page-memory.mjs): its place is held while the page reads. */
 const VPN_KEPT = 'tools.vpn';
+
+/** Plural labels for cluster-ceiling waiting copy (design review §2.3). */
+const TOOL_LIMIT_PLURALS = { 'dev-server': 'dev servers', 'extension-live': 'live builds', e2e: 'e2e runners' };
+
+/** Default per-person limits under the cluster ceiling (F23.3). */
+const DEFAULT_PER_PERSON_LIMITS = { 'dev-server': 2, e2e: 1 };
 
 export default {
   name: 'DevTools',
@@ -122,7 +128,10 @@ export default {
       browserOpenedAt:     Date.now(),
       browserCheckTimer:   null,
       leaseHeaders:        LEASE_HEADERS,
+      install:  installState,
       running:  [],
+      toolLimits: null,
+      clusterFull: {},
       loading:  true,
       error:    '',
       /** The first reads have answered (or failed): what is running, the VPN, rancher-master. Until all three, skeletons. */
@@ -160,13 +169,17 @@ export default {
       return (this.toolsRead && this.vpnHeard && this.masterRead) || this.waited;
     },
 
+    /** Whether the viewer is a Rancher administrator. */
+    isAdmin() {
+      return this.install.admin === true;
+    },
+
     /**
-     * The person's agent is the adopted one (true only once GET /me has said): until phase 4 only it reaches the shared
-     * browser, so the Browser card's status, its lines and its face are theirs alone. Anyone else keeps its name and
-     * description (design B3, design review W5; multi-user phase 3, decision 12).
+     * Whether the person has an agent of their own (true once GET /me has said): in phase 4 every person with an agent
+     * gets their own GitHub browser, so the Browser card's status, lines and actions are shown for all of them.
      */
-    adoptedAgent() {
-      return meRecordAdopted(meNow.record, meNow.known) === true;
+    agentOwn() {
+      return meRecordAgentOwn(meNow.record, meNow.known) === true;
     },
 
     /** The browser card's status for its github.com session, and whether to offer Sign in (browser-session.mjs). */
@@ -399,26 +412,39 @@ export default {
      * exactly when somebody is looking for what they could start.
      */
     tools() {
-      return TOOL_ORDER.map((kind) => {
-        const meta = TOOLS[kind];
-        const held = this.running.filter((tool) => tool.kind === kind && tool.running);
+      return TOOL_ORDER
+        .filter((kind) => kind !== 'rancher-master' || this.isAdmin || (this.master && this.master.installed))
+        .map((kind) => {
+          const meta = TOOLS[kind];
+          const held = this.running.filter((tool) => tool.kind === kind && tool.running);
+          const instances = held
+            .filter((inst) => meRecordKeeps(meNow.record, this.workspaceOwners.get(inst.workspace)))
+            .map((inst) => ({ ...inst, key: `${ inst.workspace }/${ inst.kind }` }));
+          const perPersonLimit = Number(this.toolLimits?.perPerson?.[kind]) || DEFAULT_PER_PERSON_LIMITS[kind] || 0;
+          const clusterLimit = Number(this.toolLimits?.cluster?.[kind]) || toolLimit(kind);
+          const clusterFull = Boolean(this.clusterFull?.[kind]);
+          const limitLabel = TOOL_LIMIT_PLURALS[kind] || `${ kind } tools`;
 
-        return {
-          kind,
-          label:       meta.label,
-          icon:        meta.icon,
-          what:        meta.what,
-          multitenant: meta.multitenant,
-          command:     START_COMMANDS[kind] || '',
-          // From Finish on, only those held by the viewer's own workspaces and those with no owner (P2.13 part 2).
-          instances:   held.filter((inst) => meRecordKeeps(meNow.record, this.workspaceOwners.get(inst.workspace)))
-            .map((inst) => ({ ...inst, key: `${ inst.workspace }/${ inst.kind }` })),
-          // The ceiling dev-api holds starts to, and how much of it is taken by anyone, since the ceiling is the
-          // cluster's: a stop in progress has already given its place back.
-          limit:       toolLimit(kind),
-          inUse:       held.filter((inst) => !inst.removing).length,
-        };
-      });
+          return {
+            kind,
+            label:           meta.label,
+            icon:            meta.icon,
+            what:            meta.what,
+            multitenant:     meta.multitenant,
+            command:         START_COMMANDS[kind] || '',
+            instances,
+            perPersonLimit,
+            clusterLimit,
+            clusterFull,
+            limitTitle:      perPersonLimit === 1
+              ? 'You can run 1 at a time. Another start waits until you stop it or its lease ends.'
+              : perPersonLimit > 1
+                ? `You can run up to ${ perPersonLimit } at a time. Another start waits until you stop one or its lease ends.`
+                : '',
+            clusterFullText: `All ${ clusterLimit } ${ limitLabel } on this Rancher are in use right now. Another can start once one stops or its lease ends.`,
+            inUse:           instances.filter((inst) => !inst.removing).length,
+          };
+        });
     },
 
     /** Each workspace's owner, by name, from the list dev-api last gave this tab: whose a running tool is. */
@@ -477,7 +503,9 @@ export default {
     this.stopVpn = watchApi(VPN_PATH, (value) => {
       this.vpn = value || null;
       this.vpnHeard = true;
-      writeKept(VPN_KEPT, this.vpnKnown() ? '1' : '');
+      if (this.isAdmin) {
+        writeKept(VPN_KEPT, this.vpnKnown() ? '1' : '');
+      }
     }, { every: 5000 });
     this.settleTimer = setTimeout(() => {
       this.waited = true;
@@ -505,11 +533,11 @@ export default {
   methods: {
     toolHref,
 
-    /** Whether there is a VPN to speak of: anything of a profile saved, or something asking for one. */
+    /** Whether there is a VPN to speak of: administrator-only until F22.4, and hidden when vpn.adminOnly is true. */
     vpnKnown() {
       const v = this.vpn;
 
-      if (!v) {
+      if (!this.isAdmin || !v || v.adminOnly) {
         return false;
       }
       const none = ['VPN_REMOTE', 'VPN_USERNAME', 'VPN_PASSWORD'].every((k) => (v.missing || []).includes(k));
@@ -580,10 +608,19 @@ export default {
       this.readMaster();
 
       try {
-        // With the workspaces and GET /me, so a tool is drawn already knowing whose it is.
-        const [tools] = await Promise.all([this.sources.allTools(), listAllWorkspaces().catch(() => []), readMe().catch(() => null)]);
+        // With the workspaces and GET /me, so a tool is drawn already knowing whose it is, plus per-person limits and clusterFull.
+        const [tools, rawTools] = await Promise.all([
+          this.sources.allTools(),
+          devFetch(`${ DEV_API }/tools`).catch(() => null),
+          listAllWorkspaces().catch(() => []),
+          readMe().catch(() => null),
+        ]);
 
         this.running = tools;
+        if (rawTools && typeof rawTools === 'object') {
+          this.toolLimits = rawTools.limits || null;
+          this.clusterFull = rawTools.clusterFull || {};
+        }
       } catch (e) {
         this.error = e.message || String(e);
       } finally {
@@ -771,7 +808,7 @@ export default {
       data-testid="tools-loading"
     >
       <Section
-        v-if="vpnWas"
+        v-if="isAdmin && vpnWas"
         boxed
         title="VPN"
         icon="icon-lock"
@@ -849,7 +886,7 @@ export default {
         </UiStatusLine>
       </Section>
       <VpnLogin
-        v-if="vpnLoginOpen"
+        v-if="isAdmin && vpnLoginOpen"
         :status="vpn || {}"
         @close="vpnLoginOpen = false"
       />
@@ -867,15 +904,15 @@ export default {
       >
         <template #badges>
           <UiBadge
-            v-if="tool.limit"
-            :tone="tool.inUse >= tool.limit ? 'attention' : 'muted'"
-            :title="`At most ${ tool.limit } workspaces can hold one at a time. Another start is refused until one is stopped or its lease ends.`"
+            v-if="tool.perPersonLimit"
+            :tone="tool.inUse >= tool.perPersonLimit ? 'attention' : 'muted'"
+            :title="tool.limitTitle"
             data-testid="dev-tools-limit"
           >
-            {{ tool.inUse }} of {{ tool.limit }} in use
+            {{ tool.inUse }} of {{ tool.perPersonLimit }} in use
           </UiBadge>
           <UiBadge
-            v-if="tool.kind === 'browser' && adoptedAgent && browserBadge"
+            v-if="tool.kind === 'browser' && agentOwn && browserBadge"
             :tone="browserBadge.tone"
             :title="browserBadge.title || ''"
             data-testid="tools-browser-state"
@@ -891,7 +928,7 @@ export default {
         </template>
         <template #actions>
           <UiSplitButton
-            v-if="tool.kind === 'browser' && adoptedAgent && browserFace"
+            v-if="tool.kind === 'browser' && agentOwn && browserFace"
             variant="secondary"
             small
             :options="[browserFace]"
@@ -905,7 +942,7 @@ export default {
             {{ browserFace.label }}
           </UiSplitButton>
           <UiSplitButton
-            v-if="tool.kind === 'rancher-master' && master && master.installed && masterFace"
+            v-if="isAdmin && tool.kind === 'rancher-master' && master && master.installed && masterFace"
             variant="secondary"
             small
             :options="[masterFace]"
@@ -922,6 +959,15 @@ export default {
         </template>
 
         <UiText
+          v-if="tool.kind === 'rancher-master' && !isAdmin"
+          as="p"
+          tone="muted"
+          data-testid="tools-master-readonly"
+        >
+          Rancher master · everyone can use it
+        </UiText>
+        <UiText
+          v-else
           as="p"
           tone="muted"
         >
@@ -930,9 +976,17 @@ export default {
           </UiCode>
         </UiText>
 
-        <!-- The shared browser: P2's A3 says a browser that did not start during setup here, with Retry. -->
+        <UiStatusLine
+          v-if="tool.perPersonLimit && tool.clusterFull && tool.inUse < tool.perPersonLimit"
+          state="waiting"
+          data-testid="dev-tools-cluster-full"
+        >
+          {{ tool.clusterFullText }}
+        </UiStatusLine>
+
+        <!-- The person's agents' browser: P2's A3 says a browser that did not start during setup here, with Retry. -->
         <Stack
-          v-if="tool.kind === 'browser' && adoptedAgent && (browserComing || browserDown || sessionLine.text)"
+          v-if="tool.kind === 'browser' && agentOwn && (browserComing || browserDown || sessionLine.text)"
           gap="2"
         >
           <SharedBrowserState :starting="browserStarting" />
@@ -941,14 +995,11 @@ export default {
             state="warn"
             data-testid="tools-browser-down"
           >
-            The shared browser is not answering: redeploy <UiLink
-              v-if="browserDeployment"
+            Your agents' browser is not answering.<template v-if="isAdmin && browserDeployment"> Redeploy <UiLink
               :href="browserDeployment"
             >
               github-browser
-            </UiLink><template v-else>
-              github-browser
-            </template> in Rancher.
+            </UiLink> in Rancher.</template>
           </UiStatusLine>
           <UiStatusLine
             v-else-if="!browserComing && sessionLine.text"
@@ -1049,7 +1100,7 @@ export default {
 
             <!-- Serve an earlier build, from the action's menu: one kept build is the one served, so there is something to go back to. -->
             <Row
-              v-if="choosingBuild && master.status && (master.status.builds || []).length > 1"
+              v-if="isAdmin && choosingBuild && master.status && (master.status.builds || []).length > 1"
               gap="2"
               wrap
               align="center"
@@ -1084,7 +1135,7 @@ export default {
 
             <!-- Put it in front of another Rancher, from the action's menu. -->
             <Stack
-              v-if="moving"
+              v-if="isAdmin && moving"
               gap="2"
             >
               <Row
@@ -1138,7 +1189,7 @@ export default {
             </Stack>
           </template>
 
-          <template v-else-if="master">
+          <template v-else-if="isAdmin && master">
             <UiText
               as="p"
               size="sm"

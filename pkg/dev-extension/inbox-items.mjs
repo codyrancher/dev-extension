@@ -31,19 +31,19 @@ const INBOX_SERVICE_NAMES = {
 };
 
 /**
- * The items only an administrator can act on (multi-user P2.13 part 2): the services, setting Workbench up, its version
- * and the agents' sign-in. Somebody else gets none of them.
+ * The items only an administrator can act on (multi-user P2.13 part 2, P4.3, P4.8): the services, setting Workbench up,
+ * its version, the VPN (until per-person VPNs in F22.4), live-differs, and unreadable person stores.
  */
-export const INBOX_ADMIN_ONLY = /^(service-|setup-|apiservice$|dev-version$|cli$|people-)/;
+export const INBOX_ADMIN_ONLY = /^(service-|setup-|apiservice$|dev-version$|cli$|people-|vpn$|ask-vpn$|live-differs$)/;
 
-/** The items that exist only for an agent of one's own (design B3, design review R2-S3): "Claude Code is signed out." */
-export const INBOX_AGENT_ONLY = ['cli'];
+/** The items that exist only for an agent of one's own (design B3, P4.9): Claude Code and the person's agents' browser. */
+export const INBOX_AGENT_ONLY = ['cli', 'github-signin', 'ask-github-signin'];
 
 /**
- * The items only the adopted agent's person has until phase 4 (decision 12, design review 6.2): the shared browser's
- * sign-in and the VPN's, asked by a workspace or by a conversation.
+ * Legacy export kept empty in phase 4: the GitHub browser is now per person with an agent (INBOX_AGENT_ONLY) and the
+ * VPN is administrator-only (INBOX_ADMIN_ONLY).
  */
-export const INBOX_ADOPTED_ONLY = ['github-signin', 'ask-github-signin', 'vpn', 'ask-vpn'];
+export const INBOX_ADOPTED_ONLY = [];
 
 /**
  * The FYI for the person an administrator finished Workbench's update for (design S9, design review R3-B1): GET /me's
@@ -250,12 +250,12 @@ export function inboxItems(src) {
   }
   if (s.vpn) {
     add({
-      id: 'vpn', group: 'needs', title: 'A workspace needs the VPN and can\'t reach internal networks until you log in.', details: s.vpn.reason ? String(s.vpn.reason).slice(0, 200) : '', at: s.vpn.at, action: { id: 'vpn', label: 'Log in to the VPN' }, fp: s.vpn.at,
+      id: 'vpn', group: 'needs', title: 'One of your workspaces needs the VPN and can\'t reach internal networks until you log in.', details: s.vpn.reason ? String(s.vpn.reason).slice(0, 200) : '', at: s.vpn.at, action: { id: 'vpn', label: 'Log in to the VPN' }, fp: s.vpn.at,
     });
   }
   if (s.signin) {
     add({
-      id: 'github-signin', group: 'needs', title: 'The shared browser needs a GitHub sign-in before screenshots and recordings can go to GitHub.', at: s.signin.at, action: { id: 'github-signin', label: 'Sign in to GitHub' }, fp: s.signin.at,
+      id: 'github-signin', group: 'needs', title: 'Your agents\' browser needs a GitHub sign-in before screenshots and recordings can go to GitHub.', at: s.signin.at, action: { id: 'github-signin', label: 'Sign in to GitHub' }, fp: s.signin.at,
     });
   }
 
@@ -295,7 +295,12 @@ export function inboxItems(src) {
       id: 'live-differs', group: 'fyi', title: 'Live has changes stable doesn\'t, so a stable tab runs older code than live.', details: String(s.liveDiff.why || ''), action: { id: 'open-live', label: 'Open Workbench Live' }, fp: s.liveDiff.why,
     });
   }
+  const nonAdmin = s.isAdmin === false || install.admin === false;
+
   for (const a of s.announcements || []) {
+    if (a.audience === 'admins' && nonAdmin) {
+      continue;
+    }
     if (a.until && Date.parse(a.until) < now) {
       continue;
     }
@@ -310,7 +315,7 @@ export function inboxItems(src) {
 
   const agentOwn = s.agentOwn === undefined ? true : s.agentOwn;
   const adopted = s.adopted === undefined ? true : s.adopted;
-  const shown = items.filter((item) => !(install.admin === false && INBOX_ADMIN_ONLY.test(item.id))
+  const shown = items.filter((item) => !(nonAdmin && INBOX_ADMIN_ONLY.test(item.id))
     && !(agentOwn !== true && INBOX_AGENT_ONLY.includes(item.id)) && !(adopted !== true && INBOX_ADOPTED_ONLY.includes(item.id)));
 
   return shown.sort((a, b) => INBOX_GROUPS.indexOf(a.group) - INBOX_GROUPS.indexOf(b.group));

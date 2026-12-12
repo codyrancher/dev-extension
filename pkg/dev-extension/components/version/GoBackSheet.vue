@@ -8,7 +8,16 @@ import {
   Row, Stack, UiModal, UiRadioGroup, UiSplitButton, UiStatusLine, UiText,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
-import { goBackAgentsLines } from '../../go-back-agents.mjs';
+import { goBackAgentsLines, goBackAgentsStops, GO_BACK_AGENTS_NAMED } from '../../go-back-agents.mjs';
+
+/** "Cam Ruiz's", "Cam Ruiz's and Dana Shah's", "A's, B's, C's and 2 others'". */
+function browserOwnerNames(names) {
+  const shown = names.slice(0, GO_BACK_AGENTS_NAMED).map((n) => `${ n }'s`);
+  const more = names.length - shown.length;
+  const parts = more > 0 ? [...shown, `${ more } ${ more === 1 ? 'other\'s' : 'others\'' }`] : shown;
+
+  return parts.length > 1 ? `${ parts.slice(0, -1).join(', ') } and ${ parts[parts.length - 1] }` : parts.join('');
+}
 
 export default {
   name: 'GoBackSheet',
@@ -30,6 +39,8 @@ export default {
     conversations: { type: Number, default: null },
     /** GET /system/agent-pods, `[{ owner, userId, name, state, running, adopted, version }]`, or null when unread. */
     pods: { type: Array, default: null },
+    /** Non-adopted browser pods (`dev-u-<id>/browser`) that may stop when going back before Phase 4 R1. */
+    browserPods: { type: Array, default: null },
     /** The viewer's user id, and whether they are the adopted person (GET /me's `adopted`, null unknown). */
     me: { type: String, default: '' },
     adopted: { type: Boolean, default: null },
@@ -55,6 +66,57 @@ export default {
       return goBackAgentsLines({
         target: this.choice.version, restarts: this.choice.restarts ?? null, conversations: this.conversations, me: this.me, adopted: this.adopted, pods: this.pods,
       });
+    },
+
+    /**
+     * Phase 4 Go-back browser lines (design review §2.2): appended after agent lines only when a non-adopted
+     * `dev-u-<id>/browser` pod will stop (target is older than the release that started it).
+     */
+    browserLines() {
+      const source = Array.isArray(this.browserPods)
+        ? this.browserPods
+        : (Array.isArray(this.pods)
+          ? this.pods
+            .filter((p) => p && (p.browser || p.browserState))
+            .map((p) => ({
+              owner:   p.owner,
+              userId:  p.userId,
+              name:    p.name,
+              adopted: p.browserAdopted ?? p.adopted,
+              state:   p.browserState || p.state,
+              version: p.browserVersion || p.version,
+            }))
+          : []);
+      const stopping = source.filter((p) => p && !p.adopted && p.state !== 'stopped' && goBackAgentsStops(p, this.choice.version));
+
+      if (!stopping.length) {
+        return [];
+      }
+      const lines = [];
+      const mine = this.me ? stopping.find((p) => p.userId === this.me) : null;
+
+      if (mine) {
+        lines.push({
+          id:    'browser-own',
+          state: 'warn',
+          text:  'Your agents\' browser stops until Workbench is updated again.',
+          fix:   'Your GitHub sign-in is kept.',
+        });
+      }
+      const others = stopping.filter((p) => !this.me || p.userId !== this.me);
+
+      if (others.length) {
+        const names = others.map((p) => String(p.name || p.owner || 'Someone'));
+
+        lines.push({
+          id:    'browser-others',
+          state: 'warn',
+          text:  `${ browserOwnerNames(names) } ${ others.length === 1 ? 'GitHub browser stops' : 'GitHub browsers stop' } until Workbench is updated again.`,
+          fix:   others.length === 1 ? 'Their GitHub sign-in is kept.' : 'Their GitHub sign-ins are kept.',
+        });
+      }
+
+      return lines;
     },
 
     options() {
@@ -93,6 +155,21 @@ export default {
           :state="line.state"
           :spoken="''"
           :data-testid="line.id === 'own' ? 'go-back-agent' : `go-back-agent-${ line.id }`"
+        >
+          {{ line.text }}
+          <template
+            v-if="line.fix"
+            #fix
+          >
+            {{ line.fix }}
+          </template>
+        </UiStatusLine>
+        <UiStatusLine
+          v-for="line in browserLines"
+          :key="line.id"
+          :state="line.state"
+          :spoken="''"
+          :data-testid="line.id === 'browser-own' ? 'go-back-browser' : 'go-back-browser-others'"
         >
           {{ line.text }}
           <template

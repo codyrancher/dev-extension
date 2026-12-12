@@ -16,11 +16,10 @@
 
 /**
  * Whether this release can put the steps back. R1 can; R2 reads only the new places, so it has no Undo, and its Failed
- * state offers Go back in its place (pm round 2 S6; the designer's R2 captures review, R2-F2). Phase 3 R1 restores
- * phase 3's two steps alone (decision 14; finishUpdateUndoSteps never reaches person-adopt); phase 3 R2 flips this
- * back to false.
+ * state offers Go back in its place (pm round 2 S6; the designer's R2 captures review, R2-F2). Phase 4 R1 restores
+ * phase 4's `browser-adopt` step alone (finishUpdateUndoSteps never reaches phase 3 or person-adopt).
  */
-export const FINISH_UPDATE_UNDO = false;
+export const FINISH_UPDATE_UNDO = true;
 
 /** The kinds the sheet's tiles show, in order, with their words for one and for many. */
 export const FINISH_UPDATE_TILES = [
@@ -54,13 +53,21 @@ const FINISH_UPDATE_COUNT_WORDS = {
   // Multi-user phase 3's two (its plan 2.10, design review 6.4).
   agentLogin:          ['Claude Code sign-in', 'Claude Code sign-ins'],
   agentCredential:     ['agent\'s Rancher token', 'agents\' Rancher tokens'],
+  // Multi-user phase 4's two (its design review §2.2).
+  githubSigninAsks:    ['GitHub sign-in request', 'GitHub sign-in requests'],
+  browserContexts:     ['browser session', 'browser sessions'],
 };
+
+/** Registry label for phase 4's browser-adopt migration (failure note only, design review §2.2). */
+export const FINISH_UPDATE_BROWSER_LABEL = 'Keep the GitHub browser session with its person';
 
 /** The states each form's sheet can be in, for `?finish-preview=<state>` and `setup-<state>` and the copy test. */
 export const FINISH_UPDATE_STATES = ['loading', 'could-not-plan', 'planned', 'choose', 'changed', 'running', 'done', 'counts-differ', 'failed', 'undo', 'undoing', 'undone', 'undo-failed', 'someone-finished'];
 export const FINISH_UPDATE_SETUP_STATES = ['loading', 'could-not-plan', 'planned', 'choose', 'running', 'done', 'failed', 'someone-finished'];
 /** Phase 3's form chooses no one: the person its record is for is the one whose agent it is. */
 export const FINISH_UPDATE_AGENT_STATES = ['loading', 'could-not-plan', 'planned', 'changed', 'running', 'done', 'counts-differ', 'failed', 'undo', 'undoing', 'undone', 'undo-failed', 'someone-finished'];
+/** Phase 4's form chooses no one: the adopted person keeps dev-system/github-browser in place. */
+export const FINISH_UPDATE_BROWSER_STATES = ['loading', 'could-not-plan', 'planned', 'changed', 'running', 'done', 'counts-differ', 'failed', 'undo', 'undoing', 'undone', 'undo-failed', 'someone-finished'];
 
 /** Phase 2's steps, in registry order: what Undo restores, last first, where no step is phase 3's. */
 export const FINISH_UPDATE_PHASE2 = ['person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'];
@@ -94,33 +101,44 @@ export function finishUpdatePhaseSteps(migrations, phase) {
 }
 
 /**
- * The steps Undo restores, last first once reversed: phase 3's two where the registry has them (decision 14: Undo in
- * phase 3 never reaches person-adopt, which would strand every pod phase 3 started), else phase 2's.
+ * The steps Undo restores, last first once reversed: phase 4's `browser-adopt` where the registry has it (Undo in
+ * phase 4 is scoped strictly to phase 4), else phase 3's two where the registry has them, else phase 2's.
  */
 export function finishUpdateUndoSteps(migrations) {
+  const p4 = finishUpdatePhaseSteps(migrations, 4);
+
+  if (p4.length) {
+    return p4;
+  }
   const own = finishUpdatePhaseSteps(migrations, 3);
 
   return own.length ? own : [...FINISH_UPDATE_PHASE2];
 }
 
 /**
- * The steps the whole Finish counts in its form, for "Step 1 of 2" (design review R5-S1; phase 3's 6.4): phase 3's in
+ * The steps the whole Finish counts in its form, for "Step 1 of N": phase 4's in the `browser` form, phase 3's in
  * the `agent` form, phase 2's otherwise.
  */
 export function finishUpdateOwnSteps(migrations, form) {
+  if (form === 'browser') {
+    return finishUpdatePhaseSteps(migrations, 4);
+  }
+
   return form === 'agent' ? finishUpdatePhaseSteps(migrations, 3) : [...FINISH_UPDATE_PHASE2];
 }
 
 /**
- * Which form Finish takes: `agent` when every step left is phase 3's (its `phase` tag; design review of phase 3, 6.4),
- * `setup` when there is nothing to adopt (person-adopt's entry says `setup`, or GET /me's `finish` does), else `needed`
- * (design review R3-B1).
+ * Which form Finish takes: `browser` when every step left is phase 4's (`browser-adopt`), `agent` when every step left
+ * is phase 3's, `setup` when there is nothing to adopt, else `needed`.
  */
 export function finishUpdateFormFrom(migrations, me) {
   const list = Array.isArray(migrations) ? migrations : [];
   const left = finishUpdatePending(list);
   const adopt = list.find((e) => e?.name === 'person-adopt');
 
+  if (left.length && left.every((e) => e.phase === 4)) {
+    return 'browser';
+  }
   if (left.length && left.every((e) => e.phase === 3)) {
     return 'agent';
   }
@@ -333,6 +351,23 @@ function finishUpdateAgentOf(person, mine) {
 }
 
 /**
+ * Whose GitHub browser the `browser` form adopts (phase 4 design review §2.2):
+ *   mine:   { subject: 'your GitHub browser', alone: 'yours alone', session: 'your GitHub browser session' }
+ *   named:  { subject: "Alex Chen's GitHub browser", alone: 'theirs alone', session: "Alex Chen's GitHub browser session" }
+ *   unread: { subject: "Workbench's first GitHub browser", alone: "its owner's alone", session: "Workbench's first GitHub browser session" }
+ */
+function finishUpdateBrowserOf(person, mine) {
+  if (mine) {
+    return { subject: 'your GitHub browser', session: 'your GitHub browser session', alone: 'yours alone' };
+  }
+  if (person?.name) {
+    return { subject: `${ person.name }'s GitHub browser`, session: `${ person.name }'s GitHub browser session`, alone: 'theirs alone' };
+  }
+
+  return { subject: 'Workbench\'s first GitHub browser', session: 'Workbench\'s first GitHub browser session', alone: 'its owner\'s alone' };
+}
+
+/**
  * What becomes whose, once a person is named (design review R5-M1): everything, or with other people who keep their
  * own, everything else.
  */
@@ -358,6 +393,8 @@ export function finishUpdateSheet(run) {
   const r = run || {};
   const setup = r.form === 'setup';
   const agent = r.form === 'agent';
+  const browser = r.form === 'browser';
+  const singleStep = agent || browser;
   // Undo only in a release that has it (R2-F2): a run or a preview that says otherwise cannot turn it on.
   const undo = FINISH_UPDATE_UNDO && (r.undo === undefined || !!r.undo);
   const choice = r.choice || { adopt: null, candidates: [], picked: '', hint: '', others: 0 };
@@ -377,6 +414,14 @@ export function finishUpdateSheet(run) {
   };
   const options = choice.candidates.map((c) => ({ value: c.userId, label: c.username ? `${ c.name } (${ c.username })` : c.name }));
   const head = () => {
+    if (browser) {
+      const b = finishUpdateBrowserOf(person, mine);
+
+      blocks.push({ kind: 'text', text: `This step makes ${ b.session } ${ b.alone }.` });
+      blocks.push({ kind: 'secondary', text: 'From now on each person\'s agents use only their own GitHub browser. Nobody signs in again, and nothing you see changes.' });
+
+      return;
+    }
     if (agent) {
       // Whose agent it is, for someone finishing for them (design review of phase 3, 6.4). No heading, tiles or chooser.
       blocks.push({ kind: 'text', text: `This step gives ${ finishUpdateAgentOf(person, mine) } its own Claude Code sign-in and Rancher access.` });
@@ -394,7 +439,7 @@ export function finishUpdateSheet(run) {
     blocks.push({ kind: 'secondary', text: ['From now on, each person who uses Workbench here sees only their own work.', ...person ? finishUpdateBecomes(others, finishUpdateWhose(person.name, mine)) : []].join(' ') });
   };
   const chooser = () => {
-    if (!choice.candidates.length || agent) {
+    if (!choice.candidates.length || singleStep) {
       return;
     }
     blocks.push(setup ? {
@@ -406,7 +451,7 @@ export function finishUpdateSheet(run) {
   const counts = () => {
     const rows = finishUpdateTileRows(r.tiles);
 
-    if (setup || agent) {
+    if (setup || singleStep) {
       return;
     }
     if (rows.length) {
@@ -437,12 +482,12 @@ export function finishUpdateSheet(run) {
     head();
     // After the sheet's two lines, which say what it is (the designer's captures review, M4), before what it shows.
     if (r.changed || r.state === 'changed') {
-      // The agent form shows no numbers to be new.
-      blocks.push({ kind: 'status', state: 'info', text: agent ? 'Something changed while this was open. Workbench checked again.' : 'Something changed while this was open. The numbers are new.' });
+      // The agent and browser forms show no numbers to be new.
+      blocks.push({ kind: 'status', state: 'info', text: singleStep ? 'Something changed while this was open. Workbench checked again.' : 'Something changed while this was open. The numbers are new.' });
     }
     chooser();
     counts();
-    out.faceOff = !agent && choice.candidates.length > 0 && !picked;
+    out.faceOff = !singleStep && choice.candidates.length > 0 && !picked;
     break;
   case 'running':
     if (setup) {
@@ -462,8 +507,8 @@ export function finishUpdateSheet(run) {
         kind: 'status', state: 'ok', strong: true, text: 'Workbench is set up.', fix: person && !mine ? `The agent here acts as ${ person.name }.` : 'The agent here acts as you.',
       });
     } else {
-      // The agent form moves no tile kind: everything is where it was, with no list (design review of phase 3, 6.4).
-      const line = agent ? '' : finishUpdateTilesLine(r.tiles);
+      // The agent and browser forms move no tile kind: everything is where it was, with no list.
+      const line = singleStep ? '' : finishUpdateTilesLine(r.tiles);
 
       blocks.push({
         kind: 'status', state: 'ok', strong: true, text: 'The update is finished.', fix: line ? `Everything is where it was: ${ line }.` : 'Everything is where it was.',
@@ -595,6 +640,13 @@ export function finishUpdatePanel(form) {
  * (`{ userId, name }`, null unread) and `mine` whether that is the viewer. The bell is phase 2's.
  */
 export function finishUpdateVersion(form, version, { person = null, mine = false } = {}) {
+  if (form === 'browser') {
+    const b = finishUpdateBrowserOf(person, mine);
+
+    return {
+      status: 'One step left', text: `One more step makes ${ b.subject } ${ b.alone }, as everyone else has their own.`, fix: 'Until then Workbench works as it does now.', face: { id: 'finish', label: 'Finish the update' }, bell: `Workbench ${ version } needs one more step to finish its update.`, newer: 'Finish this update before installing the next one.',
+    };
+  }
   if (form === 'agent') {
     return {
       status: 'One step left', text: `One more step gives ${ finishUpdateAgentOf(person, mine) } sign-ins of its own, as everyone else's has.`, fix: 'Until then Workbench works as it does now.', face: { id: 'finish', label: 'Finish the update' }, bell: `Workbench ${ version } needs one more step to finish its update.`, newer: 'Finish this update before installing the next one.',
@@ -626,11 +678,13 @@ export const FINISH_UPDATE_PREVIEW_VARIANTS = {
   'planned-one':       { state: 'planned', others: 1 },
   'running-carried':   { state: 'running', from: 4 },
   // Phase 3's form as someone finishing for the adopted person sees it (design review of phase 3, 6.4).
-  'agent-planned-for': { state: 'planned', form: 'agent', me: 'u-dana' },
+  'agent-planned-for':   { state: 'planned', form: 'agent', me: 'u-dana' },
+  // Phase 4's form as someone finishing for the adopted person sees it (design review §2.2).
+  'browser-planned-for': { state: 'planned', form: 'browser', me: 'u-dana' },
 };
 
 /**
- * The run `?finish-preview=<state>` (and `setup-<state>`, `agent-<state>`, and a variant's id) draws: what a Rancher
+ * The run `?finish-preview=<state>` (and `setup-<state>`, `agent-<state>`, `browser-<state>`, and a variant's id) draws: what a Rancher
  * with A's work and two other people would give in that state, run through the same words, so each state can be
  * captured without a cluster. Null for an id that is not one. A preview changes what is drawn and nothing else.
  */
@@ -639,10 +693,32 @@ export function finishUpdatePreview(id) {
   const variant = Object.prototype.hasOwnProperty.call(FINISH_UPDATE_PREVIEW_VARIANTS, asked) ? FINISH_UPDATE_PREVIEW_VARIANTS[asked] : null;
   const setup = !variant && asked.startsWith('setup-');
   const agent = variant ? variant.form === 'agent' : asked.startsWith('agent-');
-  const state = variant ? variant.state : setup || agent ? asked.slice(6) : asked;
+  const browser = variant ? variant.form === 'browser' : asked.startsWith('browser-');
+  const state = variant ? variant.state : browser ? asked.slice(8) : setup || agent ? asked.slice(6) : asked;
 
-  if (!(setup ? FINISH_UPDATE_SETUP_STATES : agent ? FINISH_UPDATE_AGENT_STATES : FINISH_UPDATE_STATES).includes(state)) {
+  if (!(setup ? FINISH_UPDATE_SETUP_STATES : browser ? FINISH_UPDATE_BROWSER_STATES : agent ? FINISH_UPDATE_AGENT_STATES : FINISH_UPDATE_STATES).includes(state)) {
     return null;
+  }
+  if (browser) {
+    return {
+      form:     'browser',
+      state,
+      steps:    [{ name: 'browser-adopt', hash: '', at: 1 }],
+      total:    1,
+      done:     0,
+      failedAt: state === 'failed' ? 1 : 0,
+      reason:   state === 'could-not-plan' ? 'dev-api answered 503: no endpoints available for service "dev-api"' : state === 'failed' ? `${ FINISH_UPDATE_BROWSER_LABEL }: the apiserver answered 409.` : state === 'undo-failed' ? 'The record could not be put back: the apiserver answered 409.' : '',
+      tiles:    {},
+      choice:   {
+        adopt: { userId: 'u-alex', name: 'Alex Chen' }, candidates: [], picked: '', hint: '', others: 0,
+      },
+      picked:  '',
+      changed: state === 'changed',
+      differ:  state === 'counts-differ' ? { kind: 'browserContexts', before: 2, after: 1 } : null,
+      me:      variant?.me || 'u-alex',
+      backTo:  '0.3.916',
+      preview: asked,
+    };
   }
   if (agent) {
     // Phase 3's two steps over A's finished update: A is the adopted person, and nobody is chosen.

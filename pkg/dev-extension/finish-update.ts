@@ -39,7 +39,7 @@ interface FinishStep { name: string; label: string; hash: string; at: number }
 
 export const finishRun = reactive<{
   open: boolean;
-  form: 'needed' | 'setup' | 'agent';
+  form: 'needed' | 'setup' | 'agent' | 'browser';
   state: string;
   steps: FinishStep[];
   /** How many steps the whole Finish has, those applied before this plan included. */
@@ -139,7 +139,7 @@ export async function readMigrations(): Promise<Json[] | null> {
       finishRun.migrations = null;
     }
   }
-  if (!finishRun.adopted && finishRun.migrations && finishUpdateFormFrom(finishRun.migrations, null) === 'agent') {
+  if (!finishRun.adopted && finishRun.migrations && ['agent', 'browser'].includes(finishUpdateFormFrom(finishRun.migrations, null))) {
     finishRun.adopted = (await readAdopted()).adopt;
   }
 
@@ -164,7 +164,7 @@ export function openFinish({
   if (finishRun.busy) {
     return;
   }
-  finishRun.form = form === 'setup' || form === 'agent' ? form : 'needed';
+  finishRun.form = form === 'setup' || form === 'agent' || form === 'browser' ? form : 'needed';
   if (undo) {
     finishRun.state = 'undo';
 
@@ -210,9 +210,9 @@ export async function planFinish(changed = false): Promise<void> {
     const list = await readMigrations() || first;
     const left = finishUpdatePending(list);
 
-    finishRun.form = finishUpdateFormFrom(list, me) as 'needed' | 'setup' | 'agent';
+    finishRun.form = finishUpdateFormFrom(list, me) as 'needed' | 'setup' | 'agent' | 'browser';
     // Counted in the whole Finish (design review R5-S1): carried on after a stop at step 4, the sheet runs "Step 4 of 5";
-    // phase 3's form counts its own two steps.
+    // phase 3's and phase 4's forms count their own steps.
     const whole = finishUpdateWhole(list, finishUpdateOwnSteps(list, finishRun.form));
 
     finishRun.steps = left.map((e: Json) => ({
@@ -221,8 +221,8 @@ export async function planFinish(changed = false): Promise<void> {
     finishRun.total = whole.length;
     finishRun.done = 0;
     finishRun.failedAt = 0;
-    // Phase 3's form moves no tile kind: person-adopt's old count would be read as this step's.
-    finishRun.tiles = finishRun.form === 'agent' ? {} : finishUpdateTiles(list) as Record<string, number>;
+    // Phase 3's and phase 4's forms move no tile kind: person-adopt's old count would be read as this step's.
+    finishRun.tiles = finishRun.form === 'agent' || finishRun.form === 'browser' ? {} : finishUpdateTiles(list) as Record<string, number>;
     // Carried on after a stop, person-adopt is applied and not planned again: the sheet still names whose the work
     // becomes, the person its record is for (design review R4-M4), as phase 3's form names whose agent it is.
     finishRun.choice = plans['person-adopt'] ? finishUpdateChoice(plans['person-adopt'].report) : await readAdopted();

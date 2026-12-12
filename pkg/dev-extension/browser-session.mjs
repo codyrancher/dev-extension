@@ -28,7 +28,7 @@ export function browserSessionLine(session) {
     return { state: 'signed-in', label: 'Signed in', title: who ? `Signed in to GitHub as @${ who }` : '', text: '' };
   }
 
-  return { state: 'signed-out', label: 'Signed out of GitHub', title: '', text: 'Sign in so agents can upload evidence to GitHub.' };
+  return { state: 'signed-out', label: 'Signed out of GitHub', title: '', text: 'Sign in so your agents can upload evidence to GitHub.' };
 }
 
 /**

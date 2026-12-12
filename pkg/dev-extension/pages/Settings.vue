@@ -8,8 +8,9 @@
 import AsyncButton from '@shell/components/AsyncButton';
 import {
   setSecretKeys,
-  listCloudCredentials, setCloudCredentialPropagate, OUR_VERSION, releasePin, pinnedInstalls,
+  listCloudCredentials, setCloudCredentialPropagate, OUR_VERSION, releasePin, pinnedInstalls, meNow, readMe,
 } from '../api';
+import { installState } from '../install-state';
 import { releasePinLine, releasePinStops } from '../release-pin.mjs';
 import { whoami as askWhoami } from '../ui-aggregator';
 import ConnectionsSection from '../components/connect/ConnectionsSection.vue';
@@ -63,6 +64,9 @@ export default {
       /** The cards that fold, shut until opened: what is in them is changed rarely. */
       showCreds:    false,
       showCli:      false,
+      showDefaults: false,
+      install:      installState,
+      me:           meNow,
       /** dev-api's health as setup-status last heard it: Claude Code's sign-in, which the Agent CLI card says (2026-12-01b, N8). */
       agentHealth:  null,
       /** Whether the person has an agent of their own (setup-status.ts `agentOwn`): the Agent CLI section is drawn only when true. */
@@ -136,6 +140,27 @@ export default {
   computed: {
     /** This release, as the ConfigMaps it writes are stamped. */
     version: () => OUR_VERSION,
+
+    /** Whether the viewer is a Rancher administrator (installState.admin). */
+    isAdmin() {
+      return this.install.admin === true;
+    },
+
+    /** Whether the viewer may edit cluster defaults (administrators or workbench-defaults-editor, F40.4). */
+    canEditDefaults() {
+      return this.isAdmin || this.me.record?.canEditDefaults === true || this.me.record?.defaultsEditor === true;
+    },
+
+    /** Summary line on the collapsed Defaults for everyone section. */
+    defaultsMeta() {
+      const parts = [this.cliLabel];
+
+      if (this.isAdmin && this.adminOrgsSaved.length) {
+        parts.push(`${ this.adminOrgsSaved.length } instance admin organization${ this.adminOrgsSaved.length === 1 ? '' : 's' }`);
+      }
+
+      return parts.join(' · ');
+    },
 
     /** What the pin means for this tab, in a sentence (release-pin.mjs). */
     pinLine() {
@@ -352,7 +377,8 @@ export default {
           creds:               { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
           credentials:         { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
           'cloud-credentials': { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
-          'instance-admins':   { id: 'instance-admins', open: () => { this.showCreds = true; } },
+          defaults:            { id: 'defaults', open: () => { this.showDefaults = true; } },
+          'instance-admins':   { id: 'instance-admins', open: () => { this.showDefaults = true; } },
           cli:                 { id: 'cli', open: () => { this.showCli = true; } },
           'agent-cli':         { id: 'cli', open: () => { this.showCli = true; } },
           team:                { id: 'team', open: () => { this.showTeam = true; } },
@@ -422,6 +448,7 @@ export default {
         readPrefs().catch(() => ({})),
         listCloudCredentials().catch(() => []),
         readTeam().catch(() => null),
+        readMe().catch(() => null),
       ]);
 
       readAgentDefaults().then((d) => {
@@ -520,7 +547,7 @@ export default {
   <Page
     v-else
     title="Settings"
-    lede="Integrations, credentials, team members, and workspace defaults."
+    lede="Your connections and defaults."
   >
     <Stack gap="5">
       <!--
@@ -552,7 +579,7 @@ export default {
         :tone="highlighted === 'rancher' ? 'accent' : 'plain'"
         title="Rancher"
         icon="icon-globe"
-        :meta="`${ credsSaved.filter((c) => c.propagate).length } of ${ credentials.length } cloud credentials copied by default`"
+        :meta="`${ credsSaved.filter((c) => c.propagate).length } of ${ credentials.length } of your cloud credentials go into your new Ranchers`"
         head-testid="settings-creds-toggle"
       >
         <Section
@@ -560,7 +587,7 @@ export default {
           variant="label"
           level="4"
           title="Cloud credentials"
-          meta="Choose which cloud credentials are copied into newly provisioned Rancher instances by default. A new one is asked for when you first create a Rancher on it."
+          meta="Choose which of your cloud credentials are copied into the Ranchers you create."
         >
           <template #actions>
             <UiLink href="/dashboard/c/_/manager/cloudCredential">
@@ -574,7 +601,7 @@ export default {
             size="sm"
             tone="muted"
           >
-            No cloud credentials on this Rancher yet. Workbench asks for one the first time you create a Rancher.
+            You have no cloud credentials on this Rancher yet. Workbench asks for one the first time you create a Rancher.
           </UiText>
           <template v-else>
             <ArrayList
@@ -614,43 +641,6 @@ export default {
               </UiText>
             </Stack>
           </template>
-        </Section>
-
-        <Section
-          id="instance-admins"
-          variant="label"
-          level="4"
-          title="Instance admin organizations"
-          meta="GitHub organization numeric IDs whose members can sign in as administrators on every newly provisioned Rancher instance and share host. When unset, only the creator can sign in."
-        >
-          <ArrayList
-            v-model:value="adminOrgRows"
-            :protip="false"
-            add-label="Add organization ID"
-            remove-label="Remove"
-            value-placeholder="Numeric GitHub organization ID"
-            data-testid="settings-admin-orgs-list"
-          />
-          <Stack gap="1">
-            <Row>
-              <AsyncButton
-                mode="apply"
-                action-label="Save organizations"
-                :disabled="!adminOrgsChanged()"
-                :aria-describedby="errorAt === 'admin-orgs' ? 'settings-error-admin-orgs' : undefined"
-                @click="saveAdminOrgs"
-              />
-            </Row>
-            <UiText
-              v-if="error && errorAt === 'admin-orgs'"
-              id="settings-error-admin-orgs"
-              size="sm"
-              tone="error"
-              role="alert"
-            >
-              {{ error }}
-            </UiText>
-          </Stack>
         </Section>
       </Section>
 
@@ -787,17 +777,112 @@ export default {
       </Section>
 
       <!--
-        The disk itself.
-
-        Everything else on this page is a setting; this is a window onto what those settings
-        produced. It is here because the questions it answers are this page's questions - where
-        did the space go, is that tool one install or seven, did the artifacts survive the
-        workspace - and because there was nowhere in the product to simply look.
-
-        A dialog, not a card: a directory listing wants the width of the window, and this is
-        something you open, read and shut rather than something the page should always be showing.
+        For everyone on this Rancher (design §6.1, F38, F40.4): Defaults for everyone (cluster defaults for
+        administrators and workbench-defaults-editor; instanceAdminOrgs strictly administrator-only) and Filesystem
+        (administrators only). Omitted with its divider for everyone else.
       -->
+      <Divider
+        v-if="isAdmin || canEditDefaults"
+        label="For everyone on this Rancher"
+        data-testid="settings-everyone-divider"
+      />
+
       <Section
+        v-if="isAdmin || canEditDefaults"
+        id="defaults"
+        v-model:open="showDefaults"
+        boxed
+        collapsible
+        :tone="highlighted === 'defaults' || highlighted === 'instance-admins' ? 'accent' : 'plain'"
+        title="Defaults for everyone"
+        icon="icon-gear"
+        :meta="defaultsMeta"
+        data-testid="settings-defaults"
+        head-testid="settings-defaults-toggle"
+      >
+        <Section
+          id="cluster-defaults"
+          variant="label"
+          level="4"
+          title="New conversations start with"
+          meta="What a person's conversations start with until they choose their own."
+        >
+          <UiRadioGroup
+            :model-value="cli || 'claude'"
+            :options="CLI_CHOICES.map((c) => ({ value: c.id, label: c.label }))"
+            @update:model-value="setCli"
+          />
+          <Stack
+            v-for="choice in CLI_CHOICES"
+            :key="`default-launch-${ choice.id }`"
+            gap="2"
+          >
+            <Row
+              gap="2"
+              align="baseline"
+            >
+              <UiText weight="semibold">
+                {{ choice.label }} starts with
+              </UiText>
+              <UiText
+                v-if="launchSaving === choice.id"
+                size="sm"
+                tone="muted"
+              >
+                Saving…
+              </UiText>
+            </Row>
+            <LaunchFields
+              :cli="choice.id"
+              :value="launch[choice.id]"
+              :choices="launchChoices ? launchChoices[choice.id] : null"
+              :unset="launchUnset(choice.id)"
+              @update:value="setLaunch(choice.id, $event)"
+            />
+          </Stack>
+        </Section>
+
+        <Section
+          v-if="isAdmin"
+          id="instance-admins"
+          variant="label"
+          level="4"
+          title="Instance admin organizations"
+          meta="GitHub organization numeric IDs whose members can sign in as administrators on every newly provisioned Rancher instance and share host. When unset, only the creator can sign in."
+        >
+          <ArrayList
+            v-model:value="adminOrgRows"
+            :protip="false"
+            add-label="Add organization ID"
+            remove-label="Remove"
+            value-placeholder="Numeric GitHub organization ID"
+            data-testid="settings-admin-orgs-list"
+          />
+          <Stack gap="1">
+            <Row>
+              <AsyncButton
+                mode="apply"
+                action-label="Save organizations"
+                :disabled="!adminOrgsChanged()"
+                :aria-describedby="errorAt === 'admin-orgs' ? 'settings-error-admin-orgs' : undefined"
+                @click="saveAdminOrgs"
+              />
+            </Row>
+            <UiText
+              v-if="error && errorAt === 'admin-orgs'"
+              id="settings-error-admin-orgs"
+              size="sm"
+              tone="error"
+              role="alert"
+            >
+              {{ error }}
+            </UiText>
+          </Stack>
+        </Section>
+      </Section>
+
+      <Section
+        v-if="isAdmin"
         boxed
         go
         title="Filesystem"
@@ -873,7 +958,7 @@ export default {
 
 
     <UiModal
-      v-if="showFiles"
+      v-if="isAdmin && showFiles"
       size="large"
       title="Filesystem"
       @close="showFiles = false"

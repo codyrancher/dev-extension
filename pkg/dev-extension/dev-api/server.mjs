@@ -112,7 +112,10 @@ import { withoutReviewAction } from '../automation-scripts.mjs';
 import {
   VPN_NAME, VPN_CONTROL_PORT, vpnObjects, vpnRemotes, vpnProbe,
 } from '../vpn-pod.mjs';
-import { TOOL_LIMITS, toolLimit, toolSlotRefusal } from '../tool-limits.mjs';
+import {
+  TOOL_LIMITS, TOOL_LIMITS_PER_PERSON, toolLimit, toolLimitsFrom, toolSlotCheck, toolSlotRefusal, toolStripPassword,
+} from '../tool-limits.mjs';
+import { FIND_FORMAT, parseListing } from '../fs-listing.mjs';
 import {
   LIVE_SLOT_KIND, LIVE_SLOT_IDLE_MS, liveSlotRepos, LIVE_SLOT_WORKSPACE, LIVE_SLOT_TITLE, LIVE_SLOT_ALWAYS_EVERY_MS, LIVE_SLOT_ALWAYS_ON,
   liveSlotBinding, liveSlotUrl, liveSlotRecord, liveSlotAlwaysStep, liveSlotWaiting, liveSlotHoldRefusal, liveSlotRetry, liveSlotFollow,
@@ -164,6 +167,10 @@ import {
   personBrowserAdopted, personBrowserNamespace, personBrowserPlace, personBrowserObjects, personBrowserState, personBrowserActions,
   PERSON_BROWSER_NAME, PERSON_BROWSER_SERVICES_SRC,
 } from './person-browser.mjs';
+import {
+  BROWSER_RELAY_PREFIX, BROWSER_RELAY_METHODS, browserRelayUrl, browserRelayCheckCaller, browserRelayTarget,
+  browserRelayPath, browserRelayHttp, browserRelayUpgrade,
+} from './browser-relay.mjs';
 import { vpnAllowLoopFor, VPN_ALLOW_EVERY_MS } from './vpn-allow.mjs';
 import { objectOwnerFor } from './object-owner.mjs';
 import {
@@ -177,6 +184,9 @@ import { MIGRATE_P2_REGISTRY, MIGRATE_P2_COPIED, migrateP2Copied, migrateP2Merge
 import { MIGRATE_P3_REGISTRY, migrateP3Phased, migrateP3AgentCounts } from './migrate-p3.mjs';
 import { MIGRATE_P3_LOGIN } from './migrate-p3-login.mjs';
 import { MIGRATE_P3_CREDENTIAL } from './migrate-p3-credential.mjs';
+import {
+  MIGRATE_P4_BROWSER_NAME, MIGRATE_P4_REGISTRY, MIGRATE_P4_BROWSER, migrateP4Phased, migrateP4BrowserPlaces, migrateP4BrowserCounts,
+} from './migrate-p4-browser.mjs';
 import { MIGRATE_P2_PERSON, migrateP2PersonLiveNotes, migrateP2PersonMerged } from './migrate-p2-person.mjs';
 import { MIGRATE_P2_STORE, migrateP2StoreGroup } from './migrate-p2-store.mjs';
 import { MIGRATE_P2_OWNERS, MIGRATE_P2_OWNERS_BY, migrateP2OwnersUnowned } from './migrate-p2-owners.mjs';
@@ -1306,6 +1316,150 @@ async function personBrowserStart(req) {
   await personBrowserApply(person, { start: true });
 
   return personBrowserAnswer(req);
+}
+
+const EC2_RANCHER_CM = 'rancher-ec2';
+const EC2_RANCHER_LEGACY_CM = 'dev-rancher-ec2';
+const EC2_RANCHER_KEY = 'instances.json';
+
+/** GET /me/ranchers/ec2 (P4.5, F24): the caller's own EC2 Ranchers from `dev-u-<id>/rancher-ec2`, or adopted `dev-system/dev-rancher-ec2`. */
+async function personEc2RanchersGet(req) {
+  const person = await personHere(req);
+  const ns = personIdNamespace(String(person.userId || ''));
+  let cm = ns ? await k8s(`/api/v1/namespaces/${ ns }/configmaps/${ EC2_RANCHER_CM }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e))) : null;
+
+  if (!cm && personBrowserAdopted(person)) {
+    cm = await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ EC2_RANCHER_LEGACY_CM }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  }
+  const raw = cm?.data?.[EC2_RANCHER_KEY];
+
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return { instances: [], at: '' };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+
+    return {
+      instances: Array.isArray(parsed?.instances) ? parsed.instances : [],
+      at:        String(parsed?.at || ''),
+    };
+  } catch {
+    return { instances: [], at: '' };
+  }
+}
+
+/** PUT /me/ranchers/ec2 (P4.5, F24): write the caller's own EC2 Ranchers list into `dev-u-<id>/rancher-ec2`. */
+async function personEc2RanchersPut(req, body) {
+  const person = await personHere(req);
+  const ns = personIdNamespace(String(person.userId || ''));
+
+  if (!ns) {
+    throw failure(400, 'No personal namespace for caller.');
+  }
+  const instances = Array.isArray(body?.instances) ? body.instances : [];
+  const doc = { at: String(body?.at || new Date().toISOString()), instances };
+  const data = { [EC2_RANCHER_KEY]: JSON.stringify(doc) };
+  const at = `/api/v1/namespaces/${ ns }/configmaps`;
+
+  try {
+    await k8s(`${ at }/${ EC2_RANCHER_CM }`, { method: 'PATCH', body: JSON.stringify({ data }) });
+  } catch (e) {
+    if (e?.status !== 404) {
+      throw e;
+    }
+    await k8s(at, {
+      method: 'POST',
+      body:   JSON.stringify({
+        apiVersion: 'v1',
+        kind:       'ConfigMap',
+        metadata:   { namespace: ns, name: EC2_RANCHER_CM, labels: { 'dev.rancher.io/kind': 'rancher-ec2', 'dev.rancher.io/owner': String(person.owner) } },
+        data,
+      }),
+    });
+  }
+
+  return doc;
+}
+
+const SYSTEM_FS_MAX_BYTES = 10 * 1024 * 1024;
+
+function systemFsPath(url) {
+  const raw = String(url.searchParams.get('path') || '/').trim() || '/';
+
+  if (!raw.startsWith('/') || raw.includes('\0')) {
+    throw failure(400, 'path must be an absolute path.');
+  }
+
+  return raw;
+}
+
+function systemFsQuote(s) {
+  return `'${ String(s).replace(/'/g, "'\\''") }'`;
+}
+
+/** GET /system/fs (P4.8, F38, `a`): read-only directory listing from the adopted agent pod. */
+async function systemFsList(url) {
+  const dir = systemFsPath(url);
+  const pod = await agentPod();
+  const q = systemFsQuote(dir);
+  const out = await podExec(
+    pod.metadata.namespace,
+    pod.metadata.name,
+    AGENT_CONTAINER,
+    ['/bin/sh', '-c', `find ${ q } -maxdepth 1 -mindepth 1 -printf '${ FIND_FORMAT }' 2>/tmp/.fs-err; echo "FS-RC $?"; head -c 400 /tmp/.fs-err 2>/dev/null; rm -f /tmp/.fs-err`],
+    30_000,
+  );
+  const rc = /FS-RC (\d+)/.exec(out);
+
+  if (!rc) {
+    throw failure(502, `${ dir } could not be read from the agent pod.`);
+  }
+  const listing = parseListing(out);
+
+  if (rc[1] !== '0' && !listing.entries.length) {
+    const why = out.split('FS-RC')[1]?.split('\n').slice(1).join(' ').trim();
+
+    throw failure(404, why || `${ dir } could not be read.`);
+  }
+
+  return { path: dir, ...listing };
+}
+
+/** GET /system/fs/file (P4.8, F38, `a`): read-only file bytes (base64) from the adopted agent pod. */
+async function systemFsFile(url) {
+  const file = systemFsPath(url);
+  const pod = await agentPod();
+  const q = systemFsQuote(file);
+  const statOut = await podExec(
+    pod.metadata.namespace,
+    pod.metadata.name,
+    AGENT_CONTAINER,
+    ['/bin/sh', '-c', `if [ -d ${ q } ]; then echo "dir 0"; elif [ -f ${ q } ]; then printf "file "; stat -c %s ${ q } 2>/dev/null || wc -c < ${ q }; else echo "none 0"; fi`],
+    15_000,
+  );
+  const [kind = 'none', sizeRaw = '0'] = statOut.trim().split(/\s+/);
+  const size = Number(sizeRaw) || 0;
+
+  if (kind === 'dir') {
+    throw failure(400, `${ file } is a directory.`);
+  }
+  if (kind !== 'file') {
+    throw failure(404, `${ file } does not exist.`);
+  }
+  if (size > SYSTEM_FS_MAX_BYTES) {
+    throw failure(413, `File is too large to read here (${ Math.round(size / 1024 / 1024) } MB).`);
+  }
+  const base64 = (await podExec(
+    pod.metadata.namespace,
+    pod.metadata.name,
+    AGENT_CONTAINER,
+    ['/bin/sh', '-c', `{ base64 -w0 ${ q } 2>/dev/null || base64 ${ q } | tr -d '\\n'; }; echo`],
+    30_000,
+  )).trim();
+
+  return {
+    path: file, kind: 'file', size, base64,
+  };
 }
 
 /**
@@ -4882,6 +5036,32 @@ const OPENAPI = {
         responses:   { 200: { description: 'The browser pod, as GET /me/browser.' }, 409: { description: 'Not on this cluster.' } },
       },
     },
+    '/me/ranchers/ec2': {
+      get: {
+        operationId: 'readMyEc2Ranchers',
+        summary:     'The caller\'s own EC2 Ranchers (from `dev-u-<id>/rancher-ec2`, or `dev-system/dev-rancher-ec2` for the adopted person).',
+        responses:   { 200: { description: '{ instances, at }' } },
+      },
+      put: {
+        operationId: 'writeMyEc2Ranchers',
+        summary:     'Write the caller\'s own EC2 Ranchers list into `dev-u-<id>/rancher-ec2`.',
+        responses:   { 200: { description: '{ instances, at }' } },
+      },
+    },
+    '/system/fs': {
+      get: {
+        operationId: 'systemFsList',
+        summary:     'Read-only directory listing from the adopted agent pod (administrators only). Query `?path=/...`.',
+        responses:   { 200: { description: '{ path, entries, omitted, total }' }, 403: { description: 'Administrators only.' } },
+      },
+    },
+    '/system/fs/file': {
+      get: {
+        operationId: 'systemFsFile',
+        summary:     'Read-only file contents (base64) from the adopted agent pod (administrators only). Query `?path=/...`.',
+        responses:   { 200: { description: '{ path, kind, size, base64 }' }, 403: { description: 'Administrators only.' } },
+      },
+    },
     '/me/agent-credential': {
       put: {
         operationId: 'writeMyAgentCredential',
@@ -5938,7 +6118,13 @@ const OPENAPI = {
       delete: { operationId: 'browserAgentContextClose', summary: 'Close an agent\'s context and every tab in it.', responses: { 200: { description: '{ closed }' } } },
     },
     '/browser/tabs/{targetId}': {
-      delete: { operationId: 'browserTabClose', summary: 'Close one tab of the shared browser.', responses: { 200: { description: '{ closed }' } } },
+      delete: { operationId: 'browserTabClose', summary: 'Close one tab of the caller\'s own GitHub browser.', responses: { 200: { description: '{ closed }' }, 403: { description: 'Tab is not in the caller\'s browser.' } } },
+    },
+    '/browser/cdp/{path}': {
+      get:    { operationId: 'browserCdpGet', summary: 'Proof-checked HTTP/WebSocket CDP relay to the caller\'s own GitHub browser pod.', responses: { 200: { description: 'Proxied CDP response.' }, 403: { description: 'Proven caller required.' } } },
+      put:    { operationId: 'browserCdpPut', summary: 'Proof-checked CDP PUT relay (e.g. `/json/new`) to the caller\'s own GitHub browser pod.', responses: { 200: { description: 'Proxied CDP response.' }, 403: { description: 'Proven caller required.' } } },
+      post:   { operationId: 'browserCdpPost', summary: 'Proof-checked CDP POST relay to the caller\'s own GitHub browser pod.', responses: { 200: { description: 'Proxied CDP response.' }, 403: { description: 'Proven caller required.' } } },
+      delete: { operationId: 'browserCdpDelete', summary: 'Proof-checked CDP DELETE relay to the caller\'s own GitHub browser pod.', responses: { 200: { description: 'Proxied CDP response.' }, 403: { description: 'Proven caller required.' } } },
     },
     '/vpn/dismiss': {
       post: { operationId: 'vpnDismiss', summary: 'Not now: the login prompt stays down until something asks again.', responses: { 200: { description: '{ dismissed }' } } },
@@ -7157,12 +7343,23 @@ const UPLOAD_TYPES = {
  */
 const uploadCache = new Map();
 
+/** Count of legacy `dev-system` browser asks/contexts reads before `browser-adopt` finishes (P4.2, R1). */
+let borrowedBrowserDirect = 0;
+
+/** Whether phase 4's `browser-adopt` migration is applied. */
+async function browserAdoptApplied() {
+  const list = await personFinishRegistry.get().catch(() => null);
+
+  return !!list?.find((m) => m.name === MIGRATE_P4_BROWSER_NAME)?.applied;
+}
+
 /**
  * Chromium's CDP refuses a Host header that is not localhost or an IP: its anti DNS-rebinding
- * guard. The shared browser is reached by service name across the cluster, so resolve it first.
+ * guard. Each person's browser is reached by service name across the cluster, so resolve it first.
  */
-async function cdpBase() {
-  const parsed = new URL(GITHUB_BROWSER_CDP);
+async function cdpBase(person = null) {
+  const raw = (person ? personBrowserPlace(person)?.cdpUrl : '') || GITHUB_BROWSER_CDP;
+  const parsed = new URL(raw);
 
   if (parsed.hostname !== 'localhost' && !/^[0-9.]+$/.test(parsed.hostname)) {
     const { lookup } = await import('node:dns/promises');
@@ -7174,30 +7371,16 @@ async function cdpBase() {
 }
 
 /**
- * Whether the shared browser is signed in to GitHub, asked without loading a page.
- *
- * The only thing that knew was the upload itself: it opens the pull request, waits sixty
- * seconds for GitHub's uploader to appear, and calls its absence a signed-out browser. True,
- * and far too late - by then a person has been through the submit dialog, and the answer comes
- * back as "nothing was submitted" after a minute per image.
- *
- * Cookies answer it in one call and no navigation. GitHub sets `logged_in=yes` on a signed-in
- * browser and `user_session` with it; either alone is enough to be worth trying, and neither
- * present is a browser that will not be able to upload. `Storage.getCookies` on the browser
- * target reads the whole jar, so nothing has to be open on github.com for this to work.
- *
- * Deliberately not a verdict on whether the session is still VALID - an expired cookie is still
- * a cookie. It is the cheap, certain half: a definite no before the work starts, rather than a
- * promise of yes.
+ * Whether `person`'s GitHub browser is signed in to GitHub, asked without loading a page.
  */
-async function githubBrowserSession() {
-  const base = await cdpBase();
+async function githubBrowserSession(person = null) {
+  const base = await cdpBase(person);
   const info = await fetch(`${ base }/json/version`, { signal: AbortSignal.timeout(5000) })
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null);
 
   if (!info?.webSocketDebuggerUrl) {
-    return { signedIn: false, reachable: false, detail: 'The shared browser is not answering.' };
+    return { signedIn: false, reachable: false, detail: 'Your agents\' browser is not answering.' };
   }
 
   const session = cdpSession(info.webSocketDebuggerUrl);
@@ -7217,27 +7400,24 @@ async function githubBrowserSession() {
       signedIn,
       login,
       reachable: true,
-      detail:    signedIn ? '' : 'The shared browser is signed out of github.com. Sign in when Workbench asks; recordings are uploaded through its session.',
+      detail:    signedIn ? '' : 'Your agents\' browser is signed out of github.com. Sign in when Workbench asks; recordings are uploaded through its session.',
     };
   } catch (e) {
-    return { signedIn: false, reachable: true, detail: `The shared browser could not be asked: ${ e?.message || e }` };
+    return { signedIn: false, reachable: true, detail: `Your agents' browser could not be asked: ${ e?.message || e }` };
   } finally {
     session.close?.();
   }
 }
 
 /**
- * Sign the shared browser out of github.com, for everyone on this Rancher (onboarding P3, decision D5): its
- * session cookies in the default context are set to have expired, which the browser drops. Workspaces' own
- * contexts keep the copy they were given until they are closed. GitHub's session list keeps the session until
- * the person ends it there, which is why the page links github.com/settings/sessions.
+ * Sign `person`'s GitHub browser out of github.com (never touches another person's browser).
  */
-async function githubBrowserSignOut() {
-  const base = await cdpBase();
+async function githubBrowserSignOut(person = null) {
+  const base = await cdpBase(person);
   const info = await fetch(`${ base }/json/version`, { signal: AbortSignal.timeout(5000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 
   if (!info?.webSocketDebuggerUrl) {
-    throw failure(503, 'The shared browser is not answering.');
+    throw failure(503, 'Your agents\' browser is not answering.');
   }
   const session = cdpSession(info.webSocketDebuggerUrl);
 
@@ -7261,43 +7441,100 @@ async function githubBrowserSignOut() {
 }
 
 /*
- * The shared browser's GitHub sign-in, asked for. When an agent finds the browser signed out - an evidence
- * upload that met GitHub's visitor page, or `tools github` - it is written down here, as the VPN's login
- * is (vpnRequest), and every Dev page shows the person a prompt to sign in until the browser is signed in
- * again: an upload that fails into a transcript nobody is reading waits for nobody. Asks are kept in a
- * ConfigMap so a restart or a second dev-api has them, and forgotten after a while or once it is signed in.
+ * Each person's GitHub browser sign-in asks (P4.2): kept in `dev-u-<id>/github-signin` (or
+ * `dev-system/dev-github-signin` for the adopted person until `browser-adopt` is applied).
  */
 const GITHUB_SIGNIN_DOC = 'dev-github-signin';
 const GITHUB_SIGNIN_KEY = 'signin.json';
 const GITHUB_SIGNIN_ASK_MS = 12 * 60 * 60_000;
-const githubSigninHeld = heldFor(5 * 60_000, () => readDoc(GITHUB_SIGNIN_DOC, GITHUB_SIGNIN_KEY));
 
-async function githubSigninAsks() {
-  const doc = (await githubSigninHeld.get().catch(() => null)) || {};
+async function browserDocRead(place) {
+  if (!place) {
+    return null;
+  }
+  if (place.legacy) {
+    borrowedBrowserDirect += 1;
+  }
+  const cm = await k8s(`/api/v1/namespaces/${ place.namespace }/configmaps/${ place.name }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  const raw = cm?.data?.[place.key];
+
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return null;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function browserDocWrite(place, value, owner = '') {
+  if (!place) {
+    return;
+  }
+  if (place.legacy) {
+    borrowedBrowserDirect += 1;
+    await writeDoc(place.name, place.key, value);
+
+    return;
+  }
+  const at = `/api/v1/namespaces/${ place.namespace }/configmaps`;
+  const data = { [place.key]: JSON.stringify(value) };
+
+  try {
+    await k8s(`${ at }/${ place.name }`, { method: 'PATCH', body: JSON.stringify({ data }) });
+  } catch (e) {
+    if (e?.status !== 404) {
+      throw e;
+    }
+    await k8s(at, {
+      method: 'POST',
+      body:   JSON.stringify({
+        apiVersion: 'v1',
+        kind:       'ConfigMap',
+        metadata:   { namespace: place.namespace, name: place.name, labels: owner ? { 'dev.rancher.io/owner': owner } : {} },
+        data,
+      }),
+    });
+  }
+}
+
+async function browserStatePlaces(person) {
+  return migrateP4BrowserPlaces(person, await browserAdoptApplied());
+}
+
+async function githubSigninAsks(person = null) {
+  const places = person ? await browserStatePlaces(person) : null;
+  const doc = (places ? await browserDocRead(places.signin).catch(() => null) : await readDoc(GITHUB_SIGNIN_DOC, GITHUB_SIGNIN_KEY).catch(() => null)) || {};
 
   return (Array.isArray(doc.asks) ? doc.asks : []).filter((a) => Date.now() - (Date.parse(a.at) || 0) < GITHUB_SIGNIN_ASK_MS);
 }
 
-/** Write the asks, keep them, and tell the pages watching /github/signin. */
-async function githubSigninWrite(asks) {
-  await writeDoc(GITHUB_SIGNIN_DOC, GITHUB_SIGNIN_KEY, { asks });
-  githubSigninHeld.put({ asks });
+/** Write `person`'s asks and tell their pages watching /github/signin. */
+async function githubSigninWrite(asks, person = null) {
+  const places = person ? await browserStatePlaces(person) : null;
+
+  if (places) {
+    await browserDocWrite(places.signin, { asks }, String(person.owner || ''));
+  } else {
+    await writeDoc(GITHUB_SIGNIN_DOC, GITHUB_SIGNIN_KEY, { asks });
+  }
   hubPublish((p) => p === '/github/signin');
 }
 
-/** Ask the person to sign the shared browser in to GitHub: one ask per asker, the newest kept. */
-async function githubSigninAsk(who, reason = '') {
-  const asks = await githubSigninAsks();
+/** Ask `person` to sign their GitHub browser in: one ask per asker, the newest kept. */
+async function githubSigninAsk(who, reason = '', person = null) {
+  const asks = await githubSigninAsks(person);
 
-  await githubSigninWrite([...asks.filter((a) => a.who !== who), { who, reason: String(reason || '').slice(0, 200), at: new Date().toISOString() }]);
+  await githubSigninWrite([...asks.filter((a) => a.who !== who), { who, reason: String(reason || '').slice(0, 200), at: new Date().toISOString() }], person);
 }
 
-/** GET /github/signin: whether the shared browser is signed in, and who is waiting for it to be. Signed in, the asks go. */
-async function githubSigninStatus() {
-  const [session, asks] = await Promise.all([githubBrowserSession(), githubSigninAsks()]);
+/** GET /github/signin: whether `person`'s browser is signed in, and who is waiting for it to be. Signed in, the asks go. */
+async function githubSigninStatus(person = null) {
+  const [session, asks] = await Promise.all([githubBrowserSession(person), githubSigninAsks(person)]);
 
   if (session.signedIn && asks.length) {
-    await githubSigninWrite([]).catch(() => {});
+    await githubSigninWrite([], person).catch(() => {});
 
     return { ...session, asks: [] };
   }
@@ -7306,13 +7543,10 @@ async function githubSigninStatus() {
 }
 
 /**
- * Whether the shared browser is really signed in to GitHub: github.com loaded in its default context, and the
- * login GitHub says it is serving ('' for nobody; null when the page could not be read). The cookies alone
- * cannot tell a session GitHub has ended from a live one, and since every workspace browses in a context of
- * its own, their page loads no longer bring the default context's cookies up to date; this one does.
+ * Whether `person`'s browser is really signed in to GitHub: github.com loaded in its default context.
  */
-async function githubSessionVerify() {
-  const base = await cdpBase();
+async function githubSessionVerify(person = null) {
+  const base = await cdpBase(person);
   const opened = await fetch(`${ base }/json/new?${ encodeURIComponent('https://github.com/') }`, { method: 'PUT', signal: AbortSignal.timeout(5000) })
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null);
@@ -7343,32 +7577,31 @@ async function githubSessionVerify() {
   }
 }
 
-/** POST /github/signin/request: an agent that needs the browser signed in, waiting up to ?wait= seconds for it. */
+/** POST /github/signin/request: an agent that needs its actor's browser signed in, waiting up to ?wait= seconds. */
 async function githubSigninRequest(req, body = {}, waitSeconds = 0) {
+  const person = await personHere(req);
   const caller = await callerOf(req);
   const who = caller.workspace || String(body.from || '').slice(0, 80) || 'something on the cluster';
-  // An agent found GitHub signed out in its own context: whether the browser's session really is, asked of
-  // GitHub, and if it is not, the workspaces' contexts given the session that stands.
-  const user = await githubSessionVerify().catch(() => null);
+  const user = await githubSessionVerify(person).catch(() => null);
 
-  if (user || (user === null && (await githubBrowserSession()).signedIn)) {
-    await browserContextsGithubSync().catch(() => {});
+  if (user || (user === null && (await githubBrowserSession(person)).signedIn)) {
+    await browserContextsGithubSync(person).catch(() => {});
 
-    return { signedIn: true, note: 'The shared browser is signed in to GitHub: uploads go up as the person.' };
+    return { signedIn: true, note: 'Your agents\' browser is signed in to GitHub: uploads go up as you.' };
   }
-  await githubSigninAsk(who, body.reason);
+  await githubSigninAsk(who, body.reason, person);
   const until = Date.now() + Math.min(Math.max(Number(waitSeconds) || 0, 0), 600) * 1000;
 
   while (Date.now() < until) {
     await new Promise((resolve) => setTimeout(resolve, 5_000));
-    if ((await githubBrowserSession()).signedIn) {
-      await githubSigninWrite([]).catch(() => {});
+    if ((await githubBrowserSession(person)).signedIn) {
+      await githubSigninWrite([], person).catch(() => {});
 
-      return { signedIn: true, note: 'The person signed in: the shared browser is signed in to GitHub again.' };
+      return { signedIn: true, note: 'Signed in: your agents\' browser is signed in to GitHub again.' };
     }
   }
 
-  return { signedIn: false, waiting: true, note: 'The shared browser is signed out of GitHub. The person has been asked to sign in on the dashboard; ask again (or pass ?wait=) once they have.' };
+  return { signedIn: false, waiting: true, note: 'Your agents\' browser is signed out of GitHub. You have been asked to sign in on Workbench; ask again (or pass ?wait=) once you have.' };
 }
 
 /** Who an upload is for, from where its file is: a workspace's tree, else an upload. */
@@ -7377,55 +7610,68 @@ function githubSigninWho(file) {
 }
 
 /*
- * Signing the shared browser in from the prompt: the username and password, then the code, typed into
- * GitHub's own form by github-login.mjs in a context of its own. A sign-in GitHub accepted is copied into
- * the default context there, and here into every workspace's context, and the asks are cleared, which
- * closes the prompt on every page. One at a time, held by the process that serves writes (every POST
- * is passed to the lease holder), so the code reaches the attempt the password started.
+ * Per-person GitHub browser sign-in drivers (P4.2): each person's sign-in attempt targets their own
+ * browser pod (`dev-u-<id>/browser` or adopted `dev-system/github-browser`) so two people never collide.
  */
-const githubLogin = githubLoginDriver({
-  base:       cdpBase,
-  connect:    cdpSession,
-  onSignedIn: async() => {
-    await browserContextsGithubSync().catch((e) => console.error('[dev-api] copying the GitHub sign-in into the workspaces\' browser contexts failed:', e.message || e));
-    await githubSigninWrite([]).catch(() => {});
-  },
-});
+const githubLoginDrivers = new Map();
+
+function githubLoginFor(person) {
+  const key = String(person?.owner || 'default');
+  let driver = githubLoginDrivers.get(key);
+
+  if (!driver) {
+    driver = githubLoginDriver({
+      base:       () => cdpBase(person),
+      connect:    cdpSession,
+      onSignedIn: async() => {
+        await browserContextsGithubSync(person).catch((e) => console.error('[dev-api] copying the GitHub sign-in into the workspaces\' browser contexts failed:', e.message || e));
+        await githubSigninWrite([], person).catch(() => {});
+      },
+    });
+    githubLoginDrivers.set(key, driver);
+  }
+
+  return driver;
+}
 
 // ---------------------------------------------------------------------------
-// A browser context per workspace (browser-contexts.mjs says why). Filed in a ConfigMap by workspace, so a
-// restart of dev-api finds them again; a context the browser no longer has (it restarted) is made again on
-// the next ask. Each ask copies the person's GitHub session in when the context's is not the same one.
+// Per-person workspace browser contexts (P4.2): filed in `dev-u-<id>/browser-contexts` (or
+// `dev-system/dev-browser-contexts` for the adopted person until `browser-adopt` is applied).
 
 const BROWSER_CONTEXTS_DOC = 'dev-browser-contexts';
 const BROWSER_CONTEXTS_KEY = 'contexts.json';
-const browserContextsHeld = heldFor(5 * 60_000, () => readDoc(BROWSER_CONTEXTS_DOC, BROWSER_CONTEXTS_KEY));
-/** One ask per workspace at a time: two agents of one review asking at once must not make two contexts. */
+/** One ask per person+workspace at a time: two agents of one review asking at once must not make two contexts. */
 const browserContextAsks = new Map();
 /** When each of the default context's tabs was first seen, for the sweep (browserContextsSweepPlan). */
 let browserTabsFirstSeen = {};
 
-async function browserContextRecords() {
-  const doc = (await browserContextsHeld.get().catch(() => null)) || {};
+async function browserContextRecords(person = null) {
+  const places = person ? await browserStatePlaces(person) : null;
+  const doc = (places ? await browserDocRead(places.contexts).catch(() => null) : await readDoc(BROWSER_CONTEXTS_DOC, BROWSER_CONTEXTS_KEY).catch(() => null)) || {};
 
   return doc.contexts && typeof doc.contexts === 'object' ? doc.contexts : {};
 }
 
-async function browserContextsWrite(contexts) {
-  await writeDoc(BROWSER_CONTEXTS_DOC, BROWSER_CONTEXTS_KEY, { contexts });
-  browserContextsHeld.put({ contexts });
+async function browserContextsWrite(contexts, person = null) {
+  const places = person ? await browserStatePlaces(person) : null;
+
+  if (places) {
+    await browserDocWrite(places.contexts, { contexts }, String(person.owner || ''));
+  } else {
+    await writeDoc(BROWSER_CONTEXTS_DOC, BROWSER_CONTEXTS_KEY, { contexts });
+  }
   hubPublish((p) => p === '/browser/contexts');
 }
 
-/** A CDP session on the shared browser itself (not a tab), or a 503 saying it is not answering. */
-async function browserSession() {
-  const base = await cdpBase();
+/** A CDP session on `person`'s browser pod itself (not a tab), or a 503 saying it is not answering. */
+async function browserSession(person = null) {
+  const base = await cdpBase(person);
   const info = await fetch(`${ base }/json/version`, { signal: AbortSignal.timeout(5000) })
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null);
 
   if (!info?.webSocketDebuggerUrl) {
-    throw Object.assign(new Error('The shared browser is not answering.'), { status: 503 });
+    throw Object.assign(new Error('Your agents\' browser is not answering.'), { status: 503 });
   }
 
   return cdpSession(info.webSocketDebuggerUrl);
@@ -7450,10 +7696,7 @@ async function browserContextGithub(session, browserContextId, defaultCookies) {
 }
 
 /**
- * POST /browser/contexts/{workspace}[/{agent}]: the workspace's context, or one of its agents' own, made if it
- * has none (or the browser lost it), its GitHub session brought up to date, and its last use written down.
- * What every browser script in a workspace asks first (cdp.mjs's workspaceContext), so a context is in use for
- * as long as scripts are. An agent's is started with its workspace's cookies, so it is signed in as that is.
+ * POST /browser/contexts/{workspace}[/{agent}]: the workspace's context in the actor's own browser pod.
  */
 async function browserContextFor(req, workspace, agent = '') {
   if (!BROWSER_CONTEXT_NAME.test(workspace)) {
@@ -7462,31 +7705,33 @@ async function browserContextFor(req, workspace, agent = '') {
   if (agent && !BROWSER_AGENT_NAME.test(agent)) {
     throw Object.assign(new Error(`${ agent } is not an agent's label: a-z, 0-9 and -, 40 at most.`), { status: 400 });
   }
+  const person = await personHere(req);
   const caller = await callerOf(req);
 
   if (caller.workspace && caller.workspace !== workspace) {
     throw Object.assign(new Error(`A workspace uses its own browser context: ${ caller.workspace } asked for ${ workspace }'s.`), { status: 403 });
   }
   const key = agent ? `${ workspace }/${ agent }` : workspace;
-  // One ask at a time for the workspace and all its agents: an agent's context is started from the workspace's.
-  const before = browserContextAsks.get(workspace) || Promise.resolve();
-  const ask = before.catch(() => {}).then(() => browserContextEnsure(key, agent ? workspace : ''));
+  const lockKey = `${ person.owner }:${ workspace }`;
+  // One ask at a time for the actor's workspace and all its agents.
+  const before = browserContextAsks.get(lockKey) || Promise.resolve();
+  const ask = before.catch(() => {}).then(() => browserContextEnsure(key, agent ? workspace : '', person));
 
-  browserContextAsks.set(workspace, ask);
+  browserContextAsks.set(lockKey, ask);
   try {
     return { ...(await ask), workspace, agent };
   } finally {
-    if (browserContextAsks.get(workspace) === ask) {
-      browserContextAsks.delete(workspace);
+    if (browserContextAsks.get(lockKey) === ask) {
+      browserContextAsks.delete(lockKey);
     }
   }
 }
 
-async function browserContextEnsure(workspace, startFrom = '') {
-  const session = await browserSession();
+async function browserContextEnsure(workspace, startFrom = '', person = null) {
+  const session = await browserSession(person);
 
   try {
-    const records = await browserContextRecords();
+    const records = await browserContextRecords(person);
     const { browserContextIds = [] } = await session.send('Target.getBrowserContexts');
     const now = new Date().toISOString();
     let record = records[workspace];
@@ -7496,7 +7741,6 @@ async function browserContextEnsure(workspace, startFrom = '') {
       const { browserContextId } = await session.send('Target.createBrowserContext', {});
 
       record = { id: browserContextId, created: now, used: now };
-      // An agent's context begins as its workspace's is: the Rancher it signed in to, and the rest.
       const base = startFrom ? records[startFrom] : null;
 
       if (base && browserContextIds.includes(base.id)) {
@@ -7512,7 +7756,7 @@ async function browserContextEnsure(workspace, startFrom = '') {
 
     if (made || Date.now() - (Date.parse(record.used) || 0) >= BROWSER_CONTEXT_TOUCH_MS) {
       record = { ...record, used: now };
-      await browserContextsWrite({ ...(await browserContextRecords()), [workspace]: record });
+      await browserContextsWrite({ ...(await browserContextRecords(person)), [workspace]: record }, person);
     }
 
     return {
@@ -7538,13 +7782,13 @@ async function browserKeepWindow(session, closing = []) {
   }
 }
 
-/** GET /browser/contexts: each workspace's context and its tabs, the contexts nobody filed, and the default context's tabs. */
-async function browserContextsList() {
-  const records = await browserContextRecords();
+/** GET /browser/contexts: each workspace's context and its tabs in the caller's own browser pod. */
+async function browserContextsList(person = null) {
+  const records = await browserContextRecords(person);
   let session = null;
 
   try {
-    session = await browserSession();
+    session = await browserSession(person);
     const [{ browserContextIds = [] }, { targetInfos = [] }] = await Promise.all([
       session.send('Target.getBrowserContexts'),
       session.send('Target.getTargets'),
@@ -7562,15 +7806,15 @@ async function browserContextsList() {
   }
 }
 
-/** DELETE /browser/contexts/{workspace}[/{agent}]: its context disposed, every tab in it closed, and forgotten. */
-async function browserContextClose(workspace) {
-  const records = await browserContextRecords();
+/** DELETE /browser/contexts/{workspace}[/{agent}]: its context disposed in the caller's own browser pod. */
+async function browserContextClose(workspace, person = null) {
+  const records = await browserContextRecords(person);
   const record = records[workspace];
 
   if (!record) {
     return { closed: false, note: `${ workspace } has no browser context.` };
   }
-  const session = await browserSession();
+  const session = await browserSession(person);
 
   try {
     await browserKeepWindow(session);
@@ -7578,21 +7822,26 @@ async function browserContextClose(workspace) {
   } finally {
     session.close();
   }
-  const { [workspace]: gone, ...rest } = await browserContextRecords();
+  const { [workspace]: gone, ...rest } = await browserContextRecords(person);
 
-  await browserContextsWrite(rest);
+  await browserContextsWrite(rest, person);
 
   return { closed: true };
 }
 
-/** DELETE /browser/tabs/{targetId}: one tab, whoever's it is. */
-async function browserTabClose(targetId) {
+/** DELETE /browser/tabs/{targetId}: one tab in the caller's own browser pod; 403 if not in their browser (F21.2). */
+async function browserTabClose(targetId, person = null) {
   if (!BROWSER_TARGET_ID.test(targetId)) {
     throw Object.assign(new Error(`${ targetId } is not a tab's id.`), { status: 400 });
   }
-  const session = await browserSession();
+  const session = await browserSession(person);
 
   try {
+    const { targetInfos = [] } = await session.send('Target.getTargets');
+
+    if (!targetInfos.some((t) => t?.targetId === targetId)) {
+      throw failure(403, 'Not yours.');
+    }
     await browserKeepWindow(session, [targetId]);
     await session.send('Target.closeTarget', { targetId });
   } finally {
@@ -7603,10 +7852,10 @@ async function browserTabClose(targetId) {
   return { closed: true };
 }
 
-/** After a sign-in: the new session into every workspace's context. */
-async function browserContextsGithubSync() {
-  const records = await browserContextRecords();
-  const session = await browserSession();
+/** After a sign-in: the new session into every workspace's context in `person`'s browser pod. */
+async function browserContextsGithubSync(person = null) {
+  const records = await browserContextRecords(person);
+  const session = await browserSession(person);
 
   try {
     const { browserContextIds = [] } = await session.send('Target.getBrowserContexts');
@@ -9018,13 +9267,21 @@ function inToolTurn(kind, fn) {
   return run;
 }
 
-/** Who holds a kind now: its namespaces that exist and are not already on their way out. */
+/** Who holds a kind now: its namespaces that exist and are not already on their way out, with workspace owner. */
 async function toolHolders(kind) {
-  const list = await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(`${ LABEL_TOOL }=${ kind }`) }`);
+  const [list, instances] = await Promise.all([
+    k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(`${ LABEL_TOOL }=${ kind }`) }`),
+    Promise.resolve(kubeList('instances')).then((l) => l || k8s(INSTANCES).catch(() => ({ items: [] }))),
+  ]);
+  const ownerByWs = new Map((instances?.items || []).map((i) => [String(i.metadata?.name || ''), String(i.metadata?.labels?.['dev.rancher.io/owner'] || '')]));
 
   return (list.items || [])
     .filter((ns) => !ns.metadata?.deletionTimestamp)
-    .map((ns) => ({ workspace: ns.metadata?.labels?.[LABEL_TOOL_OF] || '', expires: ns.metadata?.annotations?.[LEASE_ANNOTATION] || '' }));
+    .map((ns) => {
+      const workspace = ns.metadata?.labels?.[LABEL_TOOL_OF] || '';
+
+      return { workspace, owner: ownerByWs.get(workspace) || '', expires: ns.metadata?.annotations?.[LEASE_ANNOTATION] || '' };
+    });
 }
 
 async function toolsOf(workspace) {
@@ -9104,12 +9361,24 @@ async function startTool(workspace, kind, body = {}, req = null) {
     blockOwnerDeletion: false,
   };
 
-  if (toolLimit(kind)) {
-    return inToolTurn(kind, async() => {
-      const refusal = toolSlotRefusal(kind, workspace, await toolHolders(kind));
+  const configuredLimits = typeof toolLimitsFrom === 'function' ? toolLimitsFrom(typeof devSettings === 'function' ? devSettings()?.toolLimits : null) : null;
 
-      if (refusal) {
-        throw failure(409, refusal);
+  if (toolLimit(kind, configuredLimits?.cluster) || configuredLimits?.perPerson?.[kind]) {
+    return inToolTurn(kind, async() => {
+      const wsOwner = String(instance.metadata?.labels?.['dev.rancher.io/owner'] || (req && typeof personOf === 'function' ? (await personOf(req).catch(() => null))?.owner : '') || '');
+      const holders = await toolHolders(kind);
+      const check = typeof toolSlotCheck === 'function'
+        ? toolSlotCheck(kind, workspace, holders, Date.now(), {
+          owner: wsOwner, perPersonLimits: configuredLimits?.perPerson, clusterLimits: configuredLimits?.cluster,
+        })
+        : (() => {
+          const message = toolSlotRefusal(kind, workspace, holders);
+
+          return { refused: !!message, reason: message ? 'cluster' : '', message };
+        })();
+
+      if (check.refused) {
+        throw Object.assign(failure(409, check.message), { reason: check.reason });
       }
 
       return renderTool(workspace, kind, app, owner, body).finally(() => toolsMoved(workspace)).then(async(tool) => {
@@ -10366,10 +10635,16 @@ async function releaseRunnerShipped(body, req) {
   }
   const taken = releaseRunnerTake(releaseRunnerLoad(), { sha, workspace, at: new Date().toISOString() });
 
-  // Whose release it is (P2.12): the person the command's proof names, the slot's workspace owner. Every read and the
-  // Job's commit name are theirs.
+  // Whose release it is (F44.1): `lte-live`'s `dev.rancher.io/owner` label (verified administrator), so two
+  // administrators with different GIT_NAME/GIT_EMAIL always author releases as `lte-live`'s owner. Falls back
+  // to the command proof's actor only if `lte-live` has no owner label.
   if (taken.added) {
-    taken.entry.owner = String((await personOf(req))?.owner || '');
+    const slotInstance = await installationNamed(workspace).catch(() => null);
+    const slotOwner = String(slotInstance?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+    const slotUserId = slotOwner ? personIdOf(slotOwner) : '';
+    const slotOwnerOk = !!slotUserId && await callerClass.adminOf({ user: slotUserId, groups: ['system:authenticated', 'system:cattle:authenticated'] }).catch(() => false) === true;
+
+    taken.entry.owner = slotOwnerOk ? slotOwner : String((await personOf(req))?.owner || '');
   }
 
   try {
@@ -13282,6 +13557,19 @@ const migrationsP3 = [
   { ...MIGRATE_P3_LOGIN, deps: () => ({ k8s, hash: migrationHash, adopted: () => people.agent() }) },
   { ...MIGRATE_P3_CREDENTIAL, deps: () => ({ k8s, hash: migrationHash, adopted: () => people.agent() }) },
 ];
+// Multi-user phase 4's (P4.10): adopt `dev-system/github-browser` in place without rolling it, and copy its asks
+// and contexts into the adopted person's private namespace.
+const migrationsP4 = [
+  {
+    ...MIGRATE_P4_BROWSER,
+    deps: async() => ({
+      k8s,
+      hash:        migrationHash,
+      adopted:     () => people.agent(),
+      browserPath: `${ (await personNodeRoots().catch(() => null))?.nodeRoot || '/var/lib/rancher/dev-extension' }/browser`,
+    }),
+  },
+];
 const migrations = migrateP1For({
   migrations: [
     { ...MIGRATE_P1_PREVIEWS, deps: async() => ({ k8s, instances: () => k8s(INSTANCES), groupVersion: (await aggHere()).groupVersion }) },
@@ -13301,10 +13589,10 @@ const migrations = migrateP1For({
     },
     ...migrationsP2,
     ...migrationsP3,
+    ...migrationsP4,
   ],
-  // Multi-user phase 2's entries after phase 1's (2.8), and phase 3's after those (P3.12): listed from the start, each
-  // module added by its own step.
-  extra: [...MIGRATE_P2_REGISTRY, ...MIGRATE_P3_REGISTRY],
+  // Multi-user phase 2's entries after phase 1's (2.8), phase 3's after those (P3.12), and phase 4's last (P4.10).
+  extra: [...MIGRATE_P2_REGISTRY, ...MIGRATE_P3_REGISTRY, ...MIGRATE_P4_REGISTRY],
   read:  async() => (await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ MIGRATE_P1_CONFIGMAP }`).catch((e) => {
     if (e?.status === 404) {
       return null;
@@ -13580,6 +13868,8 @@ async function systemCounts() {
   const automations = definitions && newDefinitions && mergedDefinitions().reduce((sum, d) => sum + Object.keys(d.data).length, 0);
   // Phase 3's (P3.12 / R2 P3.13): each person's agent sign-in and token in their own namespace.
   const agent = persons && await maybe(() => migrateP3AgentCounts({ k8s, persons }));
+  // Phase 4's (P4.10): each person's GitHub browser sign-in asks and contexts.
+  const browser = persons && await maybe(async() => migrateP4BrowserCounts({ k8s, persons, applied: await browserAdoptApplied() }));
 
   return migrateP1Counts({
     workspaces,
@@ -13598,6 +13888,8 @@ async function systemCounts() {
     unowned:             await countsUnowned(stores, prefs),
     agentLogin:          agent && agent.agentLogin,
     agentCredential:     agent && agent.agentCredential,
+    signinAsks:          browser && browser.signinAsks,
+    browserContexts:     browser && browser.browserContexts,
   }, migrationHash);
 }
 
@@ -14008,13 +14300,15 @@ const routes = [
   ['GET', /^\/system\/calls$/, async(m, url) => {
     const minutes = Number(url.searchParams.get('minutes')) || 5;
 
-    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport(), identity: identityBackfillReport(), guard: routeGuard.report(), borrowed: people.report() };
+    return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport(), identity: identityBackfillReport(), guard: routeGuard.report(), borrowed: { ...people.report(), browserDirect: borrowedBrowserDirect } };
   }, 'a'],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus(), 'a'],
   // Multi-user phase 1 (P1.2): the migrations, each planned, applied by its plan's hash and put back by item, and the
   // M8 counts to compare before and after one.
-  ['GET', /^\/system\/migrations$/, async() => ({ migrations: migrateP3Phased(await migrations.list(), MIGRATE_P2_REGISTRY), configMap: `${ NAMESPACE }/${ MIGRATE_P1_CONFIGMAP }` }), 'a'],
+  ['GET', /^\/system\/migrations$/, async() => ({ migrations: migrateP4Phased(await migrations.list(), MIGRATE_P2_REGISTRY, MIGRATE_P3_REGISTRY), configMap: `${ NAMESPACE }/${ MIGRATE_P1_CONFIGMAP }` }), 'a'],
+  ['GET', /^\/system\/fs$/, async(m, url) => systemFsList(url), 'a'],
+  ['GET', /^\/system\/fs\/file$/, async(m, url) => systemFsFile(url), 'a'],
   ['GET', /^\/system\/agent-pods$/, () => systemAgentPods(), 'a'],
   // `?verify=1`: each item's object or path still where apply left it (M12), for the Finish sheet's last check.
   ['GET', /^\/system\/migrations\/([a-z0-9-]{1,60})$/, async(m, url) => migrationAnswered(await migrations.get(m[1], { verify: url.searchParams.get('verify') === '1' })), 'a'],
@@ -14032,6 +14326,8 @@ const routes = [
   ['POST', /^\/me\/agent\/restart$/, async(m, url, body, req) => personAgentStart(req, { restart: true }), 'p:me'],
   ['GET', /^\/me\/browser$/, async(m, url, body, req) => personBrowserAnswer(req), 'p:me'],
   ['POST', /^\/me\/browser\/start$/, async(m, url, body, req) => personBrowserStart(req), 'p:me'],
+  ['GET', /^\/me\/ranchers\/ec2$/, async(m, url, body, req) => personEc2RanchersGet(req), 'p:me'],
+  ['PUT', /^\/me\/ranchers\/ec2$/, async(m, url, body, req) => personEc2RanchersPut(req, body || {}), 'p:me'],
   ['GET', /^\/defaults\/layout$/, async() => defaultsLayoutRead(), 'p:me'],
   ['PUT', /^\/defaults\/layout$/, routeText(async(m, url, body) => defaultsLayoutWrite(typeof body?.text === 'string' ? body.text : body?.layout, body?.readme)), 'a:defaults'],
   ['DELETE', /^\/defaults\/layout$/, async() => defaultsLayoutDelete(), 'a:defaults'],
@@ -14756,22 +15052,51 @@ const routes = [
   //
   // What a leased workspace attaches when it needs it. Reachable by an agent from inside the
   // cluster (`$CLAUDE_HARNESS_API/tools/...`, which is what `bin/tools` calls) and by the page.
-  ['GET', /^\/tools$/, async() => {
-    const namespaces = kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => ({ items: [] }));
+  ['GET', /^\/tools$/, async(m, url, body, req) => {
+    const [namespaces, instances, person, callerInfo] = await Promise.all([
+      Promise.resolve(kubeList('toolNamespaces')).then((l) => l || k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => ({ items: [] }))),
+      Promise.resolve(kubeList('instances')).then((l) => l || k8s(INSTANCES).catch(() => ({ items: [] }))),
+      personOf(req).catch(() => null),
+      routeGuard.caller(req).catch(() => null),
+    ]);
+    const ownerByWs = new Map((instances?.items || []).map((i) => [String(i.metadata?.name || ''), String(i.metadata?.labels?.['dev.rancher.io/owner'] || '')]));
+    const callerOwner = String(person?.owner || '');
+    const isAdmin = callerInfo?.admin === true;
+    const configured = toolLimitsFrom(devSettings()?.toolLimits);
+    const activeByKind = {};
     const tools = [];
 
     for (const ns of namespaces.items || []) {
       const kind = ns.metadata?.labels?.[LABEL_TOOL];
-      const owner = ns.metadata?.labels?.[LABEL_TOOL_OF];
+      const ws = ns.metadata?.labels?.[LABEL_TOOL_OF];
 
-      if (kind && owner) {
-        tools.push(await podTool(owner, kind).catch(() => ({ kind, workspace: owner, running: true })));
+      if (!kind || !ws) {
+        continue;
       }
+      if (!ns.metadata?.deletionTimestamp) {
+        activeByKind[kind] = (activeByKind[kind] || 0) + 1;
+      }
+      const wsOwner = ownerByWs.get(ws) || '';
+
+      // F23.1: filter to the caller's own workspaces (administrators also see unowned ones).
+      if (wsOwner ? wsOwner !== callerOwner : !isAdmin) {
+        continue;
+      }
+      // F23.2: strip `login.password` from every item in `GET /tools`; `GET /tools/:ws/rancher` keeps it.
+      const item = await podTool(ws, kind).catch(() => ({ kind, workspace: ws, running: true }));
+
+      tools.push(toolStripPassword(item));
     }
 
-    // The shared browser belongs to every workspace at once, so it is not listed here: there is
-    // nothing per-workspace about it to report. `GET /tools/<workspace>` includes it.
-    return { tools, limits: TOOL_LIMITS };
+    const clusterFull = Object.fromEntries(
+      Object.keys(configured.cluster).map((k) => [k, (activeByKind[k] || 0) >= configured.cluster[k]]),
+    );
+
+    return {
+      tools,
+      limits:      { perPerson: configured.perPerson, cluster: configured.cluster },
+      clusterFull,
+    };
   }, 'p'],
   ['GET', /^\/tools\/([a-z0-9-]+)$/, async(m) => ({ workspace: m[1], tools: await toolsOf(m[1]) }), 'p:ws1'],
   // Fresh, and kept for the /tools reads: the Tools page changes pause and pin on the master's own
@@ -14882,26 +15207,26 @@ const routes = [
 
     return { asked: true, note: 'The person is asked on their Workbench page; their token is used from the next call.' };
   }, 'p'],
-  ['GET', /^\/github\/signin$/, async() => githubSigninStatus(), 'p'],
-  ['POST', /^\/github\/signin\/request$/, async(m, url, body, req) => githubSigninRequest(req, body || {}, url.searchParams.get('wait')), 'a'],
-  ['POST', /^\/github\/signin\/dismiss$/, async() => {
-    await githubSigninWrite([]);
+  ['GET', /^\/github\/signin$/, async(m, url, body, req) => githubSigninStatus(await personHere(req)), 'p:me'],
+  ['POST', /^\/github\/signin\/request$/, async(m, url, body, req) => githubSigninRequest(req, body || {}, url.searchParams.get('wait')), 'p:me'],
+  ['POST', /^\/github\/signin\/dismiss$/, async(m, url, body, req) => {
+    await githubSigninWrite([], await personHere(req));
 
     return { dismissed: true };
-  }, 'a'],
-  ['POST', /^\/github\/signin\/login$/, async(m, url, body) => githubLogin.start(body || {}), 'a'],
-  ['POST', /^\/github\/signin\/otp$/, async(m, url, body) => githubLogin.otp(body || {}), 'a'],
-  ['POST', /^\/github\/signin\/cancel$/, async() => githubLogin.cancel(), 'a'],
-  ['POST', /^\/github\/signin\/signout$/, async() => githubBrowserSignOut(), 'a'],
+  }, 'p:me'],
+  ['POST', /^\/github\/signin\/login$/, async(m, url, body, req) => githubLoginFor(await personHere(req)).start(body || {}), 'p:me'],
+  ['POST', /^\/github\/signin\/otp$/, async(m, url, body, req) => githubLoginFor(await personHere(req)).otp(body || {}), 'p:me'],
+  ['POST', /^\/github\/signin\/cancel$/, async(m, url, body, req) => githubLoginFor(await personHere(req)).cancel(), 'p:me'],
+  ['POST', /^\/github\/signin\/signout$/, async(m, url, body, req) => githubBrowserSignOut(await personHere(req)), 'p:me'],
   // A credential checked with its provider before the page saves it (onboarding P3, P-5): external-services-api
   // asks the provider from the cluster, and the answer is what it meant, never the value or the provider's words.
   ['POST', /^\/connections\/check$/, async(m, url, body) => extServices.call('/connections/check', {
     what: 'connections', method: 'POST', body: { id: String(body?.id || ''), value: String(body?.value || ''), base: String(body?.base || ''), username: String(body?.username || '') }, owner: await githubOwner(), timeoutMs: 20_000,
   }), 'p'],
-  ['GET', /^\/browser\/contexts$/, async() => browserContextsList(), 'p'],
+  ['GET', /^\/browser\/contexts$/, async(m, url, body, req) => browserContextsList(await personHere(req)), 'p:me'],
   ['POST', /^\/browser\/contexts\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/, async(m, url, body, req) => browserContextFor(req, m[1], m[2] || ''), 'p:ws1'],
-  ['DELETE', /^\/browser\/contexts\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/, async(m) => browserContextClose(m[2] ? `${ m[1] }/${ m[2] }` : m[1]), 'p:ws1'],
-  ['DELETE', /^\/browser\/tabs\/([A-Za-z0-9]+)$/, async(m) => browserTabClose(m[1]), 'p'],
+  ['DELETE', /^\/browser\/contexts\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/, async(m, url, body, req) => browserContextClose(m[2] ? `${ m[1] }/${ m[2] }` : m[1], await personHere(req)), 'p:ws1'],
+  ['DELETE', /^\/browser\/tabs\/([A-Za-z0-9]+)$/, async(m, url, body, req) => browserTabClose(m[1], await personHere(req)), 'p:me'],
   /*
    * The GitHub reads a page made itself, with the person's token, until step B4b: whose token it is,
    * the pickers (a repository's collaborators, a search of GitHub's users, a repository's releases),
@@ -15766,6 +16091,11 @@ const handlerRoutes = [
   { method: 'GET', pattern: /^\/me\/owner$/, cls: 'p:me' },
   { method: 'GET', pattern: /^\/workspace\/(set\/)?([a-z0-9][a-z0-9-]*)\/media\/file$/, cls: 'p:media1' },
   { method: 'POST', pattern: /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/image$/, cls: 'p:conv1' },
+  // Proof-checked CDP relay to the caller's own GitHub browser pod (P4.2, F31.5).
+  { method: 'GET', pattern: /^\/browser\/cdp(?:\/.*)?$/, cls: 'p:me' },
+  { method: 'PUT', pattern: /^\/browser\/cdp(?:\/.*)?$/, cls: 'p:me' },
+  { method: 'POST', pattern: /^\/browser\/cdp(?:\/.*)?$/, cls: 'p:me' },
+  { method: 'DELETE', pattern: /^\/browser\/cdp(?:\/.*)?$/, cls: 'p:me' },
   // The sockets (server.on('upgrade')): an upgrade is a GET.
   { method: 'GET', pattern: /^\/events\/?$/, cls: 'p:me' },
   { method: 'GET', pattern: /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal(?:\/([A-Za-z0-9_-]+))?$/, cls: 'p:conv1' },
@@ -17083,7 +17413,7 @@ function hubPublish(test) {
  * loop reads with its own person's request. `/vpn` and `/agent-seed/rollout` are per person (pm B3), and so is
  * `/system/health` since its `cli` is the caller's own pod's (multi-user phase 3, P3.7).
  */
-const HUB_SHARED = new Set(['/registrar', '/system/stats', '/live', '/github/signin', '/browser/contexts', '/settings']);
+const HUB_SHARED = new Set(['/registrar', '/system/stats', '/live', '/settings']);
 
 /** The key a client's subscription to `path` is filed under: its person's owner name, or '' for a shared topic. */
 function hubKey(client, path) {
@@ -22571,7 +22901,7 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
     browser:    found.host || host,
     // A leased workspace drives the shared browser; an all-in-one one has its own beside it.
     browserCdp: identity.leased ? `${ await cdpBase() }` : 'http://localhost:9222',
-    githubCdp:  GITHUB_BROWSER_CDP,
+    githubCdp:  browserRelayUrl(DEV_API_FOR_PODS),
     devApi:     DEV_API_FOR_PODS,
   }), 'ENV-OK', false, { proof: true });
   if (!checkout) {
@@ -24532,6 +24862,35 @@ const server = http.createServer(async(req, res) => {
     return;
   }
 
+  // Proof-checked CDP HTTP relay to the caller's own GitHub browser pod (P4.2, F31.5).
+  const wantsCdp = /^\/browser\/cdp(?:\/.*)?$/.exec(url.pathname);
+
+  if (wantsCdp && BROWSER_RELAY_METHODS.includes(req.method)) {
+    const check = browserRelayCheckCaller(await routeGuard.caller(req).catch(() => null));
+
+    if (!check.ok) {
+      return send(res, check.status, { error: check.error });
+    }
+    const upstreamPath = browserRelayPath(url.pathname, url.search);
+
+    if (!upstreamPath) {
+      return send(res, 400, { error: 'Unsupported CDP path.' });
+    }
+    const person = await personHere(req).catch(() => null);
+    const target = browserRelayTarget(person);
+
+    if (!target) {
+      return send(res, 404, { error: 'No browser pod for caller.' });
+    }
+    const { lookup } = await import('node:dns/promises');
+
+    await browserRelayHttp({
+      req, res, target, upstreamPath, lookup, httpModule: http,
+    });
+
+    return;
+  }
+
   // The media an agent produced for a workspace - its repro and demo videos, its before/after
   // screenshots - listed and served from the workspace's own artifacts tree. The Review tab shows
   // these; a workspace pod cannot serve its own files and the browser cannot read the node disk,
@@ -24833,6 +25192,7 @@ server.on('upgrade', async(req, socket, head) => {
   const wantsEvents = /^\/events\/?$/.exec(url.pathname);
   const wantsTerminal = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/terminal(?:\/([A-Za-z0-9_-]+))?$/.exec(url.pathname);
   const wantsChat = /^\/conversations\/(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)\/chat(?:\/([A-Za-z0-9_-]+))?$/.exec(url.pathname);
+  const wantsCdpWs = /^\/browser\/cdp(?:\/.*)?$/.exec(url.pathname);
 
   if (!(await upgradeGuarded(req, socket, url))) {
     return;
@@ -24843,6 +25203,30 @@ server.on('upgrade', async(req, socket, head) => {
     serveTerminal(req, socket, head, wantsTerminal[1], url, wantsTerminal[2]).catch(() => socket.destroy());
   } else if (wantsChat) {
     serveChat(req, socket, head, wantsChat[1], url, wantsChat[2]).catch(() => socket.destroy());
+  } else if (wantsCdpWs) {
+    const check = browserRelayCheckCaller(await routeGuard.caller(req).catch(() => null));
+
+    if (!check.ok) {
+      const text = JSON.stringify({ error: check.error });
+
+      socket.end(`HTTP/1.1 ${ check.status } Refused\r\ncontent-type: application/json\r\ncontent-length: ${ Buffer.byteLength(text) }\r\nconnection: close\r\n\r\n${ text }`);
+
+      return;
+    }
+    const upstreamPath = browserRelayPath(url.pathname, url.search);
+    const person = await personHere(req).catch(() => null);
+    const target = browserRelayTarget(person);
+
+    if (!upstreamPath || !target) {
+      socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
+
+      return;
+    }
+    const { lookup } = await import('node:dns/promises');
+
+    browserRelayUpgrade({
+      req, socket, head, target, upstreamPath, lookup, netModule: net,
+    }).catch(() => socket.destroy());
   } else {
     socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
   }

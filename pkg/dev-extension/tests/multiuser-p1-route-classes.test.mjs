@@ -55,7 +55,7 @@ const handlerRoutes = (() => {
 
   assert.ok(at > 0, 'server.mjs has a table handlerRoutes');
 
-  return [...server.slice(at, server.indexOf('\n];\n', at)).matchAll(/^ {2}\{ method: '(GET|POST)', pattern: \/(\^.*?\$)\/, cls: '([^']*)' \},$/gm)]
+  return [...server.slice(at, server.indexOf('\n];\n', at)).matchAll(/^ {2}\{ method: '(GET|POST|PUT|DELETE)', pattern: \/(\^.*?\$)\/, cls: '([^']*)' \},$/gm)]
     .map(([, method, source, cls]) => ({
       method, source, re: new RegExp(source), cls,
     }));
@@ -153,12 +153,15 @@ test('the pod-only, administrator-only and person routes are the ones the plan n
     w: ['GET /agent-seed', 'GET /agent-seed/version', 'POST /conversations/ring', 'POST /live/shipped'],
     // GET /system/health and GET /live since multi-user R2 (P2.15): the page reads them before Finish, when a person
     // route answers the gate's 409.
-    a: ['GET /system/calls', 'GET /system/releases', 'GET /housekeeping', 'POST /vpn/login', 'POST /github/signin/request',
-      'PUT /rancher-master', 'POST /live/hold/30', 'GET /system/health', 'GET /live', 'PATCH /settings'],
+    a: ['GET /system/calls', 'GET /system/releases', 'GET /housekeeping', 'POST /vpn/login',
+      'PUT /rancher-master', 'POST /live/hold/30', 'GET /system/health', 'GET /live', 'PATCH /settings',
+      'GET /system/fs', 'GET /system/fs/file'],
     'a:defaults': ['PUT /actions', 'PUT /skills/x', 'POST /skills/x/reset', 'PUT /comment-style', 'PUT /agent-defaults', 'PUT /tours/intro', 'PUT /defaults/layout', 'DELETE /defaults/layout'],
     // Since phase 3's N=42 the caller's own routes are `p:me`: a person bound to Workbench's user roles reaches them.
     // N=44 adds the drawer's: the pass-through to their own pod, the event socket, the Assistant, the list's refresh.
-    'p:me': ['GET /me', 'GET /me/owner', 'GET /me/agent', 'GET /me/browser', 'POST /me/browser/start', 'GET /defaults/layout', 'GET /settings', 'GET /vpn', 'PUT /me/agent-credential', 'GET /conversations', 'POST /conversations',
+    'p:me': ['GET /me', 'GET /me/owner', 'GET /me/agent', 'GET /me/browser', 'POST /me/browser/start', 'GET /me/ranchers/ec2', 'PUT /me/ranchers/ec2',
+      'GET /github/signin', 'POST /github/signin/request', 'POST /github/signin/signout', 'GET /browser/contexts', 'DELETE /browser/tabs/ABCDEF0123456789', 'GET /browser/cdp/json/version',
+      'GET /defaults/layout', 'GET /settings', 'GET /vpn', 'PUT /me/agent-credential', 'GET /conversations', 'POST /conversations',
       'GET /agents-api/sessions', 'GET /events/stream', 'GET /events', 'GET /assistant', 'POST /conversations/refresh'],
     p: ['GET /workspaces', 'POST /workspaces', 'GET /strata/notes', 'GET /my-work/queue', 'GET /whoami',
       'GET /agent-seed/rollout', 'GET /jira-attachment/1/x.png', 'GET /my-work/pr/1/artifact', 'GET /nothing-serves-this'],
@@ -202,8 +205,8 @@ test('the shipped server carries the classes and the guard on every road in', ()
   has('  const guarded = routeGuard.check(req, req.method, url.pathname);\n  const refused = routeGuard.enforcing() ? await guarded : null;\n');
   has('  if (!await upgradeGuarded(req, socket, url)) {');
   has('const asked = routeGuard.topic(client.req, path);');
-  // Multi-user P2.4 put `borrowed` after it; phase 3 R2 (P3.13) removed R1's agentBorrowed counters.
-  has('    guard: routeGuard.report(),\n    borrowed: people.report()\n  };');
+  // Multi-user P2.4 put `borrowed` after it; phase 4 R1 (P4.2) adds `browserDirect`.
+  has('    guard: routeGuard.report(),\n    borrowed: {\n      ...people.report(),\n      browserDirect: borrowedBrowserDirect\n    }\n  };');
   has('callers: routeGuard.recent()');
 });
 

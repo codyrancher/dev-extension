@@ -1,6 +1,8 @@
 <script>
 import { listPodEntries } from '../pod';
 import { agentPod } from '../agent';
+import { devApi } from '../reviews';
+import { installState } from '../install-state';
 import {
   isWalkable, shared, childPath, parentPath, crumbs, humanSize,
 } from '../fs-listing.mjs';
@@ -78,6 +80,7 @@ export default {
        * empty directory: a broken read that looked like an answer, on every path.
        */
       resolved: this.pod,
+      install: installState,
       path:    this.start,
       entries: [],
       omitted: 0,
@@ -155,23 +158,41 @@ export default {
       this.loading = true;
       this.error = '';
 
-      if (!await this.resolvePod()) {
+      if (this.install.admin === false) {
+        this.loading = false;
+        this.entries = [];
+        this.omitted = 0;
+        this.total = 0;
+        this.error = 'Only administrators can browse the filesystem.';
+
         return;
       }
 
       const asked = this.path;
 
       try {
-        const listing = await listPodEntries(this.target, asked);
+        let listing;
+
+        if (!this.pod) {
+          listing = await devApi(`/system/fs?path=${ encodeURIComponent(asked) }`);
+          if (listing?.pod) {
+            this.resolved = listing.pod;
+          }
+        } else {
+          if (!await this.resolvePod()) {
+            return;
+          }
+          listing = await listPodEntries(this.target, asked);
+        }
 
         // The directory may have changed under a slow read: only the answer to the question
         // being asked now is allowed to land.
         if (this.path !== asked) {
           return;
         }
-        this.entries = listing.entries;
-        this.omitted = listing.omitted;
-        this.total = listing.total;
+        this.entries = listing.entries || [];
+        this.omitted = listing.omitted || 0;
+        this.total = listing.total ?? this.entries.length;
       } catch (e) {
         if (this.path !== asked) {
           return;
@@ -474,7 +495,10 @@ export default {
       size="xs"
       tone="muted"
     >
-      <template v-if="resolved">
+      <template v-if="!pod">
+        Read-only view from this Rancher's node filesystem (administrators only).
+      </template>
+      <template v-else-if="resolved">
         Read live from <UiCode>{{ resolved }}</UiCode> in <UiCode>{{ namespace || 'dev-agents' }}</UiCode>, which has the node's own disk mounted.
       </template>
       <template v-else>
