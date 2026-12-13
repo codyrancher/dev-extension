@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.933",
+    "date": "2026-12-13",
+    "summary": "Removed legacy route aliases, unused exports, and 120 historical size-accounting files, and hardened timing-sensitive tests."
+  },
+  {
     "version": "0.3.932",
     "date": "2026-12-13",
     "summary": "Removed retired multi-user migration scaffolding, unused pages and components, dead Settings and sidebar code, and legacy scripts to trim bundle size."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.897",
     "date": "2026-12-10",
     "summary": "Fixes starting a conversation from a workspace, which the last update broke."
-  },
-  {
-    "version": "0.3.896",
-    "date": "2026-12-10",
-    "summary": "A Storybook share no longer has a second, direct link that needed no login, and direct links already sent stop working."
   }
 ];
 

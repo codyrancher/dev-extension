@@ -1,1 +1,1 @@
-0.3.932	19c4e946b44b0aed	Removed retired multi-user migration scaffolding, unused pages and components, dead Settings and sidebar code, and legacy scripts to trim bundle size.
+0.3.933	19c4e946b44b0aed	Removed legacy route aliases, unused exports, and 120 historical size-accounting files, and hardened timing-sensitive tests.
