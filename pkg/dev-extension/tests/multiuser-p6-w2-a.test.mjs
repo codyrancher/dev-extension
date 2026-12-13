@@ -509,15 +509,15 @@ test('N=59 Blocker 3: accessPeopleFilterRegistrar includes shared collaborator/v
 
 test('S29 real-world fix: admissionConfigSync & admissionConfigReconcile populate cluster admins from globalrolebindings and stamp dev-lte-live provenance', async() => {
   const bindings = [
-    { globalRoleName: 'admin', userName: 'user-r4mdd' },
-    { globalRoleName: 'admin', userName: 'user-r4mdd' },
+    { globalRoleName: 'admin', userName: 'user-z9999' },
+    { globalRoleName: 'admin', userName: 'user-z9999' },
     { globalRoleName: 'admin', userName: 'user-admin2' },
     { globalRoleName: 'user', userName: 'user-regular' },
     { globalRoleName: 'admin', userName: 'user-deleting', metadata: { deletionTimestamp: '2026-12-13T00:00:00Z' } },
     { globalRoleName: 'admin', userName: '' },
   ];
 
-  assert.deepEqual(admissionConfigClusterAdmins(bindings), ['user-admin2', 'user-r4mdd']);
+  assert.deepEqual(admissionConfigClusterAdmins(bindings), ['user-admin2', 'user-z9999']);
 
   const cmUrl = `/api/v1/namespaces/dev-system/configmaps/${ ADMISSION_CONFIG_MAP }`;
   const liveNsUrl = '/api/v1/namespaces/dev-lte-live';
@@ -526,7 +526,7 @@ test('S29 real-world fix: admissionConfigSync & admissionConfigReconcile populat
   const store = new Map([
     [cmUrl, { metadata: { name: ADMISSION_CONFIG_MAP, namespace: 'dev-system' }, data: { projects: '{"p-1":"u-a"}', 'project.p-1': 'u-a', admins: '["u-existing"]' } }],
     [grbUrl, { items: bindings }],
-    [liveInstUrl, { metadata: { name: 'lte-live', labels: { 'dev.rancher.io/owner': 'rancher-user-r4mdd' } }, spec: { namespace: 'dev-lte-live' } }],
+    [liveInstUrl, { metadata: { name: 'lte-live', labels: { 'dev.rancher.io/owner': 'rancher-user-z9999' } }, spec: { namespace: 'dev-lte-live' } }],
     [liveNsUrl, { metadata: { name: 'dev-lte-live', labels: { 'dev.rancher.io/workspace': 'lte-live', 'dev.rancher.io/app': 'lte-workspace' } } }],
   ]);
   const k8s = async(url, init = {}) => {
@@ -573,13 +573,13 @@ test('S29 real-world fix: admissionConfigSync & admissionConfigReconcile populat
     throw new Error(`unexpected ${ method } ${ url }`);
   };
 
-  // Before reconcile, dev-lte-live lacks S29 provenance and user-r4mdd is denied by S29.
+  // Before reconcile, dev-lte-live lacks S29 provenance and user-z9999 is denied by S29.
   const livePod = { metadata: { name: 'lte-live-0', namespace: 'dev-lte-live', uid: 'uid-live' }, status: { phase: 'Running' }, spec: {} };
 
   assert.equal(callerClassPlace([livePod], { instance: store.get(liveInstUrl), namespaceObj: store.get(liveNsUrl) }).class, 'unproven');
   assert.equal(admissionConfigEvalS29({
     object:  { metadata: { name: 'dev-ws1' } },
-    request: { userInfo: { username: 'user-r4mdd', groups: ['system:authenticated'] } },
+    request: { userInfo: { username: 'user-z9999', groups: ['system:authenticated'] } },
     params:  store.get(cmUrl),
   }).allowed, false);
 
@@ -588,15 +588,15 @@ test('S29 real-world fix: admissionConfigSync & admissionConfigReconcile populat
 
   assert.equal(first.wrote, true);
   assert.equal(first.stampedLive, true);
-  assert.deepEqual(JSON.parse(store.get(cmUrl).data.admins), ['u-existing', 'user-admin2', 'user-r4mdd']);
+  assert.deepEqual(JSON.parse(store.get(cmUrl).data.admins), ['u-existing', 'user-admin2', 'user-z9999']);
   assert.equal(store.get(cmUrl).data['project.p-1'], 'u-a');
   assert.equal(store.get(liveNsUrl).metadata.labels[ADMISSION_CONFIG_MANAGED_BY_LABEL], ADMISSION_CONFIG_MANAGED_BY_VALUE);
   assert.equal(store.get(liveNsUrl).metadata.labels[ADMISSION_CONFIG_WORKSPACE_LABEL], 'lte-live');
 
-  // After reconcile, S29 allows user-r4mdd (still denying regular users) and callerClassPlace recognizes dev-lte-live.
+  // After reconcile, S29 allows user-z9999 (still denying regular users) and callerClassPlace recognizes dev-lte-live.
   assert.equal(admissionConfigEvalS29({
     object:  { metadata: { name: 'dev-ws1' } },
-    request: { userInfo: { username: 'user-r4mdd', groups: ['system:authenticated'] } },
+    request: { userInfo: { username: 'user-z9999', groups: ['system:authenticated'] } },
     params:  store.get(cmUrl),
   }).allowed, true);
   assert.equal(admissionConfigEvalS29({
@@ -617,7 +617,7 @@ test('S29 real-world fix: admissionConfigSync & admissionConfigReconcile populat
 
   // Direct admissionConfigSync also merges cluster admins from globalrolebindings.
   await admissionConfigSync({ k8s, projects: { 'p-1': 'u-a' }, admins: ['u-manual'] });
-  assert.deepEqual(JSON.parse(store.get(cmUrl).data.admins), ['u-manual', 'user-admin2', 'user-r4mdd']);
+  assert.deepEqual(JSON.parse(store.get(cmUrl).data.admins), ['u-manual', 'user-admin2', 'user-z9999']);
 
   // Without Installation lte-live, dev-lte-live is NOT stamped (S29 stays strict).
   store.delete(liveInstUrl);

@@ -1289,14 +1289,13 @@ export default {
 
     /** What the empty strip says: the closed ones when there are any, else that none was ever started. */
     emptyWords() {
-      if (this.closedConversations.length) {
-        return `${ this.closedWords }. Everything said in ${ this.closedConversations.length === 1 ? 'it' : 'them' } is kept.`;
-      }
-      if (this.isViewer) {
+      if (this.isViewer && !this.closedConversations.length) {
         return `${ this.ownerFirstName } has no conversations here yet.`;
       }
 
-      return 'No conversation has been started in this workspace yet.';
+      return this.closedConversations.length
+        ? `${ this.closedWords }. Everything said in ${ this.closedConversations.length === 1 ? 'it' : 'them' } is kept.`
+        : 'No conversation has been started in this workspace yet.';
     },
 
     /** The closed conversations as a split button's rows: the newest is its face. */
