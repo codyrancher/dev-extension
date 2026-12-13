@@ -4,6 +4,177 @@
 // and page failure StatusBar states in one node-testable module with zero Vue/DOM deps.
 
 import { toolStarterYaml } from './tool-yaml.mjs';
+import { getChatHookTemplate } from './chat-templates.mjs';
+
+export const CHAT_HOOK_SIGIL_RE = /^[a-z][a-z0-9-]{0,31}$/;
+export const CHAT_HOOK_CONTEXT_MAX_BYTES = 4096;
+export const CHAT_HOOK_CONTEXT_BUDGET_BYTES = 16 * 1024;
+
+/** Measure exact UTF-8 byte length of a string in both browser and Node runtimes. */
+export function utf8ByteLength(text) {
+  const s = String(text ?? '');
+
+  if (typeof TextEncoder === 'function') {
+    return new TextEncoder().encode(s).length;
+  }
+  if (typeof Buffer === 'function') {
+    return Buffer.byteLength(s, 'utf8');
+  }
+
+  return unescape(encodeURIComponent(s)).length;
+}
+
+/** Format a byte count in KiB with one decimal place (e.g. `1.2`, `0`). */
+export function formatContextKiB(bytes) {
+  const n = Math.max(0, Number(bytes) || 0);
+
+  if (n === 0) {
+    return '0';
+  }
+  const kib = n / 1024;
+
+  return kib.toFixed(1).replace(/\.0$/, '');
+}
+
+/** Human-readable kind label for `/hooks`, `HookEditPage`, and `PersonSheet`. */
+export function hookKindLabel(kind) {
+  switch (String(kind || '')) {
+    case 'chat':
+      return 'Chat block';
+    case 'nav':
+      return 'Bar and menu';
+    case 'module':
+      return 'Shared code';
+    case 'tool':
+      return 'Tool';
+    case 'page':
+      return 'Page';
+    default:
+      return String(kind || '');
+  }
+}
+
+/** Format a `chat` hook sigil chip (`workbench:<sigil>`). */
+export function chatHookSigilChip(sigil) {
+  const clean = String(sigil || '').trim();
+
+  return clean ? `workbench:${ clean }` : '';
+}
+
+/** Format a `chat` hook's `injectContext` setting for `/hooks` row metadata (`design.md` §2.1). */
+export function chatHookInjectLabel(injectContext) {
+  return injectContext === 'manual' ? 'Manual only' : 'Shared with agents';
+}
+
+/** Short `Agents` fact label for `HookEditPage` (`design.md` §3.1). */
+export function chatHookAgentsFact(injectContext) {
+  return injectContext === 'manual' ? 'Manual' : 'Shared';
+}
+
+/** Group a user's hooks into UI sections (`nav`, `pages`, `chat`, `tools`, `modules`). */
+export function groupHooksBySection(hooks) {
+  const list = Array.isArray(hooks) ? hooks : [];
+  const grouped = {
+    nav:     null,
+    pages:   [],
+    chat:    [],
+    tools:   [],
+    modules: [],
+  };
+
+  for (const h of list) {
+    if (!h || typeof h !== 'object') {
+      continue;
+    }
+    if (h.kind === 'nav') {
+      grouped.nav = h;
+    } else if (h.kind === 'chat') {
+      grouped.chat.push(h);
+    } else if (h.kind === 'tool') {
+      grouped.tools.push(h);
+    } else if (h.kind === 'module') {
+      grouped.modules.push(h);
+    } else if (h.kind === 'page') {
+      grouped.pages.push(h);
+    }
+  }
+
+  return grouped;
+}
+
+/**
+ * Compute per-hook (4 KiB) and combined (16 KiB) agent-instruction budget readouts
+ * for `HookEditPage.vue` (`design.md` §3.2).
+ */
+export function chatContextBudgetStatus({
+  context = '',
+  totalBytes = 0,
+  budgetBytes = CHAT_HOOK_CONTEXT_BUDGET_BYTES,
+  maxHookBytes = CHAT_HOOK_CONTEXT_MAX_BYTES,
+} = {}) {
+  const hookBytes = utf8ByteLength(context);
+  const total = Math.max(0, Number(totalBytes) || 0);
+  const budget = Math.max(1, Number(budgetBytes) || CHAT_HOOK_CONTEXT_BUDGET_BYTES);
+  const maxHook = Math.max(1, Number(maxHookBytes) || CHAT_HOOK_CONTEXT_MAX_BYTES);
+  const overHookLimit = hookBytes > maxHook;
+  const overTotalBudget = total > budget;
+  const maxHookKiB = formatContextKiB(maxHook);
+  const budgetKiB = formatContextKiB(budget);
+  const hookKiB = formatContextKiB(hookBytes);
+  const totalKiB = formatContextKiB(total);
+
+  return {
+    hookBytes,
+    maxHookBytes: maxHook,
+    overHookLimit,
+    totalBytes:   total,
+    budgetBytes:  budget,
+    overTotalBudget,
+    summaryText:  `${ hookKiB } KiB / ${ maxHookKiB } KiB · All blocks: ${ totalKiB } / ${ budgetKiB } KiB`,
+    hookErrorText: overHookLimit
+      ? `Over the ${ maxHookKiB } KiB limit for one block. Trim these instructions to save.`
+      : '',
+    totalWarnText: overTotalBudget
+      ? `All active chat blocks together use ${ totalKiB } KiB of the ${ budgetKiB } KiB limit. Agents will see a short list until you trim them.`
+      : '',
+  };
+}
+
+/**
+ * Budget warning notice for `/hooks` (`HooksPage.vue`, `plan.md` §3, `design.md` §2.1)
+ * driven by `GET /me/hooks/context`.
+ */
+export function chatContextBudgetNotice(ctx) {
+  if (!ctx || typeof ctx !== 'object') {
+    return { warn: false, text: '' };
+  }
+  const budget = Number(ctx.budget) || CHAT_HOOK_CONTEXT_BUDGET_BYTES;
+  const over = Boolean(ctx.truncated) || (Number(ctx.bytes) > budget);
+
+  if (!over) {
+    return { warn: false, text: '' };
+  }
+
+  return {
+    warn: true,
+    text: 'Your active chat blocks use more than 16 KiB of agent instructions. Agents only see a short list until you trim them or turn off automatic sharing on some blocks.',
+  };
+}
+
+/** Return the full starter metadata bundle for a `kind: 'chat'` template. */
+export function chatHookStarter(templateId = 'basic-card') {
+  const tpl = getChatHookTemplate(templateId);
+
+  return {
+    id:          tpl.id,
+    source:      tpl.source,
+    sigil:       tpl.defaultSigil,
+    title:       tpl.defaultTitle,
+    description: tpl.defaultDescription,
+    context:     tpl.defaultContext,
+    sampleArgs:  tpl.sampleArgs,
+  };
+}
 
 /** Human-readable display title for a hook (`design.md` §2.2, §4.2). */
 export function hookDisplayTitle(hook) {
@@ -501,6 +672,16 @@ export function hookDeleteCopy(hook, { dependents = [], inBar = false, runningWo
   }
   const title = hookDisplayTitle(hook);
 
+  if (hook.kind === 'chat') {
+    const sigil = String(hook.sigil || hook.id || '').trim();
+    const fence = sigil ? `workbench:${ sigil }` : 'this block';
+
+    return {
+      title:        `Delete ${ title }?`,
+      message:      `Deletes ${ title } and its versions. Older messages that used ${ fence } will show as plain code blocks.`,
+      confirmLabel: 'Delete',
+    };
+  }
   if (hook.kind === 'tool') {
     const running = Array.isArray(runningWorkspaces) ? runningWorkspaces.filter(Boolean) : [];
     let suffix = '';
@@ -606,15 +787,27 @@ export function hookVersionDiffText(currentSource, selectedSource) {
  * - New page imports only `vue` and `@workbench/hooks`.
  * - Shared code (`module`) exports a helper function.
  */
-export function hookStarterTemplate({
-  kind = 'page',
-  id = 'custom-page',
-  title = 'Custom Page',
-  path = 'custom-page',
-  replaces = false,
-  startFrom = 'parts',
-  stockSource = '',
-} = {}) {
+export function hookStarterTemplate(arg1 = {}, templateIdArg = '') {
+  if (typeof arg1 === 'string') {
+    if (arg1 === 'chat') {
+      return chatHookStarter(templateIdArg || 'basic-card');
+    }
+    arg1 = { kind: arg1 };
+  }
+  const {
+    kind = 'page',
+    id = 'custom-page',
+    title = 'Custom Page',
+    path = 'custom-page',
+    replaces = false,
+    startFrom = 'parts',
+    stockSource = '',
+    templateId = '',
+  } = arg1 || {};
+
+  if (kind === 'chat') {
+    return getChatHookTemplate(templateId || startFrom || 'basic-card').source;
+  }
   if (kind === 'tool') {
     return toolStarterYaml({ name: id, label: title });
   }
@@ -759,6 +952,8 @@ export function hookUpgradeInboxItems(state = {}, currentVersion = '', dismissed
       title = `Your bar and menu stopped working with Workbench ${ ver }. It used a module that release removed, so the original is showing.`;
     } else if (hook.kind === 'module') {
       title = `Your shared code ${ hook.id } stopped working with Workbench ${ ver }. It used a module that release removed, so the original is showing.`;
+    } else if (hook.kind === 'chat') {
+      title = `Your ${ hookDisplayTitle(hook) } chat block stopped working with Workbench ${ ver }. It used a module that release removed, so older messages show as plain code blocks.`;
     } else {
       title = `Your ${ hookDisplayTitle(hook) } page stopped working with Workbench ${ ver }. It used a module that release removed, so the original is showing.`;
     }

@@ -1,6 +1,8 @@
 <script>
 // Accessible monospace code editor primitive with line numbers, Tab indent handling, error line
 // gutter markers, Ctrl/Cmd+S save event, and `focusLine(n)` navigation on design tokens.
+const SUPPORTED_LANGUAGES = new Set(['', 'vue', 'yaml', 'javascript', 'shell', 'json', 'markdown', 'text']);
+
 export default {
   name: 'UiCodeEditor',
 
@@ -36,10 +38,11 @@ export default {
       default: '320px',
     },
 
-    /** Optional syntax language hint (`vue`, `yaml`, `javascript`, `shell`, `json`). */
+    /** Optional syntax language hint (`vue`, `yaml`, `javascript`, `shell`, `json`, `markdown`, `text`). */
     language: {
-      type:    String,
-      default: '',
+      type:      String,
+      default:   '',
+      validator: (v) => SUPPORTED_LANGUAGES.has(String(v || '').trim().toLowerCase()),
     },
 
     /** Optional list of `{ line: number, message?: string }` items highlighted in the gutter. */
@@ -80,6 +83,10 @@ export default {
 
     editorStyle() {
       return this.minHeight ? { '--ui-code-editor-min-h': this.minHeight } : undefined;
+    },
+
+    normalizedLanguage() {
+      return String(this.language || '').trim().toLowerCase();
     },
   },
 
@@ -207,7 +214,7 @@ export default {
       'ui-code-editor--fill':     fill,
     }"
     :style="editorStyle"
-    :data-language="language || undefined"
+    :data-language="normalizedLanguage || undefined"
   >
     <div
       ref="gutter"

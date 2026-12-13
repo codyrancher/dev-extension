@@ -4907,8 +4907,28 @@ export async function getMyHooksStatus(): Promise<Json> {
   return devFetch(`${ DEV_API }/me/hooks/status`, { timeoutMs: 10_000 });
 }
 
+/** Read the current person's active conversation hooks context bundle (GET /me/hooks/context). */
+export async function getMyHooksContext(): Promise<Json> {
+  return devFetch(`${ DEV_API }/me/hooks/context`, { timeoutMs: 10_000 });
+}
+
+export interface PutMyHookPayload extends Record<string, unknown> {
+  kind?:          string;
+  title?:         string;
+  path?:          string;
+  sigil?:         string;
+  description?:   string;
+  context?:       string;
+  injectContext?: 'auto' | 'manual';
+  source?:        string;
+  enabled?:       boolean;
+  replaces?:      boolean;
+  apiVersion?:    number;
+  savedBy?:       string;
+}
+
 /** Save a live hook for the current person (PUT /me/hooks/:id). */
-export async function putMyHook(id: string, payload: Record<string, unknown>): Promise<Json> {
+export async function putMyHook(id: string, payload: PutMyHookPayload): Promise<Json> {
   return devFetch(`${ DEV_API }/me/hooks/${ encodeURIComponent(id) }`, {
     method: 'PUT',
     body:   JSON.stringify(payload),

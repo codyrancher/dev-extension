@@ -5,8 +5,9 @@
  * bumping versions, reporting status, or mutating `hooksState` / active hook registries.
  */
 import * as VueRuntime from 'vue';
-import { createHookApi } from './api-adapter';
+import { createHookApi, deepFreeze } from './api-adapter';
 import {
+  compileHookChat,
   compileHookPage,
   evaluateHookModule,
   evaluateNavHook,
@@ -20,20 +21,58 @@ import {
   resolveNavBar,
   resolveWorkbenchMenu,
 } from './nav-surface.mjs';
+import { createPreviewConversation } from './chat-templates.mjs';
+import type {
+  HookConversationContext,
+  HookConversationModalOptions,
+  WorkbenchHookApi,
+} from './surface';
+
+export { createPreviewConversation };
 
 export interface PreviewProblem {
   line:    number;
   message: string;
 }
 
+export interface PreviewAttachmentSummary {
+  filename: string;
+  size:     number;
+  type:     string;
+  path:     string;
+}
+
+export interface PreviewConversationAction {
+  kind:        'send' | 'upload';
+  text?:       string;
+  draftOnly?:  boolean;
+  attachments: PreviewAttachmentSummary[];
+  at:          string;
+}
+
 export interface HookPreviewResult {
-  ok:           boolean;
-  component?:   Record<string, unknown> | null;
-  scopedCss?:   string;
-  navPreview?:  { bar: Record<string, unknown>[]; menu: Record<string, unknown>[] } | null;
-  unstable:     boolean;
-  problems:     PreviewProblem[];
-  errorMessage: string;
+  ok:                   boolean;
+  component?:           Record<string, unknown> | null;
+  scopedCss?:           string;
+  navPreview?:          { bar: Record<string, unknown>[]; menu: Record<string, unknown>[] } | null;
+  previewConversation?: HookConversationContext | null;
+  previewApi?:          WorkbenchHookApi | null;
+  sampleArgs?:          unknown;
+  supportsStreaming?:   boolean;
+  unstable:             boolean;
+  problems:             PreviewProblem[];
+  errorMessage:         string;
+}
+
+function clonePlain(value: unknown): unknown {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return value;
+  }
+  try {
+    return JSON.parse(JSON.stringify(value));
+  } catch {
+    return value;
+  }
 }
 
 /** Extract a 1-based line number from an error message or object when available. */
@@ -62,11 +101,20 @@ export function compileHookPreview(
   hook: HookRecord,
   source: string,
   opts: {
-    modules?:      Record<string, HookRecord>;
-    settings?:     Record<string, unknown>;
-    workspace?:    string;
-    rancherStore?: unknown;
-    onError?:      (err: Error) => void;
+    modules?:         Record<string, HookRecord>;
+    settings?:        Record<string, unknown>;
+    workspace?:       string;
+    rancherStore?:    unknown;
+    ui?:              Record<string, unknown>;
+    sampleArgs?:      unknown;
+    onPreviewAction?: (action: PreviewConversationAction) => void;
+    onPreviewModal?:  (modal: HookConversationModalOptions & {
+      hookId?:       string;
+      hookTitle?:    string;
+      api?:          WorkbenchHookApi;
+      conversation?: HookConversationContext;
+    }) => Promise<unknown>;
+    onError?:         (err: Error) => void;
   } = {},
 ): HookPreviewResult {
   const probe = probeHookRuntime();
@@ -93,6 +141,7 @@ export function compileHookPreview(
     vue:          VueRuntime,
     rancherStore: opts.rancherStore ?? null,
     settings:     opts.settings || {},
+    ui:           opts.ui || {},
   });
 
   if (opts.workspace && api.route && typeof api.route === 'object') {
@@ -133,6 +182,38 @@ export function compileHookPreview(
         unstable:     res.unstable,
         problems:     [],
         errorMessage: '',
+      };
+    }
+
+    if (draft.kind === 'chat') {
+      const compiled = compileHookChat(draft, ctx);
+      const previewScopeId = `preview-${ draft.id }`;
+      const previewCss = compiled.scopedCss
+        ? compiled.scopedCss.replaceAll(`[data-hook-scope="${ draft.id }"]`, `[data-hook-scope="${ previewScopeId }"]`)
+        : '';
+      const previewConversation = createPreviewConversation({
+        workspace:       opts.workspace,
+        hookId:          previewScopeId,
+        hookTitle:       String(draft.title || draft.id || 'Chat block'),
+        api,
+        onPreviewAction: opts.onPreviewAction,
+        onPreviewModal:  opts.onPreviewModal,
+      });
+      const frozenSampleArgs = opts.sampleArgs !== undefined && opts.sampleArgs !== null && typeof opts.sampleArgs === 'object'
+        ? deepFreeze(clonePlain(opts.sampleArgs))
+        : opts.sampleArgs;
+
+      return {
+        ok:                  true,
+        component:           compiled.component,
+        scopedCss:           previewCss || scopeHookCss('', previewScopeId),
+        previewConversation,
+        previewApi:          api,
+        sampleArgs:          frozenSampleArgs,
+        supportsStreaming:   compiled.supportsStreaming,
+        unstable:            compiled.unstable,
+        problems:            [],
+        errorMessage:        '',
       };
     }
 
