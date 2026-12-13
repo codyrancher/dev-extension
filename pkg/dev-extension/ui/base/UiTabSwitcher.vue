@@ -223,7 +223,7 @@ export default {
 // Unseen tab while closed (G1): breathes in the accent until opened or the pulsing tab is shown.
 .ui-tab-switcher__button--pulse {
   border-color:     var(--dev-accent);
-  background-color: color-mix(in srgb, var(--dev-accent) 8%, transparent);
+  background-color: color-mix(in srgb, var(--dev-accent) 8%, var(--body-bg));
   animation:        dev-unseen 2.4s ease-in-out var(--dev-unseen-cycles);
 
   &:hover,

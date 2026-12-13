@@ -104,12 +104,23 @@ export default {
 .ui-tabs-host { display: contents; }
 
 // The switcher stays at the top of the page's scroller while a tab's content scrolls under it.
+// Pulls over the page's top and side inset with an opaque backdrop so scrolled content never peeks behind or above it.
 .ui-tabs__switcher {
-  position:       sticky;
-  top:            0;
-  z-index:        2;
-  padding-bottom: var(--dev-space-3);
-  background:     var(--body-bg);
+  position:      sticky;
+  top:           calc(-1 * var(--dev-page-top, var(--dev-space-2)));
+  z-index:       3;
+  margin-top:    calc(-1 * var(--dev-space-2));
+  margin-inline: calc(-1 * var(--dev-inset));
+  padding:       var(--dev-space-2) var(--dev-inset) var(--dev-space-3);
+  background:    var(--body-bg);
+}
+
+@media (max-width: 760px) {
+  .ui-tabs__switcher {
+    top:         calc(-1 * var(--dev-inset));
+    margin-top:  calc(-1 * var(--dev-inset));
+    padding-top: var(--dev-inset);
+  }
 }
 
 // The switcher is the strip on a phone: Tabbed's own strip is not drawn, its panels are.
