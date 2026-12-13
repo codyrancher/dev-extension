@@ -31,7 +31,7 @@ export default {
       default: '',
     },
     /**
-     * The actions: `{ id, label, icon?, description?, disabled?, children? }` (`description` a second line under the
+     * The actions: `{ id, label, icon?, description?, disabled?, children?, pulse? }` (`description` a second line under the
      * label); a row with children opens them in place. A `disabled` row is drawn and can be reached, so its description
      * (what it waits on) is read out, but a press does nothing. `{ id, divider: true }`
      * is a rule between two groups, as a split button's menu draws one; a row's `caption` names the group it starts,
@@ -273,7 +273,7 @@ export default {
               <button
                 type="button"
                 class="ui-action-sheet__row"
-                :class="{ 'ui-action-sheet__row--current': !!current && row.id === current }"
+                :class="{ 'ui-action-sheet__row--current': !!current && row.id === current, 'ui-action-sheet__row--pulse': !!row.pulse && row.id !== current }"
                 :data-testid="`ui-action-sheet-${ row.id }`"
                 :aria-haspopup="row.children && row.children.length ? 'true' : undefined"
                 :aria-label="row.ariaLabel || undefined"
@@ -457,6 +457,35 @@ export default {
 // The current choice (`current`): its label bold and a tick in the accent; the other rows keep the tick's room,
 // so every label and badge lines up.
 .ui-action-sheet__row--current .ui-action-sheet__label { font-weight: 600; }
+
+// Unseen row (G1): breathes in the accent with a still tint + 1px accent edge under reduced motion.
+.ui-action-sheet__row--pulse {
+  background-color: color-mix(in srgb, var(--dev-accent) 8%, transparent);
+  color:            var(--dev-accent);
+  animation:        dev-unseen 2.4s ease-in-out var(--dev-unseen-cycles);
+
+  .ui-action-sheet__label {
+    color:       var(--dev-accent);
+    font-weight: 600;
+  }
+
+  .ui-action-sheet__icon {
+    color: var(--dev-accent);
+  }
+
+  &:hover,
+  &:focus-visible {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-action-sheet__row--pulse {
+    animation:        none;
+    background-color: color-mix(in srgb, var(--dev-accent) 14%, transparent);
+    box-shadow:       inset 0 0 0 1px var(--dev-accent);
+  }
+}
 
 .ui-action-sheet__check { color: var(--dev-accent); }
 

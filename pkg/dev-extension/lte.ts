@@ -259,6 +259,10 @@ export function treeOwnerScript(dirs: string[] = []): string {
     // Once per tree: everything an exec wrote as root while the pods were root (P1.12b). A tool can be writing to the
     // tree meanwhile, so a file that went away is no reason to stop the pod: the marker waits for a clean pass.
     '{ [ -f $WS/.owned-1000 ] || { find $WS -xdev ! -uid 1000 -exec chown -h 1000:1000 {} + && touch $WS/.owned-1000 && chown 1000:1000 $WS/.owned-1000; } || echo "[tree-owner] not every file could be given to uid 1000; tried again at the next start"; }',
+    // S20 (two people): keep the tree group-writable (gid 1000) with setgid on directories so owner (uid 1000) and
+    // collaborator exec pods (uid 10000+, gid 1000, umask 002) share the workspace PVC cleanly.
+    `setpriv --reuid=1000 --regid=1000 --clear-groups chmod g+rwXs $WS ${ own }`,
+    '{ [ -f $WS/.group-1000 ] || { setpriv --reuid=1000 --regid=1000 --clear-groups /bin/sh -c \'chmod -R g+rwX "$1" && find "$1" -xdev -type d -exec chmod g+s {} +\' -- $WS && touch $WS/.group-1000 && chown 1000:1000 $WS/.group-1000; } || echo "[tree-owner] not every file could be made group-writable; tried again at the next start"; }',
     // One level, as dev-api makes them: what is in them is already uid 1000's, and on a node with no dev-api (another
     // cluster's) the kubelet made them as root.
     `chown 1000:1000 ${ TREE_CACHES.map((c) => `/workspaces/.shared/${ c }`).join(' ') }`,
@@ -271,6 +275,7 @@ export function treeOwnerScript(dirs: string[] = []): string {
     // The same rule the root boot has: the store is rancher/dashboard, so only a dashboard workspace checks out of it.
     'case "${repo}" in */dashboard) SAME_REPO=yes ;; *) SAME_REPO=no ;; esac',
     `{ [ -d $WS/dashboard/.git ] || [ "$SAME_REPO" = no ] || ! git --git-dir=$STORE rev-parse -q --verify HEAD >/dev/null 2>&1 || setpriv --reuid=1000 --regid=1000 --clear-groups env HOME=$WS/.home WS=$WS STORE=$STORE /bin/sh -c '${ [
+      'umask 002',
       'mkdir -p $WS/dashboard/.git',
       'cd $WS/dashboard',
       'git init -q',
@@ -315,6 +320,7 @@ export const TREE_MODULES = [
  */
 const LTE_SCRIPT_NONROOT = [
   'set -e',
+  'umask 002',
   'WS=/workspaces/${install}',
   'SHARED=/workspaces/.shared',
   'export HOME=$WS/.home',
@@ -469,20 +475,7 @@ export function lteWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED, {
             'metadata:',
             '  namespace: ${namespace}',
             '  name: dev-workspace',
-            '---',
-            'apiVersion: rbac.authorization.k8s.io/v1',
-            'kind: RoleBinding',
-            'metadata:',
-            '  namespace: ${namespace}',
-            '  name: dev-workspace',
-            'roleRef:',
-            '  apiGroup: rbac.authorization.k8s.io',
-            '  kind: ClusterRole',
-            '  name: edit',
-            'subjects:',
-            '  - kind: ServiceAccount',
-            '    name: dev-workspace',
-            '    namespace: ${namespace}',
+            'automountServiceAccountToken: false',
             '',
           ].join('\n'),
         },
@@ -513,6 +506,10 @@ export function lteWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED, {
             `        dev.rancher.io/config: ${ fingerprint(nonroot ? TREE_OWNER_SCRIPT + LTE_SCRIPT_NONROOT : LTE_SCRIPT) }`,
             '    spec:',
             '      serviceAccountName: dev-workspace',
+            '      automountServiceAccountToken: false',
+            '      securityContext:',
+            '        fsGroup: 1000',
+            '        fsGroupChangePolicy: OnRootMismatch',
             ...(nonroot ? ['      initContainers:', ...treeOwnerContainer(tree, 8)] : []),
             '      containers:',
             '        - name: workspace',

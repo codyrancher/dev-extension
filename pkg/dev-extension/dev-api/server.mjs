@@ -182,6 +182,12 @@ import {
   BROWSER_RELAY_PREFIX, BROWSER_RELAY_METHODS, browserRelayUrl, browserRelayCheckCaller, browserRelayTarget,
   browserRelayPath, browserRelayHttp, browserRelayUpgrade,
 } from './browser-relay.mjs';
+import {
+  PROJECT_MEMBERS_SYNC_EVERY_MS, projectMembersLoadAll, projectMembersCallerRole, projectMembersSharedTreesFor, projectMembersSync,
+} from './project-members.mjs';
+import {
+  collabExecEnsure, collabExecPodFor, collabExecReconcileStaleEditBindings,
+} from './collab-exec.mjs';
 import { vpnAllowLoopFor, VPN_ALLOW_EVERY_MS } from './vpn-allow.mjs';
 import { objectOwnerFor } from './object-owner.mjs';
 import {
@@ -1106,9 +1112,13 @@ async function personPodTreesFor(person) {
     throw failure(503, 'dev-api could not read the workspaces, so it cannot say which your agent mounts.');
   }
   const names = new Set([person.owner, ...(person.names || [])].map(String).filter(Boolean));
-
-  return (instances.items || []).filter((i) => i.spec?.app !== PREVIEW_APP && i.spec?.namespace === `dev-${ i.metadata?.name }` &&
+  const own = (instances.items || []).filter((i) => i.spec?.app !== PREVIEW_APP && i.spec?.namespace === `dev-${ i.metadata?.name }` &&
     (i.metadata?.labels?.[LABEL_CLUSTER] || 'local') === 'local' && names.has(String(i.metadata?.labels?.['dev.rancher.io/owner'] || ''))).map((i) => i.metadata.name);
+  const shared = projectMembersSharedTreesFor({
+    userId: person.userId, memberships: projectMembersState.current, instances: instances.items || [], previewApp: PREVIEW_APP,
+  });
+
+  return [...new Set([...own, ...shared])].sort();
 }
 
 /**
@@ -15289,18 +15299,47 @@ const routes = [
     if (caller.class !== wants) {
       throw failure(403, `A ${ origin } ticket is minted for ${ wants === 'agent' ? 'dev-shell in the agent pod' : 'a person\'s page' }, not for this caller.`);
     }
-    const owner = String((await k8s(`${ INSTANCES }/${ m[1] }`).catch(() => null))?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+    const inst = await k8s(`${ INSTANCES }/${ m[1] }`).catch(() => null);
+    const owner = String(inst?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+    const role = owner
+      ? projectMembersCallerRole({ caller, workspace: inst || { name: m[1], owner }, memberships: projectMembersState.current })
+      : (caller.admin === true ? 'owner' : 'none');
 
-    if (!(owner ? (caller.names || []).includes(owner) : caller.admin === true)) {
+    if (role !== 'owner' && role !== 'collaborator') {
       throw failure(403, 'no such workspace here, or not yours');
     }
     if (!wsProofKeys) {
       throw failure(503, 'No proof key is here yet; the command runs without one. Ask again in a minute.');
     }
-
-    return proofMint({
-      crypto, keys: wsProofKeys, workspace: m[1], person: owner, origin, conversation: String(body?.conversation || ''),
+    const actorOwner = role === 'collaborator' ? String((caller.names || [])[0] || owner) : owner;
+    const minted = proofMint({
+      crypto, keys: wsProofKeys, workspace: m[1], person: actorOwner, origin, conversation: String(body?.conversation || ''),
     });
+
+    if (role === 'collaborator') {
+      const actorUid = String(caller.username || '');
+      const ns = `dev-${ m[1] }`;
+
+      if (actorUid) {
+        await collabExecEnsure({
+          k8s, workspace: m[1], namespace: ns, userId: actorUid, owner,
+        }).catch(() => null);
+        const execTarget = await collabExecPodFor({ k8s, workspace: m[1], namespace: ns, userId: actorUid }).catch(() => null);
+
+        if (execTarget) {
+          return {
+            ...minted,
+            execDeploy: execTarget.execDeploy,
+            execPod:    execTarget.execPod,
+            actorUid:   execTarget.uid,
+            umask:      '002',
+            actor:      { userId: actorUid, owner: actorOwner },
+          };
+        }
+      }
+    }
+
+    return minted;
   }, 'p:ws1'],
   // Start or stop one: `{"running": true|false}`, and `"manual": true` for a person's Restart (wsStartAsked).
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/running$/, async(m, url, body, req) => {
@@ -22851,13 +22890,12 @@ async function wsFinishNamespace(name, title, say) {
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
   await create(`/api/v1/namespaces/${ namespace }/serviceaccounts`, { apiVersion: 'v1', kind: 'ServiceAccount', metadata: { namespace, name: WS_SA } });
-  await create(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ namespace }/rolebindings`, {
-    apiVersion: 'rbac.authorization.k8s.io/v1',
-    kind:       'RoleBinding',
-    metadata:   { namespace, name: WS_SA },
-    roleRef:    { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: 'edit' },
-    subjects:   [{ kind: 'ServiceAccount', name: WS_SA, namespace }],
-  });
+  // S31: workspace pods never hold ClusterRole/edit in their namespace; remove any stale binding from earlier releases.
+  const staleRb = await k8s(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ namespace }/rolebindings/${ WS_SA }`).catch(() => null);
+
+  if (staleRb?.roleRef?.kind === 'ClusterRole' && staleRb?.roleRef?.name === 'edit') {
+    await k8s(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ namespace }/rolebindings/${ WS_SA }`, { method: 'DELETE' }).catch(() => null);
+  }
   // The agent pod's own copy of the terminal scripts, which is the one this release keeps.
   const seed = (await k8s(`/api/v1/namespaces/${ AGENT_NAMESPACE }/configmaps/${ AGENT_SEED_MAP }`).catch(() => null))?.data || {};
   const data = Object.fromEntries(WS_TERMINAL_FILES.filter((f) => seed[f]).map((f) => [f, seed[f]]));
@@ -24326,6 +24364,68 @@ async function accessPeopleSweepRun() {
       return false;
     },
     log: (line) => console.log(`[dev-api] access-revoke: ${ line }`),
+  });
+}
+
+/** P6.1 + P6.2: cached project memberships, 60 s sync + immediate trigger, and S31 stale edit RoleBinding cleanup. */
+const projectMembersState = { current: null };
+
+const projectMembersSyncRun = singleFlight(async() => {
+  const [records, instances, usersRes] = await Promise.all([
+    people.people().catch(() => []),
+    k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`).then((l) => l?.items || []).catch(() => []),
+    meUsers.get().catch(() => null),
+  ]);
+  const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
+  const displayNames = accessPeopleOwnerDisplayNames({ users, records: records || [] });
+  const memberships = await projectMembersLoadAll({ k8s, records: records || [] });
+  const prevMemberships = projectMembersState.current;
+
+  projectMembersState.current = memberships;
+
+  return projectMembersSync({
+    k8s,
+    fs,
+    path,
+    memberships,
+    prevMemberships,
+    instances,
+    previewApp:        PREVIEW_APP,
+    displayNameOf:     (uid, owner) => displayNames.get(uid) || displayNames.get(owner) || owner || uid,
+    homeOf:            (uid) => `${ PERSON_RECORD_MOUNTS.users }/${ uid }`,
+    listConversations: async(uid, wsNames) => {
+      const rec = (records || []).find((r) => r.userId === uid);
+      const had = rec ? agentsHeldPods.get(String(rec.owner || '')) : null;
+      const wsSet = new Set(wsNames);
+
+      return (had?.held?.conversations || [])
+        .filter((c) => c?.id && wsSet.has(String(c.workspace || '')))
+        .map((c) => ({ id: String(c.id), workspace: String(c.workspace || '') }));
+    },
+    endConversation: async(uid, cid) => {
+      const rec = (records || []).find((r) => r.userId === uid);
+
+      if (!rec) {
+        return false;
+      }
+      const ns = personPodNamespace(rec);
+      const client = ns ? agentsApiOwn.of(rec.owner, ns) : agentsApiClient;
+      const res = await client.call('/conversations/end', { method: 'POST', body: JSON.stringify({ id: cid }) }).catch(() => null);
+
+      return res !== null;
+    },
+    audit: (entry) => console.log(`[dev-api] share-audit ${ JSON.stringify(entry) }`),
+    log:   (line) => console.log(`[dev-api] project-members: ${ line }`),
+  });
+});
+
+async function collabExecReconcileEditRun() {
+  const nsList = await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_WORKSPACE) }`).catch(() => ({ items: [] }));
+
+  return collabExecReconcileStaleEditBindings({
+    k8s,
+    namespaces: nsList?.items || [],
+    log:        (line) => console.log(`[dev-api] collab-exec: ${ line }`),
   });
 }
 
@@ -26232,6 +26332,19 @@ server.listen(PORT, () => {
       accessPeopleSweepRun().catch((e) => console.error('[dev-api] access revoke:', e?.message || e));
     }
   }, ACCESS_PEOPLE_REVOKE_EVERY_MS);
+  // P6.1 project membership sync (60 s interval) + P6.2 S31 stale edit RoleBinding cleanup.
+  setTimeout(() => {
+    if (auto.holder) {
+      collabExecReconcileEditRun().catch((e) => console.error('[dev-api] collab-exec edit reconcile:', e?.message || e));
+      projectMembersSyncRun().catch((e) => console.error('[dev-api] project-members sync:', e?.message || e));
+    }
+  }, 15_000);
+  setInterval(() => {
+    if (auto.holder) {
+      projectMembersSyncRun().catch((e) => console.error('[dev-api] project-members sync:', e?.message || e));
+      collabExecReconcileEditRun().catch((e) => console.error('[dev-api] collab-exec edit reconcile:', e?.message || e));
+    }
+  }, PROJECT_MEMBERS_SYNC_EVERY_MS);
 
   // The shared browser's contexts: an idle workspace's closed with its tabs, and old strays in the default one.
   setInterval(() => browserContextsSweep().catch((e) => console.error('[dev-api] browser sweep failed:', e.message || e)), 5 * 60_000);

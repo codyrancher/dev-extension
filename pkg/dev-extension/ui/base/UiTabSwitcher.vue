@@ -25,7 +25,7 @@ export default {
       default: '',
     },
 
-    /** `{ id, label, count?, countTone?, title? }` per section, as UiTabBar's tabs; `title` is said under it in the sheet. */
+    /** `{ id, label, count?, countTone?, title?, pulse? }` per section, as UiTabBar's tabs; `title` is said under it in the sheet. */
     tabs: {
       type:    Array,
       default: () => [],
@@ -56,7 +56,12 @@ export default {
       return this.tabs[this.index] || { id: '', label: '' };
     },
 
-    /** The sheet's rows: each section, its count, and its title as the line under it. */
+    /** Whether a non-current tab is pulsing for unseen content (G1). */
+    hasPulse() {
+      return this.tabs.some((t) => !!t.pulse && t.id !== this.modelValue);
+    },
+
+    /** The sheet's rows: each section, its count, its pulse state, and its title as the line under it. */
     items() {
       return this.tabs.map((t) => ({
         id:          t.id,
@@ -64,6 +69,7 @@ export default {
         count:       this.hasCount(t) ? String(t.count) : '',
         countTone:   this.toneOf(t),
         description: t.title && t.title !== t.label ? t.title : '',
+        pulse:       !!t.pulse && t.id !== this.modelValue,
       }));
     },
 
@@ -143,6 +149,7 @@ export default {
       ref="button"
       type="button"
       class="ui-tab-switcher__button"
+      :class="{ 'ui-tab-switcher__button--pulse': hasPulse && !open }"
       aria-haspopup="dialog"
       :aria-expanded="open ? 'true' : 'false'"
       :aria-describedby="`${ uid }-said`"
@@ -210,6 +217,26 @@ export default {
   &:focus-visible {
     outline:        2px solid var(--dev-accent);
     outline-offset: 2px;
+  }
+}
+
+// Unseen tab while closed (G1): breathes in the accent until opened or the pulsing tab is shown.
+.ui-tab-switcher__button--pulse {
+  border-color:     var(--dev-accent);
+  background-color: color-mix(in srgb, var(--dev-accent) 8%, transparent);
+  animation:        dev-unseen 2.4s ease-in-out var(--dev-unseen-cycles);
+
+  &:hover,
+  &:focus-visible {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-tab-switcher__button--pulse {
+    animation:        none;
+    background-color: color-mix(in srgb, var(--dev-accent) 14%, transparent);
+    box-shadow:       inset 0 0 0 1px var(--dev-accent);
   }
 }
 

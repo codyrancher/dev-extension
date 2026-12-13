@@ -38,8 +38,36 @@
 import { failure } from './github-service.mjs';
 import { PERSON_ID_TOKEN_SHAPE } from '../person-id.mjs';
 import {
-  proofRedeem, proofReplayGuard, proofSessionCheck, PROOF_HEADER,
+  proofRedeem, proofReplayGuard, proofSessionCheck, proofVerify, PROOF_HEADER, PROOF_TICKET,
 } from '../workspace-proof.mjs';
+
+/** Project RoleTemplate names for collaborator vs viewer access (multi-user phase 6, F19.1). */
+export const CRED_COLLABORATOR_ROLE = 'workbench-collaborator';
+export const CRED_VIEWER_ROLE = 'workbench-viewer';
+const CRED_ALLOWED_ROLES = new Set(['collaborator', CRED_COLLABORATOR_ROLE]);
+const CRED_VIEWER_ROLES = new Set(['viewer', CRED_VIEWER_ROLE]);
+
+/**
+ * Whether a non-owner actor's resolved project role permits running commands and reading credentials (Phase 6, F19.1).
+ * Only an active `workbench-collaborator` (or an admin with a non-empty reason) is allowed; `workbench-viewer`,
+ * legacy stock roles, and removed members are always refused.
+ */
+export function credRoleAllowed(resolved) {
+  const role = typeof resolved === 'string' ? resolved.trim() : String(resolved?.role || '').trim();
+  const reason = typeof resolved === 'object' && resolved ? String(resolved.reason || '').trim() : '';
+
+  if (CRED_ALLOWED_ROLES.has(role)) {
+    return { allowed: true, role: 'collaborator' };
+  }
+  if (role === 'admin' && reason) {
+    return { allowed: true, role: 'admin' };
+  }
+  if (CRED_VIEWER_ROLES.has(role)) {
+    return { allowed: false, viewer: true };
+  }
+
+  return { allowed: false, viewer: false };
+}
 
 /** The paths, which ext-http.mjs routes a workspace's account to and nothing else. */
 export const CRED_GIT_PATH = '/credentials/git';
@@ -123,13 +151,16 @@ export function credIsGithub(fields) {
  *   (workspace-proof.mjs, proofKeyParse); with none, no proof holds and no Rancher token is given
  * @param {object} [deps.crypto] node:crypto, for the proofs
  * @param {() => string} [deps.githubProof] CRED_GITHUB_PROOF_MODES: whether git, gh and whoami refuse a request with no proof
- * @param {(where: { workspace: string, owner: string }, person: string) => boolean} [deps.mayRun] whether `person` may run
- *   commands in the workspace now: its owner. A workspace with none takes a proof naming nobody, which no store answers (S18).
+ * @param {(where: { workspace: string, owner: string }, person: string) => boolean|Promise<boolean>} [deps.mayRun] whether
+ *   `person` may run commands in the workspace now. A workspace with no owner takes a proof naming nobody (S18).
+ * @param {(where: { workspace: string, owner: string }, person: string) => string|{role:string,reason?:string}|null|Promise<any>} [deps.memberRole]
+ *   live project membership role for a non-owner actor (Phase 6, F19.1): only `workbench-collaborator` (or admin with
+ *   reason) is permitted; `workbench-viewer`, stock roles, and removed members are refused with 403.
  * @param {() => number} [deps.now]
  */
 export function credentialService({
   installation, token, viewer, rancherToken = async() => '', proofKeys = () => null, crypto = null, githubProof = () => 'report',
-  mayRun = (where, person) => person === where.owner, now = () => Date.now(),
+  mayRun = null, memberRole = null, now = () => Date.now(),
 }) {
   const placed = new Map();
   const guard = proofReplayGuard({ now });
@@ -218,19 +249,49 @@ export function credentialService({
   }
 
   /**
-   * Whose request it is: the person the proof names, once they may run commands in the workspace now (P3.8), or the
-   * owner for a request whose proof is absent or does not hold. A request with none, or with one that does not hold,
-   * is counted; it is refused when `required`. A release Job's proof holds on git and whoami alone, from a pod of that
-   * Job (`pod`, the caller's token's; R1).
+   * Enforce who may run commands and read credentials in `where` now (P3.8 + Phase 6 F19.1).
+   * Non-owners must be an active `workbench-collaborator` (or admin with reason), never a viewer or removed member.
    */
-  function actorOf(where, headers, route, required, pod = '') {
-    const claims = proven(where, headers, route, required, pod);
+  async function assertMayRun(where, person, what) {
+    if (person === where.owner) {
+      if (!mayRun || await mayRun(where, person)) {
+        return;
+      }
+      throw failure(403, `That ${ what } names somebody who may not run commands in this workspace now.`);
+    }
+    if (!person) {
+      throw failure(403, `That ${ what } names somebody who may not run commands in this workspace now.`);
+    }
+    if (memberRole) {
+      const check = credRoleAllowed(await memberRole(where, person));
+
+      if (check.allowed) {
+        return;
+      }
+      if (check.viewer) {
+        throw failure(403, 'A workspace viewer may not run commands or read credentials in this workspace.');
+      }
+      throw failure(403, `That ${ what } names somebody who may not run commands in this workspace now.`);
+    }
+    if (mayRun && await mayRun(where, person)) {
+      return;
+    }
+    throw failure(403, `That ${ what } names somebody who may not run commands in this workspace now.`);
+  }
+
+  /**
+   * Whose request it is: the person the proof names, once they may run commands in the workspace now (P3.8, F19.1),
+   * or the owner for a request whose proof is absent in `report` mode. A release Job's proof holds on git and whoami
+   * alone, from a pod of that Job (`pod`, the caller's token's; R1).
+   */
+  async function actorOf(where, headers, route, required, pod = '') {
+    const claims = await proven(where, headers, route, required, pod);
 
     return { actor: claims ? String(claims.p || '') : where.owner, claims };
   }
 
   /** The proof's claims, checked against who may run commands in the workspace now; null when it does not hold. */
-  function proven(where, headers, route, required, pod = '') {
+  async function proven(where, headers, route, required, pod = '') {
     if (!headers?.[PROOF_HEADER]) {
       counts.noProof++;
       const key = `${ where.workspace } ${ route }`;
@@ -239,9 +300,11 @@ export function credentialService({
         noProofBy.set(key, (noProofBy.get(key) || 0) + 1);
       }
     }
+    let claims;
+
     try {
-      return proofSessionCheck({
-        crypto, keys: proofKeys(), headers, workspace: where.workspace, owner: where.owner, may: (person) => mayRun(where, person), guard, now: now(), release: CRED_RELEASE_ROUTES.includes(route) ? { pod } : null,
+      claims = proofSessionCheck({
+        crypto, keys: proofKeys(), headers, workspace: where.workspace, owner: where.owner, may: () => true, guard, now: now(), release: CRED_RELEASE_ROUTES.includes(route) ? { pod } : null,
       });
     } catch (e) {
       if (!e?.noProof) {
@@ -253,6 +316,20 @@ export function credentialService({
 
       return null;
     }
+    const actor = String(claims.p || '');
+
+    try {
+      await assertMayRun(where, actor, 'proof');
+    } catch (e) {
+      counts.proofRefused++;
+      if (required || actor !== where.owner) {
+        throw e;
+      }
+
+      return null;
+    }
+
+    return claims;
   }
 
   /** Whether git, gh and whoami refuse a request with no proof: in `enforce`, for every workspace (local and downstream). */
@@ -288,7 +365,7 @@ export function credentialService({
       }
       const where = await placeFor(workspace, headers, githubProof() === 'enforce');
 
-      const { actor } = actorOf(where, headers, 'git', githubRequired(), pod);
+      const { actor } = await actorOf(where, headers, 'git', githubRequired(), pod);
       const password = await tokenFor(actor);
       const username = await login(actor);
 
@@ -305,7 +382,7 @@ export function credentialService({
     try {
       const where = await placeFor(workspace, headers, githubProof() === 'enforce');
 
-      const { actor } = actorOf(where, headers, 'gh', githubRequired());
+      const { actor } = await actorOf(where, headers, 'gh', githubRequired());
       const value = await tokenFor(actor);
 
       answered('gh', where, actor);
@@ -325,7 +402,7 @@ export function credentialService({
   async function rancher(workspace, { headers = {} } = {}) {
     try {
       const where = await placeFor(workspace, headers, true);
-      const { actor } = actorOf(where, headers, 'rancher', true);
+      const { actor } = await actorOf(where, headers, 'rancher', true);
 
       if (!actor) {
         throw failure(404, `${ workspace } has no owner recorded, so it is given nobody's Rancher token.`);
@@ -350,7 +427,7 @@ export function credentialService({
   async function whoami(workspace, { headers = {}, pod = '' } = {}) {
     try {
       const where = await placeFor(workspace, headers, githubProof() === 'enforce');
-      const { actor, claims } = actorOf(where, headers, 'whoami', githubRequired(), pod);
+      const { actor, claims } = await actorOf(where, headers, 'whoami', githubRequired(), pod);
       // Nobody's request (a workspace with no owner, and no proof): no store is read for it.
       const value = actor ? String(await token(actor) || '') : '';
 
@@ -372,11 +449,17 @@ export function credentialService({
   async function redeem(workspace, input) {
     try {
       const where = await place(workspace, { within: 0 });
+      const ticket = String(input || '').trim();
       let made;
 
       try {
+        const pre = proofVerify({
+          crypto, keys: proofKeys(), proof: ticket, kind: PROOF_TICKET, workspace: where.workspace, owner: where.owner, may: () => true, now: now(),
+        });
+
+        await assertMayRun(where, String(pre.p || ''), 'ticket');
         made = proofRedeem({
-          crypto, keys: proofKeys(), ticket: String(input || '').trim(), workspace: where.workspace, owner: where.owner, may: (person) => mayRun(where, person), guard, now: now(),
+          crypto, keys: proofKeys(), ticket, workspace: where.workspace, owner: where.owner, may: () => true, guard, now: now(),
         });
       } catch (e) {
         if (e?.reused) {

@@ -27,9 +27,10 @@ export default {
     },
 
     /**
-     * `{ id, label, count?, countTone?, title? }` per tab. A count may be a number or words ("1 failing", "6 new").
-     * `countTone` (or the older `tone`) colors it: '' or 'default', 'attention', 'error', 'done' or 'accent'. The
-     * title is the tab's hover text, and the line under it in a phone's sheet.
+     * `{ id, label, count?, countTone?, title?, pulse? }` per tab. A count may be a number or words ("1 failing",
+     * "6 new"). `countTone` (or the older `tone`) colors it: '' or 'default', 'attention', 'error', 'done' or 'accent'.
+     * The title is the tab's hover text, and the line under it in a phone's sheet. `pulse` breathes in the accent while
+     * the tab is not selected (unseen content, G1).
      */
     tabs: {
       type:    Array,
@@ -187,7 +188,7 @@ export default {
       type="button"
       role="tab"
       class="ui-tab-bar__tab"
-      :class="{ 'ui-tab-bar__tab--selected': tab.id === modelValue }"
+      :class="{ 'ui-tab-bar__tab--selected': tab.id === modelValue, 'ui-tab-bar__tab--pulse': !!tab.pulse && tab.id !== modelValue }"
       :aria-selected="tab.id === modelValue ? 'true' : 'false'"
       :aria-controls="idPrefix ? `${ idPrefix }-${ tab.id }` : undefined"
       :tabindex="tab.id === modelValue ? 0 : -1"
@@ -261,6 +262,28 @@ export default {
     border-bottom-color: var(--dev-accent);
     color:               var(--body-text);
     font-weight:         600;
+  }
+
+  // Unseen content on an unselected tab (G1): accent tint and halo breathing like UiMenuItem's pulse.
+  &--pulse {
+    border-radius:    var(--dev-r-ctl) var(--dev-r-ctl) 0 0;
+    background-color: color-mix(in srgb, var(--dev-accent) 8%, transparent);
+    color:            var(--dev-accent);
+    font-weight:      600;
+    animation:        dev-unseen 2.4s ease-in-out var(--dev-unseen-cycles);
+
+    &:hover,
+    &:focus-visible {
+      animation: none;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-tab-bar__tab--pulse {
+    animation:        none;
+    background-color: color-mix(in srgb, var(--dev-accent) 14%, transparent);
+    box-shadow:       inset 0 0 0 1px var(--dev-accent);
   }
 }
 

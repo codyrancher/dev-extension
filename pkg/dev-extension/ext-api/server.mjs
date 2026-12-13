@@ -33,7 +33,9 @@ import { confluenceService } from './confluence-service.mjs';
 import {
   devSettings, devSettingsFrom, devSettingsUse, devSettingsReader,
 } from '../dev-settings.mjs';
-import { credentialService, credGithubProofMode } from './credential-service.mjs';
+import {
+  credentialService, credGithubProofMode, CRED_COLLABORATOR_ROLE, CRED_VIEWER_ROLE,
+} from './credential-service.mjs';
 import { proofKeyParse, PROOF_KEY_MOUNT } from '../workspace-proof.mjs';
 import {
   personIdOf, personIdNamespace, PERSON_ID_TOKEN_SECRET,
@@ -264,6 +266,73 @@ setInterval(extProofKeysRead, 30_000).unref?.();
 
 /** Whether git, gh and whoami refuse a command with no proof (P1.6b): the release's mode, or the one set by hand. */
 const GITHUB_PROOF = credGithubProofMode(process.env);
+const MEMBER_CHECK_MS = 5_000;
+const nsProjectHeld = new Map();
+const prtbHeld = new Map();
+const cachePut = (map, key, value) => {
+  if (map.size >= 512) {
+    map.delete(map.keys().next().value);
+  }
+  map.set(key, { at: Date.now(), value });
+
+  return value;
+};
+
+async function workspaceProject(workspace) {
+  const held = nsProjectHeld.get(workspace);
+
+  if (held && Date.now() - held.at < MEMBER_CHECK_MS) {
+    return held.value;
+  }
+  const ns = await k8s(`/api/v1/namespaces/dev-${ encodeURIComponent(workspace) }`).catch(() => null);
+  const kind = String(ns?.metadata?.labels?.['dev.rancher.io/kind'] || '');
+  const ann = kind === 'private-workspace' ? '' : String(ns?.metadata?.annotations?.['field.cattle.io/projectId'] || '').trim();
+
+  return cachePut(nsProjectHeld, workspace, /^([a-z0-9-]+):([a-z0-9-]+)$/.test(ann) ? ann : '');
+}
+
+async function projectBindings(projectKey) {
+  const held = prtbHeld.get(projectKey);
+
+  if (held && Date.now() - held.at < MEMBER_CHECK_MS) {
+    return held.value;
+  }
+  const [cluster, project] = projectKey.split(':');
+  const read = (ns) => k8s(`/apis/management.cattle.io/v3/namespaces/${ encodeURIComponent(ns) }/projectroletemplatebindings`);
+  const list = await read(`${ cluster }-${ project }`).catch((e) => (e.status === 404 ? read(project) : Promise.reject(e))).catch(() => null);
+
+  return cachePut(prtbHeld, projectKey, Array.isArray(list?.items) ? list.items : []);
+}
+
+async function memberRoleOf(where, person) {
+  if (!person || person === where.owner) {
+    return person === where.owner ? 'owner' : 'none';
+  }
+  const projectKey = await workspaceProject(where.workspace);
+
+  if (!projectKey) {
+    return 'none';
+  }
+  const [bindings, userId] = await Promise.all([projectBindings(projectKey), personOf(person)]);
+  let role = 'none';
+
+  for (const b of bindings) {
+    if (b?.metadata?.deletionTimestamp) {
+      continue;
+    }
+    if (!((userId && b.userName === userId) || b.userPrincipalName === person || b.userName === person)) {
+      continue;
+    }
+    if (b.roleTemplateName === CRED_COLLABORATOR_ROLE) {
+      return 'collaborator';
+    }
+    if (b.roleTemplateName === CRED_VIEWER_ROLE) {
+      role = 'viewer';
+    }
+  }
+
+  return role;
+}
 
 const credentials = credentialService({
   installation: (name) => k8s(`/apis/appsplus.io/v1alpha1/appinstances/${ encodeURIComponent(name) }`).catch((e) => (e.status === 404 ? null : Promise.reject(e))),
@@ -273,6 +342,7 @@ const credentials = credentialService({
   proofKeys:    () => extProofKeys,
   crypto,
   githubProof:  () => GITHUB_PROOF,
+  memberRole:   memberRoleOf,
 });
 
 /**
