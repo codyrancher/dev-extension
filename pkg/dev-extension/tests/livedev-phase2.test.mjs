@@ -1118,7 +1118,7 @@ test('index.ts evaluates only channel.ts (and the constants it names); the produ
 
   assert.deepEqual(imports, ['type @shell/core/types', './channel'], 'a type import is erased: nothing of the shell is evaluated');
   assert.doesNotMatch(index, /^import '|\.css'/m, 'no stylesheet');
-  assert.equal((index.match(/require\('\.\/main'\)\.default\(plugin\)/g) || []).length, 2, 'one start for each build');
+  assert.equal((index.match(/require\('\.\/main'\)\.default\(plugin(?:,\s*internal)?\)/g) || []).length, 2, 'one start for each build');
   assert.doesNotMatch(index, /require\((?!'\.\/main'\))/);
   assert.deepEqual([...read('channel.ts').matchAll(/^import [^;]*? from '([^']+)';$/gm)].map((m) => m[1]), ['./live-tool.mjs']);
   assert.doesNotMatch(read('live-tool.mjs'), /^import /m, 'live-tool.mjs imports nothing');
@@ -1129,7 +1129,7 @@ test('index.ts evaluates only channel.ts (and the constants it names); the produ
   for (const sheet of ['./design/tokens.css', './design/mobile.css', './design/login.css']) {
     assert.ok(main.includes(`import '${ sheet }';`), sheet);
   }
-  assert.match(main, /export default function\(plugin: IPlugin\): void \{\n\s*\/\/ [^\n]*\n\s*countPageCalls\(\);/);
+  assert.match(main, /export default function\(plugin: IPlugin(?:,\s*internal\?: any)?\): void \{\n\s*\/\/ [^\n]*\n\s*countPageCalls\(\);/);
 });
 
 /*

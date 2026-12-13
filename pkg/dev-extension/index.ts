@@ -39,7 +39,7 @@ export default function(plugin: IPlugin, internal?: any): void {
       return;
     }
     try {
-      require('./main').default(plugin);
+      require('./main').default(plugin, internal);
     } catch (e) {
       // The stable gate reads this and gives the page back to stable; the shell records the throw as
       // "Could not initialize plugin" and leaves this plugin unapplied.
@@ -51,7 +51,7 @@ export default function(plugin: IPlugin, internal?: any): void {
   }
 
   if (stableMayStart(internal)) {
-    require('./main').default(plugin);
+    require('./main').default(plugin, internal);
   } else {
     stampSteppedAside(plugin);
   }

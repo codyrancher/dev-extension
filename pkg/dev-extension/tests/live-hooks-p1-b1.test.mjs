@@ -540,7 +540,7 @@ test('LH1.2 wiring: main.ts initializes tab state and E2E drivers default to hoo
   const paritySrc = readRepo('e2e/visual-parity.mjs');
 
   assert.ok(mainSrc.includes("from './hooks/tab-state.mjs'"), 'main.ts must import tab-state.mjs');
-  assert.ok(mainSrc.includes('initHooksTabState(window)'), 'main.ts must call initHooksTabState(window)');
+  assert.ok(mainSrc.includes('initHooksTabState(window, internal)'), 'main.ts must call initHooksTabState(window, internal)');
   assert.ok(cdpSrc.includes("'dev.hooks'"), 'cdp-driver.mjs must default dev.hooks to off for automated tabs');
   assert.ok(paritySrc.includes('dev-hooks='), 'visual-parity.mjs must pass dev-hooks=off by default');
 });
