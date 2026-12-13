@@ -220,9 +220,15 @@ test('P4.9 Skills.vue is read-only for non-admins without defaults edit access',
 
 test('P4.9 DevShell.vue gates LiveMenu, LiveTourRow, switcher pulse, and VpnLogin to admins', () => {
   const src = read('pages/DevShell.vue');
+  const navSurface = read('hooks/nav-surface.mjs');
 
-  assert.match(src, /<LiveMenu[\s\S]*?v-if="install\.admin === true"/);
-  assert.match(src, /<LiveTourRow[\s\S]*?v-if="install\.admin === true"/);
+  assert.match(src, /resolveWorkbenchMenu\(\{[\s\S]*?admin:\s+this\.install\.admin === true,/);
+  assert.match(navSurface, /const admin = ctx\.admin === true;/);
+  assert.match(navSurface, /id:\s+'tour',[\s\S]*?kind:\s+'tour',[\s\S]*?visible:\s+admin,/);
+  assert.match(navSurface, /id:\s+'live',[\s\S]*?kind:\s+'live',[\s\S]*?visible:\s+admin,/);
+  assert.match(navSurface, /hiddenStockIds\.has\(item\.id\)/);
+  assert.match(src, /<LiveMenu\n\s+v-else-if="entry\.kind === 'live'"/);
+  assert.match(src, /<LiveTourRow\n\s+v-else-if="entry\.kind === 'tour'"/);
   assert.match(src, /<VpnLogin[\s\S]*?v-if="install\.admin === true && vpnPrompt"/);
   assert.match(src, /return this\.install\.admin === true && this\.switcherSeen !== null/);
   assert.match(src, /syncPlayedTours/);

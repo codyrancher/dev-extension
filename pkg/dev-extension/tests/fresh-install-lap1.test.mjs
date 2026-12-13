@@ -185,10 +185,13 @@ test('P3: Rancher (master) says which Ranchers it can go in front of and where o
 
 test('P4: the switch and its pill are drawn only while the SUSE lab connections are shown, with one line on what it does', () => {
   const shell = read('pages/DevShell.vue');
+  const navSurface = read('hooks/nav-surface.mjs');
 
   assert.match(read('home/interrupt-duty.ts'), /export const DUTY_WHAT = 'Adds your team\\'s Jira bugs to Next up\.';/);
   assert.match(shell, /dutyWhat:\s+DUTY_WHAT,/);
-  assert.match(shell, /<template v-if="labShown">\n\s+<UiSwitch\n\s+ref="dutySwitch"\n\s+label="Interrupt duty"\n\s+:model-value="duty\.on"\n\s+:busy="duty\.saving"\n\s+aria-describedby="dev-menu-duty-what"/);
+  assert.match(shell, /resolveWorkbenchMenu\(\{[\s\S]*?labShown:\s+this\.labShown,/);
+  assert.match(navSurface, /id:\s+'interrupt-duty',\n\s+label:\s+'Interrupt duty',\n\s+kind:\s+'interrupt-duty',[\s\S]*?visible:\s+labShown,/);
+  assert.match(shell, /<template v-else-if="entry\.kind === 'interrupt-duty'">\n\s+<UiSwitch\n\s+ref="dutySwitch"\n\s+:label="entry\.label"\n\s+:model-value="duty\.on"\n\s+:busy="duty\.saving"\n\s+aria-describedby="dev-menu-duty-what"/);
   assert.match(shell, /<UiText\n\s+id="dev-menu-duty-what"\n\s+size="xs"\n\s+tone="muted"\n\s+>\n\s+\{\{ dutyWhat \}\}/);
   assert.match(shell, /<UiBarPill\n\s+v-if="duty\.on && labShown"/);
   // Read, never written: on load, each time the menu opens, and when the cluster's settings change.

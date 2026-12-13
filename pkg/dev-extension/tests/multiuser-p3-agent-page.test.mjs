@@ -227,10 +227,14 @@ test('review 5.1: the chord, the restored drawer and the phone\'s Conversations 
   assert.match(overlay, /hasRecord\(\)\.then\(\(ok\) => \{\n\s+if \(ok\) \{\n\s+panelInstance\(\)\.toggle\(\);/);
   assert.match(overlay, /hasRecord\(\)\.then\(\(ok\) => \{\n\s+if \(ok\) \{\n\s+panelInstance\(\);\n/, 'restoring waits for GET /me, not the schemas');
   const nav = read('components/DevDestinations.vue');
+  const navSurface = read('hooks/nav-surface.mjs');
+  const barBuilder = navSurface.slice(navSurface.indexOf('export function buildStockBarEntries'), navSurface.indexOf('export function buildStockMenuEntries'));
 
-  assert.match(nav, /label: 'Conversations', mark: 'ChatMark', action: 'conversations', phone: true, record: true/);
+  assert.match(nav, /resolveNavBar\(\{[\s\S]*?record:\s+!!meNow\.record\?\.owner,/);
   assert.doesNotMatch(nav, /admin: true/);
-  assert.match(nav, /\(!g\.record \|\| record\)/);
+  assert.match(barBuilder, /id:\s+'conversations',\n\s+label:\s+'Conversations',\n\s+mark:\s+'ChatMark',\n\s+action:\s+'conversations',\n\s+phone:\s+true,\n\s+record:\s+true,/);
+  assert.doesNotMatch(barBuilder, /admin: true/);
+  assert.match(barBuilder, /\(!g\.record \|\| record\)/);
   // Mutation: the chord gated by isAdminUser again, and the first assert fails.
 });
 

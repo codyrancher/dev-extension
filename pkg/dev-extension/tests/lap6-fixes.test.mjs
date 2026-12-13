@@ -76,9 +76,12 @@ test('T3: What\'s new is offered only when the installed version has a tour that
 
 test('T3: the menu item and its pulse follow it, and the empty sheet names a Live tab only in one', () => {
   const shell = read('pages/DevShell.vue');
+  const navSurface = read('hooks/nav-surface.mjs');
   const sheet = read('components/tour/WhatsNewSheet.vue');
 
-  assert.match(shell, /<UiMenuItem\n\s+v-if="whatsNewShown"\n\s+data-testid="dev-menu-tours"/);
+  assert.match(shell, /resolveWorkbenchMenu\(\{[\s\S]*?whatsNewShown:\s+this\.whatsNewShown,/);
+  assert.match(navSurface, /id:\s+'whats-new',[\s\S]*?kind:\s+'whats-new',[\s\S]*?visible:\s+whatsNewShown,/);
+  assert.match(shell, /<UiMenuItem\n\s+v-else-if="entry\.kind === 'whats-new'"\n\s+data-testid="dev-menu-tours"/);
   assert.match(shell, /return whatsNewShown\(this\.tours, \{ installed: releaseNotice\.installed \|\| OUR_VERSION, channel: CHANNEL \}\);/);
   assert.match(shell, /return this\.whatsNewShown && !!unplayedWhatsNew\(/);
   assert.match(sheet, /return this\.admin && CHANNEL === 'live' \? 'Current Live changes, in the Workbench menu, asks/);

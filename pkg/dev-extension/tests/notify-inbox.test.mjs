@@ -444,12 +444,14 @@ test('the bell is the last control on the right of the Dev bar', () => {
 
 test('interrupt duty: a switch in the Dev menu, an indicator between the switcher and the bell while on, and nobody else sets it', () => {
   const shell = read('pages/DevShell.vue');
+  const navSurface = read('hooks/nav-surface.mjs');
   const sw = read('ui/base/UiSwitch.vue');
 
   assert.match(sw, /role="switch"/);
   assert.match(sw, /:aria-checked="modelValue \? 'true' : 'false'"/);
   assert.match(sw, /\{\{ busy \? 'Saving…' : \(modelValue \? 'On' : 'Off'\) \}\}/, 'On or Off in words');
-  assert.match(shell, /<UiSwitch\n\s+ref="dutySwitch"\n\s+label="Interrupt duty"\n\s+:model-value="duty\.on"/);
+  assert.match(navSurface, /id:\s+'interrupt-duty',\n\s+label:\s+'Interrupt duty',\n\s+kind:\s+'interrupt-duty',/);
+  assert.match(shell, /<template v-else-if="entry\.kind === 'interrupt-duty'">\n\s+<UiSwitch\n\s+ref="dutySwitch"\n\s+:label="entry\.label"\n\s+:model-value="duty\.on"/);
   // One pill at every width, user-check (the designer's section 9); on a phone the icon alone, 44px, named exactly
   // "On interrupt duty" (criterion 49).
   assert.match(shell, /<UiBarPill\n\s+v-if="duty\.on && labShown"\n\s+icon="icon-user-check"\n\s+label="On interrupt duty"\n\s+hint="Interrupt duty is on\. Opens the Workbench menu to turn it off\."\n\s+data-testid="dev-duty-indicator"\n\s+@click="openDutyMenu"\n\s+\/>\n\s+<Spacer \/>/, 'between the switcher and the bell');
@@ -466,7 +468,7 @@ test('interrupt duty: a switch in the Dev menu, an indicator between the switche
     assert.match(tokens, new RegExp(`body\\.theme-light \\{[\\s\\S]*?--dev-pill-on-${ name }: +${ light };`));
     assert.match(tokens, new RegExp(`\\nbody \\{[\\s\\S]*?--dev-pill-on-${ name }: +${ dark };`));
   }
-  assert.match(shell, /openDutyMenu\(\) \{\n\s+this\.menu = true;\n\s+setTimeout\(\(\) => this\.\$refs\.dutySwitch\?\.focus\?\.\(\), 60\);/);
+  assert.match(shell, /openDutyMenu\(\) \{\n\s+this\.menu = true;\n\s+setTimeout\(\(\) => \{\n\s+const sw = Array\.isArray\(this\.\$refs\.dutySwitch\) \? this\.\$refs\.dutySwitch\[0\] : this\.\$refs\.dutySwitch;\n\n\s+sw\?\.focus\?\.\(\);\n\s+\}, 60\);/);
   const writers = ['components', 'pages'].flatMap((dir) => fs.readdirSync(path.join(PKG, dir), { recursive: true }).filter((f) => /\.(vue|ts)$/.test(f)).map((f) => `${ dir }/${ f }`))
     .filter((f) => /setInterruptDuty\(|setDuty\(/.test(read(f)));
 

@@ -504,11 +504,17 @@ test('window[id] named access: the menu reads the tab from __devChannel, and the
 
 test('the section is in the Dev dropdown, drawn by LiveMenu for an admin; no page code starts or stops the build', () => {
   const shellVue = read('pages/DevShell.vue');
+  const navSurface = read('hooks/nav-surface.mjs');
   const popover = shellVue.slice(shellVue.indexOf('<UiPopover'), shellVue.indexOf('</UiPopover>'));
 
-  // Since the onboarding work it is also told whether live differs from stable, which DevShell follows (live-differs.mjs); P4.8 gates it on install.admin === true.
-  assert.match(popover, /<LiveMenu\s+(?:v-if="install\.admin === true"\s+)?:live-diff="liveDiff"\s+@close="menu = false"\s+\/>/);
-  assert.ok(popover.indexOf('<LiveMenu') > popover.indexOf('label="Interrupt duty"') && popover.indexOf('<LiveMenu') < popover.indexOf('Back to Rancher'), 'after Interrupt duty, before the way back to Rancher');
+  // Since the onboarding work it is also told whether live differs from stable, which DevShell follows (live-differs.mjs); P4.8 gates it on install.admin === true via nav-surface.mjs.
+  assert.match(shellVue, /resolveWorkbenchMenu\(\{[\s\S]*?admin:\s+this\.install\.admin === true,/);
+  assert.match(navSurface, /const admin = ctx\.admin === true;/);
+  assert.match(navSurface, /id:\s+'live',[\s\S]*?kind:\s+'live',[\s\S]*?visible:\s+admin,/);
+  assert.match(popover, /v-for="entry in workbenchMenuEntries"/);
+  assert.match(popover, /<LiveMenu\s+v-else-if="entry\.kind === 'live'"\s+:live-diff="liveDiff"\s+@close="menu = false"\s+\/>/);
+  assert.ok(navSurface.indexOf("id:      'live'") > navSurface.indexOf("id:      'interrupt-duty'") && navSurface.indexOf("id:      'live'") < navSurface.indexOf("id:      'back-to-rancher'"), 'after Interrupt duty, before the way back to Rancher');
+  assert.ok(popover.indexOf('<LiveMenu') > popover.indexOf("entry.kind === 'interrupt-duty'") && popover.indexOf('<LiveMenu') < popover.indexOf("entry.kind === 'back-to-rancher'"), 'rendered after Interrupt duty, before the way back to Rancher');
   const menuScript = scriptOf(read('components/LiveMenu.vue'));
 
   assert.match(menuScript, /if \(!this\.\$store\.state\?\.managementReady\) \{\n\s+return false;/, 'admin only once the store is ready');
