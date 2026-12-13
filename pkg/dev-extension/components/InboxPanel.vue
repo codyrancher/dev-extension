@@ -363,12 +363,14 @@ export default {
     data-testid="dev-inbox-panel"
   >
     <!-- A phone's sheet: its title and its one close. -->
-    <Row
+    <Box
       v-if="sheet"
-      gap="2"
-      align="center"
+      gutter="wide"
     >
-      <Box gutter="wide">
+      <Row
+        gap="2"
+        align="center"
+      >
         <UiHeading
           ref="heading"
           :level="3"
@@ -377,16 +379,16 @@ export default {
         >
           Notifications
         </UiHeading>
-      </Box>
-      <Spacer />
-      <UiIconButton
-        icon="icon-close"
-        size="bar"
-        aria-label="Close notifications"
-        data-testid="dev-inbox-close"
-        @click="$emit('close')"
-      />
-    </Row>
+        <Spacer />
+        <UiIconButton
+          icon="icon-close"
+          size="bar"
+          aria-label="Close notifications"
+          data-testid="dev-inbox-close"
+          @click="$emit('close')"
+        />
+      </Row>
+    </Box>
     <!-- A desktop popover has no visible header or close: Escape, a press outside and the bell close it. The heading
          stays, unseen, as where focus goes on open. -->
     <UiText

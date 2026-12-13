@@ -290,7 +290,7 @@ export default {
   }
 
   .ui-shell__header {
-    padding: 0 var(--dev-inset) 0 var(--dev-space-2);
+    padding: 0 var(--dev-inset);
     gap:     var(--dev-space-2);
   }
 

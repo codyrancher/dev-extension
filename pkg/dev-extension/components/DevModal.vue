@@ -997,8 +997,9 @@ export default {
       animation:     dev-modal-up .22s cubic-bezier(.2, .8, .2, 1);
     }
 
-    &__head {
-      padding:     calc(8px + env(safe-area-inset-top, 0px)) 16px 8px 8px;
+    &__head,
+    &--page &__head {
+      padding:     calc(8px + env(safe-area-inset-top, 0px)) 16px 8px 16px;
       min-height:  52px;
     }
 
@@ -1009,7 +1010,7 @@ export default {
      */
     &__head--sheet {
       flex-wrap: wrap;
-      padding:   calc(6px + env(safe-area-inset-top, 0px)) 4px 6px 4px;
+      padding:   calc(6px + env(safe-area-inset-top, 0px)) 16px 6px 16px;
       gap:       0 4px;
 
       .dev-modal__back,
@@ -1071,7 +1072,7 @@ export default {
 
     &--wsheet &__head {
       min-height: 56px;
-      padding:    calc(6px + env(safe-area-inset-top, 0px)) 4px 6px 4px;
+      padding:    calc(6px + env(safe-area-inset-top, 0px)) 16px 6px 16px;
     }
 
     &--wsheet &__head &__menu-toggle.btn-medium {
