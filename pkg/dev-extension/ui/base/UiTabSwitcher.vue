@@ -200,7 +200,7 @@ export default {
   width:         100%;
   min-width:     0;
   min-height:    44px;
-  padding:       0 var(--dev-space-3);
+  padding:       0 var(--dev-card-pad);
   border:        1px solid var(--dev-control-border);
   border-radius: var(--r-md);
   background:    var(--body-bg);

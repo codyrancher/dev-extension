@@ -347,6 +347,12 @@ export default {
   .ui-nav-item {
     min-height: 44px;
 
+    &__glyph {
+      font-size: 16px;
+
+      :deep(.ui-icon) { font-size: 16px; }
+    }
+
     &__name {
       white-space: normal;
       max-height:  2.7em;
