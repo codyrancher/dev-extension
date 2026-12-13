@@ -1,3 +1,4 @@
+0.3.932 2026-12-13 Removed retired multi-user migration scaffolding, unused pages and components, dead Settings and sidebar code, and legacy scripts to trim bundle size.
 0.3.931 2026-12-13 Removed retired multi-user migration scaffolding, unused pages and components, dead Settings and sidebar code, and legacy scripts to trim bundle size.
 0.3.930 2026-12-13 Agent CLI settings are now strictly per-person for both administrators and standard users, removing the duplicate global defaults section in Settings.
 0.3.929 2026-12-13 Agent CLI settings are now strictly per-person for both administrators and standard users, removing the duplicate global defaults section in Settings.
