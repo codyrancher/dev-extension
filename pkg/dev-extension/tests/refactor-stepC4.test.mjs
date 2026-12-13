@@ -433,6 +433,8 @@ const PAGE_DEV_API_WRITES = [
   ['POST', '/people'], ['DELETE', '/people/u-abc'], ['POST', '/people/u-abc/restore'],
   ['POST', '/people/u-abc/stop-agent'], ['DELETE', '/people/u-abc/data'], ['DELETE', '/people/u-abc/old-copies/secrets'],
   ['PUT', '/people/group'], ['DELETE', '/people/group'],
+  // Multi-user phase 6: project-scoped sharing notifications & unseen tracking (P6.4).
+  ['POST', '/members/notify'], ['POST', '/workspaces/lte-c4/seen'],
 ];
 
 /**
@@ -1191,7 +1193,7 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
   // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);
   // C4b added an automation's save and removal, step 11 a token's claim and a workspace page's presence,
   // step 14 a review's submit; the Focus page's removal took its document's PUT out; Edit actions' Save (2026-12-01).
-  assert.equal(PAGE_DEV_API_WRITES.length, 115, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, onboarding P3's sign-out of the shared browser and credential check, the action buttons' document, and multi-user P2.13's eight writes under /me/, four by an automation's owner, and Finish's three, and phase 3's own agent's start, restart and token, and the Review tab's deepening under a setup proof, and phase 5's eight People & access writes");
+  assert.equal(PAGE_DEV_API_WRITES.length, 117, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, onboarding P3's sign-out of the shared browser and credential check, the action buttons' document, and multi-user P2.13's eight writes under /me/, four by an automation's owner, and Finish's three, and phase 3's own agent's start, restart and token, and the Review tab's deepening under a setup proof, and phase 5's eight People & access writes, and phase 6's two member/seen writes");
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────

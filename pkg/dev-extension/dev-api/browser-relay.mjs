@@ -52,6 +52,22 @@ export function browserRelayCheckCaller(caller) {
   return { ok: false, status: 403, error: 'Workspace pods must present a valid command proof (x-dev-proof) to reach the browser CDP relay.' };
 }
 
+/**
+ * Resolve the actor identity for CDP routing (F21.1): for a workspace command carrying `x-dev-proof`,
+ * always route to the proof's actor (`caller.proof.person`) rather than the workspace owner so a
+ * collaborator's browser commands hit the collaborator's own browser pod.
+ */
+export function browserRelayActorOf(caller) {
+  if (!caller || typeof caller !== 'object') {
+    return '';
+  }
+  if (caller.class === 'workspace') {
+    return String(caller.proof?.person || '').trim();
+  }
+
+  return String(caller.owner || caller.username || (Array.isArray(caller.names) ? caller.names[0] : '') || '').trim();
+}
+
 /** Resolve `person`'s browser pod target `{ namespace, service, adopted, host, port }`, or null. */
 export function browserRelayTarget(person) {
   const place = personBrowserPlace(person);

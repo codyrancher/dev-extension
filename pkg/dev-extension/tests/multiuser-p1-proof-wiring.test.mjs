@@ -16,6 +16,7 @@ import { credentialProofScript } from '../workspace-credential.mjs';
 import { firstWorkingTokenScript, rancherTokenScript } from '../workspace-provision.mjs';
 import { PERSON_ID_TOKEN_SHAPE } from '../person-id.mjs';
 import { systemHealthOf, systemHealthProofs } from '../dev-api/system-health.mjs';
+import { projectMembersCallerRole } from '../dev-api/project-members.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const server = fs.readFileSync(path.join(here, '..', 'dev-api', 'server.mjs'), 'utf8');
@@ -71,8 +72,10 @@ function proofRig({ owner = 'local---u-a', secret = null, caller = null } = {}) 
 
       return 'OK';
     },
-    personIdOf:    () => '',
-    routeGuard:    { caller: async() => it.caller },
+    personIdOf:               () => '',
+    projectMembersCallerRole,
+    projectMembersState:      { current: null },
+    routeGuard:               { caller: async() => it.caller },
     console:       { log: (...a) => it.logs.push(a.join(' ')), error: (...a) => it.logs.push(a.join(' ')) },
     k8s:           async(p, init = {}) => {
       const method = init.method || 'GET';

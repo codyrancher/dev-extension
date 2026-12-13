@@ -120,15 +120,16 @@ test('no Tools row: the static site share is a review link, after the change it 
   // desktop and last on a phone; the share is one of them, after what came back and before GitHub's links.
   const rail = source('components/WorkspaceRail.vue');
   const links = source('components/WorkspaceLinks.vue');
-  const tools = links.indexOf('<WorkspaceTools');
+  const tools = links.lastIndexOf('<WorkspaceTools');
 
   assert.equal((rail.match(/<WorkspaceTools\b/g) || []).length, 0, 'not on the rail itself');
-  assert.equal((links.match(/<WorkspaceTools\b/g) || []).length, 1, 'mounted once, in the links');
+  // Phase 6: WorkspaceLinks mounts WorkspaceTools in mutually exclusive `v-if="nothing"` and `v-if="!nothing"` branches so ?open=tools works even when nothing else is shown.
+  assert.equal((links.match(/<WorkspaceTools\b/g) || []).length, 2, 'mounted in mutually exclusive nothing / !nothing branches of links');
   assert.equal((rail.match(/<WorkspaceLinks\b/g) || []).length, 2, 'the links in one place or the other, by width');
   assert.match(rail, /<WorkspaceLinks\n\s*v-if="narrow"/);
   assert.ok(tools > 0 && tools < links.indexOf('v-for="link in linked"'), 'before the issue and PR links');
   assert.ok(links.indexOf('v-for="link in links"') < tools, 'after Pull request and The change');
-  assert.match(links, /!!this\.workspace\.preview && !this\.sections\.length/);
+  assert.match(links, /\(!!this\.workspace\.preview \|\| this\.isViewer\) && !this\.sections\.length/);
 
   const own = source('components/WorkspaceTools.vue');
 

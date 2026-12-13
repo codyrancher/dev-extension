@@ -16,10 +16,12 @@ import {
   UiLink, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText,
 } from '../ui';
 import ask from '../components/ask';
+import MembersSheet from '../components/MembersSheet.vue';
 import { NarrowMixin } from '../design/narrow';
 import { everyWhileShown } from '../read-pacing.mjs';
 import {
-  listAllWorkspaces, listWorkspacesAll, takeRegistrar, registrarState, deleteWorkspace, setWorkspaceRunning, meNow, readMe,
+  listAllWorkspaces, listWorkspacesAll, listSharedWorkspaces, listMembers, markWorkspaceSeen,
+  takeRegistrar, registrarState, deleteWorkspace, setWorkspaceRunning, meNow, readMe,
 } from '../api';
 import { installState } from '../install-state';
 import { meRecordKeeps } from '../me-record.mjs';
@@ -71,7 +73,7 @@ export default {
   name: 'DevWorkspacesPage',
 
   components: {
-    Box, Page, Row, Stack, UiActionSheet, UiBanner, UiButton, UiChip, UiDialog, UiDot, UiEmptyState, UiHeading, UiInput,
+    Box, MembersSheet, Page, Row, Stack, UiActionSheet, UiBanner, UiButton, UiChip, UiDialog, UiDot, UiEmptyState, UiHeading, UiInput,
     UiLink, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText,
   },
 
@@ -79,11 +81,16 @@ export default {
 
   data() {
     return {
-      workspaces:   registrarState.list?.workspaces || [],
-      allWorkspaces: [],
-      allLoaded:     false,
-      scope:         'mine',
-      install:       installState,
+      workspaces:       registrarState.list?.workspaces || [],
+      sharedWorkspaces: [],
+      sharedLoaded:     false,
+      allWorkspaces:    [],
+      allLoaded:        false,
+      scope:            'mine',
+      membersOpen:      false,
+      memberCount:      0,
+      stockRoleCount:   0,
+      install:          installState,
       listed:       !!registrarState.list,
       apps:         [],
       appsRead:     false,
@@ -111,12 +118,52 @@ export default {
       return this.install.admin === true;
     },
 
-    /** Scope tabs for administrators only: Mine and All. */
+    hasUnseenShared() {
+      return this.sharedWorkspaces.some((w) => w && w.seen === false);
+    },
+
+    /** Scope tabs: Mine, Shared with me (when any shared workspaces exist, pulsing via G1 while unseen), and All (admins). */
     scopeTabs() {
-      return [
+      const tabs = [
         { id: 'mine', label: 'Mine', count: this.mineRows.length },
-        { id: 'all', label: 'All', count: this.allLoaded ? this.allRows.length : this.mineRows.length },
       ];
+
+      if (this.sharedRows.length > 0) {
+        tabs.push({
+          id:    'shared',
+          label: 'Shared with me',
+          count: this.sharedRows.length,
+          pulse: this.hasUnseenShared && this.scope !== 'shared',
+        });
+      }
+      if (this.isAdmin) {
+        tabs.push({ id: 'all', label: 'All', count: this.allLoaded ? this.allRows.length : this.mineRows.length });
+      }
+
+      return tabs;
+    },
+
+    membersBadge() {
+      if (this.stockRoleCount > 0) {
+        return this.stockRoleCount;
+      }
+
+      return this.memberCount > 0 ? this.memberCount : '';
+    },
+
+    membersBadgeTone() {
+      return this.stockRoleCount > 0 ? 'attention' : 'neutral';
+    },
+
+    membersAccessibleLabel() {
+      if (this.stockRoleCount === 1) {
+        return 'Members, 1 needs a fix';
+      }
+      if (this.stockRoleCount > 1) {
+        return `Members, ${ this.stockRoleCount } need a fix`;
+      }
+
+      return this.memberCount > 0 ? `Members, ${ this.memberCount }` : 'Members';
     },
 
     /**
@@ -154,8 +201,24 @@ export default {
         .map((workspace) => this.rowOf(workspace, conversations, true));
     },
 
-    /** Every workspace in the active scope (Mine, or All for administrators). */
+    sharedRows() {
+      if (PREVIEW === 'none') {
+        return [];
+      }
+      const apps = new Map(this.apps.map((app) => [app.id, app]));
+      const conversations = this.heard ? (this.heard.conversations || []) : null;
+
+      return this.sharedWorkspaces
+        .filter((workspace) => isWorkspaceRow(workspace, apps, LEGACY_WORKSPACE_APPS))
+        .map((workspace) => this.rowOf(workspace, conversations, false, true));
+    },
+
+    /** Every workspace in the active scope (Mine, Shared with me, or All for administrators). */
     rows() {
+      if (this.scope === 'shared') {
+        return this.sharedRows;
+      }
+
       return this.isAdmin && this.scope === 'all' ? this.allRows : this.mineRows;
     },
 
@@ -176,8 +239,33 @@ export default {
       });
     },
 
-    /** The groups that have rows: attention groups in Mine, owner groups in All (You first, then alphabetical). */
+    /** The groups that have rows: attention groups in Mine, owner groups in Shared with me and All. */
     groups() {
+      if (this.scope === 'shared') {
+        const byOwner = new Map();
+
+        for (const row of this.shown) {
+          const key = String(row.workspace.owner || row.ownerName || 'unknown');
+          const displayOwner = String(row.workspace.ownerDisplayName || row.ownerName || row.workspace.owner || 'Unknown').trim() || 'Unknown';
+          const roleWord = row.ownerRemoved
+            ? 'no longer has access'
+            : (row.shareRole === 'collaborator' ? 'Collaborator' : 'Viewer');
+
+          if (!byOwner.has(key)) {
+            byOwner.set(key, {
+              id:      key,
+              label:   `${ displayOwner } · ${ roleWord }`,
+              sortKey: displayOwner.toLowerCase(),
+              rows:    [],
+            });
+          }
+          byOwner.get(key).rows.push(row);
+        }
+
+        return [...byOwner.values()]
+          .sort((a, b) => a.sortKey.localeCompare(b.sortKey))
+          .map((g) => ({ ...g, rows: g.rows.sort(inventoryOrder) }));
+      }
       if (this.isAdmin && this.scope === 'all') {
         const byOwner = new Map();
 
@@ -212,6 +300,12 @@ export default {
       if (this.loading || !this.rows.length) {
         return '';
       }
+      if (this.scope === 'shared') {
+        const running = this.rows.filter((row) => row.run.state === 'running').length;
+        const base = `${ this.rows.length } shared with you`;
+
+        return running ? `${ base } · ${ running } running` : base;
+      }
       const count = `${ this.rows.length } workspace${ this.rows.length === 1 ? '' : 's' }`;
       const held = runSummary(this.rows.map((row) => row.run.state));
 
@@ -241,7 +335,7 @@ export default {
     },
 
     head() {
-      return this.narrow ? [] : ['Workspace', 'Stage', 'State', 'Last moved', 'Chats', ''];
+      return this.narrow ? [] : ['Workspace', 'Stage', 'State', 'Last moved', this.scope === 'shared' ? 'Your chats' : 'Chats', ''];
     },
 
     /** Placeholder rows while the list comes, the height of real ones. */
@@ -268,11 +362,20 @@ export default {
       if (next === 'all' && this.isAdmin) {
         this.readAll();
       }
+      if (next === 'shared') {
+        this.readShared();
+      }
     },
   },
 
   mounted() {
     readMe().catch(() => null);
+    if (this.$route?.query?.open === 'members') {
+      this.membersOpen = true;
+    }
+    if (this.$route?.query?.tab === 'shared') {
+      this.scope = 'shared';
+    }
     this.stopHeard = onConversations((answer) => {
       this.heard = answer;
     });
@@ -282,6 +385,8 @@ export default {
     // The list arrives on the event socket; with none, the same path is read every five seconds.
     this.stopRegistrar = watch('/registrar', (doc) => this.takeList(doc), { every: REFRESH_MS });
     this.read();
+    this.readShared();
+    this.readMembersSummary();
     listApps(this.$store).then((apps) => {
       this.apps = apps;
     }).catch(() => {}).finally(() => {
@@ -339,26 +444,85 @@ export default {
       } catch { /* keep last known list */ }
     },
 
+    async readShared() {
+      try {
+        const rows = await listSharedWorkspaces();
+
+        this.sharedWorkspaces = rows;
+        this.sharedLoaded = true;
+        workspaceStatuses(rows).catch(() => {});
+        if (this.scope === 'shared' && !rows.length) {
+          this.scope = 'mine';
+        } else if (this.scope === 'mine' && this.listed && !this.mineRows.length && rows.length && !this.$route?.query?.tab) {
+          this.scope = 'shared';
+        }
+      } catch { /* keep last known list */ }
+    },
+
+    async readMembersSummary() {
+      try {
+        const res = await listMembers();
+        const members = Array.isArray(res?.members) ? res.members : [];
+
+        this.memberCount = members.filter((m) => m.role === 'collaborator' || m.role === 'viewer').length;
+        this.stockRoleCount = members.filter((m) => Array.isArray(m.stockRoles) && m.stockRoles.length > 0).length;
+      } catch { /* ignore */ }
+    },
+
+    onMembersChanged() {
+      this.readMembersSummary();
+      this.readShared();
+    },
+
     /** One workspace as a row: what it is about, what it needs, what it holds, when it moved, what it cost. */
-    rowOf(workspace, conversations, inAllScope = false) {
+    rowOf(workspace, conversations, inAllScope = false, inSharedScope = false) {
       const name = workspace.name;
       const status = knownStatus(name);
       const agent = status?.agent || agentOf(name);
       const title = workspaceTitle(workspace, workspace.title || status?.title || '');
-      const stage = status ? stageName(status) : '';
+      const ownerName = String(workspace.ownerDisplayName || workspace.ownerName || workspace.owner || 'Unknown').trim() || 'Unknown';
+      const ownerFirst = ownerName.split(/\s+/)[0] || ownerName;
+      const ownerRemoved = Boolean(workspace.ownerRemoved || workspace.ownerState === 'removed');
+      const shareRole = inSharedScope
+        ? (ownerRemoved ? 'viewer' : (workspace.shareRole || workspace.role || 'viewer'))
+        : 'owner';
+      const rawStage = status ? stageName(status) : '';
+      const rawNext = status ? wordsAfterStage(statusLine(status), rawStage) : '';
+      // F18.7: owner-named stage words when viewing another person's workspace.
+      const ownWords = (s) => (inSharedScope || (inAllScope && !meRecordKeeps(meNow.record, workspace.owner, this.install?.admin !== false)))
+        ? String(s || '').replace(/\bYour pass\b/g, `${ ownerFirst }'s pass`).replace(/\bYour review\b/g, `${ ownerFirst }'s review`)
+        : String(s || '');
+      const stage = ownWords(rawStage);
       const run = this.deleting[name] ? { state: 'removing', live: [] } : runStateOf(workspace, conversations);
       const movedAt = lastMovedAt(workspace, status, conversations);
-      const cost = this.heard ? workspaceCostIn(this.heard, name) : null;
-      const isMine = meRecordKeeps(meNow.record, workspace.owner, this.install?.admin !== false);
-      const ownerName = String(workspace.ownerDisplayName || workspace.ownerName || workspace.owner || 'Unknown').trim() || 'Unknown';
-      const ownerRemoved = Boolean(workspace.ownerRemoved || workspace.ownerState === 'removed');
+      const cost = inSharedScope && typeof workspace.yourCost === 'number'
+        ? { known: workspace.yourCost > 0, usd: workspace.yourCost }
+        : (this.heard ? workspaceCostIn(this.heard, name) : null);
+      const isMine = !inSharedScope && meRecordKeeps(meNow.record, workspace.owner, this.install?.admin !== false);
       // A workspace's lifecycle colors its disc where it is not up (stopped quiet, failing or going red); otherwise the
       // disc and the stage share what the work wants of you (attentionTone).
       const lifecycle = { stopped: 'muted', removing: 'error', error: 'error' }[run.state];
       const tone = lifecycle || (status ? TONE[attentionTone({ ...status, agent })] || 'muted' : (agent === 'working' ? 'working' : 'muted'));
       let actions = inventoryActions(run);
 
-      if (inAllScope && !isMine) {
+      if (inSharedScope) {
+        if (shareRole === 'collaborator' && !ownerRemoved) {
+          actions = [];
+          if (run.live.length) {
+            actions.push({
+              id:          'rest',
+              label:       'Stop your agent',
+              description: 'Your conversation is kept and wakes when you open it',
+            });
+          }
+          actions.push({
+            id:    run.state === 'stopped' ? 'start' : 'stop',
+            label: run.state === 'stopped' ? 'Start the workspace' : 'Stop the workspace',
+          });
+        } else {
+          actions = [];
+        }
+      } else if (inAllScope && !isMine) {
         if (ownerRemoved) {
           actions = [];
         } else {
@@ -378,14 +542,16 @@ export default {
         title,
         stage,
         isMine,
+        inSharedScope,
+        shareRole,
         ownerName,
         ownerRemoved,
-        next:         status ? wordsAfterStage(statusLine(status), stage) : '',
+        next:         ownWords(rawNext),
         tone,
         dotTitle:     lifecycle ? RUN_STATES[run.state].what : (status ? attentionReason({ ...status, agent }) : ''),
         // Only what is out of the ordinary: an agent at work or waiting on you. Idle is every other row.
         signal:       agent === 'working' || agent === 'input' ? { words: agentLabel(agent), tone: agent === 'input' ? 'asking' : 'working' } : null,
-        fresh:        !!(this.seenLoaded && unread(name, status)),
+        fresh:        inSharedScope ? workspace.seen === false : !!(this.seenLoaded && unread(name, status)),
         refs:         workRefs(status?.links),
         cluster:      workspace.cluster && workspace.cluster !== 'local' ? workspace.cluster : '',
         role:         roleOf(workspace),
@@ -413,6 +579,10 @@ export default {
     },
 
     open(row) {
+      if (row?.inSharedScope && row.workspace?.seen === false) {
+        row.workspace.seen = true;
+        markWorkspaceSeen(row.name).catch(() => {});
+      }
       this.$router.push(row.to);
     },
 
@@ -555,7 +725,22 @@ export default {
   <Page
     title="Workspaces"
     :lede="lede"
+    phone-actions="foot"
   >
+    <template #actions>
+      <UiSplitButton
+        variant="secondary"
+        :options="[{ id: 'members', label: 'Members' }]"
+        value="members"
+        :menu="[]"
+        :badge="membersBadge"
+        :badge-tone="membersBadgeTone"
+        :label="membersAccessibleLabel"
+        data-testid="dev-workspaces-members-btn"
+        @run="membersOpen = true"
+        @pick="membersOpen = true"
+      />
+    </template>
     <!-- Its line held while the list comes, so the page under it does not move down when the count lands. -->
     <template
       v-if="loading"
@@ -565,7 +750,7 @@ export default {
     </template>
     <Stack gap="4">
       <UiTabBar
-        v-if="isAdmin"
+        v-if="scopeTabs.length > 1"
         v-model="scope"
         :tabs="scopeTabs"
         size="sm"
@@ -944,7 +1129,7 @@ export default {
                 size="sm"
                 tone="muted"
                 tabular
-                :title="row.cost ? 'What its conversations have cost' : ''"
+                :title="row.cost ? (scope === 'shared' ? 'What your own conversations in it have cost' : 'What its conversations have cost') : ''"
               >
                 {{ row.cost }}
               </UiText>
@@ -985,6 +1170,12 @@ export default {
       v-bind="asking.question"
       @confirm="asking.answer(true, $event)"
       @cancel="asking.answer(false)"
+    />
+
+    <MembersSheet
+      v-if="membersOpen"
+      @close="membersOpen = false"
+      @changed="onMembersChanged"
     />
   </Page>
 </template>

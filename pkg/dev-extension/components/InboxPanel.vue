@@ -16,7 +16,21 @@ import { runVersionAction, updatesView, updates } from '../release-updates';
 import {
   inboxState, dismissInboxItem, restoreInboxItem, runInboxAction,
 } from '../inbox';
-import { inboxRelative, INBOX_GROUP_LABEL } from '../inbox-items.mjs';
+import { inboxRelative, INBOX_GROUPS, INBOX_GROUP_LABEL } from '../inbox-items.mjs';
+import { listMembers } from '../api';
+
+function stockBellText(member, stock) {
+  const name = member.displayName || member.login || member.userId || 'Someone';
+
+  if (stock?.kind === 'stock-owner') {
+    return `${ name } has Rancher's Owner role on your workspaces: no Workbench access, but full control of their pods.`;
+  }
+  if (stock?.kind === 'stock-readonly') {
+    return `${ name } has Rancher's Read-only role on your workspaces: no Workbench access, but read access to their pods.`;
+  }
+
+  return `${ name } has Rancher's Member role on your workspaces: no Workbench access, but a shell in their pods.`;
+}
 
 /** Severity, as the 16px leading icon and the words a screen reader hears before the sentence. */
 const SEVERITY = {
@@ -52,6 +66,7 @@ export default {
   data() {
     return {
       inbox: inboxState, showDismissed: false, busy: '', done: {}, errors: {}, now: Date.now(), timer: null, expanded: {}, severity: SEVERITY, updates,
+      stockMemberItems: [],
     };
   },
 
@@ -60,9 +75,22 @@ export default {
       return this.inbox.view;
     },
 
+    shownItems() {
+      const base = this.view.shown || [];
+      const ids = new Set(base.map((i) => i.id));
+      const extra = this.stockMemberItems.filter((i) => !ids.has(i.id));
+
+      if (!extra.length) {
+        return base;
+      }
+
+      return [...base, ...extra].sort((a, b) => INBOX_GROUPS.indexOf(a.group) - INBOX_GROUPS.indexOf(b.group));
+    },
+
   },
 
   mounted() {
+    this.loadStockMemberItems();
     this.timer = setInterval(() => {
       this.now = Date.now();
     }, 30_000);
@@ -105,7 +133,47 @@ export default {
       return at > this.now ? `Ends ${ inboxRelative(item.at, this.now) }` : `Since ${ inboxRelative(item.at, this.now) }`;
     },
 
+    async loadStockMemberItems() {
+      try {
+        const res = await listMembers();
+        const items = [];
+
+        for (const m of res?.members || []) {
+          for (const s of m.stockRoles || []) {
+            items.push({
+              id:          `member-stock-${ m.userId }-${ s.bindingName || s.kind }`,
+              group:       'needs',
+              title:       stockBellText(m, s),
+              dismissible: false,
+              action:      { id: 'open-members', label: 'Open Members' },
+            });
+          }
+        }
+        this.stockMemberItems = items;
+      } catch {
+        this.stockMemberItems = [];
+      }
+    },
+
     async act(item) {
+      if (item.action?.id === 'open-members') {
+        this.$emit('close');
+        this.$router?.push?.({ path: '/dashboard/dev/c/_/workspaces', query: { open: 'members' } }).catch?.(() => {});
+
+        return;
+      }
+      if (item.action?.id === 'open-shared') {
+        this.$emit('close');
+        this.$router?.push?.({ path: '/dashboard/dev/c/_/workspaces', query: { tab: 'shared' } }).catch?.(() => {});
+
+        return;
+      }
+      if (item.action?.id === 'read-transcripts') {
+        this.$emit('close');
+        window.dispatchEvent(new CustomEvent('dev:open-conversations'));
+
+        return;
+      }
       if (item.action?.id === 'notes') {
         this.expanded = { ...this.expanded, [item.id]: !this.expanded[item.id] };
 
@@ -232,7 +300,7 @@ export default {
     </UiText>
 
     <UiNoticeRow
-      v-if="!view.shown.length"
+      v-if="!shownItems.length"
       as="div"
       icon="icon-checkmark"
       tone="done"
@@ -245,7 +313,7 @@ export default {
       label="Notifications"
     >
       <template
-        v-for="item in view.shown"
+        v-for="item in shownItems"
         :key="item.id"
       >
         <UiNoticeRow

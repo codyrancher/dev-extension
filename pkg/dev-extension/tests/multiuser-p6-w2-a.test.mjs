@@ -1,0 +1,345 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  projectMembersResolveBindings, projectMembersMarkEndedTranscripts,
+} from '../dev-api/project-members.mjs';
+import {
+  membersIsSystemUser, membersSearchUsers, membersListForOwner, membersRecordNotify,
+  membersMarkSeen, membersReadSeen, membersReadBell, membersMarkBellRead, membersReadEnded,
+} from '../dev-api/members.mjs';
+import {
+  routeGuardParse, routeGuardRule, routeGuardFor,
+} from '../dev-api/route-guard.mjs';
+import { reviewDocsFor } from '../dev-api/review-docs.mjs';
+import { browserRelayActorOf, browserRelayTarget } from '../dev-api/browser-relay.mjs';
+
+const SERVER_SRC = fs.readFileSync(new URL('../dev-api/server.mjs', import.meta.url), 'utf8');
+
+function tmpDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'mu-p6-w2-a-'));
+}
+
+test('P6.4: membersListForOwner returns projectId, backingNamespace, members, and legacy stockMembers (N2.10)', () => {
+  const resolved = projectMembersResolveBindings({
+    ownerUserId:      'u-owner1',
+    projectId:        'p-proj1',
+    backingNamespace: 'local-p-proj1',
+    prtbs:            [
+      { metadata: { name: 'prtb-own' }, userName: 'u-owner1', roleTemplateName: 'workbench-owner' },
+      { metadata: { name: 'prtb-col' }, userName: 'u-collab1', roleTemplateName: 'workbench-collaborator' },
+      { metadata: { name: 'prtb-vwr' }, userName: 'u-viewer1', roleTemplateName: 'workbench-viewer' },
+      { metadata: { name: 'prtb-stk' }, userName: 'u-legacy1', roleTemplateName: 'project-member' },
+    ],
+  });
+  const memberships = {
+    byOwnerUserId: new Map([['u-owner1', resolved]]),
+    byOwner:       new Map([[resolved.owner, resolved]]),
+  };
+  const users = [
+    { metadata: { name: 'u-collab1' }, username: 'collab1', displayName: 'Collab One' },
+    { metadata: { name: 'u-viewer1' }, username: 'viewer1', displayName: 'Viewer One' },
+    { metadata: { name: 'u-legacy1' }, username: 'legacy1', displayName: 'Legacy One' },
+  ];
+  const records = [
+    { userId: 'u-collab1', owner: 'rancher-u-collab1', state: 'active' },
+    { userId: 'u-legacy1', owner: 'rancher-u-legacy1', state: 'removed' },
+  ];
+  const activeConvsByUser = new Map([['u-collab1', 2]]);
+  const out = membersListForOwner({
+    ownerUserId: 'u-owner1', memberships, users, records, activeConvsByUser,
+  });
+
+  assert.equal(out.projectId, 'p-proj1');
+  assert.equal(out.backingNamespace, 'local-p-proj1');
+  assert.equal(out.members.length, 2);
+  const collab = out.members.find((m) => m.userId === 'u-collab1');
+  const viewer = out.members.find((m) => m.userId === 'u-viewer1');
+
+  assert.equal(collab.role, 'collaborator');
+  assert.equal(collab.hasWorkbenchAccess, true);
+  assert.equal(collab.activeConversations, 2);
+  assert.equal(viewer.role, 'viewer');
+  assert.equal(viewer.hasWorkbenchAccess, false);
+  assert.equal(out.stockMembers.length, 1);
+  assert.equal(out.stockMembers[0].userId, 'u-legacy1');
+  assert.equal(out.stockMembers[0].role, 'none');
+  assert.equal(out.stockMembers[0].stockRoles[0].kind, 'stock-member');
+});
+
+test('P6.4 Q2(a): membersSearchUsers filters out Rancher internal system accounts and self, prioritizing Workbench users', () => {
+  const users = [
+    { metadata: { name: 'u-self1' }, username: 'self1', displayName: 'Self User', principalIds: ['local://u-self1'] },
+    { metadata: { name: 'u-sys1' }, username: 'system-agent', displayName: 'System Account', principalIds: ['system://agent'] },
+    { metadata: { name: 'u-sys2' }, username: 'u-sys2', displayName: 'Internal', principalIds: ['system://internal'] },
+    { metadata: { name: 'u-off1' }, username: 'disabled1', displayName: 'Disabled User', enabled: false, principalIds: ['local://u-off1'] },
+    { metadata: { name: 'u-user1' }, username: 'alex', displayName: 'Alex Example', principalIds: ['local://u-user1'] },
+    { metadata: { name: 'u-user2' }, username: 'alex2', displayName: 'Alex Two', principalIds: ['local://u-user2'] },
+  ];
+  const records = [{ userId: 'u-user2', state: 'active' }];
+
+  assert.equal(membersIsSystemUser(users[1]), true);
+  assert.equal(membersIsSystemUser(users[2]), true);
+  assert.equal(membersIsSystemUser(users[3]), true);
+  assert.equal(membersIsSystemUser(users[4]), false);
+
+  const res = membersSearchUsers({
+    users, records, callerUserId: 'u-self1', query: 'alex',
+  });
+
+  assert.deepEqual(res.users.map((u) => u.userId), ['u-user2', 'u-user1']);
+  assert.equal(res.users[0].hasWorkbenchAccess, true);
+  assert.equal(res.users[1].hasWorkbenchAccess, false);
+});
+
+test('P6.4: membersRecordNotify, membersReadBell, membersMarkBellRead, and membersMarkSeen persist cleanly', () => {
+  const home = tmpDir();
+
+  try {
+    const added = membersRecordNotify({
+      fs,
+      path,
+      memberHomeDir: home,
+      owner:         'rancher-u-a',
+      ownerName:     'Owner A',
+      memberUserId:  'u-b',
+      action:        'added',
+      toRole:        'viewer',
+      at:            '2026-12-13T01:00:00Z',
+    });
+
+    assert.equal(added.audit.action, 'share-added');
+    assert.match(added.item.text, /Owner A shared their workspaces with you\./);
+
+    const bell1 = membersReadBell({ fs, path, homeDir: home });
+
+    assert.equal(bell1.items.length, 1);
+    assert.equal(bell1.unreadCount, 1);
+
+    const bell2 = membersMarkBellRead({
+      fs, path, homeDir: home, ids: [added.item.id], at: '2026-12-13T01:05:00Z',
+    });
+
+    assert.equal(bell2.unreadCount, 0);
+    assert.equal(bell2.items[0].readAt, '2026-12-13T01:05:00Z');
+
+    assert.deepEqual(membersReadSeen({ fs, path, homeDir: home }), {});
+    const marked = membersMarkSeen({
+      fs, path, homeDir: home, workspace: 'lte-shared-1', at: '2026-12-13T01:06:00Z',
+    });
+
+    assert.equal(marked.workspace, 'lte-shared-1');
+    assert.equal(membersReadSeen({ fs, path, homeDir: home })['lte-shared-1'], '2026-12-13T01:06:00Z');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('P6.3: route-guard matrix enforces Viewer read-only + D14(a) 403 on tools/share vs Collaborator permissions', async() => {
+  const viewerCaller = {
+    class: 'person', username: 'u-b', names: ['rancher-u-b'], admin: false, user: true,
+  };
+  const collabCaller = {
+    class: 'person', username: 'u-b', names: ['rancher-u-b'], admin: false, user: true,
+  };
+  const wsOwnerCaller = {
+    class: 'person', username: 'u-a', names: ['rancher-u-a'], admin: false, user: true,
+  };
+  const wsObj = {
+    kind: 'ws', workspace: 'lte-ws1', exists: true, owner: 'rancher-u-a',
+  };
+  const convObjA = {
+    kind: 'conv', workspace: 'lte-ws1', exists: true, owner: 'rancher-u-a',
+  };
+  const convObjB = {
+    kind: 'conv', workspace: 'lte-ws1', exists: true, owner: 'rancher-u-b',
+  };
+  const drawerObjA = {
+    kind: 'conv', workspace: '', exists: true, owner: 'rancher-u-a',
+  };
+  const toolObj = {
+    kind: 'tool', workspace: 'lte-ws1', exists: true, owner: 'rancher-u-a',
+  };
+  const shareObj = {
+    kind: 'share', workspace: 'lte-ws1', exists: true, owner: 'rancher-u-a',
+  };
+
+  // Viewer: read-only on ws/conv, POST /seen allowed; 403 on running, stage, proofs, address-feedback, delete, conv writes, tools, share (D14a).
+  assert.equal(routeGuardRule(viewerCaller, routeGuardParse('p:ws1'), wsObj, { method: 'GET', pathname: '/workspaces/lte-ws1/start', shareRole: 'viewer' }).pass, true);
+  assert.equal(routeGuardRule(viewerCaller, routeGuardParse('p:ws1'), wsObj, { method: 'POST', pathname: '/workspaces/lte-ws1/seen', shareRole: 'viewer' }).pass, true);
+  assert.equal(routeGuardRule(viewerCaller, routeGuardParse('p:conv1'), convObjA, { method: 'GET', pathname: '/conversations/p-lte-ws1-1/read', shareRole: 'viewer' }).pass, true);
+  for (const [cls, obj, method, pathname] of [
+    ['p:ws1', wsObj, 'POST', '/workspaces/lte-ws1/running'],
+    ['p:ws1', wsObj, 'PUT', '/workspaces/lte-ws1/stage'],
+    ['p:ws1', wsObj, 'POST', '/workspaces/lte-ws1/proofs'],
+    ['p:ws1', wsObj, 'POST', '/workspaces/lte-ws1/address-feedback'],
+    ['p:ws1', wsObj, 'DELETE', '/workspaces/lte-ws1'],
+    ['p:conv1', convObjA, 'POST', '/conversations/p-lte-ws1-1/type'],
+    ['p:conv1', convObjA, 'POST', '/conversations/p-lte-ws1-1/queue'],
+    ['p:conv1', convObjA, 'DELETE', '/conversations/p-lte-ws1-1'],
+    ['p:conv1', drawerObjA, 'GET', '/conversations/agent-1/read'],
+    ['p:tool1', toolObj, 'GET', '/tools/lte-ws1/rancher'],
+    ['p:tool1', toolObj, 'POST', '/tools/lte-ws1/dev-server'],
+    ['p:share1', shareObj, 'GET', '/share/lte-ws1/dashboard.tar.gz'],
+  ]) {
+    const res = routeGuardRule(viewerCaller, routeGuardParse(cls), obj, { method, pathname, shareRole: 'viewer' });
+
+    assert.equal(res.pass, false, `Viewer must be refused on ${ method } ${ pathname }`);
+    assert.equal(res.status, 403);
+  }
+
+  // Collaborator: allowed on running, stage, proofs, address-feedback (F18.5), tools, share (F20.2), read-only on A's conv;
+  // 403 on DELETE workspace (F18.4), PUT role, typing/ending A's conv, and A's drawer conv (F26.4).
+  for (const [cls, obj, method, pathname] of [
+    ['p:ws1', wsObj, 'POST', '/workspaces/lte-ws1/running'],
+    ['p:ws1', wsObj, 'PUT', '/workspaces/lte-ws1/stage'],
+    ['p:ws1', wsObj, 'POST', '/workspaces/lte-ws1/proofs'],
+    ['p:ws1', wsObj, 'POST', '/workspaces/lte-ws1/address-feedback'],
+    ['p:conv1', convObjA, 'GET', '/conversations/p-lte-ws1-1/read'],
+    ['p:tool1', toolObj, 'POST', '/tools/lte-ws1/dev-server'],
+    ['p:share1', shareObj, 'GET', '/share/lte-ws1/dashboard.tar.gz'],
+  ]) {
+    const res = routeGuardRule(collabCaller, routeGuardParse(cls), obj, { method, pathname, shareRole: 'collaborator' });
+
+    assert.equal(res.pass, true, `Collaborator must pass on ${ method } ${ pathname }`);
+  }
+  for (const [cls, obj, method, pathname] of [
+    ['p:ws1', wsObj, 'DELETE', '/workspaces/lte-ws1'],
+    ['p:ws1', wsObj, 'PUT', '/workspaces/lte-ws1/role'],
+    ['p:conv1', convObjA, 'POST', '/conversations/p-lte-ws1-1/type'],
+    ['p:conv1', convObjA, 'DELETE', '/conversations/p-lte-ws1-1'],
+    ['p:conv1', drawerObjA, 'GET', '/conversations/agent-1/read'],
+  ]) {
+    const res = routeGuardRule(collabCaller, routeGuardParse(cls), obj, { method, pathname, shareRole: 'collaborator' });
+
+    assert.equal(res.pass, false, `Collaborator must be refused on ${ method } ${ pathname }`);
+    assert.equal(res.status, 403);
+  }
+
+  // Workspace owner A on collaborator B's conversation: GET read + DELETE end allowed, POST type refused (F26.3).
+  assert.equal(routeGuardRule(wsOwnerCaller, routeGuardParse('p:conv1'), convObjB, { method: 'GET', pathname: '/conversations/p-lte-ws1-2/read', shareRole: 'owner' }).pass, true);
+  assert.equal(routeGuardRule(wsOwnerCaller, routeGuardParse('p:conv1'), convObjB, { method: 'DELETE', pathname: '/conversations/p-lte-ws1-2', shareRole: 'owner' }).pass, true);
+  assert.equal(routeGuardRule(wsOwnerCaller, routeGuardParse('p:conv1'), convObjB, { method: 'POST', pathname: '/conversations/p-lte-ws1-2/type', shareRole: 'owner' }).pass, false);
+
+  // End-to-end routeGuardFor check with shareRoleOf hook.
+  const guard = routeGuardFor({
+    classify:    async() => viewerCaller,
+    objectOf:    async(kind) => (kind === 'share' ? shareObj : wsObj),
+    shareRoleOf: async() => 'viewer',
+    tables:      () => [[
+      ['POST', /^\/workspaces\/([^/]+)\/seen$/, () => ({}), 'p:ws1'],
+      ['GET', /^\/share\/([^/]+)\/([^/]+)\.tar\.gz$/, () => ({}), 'p:share1'],
+    ]],
+    setting: () => 'enforce',
+  });
+
+  assert.equal(await guard.check({}, 'POST', '/workspaces/lte-ws1/seen'), null);
+  const denied = await guard.check({}, 'GET', '/share/lte-ws1/dashboard.tar.gz');
+
+  assert.equal(denied?.status, 403);
+});
+
+test('P6.3 F18.3: reviewDocsFor isolates collaborator review drafts from workspace owner review documents', () => {
+  const dir = tmpDir();
+
+  try {
+    const ownerRoot = path.join(dir, 'home-a', 'parts');
+    const collabRoot = path.join(dir, 'home-b', 'parts');
+    const wsRoot = path.join(dir, 'workspaces');
+
+    fs.mkdirSync(path.join(wsRoot, 'pr-42'), { recursive: true });
+    let currentActorRoot = '';
+    const docs = reviewDocsFor({
+      fs,
+      path,
+      root:            () => ownerRoot,
+      rootOf:          (ws) => (ws === 'pr-42' ? ownerRoot : ''),
+      actorRoot:       () => currentActorRoot,
+      workspacesRoot:  () => wsRoot,
+      workspaceRepo:   () => 'rancher/dashboard',
+      defaultRepo:     'rancher/dashboard',
+      workspacesForPr: (num) => (num === 42 ? ['pr-42'] : []),
+    });
+
+    // Owner A writes findings.
+    currentActorRoot = ownerRoot;
+    docs.write('rancher/dashboard', 42, 'comments.json', [{ id: 'a-1', body: 'Owner finding' }]);
+    const stagedLink = path.join(wsRoot, 'pr-42', 'artifacts', 'review', 'comments.json');
+
+    assert.equal(fs.lstatSync(stagedLink).isSymbolicLink(), true);
+    const linkTargetBefore = fs.readlinkSync(stagedLink);
+
+    // Collaborator B writes findings on the same PR: must land in B's own root without overwriting A's doc or symlink.
+    currentActorRoot = collabRoot;
+    docs.write('rancher/dashboard', 42, 'comments.json', [{ id: 'b-1', body: 'Collab finding' }]);
+    assert.deepEqual(docs.read('rancher/dashboard', 42, 'comments.json'), [{ id: 'b-1', body: 'Collab finding' }]);
+    assert.equal(fs.readlinkSync(stagedLink), linkTargetBefore);
+
+    // Owner A's findings remain completely untouched.
+    currentActorRoot = ownerRoot;
+    assert.deepEqual(docs.read('rancher/dashboard', 42, 'comments.json'), [{ id: 'a-1', body: 'Owner finding' }]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('P6.3 F21.1: browserRelayActorOf routes workspace command proofs to the proof actor browser pod', () => {
+  const collabWsCaller = {
+    class:     'workspace',
+    workspace: 'lte-ws-a',
+    owner:     'rancher-u-a',
+    names:     ['rancher-u-a'],
+    proof:     { person: 'rancher-u-b', origin: 'dev-shell' },
+  };
+  const actor = browserRelayActorOf(collabWsCaller);
+
+  assert.equal(actor, 'rancher-u-b');
+  const target = browserRelayTarget({ userId: 'u-b', owner: 'rancher-u-b' });
+
+  assert.equal(target?.namespace, 'dev-u-u-b');
+  assert.equal(target?.host, 'browser.dev-u-u-b.svc.cluster.local');
+});
+
+test('P6.3 N2.8 & server.mjs wiring: endedByShare, scope=shared, POST /share, F18.5, and /members* routes are wired', () => {
+  const home = tmpDir();
+
+  try {
+    projectMembersMarkEndedTranscripts({
+      fs,
+      path,
+      homeDir:       home,
+      conversations: [{ id: 'p-lte-ws1-7', workspace: 'lte-ws1' }],
+      kind:          'downgraded',
+      owner:         'rancher-u-a',
+      ownerName:     'Owner A',
+      at:            '2026-12-13T01:10:00Z',
+    });
+    const ended = membersReadEnded({ fs, path, homeDir: home });
+
+    assert.equal(ended['p-lte-ws1-7']?.kind, 'downgraded');
+    assert.equal(ended['p-lte-ws1-7']?.ownerName, 'Owner A');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+
+  for (const needle of [
+    "scope === 'shared'",
+    'shareRole,',
+    'ownerRemoved:',
+    'unseen:',
+    "['GET', /^\\/members$/,",
+    "['GET', /^\\/members\\/search$/,",
+    "['POST', /^\\/members\\/notify$/,",
+    "['GET', /^\\/members\\/notifications$/,",
+    "['POST', /^\\/members\\/notifications\\/read$/,",
+    "['POST', /^\\/workspaces\\/([a-z0-9][a-z0-9-]{0,40})\\/seen$/,",
+    "['POST', /^\\/share$/,",
+    'endedByShare:',
+    'browserRelayActorOf(caller)',
+    'addressFeedbackOnce(m[1], await repoOf(url), number, req)',
+  ]) {
+    assert.ok(SERVER_SRC.includes(needle), `server.mjs must wire ${ needle }`);
+  }
+});

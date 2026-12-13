@@ -68,11 +68,32 @@ export default {
       type:    String,
       default: '',
     },
+    /** Caller's role on this workspace (`owner`, `collaborator`, `viewer`, `admin`). */
+    role: {
+      type:    String,
+      default: 'owner',
+    },
+    ownerDisplayName: {
+      type:    String,
+      default: '',
+    },
+    ownerRemoved: {
+      type:    Boolean,
+      default: false,
+    },
+    adminView: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   emits: ['open', 'approval', 'notice', 'error', 'prompt'],
 
   computed: {
+    isViewer() {
+      return this.role === 'viewer' || this.ownerRemoved;
+    },
+
     /**
      * Each section as its link: the title's count in parentheses as the badge (linkLabelOf), or, for a section
      * whose title carries none, its `attention` count in the attention tone ("Pull request 3"), with an
@@ -90,7 +111,7 @@ export default {
     },
 
     nothing() {
-      return !!this.workspace.preview && !this.sections.length && !this.linked.length && !this.ci && !this.approval;
+      return (!!this.workspace.preview || this.isViewer) && !this.sections.length && !this.linked.length && !this.ci && !this.approval;
     },
   },
 };
@@ -104,8 +125,22 @@ export default {
   >
     {{ reading ? 'Reading…' : empty }}
   </UiText>
+  <WorkspaceTools
+    v-if="nothing && !workspace.preview"
+    :workspace="workspace.name"
+    :idle-stage="idleStage"
+    :server="server"
+    :repo="repo"
+    :role="role"
+    :owner-display-name="ownerDisplayName"
+    :owner-removed="ownerRemoved"
+    :admin-view="adminView"
+    @notice="$emit('notice', $event)"
+    @error="$emit('error', $event)"
+    @prompt="$emit('prompt', $event)"
+  />
   <Row
-    v-else
+    v-if="!nothing"
     gap="4"
     row-gap="0"
     align="center"
@@ -125,13 +160,17 @@ export default {
     >
       {{ link.label }}
     </UiLinkAction>
-    <!-- The static site share, after the change it serves. -->
+    <!-- The static site share and Tools sheet (hidden from bar for Viewers under D14 (a), modal still handles ?open=tools). -->
     <WorkspaceTools
       v-if="!workspace.preview"
       :workspace="workspace.name"
       :idle-stage="idleStage"
       :server="server"
       :repo="repo"
+      :role="role"
+      :owner-display-name="ownerDisplayName"
+      :owner-removed="ownerRemoved"
+      :admin-view="adminView"
       @notice="$emit('notice', $event)"
       @error="$emit('error', $event)"
       @prompt="$emit('prompt', $event)"

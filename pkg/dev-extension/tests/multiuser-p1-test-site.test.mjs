@@ -13,6 +13,7 @@ import { MU_P2 } from './multiuser-p2-share.mjs';
 import { MU_P3 } from './multiuser-p3-share.mjs';
 import { MU_P4 } from './multiuser-p4-share.mjs';
 import { MU_P5 } from './multiuser-p5-share.mjs';
+import { MU_P6 } from './multiuser-p6-share.mjs';
 import { AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR, AFTER_P5B_EXT_SCATTERED } from './after-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -39,9 +40,9 @@ test('the sums are what the steps add up to, and the after-Phase-5b shares carry
   }
   // 71,900 since main's workspace start (2026-12-09) moved the base it adds phase 1 to. Phase 2's sums come after
   // phase 1's (multiuser-p2-share.test.mjs holds them), and phase 3's after those (multiuser-p3-share.mjs).
-  assert.equal(AFTER_P5B_SCATTERED, 71_900 + MU_P1.devApi + MU_P2.devApi + MU_P3.devApi + MU_P4.devApi + MU_P5.devApi);
-  assert.equal(AFTER_P5B_AGGREGATOR, 548 + MU_P1.aggregator + MU_P2.aggregator + MU_P3.aggregator + MU_P4.aggregator + MU_P5.aggregator);
-  assert.equal(AFTER_P5B_EXT_SCATTERED, 2_750 + MU_P1.extApi + MU_P2.extApi + MU_P3.extApi + MU_P4.extApi + MU_P5.extApi);
+  assert.equal(AFTER_P5B_SCATTERED, 71_900 + MU_P1.devApi + MU_P2.devApi + MU_P3.devApi + MU_P4.devApi + MU_P5.devApi + MU_P6.devApi);
+  assert.equal(AFTER_P5B_AGGREGATOR, 548 + MU_P1.aggregator + MU_P2.aggregator + MU_P3.aggregator + MU_P4.aggregator + MU_P5.aggregator + MU_P6.aggregator);
+  assert.equal(AFTER_P5B_EXT_SCATTERED, 2_750 + MU_P1.extApi + MU_P2.extApi + MU_P3.extApi + MU_P4.extApi + MU_P5.extApi + MU_P6.extApi);
 });
 
 test('P1.0 itself changes no shipped bundle', () => {

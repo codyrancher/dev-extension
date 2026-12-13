@@ -109,6 +109,69 @@ export function uiAggStreamRefusal({
   return devApi ? null : uiAggStreamRefused(503, 'ServiceUnavailable', 'this process has no client for dev-api');
 }
 
+/** Whether dev-api's 101 upgrade headers mark this stream read-only (F26.3: viewer / non-owner). */
+export function uiAggStreamReadOnly(headers) {
+  const v = headers?.['x-dev-stream-readonly'] ?? headers?.['x-stream-readonly'] ?? headers?.['x-readonly'];
+
+  return v === '1' || v === 'true' || v === true;
+}
+
+/**
+ * Forward only WebSocket control frames (Close 0x8, Ping 0x9, Pong 0xA) from a read-only client to
+ * upstream, dropping all data frames (text/binary/continuation) so a viewer or non-owner can never
+ * inject input into another person's terminal or chat stream (F26.3).
+ */
+export function uiAggPipeReadOnly(socket, up, head) {
+  let buf = Buffer.alloc(0);
+  const feed = (chunk) => {
+    if (!chunk?.length) {
+      return;
+    }
+    buf = buf.length ? Buffer.concat([buf, chunk]) : Buffer.from(chunk);
+    while (buf.length >= 2) {
+      const op = buf[0] & 0x0f;
+      const masked = (buf[1] & 0x80) !== 0;
+      let len = buf[1] & 0x7f;
+      let off = 2;
+
+      if (len === 126) {
+        if (buf.length < 4) {
+          return;
+        }
+        len = buf.readUInt16BE(2);
+        off = 4;
+      } else if (len === 127) {
+        if (buf.length < 10) {
+          return;
+        }
+        len = Number(buf.readBigUInt64BE(2));
+        off = 10;
+      }
+      if (len > 16 * 1024 * 1024) {
+        socket.destroy();
+
+        return;
+      }
+      const total = off + (masked ? 4 : 0) + len;
+
+      if (buf.length < total) {
+        return;
+      }
+      const frame = buf.subarray(0, total);
+
+      buf = buf.subarray(total);
+      if (op === 0x8 || op === 0x9 || op === 0xa) {
+        up.write(frame);
+      }
+    }
+  };
+
+  if (head?.length) {
+    feed(head);
+  }
+  socket.on('data', feed);
+}
+
 /** An answer written on a connection handed over for an upgrade, which then closes. */
 export function uiAggSocketAnswer(socket, status, body) {
   const text = JSON.stringify(body);
@@ -171,10 +234,14 @@ export async function uiAggStreamUpgrade({
   if (opened.head?.length) {
     socket.write(opened.head);
   }
-  if (head?.length) {
-    up.write(head);
+  if (uiAggStreamReadOnly(response.headers)) {
+    uiAggPipeReadOnly(socket, up, head);
+  } else {
+    if (head?.length) {
+      up.write(head);
+    }
+    socket.pipe(up);
   }
-  socket.pipe(up);
   up.pipe(socket);
   onOpen(new Promise((resolve) => {
     const over = (other) => () => {

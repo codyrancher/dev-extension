@@ -851,6 +851,22 @@ export const MU_P3_USER_ROUTES = [
     call: 'GET /people/search', now: 'a', where: 'Settings -> People', decision: 'admin',
     from: ['api.ts:searchRancherUsers'],
   },
+  {
+    call: 'GET /members', now: 'p:me', where: 'Members sheet', decision: 'own',
+    from: ['api.ts:listMembers'],
+  },
+  {
+    call: 'GET /members/search', now: 'p:me', where: 'Members sheet', decision: 'own',
+    from: ['api.ts:searchMembers'],
+  },
+  {
+    call: 'POST /members/notify', now: 'p:me', where: 'Members sheet', decision: 'own',
+    from: ['api.ts:notifyMembers'],
+  },
+  {
+    call: 'POST /workspaces/{x}/seen', now: 'p:me', where: 'Workspaces Shared with me', decision: 'own',
+    from: ['api.ts:markWorkspaceSeen'],
+  },
 ];
 
 /**

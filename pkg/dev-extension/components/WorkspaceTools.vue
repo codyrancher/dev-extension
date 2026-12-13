@@ -15,7 +15,7 @@ import {
 } from '../tools';
 import { DEFAULT_LEASE_MINUTES } from '../config/constants';
 import {
-  Box, Card, Row, Stack, UiBadge, UiButton, UiCopyButton, UiFacts, UiIcon, UiLink, UiLinkAction, UiList, UiListRow, UiModal, UiText,
+  Box, Card, Row, Stack, UiBadge, UiButton, UiCopyButton, UiEmptyState, UiFacts, UiIcon, UiLink, UiLinkAction, UiList, UiListRow, UiModal, UiText,
 } from '../ui';
 import { previewState, agentShares } from '../previews';
 import {
@@ -34,7 +34,7 @@ export default {
   name: 'WorkspaceTools',
 
   components: {
-    Box, Card, Row, Stack, UiBadge, UiButton, UiCopyButton, UiFacts, UiIcon, UiLink, UiLinkAction, UiList, UiListRow, UiModal, UiText,
+    Box, Card, Row, Stack, UiBadge, UiButton, UiCopyButton, UiEmptyState, UiFacts, UiIcon, UiLink, UiLinkAction, UiList, UiListRow, UiModal, UiText,
   },
 
   props: {
@@ -71,6 +71,24 @@ export default {
 
     /** True when an administrator views another person's workspace: hides Open on tools/previews (S32 as D). */
     adminView: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Caller's role on this workspace (`owner`, `collaborator`, `viewer`, `admin`). */
+    role: {
+      type:    String,
+      default: 'owner',
+    },
+
+    /** Owner's display name for shared-workspace copy. */
+    ownerDisplayName: {
+      type:    String,
+      default: '',
+    },
+
+    /** True when the owner's Workbench access has been removed (§8.4). */
+    ownerRemoved: {
       type:    Boolean,
       default: false,
     },
@@ -120,7 +138,9 @@ export default {
        * controls on a bar whose whole job is to be glanceable, wrapping onto a second line. The
        * bar says what there IS now; what can be done about one of them is a press away.
        */
-      open:      '',
+      open:           '',
+      /** Stacked Tools sheet (?open=tools, design.md §5.6, D14 (a)). */
+      toolsSheetOpen: false,
       /** The live slot's record (dev-api's GET /live), for a checkout of this extension; null elsewhere. */
       live:      null,
       stopLive:  null,
@@ -128,6 +148,47 @@ export default {
   },
 
   computed: {
+    isViewer() {
+      return this.role === 'viewer' || this.ownerRemoved;
+    },
+
+    isAdminOnly() {
+      return this.adminView || this.role === 'admin';
+    },
+
+    ownerFirstName() {
+      const s = String(this.ownerDisplayName || '').trim();
+
+      return s ? s.split(/\s+/)[0] : 'the owner';
+    },
+
+    viewerToolsDescription() {
+      if (this.ownerRemoved) {
+        return `This workspace is read-only while ${ this.ownerFirstName } has no access.`;
+      }
+
+      return `Ask ${ this.ownerFirstName } to make you a collaborator if you need to open them.`;
+    },
+
+    runningToolsCount() {
+      return (this.tools || []).filter((t) => t && t.state !== 'stopped').length;
+    },
+
+    startingTools() {
+      return (this.tools || []).some((t) => t && t.state === 'starting');
+    },
+
+    showToolsLink() {
+      if (this.isViewer) {
+        return false;
+      }
+      if (this.isAdminOnly) {
+        return this.runningToolsCount > 0;
+      }
+
+      return true;
+    },
+
     /**
      * Every kind, running or not, in the order they are offered.
      *
@@ -290,7 +351,21 @@ export default {
     await Promise.all([this.read(), this.readShares(), this.readOwn()]);
   },
 
+  watch: {
+    '$route.query.open': {
+      immediate: true,
+      handler(val) {
+        if (val === 'tools') {
+          this.toolsSheetOpen = true;
+        }
+      },
+    },
+  },
+
   mounted() {
+    if (this.$route?.query?.open === 'tools') {
+      this.toolsSheetOpen = true;
+    }
     /*
      * A tool that was just attached is still starting, and its lease is counting down while
      * nobody is pressing anything, so the list refreshes itself.
@@ -531,7 +606,9 @@ export default {
     view below still opens on the share list.
   -->
   <!-- ── workspace design ── one of the page's review links: no glyph (it opens over the page), the count as a badge. -->
+  <!-- Under D14 (a) / S32 as B, Viewers see neither Static site nor Tools links in the bar. -->
   <UiLinkAction
+    v-if="!isViewer && !isAdminOnly"
     :title="sharesEntry.what"
     :badge="sharesEntry.badge"
     :badge-tone="sharesEntry.building ? 'working' : 'default'"
@@ -540,6 +617,105 @@ export default {
   >
     Static site
   </UiLinkAction>
+  <UiLinkAction
+    v-if="showToolsLink"
+    :badge="runningToolsCount ? String(runningToolsCount) : ''"
+    :badge-tone="startingTools ? 'working' : 'default'"
+    data-testid="dev-for-review-tools"
+    @click="toolsSheetOpen = true"
+  >
+    Tools
+  </UiLinkAction>
+
+  <!-- Stacked Tools sheet (?open=tools, design.md §5.6, D14 (a) / S32 as B). -->
+  <UiModal
+    v-if="toolsSheetOpen"
+    title="Tools"
+    width="sm"
+    data-testid="workspace-tools-sheet"
+    @close="toolsSheetOpen = false"
+  >
+    <Stack
+      v-if="isViewer"
+      gap="4"
+      data-testid="workspace-tools-viewer"
+    >
+      <Stack gap="2">
+        <UiText as="p">
+          The tools for this workspace.
+        </UiText>
+        <UiText
+          as="p"
+          tone="muted"
+        >
+          Only the owner and collaborators can open a workspace's pages.
+        </UiText>
+      </Stack>
+      <UiEmptyState
+        title="Viewers can't open this workspace's tools"
+        :description="viewerToolsDescription"
+        data-testid="workspace-tools-viewer-empty"
+      />
+    </Stack>
+    <Stack
+      v-else
+      gap="4"
+    >
+      <UiText as="p">
+        The tools for this workspace.
+      </UiText>
+      <UiList
+        v-if="rows && rows.length"
+        boxed
+        label="Workspace tools"
+      >
+        <UiListRow
+          v-for="row in rows"
+          :key="row.kind"
+          :data-testid="`workspace-tools-row-${ row.kind }`"
+        >
+          <template #title>
+            {{ row.label }}
+          </template>
+          <template #meta>
+            {{ row.state }}
+          </template>
+          <template #actions>
+            <Row
+              gap="2"
+              align="center"
+            >
+              <UiLink
+                v-if="!isAdminOnly && row.href && row.tool && row.tool.ready"
+                :href="row.href"
+                external
+              >
+                Open
+              </UiLink>
+              <UiButton
+                v-if="row.tool && row.tool.state !== 'stopped'"
+                variant="secondary"
+                size="small"
+                :disabled="busy === row.kind"
+                @click="stop(row.kind)"
+              >
+                {{ isAdminOnly ? 'Stop…' : 'Stop' }}
+              </UiButton>
+              <UiButton
+                v-else-if="!isAdminOnly"
+                variant="secondary"
+                size="small"
+                :disabled="busy === row.kind"
+                @click="start(row.kind)"
+              >
+                Start
+              </UiButton>
+            </Row>
+          </template>
+        </UiListRow>
+      </UiList>
+    </Stack>
+  </UiModal>
 
   <!--
     One thing, and what can be done to it. The actions are full buttons here rather than the

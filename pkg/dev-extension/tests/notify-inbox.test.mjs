@@ -71,12 +71,13 @@ test('items come Blocking, then Needs you, then For your information, each with 
   assert.match(panel, /blocking: \{ icon: 'icon-error', tone: 'error', label: INBOX_GROUP_LABEL\.blocking \}/);
   assert.match(panel, /needs: {4}\{ icon: 'icon-warning', tone: 'attention', label: INBOX_GROUP_LABEL\.needs \}/);
   assert.match(panel, /fyi: {6}\{ icon: 'icon-info', tone: 'muted', label: INBOX_GROUP_LABEL\.fyi \}/);
-  assert.match(panel, /<template\n\s+v-for="item in view\.shown"/, 'one list, in the view\'s order');
+  assert.match(panel, /<template\n\s+v-for="item in shownItems"/, 'one list, in the view\'s order');
+  assert.match(panel, /INBOX_GROUPS\.indexOf\(a\.group\) - INBOX_GROUPS\.indexOf\(b\.group\)/, 'extra items keep Blocking -> Needs you -> FYI order');
   // The version item (onboarding P5) is the same row with its split button in place of the action and Dismiss words.
   assert.match(panel, /<UiNoticeRow\n\s+v-if="item\.id === 'dev-version'"/);
   assert.match(panel, /<UiNoticeRow\n\s+v-else\n\s+:icon="severity\[item\.group\]\.icon"/);
   // Empty: one line, "Nothing new.", with a check (v2 check 10); the bell has no badge then (criterion 8).
-  assert.match(panel, /<UiNoticeRow\n\s+v-if="!view\.shown\.length"\n\s+as="div"\n\s+icon="icon-checkmark"\n\s+tone="done"\n\s+message="Nothing new\."/);
+  assert.match(panel, /<UiNoticeRow\n\s+v-if="!shownItems\.length"\n\s+as="div"\n\s+icon="icon-checkmark"\n\s+tone="done"\n\s+message="Nothing new\."/);
   assert.doesNotMatch(panel, /group\.label|view\.heading|dev-inbox-summary|<UiBadge/);
   assert.match(read('ui/base/UiNoticeRow.vue'), /class="ui-notice-row__unseen"\n\s+>\{\{ \[unread \? 'New' : '', label\]\.filter\(Boolean\)\.join\(', '\) \}\}: <\/span>/, 'the severity is said, not drawn');
 });

@@ -1194,15 +1194,18 @@ test('the install: a ClusterRole of its own to read an Installation, bound to th
   assert.match(ensureExt, /await ensureRules\('rbac\.authorization\.k8s\.io\.clusterroles', EXT_API_INSTALLATIONS, objects\.installationsRole, base\);/);
   assert.match(extServer, /installation: \(name\) => k8s\(`\/apis\/appsplus\.io\/v1alpha1\/appinstances\/\$\{ encodeURIComponent\(name\) \}`\)/);
 
-  // A workspace's account can already mint its own token: every workspace App binds `edit` to it, and
-  // `edit` has had `create` on `serviceaccounts/token` since Kubernetes 1.24. No template changes.
-  for (const app of ['lte.ts', 'apps.ts']) {
-    const text = read(app);
+  // A workspace's account in legacy apps.ts binds `edit`; in Phase 6 (S31), lte.ts dropped `ClusterRole/edit` and set `automountServiceAccountToken: false`.
+  const legacyText = read('apps.ts');
 
-    assert.match(text, /'kind: RoleBinding',[\s\S]{0,400}'  kind: ClusterRole',\n\s+'  name: edit',[\s\S]{0,200}'    name: dev-workspace',/, app);
-    assert.match(text, /'      serviceAccountName: dev-workspace',/, app);
-    assert.doesNotMatch(text, /automountServiceAccountToken: false',\n[\s\S]{0,40}serviceAccountName: dev-workspace/, `${ app }: its token is mounted`);
-  }
+  assert.match(legacyText, /'kind: RoleBinding',[\s\S]{0,400}'  kind: ClusterRole',\n\s+'  name: edit',[\s\S]{0,200}'    name: dev-workspace',/, 'apps.ts');
+  assert.match(legacyText, /'      serviceAccountName: dev-workspace',/, 'apps.ts');
+  assert.doesNotMatch(legacyText, /automountServiceAccountToken: false',\n[\s\S]{0,40}serviceAccountName: dev-workspace/, 'apps.ts: its token is mounted');
+
+  const lteText = read('lte.ts');
+
+  assert.doesNotMatch(lteText, /'kind: RoleBinding',[\s\S]{0,400}'  kind: ClusterRole',\n\s+'  name: edit',[\s\S]{0,200}'    name: dev-workspace',/, 'lte.ts: S31 dropped edit RoleBinding');
+  assert.match(lteText, /'      serviceAccountName: dev-workspace',/, 'lte.ts');
+  assert.match(lteText, /'      automountServiceAccountToken: false',/, 'lte.ts: S31 disables token automount');
 });
 
 test('the version: the service says 3 or later and serves the credentials from 3; GitHub, Jira and Confluence keep theirs; the routes are documented', () => {

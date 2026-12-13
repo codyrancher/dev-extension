@@ -264,8 +264,8 @@ test('My Work\'s list (Next up, First steps, the Workspaces widget) keeps the vi
   rig.useSources(['workspaces']);
   await tick();
   assert.deepEqual(rig.home.workspaces.map((w) => w.owner), [ME, '', '']);
-  // The widget draws home.workspaces as they are; its count (widgets.ts) and Next up read the same list.
-  assert.match(read('components/home/widgets/WorkspacesWidget.vue'), /return home\.workspaces\n\s+\.filter\(/);
+  // The widget draws home.workspaces as they are (mixed with sharedWorkspaces in Phase 6); its count (widgets.ts) and Next up read the same list.
+  assert.match(read('components/home/widgets/WorkspacesWidget.vue'), /const own = \(home\.workspaces \|\| \[\]\)\.map\(/);
   assert.match(read('home/widgets.ts'), /home\.workspaces\.filter\(/);
 });
 

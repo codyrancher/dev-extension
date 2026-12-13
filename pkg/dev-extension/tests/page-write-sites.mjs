@@ -98,6 +98,8 @@ export const EXCEPTIONS = {
   'rancher-credential': 'Rancher\'s cloud credential API as the person: made to check an AWS key through Rancher\'s own signing proxy, and deleted again when AWS refuses it or the person does not keep it, so nothing unchecked stays',
   // P2's design section 3: a provisioned Rancher's own admin password.
   'admin-choice': 'an administrator\'s choice made as that administrator through the apiserver: until multi-user R2 whose GitHub token answers calls nobody can place, and since onboarding P3 the Jira or Confluence address in dev-system/dev-settings, asked of an administrator at its first use. No release orders it by version and no aggregator route could authorize it more narrowly than the apiserver already does',
+  // Multi-user phase 6 (N2.4): project-scoped sharing through Rancher's own Norman principal search & PRTB APIs.
+  'project-members': 'a workspace owner\'s ProjectRoleTemplateBinding writes and Norman principal search run directly as that person through Rancher so Rancher enforces their own project-owner RBAC (Phase 6, N2.4)',
 };
 export const SITES = {
   // Edit actions' Save: the action buttons' one document, and the edits kept before it let go.
@@ -145,6 +147,13 @@ export const SITES = {
   'api.ts:removeOldCopy':                             ['dev-api'],
   'api.ts:setAccessGroup':                            ['dev-api'],
   'api.ts:clearAccessGroup':                          ['dev-api'],
+  // Multi-user phase 6: project-scoped sharing (N2.4) and member/seen notifications.
+  'api.ts:notifyMembers':                             ['dev-api'],
+  'api.ts:markWorkspaceSeen':                         ['dev-api'],
+  'api.ts:searchMembers':                             ['project-members'],
+  'api.ts:createMemberBinding':                       ['project-members'],
+  'api.ts:deleteMemberBinding':                       ['project-members'],
+  'api.ts:patchMemberBinding':                        ['project-members'],
   'install-remove.ts:extension':                      ['removal'],
   'install-remove.ts:folders':                        ['removal'],
   'install-remove.ts:record':                         ['removal'],

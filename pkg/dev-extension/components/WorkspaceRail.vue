@@ -122,7 +122,8 @@ import { watch } from '../events';
 import { watchGithubItem, githubStore } from '../github-store';
 import JiraTriage from './JiraTriage.vue';
 import AsyncButton from '@shell/components/AsyncButton';
-import { deleteWorkspace } from '../api';
+import { deleteWorkspace, meNow } from '../api';
+import MembersSheet from './MembersSheet.vue';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE, WORKSPACE_ROUTE, AGENTS_ROUTE,
 } from '../config/constants';
@@ -130,7 +131,7 @@ import {
 // which is not something a media query can express.
 import { NarrowMixin } from '../design/narrow';
 import {
-  Box, Card, Grid, Row, Section, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea,
+  Box, Card, Grid, Row, Section, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiResultLine, UiRichText, UiSpinner, UiText, UiTextarea,
   Divider, UiMenu, UiNavItem, // ── workspace design ── a phone's conversations as rows
 } from '../ui';
 
@@ -180,7 +181,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Box, Card, Grid, Row, Section, Spacer, Stack, StickyBar, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, AgentStateBody, ConversationModal, ConversationViewSwitch, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, DiscussionContext, WorkspaceSetupStage, TrustSheet,
+    Box, Card, Grid, Row, Section, Spacer, Stack, StickyBar, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiResultLine, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, AgentStateBody, ConversationModal, ConversationViewSwitch, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, DiscussionContext, WorkspaceSetupStage, TrustSheet, MembersSheet,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -634,7 +635,92 @@ export default {
     },
 
     steps() {
-      return stepsFor(this.status?.kind || 'other');
+      const list = stepsFor(this.status?.kind || 'other');
+
+      if (this.isOwner || !this.ownerFirstName) {
+        return list;
+      }
+
+      // F18.7: owner-named stage words when viewing another person's workspace.
+      return list.map((s) => ({
+        ...s,
+        label: String(s.label || '')
+          .replace(/\bYour pass\b/g, `${ this.ownerFirstName }'s pass`)
+          .replace(/\bYour review\b/g, `${ this.ownerFirstName }'s review`),
+      }));
+    },
+
+    shareRole() {
+      if (this.workspace?.ownerRemoved || this.workspace?.ownerState === 'removed') {
+        return 'viewer';
+      }
+      if (this.workspace?.shareRole) {
+        return this.workspace.shareRole;
+      }
+      if (this.workspace?.role === 'collaborator' || this.workspace?.role === 'viewer') {
+        return this.workspace.role;
+      }
+
+      return 'owner';
+    },
+
+    isOwner() {
+      return this.shareRole === 'owner';
+    },
+
+    isCollaborator() {
+      return this.shareRole === 'collaborator';
+    },
+
+    isViewer() {
+      return this.shareRole === 'viewer';
+    },
+
+    ownerRemoved() {
+      return Boolean(this.workspace?.ownerRemoved || this.workspace?.ownerState === 'removed');
+    },
+
+    ownerDisplayName() {
+      return String(this.workspace?.ownerDisplayName || this.workspace?.ownerName || this.workspace?.owner || '').trim();
+    },
+
+    ownerFirstName() {
+      return this.ownerDisplayName ? this.ownerDisplayName.split(/\s+/)[0] : 'the owner';
+    },
+
+    sharedSubtitle() {
+      if (this.isOwner || !this.ownerDisplayName) {
+        return '';
+      }
+      if (this.ownerRemoved) {
+        return `${ this.ownerDisplayName }'s workspace. ${ this.ownerFirstName } no longer has access; you can read it.`;
+      }
+      if (this.isCollaborator) {
+        return `${ this.ownerDisplayName }'s workspace. You work in it as yourself.`;
+      }
+
+      return `${ this.ownerDisplayName }'s workspace. You can read it.`;
+    },
+
+    ownConversationsCount() {
+      const myOwner = meNow.record?.owner || '';
+
+      return (this.railConversations || []).filter((c) => {
+        if (c?.readOnly) {
+          return false;
+        }
+
+        return !myOwner || !c?.owner || c.owner === myOwner;
+      }).length;
+    },
+
+    /** Exact Designer N2.12 warning shown while a collaborator has 0 conversations in this workspace. */
+    collaboratorFirstConvWarning() {
+      if (!this.isCollaborator || this.ownConversationsCount > 0) {
+        return '';
+      }
+
+      return `Your commands here, and the pages you open from this workspace, run code ${ this.ownerFirstName } and other collaborators can change, with your GitHub and Rancher access.`;
     },
 
     /** The Jira key this workspace is for, where it is for one. */
@@ -719,7 +805,7 @@ export default {
      * may know better. A bug's is its Jira ticket's status, moved in Jira (the moves below).
      */
     holdable() {
-      return this.status?.kind === 'review' || this.status?.kind === 'fix';
+      return !this.isViewer && (this.status?.kind === 'review' || this.status?.kind === 'fix');
     },
 
     currentIndex() {
@@ -1049,6 +1135,10 @@ export default {
 
     /** Whether the stage has a button: an action that can run now, or one the person emptied (its face is Edit actions…). */
     railShown() {
+      if (this.isViewer) {
+        return false;
+      }
+
       return !!this.railButton && (!!this.railButton.face || this.railButton.empty);
     },
 
@@ -4152,6 +4242,15 @@ export default {
         back-label="Back to the workspace"
         @close="trustOpen = false"
       />
+      <UiText
+        v-if="sharedSubtitle"
+        as="p"
+        size="sm"
+        tone="muted"
+        data-testid="dev-workspace-shared-subtitle"
+      >
+        {{ sharedSubtitle }}
+      </UiText>
 
       <StageSteps
         v-if="steps.length"
@@ -4286,6 +4385,9 @@ export default {
           :idle-stage="idleStage"
           :server="!leased"
           :repo="repo"
+          :role="shareRole"
+          :owner-display-name="ownerDisplayName"
+          :owner-removed="ownerRemoved"
           :linked="linkedItems"
           :ci="forReviewCi"
           :approval="approvalChip"
@@ -4333,6 +4435,15 @@ export default {
           </ActionButton>
         </Box>
       </Row>
+
+      <!-- N2.12 collaborator first-conversation warning (desktop + phone). -->
+      <UiResultLine
+        v-if="collaboratorFirstConvWarning"
+        tone="attention"
+        data-testid="dev-collab-first-conv-warning"
+      >
+        {{ collaboratorFirstConvWarning }}
+      </UiResultLine>
 
       <!--
         ── workspace design ── On a phone, one row per conversation, each a split button whose press opens
@@ -4415,6 +4526,7 @@ export default {
           <UiText>{{ closedWords }} · Open</UiText>
         </SplitButton>
         <SplitButton
+          v-if="!isViewer"
           variant="secondary"
           block
           label="New conversation"
@@ -4446,6 +4558,9 @@ export default {
         :idle-stage="idleStage"
         :server="!leased"
         :repo="repo"
+        :role="shareRole"
+        :owner-display-name="ownerDisplayName"
+        :owner-removed="ownerRemoved"
         :linked="linkedItems"
         :ci="forReviewCi"
         :approval="approvalChip"
@@ -4548,7 +4663,7 @@ export default {
             />
           </template>
           <template #tab-row-extras>
-            <Box>
+            <Box v-if="!isViewer">
               <SplitButton
                 label="New conversation"
                 testid="dev-conversation-new"
@@ -4620,11 +4735,16 @@ export default {
               :session="c.id"
               :mode="c.cli || ''"
               :command="c.attach.command"
+              :read-only="isViewer || Boolean(c.readOnly)"
             />
             <!-- Setup starts this conversation itself: until it has, there is nothing to open (W4). -->
             <UiEmptyState
               v-else-if="shownConversation && shownConversation.id === c.id && !c.alive && !!setupBanner && setup.state !== 'failed'"
               description="Your agent starts here once the workspace is set up."
+            />
+            <UiEmptyState
+              v-else-if="shownConversation && shownConversation.id === c.id && !c.alive && isViewer"
+              :description="`${ ownerFirstName }'s conversation is resting. It wakes when ${ ownerFirstName } opens it.`"
             />
             <UiEmptyState
               v-else-if="shownConversation && shownConversation.id === c.id && !c.alive"

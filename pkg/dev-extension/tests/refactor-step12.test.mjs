@@ -1170,6 +1170,9 @@ const WRITES = [
   ['POST /people', true], ['DELETE /people/u-1', true], ['POST /people/u-1/restore', true],
   ['POST /people/u-1/stop-agent', true], ['DELETE /people/u-1/data', true], ['DELETE /people/u-1/old-copies/secrets', true],
   ['POST /access/users', true], ['DELETE /access/users/u-1', true], ['POST /access/groups', true], ['DELETE /access/groups/g-1', true],
+  // Multi-user phase 6 (P6.3, P6.4): members notifications, workspace seen, and share creation.
+  ['POST /members/notify', true], ['POST /members/notifications/read', true],
+  ['POST /share', true], ['POST /workspaces/w-1/seen', true],
 ];
 
 test('the static list of the writes the holder makes, against every write route server.mjs serves', () => {

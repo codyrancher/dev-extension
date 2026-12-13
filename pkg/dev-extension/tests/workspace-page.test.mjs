@@ -93,7 +93,7 @@ test('the Workspaces page is an inventory of its own: grouped by what needs you,
   // Groups in the order of what needs the person, each a table of aligned rows that open on a press.
   assert.match(page, /INVENTORY_GROUPS\n\s+\.map\(\(group\) => \(\{ \.\.\.group, rows: this\.shown\.filter\(\(row\) => row\.group === group\.id\)\.sort\(inventoryOrder\) \}\)\)/);
   assert.match(page, /<UiRowTable\n\s+:columns="columns"\n\s+:head="i === 0 \? head : \[\]"\n\s+:rows="group\.rows"\n\s+:label="group\.label"\n\s+press\n\s+@press="open"/);
-  assert.match(page, /return this\.narrow \? \[\] : \['Workspace', 'Stage', 'State', 'Last moved', 'Chats', ''\];/);
+  assert.match(page, /return this\.narrow \? \[\] : \['Workspace', 'Stage', 'State', 'Last moved', this\.scope === 'shared' \? 'Your chats' : 'Chats', ''\];/);
   // Stage and the nav's tones, read from the one store; an agent only when it is working or asking.
   assert.match(page, /signal:\s+agent === 'working' \|\| agent === 'input' \?/);
   assert.match(page, /const status = knownStatus\(name\);/);

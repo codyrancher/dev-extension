@@ -19,7 +19,7 @@
 // (multi-user phase 3, design review 4.2), and a conversation opened while it is not up shows that in its body.
 import { installState } from '../install-state';
 import {
-  Box, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
+  Box, Divider, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
 } from '../ui';
 import SetupAction from './setup/SetupAction.vue';
 import AgentStateBody from './agent/AgentStateBody.vue';
@@ -53,7 +53,7 @@ export default {
   name: 'GlobalConversations',
 
   components: {
-    AgentStateBody, Box, ConversationModal, NewConversationModal, PodTerminal, Row, SetupAction, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
+    AgentStateBody, Box, ConversationModal, Divider, NewConversationModal, PodTerminal, Row, SetupAction, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
   },
 
   emits: ['close'],
@@ -110,6 +110,40 @@ export default {
 
     agentBody() {
       return agentStartBody(this.agentNow.agent, { now: this.agentNow.now, pressed: this.agentNow.pressed });
+    },
+
+    /** Own active conversations (excluding ended shared-workspace transcripts). */
+    activeSessions() {
+      return this.sessions.filter((s) => !s?.endedByShare);
+    },
+
+    /** Ended shared-workspace transcripts grouped under exact N2.8 Divider labels. */
+    endedShareGroups() {
+      const map = new Map();
+
+      for (const s of this.sessions) {
+        const info = s?.endedByShare;
+
+        if (!info) {
+          continue;
+        }
+        const kind = info.kind || 'removed';
+        const owner = String(info.ownerName || info.ownerDisplayName || 'The owner').trim() || 'The owner';
+        const key = `${ kind }::${ owner }`;
+        let label = `Ended when ${ owner } removed you`;
+
+        if (kind === 'downgraded') {
+          label = `Ended when ${ owner } made you a viewer`;
+        } else if (kind === 'owner-removed') {
+          label = `Ended when ${ owner } lost access`;
+        }
+        if (!map.has(key)) {
+          map.set(key, { key, kind, owner, label, sessions: [] });
+        }
+        map.get(key).sessions.push(s);
+      }
+
+      return [...map.values()];
     },
 
     /** Looked up fresh, so a refresh that replaces the list cannot strand the open one. */
@@ -455,7 +489,7 @@ export default {
           />
         </Stack>
         <UiText
-          v-else-if="!sessions.length"
+          v-else-if="!activeSessions.length && !endedShareGroups.length"
           as="p"
           size="sm"
           tone="muted"
@@ -463,7 +497,7 @@ export default {
           No conversations yet. Start one below.
         </UiText>
         <Row
-          v-for="s in sessions"
+          v-for="s in activeSessions"
           :key="s.id"
           gap="2"
           align="center"
@@ -533,6 +567,49 @@ export default {
             <UiText>New conversation</UiText>
           </Row>
       </UiSplitButton>
+      <Stack
+        v-for="group in endedShareGroups"
+        :key="group.key"
+        gap="2"
+        :data-testid="`ended-share-group-${ group.kind }`"
+      >
+        <Divider :label="group.label" />
+        <Row
+          v-for="s in group.sessions"
+          :key="s.id"
+          gap="2"
+          align="center"
+        >
+          <UiSplitButton
+            variant="secondary"
+            block
+            :label="`Read ${ s.title || 'conversation' }`"
+            :options="[{ id: 'read', label: 'Read' }]"
+            :menu="[]"
+            value="read"
+            :data-testid="`ended-share-conv-${ s.id }`"
+            @run="open(s)"
+            @pick="open(s)"
+          >
+            <Row
+              gap="2"
+              align="center"
+              fill
+            >
+              <UiText truncate>
+                {{ s.title || 'Conversation' }}
+              </UiText>
+              <Spacer />
+              <UiText
+                size="sm"
+                tone="muted"
+              >
+                Read
+              </UiText>
+            </Row>
+          </UiSplitButton>
+        </Row>
+      </Stack>
     </Stack>
   </UiModal>
   <NewConversationModal
@@ -558,6 +635,7 @@ export default {
       :key="chatSession.id"
       :session="chatSession.id"
       :mode="chatSession.cli || ''"
+      :read-only="Boolean(chatSession.endedByShare)"
     />
   </ConversationModal>
 </template>

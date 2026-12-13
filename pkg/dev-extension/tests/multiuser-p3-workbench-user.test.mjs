@@ -160,7 +160,14 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
   assert.ok(usage, 'GET /me/usage');
   assert.match(server, /\['GET', \/\^\\\/system\\\/agent-tools\$\/, [\s\S]{0,200}?\n {2}\}, 'p:me'\],/);
   assert.match(server, /\['POST', \/\^\\\/conversations\\\/refresh\$\/, [\s\S]{0,300}?\n {2}\}, 'p:me'\],/);
-  assert.equal((server.match(/'p:me'/g) || []).length, 37, 'and no other');
+  // Phase 6 (P6.3, P6.4) added 6 multi-line `p:me` routes: /members, /members/search, /members/notify, /members/notifications, /members/notifications/read, /share.
+  assert.match(server, /\['GET', \/\^\\\/members\$\/, [\s\S]{0,2000}?\n {2}\}, 'p:me'\],/);
+  assert.match(server, /\['GET', \/\^\\\/members\\\/search\$\/, [\s\S]{0,600}?\n {2}\}, 'p:me'\],/);
+  assert.match(server, /\['POST', \/\^\\\/members\\\/notify\$\/, [\s\S]{0,2000}?\n {2}\}, 'p:me'\],/);
+  assert.match(server, /\['GET', \/\^\\\/members\\\/notifications\$\/, [\s\S]{0,400}?\n {2}\}, 'p:me'\],/);
+  assert.match(server, /\['POST', \/\^\\\/members\\\/notifications\\\/read\$\/, [\s\S]{0,400}?\n {2}\}, 'p:me'\],/);
+  assert.match(server, /\['POST', \/\^\\\/share\$\/, [\s\S]{0,2000}?\n {2}\}, 'p:me'\],/);
+  assert.equal((server.match(/'p:me'/g) || []).length, 43, 'and no other');
 });
 
 /** personHere as server.mjs has it: `person` with no record yet, `caller` as the guard classified them. */

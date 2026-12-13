@@ -540,10 +540,10 @@ test('every view shows the one bug stage: the page reads it from dev-api and rea
   assert.match(fnOf(status, 'function serverDerives('), /return pr > 0 \|\| !!bug \|\| isFix\(name\);/);
   assert.match(fnOf(status, 'function fromServer('), /bug: {8}String\(s\.bug \|\| ''\),/);
   assert.match(fnOf(status, 'export function statusNote('), /const derived = status\?\.kind === 'review' \|\| status\?\.kind === 'fix' \|\| status\?\.kind === 'jira';/);
-  // A bug's stage is moved in Jira: no picker on its rail.
+  // A bug's stage is moved in Jira: no picker on its rail (and Viewers cannot hold stages in Phase 6).
   const rail = read('components/WorkspaceRail.vue');
 
-  assert.match(rail, /holdable\(\) \{\s+return this\.status\?\.kind === 'review' \|\| this\.status\?\.kind === 'fix';/);
+  assert.match(rail, /holdable\(\) \{\s+return !this\.isViewer && \(this\.status\?\.kind === 'review' \|\| this\.status\?\.kind === 'fix'\);/);
   assert.match(rail, /v-if="index === currentIndex && !lookingBack && !manual && holdable"/);
   assert.match(rail, /v-if="steps\.length && holdable && !lookingBack && \(manual \|\| stagePicker\)"/);
 });

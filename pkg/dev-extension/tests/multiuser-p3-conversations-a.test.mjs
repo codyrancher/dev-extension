@@ -412,7 +412,18 @@ test('a waiting conversation is made in its person\'s pod, listed `waiting` in t
     personPodWaitingOf:   async(p) => new Set(p === C ? waiting.map((w) => w.id) : []),
     agentsListingKey,
     personPodNamespace,
-    freshness:            () => ({}),
+    freshness:                           () => ({}),
+    fs,
+    path,
+    projectMembersState:                 { current: null },
+    PERSON_RECORD_MOUNTS:                { users: '' },
+    membersReadEnded:                    () => ({}),
+    meUsers:                             { get: async() => ({ items: [] }) },
+    people:                              { people: async() => [] },
+    accessPeopleOwnerDisplayNames:       () => new Map(),
+    accessPeopleResolveOwnerDisplayName: (o) => o,
+    isDrawerConversationId:              (id) => /^agent/.test(String(id || '')),
+    projectMembersCallerRole:            () => 'none',
   }, [slice('agentPodNamespaceOf'), slice('listingPodOf'), slice('conversationsAnswer')].join('\n'), 'conversationsAnswer')(new URL('http://dev-api/conversations'), {});
 
   assert.deepEqual((await answerFor(C)).conversations.map((c) => [c.owner, c.state]), [[C.owner, 'waiting']]);

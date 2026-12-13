@@ -249,9 +249,9 @@ test('every existing App is unchanged: its fingerprint from the source is the on
   // and a rewritten App renders every one of its Installations again (step 11): for lte-workspace, every
   // workspace pod restarted.
   const live = {
-    // The workspace boot makes the shared caches as root since 2026-11-30, which a fresh node needs (issue #138):
-    // its App moved on purpose, and every workspace pod restarts once onto it.
-    'lte-workspace':  '0.3.876|d832f5b4',
+    // Multi-user Phase 6 (S20 group-writable tree/fsGroup 1000 + S31 drop ClusterRole/edit & automountServiceAccountToken: false):
+    // lte-workspace App moved on purpose from d832f5b4 to 9bef83d5.
+    'lte-workspace':  '0.3.876|9bef83d5',
     // Multi-user P1.9b and P1.10 (2026-12-09): the dev server, Storybook, Rancher and Firefox tools mount their
     // workspace's tree rather than the whole trees root, and their Services are ClusterIP; Firefox's port env values
     // reach the apiserver as strings. Each moved on purpose; a tool is rendered when it starts, so nothing running
@@ -279,7 +279,7 @@ test('every existing App is unchanged: its fingerprint from the source is the on
     spec:     {
       app: 'lte-workspace', namespace: 'dev-lte-e2e-experiment', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com' },
     },
-  }), '1.cf6926f9.d097087b');
+  }), '1.d25e6c50.d097087b');
   // The new App's own, so a later change to it is a change someone meant.
   assert.match(definitionVersion(APPS.extensionLiveToolApp().spec), /^[0-9a-f]{1,8}$/);
 });

@@ -22,7 +22,7 @@ function fn(name) {
   return server.slice(start, end + 2);
 }
 
-test('a workspace\'s namespace gets its account and `edit` there, and nothing in dev-system', async() => {
+test('a workspace\'s namespace gets its account and nothing in dev-system (Phase 6 S31 dropped ClusterRole/edit)', async() => {
   const made = [];
   const run = new Function('deps', `const { create, k8s, NAMESPACE, AGENT_NAMESPACE, AGENT_SEED_MAP, WS_SA, WS_TERMINAL_FILES, WS_TERMINAL_MAP, TITLE_ANNOTATION, INSTANCES, treeVolumesNamespacePatch, personProjectIsExcludedNamespace, treeVolumesEnsure } = deps;\n${ fn('wsFinishNamespace') }\nreturn wsFinishNamespace;`)({
     create:                           async(p, body) => made.push([p, body.kind, body.metadata.namespace, body.metadata.name, body.roleRef?.name || '']),
@@ -43,7 +43,6 @@ test('a workspace\'s namespace gets its account and `edit` there, and nothing in
   await run('lte-a', '', () => {});
   assert.deepEqual(made, [
     ['/api/v1/namespaces/dev-lte-a/serviceaccounts', 'ServiceAccount', 'dev-lte-a', 'dev-workspace', ''],
-    ['/apis/rbac.authorization.k8s.io/v1/namespaces/dev-lte-a/rolebindings', 'RoleBinding', 'dev-lte-a', 'dev-workspace', 'edit'],
   ]);
   assert.doesNotMatch(server, /name: 'claude-credentials' \}/, 'no binding to the login\'s Role is made anywhere in dev-api');
 });

@@ -179,12 +179,15 @@ import {
   PERSON_BROWSER_NAME, PERSON_BROWSER_SERVICES_SRC,
 } from './person-browser.mjs';
 import {
-  BROWSER_RELAY_PREFIX, BROWSER_RELAY_METHODS, browserRelayUrl, browserRelayCheckCaller, browserRelayTarget,
+  BROWSER_RELAY_PREFIX, BROWSER_RELAY_METHODS, browserRelayUrl, browserRelayCheckCaller, browserRelayActorOf, browserRelayTarget,
   browserRelayPath, browserRelayHttp, browserRelayUpgrade,
 } from './browser-relay.mjs';
 import {
   PROJECT_MEMBERS_SYNC_EVERY_MS, projectMembersLoadAll, projectMembersCallerRole, projectMembersSharedTreesFor, projectMembersSync,
 } from './project-members.mjs';
+import {
+  membersListForOwner, membersSearchUsers, membersRecordNotify, membersReadSeen, membersMarkSeen, membersReadBell, membersMarkBellRead, membersReadEnded,
+} from './members.mjs';
 import {
   collabExecEnsure, collabExecPodFor, collabExecReconcileStaleEditBindings,
 } from './collab-exec.mjs';
@@ -3194,6 +3197,8 @@ const reviewDocs = reviewDocsFor({
   path,
   root:            partsRoot,
   rootOf:          partsRootOfWorkspace,
+  // P6.3 (F18.3): collaborator's own parts root when acting on another person's workspace.
+  actorRoot:       () => (partsPerson() ? partsRoot() : ''),
   workspacesRoot:  () => WORKSPACES_ROOT,
   workspaceRepo:   workspaceRepoOf,
   defaultRepo:     DEFAULT_REPO,
@@ -7152,6 +7157,58 @@ const OPENAPI = {
         summary:     'One artifact, as itself.',
         description: 'Served with its own content type and with `Range` honoured, so a recording can be scrubbed rather than downloaded whole. This is the URL the listing is turned into; it is given a path of its own here because a route described only inside another route\'s prose is a route nothing can be written against.',
         responses:   { 200: { description: 'The file.' }, 206: { description: 'The range asked for.' }, 404: { description: 'No such file.' } },
+      },
+    },
+    '/share': {
+      post: {
+        operationId: 'createShare',
+        summary:     'Create a workspace share stamped with the acting caller as owner (F20.2); refuses workspaces without an AppInstance and Viewers.',
+        responses:   { 200: { description: 'The share metadata.' }, 400: { description: 'Missing workspace.' }, 403: { description: 'Not allowed.' }, 404: { description: 'No AppInstance for workspace.' } },
+      },
+    },
+    '/members': {
+      get: {
+        operationId: 'listMembers',
+        summary:     'List members and legacy stock-role bindings on the caller\'s own Rancher project (P6.4, N2.10).',
+        responses:   { 200: { description: 'The project members and stockMembers.' } },
+      },
+    },
+    '/members/search': {
+      get: {
+        operationId: 'searchMembers',
+        summary:     'Fallback Rancher user search excluding internal system accounts (P6.4, Q2a).',
+        responses:   { 200: { description: 'Matching Rancher users.' } },
+      },
+    },
+    '/members/notify': {
+      post: {
+        operationId: 'notifyMembers',
+        summary:     'Trigger immediate project-members sync and record share audit and bell notification (P6.4).',
+        responses:   { 200: { description: 'Sync result.' } },
+      },
+    },
+    '/members/notifications': {
+      get: {
+        operationId: 'memberNotifications',
+        summary:     'Read the caller\'s share bell notifications (share-bell.json).',
+        responses:   { 200: { description: 'Share bell items and unread count.' } },
+      },
+    },
+    '/members/notifications/read': {
+      post: {
+        operationId: 'readMemberNotifications',
+        summary:     'Mark the caller\'s share bell notifications as read.',
+        responses:   { 200: { description: 'Updated share bell items.' } },
+      },
+    },
+    '/workspaces/{name}/seen': {
+      parameters: [{
+        name: 'name', in: 'path', required: true, schema: { type: 'string' },
+      }],
+      post: {
+        operationId: 'markWorkspaceSeen',
+        summary:     'Record that the caller has seen a shared workspace, clearing its unseen pulse (P6.4).',
+        responses:   { 200: { description: 'Seen timestamp.' } },
       },
     },
     '/share/{workspace}/{name}.tar.gz': {
@@ -11836,8 +11893,21 @@ async function conversationRowFor(person, id) {
  */
 async function conversationGuardRow(person, id) {
   const pod = listingPodOf(person);
+  const own = await conversationRowFor(person, id);
 
-  return pod ? { ...((await conversationRowFor(person, id)) || {}), owner: pod } : conversationRowFor(person, id);
+  if (own) {
+    return pod ? { ...own, owner: pod } : own;
+  }
+  // P6.3 (F26.3): look up another person's conversation in the shared listing so its real owner is known to the guard.
+  const doc = await conversationDoc().catch(() => null);
+  const items = Object.values(doc?.items || {});
+  const found = items.find((c) => c?.id === id && c?.owner);
+
+  if (found) {
+    return found;
+  }
+
+  return pod ? { owner: pod } : null;
 }
 
 /** Where a pod's /workspace is, as this pod sees it: the adopted pod's (AGENT_ROOT), or a person's home (P3.4). */
@@ -12690,19 +12760,87 @@ async function conversationsAnswer(url, req) {
   const pod = listingPodOf(person);
   // One waiting for its pod's restart is listed so in its owner's list alone (P3.4, plan 2.1).
   const waiting = pod ? await personPodWaitingOf(person) : new Set();
+  const memberships = projectMembersState.current;
+  const homeDir = person?.userId ? `${ PERSON_RECORD_MOUNTS.users }/${ person.userId }` : '';
+  const endedMap = homeDir ? membersReadEnded({ fs, path, homeDir }) : {};
+  const wsInstances = memberships ? (kube.list('instances') || []) : [];
+  const wsByName = new Map(wsInstances.map((i) => [String(i.metadata?.labels?.[LABEL_WORKSPACE] || i.metadata?.name || ''), i]));
+  const [usersRes, records] = req ? await Promise.all([
+    meUsers.get().catch(() => null),
+    people.people().catch(() => []),
+  ]) : [null, []];
+  const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
+  const ownerNames = req ? accessPeopleOwnerDisplayNames({ users, records: records || [] }) : new Map();
+  const seenIds = new Set();
   const conversations = Object.entries(doc.items || {})
     .map(([key, c]) => {
       const base = waiting.has(c.id) && key === agentsListingKey(c.id, pod) ? { ...c, state: 'waiting' } : c;
       const rowOwner = ownerOf ? ownerOf(base) : String(base.owner || '');
+      const withOwner = rowOwner && base.owner !== rowOwner ? { ...base, owner: rowOwner } : base;
 
-      return rowOwner && base.owner !== rowOwner ? { ...base, owner: rowOwner } : base;
+      if (mine.has(rowOwner) && endedMap[withOwner.id]) {
+        return { ...withOwner, readOnly: true, endedByShare: endedMap[withOwner.id] };
+      }
+
+      return withOwner;
     })
-    .filter((c) => !ownerOf || mine.has(ownerOf(c)) || (!ownerOf(c) && caller?.admin === true))
+    .filter((c) => {
+      if (!ownerOf) {
+        return true;
+      }
+      const rowOwner = ownerOf(c);
+
+      if (mine.has(rowOwner) || (!rowOwner && caller?.admin === true)) {
+        return true;
+      }
+      // P6.3 (F26.3, F26.4): include shared workspace conversations as read-only; never another person's drawer conversations.
+      if (!c.workspace || isDrawerConversationId(c.id) || !caller || !memberships) {
+        return false;
+      }
+      const inst = wsByName.get(c.workspace);
+      const role = inst ? projectMembersCallerRole({ caller, workspace: inst, memberships }) : 'none';
+
+      return role === 'owner' || role === 'collaborator' || role === 'viewer';
+    })
+    .map((c) => {
+      seenIds.add(c.id);
+      const rowOwner = ownerOf ? ownerOf(c) : String(c.owner || '');
+
+      if (ownerOf && rowOwner && !mine.has(rowOwner)) {
+        return {
+          ...c,
+          readOnly:         true,
+          owner:            rowOwner,
+          ownerDisplayName: accessPeopleResolveOwnerDisplayName(rowOwner, { users, map: ownerNames }),
+        };
+      }
+
+      return c;
+    });
+
+  // P6.3 (N2.8): include preserved ended-by-share transcripts from B's home even after their live pane is gone.
+  if (person?.owner && endedMap && typeof endedMap === 'object') {
+    for (const [id, meta] of Object.entries(endedMap)) {
+      if (!id || seenIds.has(id) || !meta || typeof meta !== 'object') {
+        continue;
+      }
+      conversations.push({
+        id,
+        workspace:    String(meta.workspace || ''),
+        owner:        person.owner,
+        state:        'ended',
+        readOnly:     true,
+        changedAt:    String(meta.at || ''),
+        endedByShare: meta,
+      });
+    }
+  }
+  const filtered = conversations
     .filter((c) => !workspace || c.workspace === workspace)
     .filter((c) => !states.length || states.includes(c.state))
     .sort((a, b) => String(b.changedAt).localeCompare(String(a.changedAt)));
 
-  return { conversations, ...freshness() };
+  return { conversations: filtered, ...freshness() };
 }
 
 /**
@@ -13272,6 +13410,18 @@ const routeGuard = routeGuardFor({
   objectOf:  objectOwnerFor({
     instance: installationNamed, row: async(id, caller) => conversationGuardRow(caller ? await people.forCaller(caller).catch(() => null) : null, id), agent: async() => (await people.agent())?.owner || '',
   }),
+  shareRoleOf: async(caller, object) => {
+    if (!object?.workspace || !projectMembersState.current) {
+      return '';
+    }
+    const inst = await installationNamed(object.workspace).catch(() => null);
+
+    if (!inst) {
+      return '';
+    }
+
+    return projectMembersCallerRole({ caller, workspace: inst, memberships: projectMembersState.current });
+  },
   defaultsEditor: callerClass.defaultsOf,
   tables:    () => [handlerRoutes, routes],
   setting:   () => devSettings().devApiCallerProof,
@@ -14565,6 +14715,134 @@ const routes = [
   ['GET', /^\/settings$/, async() => clusterSettingsRead(), 'p:me'],
   ['PATCH', /^\/settings$/, async(m, url, body) => clusterSettingsPatch(body), 'a'],
   ['PUT', /^\/me\/agent-credential$/, async(m, url, body, req) => personAgentCredentialPut(req, body), 'p:me'],
+  // Multi-user P6.4: project members list (+ legacy stock roles N2.10), non-admin user search fallback (Q2a),
+  // immediate sync/notify audit & bell items, and unread share bell reader.
+  ['GET', /^\/members$/, async(m, url, body, req) => {
+    const person = await personHere(req);
+    const memberships = projectMembersState.current || await projectMembersLoadAll({ k8s, records: await people.people().catch(() => []) });
+
+    projectMembersState.current = memberships;
+    const [usersRes, records, convDoc] = await Promise.all([
+      meUsers.get().catch(() => null),
+      people.people().catch(() => []),
+      conversationDoc().catch(() => ({ items: {} })),
+    ]);
+    const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
+    const ownWs = new Set(
+      (kube.list('instances') || [])
+        .filter((i) => String(i.metadata?.labels?.['dev.rancher.io/owner'] || '') === person.owner && i.spec?.app !== PREVIEW_APP)
+        .map((i) => String(i.metadata?.labels?.[LABEL_WORKSPACE] || i.metadata?.name || '')),
+    );
+    const activeConvsByUser = new Map();
+
+    for (const c of Object.values(convDoc?.items || {})) {
+      if (!c?.workspace || !ownWs.has(c.workspace) || c.state === 'ended') {
+        continue;
+      }
+      const ownerRec = (records || []).find((r) => r.owner === c.owner);
+
+      if (ownerRec?.userId) {
+        activeConvsByUser.set(ownerRec.userId, (activeConvsByUser.get(ownerRec.userId) || 0) + 1);
+      }
+    }
+
+    return membersListForOwner({
+      ownerUserId: person.userId, memberships, users, records: records || [], activeConvsByUser,
+    });
+  }, 'p:me'],
+  ['GET', /^\/members\/search$/, async(m, url, body, req) => {
+    const person = await personHere(req);
+    const [usersRes, records] = await Promise.all([
+      meUsers.get().catch(() => null),
+      people.people().catch(() => []),
+    ]);
+    const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
+
+    return membersSearchUsers({
+      users, records: records || [], callerUserId: person.userId, query: url.searchParams.get('q') || '', limit: Number(url.searchParams.get('limit')) || 25,
+    });
+  }, 'p:me'],
+  ['POST', /^\/members\/notify$/, async(m, url, body, req) => {
+    const person = await personHere(req);
+    const synced = await projectMembersSyncRun();
+    const memberUserId = String(body?.memberUserId || '').trim();
+    const action = String(body?.action || '').trim();
+    let notice = null;
+
+    if (memberUserId && (action === 'added' || action === 'changed' || action === 'removed')) {
+      const alreadyRevoked = (synced?.revocations || []).some((r) => r.member === memberUserId && r.owner === person.owner);
+
+      if (!alreadyRevoked) {
+        const ownerName = await meNameOf(person.userId).catch(() => person.owner);
+        const memberHomeDir = `${ PERSON_RECORD_MOUNTS.users }/${ memberUserId }`;
+
+        notice = membersRecordNotify({
+          fs,
+          path,
+          memberHomeDir,
+          owner:        person.owner,
+          ownerName,
+          memberUserId,
+          action,
+          fromRole:     String(body?.fromRole || ''),
+          toRole:       String(body?.toRole || ''),
+          endedCount:   Number(body?.endedCount) || 0,
+        });
+        console.log(`[dev-api] share-audit ${ JSON.stringify(notice.audit) }`);
+      }
+    }
+
+    return { ok: true, synced, ...(notice ? { notice: notice.item } : {}) };
+  }, 'p:me'],
+  ['GET', /^\/members\/notifications$/, async(m, url, body, req) => {
+    const person = await personHere(req);
+    const homeDir = person?.userId ? `${ PERSON_RECORD_MOUNTS.users }/${ person.userId }` : '';
+
+    return membersReadBell({ fs, path, homeDir });
+  }, 'p:me'],
+  ['POST', /^\/members\/notifications\/read$/, async(m, url, body, req) => {
+    const person = await personHere(req);
+    const homeDir = person?.userId ? `${ PERSON_RECORD_MOUNTS.users }/${ person.userId }` : '';
+
+    return membersMarkBellRead({
+      fs, path, homeDir, ids: Array.isArray(body?.ids) ? body.ids : [],
+    });
+  }, 'p:me'],
+  // Multi-user P6.3 (F20.2): create a share stamped with the acting caller as owner; refuse absent AppInstances and Viewers.
+  ['POST', /^\/share$/, async(m, url, body, req) => {
+    const workspace = String(body?.workspace || '').trim();
+
+    if (!workspace || !/^[a-z0-9][a-z0-9-]{0,60}$/.test(workspace)) {
+      throw failure(400, 'Say which workspace to share: {"workspace": "<name>"}.');
+    }
+    const inst = await installationNamed(workspace);
+
+    if (!inst || inst.spec?.app === PREVIEW_APP || inst.metadata?.deletionTimestamp) {
+      throw failure(404, `There is no workspace AppInstance for ${ workspace }.`);
+    }
+    const [caller, person] = await Promise.all([
+      routeGuard.caller(req).catch(() => null),
+      personHere(req),
+    ]);
+    const role = projectMembersCallerRole({
+      caller, workspace: inst, memberships: projectMembersState.current,
+    });
+
+    if (role !== 'owner' && role !== 'collaborator') {
+      throw failure(403, 'Only the workspace owner or a collaborator can create a share.');
+    }
+    const kind = String(body?.kind || 'dashboard').trim();
+    const name = String(body?.name || kind).trim();
+
+    return {
+      ok:        true,
+      workspace,
+      name,
+      kind,
+      owner:     person.owner,
+      url:       `/share/${ workspace }/${ name }.tar.gz`,
+    };
+  }, 'p:me'],
   /*
    * A new proof key (P1.6a): the current one becomes the previous, so a ticket or session signed a moment ago still
    * holds. ext-api reads its mount every 30 s, and the kubelet updates the mount within about a minute; until both
@@ -15074,8 +15352,11 @@ const routes = [
       routeGuard.caller(req).catch(() => null),
       personOf(req).catch(() => null),
     ]);
-    // S32 & P5.4: default to caller's own workspaces (`scope=mine`), even for admins; `scope=all` is admin-only.
-    const scopeAll = url.searchParams.get('scope') === 'all' && caller?.admin === true;
+    // S32 & P5.4: default to caller's own workspaces (`scope=mine`), even for admins; `scope=all` is admin-only;
+    // P6.3: `scope=shared` returns workspaces in other people's projects where caller is collaborator or viewer (excluding private, N3.2).
+    const scope = url.searchParams.get('scope') || 'mine';
+    const scopeAll = scope === 'all' && caller?.admin === true;
+    const scopeShared = scope === 'shared';
     const mine = new Set([person?.owner, ...(caller?.names || [])].filter(Boolean));
     // The informer's Installations that carry the label, as the LIST with that selector answered.
     const held = kube.list('instances')?.filter((i) => i.metadata?.labels?.[LABEL_WORKSPACE]);
@@ -15086,6 +15367,11 @@ const routes = [
     ]);
     const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
     const ownerNames = accessPeopleOwnerDisplayNames({ users, records: records || [] });
+    const memberships = scopeShared
+      ? (projectMembersState.current || await projectMembersLoadAll({ k8s, records: records || [] }).catch(() => null))
+      : projectMembersState.current;
+    const homeDir = person?.userId ? `${ PERSON_RECORD_MOUNTS.users }/${ person.userId }` : '';
+    const seenMap = scopeShared && homeDir ? membersReadSeen({ fs, path, homeDir }) : {};
 
     return {
       workspaces: (list.items || [])
@@ -15095,14 +15381,26 @@ const routes = [
           }
           const wsOwner = String(instance.metadata?.labels?.['dev.rancher.io/owner'] || '');
 
+          if (scopeShared) {
+            if (!wsOwner || mine.has(wsOwner) || instance.spec?.app === PREVIEW_APP || instance.metadata?.deletionTimestamp) {
+              return false;
+            }
+            const role = projectMembersCallerRole({ caller, workspace: instance, memberships });
+
+            return role === 'collaborator' || role === 'viewer';
+          }
+
           return wsOwner ? mine.has(wsOwner) : caller?.admin === true;
         })
         .map((instance) => {
+          const wsName = instance.metadata.labels[LABEL_WORKSPACE];
           const owner = String(instance.metadata.labels['dev.rancher.io/owner'] || '');
+          const shareRole = scopeShared ? projectMembersCallerRole({ caller, workspace: instance, memberships }) : '';
+          const entry = scopeShared && owner ? (memberships?.byOwner?.get(owner) || memberships?.byOwnerUserId?.get(owner)) : null;
 
           return {
-            name:             instance.metadata.labels[LABEL_WORKSPACE],
-            namespace:        instance.spec?.namespace || `dev-${ instance.metadata.labels[LABEL_WORKSPACE] }`,
+            name:             wsName,
+            namespace:        instance.spec?.namespace || `dev-${ wsName }`,
             app:              instance.spec?.app || '',
             cluster:          instance.metadata.labels[LABEL_CLUSTER] || 'local',
             // Which repository it is for, so a caller that can now choose one can also read back
@@ -15114,6 +15412,11 @@ const routes = [
             // Who made it (LABEL_OWNER), so a page can tell a person's first workspace from anybody's (setup-status).
             owner,
             ownerDisplayName: accessPeopleResolveOwnerDisplayName(owner, { users, map: ownerNames }),
+            ...(scopeShared ? {
+              shareRole,
+              ownerRemoved: entry?.ownerState === 'removed',
+              unseen:       !seenMap[wsName],
+            } : {}),
           };
         }),
     };
@@ -15274,6 +15577,13 @@ const routes = [
    * answered and nothing is done.
    */
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/presence$/, async() => ({}), 'p:ws1'],
+  // Multi-user P6.4: record that caller has seen a shared workspace, clearing its unseen pulse indicator.
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/seen$/, async(m, url, body, req) => {
+    const person = await personHere(req);
+    const homeDir = person?.userId ? `${ PERSON_RECORD_MOUNTS.users }/${ person.userId }` : '';
+
+    return { ok: true, ...membersMarkSeen({ fs, path, homeDir, workspace: m[1] }) };
+  }, 'p:ws1'],
   // Prepare a workspace for a page that is opening it; cheap when it already is. `?force=1` redoes it.
   ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,40})\/prepare$/, async(m, url) => workspacePrepare(m[1], url.searchParams.get('force') === '1'), 'p:ws1'],
   // The Review tab's deepening, run here under a setup proof: the page never holds one (r1-release-proof.md section 3).
@@ -15392,9 +15702,13 @@ const routes = [
         activeByKind[kind] = (activeByKind[kind] || 0) + 1;
       }
       const wsOwner = ownerByWs.get(ws) || '';
+      const wsInst = (instances?.items || []).find((i) => String(i.metadata?.name || '') === ws);
+      const wsRole = wsOwner && wsOwner !== callerOwner && projectMembersState.current
+        ? projectMembersCallerRole({ caller: callerInfo, workspace: wsInst || { name: ws, owner: wsOwner }, memberships: projectMembersState.current })
+        : '';
 
-      // F23.1: filter to the caller's own workspaces (administrators also see unowned ones).
-      if (wsOwner ? wsOwner !== callerOwner : !isAdmin) {
+      // F23.1 & P6.3: filter to caller's own workspaces, shared workspaces (collaborator/viewer), or unowned for admins.
+      if (wsOwner ? (wsOwner !== callerOwner && wsRole !== 'collaborator' && wsRole !== 'viewer') : !isAdmin) {
         continue;
       }
       // F23.2: strip `login.password` from every item in `GET /tools`; `GET /tools/:ws/rancher` keeps it.
@@ -15413,7 +15727,17 @@ const routes = [
       clusterFull,
     };
   }, 'p:me'],
-  ['GET', /^\/tools\/([a-z0-9-]+)$/, async(m) => ({ workspace: m[1], tools: await toolsOf(m[1]) }), 'p:ws1'],
+  ['GET', /^\/tools\/([a-z0-9-]+)$/, async(m, url, body, req) => {
+    const list = await toolsOf(m[1]);
+    const caller = req ? await routeGuard.caller(req).catch(() => null) : null;
+    const inst = await installationNamed(m[1]).catch(() => null);
+    const role = caller && inst ? projectMembersCallerRole({ caller, workspace: inst, memberships: projectMembersState.current }) : 'owner';
+
+    return {
+      workspace: m[1],
+      tools:     role === 'viewer' ? (list || []).map((item) => toolStripPassword(item)) : list,
+    };
+  }, 'p:ws1'],
   // Fresh, and kept for the /tools reads: the Tools page changes pause and pin on the master's own
   // cluster, out of dev-api's sight, and reads this back to see them take effect.
   ['GET', /^\/rancher-master$/, async() => rancherMasterHeld.get(true), 'p'],
@@ -16286,14 +16610,14 @@ const routes = [
       reviewPublish(repo, num);
     }
   }, 'p'],
-  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/address-feedback$/, async(m, url, body) => {
+  ['POST', /^\/workspaces\/([a-z0-9][a-z0-9-]{0,120})\/address-feedback$/, async(m, url, body, req) => {
     const number = Number(body?.pr || url.searchParams.get('pr') || 0);
 
     if (!(number > 0)) {
       throw failure(400, 'Say which pull request: ?pr=<number>.');
     }
 
-    return addressFeedbackOnce(m[1], await repoOf(url), number);
+    return addressFeedbackOnce(m[1], await repoOf(url), number, req);
   }, 'p:ws1'],
   ['POST', /^\/my-work\/pr\/(\d+)\/review$/, async(m, url, body) => {
     try {
@@ -21885,7 +22209,14 @@ async function conversationCreate(body, req) {
     const owner = String(instance?.metadata?.labels?.['dev.rancher.io/owner'] || '');
 
     if (owner && !names.has(owner)) {
-      throw failure(403, 'This workspace isn\'t yours.');
+      const caller = await routeGuard.caller(req).catch(() => null);
+      const role = projectMembersCallerRole({
+        caller, workspace: instance || { name: ask.workspace, owner }, memberships: projectMembersState.current,
+      });
+
+      if (role !== 'collaborator') {
+        throw failure(403, 'This workspace isn\'t yours.');
+      }
     }
     // One nobody owns (lte-live, rancher-master) is an administrator's to start in: the guard lets a person who is not
     // one this far for their own drawer and private workspaces (N=42).
@@ -23724,12 +24055,21 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
       instance = await wsMakeInstallation(name, { ...asked, app }, owner, instances);
       created = true;
     } else {
-      // F17.4: if a workspace with this name already belongs to another person, refuse with 409 naming nobody.
+      // F17.4 & P6.3 (F18.5): if a workspace with this name already belongs to another person, refuse creation (409);
+      // for stage actions (`create: false`), allow active collaborators (routing into caller's own conversation) and refuse Viewers (403).
       const existingOwner = String(instance.metadata?.labels?.['dev.rancher.io/owner'] || '');
       const callerOwner = req ? await secretOwnerOf(req).catch(() => '') : String(person || (await personActing())?.owner || '');
 
       if (existingOwner && callerOwner && existingOwner !== callerOwner) {
-        throw failure(409, 'That workspace name is taken.');
+        if (asked.create !== false) {
+          throw failure(409, 'That workspace name is taken.');
+        }
+        const caller = req ? await routeGuard.caller(req).catch(() => null) : null;
+        const role = caller ? projectMembersCallerRole({ caller, workspace: instance, memberships: projectMembersState.current }) : 'none';
+
+        if (role !== 'collaborator') {
+          throw failure(403, 'You cannot run stage actions in this workspace.');
+        }
       }
       if (asked.role && instance.metadata?.labels?.[LABEL_ROLE] !== asked.role) {
         await workspaceRole(name, asked.role).catch(() => {});
@@ -24229,6 +24569,9 @@ async function wsRequireAdminReasonIfOther(name, req, body, action) {
   const targetOwner = String(inst?.metadata?.labels?.['dev.rancher.io/owner'] || '');
 
   if (!targetOwner || (caller.names || []).includes(targetOwner)) {
+    return;
+  }
+  if (projectMembersCallerRole({ caller, workspace: inst || { name, owner: targetOwner }, memberships: projectMembersState.current }) === 'collaborator') {
     return;
   }
   const reason = routeGuardAdminReason(req, body);
@@ -24961,7 +25304,7 @@ function reviewAgainOnce(number, repo, head, start = true) {
  */
 const feedbackFlights = new Map();
 
-async function addressFeedbackHere(workspace, repo, number) {
+async function addressFeedbackHere(workspace, repo, number, req = null) {
   try {
     const answer = await workspaceRequest({
       name:    workspace,
@@ -24970,7 +25313,7 @@ async function addressFeedbackHere(workspace, repo, number) {
       message: {
         template: 'address-feedback', pr: number, find: 'any', newTitle: `Feedback on #${ number }`, from: `pr-${ number }-feedback`,
       },
-    }, null, { wait: WS_AUTOMATION_WAIT_S });
+    }, req, { wait: WS_AUTOMATION_WAIT_S });
 
     return {
       workspace, pr: number, repo, conversation: answer.conversation?.id, waiting: answer.waiting, setup: answer.setup, note: answer.note,
@@ -24985,9 +25328,9 @@ async function addressFeedbackHere(workspace, repo, number) {
   }
 }
 
-function addressFeedbackOnce(workspace, repo, number) {
+function addressFeedbackOnce(workspace, repo, number, req = null) {
   if (!feedbackFlights.has(workspace)) {
-    feedbackFlights.set(workspace, addressFeedbackHere(workspace, repo, number).finally(() => feedbackFlights.delete(workspace)));
+    feedbackFlights.set(workspace, addressFeedbackHere(workspace, repo, number, req).finally(() => feedbackFlights.delete(workspace)));
   }
 
   return feedbackFlights.get(workspace);
@@ -25452,7 +25795,8 @@ const server = http.createServer(async(req, res) => {
   const wantsCdp = /^\/browser\/cdp(?:\/.*)?$/.exec(url.pathname);
 
   if (wantsCdp && BROWSER_RELAY_METHODS.includes(req.method)) {
-    const check = browserRelayCheckCaller(await routeGuard.caller(req).catch(() => null));
+    const caller = await routeGuard.caller(req).catch(() => null);
+    const check = browserRelayCheckCaller(caller);
 
     if (!check.ok) {
       return send(res, check.status, { error: check.error });
@@ -25462,7 +25806,11 @@ const server = http.createServer(async(req, res) => {
     if (!upstreamPath) {
       return send(res, 400, { error: 'Unsupported CDP path.' });
     }
-    const person = await personHere(req).catch(() => null);
+    // P6.3 (F21.1): resolve the proof's actor browser pod so a collaborator in A's workspace hits B's browser.
+    const actor = browserRelayActorOf(caller);
+    const allPeople = actor ? await people.people().catch(() => []) : [];
+    const actorRec = actor ? (allPeople || []).find((p) => p?.owner === actor || p?.userId === actor) : null;
+    const person = actorRec || await personHere(req).catch(() => null);
     const target = browserRelayTarget(person);
 
     if (!target) {
@@ -25796,7 +26144,8 @@ server.on('upgrade', async(req, socket, head) => {
   } else if (wantsChat) {
     serveChat(req, socket, head, wantsChat[1], url, wantsChat[2]).catch(() => socket.destroy());
   } else if (wantsCdpWs) {
-    const check = browserRelayCheckCaller(await routeGuard.caller(req).catch(() => null));
+    const caller = await routeGuard.caller(req).catch(() => null);
+    const check = browserRelayCheckCaller(caller);
 
     if (!check.ok) {
       const text = JSON.stringify({ error: check.error });
@@ -25806,7 +26155,11 @@ server.on('upgrade', async(req, socket, head) => {
       return;
     }
     const upstreamPath = browserRelayPath(url.pathname, url.search);
-    const person = await personHere(req).catch(() => null);
+    // P6.3 (F21.1): resolve the proof's actor browser pod so a collaborator in A's workspace hits B's browser.
+    const actor = browserRelayActorOf(caller);
+    const allPeople = actor ? await people.people().catch(() => []) : [];
+    const actorRec = actor ? (allPeople || []).find((p) => p?.owner === actor || p?.userId === actor) : null;
+    const person = actorRec || await personHere(req).catch(() => null);
     const target = browserRelayTarget(person);
 
     if (!upstreamPath || !target) {

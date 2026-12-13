@@ -207,11 +207,11 @@ test('Settings -> People, PersonSheet, GiveAccessSheet, GroupAccessSheet follow 
   assert.match(groupSrc, /Give a group access/);
 });
 
-test('Workspaces Mine/All, admin-with-reason, S32, Setup consent & Remove table match spec and omit Phase 6 Shared/Members', () => {
+test('Workspaces Mine/All, admin-with-reason, S32, Setup consent & Remove table match spec', () => {
   const wsSrc = read('pages/WorkspacesPage.vue');
 
   assert.match(wsSrc, /<UiTabBar/);
-  assert.match(wsSrc, /v-if="isAdmin"/);
+  assert.match(wsSrc, /v-if="scopeTabs\.length > 1"/);
   assert.match(wsSrc, /aria-label="Whose workspaces"/);
   assert.match(wsSrc, /label:\s*'Mine'/);
   assert.match(wsSrc, /label:\s*'All'/);
@@ -220,9 +220,6 @@ test('Workspaces Mine/All, admin-with-reason, S32, Setup consent & Remove table 
   assert.match(wsSrc, /Start the workspace…/);
   assert.match(wsSrc, /Delete the workspace…/);
   assert.match(wsSrc, /inputLabel:\s*'Why'/);
-  // Phase 6 surfaces strictly absent in Phase 5
-  assert.doesNotMatch(wsSrc, /Shared with me/);
-  assert.doesNotMatch(wsSrc, /Members/);
 
   // S32 as D: WorkspaceTools hides Open when adminView is true
   const toolsSrc = read('components/WorkspaceTools.vue');

@@ -36,7 +36,7 @@ import { workspaceLookupRefused } from '../workspace-lookup.mjs';
 import { devServerState, startDevServer, stopDevServer } from '../workspace-tools';
 import {
   getWorkspace, takeRegistrar, setWorkspaceRunning, workspacePod, workspaceLogTail, setCluster, activeCluster, workspaceFromInstance, missingCluster, workspaceIdentity, workspaceStartPieces,
-  registrarState, meNow, readMe
+  registrarState, meNow, readMe, markWorkspaceSeen,
 } from '../api';
 import { meRecordKeeps } from '../me-record.mjs';
 import { rememberWorkspace } from '../recent';
@@ -158,15 +158,29 @@ export default {
       return this.name || this.$route.params.workspace;
     },
 
+    isSharedWorkspace() {
+      const r = this.workspace?.shareRole || this.workspace?.role || '';
+
+      return r === 'collaborator' || r === 'viewer';
+    },
+
     /**
      * Someone else's, from Finish on (P2.13 part 2, me-record.mjs meRecordKeeps): its owner is set and is not the
-     * viewer. Drawn as one that is not here, and nothing of it is read or started. Before Finish, nobody's is.
+     * viewer (and it is not shared with the viewer as collaborator or viewer). Drawn as one that is not here, and
+     * nothing of it is read or started. Before Finish, nobody's is.
      */
     notYours() {
       const query = this.$route?.query?.['workspace-preview'];
       const asked = (typeof query === 'string' && query) || (typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('workspace-preview') || '');
 
-      return asked === NOT_YOURS_PREVIEW || !meRecordKeeps(meNow.record, this.owner);
+      if (asked === NOT_YOURS_PREVIEW) {
+        return true;
+      }
+      if (this.isSharedWorkspace) {
+        return false;
+      }
+
+      return !meRecordKeeps(meNow.record, this.owner);
     },
 
     /**
@@ -321,6 +335,13 @@ export default {
 
   watch: {
     /** Found to be someone else's while open (Finish done in this tab): a start waiting on the person's visit is called off. */
+    workspace(next) {
+      if (next && this.isSharedWorkspace && next.seen === false) {
+        next.seen = true;
+        markWorkspaceSeen(next.name).catch(() => {});
+      }
+    },
+
     notYours(on) {
       if (on) {
         this.startWait?.();

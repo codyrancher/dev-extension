@@ -145,8 +145,16 @@ function lists() {
     kubeList:        () => ({ items: Object.values(instances) }),
     k8s:             async() => ({ items: [] }),
     INSTANCES:       '',
-    people:          { agent: async() => ({ owner: AGENT }) },
+    people:          { agent: async() => ({ owner: AGENT }), people: async() => [] },
     freshness:       () => ({}),
+    projectMembersState:                 { current: null },
+    PERSON_RECORD_MOUNTS:                { users: '' },
+    membersReadEnded:                    () => ({}),
+    meUsers:                             { get: async() => ({ items: [] }) },
+    accessPeopleOwnerDisplayNames:       () => new Map(),
+    accessPeopleResolveOwnerDisplayName: (o) => o,
+    isDrawerConversationId:              (id) => /^agent/.test(String(id || '')),
+    projectMembersCallerRole:            () => 'none',
   }, [pods.code, slice('conversationOwnersOf'), slice('conversationsAnswer')].join('\n'), ['conversationsAnswer', 'conversationOwnersOf']);
 }
 
@@ -228,7 +236,9 @@ test('C\'s POST /conversations into A\'s workspace is 403; into C\'s own it goes
     agentPlacesAdopted,
     LABEL_CLUSTER:       'dev.rancher.io/cluster',
     // A and C are administrators here; since phase 3's N=42 a workspace nobody owns is an administrator's alone.
-    routeGuard:          { caller: async(req) => ({ class: 'person', admin: req.admin !== false }) },
+    routeGuard:               { caller: async(req) => ({ class: 'person', admin: req.admin !== false }) },
+    projectMembersCallerRole: () => 'none',
+    projectMembersState:      { current: null },
   }, slice('conversationCreate'), ['conversationCreate']);
   const refused = await conversationCreate({ workspace: 'lte-a', cli: 'claude' }, { who: C }).catch((e) => e);
 

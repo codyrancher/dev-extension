@@ -203,6 +203,77 @@ export function routeGuardAdminAudit({
 }
 
 /**
+ * Phase 6 (P6.3, spec.md §3.1, D14a): whether a non-owner workspace member (`shareRole`: `'owner' | 'collaborator' | 'viewer'`)
+ * may perform `method pathname` on `object`. Returns `{ pass: true, why }` when allowed, or `null` to fall through to refusal.
+ */
+export function routeGuardShareAccess(parsed, method, pathname, object, shareRole) {
+  const role = String(shareRole || '');
+
+  if (role !== 'owner' && role !== 'collaborator' && role !== 'viewer') {
+    return null;
+  }
+  const verb = String(method || 'GET').toUpperCase();
+  const path = String(pathname || '');
+
+  if (parsed?.object === 'ws') {
+    if (verb === 'GET') {
+      return { pass: true, why: `shared ${ role }` };
+    }
+    if (verb === 'POST' && /^\/workspaces\/[^/]+\/(?:seen|presence)$/.test(path)) {
+      return { pass: true, why: `shared ${ role }` };
+    }
+    if (role === 'collaborator') {
+      if ((verb === 'POST' && /^\/workspaces\/[^/]+\/(?:running|proofs|prepare|review\/deepen|status\/refresh|address-feedback|setup\/retry)$/.test(path)) ||
+          (verb === 'PUT' && /^\/workspaces\/[^/]+\/stage$/.test(path))) {
+        return { pass: true, why: 'shared collaborator' };
+      }
+    }
+
+    return null;
+  }
+  if (parsed?.object === 'conv') {
+    // Drawer conversations are never shared (F26.4).
+    if (!object?.workspace) {
+      return null;
+    }
+    if (verb === 'GET') {
+      return { pass: true, why: `shared ${ role } conv read` };
+    }
+    // Workspace owner may end a collaborator's conversation in their workspace (design.md §5.3), never type into it (F26.3).
+    if (role === 'owner' && verb === 'DELETE' && /^\/conversations\/[^/]+$/.test(path)) {
+      return { pass: true, why: 'workspace owner end conv' };
+    }
+
+    return null;
+  }
+  if (parsed?.object === 'tool') {
+    // D14 (a) / S32 as B: Viewers get 403 on tool detail/password/logs/actions/proxy; collaborators keep stock tool access.
+    if (role === 'collaborator') {
+      return { pass: true, why: 'shared collaborator tool' };
+    }
+
+    return null;
+  }
+  if (parsed?.object === 'share') {
+    // D14 (a) / S32 as B: Viewers get 403 on share/preview proxy; collaborators keep share access (F20.2).
+    if (role === 'collaborator') {
+      return { pass: true, why: 'shared collaborator share' };
+    }
+
+    return null;
+  }
+  if (parsed?.object === 'media') {
+    if (verb === 'GET') {
+      return { pass: true, why: `shared ${ role } media` };
+    }
+
+    return null;
+  }
+
+  return null;
+}
+
+/**
  * The decision table: `{ pass: true, why }`, or `{ pass: false, status, body, why }`. `object` is the named object's
  * `{ exists, owner }` for a `p:<kind>` route.
  */
@@ -250,6 +321,14 @@ export function routeGuardRule(caller, parsed, object = null, opts = null) {
   if (parsed?.object) {
     if (object?.owner && (caller.names || []).includes(object.owner)) {
       return pass('owner');
+    }
+    // P6.3 (spec.md §3.1): role-aware shared access for workspace members (collaborator, viewer, or ws-owner on member conv).
+    if (object?.exists && opts?.shareRole) {
+      const shared = routeGuardShareAccess(parsed, opts?.method || 'GET', opts?.pathname || '', object, opts.shareRole);
+
+      if (shared) {
+        return shared;
+      }
     }
     if (routeGuardAdminPasses(caller, object)) {
       return pass('administrator');
@@ -302,7 +381,7 @@ export function routeGuardRule(caller, parsed, object = null, opts = null) {
  *   - `topic(req, path)`: the same for a hub subscription, as a GET by the subscriber.
  */
 export function routeGuardFor({
-  classify, objectOf, defaultsEditor = null, tables, setting = () => '', workspaceSetting = () => '', local = async() => false, byDefault = ROUTE_GUARD_ENFORCE_BY_DEFAULT,
+  classify, objectOf, shareRoleOf = null, defaultsEditor = null, tables, setting = () => '', workspaceSetting = () => '', local = async() => false, byDefault = ROUTE_GUARD_ENFORCE_BY_DEFAULT,
   workspaceByDefault = ROUTE_GUARD_WORKSPACE_ENFORCE_BY_DEFAULT, shape = (p) => p, now = () => Date.now(), log = () => {}, audit = null,
 }) {
   const seen = {};
@@ -364,8 +443,11 @@ export function routeGuardFor({
     const adminReason = routeGuardAdminReason(req);
     const asAdmin = routeGuardAsAdmin(req);
     const adminBodyReason = parsed.object === 'ws' && ((method === 'POST' && /^\/workspaces\/[^/]+\/running$/.test(pathname)) || (method === 'DELETE' && /^\/workspaces\/[^/]+$/.test(pathname)));
+    const shareRole = parsed.object && object?.exists && shareRoleOf && !(object.owner && (acting.names || []).includes(object.owner))
+      ? await Promise.resolve(shareRoleOf(acting, object)).catch(() => '')
+      : '';
     const decision = routeGuardRule(acting, parsed, object, {
-      pathname, adminReason, asAdmin, adminBodyReason,
+      method: method || 'GET', pathname, adminReason, asAdmin, adminBodyReason, shareRole,
     });
 
     if (decision.pass && decision.why === 'admin-with-reason' && typeof audit === 'function') {
