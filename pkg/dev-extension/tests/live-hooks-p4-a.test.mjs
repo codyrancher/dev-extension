@@ -24,6 +24,7 @@ import {
   hooksStoreRequireCaller,
 } from '../dev-api/hooks-store.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
+import { personRoute } from '../admin-hold.mjs';
 import { devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -479,4 +480,37 @@ test('LH4.1: ui-aggregator-api allowlists admin hook disable/enable routes and s
 
   assert.ok(devApiBytes < 760_000, `dev-api asSent (${ devApiBytes }) < 760,000 soft line`);
   assert.ok(uiAggAsSent < 96_000, `ui-aggregator-api asSent (${ uiAggAsSent }) < 96,000 hard cap`);
+});
+
+test('N=70 Blocker 2 & Note A: admin-hold PERSON_ROUTES allows standard-user hook toggles/guide and hooksCallerOf resolves admin displayName', () => {
+  // Blocker 2: standard-user hook routes pass client-side personRoute() hold check.
+  for (const [method, route] of [
+    ['GET', '/hooks/guide'],
+    ['GET', '/hooks/stock/my-work'],
+    ['POST', '/me/hooks/my-work/enable'],
+    ['POST', '/me/hooks/my-work/disable'],
+    ['POST', '/me/hooks/my-work/restore'],
+    ['POST', '/me/hooks/my-work/revert'],
+    ['POST', '/me/hooks/my-work/state'],
+    ['POST', '/me/hooks/my-work/status'],
+    ['POST', '/me/hooks/my-work/storage'],
+  ]) {
+    assert.equal(personRoute(method, route), true, `${ method } ${ route } must be in PERSON_ROUTES`);
+  }
+  assert.equal(personRoute('GET', '/people/hooks-summary'), false);
+  assert.equal(personRoute('POST', '/people/u-g2f2f/hooks/disable'), false);
+  assert.equal(personRoute('POST', '/people/u-g2f2f/hooks/my-work/disable'), false);
+
+  // Note A: displayName takes precedence over raw owner id (`local---u-...`).
+  assert.equal(
+    hooksStoreRequireCaller({ admin: true, userId: 'u-4xw7c', owner: 'local---u-4xw7c', displayName: 'Test A' }).name,
+    'Test A',
+  );
+  assert.equal(
+    hooksStoreRequireCaller({ admin: true, userId: 'u-4xw7c', owner: 'local---u-4xw7c', username: 'mu-a' }).name,
+    'mu-a',
+  );
+  const serverSrc = fs.readFileSync(path.join(PKG, 'dev-api/server.mjs'), 'utf8');
+
+  assert.match(serverSrc, /async function hooksCallerOf\(req\)[\s\S]{0,600}?person\.displayName[\s\S]{0,200}?meNameOf\(userId\)/);
 });

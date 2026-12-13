@@ -123,6 +123,12 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /** Spans the full width of its container (e.g. a phone sheet's primary footer button). */
+    block: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   computed: {
@@ -138,7 +144,7 @@ export default {
   <RcButton
     v-clean-tooltip="title || undefined"
     class="ui-button"
-    :class="[`ui-button--${ size }`, status ? `ui-button--status-${ status }` : '', { 'ui-button--uniform': !!minWidth, 'ui-button--done': done && !spinning, 'ui-button--danger': variant === 'danger', 'ui-button--success': variant === 'success', 'ui-button--flush': flush, 'ui-button--muted': muted, 'ui-button--reach': reach, 'ui-button--pulse': pulse }]"
+    :class="[`ui-button--${ size }`, status ? `ui-button--status-${ status }` : '', { 'ui-button--uniform': !!minWidth, 'ui-button--block': block, 'ui-button--done': done && !spinning, 'ui-button--danger': variant === 'danger', 'ui-button--success': variant === 'success', 'ui-button--flush': flush, 'ui-button--muted': muted, 'ui-button--reach': reach, 'ui-button--pulse': pulse }]"
     :style="minWidth ? { minWidth } : undefined"
     :variant="variant === 'danger' || variant === 'success' ? 'secondary' : variant"
     :size="size === 'xs' ? 'small' : size"
@@ -307,6 +313,12 @@ export default {
   justify-content: center;
   text-align:      center;
   white-space:     nowrap;
+}
+
+.ui-button--block {
+  width:           100%;
+  justify-content: center;
+  text-align:      center;
 }
 
 .ui-button__state {

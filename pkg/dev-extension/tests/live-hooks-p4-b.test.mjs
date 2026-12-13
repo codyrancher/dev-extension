@@ -260,7 +260,44 @@ test('LH4.5: Polish #1 HookEditPage eyebrow link & UiFacts strip, #2 UiCode sing
   assert.match(uiCodeSrc, /> code \{[\s\S]*border:\s*0;[\s\S]*background:\s*none;/);
   assert.match(uiCodeSrc, /width:\s*100%;/);
 
-  // #3: HookNavAddModal mixes NarrowMixin and passes :block="narrow" to its Add button.
+  // #3: HookNavAddModal mixes NarrowMixin and passes :block="narrow" to its Add button,
+  // and UiButton implements the `block` prop with full-width styling.
+  const uiButtonSrc = read('ui/base/UiButton.vue');
+
   assert.match(navAddSrc, /mixins:\s*\[NarrowMixin\]/);
   assert.match(navAddSrc, /:block="narrow"/);
+  assert.match(uiButtonSrc, /\bblock:\s*\{\s*type:\s*Boolean,\s*default:\s*false,/);
+  assert.match(uiButtonSrc, /'ui-button--block':\s*block/);
+  assert.match(uiButtonSrc, /\.ui-button--block\s*\{[\s\S]*?width:\s*100%;/);
+});
+
+test('N=70 Blocker 1 & Note B: DevShell boots hooks loader for standard users (not noAccess) and mounts HookFailureBar for admin-disabled pages without runtime status', () => {
+  const devShellSrc = read('pages/DevShell.vue');
+  const barSrc = read('components/HookFailureBar.vue');
+
+  // Blocker 1: drawerOnly standard users start hooks loader; noAccess users still start nothing.
+  assert.match(
+    devShellSrc,
+    /if \(this\.install\.noAccess \|\| this\.install\.drawerOnly \|\| this\.unmounted\) \{[\s\S]{0,260}?if \(!this\.install\.noAccess\) \{\s*this\.startHooksForSession\(\);\s*\}/,
+  );
+  assert.match(devShellSrc, /startHooksForSession\(\) \{[\s\S]{0,400}?startHooksLoader\(/);
+
+  // Note B: DevShell mounts HookFailureBar for adminDisabled / adminOffBy even when status is null.
+  assert.match(
+    devShellSrc,
+    /<HookFailureBar\s+v-if="!blockingSetup && activePageHook\.hook && \(activePageHook\.status \|\| activePageHook\.hook\.adminDisabled \|\| hooksState\.adminOffBy\)"/,
+  );
+  assert.match(barSrc, /adminOffBy:\s*\{/);
+  assert.match(barSrc, /adminOffReason:\s*\{/);
+
+  const allOffView = hookFailureBarView(
+    { id: 'my-work', kind: 'page', title: 'My Work', replaces: true, enabled: true },
+    null,
+    { by: 'Test A', reason: 'Maintenance' },
+  );
+
+  assert.equal(allOffView.state, 'idle');
+  assert.equal(allOffView.message, 'Test A turned your My Work page off, so the original is showing. Only an administrator can turn it back on.');
+  assert.equal(allOffView.quote, 'Maintenance');
+  assert.deepEqual(allOffView.options, [{ id: 'edit', label: 'Edit' }]);
 });

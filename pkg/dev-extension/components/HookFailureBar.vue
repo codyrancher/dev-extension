@@ -34,6 +34,18 @@ export default {
       type:    Object,
       default: null,
     },
+
+    /** Admin display name when all of the person's hooks are disabled by an administrator. */
+    adminOffBy: {
+      type:    String,
+      default: '',
+    },
+
+    /** Reason quoted when all of the person's hooks are disabled by an administrator. */
+    adminOffReason: {
+      type:    String,
+      default: '',
+    },
   },
 
   data() {
@@ -42,7 +54,9 @@ export default {
 
   computed: {
     view() {
-      return hookFailureBarView(this.hook, this.status);
+      const adminOff = this.adminOffBy ? { by: this.adminOffBy, reason: this.adminOffReason } : null;
+
+      return hookFailureBarView(this.hook, this.status, adminOff);
     },
   },
 

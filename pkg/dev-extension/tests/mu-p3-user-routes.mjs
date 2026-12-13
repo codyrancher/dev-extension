@@ -869,6 +869,10 @@ export const MU_P3_USER_ROUTES = [
   },
   // Live hooks phase 4: private hooks API open to all Workbench users (`p:me`), plus admin cluster/per-person controls (`a`).
   {
+    call: 'GET /hooks/guide', now: 'p:me', where: 'Hooks guide', decision: 'own',
+    from: ['dev-api/server.mjs'],
+  },
+  {
     call: 'GET /hooks/stock/{x}', now: 'p:me', where: 'New hook modal (stock copy)', decision: 'own',
     from: ['api.ts:getHookStockSource'],
   },
@@ -897,6 +901,14 @@ export const MU_P3_USER_ROUTES = [
     from: ['api.ts:deleteMyHook'],
   },
   {
+    call: 'POST /me/hooks/{x}/disable', now: 'p:me', where: 'Hooks manager and editor', decision: 'own',
+    from: ['api.ts:setMyHookEnabled'],
+  },
+  {
+    call: 'POST /me/hooks/{x}/enable', now: 'p:me', where: 'Hooks manager and editor', decision: 'own',
+    from: ['api.ts:setMyHookEnabled'],
+  },
+  {
     call: 'GET /me/hooks/{x}/versions', now: 'p:me', where: 'Hooks menu', decision: 'own',
     from: ['api.ts:getMyHookVersions'],
   },
@@ -905,8 +917,20 @@ export const MU_P3_USER_ROUTES = [
     from: ['api.ts:restoreMyHookVersion'],
   },
   {
+    call: 'POST /me/hooks/{x}/revert', now: 'p:me', where: 'Hooks editor', decision: 'own',
+    from: ['dev-api/server.mjs'],
+  },
+  {
+    call: 'POST /me/hooks/{x}/state', now: 'p:me', where: 'Hooks manager', decision: 'own',
+    from: ['dev-api/server.mjs'],
+  },
+  {
     call: 'POST /me/hooks/{x}/status', now: 'p:me', where: 'every page: DevShell (Live Hooks)', decision: 'own',
     from: ['api.ts:reportMyHookStatus'],
+  },
+  {
+    call: 'POST /me/hooks/{x}/storage', now: 'p:me', where: 'Hooks KV storage', decision: 'own',
+    from: ['dev-api/server.mjs'],
   },
   {
     call: 'PATCH /settings', now: 'a', where: 'Hooks menu, Settings → Hooks', decision: 'admin',

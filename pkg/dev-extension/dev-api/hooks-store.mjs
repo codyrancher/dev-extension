@@ -77,7 +77,7 @@ export function hooksStoreRequireCaller(caller) {
     admin:     caller.admin === true,
     userId,
     owner:     String(caller.owner || userId),
-    name:      String(caller.name || caller.displayName || caller.owner || userId),
+    name:      String(caller.displayName || caller.name || caller.username || caller.owner || userId),
     namespace,
   };
 }

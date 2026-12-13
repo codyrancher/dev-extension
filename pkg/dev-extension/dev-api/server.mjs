@@ -14538,12 +14538,20 @@ async function hooksCallerOf(req) {
     personHere(req),
   ]);
   const userId = String(person.userId || personIdOf(person.owner) || '');
+  const displayName = String(
+    person.displayName ||
+    person.name ||
+    (userId ? await meNameOf(userId) : '') ||
+    caller?.username ||
+    person.owner ||
+    userId,
+  ).trim();
 
   return {
     admin: caller?.admin === true,
     userId,
     owner: String(person.owner || userId),
-    name:  String(person.name || person.owner || userId),
+    name:  displayName,
   };
 }
 

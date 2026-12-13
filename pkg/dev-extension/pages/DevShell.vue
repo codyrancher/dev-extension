@@ -468,6 +468,9 @@ export default {
         this.stopNarrow = onNarrowChange((narrow) => {
           this.narrow = narrow;
         });
+        if (!this.install.noAccess) {
+          this.startHooksForSession();
+        }
       }
 
       return;
@@ -598,6 +601,26 @@ export default {
   },
 
   methods: {
+    startHooksForSession() {
+      currentOwner().then((owner) => {
+        this.owner = owner;
+        if (!this.unmounted && !this.stopHooks) {
+          this.stopHooks = startHooksLoader({ owner, admin: this.install.admin === true });
+        }
+      }).catch(() => {
+        if (!this.unmounted && !this.stopHooks) {
+          this.stopHooks = startHooksLoader({ owner: '', admin: this.install.admin === true });
+        }
+      }).finally(() => {
+        this.switcherSeen = readKept(this.switcherSeenKey);
+      });
+      this.syncHookDocumentTitle(this.activePageHookTitle);
+      if (!this.stopHookTitleGuard && typeof this.$router?.afterEach === 'function') {
+        this.stopHookTitleGuard = this.$router.afterEach(() => {
+          this.syncHookDocumentTitle(this.activePageHookTitle);
+        });
+      }
+    },
     /** Ask Dev: the agent panel opens (or closes), as the chord does. */
     askDev() {
       toggleAgentPanel();
@@ -1043,9 +1066,11 @@ export default {
     </UiBanner>
 
     <HookFailureBar
-      v-if="!blockingSetup && activePageHook.hook && activePageHook.status"
+      v-if="!blockingSetup && activePageHook.hook && (activePageHook.status || activePageHook.hook.adminDisabled || hooksState.adminOffBy)"
       :hook="activePageHook.hook"
       :status="activePageHook.status"
+      :admin-off-by="hooksState.adminOffBy"
+      :admin-off-reason="hooksState.adminOffReason"
     />
 
     <Stack

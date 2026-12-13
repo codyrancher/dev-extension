@@ -337,7 +337,7 @@ export function hooksBarPillView(state = {}, currentPage = null) {
  * **Fix with your agent** as the primary face for `U-5` upgrade-broken hooks.
  * Returns `null` when the current page hook has no failure or dismissed runtime error.
  */
-export function hookFailureBarView(hook, status) {
+export function hookFailureBarView(hook, status, adminOff = null) {
   if (!hook) {
     return null;
   }
@@ -345,8 +345,9 @@ export function hookFailureBarView(hook, status) {
   const replaces = Boolean(hook.replaces);
 
   // Off by an administrator (S-12, design.md §7.1): idle bar with quoted reason and single Edit button.
-  if (hook.adminDisabled) {
-    const adminBy = String(hook.adminDisabledBy || 'An administrator');
+  if (hook.adminDisabled || adminOff?.by) {
+    const adminBy = String((hook.adminDisabled ? hook.adminDisabledBy : adminOff?.by) || 'An administrator');
+    const quote = String((hook.adminDisabled ? hook.adminDisabledReason : adminOff?.reason) || '');
 
     return {
       state:     'idle',
@@ -355,7 +356,7 @@ export function hookFailureBarView(hook, status) {
       message:   replaces
         ? `${ adminBy } turned your ${ title } page off, so the original is showing. Only an administrator can turn it back on.`
         : `${ adminBy } turned your ${ title } page off. Only an administrator can turn it back on.`,
-      quote:     String(hook.adminDisabledReason || ''),
+      quote,
       options:   [{ id: 'edit', label: 'Edit' }],
     };
   }
