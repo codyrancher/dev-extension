@@ -1,3 +1,4 @@
+0.3.930 2026-12-13 Agent CLI settings are now strictly per-person for both administrators and standard users, removing the duplicate global defaults section in Settings.
 0.3.929 2026-12-13 Agent CLI settings are now strictly per-person for both administrators and standard users, removing the duplicate global defaults section in Settings.
 0.3.928 2026-12-13 Live Hooks now supports user-defined tools: define a container tool in Hooks, start it for a workspace from Tools or your agent, and manage access, allowed images, limits, and stops in Settings.
 0.3.927 2026-12-13 Live Hooks is now open to all Workbench users, with a cluster switch in Settings → Hooks, per-person admin disable controls with reasons in Settings → People, and editor/modal visual polish.

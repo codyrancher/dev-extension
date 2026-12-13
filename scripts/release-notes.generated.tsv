@@ -1,1 +1,1 @@
-0.3.929	19c4e946b44b0aed	Agent CLI settings are now strictly per-person for both administrators and standard users, removing the duplicate global defaults section in Settings.
+0.3.930	19c4e946b44b0aed	Agent CLI settings are now strictly per-person for both administrators and standard users, removing the duplicate global defaults section in Settings.
