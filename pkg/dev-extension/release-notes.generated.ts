@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.948",
+    "date": "2026-12-13",
+    "summary": "Aligned mobile close buttons, dropdown and section padding, and navigation icons, moved the Live ready indicator inline, and added a lightning-bolt icon for Automations."
+  },
+  {
     "version": "0.3.942",
     "date": "2026-12-13",
     "summary": "Placed Notes after Conversations in navigation and added a Changes ready indicator under Live in the Workbench menu."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.910",
     "date": "2026-12-11",
     "summary": "Releases publish again: the release Job carries its own short proof for git, and a new workspace on a private repository gets its first checkout."
-  },
-  {
-    "version": "0.3.909",
-    "date": "2026-12-11",
-    "summary": "Finishing the update no longer warns that counts differ when it carries on after stopping partway, and still warns when a copy is really missing."
   }
 ];
 
