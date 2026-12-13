@@ -113,6 +113,7 @@ export default {
   <Box
     v-if="view"
     pad="3"
+    compact
     data-testid="dev-hook-failure-bar"
     :data-state="view.state"
   >
