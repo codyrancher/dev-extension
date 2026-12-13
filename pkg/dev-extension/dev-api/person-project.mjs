@@ -10,7 +10,7 @@ export const PERSON_PROJECT_CLUSTER = 'local';
 export const PERSON_PROJECT_KIND = 'person-project';
 export const PERSON_PROJECT_ANNOTATION = 'field.cattle.io/projectId';
 export const PERSON_PROJECT_CREATOR_RBAC = 'authz.management.cattle.io/creator-role-bindings';
-export const PERSON_PROJECT_OWNER_ROLES = ['project-owner', 'workbench-owner'];
+export const PERSON_PROJECT_OWNER_ROLES = ['workbench-owner'];
 export const PERSON_PROJECT_POLL_TIMEOUT_MS = 15_000;
 export const PERSON_PROJECT_POLL_INTERVAL_MS = 500;
 
@@ -91,7 +91,7 @@ export function personProjectBody({ userId, displayName = '', clusterName = PERS
   };
 }
 
-/** Build one ProjectRoleTemplateBinding for the project's owner (`project-owner` or `workbench-owner`). */
+/** Build one ProjectRoleTemplateBinding for the project's owner (`workbench-owner`). */
 export function personProjectBindingBody({
   projectId, prtbNamespace = '', userId, roleTemplateName, clusterName = PERSON_PROJECT_CLUSTER,
 }) {
@@ -201,7 +201,7 @@ export async function personProjectEnsure({
       await k8s(`${ prtbPath }/${ prtb.metadata.name }`, { method: 'DELETE' }).catch(() => null);
     }
   }
-  // Ensure the owner's two bindings (`project-owner` and `workbench-owner`).
+  // Ensure the owner's `workbench-owner` binding (never `project-owner`, which Rancher's PRTB escalation webhook rejects for dev-api SA).
   for (const roleTemplateName of PERSON_PROJECT_OWNER_ROLES) {
     const has = existingPrtbs.some((p) => p?.userName === userId && p?.roleTemplateName === roleTemplateName && !p?.metadata?.deletionTimestamp);
 

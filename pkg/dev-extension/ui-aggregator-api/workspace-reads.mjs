@@ -27,6 +27,7 @@ import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_WORKSPACES, UI_AGG_WORKSPACE_KIND, UI_AGG_STATUSES, UI_AGG_STATUS_KIND, UI_AGG_WORKSPACE_PREFIX,
 } from './names.mjs';
 import { uiAggStatus } from './documents.mjs';
+import { uiAggOwnerName } from './owner-name.mjs';
 
 const UI_AGG_READ_PATH = new RegExp(`^/apis/${ UI_AGG_GROUP.replace(/\./g, '\\.') }/${ UI_AGG_VERSION }(?:/namespaces/([^/]+))?/(${ UI_AGG_WORKSPACES }|${ UI_AGG_STATUSES })(?:/([^/]+))?/?$`);
 
@@ -99,14 +100,40 @@ export function uiAggReadList(resource, doc) {
   };
 }
 
+/** Canonical owner names that belong to `identity` (never empty/unowned). */
+export function uiAggCallerOwners(id) {
+  const u = String(id?.user?.username || '').trim();
+  const ps = (id?.user?.extra?.principalid || []).map((p) => String(p || '').trim()).filter(Boolean);
+
+  return new Set([...(u ? [`local://${ u }`] : []), ...ps].map(uiAggOwnerName));
+}
+
+const uiAggOwns = (owners, row) => {
+  const o = String(row?.owner || '').trim();
+
+  return !!o && owners.has(o);
+};
+
+/** Narrow a workspace or status List to the caller's own workspaces (never unowned or another person's). */
+export function uiAggReadFilter(resource, list, owners, allowed = new Set()) {
+  if (resource === UI_AGG_WORKSPACES) {
+    return { ...list, items: list.items.filter((i) => uiAggOwns(owners, i?.status)) };
+  }
+  const st = list.metadata?.stages;
+  const metadata = st && typeof st === 'object' ? { ...list.metadata, stages: Object.fromEntries(Object.entries(st).filter(([k]) => allowed.has(k))) } : list.metadata;
+
+  return { ...list, metadata, items: list.items.filter((i) => allowed.has(i.metadata.name)) };
+}
+
 /**
  * Answer one read: `{ status, body }`. `target` is uiAggReadTarget's, `query` the URL's search
- * parameters, `identity` the front proxy's (which the client checks again), and `devApi` dev-api.mjs's
- * client, or null when the process was started without one. dev-api not answering is a 503, so the
- * page falls back to its old route; never the process's readiness.
+ * parameters, `identity` the front proxy's (which the client checks again), `devApi` dev-api.mjs's
+ * client (or null when started without one), and `isAdmin` whether the caller is an administrator
+ * (boolean or async predicate; defaults to false so non-admins never see unowned or other users' items).
+ * dev-api not answering is a 503, so the page falls back to its old route; never the process's readiness.
  */
 export async function uiAggRead({
-  method, target, query, identity, devApi,
+  method, target, query, identity, devApi, isAdmin = false,
 }) {
   const { resource, namespace, name } = target;
   const read = UI_AGG_READS[resource];
@@ -128,6 +155,12 @@ export async function uiAggRead({
 
   try {
     list = uiAggReadList(resource, await devApi.get(identity, read.path));
+    if (list && !(typeof isAdmin === 'function' ? await isAdmin(identity) : isAdmin)) {
+      const owners = uiAggCallerOwners(identity);
+      const allowed = resource === UI_AGG_WORKSPACES ? undefined : new Set(((await devApi.get(identity, '/registrar'))?.workspaces || []).filter((r) => uiAggOwns(owners, r)).map((r) => String(r?.name || '')).filter(Boolean));
+
+      list = uiAggReadFilter(resource, list, owners, allowed);
+    }
   } catch (e) {
     return { status: 503, body: uiAggStatus(503, 'ServiceUnavailable', `${ plural } is read from dev-api, which could not be read: ${ e?.message || e }`) };
   }

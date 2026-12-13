@@ -137,7 +137,7 @@ export default {
       const conversations = this.heard ? (this.heard.conversations || []) : null;
 
       return this.workspaces
-        .filter((workspace) => meRecordKeeps(meNow.record, workspace.owner) && isWorkspaceRow(workspace, apps, LEGACY_WORKSPACE_APPS))
+        .filter((workspace) => meRecordKeeps(meNow.record, workspace.owner, this.install?.admin !== false) && isWorkspaceRow(workspace, apps, LEGACY_WORKSPACE_APPS))
         .map((workspace) => this.rowOf(workspace, conversations, false));
     },
 
@@ -349,7 +349,7 @@ export default {
       const run = this.deleting[name] ? { state: 'removing', live: [] } : runStateOf(workspace, conversations);
       const movedAt = lastMovedAt(workspace, status, conversations);
       const cost = this.heard ? workspaceCostIn(this.heard, name) : null;
-      const isMine = meRecordKeeps(meNow.record, workspace.owner);
+      const isMine = meRecordKeeps(meNow.record, workspace.owner, this.install?.admin !== false);
       const ownerName = String(workspace.ownerDisplayName || workspace.ownerName || workspace.owner || 'Unknown').trim() || 'Unknown';
       const ownerRemoved = Boolean(workspace.ownerRemoved || workspace.ownerState === 'removed');
       // A workspace's lifecycle colors its disc where it is not up (stopped quiet, failing or going red); otherwise the

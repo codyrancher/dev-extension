@@ -70,15 +70,19 @@ export function meRecordAdopted(me, known) {
 
 /**
  * Whether a list keeps a row owned by `rowOwner` (design review B4, pm round 2 S5): every row until the person's record
- * is finished (meRecordFinished), then their own and those with no owner. The row's owner is compared as dev-api
- * writes it, canonical (`local---<id>`).
+ * is finished (meRecordFinished), then their own — and rows with no owner only when `allowUnowned` is true and the
+ * viewer is not a non-adopted user (`me.adopted !== false`). The row's owner is compared as dev-api writes it,
+ * canonical (`local---<id>`).
  */
-export function meRecordKeeps(me, rowOwner) {
+export function meRecordKeeps(me, rowOwner, allowUnowned = true) {
   if (!meRecordFinished(me)) {
     return true;
   }
+  if (!rowOwner) {
+    return allowUnowned && me.adopted !== false;
+  }
 
-  return !rowOwner || rowOwner === me.owner;
+  return rowOwner === me.owner;
 }
 
 /** `?drawer-preview=` values that draw the panel's waiting state (design review R2-B2 and R3-B1), reading nothing. */

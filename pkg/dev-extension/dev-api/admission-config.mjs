@@ -47,6 +47,15 @@ export function admissionConfigMapBody({ namespace = 'dev-system', projects = {}
   );
   const sortedAdmins = [...new Set((admins || []).map((a) => String(a || '').trim()).filter(Boolean))].sort();
 
+  const data = {
+    projects: JSON.stringify(sortedProjects),
+    admins:   JSON.stringify(sortedAdmins),
+  };
+
+  for (const [pid, owner] of Object.entries(sortedProjects)) {
+    data[`project.${ pid }`] = owner;
+  }
+
   return {
     apiVersion: 'v1',
     kind:       'ConfigMap',
@@ -55,10 +64,7 @@ export function admissionConfigMapBody({ namespace = 'dev-system', projects = {}
       name:   ADMISSION_CONFIG_MAP,
       labels: { 'app.kubernetes.io/part-of': 'dev-extension', 'dev.rancher.io/kind': 'admission-config' },
     },
-    data: {
-      projects: JSON.stringify(sortedProjects),
-      admins:   JSON.stringify(sortedAdmins),
-    },
+    data,
   };
 }
 
@@ -73,12 +79,24 @@ export function admissionConfigParse(configMap) {
       return fallback;
     }
   };
-  const projects = parseJson(configMap?.data?.projects, {});
+  const parsedProjects = parseJson(configMap?.data?.projects, {});
+  const projects = Array.isArray(parsedProjects) ? {} : { ...parsedProjects };
+
+  for (const [k, v] of Object.entries(configMap?.data || {})) {
+    if (k.startsWith('project.')) {
+      const pid = admissionConfigShortProjectId(k.slice('project.'.length));
+      const owner = String(v || '').trim();
+
+      if (pid && owner && !Object.prototype.hasOwnProperty.call(projects, pid)) {
+        projects[pid] = owner;
+      }
+    }
+  }
   const admins = parseJson(configMap?.data?.admins, []);
 
   return {
-    projects: Array.isArray(projects) ? {} : projects,
-    admins:   Array.isArray(admins) ? admins : [],
+    projects,
+    admins: Array.isArray(admins) ? admins : [],
   };
 }
 
@@ -98,10 +116,19 @@ export async function admissionConfigSync({
 
     return { wrote: true, created: true };
   }
-  if (held.data?.projects === body.data.projects && held.data?.admins === body.data.admins) {
+  const heldData = held.data || {};
+  const staleKeys = Object.keys(heldData).filter((k) => k.startsWith('project.') && !Object.prototype.hasOwnProperty.call(body.data, k));
+  const same = !staleKeys.length && Object.entries(body.data).every(([k, v]) => heldData[k] === v);
+
+  if (same) {
     return { wrote: false, created: false };
   }
-  await k8s(url, { method: 'PATCH', body: JSON.stringify({ data: body.data }) });
+  const patchData = { ...body.data };
+
+  for (const k of staleKeys) {
+    patchData[k] = null;
+  }
+  await k8s(url, { method: 'PATCH', body: JSON.stringify({ data: patchData }) });
 
   return { wrote: true, created: false };
 }
@@ -134,13 +161,13 @@ export function admissionConfigS28Policy({ namespace = 'dev-system' } = {}) {
         variables: [
           { name: 'rawPid', expression: "has(object.projectName) ? object.projectName : ''" },
           { name: 'pid', expression: "variables.rawPid.contains(':') ? variables.rawPid.split(':')[1] : variables.rawPid" },
-          { name: 'projects', expression: "has(params.data) && 'projects' in params.data ? params.data['projects'] : '{}'" },
-          { name: 'isWorkbench', expression: `variables.pid != '' && variables.projects.contains('"' + variables.pid + '":')` },
+          { name: 'projectKey', expression: "'project.' + variables.pid" },
+          { name: 'isWorkbench', expression: "variables.pid != '' && has(params.data) && (variables.projectKey in params.data)" },
           { name: 'role', expression: "has(object.roleTemplateName) ? object.roleTemplateName : ''" },
           { name: 'user', expression: "has(object.userName) ? object.userName : ''" },
           { name: 'actor', expression: 'request.userInfo.username' },
           { name: 'isSystem', expression: `variables.actor in [${ sysActors }]` },
-          { name: 'isOwner', expression: `variables.user != '' && variables.projects.contains('"' + variables.pid + '":"' + variables.user + '"')` },
+          { name: 'isOwner', expression: "variables.isWorkbench && variables.user != '' && params.data[variables.projectKey] == variables.user" },
         ],
         validations: [{
           expression: `!variables.isWorkbench || (variables.role in [${ shareRoles }]) || (variables.isOwner && (variables.role in [${ ownerRoles }])) || (variables.isSystem && variables.isOwner)`,
@@ -229,8 +256,9 @@ export function admissionConfigS29Policy({ namespace = 'dev-system' } = {}) {
 /** Unit-testable evaluator mirroring the exact CEL logic of S28 (`workbench-roles.dev.rancher.io`). */
 export function admissionConfigEvalS28({ object, request, params }) {
   const pid = admissionConfigShortProjectId(object?.projectName);
-  const { projects } = admissionConfigParse(params);
-  const isWorkbench = !!pid && Object.prototype.hasOwnProperty.call(projects, pid);
+  const data = params?.data && typeof params.data === 'object' ? params.data : {};
+  const projectKey = pid ? `project.${ pid }` : '';
+  const isWorkbench = !!projectKey && Object.prototype.hasOwnProperty.call(data, projectKey);
 
   if (!isWorkbench) {
     return { allowed: true, message: '' };
@@ -239,7 +267,7 @@ export function admissionConfigEvalS28({ object, request, params }) {
   const user = String(object?.userName || '');
   const actor = String(request?.userInfo?.username || '');
   const isSystem = ADMISSION_CONFIG_SYSTEM_ACTORS.includes(actor);
-  const isOwner = !!user && projects[pid] === user;
+  const isOwner = !!user && data[projectKey] === user;
   const allowed = ADMISSION_CONFIG_SHARE_ROLES.includes(role) ||
     (isOwner && ADMISSION_CONFIG_OWNER_ROLES.includes(role)) ||
     (isSystem && isOwner);

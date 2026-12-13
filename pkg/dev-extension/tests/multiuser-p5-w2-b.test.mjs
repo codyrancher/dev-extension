@@ -8,6 +8,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { uiAggDevApiAllowed, uiAggDevApiWrite } from '../ui-aggregator-api/dev-api-writes.mjs';
+import { uiAggReadTarget, uiAggRead } from '../ui-aggregator-api/workspace-reads.mjs';
+import { meRecordKeeps } from '../me-record.mjs';
+import { admissionConfigS28Policy, admissionConfigS29Policy } from '../dev-api/admission-config.mjs';
 import {
   FINISH_UPDATE_PROJECT_LABEL, FINISH_UPDATE_PROJECT_STATES, FINISH_UPDATE_PREVIEW_VARIANTS,
   finishUpdateFormFrom, finishUpdateUndoSteps, finishUpdateOwnSteps, finishUpdateSheet,
@@ -19,6 +22,7 @@ import { installCreates } from '../install-objects.mjs';
 import {
   WORKBENCH_USER, WORKBENCH_OWNER_ROLE, WORKBENCH_COLLABORATOR_ROLE, WORKBENCH_VIEWER_ROLE,
   WORKBENCH_ROLES_POLICY, WORKBENCH_NAMESPACES_POLICY, WORKBENCH_ADMISSION_CM, UI_AGG_AGGREGATE_LABEL,
+  workbenchAccessObjects,
 } from '../ui-aggregator-install.mjs';
 import { variantFile, load, K } from './livedev-installers.mjs';
 
@@ -323,7 +327,7 @@ test('N=54 Blocker 2: dev-api ClusterRole includes Phase 5 RBAC rules and ensure
     verbs.every((v) => r.verbs.includes(v)) &&
     (!resourceNames || resourceNames.every((n) => (r.resourceNames || []).includes(n))));
 
-  assert.ok(has('management.cattle.io', 'projects', ['get', 'list', 'create', 'update', 'patch', 'delete']), 'projects CRUD');
+  assert.ok(has('management.cattle.io', 'projects', ['get', 'list', 'create', 'update', 'patch', 'delete', 'manage-namespaces', 'updatepsa']), 'projects CRUD + manage-namespaces + updatepsa');
   assert.ok(has('management.cattle.io', 'projectroletemplatebindings', ['get', 'list', 'create', 'update', 'patch', 'delete']), 'PRTBs CRUD');
   assert.ok(has('management.cattle.io', 'users', ['get', 'list']), 'users get/list');
   assert.ok(has('management.cattle.io', 'groups', ['get', 'list']), 'groups get/list');
@@ -355,4 +359,138 @@ test('N=54 Polish 1: DevWorkspace type and WorkspacesPage prefer ownerDisplayNam
   assert.match(wsSrc, /const displayOwner = String\(row\.workspace\.ownerDisplayName \|\| row\.ownerName \|\| row\.workspace\.owner \|\| 'Unknown'\)\.trim\(\)/);
   assert.match(wsSrc, /const ownerName = String\(workspace\.ownerDisplayName \|\| workspace\.ownerName \|\| workspace\.owner \|\| 'Unknown'\)\.trim\(\)/);
   assert.match(wsSrc, /const owner = String\(row\.workspace\?\.ownerDisplayName \|\| row\.ownerName \|\| row\.workspace\?\.owner \|\| 'this person'\)\.trim\(\)/);
+});
+
+test('N=56 Blocker 1: S28/S29 policies match admission-config.mjs CEL and ensureUiAggregatorApi updates stale policies on same-version load', async() => {
+  const { workbenchRolesPolicy, workbenchNamespacesPolicy } = workbenchAccessObjects({ namespace: 'dev-system' });
+  const aS28 = admissionConfigS28Policy({ namespace: 'dev-system' }).policy;
+  const aS29 = admissionConfigS29Policy({ namespace: 'dev-system' }).policy;
+
+  assert.deepEqual(workbenchRolesPolicy.spec.variables, aS28.spec.variables, 'S28 CEL variables match admission-config.mjs');
+  assert.deepEqual(workbenchRolesPolicy.spec.validations, aS28.spec.validations, 'S28 CEL validations match admission-config.mjs');
+  assert.deepEqual(workbenchNamespacesPolicy.spec.variables, aS29.spec.variables, 'S29 CEL variables match admission-config.mjs');
+  assert.equal(workbenchNamespacesPolicy.spec.validations[0].expression, aS29.spec.validations[0].expression, 'S29 CEL expression matches admission-config.mjs');
+
+  // Even when APIService is already stamped with OUR_VERSION, stale S28 policy is updated via PUT.
+  const api = read('api.ts');
+  const file = variantFile('p5-w2-b-s28-update', { api, ensure: read('ensure.ts'), apps: read('apps.ts') });
+  const s28Path = `${ K }/v1/admissionregistration.k8s.io.validatingadmissionpolicies/${ WORKBENCH_ROLES_POLICY }`;
+  const apiSvcPath = `${ K }/v1/apiregistration.k8s.io.apiservices/v1alpha1.ui.dev-extension.ourhome.dev`;
+  const pkgJson = JSON.parse(read('package.json'));
+  const world = {
+    [apiSvcPath]: {
+      apiVersion: 'apiregistration.k8s.io/v1',
+      kind:       'APIService',
+      metadata:   { name: 'v1alpha1.ui.dev-extension.ourhome.dev', labels: { 'dev.rancher.io/version': pkgJson.version } },
+      spec:       { group: 'ui.dev-extension.ourhome.dev', version: 'v1alpha1' },
+    },
+    [s28Path]: {
+      apiVersion: 'admissionregistration.k8s.io/v1',
+      kind:       'ValidatingAdmissionPolicy',
+      metadata:   { name: WORKBENCH_ROLES_POLICY, resourceVersion: '77', labels: { 'dev.rancher.io/version': pkgJson.version } },
+      spec:       {
+        failurePolicy:    'Fail',
+        paramKind:        { apiVersion: 'v1', kind: 'ConfigMap' },
+        matchConstraints: workbenchRolesPolicy.spec.matchConstraints,
+        validations:      [{ expression: "!(has(params.data) && ('project.' + object.projectName) in params.data)", message: 'old' }],
+      },
+    },
+  };
+  const res = await load(file, world, { run: 'p5-w2-b-s28-same-ver' });
+  const put = res.T.writes.find((w) => w.startsWith(`PUT ${ s28Path } `));
+
+  assert.ok(put, 'stale S28 policy updated via PUT even when APIService is already at OUR_VERSION');
+  assert.deepEqual(res.state.get(s28Path).spec.variables, aS28.spec.variables);
+});
+
+test('N=56 Blocker 3b: ui-aggregator-api filters /workspaces and /workspacestatuses to caller-owned items for non-admins', async() => {
+  const registrar = {
+    rev:        3,
+    changedAt:  '2026-12-12T00:00:00Z',
+    checkedAt:  '2026-12-12T00:00:00Z',
+    workspaces: [
+      { name: 'mu-b-ws1', namespace: 'dev-mu-b-ws1', owner: 'local---u-mub' },
+      { name: 'mu-a-ws1', namespace: 'dev-mu-a-ws1', owner: 'local---u-mua' },
+      { name: 'mu-d-ws1', namespace: 'dev-mu-d-ws1', owner: '' },
+    ],
+  };
+  const statuses = {
+    at:        '2026-12-12T00:00:00Z',
+    checkedAt: '2026-12-12T00:00:00Z',
+    holder:    'dev-api-0',
+    error:     '',
+    statuses:  {
+      'mu-b-ws1': { stage: 'code' },
+      'mu-a-ws1': { stage: 'review' },
+      'mu-d-ws1': { stage: 'idle' },
+    },
+    stages: {
+      'mu-b-ws1': { stage: 'code' },
+      'mu-a-ws1': { stage: 'review' },
+      'mu-d-ws1': { stage: 'idle' },
+    },
+  };
+  const devApi = {
+    get: async(_id, p) => (p === '/registrar' ? registrar : statuses),
+  };
+  const mub = { user: { username: 'u-mub', groups: ['system:authenticated'], extra: {} } };
+  const admin = { user: { username: 'u-admin', groups: ['system:authenticated'], extra: {} } };
+  const base = '/apis/ui.dev-extension.ourhome.dev/v1alpha1';
+
+  // Non-admin list /workspaces -> only mu-b-ws1 (never mu-a-ws1 or unowned mu-d-ws1)
+  const wsList = await uiAggRead({
+    method: 'GET', target: uiAggReadTarget(`${ base }/workspaces`), query: new URLSearchParams(), identity: mub, devApi, isAdmin: false,
+  });
+
+  assert.equal(wsList.status, 200);
+  assert.deepEqual(wsList.body.items.map((i) => i.metadata.name), ['mu-b-ws1']);
+
+  // Non-admin get on unowned or other user's workspace -> 404
+  const unownedGet = await uiAggRead({
+    method: 'GET', target: uiAggReadTarget(`${ base }/namespaces/dev-mu-d-ws1/workspaces/mu-d-ws1`), query: new URLSearchParams(), identity: mub, devApi, isAdmin: false,
+  });
+
+  assert.equal(unownedGet.status, 404);
+
+  // Non-admin list /workspacestatuses -> only mu-b-ws1 (and metadata.stages filtered)
+  const stList = await uiAggRead({
+    method: 'GET', target: uiAggReadTarget(`${ base }/workspacestatuses`), query: new URLSearchParams(), identity: mub, devApi, isAdmin: false,
+  });
+
+  assert.equal(stList.status, 200);
+  assert.deepEqual(stList.body.items.map((i) => i.metadata.name), ['mu-b-ws1']);
+  assert.deepEqual(Object.keys(stList.body.metadata.stages), ['mu-b-ws1']);
+
+  // Admin sees all 3 workspaces and all 3 statuses
+  const adminWs = await uiAggRead({
+    method: 'GET', target: uiAggReadTarget(`${ base }/workspaces`), query: new URLSearchParams(), identity: admin, devApi, isAdmin: true,
+  });
+
+  assert.equal(adminWs.status, 200);
+  assert.deepEqual(adminWs.body.items.map((i) => i.metadata.name), ['mu-b-ws1', 'mu-a-ws1', 'mu-d-ws1']);
+});
+
+test('N=56 Blocker 3c: meRecordKeeps and WorkspacesPage hide unowned workspaces from non-admin / non-adopted users', () => {
+  const nonAdminMe = {
+    owner: 'local---u-mub', userId: 'u-mub', name: 'mu-b', agentPod: 'dev-u-mub/agent', adopted: false, moved: [],
+  };
+  const adoptedMe = {
+    owner: 'local---u-admin', userId: 'u-admin', name: 'admin', agentPod: 'dev-agents/agent', adopted: true, moved: [],
+  };
+
+  // Non-adopted user never sees unowned workspaces
+  assert.equal(meRecordKeeps(nonAdminMe, 'local---u-mub'), true);
+  assert.equal(meRecordKeeps(nonAdminMe, ''), false);
+  assert.equal(meRecordKeeps(nonAdminMe, undefined), false);
+  assert.equal(meRecordKeeps(nonAdminMe, 'local---u-mua'), false);
+
+  // Explicit allowUnowned=false (WorkspacesPage non-admin) hides unowned even if adopted !== false
+  assert.equal(meRecordKeeps(adoptedMe, '', false), false);
+  assert.equal(meRecordKeeps(adoptedMe, 'local---u-admin', false), true);
+  assert.equal(meRecordKeeps(adoptedMe, '', true), true);
+
+  // WorkspacesPage passes `this.install?.admin !== false` to meRecordKeeps
+  const wsSrc = read('pages/WorkspacesPage.vue');
+
+  assert.match(wsSrc, /meRecordKeeps\(meNow\.record, workspace\.owner, this\.install\?\.admin !== false\)/);
 });

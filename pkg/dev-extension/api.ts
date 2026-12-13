@@ -3467,9 +3467,12 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       { apiGroups: ['authorization.k8s.io'], resources: ['subjectaccessreviews'], verbs: ['create'] },
       // Which Rancher user, group or global role binding a workspace's owner or access check names.
       { apiGroups: ['management.cattle.io'], resources: ['users', 'groups', 'globalrolebindings'], verbs: ['get', 'list'] },
-      // Multi-user Phase 5: per-person Rancher projects and Workbench project role bindings (P5.1, P5.3).
+      // Multi-user Phase 5: per-person Rancher projects (with manage-namespaces and updatepsa for the namespace webhook) and Workbench project role bindings (P5.1, P5.3).
       {
-        apiGroups: ['management.cattle.io'], resources: ['projects', 'projectroletemplatebindings'], verbs: ['get', 'list', 'create', 'update', 'patch', 'delete']
+        apiGroups: ['management.cattle.io'], resources: ['projects'], verbs: ['get', 'list', 'create', 'update', 'patch', 'delete', 'manage-namespaces', 'updatepsa']
+      },
+      {
+        apiGroups: ['management.cattle.io'], resources: ['projectroletemplatebindings'], verbs: ['get', 'list', 'create', 'update', 'patch', 'delete']
       },
       // Multi-user Phase 5 (P5.2, S15): per-workspace PV/PVC tree volumes.
       {
@@ -3819,7 +3822,15 @@ export async function ensureUiAggregatorApi(): Promise<void> {
   const stamped = String(live?.metadata?.labels?.[VERSION_LABEL] || '');
 
   // A later release's stamp ends it too, unless the pin names this release (Phase 5c): then the rest is put back.
-  if (live && stamped && (stamped === OUR_VERSION || (laterThan(stamped, OUR_VERSION) && !pinnedHere()))) {
+  if (live && stamped && laterThan(stamped, OUR_VERSION) && !pinnedHere()) {
+    return;
+  }
+  if (live && stamped === OUR_VERSION) {
+    // Re-check admission policies even on same-version loads so CEL updates land on existing clusters.
+    for (const policy of objects.installAccess().admissionPolicies) {
+      await ensureVersioned(policy.type, null, policy.body.metadata.name, policy.body, policy.owned, base);
+    }
+
     return;
   }
   await ensure('serviceaccounts', namespace, UI_AGG_NAME, objects.serviceAccount, base);

@@ -767,6 +767,26 @@ export function accessPeopleSearchRancherGroups({ groups = [], query = '', limit
   return { groups: out };
 }
 
+/** Restore a removed Rancher user's Workbench access (`POST /people/:id/restore`): bind `workbench-user` and ensure their project (`workbench-owner` only). */
+export async function accessPeopleRestoreUser(opts) {
+  return accessPeopleGrantUser(opts);
+}
+
+/** Filter a `/registrar` response so non-admins see only their own workspaces (never unowned or another user's). */
+export function accessPeopleFilterRegistrar(doc, { caller = null, person = null } = {}) {
+  if (caller?.admin === true) {
+    return doc;
+  }
+  const mine = new Set([person?.owner, caller?.owner, ...(caller?.names || [])].filter(Boolean));
+  const workspaces = (doc?.workspaces || []).filter((ws) => {
+    const wsOwner = String(ws?.owner || '').trim();
+
+    return Boolean(wsOwner) && mine.has(wsOwner);
+  });
+
+  return { ...doc, workspaces };
+}
+
 /** Self-check answer for `GET /access/check` (available to any authenticated Rancher user). */
 export function accessPeopleCheck({ caller, record = null, groupName = '' }) {
   const authenticated = Boolean(caller && caller.class !== 'unproven');

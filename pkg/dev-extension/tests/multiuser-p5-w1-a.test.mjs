@@ -59,11 +59,22 @@ test('P5.1 S28: policy manifest uses exact Designer §2.3 name and refusal sente
   assert.equal(binding.spec.policyName, ADMISSION_CONFIG_S28_NAME);
   assert.deepEqual(binding.spec.validationActions, ['Deny']);
   assert.equal(binding.spec.paramRef.name, ADMISSION_CONFIG_MAP);
-  assert.equal(binding.spec.paramRef.namespace, 'dev-system');
+  // Verify S28 CEL extracts bare project id from `local:p-...` and checks flat `project.<id>` key in params.data
+  const vars = Object.fromEntries(policy.spec.variables.map((v) => [v.name, v.expression]));
+
+  assert.match(vars.pid, /contains\(':'\).*split\(':'\)\[1\]/);
+  assert.equal(vars.projectKey, "'project.' + variables.pid");
+  assert.match(vars.isWorkbench, /variables\.projectKey in params\.data/);
+  assert.match(vars.isOwner, /params\.data\[variables\.projectKey\] == variables\.user/);
 });
 
 test('P5.1 S28: CEL evaluator enforces Workbench roles on Workbench projects', () => {
-  const params = admissionConfigMapBody({ projects: { 'local:p-alex': 'u-alex' }, admins: ['u-admin'] });
+  const params = admissionConfigMapBody({ projects: { 'local:p-alex': 'u-alex', 'local:p-6gklz': 'u-4xw7c' }, admins: ['u-admin'] });
+
+  // Flat ConfigMap keys are written alongside JSON `projects` with `<cluster>:` stripped (N=56 Blocker 1)
+  assert.equal(params.data['project.p-alex'], 'u-alex');
+  assert.equal(params.data['project.p-6gklz'], 'u-4xw7c');
+  assert.equal(params.data['project.local:p-6gklz'], undefined);
 
   // Refused for another user B (even when requested by admin D or owner A)
   for (const [actor, role] of [
@@ -80,6 +91,18 @@ test('P5.1 S28: CEL evaluator enforces Workbench roles on Workbench projects', (
 
     assert.equal(res.allowed, false, `${ actor } adding u-bo as ${ role } must be refused`);
     assert.equal(res.message, ADMISSION_CONFIG_S28_MESSAGE);
+  }
+
+  // N=56 Blocker 1: explicitly verify local:p-6gklz denies project-owner and project-member for non-owner
+  for (const role of ['project-owner', 'project-member']) {
+    const denied = admissionConfigEvalS28({
+      object:  { projectName: 'local:p-6gklz', roleTemplateName: role, userName: 'u-g2f2f' },
+      request: { userInfo: { username: 'u-admin', groups: ['system:authenticated'] } },
+      params,
+    });
+
+    assert.equal(denied.allowed, false, `local:p-6gklz must deny ${ role } for non-owner`);
+    assert.equal(denied.message, ADMISSION_CONFIG_S28_MESSAGE);
   }
 
   // Allowed for B: workbench-viewer and workbench-collaborator
@@ -184,7 +207,16 @@ test('P5.1: admissionConfigSync creates, skips identical, and patches on change'
     if (method === 'PATCH') {
       const held = store.get(url);
       const patch = JSON.parse(init.body);
-      const next = { ...held, data: { ...held.data, ...patch.data } };
+      const nextData = { ...held.data };
+
+      for (const [k, v] of Object.entries(patch.data || {})) {
+        if (v === null) {
+          delete nextData[k];
+        } else {
+          nextData[k] = v;
+        }
+      }
+      const next = { ...held, data: nextData };
 
       store.set(url, next);
 
@@ -193,16 +225,29 @@ test('P5.1: admissionConfigSync creates, skips identical, and patches on change'
     throw new Error(`unexpected ${ method }`);
   };
 
-  const r1 = await admissionConfigSync({ k8s, projects: { 'p-1': 'u-a' }, admins: ['u-d'] });
+  const r1 = await admissionConfigSync({ k8s, projects: { 'local:p-1': 'u-a' }, admins: ['u-d'] });
 
   assert.deepEqual(r1, { wrote: true, created: true });
+  const cmUrl = `/api/v1/namespaces/dev-system/configmaps/${ ADMISSION_CONFIG_MAP }`;
+
+  assert.equal(store.get(cmUrl).data['project.p-1'], 'u-a');
+  assert.equal(store.get(cmUrl).data['project.local:p-1'], undefined);
   const r2 = await admissionConfigSync({ k8s, projects: { 'p-1': 'u-a' }, admins: ['u-d'] });
 
   assert.deepEqual(r2, { wrote: false, created: false });
-  const r3 = await admissionConfigSync({ k8s, projects: { 'p-1': 'u-a', 'p-2': 'u-c' }, admins: ['u-d'] });
+  const r3 = await admissionConfigSync({ k8s, projects: { 'p-1': 'u-a', 'local:p-2': 'u-c' }, admins: ['u-d'] });
 
   assert.deepEqual(r3, { wrote: true, created: false });
-  assert.deepEqual(admissionConfigParse(store.get(`/api/v1/namespaces/dev-system/configmaps/${ ADMISSION_CONFIG_MAP }`)).projects, { 'p-1': 'u-a', 'p-2': 'u-c' });
+  assert.equal(store.get(cmUrl).data['project.p-1'], 'u-a');
+  assert.equal(store.get(cmUrl).data['project.p-2'], 'u-c');
+  assert.deepEqual(admissionConfigParse(store.get(cmUrl)).projects, { 'p-1': 'u-a', 'p-2': 'u-c' });
+
+  // Removing p-2 removes stale flat key `project.p-2` via merge-patch null (N=56 Blocker 1)
+  const r4 = await admissionConfigSync({ k8s, projects: { 'p-1': 'u-a' }, admins: ['u-d'] });
+
+  assert.deepEqual(r4, { wrote: true, created: false });
+  assert.equal(store.get(cmUrl).data['project.p-1'], 'u-a');
+  assert.equal(Object.prototype.hasOwnProperty.call(store.get(cmUrl).data, 'project.p-2'), false);
 });
 
 test('P5.1 S29: callerClassPlace rejects unmanaged namespace and wrong-cluster Installation', () => {
@@ -267,7 +312,7 @@ test('P5.2 N1.1 & S16: personProjectEnsure creates project without creator RBAC,
   assert.equal(personProjectIsExcludedNamespace('dev-ws1'), false);
   assert.equal(personProjectIsExcludedNamespace('dev-ws1-storybook'), false);
 
-  // Full ensure flow: creates project, deletes stray D project-owner PRTB, creates u-alex project-owner + workbench-owner, syncs admission CM
+  // Full ensure flow: creates project, deletes stray D project-owner PRTB, creates ONLY u-alex workbench-owner (never project-owner), syncs admission CM
   const prtbs = [
     { metadata: { name: 'creator-prtb' }, userName: 'u-admin', roleTemplateName: 'project-owner' },
   ];
@@ -331,10 +376,10 @@ test('P5.2 N1.1 & S16: personProjectEnsure creates project without creator RBAC,
   assert.equal(result.created, true);
   assert.deepEqual(deletedPrtbs, ['creator-prtb']);
   assert.deepEqual(createdPrtbs.map((b) => [b.userName, b.roleTemplateName]), [
-    ['u-alex', 'project-owner'],
     ['u-alex', 'workbench-owner'],
   ]);
   assert.deepEqual(admissionConfigParse(admissionCm).projects, { 'p-alex123': 'u-alex' });
+  assert.equal(admissionCm.data['project.p-alex123'], 'u-alex');
 });
 
 test('P5.2 (N=55 Blocker 2): personProjectEnsure polls for status.backingNamespace and uses it for all PRTB calls', async() => {
@@ -423,13 +468,11 @@ test('P5.2 (N=55 Blocker 2): personProjectEnsure polls for status.backingNamespa
     role:        b.roleTemplateName,
   })), [
     {
-      ns: 'local-p-6gklz', projectName: 'local:p-6gklz', userName: 'u-g2f2f', role: 'project-owner',
-    },
-    {
       ns: 'local-p-6gklz', projectName: 'local:p-6gklz', userName: 'u-g2f2f', role: 'workbench-owner',
     },
   ]);
   assert.deepEqual(admissionConfigParse(admissionCm).projects, { 'p-6gklz': 'u-g2f2f' });
+  assert.equal(admissionCm.data['project.p-6gklz'], 'u-g2f2f');
 });
 
 test('P5.2 S15 & S16: treeVolumes emits zero hostPath on Pod specs, baseline PSS on workspace namespaces, and deletes PVC before PV', async() => {

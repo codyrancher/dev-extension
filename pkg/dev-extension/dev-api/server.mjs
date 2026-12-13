@@ -154,6 +154,7 @@ import {
   accessPeopleStopAgent, accessPeopleRemoveData, accessPeopleRemoveOldCopy, accessPeopleRevocationSweep,
   accessPeopleSearchRancherUsers, accessPeopleSearchRancherGroups, accessPeopleCheck,
   accessPeopleOwnerDisplayNames, accessPeopleResolveOwnerDisplayName,
+  accessPeopleRestoreUser, accessPeopleFilterRegistrar,
 } from './access-people.mjs';
 import { treeVolumesEnsure, treeVolumesDelete, treeVolumesNamespacePatch } from './tree-volumes.mjs';
 import {
@@ -14470,7 +14471,7 @@ const routes = [
   }), 'a'],
   ['POST', /^\/people$/, async(m, url, body, req) => accessPeopleGrantUserNow(body?.userId, body?.displayName, req), 'a'],
   ['DELETE', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})$/, async(m, url, body, req) => accessPeopleRevokeUserNow(m[1], body, req), 'a'],
-  ['POST', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})\/restore$/, async(m, url, body, req) => accessPeopleGrantUserNow(m[1], body?.displayName, req), 'a'],
+  ['POST', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})\/restore$/, async(m, url, body, req) => accessPeopleGrantUserNow(m[1], body?.displayName, req, accessPeopleRestoreUser), 'a'],
   ['POST', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})\/stop-agent$/, async(m, url, body, req) => {
     const [caller, recs] = await Promise.all([routeGuard.caller(req).catch(() => null), people.people().catch(() => [])]);
 
@@ -15046,7 +15047,7 @@ const routes = [
    * on the event socket instead of fetched on a timer. Same document, same shape, no projection
    * of its own to drift.
    */
-  ['GET', /^\/registrar$/, async() => registrarAnswer(), 'p'],
+  ['GET', /^\/registrar$/, async(m, url, body, req) => registrarAnswerFor(req), 'p'],
   // The workspaces on another cluster, for the agent pod's registrar-state.sh, which reported them by
   // LISTing every Installation itself every 15 s. A 503 while the informer cannot vouch for its copy:
   // the script then lists them itself, as before.
@@ -17682,13 +17683,28 @@ function hubPublish(test) {
   }
 }
 
+async function registrarAnswerFor(req) {
+  const doc = await registrarAnswer();
+
+  if (!req) {
+    return doc;
+  }
+  const [caller, person] = await Promise.all([
+    routeGuard.caller(req).catch(() => null),
+    personOf(req).catch(() => null),
+  ]);
+
+  return accessPeopleFilterRegistrar(doc, { caller, person });
+}
+
 /**
  * The topics whose answer is the same for everyone (multi-user phase 2, 2.5): one watch each, keyed by the empty
  * owner. Every other topic is keyed by its subscriber's person, so two people never share a loop's answer and each
  * loop reads with its own person's request. `/vpn` and `/agent-seed/rollout` are per person (pm B3), and so is
- * `/system/health` since its `cli` is the caller's own pod's (multi-user phase 3, P3.7).
+ * `/system/health` since its `cli` is the caller's own pod's (multi-user phase 3, P3.7). `/registrar` is per person
+ * so non-admins never receive another user's or unowned workspaces (N=56 Blocker 3a).
  */
-const HUB_SHARED = new Set(['/registrar', '/system/stats', '/live', '/settings']);
+const HUB_SHARED = new Set(['/system/stats', '/live', '/settings']);
 
 /** The key a client's subscription to `path` is filed under: its person's owner name, or '' for a shared topic. */
 function hubKey(client, path) {
@@ -24205,14 +24221,14 @@ async function accessPeopleListNow() {
   });
 }
 
-async function accessPeopleGrantUserNow(userId, displayName, req) {
+async function accessPeopleGrantUserNow(userId, displayName, req, fn = accessPeopleGrantUser) {
   const [caller, usersRes] = await Promise.all([
     req ? routeGuard.caller(req).catch(() => null) : null,
     !String(displayName || '').trim() ? meUsers.get().catch(() => null) : null,
   ]);
   const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
 
-  return accessPeopleGrantUser({
+  return fn({
     k8s,
     userId:       String(userId || ''),
     displayName:  String(displayName || ''),

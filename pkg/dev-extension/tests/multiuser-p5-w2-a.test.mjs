@@ -28,6 +28,8 @@ import {
   accessPeopleSearchRancherUsers,
   accessPeopleSearchRancherGroups,
   accessPeopleCheck,
+  accessPeopleRestoreUser,
+  accessPeopleFilterRegistrar,
 } from '../dev-api/access-people.mjs';
 import {
   ROUTE_GUARD_NO_ACCESS_MESSAGE,
@@ -519,7 +521,8 @@ test('P5.11: project-adopt excludes S16 namespaces, runs plan/apply/verify/resto
   assert.equal(store.get('/api/v1/namespaces/dev-ws-a').metadata.annotations['field.cattle.io/projectId'], applied.fullProjectId);
   assert.equal(store.get('/api/v1/namespaces/dev-ws-a').metadata.labels['pod-security.kubernetes.io/enforce'], 'baseline');
   assert.equal(store.get('/api/v1/namespaces/dev-lte-live').metadata.annotations['field.cattle.io/projectId'], undefined);
-  assert.equal(store.has(`/apis/management.cattle.io/v3/namespaces/local-${ applied.projectId }/projectroletemplatebindings/wb-project-owner-u-a`), true);
+  assert.equal(store.has(`/apis/management.cattle.io/v3/namespaces/local-${ applied.projectId }/projectroletemplatebindings/wb-workbench-owner-u-a`), true);
+  assert.equal(store.has(`/apis/management.cattle.io/v3/namespaces/local-${ applied.projectId }/projectroletemplatebindings/wb-project-owner-u-a`), false);
   assert.equal(JSON.parse(store.get('/api/v1/namespaces/dev-system/configmaps/workbench-admission').data.projects)[applied.projectId], 'u-a');
   assert.equal(calls.some((c) => c.url.includes('/deployments/') || c.url.includes('/pods/')), false);
 
@@ -682,14 +685,16 @@ test('P5.3 (N=55): accessPeopleGrantUser resolves Rancher displayName for Workbe
   assert.equal(granted.project.backingNamespace, `local-${ granted.project.projectId }`);
   const prtbPrefix = `/apis/management.cattle.io/v3/namespaces/${ granted.project.backingNamespace }/projectroletemplatebindings`;
 
-  assert.equal(store.has(`${ prtbPrefix }/wb-project-owner-u-g2f2f`), true);
+  assert.equal(store.has(`${ prtbPrefix }/wb-project-owner-u-g2f2f`), false);
   assert.equal(store.has(`${ prtbPrefix }/wb-workbench-owner-u-g2f2f`), true);
-  assert.equal(store.get(`${ prtbPrefix }/wb-project-owner-u-g2f2f`).metadata.namespace, granted.project.backingNamespace);
-  assert.equal(store.get(`${ prtbPrefix }/wb-project-owner-u-g2f2f`).projectName, `local:${ granted.project.projectId }`);
-  // Admission ConfigMap updated with project owner mapping.
-  const adm = JSON.parse(store.get('/api/v1/namespaces/dev-system/configmaps/workbench-admission').data.projects);
+  assert.equal(store.get(`${ prtbPrefix }/wb-workbench-owner-u-g2f2f`).metadata.namespace, granted.project.backingNamespace);
+  assert.equal(store.get(`${ prtbPrefix }/wb-workbench-owner-u-g2f2f`).projectName, `local:${ granted.project.projectId }`);
+  // Admission ConfigMap updated with project owner mapping (both JSON and flat project.<id> key).
+  const admCm = store.get('/api/v1/namespaces/dev-system/configmaps/workbench-admission');
+  const adm = JSON.parse(admCm.data.projects);
 
   assert.equal(adm[granted.project.projectId], 'u-g2f2f');
+  assert.equal(admCm.data[`project.${ granted.project.projectId }`], 'u-g2f2f');
 
   // Revoke removes PRTBs from status.backingNamespace (local-p-001), not p-001.
   const revoked = await accessPeopleRevokeUser({
@@ -697,9 +702,8 @@ test('P5.3 (N=55): accessPeopleGrantUser resolves Rancher displayName for Workbe
   });
 
   assert.equal(revoked.ok, true);
-  assert.equal(store.has(`${ prtbPrefix }/wb-project-owner-u-g2f2f`), false);
   assert.equal(store.has(`${ prtbPrefix }/wb-workbench-owner-u-g2f2f`), false);
-  assert.ok(revoked.removedBindings.includes(`ProjectRoleTemplateBinding/${ granted.project.backingNamespace }/wb-project-owner-u-g2f2f`));
+  assert.ok(revoked.removedBindings.includes(`ProjectRoleTemplateBinding/${ granted.project.backingNamespace }/wb-workbench-owner-u-g2f2f`));
   assert.equal(calls.some((c) => c.url.includes(`/namespaces/${ granted.project.projectId }/projectroletemplatebindings`)), false);
 
   // Grant via users list passed from server.mjs meUsers cache (no extra user GET needed).
@@ -713,4 +717,90 @@ test('P5.3 (N=55): accessPeopleGrantUser resolves Rancher displayName for Workbe
 
   assert.equal(grantedFromList.project.displayName, 'Workbench: Test C');
   assert.equal(calls2.some((c) => c.url === '/apis/management.cattle.io/v3/users/u-testc'), false);
+});
+
+// -- N=56 Blockers 3a (GET /registrar isolation) & 4 (restore never creates project-owner) --
+
+test('P5.4 (N=56 Blocker 3a): GET /registrar filters out other users and unowned workspaces for non-admins', () => {
+  const doc = {
+    rev:        7,
+    changedAt:  '2026-12-13T00:00:00Z',
+    checkedAt:  '2026-12-13T00:01:00Z',
+    workspaces: [
+      { name: 'ws-b1', owner: 'local---u-g2f2f' },
+      { name: 'ws-a1', owner: 'local---u-4xw7c' },
+      { name: 'lte-live', owner: '' },
+      { name: 'legacy-ws' },
+    ],
+  };
+
+  // Non-admin mu-b sees ONLY their own workspaces (never unowned or another user's).
+  const forMuB = accessPeopleFilterRegistrar(doc, {
+    caller: { class: 'person', admin: false, user: true, username: 'u-g2f2f', names: ['local---u-g2f2f'] },
+    person: { owner: 'local---u-g2f2f' },
+  });
+
+  assert.equal(forMuB.rev, 7);
+  assert.deepEqual(forMuB.workspaces.map((w) => w.name), ['ws-b1']);
+
+  // Non-admin with no workspaces sees empty array (never unowned).
+  const forEmpty = accessPeopleFilterRegistrar(doc, {
+    caller: { class: 'person', admin: false, user: true, username: 'u-none', names: ['local---u-none'] },
+    person: { owner: 'local---u-none' },
+  });
+
+  assert.deepEqual(forEmpty.workspaces, []);
+
+  // Admin keeps full registrar view (including unowned workspaces).
+  const forAdmin = accessPeopleFilterRegistrar(doc, {
+    caller: { class: 'person', admin: true, user: true, username: 'u-admin', names: ['local---u-admin'] },
+    person: { owner: 'local---u-admin' },
+  });
+
+  assert.deepEqual(forAdmin.workspaces.map((w) => w.name), ['ws-b1', 'ws-a1', 'lte-live', 'legacy-ws']);
+
+  // Server wiring: GET /registrar calls registrarAnswerFor(req) and /registrar is removed from HUB_SHARED.
+  assert.match(serverSource, /\['GET', \/\^\\\/registrar\$\/, async\(m, url, body, req\) => registrarAnswerFor\(req\), 'p'\],/);
+  const hubLine = serverSource.match(/const HUB_SHARED = new Set\(\[[^\]]+\]\);/)?.[0] || '';
+
+  assert.ok(hubLine && !hubLine.includes("'/registrar'"), 'HUB_SHARED must not share /registrar across users');
+});
+
+test('P5.3 (N=56 Blocker 4): accessPeopleRestoreUser creates ONLY workbench-owner PRTB and never project-owner', async() => {
+  const { k8s, store, calls } = makeFakeK8s({
+    '/apis/management.cattle.io/v3/users/u-g2f2f': {
+      metadata: { name: 'u-g2f2f' }, username: 'mu-b', displayName: 'Test B',
+    },
+    '/apis/management.cattle.io/v3/namespaces/local/projects/p-6gklz': {
+      metadata: { name: 'p-6gklz', labels: { 'dev.rancher.io/kind': 'person-project', 'dev.rancher.io/user': 'u-g2f2f' } },
+      spec:     { displayName: 'Workbench: Test B' },
+      status:   { backingNamespace: 'local-p-6gklz' },
+    },
+    '/api/v1/namespaces/dev-u-u-g2f2f/configmaps/person': {
+      metadata: { namespace: 'dev-u-u-g2f2f', name: 'person' },
+      data:     { 'person.json': JSON.stringify({ v: 1, userId: 'u-g2f2f', owner: 'local---u-g2f2f', state: 'removed' }) },
+    },
+  });
+  // Simulate Rancher's PRTB escalation webhook rejecting any attempt to create `project-owner` with 422.
+  const guardedK8s = async(url, init = {}) => {
+    if ((init.method || 'GET').toUpperCase() === 'POST' && url.includes('/projectroletemplatebindings')) {
+      const body = JSON.parse(init.body);
+
+      if (body.roleTemplateName === 'project-owner') {
+        throw Object.assign(new Error('422 Unprocessable Entity: privilege escalation on project-owner'), { status: 422 });
+      }
+    }
+
+    return k8s(url, init);
+  };
+
+  const restored = await accessPeopleRestoreUser({ k8s: guardedK8s, userId: 'u-g2f2f' });
+
+  assert.equal(restored.ok, true);
+  assert.equal(store.has(`/apis/rbac.authorization.k8s.io/v1/clusterrolebindings/${ accessPeopleUserCrbName('u-g2f2f') }`), true);
+  assert.equal(store.has('/apis/management.cattle.io/v3/namespaces/local-p-6gklz/projectroletemplatebindings/wb-workbench-owner-u-g2f2f'), true);
+  assert.equal(store.has('/apis/management.cattle.io/v3/namespaces/local-p-6gklz/projectroletemplatebindings/wb-project-owner-u-g2f2f'), false);
+  const prtbPosts = calls.filter((c) => c.method === 'POST' && c.url.includes('/projectroletemplatebindings'));
+
+  assert.deepEqual(prtbPosts.map((c) => c.body.roleTemplateName), ['workbench-owner']);
 });
