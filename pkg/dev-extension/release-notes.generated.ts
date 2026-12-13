@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.924",
+    "date": "2026-12-13",
+    "summary": "Fixes under the hood; nothing looks different."
+  },
+  {
     "version": "0.3.923",
     "date": "2026-12-13",
     "summary": "Share your workspaces under Members on the Workspaces page. Collaborators work in them as themselves with their own conversations; viewers read only."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.888",
     "date": "2026-12-06",
     "summary": "Findings links open the pull request's Conversation tab, its description shows in full and renders like GitHub, and pages load without jumping."
-  },
-  {
-    "version": "0.3.887",
-    "date": "2026-12-05",
-    "summary": "My Work becomes a board with an Assistant and tours, conversations open in one dialog on a phone, and the Workspaces and Tools pages are simpler."
   }
 ];
 
