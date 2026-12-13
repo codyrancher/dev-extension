@@ -340,7 +340,7 @@ test('P2-A: UiCodeEditor accepts language="json" and api.ts exposes getMyHooksCo
   assert.match(editorSrc, /validator:/);
   assert.match(editorSrc, /normalizedLanguage/);
 
-  const apiSrc = readPkg('api.ts');
+  const apiSrc = readPkg('api-hooks.ts');
 
   assert.match(apiSrc, /export async function getMyHooksContext\(/);
   assert.match(apiSrc, /\/me\/hooks\/context/);

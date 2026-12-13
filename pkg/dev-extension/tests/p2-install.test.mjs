@@ -288,7 +288,7 @@ test('R22: the consent card\'s object names come from the installers\' own build
     assert.ok(keys.some((k) => k.startsWith(`${ b.kind } `) && k.endsWith(`/${ b.metadata.name }`) || k === `${ b.kind } ${ b.metadata.name }`), `${ b.kind } ${ b.metadata.name } is listed`);
   }
   // Each literal name the page's installers create in dev-system, dev-agents and cluster-wide is listed (api.ts, agent.ts).
-  const sources = read('api.ts') + read('agent.ts') + read('pod.ts');
+  const sources = read('api.ts') + read('api-bootstrap.ts') + read('agent.ts') + read('pod.ts');
 
   for (const name of ['claude-credentials', 'dev-api-edit', 'github-browser', 'github-browser-services', 'agents-api', 'dev-agents-cluster-admin', 'dev-api-holder', 'dev-workspaces']) {
     assert.ok(keys.some((k) => k.endsWith(`/${ name }`) || k.endsWith(` ${ name }`)), `${ name } is on the card`);
@@ -326,11 +326,11 @@ test('R22: the objects on the card equal what a read-only listing of a fresh Ran
 });
 
 test('R4, R18: no Service setup creates sets a clusterIP, the page names no fixed address, and the shared browser image is pinned', () => {
-  const api = read('api.ts');
+  const api = `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`;
 
   assert.doesNotMatch(api, /clusterIP:\s*['"`]\d/);
   assert.doesNotMatch(read('agent.ts'), /clusterIP:\s*['"`]\d/);
-  for (const file of ['api.ts', 'agent.ts', 'install-setup.ts', 'install-objects.mjs', 'apps.ts', 'pod.ts']) {
+  for (const file of ['api.ts', 'api-bootstrap.ts', 'agent.ts', 'install-setup.ts', 'install-objects.mjs', 'apps.ts', 'pod.ts']) {
     assert.doesNotMatch(read(file), /10\.43\.200\.80/, file);
   }
   assert.match(api, /export const GITHUB_BROWSER_IMAGE = 'lscr\.io\/linuxserver\/chromium@sha256:[0-9a-f]{64}';/);

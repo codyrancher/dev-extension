@@ -860,8 +860,8 @@ test('the page reads each row\'s identity: the nav group, the search, My Work\'s
   assert.match(read('workspace-rail.ts'), /export async function gatherEvidence\(workspace: string, status: WorkspaceStatus, stage: Stage, onUpdate\?: \(sections: EvidenceSection\[\], done: boolean\) => void, out\?: \{ failed: Failed \}, issue = 0\)/);
   assert.match(read('components/WorkspaceRail.vue'), /\}, out, this\.issue\);/);
   assert.match(read('pages/WorkspaceDetail.vue'), /identity\(\) \{\n\s+return this\.workspace \? identityOf\(this\.workspace\) : workspaceIdentity\(this\.wsName\);/);
-  assert.match(read('api.ts'), /identity: instance \? identityRow\(identityOf\(instance\)\) : workspaceIdentity\(name\)/);
-  assert.match(read('api.ts'), /identity:  identityRow\(identityOf\(instance\)\),/);
+  assert.match(read('api-workspaces.ts'), /identity: instance \? identityRow\(identityOf\(instance\)\) : workspaceIdentity\(name\)/);
+  assert.match(read('api-workspaces.ts'), /identity:  identityRow\(identityOf\(instance\)\),/);
   assert.match(read('workspace-status.ts'), /return isFixWorkspace\(workspaceIdentity\(name\), roles\[name\]\);/);
   // My Work's rows find their workspace in the page's one store since the editable home (home/home-data.ts).
   assert.match(read('home/home-data.ts'), /identityIs\(identityOf\(w\), w\.repo \|\| '', \{ repo: repo \|\| homeRepo\(\), \.\.\.context \}\)/);
@@ -901,7 +901,7 @@ test('the page as Chrome runs it: the sidebar\'s groups, the workspace column, t
 // ── RBAC, what did not move, and the sizes ─────────────────────────────────────────────────────────
 
 test('RBAC: dev-api\'s ClusterRole already has `patch` on appinstances, which the backfill uses; nothing was added', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const rule = /apiGroups: \['appsplus\.io'\], resources: \['appinstances'\], verbs: \[([^\]]*)\]/.exec(api);
 
   assert.ok(rule);

@@ -599,7 +599,7 @@ test('the RBAC bodies: the process may impersonate users, groups, uids and exact
   assert.ok(!all.some((o) => o.roleRef?.name === UI_AGG_SCALERS), 'bound to no one of its own');
   assert.equal(objects.callersRole.metadata.name, UI_AGG_CALLERS, 'whoami is still everyone\'s');
   // Installed with the other roles, kept current as they are, before the Deployment.
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const install = api.slice(api.indexOf('export async function ensureUiAggregatorApi('), api.indexOf('\n}\n', api.indexOf('export async function ensureUiAggregatorApi(')));
 
   assert.match(install, /await ensureVersioned\('rbac\.authorization\.k8s\.io\.clusterroles', null, UI_AGG_SCALERS, objects\.scalersRole, 'rules', base\);/);
@@ -697,7 +697,7 @@ test('the page falls back to dev-api only when the aggregator answers 404 or 503
 
 test('the page stops through the aggregator, as the person, through Rancher\'s proxy; a start stays with dev-api; window.__devCalls.writes() says which path', () => {
   const client = read('ui-aggregator.ts');
-  const api = read('api.ts');
+  const api = read('api-workspaces.ts');
   const calls = read('page-calls.ts');
   const fnSlice = (text, head) => text.slice(text.indexOf(head), text.indexOf('\n}\n', text.indexOf(head)));
 

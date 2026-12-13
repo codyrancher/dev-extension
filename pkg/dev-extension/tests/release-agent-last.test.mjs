@@ -37,7 +37,7 @@ test('an update rolls the agent pod after the services installer; a setup makes 
   assert.match(state, /export function setupRunning\(\): boolean \{\s+return !!installState\.setupStartedAt && !installState\.setupDoneAt;/);
 
   // Settled after ensureWorkspaceApi (external-services-api, dev-api, ui-aggregator-api), and where the install stops early.
-  const install = body(read('api.ts'), 'export async function installDevResources(', '\n}\n');
+  const install = body(read('api-bootstrap.ts'), 'export async function installDevResources(', '\n}\n');
 
   assert.ok(install.indexOf('resolveServicesInstalled();', install.indexOf('await ensureWorkspaceApi().then(')) > install.indexOf('await ensureWorkspaceApi().then('));
   assert.match(install, /resolveClusterChecked\(false\);\s+resolveServicesInstalled\(\);/, 'a refused cluster check settles it too');

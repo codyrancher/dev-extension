@@ -768,7 +768,7 @@ test('a first message read off the queue is taken; one a pane started without re
 /* ── The wiring ─────────────────────────────────────────────────────────────────────────────── */
 
 test('the page makes, deletes and starts workspaces only through dev-api, and stops them through ui-aggregator-api with dev-api as the fallback', () => {
-  const api = read('api.ts');
+  const api = read('api-workspaces.ts');
   const body = (name) => api.slice(api.indexOf(`export async function ${ name }(`), api.indexOf('\n}\n', api.indexOf(`export async function ${ name }(`)));
 
   assert.match(body('createWorkspace'), /requestWorkspace\(/);

@@ -58,7 +58,7 @@ test('UI_AGG_OWNED.rules: a live role still carrying an aggregate label reads as
 });
 
 test('ensureVersioned, run for real: a role from before P1.5 is rewritten without its aggregate labels, keeping the others; a role already right is left alone', async() => {
-  const file = variantFile('p15', { api: read('api.ts'), ensure: read('ensure.ts'), apps: read('apps.ts') });
+  const file = variantFile('p15', { api: `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`, ensure: read('ensure.ts'), apps: read('apps.ts') });
   const objects = uiAggregatorObjects({ namespace: 'dev-system' });
   const at = (name) => `${ K }/v1/rbac.authorization.k8s.io.clusterroles/${ name }`;
   // Each of the five as the release before P1.5 left it, with a label somebody else put on it besides.
@@ -96,7 +96,7 @@ test('ensureVersioned, run for real: a role from before P1.5 is rewritten withou
 });
 
 test('the page\'s wiring: the PUT\'s labels are the live ones without the aggregate labels, then the body\'s, then the stamp', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const fn = api.slice(api.indexOf('async function ensureVersioned('), api.indexOf('\n}\n', api.indexOf('async function ensureVersioned(')));
 
   assert.match(fn, /const kept = Object\.fromEntries\(Object\.entries\(live\.metadata\?\.labels \|\| \{\}\)\.filter\(\(\[key\]\) => !UI_AGG_AGGREGATE_LABEL\.test\(key\)\)\);/);

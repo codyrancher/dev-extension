@@ -578,7 +578,7 @@ test('the hand-off\'s writes are C4\'s install sites, each first silent in a liv
   assert.doesNotMatch(feed.slice(feed.indexOf('function followAsLiveTab('), feed.indexOf('\n}\n', feed.indexOf('function followAsLiveTab('))), /releaseHandOff/);
   // No catalog call anywhere else in the page.
   // live-tab.ts and LivePanel.vue went with the Live tab (always on, 2026-11-16).
-  for (const file of ['api.ts', 'live-feed.ts', 'components/LiveMenu.vue']) {
+  for (const file of ['api-bootstrap.ts', 'live-feed.ts', 'components/LiveMenu.vue']) {
     assert.doesNotMatch(read(file), /clusterrepos|action=upgrade/, file);
   }
 });
@@ -588,7 +588,7 @@ test('the hand-off\'s writes are C4\'s install sites, each first silent in a liv
 const writtenObjects = (run) => run.T.writes.map((w) => w.split(' ').slice(0, 2).join(' ')).sort();
 
 test('a pin naming this release over a later release\'s cluster: this tab writes what it writes over an older release\'s, putting every later stamp back', async() => {
-  const now = variantFile('this', { api: read('api.ts'), ensure: read('ensure.ts'), apps: read('apps.ts') });
+  const now = variantFile('this', { api: `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`, ensure: read('ensure.ts'), apps: read('apps.ts') });
   const older = await load(now, stampedBy('0.3.808'), { run: 'p5c-older' });
   const later = await load(now, stampedBy('9.9.9'), { pin: OURS, run: 'p5c-later-pinned' });
 
@@ -610,7 +610,7 @@ test('a pin naming this release over a later release\'s cluster: this tab writes
 });
 
 test('a later stamp over this release\'s own keys, under a pin naming it: the label put right, nothing rolled; without the pin, left', async() => {
-  const now = variantFile('this', { api: read('api.ts'), ensure: read('ensure.ts'), apps: read('apps.ts') });
+  const now = variantFile('this', { api: `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`, ensure: read('ensure.ts'), apps: read('apps.ts') });
   const world = () => ({
     [`${ K }/v1/configmaps/dev-system/external-services-api`]: { metadata: { namespace: 'dev-system', name: 'external-services-api', resourceVersion: '7', labels: { [VL]: '9.9.9', app: 'external-services-api' } }, data: { 'server.mjs': 'ext source', version: OURS } },
   });
@@ -624,11 +624,11 @@ test('a later stamp over this release\'s own keys, under a pin naming it: the la
 
   assert.equal(free.T.writes.filter((w) => w.includes('external-services-api')).length, 0);
   // The helper's answer is what its caller rolls on: a label put right is no new source.
-  assert.match(read('api.ts'), /\/\/ The label alone put right is no new source, so nothing is rolled for it\.\n\s+return written && changed;/);
+  assert.match(read('api-bootstrap.ts'), /\/\/ The label alone put right is no new source, so nothing is rolled for it\.\n\s+return written && changed;/);
 });
 
 test('every version comparison of the installers gives way to a pin naming this release, and only to it', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const body = (file, name) => {
     const text = read(file);
     const at = text.search(new RegExp(`^(?:export )?(?:async )?function ${ name }\\(`, 'm'));
@@ -636,7 +636,7 @@ test('every version comparison of the installers gives way to a pin naming this 
     return text.slice(at, text.indexOf('\n}\n', at));
   };
 
-  for (const [file, name] of [['api.ts', 'ensureSourceConfigMap'], ['api.ts', 'ensureVersioned'], ['api.ts', 'ensureUiAggregatorApi'], ['api.ts', 'ensureUiAggregatorApiService'], ['ensure.ts', 'replaceIfStale']]) {
+  for (const [file, name] of [['api-bootstrap.ts', 'ensureSourceConfigMap'], ['api-bootstrap.ts', 'ensureVersioned'], ['api-bootstrap.ts', 'ensureUiAggregatorApi'], ['api-bootstrap.ts', 'ensureUiAggregatorApiService'], ['ensure.ts', 'replaceIfStale']]) {
     const text = body(file, name).replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '');
     const compares = text.split('\n').filter((line) => line.includes('laterThan('));
 

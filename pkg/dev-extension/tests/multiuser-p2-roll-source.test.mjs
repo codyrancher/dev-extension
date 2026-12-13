@@ -20,7 +20,7 @@ const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const SOURCE = 'dev.rancher.io/source-version';
 const SERVICES = ['dev-api', 'external-services-api', 'ui-aggregator-api'];
 const deployment = (name) => `${ K }/v1/apps.deployments/dev-system/${ name }`;
-const now = () => variantFile('this', { api: read('api.ts'), ensure: read('ensure.ts'), apps: read('apps.ts') });
+const now = () => variantFile('this', { api: `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`, ensure: read('ensure.ts'), apps: read('apps.ts') });
 let runs = 0;
 
 /** A cluster an older release installed and rolled: its sources, and each service's Deployment rolled onto them. */
@@ -143,7 +143,7 @@ test('a fresh install\'s Deployments are made marked, so its second page does no
   assert.ok(made, 'the aggregator\'s Deployment made');
   assert.equal(JSON.parse(made.slice(made.indexOf('{'))).spec.template.metadata.annotations[SOURCE], OURS);
   // dev-api's and ext-api's are made by their own installers, outside the rig: their bodies go through the same helper.
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
 
   const devApi = api.slice(api.indexOf('await ensure(\'apps.deployments\', namespace, API_NAME, {'), api.indexOf('await reconcileApiMounts('));
 
@@ -154,7 +154,7 @@ test('a fresh install\'s Deployments are made marked, so its second page does no
 });
 
 test('every service the page installs from a source finishes an interrupted roll, after the source and only when it wrote nothing', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
 
   assert.match(api, /if \(await ensureSourceConfigMap\(base, namespace, API_NAME, labels, data\)\) \{\n\s+await rollWorkspaceApi\(namespace, base\);\n\s+\} else \{\n\s+await rollOntoSource\(namespace, API_NAME, base\);\n\s+\}/);
   assert.match(api, /if \(await ensureSourceConfigMap\(base, namespace, UI_AGG_NAME, [^\n]+\)\) \{\n\s+await rollDeployment\(namespace, UI_AGG_NAME, base\);\n\s+\} else \{\n\s+await rollOntoSource\(namespace, UI_AGG_NAME, base\);\n\s+\}/);

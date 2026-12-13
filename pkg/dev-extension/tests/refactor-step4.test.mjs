@@ -379,12 +379,14 @@ test('every pod lookup goes through the one memo, and every exec or proxy failur
   const agent = source('agent.ts');
   const api = source('api.ts');
 
+  const apiWorkspaces = source('api-workspaces.ts');
+
   // The agent pod's readiness comes from GET /me/agent (multi-user phase 3, N=46), never a Steve LIST
   // of `dev-agents` (which non-administrators cannot read). Workspace pods still go through the memo.
   assert.doesNotMatch(agent, /\/v1\/pods\/\$\{ AGENT_NS \}/);
   assert.match(fnOf(agent, 'export async function agentPod(): Promise<string | null> {'), /return readAgentPod\(\);/);
   assert.doesNotMatch(agent, /agentPodStartedAt/);
-  assert.match(fnOf(api, 'export async function workspacePod(name: string): Promise<string | null> {'), /runningPods\.lookup\(`\$\{ BASE \}\|\$\{ namespace \}`, namespace,/);
+  assert.match(fnOf(apiWorkspaces, 'export async function workspacePod(name: string): Promise<string | null> {'), /runningPods\.lookup\(`\$\{ activeBase\(\) \}\|\$\{ namespace \}`, namespace,/);
 
   // Forgotten: an exec that could not reach the pod (pod.ts and api.ts), and a workspace started or
   // stopped from this page. pod-state.ts reaches agents-api through dev-api since step A3 and names
@@ -392,7 +394,7 @@ test('every pod lookup goes through the one memo, and every exec or proxy failur
   assert.match(source('pod.ts'), /out\.transport = true;\n\s*out\.status = out\.status \|\| status;\n[^\n]*\n\s*forgetPod\(namespace, pod\);/);
   assert.equal((fnOf(api, 'export function podExecDetail(').match(/forgetPod\(namespace, pod\);/g) || []).length, 3);
   assert.doesNotMatch(source('pod-state.ts'), /forgetPod|podExec/);
-  assert.match(fnOf(api, 'export async function setWorkspaceRunning('), /forgetPod\(workspaceNamespace\(name\)\);/);
+  assert.match(fnOf(apiWorkspaces, 'export async function setWorkspaceRunning('), /forgetPod\(workspaceNamespace\(name\)\);/);
 });
 
 // ── 6. The sweep, trimmed ────────────────────────────────────────────────────────────────────
@@ -403,7 +405,7 @@ test('one /v3/clusters read serves the whole sweep, and a cluster\'s pods are re
 
   assert.match(api, /const clustersRead: \(key: string\) => Promise<Json> = sharedRead\(\(\) => devFetch\('\/v3\/clusters'\), 10_000\);/);
   assert.match(list, /await readClusters\(\)/);
-  assert.match(fnOf(api, 'export async function refreshWorkspaceApis('), /await readClusters\(\)/);
+  assert.match(fnOf(source('api-bootstrap.ts'), 'export async function refreshWorkspaceApis('), /await readClusters\(\)/);
   assert.match(source('ranchers.ts'), /readClusters\(\)\.then/);
   assert.doesNotMatch(source('ranchers.ts'), /devFetch\('\/v3\/clusters'/);
   // Only missingCluster, which a workspace page asks on its own, still reads it for itself.

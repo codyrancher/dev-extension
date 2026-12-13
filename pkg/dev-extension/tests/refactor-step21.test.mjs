@@ -830,7 +830,7 @@ test('the window\'s agents API is `__agents` alone: what the page installs and w
 test('one DEV_API: api.ts exports it, every page module reaches dev-api by it, and the two pure road modules agree with it', () => {
   const api = read('api.ts');
   const code = [
-    lineOf(api, 'const DEFAULT_CLUSTER ='),
+    lineOf(api, 'export const DEFAULT_CLUSTER ='),
     fnOf(api, 'export function clusterBase('),
     lineOf(api, 'const PROXIED_API ='),
     lineOf(api, 'export const DEV_SYSTEM_NAMESPACE ='),

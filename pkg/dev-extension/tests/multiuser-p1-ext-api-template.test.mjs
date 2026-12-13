@@ -42,13 +42,14 @@ function sliceOf(text, head, end = '\n}\n') {
 
 /** ensureTemplate as api.ts has it, over a fake Steve and the release pin's answers in `globalThis.p1t`. */
 async function pageModule() {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const file = path.join(dir, `template-${ Math.random() }.ts`);
 
   fs.writeFileSync(file, [
     'type Json = any;',
     'const T = () => (globalThis as any).p1t;',
     'const BASE = \'/k8s/clusters/local\';',
+    'const activeBase = () => BASE;',
     'const VERSION_LABEL = \'dev.rancher.io/version\';',
     `const OUR_VERSION = ${ JSON.stringify(RELEASE) };`,
     'const CHANNEL: string = (globalThis as any).p1t.channel;',
@@ -301,7 +302,7 @@ test('a refused write is noted and answers false, so the new source is still rol
 });
 
 test('ensureExternalServicesApi: the source, then the template, and a roll only when the template did not already roll it; the proof mode is one ext-api-install.mjs sets', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const ensureExt = sliceOf(api, 'export async function ensureExternalServicesApi(');
   const sourced = ensureExt.indexOf("const sourced = await ensureSourceConfigMap(base, namespace, EXT_API_NAME, objects.labels, { 'server.mjs': EXT_API_SERVER, version: OUR_VERSION });");
   const kept = ensureExt.indexOf('if (!await ensureTemplate(namespace, EXT_API_NAME, objects.deployment, base) && sourced) {\n    await rollDeployment(namespace, EXT_API_NAME, base);\n  }');

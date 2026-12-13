@@ -105,7 +105,7 @@ test('P6.4 client API & admin-hold: Phase 6 member and seen routes are allowed f
   assert.equal(heldForAdmin(`${ base }/members/${ UI_AGG_PROXY }/notify`, 'POST'), false);
   assert.equal(heldForAdmin(`${ base }/workspaces/${ UI_AGG_PROXY }/lte-issue-99/seen`, 'POST'), false);
 
-  const apiSrc = readPkg('api.ts');
+  const apiSrc = readPkg('api-members.ts');
 
   for (const fn of [
     'listMembers', 'searchMembers', 'notifyMembers', 'markWorkspaceSeen',

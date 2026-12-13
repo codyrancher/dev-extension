@@ -42,7 +42,7 @@ async function runEnsureDevRbac(served) {
     'const GLOBAL_SERVICE_ACCOUNT = \'dev-global-terminal\';',
     `const DEV_POD_SERVED = ${ served };`,
     'const ensure = async(type: string, namespace: string | null, name: string, body: any) => { (globalThis as any).p18ensured.push({ type, namespace, name, body }); };',
-    sliceOf(read('api.ts'), 'export async function ensureDevRbac('),
+    sliceOf(read('api-bootstrap.ts'), 'export async function ensureDevRbac('),
   ].join('\n'));
   globalThis.p18ensured = [];
   await (await import(`${ pathToFileURL(file).href }?${ Math.random() }`)).ensureDevRbac();
@@ -64,7 +64,7 @@ test('ensureDevRbac makes no binding: the shared terminal\'s account and Cluster
   assert.deepEqual((await runEnsureDevRbac(false)).map((e) => e.name), ['dev-system', 'claude-credentials', 'claude-credentials']);
 
   // Nothing else in the page binds the shared login or the terminal's role either.
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
 
   assert.doesNotMatch(api, /credentialsRoleBinding|creds-\$\{/);
   assert.doesNotMatch(api, /clusterrolebindings', null, GLOBAL_SERVICE_ACCOUNT/);
@@ -74,7 +74,7 @@ test('ensureDevRbac makes no binding: the shared terminal\'s account and Cluster
 
 /** dev-api's ClusterRole's rules, evaluated from api.ts as written. */
 function devApiRules() {
-  const ensure = sliceOf(read('api.ts'), 'export async function ensureWorkspaceApi(');
+  const ensure = sliceOf(read('api-bootstrap.ts'), 'export async function ensureWorkspaceApi(');
   const role = ensure.slice(
     ensure.indexOf("await ensureApiRules('rbac.authorization.k8s.io.clusterroles', API_NAME, {"),
     ensure.indexOf("await ensureApi('rbac.authorization.k8s.io.clusterrolebindings', null, API_NAME, {")

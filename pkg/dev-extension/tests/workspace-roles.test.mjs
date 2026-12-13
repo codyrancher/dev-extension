@@ -28,7 +28,7 @@ test('Create Workspace has a Role, defaulting to the name\'s, and makes the work
   assert.match(page, /impliedRole\(\) \{\n\s*return roleOf\(\{ name: this\.finalName \}\);/);
   assert.match(page, /label="Role"/);
   assert.match(page, /await createWorkspace\(this\.\$store, name, this\.app, .*, '', this\.chosenRole\);/);
-  const api = source('api.ts');
+  const api = source('api-workspaces.ts');
   const create = api.slice(api.indexOf('export async function createWorkspace('), api.indexOf('\n}\n', api.indexOf('export async function createWorkspace(')));
 
   assert.match(create, /title = '', role = ''\)/);

@@ -895,7 +895,7 @@ test('the page reads through the aggregator, falls back to dev-api\'s route only
 });
 
 test('the page\'s wiring: both reads through Rancher\'s proxy to the group, dev-api\'s route as the fallback, the poll floor the same, and window.__devCalls.reads()', () => {
-  const api = read('api.ts');
+  const api = read('api-workspaces.ts');
   const registrar = fnSlice(api, 'export function readRegistrarDoc(');
   const statuses = fnSlice(api, 'export function readWorkspaceStatusDoc(');
 
@@ -938,7 +938,7 @@ test('the page\'s wiring: both reads through Rancher\'s proxy to the group, dev-
     ...['pages', 'components'].flatMap((dir) => fs.readdirSync(path.join(here, '..', dir), { recursive: true }).filter((f) => /\.(vue|ts)$/.test(f)).map((f) => `${ dir }/${ f }`)),
   ];
 
-  assert.deepEqual(pageFiles.filter((f) => /PROXIED_API \}\/registrar|DEV_API \}\/registrar|\/proxy\/registrar|devApi\('\/registrar'|devApi\('\/workspaces\/status'/.test(read(f))), ['api.ts']);
+  assert.deepEqual(pageFiles.filter((f) => /PROXIED_API \}\/registrar|DEV_API \}\/registrar|\/proxy\/registrar|devApi\('\/registrar'|devApi\('\/workspaces\/status'/.test(read(f))), ['api-workspaces.ts']);
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────
@@ -962,7 +962,7 @@ test('the RBAC: the process may mint its own token; reading is bound to no one (
   assert.ok(!all.some((o) => o.roleRef?.name === UI_AGG_READERS), 'bound to no one of its own');
   assert.doesNotMatch(JSON.stringify(objects.readersRole), /watch|delete|create|"\*"/);
   // Installed with the other roles, kept current as they are, before the Deployment.
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const install = fnSlice(api, 'export async function ensureUiAggregatorApi(');
 
   assert.match(install, /await ensureVersioned\('rbac\.authorization\.k8s\.io\.clusterroles', null, UI_AGG_READERS, objects\.readersRole, 'rules', base\);/);

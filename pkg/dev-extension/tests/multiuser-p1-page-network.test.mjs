@@ -46,7 +46,7 @@ test('no page module offers a node port: the only nodePort left in the page is t
 });
 
 test('dev-api\'s ClusterRole: NetworkPolicies, to read, write and delete again, and nothing more of networking.k8s.io', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const rules = api.match(/apiGroups: \['networking\.k8s\.io'\][^}]*/g) || [];
 
   assert.deepEqual(rules.map((r) => r.trim()), ["apiGroups: ['networking.k8s.io'], resources: ['networkpolicies'], verbs: ['get', 'list', 'create', 'update', 'patch', 'delete']"]);

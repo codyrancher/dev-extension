@@ -1221,7 +1221,7 @@ test('the install: a ServiceAccount, the RBAC it uses and no more, a Deployment 
 });
 
 test('api.ts installs external-services-api before dev-api, through the one source helper, and lets dev-api mint its own token only', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const ensureDev = api.slice(api.indexOf('export async function ensureWorkspaceApi('), api.indexOf('\n}\n', api.indexOf('export async function ensureWorkspaceApi(')));
   const ensureExt = api.slice(api.indexOf('export async function ensureExternalServicesApi('), api.indexOf('\n}\n', api.indexOf('export async function ensureExternalServicesApi(')));
   const helper = api.slice(api.indexOf('async function ensureSourceConfigMap('), api.indexOf('\n}\n', api.indexOf('async function ensureSourceConfigMap(')));

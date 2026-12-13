@@ -25,7 +25,7 @@ const RBAC = '/apis/rbac.authorization.k8s.io/v1';
 
 /** dev-api's ClusterRole's rules, evaluated from api.ts as written. */
 function devApiRules() {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const ensure = api.slice(api.indexOf('export async function ensureWorkspaceApi('));
   const role = ensure.slice(
     ensure.indexOf("await ensureApiRules('rbac.authorization.k8s.io.clusterroles', API_NAME, {"),

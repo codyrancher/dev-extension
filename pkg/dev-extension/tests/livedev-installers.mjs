@@ -54,6 +54,7 @@ export function installersOf({ api, ensure, apps }) {
     'const CHANNEL = \'stable\';',
     'const DEFAULT_CLUSTER = \'local\';',
     'let BASE = \'/k8s/clusters/local\';',
+    'function activeBase() { return BASE; }',
     'const AGENT_BASE = \'/k8s/clusters/local\';',
     `const OUR_VERSION = '${ OURS }';`,
     'const VERSION_LABEL = \'dev.rancher.io/version\';',

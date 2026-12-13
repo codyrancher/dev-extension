@@ -1331,7 +1331,7 @@ test('the RBAC: get on streams/proxy, bound to no one (aggregated into edit and 
   assert.deepEqual(objects.clusterRole.rules.map((r) => r.verbs.join()), ['get,patch', 'impersonate', 'impersonate']);
   assert.deepEqual(objects.role.rules.map((r) => r.resources.join()), ['secrets', 'secrets', 'serviceaccounts/token']);
   // Installed after C4b's role and before the Deployment, kept current like the others.
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const install = fnOf(api, 'export async function ensureUiAggregatorApi(');
   const at = (text) => install.indexOf(text);
 

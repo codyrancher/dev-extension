@@ -230,7 +230,7 @@ test('the browser: at most once per half hour, whatever the last answer was', ()
 
 test('the page no longer does this on a refresh', () => {
   const sidebar = fs.readFileSync(path.join(here, '..', 'components', 'DevSidebar.vue'), 'utf8');
-  const api = fs.readFileSync(path.join(here, '..', 'api.ts'), 'utf8');
+  const api = fs.readFileSync(path.join(here, '..', 'api-workspaces.ts'), 'utf8');
 
   assert.doesNotMatch(sidebar, /pruneWorkspaceTrees|tagWorkspaceArtifacts|pruneModuleTemplates/);
   assert.doesNotMatch(api, /pruneWorkspaceTrees/);
@@ -238,7 +238,7 @@ test('the page no longer does this on a refresh', () => {
 
 test('the wiring: dev-api really sweeps, and a page really waits and really listens', () => {
   const server = fs.readFileSync(path.join(here, '..', 'dev-api', 'server.mjs'), 'utf8');
-  const api = fs.readFileSync(path.join(here, '..', 'api.ts'), 'utf8');
+  const api = fs.readFileSync(path.join(here, '..', 'api-workspaces.ts'), 'utf8');
   const fallback = api.slice(api.indexOf('export async function runHousekeepingFallback'));
 
   // Advertising housekeeping with nothing sweeping would leave the work to nobody.
@@ -250,7 +250,7 @@ test('the wiring: dev-api really sweeps, and a page really waits and really list
 });
 
 test('the wiring: a workspace on another cluster is still tagged, and only such a one', () => {
-  const api = fs.readFileSync(path.join(here, '..', 'api.ts'), 'utf8');
+  const api = fs.readFileSync(path.join(here, '..', 'api-workspaces.ts'), 'utf8');
   const fallback = api.slice(api.indexOf('export async function runHousekeepingFallback'));
 
   assert.match(fallback.slice(0, fallback.indexOf('note(')), /tagWorkspaceArtifacts\(workspaces\.filter\(\(w\) => \(w\.cluster \|\| DEFAULT_CLUSTER\) !== DEFAULT_CLUSTER\)\)/);

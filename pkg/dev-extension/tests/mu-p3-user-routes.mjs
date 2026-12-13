@@ -291,7 +291,7 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /housekeeping', now: 'a', where: 'install', decision: 'admin',
-    from: ['api.ts:runHousekeepingFallback'],
+    from: ['api-workspaces.ts:runHousekeepingFallback'],
   },
   {
     call: 'GET /jira/rest/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
@@ -299,7 +299,7 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /live', now: 'a', where: 'every page: load; Live dev; the sidebar, Workspaces and a workspace; the bell; Settings and setup', decision: 'admin',
-    from: ['api.ts:probeDevApiHealth', 'components/LiveMenu.vue:workspaceTo (hub)', 'components/LiveTourRow.vue:row (hub)', 'components/WorkspaceTools.vue:idleStage (hub)', 'inbox.ts:follow (hub)', 'live-feed.ts:followAsLiveTab (hub)', 'live-feed.ts:followSlot (hub)', 'release-notice.ts:look', 'release-updates.ts:watchUpdates (hub)'],
+    from: ['api-bootstrap.ts:probeDevApiHealth', 'components/LiveMenu.vue:workspaceTo (hub)', 'components/LiveTourRow.vue:row (hub)', 'components/WorkspaceTools.vue:idleStage (hub)', 'inbox.ts:follow (hub)', 'live-feed.ts:followAsLiveTab (hub)', 'live-feed.ts:followSlot (hub)', 'release-notice.ts:look', 'release-updates.ts:watchUpdates (hub)'],
   },
   {
     call: 'GET /me', now: 'p:me', where: 'every page: load', decision: 'own',
@@ -527,7 +527,7 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /registrar', now: 'p', where: 'the sidebar, Workspaces and a workspace; every page: the event socket; My Work, Next up and a workspace\'s PR tabs', decision: 'own',
-    from: ['api.ts:readRegistrarDoc', 'components/DevSidebar.vue:mounted (hub)', 'events.ts:AGGREGATED_READS (hub)', 'home/home-data.ts:workspacesSource (hub)', 'pages/WorkspaceDetail.vue:mounted (hub)', 'pages/WorkspacesPage.vue:mounted (hub)'],
+    from: ['api-workspaces.ts:readRegistrarDoc', 'components/DevSidebar.vue:mounted (hub)', 'events.ts:AGGREGATED_READS (hub)', 'home/home-data.ts:workspacesSource (hub)', 'pages/WorkspaceDetail.vue:mounted (hub)', 'pages/WorkspacesPage.vue:mounted (hub)'],
   },
   {
     call: 'GET /releases', now: 'p', where: 'Releases', decision: 'own',
@@ -643,7 +643,7 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /system/health', now: 'a', where: 'drawer and conversations; every page: load; Settings and setup', decision: 'admin',
-    from: ['agent-signin.ts:signinHealthRead', 'api.ts:probeDevApiHealth', 'setup-status.ts:watchHealth (hub)'],
+    from: ['agent-signin.ts:signinHealthRead', 'api-bootstrap.ts:probeDevApiHealth', 'setup-status.ts:watchHealth (hub)'],
   },
   {
     call: 'GET /system/stats', now: 'p', where: 'the footer\'s usage', decision: 'own',
@@ -780,72 +780,72 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /workspaces/status', now: 'p', where: 'the sidebar, Workspaces and a workspace; every page: the event socket', decision: 'own',
-    from: ['api.ts:readWorkspaceStatusDoc', 'components/WorkspaceRail.vue:mounted (hub)', 'events.ts:AGGREGATED_READS (hub)', 'workspace-status.ts:serverStatuses (hub)'],
+    from: ['api-workspaces.ts:readWorkspaceStatusDoc', 'components/WorkspaceRail.vue:mounted (hub)', 'events.ts:AGGREGATED_READS (hub)', 'workspace-status.ts:serverStatuses (hub)'],
   },
   // Phase 5: Access gate & Settings -> People (P5.3, P5.4).
   {
     call: 'GET /access/check', now: 'p:gate', where: 'every page: Access gate', decision: 'own',
-    from: ['api.ts:checkAccess'],
+    from: ['api-members.ts:checkAccess'],
   },
   {
     call: 'GET /people', now: 'a', where: 'Settings -> People', decision: 'admin',
-    from: ['api.ts:listPeople'],
+    from: ['api-members.ts:listPeople'],
   },
   {
     call: 'POST /people', now: 'a', where: 'Settings -> People', decision: 'admin',
-    from: ['api.ts:givePersonAccess'],
+    from: ['api-members.ts:givePersonAccess'],
   },
   {
     call: 'DELETE /people/{x}', now: 'a', where: 'Settings -> People', decision: 'admin',
-    from: ['api.ts:removePersonAccess'],
+    from: ['api-members.ts:removePersonAccess'],
   },
   {
     call: 'DELETE /people/{x}/data', now: 'a', where: 'Settings -> People', decision: 'admin',
-    from: ['api.ts:removePersonData'],
+    from: ['api-members.ts:removePersonData'],
   },
   {
     call: 'DELETE /people/{x}/old-copies/{x}', now: 'a', where: 'Settings -> People', decision: 'admin',
-    from: ['api.ts:removeOldCopy'],
+    from: ['api-members.ts:removeOldCopy'],
   },
   {
     call: 'POST /people/{x}/restore', now: 'a', where: 'Settings -> People', decision: 'admin',
-    from: ['api.ts:restorePersonAccess'],
+    from: ['api-members.ts:restorePersonAccess'],
   },
   {
     call: 'POST /people/{x}/stop-agent', now: 'a', where: 'Settings -> People', decision: 'admin',
-    from: ['api.ts:stopPersonAgent'],
+    from: ['api-members.ts:stopPersonAgent'],
   },
   {
     call: 'DELETE /people/group', now: 'a', where: 'Settings -> People', decision: 'admin',
-    from: ['api.ts:clearAccessGroup'],
+    from: ['api-members.ts:clearAccessGroup'],
   },
   {
     call: 'PUT /people/group', now: 'a', where: 'Settings -> People', decision: 'admin',
-    from: ['api.ts:setAccessGroup'],
+    from: ['api-members.ts:setAccessGroup'],
   },
   {
     call: 'GET /people/groups', now: 'a', where: 'Settings -> People', decision: 'admin',
-    from: ['api.ts:searchRancherGroups'],
+    from: ['api-members.ts:searchRancherGroups'],
   },
   {
     call: 'GET /people/search', now: 'a', where: 'Settings -> People', decision: 'admin',
-    from: ['api.ts:searchRancherUsers'],
+    from: ['api-members.ts:searchRancherUsers'],
   },
   {
     call: 'GET /members', now: 'p:me', where: 'Members sheet', decision: 'own',
-    from: ['api.ts:listMembers'],
+    from: ['api-members.ts:listMembers'],
   },
   {
     call: 'GET /members/search', now: 'p:me', where: 'Members sheet', decision: 'own',
-    from: ['api.ts:searchMembers'],
+    from: ['api-members.ts:searchMembers'],
   },
   {
     call: 'POST /members/notify', now: 'p:me', where: 'Members sheet', decision: 'own',
-    from: ['api.ts:notifyMembers'],
+    from: ['api-members.ts:notifyMembers'],
   },
   {
     call: 'POST /workspaces/{x}/seen', now: 'p:me', where: 'Workspaces Shared with me', decision: 'own',
-    from: ['api.ts:markWorkspaceSeen'],
+    from: ['api-members.ts:markWorkspaceSeen'],
   },
   // Live hooks phase 4: private hooks API open to all Workbench users (`p:me`), plus admin cluster/per-person controls (`a`).
   {
@@ -854,51 +854,51 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /hooks/stock/{x}', now: 'p:me', where: 'New hook modal (stock copy)', decision: 'own',
-    from: ['api.ts:getHookStockSource'],
+    from: ['api-hooks.ts:getHookStockSource'],
   },
   {
     call: 'GET /me/hooks', now: 'p:me', where: 'every page: DevShell (Live Hooks)', decision: 'own',
-    from: ['api.ts:listMyHooks', 'hooks/loader.ts:startHooksLoader (hub)'],
+    from: ['api-hooks.ts:listMyHooks', 'hooks/loader.ts:startHooksLoader (hub)'],
   },
   {
     call: 'GET /me/hooks/context', now: 'p:me', where: 'Hooks manager and editor (Chat blocks context budget)', decision: 'own',
-    from: ['api.ts:getMyHooksContext'],
+    from: ['api-hooks.ts:getMyHooksContext'],
   },
   {
     call: 'GET /me/hooks/status', now: 'p:me', where: 'Hooks menu', decision: 'own',
-    from: ['api.ts:getMyHooksStatus'],
+    from: ['api-hooks.ts:getMyHooksStatus'],
   },
   {
     call: 'POST /me/hooks/workspace', now: 'p:me', where: 'Hooks menu', decision: 'own',
-    from: ['api.ts:openMyHooksWorkspace'],
+    from: ['api-hooks.ts:openMyHooksWorkspace'],
   },
   {
     call: 'GET /me/hooks/{x}', now: 'p:me', where: 'Hooks menu', decision: 'own',
-    from: ['api.ts:getMyHook'],
+    from: ['api-hooks.ts:getMyHook'],
   },
   {
     call: 'PUT /me/hooks/{x}', now: 'p:me', where: 'Hooks menu', decision: 'own',
-    from: ['api.ts:putMyHook'],
+    from: ['api-hooks.ts:putMyHook'],
   },
   {
     call: 'DELETE /me/hooks/{x}', now: 'p:me', where: 'Hooks menu', decision: 'own',
-    from: ['api.ts:deleteMyHook'],
+    from: ['api-hooks.ts:deleteMyHook'],
   },
   {
     call: 'POST /me/hooks/{x}/disable', now: 'p:me', where: 'Hooks manager and editor', decision: 'own',
-    from: ['api.ts:setMyHookEnabled'],
+    from: ['api-hooks.ts:setMyHookEnabled'],
   },
   {
     call: 'POST /me/hooks/{x}/enable', now: 'p:me', where: 'Hooks manager and editor', decision: 'own',
-    from: ['api.ts:setMyHookEnabled'],
+    from: ['api-hooks.ts:setMyHookEnabled'],
   },
   {
     call: 'GET /me/hooks/{x}/versions', now: 'p:me', where: 'Hooks menu', decision: 'own',
-    from: ['api.ts:getMyHookVersions'],
+    from: ['api-hooks.ts:getMyHookVersions'],
   },
   {
     call: 'POST /me/hooks/{x}/restore', now: 'p:me', where: 'Hooks menu', decision: 'own',
-    from: ['api.ts:restoreMyHookVersion'],
+    from: ['api-hooks.ts:restoreMyHookVersion'],
   },
   {
     call: 'POST /me/hooks/{x}/revert', now: 'p:me', where: 'Hooks editor', decision: 'own',
@@ -910,7 +910,7 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'POST /me/hooks/{x}/status', now: 'p:me', where: 'every page: DevShell (Live Hooks)', decision: 'own',
-    from: ['api.ts:reportMyHookStatus'],
+    from: ['api-hooks.ts:reportMyHookStatus'],
   },
   {
     call: 'POST /me/hooks/{x}/storage', now: 'p:me', where: 'Hooks KV storage', decision: 'own',
@@ -918,23 +918,23 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'PATCH /settings', now: 'a', where: 'Hooks menu, Settings → Hooks', decision: 'admin',
-    from: ['api.ts:setClusterHooksEnabled'],
+    from: ['api-hooks.ts:setClusterHooksEnabled'],
   },
   {
     call: 'GET /people/hooks-summary', now: 'a', where: 'Settings → Hooks', decision: 'admin',
-    from: ['api.ts:getHooksSummary'],
+    from: ['api-hooks.ts:getHooksSummary'],
   },
   {
     call: 'GET /people/{x}/hooks', now: 'a', where: 'Settings → People person sheet', decision: 'admin',
-    from: ['api.ts:getPersonHooks'],
+    from: ['api-hooks.ts:getPersonHooks'],
   },
   {
     call: 'POST /people/{x}/hooks/disable', now: 'a', where: 'Settings → People person sheet (disable/enable all)', decision: 'admin',
-    from: ['api.ts:adminSetPersonAllHooksEnabled'],
+    from: ['api-hooks.ts:adminSetPersonAllHooksEnabled'],
   },
   {
     call: 'POST /people/{x}/hooks/{x}/disable', now: 'a', where: 'Settings → People person sheet (disable/enable one)', decision: 'admin',
-    from: ['api.ts:adminSetPersonHookEnabled'],
+    from: ['api-hooks.ts:adminSetPersonHookEnabled'],
   },
 ];
 
@@ -987,8 +987,8 @@ export const MU_P3_HELD_AT_REQUEST = [
   'workspace-status.ts:serverStatuses',
   'workspace-status.ts:writeStage',
   // The registrar and the workspaces' statuses, read for the sidebar, the workspace pages and AgentEdit.
-  'api.ts:readRegistrarDoc',
-  'api.ts:readWorkspaceStatusDoc',
+  'api-workspaces.ts:readRegistrarDoc',
+  'api-workspaces.ts:readWorkspaceStatusDoc',
   // Settings' save of the cluster's defaults: Settings draws in the window too.
   'launch-defaults.ts:saveAgentDefaults',
   // The connect sheet's save, its cluster check and its browser and VPN sign-in: the sheet opens only on an ask, no drawer
@@ -1037,20 +1037,20 @@ export const MU_P3_ADMIN_SURFACES = [
   'tools.ts:adminStopUserTool',
   // P4.8: FileExplorer.vue checks `this.install.admin === false` before calling GET /system/fs.
   'components/FileExplorer.vue:read',
-  // P5.3: People & access helpers in api.ts are only called from Settings -> People (rendered only for administrators).
-  'api.ts:listPeople', 'api.ts:searchRancherUsers', 'api.ts:searchRancherGroups', 'api.ts:givePersonAccess',
-  'api.ts:removePersonAccess', 'api.ts:restorePersonAccess', 'api.ts:stopPersonAgent', 'api.ts:removePersonData',
-  'api.ts:removeOldCopy', 'api.ts:setAccessGroup', 'api.ts:clearAccessGroup',
+  // P5.3: People & access helpers in api-members.ts are only called from Settings -> People (rendered only for administrators).
+  'api-members.ts:listPeople', 'api-members.ts:searchRancherUsers', 'api-members.ts:searchRancherGroups', 'api-members.ts:givePersonAccess',
+  'api-members.ts:removePersonAccess', 'api-members.ts:restorePersonAccess', 'api-members.ts:stopPersonAgent', 'api-members.ts:removePersonData',
+  'api-members.ts:removeOldCopy', 'api-members.ts:setAccessGroup', 'api-members.ts:clearAccessGroup',
   // Live hooks phase 4: admin cluster/per-person hook controls are only called from admin-only Settings sections / H7.
-  'api.ts:setClusterHooksEnabled', 'api.ts:getHooksSummary', 'api.ts:getPersonHooks',
-  'api.ts:adminSetPersonHookEnabled', 'api.ts:adminSetPersonAllHooksEnabled',
+  'api-hooks.ts:setClusterHooksEnabled', 'api-hooks.ts:getHooksSummary', 'api-hooks.ts:getPersonHooks',
+  'api-hooks.ts:adminSetPersonHookEnabled', 'api-hooks.ts:adminSetPersonAllHooksEnabled',
   ...MU_P3_HELD_AT_REQUEST,
 ];
 
 /** What the scan finds that is not a call to dev-api: a mount path, a CLI's own command, text to replace. */
 export const MU_P3_NOT_CALLS = [
   // WORKSPACES_MOUNT and WORKSPACES_ROOT, '/workspaces' on a pod's disk, and the trees under it.
-  'agent.ts:deploymentSpec', 'api.ts:ensureWorkspaceApi', 'config/constants.ts:workspaceRoot', 'lte.ts:treeVolumes', 'workspace-provision.mjs:workspaceTree', 'workspace-tools.ts:startBuilder',
+  'agent.ts:deploymentSpec', 'api-bootstrap.ts:ensureWorkspaceApi', 'config/constants.ts:workspaceRoot', 'lte.ts:treeVolumes', 'workspace-provision.mjs:workspaceTree', 'workspace-tools.ts:startBuilder',
   // Claude Code's own /skills command, in the command menu's list.
   'agent-clis.mjs:AGY_COMMANDS',
   // The images' old address, turned back into Strata's own path in a note's HTML; nothing loads it.

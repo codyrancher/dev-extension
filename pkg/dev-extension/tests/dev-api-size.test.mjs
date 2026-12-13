@@ -87,7 +87,7 @@ test('the server does not look for itself, which would find the loader\'s copy a
 });
 
 test('the page writes the loader and the payload together, under the names the loader reads', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const files = read('workspace-api.ts');
 
   assert.match(api, /const data = \{ \.\.\.WORKSPACE_API_FILES, 'seed\.json\.gz\.b64': await gzipBase64\(JSON\.stringify\(AGENT_SEED\)\), version: OUR_VERSION \};/);
@@ -97,7 +97,7 @@ test('the page writes the loader and the payload together, under the names the l
 });
 
 test('a page whose write of the source fails does not roll dev-api onto the old one', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   // Since step B1 the write is one helper for every service the page installs (dev-api's and
   // external-services-api's), which answers whether the PUT landed; each caller rolls only on that.
   const helper = api.slice(api.indexOf('async function ensureSourceConfigMap('), api.indexOf('\n}\n', api.indexOf('async function ensureSourceConfigMap(')));

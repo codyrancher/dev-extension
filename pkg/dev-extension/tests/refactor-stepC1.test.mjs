@@ -757,7 +757,7 @@ test('what the page owns of each object ignores what the apiserver defaults and 
 });
 
 test('the page installs in order: its source (rolled only on a write that landed), the cheap read, rights, the Deployment, the Service, and the APIService only once a Ready pod of this release serves it', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const fn = (name) => api.slice(api.indexOf(name), api.indexOf('\n}\n', api.indexOf(name)));
   const ensureDev = fn('export async function ensureWorkspaceApi(');
   const install = fn('export async function ensureUiAggregatorApi(');
@@ -819,7 +819,7 @@ test('the page asks whoami through Rancher\'s proxy to the apiserver, not dev-ap
   // Since P2 the setup modules that read and remove it by name (install-setup.ts, install-remove.ts, install-state.ts's row
   // link); the setup card names it through install-objects.mjs, generated from the aggregator's own objects. And the one
   // that asks the cluster which of its two groups it uses (install-names.ts).
-  assert.deepEqual(naming.sort(), ['api.ts', 'apps.ts', 'install-names.ts', 'install-readiness.ts', 'install-remove.ts', 'install-setup.ts', 'install-state.ts', 'ranchers.ts', 'ui-aggregator.ts']);
+  assert.deepEqual(naming.sort(), ['api-bootstrap.ts', 'api.ts', 'apps.ts', 'install-names.ts', 'install-readiness.ts', 'install-remove.ts', 'install-setup.ts', 'install-state.ts', 'ranchers.ts', 'ui-aggregator.ts']);
   assert.deepEqual(calling, []);
 });
 

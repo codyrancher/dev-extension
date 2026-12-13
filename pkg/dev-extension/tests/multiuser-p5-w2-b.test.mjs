@@ -167,7 +167,7 @@ test('Workspaces Mine/All, admin-with-reason, S32, Setup consent & Remove table 
 });
 
 test('N=54 Blocker 1: ensureUiAggregatorApi wires P5.1 access objects (workbench-user, RoleTemplates, S28/S29 policies, workbench-admission)', async() => {
-  const api = read('api.ts');
+  const api = `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`;
   const fn = api.slice(api.indexOf('export async function ensureUiAggregatorApi('), api.indexOf('\n}\n', api.indexOf('export async function ensureUiAggregatorApi(')));
 
   assert.match(fn, /objects\.installAccess\(\)/, 'ensureUiAggregatorApi invokes installAccess()');
@@ -235,7 +235,7 @@ test('N=54 Blocker 1: ensureUiAggregatorApi wires P5.1 access objects (workbench
 });
 
 test('N=54 Blocker 2: dev-api ClusterRole includes Phase 5 RBAC rules and ensureRules updates existing roles when rules differ', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const ensure = api.slice(api.indexOf('export async function ensureWorkspaceApi('));
   const role = ensure.slice(
     ensure.indexOf("await ensureApiRules('rbac.authorization.k8s.io.clusterroles', API_NAME, {"),
@@ -294,7 +294,7 @@ test('N=56 Blocker 1: S28/S29 policies match admission-config.mjs CEL and ensure
   assert.equal(workbenchNamespacesPolicy.spec.validations[0].expression, aS29.spec.validations[0].expression, 'S29 CEL expression matches admission-config.mjs');
 
   // Even when APIService is already stamped with OUR_VERSION, stale S28 policy is updated via PUT.
-  const api = read('api.ts');
+  const api = `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`;
   const file = variantFile('p5-w2-b-s28-update', { api, ensure: read('ensure.ts'), apps: read('apps.ts') });
   const s28Path = `${ K }/v1/admissionregistration.k8s.io.validatingadmissionpolicies/${ WORKBENCH_ROLES_POLICY }`;
   const apiSvcPath = `${ K }/v1/apiregistration.k8s.io.apiservices/${ UI_AGG_APISERVICE }`;

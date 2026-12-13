@@ -1022,7 +1022,7 @@ test('PUT /workspaces/stages and the stage store\'s watch are gone; stage.change
 // ── RBAC ───────────────────────────────────────────────────────────────────────────────────────
 
 test('dev-api\'s ClusterRole may watch exactly what it watches', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const at = api.indexOf("await ensureApiRules('rbac.authorization.k8s.io.clusterroles', API_NAME, {");
   const role = api.slice(at, api.indexOf('\n  });\n', at));
   const rules = [...role.matchAll(/apiGroups: \[([^\]]*)\],(?: resourceNames: \[[^\]]*\],)? resources: \[([^\]]*)\], verbs: \[([^\]]*)\]/g)].map((m) => ({

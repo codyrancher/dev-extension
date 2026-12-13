@@ -124,7 +124,7 @@ test('checking: a page that is not an administrator\'s is held until dev-api say
  * read, in order.
  */
 async function probeWith(answers) {
-  const api = read('api.ts');
+  const api = `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`;
   const slice = (head, end = '\n}\n') => api.slice(api.indexOf(head), api.indexOf(end, api.indexOf(head)) + end.length);
   const T = { marks: [], reads: [], answers };
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mu-p2-no-access-')), 'probe.ts');

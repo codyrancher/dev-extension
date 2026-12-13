@@ -98,13 +98,14 @@ const deleted = (T) => T.writes.filter((w) => w.startsWith('DELETE ')).map((w) =
 
 /** rollDeployment and rollOntoSource as api.ts has them, over `globalThis.rf`. */
 async function rolls() {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const file = path.join(dir, `roll-${ Math.random() }.ts`);
 
   fs.writeFileSync(file, [
     'type Json = any;',
     'const T = () => (globalThis as any).rf;',
     `const BASE = ${ JSON.stringify(K) };`,
+    'const activeBase = () => BASE;',
     'const CHANNEL: string = \'release\';',
     'const OUR_VERSION = \'0.3.900\';',
     'const DEFAULT_CLUSTER = \'local\';',

@@ -324,11 +324,11 @@ test('the read: dev-api\'s answer when it has the route; on 404 (or a workspace 
   assert.match(fn, /startRouteMissingUntil = Date\.now\(\) \+ 10 \* 60_000;/);
   assert.match(fn, /return null;\n\s+\}\n\s+throw e;/);
   // The pieces are read as the person, through Rancher: the newest pod, its events, and 3 log lines once it restarted.
-  const api = read('api.ts');
+  const api = read('api-workspaces.ts');
   const pieces = api.slice(api.indexOf('export async function workspaceStartPieces('), api.indexOf('\n}\n', api.indexOf('export async function workspaceStartPieces(')));
 
-  assert.match(pieces, /devFetch\(`\$\{ BASE \}\/v1\/pods\/\$\{ namespace \}`/);
-  assert.match(pieces, /devFetch\(`\$\{ BASE \}\/api\/v1\/namespaces\/\$\{ namespace \}\/events\?fieldSelector=/);
+  assert.match(pieces, /devFetch\(`\$\{ activeBase\(\) \}\/v1\/pods\/\$\{ namespace \}`/);
+  assert.match(pieces, /devFetch\(`\$\{ activeBase\(\) \}\/api\/v1\/namespaces\/\$\{ namespace \}\/events\?fieldSelector=/);
   assert.match(pieces, /podLogTail\(namespace, podName, WORKSPACE_CONTAINER, 3\)/);
 });
 

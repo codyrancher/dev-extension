@@ -605,7 +605,7 @@ test('the wiring: Installation and App events and the lease ask for the check; t
   assert.match(server, /async bundle\(record\) \{\n\s+await wsRenderBundle\(record\.name, \{ why: 'setup', force: true \}\);\n\s+\},/);
   assert.doesNotMatch(server, /if \(held\) \{\n\s+return;\n\s+\}\n\s+const app = await k8s\(`\$\{ APPS \}/, 'a render no longer stops at a Bundle that exists');
   assert.equal((server.match(/wsRenderBundle\(/g) || []).length, 3, 'defined, the setup\'s and the check\'s');
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
 
   assert.match(api, /apiGroups: \['appsplus\.io'\], resources: \['apps'\], verbs: \['get', 'list', 'watch'\]/);
   assert.match(api, /apiGroups: \['fleet\.cattle\.io'\], resources: \['clusters'\], verbs: \['get', 'list'\]/);

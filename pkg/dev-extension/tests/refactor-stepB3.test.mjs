@@ -1185,7 +1185,7 @@ test('the install: a ClusterRole of its own to read an Installation, bound to th
 
   assert.ok(!env.some((e) => /TOKEN|CALLERS/.test(e.name)), 'nothing in the Deployment changed for it: the allowlist is code');
 
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const ensureExt = api.slice(api.indexOf('export async function ensureExternalServicesApi('), api.indexOf('\n}\n', api.indexOf('export async function ensureExternalServicesApi(')));
   const order = ["ensure('rbac.authorization.k8s.io.rolebindings'", 'EXT_API_INSTALLATIONS, objects.installationsRole', 'EXT_API_INSTALLATIONS, objects.installationsBinding', "ensure('apps.deployments'"].map((s) => ensureExt.indexOf(s));
 

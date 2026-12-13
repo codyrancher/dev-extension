@@ -20,7 +20,7 @@ const [major, minor, patch] = OURS.split('.').map(Number);
 const EARLIER = `${ major }.${ minor }.${ patch - 1 }`;
 const LATER = `${ major }.${ minor }.${ patch + 1 }`;
 const SOURCE = `${ K }/v1/configmaps/dev-agents/dev-agent`;
-const installers = variantFile('mu-p2-n25-agent-seed', { api: read('api.ts'), ensure: read('ensure.ts'), apps: read('apps.ts') });
+const installers = variantFile('mu-p2-n25-agent-seed', { api: `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`, ensure: read('ensure.ts'), apps: read('apps.ts') });
 let runs = 0;
 
 /**
@@ -59,7 +59,7 @@ test('N=25: an update writes the agent\'s seed before the services\' sources; it
   assert.ok(at('await whenServicesInstalled(AGENT_AFTER_SERVICES_MS);') > at('await ensureAgentSource()'), 'before the wait for the services');
   // The services installer (api.ts) runs beside this from the same check: the seed's three requests land before the
   // dozens ahead of dev-api's source, so a tab that lived to write dev-api's had written the seed (N=25 wrote all three).
-  assert.ok(read('api.ts').indexOf('resolveClusterChecked(true);') < read('api.ts').indexOf('await ensureWorkspaceApi().then('));
+  assert.ok(read('api-bootstrap.ts').indexOf('resolveClusterChecked(true);') < read('api-bootstrap.ts').indexOf('await ensureWorkspaceApi().then('));
 
   const source = body(read('agent.ts'), 'export function ensureAgentSource(', '\n}\n');
 

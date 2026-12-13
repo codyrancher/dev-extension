@@ -88,7 +88,7 @@ test('dev-api serves /registrar from memory and pushes it on change; the read is
 });
 
 test('pages take the pushed rows instead of reading the list back, and nothing derives it live', () => {
-  const api = source('api.ts');
+  const api = source('api-workspaces.ts');
   const sidebar = source('components/DevSidebar.vue');
   const detail = source('pages/WorkspaceDetail.vue');
 
@@ -101,7 +101,7 @@ test('pages take the pushed rows instead of reading the list back, and nothing d
 // ── A refresh that lands in a roll is not "dev-api is not answering" (2026-11-14) ───────────
 
 test('one failed read is asked again before it counts, and the warning waits for a silence longer than a roll', () => {
-  const api = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'api.ts'), 'utf8');
+  const api = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'api-workspaces.ts'), 'utf8');
   const fn = (name) => {
     const at = api.indexOf(`function ${ name }(`);
 

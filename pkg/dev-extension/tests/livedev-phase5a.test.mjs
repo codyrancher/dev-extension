@@ -117,7 +117,7 @@ test('GET / answers { api: "ok", release } from the release read at start; its s
   assert.ok(server.indexOf('const releaseCopyState = (() => {') < server.indexOf('const routes = ['), 'known before the first request');
   // Who reads GET / today: the Deployment's readiness probe, which looks at the status alone, so the field changes
   // nothing for it. Nothing in the page, the services or the seed reads the body.
-  assert.match(read('api.ts'), /readinessProbe: \{ httpGet: \{ path: '\/', port: API_PORT \}, periodSeconds: 10 \}/);
+  assert.match(read('api-bootstrap.ts'), /readinessProbe: \{ httpGet: \{ path: '\/', port: API_PORT \}, periodSeconds: 10 \}/);
   for (const file of pageFiles()) {
     assert.doesNotMatch(read(file), /\.api === 'ok'|api: 'ok'/, `${ file } reads no GET / body`);
   }
@@ -424,7 +424,7 @@ test('who copies what, and when: its own release by every process, the other two
   assert.match(server, /setTimeout\(\(\) => releaseCopyTick\(\)\.catch\([^\n]*\), 5_000\);\n\s+setTimeout\(\(\) => releaseCopyTick\(\)\.catch\([^\n]*\), 90_000\);\n\s+setInterval\(\(\) => releaseCopyTick\(\)\.catch\([^\n]*\), RELEASE_COPY_EVERY_MS\);/);
   assert.equal(RELEASE_COPY_EVERY_MS, 600_000);
   // dev-api already reads every ConfigMap (its ClusterRole's configmaps rule), so nothing new is granted for this.
-  assert.match(read('api.ts'), /apiGroups: \[''\], resources: \['configmaps'\], verbs: \['get', 'list', 'watch', 'create', 'update', 'patch', 'delete'\]/);
+  assert.match(read('api-bootstrap.ts'), /apiGroups: \[''\], resources: \['configmaps'\], verbs: \['get', 'list', 'watch', 'create', 'update', 'patch', 'delete'\]/);
   // The workspaces mount is writable already (reconcileApiMounts), and housekeeping never takes a dotted directory.
   assert.match(read('dev-api/housekeeping.mjs'), /!e\.name\.startsWith\('\.'\)/);
 });
@@ -487,10 +487,10 @@ const DRIVERS = {
 };
 const ORDERED = [
   // Multi-user R2 (P2.15, pm B4): DEV_SECRET_OWNER taken off dev-api's Deployment.
-  'api.ts:dropSecretOwnerEnv',
-  'api.ts:ensureRules', 'api.ts:ensureSourceConfigMap', 'api.ts:ensureTemplate', 'api.ts:ensureUiAggregatorApi', 'api.ts:ensureUiAggregatorApiService', 'api.ts:ensureVersioned',
+  'api-bootstrap.ts:dropSecretOwnerEnv',
+  'api-bootstrap.ts:ensureRules', 'api-bootstrap.ts:ensureSourceConfigMap', 'api-bootstrap.ts:ensureTemplate', 'api-bootstrap.ts:ensureUiAggregatorApi', 'api-bootstrap.ts:ensureUiAggregatorApiService', 'api-bootstrap.ts:ensureVersioned',
   // Multi-user phase 2's N=15: the roll a closed tab left undone, finished by a later page.
-  'api.ts:rollOntoSource',
+  'api-bootstrap.ts:rollOntoSource',
   'apps.ts:ensureDefaultApp', 'ensure.ts:replaceIfStale',
 ];
 
@@ -524,26 +524,26 @@ test('every installer that orders by version reads the pin, and only those: the 
     }
   }
   // The neutral answers: no source written means nothing to roll.
-  assert.match(bodyOf('api.ts', 'ensureSourceConfigMap'), /if \(await installPinned\(`configmaps\/\$\{ name \}`\)\) \{\n\s+return false;/);
+  assert.match(bodyOf('api-bootstrap.ts', 'ensureSourceConfigMap'), /if \(await installPinned\(`configmaps\/\$\{ name \}`\)\) \{\n\s+return false;/);
 });
 
 test('the pin is read in one place, once a page load, on local, as the person through Steve; nothing in the page writes it', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const reader = api.slice(api.indexOf('export function releasePin()'), api.indexOf('\n}\n', api.indexOf('export function releasePin()')));
 
   assert.match(reader, /if \(!releasePinRead\) \{/);
   assert.match(reader, /devFetch\(`\$\{ clusterBase\(DEFAULT_CLUSTER\) \}\/v1\/configmaps\/\$\{ RELEASE_PIN_NAMESPACE \}\/\$\{ RELEASE_PIN_NAME \}`\)/);
-  assert.match(bodyOf('api.ts', 'installPinned'), /const pin = await releasePin\(\);/);
+  assert.match(bodyOf('api-bootstrap.ts', 'installPinned'), /const pin = await releasePin\(\);/);
   // Since Phase 5c the install hand-off (release-install.ts) reads and writes dev-release itself, fresh each time and with
   // its resourceVersion, for its claim, and the owner's Clear: tests/livedev-phase5c.test.mjs holds those.
   for (const file of pageFiles()) {
     const text = read(file);
 
-    if (!['api.ts', 'release-pin.mjs', 'release-install.ts', 'release-install.mjs'].includes(file)) {
+    if (!['api-bootstrap.ts', 'release-pin.mjs', 'release-install.ts', 'release-install.mjs'].includes(file)) {
       assert.doesNotMatch(text, /RELEASE_PIN_NAME|'dev-release'|releasePinOf\(/, `${ file } reads the pin through releasePin() alone`);
     }
   }
-  assert.deepEqual(functionsWith(/\breleasePin\(\)/, (line) => /^export function releasePin\(\)/.test(line)), ['api.ts:installPinned', 'components/LiveMenu.vue:handler', 'inbox.ts:follow']);
+  assert.deepEqual(functionsWith(/\breleasePin\(\)/, (line) => /^export function releasePin\(\)/.test(line)), ['api-bootstrap.ts:installPinned', 'components/LiveMenu.vue:handler', 'inbox.ts:follow']);
   assert.equal(RELEASE_PIN_NAMESPACE, 'dev-system');
   assert.equal(RELEASE_PIN_NAME, 'dev-release');
   assert.equal(RELEASE_PIN_KEY, 'pin');
@@ -622,7 +622,7 @@ test('the Dev menu\'s Live section says the pin for an admin, whatever the slot 
 test('__devCalls.pin() exposes the pin probe alongside the page\'s other probes', () => {
   // And `__devCalls.pin()`, beside the page's other probes.
   assert.match(read('page-calls.ts'), /w\.__devCalls\.pin = \(\) => releasePinProbe\?\.\(\) \?\? null;/);
-  assert.match(read('api.ts'), /setReleasePinProbe\(\(\) => \(\{\n\s+release: OUR_VERSION, read: releasePinKnown, stops: releasePinStops\(releasePinKnown, OUR_VERSION\), skipped: pinnedInstalls\(\),\n\}\)\);/);
+  assert.match(read('api-bootstrap.ts'), /setReleasePinProbe\(\(\) => \(\{\n\s+release: OUR_VERSION, read: releasePinKnown, stops: releasePinStops\(releasePinKnown, OUR_VERSION\), skipped: pinnedInstalls\(\),\n\}\)\);/);
 });
 
 // ── 5. The installers, run: 0.3.809's writes with no pin, nothing under another release's pin ─────────
@@ -670,7 +670,7 @@ let runs = 0;
 
 test('no pin, a pin naming this release, or a pin that cannot be read: byte for byte what 0.3.809\'s installers wrote, in every cluster', { skip: !HAS_BASELINE && 'no history: 0.3.809 cannot be read from this checkout' }, async() => {
   const old = variantFile('baseline', BASE);
-  const now = variantFile('this', { api: read('api.ts'), ensure: read('ensure.ts'), apps: read('apps.ts') });
+  const now = variantFile('this', { api: `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`, ensure: read('ensure.ts'), apps: read('apps.ts') });
 
   // A cluster this release has installed already: an empty one after one load.
   const installed = await load(old, {}, { run: `current-${ ++runs }` });
@@ -698,7 +698,7 @@ test('no pin, a pin naming this release, or a pin that cannot be read: byte for 
 });
 
 test('a pin naming another release: no installer writes, or reads anything of its own; each is said once, and the pin was read once', async() => {
-  const now = variantFile('this', { api: read('api.ts'), ensure: read('ensure.ts'), apps: read('apps.ts') });
+  const now = variantFile('this', { api: `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`, ensure: read('ensure.ts'), apps: read('apps.ts') });
 
   for (const make of [() => ({}), () => stampedBy('0.3.808'), () => stampedBy('9.9.9')]) {
     // An older pin (a rollback) and a later one (a release this tab is behind): neither is this tab's to change.
@@ -730,7 +730,7 @@ test('a pin naming another release: no installer writes, or reads anything of it
 });
 
 test('the pin read once a load, said in the log: a missing one quietly, one that cannot be read as a note', async() => {
-  const now = variantFile('this', { api: read('api.ts'), ensure: read('ensure.ts'), apps: read('apps.ts') });
+  const now = variantFile('this', { api: `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`, ensure: read('ensure.ts'), apps: read('apps.ts') });
   const none = await load(now, stampedBy('9.9.9'), { run: `log-none-${ ++runs }` });
 
   assert.equal(none.T.reads.filter((r) => r === PIN_PATH).length, 1, 'one read for five installers');

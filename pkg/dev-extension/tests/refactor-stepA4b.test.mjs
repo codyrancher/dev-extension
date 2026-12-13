@@ -1106,7 +1106,8 @@ function execSites() {
 const ALLOWED = {
   // The exec primitives and the wrappers that are one, which every site below goes through.
   'pod.ts':                     { podExecResult: ['execUrl'], podExecOnce: ['podExecResult'], inPod: ['podExecOnce'] },
-  'api.ts':                     { podExecOnce: ['podExecDetail'], inAgentPod: ['podExecOnce'] },
+  'api.ts':                     { podExecOnce: ['podExecDetail'] },
+  'api-workspaces.ts':          { inAgentPod: ['podExecOnce'] },
   // A pane outside the agent pod (a `kubectl exec` command, or a pod the host found itself), which
   // no agents-api serves: read, started, typed into, its keys pressed, its files found and an image
   // written by exec in that pod, as always, through the chat's own wrapper, which refuses the agent pod.
@@ -1126,7 +1127,7 @@ const ALLOWED = {
   'workspace-tools.ts':         { ran: ['podExecDetail'] },
   // Step 11: the node's housekeeping a tab does when dev-api is not doing it. The artifacts kept on a
   // delete that nothing called any more (removeWorkspaceTree, captureWorkspaceArtifacts) went in step 21.
-  'api.ts ':                    {
+  'api-workspaces.ts ':         {
     tagWorkspaceArtifacts: ['inAgentPod'], pruneModuleTemplates: ['inAgentPod'],
   },
 };

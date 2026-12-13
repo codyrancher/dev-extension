@@ -1204,7 +1204,7 @@ test('the RBAC: writing through devapis/proxy is bound to no one (aggregated int
   assert.deepEqual(objects.clusterRole.rules.map((r) => r.verbs), [['get', 'patch'], ['impersonate'], ['impersonate']]);
   assert.equal(objects.role.rules.length, 3);
   // Installed with the other roles, kept current as they are, before the Deployment.
-  const install = fnSlice(read('api.ts'), 'export async function ensureUiAggregatorApi(');
+  const install = fnSlice(read('api-bootstrap.ts'), 'export async function ensureUiAggregatorApi(');
 
   assert.match(install, /await ensureVersioned\('rbac\.authorization\.k8s\.io\.clusterroles', null, UI_AGG_WRITERS, objects\.writersRole, 'rules', base\);/);
   assert.ok(install.indexOf('objects.readersRole,') < install.indexOf('objects.writersRole,') && install.indexOf('objects.writersRole,') < install.indexOf('objects.deployment,'));

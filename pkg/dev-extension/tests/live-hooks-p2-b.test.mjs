@@ -65,7 +65,7 @@ test('LH2.3: ui-aggregator-api allows /me/hooks write routes and stays strictly 
   assert.match(adminHoldSrc, /GET \/me\/hooks/, '/me/hooks is open to standard users in Phase 4');
   assert.doesNotMatch(adminHoldSrc, /\/people\/.*hooks/, 'admin per-person hook routes stay out of PERSON_ROUTES');
 
-  const apiSrc = fs.readFileSync(path.join(ROOT, 'api.ts'), 'utf8');
+  const apiSrc = fs.readFileSync(path.join(ROOT, 'api-hooks.ts'), 'utf8');
 
   for (const fn of ['listMyHooks', 'putMyHook', 'deleteMyHook', 'setMyHookEnabled', 'restoreMyHookVersion', 'openMyHooksWorkspace']) {
     assert.match(apiSrc, new RegExp(`export async function ${ fn }\\(`), `api.ts exports ${ fn }`);

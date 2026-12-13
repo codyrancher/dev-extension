@@ -1230,7 +1230,7 @@ test('server.mjs: the pod on every answer, the gate, then the hook before every 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────
 
 test('RBAC: a Role in dev-system for the one Lease, bound to dev-api, written before the source rolls it; the ClusterRole unchanged', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const ensure = api.slice(api.indexOf('export async function ensureWorkspaceApi('), api.indexOf('\n}\n', api.indexOf('export async function ensureWorkspaceApi(')));
   const role = ensure.indexOf("await ensureApiRules('rbac.authorization.k8s.io.roles', `${ namespace }/${ API_NAME }`, {");
   const binding = ensure.indexOf("await ensureApi('rbac.authorization.k8s.io.rolebindings', namespace, API_NAME, {");

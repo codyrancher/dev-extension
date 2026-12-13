@@ -1004,7 +1004,7 @@ test('the RBAC: the five writes (six since P1.7, five again since P3.5), each it
   ]);
   assert.equal(objects.role.rules.length, 3);
   // Installed with the other roles, kept current as they are, after C4a's and before the Deployment.
-  const install = fnSlice(read('api.ts'), 'export async function ensureUiAggregatorApi(');
+  const install = fnSlice(read('api-bootstrap.ts'), 'export async function ensureUiAggregatorApi(');
 
   assert.match(install, /await ensureVersioned\('rbac\.authorization\.k8s\.io\.clusterroles', null, UI_AGG_KUBE_WRITERS, objects\.kubeWritersRole, 'rules', base\);/);
   assert.ok(install.indexOf('objects.writersRole,') < install.indexOf('objects.kubeWritersRole,') && install.indexOf('objects.kubeWritersRole,') < install.indexOf('objects.deployment,'));

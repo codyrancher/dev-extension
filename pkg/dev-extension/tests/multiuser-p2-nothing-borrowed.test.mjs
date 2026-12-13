@@ -161,11 +161,11 @@ test('I5.1 nothing reads DEV_SECRET_OWNER: named only to be deleted, and the hea
   const inCode = SHIPPED.filter(({ file }) => file !== 'dev-api.generated.ts' && !file.endsWith('.generated.ts'))
     .flatMap(({ file, text }) => codeLines(text).filter((l) => l.includes('DEV_SECRET_OWNER')).map((l) => `${ file }: ${ l.trim() }`));
 
-  assert.deepEqual(inCode, ['api.ts: const SECRET_OWNER_ENV = \'DEV_SECRET_OWNER\';', 'dev-api/system-health.mjs: const SYSTEM_HEALTH_RETIRED_ENV = \'DEV_SECRET_OWNER\';']);
+  assert.deepEqual(inCode, ['api-bootstrap.ts: const SECRET_OWNER_ENV = \'DEV_SECRET_OWNER\';', 'dev-api/system-health.mjs: const SYSTEM_HEALTH_RETIRED_ENV = \'DEV_SECRET_OWNER\';']);
   assert.deepEqual(shippedWith(/env\[\s*(SECRET_OWNER_ENV|SYSTEM_HEALTH_RETIRED_ENV)\s*\]/), []);
   // api.ts may name it in one place only, its installer, which has to name the env to delete it: every use of the
   // constant is dropSecretOwnerEnv's, and the only thing it writes with it is `$patch: 'delete'`.
-  const apiTs = read('api.ts');
+  const apiTs = read('api-bootstrap.ts');
   const drop = slice('dropSecretOwnerEnv', apiTs);
   const uses = (text) => codeLines(text).filter((l) => l.includes('SECRET_OWNER_ENV')).length;
 
@@ -173,7 +173,7 @@ test('I5.1 nothing reads DEV_SECRET_OWNER: named only to be deleted, and the hea
   assert.deepEqual(codeLines(drop).filter((l) => /\bname: SECRET_OWNER_ENV\b/.test(l)).map((l) => /\$patch: 'delete'/.test(l)), [true]);
   assert.deepEqual(codeLines(bundle).filter((l) => l.includes('DEV_SECRET_OWNER')).map((l) => l.trim()), ['const SYSTEM_HEALTH_RETIRED_ENV = \'DEV_SECRET_OWNER\';'], 'dev-api as it ships');
   // The dev-api Deployment the installer makes sets no such env.
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const at = api.indexOf('await ensure(\'apps.deployments\', namespace, API_NAME, {');
   const deployment = api.slice(at, api.indexOf('\n  });\n', at));
 

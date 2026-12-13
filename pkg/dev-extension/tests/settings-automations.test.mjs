@@ -20,7 +20,7 @@ test('Settings has no Apps or Activity section, and nothing hides apps any more'
 
 test('the global terminal account is only asked for where a dev pod serves the page', () => {
   const constants = source('config/constants.ts');
-  const api = source('api.ts');
+  const api = source('api-bootstrap.ts');
   const rbac = api.slice(api.indexOf('export async function ensureDevRbac('), api.indexOf('\n}\n', api.indexOf('export async function ensureDevRbac(')));
 
   assert.match(constants, /export const DEV_POD_SERVED = SERVED_FROM\.pod;/);

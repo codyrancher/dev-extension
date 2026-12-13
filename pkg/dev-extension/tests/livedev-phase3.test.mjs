@@ -562,7 +562,7 @@ test('the Role: get, patch and delete on the one name in cattle-ui-plugin-system
     assert.ok(!rule.verbs.includes('create') && !rule.verbs.includes('list') && !rule.verbs.includes('*'));
     assert.deepEqual(Object.keys(rule), [...Object.keys(rule)].sort(), 'keys as Steve hands them back, so a load does not see a change');
   }
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const block = api.slice(api.indexOf('if (!cluster || cluster === DEFAULT_CLUSTER) {'), api.indexOf('// The script, rewritten whenever it differs'));
 
   assert.match(block, /ensureApiRules\('rbac\.authorization\.k8s\.io\.roles', `\$\{ LIVE_PLUGIN_NAMESPACE \}\/\$\{ API_NAME \}`, \{[^]*rules: {6}LIVE_PLUGIN_RULES,/);

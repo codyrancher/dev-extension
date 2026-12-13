@@ -191,7 +191,7 @@ test('a Deployment is ready only when Available; a pull that will not clear is d
 });
 
 test('the readiness reads settle the rows: api.ts no longer marks a service ready because its installer returned', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const install = api.slice(api.indexOf('export async function installDevResources('), api.indexOf('\n}\n', api.indexOf('export async function installDevResources(')));
 
   assert.doesNotMatch(install, /setInstallStep\('(extApi|devApi|uiAgg|apps)', 'ready'\)/);

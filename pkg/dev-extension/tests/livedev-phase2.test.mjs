@@ -989,7 +989,7 @@ function bodyOf(file, name) {
  * table, so a new installer is held the moment C4 classifies it.
  */
 const ENTRY_POINTS = [
-  'api.ts:installDevResources', 'api.ts:refreshWorkspaceApis', 'agent.ts:ensureAgent', 'certs.ts:ensureCertControllers',
+  'api-bootstrap.ts:installDevResources', 'api-bootstrap.ts:refreshWorkspaceApis', 'agent.ts:ensureAgent', 'certs.ts:ensureCertControllers',
   'apps.ts:reconcileUnrendered', 'apps.ts:rerenderIfStale', 'apps.ts:releaseTerminating', 'models/appsplus.io.appinstance.js:reconcile',
 ];
 
@@ -998,11 +998,11 @@ test('every install and reconciler site of step C4\'s table, and every entry poi
 
   assert.deepEqual(silent.sort(), [
     // Multi-user R2 (P2.15, pm B4): DEV_SECRET_OWNER taken off dev-api's Deployment.
-    'api.ts:dropSecretOwnerEnv',
-    'api.ts:ensure', 'api.ts:ensureGithubBrowser', 'api.ts:ensureRules', 'api.ts:ensureSourceConfigMap',
+    'api-bootstrap.ts:dropSecretOwnerEnv',
+    'api-bootstrap.ts:ensure', 'api-bootstrap.ts:ensureGithubBrowser', 'api-bootstrap.ts:ensureRules', 'api-bootstrap.ts:ensureSourceConfigMap',
     // Multi-user P1's verification: external-services-api's pod template kept this release's.
-    'api.ts:ensureTemplate', 'api.ts:ensureVersioned',
-    'api.ts:reconcileApiMounts', 'api.ts:rollDeployment', 'apps-plus.ts:ensureAppsPlusCrds', 'apps.ts:ensureDefaultApp', 'apps.ts:stampRendered',
+    'api-bootstrap.ts:ensureTemplate', 'api-bootstrap.ts:ensureVersioned',
+    'api-bootstrap.ts:reconcileApiMounts', 'api-bootstrap.ts:rollDeployment', 'apps-plus.ts:ensureAppsPlusCrds', 'apps.ts:ensureDefaultApp', 'apps.ts:stampRendered',
     'certs.ts:ensureCertController', 'certs.ts:ensureOn', 'ensure.ts:replaceIfStale',
     // P2: the Cluster check and setup's marker on dev-system.
     'install-readiness.ts:kickWaitingPods', 'install-setup.ts:ensureNamespace', 'install-setup.ts:markSetupDone', 'install-setup.ts:patchMarker', 'install-setup.ts:runClusterCheck',
@@ -1022,7 +1022,7 @@ test('every install and reconciler site of step C4\'s table, and every entry poi
     assert.match(read(file), new RegExp(`^import \\{ (?:[\\w, ]+, )?CHANNEL(?:, [\\w, ]+)? \\} from '${ file.includes('/') ? '\\.\\./' : '\\./' }channel';$`, 'm'), `${ file } has CHANNEL from channel.ts`);
   }
   // The neutral answers: what a caller of each would make of "nothing was done".
-  assert.match(bodyOf('api.ts', 'ensureSourceConfigMap'), /^[^]*?return false;/, 'no source written, so nothing to roll');
+  assert.match(bodyOf('api-bootstrap.ts', 'ensureSourceConfigMap'), /^[^]*?return false;/, 'no source written, so nothing to roll');
   assert.match(bodyOf('pod.ts', 'createIfAbsent'), /^[^]*?return 'present';/);
   assert.match(bodyOf('apps-plus.ts', 'ensureAppsPlusCrds'), /^[^]*?return false;/);
   assert.match(bodyOf('agent.ts', 'ensureAgent'), /^[^]*?return Promise\.resolve\(\);/);

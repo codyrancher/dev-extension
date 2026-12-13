@@ -251,7 +251,7 @@ test('P2: a time left for the shared browser only within its usual time; past it
 
 /** api.ts's ensureUiAggregatorApiService and askUiAggregatorApiService with their state, cut out and run over a fake aggregator. */
 async function aggregatorAsk({ channel = 'stable' } = {}) {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const state = stripTypeScriptTypes(api.slice(api.indexOf('const UI_AGG_RETRY_S = ['), api.indexOf('let uiAggAsking = false;') + 'let uiAggAsking = false;'.length));
   const T = {
     serving: false, reads: 0, writes: [], timers: [], notes: [],
@@ -349,7 +349,7 @@ test('P1: the readiness reads ask whenever the pod is Ready and the APIService i
   assert.match(agg, /const since = Math\.max\(row\.startedAt \|\| 0, Date\.parse\(apiService\?\.metadata\?\.creationTimestamp \|\| ''\) \|\| 0\);/);
   assert.match(readiness, /\} else if \(moving && keepReading\(\)\) \{\n\s+loop = setTimeout\(again, VERIFY_SLOW_EVERY_MS\);/);
   assert.match(readiness, /function keepReading\(\): boolean \{\n\s+return \(!!installState\.setupStartedAt && !installState\.setupDoneAt\) \|\| installState\.steps\.some\(\(s\) => !!s\.downloading\);/);
-  assert.match(read('api.ts'), /export function askUiAggregatorApiService\(\): void \{\n\s+if \(CHANNEL === 'live' \|\| !uiAggPending\) \{\n\s+return;/);
+  assert.match(read('api-bootstrap.ts'), /export function askUiAggregatorApiService\(\): void \{\n\s+if \(CHANNEL === 'live' \|\| !uiAggPending\) \{\n\s+return;/);
 });
 
 // ── What setup creates, and the previews that draw all of this ──────────────────────────────────────────────────────

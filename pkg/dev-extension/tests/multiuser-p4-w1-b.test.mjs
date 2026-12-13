@@ -241,7 +241,7 @@ test('P4.6 ui-aggregator-install.mjs & api.ts: workbench-defaults-editor Cluster
   const all = Object.values(objects).filter((o) => o && o.kind);
 
   assert.ok(!all.some((o) => o.roleRef?.name === WORKBENCH_DEFAULTS_EDITOR), 'bound to no one by default');
-  assert.match(read('api.ts'), /ensureVersioned\('rbac\.authorization\.k8s\.io\.clusterroles', null, objects\.defaultsEditorRole\.metadata\.name, objects\.defaultsEditorRole, 'rules', base\)/);
+  assert.match(read('api-bootstrap.ts'), /ensureVersioned\('rbac\.authorization\.k8s\.io\.clusterroles', null, objects\.defaultsEditorRole\.metadata\.name, objects\.defaultsEditorRole, 'rules', base\)/);
 });
 
 // ── P4.7: settings-source.ts uses GET /settings and PATCH /settings ─────────────────────────────

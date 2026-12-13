@@ -17,7 +17,7 @@ import {
 import { removalNodeFolders } from '../install-removal.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const API = fs.readFileSync(path.join(PKG, 'api.ts'), 'utf8');
+const API = fs.readFileSync(path.join(PKG, 'api-bootstrap.ts'), 'utf8');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-p2-mounts-'));
 
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
@@ -124,6 +124,7 @@ const API_NAME = 'dev-api';
 const DEFAULT_CLUSTER = 'local';
 const clusterBase = (cluster: string) => \`/k8s/clusters/\${ cluster }\`;
 const BASE = clusterBase('local');
+const activeBase = () => BASE;
 const noteInstall = (what: string, why: string | null) => rig.noted.push({ what, why });
 const markInstallWriting = (name: string) => rig.writing.push(name);
 const verifyInstallNow = () => undefined;

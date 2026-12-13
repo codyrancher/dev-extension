@@ -73,6 +73,7 @@ async function load(objects, {
     'type Json = any;',
     'const T = () => (globalThis as any).envDelete;',
     `const BASE = ${ JSON.stringify(K) };`,
+    'const activeBase = () => BASE;',
     `const CHANNEL: string = ${ JSON.stringify(channel) };`,
     `const OUR_VERSION = ${ JSON.stringify(OURS) };`,
     'const DEFAULT_CLUSTER = \'local\';',
@@ -85,9 +86,9 @@ async function load(objects, {
     'const noteInstall = (what: string, why: string | null) => T().notes.push([what, why]);',
     'const markInstallWriting = (name: string) => T().notes.push([\'writing\', name]);',
     'const verifyInstallNow = () => undefined;',
-    fnOf(read('api.ts'), 'export function laterThan('),
+    fnOf(read('api-bootstrap.ts'), 'export function laterThan('),
     'const SECRET_OWNER_ENV = \'DEV_SECRET_OWNER\';',
-    fnOf(read('api.ts'), 'async function dropSecretOwnerEnv('),
+    fnOf(read('api-bootstrap.ts'), 'async function dropSecretOwnerEnv('),
     'export { dropSecretOwnerEnv };',
   ].join('\n'));
   const { dropSecretOwnerEnv } = await import(pathToFileURL(file).href);
@@ -143,10 +144,10 @@ test('a refused write is noted for Settings, and the next load tries again', asy
 });
 
 test('it runs on every load, after the mounts, on the cluster being installed; it is an installer that orders by version', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
 
   assert.match(api, /await reconcileApiMounts\(namespace, base\);\n\s+await dropSecretOwnerEnv\(namespace, base\);/);
-  assert.match(read('tests/livedev-phase5a.test.mjs'), /'api\.ts:dropSecretOwnerEnv'/);
+  assert.match(read('tests/livedev-phase5a.test.mjs'), /'api-bootstrap\.ts:dropSecretOwnerEnv'/);
   // R2 ships no other way to set it: the page's chooser (secret-owner.ts) is gone.
   assert.ok(!fs.existsSync(path.join(here, '..', 'secret-owner.ts')));
 });
