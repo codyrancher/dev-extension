@@ -11,6 +11,13 @@ export const PERSON_PROJECT_KIND = 'person-project';
 export const PERSON_PROJECT_ANNOTATION = 'field.cattle.io/projectId';
 export const PERSON_PROJECT_CREATOR_RBAC = 'authz.management.cattle.io/creator-role-bindings';
 export const PERSON_PROJECT_OWNER_ROLES = ['project-owner', 'workbench-owner'];
+export const PERSON_PROJECT_POLL_TIMEOUT_MS = 15_000;
+export const PERSON_PROJECT_POLL_INTERVAL_MS = 500;
+
+/** Namespace where a Rancher Project's PRTBs live (`status.backingNamespace` on v2.9+, else `metadata.name`). */
+export function personProjectBackingNamespace(project) {
+  return String(project?.status?.backingNamespace || project?.metadata?.name || '').trim();
+}
 
 /** Display name for a person's Rancher project (`Workbench: <display name>`). */
 export function personProjectDisplayName(displayName, userId) {
@@ -86,14 +93,14 @@ export function personProjectBody({ userId, displayName = '', clusterName = PERS
 
 /** Build one ProjectRoleTemplateBinding for the project's owner (`project-owner` or `workbench-owner`). */
 export function personProjectBindingBody({
-  projectId, userId, roleTemplateName, clusterName = PERSON_PROJECT_CLUSTER,
+  projectId, prtbNamespace = '', userId, roleTemplateName, clusterName = PERSON_PROJECT_CLUSTER,
 }) {
   return {
     apiVersion: 'management.cattle.io/v3',
     kind:       'ProjectRoleTemplateBinding',
     metadata:   {
       name:      `wb-${ roleTemplateName }-${ userId }`.slice(0, 63),
-      namespace: projectId,
+      namespace: String(prtbNamespace || projectId),
       labels:    {
         'app.kubernetes.io/part-of': 'dev-extension',
         'dev.rancher.io/kind':       'person-project-owner',
@@ -106,6 +113,42 @@ export function personProjectBindingBody({
   };
 }
 
+/** Poll a newly created Rancher v2.9+ Project until `status.backingNamespace` is populated, falling back to `metadata.name`. */
+async function personProjectWaitBackingNamespace({
+  k8s, project, projectsPath, projectId,
+  pollTimeoutMs = PERSON_PROJECT_POLL_TIMEOUT_MS,
+  pollIntervalMs = PERSON_PROJECT_POLL_INTERVAL_MS,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+}) {
+  if (project?.status?.backingNamespace) {
+    return String(project.status.backingNamespace).trim();
+  }
+  const timeout = Math.max(0, Number(pollTimeoutMs) || 0);
+  const interval = Math.max(0, Number(pollIntervalMs) || 0);
+  const maxAttempts = interval > 0 ? Math.ceil(timeout / interval) : (timeout > 0 ? 1 : 0);
+  const deadline = Date.now() + timeout;
+  let current = project;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (interval > 0) {
+      await sleep(interval);
+    }
+    const latest = await k8s(`${ projectsPath }/${ projectId }`).catch(() => null);
+
+    if (latest?.status?.backingNamespace) {
+      return String(latest.status.backingNamespace).trim();
+    }
+    if (latest) {
+      current = latest;
+    }
+    if (Date.now() >= deadline) {
+      break;
+    }
+  }
+
+  return personProjectBackingNamespace(current) || projectId;
+}
+
 /**
  * Ensure a Rancher project (`Workbench: <displayName>`) exists for `userId` with `userId` as its
  * only owner (no creator RBAC for dev-api or D), verify `dev-u-<userId>` stays unprojected (S16),
@@ -113,6 +156,9 @@ export function personProjectBindingBody({
  */
 export async function personProjectEnsure({
   k8s, userId, displayName = '', clusterName = PERSON_PROJECT_CLUSTER, systemNamespace = 'dev-system', syncAdmission = true,
+  pollTimeoutMs = PERSON_PROJECT_POLL_TIMEOUT_MS,
+  pollIntervalMs = PERSON_PROJECT_POLL_INTERVAL_MS,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   if (!personIdValid(userId)) {
     throw Object.assign(new Error(`"${ userId }" is not a valid Rancher user id.`), { status: 400 });
@@ -140,8 +186,11 @@ export async function personProjectEnsure({
   if (!projectId) {
     throw Object.assign(new Error(`Project creation for ${ userId } returned no project id.`), { status: 500 });
   }
+  const prtbNamespace = await personProjectWaitBackingNamespace({
+    k8s, project, projectsPath, projectId, pollTimeoutMs, pollIntervalMs, sleep,
+  });
   // Remove any auto-created creator PRTB that does not belong to `userId` (N1.1).
-  const prtbPath = `/apis/management.cattle.io/v3/namespaces/${ projectId }/projectroletemplatebindings`;
+  const prtbPath = `/apis/management.cattle.io/v3/namespaces/${ prtbNamespace }/projectroletemplatebindings`;
   const existingPrtbs = (await k8s(prtbPath).catch(() => ({ items: [] })))?.items || [];
 
   for (const prtb of existingPrtbs) {
@@ -160,7 +209,7 @@ export async function personProjectEnsure({
       await k8s(prtbPath, {
         method: 'POST',
         body:   JSON.stringify(personProjectBindingBody({
-          projectId, userId, roleTemplateName, clusterName,
+          projectId, prtbNamespace, userId, roleTemplateName, clusterName,
         })),
       }).catch((e) => (Number(e?.status ?? e?.statusCode ?? e?.code) === 409 ? null : Promise.reject(e)));
     }
@@ -178,8 +227,9 @@ export async function personProjectEnsure({
 
   return {
     projectId,
-    fullProjectId: `${ clusterName }:${ projectId }`,
-    displayName:   String(project?.spec?.displayName || personProjectDisplayName(displayName, userId)),
+    fullProjectId:    `${ clusterName }:${ projectId }`,
+    backingNamespace: prtbNamespace,
+    displayName:      String(project?.spec?.displayName || personProjectDisplayName(displayName, userId)),
     created,
   };
 }

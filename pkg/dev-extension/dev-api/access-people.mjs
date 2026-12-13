@@ -6,7 +6,9 @@
 import {
   personIdCanonical, personIdNamespace, personIdOf, personIdValid, PERSON_ID_RECORD,
 } from '../person-id.mjs';
-import { personProjectEnsure, PERSON_PROJECT_KIND, PERSON_PROJECT_CLUSTER } from './person-project.mjs';
+import {
+  personProjectBackingNamespace, personProjectEnsure, PERSON_PROJECT_KIND, PERSON_PROJECT_CLUSTER,
+} from './person-project.mjs';
 import { PERSON_RECORD_KEY } from './person-record.mjs';
 
 export const ACCESS_PEOPLE_CLUSTER_ROLE = 'workbench-user';
@@ -299,24 +301,36 @@ export async function accessPeopleList({
 
 /** Give a Rancher user Workbench access (`POST /people`, `POST /access/users`): bind `workbench-user`, ensure person record & Rancher project. */
 export async function accessPeopleGrantUser({
-  k8s, userId, displayName = '', actorUserId = '', ensurePerson = null, syncAdmission = true,
+  k8s, userId, displayName = '', users = null, actorUserId = '', ensurePerson = null, syncAdmission = true,
 }) {
   const uid = String(userId || '').trim();
 
   if (!personIdValid(uid)) {
     throw accessPeopleFail(400, `"${ uid }" is not a valid Rancher user id.`);
   }
+  let resolvedDisplayName = String(displayName || '').trim();
+
+  if (!resolvedDisplayName && Array.isArray(users)) {
+    const u = users.find((x) => String(x?.metadata?.name || '') === uid);
+
+    resolvedDisplayName = String(u?.displayName || u?.name || u?.username || '').trim();
+  }
+  if (!resolvedDisplayName) {
+    const u = await k8s(`/apis/management.cattle.io/v3/users/${ uid }`).catch(() => null);
+
+    resolvedDisplayName = String(u?.displayName || u?.name || u?.username || '').trim();
+  }
   const crbName = accessPeopleUserCrbName(uid);
   const body = accessPeopleCrbBody({
-    name: crbName, kind: ACCESS_PEOPLE_KIND_USER, subjectKind: 'User', subjectName: uid, displayName,
+    name: crbName, kind: ACCESS_PEOPLE_KIND_USER, subjectKind: 'User', subjectName: uid, displayName: resolvedDisplayName,
   });
 
   await accessPeopleUpsertCrb(k8s, body);
   if (typeof ensurePerson === 'function') {
-    await ensurePerson({ userId: uid, displayName });
+    await ensurePerson({ userId: uid, displayName: resolvedDisplayName });
   }
   const project = await personProjectEnsure({
-    k8s, userId: uid, displayName, syncAdmission,
+    k8s, userId: uid, displayName: resolvedDisplayName, syncAdmission,
   });
 
   // Persist projectId onto dev-u-<id>/person if present.
@@ -408,13 +422,14 @@ export async function accessPeopleRevokeWorkloads({
     if (!pid) {
       continue;
     }
-    const prtbPath = `/apis/management.cattle.io/v3/namespaces/${ pid }/projectroletemplatebindings`;
+    const prtbNs = personProjectBackingNamespace(proj);
+    const prtbPath = `/apis/management.cattle.io/v3/namespaces/${ prtbNs }/projectroletemplatebindings`;
     const prtbs = (await k8s(prtbPath).catch(() => ({ items: [] })))?.items || [];
 
     for (const prtb of prtbs) {
       if (String(prtb?.userName || '') === uid && prtb?.metadata?.name) {
         await k8s(`${ prtbPath }/${ prtb.metadata.name }`, { method: 'DELETE' }).catch(() => null);
-        removedBindings.push(`ProjectRoleTemplateBinding/${ pid }/${ prtb.metadata.name }`);
+        removedBindings.push(`ProjectRoleTemplateBinding/${ prtbNs }/${ prtb.metadata.name }`);
       }
     }
   }

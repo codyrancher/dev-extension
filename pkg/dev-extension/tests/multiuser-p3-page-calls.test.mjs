@@ -29,6 +29,8 @@ const OWN = [...new Set([
   ...MU_P3_USER_ROUTES.filter((r) => r.decision === 'own').map((r) => r.call),
   'GET /tools',
   'GET /defaults/layout',
+  'PUT /prefs/{x}/layout',
+  'DELETE /prefs/{x}/layout',
 ])];
 const W = '/dashboard/dev/c/_';
 // Every Workbench route the product registers (routing/index.ts), visited in one tab.
@@ -89,14 +91,21 @@ const ALLOWED_RANCHER_CALLS = [
 ];
 const allowedRancher = (c) => ALLOWED_RANCHER_CALLS.some((a) => a.kind === c.kind && a.method === c.method && a.re.test(c.route || ''));
 
-/** The calls outside the drawer's: dev-api routes and hub subscriptions not the person's, any aggregator list, and any disallowed Steve/k8s/v3 call. */
+const ALLOWED_AGGREGATOR = /^\/(?:workspaces|workspacestatuses|cloudcredentials|ranchercredentials|installations|installationvalues)(?:\/|$)/;
+const SCOPE_ALL = /[?&]scope=all(?:&|$)/;
+
+/** The calls outside workbench-user's: admin-only dev-api routes and hub subscriptions, admin aggregator lists, and disallowed Steve/k8s/v3 calls. */
 function outside(result) {
   return result.calls.filter((c) => {
     if (c.kind === 'dev-api' || c.kind === 'hub') {
+      if (c.route === '/workspaces' && SCOPE_ALL.test(c.where || '')) {
+        return true;
+      }
+
       return !own(c.method, c.route);
     }
     if (c.kind === 'aggregator') {
-      return true;
+      return !ALLOWED_AGGREGATOR.test(c.route || '');
     }
     if (c.kind === 'steve' || c.kind === 'k8s' || c.kind === 'v3') {
       return !allowedRancher(c);
@@ -168,27 +177,36 @@ test('the page holds the drawer\'s routes exactly, as A marked them own', async(
   assert.deepEqual([...PERSON_ROUTES].sort(), [...OWN].sort());
 });
 
-test('admin-hold: dev-api\'s routes by either road, the person\'s own let through, the aggregator\'s lists held', async() => {
+test('admin-hold: dev-api\'s routes by either road, workbench-user routes let through, admin-only routes held', async() => {
   const { heldForAdmin, devApiRouteOf } = await hold('roads');
   const proxy = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
   const agg = (group) => `/k8s/clusters/local/apis/${ group }/v1alpha1`;
   const devapis = (seg, rest = '') => `${ agg(UI_AGG_GROUP_NEUTRAL) }/namespaces/dev-system/devapis/${ seg }/proxy${ rest }`;
   const cases = [
     [`${ proxy }/me`, 'GET', false, '/me'],
-    [`${ proxy }/registrar`, 'GET', true, '/registrar'],
+    [`${ proxy }/registrar`, 'GET', false, '/registrar'],
+    [`${ proxy }/people`, 'GET', true, '/people'],
+    [`${ proxy }/live`, 'GET', true, '/live'],
+    [`${ proxy }/system/health`, 'GET', true, '/system/health'],
     [devapis('me'), 'GET', false, '/me'],
     [devapis('me', '/agent/start'), 'POST', false, '/me/agent/start'],
     [devapis('prefs', '/local---u-b'), 'PATCH', false, '/prefs/local---u-b'],
-    // The layout under the person's preferences is My Work's, an administrator's.
-    [devapis('prefs', '/local---u-b/layout'), 'GET', true, '/prefs/local---u-b/layout'],
+    // Phase 5 (P5.4): a person's own My Work layout, queue, workspaces, and strata are let through.
+    [devapis('prefs', '/local---u-b/layout'), 'GET', false, '/prefs/local---u-b/layout'],
+    [devapis('prefs', '/local---u-b/layout'), 'PUT', false, '/prefs/local---u-b/layout'],
+    [devapis('prefs', '/local---u-b/layout'), 'DELETE', false, '/prefs/local---u-b/layout'],
     [devapis('conversations', '/c1/chat?since=4'), 'GET', false, '/conversations/c1/chat'],
-    [devapis('my-work', '/queue'), 'GET', true, '/my-work/queue'],
-    [devapis('workspaces', '/setup'), 'GET', true, '/workspaces/setup'],
+    [devapis('my-work', '/queue'), 'GET', false, '/my-work/queue'],
+    [devapis('workspaces', '/setup'), 'GET', false, '/workspaces/setup'],
+    [devapis('workspaces'), 'GET', false, '/workspaces'],
+    [devapis('workspaces', '?scope=all'), 'GET', true, '/workspaces'],
+    [devapis('people'), 'GET', true, '/people'],
+    [devapis('actions'), 'PUT', true, '/actions'],
     [`wss://rancher.test${ agg(UI_AGG_GROUP_FIRST) }/namespaces/dev-system/streams/hub/proxy/events`, 'GET', false, '/events'],
     [`${ agg(UI_AGG_GROUP_FIRST) }/namespaces/dev-system/streams/agents/proxy/agents-api/stream?id=1`, 'GET', false, '/agents-api/stream'],
-    // The aggregator's own lists, any group.
-    [`${ agg(UI_AGG_GROUP_NEUTRAL) }/workspaces`, 'GET', true, null],
-    [`${ agg(UI_AGG_GROUP_FIRST) }/workspacestatuses`, 'GET', true, null],
+    // Aggregator resources granted to workbench-user pass; admin-only aggregator resources stay held.
+    [`${ agg(UI_AGG_GROUP_NEUTRAL) }/workspaces`, 'GET', false, null],
+    [`${ agg(UI_AGG_GROUP_FIRST) }/workspacestatuses`, 'GET', false, null],
     [`${ agg(UI_AGG_GROUP_NEUTRAL) }/whoamis`, 'GET', true, null],
     // Workbench namespaces, Apps Plus CRDs, catalog apps/repos, global-data secrets, and admin Norman resources are held (N=46).
     ['/k8s/clusters/local/v1/configmaps/dev-system/dev-settings', 'GET', true, null],
@@ -230,23 +248,26 @@ test('admin-hold: an unknown answer is waited for, an administrator\'s goes, any
     const h = await hold(`answer-${ admin }`);
     let settled = '';
 
-    h.holdForAdmin(`${ proxy }/registrar`).then(() => {
+    h.holdForAdmin(`${ proxy }/people`).then(() => {
       settled = 'sent';
     }, (e) => {
       settled = `${ e.status } ${ e.message } ${ e.heldOnPage }`;
     });
-    // The person's own route never waits, and nothing else goes before the answer.
+    // The person's own route never waits, and nothing admin-only goes before the answer.
     await h.holdForAdmin(`${ proxy }/me`);
+    await h.holdForAdmin(`${ proxy }/prefs/local---u-b/layout`);
     assert.equal(h.hubMayWatch('/me/usage'), true);
-    assert.equal(h.hubMayWatch('/registrar'), false);
+    assert.equal(h.hubMayWatch('/prefs/local---u-b/layout'), true);
+    assert.equal(h.hubMayWatch('/live'), false);
+    assert.equal(h.hubMayWatch('/workspaces?scope=all'), false);
     await tick();
     assert.equal(settled, '', 'held until the shell answers');
     h.takeAdminAnswer(admin);
     await tick();
     assert.equal(settled, admin ? 'sent' : '403 Only an administrator can use this yet. true');
-    assert.equal(h.hubMayWatch('/registrar'), admin);
+    assert.equal(h.hubMayWatch('/live'), admin);
     // Once answered, a call is decided at once.
-    await (admin ? h.holdForAdmin(`${ proxy }/registrar`) : assert.rejects(h.holdForAdmin(`${ proxy }/registrar`), { status: 403 }));
+    await (admin ? h.holdForAdmin(`${ proxy }/people`) : assert.rejects(h.holdForAdmin(`${ proxy }/people`), { status: 403 }));
   }
 });
 
@@ -265,26 +286,26 @@ test('admin-hold: with no answer by the wait, what is held goes, the hub with it
   // Nothing held yet, so nothing waits: the wait starts with the first call held.
   await sleep(120);
   assert.equal(h.adminHold.lapsed, false);
-  h.holdForAdmin(`${ proxy }/registrar`).then(() => {
+  h.holdForAdmin(`${ proxy }/people`).then(() => {
     settled = 'sent';
   }, (e) => {
     settled = String(e.status);
   });
   await sleep(30);
   assert.equal(settled, '', 'held within the wait');
-  assert.equal(h.hubMayWatch('/registrar'), false);
+  assert.equal(h.hubMayWatch('/live'), false);
   await sleep(100);
   assert.equal(settled, 'sent', 'sent once the wait ran out');
   assert.equal(h.adminHold.lapsed, true);
-  assert.equal(h.hubMayWatch('/registrar'), true, 'the hub too');
+  assert.equal(h.hubMayWatch('/live'), true, 'the hub too');
   assert.equal(told, 1, 'the hub is told to subscribe again');
   // Unanswered still, a new call goes at once.
-  await h.holdForAdmin(`${ proxy }/my-work/queue`);
+  await h.holdForAdmin(`${ proxy }/system/health`);
   // A no that comes later holds from then on, and the hub follows it.
   h.takeAdminAnswer(false);
   assert.equal(told, 2);
-  assert.equal(h.hubMayWatch('/registrar'), false);
-  await assert.rejects(h.holdForAdmin(`${ proxy }/registrar`), { status: 403 });
+  assert.equal(h.hubMayWatch('/live'), false);
+  await assert.rejects(h.holdForAdmin(`${ proxy }/people`), { status: 403 });
 });
 
 test('the answer reaches the hold from the shell, and devFetch and the hub ask it before anything goes', async() => {
@@ -351,8 +372,11 @@ for (const [name, why] of [
     assert.deepEqual(outside(result), [], `${ name }: calls a person's page must not make`);
     assert.deepEqual(result.errors, [], `${ name }: the page ran clean`);
     assert.deepEqual(result.missingImports, ['issue-table.js: CREATE_ROUTE from ./config/constants'], 'only the import webpack warns of today');
-    // The drawer's own reads went, so the rig was looking: GET /me, through the aggregator.
+    // The person's own reads went, so the rig was looking: GET /me (and on My Work, their layout) through the aggregator.
     assert.ok(result.calls.some((c) => c.kind === 'dev-api' && c.route === '/me' && c.status === 200), `${ name }: GET /me`);
+    if (name === 'desktopDrawer') {
+      assert.ok(result.calls.some((c) => c.kind === 'dev-api' && c.route === '/prefs/local---u-rigb/layout' && c.status === 200), 'desktopDrawer: non-admin My Work fetches /prefs/{owner}/layout');
+    }
     assert.equal(result.install.admin, false);
     assert.equal(result.install.drawerOnly, true);
     // Phase 5 opens Workbench pages to non-admins with access (no drawer-only stand-in).
@@ -374,10 +398,15 @@ test('N=45: an answer that never comes holds the administrators\' calls for the 
   assert.doesNotMatch(result.text, DRAWER_ONLY, 'the pages draw while the answer is not in');
   // The wait starts with the first call held, after the page opened, so nothing held goes before it from the page's start.
   assert.deepEqual(early, [], 'nothing of the administrators\' before the wait ran out');
-  for (const call of ['dev-api GET /my-work/queue', 'dev-api GET /workspaces/setup', 'aggregator GET /workspaces', 'hub GET /registrar', 'hub GET /my-work/queue']) {
+  for (const call of [
+    'k8s GET /k8s/clusters/local/v1/configmaps/dev-system/dev-release',
+    'k8s GET /k8s/clusters/local/v1/configmaps/dev-system/dev-workspaces',
+    'k8s GET /k8s/clusters/local/apis/apps/v1/namespaces/dev-agents/deployments/agent',
+  ]) {
     assert.ok(late.has(call), `${ call } after the wait, in ${ [...late].join(', ') }`);
   }
   assert.ok(result.calls.some((c) => c.kind === 'dev-api' && c.route === '/me' && c.status === 200 && c.at < ADMIN_ANSWER_WAIT_MS), 'GET /me at once');
+  assert.ok(result.calls.some((c) => c.kind === 'dev-api' && c.route === '/prefs/local---u-rigb/layout' && c.status === 200 && c.at < ADMIN_ANSWER_WAIT_MS), 'GET /prefs/{owner}/layout at once');
   assert.deepEqual(result.missingImports, ['issue-table.js: CREATE_ROUTE from ./config/constants']);
   assert.deepEqual(result.errors, [], 'dev-api\'s 403s after it are taken as any refusal is');
 });
@@ -390,8 +419,8 @@ for (const [name, why] of [['admin', 'with the answer in before the page draws']
     for (const call of ['dev-api GET /my-work/queue', 'dev-api GET /workspaces/setup', 'aggregator GET /workspaces', 'hub GET /registrar', 'hub GET /my-work/queue']) {
       assert.ok(made.has(call), `${ name }: ${ call } in ${ [...made].join(', ') }`);
     }
-    // Every call of the administrators', the hub's subscriptions too, after the answer and never before it.
-    for (const c of result.calls.filter((call) => call.kind === 'aggregator' || ((call.kind === 'dev-api' || call.kind === 'hub') && !own(call.method, call.route)))) {
+    // Every admin-only call (dev-api, hub, or admin aggregator) goes after the answer and never before it.
+    for (const c of result.calls.filter((call) => (call.kind === 'aggregator' && !ALLOWED_AGGREGATOR.test(call.route || '')) || ((call.kind === 'dev-api' || call.kind === 'hub') && !own(call.method, call.route)))) {
       assert.equal(c.install?.admin, true, `${ name }: ${ c.kind } ${ c.route } went before the answer`);
     }
     assert.deepEqual(result.errors, []);

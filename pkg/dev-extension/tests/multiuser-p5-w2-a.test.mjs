@@ -85,7 +85,12 @@ function makeFakeK8s(initial = {}) {
     }
     if (method === 'POST') {
       const name = body?.metadata?.name || `${ body?.metadata?.generateName || 'obj-' }001`;
-      const saved = structuredClone({ ...body, metadata: { ...body.metadata, name, uid: `uid-${ name }` } });
+      const extra = body?.kind === 'Project' && !body?.status?.backingNamespace
+        ? { status: { ...(body.status || {}), backingNamespace: `${ body?.metadata?.namespace || 'local' }-${ name }` } }
+        : {};
+      const saved = structuredClone({
+        ...body, ...extra, metadata: { ...body.metadata, name, uid: `uid-${ name }` },
+      });
 
       store.set(`${ base }/${ name }`, saved);
 
@@ -514,6 +519,8 @@ test('P5.11: project-adopt excludes S16 namespaces, runs plan/apply/verify/resto
   assert.equal(store.get('/api/v1/namespaces/dev-ws-a').metadata.annotations['field.cattle.io/projectId'], applied.fullProjectId);
   assert.equal(store.get('/api/v1/namespaces/dev-ws-a').metadata.labels['pod-security.kubernetes.io/enforce'], 'baseline');
   assert.equal(store.get('/api/v1/namespaces/dev-lte-live').metadata.annotations['field.cattle.io/projectId'], undefined);
+  assert.equal(store.has(`/apis/management.cattle.io/v3/namespaces/local-${ applied.projectId }/projectroletemplatebindings/wb-project-owner-u-a`), true);
+  assert.equal(JSON.parse(store.get('/api/v1/namespaces/dev-system/configmaps/workbench-admission').data.projects)[applied.projectId], 'u-a');
   assert.equal(calls.some((c) => c.url.includes('/deployments/') || c.url.includes('/pods/')), false);
 
   // Verify (M12): passes after apply.
@@ -652,4 +659,58 @@ test('P5.4 (N=54): ownerDisplayName resolves Rancher users and person records fo
 
   // Confirm server.mjs wires ownerDisplayName into GET /workspaces.
   assert.match(serverSource, /ownerDisplayName:\s*accessPeopleResolveOwnerDisplayName\(/);
+});
+
+// -- N=55 Blocker 2 (backingNamespace) & displayName polish --
+
+test('P5.3 (N=55): accessPeopleGrantUser resolves Rancher displayName for Workbench project and uses backingNamespace on grant & revoke', async() => {
+  const { k8s, store, calls } = makeFakeK8s({
+    '/apis/management.cattle.io/v3/users/u-g2f2f': {
+      metadata: { name: 'u-g2f2f' }, username: 'testb', displayName: 'Test B',
+    },
+    '/api/v1/namespaces/dev-u-u-g2f2f/configmaps/person': {
+      metadata: { namespace: 'dev-u-u-g2f2f', name: 'person' },
+      data:     { 'person.json': JSON.stringify({ v: 1, userId: 'u-g2f2f', owner: 'local---u-g2f2f', state: 'active' }) },
+    },
+  });
+
+  // Grant via k8s lookup (no displayName passed, no users array passed): resolves 'Test B' -> 'Workbench: Test B'.
+  const granted = await accessPeopleGrantUser({ k8s, userId: 'u-g2f2f' });
+
+  assert.equal(granted.ok, true);
+  assert.equal(granted.project.displayName, 'Workbench: Test B');
+  assert.equal(granted.project.backingNamespace, `local-${ granted.project.projectId }`);
+  const prtbPrefix = `/apis/management.cattle.io/v3/namespaces/${ granted.project.backingNamespace }/projectroletemplatebindings`;
+
+  assert.equal(store.has(`${ prtbPrefix }/wb-project-owner-u-g2f2f`), true);
+  assert.equal(store.has(`${ prtbPrefix }/wb-workbench-owner-u-g2f2f`), true);
+  assert.equal(store.get(`${ prtbPrefix }/wb-project-owner-u-g2f2f`).metadata.namespace, granted.project.backingNamespace);
+  assert.equal(store.get(`${ prtbPrefix }/wb-project-owner-u-g2f2f`).projectName, `local:${ granted.project.projectId }`);
+  // Admission ConfigMap updated with project owner mapping.
+  const adm = JSON.parse(store.get('/api/v1/namespaces/dev-system/configmaps/workbench-admission').data.projects);
+
+  assert.equal(adm[granted.project.projectId], 'u-g2f2f');
+
+  // Revoke removes PRTBs from status.backingNamespace (local-p-001), not p-001.
+  const revoked = await accessPeopleRevokeUser({
+    k8s, userId: 'u-g2f2f', actorUserId: 'u-admin', isAdmin: async() => false,
+  });
+
+  assert.equal(revoked.ok, true);
+  assert.equal(store.has(`${ prtbPrefix }/wb-project-owner-u-g2f2f`), false);
+  assert.equal(store.has(`${ prtbPrefix }/wb-workbench-owner-u-g2f2f`), false);
+  assert.ok(revoked.removedBindings.includes(`ProjectRoleTemplateBinding/${ granted.project.backingNamespace }/wb-project-owner-u-g2f2f`));
+  assert.equal(calls.some((c) => c.url.includes(`/namespaces/${ granted.project.projectId }/projectroletemplatebindings`)), false);
+
+  // Grant via users list passed from server.mjs meUsers cache (no extra user GET needed).
+  const { k8s: k8s2, calls: calls2 } = makeFakeK8s();
+  const grantedFromList = await accessPeopleGrantUser({
+    k8s:   k8s2,
+    userId: 'u-testc',
+    users:  [{ metadata: { name: 'u-testc' }, username: 'testc', displayName: 'Test C' }],
+    syncAdmission: false,
+  });
+
+  assert.equal(grantedFromList.project.displayName, 'Workbench: Test C');
+  assert.equal(calls2.some((c) => c.url === '/apis/management.cattle.io/v3/users/u-testc'), false);
 });

@@ -24206,12 +24206,17 @@ async function accessPeopleListNow() {
 }
 
 async function accessPeopleGrantUserNow(userId, displayName, req) {
-  const caller = req ? await routeGuard.caller(req).catch(() => null) : null;
+  const [caller, usersRes] = await Promise.all([
+    req ? routeGuard.caller(req).catch(() => null) : null,
+    !String(displayName || '').trim() ? meUsers.get().catch(() => null) : null,
+  ]);
+  const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
 
   return accessPeopleGrantUser({
     k8s,
     userId:       String(userId || ''),
     displayName:  String(displayName || ''),
+    users,
     actorUserId:  String(caller?.username || ''),
     ensurePerson: async({ userId: uid }) => personMade({ userId: uid }).catch(() => null),
   });

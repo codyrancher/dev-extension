@@ -270,11 +270,33 @@ test('N=54 Blocker 1: ensureUiAggregatorApi wires P5.1 access objects (workbench
   assert.equal(admissionCm.data.admins, '[]');
 
   for (const name of [WORKBENCH_VIEWER_ROLE, WORKBENCH_COLLABORATOR_ROLE, WORKBENCH_OWNER_ROLE]) {
-    const tpl = state.get(`${ K }/v1/management.cattle.io.roletemplates/${ name }`);
+    const tpl = state.get(`${ K }/apis/management.cattle.io/v3/roletemplates/${ name }`);
 
-    assert.ok(tpl, `RoleTemplate/${ name } created`);
+    assert.ok(tpl, `RoleTemplate/${ name } created via raw k8s API`);
+    assert.equal(state.has(`${ K }/v1/management.cattle.io.roletemplates/${ name }`), false, `RoleTemplate/${ name } not posted to Steve /v1`);
     assert.deepEqual(tpl.roleTemplateNames, [], `${ name } inherits no stock RoleTemplates`);
   }
+
+  // Updating an existing RoleTemplate with differing rules uses PUT on the raw k8s path with resourceVersion preserved.
+  const stalePath = `${ K }/apis/management.cattle.io/v3/roletemplates/${ WORKBENCH_VIEWER_ROLE }`;
+  const existingWorld = {
+    [stalePath]: {
+      apiVersion:        'management.cattle.io/v3',
+      kind:              'RoleTemplate',
+      metadata:          { name: WORKBENCH_VIEWER_ROLE, resourceVersion: '42', labels: { 'dev.rancher.io/version': '0.0.1' } },
+      displayName:       'Old viewer',
+      description:       'stale',
+      context:           'project',
+      roleTemplateNames: [],
+      rules:             [],
+    },
+  };
+  const updated = await load(file, existingWorld, { run: 'p5-w2-b-update-rt' });
+  const putWrite = updated.T.writes.find((w) => w.startsWith(`PUT ${ stalePath } `));
+
+  assert.ok(putWrite, 'RoleTemplate updated via PUT on raw k8s API');
+  assert.match(putWrite, /"resourceVersion":"42"/, 'PUT carries live resourceVersion');
+  assert.equal(updated.state.get(stalePath).displayName, 'Workbench viewer');
 
   for (const name of [WORKBENCH_ROLES_POLICY, WORKBENCH_NAMESPACES_POLICY]) {
     const policy = state.get(`${ K }/v1/admissionregistration.k8s.io.validatingadmissionpolicies/${ name }`);

@@ -14,7 +14,7 @@ import {
 } from '../dev-api/admission-config.mjs';
 import {
   PERSON_PROJECT_ANNOTATION, PERSON_PROJECT_CREATOR_RBAC,
-  personProjectDisplayName, personProjectIsExcludedNamespace, personProjectAssertUnprojected,
+  personProjectBackingNamespace, personProjectDisplayName, personProjectIsExcludedNamespace, personProjectAssertUnprojected,
   personProjectBody, personProjectEnsure,
 } from '../dev-api/person-project.mjs';
 import {
@@ -321,10 +321,13 @@ test('P5.2 N1.1 & S16: personProjectEnsure creates project without creator RBAC,
     throw new Error(`unexpected ${ method } ${ url }`);
   };
 
-  const result = await personProjectEnsure({ k8s, userId: 'u-alex', displayName: 'Alex Chen' });
+  const result = await personProjectEnsure({
+    k8s, userId: 'u-alex', displayName: 'Alex Chen', pollTimeoutMs: 0,
+  });
 
   assert.equal(result.projectId, 'p-alex123');
   assert.equal(result.fullProjectId, 'local:p-alex123');
+  assert.equal(result.backingNamespace, 'p-alex123');
   assert.equal(result.created, true);
   assert.deepEqual(deletedPrtbs, ['creator-prtb']);
   assert.deepEqual(createdPrtbs.map((b) => [b.userName, b.roleTemplateName]), [
@@ -332,6 +335,101 @@ test('P5.2 N1.1 & S16: personProjectEnsure creates project without creator RBAC,
     ['u-alex', 'workbench-owner'],
   ]);
   assert.deepEqual(admissionConfigParse(admissionCm).projects, { 'p-alex123': 'u-alex' });
+});
+
+test('P5.2 (N=55 Blocker 2): personProjectEnsure polls for status.backingNamespace and uses it for all PRTB calls', async() => {
+  assert.equal(personProjectBackingNamespace({ metadata: { name: 'p-6gklz' }, status: { backingNamespace: 'local-p-6gklz' } }), 'local-p-6gklz');
+  assert.equal(personProjectBackingNamespace({ metadata: { name: 'p-6gklz' } }), 'p-6gklz');
+
+  let pollCount = 0;
+  const slept = [];
+  const deletedPrtbs = [];
+  const createdPrtbs = [];
+  let admissionCm = null;
+
+  const k8s = async(url, init = {}) => {
+    const method = init.method || 'GET';
+
+    if (url === '/api/v1/namespaces/dev-u-u-g2f2f') {
+      throw Object.assign(new Error('not found'), { status: 404 });
+    }
+    if (url.startsWith('/apis/management.cattle.io/v3/namespaces/local/projects?')) {
+      return { items: [] };
+    }
+    if (url === '/apis/management.cattle.io/v3/namespaces/local/projects' && method === 'POST') {
+      const req = JSON.parse(init.body);
+
+      return { ...req, metadata: { ...req.metadata, name: 'p-6gklz' } };
+    }
+    if (url === '/apis/management.cattle.io/v3/namespaces/local/projects/p-6gklz' && method === 'GET') {
+      pollCount += 1;
+
+      // Populate status.backingNamespace on the 2nd poll (simulating Rancher v2.9+ controller).
+      return {
+        metadata: { name: 'p-6gklz' },
+        spec:     { displayName: 'Workbench: Test B' },
+        ...(pollCount >= 2 ? { status: { backingNamespace: 'local-p-6gklz' } } : {}),
+      };
+    }
+    if (url === '/apis/management.cattle.io/v3/namespaces/local-p-6gklz/projectroletemplatebindings' && method === 'GET') {
+      return {
+        items: [{ metadata: { name: 'stray-admin-prtb' }, userName: 'u-admin', roleTemplateName: 'project-owner' }],
+      };
+    }
+    if (url === '/apis/management.cattle.io/v3/namespaces/local-p-6gklz/projectroletemplatebindings/stray-admin-prtb' && method === 'DELETE') {
+      deletedPrtbs.push(url);
+
+      return {};
+    }
+    if (url === '/apis/management.cattle.io/v3/namespaces/local-p-6gklz/projectroletemplatebindings' && method === 'POST') {
+      const b = JSON.parse(init.body);
+
+      createdPrtbs.push(b);
+
+      return b;
+    }
+    if (url === `/api/v1/namespaces/dev-system/configmaps/${ ADMISSION_CONFIG_MAP }` && method === 'GET') {
+      throw Object.assign(new Error('not found'), { status: 404 });
+    }
+    if (url === '/api/v1/namespaces/dev-system/configmaps' && method === 'POST') {
+      admissionCm = JSON.parse(init.body);
+
+      return admissionCm;
+    }
+    throw new Error(`unexpected ${ method } ${ url }`);
+  };
+
+  const result = await personProjectEnsure({
+    k8s,
+    userId:         'u-g2f2f',
+    displayName:    'Test B',
+    pollTimeoutMs:  5000,
+    pollIntervalMs: 500,
+    sleep:          async(ms) => {
+      slept.push(ms);
+    },
+  });
+
+  assert.equal(pollCount, 2);
+  assert.deepEqual(slept, [500, 500]);
+  assert.equal(result.projectId, 'p-6gklz');
+  assert.equal(result.fullProjectId, 'local:p-6gklz');
+  assert.equal(result.backingNamespace, 'local-p-6gklz');
+  assert.deepEqual(deletedPrtbs, ['/apis/management.cattle.io/v3/namespaces/local-p-6gklz/projectroletemplatebindings/stray-admin-prtb']);
+  assert.deepEqual(createdPrtbs.map((b) => ({
+    ns:          b.metadata.namespace,
+    projectName: b.projectName,
+    userName:    b.userName,
+    role:        b.roleTemplateName,
+  })), [
+    {
+      ns: 'local-p-6gklz', projectName: 'local:p-6gklz', userName: 'u-g2f2f', role: 'project-owner',
+    },
+    {
+      ns: 'local-p-6gklz', projectName: 'local:p-6gklz', userName: 'u-g2f2f', role: 'workbench-owner',
+    },
+  ]);
+  assert.deepEqual(admissionConfigParse(admissionCm).projects, { 'p-6gklz': 'u-g2f2f' });
 });
 
 test('P5.2 S15 & S16: treeVolumes emits zero hostPath on Pod specs, baseline PSS on workspace namespaces, and deletes PVC before PV', async() => {

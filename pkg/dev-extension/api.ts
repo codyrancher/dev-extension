@@ -3703,7 +3703,7 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
  * APIService's caBundle) never reads as a change. `restamp` writes the label even when nothing else
  * differs: the APIService's label is the cheap read that says the whole install is this release's.
  */
-async function ensureVersioned(type: string, namespace: string | null, name: string, body: Json, owned: 'rules' | 'service' | 'apiService' | 'roleTemplate' | 'admissionPolicy' | 'admissionBinding', base: string, restamp = false): Promise<void> {
+async function ensureVersioned(type: string, namespace: string | null, name: string, body: Json, owned: 'rules' | 'service' | 'apiService' | 'roleTemplate' | 'admissionPolicy' | 'admissionBinding', base: string, restamp = false, rawApiPath?: string): Promise<void> {
   // A live build never writes this: its version can outrank the release's (channel.ts).
   if (CHANNEL === 'live') {
     return;
@@ -3713,7 +3713,8 @@ async function ensureVersioned(type: string, namespace: string | null, name: str
     return;
   }
 
-  const path = namespace ? `${ base }/v1/${ type }/${ namespace }/${ name }` : `${ base }/v1/${ type }/${ name }`;
+  const collection = rawApiPath ? `${ base }/${ rawApiPath }` : `${ base }/v1/${ type }`;
+  const path = namespace && !rawApiPath ? `${ collection }/${ namespace }/${ name }` : `${ collection }/${ name }`;
   const stampedLabels = (labels?: Json) => ({ ...(labels || {}), [VERSION_LABEL]: OUR_VERSION });
   let live: Json | null = null;
 
@@ -3730,7 +3731,7 @@ async function ensureVersioned(type: string, namespace: string | null, name: str
 
   try {
     if (!live) {
-      await devFetch(`${ base }/v1/${ type }`, { method: 'POST', body: JSON.stringify({ ...body, metadata: { ...body.metadata, labels: stampedLabels(body.metadata?.labels) } }) });
+      await devFetch(collection, { method: 'POST', body: JSON.stringify({ ...body, metadata: { ...body.metadata, labels: stampedLabels(body.metadata?.labels) } }) });
     } else {
       const stamped = String(live.metadata?.labels?.[VERSION_LABEL] || '');
       const same = JSON.stringify(UI_AGG_OWNED[owned](live)) === JSON.stringify(UI_AGG_OWNED[owned](body));
@@ -3849,7 +3850,8 @@ export async function ensureUiAggregatorApi(): Promise<void> {
   await ensureVersioned('rbac.authorization.k8s.io.clusterroles', null, access.workbenchUserRole.metadata.name, access.workbenchUserRole, 'rules', base);
   await ensure('configmaps', namespace, access.admissionConfigMap.metadata.name, access.admissionConfigMap, base);
   for (const tpl of access.roleTemplates) {
-    await ensureVersioned(tpl.type, null, tpl.body.metadata.name, tpl.body, tpl.owned, base);
+    // Rancher Steve rejects POST on /v1/management.cattle.io.roletemplates with 403; use the raw k8s API instead.
+    await ensureVersioned(tpl.type, null, tpl.body.metadata.name, tpl.body, tpl.owned, base, false, 'apis/management.cattle.io/v3/roletemplates');
   }
   for (const policy of access.admissionPolicies) {
     await ensureVersioned(policy.type, null, policy.body.metadata.name, policy.body, policy.owned, base);

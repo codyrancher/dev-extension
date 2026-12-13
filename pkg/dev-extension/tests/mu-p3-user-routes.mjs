@@ -14,7 +14,7 @@ export const MU_P3_USER_ROUTES = [
     from: ['release-updates.ts:readOnce'],
   },
   {
-    call: 'GET /actions', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /actions', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['actions-store.ts:loadActions'],
   },
   {
@@ -22,7 +22,7 @@ export const MU_P3_USER_ROUTES = [
     from: ['actions-store.ts:saveActions'],
   },
   {
-    call: 'GET /agent-defaults', now: 'p', where: 'Settings and setup', decision: 'admin',
+    call: 'GET /agent-defaults', now: 'p', where: 'Settings and setup', decision: 'own',
     from: ['launch-defaults.ts:readAgentDefaults'],
   },
   {
@@ -30,11 +30,11 @@ export const MU_P3_USER_ROUTES = [
     from: ['launch-defaults.ts:saveAgentDefaults'],
   },
   {
-    call: 'GET /agent-defaults/choices', now: 'p', where: 'Settings and setup', decision: 'admin',
+    call: 'GET /agent-defaults/choices', now: 'p', where: 'Settings and setup', decision: 'own',
     from: ['launch-defaults.ts:readAgentChoices'],
   },
   {
-    call: 'GET /agent-seed/rollout', now: 'p', where: 'Skills', decision: 'admin',
+    call: 'GET /agent-seed/rollout', now: 'p', where: 'Skills', decision: 'own',
     from: ['skills.ts:seedRolledOut (hub)'],
   },
   {
@@ -82,47 +82,47 @@ export const MU_P3_USER_ROUTES = [
     from: ['assistant.ts:followAssistant (hub)'],
   },
   {
-    call: 'PUT /automations/{x}', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    call: 'PUT /automations/{x}', now: 'p', where: 'Agents (automations)', decision: 'own',
     from: ['agent-defs.ts:defsPlace'],
   },
   {
-    call: 'PUT /automations/{x}/{x}', now: 'p:auto1', where: 'Agents (automations)', decision: 'admin',
+    call: 'PUT /automations/{x}/{x}', now: 'p:auto1', where: 'Agents (automations)', decision: 'own',
     from: ['agent-defs.ts:defsPlace', 'automations.ts:runPath'],
   },
   {
-    call: 'GET /automations/{x}/runs', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    call: 'GET /automations/{x}/runs', now: 'p', where: 'Agents (automations)', decision: 'own',
     from: ['agent-defs.ts:listRuns'],
   },
   {
-    call: 'GET /automations/defs', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    call: 'GET /automations/defs', now: 'p', where: 'Agents (automations)', decision: 'own',
     from: ['components/automations/AutomationsTab.vue:mounted (hub)'],
   },
   {
-    call: 'GET /automations/events', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    call: 'GET /automations/events', now: 'p', where: 'Agents (automations)', decision: 'own',
     from: ['automations.ts:readEventNames', 'automations.ts:recentEvents', 'components/automations/EventsTab.vue:mounted (hub)', 'components/automations/SourcesTab.vue:mounted (hub)'],
   },
   {
-    call: 'GET /automations/events/{x}', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    call: 'GET /automations/events/{x}', now: 'p', where: 'Agents (automations)', decision: 'own',
     from: ['automations.ts:readEvent'],
   },
   {
-    call: 'POST /automations/events/poll', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    call: 'POST /automations/events/poll', now: 'p', where: 'Agents (automations)', decision: 'own',
     from: ['automations.ts:pollNow'],
   },
   {
-    call: 'PUT /automations/mutes', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    call: 'PUT /automations/mutes', now: 'p', where: 'Agents (automations)', decision: 'own',
     from: ['automations.ts:setMutes'],
   },
   {
-    call: 'GET /automations/status', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    call: 'GET /automations/status', now: 'p', where: 'Agents (automations)', decision: 'own',
     from: ['components/automations/AutomationsTab.vue:mounted (hub)'],
   },
   {
-    call: 'GET /automations/team', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    call: 'GET /automations/team', now: 'p', where: 'Agents (automations)', decision: 'own',
     from: ['automations.ts:readTeam'],
   },
   {
-    call: 'PUT /automations/team', now: 'p', where: 'Agents (automations)', decision: 'admin',
+    call: 'PUT /automations/team', now: 'p', where: 'Agents (automations)', decision: 'own',
     from: ['automations.ts:setTeam'],
   },
   {
@@ -130,7 +130,7 @@ export const MU_P3_USER_ROUTES = [
     from: ['pages/Tools.vue:browserPhase', 'pages/Tools.vue:browserStarting', 'pages/Tools.vue:mounted (hub)'],
   },
   {
-    call: 'DELETE /browser/contexts/{x}', now: 'p:ws1', where: 'Tools and Ranchers', decision: 'admin',
+    call: 'DELETE /browser/contexts/{x}', now: 'p:ws1', where: 'Tools and Ranchers', decision: 'own',
     from: ['browser-contexts.ts:browserContextClose'],
   },
   {
@@ -138,7 +138,7 @@ export const MU_P3_USER_ROUTES = [
     from: ['browser-contexts.ts:browserTabClose'],
   },
   {
-    call: 'GET /comment-style', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /comment-style', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['comment-style.ts:readCommentStyle'],
   },
   {
@@ -146,7 +146,7 @@ export const MU_P3_USER_ROUTES = [
     from: ['comment-style.ts:saveCommentStyle'],
   },
   {
-    call: 'POST /connections/check', now: 'p', where: 'Settings and setup', decision: 'admin',
+    call: 'POST /connections/check', now: 'p', where: 'Settings and setup', decision: 'own',
     from: ['connect.ts:checkFromCluster'],
   },
   {
@@ -230,35 +230,35 @@ export const MU_P3_USER_ROUTES = [
     from: ['events.ts:endpoint'],
   },
   {
-    call: 'GET /github/collaborators', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /github/collaborators', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['github.ts:collaboratorIdentities', 'github.ts:reviewerPool'],
   },
   {
-    call: 'GET /github/issues', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /github/issues', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['github.ts:issuesByNumberRead'],
   },
   {
-    call: 'GET /github/items', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /github/items', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['github-store.ts:watchGithubLines (hub)'],
   },
   {
-    call: 'GET /github/project-view', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /github/project-view', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['components/home/widgets/NextUpWidget.vue:importView'],
   },
   {
-    call: 'GET /github/read', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs; Strata', decision: 'admin',
+    call: 'GET /github/read', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs; Strata', decision: 'own',
     from: ['github.ts:githubReadNow', 'strata/api.ts:checkBackupRepo'],
   },
   {
-    call: 'POST /github/refresh', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'POST /github/refresh', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['github-store.ts:refreshGithub'],
   },
   {
-    call: 'GET /github/releases', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /github/releases', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['github.ts:rancherReleases'],
   },
   {
-    call: 'GET /github/session', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs; Settings and setup', decision: 'admin',
+    call: 'GET /github/session', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs; Settings and setup', decision: 'own',
     from: ['reviews.ts:githubBrowserSession', 'setup-status.ts:credentialMissingNow'],
   },
   {
@@ -286,15 +286,15 @@ export const MU_P3_USER_ROUTES = [
     from: ['connect.ts:signOutBrowser'],
   },
   {
-    call: 'GET /github/users', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /github/users', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['github.ts:searchGithubUsers'],
   },
   {
-    call: 'GET /github/viewer', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /github/viewer', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['github.ts:githubLogin'],
   },
   {
-    call: 'POST /github/write', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'POST /github/write', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['github-store.ts:markReady', 'github-store.ts:setBoardStatus', 'github-store.ts:writeGithub'],
   },
   {
@@ -302,7 +302,7 @@ export const MU_P3_USER_ROUTES = [
     from: ['api.ts:runHousekeepingFallback'],
   },
   {
-    call: 'GET /jira/rest/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /jira/rest/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['jira.ts:jira'],
   },
   {
@@ -326,7 +326,7 @@ export const MU_P3_USER_ROUTES = [
     from: ['agent-now.ts:agentPress'],
   },
   {
-    call: 'PATCH /me/secrets', now: 'p', where: 'Settings and setup', decision: 'admin',
+    call: 'PATCH /me/secrets', now: 'p', where: 'Settings and setup', decision: 'own',
     from: ['api.ts:saveSecrets'],
   },
   {
@@ -334,151 +334,151 @@ export const MU_P3_USER_ROUTES = [
     from: ['agent-signin.ts:signinHealthRead', 'components/UsageMeters.vue:mounted', 'components/UsageMeters.vue:mounted (hub)', 'setup-status.ts:watchHealth', 'setup-status.ts:watchHealth (hub)'],
   },
   {
-    call: 'GET /my-work/dependabot', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/dependabot', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:dependabotData'],
   },
   {
-    call: 'GET /my-work/dependabot/reviews', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/dependabot/reviews', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:dependabotReviews'],
   },
   {
-    call: 'DELETE /my-work/dependabot/reviews/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'DELETE /my-work/dependabot/reviews/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:closeDependabotReview'],
   },
   {
-    call: 'PUT /my-work/dependabot/reviews/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'PUT /my-work/dependabot/reviews/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:refreshDependabotReview', 'reviews.ts:startDependabotReview'],
   },
   {
-    call: 'GET /my-work/gh-asset', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/gh-asset', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:ghAssetUrl'],
   },
   {
-    call: 'POST /my-work/jira/{x}/apply', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'POST /my-work/jira/{x}/apply', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['jira.ts:jiraApply'],
   },
   {
-    call: 'POST /my-work/jira/{x}/attach', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'POST /my-work/jira/{x}/attach', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['jira.ts:attachToJira'],
   },
   {
-    call: 'GET /my-work/jira/{x}/detail', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/jira/{x}/detail', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['jira.ts:jiraDetail'],
   },
   {
-    call: 'GET /my-work/jira/{x}/options', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/jira/{x}/options', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['jira.ts:jiraOptions'],
   },
   {
-    call: 'GET /my-work/jira/{x}/recommendation', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/jira/{x}/recommendation', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['jira.ts:jiraProposal'],
   },
   {
-    call: 'PUT /my-work/jira/{x}/recommendation', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'PUT /my-work/jira/{x}/recommendation', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['jira.ts:amendJiraRecommendation'],
   },
   {
-    call: 'POST /my-work/jira/{x}/recommendation/dismiss', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'POST /my-work/jira/{x}/recommendation/dismiss', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['jira.ts:dismissJiraRecommendation'],
   },
   {
-    call: 'GET /my-work/jira/{x}/run/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/jira/{x}/run/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['jira.ts:jiraRun'],
   },
   {
-    call: 'GET /my-work/jira/changes', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/jira/changes', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['jira.ts:jiraChanges'],
   },
   {
-    call: 'GET /my-work/jira/queue', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/jira/queue', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['jira.ts:jiraQueue', 'jira.ts:watchJiraQueue (hub)'],
   },
   {
-    call: 'GET /my-work/pr/{x}/{x}/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/pr/{x}/{x}/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['home/next-up-data.ts:readContext'],
   },
   {
-    call: 'GET /my-work/pr/{x}/{x}/{x}/ci', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/pr/{x}/{x}/{x}/ci', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:ciFailures'],
   },
   {
-    call: 'GET /my-work/pr/{x}/{x}/{x}/ci/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/pr/{x}/{x}/{x}/ci/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:ciFailureDetail'],
   },
   {
-    call: 'POST /my-work/pr/{x}/{x}/{x}/ci/rerun', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'POST /my-work/pr/{x}/{x}/{x}/ci/rerun', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:rerunPrCi'],
   },
   {
-    call: 'GET /my-work/pr/{x}/{x}/{x}/ci/verdict', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/pr/{x}/{x}/{x}/ci/verdict', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:ciVerdict'],
   },
   {
-    call: 'GET /my-work/pr/{x}/{x}/{x}/comments', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/pr/{x}/{x}/{x}/comments', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:listComments'],
   },
   {
-    call: 'POST /my-work/pr/{x}/{x}/{x}/comments', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'POST /my-work/pr/{x}/{x}/{x}/comments', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:addComment'],
   },
   {
-    call: 'DELETE /my-work/pr/{x}/{x}/{x}/comments/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'DELETE /my-work/pr/{x}/{x}/{x}/comments/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:deleteComment'],
   },
   {
-    call: 'PUT /my-work/pr/{x}/{x}/{x}/comments/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'PUT /my-work/pr/{x}/{x}/{x}/comments/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:updateComment'],
   },
   {
-    call: 'GET /my-work/pr/{x}/{x}/{x}/commits-diff', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/pr/{x}/{x}/{x}/commits-diff', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:commitsDiff'],
   },
   {
-    call: 'GET /my-work/pr/{x}/{x}/{x}/file', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/pr/{x}/{x}/{x}/file', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:prFile'],
   },
   {
-    call: 'DELETE /my-work/pr/{x}/{x}/{x}/reply-drafts/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'DELETE /my-work/pr/{x}/{x}/{x}/reply-drafts/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:discardReplyDraft'],
   },
   {
-    call: 'PUT /my-work/pr/{x}/{x}/{x}/reply-drafts/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'PUT /my-work/pr/{x}/{x}/{x}/reply-drafts/{x}', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:markReplyDraft', 'reviews.ts:updateReplyDraft'],
   },
   {
-    call: 'POST /my-work/pr/{x}/{x}/{x}/reply-drafts/send', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'POST /my-work/pr/{x}/{x}/{x}/reply-drafts/send', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:sendReplyDrafts'],
   },
   {
-    call: 'GET /my-work/pr/{x}/{x}/{x}/review-run', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/pr/{x}/{x}/{x}/review-run', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:reviewRun'],
   },
   {
-    call: 'POST /my-work/pr/{x}/{x}/{x}/review-run', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'POST /my-work/pr/{x}/{x}/{x}/review-run', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:setReviewRun'],
   },
   {
-    call: 'GET /my-work/pr/{x}/{x}/{x}/review-scope', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/pr/{x}/{x}/{x}/review-scope', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:reviewScope'],
   },
   {
-    call: 'POST /my-work/pr/{x}/{x}/{x}/review/submit', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'POST /my-work/pr/{x}/{x}/{x}/review/submit', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:submitReview'],
   },
   {
-    call: 'GET /my-work/pr/{x}/{x}/{x}/threads', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/pr/{x}/{x}/{x}/threads', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:prThreads'],
   },
   {
-    call: 'GET /my-work/pr/{x}/artifact', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/pr/{x}/artifact', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['reviews.ts:artifactUrl'],
   },
   {
-    call: 'GET /my-work/queue', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /my-work/queue', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['github.ts:readMyWorkQueue', 'github.ts:refreshMyWorkQueue', 'github.ts:watchMyWorkQueue (hub)'],
   },
   {
-    call: 'POST /my-work/queue/refresh', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'POST /my-work/queue/refresh', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['github.ts:refreshMyWorkQueue'],
   },
   {
@@ -490,11 +490,11 @@ export const MU_P3_USER_ROUTES = [
     from: ['prefs.ts:patchPrefs'],
   },
   {
-    call: 'GET /prefs/{x}/layout', now: 'p:prefs1', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /prefs/{x}/layout', now: 'p:prefs1', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['home/layout-source.ts:watchLayout'],
   },
   {
-    call: 'GET /prompts', now: 'p', where: 'Skills', decision: 'admin',
+    call: 'GET /prompts', now: 'p', where: 'Skills', decision: 'own',
     from: ['skills.ts:readPrompts'],
   },
   {
@@ -510,7 +510,7 @@ export const MU_P3_USER_ROUTES = [
     from: ['rancher-master.ts:removeRancherMaster'],
   },
   {
-    call: 'GET /rancher-master', now: 'p', where: 'Tools and Ranchers', decision: 'admin',
+    call: 'GET /rancher-master', now: 'p', where: 'Tools and Ranchers', decision: 'own',
     from: ['rancher-master.ts:readRancherMaster'],
   },
   {
@@ -518,31 +518,31 @@ export const MU_P3_USER_ROUTES = [
     from: ['rancher-master.ts:installRancherMaster'],
   },
   {
-    call: 'GET /rancher/image', now: 'p', where: 'Tools and Ranchers', decision: 'admin',
+    call: 'GET /rancher/image', now: 'p', where: 'Tools and Ranchers', decision: 'own',
     from: ['ranchers.ts:checkRancherTag'],
   },
   {
-    call: 'GET /rancher/versions', now: 'p', where: 'Tools and Ranchers', decision: 'admin',
+    call: 'GET /rancher/versions', now: 'p', where: 'Tools and Ranchers', decision: 'own',
     from: ['ranchers.ts:rancherVersionsFor'],
   },
   {
-    call: 'GET /registrar', now: 'p', where: 'the sidebar, Workspaces and a workspace; every page: the event socket; My Work, Next up and a workspace\'s PR tabs', decision: 'admin',
+    call: 'GET /registrar', now: 'p', where: 'the sidebar, Workspaces and a workspace; every page: the event socket; My Work, Next up and a workspace\'s PR tabs', decision: 'own',
     from: ['api.ts:readRegistrarDoc', 'components/DevSidebar.vue:mounted (hub)', 'events.ts:AGGREGATED_READS (hub)', 'home/home-data.ts:workspacesSource (hub)', 'pages/WorkspaceDetail.vue:mounted (hub)', 'pages/Workspaces.vue:mounted (hub)', 'pages/WorkspacesPage.vue:mounted (hub)'],
   },
   {
-    call: 'GET /releases', now: 'p', where: 'Releases', decision: 'admin',
+    call: 'GET /releases', now: 'p', where: 'Releases', decision: 'own',
     from: ['pages/Releases.vue:load'],
   },
   {
-    call: 'GET /secrets/asks', now: 'p', where: 'the bell', decision: 'admin',
+    call: 'GET /secrets/asks', now: 'p', where: 'the bell', decision: 'own',
     from: ['inbox.ts:follow (hub)'],
   },
   {
-    call: 'GET /skills', now: 'p', where: 'Skills', decision: 'admin',
+    call: 'GET /skills', now: 'p', where: 'Skills', decision: 'own',
     from: ['skills.ts:listSkills'],
   },
   {
-    call: 'GET /skills/{x}', now: 'p', where: 'Skills', decision: 'admin',
+    call: 'GET /skills/{x}', now: 'p', where: 'Skills', decision: 'own',
     from: ['skills.ts:readSkill', 'skills.ts:saveSkill'],
   },
   {
@@ -550,87 +550,87 @@ export const MU_P3_USER_ROUTES = [
     from: ['skills.ts:resetSkill'],
   },
   {
-    call: 'GET /strata/backup', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'GET /strata/backup', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.getBackup'],
   },
   {
-    call: 'POST /strata/backup', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'POST /strata/backup', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:backupNow', 'strata/api.ts:keepLocal'],
   },
   {
-    call: 'DELETE /strata/images/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'DELETE /strata/images/{x}', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.deleteImage'],
   },
   {
-    call: 'GET /strata/images/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'GET /strata/images/{x}', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:imageSrc'],
   },
   {
-    call: 'GET /strata/labels', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'GET /strata/labels', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.getLabels'],
   },
   {
-    call: 'POST /strata/labels', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'POST /strata/labels', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.createLabel'],
   },
   {
-    call: 'DELETE /strata/labels/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'DELETE /strata/labels/{x}', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.deleteLabel'],
   },
   {
-    call: 'PUT /strata/labels/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'PUT /strata/labels/{x}', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.updateLabel'],
   },
   {
-    call: 'GET /strata/labels/{x}/line-labels', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'GET /strata/labels/{x}/line-labels', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.getLineLabelsByLabel'],
   },
   {
-    call: 'DELETE /strata/line-labels/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'DELETE /strata/line-labels/{x}', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.removeLineLabel'],
   },
   {
-    call: 'GET /strata/notes', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'GET /strata/notes', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.getNotes'],
   },
   {
-    call: 'POST /strata/notes', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'POST /strata/notes', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.createNote'],
   },
   {
-    call: 'DELETE /strata/notes/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'DELETE /strata/notes/{x}', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.deleteNote'],
   },
   {
-    call: 'GET /strata/notes/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'GET /strata/notes/{x}', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.getNote'],
   },
   {
-    call: 'PUT /strata/notes/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'PUT /strata/notes/{x}', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.updateNote'],
   },
   {
-    call: 'POST /strata/notes/{x}/images', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'POST /strata/notes/{x}/images', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.uploadImage'],
   },
   {
-    call: 'POST /strata/notes/{x}/labels', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'POST /strata/notes/{x}/labels', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.addNoteLabel'],
   },
   {
-    call: 'DELETE /strata/notes/{x}/labels/{x}', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'DELETE /strata/notes/{x}/labels/{x}', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.removeNoteLabel'],
   },
   {
-    call: 'GET /strata/notes/{x}/line-labels', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'GET /strata/notes/{x}/line-labels', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.getLineLabels'],
   },
   {
-    call: 'POST /strata/notes/{x}/line-labels', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'POST /strata/notes/{x}/line-labels', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.addLineLabel'],
   },
   {
-    call: 'POST /strata/notes/{x}/restore', now: 'p', where: 'Strata', decision: 'admin',
+    call: 'POST /strata/notes/{x}/restore', now: 'p', where: 'Strata', decision: 'own',
     from: ['strata/api.ts:api.restoreNote'],
   },
   {
@@ -670,7 +670,7 @@ export const MU_P3_USER_ROUTES = [
     from: ['finish-update.ts:checkAfter', 'finish-update.ts:followStep', 'finish-update.ts:pressUndo', 'finish-update.ts:readAdopted'],
   },
   {
-    call: 'GET /system/stats', now: 'p', where: 'the footer\'s usage', decision: 'admin',
+    call: 'GET /system/stats', now: 'p', where: 'the footer\'s usage', decision: 'own',
     from: ['components/UsageMeters.vue:mounted (hub)'],
   },
   {
@@ -678,27 +678,27 @@ export const MU_P3_USER_ROUTES = [
     from: ['tools.ts:allTools'],
   },
   {
-    call: 'GET /tools/{x}', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace; Tools and Ranchers', decision: 'admin',
+    call: 'GET /tools/{x}', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace; Tools and Ranchers', decision: 'own',
     from: ['components/WorkspaceTools.vue:mounted (hub)', 'tools.ts:workspaceTools'],
   },
   {
-    call: 'DELETE /tools/{x}/{x}', now: 'p:tool1', where: 'Tools and Ranchers', decision: 'admin',
+    call: 'DELETE /tools/{x}/{x}', now: 'p:tool1', where: 'Tools and Ranchers', decision: 'own',
     from: ['tools.ts:stopTool'],
   },
   {
-    call: 'POST /tools/{x}/{x}', now: 'p:tool1', where: 'Tools and Ranchers', decision: 'admin',
+    call: 'POST /tools/{x}/{x}', now: 'p:tool1', where: 'Tools and Ranchers', decision: 'own',
     from: ['tools.ts:startTool'],
   },
   {
-    call: 'POST /tools/{x}/{x}/renew', now: 'p:tool1', where: 'Tools and Ranchers', decision: 'admin',
+    call: 'POST /tools/{x}/{x}/renew', now: 'p:tool1', where: 'Tools and Ranchers', decision: 'own',
     from: ['tools.ts:renewTool'],
   },
   {
-    call: 'GET /tours', now: 'p', where: 'Live dev; every page: DevShell', decision: 'admin',
+    call: 'GET /tours', now: 'p', where: 'Live dev; every page: DevShell', decision: 'own',
     from: ['components/LiveTourRow.vue:row (hub)', 'pages/DevShell.vue:mounted (hub)', 'tour-play.ts:listTours'],
   },
   {
-    call: 'GET /tours/{x}', now: 'p', where: 'every page: DevShell', decision: 'admin',
+    call: 'GET /tours/{x}', now: 'p', where: 'every page: DevShell', decision: 'own',
     from: ['tour-play.ts:fetchTour'],
   },
   {
@@ -739,67 +739,67 @@ export const MU_P3_USER_ROUTES = [
     from: ['vpn.ts:vpnLogout'],
   },
   {
-    call: 'GET /workspace/{x}/media', now: 'p:media1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    call: 'GET /workspace/{x}/media', now: 'p:media1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
     from: ['api.ts:workspaceMediaBase'],
   },
   {
-    call: 'GET /workspaces', now: 'p', where: 'Settings and setup', decision: 'admin',
+    call: 'GET /workspaces', now: 'p', where: 'Settings and setup', decision: 'own',
     from: ['setup-status.ts:readSources'],
   },
   {
-    call: 'POST /workspaces', now: 'p', where: 'Tools and Ranchers; the sidebar, Workspaces and a workspace', decision: 'admin',
+    call: 'POST /workspaces', now: 'p', where: 'Tools and Ranchers; the sidebar, Workspaces and a workspace', decision: 'own',
     from: ['tools.ts:createWorkspaceTool', 'workspace-service.ts:requestWorkspace'],
   },
   {
-    call: 'DELETE /workspaces/{x}', now: 'p:ws1', where: 'Tools and Ranchers; the sidebar, Workspaces and a workspace', decision: 'admin',
+    call: 'DELETE /workspaces/{x}', now: 'p:ws1', where: 'Tools and Ranchers; the sidebar, Workspaces and a workspace', decision: 'own',
     from: ['tools.ts:removeWorkspaceTool', 'workspace-service.ts:deleteWorkspaceVia'],
   },
   {
-    call: 'POST /workspaces/{x}/prepare', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    call: 'POST /workspaces/{x}/prepare', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
     from: ['workspace-service.ts:prepareWorkspaceNow'],
   },
   {
-    call: 'POST /workspaces/{x}/rancher-token', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    call: 'POST /workspaces/{x}/rancher-token', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
     from: ['workspace-service.ts:handRancherToken'],
   },
   {
-    call: 'POST /workspaces/{x}/review/deepen', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    call: 'POST /workspaces/{x}/review/deepen', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
     from: ['workspace-service.ts:deepenReviewVia'],
   },
   {
-    call: 'PUT /workspaces/{x}/role', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    call: 'PUT /workspaces/{x}/role', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
     from: ['workspace-service.ts:setWorkspaceRoleVia'],
   },
   {
-    call: 'POST /workspaces/{x}/running', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    call: 'POST /workspaces/{x}/running', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
     from: ['workspace-service.ts:setWorkspaceRunningVia'],
   },
   {
-    call: 'GET /workspaces/{x}/setup', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    call: 'GET /workspaces/{x}/setup', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
     from: ['workspace-service.ts:readSetup', 'workspace-service.ts:watchSetup (hub)'],
   },
   {
-    call: 'POST /workspaces/{x}/setup/retry', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    call: 'POST /workspaces/{x}/setup/retry', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
     from: ['workspace-service.ts:retrySetup'],
   },
   {
-    call: 'PUT /workspaces/{x}/stage', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    call: 'PUT /workspaces/{x}/stage', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
     from: ['workspace-status.ts:writeStage'],
   },
   {
-    call: 'GET /workspaces/{x}/start', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    call: 'GET /workspaces/{x}/start', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
     from: ['workspace-service.ts:workspaceStart'],
   },
   {
-    call: 'POST /workspaces/{x}/status/refresh', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    call: 'POST /workspaces/{x}/status/refresh', now: 'p:ws1', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
     from: ['workspace-status.ts:serverRefresh'],
   },
   {
-    call: 'GET /workspaces/setup', now: 'p', where: 'the sidebar, Workspaces and a workspace', decision: 'admin',
+    call: 'GET /workspaces/setup', now: 'p', where: 'the sidebar, Workspaces and a workspace', decision: 'own',
     from: ['workspace-service.ts:watchSetups (hub)'],
   },
   {
-    call: 'GET /workspaces/status', now: 'p', where: 'the sidebar, Workspaces and a workspace; every page: the event socket', decision: 'admin',
+    call: 'GET /workspaces/status', now: 'p', where: 'the sidebar, Workspaces and a workspace; every page: the event socket', decision: 'own',
     from: ['api.ts:readWorkspaceStatusDoc', 'components/WorkspaceRail.vue:mounted (hub)', 'events.ts:AGGREGATED_READS (hub)', 'workspace-status.ts:serverStatuses (hub)'],
   },
   // Phase 5: Access gate & Settings -> People (P5.3, P5.4).

@@ -199,6 +199,15 @@ function answer(method, call) {
     if (route === '/assistant') {
       return [200, { messages: [] }];
     }
+    if (route === '/skills') {
+      return [200, { skills: [] }];
+    }
+    if (route === '/strata/labels' || route === '/strata/notes' || /\/line-labels$/.test(route)) {
+      return [200, []];
+    }
+    if (/^\/prefs\/[^/]+\/layout$/.test(route)) {
+      return [200, { layout: '', source: 'default' }];
+    }
 
     return [200, {}];
   }

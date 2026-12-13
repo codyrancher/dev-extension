@@ -14,24 +14,65 @@
 // A plain module, for the node tests and the rigs.
 
 /**
- * dev-api's routes a person calls (decision 17, U4): the drawer's, which dev-api's route guard lets through to their
- * own objects. `{x}` is one segment. tests/mu-p3-user-routes.mjs marks exactly these `own` (held equal by the test).
+ * dev-api's routes a person with Workbench access (`workbench-user`) may call (Phase 5 P5.4): the drawer's, My Work's,
+ * Workspaces', Strata's, Tools', and their own preferences/layout — every route dev-api's guard opens to a person
+ * (`h`, `p`, `p:me`, `p:gate`, `p:<kind>N`), excluding admin-only (`a`, `a:defaults`) routes and `GET /workspaces?scope=all`.
+ * `{x}` is one segment. tests/mu-p3-user-routes.mjs marks these `own` (held equal by the test).
  */
 export const PERSON_ROUTES = [
-  'GET /', 'GET /access/check', 'GET /me', 'GET /me/agent', 'POST /me/agent/{x}', 'PUT /me/agent-credential', 'GET /me/usage',
-  'GET /me/browser', 'POST /me/browser/start', 'GET /me/ranchers/ec2', 'GET /settings', 'GET /vpn',
-  'GET /tools', 'GET /defaults/layout',
-  'GET /browser/contexts', 'DELETE /browser/tabs/{x}',
-  'GET /github/signin', 'POST /github/signin/cancel', 'POST /github/signin/dismiss',
-  'POST /github/signin/login', 'POST /github/signin/otp', 'POST /github/signin/signout',
-  'GET /prefs/{x}', 'PATCH /prefs/{x}',
-  'GET /conversations', 'POST /conversations', 'POST /conversations/refresh', 'DELETE /conversations/{x}', 'PATCH /conversations/{x}',
-  'GET /conversations/{x}/chat', 'POST /conversations/{x}/context', 'POST /conversations/{x}/fork', 'POST /conversations/{x}/image',
-  'POST /conversations/{x}/keys', 'POST /conversations/{x}/queue', 'GET /conversations/{x}/read', 'POST /conversations/{x}/rest',
-  'GET /conversations/{x}/screen', 'POST /conversations/{x}/start', 'GET /conversations/{x}/terminal', 'POST /conversations/{x}/thinking',
-  'POST /conversations/{x}/type', 'GET /agents-api/chat', 'GET /agents-api/commands', 'GET /agents-api/earlier', 'GET /agents-api/options',
-  'GET /agents-api/origins', 'GET /agents-api/project-sessions', 'GET /agents-api/report', 'GET /agents-api/sessions', 'GET /agents-api/stream',
-  'GET /agents-api/thinking', 'GET /assistant', 'GET /system/agent-tools', 'GET /events', 'GET /events/stream',
+  'DELETE /browser/contexts/{x}', 'DELETE /browser/tabs/{x}', 'DELETE /conversations/{x}',
+  'DELETE /my-work/dependabot/reviews/{x}', 'DELETE /my-work/pr/{x}/{x}/{x}/comments/{x}',
+  'DELETE /my-work/pr/{x}/{x}/{x}/reply-drafts/{x}', 'DELETE /prefs/{x}/layout', 'DELETE /strata/images/{x}',
+  'DELETE /strata/labels/{x}', 'DELETE /strata/line-labels/{x}', 'DELETE /strata/notes/{x}',
+  'DELETE /strata/notes/{x}/labels/{x}', 'DELETE /tools/{x}/{x}', 'DELETE /workspaces/{x}', 'GET /',
+  'GET /access/check', 'GET /actions', 'GET /agent-defaults', 'GET /agent-defaults/choices',
+  'GET /agent-seed/rollout', 'GET /agents-api/chat', 'GET /agents-api/commands', 'GET /agents-api/earlier',
+  'GET /agents-api/options', 'GET /agents-api/origins', 'GET /agents-api/project-sessions',
+  'GET /agents-api/report', 'GET /agents-api/sessions', 'GET /agents-api/stream', 'GET /agents-api/thinking',
+  'GET /assistant', 'GET /automations/defs', 'GET /automations/events', 'GET /automations/events/{x}',
+  'GET /automations/status', 'GET /automations/team', 'GET /automations/{x}/runs', 'GET /browser/contexts',
+  'GET /comment-style', 'GET /conversations', 'GET /conversations/{x}/chat', 'GET /conversations/{x}/read',
+  'GET /conversations/{x}/screen', 'GET /conversations/{x}/terminal', 'GET /defaults/layout', 'GET /events',
+  'GET /events/stream', 'GET /github/collaborators', 'GET /github/issues', 'GET /github/items',
+  'GET /github/project-view', 'GET /github/read', 'GET /github/releases', 'GET /github/session',
+  'GET /github/signin', 'GET /github/users', 'GET /github/viewer', 'GET /jira/rest/{x}', 'GET /me',
+  'GET /me/agent', 'GET /me/browser', 'GET /me/ranchers/ec2', 'GET /me/usage', 'GET /my-work/dependabot',
+  'GET /my-work/dependabot/reviews', 'GET /my-work/gh-asset', 'GET /my-work/jira/changes',
+  'GET /my-work/jira/queue', 'GET /my-work/jira/{x}/detail', 'GET /my-work/jira/{x}/options',
+  'GET /my-work/jira/{x}/recommendation', 'GET /my-work/jira/{x}/run/{x}', 'GET /my-work/pr/{x}/artifact',
+  'GET /my-work/pr/{x}/{x}/{x}', 'GET /my-work/pr/{x}/{x}/{x}/ci', 'GET /my-work/pr/{x}/{x}/{x}/ci/verdict',
+  'GET /my-work/pr/{x}/{x}/{x}/ci/{x}', 'GET /my-work/pr/{x}/{x}/{x}/comments',
+  'GET /my-work/pr/{x}/{x}/{x}/commits-diff', 'GET /my-work/pr/{x}/{x}/{x}/file',
+  'GET /my-work/pr/{x}/{x}/{x}/review-run', 'GET /my-work/pr/{x}/{x}/{x}/review-scope',
+  'GET /my-work/pr/{x}/{x}/{x}/threads', 'GET /my-work/queue', 'GET /prefs/{x}', 'GET /prefs/{x}/layout',
+  'GET /prompts', 'GET /rancher-master', 'GET /rancher/image', 'GET /rancher/versions', 'GET /registrar',
+  'GET /releases', 'GET /secrets/asks', 'GET /settings', 'GET /skills', 'GET /skills/{x}', 'GET /strata/backup',
+  'GET /strata/images/{x}', 'GET /strata/labels', 'GET /strata/labels/{x}/line-labels', 'GET /strata/notes',
+  'GET /strata/notes/{x}', 'GET /strata/notes/{x}/line-labels', 'GET /system/agent-tools', 'GET /system/stats',
+  'GET /tools', 'GET /tools/{x}', 'GET /tours', 'GET /tours/{x}', 'GET /vpn', 'GET /workspace/{x}/media',
+  'GET /workspaces', 'GET /workspaces/setup', 'GET /workspaces/status', 'GET /workspaces/{x}/setup',
+  'GET /workspaces/{x}/start', 'PATCH /conversations/{x}', 'PATCH /me/secrets', 'PATCH /prefs/{x}',
+  'POST /automations/events/poll', 'POST /connections/check', 'POST /conversations',
+  'POST /conversations/refresh', 'POST /conversations/{x}/context', 'POST /conversations/{x}/fork',
+  'POST /conversations/{x}/image', 'POST /conversations/{x}/keys', 'POST /conversations/{x}/queue',
+  'POST /conversations/{x}/rest', 'POST /conversations/{x}/start', 'POST /conversations/{x}/thinking',
+  'POST /conversations/{x}/type', 'POST /github/refresh', 'POST /github/signin/cancel',
+  'POST /github/signin/dismiss', 'POST /github/signin/login', 'POST /github/signin/otp',
+  'POST /github/signin/signout', 'POST /github/write', 'POST /me/agent/{x}', 'POST /me/browser/start',
+  'POST /my-work/jira/{x}/apply', 'POST /my-work/jira/{x}/attach',
+  'POST /my-work/jira/{x}/recommendation/dismiss', 'POST /my-work/pr/{x}/{x}/{x}/ci/rerun',
+  'POST /my-work/pr/{x}/{x}/{x}/comments', 'POST /my-work/pr/{x}/{x}/{x}/reply-drafts/send',
+  'POST /my-work/pr/{x}/{x}/{x}/review-run', 'POST /my-work/pr/{x}/{x}/{x}/review/submit',
+  'POST /my-work/queue/refresh', 'POST /strata/backup', 'POST /strata/labels', 'POST /strata/notes',
+  'POST /strata/notes/{x}/images', 'POST /strata/notes/{x}/labels', 'POST /strata/notes/{x}/line-labels',
+  'POST /strata/notes/{x}/restore', 'POST /tools/{x}/{x}', 'POST /tools/{x}/{x}/renew', 'POST /workspaces',
+  'POST /workspaces/{x}/prepare', 'POST /workspaces/{x}/rancher-token', 'POST /workspaces/{x}/review/deepen',
+  'POST /workspaces/{x}/running', 'POST /workspaces/{x}/setup/retry', 'POST /workspaces/{x}/status/refresh',
+  'PUT /automations/mutes', 'PUT /automations/team', 'PUT /automations/{x}', 'PUT /automations/{x}/{x}',
+  'PUT /me/agent-credential', 'PUT /my-work/dependabot/reviews/{x}', 'PUT /my-work/jira/{x}/recommendation',
+  'PUT /my-work/pr/{x}/{x}/{x}/comments/{x}', 'PUT /my-work/pr/{x}/{x}/{x}/reply-drafts/{x}',
+  'PUT /prefs/{x}/layout', 'PUT /strata/labels/{x}', 'PUT /strata/notes/{x}', 'PUT /workspaces/{x}/role',
+  'PUT /workspaces/{x}/stage',
 ];
 
 /** dev-api's words for an administrator's route, which a refusal here repeats. */
@@ -56,6 +97,9 @@ const SERVICE_PROXY = /\/services\/http:dev-api:\d+\/proxy(\/[^?#]*)?/;
 const DEVAPIS = /\/apis\/ui\.dev-extension[^/]*\/v1alpha1\/namespaces\/dev-system\/devapis\/([^/?#]+)\/proxy(\/[^?#]*)?/;
 const STREAMS = /\/apis\/ui\.dev-extension[^/]*\/v1alpha1\/namespaces\/dev-system\/streams\/[^/?#]+\/proxy(\/[^?#]*)?/;
 const AGGREGATED = /\/apis\/ui\.dev-extension[^/]*\/v1alpha1\//;
+// Aggregator resources granted to `workbench-user` in Phase 5 (P5.1): workspaces, workspacestatuses, and user writes.
+const AGGREGATED_USER = /\/apis\/ui\.dev-extension[^/]*\/v1alpha1\/(?:namespaces\/[^/?#]+\/)?(?:workspaces|workspacestatuses|cloudcredentials|ranchercredentials|installations|installationvalues)(?:\/|$|\?)/;
+const SCOPE_ALL = /[?&]scope=all(?:&|$)/;
 // Steve and Kubernetes reads of Workbench's own namespaces (dev-system, dev-agents, workspace namespaces; never a
 // person's own `dev-u-*`), Rancher's `cattle-global-data`, Apps Plus CRDs, and catalog apps/repos: only administrators
 // may read them (N=46).
@@ -85,11 +129,15 @@ export function heldForAdmin(url, method = 'GET') {
   const route = devApiRouteOf(url);
 
   if (route !== null) {
+    if (route === '/workspaces' && SCOPE_ALL.test(String(url || ''))) {
+      return true;
+    }
+
     return !personRoute(method, route);
   }
   const at = String(url || '').replace(/^[a-z]+:\/\/[^/]+/i, '');
 
-  return AGGREGATED.test(at) || WORKBENCH_K8S.test(at) || ADMIN_NORMAN.test(at);
+  return (AGGREGATED.test(at) && !AGGREGATED_USER.test(at)) || WORKBENCH_K8S.test(at) || ADMIN_NORMAN.test(at);
 }
 
 /**
@@ -179,7 +227,7 @@ export async function holdForAdmin(url, method = 'GET') {
  * anything once the wait lapsed with no answer. A path held starts the wait.
  */
 export function hubMayWatch(path) {
-  if (adminHold.admin === true || personRoute('GET', path)) {
+  if (adminHold.admin === true || (personRoute('GET', path) && !SCOPE_ALL.test(String(path || '')))) {
     return true;
   }
   if (adminHold.admin === null) {

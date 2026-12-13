@@ -32,27 +32,8 @@ const OTHER = 'u-adopted';
 /** The paths the handler serves before its tables: the guard finds no entry, so they are `p` (route-guard.mjs). */
 const OUTSIDE_TABLES = ['GET /my-work/gh-asset', 'GET /my-work/pr/{x}/artifact', 'GET /jira/rest/{x}'];
 
-/**
- * Decision 17's drawer: B+'s record and agent, their own pod's conversations and every action on one, the Assistant,
- * their own pod's sign-in tools, their plan bar and preferences, the socket that carries their subscriptions, and GET /,
- * which is everyone's. A route is `own` only if it is here.
- */
-const DRAWER = [
-  'GET /', 'GET /me', 'GET /me/agent', 'POST /me/agent/{x}', 'PUT /me/agent-credential', 'GET /me/usage', 'GET /prefs/{x}', 'PATCH /prefs/{x}',
-  'GET /conversations', 'POST /conversations', 'POST /conversations/refresh', 'DELETE /conversations/{x}', 'PATCH /conversations/{x}',
-  'GET /conversations/{x}/chat', 'POST /conversations/{x}/context', 'POST /conversations/{x}/fork', 'POST /conversations/{x}/image',
-  'POST /conversations/{x}/keys', 'POST /conversations/{x}/queue', 'GET /conversations/{x}/read', 'POST /conversations/{x}/rest',
-  'GET /conversations/{x}/screen', 'POST /conversations/{x}/start', 'GET /conversations/{x}/terminal', 'POST /conversations/{x}/thinking',
-  'POST /conversations/{x}/type', 'GET /agents-api/chat', 'GET /agents-api/commands', 'GET /agents-api/earlier', 'GET /agents-api/options',
-  'GET /agents-api/origins', 'GET /agents-api/project-sessions', 'GET /agents-api/report', 'GET /agents-api/sessions', 'GET /agents-api/stream',
-  'GET /agents-api/thinking', 'GET /assistant', 'GET /system/agent-tools', 'GET /events', 'GET /events/stream',
-  // Phase 4: per-person browser (P4.1/P4.2), admin-gated /vpn status (P4.3), owner-filtered /tools (P4.4), per-person EC2 ranchers (P4.5), shared settings read (P4.7).
-  'GET /me/browser', 'POST /me/browser/start', 'GET /browser/contexts', 'DELETE /browser/tabs/{x}',
-  'GET /github/signin', 'POST /github/signin/cancel', 'POST /github/signin/dismiss', 'POST /github/signin/login',
-  'POST /github/signin/otp', 'POST /github/signin/signout', 'GET /vpn', 'GET /tools', 'GET /me/ranchers/ec2', 'GET /settings',
-  // Phase 5: Access gate (P5.4).
-  'GET /access/check',
-];
+/** Route classes kept administrator-only in Phase 5 (P5.4): cluster admin (`a`) and defaults writes (`a:defaults`). */
+const ADMIN_CLASSES = new Set(['a', 'a:defaults']);
 
 /** Decided `admin`, and the page still calls them for anyone: each must still be ungated, so its line goes with B's gate. */
 const AWAITING_GATE = new Set([]);
@@ -111,24 +92,21 @@ test('every call in the list is a route the guard finds, or one the handler serv
   }
 });
 
-test('every route is marked, own only for the drawer\'s, and each mark is the guard\'s (decision 17, U4)', () => {
-  const marked = Object.fromEntries(MU_P3_USER_ROUTES.map((r) => [r.call, r.decision]));
-
+test('every route is marked, own for workbench-user routes and admin for a/a:defaults, and each mark is the guard\'s (P5.4, U4)', () => {
   for (const { call, decision } of MU_P3_USER_ROUTES) {
     const cls = classOf(call);
 
-    assert.equal(decision, DRAWER.includes(call) ? 'own' : 'admin', call);
+    assert.equal(decision, ADMIN_CLASSES.has(cls) ? 'admin' : 'own', `${ call } (${ cls })`);
     if (decision === 'own') {
       // B+'s own: let through, on their own object where the class names one; p:me never to someone with neither.
       assert.equal(admits(USER, cls), true, `${ call } is ${ cls }`);
       assert.equal(cls === 'p:me' && admits(NEITHER, cls), false, `${ call }: someone with neither stays out`);
-    } else if (cls !== 'p') {
-      // Phase 5 (P5.4) opened `p` routes to workbench-user; `a` routes and other people's objects stay refused to B+.
+    } else {
+      // `a` and `a:defaults` routes stay refused to B+.
       assert.equal(admits(USER, cls, OTHER), false, `${ call } is ${ cls }, and lets B+ through`);
     }
   }
-  assert.deepEqual(DRAWER.filter((call) => !marked[call]), [], 'every drawer route is in the list');
-  // Mutation: GET /agents-api/([a-z-]+) back to `p` in handlerRoutes - the drawer's sessions line fails.
+  // Mutation: GET /agents-api/([a-z-]+) back to `a` in handlerRoutes - the mark check fails.
 });
 
 test('U4: what stays closed answers dev-api\'s own 403 to B+, and the cluster\'s health and live build stay administrators\'', () => {
