@@ -861,6 +861,10 @@ export const MU_P3_USER_ROUTES = [
     from: ['api.ts:listMyHooks', 'hooks/loader.ts:startHooksLoader (hub)'],
   },
   {
+    call: 'GET /me/hooks/context', now: 'p:me', where: 'Hooks manager and editor (Chat blocks context budget)', decision: 'own',
+    from: ['api.ts:getMyHooksContext'],
+  },
+  {
     call: 'GET /me/hooks/status', now: 'p:me', where: 'Hooks menu', decision: 'own',
     from: ['api.ts:getMyHooksStatus'],
   },

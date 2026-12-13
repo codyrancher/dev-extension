@@ -29,6 +29,9 @@ function formatShortDate(iso) {
 }
 
 function hookKindLabel(kind) {
+  if (kind === 'chat') {
+    return 'Chat block';
+  }
   if (kind === 'nav') {
     return 'Bar and menu';
   }
@@ -326,9 +329,11 @@ export default {
 
     hookRowMeta(hook) {
       const kind = hookKindLabel(hook.kind);
+      const sigilChip = hook.kind === 'chat' && hook.sigil ? ` · workbench:${ hook.sigil }` : '';
+      const prefix = `${ kind }${ sigilChip }`;
 
       if (hook.state === 'failing') {
-        return `${ kind } · Failing`;
+        return `${ prefix } · Failing`;
       }
       if (hook.state === 'on') {
         const running = hook.kind === 'tool' && Array.isArray(hook.runningInstances)
@@ -336,19 +341,19 @@ export default {
           : [];
 
         if (running.length > 0) {
-          return `${ kind } · On · running for ${ running.join(', ') }`;
+          return `${ prefix } · On · running for ${ running.join(', ') }`;
         }
 
-        return `${ kind } · On`;
+        return `${ prefix } · On`;
       }
       if (hook.adminDisabled) {
         const by = hook.adminDisabledBy || 'an administrator';
         const onDate = formatShortDate(hook.adminDisabledAt);
 
-        return `${ kind } · Off, turned off by ${ by }${ onDate ? ` on ${ onDate }` : '' }`;
+        return `${ prefix } · Off, turned off by ${ by }${ onDate ? ` on ${ onDate }` : '' }`;
       }
 
-      return `${ kind } · Off`;
+      return `${ prefix } · Off`;
     },
 
     hookRowStopMenu(hook) {

@@ -160,7 +160,7 @@ test('LH5.2: HooksPage adds Tools section, empty-state A tool tile, and :mono="f
   const tpl = src.slice(src.indexOf('<template>'));
 
   assert.doesNotMatch(src, /<style\b/i);
-  assert.match(tpl, /or add a tool/);
+  assert.match(tpl, /add a tool/);
   assert.match(tpl, /title="A tool"/);
   assert.match(tpl, /hue="orange"/);
   assert.match(tpl, /title="Tools"/);
@@ -301,7 +301,7 @@ test('LH5.4: InboxPanel routes stop-tool open-tools action and HooksMenu H8 uses
 // ── Hooks Agent-Prompt Tooltips (`hooks-prompt-tooltips.md`) ─────────────────────────────────────
 
 test('LH5.5: hookPromptHelp returns exact copy for all 5 create kinds, all 4 edit kinds (with/without hookId), and fallbacks', () => {
-  assert.deepEqual(HOOK_PROMPT_KINDS, ['hook', 'nav', 'page', 'tool', 'module']);
+  assert.deepEqual(HOOK_PROMPT_KINDS, ['hook', 'nav', 'page', 'chat', 'tool', 'module']);
 
   const createExpected = {
     hook: {
@@ -321,6 +321,12 @@ test('LH5.5: hookPromptHelp returns exact copy for all 5 create kinds, all 4 edi
       intro:  'To create a new page hook you can try',
       prompt: 'Create a page hook at /standup showing my open pull requests and recent workspaces',
       tag:    'new-hook-page',
+    },
+    chat: {
+      label:  'Ask an agent to create a chat block',
+      intro:  'To create a new chat block you can try',
+      prompt: 'Create a chat block called diff-summary that renders a card of changed files with an Approve button',
+      tag:    'new-hook-chat',
     },
     tool: {
       label:  'Ask an agent to create a tool hook',

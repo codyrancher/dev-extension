@@ -3,7 +3,7 @@
 // Shows empty-state starter UiFeature tiles, New hook modal, Versions & diff modal, P-7 stock-page
 // collision notice, admin-off states (`D10`, `S-12`), and kind-specific Delete dialogs (zero Cancel buttons per N4).
 import { isAdminUser } from '@shell/store/type-map';
-import { currentUserId, OUR_VERSION } from '../api';
+import { currentUserId, getMyHooksContext, OUR_VERSION } from '../api';
 import { DEV_PRODUCT, BLANK_CLUSTER, HOOK_EDIT_ROUTE, TOOLS_ROUTE } from '../config/constants';
 import { STOCK_ROUTES } from '../hooks/api-adapter';
 import {
@@ -24,6 +24,9 @@ import {
   formatRunningWorkspacesMeta,
 } from '../hooks/tool-yaml.mjs';
 import {
+  chatContextBudgetNotice,
+  chatHookInjectLabel,
+  chatHookSigilChip,
   hooksMenuView,
   hookDisplayTitle,
   failingHookRowLabel,
@@ -71,10 +74,12 @@ export default {
       settingsSource,
       userId:           '',
       runningTools:     [],
+      hooksContext:     null,
       busyId:           '',
       newModalOpen:     false,
       newModalKind:     'page',
       newModalPath:     '',
+      newModalTemplate: '',
       versionsHook:     null,
       confirmDelete:    null,
       deleting:         false,
@@ -172,6 +177,14 @@ export default {
       return this.sortRows(this.allHooks.filter((h) => h.kind === 'page'));
     },
 
+    chatHooks() {
+      return this.sortRows(this.allHooks.filter((h) => h.kind === 'chat'));
+    },
+
+    chatBudgetNotice() {
+      return chatContextBudgetNotice(this.hooksContext);
+    },
+
     toolHooks() {
       return this.sortRows(this.allHooks.filter((h) => h.kind === 'tool'));
     },
@@ -198,6 +211,22 @@ export default {
     },
   },
 
+  watch: {
+    'chatHooks.length'(len) {
+      if (len > 0) {
+        void this.refreshChatContext();
+      } else {
+        this.hooksContext = null;
+      }
+    },
+
+    'hooksState.versionBump'() {
+      if (this.chatHooks.length > 0) {
+        void this.refreshChatContext();
+      }
+    },
+  },
+
   mounted() {
     if (!this.hooksState.ready && !this.hooksState.loading) {
       void refreshMyHooks(false);
@@ -208,9 +237,23 @@ export default {
     allTools().then((list) => {
       this.runningTools = Array.isArray(list) ? list : [];
     }).catch(() => undefined);
+    if (this.chatHooks.length > 0) {
+      void this.refreshChatContext();
+    }
   },
 
   methods: {
+    async refreshChatContext() {
+      try {
+        this.hooksContext = await getMyHooksContext();
+      } catch {
+        this.hooksContext = null;
+      }
+    },
+
+    chatSigilChip(hook) {
+      return chatHookSigilChip(hook?.sigil || hook?.id);
+    },
     isHookFailing(hook) {
       const st = this.hooksState.statuses?.[hook.id];
 
@@ -268,6 +311,9 @@ export default {
         parts.push(`v${ v }`);
 
         return parts.join(' · ');
+      }
+      if (hook.kind === 'chat') {
+        return `Chat block · ${ chatHookInjectLabel(hook.injectContext) } · v${ v }`;
       }
       if (hook.kind === 'nav') {
         const form = hook.format === 'code' ? 'as code' : 'as a list';
@@ -401,9 +447,10 @@ export default {
       });
     },
 
-    openNewModal(kind = 'page', initialPath = '') {
+    openNewModal(kind = 'page', initialPath = '', initialTemplate = '') {
       this.newModalKind = kind;
       this.newModalPath = initialPath;
+      this.newModalTemplate = initialTemplate;
       this.newModalOpen = true;
     },
 
@@ -514,7 +561,7 @@ export default {
 <template>
   <Page
     title="Hooks"
-    lede="Change your own Workbench: replace a page, add one, change the bar and the menu, or add a tool. Only you see your hooks."
+    lede="Change your own Workbench: replace a page, add one, change the bar and the menu, add a tool, or add a chat block. Only you see your hooks."
     phone-actions="foot"
     width="content"
     data-testid="dev-hooks-page"
@@ -627,7 +674,7 @@ export default {
         </UiEmptyState>
 
         <Grid
-          :cols="canAddTools ? 4 : 3"
+          :cols="3"
           gap="4"
           data-testid="dev-hooks-empty-tiles"
         >
@@ -660,6 +707,16 @@ export default {
             @select="startNavHook"
           >
             Rename, hide, move or add entries.
+          </UiFeature>
+          <UiFeature
+            icon="icon-comment"
+            hue="teal"
+            title="A chat block"
+            interactive
+            data-testid="dev-hooks-tile-chat"
+            @select="openNewModal('chat', '', '')"
+          >
+            Turn a structured block from your agent into interactive UI in chat.
           </UiFeature>
           <UiFeature
             v-if="canAddTools"
@@ -915,6 +972,175 @@ export default {
         </Section>
 
         <Section
+          title="Chat blocks"
+          boxed
+          data-testid="dev-hooks-section-chat"
+        >
+          <template #badges>
+            <HookPromptHelp
+              kind="chat"
+              mode="create"
+              testid="dev-hooks-help-chat"
+            />
+          </template>
+          <template
+            v-if="sectionFailCount(chatHooks) > 0 || chatBudgetNotice.warn"
+            #meta
+          >
+            <Row
+              gap="2"
+              align="center"
+            >
+              <UiBadge
+                v-if="sectionFailCount(chatHooks) > 0"
+                tone="error"
+              >
+                {{ sectionFailCount(chatHooks) }} failing
+              </UiBadge>
+              <UiBadge
+                v-if="chatBudgetNotice.warn"
+                tone="attention"
+                data-testid="dev-hooks-chat-budget-badge"
+              >
+                Context over budget
+              </UiBadge>
+            </Row>
+          </template>
+
+          <Stack gap="3">
+            <UiStatusLine
+              v-if="chatBudgetNotice.warn"
+              state="warn"
+              data-testid="dev-hooks-chat-budget-notice"
+            >
+              {{ chatBudgetNotice.text }}
+            </UiStatusLine>
+
+            <UiList v-if="chatHooks.length > 0">
+              <UiListRow
+                v-for="hook in chatHooks"
+                :key="hook.id"
+                :data-testid="`dev-hooks-row-${ hook.id }`"
+              >
+                <template #title>
+                  <Row
+                    gap="2"
+                    align="center"
+                    wrap
+                  >
+                    <UiBadge :tone="rowBadge(hook).tone">
+                      {{ rowBadge(hook).label }}
+                    </UiBadge>
+                    <UiBadge
+                      v-if="hook.unstable"
+                      tone="attention"
+                      :title="unstableTooltip"
+                    >
+                      Unstable
+                    </UiBadge>
+                    <UiText weight="semibold">
+                      {{ displayTitle(hook) }}
+                    </UiText>
+                    <UiBadge
+                      v-if="chatSigilChip(hook)"
+                      tone="idle"
+                    >
+                      <UiText
+                        mono
+                        size="xs"
+                      >
+                        {{ chatSigilChip(hook) }}
+                      </UiText>
+                    </UiBadge>
+                  </Row>
+                </template>
+
+                <template #meta>
+                  <Stack gap="1">
+                    <UiText
+                      size="sm"
+                      tone="muted"
+                    >
+                      {{ rowMeta(hook) }}
+                    </UiText>
+                    <UiText
+                      v-if="hook.description"
+                      size="xs"
+                      tone="muted"
+                      truncate
+                    >
+                      {{ hook.description }}
+                    </UiText>
+                  </Stack>
+                </template>
+
+                <template #actions>
+                  <UiSplitButton
+                    variant="secondary"
+                    small
+                    fit
+                    :options="rowOptions(hook)"
+                    :disabled="busyId === hook.id"
+                    label="Edit"
+                    :testid="`dev-hooks-row-action-${ hook.id }`"
+                    @pick="(id) => onRowAction(hook, id)"
+                  >
+                    Edit
+                  </UiSplitButton>
+                </template>
+
+                <template
+                  v-if="rowFailure(hook)"
+                  #detail
+                >
+                  <UiStatusLine :state="rowFailure(hook).state">
+                    {{ rowFailure(hook).text }}
+                    <template
+                      v-if="rowFailure(hook).quote"
+                      #quote
+                    >
+                      <UiQuote :mono="rowFailure(hook).mono !== false">
+                        {{ rowFailure(hook).quote }}
+                      </UiQuote>
+                    </template>
+                    <template
+                      v-if="rowFailure(hook).fix"
+                      #fix
+                    >
+                      {{ rowFailure(hook).fix }}
+                    </template>
+                  </UiStatusLine>
+                </template>
+              </UiListRow>
+            </UiList>
+
+            <Row
+              v-else
+              gap="3"
+              align="center"
+              justify="between"
+              wrap
+              data-testid="dev-hooks-chat-empty"
+            >
+              <UiText
+                size="sm"
+                tone="muted"
+              >
+                No chat blocks yet. Add one to render custom cards, previews, or forms right inside a conversation.
+              </UiText>
+              <UiButton
+                variant="secondary"
+                small
+                data-testid="dev-hooks-new-chat"
+                @click="openNewModal('chat', '', '')"
+              >
+                New chat block
+              </UiButton>
+            </Row>
+          </Stack>
+        </Section>
+
+        <Section
           v-if="toolHooks.length > 0"
           title="Tools"
           boxed
@@ -1105,6 +1331,7 @@ export default {
       v-if="newModalOpen"
       :initial-kind="newModalKind"
       :initial-path="newModalPath"
+      :initial-template="newModalTemplate"
       @close="newModalOpen = false"
       @created="onCreated"
     />

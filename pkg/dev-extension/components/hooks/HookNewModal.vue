@@ -19,7 +19,11 @@ import {
   checkUserToolsAccess,
   toolStarterYaml,
 } from '../../hooks/tool-yaml.mjs';
-import { hookStarterTemplate } from '../../hooks/ui-state.mjs';
+import {
+  CHAT_HOOK_SIGIL_RE,
+  chatHookStarter,
+  hookStarterTemplate,
+} from '../../hooks/ui-state.mjs';
 import { settingsSource } from '../../settings-source';
 import {
   Stack, UiCheckbox, UiCombobox, UiField, UiInput, UiModal, UiRadioGroup, UiResultLine,
@@ -48,6 +52,21 @@ function idFromPath(p) {
     .slice(0, 63) || 'custom-page';
 }
 
+function nextUniqueSigil(base, existingSet) {
+  if (!existingSet.has(base)) {
+    return base;
+  }
+  for (let i = 2; i < 100; i++) {
+    const candidate = `${ base }-${ i }`;
+
+    if (candidate.length <= 32 && !existingSet.has(candidate)) {
+      return candidate;
+    }
+  }
+
+  return base;
+}
+
 export default {
   name: 'HookNewModal',
 
@@ -57,7 +76,7 @@ export default {
   },
 
   props: {
-    /** Optional initial kind (`page` | `tool` | `module`). */
+    /** Optional initial kind (`page` | `chat` | `tool` | `module`). */
     initialKind: {
       type:    String,
       default: 'page',
@@ -68,30 +87,43 @@ export default {
       type:    String,
       default: '',
     },
+
+    /** Optional initial chat block template (`basic-card` | `mock-review`). */
+    initialTemplate: {
+      type:    String,
+      default: '',
+    },
   },
 
   emits: ['close', 'created'],
 
   data() {
     const startPath = normalizeHookPath(this.initialPath);
-
-    const initKind = this.initialKind === 'module' || this.initialKind === 'tool' ? this.initialKind : 'page';
+    const initKind = ['chat', 'module', 'tool'].includes(this.initialKind) ? this.initialKind : 'page';
+    const initChatTemplate = this.initialTemplate === 'mock-review' ? 'mock-review' : 'basic-card';
 
     return {
       hooksState,
       settingsSource,
-      userId:         '',
-      kind:           initKind,
-      address:        startPath,
-      startFrom:      'parts',
-      addToBar:       true,
-      barLabel:       startPath ? titleFromPath(startPath) : '',
-      barLabelEdited: false,
-      toolName:       '',
-      moduleName:     '',
-      request:        '',
-      busy:           false,
-      submitError:    '',
+      userId:          '',
+      kind:            initKind,
+      address:         startPath,
+      startFrom:       'parts',
+      addToBar:        true,
+      barLabel:        startPath ? titleFromPath(startPath) : '',
+      barLabelEdited:  false,
+      chatTemplate:    initChatTemplate,
+      chatSigil:       '',
+      chatTitle:       '',
+      chatTitleEdited: false,
+      chatDescription: '',
+      chatContext:     '',
+      chatInjectAuto:  true,
+      toolName:        '',
+      moduleName:      '',
+      request:         '',
+      busy:            false,
+      submitError:     '',
     };
   },
 
@@ -118,6 +150,7 @@ export default {
     kindOptions() {
       return [
         { value: 'page', label: 'A page' },
+        { value: 'chat', label: 'A chat block' },
         {
           value:    'tool',
           label:    this.canAddTools ? 'A tool' : 'A tool (an administrator has not let you add tools)',
@@ -125,6 +158,28 @@ export default {
         },
         { value: 'module', label: 'Shared code for your other hooks' },
       ];
+    },
+
+    chatTemplateOptions() {
+      return [
+        { value: 'basic-card', label: 'Blank chat block' },
+        { value: 'mock-review', label: 'Mock review & annotate (review image mocks and draw feedback)' },
+      ];
+    },
+
+    existingSigils() {
+      return new Set(
+        (this.hooksState.hooks || [])
+          .filter((h) => h.kind === 'chat')
+          .map((h) => String(h.sigil || h.id || '').trim())
+          .filter(Boolean),
+      );
+    },
+
+    chatSigilHint() {
+      const sample = String(this.chatSigil || '').trim() || 'mock-review';
+
+      return `Agents trigger it with a \`\`\`workbench:${ sample } code block. Lowercase letters, digits and dashes, up to 32.`;
     },
 
     stockPageOptions() {
@@ -202,6 +257,25 @@ export default {
         return '';
       }
 
+      if (this.kind === 'chat') {
+        const sigil = String(this.chatSigil || '').trim();
+
+        if (!sigil) {
+          return '';
+        }
+        if (!CHAT_HOOK_SIGIL_RE.test(sigil)) {
+          return 'Start with a lowercase letter, then use lowercase letters, digits and dashes, up to 32.';
+        }
+        if (this.existingSigils.has(sigil)) {
+          return `You already have a chat block named ${ sigil }. Edit it from the list.`;
+        }
+        if (this.existingIds.has(sigil)) {
+          return `You already have a hook named ${ sigil }. Edit it from the list.`;
+        }
+
+        return '';
+      }
+
       if (this.kind === 'tool') {
         const name = String(this.toolName || '').trim();
 
@@ -255,6 +329,9 @@ export default {
       if (this.busy || this.validationError) {
         return false;
       }
+      if (this.kind === 'chat') {
+        return Boolean(String(this.chatSigil || '').trim() && String(this.chatTitle || '').trim());
+      }
       if (this.kind === 'tool') {
         return this.canAddTools && Boolean(String(this.toolName || '').trim());
       }
@@ -291,15 +368,61 @@ export default {
         this.barLabel = next ? titleFromPath(next) : '';
       }
     },
+
+    chatTemplate(next) {
+      if (this.kind === 'chat') {
+        this.applyChatTemplate(next);
+      }
+    },
+
+    chatSigil(next) {
+      if (!this.chatTitleEdited) {
+        const trimmed = String(next || '').trim();
+
+        this.chatTitle = trimmed ? titleFromPath(trimmed) : '';
+      }
+    },
   },
 
   mounted() {
     currentUserId().then((id) => {
       this.userId = id || '';
     }).catch(() => undefined);
+    if (this.kind === 'chat' && this.chatTemplate === 'mock-review') {
+      this.applyChatTemplate('mock-review');
+    }
   },
 
   methods: {
+    applyChatTemplate(tplId) {
+      if (tplId === 'mock-review') {
+        const starter = chatHookStarter('mock-review');
+        const taken = new Set([...this.existingSigils, ...this.existingIds]);
+
+        this.chatTitleEdited = true;
+        this.chatSigil = nextUniqueSigil(starter.sigil, taken);
+        this.chatTitle = starter.title;
+        this.chatDescription = starter.description;
+        this.chatContext = starter.context;
+
+        return;
+      }
+      const starter = chatHookStarter('mock-review');
+
+      if (!this.chatSigil || this.chatSigil === starter.sigil || this.chatSigil.startsWith(`${ starter.sigil }-`)) {
+        this.chatSigil = '';
+        this.chatTitle = '';
+        this.chatTitleEdited = false;
+        this.chatDescription = '';
+        this.chatContext = '';
+      }
+    },
+
+    onChatTitleInput(val) {
+      this.chatTitle = val;
+      this.chatTitleEdited = Boolean(String(val || '').trim());
+    },
+
     onBarLabelInput(val) {
       this.barLabel = val;
       this.barLabelEdited = true;
@@ -349,7 +472,43 @@ export default {
       this.submitError = '';
       try {
         const isPage = this.kind === 'page';
+        const isChat = this.kind === 'chat';
         const isTool = this.kind === 'tool';
+
+        if (isChat) {
+          const starter = chatHookStarter(this.chatTemplate);
+          const sigil = String(this.chatSigil || '').trim();
+          const title = String(this.chatTitle || titleFromPath(sigil)).trim();
+          const description = String(this.chatDescription || starter.description || '').trim();
+          const rawContext = String(this.chatContext || starter.context || '');
+          const context = starter.sigil && sigil !== starter.sigil
+            ? rawContext.replaceAll(`workbench:${ starter.sigil }`, `workbench:${ sigil }`)
+            : rawContext;
+
+          await saveSingleHook(sigil, {
+            kind:          'chat',
+            sigil,
+            title,
+            description,
+            context,
+            injectContext: this.chatInjectAuto ? 'auto' : 'manual',
+            apiVersion:    1,
+            source:        starter.source,
+            savedBy:       'editor',
+          });
+
+          if (actionId === 'ask-agent') {
+            await openHooksWorkspaceFor(sigil).catch(() => undefined);
+            this.$emit('close');
+
+            return;
+          }
+
+          this.$emit('created', { id: sigil, kind: 'chat', path: '' });
+
+          return;
+        }
+
         const path = isPage ? this.normalizedAddress : '';
         const id = isPage
           ? idFromPath(path)
@@ -435,7 +594,7 @@ export default {
     <Stack gap="4">
       <Stack gap="1">
         <UiText size="sm">
-          A new hook: a page, a tool, or shared code for your other hooks.
+          A new hook: a page, a chat block, a tool, or shared code.
         </UiText>
         <UiText
           size="sm"
@@ -511,6 +670,64 @@ export default {
             tone="muted"
           >
             Your bar is written as code: add the entry there.
+          </UiText>
+        </Stack>
+      </template>
+
+      <template v-else-if="kind === 'chat'">
+        <UiField label="Start from">
+          <UiRadioGroup
+            v-model="chatTemplate"
+            :options="chatTemplateOptions"
+            data-testid="dev-hook-new-chat-template"
+          />
+        </UiField>
+
+        <UiField
+          label="Block name"
+          :hint="chatSigilHint"
+          required
+        >
+          <UiInput
+            v-model="chatSigil"
+            placeholder="mock-review"
+            aria-label="Block name"
+            data-testid="dev-hook-new-chat-sigil"
+          />
+        </UiField>
+
+        <UiResultLine
+          v-if="validationError"
+          tone="error"
+          data-testid="dev-hook-new-validation"
+        >
+          {{ validationError }}
+        </UiResultLine>
+
+        <UiField
+          label="Title"
+          required
+        >
+          <UiInput
+            :model-value="chatTitle"
+            placeholder="Mock review & annotate"
+            aria-label="Title"
+            data-testid="dev-hook-new-chat-title"
+            @update:model-value="onChatTitleInput"
+          />
+        </UiField>
+
+        <Stack gap="1">
+          <UiCheckbox
+            v-model="chatInjectAuto"
+            label="Tell my agents about this block automatically"
+            data-testid="dev-hook-new-chat-inject"
+          />
+          <UiText
+            size="xs"
+            tone="muted"
+          >
+            Includes its name and instructions in new conversations so your agent knows when to use it.
           </UiText>
         </Stack>
       </template>

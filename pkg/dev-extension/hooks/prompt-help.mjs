@@ -1,7 +1,7 @@
 // Copy and agent prompts for Live Hooks `(i)` prompt-help popovers.
 // Pure module (zero DOM/Node deps) so every hook placement shares one source of truth and unit tests can import it directly.
 
-export const HOOK_PROMPT_KINDS = Object.freeze(['hook', 'nav', 'page', 'tool', 'module']);
+export const HOOK_PROMPT_KINDS = Object.freeze(['hook', 'nav', 'page', 'chat', 'tool', 'module']);
 
 const CREATE_SPECS = Object.freeze({
   hook: Object.freeze({
@@ -24,6 +24,13 @@ const CREATE_SPECS = Object.freeze({
     intro:  'To create a new page hook you can try',
     prompt: 'Create a page hook at /standup showing my open pull requests and recent workspaces',
     tag:    'new-hook-page',
+  }),
+  chat: Object.freeze({
+    what:   'chat block hook',
+    label:  'Ask an agent to create a chat block',
+    intro:  'To create a new chat block you can try',
+    prompt: 'Create a chat block called diff-summary that renders a card of changed files with an Approve button',
+    tag:    'new-hook-chat',
   }),
   tool: Object.freeze({
     what:   'tool hook',
@@ -53,6 +60,12 @@ const EDIT_SPECS = Object.freeze({
     label:  'Ask an agent to edit this page hook',
     intro:  'To edit this page hook you can try',
     action: 'to add a filter bar and refresh button',
+  }),
+  chat: Object.freeze({
+    what:   'chat block hook',
+    label:  'Ask an agent to edit this chat block',
+    intro:  'To edit this chat block you can try',
+    action: 'to update its card layout or actions',
   }),
   tool: Object.freeze({
     what:   'tool hook',
