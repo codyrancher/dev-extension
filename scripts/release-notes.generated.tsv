@@ -1,1 +1,1 @@
-0.3.937	19c4e946b44b0aed	Refreshes cluster credentials automatically and tidies Workbench's backend under the hood; nothing looks different.
+0.3.938	19c4e946b44b0aed	Reordered navigation to put My Work, Workspaces, Conversations, and Automations first, and reorganized Workbench's UI code under the hood.
