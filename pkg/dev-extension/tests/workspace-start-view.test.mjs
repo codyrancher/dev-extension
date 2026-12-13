@@ -351,7 +351,7 @@ test('the page: the start view in place of the old notice, Restart sent as manua
   assert.match(page, /startRefused\(e\) \{\n\s+this\.refused = \{ message: e\?\.message \|\| String\(e\) \};/);
   // Stop it holds this open's own start off.
   assert.match(page, /stopWorkspace\(\) \{\n\s+this\.heldStopped = true;/);
-  assert.match(page, /if \(!this\.autoStarted && !this\.heldStopped && !this\.startPreview && this\.workspace\?\.state === 'stopped' && !this\.startWait\) \{/);
+  assert.match(page, /if \(!this\.autoStarted && !this\.heldStopped && !this\.startPreview && !this\.isSharedViewer && this\.workspace\?\.state === 'stopped' && !this\.startWait\) \{/);
   // Presence went with the idle stop.
   assert.doesNotMatch(page, /sayShowing|stopShowing|SHOWING_MS|everyWhileShown|\/presence/);
   assert.doesNotMatch(read('workspace-service.ts'), /sayShowing|\/presence/);

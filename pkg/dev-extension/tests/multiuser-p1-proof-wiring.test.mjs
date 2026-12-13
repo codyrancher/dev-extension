@@ -74,7 +74,9 @@ function proofRig({ owner = 'local---u-a', secret = null, caller = null } = {}) 
     },
     personIdOf:               () => '',
     projectMembersCallerRole,
+    projectMembersLoadAll:    async() => ({}),
     projectMembersState:      { current: null },
+    people:                   { people: async() => ({}) },
     routeGuard:               { caller: async() => it.caller },
     console:       { log: (...a) => it.logs.push(a.join(' ')), error: (...a) => it.logs.push(a.join(' ')) },
     k8s:           async(p, init = {}) => {
