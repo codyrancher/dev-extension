@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.928",
+    "date": "2026-12-13",
+    "summary": "Live Hooks now supports user-defined tools: define a container tool in Hooks, start it for a workspace from Tools or your agent, and manage access, allowed images, limits, and stops in Settings."
+  },
+  {
     "version": "0.3.927",
     "date": "2026-12-13",
     "summary": "Live Hooks is now open to all Workbench users, with a cluster switch in Settings → Hooks, per-person admin disable controls with reasons in Settings → People, and editor/modal visual polish."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.892",
     "date": "2026-12-09",
     "summary": "Workspaces no longer lose parts of their git history when the shared copy of the repository is tidied up."
-  },
-  {
-    "version": "0.3.891",
-    "date": "2026-12-07",
-    "summary": "Every workspace's stage menu offers Delete the workspace, a phone's menu shows the 5 hr meters at its foot, and a slow link no longer shows the setup page on reload."
   }
 ];
 

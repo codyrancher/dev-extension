@@ -1,1 +1,1 @@
-0.3.927	19c4e946b44b0aed	Live Hooks is now open to all Workbench users, with a cluster switch in Settings → Hooks, per-person admin disable controls with reasons in Settings → People, and editor/modal visual polish.
+0.3.928	19c4e946b44b0aed	Live Hooks now supports user-defined tools: define a container tool in Hooks, start it for a workspace from Tools or your agent, and manage access, allowed images, limits, and stops in Settings.
