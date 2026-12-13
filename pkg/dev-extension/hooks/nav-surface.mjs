@@ -114,7 +114,7 @@ export function buildStockBarEntries(ctx = {}) {
     {
       id:     'automations',
       label:  'Automations',
-      logo:   true,
+      mark:   'AutomationMark',
       route:  routes.automations,
       kind:   'route',
       testid: 'dev-nav-automations',

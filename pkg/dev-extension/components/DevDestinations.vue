@@ -9,7 +9,7 @@ import { meNow, readMe } from '../api';
 import { settingsSource } from '../settings-source';
 import { NarrowMixin } from '../design/narrow';
 import {
-  ChatMark, ClaudeLogo, Row, Stack, StrataMark, ToolMark, UiIcon, UiNavItem
+  AutomationMark, ChatMark, ClaudeLogo, Row, Stack, StrataMark, ToolMark, UiIcon, UiNavItem
 } from '../ui';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE, MY_WORK_ROUTE, TOOLS_ROUTE, SETTINGS_ROUTE, AGENTS_ROUTE, STRATA_ROUTE,
@@ -22,7 +22,7 @@ export default {
   name: 'DevDestinations',
 
   components: {
-    ToolMark, StrataMark, ChatMark, ClaudeLogo, Row, Stack, UiIcon, UiNavItem
+    AutomationMark, ToolMark, StrataMark, ChatMark, ClaudeLogo, Row, Stack, UiIcon, UiNavItem
   },
 
   mixins: [NarrowMixin],

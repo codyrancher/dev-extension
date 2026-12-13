@@ -642,6 +642,12 @@
       "props": [],
       "replaces": ["svg (conversations mark)"]
     },
+    "AutomationMark": {
+      "source": "ui/base/AutomationMark.vue",
+      "purpose": "Inline SVG lightning-bolt mark for Automations (currentColor, inherits icon size)",
+      "props": [],
+      "replaces": ["svg (automations mark)"]
+    },
     "ClaudeLogo": {
       "source": "ui/base/ClaudeLogo.vue",
       "purpose": "Inline SVG mark for Claude / Automations (currentColor, inherits icon size)",
