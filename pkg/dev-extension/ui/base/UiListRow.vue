@@ -52,13 +52,51 @@ export default {
       default:   '',
       validator: (v) => ['', 'ok', 'warn', 'error', 'running', 'idle', 'info'].includes(v),
     },
+    /** Show keyboard-accessible move-up / move-down controls for reorderable lists (nav List editor). */
+    reorderable: {
+      type:    Boolean,
+      default: false,
+    },
+    canMoveUp: {
+      type:    Boolean,
+      default: true,
+    },
+    canMoveDown: {
+      type:    Boolean,
+      default: true,
+    },
+    moveUpLabel: {
+      type:    String,
+      default: 'Move up',
+    },
+    moveDownLabel: {
+      type:    String,
+      default: 'Move down',
+    },
   },
+
+  emits: ['move-up', 'move-down'],
 
   computed: {
     stateGlyph() {
       return {
         ok: 'icon-checkmark', warn: 'icon-warning', error: 'icon-error', info: 'icon-info-circle', running: 'icon-spinner icon-spin',
       }[this.$props.state] || '';
+    },
+  },
+
+  methods: {
+    onRowKeydown(event) {
+      if (!this.reorderable || !event.altKey) {
+        return;
+      }
+      if (event.key === 'ArrowUp' && this.canMoveUp) {
+        event.preventDefault();
+        this.$emit('move-up');
+      } else if (event.key === 'ArrowDown' && this.canMoveDown) {
+        event.preventDefault();
+        this.$emit('move-down');
+      }
     },
   },
 };
@@ -68,9 +106,39 @@ export default {
   <component
     :is="as"
     class="ui-list-row"
-    :class="{ 'ui-list-row--muted': muted, 'ui-list-row--lead': !!$slots.lead || !!state, 'ui-list-row--card': card, 'ui-list-row--pad-4': pad === '4', 'ui-list-row--marker': marker, 'ui-list-row--state': !!state, [`ui-list-row--state-${ state }`]: !!state }"
+    :class="{ 'ui-list-row--muted': muted, 'ui-list-row--lead': !!$slots.lead || !!state || reorderable, 'ui-list-row--card': card, 'ui-list-row--pad-4': pad === '4', 'ui-list-row--marker': marker, 'ui-list-row--state': !!state, 'ui-list-row--reorderable': reorderable, [`ui-list-row--state-${ state }`]: !!state }"
     :data-state="state || undefined"
+    @keydown="onRowKeydown"
   >
+    <span
+      v-if="reorderable"
+      class="ui-list-row__reorder"
+    >
+      <button
+        type="button"
+        class="ui-list-row__move"
+        :disabled="!canMoveUp"
+        :aria-label="moveUpLabel"
+        @click="$emit('move-up')"
+      >
+        <i
+          class="icon icon-chevron-up"
+          aria-hidden="true"
+        />
+      </button>
+      <button
+        type="button"
+        class="ui-list-row__move"
+        :disabled="!canMoveDown"
+        :aria-label="moveDownLabel"
+        @click="$emit('move-down')"
+      >
+        <i
+          class="icon icon-chevron-down"
+          aria-hidden="true"
+        />
+      </button>
+    </span>
     <span
       v-if="state"
       class="ui-list-row__state"
@@ -225,13 +293,54 @@ export default {
   .ui-list-row--state-warn &    { color: var(--status-attention); }
   .ui-list-row--state-error &   { color: var(--status-error); }
   .ui-list-row--state-running & { color: var(--status-working); }
+  .ui-list-row--state-idle &    { color: var(--status-idle, var(--muted)); }
 }
 
 .ui-list-row__ring {
   width:         12px;
   height:        12px;
-  border:        1.5px solid var(--muted);
+  border:        1.5px solid var(--status-idle, var(--muted));
   border-radius: 50%;
+}
+
+.ui-list-row__reorder {
+  display:        inline-flex;
+  flex-direction: column;
+  align-items:    center;
+  justify-content: center;
+  gap:            2px;
+  touch-action:   none;
+}
+
+.ui-list-row__move {
+  display:         inline-flex;
+  align-items:     center;
+  justify-content: center;
+  width:           24px;
+  height:          20px;
+  padding:         0;
+  border:          1px solid var(--dev-control-border);
+  border-radius:   var(--dev-r-xs);
+  background:      transparent;
+  color:           var(--muted);
+  font-size:       11px;
+  line-height:     1;
+  cursor:          pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--nav-hover, var(--accent-btn));
+    color:      var(--body-text);
+  }
+
+  &:focus-visible {
+    outline:        var(--dev-focus-ring);
+    outline-offset: var(--dev-focus-offset);
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    cursor:  default;
+  }
 }
 
 .ui-list-row--state {

@@ -34,6 +34,13 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /** Semantic color for the leading icon (`'' | 'error' | 'attention' | 'accent'`), preserved even while `pulse` is active. */
+    iconTone: {
+      type:      String,
+      default:   '',
+      validator: (v) => ['', 'error', 'attention', 'accent'].includes(v),
+    },
   },
 
   computed: {
@@ -51,8 +58,9 @@ export default {
     :to="to || undefined"
     :type="tag === 'button' ? 'button' : undefined"
     class="ui-menu-item"
-    :class="{ 'ui-menu-item--selected': selected, 'ui-menu-item--pulse': pulse }"
+    :class="[{ 'ui-menu-item--selected': selected, 'ui-menu-item--pulse': pulse }, iconTone ? `ui-menu-item--icon-${ iconTone }` : '']"
     :data-selected="selected ? 'true' : undefined"
+    :data-icon-tone="iconTone || undefined"
     :disabled="tag === 'button' ? disabled : undefined"
   >
     <span
@@ -164,6 +172,30 @@ export default {
 
   // An icon inside a pulsing row takes the row's accent rather than its own muted tone.
   &--pulse &__icon :deep(.icon) {
+    color: var(--dev-accent);
+  }
+
+  // Explicit icon tone overrides the pulsing accent so failing rows (H4) keep `--status-error` with body ink.
+  &--icon-error &__icon,
+  &--icon-error &__icon :deep(.icon),
+  &--pulse.ui-menu-item--icon-error &__icon,
+  &--pulse.ui-menu-item--icon-error &__icon :deep(.icon) {
+    color: var(--status-error);
+  }
+
+  &--pulse.ui-menu-item--icon-error &__content {
+    color: var(--body-text);
+  }
+
+  &--icon-attention &__icon,
+  &--icon-attention &__icon :deep(.icon),
+  &--pulse.ui-menu-item--icon-attention &__icon,
+  &--pulse.ui-menu-item--icon-attention &__icon :deep(.icon) {
+    color: var(--status-attention);
+  }
+
+  &--icon-accent &__icon,
+  &--icon-accent &__icon :deep(.icon) {
     color: var(--dev-accent);
   }
 }

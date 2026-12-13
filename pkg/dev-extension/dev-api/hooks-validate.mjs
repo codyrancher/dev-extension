@@ -21,6 +21,10 @@ export const HOOKS_VALIDATE_API_MAJOR = 1;
 const HOOKS_VALIDATE_LOCAL_IMPORT_RE = /^\.\/([a-z0-9][a-z0-9-]{0,62})(?:\.js)?$/;
 /** Unstable internal import prefix (`@workbench/hooks/unstable/<path>`, A-4). */
 const HOOKS_VALIDATE_UNSTABLE_PREFIX = '@workbench/hooks/unstable/';
+/** Workbench menu entries that must always stay visible (N-2, N-7). */
+export const HOOKS_VALIDATE_KEPT_MENU_IDS = Object.freeze(['hooks', 'live', 'back-to-rancher']);
+const HOOKS_VALIDATE_NAV_TOP_KEYS = new Set(['kind', 'apiVersion', 'bar', 'menu']);
+const HOOKS_VALIDATE_NAV_ENTRY_KEYS = new Set(['id', 'label', 'to', 'visible', 'hidden', 'order', 'divider']);
 
 /** Validate a hook id (`[a-z0-9][a-z0-9-]{0,62}`). */
 export function hooksValidateId(raw) {
@@ -223,9 +227,315 @@ export function hooksValidateManifest(manifest) {
   };
 }
 
+/** Strip an unquoted `# ...` comment from a YAML line. */
+function hooksValidateStripYamlComment(line) {
+  let quote = '';
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+
+    if (quote) {
+      if (ch === '\\' && quote === '"') {
+        i++;
+      } else if (ch === quote) {
+        quote = '';
+      }
+    } else if (ch === '"' || ch === '\'') {
+      quote = ch;
+    } else if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i);
+    }
+  }
+
+  return line;
+}
+
+/** Parse a scalar YAML value (quoted string, boolean, finite number, or plain string). */
+function hooksValidateParseYamlScalar(raw) {
+  const s = String(raw ?? '').trim();
+
+  if (!s) {
+    return '';
+  }
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return s.slice(1, -1);
+    }
+  }
+  if (s.startsWith('\'') && s.endsWith('\'') && s.length >= 2) {
+    return s.slice(1, -1).replace(/''/g, '\'');
+  }
+  if (s === 'true') {
+    return true;
+  }
+  if (s === 'false') {
+    return false;
+  }
+  if (/^-?\d+(?:\.\d+)?$/.test(s)) {
+    return Number(s);
+  }
+
+  return s;
+}
+
+/** Return true when `nav` hook source uses the YAML list form rather than JS code form (N-7). */
+export function hooksValidateIsNavYaml(source) {
+  const lines = String(source ?? '').split(/\r?\n/);
+
+  for (const raw of lines) {
+    const line = hooksValidateStripYamlComment(raw).trim();
+
+    if (!line) {
+      continue;
+    }
+    if (/^(?:export|import|function|const|let|var|return)\b/.test(line) || line.startsWith('//') || line.startsWith('/*')) {
+      return false;
+    }
+    if (/^(?:kind|apiVersion|bar|menu)\s*:/.test(line)) {
+      return true;
+    }
+
+    return false;
+  }
+
+  return false;
+}
+
+/** Validate a `to` target in a `nav` YAML entry: Workbench path or `https://` URL. */
+function hooksValidateNavTarget(to) {
+  const s = String(to ?? '').trim();
+
+  if (!s) {
+    return false;
+  }
+  if (s.startsWith('https://')) {
+    return s.length > 'https://'.length && !/\s/.test(s);
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) {
+    return false;
+  }
+  const clean = s.replace(/^\/+|\/+$/g, '');
+
+  return Boolean(clean) && !clean.includes('..') && !clean.includes('//') && HOOKS_VALIDATE_PATH_RE.test(clean);
+}
+
+/**
+ * Parse and validate a `nav` YAML list-form hook (N-7).
+ * Supports top-level `kind`, `apiVersion`, `bar`, and `menu` sections with entries containing
+ * `id`, `label`, `to`, `visible`, `hidden`, `order`, and `divider`, and rejects hiding `KEPT_MENU_IDS`.
+ */
+export function hooksValidateNavYaml(source) {
+  const lines = String(source ?? '').split(/\r?\n/);
+  const errors = [];
+  const sections = { bar: null, menu: null };
+  let kind = 'nav';
+  let apiVersion = HOOKS_VALIDATE_API_MAJOR;
+  let activeSection = '';
+  let currentEntry = null;
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const lineNo = idx + 1;
+    const raw = hooksValidateStripYamlComment(lines[idx]);
+
+    if (!raw.trim()) {
+      continue;
+    }
+    const indent = raw.length - raw.trimStart().length;
+    const trimmed = raw.trim();
+
+    if (indent === 0) {
+      const m = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(trimmed);
+
+      if (!m) {
+        errors.push(`Line ${ lineNo }: expected a top-level YAML key (kind, apiVersion, bar, or menu).`);
+        continue;
+      }
+      const key = m[1];
+      const rest = m[2].trim();
+
+      if (!HOOKS_VALIDATE_NAV_TOP_KEYS.has(key)) {
+        errors.push(`Line ${ lineNo }: unknown top-level key "${ key }" in nav YAML.`);
+        activeSection = '';
+        currentEntry = null;
+        continue;
+      }
+      if (key === 'kind') {
+        const val = String(hooksValidateParseYamlScalar(rest));
+
+        if (val !== 'nav') {
+          errors.push(`Line ${ lineNo }: nav YAML "kind" must be "nav", got "${ val }".`);
+        }
+        kind = val;
+        activeSection = '';
+        currentEntry = null;
+      } else if (key === 'apiVersion') {
+        const apiCheck = hooksValidateApiVersion(hooksValidateParseYamlScalar(rest));
+
+        if (!apiCheck.ok) {
+          errors.push(`Line ${ lineNo }: ${ apiCheck.error }`);
+        } else {
+          apiVersion = apiCheck.apiVersion;
+        }
+        activeSection = '';
+        currentEntry = null;
+      } else {
+        if (rest && rest !== '[]') {
+          errors.push(`Line ${ lineNo }: "${ key }" must be a YAML list of entries.`);
+        }
+        sections[key] = [];
+        activeSection = key;
+        currentEntry = null;
+      }
+      continue;
+    }
+
+    if (!activeSection) {
+      errors.push(`Line ${ lineNo }: unexpected indented line outside "bar" or "menu".`);
+      continue;
+    }
+    if (trimmed.startsWith('-')) {
+      const afterDash = trimmed.slice(1).trim();
+      const entry = { _line: lineNo };
+
+      sections[activeSection].push(entry);
+      currentEntry = entry;
+      if (afterDash) {
+        const kv = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(afterDash);
+
+        if (!kv) {
+          errors.push(`Line ${ lineNo }: expected "key: value" in ${ activeSection } list item.`);
+        } else if (!HOOKS_VALIDATE_NAV_ENTRY_KEYS.has(kv[1])) {
+          errors.push(`Line ${ lineNo }: unknown entry field "${ kv[1] }" in ${ activeSection }.`);
+        } else {
+          entry[kv[1]] = hooksValidateParseYamlScalar(kv[2]);
+        }
+      }
+      continue;
+    }
+
+    if (!currentEntry) {
+      errors.push(`Line ${ lineNo }: expected a list item starting with "-" under "${ activeSection }".`);
+      continue;
+    }
+    const kv = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(trimmed);
+
+    if (!kv) {
+      errors.push(`Line ${ lineNo }: expected "key: value" inside ${ activeSection } entry.`);
+      continue;
+    }
+    if (!HOOKS_VALIDATE_NAV_ENTRY_KEYS.has(kv[1])) {
+      errors.push(`Line ${ lineNo }: unknown entry field "${ kv[1] }" in ${ activeSection }.`);
+      continue;
+    }
+    currentEntry[kv[1]] = hooksValidateParseYamlScalar(kv[2]);
+  }
+
+  if (sections.bar === null && sections.menu === null) {
+    errors.push('Nav YAML list must define a "bar" or "menu" section.');
+  }
+
+  const normalized = { bar: [], menu: [] };
+
+  for (const secName of ['bar', 'menu']) {
+    const rawList = sections[secName];
+
+    if (!rawList) {
+      continue;
+    }
+    const seenIds = new Set();
+
+    for (const rawEntry of rawList) {
+      const lineNo = rawEntry._line;
+      const isDivider = rawEntry.divider === true;
+
+      if (rawEntry.divider !== undefined && typeof rawEntry.divider !== 'boolean') {
+        errors.push(`Line ${ lineNo }: "divider" in ${ secName } must be true or false.`);
+      }
+      if (!isDivider) {
+        const idCheck = hooksValidateId(rawEntry.id);
+
+        if (!idCheck.ok) {
+          errors.push(`Line ${ lineNo }: ${ secName } entry requires a valid "id" (${ idCheck.error }).`);
+        } else if (seenIds.has(idCheck.id)) {
+          errors.push(`Line ${ lineNo }: duplicate id "${ idCheck.id }" in ${ secName }.`);
+        } else {
+          seenIds.add(idCheck.id);
+        }
+      } else if (rawEntry.id !== undefined) {
+        const idCheck = hooksValidateId(rawEntry.id);
+
+        if (!idCheck.ok) {
+          errors.push(`Line ${ lineNo }: ${ secName } divider id is invalid (${ idCheck.error }).`);
+        } else if (seenIds.has(idCheck.id)) {
+          errors.push(`Line ${ lineNo }: duplicate id "${ idCheck.id }" in ${ secName }.`);
+        } else {
+          seenIds.add(idCheck.id);
+        }
+      }
+      if (rawEntry.label !== undefined && (typeof rawEntry.label !== 'string' || !rawEntry.label.trim())) {
+        errors.push(`Line ${ lineNo }: "label" in ${ secName } must be a non-empty string.`);
+      }
+      if (rawEntry.to !== undefined && (typeof rawEntry.to !== 'string' || !hooksValidateNavTarget(rawEntry.to))) {
+        errors.push(`Line ${ lineNo }: "to" in ${ secName } must be a valid Workbench path or https:// URL.`);
+      }
+      if (rawEntry.visible !== undefined && typeof rawEntry.visible !== 'boolean') {
+        errors.push(`Line ${ lineNo }: "visible" in ${ secName } must be true or false.`);
+      }
+      if (rawEntry.hidden !== undefined && typeof rawEntry.hidden !== 'boolean') {
+        errors.push(`Line ${ lineNo }: "hidden" in ${ secName } must be true or false.`);
+      }
+      if (rawEntry.order !== undefined && (typeof rawEntry.order !== 'number' || !Number.isFinite(rawEntry.order))) {
+        errors.push(`Line ${ lineNo }: "order" in ${ secName } must be a number.`);
+      }
+      const hidden = rawEntry.hidden === true || rawEntry.visible === false;
+
+      if (secName === 'menu' && typeof rawEntry.id === 'string' && HOOKS_VALIDATE_KEPT_MENU_IDS.includes(rawEntry.id) && hidden) {
+        errors.push(`Line ${ lineNo }: kept menu entry "${ rawEntry.id }" cannot be hidden.`);
+      }
+
+      const cleanEntry = {};
+
+      if (rawEntry.id !== undefined) {
+        cleanEntry.id = String(rawEntry.id);
+      }
+      if (rawEntry.label !== undefined) {
+        cleanEntry.label = String(rawEntry.label);
+      }
+      if (rawEntry.to !== undefined) {
+        cleanEntry.to = String(rawEntry.to);
+      }
+      if (rawEntry.visible !== undefined) {
+        cleanEntry.visible = rawEntry.visible;
+      }
+      if (rawEntry.hidden !== undefined) {
+        cleanEntry.hidden = rawEntry.hidden;
+      }
+      if (rawEntry.order !== undefined) {
+        cleanEntry.order = rawEntry.order;
+      }
+      if (rawEntry.divider !== undefined) {
+        cleanEntry.divider = rawEntry.divider;
+      }
+      normalized[secName].push(cleanEntry);
+    }
+  }
+
+  return {
+    ok:         errors.length === 0,
+    format:     'list',
+    kind,
+    apiVersion,
+    bar:        sections.bar ? normalized.bar : null,
+    menu:       sections.menu ? normalized.menu : null,
+    errors,
+  };
+}
+
 /**
  * Full validation for a hook write (`PUT /me/hooks/:id`).
- * Checks manifest, size limits (per-file and per-user total), SFC blocks, and allowed imports.
+ * Checks manifest, size limits (per-file and per-user total), SFC blocks, nav YAML list form, and allowed imports.
  */
 export function hooksValidateHook({
   id,
@@ -259,6 +569,7 @@ export function hooksValidateHook({
   }
   let unstable = false;
   let scriptToScan = srcText;
+  let navFormat = '';
 
   if (manifestCheck.meta?.kind === 'page') {
     const sfc = hooksValidateSfc(srcText);
@@ -267,6 +578,16 @@ export function hooksValidateHook({
       errors.push(...sfc.errors);
     }
     scriptToScan = sfc.script;
+  } else if (manifestCheck.meta?.kind === 'nav' && hooksValidateIsNavYaml(srcText)) {
+    const navYaml = hooksValidateNavYaml(srcText);
+
+    if (!navYaml.ok) {
+      errors.push(...navYaml.errors);
+    }
+    navFormat = 'list';
+    scriptToScan = '';
+  } else if (manifestCheck.meta?.kind === 'nav') {
+    navFormat = 'code';
   }
   if (scriptToScan) {
     const imports = hooksValidateImports(scriptToScan);
@@ -284,6 +605,7 @@ export function hooksValidateHook({
       ...manifestCheck.meta,
       unstable,
       bytes,
+      ...(navFormat ? { format: navFormat } : {}),
     } : null,
   };
 }

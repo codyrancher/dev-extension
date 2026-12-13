@@ -14,6 +14,7 @@ export { default as UiLoading } from './UiLoading.vue';
 export { default as UiBanner } from './UiBanner.vue';
 export { default as UiEmptyState } from './UiEmptyState.vue';
 export { default as UiCode } from './UiCode.vue';
+export { default as UiCodeEditor } from './UiCodeEditor.vue';
 export { default as UiField } from './UiField.vue';
 export { default as UiInput } from './UiInput.vue';
 export { default as UiTextarea } from './UiTextarea.vue';

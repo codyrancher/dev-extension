@@ -11,7 +11,7 @@
 import fsHooks from 'node:fs';
 import pathHooks from 'node:path';
 import { personIdNamespace } from '../person-id.mjs';
-import { hooksValidateId, hooksValidateHook } from './hooks-validate.mjs';
+import { hooksValidateId, hooksValidateHook, hooksValidateIsNavYaml } from './hooks-validate.mjs';
 import { hooksGuideMarkdown } from './hooks-guide.mjs';
 
 /** Label key/value marking a hook ConfigMap in `dev-u-<uid>`. */
@@ -30,6 +30,29 @@ export const HOOKS_STORE_RATE_WINDOW_MS = 60_000;
 export const HOOKS_STORE_STORAGE_MAX_BYTES = 64 * 1024;
 /** Valid runtime status states reported by the browser tab. */
 const HOOKS_STORE_STATUS_STATES = new Set(['ok', 'mounted', 'failed', 'runtime-error', 'disabled', 'unknown']);
+/** Allowed origins recorded on hook versions so the Versions modal can show who saved each version. */
+export const HOOKS_STORE_SAVED_BY = Object.freeze(['editor', 'agent', 'cli', 'restore']);
+
+function hooksStoreResolveSavedBy(body, caller) {
+  const explicit = String(body?.savedBy || '').trim().toLowerCase();
+
+  if (HOOKS_STORE_SAVED_BY.includes(explicit)) {
+    return explicit;
+  }
+  if (body?.restoredFrom) {
+    return 'restore';
+  }
+  const fromCaller = String(caller?.savedBy || caller?.class || caller?.callerClass || caller?.source || '').trim().toLowerCase();
+
+  if (HOOKS_STORE_SAVED_BY.includes(fromCaller)) {
+    return fromCaller;
+  }
+  if (fromCaller === 'browser' || fromCaller === 'user') {
+    return 'editor';
+  }
+
+  return 'editor';
+}
 
 function hooksStoreFail(status, message, extra = {}) {
   return Object.assign(new Error(message), { status, ...extra });
@@ -149,6 +172,8 @@ export function hooksStoreParseConfigMap(cm) {
       apiVersion: Number(meta?.apiVersion) || 1,
       updatedAt:  String(meta?.updatedAt || ''),
       updatedBy:  String(meta?.updatedBy || ''),
+      ...(meta?.savedBy ? { savedBy: String(meta.savedBy) } : {}),
+      ...(meta?.format ? { format: String(meta.format) } : {}),
       ...(meta?.restoredFrom ? { restoredFrom: Number(meta.restoredFrom) } : {}),
     },
   };
@@ -179,8 +204,15 @@ function hooksStoreWriteTextSafe(file, text) {
   }
 }
 
-function hooksStoreMirrorFilename(id, kind) {
-  return kind === 'page' ? `${ id }.vue` : `${ id }.js`;
+function hooksStoreMirrorFilename(id, kind, source = '') {
+  if (kind === 'page') {
+    return `${ id }.vue`;
+  }
+  if (kind === 'nav' && hooksValidateIsNavYaml(source)) {
+    return `${ id }.yaml`;
+  }
+
+  return `${ id }.js`;
 }
 
 /**
@@ -283,17 +315,19 @@ export function hooksStoreCreate({
     hooksStoreWriteTextSafe(pathHooks.join(root, 'work', 'HOOKS.md'), guide);
     const workDir = pathHooks.join(root, 'work');
 
-    // Clean any alternate extension if kind changed between page and nav/module.
-    for (const ext of ['.vue', '.js']) {
+    // Clean any alternate extension if kind or nav format changed between page, yaml, and js.
+    const targetName = hooksStoreMirrorFilename(id, kind, source);
+
+    for (const ext of ['.vue', '.js', '.yaml']) {
       const candidate = pathHooks.join(workDir, `${ id }${ ext }`);
 
-      if (pathHooks.basename(candidate) !== hooksStoreMirrorFilename(id, kind)) {
+      if (pathHooks.basename(candidate) !== targetName) {
         try {
           fsHooks.unlinkSync(candidate);
         } catch {}
       }
     }
-    hooksStoreWriteTextSafe(pathHooks.join(workDir, hooksStoreMirrorFilename(id, kind)), String(source ?? ''));
+    hooksStoreWriteTextSafe(pathHooks.join(workDir, targetName), String(source ?? ''));
   }
 
   function mirrorRemove(person, id) {
@@ -302,7 +336,7 @@ export function hooksStoreCreate({
     if (!root) {
       return;
     }
-    for (const ext of ['.vue', '.js']) {
+    for (const ext of ['.vue', '.js', '.yaml']) {
       try {
         fsHooks.unlinkSync(pathHooks.join(root, 'work', `${ id }${ ext }`));
       } catch {}
@@ -373,6 +407,7 @@ export function hooksStoreCreate({
         versions: readVersions(person, hit.parsed.id).map((v) => ({
           version:     v.version,
           savedAt:     v.savedAt || '',
+          savedBy:     v.savedBy || v.meta?.savedBy || (v.meta?.restoredFrom ? 'restore' : 'editor'),
           lastWorking: Boolean(v.lastWorking),
           title:       v.meta?.title || '',
           kind:        v.meta?.kind || '',
@@ -414,6 +449,7 @@ export function hooksStoreCreate({
       }
       const version = (prevHit?.parsed?.meta?.version || 0) + 1;
       const updatedAt = new Date(now()).toISOString();
+      const savedBy = hooksStoreResolveSavedBy(body, caller);
       const meta = {
         id:         idCheck.id,
         kind:       checked.meta.kind,
@@ -425,6 +461,8 @@ export function hooksStoreCreate({
         apiVersion: checked.meta.apiVersion,
         updatedAt,
         updatedBy:  person.owner,
+        savedBy,
+        ...(checked.meta.format ? { format: checked.meta.format } : {}),
         ...(body.restoredFrom ? { restoredFrom: Number(body.restoredFrom) } : {}),
       };
       const cmBody = hooksStoreConfigMapBody({
@@ -447,7 +485,7 @@ export function hooksStoreCreate({
         await k8s(cmPath, { method: 'POST', body: JSON.stringify(cmBody) });
       }
       saveVersion(person, idCheck.id, {
-        version, source: body.source, meta, savedAt: updatedAt,
+        version, source: body.source, meta, savedAt: updatedAt, savedBy,
       });
       mirrorWrite(person, idCheck.id, meta.kind, body.source);
 
@@ -531,6 +569,7 @@ export function hooksStoreCreate({
         versions: list.map((v) => ({
           version:     v.version,
           savedAt:     v.savedAt || '',
+          savedBy:     v.savedBy || v.meta?.savedBy || (v.meta?.restoredFrom ? 'restore' : 'editor'),
           lastWorking: Boolean(v.lastWorking),
           meta:        v.meta || null,
           source:      v.source || '',
@@ -565,6 +604,7 @@ export function hooksStoreCreate({
         apiVersion:   target.meta?.apiVersion ?? 1,
         enabled:      target.meta?.enabled ?? true,
         restoredFrom: ver,
+        savedBy:      'restore',
       });
     },
 

@@ -70,8 +70,8 @@
     },
     "AppShell": {
       "source": "ui/layout/AppShell.vue",
-      "purpose": "Viewport-locked application shell with header, collapsible sidebar, and full-height main area",
-      "props": ["bare", "drawerOpen"],
+      "purpose": "Viewport-locked application shell with header, collapsible sidebar, and full-height main area; `compactNarrow` tightens header gap and padding at <= 420px",
+      "props": ["bare", "drawerOpen", "compactNarrow"],
       "slots": ["mobile-toggle", "header", "nav", "default", "overlays"],
       "replaces": ["div.dashboard-root", "header", "main.main-layout"]
     },
@@ -188,6 +188,13 @@
       "purpose": "Inline code span or scrollable code block; a block's `copy` (its whole text, which may be more than is shown) puts a UiCopyButton in its corner, named by `copyLabel`",
       "props": ["block", "wrap", "maxHeight", "copy", "copyLabel"],
       "replaces": ["code", "pre"]
+    },
+    "UiCodeEditor": {
+      "source": "ui/base/UiCodeEditor.vue",
+      "purpose": "Accessible monospace code editor with synchronized line numbers, Tab/Shift+Tab indentation, error gutter markers, Ctrl/Cmd+S save event, and focusLine(n) navigation",
+      "props": ["modelValue", "readonly", "disabled", "ariaLabel", "placeholder", "minHeight", "language", "errors", "fill"],
+      "events": ["update:modelValue", "save"],
+      "replaces": ["textarea.code-editor"]
     },
     "UiZoomStage": {
       "source": "ui/base/UiZoomStage.vue",
@@ -427,29 +434,30 @@
     },
     "UiMenuItem": {
       "source": "ui/base/UiMenuItem.vue",
-      "purpose": "Compact, full-width, left-aligned menu or picker row (button or router-link) for floating popovers and command lists; `pulse` makes the whole control breathe (an accent tint and a 3px halo, no dot; a still tint with a 1px accent edge under reduced motion)",
-      "props": ["to", "selected", "disabled", "pulse"],
-      "slots": ["icon", "default"],
+      "purpose": "Compact, full-width, left-aligned menu or picker row (button or router-link) for floating popovers and command lists; `pulse` makes the whole control breathe; `iconTone` colors the leading icon (`error`, `attention`, `accent`) even while pulsing",
+      "props": ["to", "selected", "disabled", "pulse", "iconTone"],
+      "slots": ["icon", "default", "trail"],
       "replaces": ["button.menu-item"]
     },
     "UiBrandButton": {
       "source": "ui/base/UiBrandButton.vue",
-      "purpose": "Top-bar product or brand switcher trigger with a 24px icon slot, semibold label, and optional chevron; `pulse` makes the whole control breathe (an accent tint and a 3px halo, no dot; a still tint with a 1px accent edge under reduced motion)",
-      "props": ["label", "open", "showChevron", "pulse", "live"],
+      "purpose": "Top-bar product or brand switcher trigger with a 24px icon slot, semibold label, and optional chevron; `compactNarrow` hides the wordmark at <= 420px when multiple pills share the bar",
+      "props": ["label", "sub", "brand", "parts", "open", "showChevron", "pulse", "live", "liveNote", "compactNarrow"],
       "slots": ["icon", "default"],
       "replaces": ["button.brand", "button.wordmark"]
     },
     "UiList": {
       "source": "ui/base/UiList.vue",
-      "purpose": "Unstyled semantic list (ul, role=list) holding UiListRows, with `boxed` for a bordered group box with horizontal padding or `cards` for a vertical stack of card rows, with `bullets` a plain bulleted list of short lines (`UiText as=\"li\"`), or with `grid` a wrapping grid of UiItemCards (as many columns as fit at minCard, one on a phone, equal heights per row)",
-      "props": ["label", "grid", "minCard", "maxCols", "boxed", "cards", "bullets"],
+      "purpose": "Unstyled semantic list (ul, role=list) holding UiListRows, with `boxed`, `cards`, `bullets`, `grid`, or `reorderable` (with polite aria-live announcement region)",
+      "props": ["label", "grid", "minCard", "maxCols", "boxed", "cards", "bullets", "reorderable", "announcement"],
       "slots": ["default"],
       "replaces": ["ul", "ol"]
     },
     "UiListRow": {
       "source": "ui/base/UiListRow.vue",
-      "purpose": "Actionable list row: a title, a meta line of small facts, trailing actions that stay in view at every width, and an optional full-width detail; `state` draws a status glyph (as UiStatusLine) in a 16px column before the title, and below 760px drops the actions under it",
-      "props": ["as", "muted", "card", "pad", "marker", "state"],
+      "purpose": "Actionable list row: a title, a meta line of small facts, trailing actions that stay in view at every width, and an optional full-width detail; `state` draws a status glyph; `reorderable` adds keyboard-accessible move-up/move-down controls",
+      "props": ["as", "muted", "card", "pad", "marker", "state", "reorderable", "canMoveUp", "canMoveDown", "moveUpLabel", "moveDownLabel"],
+      "events": ["move-up", "move-down"],
       "slots": ["lead", "title", "meta", "actions", "detail"],
       "replaces": ["li", "table row with an actions column"]
     },
