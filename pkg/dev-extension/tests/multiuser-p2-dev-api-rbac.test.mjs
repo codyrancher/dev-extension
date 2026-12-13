@@ -137,8 +137,12 @@ test('dev-api\'s ClusterRole: create on Roles, get and update on the two reader 
   ]);
   // The names are person-namespace.mjs's own; api.ts spells them out so the page bundle does not take in that module.
   assert.deepEqual([PERSON_NAMESPACE_PERSON_READER, PERSON_NAMESPACE_READER], ['person-reader', 'workspace-token-reader']);
-  assert.ok(rules.every((r) => !r.verbs.some((v) => ['bind', 'escalate', 'impersonate', '*'].includes(v))));
-  assert.ok(!rules.some((r) => r.resources.includes('clusterroles')), 'no ClusterRole: those are a page installer\'s to make');
+  assert.ok(rules.every((r) => !r.verbs.some((v) => ['escalate', 'impersonate', '*'].includes(v))));
+  // Phase 5 (P5.1, P5.3): `bind` is strictly scoped to `clusterroles` with resourceNames: ['workbench-user'] alone.
+  assert.deepEqual(rules.filter((r) => r.verbs.includes('bind')), [
+    { apiGroups: ['rbac.authorization.k8s.io'], resourceNames: ['workbench-user'], resources: ['clusterroles'], verbs: ['bind'] },
+  ]);
+  assert.ok(rules.filter((r) => r.resources.includes('clusterroles')).every((r) => r.verbs.every((v) => ['get', 'list', 'bind'].includes(v))), 'never writes ClusterRoles: those are a page installer\'s to make');
 });
 
 test('person-adopt\'s namespace step runs as dev-api: both Roles and bindings made, then put right, nothing refused', async() => {

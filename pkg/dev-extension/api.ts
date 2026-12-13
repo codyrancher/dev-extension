@@ -3469,11 +3469,11 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       { apiGroups: ['management.cattle.io'], resources: ['users', 'groups', 'globalrolebindings'], verbs: ['get', 'list'] },
       // Multi-user Phase 5: per-person Rancher projects and Workbench project role bindings (P5.1, P5.3).
       {
-        apiGroups: ['management.cattle.io'], resources: ['projects', 'projectroletemplatebindings'], verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+        apiGroups: ['management.cattle.io'], resources: ['projects', 'projectroletemplatebindings'], verbs: ['get', 'list', 'create', 'update', 'patch', 'delete']
       },
       // Multi-user Phase 5 (P5.2, S15): per-workspace PV/PVC tree volumes.
       {
-        apiGroups: [''], resources: ['persistentvolumes', 'persistentvolumeclaims'], verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+        apiGroups: [''], resources: ['persistentvolumes', 'persistentvolumeclaims'], verbs: ['get', 'list', 'create', 'update', 'patch', 'delete']
       },
       // delete + patch: the teardown reconciler removes a `dev-<name>` namespace whose
       // Installation is gone, and strips a workspace label stranded on a shared namespace. `watch`
@@ -3545,7 +3545,7 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       // `bind` is scoped by resourceNames to `workbench-user` alone so dev-api can grant Workbench access
       // without being able to bind any other ClusterRole (such as cluster-admin).
       {
-        apiGroups: ['rbac.authorization.k8s.io'], resources: ['clusterrolebindings'], verbs: ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']
+        apiGroups: ['rbac.authorization.k8s.io'], resources: ['clusterrolebindings'], verbs: ['get', 'list', 'create', 'update', 'patch', 'delete']
       },
       {
         apiGroups: ['rbac.authorization.k8s.io'], resourceNames: ['workbench-user'], resources: ['clusterroles'], verbs: ['bind']

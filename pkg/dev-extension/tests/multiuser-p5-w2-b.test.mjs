@@ -323,16 +323,16 @@ test('N=54 Blocker 2: dev-api ClusterRole includes Phase 5 RBAC rules and ensure
     verbs.every((v) => r.verbs.includes(v)) &&
     (!resourceNames || resourceNames.every((n) => (r.resourceNames || []).includes(n))));
 
-  assert.ok(has('management.cattle.io', 'projects', ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']), 'projects CRUD');
-  assert.ok(has('management.cattle.io', 'projectroletemplatebindings', ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']), 'PRTBs CRUD');
+  assert.ok(has('management.cattle.io', 'projects', ['get', 'list', 'create', 'update', 'patch', 'delete']), 'projects CRUD');
+  assert.ok(has('management.cattle.io', 'projectroletemplatebindings', ['get', 'list', 'create', 'update', 'patch', 'delete']), 'PRTBs CRUD');
   assert.ok(has('management.cattle.io', 'users', ['get', 'list']), 'users get/list');
   assert.ok(has('management.cattle.io', 'groups', ['get', 'list']), 'groups get/list');
   assert.ok(has('management.cattle.io', 'globalrolebindings', ['get', 'list']), 'globalrolebindings get/list');
-  assert.ok(has('rbac.authorization.k8s.io', 'clusterrolebindings', ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']), 'clusterrolebindings CRUD');
+  assert.ok(has('rbac.authorization.k8s.io', 'clusterrolebindings', ['get', 'list', 'create', 'update', 'patch', 'delete']), 'clusterrolebindings CRUD');
   assert.ok(has('rbac.authorization.k8s.io', 'clusterroles', ['get', 'list']), 'clusterroles get/list');
   assert.ok(has('rbac.authorization.k8s.io', 'clusterroles', ['bind'], ['workbench-user']), 'clusterroles bind scoped to workbench-user');
-  assert.ok(has('', 'persistentvolumes', ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']), 'PVs CRUD');
-  assert.ok(has('', 'persistentvolumeclaims', ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete']), 'PVCs CRUD');
+  assert.ok(has('', 'persistentvolumes', ['get', 'list', 'create', 'update', 'patch', 'delete']), 'PVs CRUD');
+  assert.ok(has('', 'persistentvolumeclaims', ['get', 'list', 'create', 'update', 'patch', 'delete']), 'PVCs CRUD');
   assert.ok(has('admissionregistration.k8s.io', 'validatingadmissionpolicies', ['get', 'list']), 'VAPs get/list');
   assert.ok(has('admissionregistration.k8s.io', 'validatingadmissionpolicybindings', ['get', 'list']), 'VAPBindings get/list');
 
