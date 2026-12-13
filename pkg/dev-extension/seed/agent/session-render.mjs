@@ -37,7 +37,7 @@ export function renderSessionTemplate(text, values = {}) {
 
 /** The values a template is rendered with, from what was read; booleans are derived here so the template stays plain. */
 export function sessionTemplateValues({
-  gitName = '', gitEmail = '', githubLogin = '', extensionRepo = '', attribution = '', adoptedPod = false, liveBuild = false,
+  gitName = '', gitEmail = '', githubLogin = '', extensionRepo = '', attribution = '', adoptedPod = false, liveBuild = false, conversationHooks = '',
 } = {}) {
   const clean = (v, re) => (re.test(String(v || '').trim()) ? String(v).trim() : '');
   const values = {
@@ -46,13 +46,15 @@ export function sessionTemplateValues({
     githubLogin:   clean(githubLogin, /^[A-Za-z0-9-]{1,39}$/),
     extensionRepo: clean(extensionRepo, /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/),
   };
+  const convHooks = typeof conversationHooks === 'string' ? conversationHooks.trim() : '';
 
   return {
     ...values,
-    gitIdentity:     !!(values.gitName && values.gitEmail),
-    noAiAttribution: String(attribution || '').trim().toLowerCase() === 'none',
-    adoptedPod:      adoptedPod === true,
-    liveBuild:       liveBuild === true,
+    gitIdentity:       !!(values.gitName && values.gitEmail),
+    noAiAttribution:   String(attribution || '').trim().toLowerCase() === 'none',
+    adoptedPod:        adoptedPod === true,
+    liveBuild:         liveBuild === true,
+    conversationHooks: convHooks,
   };
 }
 
@@ -121,13 +123,43 @@ export async function storePath({ namespace = '', principal = '', me = async() =
   return owner ? `/k8s/clusters/local/api/v1/namespaces/dev-system/secrets/dev-secrets-${ owner }` : '';
 }
 
+/** Read the person's active conversation hooks markdown from `<home>/hooks/CONVERSATION-HOOKS.md` if present. */
+export function readConversationHooksFile({ home = process.env.HOME || '', hooksFile = '' } = {}) {
+  const candidates = [];
+
+  if (hooksFile) {
+    candidates.push(hooksFile);
+  }
+  if (home) {
+    candidates.push(path.join(home, 'hooks', 'CONVERSATION-HOOKS.md'));
+    const parent = path.dirname(home);
+
+    if (parent && parent !== home) {
+      candidates.push(path.join(parent, 'hooks', 'CONVERSATION-HOOKS.md'));
+    }
+  }
+  for (const file of candidates) {
+    try {
+      const text = fs.readFileSync(file, 'utf8').trim();
+
+      if (text) {
+        return text;
+      }
+    } catch { /* missing or unreadable */ }
+  }
+
+  return '';
+}
+
 /** Everything the template can use, read as the person; anything unreadable is simply unset. */
 export async function readSessionValues({
   home = process.env.HOME || '', fetchImpl = fetch, timeoutMs = 4000, pod = sessionPodFacts(),
   api = process.env.CLAUDE_HARNESS_API || 'http://dev-api.dev-system.svc.cluster.local:8080',
+  hooksFile = '',
 } = {}) {
   const { RANCHER_URL: base = '', RANCHER_TOKEN: token = '' } = readEnvFile(path.join(home, '.rancher', 'env'));
-  const facts = { adoptedPod: pod.adoptedPod, liveBuild: pod.liveBuild };
+  const conversationHooks = readConversationHooksFile({ home, hooksFile });
+  const facts = { adoptedPod: pod.adoptedPod, liveBuild: pod.liveBuild, conversationHooks };
 
   if (!base || !token) {
     return sessionTemplateValues(facts);

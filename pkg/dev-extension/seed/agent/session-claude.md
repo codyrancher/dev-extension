@@ -243,13 +243,18 @@ against dev-api's `/me/hooks` routes:
 ```bash
 node /seed/hooks-cli.mjs list
 node /seed/hooks-cli.mjs get <id>
-node /seed/hooks-cli.mjs put <id> --kind <nav|page|tool|module> [--title "<title>"] [--path "<path>"] <file>
+node /seed/hooks-cli.mjs context [sigil]
+node /seed/hooks-cli.mjs put <id> --kind <nav|page|tool|module|chat> [--title "<title>"] [--path "<path>"] [--sigil "<sigil>"] <file>
 curl -s -X PUT "$API/me/hooks/<id>" -H 'Content-Type: application/json' \
   -d '{"kind":"page","title":"Release notes","path":"notes","source":"..."}'
 ```
 
 Each save validates the source and pushes it live to the person's open tabs. Tool hooks (`kind: tool`)
 are YAML definitions with allowed image prefixes and must never put secrets in `env`.
+
+{{#if conversationHooks}}
+{{conversationHooks}}
+{{/if}}
 
 ## The live build of Workbench
 

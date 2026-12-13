@@ -2135,6 +2135,8 @@ const PANE_START_MS = 50_000;
  * so this is what fits under it; the page makes a screenshot smaller than this before sending it.
  */
 const IMAGE_MAX = 1_000_000;
+/** Maximum total size of a chunked attachment uploaded via `POST /conversations/image?offset=&final=`. */
+const ATTACHMENT_MAX = 5_000_000;
 
 const WRITES = [
   /*
@@ -2500,10 +2502,10 @@ async function paneStart(input) {
 }
 
 /**
- * `POST /conversations/image?id=&name=` with the image's bytes as the body, up to IMAGE_MAX: written
- * as `.images/<id>/<name>` by the pane's user, where `sessions.sh end` and `sweep-images` find it,
- * and `path` is that file as the pane names it, for the message. A conversation that is not there
- * has nowhere to put one (409).
+ * `POST /conversations/image?id=&name=[&offset=&final=]` with the file's bytes as the body, up to
+ * IMAGE_MAX per request (and up to ATTACHMENT_MAX across chunks): written as `.images/<id>/<name>`
+ * by the pane's user, where `sessions.sh end` and `sweep-images` find it, and `path` is that file
+ * as the pane names it, for the message. A conversation that is not there has nowhere to put one (409).
  */
 async function paneImage(input) {
   return aboutOne({ name: { pattern: IMAGE_NAME, max: 120 } }, async({ id, name }, asked) => {
@@ -2515,17 +2517,67 @@ async function paneImage(input) {
     if (!fs.existsSync(`${ SESSIONS_DIR }/${ id }`)) {
       return { status: 409, error: `there is no conversation called ${ id }` };
     }
-    // Written beside itself and moved into place, so a half-written file is never what a message names.
-    const done = await runMapped(asPaneUser(['/bin/sh', '-c', 'mkdir -p "$1" && cat > "$1/.$2.part" && mv -f "$1/.$2.part" "$1/$2" && wc -c < "$1/$2"', 'image', `${ IMAGES_DIR }/${ id }`, name]), {
-      label: 'The image write', input: bytes,
-    });
+    const dir = `${ IMAGES_DIR }/${ id }`;
+    const hasOffset = asked.offset !== undefined && asked.offset !== '';
 
-    if (done.status === 200 && Number(done.out.trim()) !== bytes.length) {
-      return { status: 500, error: `The image landed as ${ done.out.trim() || 'nothing' } bytes of ${ bytes.length }.` };
+    if (!hasOffset) {
+      // Written beside itself and moved into place, so a half-written file is never what a message names.
+      const done = await runMapped(asPaneUser(['/bin/sh', '-c', 'mkdir -p "$1" && cat > "$1/.$2.part" && mv -f "$1/.$2.part" "$1/$2" && wc -c < "$1/$2"', 'image', dir, name]), {
+        label: 'The image write', input: bytes,
+      });
+
+      if (done.status === 200 && Number(done.out.trim()) !== bytes.length) {
+        return { status: 500, error: `The image landed as ${ done.out.trim() || 'nothing' } bytes of ${ bytes.length }.` };
+      }
+
+      return done.status === 200 ? { ...done, writtenBytes: bytes.length } : done;
     }
 
-    return done;
-  }, ({ id, name }) => ({ path: `${ PANE_IMAGES }/${ id }/${ name }`, bytes: input.bytes.length }))(input);
+    if (!/^\d+$/.test(String(asked.offset))) {
+      return { status: 400, error: 'offset must be a non-negative integer.' };
+    }
+    const offset = Number(asked.offset);
+    const rawFinal = asked.final === undefined || asked.final === '' ? '0' : String(asked.final);
+
+    if (rawFinal !== '0' && rawFinal !== '1') {
+      return { status: 400, error: 'final must be 0 or 1.' };
+    }
+    const isFinal = rawFinal === '1';
+
+    if (offset > ATTACHMENT_MAX || offset + bytes.length > ATTACHMENT_MAX) {
+      return { status: 413, error: `The attachment exceeds ${ ATTACHMENT_MAX } bytes.` };
+    }
+    const expectedTotal = offset + bytes.length;
+    const script = offset === 0
+      ? (isFinal
+        ? 'mkdir -p "$1" && cat > "$1/.$2.part" && mv -f "$1/.$2.part" "$1/$2" && wc -c < "$1/$2"'
+        : 'mkdir -p "$1" && cat > "$1/.$2.part" && wc -c < "$1/.$2.part"')
+      : (isFinal
+        ? 'p="$1/.$2.part"; [ -f "$p" ] || { echo "OFFSET_MISMATCH:missing" >&2; exit 22; }; cur=$(wc -c < "$p" | tr -d " "); [ "$cur" = "$3" ] || { echo "OFFSET_MISMATCH:$cur" >&2; exit 22; }; cat >> "$p" && mv -f "$p" "$1/$2" && wc -c < "$1/$2"'
+        : 'p="$1/.$2.part"; [ -f "$p" ] || { echo "OFFSET_MISMATCH:missing" >&2; exit 22; }; cur=$(wc -c < "$p" | tr -d " "); [ "$cur" = "$3" ] || { echo "OFFSET_MISMATCH:$cur" >&2; exit 22; }; cat >> "$p" && wc -c < "$p"');
+    const done = await runMapped(asPaneUser(['/bin/sh', '-c', script, 'image', dir, name, String(offset)]), {
+      label: 'The attachment chunk write', input: bytes,
+    });
+
+    if (done.status !== 200) {
+      const m = /OFFSET_MISMATCH:([^\s]+)/.exec(String(done.error || ''));
+
+      if (m) {
+        return { status: 409, error: `Chunk offset mismatch: expected ${ offset }, part is ${ m[1] }.` };
+      }
+
+      return done;
+    }
+    if (Number(done.out.trim()) !== expectedTotal) {
+      return { status: 500, error: `The attachment landed as ${ done.out.trim() || 'nothing' } bytes of ${ expectedTotal }.` };
+    }
+
+    return { ...done, writtenBytes: expectedTotal, finalized: isFinal };
+  }, ({ id, name }, done) => ({
+    path:  `${ PANE_IMAGES }/${ id }/${ name }`,
+    bytes: Number(done?.writtenBytes ?? input.bytes.length),
+    ...(done?.finalized === false ? { finalized: false } : {}),
+  }))(input);
 }
 
 /** What changes the thinking setting, as the chat's exec ran it, now with a file that is not there yet taken as empty. */

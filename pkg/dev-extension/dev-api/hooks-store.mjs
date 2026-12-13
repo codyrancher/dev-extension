@@ -11,7 +11,9 @@
 import fsHooks from 'node:fs';
 import pathHooks from 'node:path';
 import { personIdNamespace } from '../person-id.mjs';
-import { hooksValidateId, hooksValidateHook, hooksValidateIsNavYaml } from './hooks-validate.mjs';
+import {
+  HOOKS_VALIDATE_CHAT_CONTEXT_BUDGET, hooksValidateId, hooksValidateHook, hooksValidateIsNavYaml,
+} from './hooks-validate.mjs';
 import { hooksGuideMarkdown } from './hooks-guide.mjs';
 
 /** Label key/value marking a hook ConfigMap in `dev-u-<uid>`. */
@@ -22,6 +24,7 @@ export const HOOKS_STORE_ADMIN_CM_NAME = 'hooks-admin';
 export const HOOKS_STORE_MAX_NOTICES = 30;
 export const HOOKS_STORE_ID_LABEL = 'dev.rancher.io/hook-id';
 export const HOOKS_STORE_HOOK_KIND_LABEL = 'dev.rancher.io/hook-kind';
+export const HOOKS_STORE_SIGIL_ANNOTATION = 'dev.rancher.io/hook-sigil';
 /** ConfigMap name prefix: `hook-<id>`. */
 export const HOOKS_STORE_CM_PREFIX = 'hook-';
 /** Maximum recent versions retained per hook (last-working.json is kept beyond this, F-8). */
@@ -144,6 +147,9 @@ export function hooksStoreConfigMapBody({
         [HOOKS_STORE_HOOK_KIND_LABEL]: String(meta?.kind || 'page'),
         'app.kubernetes.io/managed-by': 'dev-api',
       },
+      ...(meta?.kind === 'chat' && meta?.sigil ? {
+        annotations: { [HOOKS_STORE_SIGIL_ANNOTATION]: String(meta.sigil) },
+      } : {}),
     },
     data: {
       source:      String(source ?? ''),
@@ -171,13 +177,15 @@ export function hooksStoreParseConfigMap(cm) {
     meta = {};
   }
   const source = String(cm.data?.source ?? '');
+  const kind = String(meta?.kind || cm.metadata?.labels?.[HOOKS_STORE_HOOK_KIND_LABEL] || 'page');
+  const sigil = String(meta?.sigil || cm.metadata?.annotations?.[HOOKS_STORE_SIGIL_ANNOTATION] || '');
 
   return {
     id:     idCheck.id,
     source,
     meta:   {
       id:         idCheck.id,
-      kind:       String(meta?.kind || cm.metadata?.labels?.[HOOKS_STORE_HOOK_KIND_LABEL] || 'page'),
+      kind,
       title:      String(meta?.title || idCheck.id),
       path:       String(meta?.path || ''),
       version:    Number(meta?.version) || 1,
@@ -189,6 +197,12 @@ export function hooksStoreParseConfigMap(cm) {
       ...(meta?.savedBy ? { savedBy: String(meta.savedBy) } : {}),
       ...(meta?.format ? { format: String(meta.format) } : {}),
       ...(meta?.restoredFrom ? { restoredFrom: Number(meta.restoredFrom) } : {}),
+      ...(kind === 'chat' ? {
+        sigil,
+        description:   String(meta?.description || ''),
+        context:       String(meta?.context || ''),
+        injectContext: meta?.injectContext === 'manual' ? 'manual' : 'auto',
+      } : {}),
       ...(meta?.toolName ? { toolName: String(meta.toolName) } : {}),
       ...(meta?.toolKind ? { toolKind: String(meta.toolKind) } : {}),
       ...(meta?.image ? { image: String(meta.image) } : {}),
@@ -231,8 +245,126 @@ function hooksStoreWriteTextSafe(file, text) {
   }
 }
 
+function hooksStoreUnlinkSafe(file) {
+  try {
+    fsHooks.unlinkSync(file);
+
+    return true;
+  } catch (e) {
+    if (e?.code === 'ENOENT' || e?.code === 'EROFS' || e?.code === 'EACCES' || e?.code === 'EPERM') {
+      return false;
+    }
+    throw e;
+  }
+}
+
+/**
+ * Build deterministic agent-facing markdown context for enabled `auto` `chat` hooks.
+ * Falls back to a compact index when the combined markdown exceeds `budget` (default 16 KiB).
+ */
+export function hooksStoreBuildContext(hooks, { budget = HOOKS_VALIDATE_CHAT_CONTEXT_BUDGET } = {}) {
+  const maxBytes = Math.max(256, Number(budget) || HOOKS_VALIDATE_CHAT_CONTEXT_BUDGET);
+  const entries = (Array.isArray(hooks) ? hooks : [])
+    .map((h) => {
+      const m = h?.meta || h || {};
+
+      return {
+        id:            String(h?.id || m.id || ''),
+        kind:          String(m.kind || ''),
+        sigil:         String(m.sigil || ''),
+        title:         String(m.title || h?.id || m.sigil || ''),
+        description:   String(m.description || '').trim(),
+        context:       String(m.context || '').trim(),
+        enabled:       m.enabled !== false,
+        adminDisabled: Boolean(m.adminDisabled),
+        injectContext: m.injectContext === 'manual' ? 'manual' : 'auto',
+      };
+    })
+    .filter((h) => h.kind === 'chat' && h.enabled && !h.adminDisabled && h.injectContext === 'auto' && h.sigil)
+    .sort((a, b) => (a.sigil < b.sigil ? -1 : a.sigil > b.sigil ? 1 : 0))
+    .map(({
+      id, sigil, title, description, context,
+    }) => ({
+      id, sigil, title, description, context,
+    }));
+
+  if (!entries.length) {
+    return {
+      version:   1,
+      count:     0,
+      truncated: false,
+      bytes:     0,
+      budget:    maxBytes,
+      markdown:  '',
+      hooks:     [],
+    };
+  }
+
+  const header = [
+    '# Active Workbench Conversation Hooks',
+    '',
+    'You may emit fenced code blocks with `workbench:<sigil>` and a JSON payload to render interactive UI in the user\'s chat view. Only emit a sigil when relevant.',
+  ];
+
+  const fullParts = [...header];
+
+  for (const h of entries) {
+    fullParts.push('', `## \`workbench:${ h.sigil }\` — ${ h.title }`);
+    if (h.description) {
+      fullParts.push(h.description);
+    }
+    if (h.context) {
+      fullParts.push('', h.context);
+    }
+  }
+  const fullMarkdown = `${ fullParts.join('\n') }\n`;
+  const fullBytes = Buffer.byteLength(fullMarkdown, 'utf8');
+
+  if (fullBytes <= maxBytes) {
+    return {
+      version:   1,
+      count:     entries.length,
+      truncated: false,
+      bytes:     fullBytes,
+      budget:    maxBytes,
+      markdown:  fullMarkdown,
+      hooks:     entries,
+    };
+  }
+
+  const compactHeader = [
+    ...header,
+    '',
+    'Full hook instructions exceeded the context budget; run `hooks context <sigil>` for the schema and examples.',
+    '',
+  ];
+  const compactLines = [...compactHeader];
+
+  for (const h of entries) {
+    const desc = h.description ? `: ${ h.description }` : '';
+    const line = `- \`workbench:${ h.sigil }\` — ${ h.title }${ desc } (run \`hooks context ${ h.sigil }\` for schema)`;
+    const candidate = `${ [...compactLines, line].join('\n') }\n`;
+
+    if (Buffer.byteLength(candidate, 'utf8') > maxBytes) {
+      break;
+    }
+    compactLines.push(line);
+  }
+  const compactMarkdown = `${ compactLines.join('\n') }\n`;
+
+  return {
+    version:   1,
+    count:     entries.length,
+    truncated: true,
+    bytes:     Buffer.byteLength(compactMarkdown, 'utf8'),
+    budget:    maxBytes,
+    markdown:  compactMarkdown,
+    hooks:     entries,
+  };
+}
+
 function hooksStoreMirrorFilename(id, kind, source = '') {
-  if (kind === 'page') {
+  if (kind === 'page' || kind === 'chat') {
     return `${ id }.vue`;
   }
   if (kind === 'tool' || (kind === 'nav' && hooksValidateIsNavYaml(source))) {
@@ -253,6 +385,7 @@ export function hooksStoreCreate({
   toolPolicy = null,
   onToolDeleted = null,
   runningToolsForUser = null,
+  isHooksEnabled = null,
   now = () => Date.now(),
   rateLimit = HOOKS_STORE_RATE_LIMIT,
   rateWindowMs = HOOKS_STORE_RATE_WINDOW_MS,
@@ -371,6 +504,66 @@ export function hooksStoreCreate({
       try {
         fsHooks.unlinkSync(pathHooks.join(root, 'work', `${ id }${ ext }`));
       } catch {}
+    }
+  }
+
+  function conversationHookTargets(root) {
+    const homeDir = pathHooks.dirname(root);
+    const targets = [
+      pathHooks.join(root, 'CONVERSATION-HOOKS.md'),
+      pathHooks.join(homeDir, '.claude', 'rules', 'workbench-conversation-hooks.md'),
+      pathHooks.join(homeDir, '.agents', 'rules', 'workbench-conversation-hooks.md'),
+    ];
+    const dotHome = pathHooks.join(homeDir, '.home');
+
+    try {
+      if (fsHooks.existsSync(dotHome)) {
+        targets.push(
+          pathHooks.join(dotHome, '.claude', 'rules', 'workbench-conversation-hooks.md'),
+          pathHooks.join(dotHome, '.agents', 'rules', 'workbench-conversation-hooks.md'),
+        );
+      }
+    } catch {}
+
+    return targets;
+  }
+
+  async function syncConversationHooks(person, { items = null, adminOff = null } = {}) {
+    const root = rootDir(person);
+
+    if (!root) {
+      return;
+    }
+    const targets = conversationHookTargets(root);
+    let enabled = true;
+
+    if (typeof isHooksEnabled === 'function') {
+      enabled = Boolean(await Promise.resolve(isHooksEnabled()).catch(() => true));
+    }
+    const ns = person.namespace || personIdNamespace(person.userId);
+    let allDisabled = adminOff;
+
+    if (allDisabled === null && ns) {
+      allDisabled = (await readAdminState(ns).catch(() => ({ state: emptyAdminState() }))).state.allDisabled;
+    }
+    if (!enabled || allDisabled) {
+      for (const file of targets) {
+        hooksStoreUnlinkSafe(file);
+      }
+
+      return;
+    }
+    const list = Array.isArray(items) ? items : (ns ? await listConfigMaps(ns).catch(() => []) : []);
+    const ctx = hooksStoreBuildContext(list);
+
+    if (ctx.count > 0 && ctx.markdown) {
+      for (const file of targets) {
+        hooksStoreWriteTextSafe(file, ctx.markdown);
+      }
+    } else {
+      for (const file of targets) {
+        hooksStoreUnlinkSafe(file);
+      }
     }
   }
 
@@ -588,16 +781,25 @@ export function hooksStoreCreate({
         }
       }
 
+      const existingSigils = existingList
+        .filter((h) => h.id !== idCheck.id && h.meta?.kind === 'chat' && h.meta?.enabled !== false && !h.meta?.adminDisabled && h.meta?.sigil)
+        .map((h) => h.meta.sigil);
+
       const checked = hooksValidateHook({
         id:                 idCheck.id,
         kind:               body.kind ?? prevMeta?.kind,
         title:              body.title ?? prevMeta?.title ?? '',
         path:               body.path ?? prevMeta?.path ?? '',
+        sigil:              body.sigil ?? prevMeta?.sigil ?? '',
+        description:        body.description ?? prevMeta?.description ?? '',
+        context:            body.context ?? prevMeta?.context ?? '',
+        injectContext:      body.injectContext ?? prevMeta?.injectContext,
         source:             body.source,
         apiVersion:         body.apiVersion ?? 1,
         enabled:            lockedOff ? false : (body.enabled ?? prevMeta?.enabled ?? true),
         existingTotalBytes,
         previousBytes,
+        existingSigils,
         toolPolicy:         resolvedToolPolicy,
       });
 
@@ -622,6 +824,12 @@ export function hooksStoreCreate({
         updatedAt,
         updatedBy:  person.owner,
         savedBy,
+        ...(checked.meta.kind === 'chat' ? {
+          sigil:         checked.meta.sigil,
+          description:   checked.meta.description,
+          context:       checked.meta.context,
+          injectContext: checked.meta.injectContext,
+        } : {}),
         ...(checked.meta.format ? { format: checked.meta.format } : {}),
         ...(checked.meta.toolName ? { toolName: checked.meta.toolName } : {}),
         ...(checked.meta.toolKind ? { toolKind: checked.meta.toolKind } : {}),
@@ -661,6 +869,9 @@ export function hooksStoreCreate({
         version, source: body.source, meta, savedAt: updatedAt, savedBy,
       });
       mirrorWrite(person, idCheck.id, meta.kind, body.source);
+      if (meta.kind === 'chat' || prevMeta?.kind === 'chat') {
+        await syncConversationHooks(person);
+      }
 
       return {
         id:      idCheck.id,
@@ -686,6 +897,9 @@ export function hooksStoreCreate({
       }
       await k8s(`/api/v1/namespaces/${ person.namespace }/configmaps/${ hooksStoreConfigMapName(idCheck.id) }`, { method: 'DELETE' });
       mirrorRemove(person, idCheck.id);
+      if (hit.parsed?.meta?.kind === 'chat') {
+        await syncConversationHooks(person);
+      }
       if (hit.parsed?.meta?.kind === 'tool' && typeof onToolDeleted === 'function') {
         const toolKind = String(hit.parsed.meta.toolKind || `u-${ idCheck.id }`);
 
@@ -712,6 +926,14 @@ export function hooksStoreCreate({
       if (Boolean(enabled) && hit.parsed.meta.adminDisabled === true) {
         throw hooksStoreFail(403, 'Only an administrator can turn it back on.');
       }
+      if (Boolean(enabled) && hit.parsed.meta.kind === 'chat' && hit.parsed.meta.sigil) {
+        const others = await listConfigMaps(person.namespace);
+        const dup = others.find((h) => h.id !== idCheck.id && h.meta?.kind === 'chat' && h.meta?.enabled !== false && !h.meta?.adminDisabled && h.meta?.sigil === hit.parsed.meta.sigil);
+
+        if (dup) {
+          throw hooksStoreFail(400, `Sigil "${ hit.parsed.meta.sigil }" is already used by another enabled chat hook ("${ dup.id }").`);
+        }
+      }
       const nextMeta = {
         ...hit.parsed.meta,
         enabled:   Boolean(enabled),
@@ -732,6 +954,9 @@ export function hooksStoreCreate({
           metadata: { ...cmBody.metadata, resourceVersion: hit.raw.metadata?.resourceVersion },
         }),
       });
+      if (nextMeta.kind === 'chat') {
+        await syncConversationHooks(person);
+      }
 
       return { id: idCheck.id, enabled: nextMeta.enabled, meta: nextMeta };
     },
@@ -778,14 +1003,18 @@ export function hooksStoreCreate({
       }
 
       return this.put(caller, idCheck.id, {
-        kind:         target.meta?.kind,
-        title:        target.meta?.title,
-        path:         target.meta?.path,
-        source:       target.source,
-        apiVersion:   target.meta?.apiVersion ?? 1,
-        enabled:      target.meta?.enabled ?? true,
-        restoredFrom: ver,
-        savedBy:      'restore',
+        kind:          target.meta?.kind,
+        title:         target.meta?.title,
+        path:          target.meta?.path,
+        sigil:         target.meta?.sigil,
+        description:   target.meta?.description,
+        context:       target.meta?.context,
+        injectContext: target.meta?.injectContext,
+        source:        target.source,
+        apiVersion:    target.meta?.apiVersion ?? 1,
+        enabled:       target.meta?.enabled ?? true,
+        restoredFrom:  ver,
+        savedBy:       'restore',
       });
     },
 
@@ -831,6 +1060,24 @@ export function hooksStoreCreate({
       }
 
       return { id: idCheck.id, status };
+    },
+
+    async context(caller, { budget = HOOKS_VALIDATE_CHAT_CONTEXT_BUDGET, hooksEnabled = true } = {}) {
+      const person = hooksStoreRequireCaller(caller);
+
+      if (!hooksEnabled) {
+        return hooksStoreBuildContext([], { budget });
+      }
+      const [items, adminDoc] = await Promise.all([
+        listConfigMaps(person.namespace),
+        readAdminState(person.namespace),
+      ]);
+
+      if (adminDoc.state.allDisabled) {
+        return hooksStoreBuildContext([], { budget });
+      }
+
+      return hooksStoreBuildContext(items, { budget });
     },
 
     async statusSummary(caller) {
@@ -934,6 +1181,7 @@ export function hooksStoreCreate({
       for (const item of items) {
         mirrorWrite(person, item.id, item.meta.kind, item.source);
       }
+      await syncConversationHooks(person, { items });
 
       return { synced: items.length, guideWritten: g1 || g2 };
     },
@@ -1017,6 +1265,7 @@ export function hooksStoreCreate({
             adminDisabled:   Boolean(item.meta.adminDisabled),
             adminDisabledBy: String(item.meta.adminDisabledBy || ''),
             adminDisabledAt: String(item.meta.adminDisabledAt || ''),
+            ...(kind === 'chat' ? { sigil: String(item.meta.sigil || '') } : {}),
             ...(kind === 'tool' ? {
               toolKind,
               runningInstances: toolKind ? (runningByKind.get(toolKind) || []) : [],
@@ -1105,6 +1354,9 @@ export function hooksStoreCreate({
         ...adminDoc.state,
         notices: [notice, ...adminDoc.state.notices].slice(0, HOOKS_STORE_MAX_NOTICES),
       }, adminDoc.raw);
+      if (hit.parsed.meta.kind === 'chat') {
+        await syncConversationHooks({ userId: target.userId, namespace: target.namespace });
+      }
 
       if (typeof audit === 'function') {
         audit({
@@ -1155,6 +1407,7 @@ export function hooksStoreCreate({
       };
 
       await writeAdminState(target.namespace, target.userId, nextState, adminDoc.raw);
+      await syncConversationHooks({ userId: target.userId, namespace: target.namespace }, { adminOff: !enabled });
 
       if (typeof audit === 'function') {
         audit({

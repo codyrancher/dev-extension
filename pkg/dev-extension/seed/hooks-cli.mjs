@@ -43,11 +43,16 @@ export function hooksCliUsage() {
     'Commands:',
     '  list                                          List your hooks',
     '  get <id>                                      Show a hook source and metadata',
-    '  put <id> --kind <nav|page|module> [opts] <file>',
+    '  put <id> --kind <nav|page|module|tool|chat> [opts] <file>',
     '                                                Validate and save a hook',
-    '      --title <title>                           Required for page hooks',
+    '      --title <title>                           Required for page and chat hooks',
     '      --path <path>                             Required for page hooks',
+    '      --sigil <sigil>                           Required for chat hooks',
+    '      --description <text>                      Optional one-line description for chat hooks',
+    '      --context <text>                          Optional agent prompt snippet for chat hooks',
+    '      --inject-context <auto|manual>            Context injection mode for chat hooks (default: auto)',
     '      --api-version <n>                         Hook API version (default: 1)',
+    '  context [sigil]                               Print active conversation hook context',
     '  enable <id> | on <id>                         Enable a hook',
     '  disable <id> | off <id>                       Disable a hook',
     '  versions <id>                                 List saved versions',
@@ -144,7 +149,7 @@ export async function hooksCliRun(argv, {
     const file = positionals[1];
 
     if (!id || !file) {
-      return { code: 2, stdout: '', stderr: 'Usage: hooks put <id> --kind <nav|page|module> [--title ...] [--path ...] <file>\n' };
+      return { code: 2, stdout: '', stderr: 'Usage: hooks put <id> --kind <nav|page|module|tool|chat> [--title ...] [--path ...] [--sigil ...] <file>\n' };
     }
     const source = readFile(file);
     const kind = flags.kind || (file.endsWith('.vue') ? 'page' : (id === 'nav' ? 'nav' : 'module'));
@@ -153,6 +158,10 @@ export async function hooksCliRun(argv, {
       source,
       ...(flags.title !== undefined ? { title: String(flags.title) } : {}),
       ...(flags.path !== undefined ? { path: String(flags.path) } : {}),
+      ...(flags.sigil !== undefined ? { sigil: String(flags.sigil) } : {}),
+      ...(flags.description !== undefined ? { description: String(flags.description) } : {}),
+      ...(flags.context !== undefined ? { context: String(flags.context) } : {}),
+      ...(flags['inject-context'] !== undefined ? { injectContext: String(flags['inject-context']) } : {}),
       ...(flags['api-version'] !== undefined ? { apiVersion: Number(flags['api-version']) || flags['api-version'] } : {}),
     };
     const r = await req('PUT', `/me/hooks/${ encodeURIComponent(id) }`, body);
@@ -268,6 +277,44 @@ export async function hooksCliRun(argv, {
     return r.ok
       ? { code: 0, stdout: `Deleted ${ id }.\n`, stderr: '' }
       : { code: 1, stdout: '', stderr: `${ r.error }\n` };
+  }
+
+  case 'context': {
+    const sigil = positionals[0] ? String(positionals[0]).trim() : '';
+    const r = await req('GET', '/me/hooks/context');
+
+    if (!r.ok) {
+      return { code: 1, stdout: '', stderr: `${ r.error }\n` };
+    }
+    if (sigil) {
+      const hit = (r.data?.hooks || []).find((h) => h.sigil === sigil);
+
+      if (!hit) {
+        return { code: 1, stdout: '', stderr: `No active conversation hook with sigil "${ sigil }".\n` };
+      }
+      if (flags.json) {
+        return { code: 0, stdout: `${ JSON.stringify(hit, null, 2) }\n`, stderr: '' };
+      }
+      const lines = [`## \`workbench:${ hit.sigil }\` — ${ hit.title || hit.sigil }`];
+
+      if (hit.description) {
+        lines.push(hit.description);
+      }
+      if (hit.context) {
+        lines.push('', hit.context);
+      }
+
+      return { code: 0, stdout: `${ lines.join('\n') }\n`, stderr: '' };
+    }
+    if (flags.json) {
+      return { code: 0, stdout: `${ JSON.stringify(r.data, null, 2) }\n`, stderr: '' };
+    }
+
+    return {
+      code:   0,
+      stdout: r.data?.markdown ? `${ r.data.markdown.trimEnd() }\n` : 'No active conversation hooks.\n',
+      stderr: '',
+    };
   }
 
   case 'guide': {

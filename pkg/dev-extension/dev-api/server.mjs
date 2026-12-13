@@ -5237,6 +5237,13 @@ const OPENAPI = {
         responses:   { 200: { description: '{ hooks, counts, adminOff, updatedAt }' } },
       },
     },
+    '/me/hooks/context': {
+      get: {
+        operationId: 'readMyHooksContext',
+        summary:     'Active conversation-hook prompt context markdown for the caller (16 KiB budget).',
+        responses:   { 200: { description: '{ version, count, truncated, bytes, budget, markdown, hooks }' } },
+      },
+    },
     '/me/hooks/workspace': {
       post: {
         operationId: 'openMyHooksWorkspace',
@@ -14123,6 +14130,7 @@ const hooksStore = hooksStoreCreate({
     }
   },
   runningToolsForUser: (userId) => userToolRunningListForUser(userId),
+  isHooksEnabled:      async() => (await devSettingsRefresh()).hooksEnabled !== false,
 });
 
 /** Resolve the authenticated Workbench caller for `/me/hooks*` and `/hooks/*` (Phase 4: any Workbench user). */
@@ -14169,7 +14177,7 @@ async function hooksAdminSummaryNow(req) {
 }
 
 function hooksPublishChange() {
-  hubPublish((p) => p === '/me/hooks' || p === '/me/hooks/status');
+  hubPublish((p) => p === '/me/hooks' || p === '/me/hooks/status' || p === '/me/hooks/context');
 }
 
 /** POST /me/hooks/workspace (LH2.2, LH4.0): ensure private `hooks` workspace, sync `HOOKS.md`, and open `h-hooks-*`. */
@@ -14497,6 +14505,14 @@ const routes = [
   // Live Hooks (LH2.1, LH2.2, LH4.0): per-person `/me/hooks*` and `/hooks/*` routes for all Workbench users.
   ['GET', /^\/me\/hooks$/, async(m, url, body, req) => hooksStore.list(await hooksCallerOf(req)), 'p:me'],
   ['GET', /^\/me\/hooks\/status$/, async(m, url, body, req) => hooksStore.statusSummary(await hooksCallerOf(req)), 'p:me'],
+  ['GET', /^\/me\/hooks\/context$/, async(m, url, body, req) => {
+    const [caller, settings] = await Promise.all([
+      hooksCallerOf(req),
+      devSettingsRefresh(),
+    ]);
+
+    return hooksStore.context(caller, { hooksEnabled: settings.hooksEnabled !== false });
+  }, 'p:me'],
   ['POST', /^\/me\/hooks\/workspace$/, async(m, url, body, req) => hooksWorkspaceOpen(req, body || {}), 'p:me'],
   ['GET', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => hooksStore.get(await hooksCallerOf(req), m[1]), 'p:me'],
   ['PUT', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => {
@@ -22458,12 +22474,20 @@ async function conversationThinking(id, body) {
  */
 const CONVERSATION_IMAGE_MAX = 1_000_000;
 
-/** `POST /conversations/{id}/image?name=`: the image's bytes, written where its pane can attach it. `path` is for the message. */
-async function conversationImage(id, name, bytes) {
+/** `POST /conversations/{id}/image?name=&offset=&final=`: image or chunked attachment bytes written where its pane can attach it. */
+async function conversationImage(id, name, bytes, { offset = null, final = null } = {}) {
   if (!bytes.length) {
     throw failure(400, 'There is no image: send its bytes as the body.');
   }
-  const written = await agentsApiWrite(`/conversations/image?${ new URLSearchParams({ id, name: String(name || '') }) }`, {}, { bytes });
+  const params = new URLSearchParams({ id, name: String(name || '') });
+
+  if (offset !== null && offset !== '') {
+    params.set('offset', String(offset));
+  }
+  if (final !== null && final !== '') {
+    params.set('final', String(final));
+  }
+  const written = await agentsApiWrite(`/conversations/image?${ params }`, {}, { bytes });
 
   return { id, path: String(written?.path || ''), bytes: Number(written?.bytes) || 0 };
 }
@@ -25950,7 +25974,12 @@ const server = http.createServer(async(req, res) => {
 
   if (conversationImageTo && req.method === 'POST') {
     try {
-      return send(res, 200, await conversationImage(conversationImageTo[1], url.searchParams.get('name'), await readBytes(req, CONVERSATION_IMAGE_MAX)));
+      return send(res, 200, await conversationImage(
+        conversationImageTo[1],
+        url.searchParams.get('name'),
+        await readBytes(req, CONVERSATION_IMAGE_MAX),
+        { offset: url.searchParams.get('offset'), final: url.searchParams.get('final') },
+      ));
     } catch (e) {
       return send(res, e.status || 500, { error: e.message });
     }

@@ -140,7 +140,7 @@ test('LH2.0: dev-api soft line is bumped to 760,000 and dev-api asSent stays wel
 });
 
 test('LH2.0 validator: validates id, kind, protected paths, apiVersion, SFC rules, imports, and size caps', () => {
-  assert.deepEqual(HOOKS_VALIDATE_KINDS, ['nav', 'page', 'module', 'tool']);
+  assert.deepEqual(HOOKS_VALIDATE_KINDS, ['nav', 'page', 'module', 'tool', 'chat']);
   assert.equal(hooksValidateId('my-work').ok, true);
   assert.equal(hooksValidateId('Bad_Id').ok, false);
   assert.equal(hooksValidateId('').ok, false);
@@ -207,7 +207,7 @@ test('LH2.0 validator: validates id, kind, protected paths, apiVersion, SFC rule
 });
 
 test('LH2.0 guide: HOOKS.md documents surface v1.0 and stock route helper works', () => {
-  assert.equal(HOOKS_GUIDE_VERSION, '1.0');
+  assert.equal(HOOKS_GUIDE_VERSION, '1.1');
   const md = hooksGuideMarkdown();
 
   for (const token of ['`nav`', '`page`', '`module`', '`hooks`', '`setup`', '@workbench/hooks', 'back-to-rancher', 'hooks put']) {

@@ -4,7 +4,7 @@
 // Every top-level identifier starts with `hooksGuide` or `HOOKS_GUIDE_`.
 
 /** Hook API surface version documented by HOOKS.md. */
-export const HOOKS_GUIDE_VERSION = '1.0';
+export const HOOKS_GUIDE_VERSION = '1.1';
 
 /** Stock Workbench routes available to `GET /hooks/stock/:path` and `hooks stock <path>` (W-7). */
 export const HOOKS_GUIDE_STOCK_ROUTES = {
@@ -22,7 +22,7 @@ export const HOOKS_GUIDE_STOCK_ROUTES = {
 /** Generate the canonical HOOKS.md guide laid into `<home>/hooks/HOOKS.md` and served on `GET /hooks/guide`. */
 export function hooksGuideMarkdown() {
   return [
-    '# Workbench Live Hooks Guide (API v1.0)',
+    '# Workbench Live Hooks Guide (API v1.1)',
     '',
     'Hooks let administrators customize their own Workbench navigation bar, menu, and pages.',
     'Each hook is stored in your private namespace (`dev-u-<uid>`) and updates live in your browser within seconds.',
@@ -36,6 +36,15 @@ export function hooksGuideMarkdown() {
     '  Protected paths (`hooks`, `hooks/*`, `setup`) cannot be replaced.',
     '- `module`: Shared JavaScript module imported by your other hooks via `./<id>`.',
     '- `tool`: YAML definition for a restricted container tool (`u-<name>`) leased per workspace.',
+    '- `chat`: Vue Single File Component rendered inline in conversations when the agent emits a fenced ```` ```workbench:<sigil> ```` JSON block.',
+    '  Requires `title` and a unique `sigil` (`^[a-z][a-z0-9-]{0,31}$`); optional `description` (<= 200 chars), `context` (<= 4 KiB), and `injectContext` (`auto` | `manual`, default `auto`).',
+    '',
+    '## Conversation hooks (`kind: chat`)',
+    '',
+    'Conversation hooks let an agent emit a fenced ```` ```workbench:<sigil> ```` JSON block in any assistant turn, and Workbench mounts your Vue SFC inline.',
+    'Props passed to your component: `args` (frozen JSON payload), `raw`, `streaming`, `turn` (`{ key, at, latest }`), `conversation`, and `api`.',
+    'The `conversation` handle exposes `id`, `workspace`, `cli`, `busy`, `send(text, { attachments, draftOnly })` (requires a direct user gesture), `uploadAttachment(blob, filename)` (images or `.txt`/`.json`/`.svg`/`.md`/`.csv`/`.yaml` up to 5 MiB), `readFileUrl(path)`, and `openModal({ title, component, props, size })`.',
+    'Enabled `auto` chat hooks are injected into agent context via `GET /me/hooks/context` and `<home>/hooks/CONVERSATION-HOOKS.md` (16 KiB total budget).',
     '',
     '## Tool hooks (`kind: tool`)',
     '',
@@ -57,7 +66,7 @@ export function hooksGuideMarkdown() {
     '- Allowed imports: `vue`, `@workbench/hooks`, `@workbench/hooks/unstable/<path>`, and `./<module>`.',
     '- Emergency escape: open any Workbench URL with `?dev-hooks=off` to disable hooks in that tab.',
     '',
-    '## `@workbench/hooks` v1.0 surface',
+    '## `@workbench/hooks` v1.1 surface',
     '',
     'Exports available from `@workbench/hooks`:',
     '`version`, `vue`, `router`, `route`, `t`, `me`, `rancher`, `devApi`, `watch`, `read`,',
@@ -70,7 +79,8 @@ export function hooksGuideMarkdown() {
     '',
     '- `hooks list` — list your hooks and current status',
     '- `hooks get <id>` — print a hook source and metadata',
-    '- `hooks put <id> --kind <nav|page|module|tool> [--title <title>] [--path <path>] <file>` — validate and save a hook',
+    '- `hooks put <id> --kind <nav|page|module|tool|chat> [--title <title>] [--path <path>] [--sigil <sigil>] <file>` — validate and save a hook',
+    '- `hooks context [sigil]` — print active conversation-hook prompt context (all or one sigil)',
     '- `hooks enable <id>` / `hooks on <id>` — enable a hook',
     '- `hooks disable <id>` / `hooks off <id>` — disable a hook',
     '- `hooks versions <id>` — list saved versions (last 10 + last working)',

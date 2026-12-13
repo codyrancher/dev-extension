@@ -3,8 +3,18 @@
 // Pure ES module with no external dependencies, inlined into dev-api/server.mjs by scripts/gen-dev-api.mjs.
 // Every top-level identifier starts with `hooksValidate` or `HOOKS_VALIDATE_` so inlining never collides.
 
-/** Hook kinds accepted (Phase 5 adds `tool`). */
-export const HOOKS_VALIDATE_KINDS = ['nav', 'page', 'module', 'tool'];
+/** Hook kinds accepted (Phase 5 adds `tool`, Conversation Hooks adds `chat`). */
+export const HOOKS_VALIDATE_KINDS = ['nav', 'page', 'module', 'tool', 'chat'];
+/** Chat hook `sigil` grammar: 1..32 lowercase alphanumeric and hyphens starting with a letter. */
+export const HOOKS_VALIDATE_SIGIL_RE = /^[a-z][a-z0-9-]{0,31}$/;
+/** Maximum length of a `chat` hook's one-line description in characters. */
+export const HOOKS_VALIDATE_CHAT_DESC_MAX = 200;
+/** Maximum size of a `chat` hook's agent-facing context prompt in UTF-8 bytes (4 KiB). */
+export const HOOKS_VALIDATE_CHAT_CONTEXT_MAX = 4096;
+/** Maximum combined agent-facing context budget across all active `chat` hooks in UTF-8 bytes (16 KiB). */
+export const HOOKS_VALIDATE_CHAT_CONTEXT_BUDGET = 16 * 1024;
+/** Valid `injectContext` modes for `chat` hooks. */
+export const HOOKS_VALIDATE_INJECT_CONTEXT = Object.freeze(['auto', 'manual']);
 /** Tool hook `name` grammar: 1..20 lowercase alphanumeric and hyphens, producing kind `u-<name>`. */
 export const HOOKS_VALIDATE_TOOL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,19}$/;
 const HOOKS_VALIDATE_TOOL_KEYS = new Set([
@@ -37,6 +47,20 @@ const HOOKS_VALIDATE_UNSTABLE_PREFIX = '@workbench/hooks/unstable/';
 export const HOOKS_VALIDATE_KEPT_MENU_IDS = Object.freeze(['hooks', 'live', 'back-to-rancher']);
 const HOOKS_VALIDATE_NAV_TOP_KEYS = new Set(['kind', 'apiVersion', 'bar', 'menu']);
 const HOOKS_VALIDATE_NAV_ENTRY_KEYS = new Set(['id', 'label', 'to', 'visible', 'hidden', 'order', 'divider']);
+
+/** Validate a chat hook sigil (`^[a-z][a-z0-9-]{0,31}$`). */
+export function hooksValidateSigil(raw) {
+  const sigil = String(raw ?? '').trim();
+
+  if (!sigil) {
+    return { ok: false, sigil: '', error: 'Chat hooks require a sigil.' };
+  }
+  if (!HOOKS_VALIDATE_SIGIL_RE.test(sigil)) {
+    return { ok: false, sigil, error: `Chat hook sigil "${ sigil.slice(0, 40) }" must match ${ HOOKS_VALIDATE_SIGIL_RE }.` };
+  }
+
+  return { ok: true, sigil, error: '' };
+}
 
 /** Validate a hook id (`[a-z0-9][a-z0-9-]{0,62}`). */
 export function hooksValidateId(raw) {
@@ -155,7 +179,7 @@ export function hooksValidateSfc(source) {
   const styleMatch = /<style\b([^>]*)>([\s\S]*?)<\/style>/i.exec(text);
 
   if (!templateMatch && scriptMatches.length === 0) {
-    errors.push('Page hook source must contain a <template> or <script> block.');
+    errors.push('Hook source must contain a <template> or <script> block.');
   }
   for (const m of scriptMatches) {
     const attrs = m[1] || '';
@@ -204,6 +228,7 @@ export function hooksValidateManifest(manifest) {
   }
   let normalizedPath = '';
   const title = String(manifest.title ?? '').trim();
+  let chatFields = null;
 
   if (kind === 'page') {
     if (!title) {
@@ -216,6 +241,40 @@ export function hooksValidateManifest(manifest) {
     } else {
       normalizedPath = pathCheck.path;
     }
+  } else if (kind === 'chat') {
+    normalizedPath = '';
+    if (!title) {
+      errors.push('Chat hooks require a non-empty title.');
+    }
+    const sigilCheck = hooksValidateSigil(manifest.sigil);
+
+    if (!sigilCheck.ok) {
+      errors.push(sigilCheck.error);
+    }
+    const description = String(manifest.description ?? '').trim();
+
+    if (description.length > HOOKS_VALIDATE_CHAT_DESC_MAX) {
+      errors.push(`Chat hook description must be at most ${ HOOKS_VALIDATE_CHAT_DESC_MAX } characters.`);
+    }
+    const context = typeof manifest.context === 'string' ? manifest.context : String(manifest.context ?? '');
+    const contextBytes = Buffer.byteLength(context, 'utf8');
+
+    if (contextBytes > HOOKS_VALIDATE_CHAT_CONTEXT_MAX) {
+      errors.push(`Chat hook context is ${ contextBytes } bytes, exceeding the ${ HOOKS_VALIDATE_CHAT_CONTEXT_MAX }-byte limit.`);
+    }
+    const rawInject = manifest.injectContext === undefined || manifest.injectContext === null || manifest.injectContext === ''
+      ? 'auto'
+      : String(manifest.injectContext).trim().toLowerCase();
+
+    if (!HOOKS_VALIDATE_INJECT_CONTEXT.includes(rawInject)) {
+      errors.push(`Chat hook injectContext must be one of: ${ HOOKS_VALIDATE_INJECT_CONTEXT.join(', ') }.`);
+    }
+    chatFields = {
+      sigil:         sigilCheck.sigil,
+      description,
+      context,
+      injectContext: HOOKS_VALIDATE_INJECT_CONTEXT.includes(rawInject) ? rawInject : 'auto',
+    };
   } else if (kind === 'nav') {
     normalizedPath = '';
   } else if (kind === 'module' || kind === 'tool') {
@@ -233,6 +292,7 @@ export function hooksValidateManifest(manifest) {
       path:       normalizedPath,
       apiVersion: apiCheck.apiVersion,
       enabled,
+      ...(chatFields || {}),
     },
   };
 }
@@ -984,18 +1044,31 @@ export function hooksValidateHook({
   kind,
   title = '',
   path = '',
+  sigil = '',
+  description = '',
+  context = '',
+  injectContext = undefined,
   source = '',
   apiVersion = 1,
   enabled = true,
   existingTotalBytes = 0,
   previousBytes = 0,
+  existingSigils = null,
   toolPolicy = null,
 } = {}) {
   const manifestCheck = hooksValidateManifest({
-    id, kind, title, path, apiVersion, enabled,
+    id, kind, title, path, sigil, description, context, injectContext, apiVersion, enabled,
   });
   const errors = [...manifestCheck.errors];
   const srcText = typeof source === 'string' ? source : '';
+
+  if (manifestCheck.meta?.kind === 'chat' && manifestCheck.meta.enabled !== false && manifestCheck.meta.sigil && existingSigils) {
+    const taken = existingSigils instanceof Set ? existingSigils : new Set(existingSigils);
+
+    if (taken.has(manifestCheck.meta.sigil)) {
+      errors.push(`Sigil "${ manifestCheck.meta.sigil }" is already used by another enabled chat hook.`);
+    }
+  }
 
   if (!srcText.trim()) {
     errors.push('Hook source must not be empty.');
@@ -1016,7 +1089,7 @@ export function hooksValidateHook({
   let toolFields = null;
   let toolSpec = null;
 
-  if (manifestCheck.meta?.kind === 'page') {
+  if (manifestCheck.meta?.kind === 'page' || manifestCheck.meta?.kind === 'chat') {
     const sfc = hooksValidateSfc(srcText);
 
     if (!sfc.ok) {
