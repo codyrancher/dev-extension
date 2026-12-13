@@ -1,3 +1,4 @@
+0.3.926 2026-12-13 Administrators can now create, edit, preview, and restore hooks in the browser on the Hooks page, edit the bar and menu as a list, and see broken-hook notices in Inbox.
 # What each release changes, newest first: `<version> <yyyy-mm-dd> <summary>`, one line each.
 #
 # The summary is one or two plain sentences saying what a person will notice, in their words, and it is the release
