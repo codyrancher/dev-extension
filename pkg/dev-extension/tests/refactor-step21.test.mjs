@@ -856,7 +856,7 @@ test('one DEV_API: api.ts exports it, every page module reaches dev-api by it, a
   const building = page.filter((f) => read(f).split('\n').some((line) => !/^\s*(\/\/|\*|\/\*)/.test(line) && /dev-api:8080/.test(line)));
 
   assert.deepEqual(building.sort(), ['api.ts', 'ui-aggregator-stream.mjs', 'ui-aggregator-write.mjs']);
-  for (const file of ['reviews.ts', 'github-store.ts', 'workspace-service.ts', 'events.ts', 'conversations.ts', 'ranchers.ts', 'github.ts', 'prefs.ts', 'pod-state.ts', 'previews.ts']) {
+  for (const file of ['http.ts', 'github-signin.ts', 'events.ts', 'conversations.ts', 'ranchers.ts', 'github.ts', 'prefs.ts', 'pod-state.ts', 'previews.ts']) {
     assert.match(read(file), /^import \{[^}]*\bDEV_API\b[^}]*\} from '\.\/api';$/m, file);
     assert.match(read(file), /\$\{ DEV_API \}/, file);
   }
@@ -864,10 +864,10 @@ test('one DEV_API: api.ts exports it, every page module reaches dev-api by it, a
   // A workspace's media stays with its own cluster's dev-api, which has its tree; since P1.3 the local one's
   // through the byte helper, which leaves another cluster's as it is.
   assert.match(fnOf(api, 'function workspaceMediaBase('), /return devApiLoadUrl\(`\$\{ devApiOn\(currentCluster\) \}\/workspace\/\$\{ path \}\/media`\);/);
-  // The byte URLs a browser loads by itself are spelled by one helper (P1.3): reviews.ts' devApiUrl, and the share tarball.
+  // The byte URLs a browser loads by itself are spelled by one helper (P1.3): http.ts' devApiUrl, and the share tarball.
   const reviews = read('reviews.ts');
 
-  assert.match(fnOf(reviews, 'export function devApiUrl('), /return devApiLoadUrl\(`\$\{ DEV_API \}\$\{ path\.startsWith\('\/'\) \? path : `\/\$\{ path \}` \}`\);/);
+  assert.match(fnOf(read('http.ts'), 'export function devApiUrl('), /return devApiLoadUrl\(`\$\{ DEV_API \}\$\{ path\.startsWith\('\/'\) \? path : `\/\$\{ path \}` \}`\);/);
   assert.match(fnOf(reviews, 'export function ghAssetUrl('), /return devApiUrl\(`\/my-work\/gh-asset\?url=/);
   assert.match(fnOf(reviews, 'export function artifactUrl('), /return devApiUrl\(`\/my-work\/pr\/\$\{ num \}\/artifact\?path=/);
   assert.match(fnOf(read('previews.ts'), 'export function shareTarballUrl('), /\$\{ devApiLoadUrl\(`\$\{ DEV_API \}\/share\/\$\{ workspace \}\/\$\{ kind \}\.tar\.gz\$\{ query \}`\) \}/);

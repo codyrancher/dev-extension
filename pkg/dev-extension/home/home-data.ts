@@ -26,9 +26,9 @@ import {
   DEFAULT_REPO, dependabotData, dependabotReviews, refreshDependabotReview, listConversations,
 } from '../reviews';
 import { jiraQueue, watchJiraQueue } from '../jira';
-import { watchSetup } from './setup-gate';
+import { watchSetupStatus as watchSetup } from '../setup-status';
 import { whenAdminKnown } from '../install-gate';
-import type { SetupStatus } from './setup-gate';
+import type { SetupStatus } from '../setup-status';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 

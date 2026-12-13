@@ -26,7 +26,7 @@ test('the prompt card links to prompting an agent with a copyable prompt', () =>
   assert.match(sidebar, /To create a new \{\{ card\.item\.make\.what \}\} you can try\n\s*<UiLink\n\s*href="#"\n\s*data-testid="dev-make-prompt-agent"\n\s*@click\.prevent="promptAgent\(card\.item\)"\n\s*>\n\s*prompting an agent\n\s*<\/UiLink>\n\s*with:/);
   assert.match(sidebar, /<UiCopyText\n\s*:text="card\.item\.make\.prompt"\n\s*mono\n\s*label="Copy the prompt"/, 'the prompt is text that copies when pressed, not a box in the card');
   assert.doesNotMatch(sidebar, /Ctrl\+Shift\+`/, 'no shortcut footnote');
-  assert.match(sidebar, /await startAgentConversationWith\(item\.make\.prompt, `new-\$\{ item\.kind \}`\)/);
+  assert.match(sidebar, /await promptAgentWith\(item\.make\.prompt, `new-\$\{ item\.kind \}`, 'Prompting an agent starts your coding agent\.'\)/);
 });
 
 test('"prompting an agent" makes a panel conversation with the prompt as its draft, then shows it', () => {

@@ -187,6 +187,7 @@ export const listConversations = async() => [];
 export const jiraQueue = async() => null;
 export const watchJiraQueue = none;
 export const watchSetup = none;
+export const watchSetupStatus = none;
 export const patchPrefs = async(ops) => { it.patched.push(ops); };
 export const knownStatus = () => null;
 export const workspaceStatuses = async() => ({});

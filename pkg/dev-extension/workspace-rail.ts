@@ -9,8 +9,9 @@
 // stage can be looked at again after it has passed: the evidence is composed per stage, from
 // what that stage left behind, so a past step on the rail is a way back to its artifacts.
 import {
-  prDetail, prReviews, commitsDiff, ciFailures, ghAssetUrl, ghAssetKind, artifactUrl, devApiUrl, DEFAULT_REPO
+  prDetail, prReviews, commitsDiff, ciFailures, ghAssetUrl, ghAssetKind, artifactUrl, DEFAULT_REPO
 } from './reviews';
+import { devApiUrl } from './http';
 import type { LocalAttachment } from './reviews';
 import { FINDINGS_SECTIONS, repliesTally, itemTally } from './review-findings';
 import { draftsBeyondThreads } from './components/pr/pr-view.mjs';

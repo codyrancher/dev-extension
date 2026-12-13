@@ -3,7 +3,7 @@
 // The paths are watchable (events.ts), so the page subscribes to them rather than polling: the
 // events log, every automation's recent runs and blocked attempts, and one run's output while
 // its log is open. See the Automations section of dev-api/server.mjs.
-import { devApi } from './reviews';
+import { devApi } from './http';
 import { evaluateEvent, conditionScope } from './dev-api/automation-rules.mjs';
 import type { AgentDef, AgentRun } from './agent-defs';
 

@@ -13,7 +13,7 @@ import {
 import ReleasePanel from '../components/releases/ReleasePanel.vue';
 import ReleasesList from '../components/releases/ReleasesList.vue';
 import ReleasesNext from '../components/releases/ReleasesNext.vue';
-import { devFetch, DEV_API } from '../api';
+import { devApi } from '../http';
 import { ask } from '../connect';
 import { releasesActiveOf, releasesCheckAll, releasesFacts } from '../releases-model.mjs';
 import {
@@ -141,7 +141,7 @@ export default {
       this.failed = '';
       try {
         // `?releases-preview=` (releases-view.mjs) adds a missing token's error to what was read, for captures.
-        this.answer = releasesPreview(await devFetch(`${ DEV_API }/releases${ refresh ? '?refresh=1' : '' }`, { timeoutMs: 120_000 }), typeof window === 'undefined' ? '' : window.location.search);
+        this.answer = releasesPreview(await devApi(`/releases${ refresh ? '?refresh=1' : '' }`, { timeoutMs: 120_000 }), typeof window === 'undefined' ? '' : window.location.search);
         this.unset = '';
         this.today = releasesToday();
       } catch (e) {

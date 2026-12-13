@@ -71,6 +71,7 @@ export const STAGE_LABELS = {};
 `);
 const pointTo = {
   './reviews':              './reviews.mjs',
+  './http':                 './reviews.mjs',
   './github':               './stubs.mjs',
   './workspace-tools':      './stubs.mjs',
   './components/pr/diff':   './diff.mjs',

@@ -48,7 +48,7 @@ import { noteRole } from '../workspace-status';
 import {
   setupActive, workspaceSetups, setWorkspaceRunningVia, workspaceStart
 } from '../workspace-service';
-import { startAgentConversationWith } from '../overlay';
+import { promptAgentWith } from '../overlay';
 import {
   startRead, startPollDelay, startPreviewInput, startStandsIn, START_PREVIEWS
 } from '../workspace-start-view.mjs';
@@ -858,8 +858,8 @@ export default {
         return;
       }
       if (id === 'ask') {
-        // A new drawer conversation with the prompt waiting in its box, unsent (overlay.ts).
-        startAgentConversationWith(prompt, 'workspace-start').catch((e) => {
+        // A new drawer conversation with the prompt waiting in its box, unsent (overlay.ts), gated on agent setup.
+        promptAgentWith(prompt, 'workspace-start', 'Prompting an agent starts your coding agent.').catch((e) => {
           this.error = e?.message || String(e);
         });
       } else if (id === 'restart') {

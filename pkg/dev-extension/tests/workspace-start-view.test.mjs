@@ -356,9 +356,11 @@ test('the page: the start view in place of the old notice, Restart sent as manua
   assert.doesNotMatch(page, /sayShowing|stopShowing|SHOWING_MS|everyWhileShown|\/presence/);
   assert.doesNotMatch(read('workspace-service.ts'), /sayShowing|\/presence/);
   // The ask opens a drawer conversation with the prompt waiting, unsent (overlay.ts writes it as the draft).
-  assert.match(page, /startAgentConversationWith\(prompt, 'workspace-start'\)/);
+  assert.match(page, /promptAgentWith\(prompt, 'workspace-start', 'Prompting an agent starts your coding agent\.'\)/);
   const overlay = read('overlay.ts');
   const ask = overlay.slice(overlay.indexOf('export async function startAgentConversationWith('), overlay.indexOf('export function registerAgentOverlay('));
+
+  assert.match(ask, /requireSetup\(\['agent'\], why\)/, 'workspace-start ask gates on agent setup');
 
   assert.match(ask, /writeDraft\(id, prompt\);/);
   assert.doesNotMatch(ask, /sendInput|sendText|send\(/);

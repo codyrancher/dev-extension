@@ -7,8 +7,7 @@ import {
 import HoverCard from '../HoverCard.vue';
 import hoverCard from '../hover-card';
 import { hookPromptHelp } from '../../hooks/prompt-help.mjs';
-import { startAgentConversationWith } from '../../overlay';
-import { requireSetup } from '../../setup-status';
+import { promptAgentWith } from '../../overlay';
 
 export default {
   name: 'HookPromptHelp',
@@ -92,11 +91,8 @@ export default {
 
     async promptAgent() {
       this.dropCard();
-      if (!await requireSetup(['agent'], 'Prompting an agent starts your coding agent.')) {
-        return;
-      }
       try {
-        await startAgentConversationWith(this.spec.prompt, this.spec.tag);
+        await promptAgentWith(this.spec.prompt, this.spec.tag, 'Prompting an agent starts your coding agent.');
       } catch (e) {
         this.$emit('error', e?.message || String(e));
       }

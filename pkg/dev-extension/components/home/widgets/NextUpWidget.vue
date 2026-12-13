@@ -49,7 +49,7 @@ import WorkbenchViews from '../WorkbenchViews.vue';
 import WorkbenchFilterField from '../WorkbenchFilterField.vue';
 import { provideWorkbenchSnapshot, provideWorkbenchCard, assistantLive } from '../../../assistant';
 import { snapshotText } from '../../../assistant-prompts.mjs';
-import { devApi } from '../../../reviews';
+import { devApi } from '../../../http';
 import { issueTracks, openPrsByIssue, isDocsRepo } from '../../../link-rules.mjs';
 import {
   attentionTone, attentionReason, agentBackgroundOf, attentionRank,

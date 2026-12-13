@@ -13,7 +13,7 @@
  * could and pushes it, so the page that made the change sees it at once - and so does every other.
  */
 import { reactive } from 'vue';
-import { DEV_API, devFetch } from './api';
+import { devApi } from './http';
 import { watch } from './events';
 import { versionedStore } from './versioned-store.mjs';
 
@@ -153,7 +153,7 @@ export function githubItem(repo: string, number: number): GithubItem | undefined
 
 /** The item from dev-api, whether or not anything watches it: held there, or read from GitHub now. */
 export function readGithubItem(repo: string, number: number): Promise<GithubItem> {
-  return devFetch(`${ DEV_API }${ itemPath(repo, number) }`);
+  return devApi(itemPath(repo, number));
 }
 
 /**
@@ -168,7 +168,7 @@ export async function refreshGithub(refs: { repo: string; number: number }[]): P
     return;
   }
   try {
-    await devFetch(`${ DEV_API }/github/refresh`, { method: 'POST', body: JSON.stringify({ items }), timeoutMs: 30_000 });
+    await devApi('/github/refresh', { method: 'POST', body: JSON.stringify({ items }), timeoutMs: 30_000 });
   } catch {
     // See above.
   }
@@ -189,7 +189,7 @@ export function itemOfPath(path: string): { repo: string; number: number } | nul
  * when the path does not (a comment is addressed by its own id). Throws GitHub's refusal as it was.
  */
 export async function writeGithub(method: string, path: string, body?: unknown, item?: { repo: string; number: number } | null): Promise<Json> {
-  const answer = await devFetch(`${ DEV_API }/github/write`, {
+  const answer = await devApi('/github/write', {
     method:    'POST',
     body:      JSON.stringify({
       method, path, ...(body === undefined ? {} : { body }), ...(item && item.number > 0 ? { item } : {}),
@@ -202,7 +202,7 @@ export async function writeGithub(method: string, path: string, body?: unknown, 
 
 /** Take a draft pull request out of draft, through dev-api, which puts it on the store at once. */
 export async function markReady(repo: string, number: number): Promise<void> {
-  await devFetch(`${ DEV_API }/github/write`, { method: 'POST', body: JSON.stringify({ action: 'mark-ready', item: { repo, number } }), timeoutMs: 120_000 });
+  await devApi('/github/write', { method: 'POST', body: JSON.stringify({ action: 'mark-ready', item: { repo, number } }), timeoutMs: 120_000 });
 }
 
 /**
@@ -211,7 +211,7 @@ export async function markReady(repo: string, number: number): Promise<void> {
  * it ends up with, or null for an issue on no such board; throws GitHub's refusal as it was.
  */
 export async function setBoardStatus(repo: string, number: number, wanted: string[]): Promise<Json> {
-  const answer = await devFetch(`${ DEV_API }/github/write`, {
+  const answer = await devApi('/github/write', {
     method: 'POST', body: JSON.stringify({ action: 'set-issue-status', item: { repo, number }, wanted }), timeoutMs: 120_000,
   });
 

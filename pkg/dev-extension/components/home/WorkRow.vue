@@ -14,7 +14,7 @@ import { actionsDoc } from '../../actions-store';
 import { queueFacts } from '../../stage-facts.mjs';
 import { advisoryOf } from '../../reviews';
 import { jiraBase } from '../../jira';
-import { connect } from '../../home/setup-gate';
+import { requireSetup } from '../../setup-status';
 import { home } from '../../home/home-data';
 
 // A row's title opens what it is about over My Work, as Next up's cards do (nextup-workspace-modal.md §1): its
@@ -270,7 +270,7 @@ export default {
     async fixCredential() {
       const service = this.failed?.credential || 'github';
 
-      if (await connect(service, service === 'jira' ? 'Jira refused the token this needs.' : 'GitHub refused the token this needs.')) {
+      if (await requireSetup([service], service === 'jira' ? 'Jira refused the token this needs.' : 'GitHub refused the token this needs.')) {
         this.failed = null;
       }
     },

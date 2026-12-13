@@ -11,7 +11,9 @@
  * here as it moves. See dev-api/workspace-setup.mjs.
  */
 import { reactive } from 'vue';
-import { DEV_API, devFetch } from './api';
+import { devFetch } from './api';
+import { devApi } from './http';
+import type { DevApiInit } from './http';
 import { watch } from './events';
 import type { ConversationOrigin } from './agent';
 import { versionedStore } from './versioned-store.mjs';
@@ -113,8 +115,8 @@ export const workspaceSetups = reactive({ byName: {} as Record<string, Workspace
  */
 const setups = versionedStore((setup: WorkspaceSetup) => setup.name, { values: workspaceSetups.byName });
 
-function call(path: string, init?: RequestInit & { timeoutMs?: number }): Promise<Json> {
-  return devFetch(`${ DEV_API }${ path }`, init);
+function call(path: string, init?: DevApiInit): Promise<Json> {
+  return devApi(path, init);
 }
 
 /**

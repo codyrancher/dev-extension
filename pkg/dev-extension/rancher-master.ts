@@ -14,7 +14,7 @@
 // - where it is, and what it is serving, is dev-api's: `GET /rancher-master`, which is also what
 //   an agent's `tools url rancher-master` reads. The browser tells dev-api where it put it.
 
-import { devApi } from './reviews';
+import { devApi } from './http';
 import { devFetch, clusterBase, activeCluster } from './api';
 import { APP_INSTANCE, LABEL_APP, LABEL_CLUSTER } from './config/constants';
 import { RANCHER_MASTER_APP, deleteInstance, appsPlusAvailable } from './apps';

@@ -18,9 +18,8 @@
 // ("marked good"), then posted to GitHub as one review. That is the harness's flow exactly, and
 // the local store is the in-cluster API's ConfigMaps rather than the harness's sqlite.
 
-import {
-  devFetch, DEV_API, devApiLoadUrl, listAllWorkspaces
-} from './api';
+import { listAllWorkspaces } from './api';
+import { devApi as api, devApiUrl } from './http';
 import {
   listConversations, endConversation, conversationHandle, Attachment, ProjectConversation
 } from './conversations';
@@ -52,7 +51,6 @@ import {
 import { watch, socketUp } from './events';
 import { prFramesFor } from './pr-frames.mjs';
 import { setPrFramesProbe } from './page-calls';
-import { runWithGithubSigninRetry } from './github-signin';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -62,19 +60,6 @@ type Store = any;
 export { DEV_API_IN_CLUSTER };
 
 export const DEFAULT_REPO = 'rancher/dashboard';
-
-async function api(path: string, init?: RequestInit): Promise<Json> {
-  // Never wrap the sign-in endpoints themselves; every other dev-api action (e.g. submitReview /
-  // Ask for changes) waits for the GitHub sign-in modal to finish and retries once automatically.
-  if (path.startsWith('/github/signin')) {
-    return devFetch(`${ DEV_API }${ path }`, init);
-  }
-
-  return runWithGithubSigninRetry(() => devFetch(`${ DEV_API }${ path }`, init));
-}
-
-/** The in-cluster API, for the modules that keep their own routes on it (skills.ts). */
-export const devApi = api;
 
 /** A GitHub comment attachment, through the API with the token: what an <img> or <video> can load. */
 export function ghAssetUrl(url: string): string {
@@ -272,23 +257,6 @@ export async function commitsDiff(num: number, shas: string[], repo = DEFAULT_RE
 /** Where one attached piece of evidence can be looked at: a file in the agent's workspace, through the API. */
 export function artifactUrl(num: number, path: string): string {
   return devApiUrl(`/my-work/pr/${ num }/artifact?path=${ encodeURIComponent(path) }`);
-}
-
-/**
- * A path on dev-api, as the browser can reach it.
- *
- * `DEV_API_IN_CLUSTER` is the address an agent uses and is no use in a page: dev-api is a
- * Service in `dev-system` with no route out of the cluster, and the browser gets at it through
- * the apiserver's service proxy, which is what `DEV_API` is. Every link the column makes to a
- * Jira attachment or a reproduction's evidence goes through here, so the one place that knows
- * the difference is this one.
- *
- * Since P1.3 it is the page's byte helper: gh-asset, artifact, Jira attachment and Strata image URLs
- * are all built here, in ui-aggregator-api's form once this page's reads have found it (devApiLoadUrl),
- * so dev-api knows who loads them. devFetch takes either form.
- */
-export function devApiUrl(path: string): string {
-  return devApiLoadUrl(`${ DEV_API }${ path.startsWith('/') ? path : `/${ path }` }`);
 }
 
 /** Comments as the API keeps them, with everything a reader needs about their evidence. */

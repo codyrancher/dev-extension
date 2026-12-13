@@ -171,7 +171,7 @@ test('LH5.2: HooksPage adds Tools section, empty-state A tool tile, and :mono="f
   assert.match(src, /Not allowed for you/);
   assert.match(src, /formatRunningWorkspacesMeta/);
   assert.doesNotMatch(tpl, /<UiQuote\s+mono\s*>/, 'Pages section must not hardcode mono on admin-off UiQuote');
-  assert.match(tpl, /<UiQuote\s+:mono="false">/);
+  assert.match(tpl, /<UiQuote>/);
 });
 
 test('LH5.2: HookNewModal adds "A tool" option with N4 zero Cancel button', () => {
@@ -295,7 +295,7 @@ test('LH5.4: InboxPanel routes stop-tool open-tools action and HooksMenu H8 uses
 
   assert.match(inboxSrc, /item\.action\?\.id === 'open-tools'/);
   assert.match(inboxSrc, /TOOLS_ROUTE/);
-  assert.match(menuSrc, /<UiQuote :mono="false">/);
+  assert.match(menuSrc, /<UiQuote>/);
 });
 
 // ── Hooks Agent-Prompt Tooltips (`hooks-prompt-tooltips.md`) ─────────────────────────────────────
@@ -413,8 +413,8 @@ test('LH5.5: HookPromptHelp.vue uses HoverCard + UiIconButton + UiCopyText with 
   assert.match(src, /<HoverCard\b[\s\S]*?v-if="card"/);
   assert.match(src, /mixins:\s*\[hoverCard\]/);
   assert.match(src, /prompting an agent/);
-  assert.match(src, /requireSetup\(\['agent'\]/);
-  assert.match(src, /startAgentConversationWith\(this\.spec\.prompt,\s*this\.spec\.tag\)/);
+  assert.match(src, /promptAgentWith\(this\.spec\.prompt,\s*this\.spec\.tag,\s*'Prompting an agent starts your coding agent\.'\)/);
+  assert.match(read('overlay.ts'), /export async function promptAgentWith\([\s\S]*?requireSetup\(\['agent'\], why\)/);
   assert.match(src, /<UiCopyText\b[\s\S]*?mono[\s\S]*?label="Copy the prompt"/);
 });
 

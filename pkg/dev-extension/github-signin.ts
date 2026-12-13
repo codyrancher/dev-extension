@@ -2,7 +2,7 @@
 // it to be (dev-api's /github/signin, watched), and "not now". See dev-api's githubSigninStatus: an agent
 // whose evidence upload met a signed-out browser, or that ran `tools github`, asks; every Dev page shows
 // the prompt (DevShell), as the VPN's login is shown.
-import { devApi } from './reviews';
+import { devFetch, DEV_API } from './api';
 import { createGithubSigninWaiter, retryAfterGithubSignin } from './github-signin-wait.mjs';
 
 const githubSigninWaiter = createGithubSigninWaiter();
@@ -40,7 +40,7 @@ export interface GithubSigninStatus {
 }
 
 export function githubSigninDismiss(): Promise<Json> {
-  return devApi('/github/signin/dismiss', { method: 'POST', body: '{}' });
+  return devFetch(`${ DEV_API }/github/signin/dismiss`, { method: 'POST', body: '{}' });
 }
 
 /**
@@ -59,14 +59,14 @@ export interface GithubLoginStep {
 
 /** The username and password, typed into GitHub's form by dev-api and not kept. */
 export function githubSigninLogin(login: string, password: string): Promise<GithubLoginStep> {
-  return devApi('/github/signin/login', { method: 'POST', body: JSON.stringify({ login, password }) });
+  return devFetch(`${ DEV_API }/github/signin/login`, { method: 'POST', body: JSON.stringify({ login, password }) });
 }
 
 /** The one-time code for the sign-in `id` started; no code asks how a GitHub Mobile approval stands. */
 export function githubSigninOtp(id: string, code = ''): Promise<GithubLoginStep> {
-  return devApi('/github/signin/otp', { method: 'POST', body: JSON.stringify({ id, code }) });
+  return devFetch(`${ DEV_API }/github/signin/otp`, { method: 'POST', body: JSON.stringify({ id, code }) });
 }
 
 export function githubSigninCancel(): Promise<Json> {
-  return devApi('/github/signin/cancel', { method: 'POST', body: '{}' });
+  return devFetch(`${ DEV_API }/github/signin/cancel`, { method: 'POST', body: '{}' });
 }

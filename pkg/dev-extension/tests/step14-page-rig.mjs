@@ -87,8 +87,12 @@ write('ui-aggregator-stream.mjs', "export const uiAggStreamUrl = () => 'wss://da
 write('dev-log.mjs', 'export const note = () => {};\n');
 write('admin-hold.mjs', `${ read('admin-hold.mjs') }\n// An administrator's page: the shell has answered.\ntakeAdminAnswer(true);\n`);
 write('vue.mjs', `export { reactive } from '${ pathToFileURL(path.join(PKG, '..', '..', 'node_modules', '@vue', 'reactivity', 'index.js')).href }';\n`);
-write('events.ts', pointed(read('events.ts'), { './page-calls': './page-calls.mjs', './api': './api.mjs' }));
-write('github-store.ts', pointed(read('github-store.ts'), { vue: './vue.mjs', './api': './api.mjs', './events': './events.ts' }));
+write('http.mjs', `
+export async function devApi(path) { globalThis.rig.reads.push(String(path)); throw Object.assign(new Error('no HTTP in this rig'), { status: 599 }); }
+export const devApiUrl = (p) => p;
+`);
+write('events.ts', pointed(read('events.ts'), { './page-calls': './page-calls.mjs', './api': './api.mjs', './http': './http.mjs' }));
+write('github-store.ts', pointed(read('github-store.ts'), { vue: './vue.mjs', './http': './http.mjs', './events': './events.ts' }));
 
 // reviews.ts' prFrames wiring, as it is written there: the deps it passes and prDetail and holdPr.
 const reviews = read('reviews.ts');
@@ -135,7 +139,7 @@ write('review-findings.ts', pointed(read('review-findings.ts'), { './reviews': '
 write('workspace-rail.ts', pointed(read('workspace-rail.ts'), {
   './review-findings': './review-findings.ts',
   './components/pr/pr-view.mjs': pathToFileURL(path.join(PKG, 'components', 'pr', 'pr-view.mjs')).href,
-  './reviews': './reviews.ts', './github': './github.mjs', './workspace-tools': './workspace-tools.mjs', './components/pr/diff': './diff.mjs', './conversations': './conversations.mjs',
+  './reviews': './reviews.ts', './http': './reviews.ts', './github': './github.mjs', './workspace-tools': './workspace-tools.mjs', './components/pr/diff': './diff.mjs', './conversations': './conversations.mjs',
   './api': './api.mjs', './workspace-status': './workspace-status.mjs', './artifact-kind': './artifact-kind.mjs', './jira': './jira.mjs',
 }));
 

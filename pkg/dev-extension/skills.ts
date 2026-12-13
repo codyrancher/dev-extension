@@ -3,7 +3,7 @@
 // repository the skills are kept in. Every running workspace lays the edited skill out when dev-api
 // rolls the moved seed out, once, whoever saved it and however many tabs are open
 // (dev-api/seed-rollout.mjs); a page only watches that happen.
-import { devApi } from './reviews';
+import { devApi } from './http';
 import { viaMe } from './api';
 import { watch } from './events';
 

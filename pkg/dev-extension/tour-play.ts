@@ -13,7 +13,7 @@
  */
 import { createApp, reactive } from 'vue';
 import { adoptDashboardContext, dashboardApp } from './dashboard-app';
-import { devApi } from './reviews';
+import { devApi } from './http';
 import { meNow, readMe } from './api';
 import { readPrefs, patchPrefs } from './prefs';
 import { CHANNEL } from './channel';

@@ -76,8 +76,7 @@ test('Customize is one card at the end of the column, naming widgets on the page
   // Only for someone with an agent of their own (multi-user phase 2, design B3): null, not known yet, draws nothing.
   assert.match(page, /<Card\n\s+v-if="drawable && widgets\.length && agentOwn === true"\n\s+data-testid="my-work-customize-card"/);
   assert.match(page, /:options="\[\{ id: 'face', label: customize\.face \}\]"\n\s+:menu="customizeCaret"/);
-  assert.match(page, /if \(!await requireSetup\(\['agent'\], 'An agent changes My Work\\'s layout for you\.'\)\) \{\n\s+return;\n\s+\}/);
-  assert.match(page, /await startAgentConversationWith\(prompt, 'my-work-layout'\);/);
+  assert.match(page, /await promptAgentWith\(prompt, 'my-work-layout', 'An agent changes My Work\\'s layout for you\.'\);/);
   assert.doesNotMatch(page, /label: 'Customize'/, 'not in the phone\'s page menu either');
 });
 
@@ -154,12 +153,12 @@ test('every widget teaches when it is empty, and connects a credential in place 
   for (const name of ['PrListWidget', 'IssueListWidget', 'DependabotWidget']) {
     const text = read(`components/home/widgets/${ name }.vue`);
 
-    assert.match(text, /connect\('github', /, `${ name } connects GitHub in place`);
+    assert.match(text, /requireSetup\(\['github'\], /, `${ name } connects GitHub in place`);
     // Onboarding P3 (section 7, the design's 2.2): one quiet line in place of the list, no error tone; Get set up holds
     // the one button, and a token that stopped working offers Replace token as the line's action.
     assert.match(text, /<UiNoticeRow\n[\s\S]*?quiet-message[\s\S]*?'Connect GitHub to see this\.'[\s\S]*?data-testid="home-connect-github"/, `${ name }'s is one quiet line`);
   }
-  assert.match(read('components/home/widgets/JiraWidget.vue'), /connect\('jira', /);
+  assert.match(read('components/home/widgets/JiraWidget.vue'), /requireSetup\(\['jira'\], /);
   const row = read('components/home/WorkRow.vue');
 
   assert.match(row, /v-if="failed\.credential"/);

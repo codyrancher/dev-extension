@@ -2,7 +2,7 @@
 // asks the setup gate first, every merge asks before it is sent, and every failure comes back to the
 // row that pressed it rather than to a banner at the top of the page.
 import { ACTIONS, needsOf, subjectOf } from '../row-actions.mjs';
-import { requireSetup } from './setup-gate';
+import { requireSetup } from '../setup-status';
 import { requireAuthor } from '../connect';
 import { skillsGateCheck } from '../skills-gate';
 import {

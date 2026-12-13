@@ -1,5 +1,5 @@
 // The comment-style profile from the dashboard: read once and kept, written from Settings. See comment-style.mjs.
-import { devApi } from './reviews';
+import { devApi } from './http';
 import { viaMe } from './api';
 import { commentStyleOf } from './comment-style.mjs';
 

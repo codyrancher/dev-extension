@@ -100,7 +100,7 @@ test('the byte URLs: reviews.ts\' devApiUrl is the one helper for gh-asset, arti
   const reviews = read('reviews.ts');
   const api = read('api.ts');
 
-  assert.match(fnOf(reviews, 'export function devApiUrl('), /return devApiLoadUrl\(/);
+  assert.match(fnOf(read('http.ts'), 'export function devApiUrl('), /return devApiLoadUrl\(/);
   assert.match(fnOf(reviews, 'export function ghAssetUrl('), /return devApiUrl\(/);
   assert.match(fnOf(reviews, 'export function artifactUrl('), /return devApiUrl\(/);
   // Jira attachments and recommendations' evidence (workspace-rail.ts) and Strata's API and images (strata/api.ts) through it.
@@ -544,10 +544,12 @@ async function hubModule(name) {
     'export const readRegistrarDoc = async() => ({});',
     'export const readWorkspaceStatusDoc = async() => ({});',
   ].join('\n'));
+  fs.writeFileSync(path.join(dir, 'http.mjs'), 'export async function devApi() { return {}; }\n');
   fs.writeFileSync(path.join(dir, 'dev-log.mjs'), 'export function note() {}\n');
   fs.writeFileSync(path.join(dir, 'events.ts'), read('events.ts')
     .replace("from './page-calls';", "from './page-calls.mjs';")
     .replace("from './api';", "from './api.mjs';")
+    .replace("from './http';", "from './http.mjs';")
     .replace("from './call-counter.mjs';", `from '${ real('call-counter.mjs') }';`)
     .replace("from './events-retry.mjs';", `from '${ real('events-retry.mjs') }';`)
     .replace("from './ui-aggregator-stream.mjs';", `from '${ real('ui-aggregator-stream.mjs') }';`)

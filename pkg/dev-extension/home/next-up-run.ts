@@ -5,7 +5,7 @@
 // decision on a PR (merge, mark ready, send, request) is made in the workspace, by its own control.
 import { ACTIONS, needsOf } from '../row-actions.mjs';
 import { pressed, NOT_PRESSED } from './next-up-press.mjs';
-import { requireSetup } from './setup-gate';
+import { requireSetup } from '../setup-status';
 import { requireAuthor } from '../connect';
 import {
   startPrReview, startIssueFix, startIssueDocs, startAlertFix, startDependabotReview, startCiTriage, startJiraTriage, startDiscussion, ownPrRequest,

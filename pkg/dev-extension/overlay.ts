@@ -24,6 +24,7 @@ import { writeDraft } from './page-memory.mjs';
 import { dashboardApp, whenDashboardStore } from './dashboard-app';
 import { listenFirstStepsAsk } from './first-steps-ask';
 import { readMe, meNow } from './api';
+import { requireSetup } from './setup-status';
 
 /**
  * Whether GET /me answers a record: asked once, and kept once dev-api has answered either way (a 403 or a 404 is no
@@ -243,6 +244,18 @@ export async function startAgentConversationWith(prompt: string, from = ''): Pro
   instance.openAsked?.(id, { wasOpen, focus: true });
 
   return id;
+}
+
+/**
+ * Gate on the coding agent being set up, then open a new conversation in the panel with `prompt`
+ * waiting in its box. Returns null when the person cancels setup.
+ */
+export async function promptAgentWith(prompt: string, from: string, why: string): Promise<string | null> {
+  if (!await requireSetup(['agent'], why)) {
+    return null;
+  }
+
+  return startAgentConversationWith(prompt, from);
 }
 
 /**

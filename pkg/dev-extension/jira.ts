@@ -10,7 +10,7 @@
 // The calls go through dev-api rather than straight from the page, and have to: Jira Server
 // sends no CORS headers, so a browser fetch fails before it leaves. The harness made the same
 // choice for the same reason, and put it better - "the token never leaves this container".
-import { devApi } from './reviews';
+import { devApi } from './http';
 import { watch } from './events';
 import { jiraQueueRead } from './jira-queue.mjs';
 import { devSettings } from './dev-settings.mjs';

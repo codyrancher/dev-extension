@@ -4,7 +4,8 @@
 import { reactive, watch } from 'vue';
 import { onConversations } from '../conversations';
 import { workspaceStatuses, statusDoc } from '../workspace-status';
-import { devApi, ciVerdict, approvalsOf } from '../reviews';
+import { ciVerdict, approvalsOf } from '../reviews';
+import { devApi } from '../http';
 import { topReviewers } from '../github';
 import { sinceYourReview } from './next-up-since.mjs';
 import { findingsCounts } from '../next-up.mjs';

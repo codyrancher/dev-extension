@@ -51,6 +51,7 @@ export const STAGE_LABELS = {};
 `);
 const pointTo = {
   './reviews':                  './reviews.mjs',
+  './http':                     './reviews.mjs',
   './review-findings':          './stubs.mjs',
   './github':                   './stubs.mjs',
   './workspace-tools':          './stubs.mjs',

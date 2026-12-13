@@ -9,7 +9,7 @@ import { listAllWorkspaces } from '../api';
 import { lastWorkspace } from '../recent';
 import { landingTarget, layoutOf } from '../home-layout.mjs';
 import { layoutSource, readLayout } from '../home/layout-source';
-import { watchSetup } from '../home/setup-gate';
+import { watchSetupStatus as watchSetup } from '../setup-status';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, MY_WORK_ROUTE, WORKSPACE_ROUTE, HOME_ROUTE, SETUP_ROUTE
 } from '../config/constants';

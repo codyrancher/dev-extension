@@ -9,7 +9,7 @@ import WorkList from '../WorkList.vue';
 import WorkRow from '../WorkRow.vue';
 import { rowActions } from '../../../row-actions.mjs';
 import { home, readJira, liveJira } from '../../../home/home-data';
-import { connect } from '../../../home/setup-gate';
+import { requireSetup } from '../../../setup-status';
 import { actionForBug, TRIAGE_ACTIONS } from '../../../jira';
 import { settingsSource } from '../../../settings-source';
 
@@ -74,7 +74,7 @@ export default {
     },
 
     async connectJira() {
-      if (await connect('jira', `My Work lists your team's SURE bugs from ${ this.jiraHost } with your Jira token.`)) {
+      if (await requireSetup(['jira'], `My Work lists your team's SURE bugs from ${ this.jiraHost } with your Jira token.`)) {
         readJira(true);
       }
     },

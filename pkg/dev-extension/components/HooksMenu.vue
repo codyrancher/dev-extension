@@ -148,7 +148,7 @@ export default {
               v-if="view.statusLine.quote"
               #quote
             >
-              <UiQuote :mono="false">
+              <UiQuote>
                 {{ view.statusLine.quote }}
               </UiQuote>
             </template>

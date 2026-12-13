@@ -19,7 +19,7 @@ import {
   devFetch, clusterBase, DEV_SYSTEM_NAMESPACE, currentOwner, readMe, notMovedYet,
 } from './api';
 import { meRecordPlace } from './me-record.mjs';
-import { devApi } from './reviews';
+import { devApi } from './http';
 import { notePageWrite } from './page-calls';
 import { withoutReviewAction } from './automation-scripts.mjs';
 

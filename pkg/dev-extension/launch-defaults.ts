@@ -1,6 +1,6 @@
 // What a new conversation's CLI starts with, from the dashboard: Settings' defaults and what each CLI offers,
 // read from dev-api and kept; written from Settings. See launch-options.mjs.
-import { devApi } from './reviews';
+import { devApi } from './http';
 import { readPrefs } from './prefs';
 import { launchDefaultsOf } from './launch-options.mjs';
 

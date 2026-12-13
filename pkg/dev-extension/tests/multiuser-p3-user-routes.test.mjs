@@ -256,7 +256,6 @@ test('U3: each subscription on the socket is judged by its own path\'s class, as
 
 /** Set from the scan at N=44 and read by hand: each builder's callers are in the list. */
 const BUILDERS = [
-  'conversations.ts:conversationApi', 'events.ts:readPath', 'github-store.ts:readGithubItem', 'github.ts:devApi',
-  'home/layout-source.ts:watchLayout', 'pod-state.ts:ask', 'pod-state.ts:open', 'prefs.ts:patchPrefs', 'reviews.ts:api', 'reviews.ts:devApiUrl',
-  'workspace-service.ts:call',
+  'conversations.ts:conversationApi', 'github.ts:devApi', 'home/layout-source.ts:watchLayout',
+  'http.ts:devApi', 'http.ts:devApiUrl', 'pod-state.ts:ask', 'pod-state.ts:open', 'prefs.ts:patchPrefs',
 ];

@@ -4,7 +4,7 @@
  * save at once. The edits kept before it (dev-skills' `prompt__<key>`, GET /prompts) are read as edits of their
  * actions, and a save takes them over.
  */
-import { devApi } from './reviews';
+import { devApi } from './http';
 import { viaMe } from './api';
 import { readPrompts, resetPromptTemplate } from './skills';
 import { normalizeActionsDoc, withLegacyPrompts, legacyKeysIn } from './action-registry.mjs';

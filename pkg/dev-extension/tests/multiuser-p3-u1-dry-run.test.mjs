@@ -59,6 +59,7 @@ async function hubRig(tag) {
 
   fs.writeFileSync(path.join(dir, 'page-calls.mjs'), 'export function countPageCall() {}\nexport function notePageStream(note) { globalThis.p3U1Hub.notes.push(note); }\n');
   fs.writeFileSync(path.join(dir, 'api.mjs'), `export const DEV_API = '${ UI_AGG_STREAM_DEV_API }';\nexport const devApiLoadUrl = (url) => url;\nexport async function devFetch() { return {}; }\nexport const readRegistrarDoc = async() => ({});\nexport const readWorkspaceStatusDoc = async() => ({});\n`);
+  fs.writeFileSync(path.join(dir, 'http.mjs'), 'export async function devApi() { return {}; }\n');
   fs.writeFileSync(path.join(dir, 'dev-log.mjs'), 'export function note() {}\n');
   fs.writeFileSync(path.join(dir, 'admin-hold.mjs'), `${ read('admin-hold.mjs') }\n// An administrator's page: the shell has answered.\ntakeAdminAnswer(true);\n`);
   fs.writeFileSync(path.join(dir, 'ui-aggregator-stream.mjs'), read('ui-aggregator-stream.mjs')
@@ -68,6 +69,7 @@ async function hubRig(tag) {
   fs.writeFileSync(path.join(dir, 'events.ts'), read('events.ts')
     .replace("from './page-calls';", "from './page-calls.mjs';")
     .replace("from './api';", "from './api.mjs';")
+    .replace("from './http';", "from './http.mjs';")
     .replace("from './call-counter.mjs';", `from '${ real('call-counter.mjs') }';`)
     .replace("from './events-retry.mjs';", `from '${ real('events-retry.mjs') }';`)
     .replace("from './dev-api/news.mjs';", `from '${ real('dev-api/news.mjs') }';`));
@@ -288,6 +290,7 @@ export async function devFetch(url, init = {}) {
   fs.writeFileSync(path.join(dir, 'agent-now.ts'), read('agent-now.ts')
     .replace("from 'vue';", "from './vue.mjs';")
     .replace("from './api';", "from './api.mjs';")
+    .replace("from './http';", "from './http.mjs';")
     .replace("from './agent-start.mjs';", `from '${ real('agent-start.mjs') }';`));
 
   return import(`${ pathToFileURL(path.join(dir, 'agent-now.ts')).href }?${ name }`);

@@ -14,7 +14,7 @@ import {
   home, homeRepo, workspaceOf, prWork, serviceState, refreshHome, queueSyncingNow,
 } from '../../../home/home-data';
 import { NarrowMixin } from '../../../design/narrow';
-import { connect } from '../../../home/setup-gate';
+import { requireSetup } from '../../../setup-status';
 import { workspaceRoute, runAction } from '../../../home/run-action';
 import { knownStatus } from '../../../workspace-status';
 import { ago } from '../../../chat-state.mjs';
@@ -133,7 +133,7 @@ export default {
     },
 
     connectGithub() {
-      connect('github', 'My Work reads the pull requests waiting on you from GitHub with your token.');
+      requireSetup(['github'], 'My Work reads the pull requests waiting on you from GitHub with your token.');
     },
 
     retry() {

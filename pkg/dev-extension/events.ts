@@ -43,8 +43,9 @@
 import { countPageCall, notePageStream } from './page-calls';
 import { shapeOf } from './call-counter.mjs';
 import {
-  DEV_API, devApiLoadUrl, devFetch, readRegistrarDoc, readWorkspaceStatusDoc,
+  DEV_API, devApiLoadUrl, readRegistrarDoc, readWorkspaceStatusDoc,
 } from './api';
+import { devApi } from './http';
 import { backoffMs, wasStable, subscription } from './events-retry.mjs';
 import {
   uiAggStreamUrl, uiAggStreamProbe, uiAggStreamGroupKnown, uiAggStreamGroupReady,
@@ -92,7 +93,7 @@ const watches = new Map<string, Watch>();
 
 /** One of dev-api's paths, fetched - the same call the socket's frames are made of. */
 export function readPath(path: string): Promise<Json> {
-  return devFetch(`${ DEV_API }${ path }`);
+  return devApi(path);
 }
 
 let socket: WebSocket | null = null;

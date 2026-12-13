@@ -348,7 +348,7 @@ test('Releases\' preview adds a missing token\'s error to what was read, and not
   assert.deepEqual(releasesProblems(releasesPreview(answer, '?releases-preview=no-tokens')).map((p) => p.face), ['Connect Confluence', 'Connect GitHub']);
   assert.equal(releasesPreview(answer, '?other=1'), answer);
   assert.equal(releasesPreview(null, '?releases-preview=no-tokens'), null);
-  assert.match(releasesPage, /this\.answer = releasesPreview\(await devFetch\(/);
+  assert.match(releasesPage, /this\.answer = releasesPreview\(await devApi\(/);
 });
 
 // ── Skills: the built-in skills ───────────────────────────────────────────────────────────────────────────────

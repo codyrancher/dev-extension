@@ -37,7 +37,7 @@ import hoverCard from './hover-card';
 import RancherPicker from './RancherPicker.vue';
 import { NarrowMixin } from '../design/narrow';
 import { headingPromptNow, refreshPromptFacts } from '../drawer-prompts';
-import { startAgentConversationWith } from '../overlay';
+import { promptAgentWith } from '../overlay';
 import {
   Box, Divider, Row, Spacer, Stack, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiLink, UiNavItem, UiProgressBar, UiSpinner, UiText
 } from '../ui';
@@ -401,16 +401,13 @@ export default {
     /** "prompting an agent": a new conversation in the panel with the card's prompt in its box, ready to send. */
     async promptAgent(item) {
       this.dropCard();
-      // ── onboarding: the coding agent (and AWS / GitHub OAuth for a Rancher), asked for here if not set up ──
+      // ── onboarding: AWS / GitHub OAuth for a Rancher, then the coding agent via promptAgentWith ──
       if (item?.kind === 'rancher' && !await requireSetup(['aws', 'rancher-oauth'], 'Creating a Rancher provisions an EC2 instance in your AWS account.')) {
-        return;
-      }
-      if (!await requireSetup(['agent'], 'Prompting an agent starts your coding agent.')) {
         return;
       }
       // ── end onboarding ──
       try {
-        await startAgentConversationWith(item.make.prompt, `new-${ item.kind }`);
+        await promptAgentWith(item.make.prompt, `new-${ item.kind }`, 'Prompting an agent starts your coding agent.');
       } catch (e) {
         this.error = e?.message || String(e);
       }

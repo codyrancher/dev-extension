@@ -5,7 +5,7 @@
 // workspace with `tools start dev-server`, so the button on the page and the command in the
 // conversation do the same thing to the same objects - there is no second path that can drift.
 
-import { devApi, devApiUrl } from './reviews';
+import { devApi, devApiUrl } from './http';
 import { DEFAULT_LEASE_MINUTES, TOOL_KINDS, ToolKind } from './config/constants';
 import { SHARED_BROWSER_USE } from './browser-session.mjs';
 

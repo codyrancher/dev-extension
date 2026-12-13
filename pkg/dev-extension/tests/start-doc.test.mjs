@@ -536,7 +536,7 @@ test('Start doc asks the skills gate before the author and the fork, and makes n
   const { startNextUp } = await pageModule('home/next-up-run.ts', {
     '../row-actions.mjs':   { ACTIONS, needsOf },
     './next-up-press.mjs':  { pressed: () => true, NOT_PRESSED: { ok: false, error: 'not pressed' } },
-    './setup-gate':         { requireSetup: async() => log.push('setup') > 0 },
+    '../setup-status':      { requireSetup: async() => log.push('setup') > 0 },
     '../connect':           { requireAuthor: async(repo) => log.push(`author ${ repo }`) > 0 },
     '../reviews':           {
       startIssueDocs:  async(store, i, repo, docsRepo) => log.push(`start ${ docsRepo }`) && { workspace: 'lte-doc-9513' },
@@ -588,6 +588,7 @@ test('Start doc asks the skills gate before the author and the fork, and makes n
 test('the docs workspace\'s Feedback button, pressed the way the rail presses it, sends the docs review skill\'s mode C', async() => {
   const rail = await pageModule('workspace-rail.ts', {
     './reviews':                   { DEFAULT_REPO: 'rancher/dashboard' },
+    './http':                      { devApiUrl: (p) => p },
     './review-findings':           { FINDINGS_SECTIONS: ['findings', 'findings-so-far'] },
     './components/pr/pr-view.mjs': {},
     './github':                    {},
@@ -906,7 +907,7 @@ test('Start doc on a Longhorn card asks the gate for the Longhorn skill, then th
   const { startNextUp } = await pageModule('home/next-up-run.ts', {
     '../row-actions.mjs':   { ACTIONS, needsOf },
     './next-up-press.mjs':  { pressed: () => true, NOT_PRESSED: { ok: false, error: 'not pressed' } },
-    './setup-gate':         { requireSetup: async() => log.push('setup') > 0 },
+    '../setup-status':      { requireSetup: async() => log.push('setup') > 0 },
     '../connect':           { requireAuthor: async(repo) => log.push(`author ${ repo }`) > 0 },
     '../reviews':           {
       startIssueDocs:  async(store, i, repo, docsRepo) => log.push(`start ${ repo }#${ i.number } in ${ docsRepo }`) && { workspace: LONGHORN_WS.name },

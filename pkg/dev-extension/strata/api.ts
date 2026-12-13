@@ -6,7 +6,7 @@
  * carry and no 401 to retry.
  */
 import { devFetch, clusterBase, DEV_API } from '../api';
-import { devApiUrl } from '../reviews';
+import { devApiUrl } from '../http';
 import { strataBackupWarning } from './backup-view.mjs';
 
 export interface Note {

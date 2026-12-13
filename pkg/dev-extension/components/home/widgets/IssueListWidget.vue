@@ -13,7 +13,7 @@ import { issueRows, rowActions, parseIssueKey } from '../../../row-actions.mjs';
 import {
   home, homeRepo, workspaceOf, serviceState, readFollowed, queueSyncingNow,
 } from '../../../home/home-data';
-import { connect } from '../../../home/setup-gate';
+import { requireSetup } from '../../../setup-status';
 import { workspaceRoute } from '../../../home/run-action';
 import { issuesByNumber } from '../../../github';
 import { patchPrefs } from '../../../prefs';
@@ -163,7 +163,7 @@ export default {
     },
 
     connectGithub() {
-      connect('github', 'My Work reads the issues assigned to you from GitHub with your token.');
+      requireSetup(['github'], 'My Work reads the issues assigned to you from GitHub with your token.');
     },
 
     async follow() {

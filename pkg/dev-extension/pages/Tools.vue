@@ -22,8 +22,9 @@ import { toolLimit, leaseLeft } from '../tool-limits.mjs';
 import { ago } from '../workspace-rail';
 import { listRanchers } from '../ranchers';
 import {
-  currentUserId, devFetch, globalBrowserUrl, DEV_API, listAllWorkspaces, registrarState, meNow, readMe
+  currentUserId, globalBrowserUrl, listAllWorkspaces, registrarState, meNow, readMe
 } from '../api';
+import { devApi } from '../http';
 import { hooksState, refreshMyHooks, toggleSingleHook } from '../hooks/loader';
 import {
   DEFAULT_TOOL_IMAGES,
@@ -627,7 +628,7 @@ export default {
     async signInBrowser() {
       if (await askConnect('browser')) {
         const askedAt = Date.now();
-        const session = await devFetch(`${ DEV_API }${ BROWSER_SESSION_PATH }`).catch(() => null);
+        const session = await devApi(BROWSER_SESSION_PATH).catch(() => null);
 
         if (session) {
           this.browserSession = session;
@@ -871,7 +872,7 @@ export default {
         // With the workspaces and GET /me, so a tool is drawn already knowing whose it is, plus per-person limits and clusterFull.
         const [tools, rawTools, workspaces] = await Promise.all([
           this.sources.allTools(),
-          devFetch(`${ DEV_API }/tools`).catch(() => null),
+          devApi('/tools').catch(() => null),
           listAllWorkspaces().catch(() => []),
           readMe().catch(() => null),
         ]);

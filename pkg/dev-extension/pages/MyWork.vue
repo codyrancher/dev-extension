@@ -24,9 +24,8 @@ import {
   home, useSources, setHomeStore, refreshHome, serviceState,
 } from '../home/home-data';
 import { layoutSource, watchLayout } from '../home/layout-source';
-import { requireSetup } from '../home/setup-gate';
 import { WIDGETS } from '../home/widgets';
-import { startAgentConversationWith } from '../overlay';
+import { promptAgentWith } from '../overlay';
 import { meNow, readMe } from '../api';
 import { meRecordAgentOwn } from '../me-record.mjs';
 import { ago } from '../chat-state.mjs';
@@ -422,11 +421,8 @@ export default {
      */
     async promptAgent(prompt) {
       this.cardError = '';
-      if (!await requireSetup(['agent'], 'An agent changes My Work\'s layout for you.')) {
-        return;
-      }
       try {
-        await startAgentConversationWith(prompt, 'my-work-layout');
+        await promptAgentWith(prompt, 'my-work-layout', 'An agent changes My Work\'s layout for you.');
       } catch (e) {
         this.cardError = e?.message || String(e);
       }

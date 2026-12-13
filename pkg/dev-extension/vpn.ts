@@ -1,6 +1,6 @@
 // The shared VPN, from the dashboard: its state (dev-api's /vpn, watched), the person's login with
 // a one-time code, "not now", and logging out. See dev-api's "The shared VPN" section and vpn-pod.mjs.
-import { devApi } from './reviews';
+import { devApi } from './http';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;

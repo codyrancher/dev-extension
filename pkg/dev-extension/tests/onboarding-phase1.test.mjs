@@ -558,7 +558,8 @@ test('live differs when its checkout has uncommitted changes or its commit is no
 test('every agent-starting entry point asks for setup first, and forks say why they do not', () => {
   for (const [file, re] of [
     ['components/WorkspaceRail.vue', /async focusAsk\(\) \{\n\s+if \(!this\.conversations\.length\) \{\n[^\n]*\n\s+if \(!await requireSetup\(\['agent'\]/],
-    ['components/code/CodeDiscussion.vue', /requireSetup\(\['agent'\]/], ['components/DevSidebar.vue', /requireSetup\(\['agent'\]/],
+    ['components/code/CodeDiscussion.vue', /requireSetup\(\['agent'\]/], ['components/DevSidebar.vue', /promptAgentWith\(/],
+    ['overlay.ts', /export async function promptAgentWith\([\s\S]*?requireSetup\(\['agent'\]/],
   ]) {
     assert.match(read(file), re, file);
   }

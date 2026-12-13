@@ -1,7 +1,7 @@
 <script>
 import { listPodEntries } from '../pod';
 import { agentPod } from '../agent';
-import { devApi } from '../reviews';
+import { devApi } from '../http';
 import { installState } from '../install-state';
 import {
   isWalkable, shared, childPath, parentPath, crumbs, humanSize,

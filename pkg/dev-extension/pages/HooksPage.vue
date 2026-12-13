@@ -592,7 +592,7 @@ export default {
           v-if="statusNotice.quote"
           #quote
         >
-          <UiQuote :mono="false">
+          <UiQuote>
             {{ statusNotice.quote }}
           </UiQuote>
         </template>

@@ -8,7 +8,8 @@
 // since step 9 this tab works no stage out and writes no stage store, it asks dev-api to hold a stage
 // by hand (A stage held by hand, below) and shows what dev-api says.
 import { reactive } from 'vue';
-import { DEFAULT_REPO, devApi } from './reviews';
+import { DEFAULT_REPO } from './reviews';
+import { devApi } from './http';
 import { jiraBase } from './jira';
 import { onConversations, heardConversations, conversationsHeard } from './conversations';
 import { installationRepos, readWorkspaceStatusDoc, workspaceIdentity } from './api';
