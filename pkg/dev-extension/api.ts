@@ -3562,6 +3562,8 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       {
         apiGroups: ['rbac.authorization.k8s.io'], resources: ['clusterroles'], verbs: ['get', 'list']
       },
+      // Live Hooks Phase 5 (T-2): dev-api renders user tool namespaces, Deployments, and Services impersonating the caller.
+      { apiGroups: [''], resources: ['groups', 'users'], verbs: ['impersonate'] },
       // Multi-user Phase 5 (P5.1): read S28/S29 ValidatingAdmissionPolicies and their bindings for status checks.
       {
         apiGroups: ['admissionregistration.k8s.io'], resources: ['validatingadmissionpolicies', 'validatingadmissionpolicybindings'], verbs: ['get', 'list']

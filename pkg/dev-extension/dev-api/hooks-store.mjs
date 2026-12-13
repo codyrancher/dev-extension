@@ -189,6 +189,12 @@ export function hooksStoreParseConfigMap(cm) {
       ...(meta?.savedBy ? { savedBy: String(meta.savedBy) } : {}),
       ...(meta?.format ? { format: String(meta.format) } : {}),
       ...(meta?.restoredFrom ? { restoredFrom: Number(meta.restoredFrom) } : {}),
+      ...(meta?.toolName ? { toolName: String(meta.toolName) } : {}),
+      ...(meta?.toolKind ? { toolKind: String(meta.toolKind) } : {}),
+      ...(meta?.image ? { image: String(meta.image) } : {}),
+      ...(meta?.port ? { port: Number(meta.port) } : {}),
+      ...(meta?.scheme ? { scheme: String(meta.scheme) } : {}),
+      ...(meta?.what ? { what: String(meta.what) } : {}),
       ...(meta?.adminDisabled ? {
         adminDisabled:       true,
         adminDisabledBy:     String(meta.adminDisabledBy || ''),
@@ -229,7 +235,7 @@ function hooksStoreMirrorFilename(id, kind, source = '') {
   if (kind === 'page') {
     return `${ id }.vue`;
   }
-  if (kind === 'nav' && hooksValidateIsNavYaml(source)) {
+  if (kind === 'tool' || (kind === 'nav' && hooksValidateIsNavYaml(source))) {
     return `${ id }.yaml`;
   }
 
@@ -244,6 +250,9 @@ export function hooksStoreCreate({
   k8s,
   hooksRootFor,
   ensureNamespace = null,
+  toolPolicy = null,
+  onToolDeleted = null,
+  runningToolsForUser = null,
   now = () => Date.now(),
   rateLimit = HOOKS_STORE_RATE_LIMIT,
   rateWindowMs = HOOKS_STORE_RATE_WINDOW_MS,
@@ -569,6 +578,15 @@ export function hooksStoreCreate({
       const prevMeta = prevHit?.parsed?.meta || null;
       const previousBytes = prevHit?.parsed ? Buffer.byteLength(prevHit.parsed.source, 'utf8') : 0;
       const lockedOff = prevMeta?.adminDisabled === true;
+      const effectiveKind = String(body.kind ?? prevMeta?.kind ?? '').trim();
+      let resolvedToolPolicy = null;
+
+      if (effectiveKind === 'tool') {
+        resolvedToolPolicy = typeof toolPolicy === 'function' ? await toolPolicy(person) : (toolPolicy || null);
+        if (!prevHit?.raw && resolvedToolPolicy && resolvedToolPolicy.allowed === false) {
+          throw hooksStoreFail(403, resolvedToolPolicy.reason || 'An administrator has not allowed you to add tools.');
+        }
+      }
 
       const checked = hooksValidateHook({
         id:                 idCheck.id,
@@ -580,10 +598,14 @@ export function hooksStoreCreate({
         enabled:            lockedOff ? false : (body.enabled ?? prevMeta?.enabled ?? true),
         existingTotalBytes,
         previousBytes,
+        toolPolicy:         resolvedToolPolicy,
       });
 
       if (!checked.ok) {
-        throw hooksStoreFail(400, checked.errors[0], { errors: checked.errors });
+        throw hooksStoreFail(effectiveKind === 'tool' ? 422 : 400, checked.errors[0], {
+          errors: checked.errors,
+          ...(checked.fields ? { fields: checked.fields } : {}),
+        });
       }
       const version = (prevMeta?.version || 0) + 1;
       const updatedAt = new Date(now()).toISOString();
@@ -601,6 +623,12 @@ export function hooksStoreCreate({
         updatedBy:  person.owner,
         savedBy,
         ...(checked.meta.format ? { format: checked.meta.format } : {}),
+        ...(checked.meta.toolName ? { toolName: checked.meta.toolName } : {}),
+        ...(checked.meta.toolKind ? { toolKind: checked.meta.toolKind } : {}),
+        ...(checked.meta.image ? { image: checked.meta.image } : {}),
+        ...(checked.meta.port ? { port: checked.meta.port } : {}),
+        ...(checked.meta.scheme ? { scheme: checked.meta.scheme } : {}),
+        ...(checked.meta.what ? { what: checked.meta.what } : {}),
         ...(body.restoredFrom ? { restoredFrom: Number(body.restoredFrom) } : {}),
         ...(lockedOff ? {
           adminDisabled:       true,
@@ -658,6 +686,11 @@ export function hooksStoreCreate({
       }
       await k8s(`/api/v1/namespaces/${ person.namespace }/configmaps/${ hooksStoreConfigMapName(idCheck.id) }`, { method: 'DELETE' });
       mirrorRemove(person, idCheck.id);
+      if (hit.parsed?.meta?.kind === 'tool' && typeof onToolDeleted === 'function') {
+        const toolKind = String(hit.parsed.meta.toolKind || `u-${ idCheck.id }`);
+
+        await onToolDeleted(person, toolKind);
+      }
 
       return { ok: true, id: idCheck.id };
     },
@@ -931,29 +964,63 @@ export function hooksStoreCreate({
       return { peopleWithHooks, totalHooks };
     },
 
+    /** Read a person's `kind: tool` hook ConfigMaps (internal server helper for user-tool start/list). */
+    async listToolHooks(rawUserId) {
+      const uid = String(rawUserId || '').trim();
+      const ns = personIdNamespace(uid);
+
+      if (!uid || !ns) {
+        return [];
+      }
+      const items = await listConfigMaps(ns);
+
+      return items.filter((item) => item.meta?.kind === 'tool');
+    },
+
     /** Admin-only per-person hook metadata (S-6: never returns source, error text, line, versions, or storage). */
     async adminListForPerson(adminCaller, targetUserId) {
       hooksStoreRequireAdmin(adminCaller);
       const target = requireTarget(targetUserId);
-      const [items, adminDoc] = await Promise.all([
+      const [items, adminDoc, runningList] = await Promise.all([
         listConfigMaps(target.namespace),
         readAdminState(target.namespace),
+        typeof runningToolsForUser === 'function' ? Promise.resolve(runningToolsForUser(target.userId)).catch(() => []) : Promise.resolve([]),
       ]);
+      const runningByKind = new Map();
+
+      for (const r of Array.isArray(runningList) ? runningList : []) {
+        const tk = String(r?.toolKind || r?.kind || '');
+        const ws = String(r?.workspace || '');
+
+        if (!tk || !ws) {
+          continue;
+        }
+        if (!runningByKind.has(tk)) {
+          runningByKind.set(tk, []);
+        }
+        runningByKind.get(tk).push({ workspace: ws });
+      }
       const hooks = items
         .map((item) => {
           const st = readStatus({ userId: target.userId }, item.id)?.state || '';
           const off = adminDoc.state.allDisabled || item.meta.adminDisabled === true || item.meta.enabled === false;
           const failing = !off && (st === 'failed' || st === 'runtime-error' || st === 'error');
           const state = off ? 'off' : failing ? 'failing' : 'on';
+          const kind = String(item.meta.kind || 'page');
+          const toolKind = kind === 'tool' ? String(item.meta.toolKind || '') : '';
 
           return {
             id:              item.id,
             title:           String(item.meta.title || item.id),
-            kind:            String(item.meta.kind || 'page'),
+            kind,
             state,
             adminDisabled:   Boolean(item.meta.adminDisabled),
             adminDisabledBy: String(item.meta.adminDisabledBy || ''),
             adminDisabledAt: String(item.meta.adminDisabledAt || ''),
+            ...(kind === 'tool' ? {
+              toolKind,
+              runningInstances: toolKind ? (runningByKind.get(toolKind) || []) : [],
+            } : {}),
           };
         })
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -1104,6 +1171,54 @@ export function hooksStoreCreate({
         ok:          true,
         userId:      target.userId,
         allDisabled: !enabled,
+        at,
+      };
+    },
+
+    /** Admin-only notice + audit record when an administrator stops a person's running user tool (T-9). */
+    async recordToolStopped(adminCaller, targetUserId, {
+      toolKind = '', toolLabel = '', workspace = '', reason = '', audit = null,
+    } = {}) {
+      const actor = hooksStoreRequireAdmin(adminCaller);
+      const target = requireTarget(targetUserId);
+      const cleanReason = requireReason(reason);
+      const ts = now();
+      const at = new Date(ts).toISOString();
+      const adminDoc = await readAdminState(target.namespace);
+      const notice = {
+        id:        `hn-${ ts }-${ ++noticeSeq }`,
+        action:    'stop-tool',
+        hookId:    String(toolKind || ''),
+        hookTitle: String(toolLabel || toolKind || ''),
+        toolKind:  String(toolKind || ''),
+        toolLabel: String(toolLabel || toolKind || ''),
+        workspace: String(workspace || ''),
+        by:        actor.name,
+        byId:      actor.userId,
+        reason:    cleanReason,
+        at,
+      };
+
+      await writeAdminState(target.namespace, target.userId, {
+        ...adminDoc.state,
+        notices: [notice, ...adminDoc.state.notices].slice(0, HOOKS_STORE_MAX_NOTICES),
+      }, adminDoc.raw);
+
+      if (typeof audit === 'function') {
+        audit({
+          actor:       actor.userId,
+          targetOwner: target.userId,
+          action:      'tool-stop',
+          resource:    `tool:${ workspace }/${ toolKind }`,
+          reason:      cleanReason,
+          at,
+        });
+      }
+
+      return {
+        ok:     true,
+        userId: target.userId,
+        notice,
         at,
       };
     },

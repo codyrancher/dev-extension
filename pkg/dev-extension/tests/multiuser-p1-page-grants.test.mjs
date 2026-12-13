@@ -198,7 +198,10 @@ test('dev-api\'s ClusterRole: get, list, create and delete on ClusterRoleBinding
   assert.deepEqual(rules.filter((r) => r.resources.includes('clusterrolebindings')), [
     { apiGroups: ['rbac.authorization.k8s.io'], resources: ['clusterrolebindings'], verbs: ['get', 'list', 'create', 'update', 'patch', 'delete'] },
   ]);
-  assert.ok(rules.every((r) => !r.verbs.some((v) => ['escalate', 'impersonate', '*'].includes(v))));
+  assert.ok(rules.every((r) => !r.verbs.some((v) => ['escalate', '*'].includes(v))));
+  assert.deepEqual(rules.filter((r) => r.verbs.includes('impersonate')), [
+    { apiGroups: [''], resources: ['groups', 'users'], verbs: ['impersonate'] },
+  ]);
   assert.deepEqual(rules.filter((r) => r.verbs.includes('bind')), [
     { apiGroups: ['rbac.authorization.k8s.io'], resourceNames: ['workbench-user'], resources: ['clusterroles'], verbs: ['bind'] },
   ]);

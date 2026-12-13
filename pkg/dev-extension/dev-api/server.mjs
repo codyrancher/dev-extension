@@ -202,6 +202,19 @@ import {
 import {
   hooksStoreCreate, hooksStoreRequireAdmin, hooksStoreRequireCaller,
 } from './hooks-store.mjs';
+import { hooksValidateToolYaml } from './hooks-validate.mjs';
+import {
+  USER_TOOL_LABEL,
+  USER_TOOL_LABEL_ANNOTATION,
+  USER_TOOL_OWNER_LABEL,
+  USER_TOOL_OWNER_UID_LABEL,
+  USER_TOOL_PORT_ANNOTATION,
+  USER_TOOL_SCHEME_ANNOTATION,
+  userToolAllowedForCaller,
+  userToolApply,
+  userToolIsKind,
+  userToolLimitCheck,
+} from './user-tools.mjs';
 import {
   routeGuardFor, routeGuardOpenApi, ROUTE_GUARD_UNFINISHED, routeGuardAdminReason, routeGuardAdminAudit, ROUTE_GUARD_ADMIN_REASON_MESSAGE,
 } from './route-guard.mjs';
@@ -4872,6 +4885,13 @@ const OPENAPI = {
         responses:   { 200: { description: 'The tool, with the new lease.' } },
       },
     },
+    '/tools/{workspace}/{kind}/stop': {
+      post: {
+        operationId: 'adminStopUserTool',
+        summary:     'Admin-only stop of a person\'s running user tool with a required reason.',
+        responses:   { 200: { description: 'Stopped and owner notified.' } },
+      },
+    },
     '/tools/{workspace}/{kind}/logs': {
       get: {
         operationId: 'toolLogs',
@@ -9428,8 +9448,9 @@ async function podTool(workspace, kind, fresh = false) {
   ]);
 
   const pod = (pods.items || [])[0] || null;
-  const port = TOOL_PORTS[kind];
-  const scheme = TOOL_SCHEMES[kind];
+  const isUserTool = userToolIsKind(kind) || ns.metadata?.labels?.[USER_TOOL_LABEL] === 'true';
+  const port = TOOL_PORTS[kind] || Number(ns.metadata?.annotations?.[USER_TOOL_PORT_ANNOTATION] || 0);
+  const scheme = TOOL_SCHEMES[kind] || ns.metadata?.annotations?.[USER_TOOL_SCHEME_ANNOTATION] || 'http';
   const ready = (deployment?.status?.readyReplicas || 0) > 0;
 
   if (TOOL_EXEC_CONTAINERS[kind]) {
@@ -9480,6 +9501,12 @@ async function podTool(workspace, kind, fresh = false) {
     // the host cluster from outside. The page puts the Rancher's own address in front.
     proxy:    `/k8s/clusters/local/api/v1/namespaces/${ namespace }/services/${ scheme }:${ namespace }:${ port }/proxy/`,
     ...(kind === 'rancher' ? { login: { username: 'admin', password: toolPasswordOf(admin), secret: `${ namespace }/${ TOOL_PASSWORD_SECRET }` } } : {}),
+    ...(isUserTool ? {
+      userTool: true,
+      label:    ns.metadata?.annotations?.[USER_TOOL_LABEL_ANNOTATION] || kind,
+      owner:    ns.metadata?.labels?.[USER_TOOL_OWNER_LABEL] || '',
+      ownerUid: ns.metadata?.labels?.[USER_TOOL_OWNER_UID_LABEL] || '',
+    } : {}),
     detail:   podTrouble(pod, deployment, ready),
   };
 }
@@ -9514,7 +9541,10 @@ function podTrouble(pod, deployment, ready) {
  * it rights in every tool namespace would mean this API granting privileges it would then have
  * to hold, for a read it can simply do itself.
  */
-async function toolLogs(workspace, kind, tail = 60) {
+async function toolLogs(workspace, kind, tail = 60, req = null) {
+  if (userToolIsKind(kind) && req) {
+    await userToolRequireOwner(workspace, req);
+  }
   if (kind === 'rancher-master') {
     return { kind, workspace, log: 'rancher-master runs on a sidebar Rancher\'s cluster, which this API cannot read logs from. Its state is at <its url>/../.rancher-master.json.' };
   }
@@ -9537,12 +9567,313 @@ async function toolLogs(workspace, kind, tail = 60) {
   return { kind, workspace, pod: pod.metadata.name, log };
 }
 
-async function toolState(workspace, kind) {
+async function toolState(workspace, kind, req = null) {
   if (kind === 'rancher-master') {
     return rancherMasterTool(workspace);
   }
+  if (userToolIsKind(kind)) {
+    const state = await podTool(workspace, kind);
+
+    if (req) {
+      const caller = await routeGuard.caller(req).catch(() => null);
+      const inst = await installationNamed(workspace).catch(() => null);
+      const role = caller && inst ? projectMembersCallerRole({ caller, workspace: inst, memberships: projectMembersState.current }) : 'owner';
+
+      if (role !== 'owner' && !(caller?.class === 'workspace' && caller?.workspace === workspace)) {
+        const ownerName = await userToolOwnerDisplayName(state.ownerUid || '', state.owner || String(inst?.metadata?.labels?.['dev.rancher.io/owner'] || ''));
+
+        return state.running ? {
+          kind,
+          workspace,
+          running:        true,
+          ready:          state.ready,
+          label:          state.label || kind,
+          ownerName,
+          proxy:          state.proxy,
+          userTool:       true,
+          memberOpenOnly: true,
+        } : {
+          kind,
+          workspace,
+          running:        false,
+          userTool:       true,
+          memberOpenOnly: true,
+        };
+      }
+    }
+
+    return state;
+  }
 
   return kind === 'browser' ? browserTool(workspace) : podTool(workspace, kind);
+}
+
+async function userToolOwnerDisplayName(ownerUid, fallbackOwner = '') {
+  const name = ownerUid ? await meNameOf(ownerUid).catch(() => '') : '';
+
+  return String(name || fallbackOwner || ownerUid || '').trim();
+}
+
+/** Enforce workspace-owner-only access for user-tool mutations & logs (`D11`, `T-9`). */
+async function userToolRequireOwner(workspace, req) {
+  const inst = await installationNamed(workspace).catch(() => null) || await k8s(`${ INSTANCES }/${ workspace }`).catch(() => null);
+
+  if (!inst) {
+    throw failure(404, `There is no workspace called ${ workspace } to attach a tool to.`);
+  }
+  const [caller, person] = await Promise.all([
+    routeGuard.caller(req).catch(() => null),
+    personOf(req).catch(() => null),
+  ]);
+  const wsOwner = String(inst.metadata?.labels?.['dev.rancher.io/owner'] || '');
+  const callerOwner = String(person?.owner || '');
+  const isWorkspaceAgent = caller?.class === 'workspace' && caller?.workspace === workspace;
+  const role = caller ? projectMembersCallerRole({ caller, workspace: inst, memberships: projectMembersState.current }) : '';
+
+  if (!isWorkspaceAgent && role !== 'owner' && (!wsOwner || wsOwner !== callerOwner)) {
+    throw failure(403, 'Only the workspace owner can manage their own user tools.');
+  }
+  let userId = String(person?.userId || personIdOf(callerOwner) || '');
+
+  if (!userId && wsOwner) {
+    const rec = await people.byOwner(wsOwner).catch(() => null);
+
+    userId = String(rec?.userId || personIdOf(wsOwner) || '');
+  }
+
+  return {
+    inst,
+    caller: {
+      admin:  caller?.admin === true,
+      userId,
+      owner:  callerOwner || wsOwner || userId,
+      name:   String(person?.displayName || person?.name || callerOwner || userId),
+    },
+  };
+}
+
+async function userToolRunningListForUser(userId) {
+  const uid = String(userId || '').trim();
+
+  if (!uid) {
+    return [];
+  }
+  const namespaces = kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => ({ items: [] }));
+  const out = [];
+
+  for (const ns of namespaces?.items || []) {
+    if (ns?.metadata?.deletionTimestamp) {
+      continue;
+    }
+    const labels = ns?.metadata?.labels || {};
+    const kind = String(labels[LABEL_TOOL] || '');
+    const ws = String(labels[LABEL_TOOL_OF] || '');
+
+    if ((labels[USER_TOOL_LABEL] === 'true' || userToolIsKind(kind)) && labels[USER_TOOL_OWNER_UID_LABEL] === uid && ws) {
+      out.push({ toolKind: kind, workspace: ws, namespace: ns.metadata.name });
+    }
+  }
+
+  return out;
+}
+
+async function userToolsForWorkspace(workspace, inst, role, caller) {
+  const wsOwner = String(inst?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+  const isWorkspaceAgent = caller?.class === 'workspace' && caller?.workspace === workspace;
+  const isOwner = role === 'owner' || isWorkspaceAgent;
+  const namespaces = kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => ({ items: [] }));
+  const runningNs = (namespaces?.items || []).filter((ns) => !ns?.metadata?.deletionTimestamp && ns?.metadata?.labels?.[LABEL_TOOL_OF] === workspace && (ns?.metadata?.labels?.[USER_TOOL_LABEL] === 'true' || userToolIsKind(ns?.metadata?.labels?.[LABEL_TOOL])));
+
+  if (!isOwner) {
+    const out = [];
+
+    for (const ns of runningNs) {
+      const kind = String(ns.metadata?.labels?.[LABEL_TOOL] || '');
+      const state = await podTool(workspace, kind).catch(() => null);
+
+      if (!state?.running) {
+        continue;
+      }
+      const ownerName = await userToolOwnerDisplayName(state.ownerUid || '', state.owner || wsOwner);
+
+      out.push({
+        kind,
+        workspace,
+        running:        true,
+        ready:          state.ready,
+        label:          state.label || kind,
+        ownerName,
+        proxy:          state.proxy,
+        userTool:       true,
+        memberOpenOnly: true,
+        ...(caller?.admin === true ? { adminCanStop: true } : {}),
+      });
+    }
+
+    return out;
+  }
+
+  const ownerRec = wsOwner ? await people.byOwner(wsOwner).catch(() => null) : null;
+  const ownerUid = String(ownerRec?.userId || personIdOf(wsOwner) || '');
+  const defs = ownerUid ? await hooksStore.listToolHooks(ownerUid).catch(() => []) : [];
+  const seen = new Set();
+  const out = [];
+
+  for (const def of defs) {
+    const kind = String(def.meta?.toolKind || `u-${ def.id }`);
+
+    seen.add(kind);
+    const state = await podTool(workspace, kind).catch(() => ({ kind, workspace, running: false }));
+
+    out.push({
+      ...state,
+      kind,
+      workspace,
+      userTool:      true,
+      hookId:        def.id,
+      label:         String(def.meta?.title || state.label || kind),
+      what:          String(def.meta?.what || ''),
+      image:         String(def.meta?.image || ''),
+      port:          state.port || Number(def.meta?.port || 0),
+      scheme:        state.scheme || String(def.meta?.scheme || 'http'),
+      enabled:       def.meta?.enabled !== false && !def.meta?.adminDisabled,
+      adminDisabled: Boolean(def.meta?.adminDisabled),
+    });
+  }
+  for (const ns of runningNs) {
+    const kind = String(ns.metadata?.labels?.[LABEL_TOOL] || '');
+
+    if (!kind || seen.has(kind)) {
+      continue;
+    }
+    const state = await podTool(workspace, kind).catch(() => null);
+
+    if (state?.running) {
+      out.push({ ...state, userTool: true });
+    }
+  }
+
+  return out;
+}
+
+async function startUserTool(workspace, kind, body = {}, req = null) {
+  const { inst, caller } = await userToolRequireOwner(workspace, req);
+  const settings = await devSettingsRefresh();
+  const access = userToolAllowedForCaller(caller, settings);
+
+  if (!access.allowed) {
+    throw failure(403, access.reason);
+  }
+  const defs = await hooksStore.listToolHooks(caller.userId);
+  const hook = defs.find((d) => String(d.meta?.toolKind || `u-${ d.id }`) === kind);
+
+  if (!hook) {
+    throw failure(404, `No tool hook defining ${ kind } was found.`);
+  }
+  if (hook.meta?.adminDisabled || hook.meta?.enabled === false) {
+    throw failure(403, `Tool hook "${ hook.meta?.title || kind }" is turned off.`);
+  }
+  const checked = hooksValidateToolYaml(hook.source, {
+    allowedImages: settings.hooksToolsImages,
+    limits:        settings.hooksToolsLimits,
+  });
+
+  if (!checked.ok) {
+    throw Object.assign(failure(422, checked.errors[0]), { errors: checked.errors, fields: checked.fields });
+  }
+  if (!inst.metadata?.uid) {
+    throw failure(409, `The workspace ${ workspace } has no uid yet, so a tool made now could not be owned by it. Try again in a moment.`);
+  }
+
+  return inToolTurn('user-tools', async() => {
+    const namespaces = kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => ({ items: [] }));
+    const limitCheck = userToolLimitCheck(caller.userId, workspace, kind, namespaces?.items || [], settings.hooksToolsLimits?.maxRunning);
+
+    if (limitCheck.refused) {
+      throw Object.assign(failure(409, limitCheck.message), { reason: 'per-person' });
+    }
+    const ownerRec = await people.byUserId(caller.userId).catch(() => null);
+    let projectId = String(inst?.spec?.values?.projectId || ownerRec?.projectId || '');
+
+    if (!projectId) {
+      const wsNs = await k8s(`/api/v1/namespaces/dev-${ workspace }`).catch(() => null);
+
+      projectId = String(wsNs?.metadata?.annotations?.['field.cattle.io/projectId'] || '');
+    }
+    const maxLeaseMin = Math.max(5, Math.round((settings.hooksToolsLimits?.maxLeaseHours || 8) * 60));
+    const requestedMin = Number(body?.minutes) || checked.spec.lease || 90;
+    const lease = leaseUntil(Math.min(Math.max(requestedMin, 5), maxLeaseMin));
+
+    await userToolApply({
+      k8s,
+      caller,
+      workspace,
+      kind,
+      spec:           checked.spec,
+      owner:          caller.owner,
+      ownerUid:       caller.userId,
+      projectId,
+      lease,
+      appInstanceUid: inst.metadata.uid,
+    });
+    toolsMoved(workspace);
+    console.log(`[dev-api] started user tool ${ kind } for ${ workspace } (owner=${ caller.owner } uid=${ caller.userId }), leased for ${ lease.minutes } minutes`);
+
+    return {
+      ...(await podTool(workspace, kind, true)),
+      ...lease,
+      userTool: true,
+      label:    checked.spec.label,
+    };
+  });
+}
+
+async function adminStopUserTool(workspace, kind, req, body = {}) {
+  if (!userToolIsKind(kind)) {
+    throw failure(400, `Admin stop with reason is for user tools (u-<name>); got "${ kind }".`);
+  }
+  const adminCaller = await hooksAdminCallerOf(req);
+  const reason = routeGuardAdminReason(req, body);
+
+  if (!reason) {
+    throw failure(400, 'A reason is required to stop a person\'s running tool.');
+  }
+  const nsName = toolNs(workspace, kind);
+  const ns = await k8s(`/api/v1/namespaces/${ nsName }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  let ownerUid = String(ns?.metadata?.labels?.[USER_TOOL_OWNER_UID_LABEL] || '');
+  const toolLabel = String(ns?.metadata?.annotations?.[USER_TOOL_LABEL_ANNOTATION] || kind);
+
+  if (!ownerUid) {
+    const inst = await installationNamed(workspace).catch(() => null);
+    const wsOwner = String(inst?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+    const rec = wsOwner ? await people.byOwner(wsOwner).catch(() => null) : null;
+
+    ownerUid = String(rec?.userId || personIdOf(wsOwner) || '');
+  }
+  await stopTool(workspace, kind);
+  let notice = null;
+
+  if (ownerUid) {
+    const recorded = await hooksStore.recordToolStopped(adminCaller, ownerUid, {
+      toolKind: kind,
+      toolLabel,
+      workspace,
+      reason,
+      audit:    (entry) => console.log(`[dev-api] admin-audit ${ JSON.stringify(routeGuardAdminAudit(entry)) }`),
+    });
+
+    notice = recorded.notice;
+    hooksPublishChange();
+  }
+
+  return {
+    ok:        true,
+    workspace,
+    kind,
+    running:   false,
+    reason,
+    notice,
+  };
 }
 
 /**
@@ -9598,6 +9929,9 @@ function toolsMoved(workspace = '') {
  * should get the tool and a fresh lease rather than an error about a namespace that exists.
  */
 async function startTool(workspace, kind, body = {}, req = null) {
+  if (userToolIsKind(kind)) {
+    return startUserTool(workspace, kind, body, req);
+  }
   if (!TOOL_KINDS.includes(kind)) {
     throw failure(400, `There is no ${ kind } tool. There is ${ TOOL_KINDS.join(', ') }.`);
   }
@@ -9742,8 +10076,19 @@ async function renderTool(workspace, kind, app, owner, body) {
   return { ...(await podTool(workspace, kind, true)), ...lease };
 }
 
-async function renewTool(workspace, kind, minutes) {
-  const lease = leaseUntil(minutes);
+async function renewTool(workspace, kind, minutes, req = null) {
+  let effectiveMinutes = minutes;
+
+  if (userToolIsKind(kind)) {
+    if (req) {
+      await userToolRequireOwner(workspace, req);
+    }
+    const settings = await devSettingsRefresh();
+    const maxLeaseMin = Math.max(5, Math.round((settings.hooksToolsLimits?.maxLeaseHours || 8) * 60));
+
+    effectiveMinutes = Math.min(Math.max(Number(minutes) || 90, 5), maxLeaseMin);
+  }
+  const lease = leaseUntil(effectiveMinutes);
 
   if (kind === 'browser') {
     return browserTool(workspace);
@@ -9761,7 +10106,10 @@ async function renewTool(workspace, kind, minutes) {
   return { ...(await podTool(workspace, kind, true)), ...lease };
 }
 
-async function stopTool(workspace, kind) {
+async function stopTool(workspace, kind, req = null) {
+  if (userToolIsKind(kind) && req) {
+    await userToolRequireOwner(workspace, req);
+  }
   if (kind === 'rancher-master') {
     return { ...(await rancherMasterTool(workspace)), detail: 'rancher-master is shared and not leased; nothing is released' };
   }
@@ -9814,6 +10162,8 @@ async function reapTools() {
     }
     const kind = ns.metadata?.labels?.[LABEL_TOOL];
     const owner = ns.metadata?.labels?.[LABEL_TOOL_OF] || '';
+    const ownerName = ns.metadata?.labels?.[USER_TOOL_OWNER_LABEL] || '';
+    const ownerUid = ns.metadata?.ownerReferences?.[0]?.uid || ns.metadata?.labels?.[USER_TOOL_OWNER_UID_LABEL] || '';
     const expires = Date.parse(ns.metadata?.annotations?.[LEASE_ANNOTATION] || '');
     const orphaned = !!owner && !live.has(owner);
     // The live build's lease never runs out (always on); a workspace deleted under it still takes it.
@@ -9824,7 +10174,7 @@ async function reapTools() {
     }
 
     await k8s(`/api/v1/namespaces/${ ns.metadata.name }`, { method: 'DELETE' })
-      .then(() => console.log(`[dev-api] released the ${ kind } tool for ${ owner }: ${ orphaned ? 'its workspace is gone' : 'its lease ran out' }`))
+      .then(() => console.log(`[dev-api] released the ${ kind } tool for ${ owner }${ ownerName || ownerUid ? ` (owner=${ ownerName || owner } uid=${ ownerUid })` : '' }: ${ orphaned ? 'its workspace is gone' : 'its lease ran out' }`))
       .catch((e) => {
         if (e.status !== 404) {
           console.error(`[dev-api] tools: namespace ${ ns.metadata.name }:`, e.message || e);
@@ -9891,7 +10241,11 @@ async function networkPolicyInputs() {
       const kind = ns.metadata?.labels?.[LABEL_TOOL] || '';
 
       return {
-        namespace: ns.metadata.name, workspace: ns.metadata?.labels?.[LABEL_TOOL_OF] || '', kind, port: TOOL_PORTS[kind] || 0, scheme: TOOL_SCHEMES[kind] || 'http',
+        namespace: ns.metadata.name,
+        workspace: ns.metadata?.labels?.[LABEL_TOOL_OF] || '',
+        kind,
+        port:      TOOL_PORTS[kind] || Number(ns.metadata?.annotations?.[USER_TOOL_PORT_ANNOTATION] || 0),
+        scheme:    TOOL_SCHEMES[kind] || ns.metadata?.annotations?.[USER_TOOL_SCHEME_ANNOTATION] || 'http',
       };
     }),
     apiserverSources:  await networkPolicySources.learn(),
@@ -14525,10 +14879,30 @@ async function layoutChange(owner, change) {
   return answer;
 }
 
-/** Live Hooks Phase 2 store (LH2.1, LH2.2): ConfigMaps in `dev-u-<uid>` + `<home>/hooks/` history & mirrors. */
+/** Live Hooks Phase 2 store (LH2.1, LH2.2, LH5.0): ConfigMaps in `dev-u-<uid>` + `<home>/hooks/` history & mirrors. */
 const hooksStore = hooksStoreCreate({
   k8s,
   hooksRootFor: (person) => (person?.userId ? `${ PERSON_RECORD_MOUNTS.users }/${ person.userId }/hooks` : ''),
+  toolPolicy:   async(person) => {
+    const s = await devSettingsRefresh();
+    const access = userToolAllowedForCaller(person, s);
+
+    return {
+      ...access,
+      allowedImages: s.hooksToolsImages,
+      limits:        s.hooksToolsLimits,
+    };
+  },
+  onToolDeleted: async(person, toolKind) => {
+    const running = await userToolRunningListForUser(person.userId);
+
+    for (const item of running) {
+      if (item.toolKind === toolKind) {
+        await stopTool(item.workspace, item.toolKind).catch(() => null);
+      }
+    }
+  },
+  runningToolsForUser: (userId) => userToolRunningListForUser(userId),
 });
 
 /** Resolve the authenticated Workbench caller for `/me/hooks*` and `/hooks/*` (Phase 4: any Workbench user). */
@@ -14675,7 +15049,7 @@ async function clusterSettingsPatch(body) {
     if (value === null || value === undefined || value === '') {
       data[key] = '';
     } else if (Array.isArray(value)) {
-      data[key] = value.map(String).join(',');
+      data[key] = key === 'hooksToolsUsers' || key === 'hooksToolsImages' ? JSON.stringify(value) : value.map(String).join(',');
     } else if (typeof value === 'object') {
       data[key] = JSON.stringify(value);
     } else {
@@ -16008,7 +16382,24 @@ const routes = [
       // F23.2: strip `login.password` from every item in `GET /tools`; `GET /tools/:ws/rancher` keeps it.
       const item = await podTool(ws, kind).catch(() => ({ kind, workspace: ws, running: true }));
 
-      tools.push(toolStripPassword(item));
+      if ((userToolIsKind(kind) || item.userTool) && wsOwner && wsOwner !== callerOwner) {
+        const ownerName = await userToolOwnerDisplayName(item.ownerUid || '', item.owner || wsOwner);
+
+        tools.push({
+          kind,
+          workspace:      ws,
+          running:        true,
+          ready:          Boolean(item.ready),
+          label:          item.label || kind,
+          ownerName,
+          proxy:          item.proxy || '',
+          userTool:       true,
+          memberOpenOnly: true,
+          ...(isAdmin ? { adminCanStop: true } : {}),
+        });
+      } else {
+        tools.push(toolStripPassword(item));
+      }
     }
 
     const clusterFull = Object.fromEntries(
@@ -16022,14 +16413,18 @@ const routes = [
     };
   }, 'p:me'],
   ['GET', /^\/tools\/([a-z0-9-]+)$/, async(m, url, body, req) => {
-    const list = await toolsOf(m[1]);
-    const caller = req ? await routeGuard.caller(req).catch(() => null) : null;
-    const inst = await installationNamed(m[1]).catch(() => null);
+    const [list, caller, inst] = await Promise.all([
+      toolsOf(m[1]),
+      req ? routeGuard.caller(req).catch(() => null) : Promise.resolve(null),
+      installationNamed(m[1]).catch(() => null),
+    ]);
     const role = caller && inst ? projectMembersCallerRole({ caller, workspace: inst, memberships: projectMembersState.current }) : 'owner';
+    const userTools = await userToolsForWorkspace(m[1], inst, role, caller);
+    const allTools = [...(list || []), ...userTools];
 
     return {
       workspace: m[1],
-      tools:     role === 'viewer' ? (list || []).map((item) => toolStripPassword(item)) : list,
+      tools:     role === 'viewer' ? allTools.map((item) => toolStripPassword(item)) : allTools,
     };
   }, 'p:ws1'],
   // Fresh, and kept for the /tools reads: the Tools page changes pause and pin on the master's own
@@ -16056,7 +16451,7 @@ const routes = [
 
     return { installed: false };
   }, 'a'],
-  ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)$/, async(m) => toolState(m[1], m[2]), 'p:tool1'],
+  ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)$/, async(m, url, body, req) => toolState(m[1], m[2], req), 'p:tool1'],
   // The live build is always on (liveAlwaysTick keeps it): no route starts or stops it.
   ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)$/, async(m, url, body, req) => {
     if (m[2] === LIVE_SLOT_KIND) {
@@ -16065,14 +16460,15 @@ const routes = [
 
     return startTool(m[1], m[2], body, req);
   }, 'p:tool1'],
-  ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)\/renew$/, async(m, url, body) => renewTool(m[1], m[2], body?.minutes), 'p:tool1'],
-  ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)\/logs$/, async(m, url) => toolLogs(m[1], m[2], url.searchParams.get('tail')), 'p:tool1'],
-  ['DELETE', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)$/, async(m) => {
+  ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)\/renew$/, async(m, url, body, req) => renewTool(m[1], m[2], body?.minutes, req), 'p:tool1'],
+  ['POST', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)\/stop$/, async(m, url, body, req) => adminStopUserTool(m[1], m[2], req, body || {}), 'a'],
+  ['GET', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)\/logs$/, async(m, url, body, req) => toolLogs(m[1], m[2], url.searchParams.get('tail'), req), 'p:tool1'],
+  ['DELETE', /^\/tools\/([a-z0-9-]+)\/([a-z0-9-]+)$/, async(m, url, body, req) => {
     if (m[2] === LIVE_SLOT_KIND) {
       throw failure(409, LIVE_SLOT_ALWAYS_ON);
     }
 
-    return stopTool(m[1], m[2]);
+    return stopTool(m[1], m[2], req);
   }, 'p:tool1'],
   // The live slot (live dev, Phase 1): who holds it, the tool, and its build; and a hold on the build served now.
   // An administrator's for the reason /system/health is: the page's probe reads it first, before Finish too (P2.15).

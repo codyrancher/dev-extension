@@ -134,7 +134,11 @@ test('dev-api\'s ClusterRole: create on Roles, get and update on the reader Role
     },
   ]);
   assert.ok(rules.find((r) => r.resourceNames?.length && r.resources.includes('roles')).resourceNames.includes(PERSON_NAMESPACE_READER));
-  assert.ok(rules.every((r) => !r.verbs.some((v) => ['escalate', 'impersonate', '*'].includes(v))));
+  assert.ok(rules.every((r) => !r.verbs.some((v) => ['escalate', '*'].includes(v))));
+  // Live Hooks Phase 5 (T-2): `impersonate` is strictly scoped to core `groups` and `users` alone.
+  assert.deepEqual(rules.filter((r) => r.verbs.includes('impersonate')), [
+    { apiGroups: [''], resources: ['groups', 'users'], verbs: ['impersonate'] },
+  ]);
   // Phase 5 (P5.1, P5.3): `bind` is strictly scoped to `clusterroles` with resourceNames: ['workbench-user'] alone.
   assert.deepEqual(rules.filter((r) => r.verbs.includes('bind')), [
     { apiGroups: ['rbac.authorization.k8s.io'], resourceNames: ['workbench-user'], resources: ['clusterroles'], verbs: ['bind'] },

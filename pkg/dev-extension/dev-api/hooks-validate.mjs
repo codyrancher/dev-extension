@@ -3,8 +3,20 @@
 // Pure ES module with no external dependencies, inlined into dev-api/server.mjs by scripts/gen-dev-api.mjs.
 // Every top-level identifier starts with `hooksValidate` or `HOOKS_VALIDATE_` so inlining never collides.
 
-/** Hook kinds accepted in Phase 2 (`tool` is reserved for Phase 5). */
-export const HOOKS_VALIDATE_KINDS = ['nav', 'page', 'module'];
+/** Hook kinds accepted (Phase 5 adds `tool`). */
+export const HOOKS_VALIDATE_KINDS = ['nav', 'page', 'module', 'tool'];
+/** Tool hook `name` grammar: 1..20 lowercase alphanumeric and hyphens, producing kind `u-<name>`. */
+export const HOOKS_VALIDATE_TOOL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,19}$/;
+const HOOKS_VALIDATE_TOOL_KEYS = new Set([
+  'kind', 'apiVersion', 'name', 'label', 'what', 'image', 'command', 'args',
+  'env', 'port', 'scheme', 'mounts', 'resources', 'lease', 'ready',
+]);
+const HOOKS_VALIDATE_TOOL_MOUNTS = new Set(['scratch', 'workspace']);
+const HOOKS_VALIDATE_TOOL_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const HOOKS_VALIDATE_TOOL_DEFAULT_IMAGES = Object.freeze(['quay.io', 'ghcr.io', 'docker.io/library']);
+const HOOKS_VALIDATE_TOOL_DEFAULT_LIMITS = Object.freeze({
+  cpu: 2, memory: '4Gi', maxRunning: 2, maxLeaseHours: 8,
+});
 /** Hook id grammar: DNS-label-compatible, 1..63 lowercase alphanumeric and hyphens. */
 export const HOOKS_VALIDATE_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 /** Normalized page route path grammar: lowercase segments with optional `:param`. */
@@ -183,9 +195,7 @@ export function hooksValidateManifest(manifest) {
   const kind = String(manifest.kind ?? '').trim();
 
   if (!HOOKS_VALIDATE_KINDS.includes(kind)) {
-    errors.push(kind === 'tool'
-      ? 'Hook kind "tool" is reserved for a later phase; Phase 2 supports nav, page, and module.'
-      : `Hook kind "${ kind }" must be one of: ${ HOOKS_VALIDATE_KINDS.join(', ') }.`);
+    errors.push(`Hook kind "${ kind }" must be one of: ${ HOOKS_VALIDATE_KINDS.join(', ') }.`);
   }
   const apiCheck = hooksValidateApiVersion(manifest.apiVersion ?? 1);
 
@@ -208,7 +218,7 @@ export function hooksValidateManifest(manifest) {
     }
   } else if (kind === 'nav') {
     normalizedPath = '';
-  } else if (kind === 'module') {
+  } else if (kind === 'module' || kind === 'tool') {
     normalizedPath = '';
   }
   const enabled = manifest.enabled === undefined ? true : Boolean(manifest.enabled);
@@ -533,6 +543,438 @@ export function hooksValidateNavYaml(source) {
   };
 }
 
+/** Parse a Kubernetes CPU quantity (`"500m"`, `"1"`, `"1.5"`, `2`) into millicores, or `NaN`. */
+export function hooksValidateParseCpu(raw) {
+  const s = String(raw ?? '').trim();
+
+  if (!s) {
+    return NaN;
+  }
+  const milli = /^(\d+(?:\.\d+)?)m$/.exec(s);
+
+  if (milli) {
+    const v = Number(milli[1]);
+
+    return Number.isFinite(v) && v > 0 ? Math.round(v) : NaN;
+  }
+  if (/^\d+(?:\.\d+)?$/.test(s)) {
+    const v = Number(s);
+
+    return Number.isFinite(v) && v > 0 ? Math.round(v * 1000) : NaN;
+  }
+
+  return NaN;
+}
+
+/** Parse a Kubernetes memory quantity (`"512Mi"`, `"2Gi"`, `"1G"`, bytes) into bytes, or `NaN`. */
+export function hooksValidateParseMemory(raw) {
+  const s = String(raw ?? '').trim();
+  const m = /^(\d+(?:\.\d+)?)(Ki|Mi|Gi|Ti|K|M|G|T)?$/.exec(s);
+
+  if (!m) {
+    return NaN;
+  }
+  const n = Number(m[1]);
+
+  if (!Number.isFinite(n) || n <= 0) {
+    return NaN;
+  }
+  const mult = {
+    '': 1,
+    Ki: 1024,
+    Mi: 1024 ** 2,
+    Gi: 1024 ** 3,
+    Ti: 1024 ** 4,
+    K:  1000,
+    M:  1000 ** 2,
+    G:  1000 ** 3,
+    T:  1000 ** 4,
+  }[m[2] || ''];
+
+  return mult ? Math.round(n * mult) : NaN;
+}
+
+/** Check whether `image` matches an allowed registry/repository prefix on a path boundary (`D4`). */
+export function hooksValidateImageAllowed(image, allowedImages = HOOKS_VALIDATE_TOOL_DEFAULT_IMAGES) {
+  const img = String(image ?? '').trim();
+
+  if (!img || /\s/.test(img) || img.includes('..')) {
+    return false;
+  }
+  const list = Array.isArray(allowedImages) ? allowedImages : HOOKS_VALIDATE_TOOL_DEFAULT_IMAGES;
+
+  for (const rawPrefix of list) {
+    const prefix = String(rawPrefix || '').trim().replace(/\/+$/, '');
+
+    if (!prefix) {
+      continue;
+    }
+    if (img === prefix || img.startsWith(`${ prefix }/`)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/** Split a comma-separated YAML flow collection respecting single/double quotes and nested braces. */
+function hooksValidateSplitFlow(inner) {
+  const parts = [];
+  let cur = '';
+  let quote = '';
+  let depth = 0;
+
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+
+    if (quote) {
+      cur += ch;
+      if (ch === '\\' && quote === '"' && i + 1 < inner.length) {
+        cur += inner[++i];
+      } else if (ch === quote) {
+        quote = '';
+      }
+    } else if (ch === '"' || ch === '\'') {
+      quote = ch;
+      cur += ch;
+    } else if (ch === '[' || ch === '{') {
+      depth++;
+      cur += ch;
+    } else if (ch === ']' || ch === '}') {
+      depth = Math.max(0, depth - 1);
+      cur += ch;
+    } else if (ch === ',' && depth === 0) {
+      parts.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim() || parts.length > 0) {
+    if (cur.trim()) {
+      parts.push(cur.trim());
+    }
+  }
+
+  return parts;
+}
+
+function hooksValidateParseFlowArray(raw) {
+  const s = String(raw ?? '').trim();
+
+  if (!s.startsWith('[') || !s.endsWith(']')) {
+    return null;
+  }
+  const inner = s.slice(1, -1).trim();
+
+  if (!inner) {
+    return [];
+  }
+
+  return hooksValidateSplitFlow(inner).map((item) => hooksValidateParseYamlScalar(item));
+}
+
+function hooksValidateParseFlowMap(raw) {
+  const s = String(raw ?? '').trim();
+
+  if (!s.startsWith('{') || !s.endsWith('}')) {
+    return null;
+  }
+  const inner = s.slice(1, -1).trim();
+
+  if (!inner) {
+    return { ok: true, map: {}, error: '' };
+  }
+  const map = {};
+
+  for (const part of hooksValidateSplitFlow(inner)) {
+    const idx = part.indexOf(':');
+
+    if (idx <= 0) {
+      return { ok: false, map, error: `Invalid map entry "${ part }".` };
+    }
+    const k = String(hooksValidateParseYamlScalar(part.slice(0, idx))).trim();
+    const vRaw = part.slice(idx + 1).trim();
+
+    if (vRaw.startsWith('{') || vRaw.startsWith('[')) {
+      return { ok: false, map, error: `Field "${ k }" must be a literal scalar value (nested objects/lists are not allowed).` };
+    }
+    map[k] = hooksValidateParseYamlScalar(vRaw);
+  }
+
+  return { ok: true, map, error: '' };
+}
+
+/**
+ * Parse and strictly validate a `kind: tool` YAML definition (`T-4`, `D4`, `D5`).
+ * Rejects any non-whitelisted field (privileged, hostPath, secret, serviceAccount, etc.),
+ * images outside `allowedImages`, resources above `limits`, and out-of-range ports or leases.
+ */
+export function hooksValidateToolYaml(source, {
+  allowedImages = HOOKS_VALIDATE_TOOL_DEFAULT_IMAGES,
+  limits = HOOKS_VALIDATE_TOOL_DEFAULT_LIMITS,
+} = {}) {
+  const effectiveLimits = {
+    cpu:           Number(limits?.cpu) > 0 ? Number(limits.cpu) : HOOKS_VALIDATE_TOOL_DEFAULT_LIMITS.cpu,
+    memory:        String(limits?.memory || HOOKS_VALIDATE_TOOL_DEFAULT_LIMITS.memory),
+    maxRunning:    Number(limits?.maxRunning) > 0 ? Number(limits.maxRunning) : HOOKS_VALIDATE_TOOL_DEFAULT_LIMITS.maxRunning,
+    maxLeaseHours: Number(limits?.maxLeaseHours) > 0 ? Number(limits.maxLeaseHours) : HOOKS_VALIDATE_TOOL_DEFAULT_LIMITS.maxLeaseHours,
+  };
+  const lines = String(source ?? '').split(/\r?\n/);
+  const errors = [];
+  const fields = {};
+  const addErr = (field, msg) => {
+    errors.push(msg);
+    if (field && !fields[field]) {
+      fields[field] = msg;
+    }
+  };
+  const doc = {};
+  let activeKey = '';
+  let activeIndent = 0;
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const lineNo = idx + 1;
+    const raw = hooksValidateStripYamlComment(lines[idx]);
+
+    if (!raw.trim()) {
+      continue;
+    }
+    const indent = raw.length - raw.trimStart().length;
+    const trimmed = raw.trim();
+
+    if (indent === 0) {
+      activeKey = '';
+      activeIndent = 0;
+      const m = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(trimmed);
+
+      if (!m) {
+        addErr('yaml', `Line ${ lineNo }: expected a top-level YAML key.`);
+        continue;
+      }
+      const key = m[1];
+      const rest = m[2].trim();
+
+      if (!HOOKS_VALIDATE_TOOL_KEYS.has(key)) {
+        addErr(key, `Line ${ lineNo }: field "${ key }" is not allowed in a tool hook definition.`);
+        activeKey = '__forbidden__';
+        continue;
+      }
+      if (key === 'command' || key === 'args' || key === 'mounts') {
+        if (!rest) {
+          doc[key] = [];
+          activeKey = key;
+        } else {
+          const arr = hooksValidateParseFlowArray(rest);
+
+          if (!arr) {
+            addErr(key, `Line ${ lineNo }: "${ key }" must be a YAML list.`);
+          } else {
+            doc[key] = arr;
+          }
+        }
+      } else if (key === 'env' || key === 'resources') {
+        if (!rest) {
+          doc[key] = {};
+          activeKey = key;
+        } else {
+          const parsed = hooksValidateParseFlowMap(rest);
+
+          if (!parsed) {
+            addErr(key, `Line ${ lineNo }: "${ key }" must be a YAML mapping.`);
+          } else if (!parsed.ok) {
+            addErr(key, `Line ${ lineNo }: invalid "${ key }": ${ parsed.error }`);
+          } else {
+            doc[key] = parsed.map;
+          }
+        }
+      } else {
+        doc[key] = hooksValidateParseYamlScalar(rest);
+      }
+      continue;
+    }
+
+    if (activeKey === '__forbidden__') {
+      continue;
+    }
+    if (!activeKey) {
+      addErr('yaml', `Line ${ lineNo }: unexpected indented line.`);
+      continue;
+    }
+    if (activeKey === 'command' || activeKey === 'args' || activeKey === 'mounts') {
+      if (!trimmed.startsWith('-')) {
+        addErr(activeKey, `Line ${ lineNo }: expected a list item starting with "-" under "${ activeKey }".`);
+        continue;
+      }
+      const itemRaw = trimmed.slice(1).trim();
+
+      if (itemRaw.startsWith('{') || itemRaw.includes(': ')) {
+        addErr(activeKey, `Line ${ lineNo }: "${ activeKey }" entries must be plain strings (nested objects are not allowed).`);
+        continue;
+      }
+      doc[activeKey].push(hooksValidateParseYamlScalar(itemRaw));
+    } else if (activeKey === 'env' || activeKey === 'resources') {
+      if (activeIndent && indent > activeIndent) {
+        addErr(activeKey, `Line ${ lineNo }: nested objects under "${ activeKey }" (such as secret/valueFrom) are not allowed.`);
+        continue;
+      }
+      if (!activeIndent) {
+        activeIndent = indent;
+      }
+      const kv = /^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(trimmed);
+
+      if (!kv) {
+        addErr(activeKey, `Line ${ lineNo }: expected "key: value" under "${ activeKey }".`);
+        continue;
+      }
+      const subKey = kv[1];
+      const subRest = kv[2].trim();
+
+      if (subRest.startsWith('{') || subRest.startsWith('[')) {
+        addErr(`${ activeKey }.${ subKey }`, `Line ${ lineNo }: "${ activeKey }.${ subKey }" must be a literal scalar value.`);
+        continue;
+      }
+      if (subRest === '' && activeKey === 'env') {
+        // Could be an empty string or the start of a forbidden nested block; keep empty string, deeper lines caught above.
+        doc[activeKey][subKey] = '';
+      } else {
+        doc[activeKey][subKey] = hooksValidateParseYamlScalar(subRest);
+      }
+    }
+  }
+
+  if (doc.kind !== undefined && String(doc.kind) !== 'tool') {
+    addErr('kind', `Tool YAML "kind" must be "tool", got "${ doc.kind }".`);
+  }
+  const apiCheck = hooksValidateApiVersion(doc.apiVersion ?? 1);
+
+  if (!apiCheck.ok) {
+    addErr('apiVersion', apiCheck.error);
+  }
+  const name = String(doc.name ?? '').trim();
+
+  if (!name || !HOOKS_VALIDATE_TOOL_NAME_RE.test(name)) {
+    addErr('name', `Field "name" is required and must match ${ HOOKS_VALIDATE_TOOL_NAME_RE } (max 20 characters).`);
+  }
+  const label = String(doc.label ?? '').trim();
+
+  if (!label || label.length > 80) {
+    addErr('label', 'Field "label" is required and must be 1..80 characters.');
+  }
+  const what = String(doc.what ?? '').trim();
+
+  if (what.length > 240) {
+    addErr('what', 'Field "what" must be at most 240 characters.');
+  }
+  const image = String(doc.image ?? '').trim();
+
+  if (!image) {
+    addErr('image', 'Field "image" is required.');
+  } else if (!hooksValidateImageAllowed(image, allowedImages)) {
+    const allowedText = (Array.isArray(allowedImages) ? allowedImages : HOOKS_VALIDATE_TOOL_DEFAULT_IMAGES).join(', ') || '(none)';
+
+    addErr('image', `Field "image" ("${ image }") is not under an allowed prefix (${ allowedText }).`);
+  }
+  const command = Array.isArray(doc.command) ? doc.command.map((v) => String(v)) : [];
+  const args = Array.isArray(doc.args) ? doc.args.map((v) => String(v)) : [];
+  const env = {};
+
+  if (doc.env && typeof doc.env === 'object') {
+    for (const [k, v] of Object.entries(doc.env)) {
+      if (!HOOKS_VALIDATE_TOOL_ENV_KEY_RE.test(k)) {
+        addErr(`env.${ k }`, `Field "env.${ k }" has an invalid environment variable name.`);
+      } else if (v !== null && typeof v === 'object') {
+        addErr(`env.${ k }`, `Field "env.${ k }" must be a literal value (secret references are not allowed).`);
+      } else {
+        env[k] = String(v ?? '');
+      }
+    }
+  }
+  const port = Number(doc.port);
+
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    addErr('port', 'Field "port" must be an integer between 1 and 65535.');
+  }
+  const scheme = doc.scheme === undefined || doc.scheme === '' ? 'http' : String(doc.scheme).trim().toLowerCase();
+
+  if (scheme !== 'http' && scheme !== 'https') {
+    addErr('scheme', 'Field "scheme" must be "http" or "https".');
+  }
+  const mounts = [];
+
+  if (Array.isArray(doc.mounts)) {
+    for (const rawM of doc.mounts) {
+      const m = String(rawM || '').trim();
+
+      if (!HOOKS_VALIDATE_TOOL_MOUNTS.has(m)) {
+        addErr('mounts', `Field "mounts" entry "${ m }" is not allowed; only "scratch" and "workspace" are permitted.`);
+      } else if (!mounts.includes(m)) {
+        mounts.push(m);
+      }
+    }
+  }
+  const rawRes = doc.resources && typeof doc.resources === 'object' ? doc.resources : {};
+
+  for (const rk of Object.keys(rawRes)) {
+    if (rk !== 'cpu' && rk !== 'memory') {
+      addErr(`resources.${ rk }`, `Field "resources.${ rk }" is not allowed; only "cpu" and "memory" are permitted.`);
+    }
+  }
+  const cpuRaw = rawRes.cpu !== undefined && rawRes.cpu !== '' ? String(rawRes.cpu).trim() : '500m';
+  const memRaw = rawRes.memory !== undefined && rawRes.memory !== '' ? String(rawRes.memory).trim() : '512Mi';
+  const cpuMilli = hooksValidateParseCpu(cpuRaw);
+  const maxCpuMilli = hooksValidateParseCpu(effectiveLimits.cpu);
+
+  if (!Number.isFinite(cpuMilli)) {
+    addErr('resources.cpu', `Field "resources.cpu" ("${ cpuRaw }") is not a valid CPU quantity.`);
+  } else if (Number.isFinite(maxCpuMilli) && cpuMilli > maxCpuMilli) {
+    addErr('resources.cpu', `Field "resources.cpu" ("${ cpuRaw }") exceeds the cluster ceiling of ${ effectiveLimits.cpu } CPU.`);
+  }
+  const memBytes = hooksValidateParseMemory(memRaw);
+  const maxMemBytes = hooksValidateParseMemory(effectiveLimits.memory);
+
+  if (!Number.isFinite(memBytes)) {
+    addErr('resources.memory', `Field "resources.memory" ("${ memRaw }") is not a valid memory quantity.`);
+  } else if (Number.isFinite(maxMemBytes) && memBytes > maxMemBytes) {
+    addErr('resources.memory', `Field "resources.memory" ("${ memRaw }") exceeds the cluster ceiling of ${ effectiveLimits.memory }.`);
+  }
+  const maxLeaseMin = Math.max(5, Math.round(effectiveLimits.maxLeaseHours * 60));
+  const lease = doc.lease === undefined || doc.lease === '' ? Math.min(90, maxLeaseMin) : Number(doc.lease);
+
+  if (!Number.isInteger(lease) || lease < 5 || lease > maxLeaseMin) {
+    addErr('lease', `Field "lease" must be an integer between 5 and ${ maxLeaseMin } minutes.`);
+  }
+  const ready = doc.ready === undefined || doc.ready === '' ? '' : String(doc.ready).trim();
+
+  if (ready && (!ready.startsWith('/') || /\s/.test(ready))) {
+    addErr('ready', 'Field "ready" must be a path starting with "/" and containing no whitespace.');
+  }
+
+  return {
+    ok:     errors.length === 0,
+    errors,
+    fields,
+    spec:   {
+      kind:       'tool',
+      apiVersion: apiCheck.apiVersion,
+      name,
+      toolKind:   name ? `u-${ name }` : '',
+      label,
+      what,
+      image,
+      command,
+      args,
+      env,
+      port:       Number.isInteger(port) ? port : 0,
+      scheme,
+      mounts,
+      resources:  { cpu: cpuRaw, memory: memRaw },
+      lease:      Number.isInteger(lease) ? lease : 90,
+      ready,
+    },
+  };
+}
+
 /**
  * Full validation for a hook write (`PUT /me/hooks/:id`).
  * Checks manifest, size limits (per-file and per-user total), SFC blocks, nav YAML list form, and allowed imports.
@@ -547,6 +989,7 @@ export function hooksValidateHook({
   enabled = true,
   existingTotalBytes = 0,
   previousBytes = 0,
+  toolPolicy = null,
 } = {}) {
   const manifestCheck = hooksValidateManifest({
     id, kind, title, path, apiVersion, enabled,
@@ -570,6 +1013,8 @@ export function hooksValidateHook({
   let unstable = false;
   let scriptToScan = srcText;
   let navFormat = '';
+  let toolFields = null;
+  let toolSpec = null;
 
   if (manifestCheck.meta?.kind === 'page') {
     const sfc = hooksValidateSfc(srcText);
@@ -588,6 +1033,15 @@ export function hooksValidateHook({
     scriptToScan = '';
   } else if (manifestCheck.meta?.kind === 'nav') {
     navFormat = 'code';
+  } else if (manifestCheck.meta?.kind === 'tool') {
+    const toolCheck = hooksValidateToolYaml(srcText, toolPolicy || {});
+
+    if (!toolCheck.ok) {
+      errors.push(...toolCheck.errors);
+    }
+    toolFields = toolCheck.fields;
+    toolSpec = toolCheck.spec;
+    scriptToScan = '';
   }
   if (scriptToScan) {
     const imports = hooksValidateImports(scriptToScan);
@@ -601,8 +1055,19 @@ export function hooksValidateHook({
   return {
     ok:     errors.length === 0,
     errors,
+    ...(toolFields ? { fields: toolFields } : {}),
+    ...(toolSpec ? { toolSpec } : {}),
     meta:   manifestCheck.meta ? {
       ...manifestCheck.meta,
+      ...(toolSpec ? {
+        title:    toolSpec.label || manifestCheck.meta.title,
+        toolName: toolSpec.name,
+        toolKind: toolSpec.toolKind,
+        image:    toolSpec.image,
+        port:     toolSpec.port,
+        scheme:   toolSpec.scheme,
+        what:     toolSpec.what,
+      } : {}),
       unstable,
       bytes,
       ...(navFormat ? { format: navFormat } : {}),

@@ -58,7 +58,24 @@ export const DEV_SETTINGS_KEYS = {
   hooksEnabled: {
     env: 'DEV_HOOKS_ENABLED', about: 'true or false: whether Live Hooks run for everyone on this Rancher. Unset: true (on)',
   },
+  hooksToolsEnabled: {
+    env: 'DEV_HOOKS_TOOLS_ENABLED', about: 'true or false: whether user-defined tool hooks can be started on this Rancher. Unset: true (on)',
+  },
+  hooksToolsUsers: {
+    env: 'DEV_HOOKS_TOOLS_USERS', about: 'JSON array of users granted permission to add and start user tools ([{id,login,name}] or user ids). Unset: []',
+  },
+  hooksToolsImages: {
+    env: 'DEV_HOOKS_TOOLS_IMAGES', about: 'JSON array or newline/comma list of allowed registry/image prefixes for user tools. Unset: quay.io, ghcr.io, docker.io/library',
+  },
+  hooksToolsLimits: {
+    env: 'DEV_HOOKS_TOOLS_LIMITS', about: 'JSON ceilings for user tools ({"cpu":2,"memory":"4Gi","maxRunning":2,"maxLeaseHours":8}). Unset: defaults',
+  },
 };
+
+export const DEV_SETTINGS_HOOKS_TOOLS_IMAGES_DEFAULT = Object.freeze(['quay.io', 'ghcr.io', 'docker.io/library']);
+export const DEV_SETTINGS_HOOKS_TOOLS_LIMITS_DEFAULT = Object.freeze({
+  cpu: 2, memory: '4Gi', maxRunning: 2, maxLeaseHours: 8,
+});
 
 const DEV_SETTINGS_REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 
@@ -146,6 +163,92 @@ function devSettingsTriageOwner(value, label) {
   return /^[A-Za-z0-9._@-]{1,100}$/.test(login) ? { login, label: name || login } : null;
 }
 
+/** Granted user-tool authors (`[{ id, login, name }]`), deduplicated by id. */
+function devSettingsHooksToolsUsers(value) {
+  if (!value) {
+    return [];
+  }
+  let raw = null;
+
+  if (value.startsWith('[')) {
+    raw = devSettingsJson(value);
+  }
+  const items = Array.isArray(raw) ? raw : value.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean);
+  const out = [];
+  const seen = new Set();
+
+  for (const item of items) {
+    const id = String(typeof item === 'string' ? item : (item?.id || '')).trim();
+
+    if (!id || seen.has(id) || !/^[A-Za-z0-9._:@-]{1,120}$/.test(id)) {
+      continue;
+    }
+    seen.add(id);
+    out.push({
+      id,
+      login: typeof item === 'object' && item ? String(item.login || '').trim().slice(0, 120) : '',
+      name:  typeof item === 'object' && item ? String(item.name || '').trim().slice(0, 120) : '',
+    });
+  }
+
+  return out;
+}
+
+/** Allowed image registry/repo prefixes for user tools (`D4`); empty string falls back to stock defaults. */
+function devSettingsHooksToolsImages(value) {
+  if (!value) {
+    return [...DEV_SETTINGS_HOOKS_TOOLS_IMAGES_DEFAULT];
+  }
+  let list = null;
+
+  if (value.startsWith('[')) {
+    const parsed = devSettingsJson(value);
+
+    if (Array.isArray(parsed)) {
+      list = parsed;
+    }
+  }
+  if (!list) {
+    list = value.split(/[\r\n,]+/);
+  }
+  const out = [];
+  const seen = new Set();
+
+  for (const item of list) {
+    const clean = String(item || '').trim().replace(/\/+$/, '');
+
+    if (!clean || /\s/.test(clean) || clean.includes('..') || seen.has(clean)) {
+      continue;
+    }
+    seen.add(clean);
+    out.push(clean);
+  }
+
+  return out;
+}
+
+/** Ceilings for user tools (`D5`), clamped to positive sane bounds. */
+function devSettingsHooksToolsLimits(value) {
+  const def = DEV_SETTINGS_HOOKS_TOOLS_LIMITS_DEFAULT;
+  const doc = value ? devSettingsJson(value) : null;
+
+  if (!doc || Array.isArray(doc)) {
+    return { ...def };
+  }
+  const rawCpu = Number(doc.cpu);
+  const cpu = Number.isFinite(rawCpu) && rawCpu > 0 ? Math.min(Math.max(rawCpu, 0.1), 64) : def.cpu;
+  const rawMem = String(doc.memory || '').trim();
+  const memory = /^\d+(?:\.\d+)?(?:Ki|Mi|Gi|Ti|K|M|G|T)$/.test(rawMem) ? rawMem : def.memory;
+  const rawMax = Math.floor(Number(doc.maxRunning));
+  const maxRunning = Number.isFinite(rawMax) && rawMax >= 1 ? Math.min(rawMax, 20) : def.maxRunning;
+  const rawLease = Math.floor(Number(doc.maxLeaseHours));
+  const maxLeaseHours = Number.isFinite(rawLease) && rawLease >= 1 ? Math.min(rawLease, 24) : def.maxLeaseHours;
+
+  return {
+    cpu, memory, maxRunning, maxLeaseHours,
+  };
+}
+
 /**
  * The settings from the ConfigMap's data and an env, each key checked and anything that does not
  * fit its shape taken as unset: `{ extensionRepo, skillsRepo, jiraBase, confluenceBase, jiraQueue,
@@ -166,6 +269,10 @@ export function devSettingsFrom(data = {}, env = {}) {
     devApiCallerProof:    ['report', 'enforce'].includes(devSettingsText(data, env, 'devApiCallerProof')) ? devSettingsText(data, env, 'devApiCallerProof') : '',
     devApiWorkspaceProof: ['compat', 'report', 'enforce'].includes(devSettingsText(data, env, 'devApiWorkspaceProof')) ? devSettingsText(data, env, 'devApiWorkspaceProof') : '',
     hooksEnabled:         devSettingsText(data, env, 'hooksEnabled').toLowerCase() !== 'false',
+    hooksToolsEnabled:    devSettingsText(data, env, 'hooksToolsEnabled').toLowerCase() !== 'false',
+    hooksToolsUsers:      devSettingsHooksToolsUsers(devSettingsText(data, env, 'hooksToolsUsers')),
+    hooksToolsImages:     devSettingsHooksToolsImages(devSettingsText(data, env, 'hooksToolsImages')),
+    hooksToolsLimits:     devSettingsHooksToolsLimits(devSettingsText(data, env, 'hooksToolsLimits')),
   };
 }
 
