@@ -1,1 +1,1 @@
-0.3.928	19c4e946b44b0aed	Live Hooks now supports user-defined tools: define a container tool in Hooks, start it for a workspace from Tools or your agent, and manage access, allowed images, limits, and stops in Settings.
+0.3.929	19c4e946b44b0aed	Agent CLI settings are now strictly per-person for both administrators and standard users, removing the duplicate global defaults section in Settings.

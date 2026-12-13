@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.929",
+    "date": "2026-12-13",
+    "summary": "Agent CLI settings are now strictly per-person for both administrators and standard users, removing the duplicate global defaults section in Settings."
+  },
+  {
     "version": "0.3.928",
     "date": "2026-12-13",
     "summary": "Live Hooks now supports user-defined tools: define a container tool in Hooks, start it for a workspace from Tools or your agent, and manage access, allowed images, limits, and stops in Settings."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.893",
     "date": "2026-12-09",
     "summary": "Claude's questions can be read and answered on a phone again, New conversation starts the CLI you pick, recordings in pull requests play inline, and the Firefox tool starts."
-  },
-  {
-    "version": "0.3.892",
-    "date": "2026-12-09",
-    "summary": "Workspaces no longer lose parts of their git history when the shared copy of the repository is tidied up."
   }
 ];
 
