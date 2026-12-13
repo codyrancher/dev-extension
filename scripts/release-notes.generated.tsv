@@ -1,1 +1,1 @@
-0.3.921	19c4e946b44b0aed	Administrators can now give other people access to Workbench under Settings → People. Each person gets their own Rancher project and workspaces. Finish the update in Settings → About.
+0.3.922	19c4e946b44b0aed	Fixes under the hood; nothing looks different.
