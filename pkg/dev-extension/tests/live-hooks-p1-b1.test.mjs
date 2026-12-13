@@ -132,11 +132,10 @@ test('N-5: stock bar, menu, and kept ids match spec.md §5.2 in exact order', ()
     'tour',
     'interrupt-duty',
     'live',
-    'hooks',
     'login',
     'back-to-rancher',
   ]);
-  assert.deepEqual([...KEPT_MENU_IDS], ['hooks', 'live', 'back-to-rancher']);
+  assert.deepEqual([...KEPT_MENU_IDS], ['live', 'back-to-rancher']);
   assert.equal(Object.isFrozen(STOCK_BAR_IDS), true);
   assert.equal(Object.isFrozen(STOCK_MENU_IDS), true);
   assert.equal(Object.isFrozen(KEPT_MENU_IDS), true);

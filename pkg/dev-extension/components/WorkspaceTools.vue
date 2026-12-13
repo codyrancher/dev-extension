@@ -13,7 +13,9 @@
 import {
   workspaceTools, startTool, stopTool, renewTool, adminStopUserTool, isUserToolKind, toolHref, toolLogsHref, toolState, TOOLS, TOOLS_SHOWN
 } from '../tools';
-import { DEV_PRODUCT, BLANK_CLUSTER, DEFAULT_LEASE_MINUTES, HOOK_EDIT_ROUTE } from '../config/constants';
+import { DEV_PRODUCT, BLANK_CLUSTER, DEFAULT_LEASE_MINUTES } from '../config/constants';
+import { promptAgentWith } from '../overlay';
+import { hookPromptHelp } from '../hooks/prompt-help.mjs';
 import {
   Box, Card, Row, Stack, UiBadge, UiButton, UiCopyButton, UiDialog, UiEmptyState, UiFacts, UiIcon, UiLink, UiLinkAction, UiList, UiListRow, UiModal, UiSplitButton, UiText,
 } from '../ui';
@@ -552,12 +554,10 @@ export default {
       }
       if (actionId === 'edit') {
         const id = String(ut.hookId || String(ut.kind || '').replace(/^u-/, ''));
+        const spec = hookPromptHelp({ kind: 'tool', mode: 'edit', hookId: id });
 
         this.toolsSheetOpen = false;
-        this.$router?.push?.({
-          name:   HOOK_EDIT_ROUTE,
-          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id },
-        });
+        await promptAgentWith(spec.prompt, `hooks-edit-${ id }`, 'Prompting an agent starts your coding agent.').catch(() => undefined);
 
         return;
       }

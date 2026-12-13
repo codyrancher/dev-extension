@@ -31,39 +31,35 @@ const read = (rel) => fs.readFileSync(path.join(PKG, rel), 'utf8');
 
 // ── LH4.2: Standard-user enablement, live /settings reaction, "Live extension" ──────────────────
 
-test('LH4.2: buildStockMenuEntries shows Hooks to standard users and keeps Live extension admin-only (E-3)', () => {
-  const stdMenu = resolveWorkbenchMenu({ admin: false, hooksShown: true, loginName: 'mu-b' });
-  const adminMenu = resolveWorkbenchMenu({ admin: true, hooksShown: true, loginName: 'mu-a' });
+test('LH4.2: buildStockMenuEntries removes Hooks from Workbench dropdown and keeps Live admin-only (E-3)', () => {
+  const stdMenu = resolveWorkbenchMenu({ admin: false, loginName: 'mu-b' });
+  const adminMenu = resolveWorkbenchMenu({ admin: true, loginName: 'mu-a' });
 
-  assert.ok(stdMenu.some((e) => e.id === 'hooks' && e.visible), 'standard user sees Hooks in menu');
-  assert.ok(!stdMenu.some((e) => e.id === 'live'), 'standard user never sees Live extension (E-3)');
-  assert.ok(adminMenu.some((e) => e.id === 'hooks' && e.visible), 'admin sees Hooks in menu');
-  assert.ok(adminMenu.some((e) => e.id === 'live' && e.label === 'Live extension'), 'admin sees Live extension label');
+  assert.equal(stdMenu.some((e) => e.id === 'hooks'), false, 'Hooks is removed from Workbench menu');
+  assert.ok(!stdMenu.some((e) => e.id === 'live'), 'standard user never sees Live (E-3)');
+  assert.equal(adminMenu.some((e) => e.id === 'hooks'), false, 'Hooks is removed from Workbench menu for admins too');
+  assert.ok(adminMenu.some((e) => e.id === 'live' && e.label === 'Live'), 'admin sees Live toggle label');
 
-  const raw = buildStockMenuEntries({ admin: true, hooksShown: true });
+  const raw = buildStockMenuEntries({ admin: true });
   const live = raw.find((e) => e.id === 'live');
 
-  assert.equal(live.label, 'Live extension');
+  assert.equal(live.label, 'Live');
   assert.equal(live.kept, true);
 });
 
-test('LH4.2: HooksMenu, DevShell, startHooksLoader, HooksPage, and HookEditPage are open to standard users', () => {
-  const hooksMenuSrc = read('components/HooksMenu.vue');
+test('LH4.2: DevShell, startHooksLoader, HooksPage, and Settings Hooks link are open to standard users', () => {
   const devShellSrc = read('pages/DevShell.vue');
   const loaderSrc = read('hooks/loader.ts');
   const hooksPageSrc = read('pages/HooksPage.vue');
-  const editPageSrc = read('pages/HookEditPage.vue');
+  const settingsSrc = read('pages/Settings.vue');
 
-  assert.doesNotMatch(hooksMenuSrc, /<Box\s+v-if="admin"/, 'HooksMenu renders for non-admins too');
-  assert.match(hooksMenuSrc, /v-if="admin && view\.showTurnOnForAll"/, 'Turn hooks on for everyone stays admin-only');
-
-  assert.match(devShellSrc, /hooksShown:\s*true/, 'DevShell enables hooksShown for all Workbench users');
+  assert.doesNotMatch(devShellSrc, /<HooksMenu\b|import HooksMenu/, 'DevShell no longer mounts HooksMenu in Workbench dropdown');
   assert.match(devShellSrc, /v-if="hooksPill"/, 'Bar hooks pill is shown for standard users');
   assert.doesNotMatch(loaderSrc, /if \(!opts\.admin\)/, 'startHooksLoader runs for standard users');
   assert.match(loaderSrc, /watchApi\('\/settings'/, 'startHooksLoader watches /settings for live cluster toggle (S-11)');
 
   assert.doesNotMatch(hooksPageSrc, /Hooks are not on for you yet\./, 'HooksPage removes Phase 2/3 non-admin gate');
-  assert.doesNotMatch(editPageSrc, /Hooks are not on for you yet\./, 'HookEditPage removes Phase 2/3 non-admin gate');
+  assert.match(settingsSrc, /data-testid="settings-open-hooks"/, 'Settings links to /hooks for all users');
 });
 
 test('LH4.2: hooksMenuView H7 distinguishes admin vs standard user copy and action', () => {
@@ -222,43 +218,25 @@ test('LH4.4: hookAdminInboxItems formats design.md §7.6 "For your information" 
   assert.match(bellSrc, /hookAdminInboxItems/);
 });
 
-test('LH4.4: HooksPage and HookEditPage enforce D10 (no Turn on while admin-off, editing still allowed)', () => {
+test('LH4.4: HooksPage enforces D10 (no Turn on while admin-off)', () => {
   const hooksPageSrc = read('pages/HooksPage.vue');
-  const editPageSrc = read('pages/HookEditPage.vue');
 
-  assert.match(hooksPageSrc, /Only an administrator can turn it back on\. You can still edit and save it\./);
+  assert.match(hooksPageSrc, /Only an administrator can turn it back on\./);
   assert.match(hooksPageSrc, /if \(!hook\.adminDisabled && !\(hook\.enabled === false && this\.hooksState\.adminOffBy\)\)/);
-  assert.match(editPageSrc, /data-testid="dev-hook-edit-admin-off"/);
-  assert.match(editPageSrc, /Only an administrator can turn it back on\. You can still edit and save it\./);
-  assert.match(editPageSrc, /if \(!this\.hook\?\.adminDisabled && !\(this\.hook\?\.enabled === false && this\.hooksState\.adminOffBy\)\)/);
 });
 
-// ── LH4.5: Three Phase 3 designer polish items ─────────────────────────────────────────────────
+// ── LH4.5: Designer polish items ───────────────────────────────────────────────────────────────
 
-test('LH4.5: Polish #1 HookEditPage eyebrow link & UiFacts strip, #2 UiCode single full-width border, #3 HookNavAddModal phone block button', () => {
+test('LH4.5: PageHeader eyebrow slot, UiCode single full-width border, and UiButton block prop', () => {
   const pageHeaderSrc = read('ui/layout/PageHeader.vue');
   const pageSrc = read('ui/layout/Page.vue');
-  const editPageSrc = read('pages/HookEditPage.vue');
   const uiCodeSrc = read('ui/base/UiCode.vue');
-  const navAddSrc = read('components/hooks/HookNavAddModal.vue');
-
-  // #1: PageHeader & Page forward #eyebrow slot; HookEditPage passes #eyebrow UiLink + UiFacts :rows="factsRows".
-  assert.match(pageHeaderSrc, /<slot name="eyebrow">/);
-  assert.match(pageSrc, /#eyebrow/);
-  assert.match(editPageSrc, /data-testid="dev-hook-edit-eyebrow"/);
-  assert.match(editPageSrc, /:rows="factsRows"/);
-  assert.doesNotMatch(editPageSrc, /:items="factsItems"/);
-
-  // #2: UiCode block resets inner `> code` border/fill/padding and spans 100% width.
-  assert.match(uiCodeSrc, /> code \{[\s\S]*border:\s*0;[\s\S]*background:\s*none;/);
-  assert.match(uiCodeSrc, /width:\s*100%;/);
-
-  // #3: HookNavAddModal mixes NarrowMixin and passes :block="narrow" to its Add button,
-  // and UiButton implements the `block` prop with full-width styling.
   const uiButtonSrc = read('ui/base/UiButton.vue');
 
-  assert.match(navAddSrc, /mixins:\s*\[NarrowMixin\]/);
-  assert.match(navAddSrc, /:block="narrow"/);
+  assert.match(pageHeaderSrc, /<slot name="eyebrow">/);
+  assert.match(pageSrc, /#eyebrow/);
+  assert.match(uiCodeSrc, /> code \{[\s\S]*border:\s*0;[\s\S]*background:\s*none;/);
+  assert.match(uiCodeSrc, /width:\s*100%;/);
   assert.match(uiButtonSrc, /\bblock:\s*\{\s*type:\s*Boolean,\s*default:\s*false,/);
   assert.match(uiButtonSrc, /'ui-button--block':\s*block/);
   assert.match(uiButtonSrc, /\.ui-button--block\s*\{[\s\S]*?width:\s*100%;/);

@@ -669,6 +669,34 @@ Schema:
 Each mock entry takes \`id\`, \`label\`, \`src\` (workspace image path), and optional \`notes\`. The user can click Annotate to draw feedback on the image and send the annotated PNG back to you, or choose Approve this option.
 `;
 
+const MOCK_REVIEW_SKILL = `Use this skill when presenting UI mocks, wireframes, or screenshots for review in a Workbench conversation.
+
+## Preparing mocks
+1. Save each option as a PNG or SVG under \`/workspace/artifacts/\` (for example \`/workspace/artifacts/mock-a.png\`).
+2. Give every option a short, stable \`id\`, a clear \`label\`, its workspace image path in \`src\`, and concise \`notes\` explaining the key trade-off.
+
+## Presenting options
+Emit a \`\`\`workbench:mock-review fenced JSON block with \`title\` and \`mocks\`:
+
+\`\`\`workbench:mock-review
+{
+  "title": "Short review title",
+  "mocks": [
+    {
+      "id": "option-a",
+      "label": "Option A: Compact",
+      "src": "/workspace/artifacts/mock-a.png",
+      "notes": "Single-row header with inline status badge."
+    }
+  ]
+}
+\`\`\`
+
+## Handling replies
+- **Annotated feedback:** When the user replies with an attached \`annotated-<id>.png\` image and a note, inspect the attached PNG to see what they circled or drew, combine it with their written feedback, and produce an updated mock or apply the requested code changes.
+- **Approval:** When the user replies \`Approved **<label>** (<id>).\`, treat that option as the chosen direction and proceed with implementation.
+`;
+
 export const CHAT_HOOK_TEMPLATES = Object.freeze([
   Object.freeze({
     id:                 'basic-card',
@@ -678,6 +706,7 @@ export const CHAT_HOOK_TEMPLATES = Object.freeze([
     defaultTitle:       'Status card',
     defaultDescription: 'Show a structured summary card with quick-reply actions.',
     defaultContext:     BASIC_CARD_CONTEXT,
+    defaultSkill:       '',
     sampleArgs:         Object.freeze({
       title:      'Release check',
       badge:      'Ready',
@@ -698,6 +727,7 @@ export const CHAT_HOOK_TEMPLATES = Object.freeze([
     defaultTitle:       'Mock review & annotate',
     defaultDescription: 'Review image mocks, draw notes, and send feedback back.',
     defaultContext:     MOCK_REVIEW_CONTEXT,
+    defaultSkill:       MOCK_REVIEW_SKILL,
     sampleArgs:         Object.freeze({
       title: 'Settings header options',
       mocks: [

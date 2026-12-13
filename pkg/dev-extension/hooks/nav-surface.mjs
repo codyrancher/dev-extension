@@ -21,13 +21,11 @@ export const STOCK_MENU_IDS = Object.freeze([
   'tour',
   'interrupt-duty',
   'live',
-  'hooks',
   'login',
   'back-to-rancher',
 ]);
 
 export const KEPT_MENU_IDS = Object.freeze([
-  'hooks',
   'live',
   'back-to-rancher',
 ]);
@@ -160,33 +158,13 @@ export function buildStockBarEntries(ctx = {}) {
 
 /**
  * Build the ordered list of stock Workbench menu entries with stable ids and evaluated stock visibility.
- * Shows `"Hooks"` for all Workbench users when `hooksShown` is true and keeps `"Live extension"` admin-only (E-3).
+ * Keeps `"Live"` admin-only (E-3).
  */
 export function buildStockMenuEntries(ctx = {}) {
   const admin = ctx.admin === true;
-  const hooksShown = ctx.hooksShown === true;
   const whatsNewShown = Boolean(ctx.whatsNewShown);
   const labShown = Boolean(ctx.labShown);
   const loginName = typeof ctx.loginName === 'string' ? ctx.loginName : '';
-
-  const liveEntry = {
-    id:      'live',
-    label:   'Live extension',
-    kind:    'live',
-    section: 'main',
-    kept:    true,
-    present: true,
-    visible: admin,
-  };
-  const hooksEntry = {
-    id:      'hooks',
-    label:   'Hooks',
-    kind:    'hooks',
-    section: 'main',
-    kept:    true,
-    present: hooksShown,
-    visible: hooksShown,
-  };
 
   return [
     {
@@ -226,8 +204,15 @@ export function buildStockMenuEntries(ctx = {}) {
       present: true,
       visible: labShown,
     },
-    // In Phase 2 (hooksShown), Hooks sits above Live extension (design.md §2.2); Phase 1 callers keep STOCK_MENU_IDS order.
-    ...(hooksShown ? [hooksEntry, liveEntry] : [liveEntry, hooksEntry]),
+    {
+      id:      'live',
+      label:   'Live',
+      kind:    'live',
+      section: 'main',
+      kept:    true,
+      present: true,
+      visible: admin,
+    },
     {
       id:      'login',
       label:   loginName,

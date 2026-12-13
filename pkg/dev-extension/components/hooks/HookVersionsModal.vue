@@ -1,10 +1,12 @@
 <script>
-// Versions & diff modal (`reviews/phase3-plan-design.md` §1, `design.md` §3.5, `F-8`).
+// Versions & diff modal (`design.md` §3.5, `F-8`).
 // Shows up to 10 recent versions (plus last working beyond 10), `savedBy` ("You" / "Your agent"),
-// inline diff against the current version, and Restore / Open in editor actions.
+// inline diff against the current version, and Restore / Edit with an agent actions.
 // Zero Cancel button (`N4`): header × and Escape close; footer holds one control.
 import { getMyHookVersions } from '../../api';
 import { restoreSingleHookVersion } from '../../hooks/loader';
+import { hookPromptHelp } from '../../hooks/prompt-help.mjs';
+import { promptAgentWith } from '../../overlay';
 import {
   hookDisplayTitle,
   formatHookSavedBy,
@@ -12,7 +14,7 @@ import {
 } from '../../hooks/ui-state.mjs';
 import {
   Divider, Row, Stack, UiButton, UiCode, UiIcon, UiModal, UiRowTable, UiSkeleton,
-  UiSplitButton, UiStatusLine, UiText,
+  UiStatusLine, UiText,
 } from '../../ui';
 
 function formatSavedTime(iso) {
@@ -33,7 +35,7 @@ export default {
 
   components: {
     Divider, Row, Stack, UiButton, UiCode, UiIcon, UiModal, UiRowTable, UiSkeleton,
-    UiSplitButton, UiStatusLine, UiText,
+    UiStatusLine, UiText,
   },
 
   props: {
@@ -44,7 +46,7 @@ export default {
     },
   },
 
-  emits: ['close', 'restored', 'open-version'],
+  emits: ['close', 'restored'],
 
   data() {
     return {
@@ -128,15 +130,6 @@ export default {
 
       return `Version ${ this.currentVersionNumber } to version ${ this.selectedRecord.version }`;
     },
-
-    restoreOptions() {
-      const n = Number(this.selectedRecord?.version || 1);
-
-      return [
-        { id: 'restore', label: `Make version ${ n } current` },
-        { id: 'open-editor', label: `Open version ${ n } in the editor` },
-      ];
-    },
   },
 
   mounted() {
@@ -169,39 +162,33 @@ export default {
       }
     },
 
-    openCurrentInEditor() {
-      this.$emit('open-version', { hookId: this.hook.id, version: this.currentVersionNumber, source: this.currentRecord?.source });
+    async editWithAgent() {
+      const spec = hookPromptHelp({ kind: this.hook?.kind || 'hook', mode: 'edit', hookId: this.hook?.id || '' });
+
       this.$emit('close');
+      await promptAgentWith(spec.prompt, `hooks-edit-${ this.hook?.id || 'hook' }`, 'Prompting an agent starts your coding agent.').catch(() => undefined);
     },
 
-    async onFooterPick(id) {
+    async restoreSelected() {
       if (!this.selectedRecord || this.restoring) {
         return;
       }
       const ver = Number(this.selectedRecord.version);
 
-      if (id === 'open-editor') {
-        this.$emit('open-version', { hookId: this.hook.id, version: ver, source: this.selectedRecord.source });
-        this.$emit('close');
-
-        return;
-      }
-      if (id === 'restore') {
-        this.restoring = true;
-        this.restoreError = '';
-        try {
-          await restoreSingleHookVersion(this.hook.id, ver);
-          this.restoredDone = true;
-          this.$emit('restored', { hookId: this.hook.id, version: ver });
-          setTimeout(() => {
-            this.restoredDone = false;
-            this.$emit('close');
-          }, 800);
-        } catch (err) {
-          this.restoreError = err instanceof Error ? err.message : String(err);
-        } finally {
-          this.restoring = false;
-        }
+      this.restoring = true;
+      this.restoreError = '';
+      try {
+        await restoreSingleHookVersion(this.hook.id, ver);
+        this.restoredDone = true;
+        this.$emit('restored', { hookId: this.hook.id, version: ver });
+        setTimeout(() => {
+          this.restoredDone = false;
+          this.$emit('close');
+        }, 800);
+      } catch (err) {
+        this.restoreError = err instanceof Error ? err.message : String(err);
+      } finally {
+        this.restoring = false;
       }
     },
   },
@@ -338,24 +325,22 @@ export default {
       <UiButton
         v-if="isSelectedCurrent"
         variant="primary"
-        data-testid="dev-hook-versions-open-current"
-        @click="openCurrentInEditor"
+        data-testid="dev-hook-versions-edit-agent"
+        @click="editWithAgent"
       >
-        Open in the editor
+        Edit with an agent
       </UiButton>
-      <UiSplitButton
+      <UiButton
         v-else
         variant="primary"
-        :options="restoreOptions"
-        :busy="restoring"
+        :loading="restoring"
         :done="restoredDone"
         done-label="Done"
-        :label="`Make version ${ selectedRecord.version } current`"
-        testid="dev-hook-versions-restore"
-        @pick="onFooterPick"
+        data-testid="dev-hook-versions-restore"
+        @click="restoreSelected"
       >
         Make version {{ selectedRecord.version }} current
-      </UiSplitButton>
+      </UiButton>
     </template>
   </UiModal>
 </template>

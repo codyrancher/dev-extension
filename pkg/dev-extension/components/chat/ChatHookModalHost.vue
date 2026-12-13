@@ -7,10 +7,11 @@
  * remains lazily loaded), and has zero Cancel button (`N4`: closes via header ×, veil, or Escape).
  */
 import { computed, onErrorCaptured, ref, watch } from 'vue';
-import { DEV_PRODUCT, BLANK_CLUSTER, HOOK_EDIT_ROUTE } from '../../config/constants';
+import { promptAgentWith } from '../../overlay';
+import { hookPromptHelp } from '../../hooks/prompt-help.mjs';
 import { wrapHookModalComponent } from '../../hooks/loader';
 import {
-  Box, Row, Stack, UiLink, UiModal, UiQuote, UiStatusLine,
+  Box, Row, Stack, UiButton, UiModal, UiQuote, UiStatusLine,
 } from '../../ui';
 import type { HookConversationContext, HookConversationModalOptions, WorkbenchHookApi } from '../../hooks/surface';
 
@@ -47,10 +48,20 @@ watch(
 
 const modalSize = computed(() => SIZE_MAP[String(props.modal?.size || 'md')] || 'medium');
 
-const editRoute = computed(() => (props.modal?.hookId ? {
-  name:   HOOK_EDIT_ROUTE,
-  params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id: props.modal.hookId },
-} : null));
+async function editWithAgent(): Promise<void> {
+  const hookId = String(props.modal?.hookId || '').trim();
+
+  if (!hookId) {
+    return;
+  }
+  onDismiss();
+  const spec = hookPromptHelp({ kind: 'chat', mode: 'edit', hookId });
+  const prompt = modalError.value
+    ? `Fix my chat block hook ${ hookId }. Error:\n${ modalError.value }`
+    : spec.prompt;
+
+  await promptAgentWith(prompt, `hooks-fix-${ hookId }`, 'Prompting an agent starts your coding agent.').catch(() => undefined);
+}
 
 function onModalError(err: Error): void {
   modalError.value = err?.message || String(err);
@@ -112,15 +123,16 @@ function onCloseWithResult(result?: unknown): void {
         {{ modalError }}
       </UiQuote>
       <Row
-        v-if="editRoute"
+        v-if="modal.hookId"
         justify="end"
       >
-        <UiLink
-          :to="editRoute"
-          @click="onDismiss"
+        <UiButton
+          variant="secondary"
+          size="small"
+          @click="editWithAgent"
         >
-          Edit hook
-        </UiLink>
+          Edit with an agent
+        </UiButton>
       </Row>
     </Stack>
     <Box

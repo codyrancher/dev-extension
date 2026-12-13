@@ -155,14 +155,12 @@ test('LH5.2/LH5.4: hookDeleteCopy handles tool hooks and hookAdminInboxItems han
 
 // ── LH5.2: HooksPage, HookNewModal, HookToolEditor, HookEditPage ────────────────────────────────
 
-test('LH5.2: HooksPage adds Tools section, empty-state A tool tile, and :mono="false" admin-off polish', () => {
+test('LH5.2: HooksPage adds Tools section, tool example prompt, and :mono="false" admin-off polish', () => {
   const src = read('pages/HooksPage.vue');
   const tpl = src.slice(src.indexOf('<template>'));
 
   assert.doesNotMatch(src, /<style\b/i);
   assert.match(tpl, /add a tool/);
-  assert.match(tpl, /title="A tool"/);
-  assert.match(tpl, /hue="orange"/);
   assert.match(tpl, /title="Tools"/);
   assert.ok(tpl.indexOf('title="Pages"') < tpl.indexOf('title="Tools"'));
   assert.ok(tpl.indexOf('title="Tools"') < tpl.indexOf('title="Shared code"'));
@@ -172,43 +170,6 @@ test('LH5.2: HooksPage adds Tools section, empty-state A tool tile, and :mono="f
   assert.match(src, /formatRunningWorkspacesMeta/);
   assert.doesNotMatch(tpl, /<UiQuote\s+mono\s*>/, 'Pages section must not hardcode mono on admin-off UiQuote');
   assert.match(tpl, /<UiQuote>/);
-});
-
-test('LH5.2: HookNewModal adds "A tool" option with N4 zero Cancel button', () => {
-  const src = read('components/hooks/HookNewModal.vue');
-  const tpl = src.slice(src.indexOf('<template>'));
-
-  assert.doesNotMatch(src, /<style\b/i);
-  assert.match(src, /value:\s*'tool'/);
-  assert.match(src, /A tool \(an administrator has not let you add tools\)/);
-  assert.match(tpl, /dev-hook-new-tool-name/);
-  assert.doesNotMatch(tpl, />\s*Cancel\s*</);
-});
-
-test('LH5.2: HookToolEditor implements Form | YAML, T-12 Not for secrets, enabled workspace storage (Guardrail #2), and Limits dock', () => {
-  const src = read('components/hooks/HookToolEditor.vue');
-  const editSrc = read('pages/HookEditPage.vue');
-  const tpl = src.slice(src.indexOf('<template>'));
-
-  assert.doesNotMatch(src, /<style\b/i);
-  assert.match(editSrc, /import HookToolEditor from '\.\.\/components\/hooks\/HookToolEditor\.vue'/);
-  assert.match(editSrc, /\{ id: 'form', label: 'Form' \}/);
-  assert.match(editSrc, /\{ id: 'yaml', label: 'YAML' \}/);
-  assert.match(editSrc, /fieldErrors/);
-
-  // T-12: always-visible secrets hints in both Form and YAML views
-  assert.match(tpl, /One NAME=value a line\. Not for secrets\./);
-  assert.match(tpl, /env is not for secrets\./);
-
-  // Designer Guardrail #2: workspace storage option enabled alongside scratch default
-  assert.match(src, /Scratch space: empty at each start, up to 10 GiB/);
-  assert.match(src, /value:\s*'workspace',\s*label:\s*'This workspace\\'s files'/);
-  assert.doesNotMatch(src, /not on this Rancher yet/i);
-
-  // Limits dock + phone disclosure
-  assert.match(tpl, /Limits on this Rancher/);
-  assert.match(tpl, /dev-hook-tool-limits-mobile/);
-  assert.match(tpl, /dev-hook-tool-image-check/);
 });
 
 // ── LH5.3: Tools.vue, ToolStartModal.vue, WorkspaceTools.vue ────────────────────────────────────
@@ -289,13 +250,11 @@ test('LH5.4: PersonSheet shows metadata-only runningInstances (S-6) and Stop it 
   assert.ok(!src.includes('hook.error'));
 });
 
-test('LH5.4: InboxPanel routes stop-tool open-tools action and HooksMenu H8 uses :mono="false" polish', () => {
+test('LH5.4: InboxPanel routes stop-tool open-tools action', () => {
   const inboxSrc = read('components/InboxPanel.vue');
-  const menuSrc = read('components/HooksMenu.vue');
 
   assert.match(inboxSrc, /item\.action\?\.id === 'open-tools'/);
   assert.match(inboxSrc, /TOOLS_ROUTE/);
-  assert.match(menuSrc, /<UiQuote>/);
 });
 
 // ── Hooks Agent-Prompt Tooltips (`hooks-prompt-tooltips.md`) ─────────────────────────────────────
@@ -418,7 +377,7 @@ test('LH5.5: HookPromptHelp.vue uses HoverCard + UiIconButton + UiCopyText with 
   assert.match(src, /<UiCopyText\b[\s\S]*?mono[\s\S]*?label="Copy the prompt"/);
 });
 
-test('LH5.5: HookPromptHelp is wired in HooksPage, HookEditPage, and Tools with exact gating and testids', () => {
+test('LH5.5: HookPromptHelp is wired in HooksPage and Tools with exact gating and testids', () => {
   const hooksPage = read('pages/HooksPage.vue');
 
   assert.match(hooksPage, /<HookPromptHelp[\s\S]*?kind="hook"[\s\S]*?testid="dev-hooks-empty-help"/);
@@ -426,10 +385,6 @@ test('LH5.5: HookPromptHelp is wired in HooksPage, HookEditPage, and Tools with 
   assert.match(hooksPage, /<HookPromptHelp[\s\S]*?kind="page"[\s\S]*?testid="dev-hooks-help-page"/);
   assert.match(hooksPage, /v-if="canAddTools"[\s\S]*?#badges[\s\S]*?<HookPromptHelp[\s\S]*?kind="tool"[\s\S]*?testid="dev-hooks-help-tool"/);
   assert.match(hooksPage, /<HookPromptHelp[\s\S]*?kind="module"[\s\S]*?testid="dev-hooks-help-module"/);
-
-  const editPage = read('pages/HookEditPage.vue');
-
-  assert.match(editPage, /<HookPromptHelp[\s\S]*?:kind="hook\.kind"[\s\S]*?mode="edit"[\s\S]*?:hook-id="hook\.id"[\s\S]*?testid="dev-hook-edit-help"/);
 
   const toolsPage = read('pages/Tools.vue');
 

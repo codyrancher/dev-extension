@@ -1247,66 +1247,12 @@ test('the Live section draws each state after ready, the install, the checks, th
     name: 'seed', ok: true, label: 'agents-api\'s seed', said: 's',
   }]);
   assert.equal(drawn.pin, 'Pinned to 0.3.899: r');
-  // The template draws them (the section is the owner's: liveMenuView draws nothing for anyone else), and Clear is the
-  // hand-off module's.
+  // LiveMenu.vue is a compact UiSwitch toggle (zero verbose release/pin rows).
   const vue = read('components/LiveMenu.vue');
 
-  for (const id of ['dev-menu-live-release', 'dev-menu-live-pin-now', 'dev-menu-live-unpin']) {
-    assert.match(vue, new RegExp(`data-testid="${ id }"`), id);
-  }
-  // Only the lines that say something is wrong: the release's why, its install and its checks are not drawn (2026-11-26).
+  assert.match(vue, /data-testid="dev-menu-live-switch"/);
   for (const id of ['dev-menu-live-release-detail', 'dev-menu-live-release-install', 'dev-menu-live-release-check', 'dev-menu-live-detail', 'dev-menu-live-backends', 'dev-menu-live-pin-note']) {
     assert.doesNotMatch(vue, new RegExp(`data-testid="${ id }"`), id);
-  }
-  assert.match(vue, /v-if="view\.pin && view\.pinStops"\n\s*size="xs"\n\s*tone="attention"/, 'a pin only when it stops installs');
-  assert.match(scriptOf(vue), /import \{ readReleaseRecord, clearReleasePin \} from '\.\.\/release-install';/);
-  // The section's own methods, run: Clear once, then the pin read again.
-  const dir = freshDir('menu');
-  const calls = [];
-
-  globalThis.__p5cPanel = { calls, pin: '0.3.899' };
-  for (const file of ['live-menu.mjs', 'release-pin.mjs', 'live-release.mjs', 'live-feed.mjs']) {
-    fs.copyFileSync(path.join(PKG, file), path.join(dir, file));
-  }
-  fs.writeFileSync(path.join(dir, 'admin.mjs'), 'export function isAdminUser() { return true; }');
-  fs.writeFileSync(path.join(dir, 'events.mjs'), 'export function watch() { return () => {}; }');
-  fs.writeFileSync(path.join(dir, 'api.mjs'), 'export const OUR_VERSION = \'0.3.899\'; export function releasePin() { return Promise.resolve(null); }');
-  fs.writeFileSync(path.join(dir, 'channel.mjs'), 'export function switchToLive() {} export function backToStable() {} export function openLiveTab() {} export function reloadPage() {}');
-  fs.writeFileSync(path.join(dir, 'constants.mjs'), 'export const DEV_PRODUCT = \'dev\'; export const BLANK_CLUSTER = \'_\'; export const WORKSPACE_ROUTE = \'w\';');
-  fs.writeFileSync(path.join(dir, 'settings.mjs'), 'export const settingsSource = { read: false, version: 0, settings: {} };');
-  fs.writeFileSync(path.join(dir, 'ui.mjs'), 'export const Box = {}; export const Divider = {}; export const Row = {}; export const Stack = {}; export const UiButton = {}; export const UiDot = {}; export const UiIcon = {}; export const UiLink = {}; export const UiMenuItem = {}; export const UiText = {};');
-  fs.writeFileSync(path.join(dir, 'install.mjs'), 'export async function readReleaseRecord() { globalThis.__p5cPanel.calls.push(\'read\'); return { pin: globalThis.__p5cPanel.pin, reason: \'r\', at: \'t\' }; } export async function clearReleasePin() { globalThis.__p5cPanel.calls.push(\'clear\'); globalThis.__p5cPanel.pin = \'\'; await new Promise((resolve) => setTimeout(resolve, 5)); return \'cleared\'; }');
-  fs.writeFileSync(path.join(dir, 'menu.mjs'), scriptOf(vue)
-    .replace('from \'@shell/store/type-map\';', 'from \'./admin.mjs\';').replace('from \'../events\';', 'from \'./events.mjs\';').replace('from \'../api\';', 'from \'./api.mjs\';')
-    .replace('from \'../channel\';', 'from \'./channel.mjs\';').replace('from \'../live-menu.mjs\';', 'from \'./live-menu.mjs\';').replace('from \'../live-release.mjs\';', 'from \'./live-release.mjs\';')
-    .replace('from \'../release-install\';', 'from \'./install.mjs\';').replace('from \'../live-feed.mjs\';', 'from \'./live-feed.mjs\';').replace('from \'../config/constants\';', 'from \'./constants.mjs\';')
-    .replace('from \'../ui\';', 'from \'./ui.mjs\';').replace('from \'../settings-source\';', 'from \'./settings.mjs\';'));
-  globalThis.window = { location: { pathname: '/dashboard/x', search: '' } };
-  try {
-    const options = (await import(pathToFileURL(path.join(dir, 'menu.mjs')).href)).default;
-    const vm = { $emit() {}, $store: { state: { managementReady: true }, getters: {} } };
-
-    Object.assign(vm, options.data.call(vm));
-    for (const [name, get] of Object.entries(options.computed)) {
-      Object.defineProperty(vm, name, { get: () => get.call(vm) });
-    }
-    for (const [name, fn] of Object.entries(options.methods)) {
-      vm[name] = fn.bind(vm);
-    }
-    vm.record = { bound: { workspace: 'lte-live', removing: false }, build: { serving: 3, build: 3 }, release: { state: 'rolled-back', version: V, rollback: { to: '0.3.899' } } };
-    assert.equal(vm.release.title, 'Rolled back to 0.3.899');
-    await vm.readPin();
-    assert.equal(vm.pinLine, 'Pinned to 0.3.899: r (t)');
-    assert.equal(vm.pinNow, '0.3.899', 'so Clear is offered');
-    await vm.readPin();
-    assert.deepEqual(calls, ['read'], 'read once per move of the release');
-    await Promise.all([vm.unpin(), vm.unpin()]);
-    assert.deepEqual(calls, ['read', 'clear', 'read'], 'one Clear, then read again');
-    assert.equal(vm.pinLine, '');
-    assert.equal(vm.pinNow, '', 'and Clear is not offered again');
-  } finally {
-    delete globalThis.window;
-    delete globalThis.__p5cPanel;
   }
 });
 

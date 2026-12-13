@@ -18,7 +18,7 @@ import {
 } from '../inbox';
 import { inboxRelative, INBOX_GROUPS, INBOX_GROUP_LABEL } from '../inbox-items.mjs';
 import { listMembers, OUR_VERSION } from '../api';
-import { DEV_PRODUCT, BLANK_CLUSTER, HOOKS_ROUTE, HOOK_EDIT_ROUTE, TOOLS_ROUTE } from '../config/constants';
+import { DEV_PRODUCT, BLANK_CLUSTER, HOOKS_ROUTE, TOOLS_ROUTE } from '../config/constants';
 import { hooksState, openHooksWorkspaceFor } from '../hooks/loader';
 import { hookUpgradeInboxItems, hookAdminInboxItems } from '../hooks/ui-state.mjs';
 import { subscribeNow } from '../now';
@@ -223,16 +223,7 @@ export default {
 
         return;
       }
-      if (item.action?.id === 'open-hook' && item.hookId) {
-        this.$emit('close');
-        this.$router?.push?.({
-          name:   HOOK_EDIT_ROUTE,
-          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id: item.hookId },
-        }).catch?.(() => {});
-
-        return;
-      }
-      if (item.action?.id === 'open-hooks') {
+      if (item.action?.id === 'open-hook' || item.action?.id === 'open-hooks') {
         this.$emit('close');
         this.$router?.push?.({
           name:   HOOKS_ROUTE,
@@ -351,15 +342,7 @@ export default {
 
         return;
       }
-      if (id === 'open-hook' && item.hookId) {
-        this.$router?.push?.({
-          name:   HOOK_EDIT_ROUTE,
-          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id: item.hookId },
-        }).catch?.(() => {});
-
-        return;
-      }
-      if (id === 'open-hooks') {
+      if (id === 'open-hook' || id === 'open-hooks') {
         this.$router?.push?.({
           name:   HOOKS_ROUTE,
           params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },

@@ -147,10 +147,10 @@ test('LH2.4 / U-1: lazy @vue/compiler-dom compiles fixture module, nav, and page
   assert.equal(bar[0].id, 'reports');
   assert.equal(bar.find((e) => e.id === 'notes')?.label, 'Notebook');
 
-  const menu = resolveWorkbenchMenu({ admin: true, hooksShown: true, whatsNewShown: false, labShown: false, loginName: 'demo' }, navRes.transform.menu);
+  const menu = resolveWorkbenchMenu({ admin: true, whatsNewShown: false, labShown: false, loginName: 'demo' }, navRes.transform.menu);
 
-  assert.ok(menu.some((e) => e.id === 'hooks' && e.label === 'Hooks'), 'kept hooks entry cannot be removed');
-  assert.ok(menu.some((e) => e.id === 'live' && e.label === 'Live extension'), 'kept live entry cannot be renamed');
+  assert.equal(menu.some((e) => e.id === 'hooks'), false, 'hooks entry is not in the Workbench menu');
+  assert.ok(menu.some((e) => e.id === 'live' && e.label === 'Live'), 'kept live entry cannot be renamed');
   assert.ok(menu.some((e) => e.id === 'back-to-rancher' && e.label === 'Back to Rancher'), 'kept back-to-rancher cannot be removed');
 
   // Fixture page hook importing ./format and @workbench/hooks + scoped <style>
@@ -249,10 +249,10 @@ test('LH2.4 / F-5: onErrorCaptured boundary catches render and @click errors wit
   assert.equal(after.children[0], null, 'unmounts failing child after error');
 });
 
-test('LH2.6: LiveMenu renames "Live dev" -> "Live extension" and keeps live-menu.mjs unchanged', () => {
+test('LH2.6: LiveMenu uses a compact Live UiSwitch toggle and keeps live-menu.mjs unchanged', () => {
   const liveMenuSrc = fs.readFileSync(path.join(ROOT, 'components', 'LiveMenu.vue'), 'utf8');
 
-  assert.match(liveMenuSrc, />\s*Live extension\s*</);
+  assert.match(liveMenuSrc, /<UiSwitch[\s\S]*?label="Live"[\s\S]*?data-testid="dev-menu-live-switch"/);
   assert.doesNotMatch(liveMenuSrc, />\s*Live dev\s*</);
 });
 
@@ -371,7 +371,7 @@ test('LH2.6: HooksPage non-admin gate, routing before catch-all, and zero forbid
   const routingSrc = fs.readFileSync(path.join(ROOT, 'routing', 'index.ts'), 'utf8');
 
   assert.match(pageSrc, /phone-actions="foot"/);
-  assert.match(pageSrc, /Open your hooks workspace/);
+  assert.match(pageSrc, /promptAgentWith/);
   assert.doesNotMatch(pageSrc, /<style\b/i);
 
   // HooksPage mounted before :hookPath(.*)* catch-all
@@ -392,19 +392,18 @@ test('LH2.6: HooksPage non-admin gate, routing before catch-all, and zero forbid
 test('N=65 Blocker 2 & 3: UiSplitButton default slots, UiListRow #title/#meta, normalizeHooksList meta fallback, and HookPageHost versionBump reactivity', () => {
   const hooksPageSrc = fs.readFileSync(path.join(ROOT, 'pages', 'HooksPage.vue'), 'utf8');
   const failureBarSrc = fs.readFileSync(path.join(ROOT, 'components', 'HookFailureBar.vue'), 'utf8');
-  const hooksMenuSrc = fs.readFileSync(path.join(ROOT, 'components', 'HooksMenu.vue'), 'utf8');
   const hostSrc = fs.readFileSync(path.join(ROOT, 'components', 'HookPageHost.vue'), 'utf8');
   const devShellSrc = fs.readFileSync(path.join(ROOT, 'pages', 'DevShell.vue'), 'utf8');
   const loaderSrc = fs.readFileSync(path.join(ROOT, 'hooks', 'loader.ts'), 'utf8');
 
-  // Every UiSplitButton in HooksPage / HookFailureBar / HooksMenu uses default slot text + @pick (never self-closing or @run).
-  for (const [name, src] of [['HooksPage.vue', hooksPageSrc], ['HookFailureBar.vue', failureBarSrc], ['HooksMenu.vue', hooksMenuSrc]]) {
+  // Every UiSplitButton in HooksPage / HookFailureBar uses default slot text + @pick (never self-closing or @run).
+  for (const [name, src] of [['HooksPage.vue', hooksPageSrc], ['HookFailureBar.vue', failureBarSrc]]) {
     assert.doesNotMatch(src, /<UiSplitButton[^>]*\/>/, `${ name } must not use self-closing <UiSplitButton />`);
     assert.doesNotMatch(src, /<UiSplitButton[^>]*@run=/, `${ name } must use @pick, not @run on UiSplitButton`);
   }
 
-  assert.match(hooksPageSrc, /<UiSplitButton[\s\S]*?@pick="onPageAction"[\s\S]*?>\s*New hook\s*<\/UiSplitButton>/);
-  assert.match(hooksPageSrc, /<UiSplitButton[\s\S]*?@pick="\(id\) => onRowAction\(hook, id\)"[\s\S]*?>\s*Edit\s*<\/UiSplitButton>/);
+  assert.match(hooksPageSrc, /<UiSplitButton[\s\S]*?@pick="onPageAction"[\s\S]*?>\s*Ask an agent\s*<\/UiSplitButton>/);
+  assert.match(hooksPageSrc, /<UiSplitButton[\s\S]*?@pick="\(id\) => onRowAction\(hook, id\)"[\s\S]*?>\s*Edit with an agent\s*<\/UiSplitButton>/);
   assert.match(failureBarSrc, /<UiSplitButton[\s\S]*?@pick="onPick"[\s\S]*?>\s*\{\{ view\.faceLabel \|\| 'Edit' \}\}\s*<\/UiSplitButton>/);
 
   // UiListRow in HooksPage uses named #title, #meta, and #actions slots (no dropped default slot).

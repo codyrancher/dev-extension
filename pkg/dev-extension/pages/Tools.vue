@@ -16,7 +16,8 @@ import { inject } from 'vue';
 import {
   TOOLS, TOOL_ORDER, WORKSPACE_TOOL, toolHref, toolLogsHref, renewTool, isUserToolKind,
 } from '../tools';
-import { DEV_PRODUCT, BLANK_CLUSTER, HOOK_EDIT_ROUTE } from '../config/constants';
+import { promptAgentWith } from '../overlay';
+import { hookPromptHelp } from '../hooks/prompt-help.mjs';
 import { DEV_SOURCES, restSources } from '../ioc';
 import { toolLimit, leaseLeft } from '../tool-limits.mjs';
 import { ago } from '../workspace-rail';
@@ -816,10 +817,9 @@ export default {
         return;
       }
       if (actionId === 'edit') {
-        this.$router?.push?.({
-          name:   HOOK_EDIT_ROUTE,
-          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id: hook.id },
-        });
+        const spec = hookPromptHelp({ kind: 'tool', mode: 'edit', hookId: hook.id });
+
+        await promptAgentWith(spec.prompt, `hooks-edit-${ hook.id }`, 'Prompting an agent starts your coding agent.').catch(() => undefined);
 
         return;
       }

@@ -49,7 +49,7 @@ const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 // ── LH3.2: /hooks manager, HookNewModal, HookVersionsModal, Delete dialogs, P-7 ─────────────────
 
-test('LH3.2: HooksPage renders Navigation, Pages, Shared code sections, empty tiles, P-7 notice, and zero Phase 5 tool copy', () => {
+test('LH3.2: HooksPage renders Navigation, Pages, Tools, Shared code sections, example prompts, P-7 notice, and zero Cancel', () => {
   const src = read('pages/HooksPage.vue');
   const tpl = src.slice(src.indexOf('<template>'));
 
@@ -58,17 +58,17 @@ test('LH3.2: HooksPage renders Navigation, Pages, Shared code sections, empty ti
   assert.match(tpl, /title="Pages"/);
   assert.match(tpl, /title="Tools"/);
   assert.match(tpl, /title="Shared code"/);
+  assert.match(tpl, /title="Example prompts"/);
 
-  // Empty state with 3 interactive UiFeature tiles (no Tools tile)
+  // Empty state with interactive UiFeature tiles backed by HOOK_EXAMPLE_PROMPTS
   assert.match(tpl, /title="No hooks yet"/);
-  assert.match(tpl, /title="Your own My Work"/);
-  assert.match(tpl, /title="A page of your own"/);
-  assert.match(tpl, /title="Your bar and menu"/);
+  assert.match(tpl, /v-for="example in examplePrompts"/);
+  assert.match(tpl, /@select="runExamplePrompt\(example\)"/);
 
   // UiSplitButton default slot + @pick, UiListRow named slots
   assert.doesNotMatch(src, /<UiSplitButton[^>]*\/>/);
-  assert.match(src, /<UiSplitButton[\s\S]*?@pick="onPageAction"[\s\S]*?>\s*New hook\s*<\/UiSplitButton>/);
-  assert.match(src, /<UiSplitButton[\s\S]*?@pick="\(id\) => onRowAction\(hook, id\)"[\s\S]*?>\s*Edit\s*<\/UiSplitButton>/);
+  assert.match(src, /<UiSplitButton[\s\S]*?@pick="onPageAction"[\s\S]*?>\s*Ask an agent\s*<\/UiSplitButton>/);
+  assert.match(src, /<UiSplitButton[\s\S]*?@pick="\(id\) => onRowAction\(hook, id\)"[\s\S]*?>\s*Edit with an agent\s*<\/UiSplitButton>/);
   assert.match(tpl, /<template #title>/);
   assert.match(tpl, /<template #meta>/);
   assert.match(tpl, /<template #actions>/);
@@ -103,18 +103,7 @@ test('LH3.2: detectStockCollision (P-7) flags originally-new page hooks that now
   );
 });
 
-test('LH3.2: HookNewModal has zero Cancel button (N4), and W-10 templates distinguish parts vs unstable stock copy', () => {
-  const src = read('components/hooks/HookNewModal.vue');
-  const tpl = src.slice(src.indexOf('<template>'));
-
-  assert.doesNotMatch(src, /<style\b/i);
-  assert.doesNotMatch(tpl, />\s*Cancel\s*</, 'zero Cancel button per N4');
-  assert.match(src, /Hooks and Setup are always Workbench\\'s own, so they cannot be replaced\./);
-  assert.match(src, /A new page from Workbench\\'s parts \(keeps working across releases\)/);
-  assert.match(src, /Open in the editor/);
-  assert.match(src, /Ask your agent/);
-  assert.match(tpl, /label="Add it to the bar as"/);
-
+test('LH3.2: W-10 starter templates distinguish parts vs unstable stock copy', () => {
   // W-10 starter templates
   const partsTpl = hookStarterTemplate({ kind: 'page', id: 'my-work', title: 'My Work', path: 'my-work', replaces: true, startFrom: 'parts' });
 
@@ -134,7 +123,7 @@ test('LH3.2: HookVersionsModal shows savedBy, inline diff, Restore action, and z
   assert.doesNotMatch(tpl, />\s*Cancel\s*</, 'zero Cancel button per N4');
   assert.match(tpl, /The last ten saved versions of this hook\./);
   assert.match(tpl, /Make version \{\{ selectedRecord\.version \}\} current/);
-  assert.match(src, /Open version \$\{ n \} in the editor/);
+  assert.match(tpl, /Edit with an agent/);
   assert.match(src, /restoreSingleHookVersion/);
 
   assert.equal(formatHookSavedBy('editor'), 'You');
@@ -171,48 +160,16 @@ test('LH3.2: hookDeleteCopy produces exact kind-specific confirmation copy', () 
   assert.equal(modInUse.confirmLabel, 'Delete anyway');
 });
 
-// ── LH3.3: Lazy /hooks/:id route chunk & HookEditPage ───────────────────────────────────────────
+// ── LH3.3: R-1 zero editor imports in HooksPage or DevShell ─────────────────────────────────────
 
-test('LH3.3 (R-1): /hooks/:id is lazily chunked as hooks-editor before :hookPath(.*)* catch-all', () => {
+test('LH3.3 (R-1): HooksPage and DevShell never import UiCodeEditor or browser hook editor', () => {
   const routingSrc = read('routing/index.ts');
   const hooksPageSrc = read('pages/HooksPage.vue');
   const devShellSrc = read('pages/DevShell.vue');
 
-  assert.match(
-    routingSrc,
-    /import\(\s*\/\* webpackChunkName: "hooks-editor" \*\/\s*'\.\.\/pages\/HookEditPage\.vue'\s*\)/,
-    'HookEditPage must be dynamically imported in hooks-editor chunk',
-  );
-  const childrenBlock = routingSrc.slice(routingSrc.indexOf('children:'));
-  const editIdx = childrenBlock.indexOf('hookEditRoute,');
-  const catchAllIdx = childrenBlock.indexOf('HOOK_CATCHALL_ROUTE,');
-
-  assert.ok(editIdx > 0 && catchAllIdx > editIdx, '/hooks/:id must be registered before :hookPath(.*)*');
-
-  // R-1: zero static import of UiCodeEditor or hooks/preview in HooksPage or DevShell
-  assert.doesNotMatch(hooksPageSrc, /UiCodeEditor|hooks\/preview/);
-  assert.doesNotMatch(devShellSrc, /UiCodeEditor|hooks\/preview/);
-});
-
-test('LH3.3 (W-8): HookEditPage uses UiCodeEditor, 500 ms debounced preview, savedBy editor, and zero Cancel buttons', () => {
-  const src = read('pages/HookEditPage.vue');
-  const tpl = src.slice(src.indexOf('<template>'));
-
-  assert.doesNotMatch(src, /<style\b/i);
-  assert.doesNotMatch(tpl, />\s*Cancel\s*</, 'zero Cancel button per N4');
-  assert.match(src, /const PREVIEW_DEBOUNCE_MS = 500;/);
-  assert.match(src, /compileHookPreview\(/);
-  assert.match(src, /savedBy:\s*'editor'/);
-  assert.match(tpl, /<UiCodeEditor/);
-  assert.match(tpl, /<HookNavEditor/);
-  assert.match(src, /Not saved\. Presses here are real\./);
-  assert.match(tpl, /Leave without saving\?/);
-  assert.match(tpl, /Your agent saved version/);
-
-  // preview.ts must never import putMyHook or mutate active registries
-  const previewSrc = read('hooks/preview.ts');
-
-  assert.doesNotMatch(previewSrc, /\b(?:putMyHook|registerHookPage|registerNavHook|reportMyHookStatus)\s*\(/);
+  assert.doesNotMatch(routingSrc, /HookEditPage|HOOK_EDIT_ROUTE/);
+  assert.doesNotMatch(hooksPageSrc, /UiCodeEditor|hooks\/preview|HookEditPage/);
+  assert.doesNotMatch(devShellSrc, /UiCodeEditor|hooks\/preview|HookEditPage/);
 });
 
 // ── LH3.4: nav YAML list editor & runtime execution (N-7) ───────────────────────────────────────
@@ -284,38 +241,26 @@ test('LH3.4 (N-7): nav-yaml parses, serializes, appends unmentioned stock entrie
   assert.equal(barOut[0].id, 'settings');
   assert.ok(barOut.some((e) => e.id === 'reports' && e.to === 'reports'));
 
-  const menuOut = resolveWorkbenchMenu({ admin: true, hooksShown: true, whatsNewShown: true, labShown: false, loginName: 'demo' }, navRes.transform.menu);
+  const menuOut = resolveWorkbenchMenu({ admin: true, whatsNewShown: true, labShown: false, loginName: 'demo' }, navRes.transform.menu);
 
   assert.equal(menuOut.some((e) => e.id === 'whats-new'), false);
-  assert.ok(menuOut.some((e) => e.id === 'hooks'));
+  assert.equal(menuOut.some((e) => e.id === 'hooks'), false);
   assert.ok(menuOut.some((e) => e.id === 'live'));
   assert.ok(menuOut.some((e) => e.id === 'back-to-rancher'));
 
   // Code-to-list conversion
-  const stockMenu = buildStockMenuEntries({ admin: true, hooksShown: true, whatsNewShown: true, labShown: false, loginName: 'demo' });
+  const stockMenu = buildStockMenuEntries({ admin: true, whatsNewShown: true, labShown: false, loginName: 'demo' });
   const model = buildNavListFromRendered(stockBar, renderedBar, stockMenu, menuOut);
 
   assert.ok(model.bar.some((e) => e.id === 'releases' && e.hidden === true));
   assert.ok(model.bar.some((e) => e.id === 'reports' && e.to === 'reports'));
   assert.ok(model.menu.some((e) => e.id === 'whats-new' && e.hidden === true));
   assert.equal(model.menu.some((e) => KEPT_MENU_IDS.includes(e.id) && e.hidden), false);
-
-  // Check HookNavEditor & HookNavAddModal UI hygiene & zero Cancel
-  const navEdSrc = read('components/hooks/HookNavEditor.vue');
-  const navAddSrc = read('components/hooks/HookNavAddModal.vue');
-
-  assert.doesNotMatch(navEdSrc, /<style\b/i);
-  assert.doesNotMatch(navAddSrc, /<style\b/i);
-  assert.doesNotMatch(navEdSrc.slice(navEdSrc.indexOf('<template>')), />\s*Cancel\s*</);
-  assert.doesNotMatch(navAddSrc.slice(navAddSrc.indexOf('<template>')), />\s*Cancel\s*</);
-  assert.match(navEdSrc, /reorderable/);
-  assert.match(navEdSrc, /Edit as a list instead/);
-  assert.match(navEdSrc, /Always in the menu, so you can always get back/);
 });
 
-// ── LH3.5: "Edit" primary face, U-5 Inbox notices, and 3 Phase 2 polish items ───────────────────
+// ── LH3.5: HookFailureBar agent prompt, U-5 Inbox notices, and polish items ─────────────────────
 
-test('LH3.5: HookFailureBar primary face is "Edit" (with "Fix with your agent" for U-5) and HooksMenu routes H2/H4 to /hooks/:id', () => {
+test('LH3.5: HookFailureBar opens global agent prompt via promptAgentWith', () => {
   const pageHook = { id: 'my-work', kind: 'page', title: 'My Work', path: 'my-work', version: 4, enabled: true, replaces: true };
 
   // Normal failure -> primary face "Edit", caret includes "Edit with your agent"
@@ -335,12 +280,9 @@ test('LH3.5: HookFailureBar primary face is "Edit" (with "Fix with your agent" f
   assert.equal(u5.options[1].label, 'Edit');
 
   const barSrc = read('components/HookFailureBar.vue');
-  const menuSrc = read('components/HooksMenu.vue');
 
-  assert.match(barSrc, /HOOK_EDIT_ROUTE/);
+  assert.match(barSrc, /promptAgentWith/);
   assert.match(barSrc, /view\.faceLabel \|\| 'Edit'/);
-  assert.match(menuSrc, /HOOK_EDIT_ROUTE/);
-  assert.doesNotMatch(menuSrc, /openHooksWorkspaceFor/);
 });
 
 test('LH3.5 (U-5): hookUpgradeInboxItems builds single (1-2) and grouped (>=3) Needs you items wired in InboxPanel', () => {
@@ -388,18 +330,14 @@ test('LH3.5 (U-5): hookUpgradeInboxItems builds single (1-2) and grouped (>=3) N
   assert.equal(INBOX_GROUPS.indexOf('needs'), 1);
 });
 
-test('LH3.5 (3 Phase 2 polish items): compactNarrow in DevShell (zero styles), icon-tone="error" in HooksMenu, document.title in DevShell', () => {
+test('LH3.5 (Phase 2 polish items): compactNarrow in DevShell (zero styles) and document.title in DevShell', () => {
   const devShellSrc = read('pages/DevShell.vue');
-  const hooksMenuSrc = read('components/HooksMenu.vue');
   const hostSrc = read('components/HookPageHost.vue');
 
   // Polish #1 (Guardrail #1): DevShell passes :compact-narrow to AppShell and UiBrandButton, zero <style>
   assert.doesNotMatch(devShellSrc, /<style\b/i, 'DevShell must have zero <style> blocks (Guardrail #1)');
   assert.match(devShellSrc, /<AppShell[\s\S]*?:compact-narrow="/);
   assert.match(devShellSrc, /<UiBrandButton[\s\S]*?:compact-narrow="/);
-
-  // Polish #2: H4 failing UiMenuItem passes icon-tone="error"
-  assert.match(hooksMenuSrc, /v-for="row in view\.failing"[\s\S]*?icon-tone="error"/);
 
   // Polish #3 (P-10): DevShell owns document.title (`${title} · Workbench`), guards unmounted ticks,
   // never snapshots another hook title as previousTitle, and restores only if still applied;

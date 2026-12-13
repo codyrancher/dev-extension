@@ -9,6 +9,7 @@ import { getChatHookTemplate } from './chat-templates.mjs';
 export const CHAT_HOOK_SIGIL_RE = /^[a-z][a-z0-9-]{0,31}$/;
 export const CHAT_HOOK_CONTEXT_MAX_BYTES = 4096;
 export const CHAT_HOOK_CONTEXT_BUDGET_BYTES = 16 * 1024;
+export const HOOK_SKILL_MAX_BYTES = 16 * 1024;
 
 /** Measure exact UTF-8 byte length of a string in both browser and Node runtimes. */
 export function utf8ByteLength(text) {
@@ -102,40 +103,74 @@ export function groupHooksBySection(hooks) {
   return grouped;
 }
 
+/** Return concise agent-sharing metadata tags for any hook kind (`HooksPage.vue`). */
+export function hookAgentMetaParts(hook) {
+  if (!hook || typeof hook !== 'object') {
+    return [];
+  }
+  const hasContext = Boolean(String(hook.context || '').trim());
+  const hasSkill = Boolean(String(hook.skill || '').trim());
+
+  if (hook.kind !== 'chat' && !hasContext && !hasSkill) {
+    return [];
+  }
+  const parts = [chatHookInjectLabel(hook.injectContext)];
+
+  if (hasSkill) {
+    parts.push('Skill');
+  }
+
+  return parts;
+}
+
 /**
- * Compute per-hook (4 KiB) and combined (16 KiB) agent-instruction budget readouts
- * for `HookEditPage.vue` (`design.md` §3.2).
+ * Compute per-hook (4 KiB), optional skill (16 KiB), and combined (16 KiB) agent-instruction
+ * budget readouts for `HookEditPage.vue` / `HookAgentInstructions.vue`.
  */
 export function chatContextBudgetStatus({
   context = '',
+  skill = '',
   totalBytes = 0,
   budgetBytes = CHAT_HOOK_CONTEXT_BUDGET_BYTES,
   maxHookBytes = CHAT_HOOK_CONTEXT_MAX_BYTES,
+  maxSkillBytes = HOOK_SKILL_MAX_BYTES,
 } = {}) {
   const hookBytes = utf8ByteLength(context);
+  const skillBytes = utf8ByteLength(skill);
   const total = Math.max(0, Number(totalBytes) || 0);
   const budget = Math.max(1, Number(budgetBytes) || CHAT_HOOK_CONTEXT_BUDGET_BYTES);
   const maxHook = Math.max(1, Number(maxHookBytes) || CHAT_HOOK_CONTEXT_MAX_BYTES);
+  const maxSkill = Math.max(1, Number(maxSkillBytes) || HOOK_SKILL_MAX_BYTES);
   const overHookLimit = hookBytes > maxHook;
+  const overSkillLimit = skillBytes > maxSkill;
   const overTotalBudget = total > budget;
   const maxHookKiB = formatContextKiB(maxHook);
+  const maxSkillKiB = formatContextKiB(maxSkill);
   const budgetKiB = formatContextKiB(budget);
   const hookKiB = formatContextKiB(hookBytes);
+  const skillKiB = formatContextKiB(skillBytes);
   const totalKiB = formatContextKiB(total);
 
   return {
     hookBytes,
-    maxHookBytes: maxHook,
+    maxHookBytes:     maxHook,
     overHookLimit,
-    totalBytes:   total,
-    budgetBytes:  budget,
+    skillBytes,
+    maxSkillBytes:    maxSkill,
+    overSkillLimit,
+    totalBytes:       total,
+    budgetBytes:      budget,
     overTotalBudget,
-    summaryText:  `${ hookKiB } KiB / ${ maxHookKiB } KiB · All blocks: ${ totalKiB } / ${ budgetKiB } KiB`,
-    hookErrorText: overHookLimit
-      ? `Over the ${ maxHookKiB } KiB limit for one block. Trim these instructions to save.`
+    summaryText:      `${ hookKiB } KiB / ${ maxHookKiB } KiB · All hooks: ${ totalKiB } / ${ budgetKiB } KiB`,
+    hookErrorText:    overHookLimit
+      ? `Over the ${ maxHookKiB } KiB limit for one hook. Trim these instructions to save.`
       : '',
-    totalWarnText: overTotalBudget
-      ? `All active chat blocks together use ${ totalKiB } KiB of the ${ budgetKiB } KiB limit. Agents will see a short list until you trim them.`
+    totalWarnText:    overTotalBudget
+      ? `All active hooks together use ${ totalKiB } KiB of the ${ budgetKiB } KiB limit. Agents will see a short list until you trim them.`
+      : '',
+    skillSummaryText: `${ skillKiB } KiB / ${ maxSkillKiB } KiB`,
+    skillErrorText:   overSkillLimit
+      ? `Over the ${ maxSkillKiB } KiB limit for one skill. Trim these instructions to save.`
       : '',
   };
 }
@@ -157,7 +192,7 @@ export function chatContextBudgetNotice(ctx) {
 
   return {
     warn: true,
-    text: 'Your active chat blocks use more than 16 KiB of agent instructions. Agents only see a short list until you trim them or turn off automatic sharing on some blocks.',
+    text: 'Your active hooks use more than 16 KiB of agent instructions. Agents only see a short list until you trim them or turn off automatic sharing on some hooks.',
   };
 }
 
@@ -172,6 +207,7 @@ export function chatHookStarter(templateId = 'basic-card') {
     title:       tpl.defaultTitle,
     description: tpl.defaultDescription,
     context:     tpl.defaultContext,
+    skill:       tpl.defaultSkill || '',
     sampleArgs:  tpl.sampleArgs,
   };
 }

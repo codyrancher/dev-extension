@@ -273,22 +273,7 @@ test('P2-A: ui-state helpers support chat section grouping, budget readouts, sta
   assert.equal(del.confirmLabel, 'Delete');
 });
 
-test('P2-A: preview.ts wires compileHookChat and createPreviewConversation safely', async () => {
-  const previewSrc = readPkg('hooks/preview.ts');
-
-  for (const token of [
-    'compileHookChat',
-    'createPreviewConversation',
-    "draft.kind === 'chat'",
-    'previewConversation',
-    'sampleArgs',
-    'onPreviewAction',
-    'onPreviewModal',
-    'preview-${ draft.id }',
-  ]) {
-    assert.ok(previewSrc.includes(token), `hooks/preview.ts includes ${ token }`);
-  }
-
+test('P2-A: createPreviewConversation helpers work without DOM', async () => {
   // Test preview-safe conversation methods directly
   const events = [];
   const conv = createPreviewConversation({

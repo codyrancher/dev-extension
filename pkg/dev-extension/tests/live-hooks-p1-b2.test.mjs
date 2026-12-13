@@ -41,11 +41,10 @@ test('N-5: STOCK_BAR_IDS, STOCK_MENU_IDS, and KEPT_MENU_IDS match spec.md §5.2 
     'tour',
     'interrupt-duty',
     'live',
-    'hooks',
     'login',
     'back-to-rancher',
   ]);
-  assert.deepEqual(KEPT_MENU_IDS, ['hooks', 'live', 'back-to-rancher']);
+  assert.deepEqual(KEPT_MENU_IDS, ['live', 'back-to-rancher']);
   assert.ok(Object.isFrozen(STOCK_BAR_IDS));
   assert.ok(Object.isFrozen(STOCK_MENU_IDS));
   assert.ok(Object.isFrozen(KEPT_MENU_IDS));
@@ -91,12 +90,10 @@ test('buildStockMenuEntries emits exact STOCK_MENU_IDS order, keeps "Live dev" u
   assert.deepEqual(all.map((e) => e.id), [...STOCK_MENU_IDS]);
 
   const liveEntry = all.find((e) => e.id === 'live');
-  const hooksEntry = all.find((e) => e.id === 'hooks');
 
-  assert.equal(liveEntry.label, 'Live extension', 'Live extension label');
+  assert.equal(liveEntry.label, 'Live', 'Live toggle label');
   assert.equal(liveEntry.kept, true);
-  assert.equal(hooksEntry.present, false, 'hooks menu section is reserved, not rendered in Phase 1');
-  assert.equal(hooksEntry.visible, false);
+  assert.equal(all.some((e) => e.id === 'hooks'), false, 'hooks removed from Workbench dropdown');
 
   // Admin with all optional entries active
   const adminVisible = resolveWorkbenchMenu({ admin: true, whatsNewShown: true, labShown: true, loginName: 'demo-user' });
@@ -145,7 +142,7 @@ test('registerNavHook extension point: zero-hook parity, transform, kept-entry &
     const back = hookedMenu.find((e) => e.id === 'back-to-rancher');
 
     assert.ok(live, 'kept entry live cannot be removed');
-    assert.equal(live.label, 'Live extension', 'kept entry live cannot be renamed');
+    assert.equal(live.label, 'Live', 'kept entry live cannot be renamed');
     assert.ok(back, 'kept entry back-to-rancher cannot be removed');
     assert.equal(back.label, 'Back to Rancher', 'kept entry back-to-rancher cannot be renamed');
   } finally {

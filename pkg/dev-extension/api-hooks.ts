@@ -37,6 +37,7 @@ export interface PutMyHookPayload extends Record<string, unknown> {
   sigil?:         string;
   description?:   string;
   context?:       string;
+  skill?:         string;
   injectContext?: 'auto' | 'manual';
   source?:        string;
   enabled?:       boolean;

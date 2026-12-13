@@ -3,6 +3,74 @@
 
 export const HOOK_PROMPT_KINDS = Object.freeze(['hook', 'nav', 'page', 'chat', 'tool', 'module']);
 
+/**
+ * Clickable example prompts shown on `/hooks` (`HooksPage.vue`).
+ * Each opens the global conversation via `promptAgentWith(prompt, tag, ...)`.
+ */
+export const HOOK_EXAMPLE_PROMPTS = Object.freeze([
+  Object.freeze({
+    id:      'mock-review',
+    kind:    'chat',
+    icon:    'icon-comment',
+    hue:     'teal',
+    title:   'Mock review & annotate',
+    summary: 'Review UI mock images in chat, draw notes on a canvas, and send annotated PNGs back.',
+    prompt:  'Create a mock-review chat block hook with its starter skill so I can review mock images in chat, draw annotations on them, and send feedback back to my agent.',
+    tag:     'hooks-mock-review',
+  }),
+  Object.freeze({
+    id:      'page',
+    kind:    'page',
+    icon:    'icon-code',
+    hue:     'blue',
+    title:   'A page of your own',
+    summary: 'Replace My Work or add a new page at an address you choose, with an entry in your bar.',
+    prompt:  'Create a page hook at /standup showing my open pull requests and recent workspaces, and add it to my bar.',
+    tag:     'hooks-page',
+  }),
+  Object.freeze({
+    id:      'nav',
+    kind:    'nav',
+    icon:    'icon-menu',
+    hue:     'violet',
+    title:   'Your bar and menu',
+    summary: 'Rename, hide, reorder, or add entries in your top bar and Workbench menu.',
+    prompt:  'Update my navigation hook to put Tools first in the bar and add a quick link to my custom pages.',
+    tag:     'hooks-nav',
+  }),
+  Object.freeze({
+    id:      'chat',
+    kind:    'chat',
+    icon:    'icon-list-flat',
+    hue:     'green',
+    title:   'A chat block',
+    summary: 'Turn a structured workbench:<name> block from your agent into interactive UI in chat.',
+    prompt:  'Create a chat block hook called diff-summary that renders a card of changed files with an Approve button, plus an agent prompt and skill.',
+    tag:     'hooks-chat',
+  }),
+  Object.freeze({
+    id:                  'tool',
+    kind:                'tool',
+    icon:                'icon-extension',
+    hue:                 'orange',
+    title:               'A tool',
+    summary:             'A container your agents can start for one of your workspaces.',
+    prompt:              'Create a tool hook called docs using docker.io/library/nginx:alpine on port 80 that serves workspace files, with agent instructions.',
+    tag:                 'hooks-tool',
+    requiresToolsAccess: true,
+  }),
+  Object.freeze({
+    id:      'module',
+    kind:    'module',
+    icon:    'icon-file',
+    hue:     'slate',
+    title:   'Shared code',
+    summary: 'Share helper functions and components across your other hooks.',
+    prompt:  'Create a shared code hook called formatters that formats dates and badge labels for my pages.',
+    tag:     'hooks-module',
+  }),
+]);
+
 const CREATE_SPECS = Object.freeze({
   hook: Object.freeze({
     what:   'hook',

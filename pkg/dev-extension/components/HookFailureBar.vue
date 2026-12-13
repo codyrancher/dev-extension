@@ -1,10 +1,9 @@
 <script>
-// Page failure StatusBar shown above a failing or errored page hook (`reviews/phase3-plan-design.md` §3).
-// Primary face is "Edit" (navigating to `/hooks/<id>`), with "Edit with your agent" in the caret;
-// keeps "Fix with your agent" primary for U-5 upgrade-broken hooks. Uses StatusBar stackNarrow.
-import { DEV_PRODUCT, BLANK_CLUSTER, HOOK_EDIT_ROUTE } from '../config/constants';
+// Page failure StatusBar shown above a failing or errored page hook.
+// Primary action opens the global conversation with a pre-filled fix/edit prompt via promptAgentWith.
+import { promptAgentWith } from '../overlay';
+import { hookPromptHelp } from '../hooks/prompt-help.mjs';
 import {
-  openHooksWorkspaceFor,
   restoreSingleHookVersion,
   setOriginalPageShown,
   toggleSingleHook,
@@ -65,16 +64,18 @@ export default {
       if (!this.hook || this.busy) {
         return;
       }
-      if (id === 'edit') {
-        this.$router?.push?.({
-          name:   HOOK_EDIT_ROUTE,
-          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id: this.hook.id },
+      if (id === 'edit' || id === 'edit-agent') {
+        const spec = hookPromptHelp({
+          kind:   this.hook.kind || 'page',
+          mode:   'edit',
+          hookId: this.hook.id,
         });
+        const errQuote = String(this.view?.quote || '').trim();
+        const prompt = errQuote
+          ? `Fix my ${ spec.what } ${ this.hook.id }. Error:\n${ errQuote }`
+          : spec.prompt;
 
-        return;
-      }
-      if (id === 'edit-agent') {
-        await openHooksWorkspaceFor(this.hook.id).catch(() => undefined);
+        await promptAgentWith(prompt, `hooks-fix-${ this.hook.id }`, 'Prompting an agent starts your coding agent.').catch(() => undefined);
 
         return;
       }

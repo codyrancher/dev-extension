@@ -411,7 +411,7 @@ test('a live tab reads "workbench" over "rancher dev · live" in its own colour,
 
   assert.match(tokens, /--dev-live: #f0abfc;/);
   assert.match(tokens, /body\.theme-light \{[\s\S]*?--dev-live: #a21caf;/);
-  assert.match(read('components/LiveMenu.vue'), /data-testid="dev-menu-live-why"/, 'the menu says why it pulses, in text');
+  assert.match(read('components/LiveMenu.vue'), /data-testid="dev-menu-live-switch"/, 'the menu exposes the compact Live toggle');
 });
 
 test('the pill is never drawn on a Dev page, from the first draw and on every route change, and is drawn elsewhere left of Rancher\'s controls', async() => {

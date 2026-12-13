@@ -50,12 +50,11 @@ import {
 } from '../inbox';
 import { hideLivePillWhileMounted } from '../live-pill';
 import {
-  duty, watchInterruptDuty, setInterruptDuty, DUTY_LOCAL_NOTE, DUTY_WHAT,
+  duty, watchInterruptDuty, setInterruptDuty, DUTY_LOCAL_NOTE,
 } from '../home/interrupt-duty';
 import { isNarrow, onNarrowChange } from '../design/narrow';
 import { CHANNEL, LIVE_NOTE_EVENT, liveNoteNow } from '../channel'; // ── theme ── the live note on "Dev Live"
 import LiveMenu from '../components/LiveMenu.vue';
-import HooksMenu from '../components/HooksMenu.vue';
 import HookFailureBar from '../components/HookFailureBar.vue';
 import WhatsNewSheet from '../components/tour/WhatsNewSheet.vue';
 import { unplayedWhatsNew, whatsNewShown, workbenchMenuLabel } from '../whats-new.mjs';
@@ -79,7 +78,7 @@ import { watch as watchApi } from '../events';
 import { VPN_PATH } from '../vpn';
 import { socketsWork, rancherOwnAddress } from '../sockets';
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, HOME_ROUTE
+  DEV_PRODUCT, BLANK_CLUSTER, HOME_ROUTE, HOOKS_ROUTE,
 } from '../config/constants';
 import { resolveWorkbenchMenu } from '../hooks/nav-surface.mjs';
 import { resolvePageOverride } from '../hooks/page-lookup.mjs';
@@ -92,7 +91,7 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, AccessGate, LiveMenu, HooksMenu, HookFailureBar, WhatsNewSheet, LiveTourRow, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, AccessGate, LiveMenu, HookFailureBar, WhatsNewSheet, LiveTourRow, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
   },
 
   data() {
@@ -136,7 +135,6 @@ export default {
       /** Interrupt duty, the person's Dev-wide state (home/interrupt-duty.ts): the menu sets it, the bar says it. */
       duty,
       dutyNote:       DUTY_LOCAL_NOTE,
-      dutyWhat:       DUTY_WHAT,
       /**
        * Whether the SUSE lab connections are shown (Settings' switch, else whether one is connected): interrupt duty
        * only brings SUSE's Jira bugs into Next up, so its switch and its pill are drawn only then (the fresh-install
@@ -335,7 +333,6 @@ export default {
 
       return resolveWorkbenchMenu({
         admin:         this.install.admin === true,
-        hooksShown:    true,
         whatsNewShown: this.whatsNewShown,
         labShown:      this.labShown,
         loginName:     this.principal?.loginName || '',
@@ -689,10 +686,10 @@ export default {
       }).catch(() => undefined);
     },
 
-    /** The bar's hooks pill: acknowledge failure pulse and open the Workbench menu at Hooks. */
+    /** The bar's hooks pill: acknowledge failure pulse and open the Hooks page. */
     openHooksMenu() {
       markHookFailuresSeen();
-      this.menu = true;
+      this.$router?.push?.({ name: HOOKS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } });
     },
 
     /** Keep `document.title` aligned with an active custom page hook (`P-10`), restoring when leaving. */
@@ -901,19 +898,9 @@ export default {
                       :label="entry.label"
                       :model-value="duty.on"
                       :busy="duty.saving"
-                      aria-describedby="dev-menu-duty-what"
                       data-testid="dev-menu-duty"
                       @update:model-value="toggleDuty"
                     />
-                    <Box gutter>
-                      <UiText
-                        id="dev-menu-duty-what"
-                        size="xs"
-                        tone="muted"
-                      >
-                        {{ dutyWhat }}
-                      </UiText>
-                    </Box>
                     <UiText
                       v-if="duty.local"
                       size="xs"
@@ -931,17 +918,7 @@ export default {
                     </UiText>
                   </template>
                   <!--
-                    Hooks, for an admin (Phase 2, reviews/phase2-plan-design.md §2): H0-H9 states. Hidden for non-admins.
-                  -->
-                  <HooksMenu
-                    v-else-if="entry.kind === 'hooks'"
-                    :admin="install.admin === true"
-                    :current-page="activePageHook.hook ? activePageHook : null"
-                    @close="menu = false"
-                  />
-                  <!--
-                    Live extension, for an admin (decision 5, F43, design §7.2): where the always-on build on lte-live stands,
-                    and switching this tab to it. Nothing to start or stop. Hidden for non-admins.
+                    Live toggle, for an admin: switches this tab between Stable and Live. Hidden for non-admins.
                   -->
                   <LiveMenu
                     v-else-if="entry.kind === 'live'"

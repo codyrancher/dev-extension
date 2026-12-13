@@ -7,16 +7,16 @@
  * streaming spinner placeholder while the fence is unclosed; isolates compile and runtime errors
  * per block with a "Show raw block" disclosure and an "Edit" split button.
  */
-import { computed, getCurrentInstance, ref, watch } from 'vue';
-import { DEV_PRODUCT, BLANK_CLUSTER, HOOK_EDIT_ROUTE } from '../../config/constants';
+import { computed, ref, watch } from 'vue';
+import { promptAgentWith } from '../../overlay';
 import { deepFreeze } from '../../hooks/api-adapter';
 import {
-  openHooksWorkspaceFor,
   resolveChatHookBySigil,
   toggleSingleHook,
 } from '../../hooks/loader';
+import { hookPromptHelp } from '../../hooks/prompt-help.mjs';
 import {
-  Box, Card, Row, Stack, UiCode, UiDisclosure, UiLink, UiQuote, UiRichText, UiSpinner, UiSplitButton, UiStatusLine, UiText,
+  Box, Card, Row, Stack, UiButton, UiCode, UiDisclosure, UiQuote, UiRichText, UiSpinner, UiSplitButton, UiStatusLine, UiText,
 } from '../../ui';
 import type { HookConversationContext } from '../../hooks/surface';
 
@@ -42,7 +42,6 @@ const props = defineProps<{
   transcript?:   boolean;
 }>();
 
-const instance = getCurrentInstance();
 const blockError = ref('');
 const rawOpen = ref(false);
 const busyAction = ref(false);
@@ -53,16 +52,10 @@ const entry = computed(() => resolved.value.entry);
 const status = computed(() => resolved.value.status);
 const hookTitle = computed(() => String(hook.value?.title || hook.value?.id || props.segment.sigil));
 
-const editRoute = computed(() => (hook.value ? {
-  name:   HOOK_EDIT_ROUTE,
-  params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id: hook.value.id },
-} : null));
-
 const compileError = computed(() => String(status.value?.error || ''));
 
 const errorActions = [
-  { id: 'edit', label: 'Edit' },
-  { id: 'edit-agent', label: 'Edit with your agent' },
+  { id: 'edit', label: 'Edit with an agent' },
   { id: 'disable', label: 'Turn off' },
 ];
 
@@ -136,22 +129,31 @@ function onBlockError(err: Error): void {
   blockError.value = err?.message || String(err);
 }
 
+async function editWithAgent(errorDetail = ''): Promise<void> {
+  if (!hook.value) {
+    return;
+  }
+  const spec = hookPromptHelp({ kind: 'chat', mode: 'edit', hookId: hook.value.id });
+  const detail = String(errorDetail || '').trim();
+  const prompt = detail
+    ? `Fix my chat block hook ${ hook.value.id }. Error:\n${ detail }`
+    : spec.prompt;
+
+  await promptAgentWith(prompt, `hooks-fix-${ hook.value.id }`, 'Prompting an agent starts your coding agent.').catch(() => undefined);
+}
+
 async function onErrorAction(actionId: string): Promise<void> {
   if (!hook.value || busyAction.value) {
     return;
   }
-  const router = instance?.proxy?.$router as { push?: (to: unknown) => void } | undefined;
-
-  if (actionId === 'edit' && editRoute.value) {
-    router?.push?.(editRoute.value);
+  if (actionId === 'edit' || actionId === 'edit-agent') {
+    await editWithAgent(blockError.value || compileError.value);
 
     return;
   }
   busyAction.value = true;
   try {
-    if (actionId === 'edit-agent') {
-      await openHooksWorkspaceFor(hook.value.id);
-    } else if (actionId === 'disable') {
+    if (actionId === 'disable') {
       await toggleSingleHook(hook.value.id, false);
     }
   } finally {
@@ -254,12 +256,16 @@ async function onErrorAction(actionId: string): Promise<void> {
         </UiCode>
       </UiDisclosure>
       <Row
-        v-if="editRoute"
+        v-if="hook"
         justify="end"
       >
-        <UiLink :to="editRoute">
-          Edit hook
-        </UiLink>
+        <UiButton
+          variant="secondary"
+          size="small"
+          @click="editWithAgent(compileError)"
+        >
+          Edit with an agent
+        </UiButton>
       </Row>
     </Stack>
   </Card>
@@ -318,10 +324,10 @@ async function onErrorAction(actionId: string): Promise<void> {
           small
           :busy="busyAction"
           :options="errorActions"
-          label="Edit"
+          label="Edit with an agent"
           @pick="onErrorAction"
         >
-          Edit
+          Edit with an agent
         </UiSplitButton>
       </Row>
     </Stack>

@@ -52,14 +52,12 @@ export const STOCK_MENU_IDS: readonly StockMenuId[] = Object.freeze([
   'tour',
   'interrupt-duty',
   'live',
-  'hooks',
   'login',
   'back-to-rancher',
 ]);
 
 /** Workbench menu entries that a `nav` hook can never hide, remove, or rename. */
 export const KEPT_MENU_IDS: readonly KeptMenuId[] = Object.freeze([
-  'hooks',
   'live',
   'back-to-rancher',
 ]);

@@ -1,22 +1,22 @@
 <script>
-// Live Hooks `/hooks` manager page (`design.md` §3, Phase 5: Navigation, Pages, Tools, Shared code).
-// Shows empty-state starter UiFeature tiles, New hook modal, Versions & diff modal, P-7 stock-page
-// collision notice, admin-off states (`D10`, `S-12`), and kind-specific Delete dialogs (zero Cancel buttons per N4).
+// Live Hooks `/hooks` manager page — agent-first with clickable example prompts that open the
+// global conversation via `promptAgentWith(...)`. Shows installed hooks across all 5 kinds
+// (Navigation, Pages, Chat blocks, Tools, Shared code), agent-sharing & Skill metadata, 16 KiB
+// budget notice, Versions modal, P-7 stock-page collision notice, admin-off states, and Delete dialogs.
 import { isAdminUser } from '@shell/store/type-map';
 import { currentUserId, getMyHooksContext, OUR_VERSION } from '../api';
-import { DEV_PRODUCT, BLANK_CLUSTER, HOOK_EDIT_ROUTE, TOOLS_ROUTE } from '../config/constants';
+import { DEV_PRODUCT, BLANK_CLUSTER, TOOLS_ROUTE } from '../config/constants';
 import { STOCK_ROUTES } from '../hooks/api-adapter';
 import {
   hooksState,
   refreshMyHooks,
-  openHooksWorkspaceFor,
   toggleHooksInTab,
   turnHooksOnForEveryone,
   toggleSingleHook,
   deleteSingleHook,
-  saveSingleHook,
 } from '../hooks/loader';
 import { detectStockCollision } from '../hooks/page-lookup.mjs';
+import { HOOK_EXAMPLE_PROMPTS, hookPromptHelp } from '../hooks/prompt-help.mjs';
 import {
   DEFAULT_TOOL_IMAGES,
   checkToolImageAllowed,
@@ -25,22 +25,21 @@ import {
 } from '../hooks/tool-yaml.mjs';
 import {
   chatContextBudgetNotice,
-  chatHookInjectLabel,
   chatHookSigilChip,
+  hookAgentMetaParts,
   hooksMenuView,
   hookDisplayTitle,
   failingHookRowLabel,
   hookDeleteCopy,
-  hookStarterTemplate,
 } from '../hooks/ui-state.mjs';
+import { promptAgentWith } from '../overlay';
 import { settingsSource } from '../settings-source';
 import { allTools } from '../tools';
-import HookNewModal from '../components/hooks/HookNewModal.vue';
 import HookPromptHelp from '../components/hooks/HookPromptHelp.vue';
 import HookVersionsModal from '../components/hooks/HookVersionsModal.vue';
 import {
-  Grid, Page, Row, Section, Stack, UiBadge, UiButton, UiDialog, UiEmptyState, UiFeature,
-  UiList, UiListRow, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
+  Grid, Page, Row, Section, Stack, UiBadge, UiButton, UiCopyText, UiDialog, UiEmptyState,
+  UiFeature, UiList, UiListRow, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
 } from '../ui';
 
 const UNSTABLE_TOOLTIP = 'It uses Workbench\'s own modules, which any release can change. If a release breaks it, the original shows and your inbox says so.';
@@ -63,9 +62,9 @@ export default {
   name: 'HooksPage',
 
   components: {
-    Grid, Page, Row, Section, Stack, UiBadge, UiButton, UiDialog, UiEmptyState, UiFeature,
-    UiList, UiListRow, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
-    HookNewModal, HookPromptHelp, HookVersionsModal,
+    Grid, Page, Row, Section, Stack, UiBadge, UiButton, UiCopyText, UiDialog, UiEmptyState,
+    UiFeature, UiList, UiListRow, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
+    HookPromptHelp, HookVersionsModal,
   },
 
   data() {
@@ -76,10 +75,7 @@ export default {
       runningTools:     [],
       hooksContext:     null,
       busyId:           '',
-      newModalOpen:     false,
-      newModalKind:     'page',
-      newModalPath:     '',
-      newModalTemplate: '',
+      promptError:      '',
       versionsHook:     null,
       confirmDelete:    null,
       deleting:         false,
@@ -111,7 +107,7 @@ export default {
         return {
           state: 'idle',
           text:  this.admin ? 'Hooks are off on this Rancher.' : 'An administrator turned hooks off on this Rancher.',
-          fix:   'You can still edit your hooks; none runs until they are back on.',
+          fix:   'None runs until they are back on.',
         };
       }
       if (this.menuView.statusLine) {
@@ -126,8 +122,7 @@ export default {
 
     pageActions() {
       const opts = [
-        { id: 'new-hook', label: 'New hook' },
-        { id: 'open-workspace', label: 'Open your hooks workspace' },
+        { id: 'ask-agent', label: 'Ask an agent' },
       ];
 
       if (this.menuView.code === 'H5' || this.menuView.code === 'H6') {
@@ -138,13 +133,6 @@ export default {
       }
 
       return opts;
-    },
-
-    emptyActions() {
-      return [
-        { id: 'new-hook', label: 'New hook' },
-        { id: 'ask-agent', label: 'Ask your agent for one' },
-      ];
     },
 
     allHooks() {
@@ -165,6 +153,10 @@ export default {
 
     canAddTools() {
       return this.toolsAccess.allowed;
+    },
+
+    examplePrompts() {
+      return HOOK_EXAMPLE_PROMPTS.filter((p) => !p.requiresToolsAccess || this.canAddTools);
     },
 
     allowedToolImages() {
@@ -212,7 +204,7 @@ export default {
   },
 
   watch: {
-    'chatHooks.length'(len) {
+    'allHooks.length'(len) {
       if (len > 0) {
         void this.refreshChatContext();
       } else {
@@ -221,7 +213,7 @@ export default {
     },
 
     'hooksState.versionBump'() {
-      if (this.chatHooks.length > 0) {
+      if (this.allHooks.length > 0) {
         void this.refreshChatContext();
       }
     },
@@ -237,7 +229,7 @@ export default {
     allTools().then((list) => {
       this.runningTools = Array.isArray(list) ? list : [];
     }).catch(() => undefined);
-    if (this.chatHooks.length > 0) {
+    if (this.allHooks.length > 0) {
       void this.refreshChatContext();
     }
   },
@@ -251,9 +243,45 @@ export default {
       }
     },
 
+    async sendAgentPrompt(prompt, tag) {
+      this.promptError = '';
+      try {
+        await promptAgentWith(prompt, tag, 'Prompting an agent starts your coding agent.');
+      } catch (e) {
+        this.promptError = e instanceof Error ? e.message : String(e);
+      }
+    },
+
+    async runExamplePrompt(example) {
+      if (!example?.prompt) {
+        return;
+      }
+      await this.sendAgentPrompt(example.prompt, example.tag || `hooks-${ example.id || 'example' }`);
+    },
+
+    async askNewHook(kind = 'hook') {
+      const spec = hookPromptHelp({ kind, mode: 'create' });
+
+      await this.sendAgentPrompt(spec.prompt, `hooks-${ spec.tag }`);
+    },
+
+    async editHookWithAgent(hook) {
+      if (!hook) {
+        return;
+      }
+      const spec = hookPromptHelp({
+        kind:   hook.kind || 'hook',
+        mode:   'edit',
+        hookId: hook.id,
+      });
+
+      await this.sendAgentPrompt(spec.prompt, `hooks-edit-${ hook.id }`);
+    },
+
     chatSigilChip(hook) {
       return chatHookSigilChip(hook?.sigil || hook?.id);
     },
+
     isHookFailing(hook) {
       const st = this.hooksState.statuses?.[hook.id];
 
@@ -295,6 +323,7 @@ export default {
 
     rowMeta(hook) {
       const v = Number(hook.version || 1);
+      const agentParts = hookAgentMetaParts(hook);
 
       if (hook.kind === 'tool') {
         const tk = String(hook.toolKind || `u-${ hook.id }`);
@@ -308,26 +337,25 @@ export default {
         if (runText) {
           parts.push(runText);
         }
-        parts.push(`v${ v }`);
+        parts.push(...agentParts, `v${ v }`);
 
         return parts.join(' · ');
       }
       if (hook.kind === 'chat') {
-        return `Chat block · ${ chatHookInjectLabel(hook.injectContext) } · v${ v }`;
+        return ['Chat block', ...agentParts, `v${ v }`].join(' · ');
       }
       if (hook.kind === 'nav') {
         const form = hook.format === 'code' ? 'as code' : 'as a list';
 
-        return `Navigation · v${ v } · ${ form }`;
+        return ['Navigation', `v${ v }`, form, ...agentParts].join(' · ');
       }
       if (hook.kind === 'module') {
-        return `Shared code · v${ v }`;
+        return ['Shared code', ...agentParts, `v${ v }`].join(' · ');
       }
       const p = hook.path ? `/${ hook.path }` : '/';
+      const base = hook.replaces ? 'Replaces the original' : 'New page';
 
-      return hook.replaces
-        ? `Replaces the original · ${ p } · v${ v }`
-        : `New page · ${ p } · v${ v }`;
+      return [base, p, ...agentParts, `v${ v }`].join(' · ');
     },
 
     rowBadge(hook) {
@@ -365,7 +393,7 @@ export default {
           state: 'idle',
           text:  `${ by } turned it off${ onDate ? ` on ${ onDate }` : '' }.`,
           quote: String(hook.adminDisabledReason || ''),
-          fix:   'Only an administrator can turn it back on. You can still edit and save it.',
+          fix:   'Only an administrator can turn it back on.',
           mono:  false,
         };
       }
@@ -421,8 +449,7 @@ export default {
 
     rowOptions(hook) {
       const opts = [
-        { id: 'edit', label: 'Edit' },
-        { id: 'edit-agent', label: 'Edit with your agent' },
+        { id: 'edit-agent', label: 'Edit with an agent' },
       ];
       const st = this.hooksState.statuses?.[hook.id];
 
@@ -440,44 +467,9 @@ export default {
       return opts;
     },
 
-    openEditor(hookId) {
-      this.$router?.push?.({
-        name:   HOOK_EDIT_ROUTE,
-        params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id: hookId },
-      });
-    },
-
-    openNewModal(kind = 'page', initialPath = '', initialTemplate = '') {
-      this.newModalKind = kind;
-      this.newModalPath = initialPath;
-      this.newModalTemplate = initialTemplate;
-      this.newModalOpen = true;
-    },
-
-    async startNavHook() {
-      const existing = this.allHooks.find((h) => h.kind === 'nav');
-
-      if (existing) {
-        this.openEditor(existing.id);
-
-        return;
-      }
-      const source = hookStarterTemplate({ kind: 'nav' });
-
-      await saveSingleHook('nav', {
-        kind:    'nav',
-        title:   'Bar and menu',
-        source,
-        savedBy: 'editor',
-      });
-      this.openEditor('nav');
-    },
-
     async onPageAction(id) {
-      if (id === 'new-hook') {
-        this.openNewModal('page', '');
-      } else if (id === 'open-workspace' || id === 'ask-agent') {
-        await openHooksWorkspaceFor('').catch(() => undefined);
+      if (id === 'ask-agent') {
+        await this.askNewHook('hook');
       } else if (id === 'turn-on-tab') {
         await toggleHooksInTab(true).catch(() => undefined);
       } else if (id === 'turn-on-all') {
@@ -486,13 +478,8 @@ export default {
     },
 
     async onRowAction(hook, id) {
-      if (id === 'edit') {
-        this.openEditor(hook.id);
-
-        return;
-      }
       if (id === 'edit-agent') {
-        await openHooksWorkspaceFor(hook.id).catch(() => undefined);
+        await this.editHookWithAgent(hook);
 
         return;
       }
@@ -529,19 +516,6 @@ export default {
       }
     },
 
-    onCreated({ id }) {
-      this.newModalOpen = false;
-      this.openEditor(id);
-    },
-
-    onOpenVersion({ hookId, version }) {
-      this.$router?.push?.({
-        name:   HOOK_EDIT_ROUTE,
-        params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id: hookId },
-        query:  version ? { version: String(version) } : undefined,
-      });
-    },
-
     async confirmRemove() {
       if (!this.confirmDelete || this.deleting) {
         return;
@@ -561,7 +535,7 @@ export default {
 <template>
   <Page
     title="Hooks"
-    lede="Change your own Workbench: replace a page, add one, change the bar and the menu, add a tool, or add a chat block. Only you see your hooks."
+    lede="Change your own Workbench with your agent: replace a page, add one, change the bar and the menu, add a tool, or add a chat block. Only you see your hooks."
     phone-actions="foot"
     width="content"
     data-testid="dev-hooks-page"
@@ -573,11 +547,11 @@ export default {
       <UiSplitButton
         variant="primary"
         :options="pageActions"
-        label="New hook"
+        label="Ask an agent"
         testid="dev-hooks-new-action"
         @pick="onPageAction"
       >
-        New hook
+        Ask an agent
       </UiSplitButton>
     </template>
 
@@ -602,6 +576,22 @@ export default {
         >
           {{ statusNotice.fix }}
         </template>
+      </UiStatusLine>
+
+      <UiStatusLine
+        v-if="chatBudgetNotice.warn"
+        state="warn"
+        data-testid="dev-hooks-chat-budget-notice"
+      >
+        {{ chatBudgetNotice.text }}
+      </UiStatusLine>
+
+      <UiStatusLine
+        v-if="promptError"
+        state="error"
+        data-testid="dev-hooks-prompt-error"
+      >
+        {{ promptError }}
       </UiStatusLine>
 
       <UiStatusLine
@@ -647,7 +637,7 @@ export default {
         <UiEmptyState
           icon="icon-code"
           title="No hooks yet"
-          description="A hook changes your own Workbench, and only yours. Start from one of these, or ask your agent."
+          description="A hook changes your own Workbench, and only yours. Pick an example prompt below to open a conversation with your agent."
         >
           <template #actions>
             <Row
@@ -655,15 +645,13 @@ export default {
               align="center"
               justify="center"
             >
-              <UiSplitButton
+              <UiButton
                 variant="primary"
-                :options="emptyActions"
-                label="New hook"
-                testid="dev-hooks-empty-action"
-                @pick="onPageAction"
+                data-testid="dev-hooks-empty-action"
+                @click="askNewHook('hook')"
               >
-                New hook
-              </UiSplitButton>
+                Ask an agent
+              </UiButton>
               <HookPromptHelp
                 kind="hook"
                 mode="create"
@@ -679,55 +667,16 @@ export default {
           data-testid="dev-hooks-empty-tiles"
         >
           <UiFeature
-            icon="icon-list-flat"
-            hue="blue"
-            title="Your own My Work"
+            v-for="example in examplePrompts"
+            :key="example.id"
+            :icon="example.icon"
+            :hue="example.hue"
+            :title="example.title"
             interactive
-            data-testid="dev-hooks-tile-my-work"
-            @select="openNewModal('page', 'my-work')"
+            :data-testid="`dev-hooks-tile-${ example.id }`"
+            @select="runExamplePrompt(example)"
           >
-            Replace My Work with a page you write, using the same widgets.
-          </UiFeature>
-          <UiFeature
-            icon="icon-code"
-            hue="green"
-            title="A page of your own"
-            interactive
-            data-testid="dev-hooks-tile-new-page"
-            @select="openNewModal('page', '')"
-          >
-            Add a page at an address you choose, with a place in the bar.
-          </UiFeature>
-          <UiFeature
-            icon="icon-menu"
-            hue="violet"
-            title="Your bar and menu"
-            interactive
-            data-testid="dev-hooks-tile-nav"
-            @select="startNavHook"
-          >
-            Rename, hide, move or add entries.
-          </UiFeature>
-          <UiFeature
-            icon="icon-comment"
-            hue="teal"
-            title="A chat block"
-            interactive
-            data-testid="dev-hooks-tile-chat"
-            @select="openNewModal('chat', '', '')"
-          >
-            Turn a structured block from your agent into interactive UI in chat.
-          </UiFeature>
-          <UiFeature
-            v-if="canAddTools"
-            icon="icon-extension"
-            hue="orange"
-            title="A tool"
-            interactive
-            data-testid="dev-hooks-tile-tool"
-            @select="openNewModal('tool', '')"
-          >
-            A container your agents can start for one of your workspaces.
+            {{ example.summary }}
           </UiFeature>
         </Grid>
       </Stack>
@@ -797,11 +746,11 @@ export default {
                   fit
                   :options="rowOptions(hook)"
                   :disabled="busyId === hook.id"
-                  label="Edit"
+                  label="Edit with an agent"
                   :testid="`dev-hooks-row-action-${ hook.id }`"
                   @pick="(id) => onRowAction(hook, id)"
                 >
-                  Edit
+                  Edit with an agent
                 </UiSplitButton>
               </template>
 
@@ -850,9 +799,9 @@ export default {
                   variant="secondary"
                   small
                   data-testid="dev-hooks-start-nav"
-                  @click="startNavHook"
+                  @click="askNewHook('nav')"
                 >
-                  Edit
+                  Ask an agent
                 </UiButton>
               </template>
             </UiListRow>
@@ -925,11 +874,11 @@ export default {
                   :pulse="Boolean(rowCollision(hook))"
                   :options="rowOptions(hook)"
                   :disabled="busyId === hook.id"
-                  label="Edit"
+                  label="Edit with an agent"
                   :testid="`dev-hooks-row-action-${ hook.id }`"
                   @pick="(id) => onRowAction(hook, id)"
                 >
-                  Edit
+                  Edit with an agent
                 </UiSplitButton>
               </template>
 
@@ -1008,14 +957,6 @@ export default {
           </template>
 
           <Stack gap="3">
-            <UiStatusLine
-              v-if="chatBudgetNotice.warn"
-              state="warn"
-              data-testid="dev-hooks-chat-budget-notice"
-            >
-              {{ chatBudgetNotice.text }}
-            </UiStatusLine>
-
             <UiList v-if="chatHooks.length > 0">
               <UiListRow
                 v-for="hook in chatHooks"
@@ -1081,11 +1022,11 @@ export default {
                     fit
                     :options="rowOptions(hook)"
                     :disabled="busyId === hook.id"
-                    label="Edit"
+                    label="Edit with an agent"
                     :testid="`dev-hooks-row-action-${ hook.id }`"
                     @pick="(id) => onRowAction(hook, id)"
                   >
-                    Edit
+                    Edit with an agent
                   </UiSplitButton>
                 </template>
 
@@ -1126,15 +1067,15 @@ export default {
                 size="sm"
                 tone="muted"
               >
-                No chat blocks yet. Add one to render custom cards, previews, or forms right inside a conversation.
+                No chat blocks yet. Ask an agent to create one for custom cards, mock reviews, or forms right inside a conversation.
               </UiText>
               <UiButton
                 variant="secondary"
                 small
                 data-testid="dev-hooks-new-chat"
-                @click="openNewModal('chat', '', '')"
+                @click="askNewHook('chat')"
               >
-                New chat block
+                Ask an agent
               </UiButton>
             </Row>
           </Stack>
@@ -1192,11 +1133,11 @@ export default {
                   fit
                   :options="rowOptions(hook)"
                   :disabled="busyId === hook.id"
-                  label="Edit"
+                  label="Edit with an agent"
                   :testid="`dev-hooks-row-action-${ hook.id }`"
                   @pick="(id) => onRowAction(hook, id)"
                 >
-                  Edit
+                  Edit with an agent
                 </UiSplitButton>
               </template>
 
@@ -1291,11 +1232,11 @@ export default {
                   fit
                   :options="rowOptions(hook)"
                   :disabled="busyId === hook.id"
-                  label="Edit"
+                  label="Edit with an agent"
                   :testid="`dev-hooks-row-action-${ hook.id }`"
                   @pick="(id) => onRowAction(hook, id)"
                 >
-                  Edit
+                  Edit with an agent
                 </UiSplitButton>
               </template>
 
@@ -1325,22 +1266,53 @@ export default {
           </UiList>
         </Section>
       </template>
-    </Stack>
 
-    <HookNewModal
-      v-if="newModalOpen"
-      :initial-kind="newModalKind"
-      :initial-path="newModalPath"
-      :initial-template="newModalTemplate"
-      @close="newModalOpen = false"
-      @created="onCreated"
-    />
+      <Section
+        v-if="!hooksState.loadError && !hooksState.loading"
+        title="Example prompts"
+        boxed
+        data-testid="dev-hooks-example-prompts"
+      >
+        <UiList>
+          <UiListRow
+            v-for="example in examplePrompts"
+            :key="example.id"
+            :data-testid="`dev-hooks-prompt-row-${ example.id }`"
+          >
+            <template #title>
+              <UiText weight="semibold">
+                {{ example.title }}
+              </UiText>
+            </template>
+
+            <template #meta>
+              <UiCopyText
+                :text="example.prompt"
+                mono
+                label="Copy the prompt"
+                :data-testid="`dev-hooks-prompt-copy-${ example.id }`"
+              />
+            </template>
+
+            <template #actions>
+              <UiButton
+                variant="secondary"
+                small
+                :data-testid="`dev-hooks-prompt-run-${ example.id }`"
+                @click="runExamplePrompt(example)"
+              >
+                Ask an agent
+              </UiButton>
+            </template>
+          </UiListRow>
+        </UiList>
+      </Section>
+    </Stack>
 
     <HookVersionsModal
       v-if="versionsHook"
       :hook="versionsHook"
       @close="versionsHook = null"
-      @open-version="onOpenVersion"
     />
 
     <UiDialog

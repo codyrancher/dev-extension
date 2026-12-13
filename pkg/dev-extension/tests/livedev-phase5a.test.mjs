@@ -543,7 +543,7 @@ test('the pin is read in one place, once a page load, on local, as the person th
       assert.doesNotMatch(text, /RELEASE_PIN_NAME|'dev-release'|releasePinOf\(/, `${ file } reads the pin through releasePin() alone`);
     }
   }
-  assert.deepEqual(functionsWith(/\breleasePin\(\)/, (line) => /^export function releasePin\(\)/.test(line)), ['api-bootstrap.ts:installPinned', 'components/LiveMenu.vue:handler', 'inbox.ts:follow']);
+  assert.deepEqual(functionsWith(/\breleasePin\(\)/, (line) => /^export function releasePin\(\)/.test(line)), ['api-bootstrap.ts:installPinned', 'inbox.ts:follow']);
   assert.equal(RELEASE_PIN_NAMESPACE, 'dev-system');
   assert.equal(RELEASE_PIN_NAME, 'dev-release');
   assert.equal(RELEASE_PIN_KEY, 'pin');
@@ -611,12 +611,11 @@ test('the Dev menu\'s Live section says the pin for an admin, whatever the slot 
     admin: false, tab: stable, record: { state: 'off' }, pin, release: '0.3.810',
   }).pin, '');
   assert.equal(liveMenuView({ admin: true, tab: stable, record: { state: 'off' } }).pin, '', 'no pin, nothing said');
-  // Drawn by LiveMenu.vue under the slot's line, from the one read a load, asked for an admin only.
+  // LiveMenu.vue is now a compact Live UiSwitch toggle (with error line only when Live fails).
   const vue = read('components/LiveMenu.vue');
 
-  assert.match(vue, /data-testid="dev-menu-live-pin"/);
-  assert.match(vue, /pin: this\.pin, release: OUR_VERSION,/);
-  assert.match(vue, /handler\(admin\) \{\n\s+if \(!admin \|\| this\.stopLive\) \{\n\s+return;\n\s+\}[^]*?releasePin\(\)\.then\(\(pin\) => \{\n\s+this\.pin = pin;/);
+  assert.match(vue, /data-testid="dev-menu-live-switch"/);
+  assert.match(vue, /data-testid="dev-menu-live-error"/);
 });
 
 test('__devCalls.pin() exposes the pin probe alongside the page\'s other probes', () => {
