@@ -10,7 +10,7 @@ import { reactive, ref } from 'vue';
 import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
 import { uiAggOnGroup } from './ui-aggregator-group.mjs';
 import {
-  INSTALL_TYPICAL_MS, INSTALL_DEGRADED_GRACE_MS, installPhaseNext, installStepStuck, installPersistentProblems, installHealthFinish,
+  INSTALL_TYPICAL_MS, INSTALL_DEGRADED_GRACE_MS, installPhaseNext, installStepStuck, installHealthFinish,
 } from './install-phase.mjs';
 import { previewBrowserRow, previewArrivingRow } from './install-previews.mjs';
 import { SHARED_BROWSER_USE } from './browser-session.mjs';
@@ -209,11 +209,6 @@ function arrivingRow(search: string): InstallStep | null {
  */
 export function sharedBrowserRow(): InstallStep | null {
   return (previewBrowserRow(window.location.search) as InstallStep | null) || arrivingRow(window.location.search) || installState.steps.find((s) => s.id === 'browser') || null;
-}
-
-/** Problems that are faults, not a rollout's normal words. */
-export function persistentInstallProblems(): { what: string; why: string }[] {
-  return installPersistentProblems(installState.problems).map(([what, why]: [string, string]) => ({ what, why }));
 }
 
 export function setInstallStep(id: string, status: InstallStepStatus, detail?: string, reason?: string) {

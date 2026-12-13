@@ -1219,20 +1219,6 @@ export function conclusionPrompt(key: string, rec: { action?: string; reason?: s
 }
 
 /**
- * A discussion about one bug's pending conclusion, in that bug's own workspace.
- *
- * Titled `Discuss <KEY>` because that is the shape the rail's strip filters on: a discussion
- * belongs under the thing it is about, not as another tab across the top. See railConversations.
- */
-export async function startConclusionDiscussion(
-  workspace: string, key: string, rec: { action?: string; reason?: string; comment?: string } | null, message = '',
-): Promise<ProjectConversation> {
-  const bug = key.toUpperCase();
-
-  return startDiscussion(workspace, `Discuss ${ bug }`, conclusionPrompt(bug, rec, '', true), { label: `${ bug.toLowerCase() }-conclusion` }, message);
-}
-
-/**
  * A discussion: a conversation in the workspace that knows what it is about, the pod made ready.
  *
  * `context` is what the agent is told - the comment, the lines, the routes it may use - and it is

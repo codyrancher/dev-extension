@@ -246,7 +246,7 @@ function record(kind, method, url, extra = {}) {
     road:    call.road || '',
     where:   call.where,
     via:     kind,
-    install: installState ? { admin: installState.admin, drawerOnly: installState.drawerOnly, checked: installState.checked } : null,
+    install: installState ? { admin: installState.admin, checked: installState.checked } : null,
     stack:   initiator(),
     ...extra,
   };
@@ -274,7 +274,7 @@ function subscribed(paths, via) {
     const route = String(p).split('?')[0];
 
     out.calls.push({
-      at: Date.now() - T0, kind: 'hub', method: 'GET', route, road: via, where: route, via, install: installState ? { admin: installState.admin, drawerOnly: installState.drawerOnly, checked: installState.checked } : null, stack: initiator(),
+      at: Date.now() - T0, kind: 'hub', method: 'GET', route, road: via, where: route, via, install: installState ? { admin: installState.admin, checked: installState.checked } : null, stack: initiator(),
     });
   }
 }
@@ -654,6 +654,6 @@ out.route = router.currentRoute.value.fullPath;
 out.text = String(document.body.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 600);
 out.missingGetters = [...missing];
 out.missingImports = globalThis.pageRigMissingImports || [];
-out.install = { admin: installState.admin, drawerOnly: installState.drawerOnly, checked: installState.checked, noAccess: installState.noAccess };
+out.install = { admin: installState.admin, checked: installState.checked, noAccess: installState.noAccess };
 process.stdout.write(`PAGE-RIG ${ JSON.stringify(out) }\n`);
 process.exit(0);

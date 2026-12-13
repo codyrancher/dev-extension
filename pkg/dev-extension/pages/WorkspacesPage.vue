@@ -9,8 +9,6 @@
 // stopped), when it last moved and, quietly, what it has cost. What needs you is first; then agents at work; then
 // what waits on somebody else. The stage, the tones and the rank are the nav's own (workspace-status.ts,
 // stage-derive.mjs); the layout's rules are workspace-inventory.mjs.
-//
-// The older table page (Workspaces.vue) is kept beside it, unrouted.
 import {
   Box, Page, Row, Stack, UiActionSheet, UiBanner, UiButton, UiChip, UiDialog, UiDot, UiEmptyState, UiHeading, UiInput,
   UiLink, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText,

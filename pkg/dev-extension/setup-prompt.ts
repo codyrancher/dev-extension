@@ -2,14 +2,9 @@
 // (connect.ts), so a token is asked for the same way wherever it is needed. The coding agent's sign-in is
 // no longer asked here: it is asked by the conversation that needs it, when its agent starts (decision D1),
 // and the agent itself defaults to Claude Code, changed in Settings.
-import { ask, registerAskHost, askHosted } from './connect';
+import { ask, askHosted } from './connect';
 
 export type SetupPromptStep = 'github' | 'agent';
-
-/** Kept for callers that registered a host before P3: the ask's own registration. */
-export function registerSetupPromptHost(): () => void {
-  return registerAskHost();
-}
 
 export function setupPromptHosted(): boolean {
   return askHosted();

@@ -140,10 +140,6 @@ export async function listApps(store: Store): Promise<DevApp[]> {
     .sort((a: DevApp, b: DevApp) => a.label.localeCompare(b.label));
 }
 
-export async function appById(store: Store, id: string): Promise<DevApp | null> {
-  return (await listApps(store)).find((app) => app.id === id) || null;
-}
-
 /** The Installations that are workspaces: the ones carrying this product's label. */
 export async function listWorkspaceInstances(store: Store): Promise<Json[]> {
   requireAppsPlus(store);

@@ -431,33 +431,6 @@ export async function ensureRancherHosts(store: Store, ranchers: RancherTarget[]
 }
 
 /**
- * Names for new Ranchers, handed out in order: short, pronounceable, DNS-safe, and easy to
- * tell apart in a callback list. Nobody types one; the next unused is taken.
- */
-export const CODE_NAMES = [
-  'otter', 'heron', 'lynx', 'falcon', 'marten', 'osprey', 'puffin', 'raven', 'sable', 'wren',
-  'badger', 'condor', 'egret', 'gannet', 'ibis', 'jackal', 'kestrel', 'lark', 'merlin', 'newt',
-];
-
-/** The first code name no instance has yet. */
-export async function nextRancherName(store: Store): Promise<string> {
-  const instances: Json[] = await store.dispatch('management/findAll', { type: APP_INSTANCE }).catch(() => []);
-  const taken = new Set(instances.map((i) => i.metadata?.name));
-  const free = CODE_NAMES.find((n) => !taken.has(n));
-
-  if (free) {
-    return free;
-  }
-  let n = 2;
-
-  while (taken.has(`${ CODE_NAMES[0] }-${ n }`)) {
-    n++;
-  }
-
-  return `${ CODE_NAMES[0] }-${ n }`;
-}
-
-/**
  * A new Rancher of your own: an Installation of the single-node App, which provisions its EC2
  * node through this Rancher and installs Rancher on it. The values are the App's defaults; the
  * address is `<name>.<node ip>.sslip.io` once the node is up, and listRanchers shows it.

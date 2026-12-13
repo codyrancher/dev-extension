@@ -245,11 +245,6 @@ export async function recheckBeforeConsent(): Promise<boolean> {
   return true;
 }
 
-/** Whether this page is waiting on an administrator's "Set up Dev". */
-export function awaitingConsent(): boolean {
-  return !!consent && installState.phase === 'needs-consent';
-}
-
 /**
  * The administrator's "Set up Dev" (or `use-here` for "Use what's here", R31): everything waiting in
  * whenInstallAllowed runs.

@@ -39,7 +39,6 @@ async function runLaunchDefaults(admin, serverResponses = {}) {
     `const installState = { admin: ${ JSON.stringify(admin) } };`,
     `const responses: Record<string, Json> = ${ JSON.stringify(serverResponses) };`,
     'const calls: Array<{ path: string; method: string; body?: string }> = [];',
-    'const viaMe = async (p: string, send: (path: string) => Promise<Json>) => send(`/me${ p }`);',
     'const devApi = async (p: string, opts?: { method?: string; body?: string }) => {',
     '  const method = opts?.method || "GET";',
     '  calls.push({ path: p, method, ...(opts?.body ? { body: opts.body } : {}) });',
@@ -90,12 +89,13 @@ test('Settings.vue keeps personal Agent CLI and removes global Defaults for ever
   assert.match(src, /<Divider[\s\S]*?v-if="isAdmin"[\s\S]*?label="For everyone on this Rancher"/);
 });
 
-test('launch-defaults.ts reads and writes personal /me/agent-defaults via viaMe for both admins and standard users', async() => {
+test('launch-defaults.ts reads and writes personal /me/agent-defaults directly for both admins and standard users', async() => {
   const src = read('launch-defaults.ts');
 
   assert.doesNotMatch(src, /installState\.admin/, 'must not gate personal defaults or choices on admin');
-  assert.match(src, /viaMe\('\/agent-defaults', \(path\) => devApi\(path\)\)/);
-  assert.match(src, /viaMe\('\/agent-defaults', \(path\) => devApi\(path, \{ method: 'PUT'/);
+  assert.doesNotMatch(src, /viaMe/, 'must call /me/agent-defaults directly without legacy fallback');
+  assert.match(src, /devApi\('\/me\/agent-defaults'\)/);
+  assert.match(src, /devApi\('\/me\/agent-defaults', \{ method: 'PUT'/);
 
   for (const admin of [true, false]) {
     const { mod, calls } = await runLaunchDefaults(admin, {

@@ -183,20 +183,6 @@ export function toolLogsHref(workspace: string, kind: AnyToolKind): string {
   return `${ window.location.origin }${ devApiUrl(`/tools/${ encodeURIComponent(workspace) }/${ encodeURIComponent(kind) }/logs`) }`;
 }
 
-/**
- * Release every tool a workspace holds.
- *
- * dev-api's sweep does this anyway once the Installation is gone, within the minute. This is so
- * that a delete pressed on the page takes the dev server down *now* rather than leaving it
- * compiling through the confirmation and the teardown - and so that a delete that stalls on
- * something else has still freed the expensive part.
- */
-export async function releaseTools(workspace: string): Promise<void> {
-  const tools = await workspaceTools(workspace).catch(() => [] as Tool[]);
-
-  await Promise.all(tools.filter((tool) => tool.running).map((tool) => stopTool(workspace, tool.kind).catch(() => {})));
-}
-
 /** Where a person opens it: this Rancher, then the proxy path dev-api worked out. */
 export function toolHref(tool: Tool): string {
   return tool.proxy ? `${ window.location.origin }${ tool.proxy }` : '';

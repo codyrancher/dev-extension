@@ -98,8 +98,6 @@ export const DEV_POD_NAMESPACE = SERVED_FROM.namespace;
  * there is no pod for a global terminal to run in, and `barn` above is a name, not a namespace.
  */
 export const DEV_POD_SERVED = SERVED_FROM.pod;
-/** The Deployment, the Service and the seed ConfigMap all carry this name. */
-export const DEV_POD_SERVICE = SERVED_FROM.service;
 
 // ── Apps Plus, where templates live ─────────────────────────────────────────────────────────
 //

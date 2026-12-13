@@ -600,10 +600,3 @@ export function inboxAsks(): Json[] {
 
   return src.asks;
 }
-
-/** The newest VPN and sign-in asks remembered, for DevShell's one-tab prompt of each. */
-export function inboxRemembered(): { vpn: Json; signin: Json } {
-  start();
-
-  return { vpn: src.asked.vpn || null, signin: src.asked.signin || null };
-}

@@ -4,7 +4,7 @@
 // in the others too (the `storage` event).
 import { reactive } from 'vue';
 import { readKept, writeKept } from './page-memory.mjs';
-import { answeredRead, answeredHas, answeredSet } from './answered.mjs';
+import { answeredRead, answeredSet } from './answered.mjs';
 import { currentOwner } from './api';
 
 export const answeredState = reactive<{ ready: boolean; owner: string; map: Record<string, { fp: string; at: number }> }>({
@@ -37,11 +37,6 @@ export function loadAnswered(): Promise<void> {
   }
 
   return loading;
-}
-
-/** Whether `id` was answered for `fp` (any fingerprint when undefined). */
-export function isAnswered(id: string, fp?: string): boolean {
-  return answeredHas(answeredState.map, id, fp);
 }
 
 /** Answer `id` at `fp`, in this tab and every other tab of this browser: onto what is stored, so no other tab's answer is lost. */

@@ -3,17 +3,9 @@
 // whose evidence upload met a signed-out browser, or that ran `tools github`, asks; every Dev page shows
 // the prompt (DevShell), as the VPN's login is shown.
 import { devApi } from './reviews';
-import {
-  createGithubSigninWaiter, isGithubSignedOutError, retryAfterGithubSignin
-} from './github-signin-wait.mjs';
-
-export { isGithubSignedOutError, retryAfterGithubSignin };
+import { createGithubSigninWaiter, retryAfterGithubSignin } from './github-signin-wait.mjs';
 
 const githubSigninWaiter = createGithubSigninWaiter();
-
-export function waitForGithubSignin(): Promise<boolean> {
-  return githubSigninWaiter.wait();
-}
 
 export function notifyGithubSigninDone(): void {
   githubSigninWaiter.done();

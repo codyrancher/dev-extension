@@ -12,7 +12,7 @@ import {
 } from './api';
 import { AGENT_NS } from './pod';
 import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
-import { installCreates, INSTALL_APPS, installFolders } from './install-objects.mjs';
+import { installCreates, INSTALL_APPS } from './install-objects.mjs';
 import {
   REMOVAL_ANNOTATION, FOLDERS_KEPT_ANNOTATION, removalRows, removalKeepTypes, removalTokenIsDev, removalStays, removalDoneWords,
   removalStateOf, removalCleanupScript, removalFoldersRecord,
@@ -515,6 +515,3 @@ async function resume(): Promise<void> {
 registerRemovalResume(() => {
   resume().catch(() => undefined);
 });
-
-/** The folders Dev keeps on the node, for the sheet's checkbox. */
-export const removalFolders = installFolders;

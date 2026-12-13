@@ -45,6 +45,6 @@ import { Page, Row, Stack, UiButton, UiText, UiTable } from '../ui';
 
 ```bash
 node scripts/lint-ui.mjs                          # check all migrated & new files + ui/ hygiene
-node scripts/lint-ui.mjs pkg/dev-extension/pages/Workspaces.vue
+node scripts/lint-ui.mjs pkg/dev-extension/pages/WorkspacesPage.vue
 node --test pkg/dev-extension/tests/ui-architecture.test.mjs
 ```

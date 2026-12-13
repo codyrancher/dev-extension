@@ -1585,19 +1585,6 @@ export async function workspacePod(name: string): Promise<string | null> {
 }
 
 /**
- * How many times a workspace pod's container has restarted, or null when that cannot be read.
- *
- * A restarted container keeps its pod's name and loses its root filesystem, and so whatever apt
- * installed there. The name alone would call that the same pod.
- */
-export async function workspaceContainerRestarts(namespace: string, pod: string): Promise<number | null> {
-  const found = await devFetch(`${ BASE }/v1/pods/${ namespace }/${ pod }`, { timeoutMs: 5000 }).catch(() => null);
-  const restarts = (found?.status?.containerStatuses || []).find((c: Json) => c.name === WORKSPACE_CONTAINER)?.restartCount;
-
-  return Number.isInteger(restarts) ? restarts : null;
-}
-
-/**
  * The last line the workspace's container printed, or '' if there is nothing to read.
  *
  * Asked for only while a workspace is starting, and only by the page that is showing one, since
@@ -1723,7 +1710,6 @@ export function devApiOn(cluster: string): string {
  */
 export const DEV_API = devApiOn(DEFAULT_CLUSTER);
 export const CREDENTIALS_SECRET = 'claude-credentials';
-export const CREDENTIALS_KEY = 'credentials.json';
 
 /**
  * The shared GitHub browser's CDP endpoint, in cluster.
@@ -1736,29 +1722,6 @@ export const CREDENTIALS_KEY = 'credentials.json';
  * over the same exec channel dev-shell uses, and its env gets that instead (see the env writers).
  */
 export const GITHUB_BROWSER_CDP = 'http://github-browser.dev-system.svc.cluster.local:9222';
-
-/** The CDP endpoint a DOWNSTREAM workspace uses: the agent pod's tunnel of github-browser into it. */
-export const GITHUB_BROWSER_CDP_DOWNSTREAM = 'http://127.0.0.1:9223';
-
-/**
- * The shared browser's CDP endpoint as something that can actually be connected to: by IP.
- *
- * Chromium refuses a Host header that is not localhost or an IP - its guard against DNS
- * rebinding - so `http://github-browser.dev-system.svc.cluster.local:9222` answers 500 to every
- * client, while the same request to the Service's ClusterIP answers 200. dev-api has always
- * resolved it before use (cdpBase); nothing wrote the resolved form down for the *agents*, so an
- * agent handed the service name got a 500 from every CDP call and had to discover the guard, run
- * `getent hosts` itself, and thread `CDP=http://<ip>:9222` through every command afterwards.
- *
- * The ClusterIP rather than a pod IP: it is stable for the life of the Service, and this is read
- * again on every action, so a Service that was recreated corrects itself on the next one.
- */
-export async function sharedBrowserCdp(): Promise<string> {
-  const service = await devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/v1/services/${ DEV_SYSTEM_NAMESPACE }/${ GITHUB_BROWSER_NAME }`, { timeoutMs: 5000 }).catch(() => null);
-  const ip = service?.spec?.clusterIP;
-
-  return ip && ip !== 'None' ? `http://${ ip }:9222` : GITHUB_BROWSER_CDP;
-}
 
 const GITHUB_BROWSER_NAME = 'github-browser';
 // Pinned by digest (P2's R18): two installs of one Dev version pull the same browser. It was `:latest`, which
@@ -2228,9 +2191,8 @@ export async function ensureDevRbac(): Promise<void> {
    * Since multi-user P1.8 (spec S9, S10) the account and its ClusterRole are made but bound to
    * nothing: no `dev-global-terminal` ClusterRoleBinding (namespaces made and deleted, and a shell
    * in any pod, cluster-wide) and no `creds-dev-global-terminal-<namespace>` RoleBinding to the
-   * shared Claude login. The grants migration (dev-api/migrate-p1-grants.mjs) deletes the ones an
-   * older release made, and a page that made them again would undo it on every load. The ClusterRole
-   * stays so that the migration's restore has a role to bind to again.
+   * shared Claude login. Older releases bound those roles and a page that made them again would
+   * restore cluster-wide privileges on every load.
    */
   if (!DEV_POD_SERVED) {
     return;

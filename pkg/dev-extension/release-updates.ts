@@ -32,7 +32,6 @@ import {
 } from './release-track.mjs';
 import {
   releaseUpdatesView, releaseUpdatesFromIndex, releaseUpdatesNote, releaseUpdatesFailed, releaseUpdatesListed, RELEASE_UPDATES_INDEX_MS,
-  releaseUpdatesBackWithoutFinish,
 } from './release-updates.mjs';
 import { releaseUpdatesPreviewFacts } from './release-updates-previews.mjs';
 import { releasePhase1Floor, releasePhase1Keep } from './release-floor.mjs';
@@ -303,13 +302,6 @@ export function updatesView(preview = ''): Json {
   const shown = preview ? releaseUpdatesPreviewFacts(preview, { ...base, now: updates.now }) : null;
 
   return releaseUpdatesView(shown || base);
-}
-
-/** The view Go back is offered from while Finish waits (the card, its Failed sheet): only versions that run without it. */
-export function updatesViewBeforeFinish(preview = ''): Json {
-  const base = facts();
-
-  return releaseUpdatesBackWithoutFinish(updatesView(preview), preview ? releaseUpdatesPreviewFacts(preview, { ...base, now: updates.now })?.index : base.index);
 }
 
 /**

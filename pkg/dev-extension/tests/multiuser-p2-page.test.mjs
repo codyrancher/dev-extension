@@ -218,7 +218,7 @@ test('viaMe: the person\'s copy at /me<path>, the route before phase 2 only on a
 });
 
 test('Settings\' writes: each through viaMe, a skill\'s Save and commit on the cluster\'s route, preferences by their place\'s owner', () => {
-  assert.match(read('launch-defaults.ts'), /await viaMe\('\/agent-defaults', \(path\) => devApi\(path, \{ method: 'PUT'/);
+  assert.match(read('launch-defaults.ts'), /await devApi\('\/me\/agent-defaults', \{ method: 'PUT'/);
   assert.match(read('comment-style.ts'), /viaMe\('\/comment-style'/);
   assert.match(read('actions-store.ts'), /viaMe\('\/actions'/);
   const skills = read('skills.ts');

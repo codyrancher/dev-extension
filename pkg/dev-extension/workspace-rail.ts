@@ -324,40 +324,6 @@ export function fileRows(path: string, patch: string, limit = 400): CodeRow[] {
   return rows;
 }
 
-export function hunkAround(patch: string, line: number, side = 'RIGHT'): string {
-  if (!patch || !line) {
-    return '';
-  }
-  const rows: { no: number; text: string }[] = [];
-  let oldNo = 0;
-  let newNo = 0;
-
-  for (const l of patch.split('\n')) {
-    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(l);
-
-    if (h) {
-      oldNo = Number(h[1]);
-      newNo = Number(h[2]);
-      rows.push({ no: -1, text: l });
-      continue;
-    }
-    if (l.startsWith('+')) {
-      rows.push({ no: side === 'LEFT' ? -1 : newNo, text: l });
-      newNo++;
-    } else if (l.startsWith('-')) {
-      rows.push({ no: side === 'LEFT' ? oldNo : -1, text: l });
-      oldNo++;
-    } else {
-      rows.push({ no: side === 'LEFT' ? oldNo : newNo, text: l });
-      oldNo++;
-      newNo++;
-    }
-  }
-  const at = rows.findIndex((r) => r.no === line);
-
-  return at < 0 ? '' : rows.slice(Math.max(0, at - 8), at + 6).map((r) => r.text).join('\n');
-}
-
 interface Branch {
   branch: string;
   commits: { sha: string; message: string; who: string; at: string }[];
@@ -938,52 +904,6 @@ interface Sources {
   kinds?: Record<string, string>;
   /** GitHub's reviews with their ids, read only while a drafted reply answers no thread (reviewsFor). */
   reviews?: { key: string; list: Json[] | null } | null;
-}
-
-/**
- * Who has been asked to look at it, who already has, and who to ask next.
- *
- * The state a pull request of yours gets stuck in most quietly is open, green, and nobody
- * asked - and the column showed none of it: the facts strip said "draft", and finding a
- * reviewer meant opening GitHub and picking from a list that does not know who has touched
- * these files. The candidates are whoever has commented on the diff, then on the pull request,
- * then reviewed it before - in that order, because that is how well each of them knows the change.
- *
- * Anyone already asked or already approving is left out of the suggestions rather than listed
- * twice, and the asking is a press on the row.
- */
-export function reviewersItem(d: Json): EvidenceItem {
-  const asked: string[] = (d.meta?.reviewers || []).map(String);
-  const approved: string[] = (d.meta?.approvedBy || []).map(String);
-  // The author rather than the viewer: GitHub refuses a review request to the author, and on
-  // these pull requests the author is usually the person reading this anyway.
-  const author = String(d.meta?.author || '');
-  const seen = new Set([...asked, ...approved, author].filter(Boolean));
-  const named = (rows: Json[], why: string) => (rows || [])
-    .map((row: Json) => ({ who: String(row?.author || ''), why }));
-
-  const suggested = [
-    ...named(d.reviewComments, 'already commented on the diff'),
-    ...named(d.discussion, 'already commented on it'),
-    ...named(d.reviews, 'has reviewed it before'),
-  ]
-    .filter((row) => row.who && !seen.has(row.who) && !isBot(row.who))
-    // First reason wins: the sources are in order of how well each knows the change, and one
-    // person appearing twice would read as two candidates.
-    .filter((row, n, all) => all.findIndex((other) => other.who === row.who) === n)
-    .slice(0, 5);
-
-  return {
-    kind:  'reviewers',
-    asked,
-    approved,
-    suggested,
-    // The picker leaves the author out of its list rather than offering a name GitHub refuses.
-    author,
-    draft: !!d.meta?.draft,
-    pr:    Number(d.meta?.number) || 0,
-    repo:  String(d.meta?.repo || DEFAULT_REPO),
-  };
 }
 
 /**

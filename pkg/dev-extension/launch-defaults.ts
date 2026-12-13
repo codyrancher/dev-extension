@@ -1,7 +1,6 @@
 // What a new conversation's CLI starts with, from the dashboard: Settings' defaults and what each CLI offers,
 // read from dev-api and kept; written from Settings. See launch-options.mjs.
 import { devApi } from './reviews';
-import { viaMe } from './api';
 import { readPrefs } from './prefs';
 import { launchDefaultsOf } from './launch-options.mjs';
 
@@ -18,7 +17,7 @@ const NO_CHOICES = () => ({ claude: { models: [], efforts: [], modes: [] }, agy:
  * Personal for both administrators and standard users; one that cannot be read is no defaults, asked again next time.
  */
 export function readAgentDefaults(): Promise<Json> {
-  held = held || viaMe('/agent-defaults', (path) => devApi(path)).then(launchDefaultsOf).catch(() => {
+  held = held || devApi('/me/agent-defaults').then(launchDefaultsOf).catch(() => {
     held = null;
 
     return launchDefaultsOf(null);
@@ -29,7 +28,7 @@ export function readAgentDefaults(): Promise<Json> {
 
 /** Change the person's own CLI defaults: `{ cli?, claude?, agy? }`, merged by dev-api; what is kept is answered. */
 export async function saveAgentDefaults(patch: Json): Promise<Json> {
-  const saved = launchDefaultsOf(await viaMe('/agent-defaults', (path) => devApi(path, { method: 'PUT', body: JSON.stringify(patch) })));
+  const saved = launchDefaultsOf(await devApi('/me/agent-defaults', { method: 'PUT', body: JSON.stringify(patch) }));
 
   held = Promise.resolve(saved);
 
