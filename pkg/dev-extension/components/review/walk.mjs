@@ -6,6 +6,7 @@
 // Pure, for the node tests: the view composes the cards (workspace-rail.ts `threads` and `findingsItem`), these work out
 // which need the person and what each box says, and FindingsSection draws them.
 import { isBot } from '../../stage-derive.mjs';
+import { plural } from '../../format.mjs';
 
 const ms = (iso) => Date.parse(iso || '') || 0;
 const lower = (s) => String(s || '').toLowerCase();
@@ -455,8 +456,6 @@ export function yoursBoxes(items = []) {
     };
   });
 }
-
-const plural = (n, one, many = `${ one }s`) => `${ n } ${ n === 1 ? one : many }`;
 
 /** Parts of a line as `[{ text, own }]`, neighbors that are alike joined: the strip underlines the `own` ones. */
 function joinParts(parts = []) {

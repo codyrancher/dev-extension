@@ -9,6 +9,7 @@ import { computed, onMounted, ref } from 'vue';
 import { api } from '../../strata/api';
 import type { BackupState } from '../../strata/api';
 import { strataBackupView, strataBackupPreview } from '../../strata/backup-view.mjs';
+import { agoCompact } from '../../time-format.mjs';
 import {
   Row, UiButton, UiCode, UiIcon, UiLink, UiText
 } from '../../ui';
@@ -21,24 +22,7 @@ const busy = ref(false);
 const failed = ref('');
 
 function ago(iso?: string): string {
-  const at = Date.parse(iso || '');
-
-  if (!at) {
-    return '';
-  }
-  const s = Math.max(0, Math.round((Date.now() - at) / 1000));
-
-  if (s < 60) {
-    return 'just now';
-  }
-  if (s < 3600) {
-    return `${ Math.floor(s / 60) }m ago`;
-  }
-  if (s < 86400) {
-    return `${ Math.floor(s / 3600) }h ago`;
-  }
-
-  return new Date(at).toLocaleDateString();
+  return agoCompact(iso, Date.now(), { floor: true, afterDay: (at: number) => new Date(at).toLocaleDateString() });
 }
 
 async function read() {

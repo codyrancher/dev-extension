@@ -10,6 +10,8 @@
  * tests/assistant-feed.test.mjs.
  */
 
+import { agoSpaced } from './time-format.mjs';
+
 const DAY = 86_400_000;
 const PRESSING = ['asking', 'needs'];
 
@@ -213,20 +215,5 @@ export function rowStateOf(m = {}) {
 
 /** "3 min ago", "2 h ago", "yesterday", for a message's time. */
 export function agoOf(at, now = Date.now()) {
-  const ms = now - (Date.parse(at || '') || now);
-  const min = Math.round(ms / 60_000);
-
-  if (min < 1) {
-    return 'just now';
-  }
-  if (min < 60) {
-    return `${ min } min ago`;
-  }
-  const h = Math.round(min / 60);
-
-  if (h < 24) {
-    return `${ h } h ago`;
-  }
-
-  return h < 48 ? 'yesterday' : `${ Math.round(h / 24) } days ago`;
+  return agoSpaced(at, now, { yesterday: true });
 }

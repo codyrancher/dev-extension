@@ -10,6 +10,7 @@
 // is left here is what is particular to the nav: which sections there are, what a row links to,
 // and the strip of everything that is not a workspace along the foot.
 import { everyWhileShown } from '../read-pacing.mjs';
+import { formatElapsedMinutes } from '../time-format.mjs';
 import {
   listAllWorkspaces, takeRegistrar, listClusters, readableBytes, refreshWorkspaceApis,
   runHousekeepingFallback,
@@ -66,9 +67,7 @@ function nodeIpOf(url) {
 
 /** "4m", "1h 12m": how long a new Rancher has been on its way. */
 function elapsed(ms) {
-  const minutes = Math.max(0, Math.floor(ms / 60000));
-
-  return minutes < 60 ? `${ minutes }m` : `${ Math.floor(minutes / 60) }h ${ minutes % 60 }m`;
+  return formatElapsedMinutes(ms);
 }
 
 

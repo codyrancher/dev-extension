@@ -19,6 +19,7 @@
 import {
   computed, onBeforeUnmount, onMounted, ref, watch,
 } from 'vue';
+import { useNow } from '../../now';
 import {
   Card, Row, Stack, UiButton, UiChip, UiCode, UiDisclosure, UiInput, UiLink, UiSplitButton, UiText,
 } from '../../ui';
@@ -41,19 +42,7 @@ const emit = defineEmits<{
 /** What has been typed into each row that wants words, by the row's key. */
 const words = ref<Record<string, string>>({});
 const openPreview = ref('');
-const now = ref(Date.now());
-let ticking: ReturnType<typeof setInterval> | null = null;
-
-onMounted(() => {
-  ticking = setInterval(() => {
-    now.value = Date.now();
-  }, 1000);
-});
-onBeforeUnmount(() => {
-  if (ticking) {
-    clearInterval(ticking);
-  }
-});
+const now = useNow(1000);
 // A different question starts with nothing typed for it.
 watch(() => `${ props.dialog.id || '' }:${ props.dialog.prompt }`, () => {
   words.value = {};

@@ -17,7 +17,7 @@ import { NarrowMixin } from '../../../design/narrow';
 import { requireSetup } from '../../../setup-status';
 import { workspaceRoute, runAction } from '../../../home/run-action';
 import { knownStatus } from '../../../workspace-status';
-import { ago } from '../../../chat-state.mjs';
+import { agoCompact as ago } from '../../../time-format.mjs';
 
 export default {
   name: 'HomePrListWidget',

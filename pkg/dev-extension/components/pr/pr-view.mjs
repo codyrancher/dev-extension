@@ -9,6 +9,10 @@ import { isBot } from '../../stage-derive.mjs';
 import { actionApplies, ciStateOf } from '../../action-applies.mjs';
 import { docsWorkCodeRepoOf } from '../../docs-work.mjs';
 import { replyEffect, bothEffect, postEffect } from '../../review-post.mjs';
+import { plural } from '../../format.mjs';
+import { ageShort } from '../../time-format.mjs';
+
+export { ageShort };
 
 /** The pull request's state as GitHub labels it: a draft is open, but it is the draft that matters. */
 export function prState(meta = {}) {
@@ -504,28 +508,6 @@ export function agoWords(iso, now = Date.now()) {
   return !short ? '' : short === 'now' ? 'just now' : `${ short } ago`;
 }
 
-/** "36 d", "3 h", "5 min", "now": an age at a row's right end. '' with no time. */
-export function ageShort(iso, now = Date.now()) {
-  const t = ms(iso);
-
-  if (!t) {
-    return '';
-  }
-  const s = Math.max(0, Math.round((now - t) / 1000));
-
-  if (s < 60) {
-    return 'now';
-  }
-  if (s < 3600) {
-    return `${ Math.floor(s / 60) } min`;
-  }
-  if (s < 86400) {
-    return `${ Math.floor(s / 3600) } h`;
-  }
-
-  return `${ Math.floor(s / 86400) } d`;
-}
-
 /** "@a", "@a and @b", "@a, @b and @c"; the viewer reads "you". */
 export function people(logins = [], viewer = '') {
   const named = logins.map((l) => (viewer && String(l).toLowerCase() === String(viewer).toLowerCase() ? 'you' : `@${ l }`));
@@ -536,8 +518,6 @@ export function people(logins = [], viewer = '') {
 
   return `${ named.slice(0, -1).join(', ') } and ${ named[named.length - 1] }`;
 }
-
-const plural = (n, one, many = `${ one }s`) => `${ n } ${ n === 1 ? one : many }`;
 
 /** Whether GitHub says the branch conflicts with its base. */
 function conflicted(meta = {}) {

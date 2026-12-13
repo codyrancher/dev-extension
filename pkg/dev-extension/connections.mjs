@@ -10,6 +10,7 @@ import {
   GITHUB_SCOPES, githubScopeHas, githubScopeList, githubTokenNewUrl, githubScopesWithout,
 } from './github-scopes.mjs';
 import { SHARED_BROWSER_USE } from './browser-session.mjs';
+import { agoFullUnits } from './time-format.mjs';
 
 /**
  * Each ask says two things (the person, 2026-11-30): `what` the credential is, in one plain line, and `why`, one or
@@ -862,28 +863,7 @@ export function connectionEmptyLine(field) {
 
 /** Relative under a day, a date after: "Checked 3 hours ago", "Checked Nov 26". */
 export function connectionAgo(at, now = Date.now()) {
-  const t = Date.parse(at || '');
-
-  if (!t) {
-    return '';
-  }
-  const s = Math.max(0, Math.round((now - t) / 1000));
-
-  if (s < 60) {
-    return 'just now';
-  }
-  if (s < 3600) {
-    const m = Math.round(s / 60);
-
-    return `${ m } minute${ m === 1 ? '' : 's' } ago`;
-  }
-  if (s < 86_400) {
-    const h = Math.round(s / 3600);
-
-    return `${ h } hour${ h === 1 ? '' : 's' } ago`;
-  }
-
-  return connectionDate(t, now);
+  return agoFullUnits(at, now, { afterDay: (t, ref) => connectionDate(t, ref) });
 }
 
 /** How often the saved credentials are checked again in the background (section 7): once a day. */

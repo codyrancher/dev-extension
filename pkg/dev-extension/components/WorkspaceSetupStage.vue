@@ -8,6 +8,7 @@ import {
 import { NarrowMixin } from '../design/narrow';
 import { workspaceSetups } from '../workspace-service';
 import { setupStageView } from '../setup-stage.mjs';
+import { subscribeNow } from '../now';
 
 export default {
   name: 'WorkspaceSetupStage',
@@ -44,13 +45,13 @@ export default {
 
   // The elapsed times move each second while it is being set up; nothing is read for it.
   mounted() {
-    this.tick = setInterval(() => {
-      this.now = Date.now();
-    }, 1000);
+    this.stopClock = subscribeNow(1000, (t) => {
+      this.now = t;
+    });
   },
 
   beforeUnmount() {
-    clearInterval(this.tick);
+    this.stopClock?.();
   },
 };
 </script>
@@ -122,15 +123,15 @@ export default {
     >
       <UiSplitButton
         variant="primary"
-        :options="[{ id: 'retry', label: 'Retry' }]"
+        :options="[{ id: 'retry', label: 'Try again' }]"
         value="retry"
-        label="Retry"
+        label="Try again"
         :busy="retrying"
         :block="narrow"
         testid="dev-setup-stage-retry"
         @pick="$emit('retry')"
       >
-        Retry
+        Try again
       </UiSplitButton>
     </Row>
   </Stack>

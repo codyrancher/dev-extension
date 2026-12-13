@@ -3,6 +3,8 @@
 // dev-api's setup record (dev-api/workspace-setup.mjs: `step`, `state`, `done` step -> ISO, `requestedAt`,
 // `finishedAt`, `error`). Pure, for node tests; components/WorkspaceSetupStage.vue draws it.
 
+import { formatSpacedDuration } from './time-format.mjs';
+
 /** dev-api's steps, grouped into the four a person is shown. */
 export const SETUP_STAGE_ROWS = [
   { id: 'make', steps: ['bundle', 'namespace'] },
@@ -47,9 +49,7 @@ export function setupStageEstimate(seconds) {
 
 /** "1 min 40 s", "35 s". */
 export function setupStageDuration(seconds) {
-  const s = Math.max(0, Math.round(Number(seconds) || 0));
-
-  return s < 60 ? `${ s } s` : `${ Math.floor(s / 60) } min${ s % 60 ? ` ${ s % 60 } s` : '' }`;
+  return formatSpacedDuration((Number(seconds) || 0) * 1000, { capMinutes: Infinity });
 }
 
 /** When each row ended in a finished setup, in seconds from its start, or null for a row it has no time for. */

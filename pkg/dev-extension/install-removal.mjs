@@ -5,6 +5,7 @@
 //
 // Plain JavaScript, importing only plain modules.
 import { NODE_ROOT, NODE_WORKSPACES } from './node-folders.mjs';
+import { plural } from './format.mjs';
 
 /** The UIPlugin annotation a removal's state is kept under: it outlasts dev-system until the last row (A2). */
 export const REMOVAL_ANNOTATION = 'dev.rancher.io/removal';
@@ -32,7 +33,6 @@ export const REMOVAL_ROWS = [
   { id: 'extension', label: 'The Workbench extension', typicalMs: 30_000 },
 ];
 
-const plural = (n, one, many = `${ one }s`) => `${ n } ${ n === 1 ? one : many }`;
 const listed = (xs) => (xs.length > 1 ? `${ xs.slice(0, -1).join(', ') } and ${ xs[xs.length - 1] }` : xs[0] || '');
 
 /** Whether a Rancher API token is one Dev made: the agent's, a workspace's or a share's (their descriptions). */

@@ -13,6 +13,7 @@
 // A step is done because the thing happened, never because a button was pressed (G-3), and it stays done when its
 // workspace is deleted, because it is the record that says so, not the workspace list (R8).
 import { setupStageEstimate, SETUP_STAGE_USUAL } from './setup-stage.mjs';
+import { agoSpaced } from './time-format.mjs';
 
 /** The preference that holds the record. */
 export const FIRST_STEPS_PREF = 'firstSteps';
@@ -75,14 +76,9 @@ function firstStepsMinutes(n) {
 }
 
 function firstStepsAgo(at, now) {
-  const ms = Number(now) - Date.parse(at || '');
+  const rel = agoSpaced(at, now, { maxUnit: 'hours', emptyOnInvalid: true });
 
-  if (!Number.isFinite(ms)) {
-    return '';
-  }
-  const min = Math.max(0, Math.round(ms / 60_000));
-
-  return min < 1 ? 'started just now' : (min < 60 ? `started ${ min } min ago` : `started ${ Math.round(min / 60) } h ago`);
+  return rel ? `started ${ rel }` : '';
 }
 
 /** The newest workspace of `kind` made since the list began, with its status: the one a row follows. */

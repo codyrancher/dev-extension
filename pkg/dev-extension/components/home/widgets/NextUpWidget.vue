@@ -50,6 +50,7 @@ import WorkbenchFilterField from '../WorkbenchFilterField.vue';
 import { provideWorkbenchSnapshot, provideWorkbenchCard, assistantLive } from '../../../assistant';
 import { snapshotText } from '../../../assistant-prompts.mjs';
 import { devApi } from '../../../http';
+import { agoSpaced } from '../../../time-format.mjs';
 import { issueTracks, openPrsByIssue, isDocsRepo } from '../../../link-rules.mjs';
 import {
   attentionTone, attentionReason, agentBackgroundOf, attentionRank,
@@ -171,20 +172,7 @@ const REVIEWERS_SHOWN = 4;
 /** How long the list holds still while focus is in it, before an update moves it anyway. */
 const HOLD_MS = 10_000;
 
-const ago = (when) => {
-  const ms = Date.now() - (Date.parse(when || '') || Date.now());
-  const min = Math.round(ms / 60_000);
-
-  if (min < 1) {
-    return 'just now';
-  }
-  if (min < 60) {
-    return `${ min } min`;
-  }
-  const h = Math.round(min / 60);
-
-  return h < 48 ? `${ h } h` : `${ Math.round(h / 24) } d`;
-};
+const ago = (when) => agoSpaced(when, Date.now(), { suffix: '', dayThresholdHours: 48, dayUnit: 'd' });
 
 export default {
   name: 'HomeNextUpWidget',
@@ -2614,13 +2602,13 @@ export default {
                 <UiSplitButton
                   block
                   variant="secondary"
-                  :options="[{ id: 'retry', label: 'Retry' }]"
+                  :options="[{ id: 'retry', label: 'Try again' }]"
                   value="retry"
-                  label="Retry reading GitHub"
+                  label="Try reading GitHub again"
                   :busy="busy === 'retry'"
                   @pick="retry"
                 >
-                  Retry
+                  Try again
                 </UiSplitButton>
               </template>
             </UiItemCard>

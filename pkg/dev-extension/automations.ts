@@ -4,6 +4,7 @@
 // events log, every automation's recent runs and blocked attempts, and one run's output while
 // its log is open. See the Automations section of dev-api/server.mjs.
 import { devApi } from './http';
+import { formatRunDuration } from './time-format.mjs';
 import { evaluateEvent, conditionScope } from './dev-api/automation-rules.mjs';
 import type { AgentDef, AgentRun } from './agent-defs';
 
@@ -185,14 +186,22 @@ export function stamp(iso: string | undefined): string {
 
 /** How long a run took or has been going. */
 export function duration(run: Pick<AgentRun, 'startedAt' | 'endedAt'>, now = Date.now()): string {
-  const start = Date.parse(run.startedAt || '');
+  return formatRunDuration(run.startedAt, run.endedAt, now);
+}
 
-  if (!start) {
-    return '';
+/** Semantic UI badge tone for an automation event outcome. */
+export function outcomeTone(outcome: string): 'done' | 'attention' | 'error' | 'muted' {
+  if (outcome === 'run') {
+    return 'done';
   }
-  const s = Math.max(0, Math.round(((run.endedAt ? Date.parse(run.endedAt) : now) - start) / 1000));
+  if (outcome === 'blocked' || outcome === 'throttled') {
+    return 'attention';
+  }
+  if (outcome === 'error') {
+    return 'error';
+  }
 
-  return s < 60 ? `${ s }s` : s < 3600 ? `${ Math.floor(s / 60) }m ${ s % 60 }s` : `${ (s / 3600).toFixed(1) }h`;
+  return 'muted';
 }
 
 /** The words for what happened to an event at an automation. */

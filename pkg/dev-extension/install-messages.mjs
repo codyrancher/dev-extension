@@ -5,7 +5,8 @@
 // A message is `{ id, what, quote, fix }`: what failed in plain words, the cluster's reason quoted as it came (never
 // shortened past a line), and what to do. `what` may be '' for `stuck`, whose row's own words say it.
 //
-// Plain JavaScript with no imports, so the page and the tests load the same file.
+// Plain JavaScript, importing only plain modules, so the page and the tests load the same file.
+import { formatSpacedDuration } from './time-format.mjs';
 
 /** The registries setup pulls from, for the unreachable message. */
 export const INSTALL_REGISTRIES = 'Docker Hub and lscr.io';
@@ -89,15 +90,7 @@ export function installRegistryName(registry) {
 
 /** `48 s`, `1 min 12 s`, `4 min`: an elapsed time as the rows say it. */
 export function installDuration(ms) {
-  const s = Math.max(0, Math.round(Number(ms || 0) / 1000));
-
-  if (s < 60) {
-    return `${ s } s`;
-  }
-  const m = Math.floor(s / 60);
-  const rest = s % 60;
-
-  return m >= 10 || !rest ? `${ m } min` : `${ m } min ${ rest } s`;
+  return formatSpacedDuration(ms);
 }
 
 /** `90 s`, `3 min`: a typical time, rounder than an elapsed one. */

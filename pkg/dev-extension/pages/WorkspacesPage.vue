@@ -16,7 +16,7 @@ import {
 import ask from '../components/ask';
 import MembersSheet from '../components/MembersSheet.vue';
 import { NarrowMixin } from '../design/narrow';
-import { everyWhileShown } from '../read-pacing.mjs';
+import { subscribeNow } from '../now';
 import {
   listAllWorkspaces, listWorkspacesAll, listSharedWorkspaces, listMembers, markWorkspaceSeen,
   takeRegistrar, registrarState, deleteWorkspace, setWorkspaceRunning, meNow, readMe,
@@ -390,9 +390,9 @@ export default {
     }).catch(() => {}).finally(() => {
       this.appsRead = true;
     });
-    this.stopClock = everyWhileShown(() => {
-      this.now = Date.now();
-    }, CLOCK_MS);
+    this.stopClock = subscribeNow(CLOCK_MS, (t) => {
+      this.now = t;
+    });
     this.settleTimer = setTimeout(() => {
       this.waited = true;
     }, SETTLE_WAIT_MS);

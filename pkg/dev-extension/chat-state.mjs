@@ -23,6 +23,8 @@
 //      rate-limit menu, a survey: chat-dialog.mjs reads them), and what the screen alone says is
 //      happening - a compaction, an API retry, an automatic resume after a usage limit.
 
+import { agoCompact, formatDuration } from './time-format.mjs';
+
 /** @typedef {{ phase: 'absent'|'gone'|'idle'|'working'|'question'|'waiting'|'login', since: string, status: string, verb: string, queue: string[], question: object|null, login: object|null, model: string, modelName: string, modelFrom: string, effort: string, effortSeen: boolean, pendingModel: string, pendingEffort: string, fallbackFrom: string, modelMark: string, effortMark: string, promptMark: string, answeredMark: string, mode: string, permissionMode: string, title: string, cost: object|null, outputTokens: number, lastEnd: string, interrupted: boolean, screen: string, notice: { message: string, type: string, at: string }|null, limit: { message: string, resetsAt: string, resumeAt: string, auto: boolean }|null, retry: { error: string, inSeconds: number, attempt: number, of: number }|null, compacting: boolean, update: string }} ChatState */
 import { agyUserText, agyStepCostUsd } from './agent-clis.mjs';
 import {
@@ -778,21 +780,7 @@ export function verbFrom(paneText) {
 }
 
 export function duration(ms) {
-  if (!(ms > 0)) {
-    return '0s';
-  }
-  const s = Math.floor(ms / 1000);
-
-  if (s < 60) {
-    return `${ s }s`;
-  }
-  const m = Math.floor(s / 60);
-
-  if (m < 60) {
-    return `${ m }m ${ s % 60 }s`;
-  }
-
-  return `${ Math.floor(m / 60) }h ${ m % 60 }m`;
+  return formatDuration(ms);
 }
 
 export function tokens(n) {
@@ -1616,29 +1604,7 @@ export function resendPlan(verdict, agent = 'the agent') {
  * @returns {string}
  */
 export function ago(iso) {
-  const at = Date.parse(iso || '');
-
-  if (!at) {
-    return '';
-  }
-  const seconds = Math.max(0, Math.round((Date.now() - at) / 1000));
-
-  // Decided in seconds, not in rounded minutes: half a minute rounds UP to one, so a message
-  // thirty seconds old read "1m ago" while the words for it were sitting right there.
-  if (seconds < 45) {
-    return 'just now';
-  }
-  const minutes = Math.round(seconds / 60);
-
-  if (minutes < 60) {
-    return `${ minutes }m ago`;
-  }
-  if (minutes < 60 * 24) {
-    return `${ Math.round(minutes / 60) }h ago`;
-  }
-  const days = Math.round(minutes / (60 * 24));
-
-  return days < 60 ? `${ days }d ago` : `${ Math.round(days / 30) }mo ago`;
+  return agoCompact(iso);
 }
 
 /** The same moment in full, for the title attribute beside it. */

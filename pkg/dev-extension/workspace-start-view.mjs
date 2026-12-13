@@ -13,7 +13,7 @@
 // The row's time is the status line's `trail`, which is aria-hidden, so a screen reader hears a row when its state
 // changes and not every second.
 import { startReading, startVerdict } from './workspace-start.mjs';
-import { installDuration } from './install-messages.mjs';
+import { formatSpacedDuration } from './time-format.mjs';
 
 /** The four rows, in order. A label never changes with the state, so nothing jumps as the rows tick over. */
 export const START_VIEW_ROWS = [
@@ -53,7 +53,7 @@ const ASK = { id: 'ask', label: 'Ask the agent to fix it' };
 
 /** "4 s", "1 min 10 s", "12 min". */
 export function startViewDuration(ms) {
-  return installDuration(ms);
+  return formatSpacedDuration(ms);
 }
 
 /** "11:22 PM", in the browser's own time zone. Not toLocaleTimeString, whose space before PM differs between ICU versions. */

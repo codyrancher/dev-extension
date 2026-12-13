@@ -6,7 +6,8 @@
 // `blocks` is true when it keeps setup from starting. The reads are the page's (install-checks.ts); this module only
 // turns what was read into lines, so node tests pin every sentence.
 //
-// Plain JavaScript with no imports.
+// Plain JavaScript, importing only plain modules.
+import { plural } from './format.mjs';
 
 /**
  * What a node needs, and what it works well with. Measured on P2's test Rancher (Rancher v2.15.3 in Docker on a
@@ -84,8 +85,6 @@ export function installRancherGiB(bytes) {
 
   return v < 10 ? Math.round(v * 100) / 100 : Math.round(v);
 }
-
-const plural = (n, one, many = `${ one }s`) => `${ n } ${ n === 1 ? one : many }`;
 
 /** The checklist's line for each check while it runs. */
 export const INSTALL_CHECK_RUNNING = {

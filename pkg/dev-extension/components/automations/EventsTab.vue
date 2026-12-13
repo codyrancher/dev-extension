@@ -35,7 +35,7 @@ import { watch } from '../../events';
 import { NarrowMixin } from '../../design/narrow';
 import { narrowed } from '../../issue-table';
 import {
-  EVENTS_PATH, readEvent, setMutes, stamp, OUTCOME_WORDS
+  EVENTS_PATH, readEvent, setMutes, stamp, OUTCOME_WORDS, outcomeTone
 } from '../../automations';
 import { listAgents, runAutomation } from '../../agent-defs';
 import {
@@ -290,19 +290,7 @@ export default {
       return m.reason;
     },
 
-    outcomeTone(outcome) {
-      if (outcome === 'run') {
-        return 'done';
-      }
-      if (outcome === 'blocked' || outcome === 'throttled') {
-        return 'attention';
-      }
-      if (outcome === 'error') {
-        return 'error';
-      }
-
-      return 'muted';
-    },
+    outcomeTone,
   },
 };
 </script>

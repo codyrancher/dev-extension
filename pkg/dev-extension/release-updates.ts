@@ -26,6 +26,7 @@ import {
   RELEASE_INSTALL_TAB, readReleaseRecord, installByPress, releaseCarryOn, useChartRepo, writeReleaseRecord, refreshChartRepo,
 } from './release-install';
 import { findChartRepo } from './release-repo';
+import { subscribeNow } from './now';
 import { releaseInstallOf, RELEASE_INSTALL_NAMESPACE, RELEASE_INSTALL_CHART } from './release-install.mjs';
 import {
   releaseTrackOf, releaseTrackHistoryAdd, releaseTrackActive, RELEASE_TRACK_HISTORY,
@@ -498,9 +499,9 @@ export function watchUpdates(): void {
   } catch {
     // No document: nothing to follow.
   }
-  setInterval(() => {
-    updates.now = Date.now();
-  }, 1000);
+  subscribeNow(1000, (t) => {
+    updates.now = t;
+  });
 }
 
 /** The person has seen what changed up to this version: the "is installed" item is gone for good (U37). */

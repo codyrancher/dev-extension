@@ -12,6 +12,7 @@ import { releaseInstallCompare, RELEASE_INSTALL_STALE_MS } from './release-insta
 import { releaseNotesForbiddenIn, RELEASE_NOTES_PERSON_FORBIDDEN } from './release-notes.mjs';
 import { RELEASE_TRACK_ROWS as RELEASE_UPDATES_TRACKED } from './release-track.mjs';
 import { releasePhase1Floor, releasePhase1Keep } from './release-floor.mjs';
+import { formatSpacedDuration, agoFullUnits } from './time-format.mjs';
 
 /** The four rows a person reads (the design's 2.3): the services release-track.mjs checks, named and linked. */
 export const RELEASE_TRACK_ROWS = RELEASE_UPDATES_TRACKED.map((row) => ({
@@ -95,15 +96,7 @@ const later = (a, b) => RELEASE_UPDATES_VERSION.test(String(a || '')) && RELEASE
 
 /** "38 s", "1 min 48 s", "2 min". */
 export function releaseUpdatesDuration(ms) {
-  const s = Math.max(0, Math.round((Number(ms) || 0) / 1000));
-
-  if (s < 60) {
-    return `${ s } s`;
-  }
-  const m = Math.floor(s / 60);
-  const rest = s % 60;
-
-  return rest && m < 10 ? `${ m } min ${ rest } s` : `${ m } min`;
+  return formatSpacedDuration(ms);
 }
 
 /** "about 40 s", "about a minute", "about 2 min": a measured time as a promise. */
@@ -122,26 +115,7 @@ export function releaseUpdatesAbout(ms) {
 
 /** "just now", "6 minutes ago", "2 hours ago", or "on Nov 28" after a day. */
 export function releaseUpdatesAgo(iso, now = Date.now()) {
-  const at = Date.parse(iso || '');
-
-  if (!at) {
-    return '';
-  }
-  const minutes = Math.round((now - at) / 60_000);
-
-  if (minutes < 1) {
-    return 'just now';
-  }
-  if (minutes < 90) {
-    return `${ minutes } minute${ minutes === 1 ? '' : 's' } ago`;
-  }
-  const hours = Math.round(minutes / 60);
-
-  if (hours < 24) {
-    return `${ hours } hour${ hours === 1 ? '' : 's' } ago`;
-  }
-
-  return `on ${ releaseUpdatesDate(iso) }`;
+  return agoFullUnits(iso, now, { hourThresholdMin: 90, afterDay: () => `on ${ releaseUpdatesDate(iso) }` });
 }
 
 /** "Nov 28". */

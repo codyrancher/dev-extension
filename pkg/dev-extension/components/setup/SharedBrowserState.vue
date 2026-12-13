@@ -8,6 +8,7 @@ import { Row, Stack, UiButton, UiStatusLine } from '../../ui';
 import { installState, retryClusterInstall, sharedBrowserRow } from '../../install-state';
 import { installBrowserAccount, installRowMessage } from '../../install-messages.mjs';
 import { previewBrowserRow } from '../../install-previews.mjs';
+import { subscribeNow } from '../../now';
 
 export default {
   name: 'SharedBrowserState',
@@ -26,7 +27,7 @@ export default {
 
   data() {
     return {
-      install: installState, now: Date.now(), timer: null, preview: previewBrowserRow(window.location.search),
+      install: installState, now: Date.now(), stopClock: null, preview: previewBrowserRow(window.location.search),
     };
   },
 
@@ -51,13 +52,13 @@ export default {
   },
 
   mounted() {
-    this.timer = setInterval(() => {
-      this.now = Date.now();
-    }, 1000);
+    this.stopClock = subscribeNow(1000, (t) => {
+      this.now = t;
+    });
   },
 
   beforeUnmount() {
-    clearInterval(this.timer);
+    this.stopClock?.();
   },
 
   methods: {

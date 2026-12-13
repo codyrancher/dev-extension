@@ -22,6 +22,7 @@ import {
 } from '../ui';
 import { agentNow, agentPress, readAgent } from '../agent-now';
 import { agentStartView } from '../agent-start.mjs';
+import { subscribeNow } from '../now';
 import { NarrowMixin } from '../design/narrow';
 import {
   SIGNIN_COPY, signinLinkAge, signinInstallLine, signinInstallShare,
@@ -143,13 +144,13 @@ export default {
 
   mounted() {
     readAgent().catch(() => undefined);
-    this.tick = setInterval(() => {
-      this.now = Date.now();
-    }, 30_000);
+    this.stopClock = subscribeNow(30_000, (t) => {
+      this.now = t;
+    });
   },
 
   beforeUnmount() {
-    clearInterval(this.tick);
+    this.stopClock?.();
   },
 
   methods: {

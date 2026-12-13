@@ -23,6 +23,7 @@ import { wokeBy, reasonSnoozable } from './snooze-reasons.mjs';
 import { docsWorkRepoFor, docsWorkCodeRepoOf } from './docs-work.mjs';
 import { meRecordKeeps } from './me-record.mjs';
 import { conversationPrivate } from './conversation-id.mjs';
+import { plural } from './format.mjs';
 
 export { workClassOf, workspaceClass, devRepos, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
 
@@ -1537,8 +1538,6 @@ export function faceRuleOf(item) {
 
   return item.number ? 'pr' : 'workspace';
 }
-
-const plural = (count, one, many) => `${ count } ${ count === 1 ? one : many }`;
 
 /** The face's words (§2.2): what the person does on arrival, ending in "…" where the press does not make the write it names. */
 function faceLabel(item, rule) {

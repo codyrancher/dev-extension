@@ -27,6 +27,7 @@ import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../../config/constan
 import {
   EVENTS_PATH, pollNow, setMutes, near, stamp
 } from '../../automations';
+import { subscribeNow } from '../../now';
 
 export default {
   name: 'SourcesTab',
@@ -170,21 +171,25 @@ export default {
   mounted() {
     this.unwatch = watch(EVENTS_PATH, (value) => {
       this.data = value;
-      this.now = Date.now();
+      this.setNow(Date.now());
     }, { every: 5000 });
-    this.clock = setInterval(() => {
-      this.now = Date.now();
-    }, 15000);
+    this.stopClock = subscribeNow(15_000, (t) => {
+      this.now = t;
+    });
   },
 
   beforeUnmount() {
     this.unwatch?.();
-    clearInterval(this.clock);
+    this.stopClock?.();
   },
 
   methods: {
     near,
     stamp,
+
+    setNow(t) {
+      this.now = t;
+    },
 
     async readNow() {
       this.reading = true;

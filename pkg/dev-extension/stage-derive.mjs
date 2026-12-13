@@ -13,6 +13,7 @@
 import { afterSubmission } from './review-stage.mjs';
 import { passRunning } from './review-pass.mjs';
 import { readFrom } from './workspace-repos.mjs';
+import { plural } from './format.mjs';
 
 /** The latest of some timestamps, as milliseconds; 0 when there are none. */
 export const latestOf = (dates) => Math.max(0, ...dates.map((d) => Date.parse(d || '') || 0));
@@ -274,8 +275,6 @@ export function feedbackOf(d) {
 
 /** What a developer has to do about their feedback, in a few words: "2 threads to answer · changes requested by a". */
 export function feedbackLabel({ threads, changes, remarks }) {
-  const plural = (n, one) => `${ n } ${ one }${ n === 1 ? '' : 's' }`;
-
   return [
     threads ? `${ plural(threads, 'thread') } to answer` : '',
     changes.length ? `changes requested by ${ changes.join(', ') }` : '',

@@ -27,6 +27,7 @@ import { promptForSecret } from './secret-prompt';
 import { onPrefs, readPrefs, patchPrefs, PrefsOp } from './prefs';
 import { watch as watchApi } from './events';
 import { readKept, writeKept } from './page-memory.mjs';
+import { subscribeNow } from './now';
 import {
   inboxItems, inboxView as viewOf, inboxLater, inboxPreview,
 } from './inbox-items.mjs';
@@ -350,9 +351,9 @@ function follow(): void {
     }
   }, { immediate: true });
   setInterval(readCredential, 10 * 60_000);
-  setInterval(() => {
-    src.now = Date.now();
-  }, 60_000);
+  subscribeNow(60_000, (t) => {
+    src.now = t;
+  });
   readMe().catch(() => undefined);
   vueWatch([() => meNow.known, () => meNow.record, () => installState.admin, () => installState.phase, () => installState.devApiReachable, () => installState.steps.map((s) => `${ s.status }${ s.stuck }`).join(), () => releaseNotice.installed, () => releaseNotice.release, src], recompute, { deep: true });
   // The version item moves with its own reads (release-updates.ts); only a change to what it says is a recompute.

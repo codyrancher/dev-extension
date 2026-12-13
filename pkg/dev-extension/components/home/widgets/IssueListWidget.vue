@@ -21,7 +21,7 @@ import { issueStage } from '../../../issue-stage.mjs';
 import { stepsFor } from '../../../workspace-rail';
 import { knownStatus, storedStages } from '../../../workspace-status';
 import { statusHue } from '../../../issue-table';
-import { ago } from '../../../chat-state.mjs';
+import { agoCompact as ago } from '../../../time-format.mjs';
 
 /** The stored stages, read once a visit for every issue widget on the page. */
 let stagesRead = null;

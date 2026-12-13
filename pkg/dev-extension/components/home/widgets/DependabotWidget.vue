@@ -14,7 +14,7 @@ import {
 } from '../../../home/home-data';
 import { requireSetup } from '../../../setup-status';
 import { workspaceRoute } from '../../../home/run-action';
-import { ago } from '../../../chat-state.mjs';
+import { agoCompact as ago } from '../../../time-format.mjs';
 
 const SEVERITY_TONES = {
   critical: 'error', high: 'error', medium: 'attention', low: 'muted',

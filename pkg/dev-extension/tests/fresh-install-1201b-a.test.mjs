@@ -294,7 +294,7 @@ test('N7: the loading line says what it waits on, how long it has taken and, onc
 
   assert.match(line, /aria-hidden="true"\n\s+data-testid="next-up-syncing"\n\s+>\n\s+\{\{ line \}\}/);
   assert.match(line, /role="status"\n\s+sr-only\n\s+>\n\s+\{\{ words \}\}/, 'a screen reader hears the line once, without the seconds');
-  assert.match(line, /this\.tick = setInterval\(\(\) => \{\n\s+this\.now = Date\.now\(\);\n\s+\}, 1000\);/);
+  assert.match(line, /this\.stopClock = subscribeNow\(1000, \(t\) => \{\n\s+this\.now = t;\n\s+\}\);/);
 });
 
 // ── N8: Claude Code's sign-in in Settings ──────────────────────────────────────────────────────

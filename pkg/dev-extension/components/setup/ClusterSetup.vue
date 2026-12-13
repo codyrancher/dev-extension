@@ -38,6 +38,7 @@ import { removalState, retryRemoval, finishKeepingFolders } from '../../install-
 import { DEV_PRODUCT, BLANK_CLUSTER, MY_WORK_ROUTE } from '../../config/constants';
 import { refreshSetupStatus } from '../../setup-status';
 import { watchUpdates } from '../../release-updates';
+import { subscribeNow } from '../../now';
 import { gateView } from '../../gate-view.mjs';
 
 const ORIGIN = () => window.location.origin;
@@ -387,16 +388,16 @@ export default {
   },
 
   mounted() {
-    this.timer = setInterval(() => {
-      this.now = Date.now();
-    }, 1000);
+    this.stopClock = subscribeNow(1000, (t) => {
+      this.now = t;
+    });
     // P5 (U8): a page a person cannot use Dev from still says when a newer Dev is installed, from what Rancher tells
     // every signed-in person (/v1/uiplugins), and offers the reload; it reads nothing else and writes nothing.
     watchReleaseNotice();
   },
 
   beforeUnmount() {
-    clearInterval(this.timer);
+    this.stopClock?.();
   },
 
   methods: {

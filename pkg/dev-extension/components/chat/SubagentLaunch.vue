@@ -6,9 +6,8 @@
  * transcript; once it has failed, why. The note that says it finished, further down, is one line
  * that points back here (chat-transcript.mjs), so the report is not said twice.
  */
-import {
-  computed, onBeforeUnmount, ref, watch,
-} from 'vue';
+import { computed, ref } from 'vue';
+import { useNow } from '../../now';
 import {
   Row, Stack, UiButton, UiCode, UiDisclosure, UiIcon, UiText,
 } from '../../ui';
@@ -24,23 +23,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{ (e: 'view', id: string): void }>();
 
-// Its own clock, ticking only while the row is live: the history around it is not drawn again each second.
-const now = ref(Date.now());
-let tick: ReturnType<typeof setInterval> | null = null;
-
-watch(() => isLive(props.row), (live) => {
-  if (tick) {
-    clearInterval(tick);
-    tick = null;
-  }
-  now.value = Date.now();
-  if (live) {
-    tick = setInterval(() => {
-      now.value = Date.now();
-    }, 1000);
-  }
-}, { immediate: true });
-onBeforeUnmount(() => tick && clearInterval(tick));
+// Shares the 1s clock only while the row is live: the history around it is not drawn again each second.
+const now = useNow(1000, () => isLive(props.row));
 
 const look = computed(() => STATE_LOOK[props.row.state as keyof typeof STATE_LOOK] || STATE_LOOK.working);
 const head = computed(() => [props.row.name, typeChip(props.row), rowElapsed(props.row, now.value), costText(props.row)].filter(Boolean).join(' · '));

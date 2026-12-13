@@ -21,6 +21,7 @@ import { listMembers, OUR_VERSION } from '../api';
 import { DEV_PRODUCT, BLANK_CLUSTER, HOOKS_ROUTE, HOOK_EDIT_ROUTE, TOOLS_ROUTE } from '../config/constants';
 import { hooksState, openHooksWorkspaceFor } from '../hooks/loader';
 import { hookUpgradeInboxItems, hookAdminInboxItems } from '../hooks/ui-state.mjs';
+import { subscribeNow } from '../now';
 
 const HOOK_UPGRADE_DISMISSED_KEY = 'dev.hooks.upgradeDismissed';
 const HOOK_ADMIN_DISMISSED_KEY = 'dev.hooks.adminNoticeDismissed';
@@ -145,9 +146,9 @@ export default {
 
   mounted() {
     this.loadStockMemberItems();
-    this.timer = setInterval(() => {
-      this.now = Date.now();
-    }, 30_000);
+    this.stopClock = subscribeNow(30_000, (t) => {
+      this.now = t;
+    });
     this.$nextTick(() => {
       this.focusHeading(10);
       if (this.inbox.focusId) {
@@ -157,7 +158,7 @@ export default {
   },
 
   beforeUnmount() {
-    clearInterval(this.timer);
+    this.stopClock?.();
   },
 
   methods: {

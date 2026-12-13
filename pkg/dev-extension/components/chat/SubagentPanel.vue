@@ -11,8 +11,9 @@
  * the host's `maxHeight` (60% of the chat's body) and it scrolls inside.
  */
 import {
-  computed, onBeforeUnmount, ref, watch,
+  computed, ref, watch,
 } from 'vue';
+import { useNow } from '../../now';
 import {
   Box, Row, Stack, UiButton, UiDisclosure, UiIcon, UiInput, UiNavItem, UiText,
 } from '../../ui';
@@ -50,28 +51,16 @@ const emit = defineEmits<{
 
 const filter = ref('');
 const doneShown = ref(5);
-const now = ref(Date.now());
+const now = useNow(1000, () => props.open);
 const sections = computed(() => panelOf(props.rows, { filter: filter.value, doneShown: doneShown.value, turnAt: props.turnAt }));
 const folded = ref<Record<string, boolean>>({});
 const isFolded = (key: string, byDefault: boolean) => folded.value[key] ?? byDefault;
 
-// Elapsed times move while it is open, every second, and not at all while it is shut.
-let tick: ReturnType<typeof setInterval> | null = null;
-
 watch(() => props.open, (open) => {
-  if (tick) {
-    clearInterval(tick);
-    tick = null;
-  }
   if (open) {
-    now.value = Date.now();
     doneShown.value = 5;
-    tick = setInterval(() => {
-      now.value = Date.now();
-    }, 1000);
   }
 }, { immediate: true });
-onBeforeUnmount(() => tick && clearInterval(tick));
 
 function view(id: string) {
   emit('view', id);

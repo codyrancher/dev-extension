@@ -11,6 +11,7 @@ import {
 } from '../ui';
 import SetupAction from './setup/SetupAction.vue';
 import { startView } from '../workspace-start-view.mjs';
+import { subscribeNow } from '../now';
 
 export default {
   name: 'WorkspaceStart',
@@ -29,7 +30,7 @@ export default {
   emits: ['pick'],
 
   data() {
-    return { now: Date.now(), ticker: null };
+    return { now: Date.now(), stopClock: null };
   },
 
   computed: {
@@ -48,25 +49,28 @@ export default {
   watch: {
     ticks: {
       handler(on) {
-        clearInterval(this.ticker);
-        this.ticker = on ? setInterval(() => {
-          this.now = Date.now();
-        }, 1000) : null;
+        this.stopClock?.();
+        this.stopClock = on ? subscribeNow(1000, (t) => {
+          this.now = t;
+        }) : null;
       },
       immediate: true,
     },
 
     // A new reading is drawn at its own moment, not up to a second late.
     input() {
-      this.now = Date.now();
+      this.setNow(Date.now());
     },
   },
 
   beforeUnmount() {
-    clearInterval(this.ticker);
+    this.stopClock?.();
   },
 
   methods: {
+    setNow(t) {
+      this.now = t;
+    },
     /** A step under way is "In progress" to a screen reader, not the status line's own "Checking". */
     spoken(state) {
       return state === 'running' ? 'In progress' : null;
