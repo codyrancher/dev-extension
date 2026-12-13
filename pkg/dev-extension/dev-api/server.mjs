@@ -9792,7 +9792,7 @@ async function startUserTool(workspace, kind, body = {}, req = null) {
     if (limitCheck.refused) {
       throw Object.assign(failure(409, limitCheck.message), { reason: 'per-person' });
     }
-    const ownerRec = await people.byUserId(caller.userId).catch(() => null);
+    const ownerRec = await people.byOwner(caller.owner).catch(() => null);
     let projectId = String(inst?.spec?.values?.projectId || ownerRec?.projectId || '');
 
     if (!projectId) {

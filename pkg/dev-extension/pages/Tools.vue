@@ -34,6 +34,7 @@ import {
 } from '../hooks/tool-yaml.mjs';
 import { hookDisplayTitle } from '../hooks/ui-state.mjs';
 import { settingsSource } from '../settings-source';
+import HookPromptHelp from '../components/hooks/HookPromptHelp.vue';
 import ToolStartModal from '../components/hooks/ToolStartModal.vue';
 import { meRecordKeeps, meRecordAgentOwn, meRecordAdopted } from '../me-record.mjs';
 import { installState, sharedBrowserRow } from '../install-state';
@@ -97,7 +98,7 @@ export default {
   name: 'DevTools',
 
   components: {
-    Box, Divider, LabeledSelect, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTable, UiText, VpnLogin, SharedBrowserState, ToolStartModal
+    Box, Divider, LabeledSelect, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTable, UiText, VpnLogin, SharedBrowserState, HookPromptHelp, ToolStartModal
   },
 
   /**
@@ -1584,13 +1585,24 @@ export default {
         data-testid="dev-tools-your-tools"
       >
         <Divider label="Your tools" />
-        <UiText
-          size="sm"
-          :tone="yourToolsSummary.tone"
-          data-testid="dev-tools-your-summary"
+        <Row
+          gap="2"
+          align="center"
         >
-          {{ yourToolsSummary.text }}
-        </UiText>
+          <UiText
+            size="sm"
+            :tone="yourToolsSummary.tone"
+            data-testid="dev-tools-your-summary"
+          >
+            {{ yourToolsSummary.text }}
+          </UiText>
+          <HookPromptHelp
+            v-if="userToolsAccess.allowed"
+            kind="tool"
+            mode="create"
+            testid="dev-tools-your-help"
+          />
+        </Row>
 
         <Section
           v-for="hook in userToolHooks"

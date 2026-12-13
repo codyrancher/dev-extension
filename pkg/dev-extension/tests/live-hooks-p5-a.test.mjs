@@ -549,3 +549,22 @@ test('LH5.1: server.mjs wires T-6 NetworkPolicy annotations, T-7 reapTools owner
 
   assert.ok(aggSent < 96_000, `ui-aggregator-api asSent (${ aggSent } B) must stay under 96,000 B hard cap`);
 });
+
+test('LH5.1 (N=73 Blocker 1): startUserTool resolves ownerRec via people.byOwner and zero people.byUserId calls exist in dev-api/', () => {
+  const devApiDir = path.join(PKG, 'dev-api');
+  const serverSrc = fs.readFileSync(path.join(devApiDir, 'server.mjs'), 'utf8');
+  const startFnMatch = /async function startUserTool\b[\s\S]*?\n\}/.exec(serverSrc);
+
+  assert.ok(startFnMatch, 'startUserTool must exist in dev-api/server.mjs');
+  assert.match(startFnMatch[0], /people\.byOwner\(caller\.owner\)/, 'startUserTool must resolve ownerRec via people.byOwner(caller.owner)');
+  assert.doesNotMatch(startFnMatch[0], /people\.byUserId\b/, 'startUserTool must not call nonexistent people.byUserId');
+
+  for (const entry of fs.readdirSync(devApiDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !/\.(?:m?js|ts)$/.test(entry.name)) {
+      continue;
+    }
+    const src = fs.readFileSync(path.join(devApiDir, entry.name), 'utf8');
+
+    assert.doesNotMatch(src, /people\.byUserId\b/, `dev-api/${ entry.name } must not call nonexistent people.byUserId`);
+  }
+});

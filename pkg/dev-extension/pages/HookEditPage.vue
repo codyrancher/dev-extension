@@ -25,6 +25,7 @@ import {
   hookStarterTemplate,
 } from '../hooks/ui-state.mjs';
 import HookNavEditor from '../components/hooks/HookNavEditor.vue';
+import HookPromptHelp from '../components/hooks/HookPromptHelp.vue';
 import HookToolEditor from '../components/hooks/HookToolEditor.vue';
 import HookVersionsModal from '../components/hooks/HookVersionsModal.vue';
 import {
@@ -42,7 +43,7 @@ export default {
     Box, Card, Page, Row, Section, Spacer, SplitLayout, Stack, UiBadge, UiCodeEditor,
     UiCombobox, UiDialog, UiDisclosure, UiEmptyState, UiFacts, UiLink, UiList, UiListRow,
     UiNavItem, UiQuote, UiSegmented, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiText,
-    HookNavEditor, HookToolEditor, HookVersionsModal,
+    HookNavEditor, HookPromptHelp, HookToolEditor, HookVersionsModal,
   },
 
   beforeRouteLeave(_to, _from, next) {
@@ -818,6 +819,12 @@ export default {
         >
           Off
         </UiBadge>
+        <HookPromptHelp
+          :kind="hook.kind"
+          mode="edit"
+          :hook-id="hook.id"
+          testid="dev-hook-edit-help"
+        />
         <Spacer />
         <UiSegmented
           v-if="viewOptions.length > 0"

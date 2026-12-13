@@ -226,6 +226,31 @@ A widget for something none of these lists (say, open pull requests in rancher/r
 person) is a change to the extension rather than to the layout: say so, and say which type comes
 closest.
 
+## Live Hooks
+
+The person can customize their own Workbench with Live Hooks (navigation, pages, tools, and shared
+code modules — only they see their hooks). Before writing or editing a hook, read the full reference
+guide from dev-api:
+
+```bash
+API=${CLAUDE_HARNESS_API:-http://dev-api.dev-system.svc.cluster.local:8080}
+curl -s "$API/hooks/guide"
+```
+
+Manage hooks with the CLI helper (`/seed/hooks-cli.mjs`, also installed as `hooks`) or directly
+against dev-api's `/me/hooks` routes:
+
+```bash
+node /seed/hooks-cli.mjs list
+node /seed/hooks-cli.mjs get <id>
+node /seed/hooks-cli.mjs put <id> --kind <nav|page|tool|module> [--title "<title>"] [--path "<path>"] <file>
+curl -s -X PUT "$API/me/hooks/<id>" -H 'Content-Type: application/json' \
+  -d '{"kind":"page","title":"Release notes","path":"notes","source":"..."}'
+```
+
+Each save validates the source and pushes it live to the person's open tabs. Tool hooks (`kind: tool`)
+are YAML definitions with allowed image prefixes and must never put secrets in `env`.
+
 ## The live build of Workbench
 
 {{#if liveBuild}}Workbench - the pages you were opened from, this drawer included - has a live build that is

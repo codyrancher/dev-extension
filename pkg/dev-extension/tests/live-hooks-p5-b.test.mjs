@@ -26,6 +26,7 @@ import {
 } from '../hooks/tool-yaml.mjs';
 import { hooksValidateToolYaml } from '../dev-api/hooks-validate.mjs';
 import { hookAdminInboxItems, hookDeleteCopy, hookStarterTemplate } from '../hooks/ui-state.mjs';
+import { HOOK_PROMPT_KINDS, hookPromptHelp } from '../hooks/prompt-help.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.resolve(HERE, '..');
@@ -295,4 +296,145 @@ test('LH5.4: InboxPanel routes stop-tool open-tools action and HooksMenu H8 uses
   assert.match(inboxSrc, /item\.action\?\.id === 'open-tools'/);
   assert.match(inboxSrc, /TOOLS_ROUTE/);
   assert.match(menuSrc, /<UiQuote :mono="false">/);
+});
+
+// ── Hooks Agent-Prompt Tooltips (`hooks-prompt-tooltips.md`) ─────────────────────────────────────
+
+test('LH5.5: hookPromptHelp returns exact copy for all 5 create kinds, all 4 edit kinds (with/without hookId), and fallbacks', () => {
+  assert.deepEqual(HOOK_PROMPT_KINDS, ['hook', 'nav', 'page', 'tool', 'module']);
+
+  const createExpected = {
+    hook: {
+      label:  'Ask an agent to create a hook',
+      intro:  'To create a new hook you can try',
+      prompt: 'Create a hook that adds a release notes page at /notes and puts it in the bar',
+      tag:    'new-hook',
+    },
+    nav: {
+      label:  'Ask an agent about navigation',
+      intro:  'To change your bar and menu you can try',
+      prompt: 'Update my navigation hook to put Tools first in the bar and hide Dependabot',
+      tag:    'hook-nav',
+    },
+    page: {
+      label:  'Ask an agent to create a page hook',
+      intro:  'To create a new page hook you can try',
+      prompt: 'Create a page hook at /standup showing my open pull requests and recent workspaces',
+      tag:    'new-hook-page',
+    },
+    tool: {
+      label:  'Ask an agent to create a tool hook',
+      intro:  'To create a new tool hook you can try',
+      prompt: 'Create a tool hook called docs using docker.io/library/nginx:alpine on port 80 that serves workspace files',
+      tag:    'new-hook-tool',
+    },
+    module: {
+      label:  'Ask an agent to create shared code',
+      intro:  'To create shared code for your hooks you can try',
+      prompt: 'Create a shared code hook called formatters that formats dates and badge labels for my pages',
+      tag:    'new-hook-module',
+    },
+  };
+
+  for (const kind of HOOK_PROMPT_KINDS) {
+    const spec = hookPromptHelp({ kind, mode: 'create' });
+
+    assert.equal(spec.label, createExpected[kind].label, `create ${ kind } label`);
+    assert.equal(spec.intro, createExpected[kind].intro, `create ${ kind } intro`);
+    assert.equal(spec.prompt, createExpected[kind].prompt, `create ${ kind } prompt`);
+    assert.equal(spec.tag, createExpected[kind].tag, `create ${ kind } tag`);
+    assert.ok(spec.what && typeof spec.what === 'string', `create ${ kind } what`);
+  }
+
+  // Fallback on unknown kind in create mode
+  assert.deepEqual(hookPromptHelp({ kind: 'unknown', mode: 'create' }), hookPromptHelp({ kind: 'hook', mode: 'create' }));
+  assert.deepEqual(hookPromptHelp(), hookPromptHelp({ kind: 'hook', mode: 'create' }));
+
+  const editExpected = {
+    nav: {
+      label:  'Ask an agent to edit this navigation hook',
+      intro:  'To edit this navigation hook you can try',
+      prompt: 'Edit my navigation hook nav-main to rename or reorder entries in the bar',
+    },
+    page: {
+      label:  'Ask an agent to edit this page hook',
+      intro:  'To edit this page hook you can try',
+      prompt: 'Edit my page hook standup to add a filter bar and refresh button',
+    },
+    tool: {
+      label:  'Ask an agent to edit this tool hook',
+      intro:  'To edit this tool hook you can try',
+      prompt: 'Edit my tool hook docs to update its image or port settings',
+    },
+    module: {
+      label:  'Ask an agent to edit this shared code hook',
+      intro:  'To edit this shared code hook you can try',
+      prompt: 'Edit my shared code hook formatters to add a helper function',
+    },
+  };
+  const ids = { nav: 'nav-main', page: 'standup', tool: 'docs', module: 'formatters' };
+
+  for (const kind of ['nav', 'page', 'tool', 'module']) {
+    const withId = hookPromptHelp({ kind, mode: 'edit', hookId: `  ${ ids[kind] }  ` });
+
+    assert.equal(withId.label, editExpected[kind].label, `edit ${ kind } label`);
+    assert.equal(withId.intro, editExpected[kind].intro, `edit ${ kind } intro`);
+    assert.equal(withId.prompt, editExpected[kind].prompt, `edit ${ kind } prompt`);
+    assert.equal(withId.tag, `edit-hook-${ ids[kind] }`, `edit ${ kind } tag`);
+
+    const withoutId = hookPromptHelp({ kind, mode: 'edit', hookId: '   ' });
+
+    assert.equal(withoutId.tag, 'edit-hook', `edit ${ kind } empty hookId tag`);
+    assert.ok(withoutId.prompt.includes('this hook'), `edit ${ kind } empty hookId prompt mentions this hook`);
+    assert.ok(!withoutId.prompt.includes('this-hook'), `edit ${ kind } empty hookId prompt does not leak slug`);
+  }
+
+  // Fallback on unknown kind in edit mode
+  const fallbackEdit = hookPromptHelp({ kind: 'unknown', mode: 'edit', hookId: 'custom' });
+
+  assert.equal(fallbackEdit.tag, 'edit-hook-custom');
+  assert.ok(fallbackEdit.label.includes('edit this hook'));
+});
+
+test('LH5.5: HookPromptHelp.vue uses HoverCard + UiIconButton + UiCopyText with zero <style>, zero raw HTML, and requireSetup guard', () => {
+  const src = read('components/hooks/HookPromptHelp.vue');
+
+  assert.doesNotMatch(src, /<style\b/i);
+  assert.doesNotMatch(src, /<(?:div|span|button|a|p|input)\b/i);
+  assert.doesNotMatch(src, /\btitle=/);
+  assert.match(src, /<UiIconButton\b[\s\S]*?icon="icon-info"[\s\S]*?size="sm"/);
+  assert.match(src, /:aria-expanded="card \? 'true' : 'false'"/);
+  assert.match(src, /<HoverCard\b[\s\S]*?v-if="card"/);
+  assert.match(src, /mixins:\s*\[hoverCard\]/);
+  assert.match(src, /prompting an agent/);
+  assert.match(src, /requireSetup\(\['agent'\]/);
+  assert.match(src, /startAgentConversationWith\(this\.spec\.prompt,\s*this\.spec\.tag\)/);
+  assert.match(src, /<UiCopyText\b[\s\S]*?mono[\s\S]*?label="Copy the prompt"/);
+});
+
+test('LH5.5: HookPromptHelp is wired in HooksPage, HookEditPage, and Tools with exact gating and testids', () => {
+  const hooksPage = read('pages/HooksPage.vue');
+
+  assert.match(hooksPage, /<HookPromptHelp[\s\S]*?kind="hook"[\s\S]*?testid="dev-hooks-empty-help"/);
+  assert.match(hooksPage, /<HookPromptHelp[\s\S]*?kind="nav"[\s\S]*?testid="dev-hooks-help-nav"/);
+  assert.match(hooksPage, /<HookPromptHelp[\s\S]*?kind="page"[\s\S]*?testid="dev-hooks-help-page"/);
+  assert.match(hooksPage, /v-if="canAddTools"[\s\S]*?#badges[\s\S]*?<HookPromptHelp[\s\S]*?kind="tool"[\s\S]*?testid="dev-hooks-help-tool"/);
+  assert.match(hooksPage, /<HookPromptHelp[\s\S]*?kind="module"[\s\S]*?testid="dev-hooks-help-module"/);
+
+  const editPage = read('pages/HookEditPage.vue');
+
+  assert.match(editPage, /<HookPromptHelp[\s\S]*?:kind="hook\.kind"[\s\S]*?mode="edit"[\s\S]*?:hook-id="hook\.id"[\s\S]*?testid="dev-hook-edit-help"/);
+
+  const toolsPage = read('pages/Tools.vue');
+
+  assert.match(toolsPage, /<Divider label="Your tools" \/>[\s\S]*?yourToolsSummary\.text[\s\S]*?<HookPromptHelp[\s\S]*?v-if="userToolsAccess\.allowed"[\s\S]*?kind="tool"[\s\S]*?mode="create"[\s\S]*?testid="dev-tools-your-help"/);
+});
+
+test('LH5.5: session-claude.md includes concise Live Hooks guidance for global agent prompts', () => {
+  const src = read('seed/agent/session-claude.md');
+
+  assert.match(src, /^## Live Hooks$/m);
+  assert.ok(src.includes('$API/hooks/guide'));
+  assert.ok(src.includes('/seed/hooks-cli.mjs'));
+  assert.ok(src.includes('$API/me/hooks/'));
 });

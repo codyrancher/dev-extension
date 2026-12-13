@@ -1,0 +1,105 @@
+// Copy and agent prompts for Live Hooks `(i)` prompt-help popovers.
+// Pure module (zero DOM/Node deps) so every hook placement shares one source of truth and unit tests can import it directly.
+
+export const HOOK_PROMPT_KINDS = Object.freeze(['hook', 'nav', 'page', 'tool', 'module']);
+
+const CREATE_SPECS = Object.freeze({
+  hook: Object.freeze({
+    what:   'hook',
+    label:  'Ask an agent to create a hook',
+    intro:  'To create a new hook you can try',
+    prompt: 'Create a hook that adds a release notes page at /notes and puts it in the bar',
+    tag:    'new-hook',
+  }),
+  nav: Object.freeze({
+    what:   'navigation hook',
+    label:  'Ask an agent about navigation',
+    intro:  'To change your bar and menu you can try',
+    prompt: 'Update my navigation hook to put Tools first in the bar and hide Dependabot',
+    tag:    'hook-nav',
+  }),
+  page: Object.freeze({
+    what:   'page hook',
+    label:  'Ask an agent to create a page hook',
+    intro:  'To create a new page hook you can try',
+    prompt: 'Create a page hook at /standup showing my open pull requests and recent workspaces',
+    tag:    'new-hook-page',
+  }),
+  tool: Object.freeze({
+    what:   'tool hook',
+    label:  'Ask an agent to create a tool hook',
+    intro:  'To create a new tool hook you can try',
+    prompt: 'Create a tool hook called docs using docker.io/library/nginx:alpine on port 80 that serves workspace files',
+    tag:    'new-hook-tool',
+  }),
+  module: Object.freeze({
+    what:   'shared code hook',
+    label:  'Ask an agent to create shared code',
+    intro:  'To create shared code for your hooks you can try',
+    prompt: 'Create a shared code hook called formatters that formats dates and badge labels for my pages',
+    tag:    'new-hook-module',
+  }),
+});
+
+const EDIT_SPECS = Object.freeze({
+  nav: Object.freeze({
+    what:   'navigation hook',
+    label:  'Ask an agent to edit this navigation hook',
+    intro:  'To edit this navigation hook you can try',
+    action: 'to rename or reorder entries in the bar',
+  }),
+  page: Object.freeze({
+    what:   'page hook',
+    label:  'Ask an agent to edit this page hook',
+    intro:  'To edit this page hook you can try',
+    action: 'to add a filter bar and refresh button',
+  }),
+  tool: Object.freeze({
+    what:   'tool hook',
+    label:  'Ask an agent to edit this tool hook',
+    intro:  'To edit this tool hook you can try',
+    action: 'to update its image or port settings',
+  }),
+  module: Object.freeze({
+    what:   'shared code hook',
+    label:  'Ask an agent to edit this shared code hook',
+    intro:  'To edit this shared code hook you can try',
+    action: 'to add a helper function',
+  }),
+  hook: Object.freeze({
+    what:   'hook',
+    label:  'Ask an agent to edit this hook',
+    intro:  'To edit this hook you can try',
+    action: 'to update its behavior',
+  }),
+});
+
+/**
+ * Return the popover copy, accessible label, example prompt, and agent conversation tag
+ * for a Live Hooks `(i)` prompt-help trigger.
+ */
+export function hookPromptHelp({ kind = 'hook', mode = 'create', hookId = '' } = {}) {
+  const k = String(kind || 'hook');
+
+  if (mode === 'edit') {
+    const base = EDIT_SPECS[k] || EDIT_SPECS.hook;
+    const rawId = String(hookId || '').trim();
+    const id = rawId || 'this-hook';
+    const prompt = rawId
+      ? `Edit my ${ base.what } ${ id } ${ base.action }`
+      : `Edit this hook ${ base.action }`;
+    const tag = rawId ? `edit-hook-${ id }` : 'edit-hook';
+
+    return {
+      what:  base.what,
+      intro: base.intro,
+      prompt,
+      label: base.label,
+      tag,
+    };
+  }
+
+  const spec = CREATE_SPECS[k] || CREATE_SPECS.hook;
+
+  return { ...spec };
+}

@@ -33,6 +33,7 @@ import {
 import { settingsSource } from '../settings-source';
 import { allTools } from '../tools';
 import HookNewModal from '../components/hooks/HookNewModal.vue';
+import HookPromptHelp from '../components/hooks/HookPromptHelp.vue';
 import HookVersionsModal from '../components/hooks/HookVersionsModal.vue';
 import {
   Grid, Page, Row, Section, Stack, UiBadge, UiButton, UiDialog, UiEmptyState, UiFeature,
@@ -61,7 +62,7 @@ export default {
   components: {
     Grid, Page, Row, Section, Stack, UiBadge, UiButton, UiDialog, UiEmptyState, UiFeature,
     UiList, UiListRow, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
-    HookNewModal, HookVersionsModal,
+    HookNewModal, HookPromptHelp, HookVersionsModal,
   },
 
   data() {
@@ -602,15 +603,26 @@ export default {
           description="A hook changes your own Workbench, and only yours. Start from one of these, or ask your agent."
         >
           <template #actions>
-            <UiSplitButton
-              variant="primary"
-              :options="emptyActions"
-              label="New hook"
-              testid="dev-hooks-empty-action"
-              @pick="onPageAction"
+            <Row
+              gap="2"
+              align="center"
+              justify="center"
             >
-              New hook
-            </UiSplitButton>
+              <UiSplitButton
+                variant="primary"
+                :options="emptyActions"
+                label="New hook"
+                testid="dev-hooks-empty-action"
+                @pick="onPageAction"
+              >
+                New hook
+              </UiSplitButton>
+              <HookPromptHelp
+                kind="hook"
+                mode="create"
+                testid="dev-hooks-empty-help"
+              />
+            </Row>
           </template>
         </UiEmptyState>
 
@@ -669,6 +681,13 @@ export default {
           boxed
           data-testid="dev-hooks-section-nav"
         >
+          <template #badges>
+            <HookPromptHelp
+              kind="nav"
+              mode="create"
+              testid="dev-hooks-help-nav"
+            />
+          </template>
           <template
             v-if="sectionFailCount(navHooks) > 0"
             #meta
@@ -789,6 +808,13 @@ export default {
           boxed
           data-testid="dev-hooks-section-pages"
         >
+          <template #badges>
+            <HookPromptHelp
+              kind="page"
+              mode="create"
+              testid="dev-hooks-help-page"
+            />
+          </template>
           <template
             v-if="sectionFailCount(pageHooks) > 0"
             #meta
@@ -894,6 +920,16 @@ export default {
           boxed
           data-testid="dev-hooks-section-tools"
         >
+          <template
+            v-if="canAddTools"
+            #badges
+          >
+            <HookPromptHelp
+              kind="tool"
+              mode="create"
+              testid="dev-hooks-help-tool"
+            />
+          </template>
           <UiList>
             <UiListRow
               v-for="hook in toolHooks"
@@ -970,6 +1006,13 @@ export default {
           boxed
           data-testid="dev-hooks-section-modules"
         >
+          <template #badges>
+            <HookPromptHelp
+              kind="module"
+              mode="create"
+              testid="dev-hooks-help-module"
+            />
+          </template>
           <template
             v-if="sectionFailCount(moduleHooks) > 0"
             #meta
