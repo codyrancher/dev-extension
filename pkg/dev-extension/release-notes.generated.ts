@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.942",
+    "date": "2026-12-13",
+    "summary": "Placed Notes after Conversations in navigation and added a Changes ready indicator under Live in the Workbench menu."
+  },
+  {
     "version": "0.3.941",
     "date": "2026-12-13",
     "summary": "Simplified the Workbench menu footer to show the Rancher logo beside Rancher without the username or chevron."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.909",
     "date": "2026-12-11",
     "summary": "Finishing the update no longer warns that counts differ when it carries on after stopping partway, and still warns when a copy is really missing."
-  },
-  {
-    "version": "0.3.908",
-    "date": "2026-12-11",
-    "summary": "After one step in Settings → About, each person here sees only their own work. If you go back to an earlier version, enter again any token you changed after that step."
   }
 ];
 
