@@ -191,7 +191,7 @@ test('the ship template: named in MESSAGE_TEMPLATES, accepted on POST /workspace
 test('POST /live/shipped: an agent\'s route, forwarded to the holder like /live/hold, taken from the slot\'s own workspace only', () => {
   assert.equal(writeForwardWanted('POST', '/live/shipped'), true, 'made by the holder');
   assert.match(server, /\['POST', \/\^\\\/live\\\/shipped\$\/, async\(m, url, body, req\) => releaseRunnerShipped\(body, req\), 'w'\],/);
-  assert.match(server, /'\/live\/shipped': \{\n {6}post: \{\n {8}operationId: 'liveShipped',/);
+  assert.match(read('dev-api/openapi.mjs'), /'\/live\/shipped': \{\n {6}post: \{\n {8}operationId: 'liveShipped',/);
   const binding = { workspace: WS, namespace: `dev-${ WS }-extension-live`, removing: false };
 
   assert.equal(releaseRunnerShippedRefusal({ sha: SHA, binding, callerWorkspace: WS }), null);

@@ -1025,7 +1025,7 @@ test('the presence route answers and does nothing since the idle stop went; the 
 
   assert.deepEqual(await presence(['', 'issue-1']), {});
   // It stays one release for an open page of the release before, and is deprecated in the spec.
-  assert.match(server, /'\/workspaces\/\{name\}\/presence': \{\n\s+post: \{\n\s+operationId: 'sayWorkspaceShown',\n\s+deprecated: {2}true,/);
+  assert.match(read('dev-api/openapi.mjs'), /'\/workspaces\/\{name\}\/presence': \{\n\s+post: \{\n\s+operationId: 'sayWorkspaceShown',\n\s+deprecated: {2}true,/);
   // The tab's own idle stop is gone, with its clocks and its storage.
   const statuses = read('workspace-status.ts');
 

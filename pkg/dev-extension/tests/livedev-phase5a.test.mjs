@@ -103,7 +103,8 @@ test('GET / answers { api: "ok", release } from the release read at start; its s
 
   assert.match(server, /\['GET', \/\^\\\/\$\/, async\(\) => \(\{ api: 'ok', release: releaseCopyState\.release \}\), 'h'\],/);
   // The spec's entry says the field, and that it is '' rather than a guess.
-  const spec = server.slice(server.indexOf('    \'/\': {'), server.indexOf('    \'/whoami\': {'));
+  const openapi = read('dev-api/openapi.mjs');
+  const spec = openapi.slice(openapi.indexOf('    \'/\': {'), openapi.indexOf('    \'/whoami\': {'));
 
   assert.match(spec, /operationId: 'health'/);
   assert.match(spec, /\{ api: "ok", release \}/);
@@ -390,7 +391,7 @@ test('GET /system/releases lists the copies newest first, each key\'s size and s
   const server = read('dev-api/server.mjs');
 
   assert.match(server, /\['GET', \/\^\\\/system\\\/releases\$\/, async\(\) => releaseCopyAnswer\(\), 'a'\],/);
-  assert.match(server, /    '\/system\/releases': \{\n      get: \{\n        operationId: 'readReleases',/);
+  assert.match(read('dev-api/openapi.mjs'), /    '\/system\/releases': \{\n      get: \{\n        operationId: 'readReleases',/);
   const answer = server.slice(server.indexOf('function releaseCopyAnswer()'), server.indexOf('\n}\n', server.indexOf('function releaseCopyAnswer()')));
 
   for (const field of ['release:', 'verified:', 'why:', 'mount:', 'root:', 'keep:', 'pending:', 'checkedAt:', 'last:', 'sweep:', 'copies:']) {

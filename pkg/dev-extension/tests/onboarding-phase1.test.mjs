@@ -257,7 +257,7 @@ test('the route is served, read for everyone at most every 15 s, watched on the 
   // With `cli` the caller's own pod's since multi-user P3.7, from their reading as held, never a fresh exec.
   assert.match(server, /\['GET', \/\^\\\/system\\\/health\$\/, async\(m, url, body, req\) => systemHealthForCaller\(await systemHealth\.get\(\), \(await planUsageFor\(await personOf\(req\)\.catch\(\(\) => null\), \{ read: false \}\)\)\.value\), 'a'\],/);
   assert.match(server, /\[\/\^\\\/system\\\/health\$\/, 30_000\],/);
-  assert.match(server, /'\/system\/health': \{/);
+  assert.match(read('dev-api/openapi.mjs'), /'\/system\/health': \{/);
   assert.match(server, /const systemHealth = heldFor\(SYSTEM_HEALTH_HOLD_MS, readSystemHealth\);/);
   assert.doesNotMatch(read('dev-api/system-health.mjs'), /Buffer\.from|base64|atob/, 'stores are only tested for holding a key');
   assert.doesNotMatch(read('dev-api/system-health.mjs').replace(/^\s*\/\/.*$/gm, ''), /holders[,:]|standing/, 'the document carries no store names');

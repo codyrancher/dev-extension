@@ -33,6 +33,7 @@ import {
 import { shapeOf } from '../call-counter.mjs';
 import { stageWriterFor, stageWriteNewer } from '../dev-api/stage-writes.mjs';
 import { stageEvents } from '../dev-api/automation-events.mjs';
+import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1175,7 +1176,8 @@ const WRITES = [
 ];
 
 test('the static list of the writes the holder makes, against every write route server.mjs serves', () => {
-  const table = [...server.matchAll(/\['(POST|PUT|PATCH|DELETE)', \/\^([^\n]*?)\$\/,/g)].map((m) => ({ method: m[1], source: m[2], re: new RegExp(`^${ m[2] }$`) }));
+  const expanded = server.replace(/convRoute\((?:'([^']*)')?\)/g, (_, suffix = '') => `/^\\/conversations\\/${ CONV_ID_PATTERN }${ suffix.replace(/\//g, '\\/') }$/`);
+  const table = [...expanded.matchAll(/\['(POST|PUT|PATCH|DELETE)', \/\^([^\n]*?)\$\/,/g)].map((m) => ({ method: m[1], source: m[2], re: new RegExp(`^${ m[2] }$`) }));
   const firstMatch = (method, p) => table.find((r) => r.method === method && r.re.test(p));
   const covered = new Set();
 
@@ -1190,7 +1192,7 @@ test('the static list of the writes the holder makes, against every write route 
   }
   assert.deepEqual(table.filter((r) => !covered.has(r)).map((r) => `${ r.method } ${ r.source }`), [], 'every write route has a line above');
   // The two writes served before the table: a pane's image, and Jira's own API, both where they land.
-  assert.match(server, /const conversationImageTo = \/\^\\\/conversations\\\/[^\n]+\\\/image\$\/\.exec\(url\.pathname\);/);
+  assert.match(expanded, /const conversationImageTo = \/\^\\\/conversations\\\/[^\n]+\\\/image\$\/\.exec\(url\.pathname\);/);
   assert.match(server, /if \(url\.pathname\.startsWith\('\/jira\/'\) && \['GET', 'PUT', 'POST'\]\.includes\(req\.method\)\) \{/);
   for (const [method, p] of [['POST', '/conversations/agent-1/image'], ['POST', '/jira/rest/api/2/issue'], ['PUT', '/jira/rest/api/2/issue/SURE-1']]) {
     assert.equal(writeForwardWanted(method, p), false, `${ method } ${ p }`);

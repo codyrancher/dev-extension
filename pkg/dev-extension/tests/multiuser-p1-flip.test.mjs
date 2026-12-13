@@ -13,10 +13,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import * as guard from '../dev-api/route-guard.mjs';
 import { objectOwnerFor } from '../dev-api/object-owner.mjs';
+import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MODULE = path.join(here, '..', 'dev-api', 'route-guard.mjs');
-const server = fs.readFileSync(path.join(here, '..', 'dev-api', 'server.mjs'), 'utf8');
+const expandConvRoutes = (text) => text.replace(/convRoute\((?:'([^']*)')?\)/g, (_, suffix = '') => `/^\\/conversations\\/${ CONV_ID_PATTERN }${ suffix.replace(/\//g, '\\/') }$/`);
+const server = expandConvRoutes(fs.readFileSync(path.join(here, '..', 'dev-api', 'server.mjs'), 'utf8'));
 
 /** server.mjs's two tables as the guard reads them (as tests/multiuser-p1-enforce.test.mjs reads them). */
 function tables() {

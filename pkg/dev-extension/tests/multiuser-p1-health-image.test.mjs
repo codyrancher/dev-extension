@@ -72,7 +72,7 @@ test('dev-api reads the workspace App and the Installations for it, from the inf
   assert.ok(server.includes("    maybe(Promise.resolve(kubeList('apps') || k8s(APPS)).then((l) => l.items || [])),\n    maybe(Promise.resolve(kubeList('instances') || k8s(INSTANCES)).then((l) => l.items || [])),\n  ]);"));
   assert.ok(server.includes('  const [systemDeployments, pods, apiServiceStatus, agentDeployment, agentPods, stores, credentials, apps, instances] = await Promise.all(['));
   assert.ok(server.includes('    apps,\n    instances,\n    workspaceApp: LTE_APP,\n  });'));
-  assert.match(server, /`images`: the workspaces whose Installation',/);
+  assert.match(fs.readFileSync(path.join(here, '..', 'dev-api', 'openapi.mjs'), 'utf8'), /`images`: the workspaces whose Installation',/);
 });
 
 /** system-health.mjs with one change, imported from the temp dir (its one import pointed back at the original). */

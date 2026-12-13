@@ -24,6 +24,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { agentsApiSupervisor, AGENTS_API_VERSION } from '../dev-api/agents-api.mjs';
+import { CONV_ID_PATTERN, convRoute } from '../dev-api/conv-route.mjs';
 import { conversationRequest, conversationText, CONVERSATION_TITLE_MAX, PROMPT_MAX } from '../dev-api/workspace-setup.mjs';
 import { conversationProject, locationSlug } from '../conversation-id.mjs';
 import { forkTitle } from '../pane-fork.mjs';
@@ -527,6 +528,8 @@ async function devApiRig(t, { agentsUrl = `http://127.0.0.1:${ port }`, deleting
     forkTitle,
     AGENT_CONTAINER: 'agent',
     AGENT_DIR:       '/workspace',
+    CONV_ID_PATTERN,
+    convRoute,
     console:         { error: () => {}, log: () => {} },
   };
   const code = [
@@ -849,10 +852,12 @@ test('the routes are dev-api\'s own: dispatched with their bodies, documented, a
   // PATCH carries a body as a PUT does, and so may a DELETE; the preflight names PATCH.
   assert.match(server, /const body = method === 'GET' \? \{\} : await readBody\(req\);/);
   assert.match(server, /'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE'/);
+  const openapi = read('dev-api/openapi.mjs');
+
   for (const [verb, op] of [['post', 'createConversation'], ['patch', 'renameConversation'], ['delete', 'endConversation'], ['post', 'queueConversationMessage'],
     ['delete', 'unqueueConversationMessage'], ['post', 'stageConversationContext'], ['post', 'startConversationPane'], ['post', 'forkConversation'],
     ['get', 'readConversationScreen']]) {
-    assert.match(server, new RegExp(`${ verb }: \\{\\n\\s+operationId: '${ op }'`), op);
+    assert.match(openapi, new RegExp(`${ verb }: \\{\\n\\s+operationId: '${ op }'`), op);
   }
   // Each write is a helper dev-api's own workspace service uses, and so goes where it goes.
   // Since multi-user P3.4 whether the caller's pod mounts the workspace yet is asked between the two (plan 2.1 rev 1).

@@ -776,7 +776,8 @@ test('GET /workspaces/for: the workspaces that are the work, by their labels, ne
   const route = server.indexOf("['GET', /^\\/workspaces\\/for$/, async(m, url, body, req) => workspacesForAnswer(url, req), 'p'],");
 
   assert.ok(route > 0 && route < server.indexOf("['POST', /^\\/workspaces$/,"));
-  const spec = server.slice(server.indexOf("'/workspaces/for': {"), server.indexOf("'/workspaces/setup': {"));
+  const openapi = read('dev-api/openapi.mjs');
+  const spec = openapi.slice(openapi.indexOf("'/workspaces/for': {"), openapi.indexOf("'/workspaces/setup': {"));
 
   assert.match(spec, /operationId: 'workspacesFor'/);
   for (const word of ['dev.rancher.io/kind', 'leased', 'repo', 'pr', 'issue', 'bug', 'labelled: false']) {

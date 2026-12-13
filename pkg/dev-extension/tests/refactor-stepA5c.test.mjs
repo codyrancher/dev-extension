@@ -25,6 +25,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { agentsApiSupervisor, agentsApiReason, agentsApiLacking, AGENTS_API_VERSION } from '../dev-api/agents-api.mjs';
+import { convRoute } from '../dev-api/conv-route.mjs';
 import {
   encodeFrame, closeFrame, handshakeResponse, decodeFrames, joinFrames, channelFrame, OP_TEXT,
 } from '../dev-api/ws-frame.mjs';
@@ -710,8 +711,8 @@ async function devApiRig(t, { url, onExec = () => {} }) {
     agentsApiLacking,
     crypto,
   }, code, ['serveChat', 'serveTerminal', 'chatsOpen', 'chatTally']);
-  const chatRoute = new RegExp(/const wantsChat = \/(.+)\/\.exec\(url\.pathname\);/.exec(server)[1]);
-  const terminalRoute = new RegExp(/const wantsTerminal = \/(.+)\/\.exec\(url\.pathname\);/.exec(server)[1]);
+  const chatRoute = convRoute(/const wantsChat = convRoute\('([^']*)'\)\.exec\(url\.pathname\);/.exec(server)[1]);
+  const terminalRoute = convRoute(/const wantsTerminal = convRoute\('([^']*)'\)\.exec\(url\.pathname\);/.exec(server)[1]);
   const sockets = new Set();
   const rig = {
     ...made, execs, client, route: true, upgrades: 0, proxied: 0, aggregated: 0,
@@ -1204,15 +1205,15 @@ test('the page: the chat\'s lifecycle closes the push when it stops reading, and
 // ── dev-api's route and the rollout ─────────────────────────────────────────────────────────
 
 test('dev-api: the route, documented, a plain GET of it a 426, counted, and in /system/agents-api', () => {
-  assert.match(server, /const wantsChat = \/\^\\\/conversations\\\/\(agent\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\|\[ph\]-\[a-z0-9-\]\+\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\)\\\/chat\(\?:\\\/\(\[A-Za-z0-9_-\]\+\)\)\?\$\/\.exec\(url\.pathname\);/);
+  assert.match(server, /const wantsChat = convRoute\('\/chat\(\?:\/\(\[A-Za-z0-9_-\]\+\)\)\?'\)\.exec\(url\.pathname\);/);
   assert.match(server, /\} else if \(wantsChat\) \{\n\s+serveChat\(req, socket, head, wantsChat\[1\], url, wantsChat\[2\]\)/);
   // Where the next socket would be added, the warning that its query will not arrive.
   assert.match(server, /But not its query: an upgrade's query string is dropped on that route, so a socket added here takes\n \* what it is asked for in its path \(socket-ask\.mjs\)/);
   for (const name of ['serveChat', 'serveTerminal']) {
     assert.match(slice(name), /const params = socketAskParams\(url, segment\);/, name);
   }
-  assert.match(server, /'\/conversations\/\{id\}\/chat': \{[\s\S]*?operationId: 'followConversationChat'/);
-  assert.match(server, /\['GET', \/\^\\\/conversations\\\/\(agent[^\n]*\\\/chat\(\?:\\\/\[A-Za-z0-9_-\]\+\)\?\$\/, async\(\) => \{\n\s+throw failure\(426, /);
+  assert.match(read('dev-api/openapi.mjs'), /'\/conversations\/\{id\}\/chat': \{[\s\S]*?operationId: 'followConversationChat'/);
+  assert.match(server, /\['GET', convRoute\('\/chat\(\?:\/\[A-Za-z0-9_-\]\+\)\?'\), async\(\) => \{\n\s+throw failure\(426, /);
   // The caller's own pod's agents-api since multi-user P3.4, and counted open while it is, so that pod is not stopped under it.
   assert.match(slice('serveChat'), /agentsApiFor\(person\)\.upgrade\(`\/conversations\/chat\?id=\$\{ encodeURIComponent\(id\) \}&\$\{ chatSocketQuery\(ask\) \}`, \{ kind: 'chat' \}\)/);
   assert.match(slice('serveChat'), /socket\.on\('close', personPodStream\(person\)\);\n\s+relayChat\(id, socket, up\.socket\);/);

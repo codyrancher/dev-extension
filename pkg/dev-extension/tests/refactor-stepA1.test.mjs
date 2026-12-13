@@ -706,7 +706,8 @@ test('the install step makes the Service, and nothing the pod template hashes ch
 });
 
 test('dev-api exposes it, documents it, and only the lease holder supervises', () => {
-  const spec = server.slice(server.indexOf('const OPENAPI = {'), server.indexOf('\n};', server.indexOf('const OPENAPI = {')));
+  const openApiSrc = source('dev-api/openapi.mjs');
+  const spec = openApiSrc.slice(openApiSrc.indexOf('export const OPENAPI = {'), openApiSrc.indexOf('\n};', openApiSrc.indexOf('export const OPENAPI = {')));
 
   assert.match(server, /\['GET', \/\^\\\/agents\\\/conversations\$\/, async\(m, url\) => \{/);
   assert.match(server, /\['GET', \/\^\\\/system\\\/agents-api\$\/, async\(\) => agentsApiStatus\(\), 'a'\]/);

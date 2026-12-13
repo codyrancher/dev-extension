@@ -28,6 +28,7 @@ import {
   routeGuardFind, routeGuardParse, routeGuardRule, ROUTE_GUARD_UNFINISHED,
 } from '../dev-api/route-guard.mjs';
 import { objectOwnerFor } from '../dev-api/object-owner.mjs';
+import { k8sUpsertConfigMap, k8sUpsertSecret } from '../dev-api/k8s-upsert.mjs';
 import { secretStoreOwnerName } from '../secret-stores.mjs';
 import {
   launchFor, launchProblem, launchDefaultsOf, LAUNCH_CLIS,
@@ -229,6 +230,8 @@ function rig({ records = [recordA(), recordC()] } = {}) {
   ].join('\n');
   const fns = built({
     k8s:                    api.k8s,
+    k8sUpsertConfigMap,
+    k8sUpsertSecret,
     NAMESPACE:              NS,
     process:                { env: {} },
     failure,

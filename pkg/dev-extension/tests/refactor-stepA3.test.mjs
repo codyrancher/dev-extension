@@ -95,8 +95,10 @@ test('what a page may read through dev-api is named, read by read, and nothing e
 
 test('the route is GET only, documented, and not under the automation agents\' `/agents/`', () => {
   assert.match(server, /const agentsApiPath = \/\^\\\/agents-api\\\/\(\[a-z-\]\+\)\$\/\.exec\(url\.pathname\);\n\n\s+if \(agentsApiPath && req\.method === 'GET'\) \{\n\s+return serveAgentsApi\(res, url, req\);/);
-  assert.match(server, /'\/agents-api\/\{route\}': \{/);
-  assert.match(server, /operationId: 'readAgentsApiPassThrough'/);
+  const openapi = read('dev-api/openapi.mjs');
+
+  assert.match(openapi, /'\/agents-api\/\{route\}': \{/);
+  assert.match(openapi, /operationId: 'readAgentsApiPassThrough'/);
   const serve = fnOf(server, 'async function serveAgentsApi(');
 
   // Said where it is served, because it is the step that widens who may read the pod: step C knows the caller.
@@ -722,7 +724,7 @@ test('the doorbell answers before the listing it starts, so a hook never waits o
   assert.match(route, /listingTick\(CONVERSATION_ID\.test\(id\) \? \{ read: false, one: id, pod \} : \{ fresh: true, pod \}\)\s+\.catch\(/, 'started, its failure logged');
   assert.doesNotMatch(route, /await listingTick/, 'not waited for');
   assert.match(route, /return \{ rung: true \};/);
-  assert.match(server, /'\/conversations\/ring': \{/, 'documented');
+  assert.match(read('dev-api/openapi.mjs'), /'\/conversations\/ring': \{/, 'documented');
 });
 
 test('the conversations document is served from memory between listings, which read it through and set it', () => {

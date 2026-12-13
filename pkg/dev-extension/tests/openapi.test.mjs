@@ -15,15 +15,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
+
 const here = path.dirname(fileURLToPath(import.meta.url));
-const source = fs.readFileSync(path.join(here, '..', 'dev-api', 'server.mjs'), 'utf8');
+const expandConvRoutes = (text) => text.replace(/convRoute\((?:'([^']*)')?\)/g, (_, suffix = '') => `/^\\/conversations\\/${ CONV_ID_PATTERN }${ suffix.replace(/\//g, '\\/') }$/`);
+const source = expandConvRoutes(fs.readFileSync(path.join(here, '..', 'dev-api', 'server.mjs'), 'utf8'));
+const openApiSource = fs.readFileSync(path.join(here, '..', 'dev-api', 'openapi.mjs'), 'utf8');
 
 /** The paths the spec claims, as written in the OPENAPI block. */
 function documentedPaths() {
-  const start = source.indexOf('const OPENAPI = {');
+  const start = openApiSource.indexOf('export const OPENAPI = {');
 
   assert.ok(start > 0, 'the spec block is still called OPENAPI');
-  const block = source.slice(start, source.indexOf('\n};', start));
+  const block = openApiSource.slice(start, openApiSource.indexOf('\n};', start));
 
   return [...new Set([...block.matchAll(/^\s{4}'(\/[^']*)':/gm)].map((m) => m[1]))];
 }
@@ -135,8 +139,8 @@ test('every route the API serves is in the spec', () => {
 });
 
 test('the spec names an operationId for every operation it documents', () => {
-  const start = source.indexOf('const OPENAPI = {');
-  const block = source.slice(start, source.indexOf('\n};', start));
+  const start = openApiSource.indexOf('export const OPENAPI = {');
+  const block = openApiSource.slice(start, openApiSource.indexOf('\n};', start));
   const verbs = [...block.matchAll(/^\s{6}(get|post|put|patch|delete):\s*\{/gm)].length;
   const ids = [...block.matchAll(/operationId:/g)].length;
 

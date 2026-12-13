@@ -18,6 +18,7 @@ import {
   setupToStart, setupToConfirm, setupAdvance, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, deliveryOf, setupNoted,
 } from '../dev-api/workspace-setup.mjs';
 import { isDiscussion, pickConversation } from '../conversation-pick.mjs';
+import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
 import { identityOf, identityAsked } from '../workspace-identity.mjs';
 
 /** server.mjs's: what the skills are laid out for, from what a workspace is for. */
@@ -301,6 +302,7 @@ function conversationIn(existing = []) {
     isDiscussion,
     pickConversation,
     locationSlug,
+    CONV_ID_PATTERN,
     PANE_SEND_FAILURE: {},
   };
   const code = [line('const CONVERSATION_ID ='), slice('failure'), slice('conversationsIn'), slice('wsConversation')].join('\n');

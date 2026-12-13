@@ -639,6 +639,8 @@ test('POST /workspaces/<name>/presence answers {} and does nothing, for one rele
   assert.equal(d.WS_START_TICK_MS, 5000);
   assert.match(server.slice(server.indexOf('server.listen(PORT')), /setInterval\(\(\) => wsStartTick\(\)\.catch\([^\n]*\), WS_START_TICK_MS\);/);
   // In the spec: the new read, and the presence deprecated.
-  assert.match(server, /'\/workspaces\/\{name\}\/start': \{\n\s+get: \{\n\s+operationId: 'getWorkspaceStart',/);
-  assert.match(server, /operationId: 'sayWorkspaceShown',\n\s+deprecated: {2}true,/);
+  const openapi = fs.readFileSync(path.join(here, '..', 'dev-api', 'openapi.mjs'), 'utf8');
+
+  assert.match(openapi, /'\/workspaces\/\{name\}\/start': \{\n\s+get: \{\n\s+operationId: 'getWorkspaceStart',/);
+  assert.match(openapi, /operationId: 'sayWorkspaceShown',\n\s+deprecated: {2}true,/);
 });

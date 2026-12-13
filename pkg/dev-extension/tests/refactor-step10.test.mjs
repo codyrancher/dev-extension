@@ -935,7 +935,7 @@ test('the conversation listing is lease-gated, and the holder reads its document
 test('/automations/defs is a route and a topic, and `defs` is no automation\'s name; the page watches it instead of a 15 s list', () => {
   assert.match(server, /\['GET', \/\^\\\/automations\\\/defs\$\/, async\(\) => \(\{ defs: await automationDefs\(\) \}\), 'p'\],/);
   assert.match(server, /\[\/\^\\\/automations\\\/defs\$\/, 60_000\],/);
-  assert.match(server, /'\/automations\/defs': \{\n\s+get: \{\n\s+operationId: 'automationDefinitions',/);
+  assert.match(read('dev-api/openapi.mjs'), /'\/automations\/defs': \{\n\s+get: \{\n\s+operationId: 'automationDefinitions',/);
   assert.match(fnOf(server, 'function watchKubernetes() {'), /kube\.add\('agentDefs', \{[^\n]*onChange: \(\) => hubPublish\(\(p\) => p === '\/automations\/defs'\) \}\);/);
   assert.equal(automationWriteNameOk('defs'), false);
   assert.equal(automationWriteNameOk('review-mine'), true);
@@ -962,7 +962,7 @@ test('/registrar/downstream: 503 while the copy cannot be vouched for, so the sc
     { metadata: { labels: { 'dev.rancher.io/cluster': 'c-1' } } },
     { metadata: { labels: { [WS]: 'a2' } } },
   ])(), { workspaces: [{ name: 'b', cluster: 'c-1' }] });
-  assert.match(server, /'\/registrar\/downstream': \{\n\s+get: \{\n\s+operationId: 'readDownstreamWorkspaces',/);
+  assert.match(read('dev-api/openapi.mjs'), /'\/registrar\/downstream': \{\n\s+get: \{\n\s+operationId: 'readDownstreamWorkspaces',/);
 });
 
 // ── The agent pod ──────────────────────────────────────────────────────────────────────────────

@@ -27,6 +27,7 @@ import {
 import {
   agentsListingEmpty, agentsListingRow, agentsListingState, agentsListingApply, agentsListingUnseen, agentsListingOne, agentsListingReborn,
 } from '../dev-api/agents-listing.mjs';
+import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
 import {
   agentsApiSupervisor, agentsApiDecision, agentsApiUnsent, agentsApiRefusal, AGENTS_API_VERSION,
 } from '../dev-api/agents-api.mjs';
@@ -902,7 +903,7 @@ const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'newConversation', 'c
 const LIFECYCLE = [['newConversation', '/conversations/new'], ['conversationsIn', '/project-sessions/now'], ['paneOf', '/conversations/pane'],
   ['stageContext', '/conversations/context'], ['queueFirstMessage', '/conversations/queue'], ['unqueueMessage', '/conversations/unqueue'],
   ['markOrigin', '/conversations/origin'], ['heldConversations', '/conversations/held'], ['endHeldConversation', '/conversations/end']];
-const helperCode = (...more) => [line('const CONVERSATION_ID ='), ...[...HELPERS, ...more].map(slice)].join('\n');
+const helperCode = (...more) => [`const CONV_ID_PATTERN = ${ JSON.stringify(CONV_ID_PATTERN) };`, line('const CONVERSATION_ID ='), ...[...HELPERS, ...more].map(slice)].join('\n');
 
 /** wsConversation and the helpers it calls, as they ship, over the real agents-api above. */
 function lifecycleRig() {

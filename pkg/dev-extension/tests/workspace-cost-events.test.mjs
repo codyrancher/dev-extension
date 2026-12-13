@@ -205,5 +205,5 @@ test('dev-api serves the row as PUT /strata/notes/{id}/table-row, writing the no
 
   assert.match(put, /return \{ row: out\.row, changed, note: changed \? strataUpdateNote\(db, id, \{ content: out\.html \}\) : note \};/);
   assert.match(put, /throw failure\(409, /);
-  assert.match(server, /'\/strata\/notes\/\{noteId\}\/table-row': \{\n\s+put: \{\n\s+operationId: 'strataPutTableRow',/);
+  assert.match(read('dev-api/openapi.mjs'), /'\/strata\/notes\/\{noteId\}\/table-row': \{\n\s+put: \{\n\s+operationId: 'strataPutTableRow',/);
 });

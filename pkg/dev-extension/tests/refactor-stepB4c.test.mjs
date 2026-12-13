@@ -770,7 +770,8 @@ test('GET /automations/events/shadow is served before the event-id route and doc
   const byId = server.indexOf("['GET', /^\\/automations\\/events\\/([a-z]{2}-[0-9a-f]{12})$/");
 
   assert.ok(at > 0 && at < byId);
-  const spec = server.slice(server.indexOf("'/automations/events/shadow': {"), server.indexOf("'/automations/events/{eventId}': {"));
+  const openapi = read('dev-api/openapi.mjs');
+  const spec = openapi.slice(openapi.indexOf("'/automations/events/shadow': {"), openapi.indexOf("'/automations/events/{eventId}': {"));
 
   assert.match(spec, /operationId: 'automationEventsShadow'/);
   for (const word of ['hours', 'since', 'tolerance', 'events', 'matched', 'onlyPoll', 'onlyShadow', 'latency', 'facts', 'never put to an automation']) {

@@ -11,9 +11,11 @@ import {
   ROUTE_GUARD_CLASS, routeGuardFind, routeGuardParse, routeGuardOpenApi,
 } from '../dev-api/route-guard.mjs';
 import { devApiSource } from './dev-api-shipped.mjs';
+import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const server = fs.readFileSync(path.join(here, '..', 'dev-api', 'server.mjs'), 'utf8');
+const expandConvRoutes = (text) => text.replace(/convRoute\((?:'([^']*)')?\)/g, (_, suffix = '') => `/^\\/conversations\\/${ CONV_ID_PATTERN }${ suffix.replace(/\//g, '\\/') }$/`);
+const server = expandConvRoutes(fs.readFileSync(path.join(here, '..', 'dev-api', 'server.mjs'), 'utf8'));
 
 /**
  * The entries of one table in server.mjs, as written: each starts a line at two spaces with `['METHOD', /re/,` and
@@ -211,8 +213,9 @@ test('the shipped server carries the classes and the guard on every road in', ()
 });
 
 test('the served spec carries every operation\'s class, and each documented operation is a route the guard finds', () => {
-  const at = server.indexOf('\nconst OPENAPI = {');
-  const block = server.slice(at, server.indexOf('\n};\n', at));
+  const openApiSrc = fs.readFileSync(path.join(here, '..', 'dev-api', 'openapi.mjs'), 'utf8');
+  const at = openApiSrc.indexOf('export const OPENAPI = {');
+  const block = openApiSrc.slice(at, openApiSrc.indexOf('\n};\n', at));
   // The spec's skeleton as written: a path at four spaces, its operations at six.
   const paths = {};
   let current = null;

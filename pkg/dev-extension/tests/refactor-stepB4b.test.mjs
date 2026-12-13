@@ -1202,8 +1202,10 @@ test('an old page against this dev-api: every route and topic it uses is where i
     assert.ok(server.includes(topic), topic);
   }
   // The new routes are beside them, documented.
+  const openapi = read('dev-api/openapi.mjs');
+
   for (const p of ['/my-work/queue', '/my-work/queue/refresh', '/my-work/jira/queue', '/github/viewer', '/github/read', '/github/collaborators', '/github/users', '/github/releases', '/github/issues']) {
-    assert.ok(server.includes(`    '${ p }': {`), `${ p } is in the spec`);
+    assert.ok(openapi.includes(`    '${ p }': {`), `${ p } is in the spec`);
   }
 });
 

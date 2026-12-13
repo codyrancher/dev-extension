@@ -691,8 +691,10 @@ test('server.mjs: the submit route, its instance (GitHub through external-servic
   assert.match(instance, /post: {5}async\(repo, num, body\) => \(await ghWrite\(\{\n\s+method: 'POST', path: `\/repos\/\$\{ repo \}\/pulls\/\$\{ num \}\/reviews`, body, item: \{ repo, number: Number\(num\) \},/);
   assert.match(instance, /upload: {3}async\(file, repo, num\) => \(await uploadToGithub\(file, `https:\/\/github\.com\/\$\{ repo \}\/pull\/\$\{ num \}`\)\)\.href,/);
   assert.match(server, /const done = await reviewSubmit\.submit\(\{\n\s+repo, num, event: String\(body\?\.event \|\| 'COMMENT'\), note: body\?\.note, by: callerWriteName\(req\), key: body\?\.key,\n\s+\}\);\n\n\s+return \{ \.\.\.done, review: reviewDocs\.doc\(repo, num, decorate\) \};/);
-  assert.match(server, /'\/my-work\/pr\/\{owner\}\/\{name\}\/\{num\}\/review\/submit': \{\n\s+post: \{\n\s+operationId: 'submitReview',[\s\S]{0,400}idempotency key/);
-  assert.match(server, /'\/my-work\/pr\/\{owner\}\/\{name\}\/\{num\}\/review': \{\n\s+get: \{\n\s+operationId: 'reviewDocument',/);
+  const openapi = read('dev-api/openapi.mjs');
+
+  assert.match(openapi, /'\/my-work\/pr\/\{owner\}\/\{name\}\/\{num\}\/review\/submit': \{\n\s+post: \{\n\s+operationId: 'submitReview',[\s\S]{0,400}idempotency key/);
+  assert.match(openapi, /'\/my-work\/pr\/\{owner\}\/\{name\}\/\{num\}\/review': \{\n\s+get: \{\n\s+operationId: 'reviewDocument',/);
 });
 
 // ── Composed frames ─────────────────────────────────────────────────────────────────────────────

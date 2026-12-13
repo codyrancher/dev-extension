@@ -572,10 +572,11 @@ test('every delete path takes the token: the DELETE route, the tree\'s removal, 
   assert.match(fnOf(server, 'async function wsTeardown('), /await removeTree\(name\);/);
   assert.match(server, /await removeTree\(name, 'again'\);/);
   assert.match(server, /keeps: {8}wsKeeps,/);
-  const spec = server.slice(server.indexOf("'/workspaces/{name}': {"), server.indexOf("'/workspaces/{name}': {") + 2000);
+  const openapi = read('dev-api/openapi.mjs');
+  const spec = openapi.slice(openapi.indexOf("'/workspaces/{name}': {"), openapi.indexOf("'/workspaces/{name}': {") + 2000);
 
   assert.match(spec, /the Rancher token minted for it, deleted by the token itself/);
-  assert.match(server.slice(server.indexOf("'/housekeeping': {")), /^'\/housekeeping': \{[\s\S]*?`keeps` is this process/);
+  assert.match(openapi.slice(openapi.indexOf("'/housekeeping': {")), /^'\/housekeeping': \{[\s\S]*?`keeps` is this process/);
   // The housekeeping module's sweep takes the hook before the capture.
   const sweep = fnOf(read('dev-api/housekeeping.mjs'), 'export async function sweepHousekeeping(');
 

@@ -185,7 +185,8 @@ export function informerFor({
   }
 
   async function listOnce(k) {
-    const response = await fetch(url(k, ''), { headers, signal: halt.signal });
+    const hdrs = typeof headers === 'function' ? headers() : headers;
+    const response = await fetch(url(k, ''), { headers: hdrs, signal: halt.signal });
     const text = await response.text();
 
     if (!response.ok) {
@@ -227,7 +228,8 @@ export function informerFor({
   }
 
   async function watchStream(k, seconds, signal) {
-    const response = await fetch(url(k, `watch=1&allowWatchBookmarks=true&resourceVersion=${ encodeURIComponent(k.rv) }&timeoutSeconds=${ seconds }`), { headers, signal });
+    const hdrs = typeof headers === 'function' ? headers() : headers;
+    const response = await fetch(url(k, `watch=1&allowWatchBookmarks=true&resourceVersion=${ encodeURIComponent(k.rv) }&timeoutSeconds=${ seconds }`), { headers: hdrs, signal });
 
     if (response.status === 410) {
       await response.body?.cancel?.().catch(() => {});

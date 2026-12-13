@@ -17,9 +17,11 @@ import {
   uiAggDevApiAllowed, uiAggDevApiTarget, uiAggDevApiRefusal, uiAggDevApiWrite,
 } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { uiAggStreamGet } from '../ui-aggregator-api/streams.mjs';
+import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const server = fs.readFileSync(path.join(PKG, 'dev-api/server.mjs'), 'utf8');
+const expandConvRoutes = (text) => text.replace(/convRoute\((?:'([^']*)')?\)/g, (_, suffix = '') => `/^\\/conversations\\/${ CONV_ID_PATTERN }${ suffix.replace(/\//g, '\\/') }$/`);
+const server = expandConvRoutes(fs.readFileSync(path.join(PKG, 'dev-api/server.mjs'), 'utf8'));
 const DEVAPIS = `/apis/${ UI_AGG_GROUP }/${ UI_AGG_VERSION }/namespaces/dev-system/devapis`;
 const ME = { user: { username: 'u-d', groups: ['system:authenticated'], extra: {} } };
 

@@ -41,6 +41,7 @@ import { uiAggFrontProxyConfig, uiAggIdentity } from '../ui-aggregator-api/front
 import { uiAggResourceList, uiAggAnswer } from '../ui-aggregator-api/documents.mjs';
 import { uiAggregator } from '../ui-aggregator-api/aggregator.mjs';
 import { uiAggDevApiClient, UI_AGG_CALLER_REFUSED } from '../ui-aggregator-api/dev-api.mjs';
+import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
 import {
   UI_AGG_DEV_API_WRITES, uiAggDevApiAllowed, uiAggDevApiTarget, uiAggDevApiWrite, uiAggDevApiRefusal,
 } from '../ui-aggregator-api/dev-api-writes.mjs';
@@ -442,8 +443,10 @@ const OUTSIDE_DEV_API_WRITES = [
 ];
 
 /** dev-api's routes, as server.mjs declares them: the table, and the imperative routes before it (as tests/openapi.test.mjs reads them). */
+const expandConvRoutes = (text) => text.replace(/convRoute\((?:'([^']*)')?\)/g, (_, suffix = '') => `/^\\/conversations\\/${ CONV_ID_PATTERN }${ suffix.replace(/\//g, '\\/') }$/`);
+
 function devApiRoutes() {
-  const server = read('dev-api/server.mjs');
+  const server = expandConvRoutes(read('dev-api/server.mjs'));
   const table = [...server.matchAll(/\['(GET|POST|PUT|PATCH|DELETE)', \/\^([^/]*(?:\\\/[^/]*)*)\/[a-z]*,/g)]
     .map((m) => ({ method: m[1], pattern: new RegExp(`^${ m[2].replace(/\\\//g, '/') }`) }));
   // The one imperative write route the page uses: a conversation's image, which is bytes rather than JSON.
@@ -833,7 +836,7 @@ test('dev-api\'s wiring: the gate\'s refusal marked, every believed write logged
   assert.doesNotMatch(server, /\/\^\\\/workspaces\\\/stages\$\/|callerWrites\.stages|'\/workspaces\/stages': \{/);
   assert.match(server, /\nconst prefsWrites = prefsWritesFor\(\{\n[^\n]+\n\}\);\n\nconst routes = \[/);
   assert.match(fnSlice(server, 'async function writeDerivedStages('), /wsStatus\.stored = written\.merged;[\s\S]*return written\.merged;/);
-  assert.match(server, /'\/prefs\/\{owner\}': \{\n\s+patch: \{\n\s+operationId: 'patchPrefs',/);
+  assert.match(read('dev-api/openapi.mjs'), /'\/prefs\/\{owner\}': \{\n\s+patch: \{\n\s+operationId: 'patchPrefs',/);
   // Shipped: the module inlined, and the aggregator's code still none of dev-api's.
   const shipped = devApiSource();
 

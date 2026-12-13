@@ -32,6 +32,9 @@ import { extPersonStoresFor } from '../ext-api/person-store.mjs';
 import { extHttpHandler } from '../ext-api/ext-http.mjs';
 import { EXT_OPENAPI } from '../ext-api/ext-openapi.mjs';
 import { apiserver, seedStore, sha } from './multiuser-p2-migrate-rig.mjs';
+import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
+
+const expandConvRoutes = (text) => text.replace(/convRoute\((?:'([^']*)')?\)/g, (_, suffix = '') => `/^\\/conversations\\/${ CONV_ID_PATTERN }${ suffix.replace(/\//g, '\\/') }$/`);
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -484,7 +487,7 @@ function table(name) {
   const end = server.indexOf('\n];\n', at);
   const entries = [];
 
-  for (const line of server.slice(at, end).split('\n').slice(2)) {
+  for (const line of expandConvRoutes(server.slice(at, end)).split('\n').slice(2)) {
     const start = /^ {2}\['(GET|POST|PUT|PATCH|DELETE)', \/(\^.*?\$)\/, /.exec(line);
 
     if (start) {
@@ -502,7 +505,7 @@ function table(name) {
   return entries;
 }
 
-const handlerRoutes = [...server.slice(server.indexOf('\nconst handlerRoutes = [\n'), server.indexOf('\n];\n', server.indexOf('\nconst handlerRoutes = [\n')))
+const handlerRoutes = [...expandConvRoutes(server.slice(server.indexOf('\nconst handlerRoutes = [\n'), server.indexOf('\n];\n', server.indexOf('\nconst handlerRoutes = [\n'))))
   .matchAll(/^ {2}\{ method: '(GET|POST)', pattern: \/(\^.*?\$)\/, cls: '([^']*)' \},$/gm)].map(([, method, source, cls]) => ({ method, re: new RegExp(source), cls }));
 const ROUTES = [...handlerRoutes, ...table('routes')];
 const TABLES = [handlerRoutes, table('routes')].map((t) => t.map((e) => [e.method, e.re, null, e.cls]));

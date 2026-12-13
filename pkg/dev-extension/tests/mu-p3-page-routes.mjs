@@ -6,8 +6,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
+
 /** server.mjs's `routes` table and the handler's own `handlerRoutes`, as `{ method, source, re, cls }`. */
-export function pageRoutesTables(server) {
+export function pageRoutesTables(rawServer) {
+  const server = rawServer.replace(/convRoute\((?:'([^']*)')?\)/g, (_, suffix = '') => `/^\\/conversations\\/${ CONV_ID_PATTERN }${ suffix.replace(/\//g, '\\/') }$/`);
   const at = server.indexOf('\nconst routes = [\n');
   const lines = server.slice(at, server.indexOf('\n];\n', at)).split('\n').slice(2);
   const routes = [];

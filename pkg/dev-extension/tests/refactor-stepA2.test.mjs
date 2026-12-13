@@ -827,7 +827,8 @@ test('/system/agents-api says what the stream and the listing hold, and the Open
 
   assert.match(status, /listing: \{/);
   assert.match(status, /orphans:\s+agentsHeld\.orphans,/);
-  const spec = server.slice(server.indexOf("'/system/agents-api': {"), server.indexOf("'/system/stats': {"));
+  const openapi = read('dev-api/openapi.mjs');
+  const spec = openapi.slice(openapi.indexOf("'/system/agents-api': {"), openapi.indexOf("'/system/stats': {"));
 
   assert.match(spec, /stream, listing \}/);
   assert.match(spec, /`orphans`/);

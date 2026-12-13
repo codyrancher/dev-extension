@@ -425,7 +425,7 @@ test('the writer and the events are wired where the tick and the route write', (
   assert.match(server, /const stageWrite = stageWriterFor\(\{ k8s, namespace: NAMESPACE, map: STAGES_MAP \}\);/);
   assert.match(server, /const stageChoose = stageWriteRouteFor\(\{\n\s+inputs: stageChoiceInputs,\n\s+write: {2}\(records\) => writeDerivedStages\(records\),\n\s+tick: {3}statusTickNow,/);
   assert.match(server, /\['PUT', \/\^\\\/workspaces\\\/\(\[a-z0-9\]\[a-z0-9-\]\{0,120\}\)\\\/stage\$\/, async\(m, url, body, req\) => stageChoose\(m\[1\], body, req\), 'p:ws1'\],/);
-  assert.match(server, /'\/workspaces\/\{name\}\/stage': \{\n\s+put: \{\n\s+operationId: 'holdWorkspaceStage',/);
+  assert.match(read('dev-api/openapi.mjs'), /'\/workspaces\/\{name\}\/stage': \{\n\s+put: \{\n\s+operationId: 'holdWorkspaceStage',/);
   // The tick hands its write `seen`, the store as it read it; the store's watch stayed one release and
   // went in step 10, leaving the tick's read once a minute, which takeStages guards the same way.
   assert.match(server, /await writeDerivedStages\(changes, stored\)\.catch\(/);

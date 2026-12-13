@@ -283,7 +283,8 @@ test('`h-hooks-1` never parses as a workspace\'s, and all three bases go both wa
     assert.equal(isConversationId(bad), false, bad);
   }
   // dev-api's routes and agents-api take the third base too.
-  assert.match(server, /^const CONVERSATION_ID = \/\^\(agent\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\|\[ph\]-/m);
+  assert.match(read('dev-api/conv-route.mjs'), /export const CONV_ID_PATTERN = '\(agent\(\?:_\[a-z0-9-\]\+\)\?-\\\\d\+\|\[ph\]-/);
+  assert.match(server, /^const CONVERSATION_ID = new RegExp\(`\^\$\{ CONV_ID_PATTERN \}\$`\);/m);
   assert.equal(server.match(/\|p-\[a-z0-9-\]\+\(\?:_/g), null, 'no route left that takes only a workspace\'s');
   assert.match(read('seed/agent/state-api.mjs'), /^const CONVERSATION = \/\^\(agent\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\|\[ph\]-/m);
 });

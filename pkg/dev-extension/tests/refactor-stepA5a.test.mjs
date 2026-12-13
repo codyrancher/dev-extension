@@ -25,6 +25,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { agentsApiSupervisor, AGENTS_API_VERSION } from '../dev-api/agents-api.mjs';
+import { CONV_ID_PATTERN, convRoute } from '../dev-api/conv-route.mjs';
 import { conversationText } from '../dev-api/workspace-setup.mjs';
 import { conversationProject } from '../conversation-id.mjs';
 import { paneSendScript, paneReadyScript, PANE_SEND_RESULTS } from '../pane-send.mjs';
@@ -605,7 +606,7 @@ function routeTable() {
 
   assert.ok(start > 0 && end > start, 'the routes are where they were put');
 
-  return `${ lineOf(server, "  ['POST', /^\\/conversations\\/(agent(?:_[a-z0-9-]+)?-\\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\\d+)\\/start$/") }\n${ server.slice(start, end) }`;
+  return `${ lineOf(server, "  ['POST', convRoute('/start')") }\n${ server.slice(start, end) }`;
 }
 
 /** The imperative route an image takes, as the handler spells its pattern. */
@@ -674,6 +675,8 @@ async function devApiRig(t, { agentsFetch = null, clock = null } = {}) {
     conversationProject,
     conversationsRing: () => {},
     AGENT_CONTAINER: 'agent',
+    CONV_ID_PATTERN,
+    convRoute,
     console:         { error: () => {}, log: () => {} },
   };
   const code = [
@@ -970,6 +973,7 @@ test('a message for an open conversation that cannot be typed into yet is queued
     isDiscussion:      () => false,
     pickConversation:  (own) => own[0],
     locationSlug:      (s) => s,
+    CONV_ID_PATTERN,
     PANE_SEND_FAILURE: {},
   }, [lineOf(server, 'const CONVERSATION_ID ='), slice('wsConversation')].join('\n'), ['wsConversation']).wsConversation;
   const message = {
@@ -1011,8 +1015,9 @@ test('dev-api execs none of it: its pane calls, the page\'s routes and the autom
 });
 
 test('the page\'s pane routes are documented, each with an operation of its own', () => {
-  const start = server.indexOf('const OPENAPI = {');
-  const spec = server.slice(start, server.indexOf('\n};', start));
+  const openApiSrc = read('dev-api/openapi.mjs');
+  const start = openApiSrc.indexOf('export const OPENAPI = {');
+  const spec = openApiSrc.slice(start, openApiSrc.indexOf('\n};', start));
 
   for (const [p, verb, op] of [['/conversations/{id}/type', 'post', 'typeIntoConversation'], ['/conversations/{id}/keys', 'post', 'pressConversationKeys'],
     ['/conversations/{id}/image', 'post', 'attachConversationImage'], ['/conversations/{id}/read', 'get', 'readConversationPlace'], ['/conversations/{id}/thinking', 'post', 'setConversationThinking']]) {

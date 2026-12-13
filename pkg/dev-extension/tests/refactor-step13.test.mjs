@@ -524,7 +524,8 @@ test('server.mjs: the instance and its publish, the PATCH and GET routes (C4a\'s
   assert.match(server, /\['PATCH', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m, url, body, req\) => prefsWrites\.patch\(m\[1\], body, req\), 'p:prefs1'\],/);
   assert.match(server, /\['GET', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m\) => prefsWrites\.read\(m\[1\]\), 'p:prefs1'\],/);
   assert.match(server, /\[\/\^\\\/prefs\\\/\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\$\/, 300_000\],/);
-  const spec = server.slice(server.indexOf("'/prefs/{owner}': {"), server.indexOf('\n    },\n    ', server.indexOf("'/prefs/{owner}': {")));
+  const openapi = read('dev-api/openapi.mjs');
+  const spec = openapi.slice(openapi.indexOf("'/prefs/{owner}': {"), openapi.indexOf('\n    },\n    ', openapi.indexOf("'/prefs/{owner}': {")));
 
   assert.match(spec, /^'\/prefs\/\{owner\}': \{\n\s+patch: \{\n\s+operationId: 'patchPrefs',[\s\S]*get: \{\n\s+operationId: 'readPrefs',/);
   assert.doesNotMatch(spec, /writePrefs|put: \{/);

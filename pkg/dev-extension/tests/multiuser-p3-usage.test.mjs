@@ -15,6 +15,7 @@ import { personIdNamespace } from '../person-id.mjs';
 import { systemHealthForCaller, systemHealthCli } from '../dev-api/system-health.mjs';
 import { agentsListingMerge } from '../dev-api/agents-listing.mjs';
 import { workspaceCostsByCli } from '../dev-api/workspace-cost-events.mjs';
+import { k8sUpsertConfigMap } from '../dev-api/k8s-upsert.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const server = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
@@ -117,6 +118,7 @@ function rig({ saved = {} } = {}) {
       return `noise\n${ JSON.stringify(prints.get(namespace)) }\n`;
     },
     AGENT_CONTAINER: 'agent',
+    k8sUpsertConfigMap,
   };
   const code = [
     span('const PLAN_USAGE_MAP', 'const planUsages'),

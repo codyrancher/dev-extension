@@ -934,7 +934,7 @@ test('dev-api\'s wiring: the two routes after mutes and team, their spec, the mo
   assert.match(server, /\['PUT', \/\^\\\/automations\\\/\(\[a-z0-9-\]\+\)\$\/, async\(m, url, body, req\) => automationWrites\.save\(m\[1\], body, req, \{ scope: people\.scope\(await personHere\(req\)\) \}\), 'p'\],\n\s+\['DELETE', \/\^\\\/automations\\\/\(\[a-z0-9-\]\+\)\$\/, async\(m, url, body, req\) => automationWrites\.remove\(m\[1\], \{ scope: people\.scope\(await personHere\(req\)\) \}\), 'p'\],/);
   assert.match(server, /const automationWrites = automationWritesFor\(\{\n\s+k8s,\n\s+namespace:\s+NAMESPACE,\n\s+failure,\n\s+callerName: callerWriteName,\n\s+dropRuns:\s+dropAutoRuns,\n\s+forget:\s+\(\) => \{\n\s+auto\.defs\.at = 0;/);
   assert.match(server, /\['DELETE', \/\^\\\/automations\\\/\(\[a-z0-9-\]\+\)\\\/runs\$\/, async\(m\) => \{\n\s+dropAutoRuns\(m\[1\]\);/);
-  assert.match(server, /'\/automations\/\{name\}': \{\n\s+parameters: \[\{[\s\S]*?put: \{\n\s+operationId: 'saveAutomation',[\s\S]*?delete: \{\n\s+operationId: 'deleteAutomation',/);
+  assert.match(read('dev-api/openapi.mjs'), /'\/automations\/\{name\}': \{\n\s+parameters: \[\{[\s\S]*?put: \{\n\s+operationId: 'saveAutomation',[\s\S]*?delete: \{\n\s+operationId: 'deleteAutomation',/);
   const shipped = devApiSource();
 
   for (const name of ['function automationWritesFor(', 'function automationWriteBody(', "const AUTOMATION_WRITE_BY = 'dev.rancher.io/written-by';", 'function dropAutoRuns(']) {

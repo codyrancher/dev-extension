@@ -12,9 +12,11 @@ import { fileURLToPath } from 'node:url';
 import { agentPlaces, agentPlacesAdopted } from '../dev-api/agent-places.mjs';
 import { uiAggKubeTarget } from '../ui-aggregator-api/kube-writes.mjs';
 import { UI_AGG_GROUP, UI_AGG_VERSION } from '../ui-aggregator-api/names.mjs';
+import { k8sUpsertSecret } from '../dev-api/k8s-upsert.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const server = fs.readFileSync(path.join(PKG, 'dev-api/server.mjs'), 'utf8');
+const openapi = fs.readFileSync(path.join(PKG, 'dev-api/openapi.mjs'), 'utf8');
 
 function slice(name) {
   const start = server.search(new RegExp(`^(async )?function ${ name }\\(`, 'm'));
@@ -45,11 +47,11 @@ function route({ answer = () => ({}) } = {}) {
     return out;
   };
   const put = new Function(
-    'routeGuard', 'personHere', 'agentPlaces', 'k8s', 'failure', 'Buffer',
+    'routeGuard', 'personHere', 'agentPlaces', 'k8s', 'k8sUpsertSecret', 'failure', 'Buffer',
     `${ slice('personAgentCredentialPut') }\nreturn personAgentCredentialPut;`,
   )(
     { caller: async(req) => req.caller }, async(req) => req.person,
-    agentPlaces, k8s, failure, Buffer,
+    agentPlaces, k8s, k8sUpsertSecret, failure, Buffer,
   );
   const ask = (person, body, caller = { class: 'person' }) => put({ person, caller }, body).then((ok) => ({ ok }), (e) => ({ status: e.status, error: e.message }));
 
@@ -128,7 +130,7 @@ test('a missing Secret is made with its owner label, one another tab made meanwh
 
 test('the route is served, as a person\'s, for the page; and the aggregator forwards it while dropping agentcredentials', async() => {
   assert.match(server, /\n {2}\['PUT', \/\^\\\/me\\\/agent-credential\$\/, async\(m, url, body, req\) => personAgentCredentialPut\(req, body\), 'p:me'\],\n/);
-  assert.match(server, /'\/me\/agent-credential': \{\n {6}put: \{\n {8}operationId: 'writeMyAgentCredential',/);
+  assert.match(openapi, /'\/me\/agent-credential': \{\n {6}put: \{\n {8}operationId: 'writeMyAgentCredential',/);
   const { uiAggDevApiAllowed } = await import('../ui-aggregator-api/dev-api-writes.mjs');
 
   assert.ok(uiAggDevApiAllowed('PUT', '/me/agent-credential'));
