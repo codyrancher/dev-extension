@@ -338,7 +338,9 @@ export function hooksStoreCreate({
           totalBytes += bytes;
 
           return {
+            ...item.meta,
             id:     item.id,
+            source: item.source,
             meta:   item.meta,
             bytes,
             status: readStatus(person, item.id),
@@ -363,6 +365,7 @@ export function hooksStoreCreate({
       }
 
       return {
+        ...hit.parsed.meta,
         id:       hit.parsed.id,
         source:   hit.parsed.source,
         meta:     hit.parsed.meta,

@@ -389,3 +389,38 @@ test('LH2.6: HooksPage non-admin gate, routing before catch-all, and zero forbid
     assert.doesNotMatch(tpl, new RegExp(`\\b${ forbidden }\\b`, 'i'), `HooksPage template must not show internal term "${ forbidden }"`);
   }
 });
+
+test('N=65 Blocker 2 & 3: UiSplitButton default slots, UiListRow #title/#meta, normalizeHooksList meta fallback, and HookPageHost versionBump reactivity', () => {
+  const hooksPageSrc = fs.readFileSync(path.join(ROOT, 'pages', 'HooksPage.vue'), 'utf8');
+  const failureBarSrc = fs.readFileSync(path.join(ROOT, 'components', 'HookFailureBar.vue'), 'utf8');
+  const hooksMenuSrc = fs.readFileSync(path.join(ROOT, 'components', 'HooksMenu.vue'), 'utf8');
+  const hostSrc = fs.readFileSync(path.join(ROOT, 'components', 'HookPageHost.vue'), 'utf8');
+  const devShellSrc = fs.readFileSync(path.join(ROOT, 'pages', 'DevShell.vue'), 'utf8');
+  const loaderSrc = fs.readFileSync(path.join(ROOT, 'hooks', 'loader.ts'), 'utf8');
+
+  // Every UiSplitButton in HooksPage / HookFailureBar / HooksMenu uses default slot text + @pick (never self-closing or @run).
+  for (const [name, src] of [['HooksPage.vue', hooksPageSrc], ['HookFailureBar.vue', failureBarSrc], ['HooksMenu.vue', hooksMenuSrc]]) {
+    assert.doesNotMatch(src, /<UiSplitButton[^>]*\/>/, `${ name } must not use self-closing <UiSplitButton />`);
+    assert.doesNotMatch(src, /<UiSplitButton[^>]*@run=/, `${ name } must use @pick, not @run on UiSplitButton`);
+  }
+
+  assert.match(hooksPageSrc, /<UiSplitButton[\s\S]*?@pick="onPageAction"[\s\S]*?>\s*Open your hooks workspace\s*<\/UiSplitButton>/);
+  assert.match(hooksPageSrc, /<UiSplitButton[\s\S]*?@pick="\(id\) => onRowAction\(hook, id\)"[\s\S]*?>\s*Edit with your agent\s*<\/UiSplitButton>/);
+  assert.match(failureBarSrc, /<UiSplitButton[\s\S]*?@pick="onPick"[\s\S]*?>\s*Edit with your agent\s*<\/UiSplitButton>/);
+
+  // UiListRow in HooksPage uses named #title, #meta, and #actions slots (no dropped default slot).
+  const listRowBlock = hooksPageSrc.slice(hooksPageSrc.indexOf('<UiListRow'), hooksPageSrc.indexOf('</UiListRow>'));
+
+  assert.match(listRowBlock, /<template\s+#title>/);
+  assert.match(listRowBlock, /<template\s+#meta>/);
+  assert.match(listRowBlock, /<template\s+#actions>/);
+
+  // loader.ts normalizeHooksList handles both flat fields and nested item.meta fallback, and hydrates missing source via getMyHook.
+  assert.match(loaderSrc, /item\.meta\s*&&\s*typeof item\.meta === 'object'/);
+  assert.match(loaderSrc, /item\[key\] !== undefined \? item\[key\] : meta\[key\]/);
+  assert.match(loaderSrc, /getMyHook\(hook\.id\)/);
+
+  // HookPageHost.vue and DevShell.vue both read hooksState.versionBump so async hook loading mounts reactively.
+  assert.match(hostSrc, /hooksState\.versionBump/);
+  assert.match(devShellSrc, /pageOverride\(\)\s*\{\s*void this\.hooksState\.versionBump;/);
+});

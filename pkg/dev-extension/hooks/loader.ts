@@ -8,6 +8,7 @@ import * as VueRuntime from 'vue';
 import { reactive } from 'vue';
 import {
   listMyHooks,
+  getMyHook,
   reportMyHookStatus,
   setMyHookEnabled,
   restoreMyHookVersion,
@@ -263,11 +264,12 @@ export function markHookFailuresSeen(hookId?: string): void {
 export function dismissHookRuntimeError(hookId: string): void {
   if (hooksState.statuses[hookId]) {
     hooksState.statuses[hookId].dismissed = true;
+    hooksState.versionBump++;
   }
 }
 
-/** Normalize raw `/me/hooks` response into `HookRecord[]`. */
-function normalizeHooksList(raw: unknown): HookRecord[] {
+/** Normalize raw `/me/hooks` response into `HookRecord[]` (flat fields with `item.meta` fallback). */
+export function normalizeHooksList(raw: unknown): HookRecord[] {
   const list = Array.isArray(raw)
     ? raw
     : (raw && typeof raw === 'object' && Array.isArray((raw as { hooks?: unknown[] }).hooks)
@@ -277,22 +279,72 @@ function normalizeHooksList(raw: unknown): HookRecord[] {
   return list
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string'))
     .map((item) => {
-      const kind = item.kind === 'nav' || item.kind === 'module' ? item.kind : 'page';
-      const path = typeof item.path === 'string' ? normalizeHookPath(item.path) : '';
+      const meta = (item.meta && typeof item.meta === 'object' ? item.meta : {}) as Record<string, unknown>;
+      const pick = (key: string): unknown => (item[key] !== undefined ? item[key] : meta[key]);
+      const rawKind = pick('kind');
+      const kind = rawKind === 'nav' || rawKind === 'module' ? rawKind : 'page';
+      const rawPath = pick('path');
+      const path = typeof rawPath === 'string' ? normalizeHookPath(rawPath) : '';
+      const rawTitle = pick('title');
+      const rawVersion = pick('version');
+      const rawEnabled = pick('enabled');
+      const rawUnstable = pick('unstable');
+      const rawApiVersion = pick('apiVersion');
+      const rawSource = pick('source');
 
       return {
         id:         String(item.id),
         kind,
-        title:      typeof item.title === 'string' ? item.title : String(item.id),
+        title:      typeof rawTitle === 'string' && rawTitle ? rawTitle : String(item.id),
         path,
-        version:    Number(item.version || 1),
-        enabled:    item.enabled !== false,
-        unstable:   Boolean(item.unstable),
-        apiVersion: item.apiVersion !== undefined ? Number(item.apiVersion) : 1,
-        source:     String(item.source || ''),
+        version:    Number(rawVersion || 1),
+        enabled:    rawEnabled !== false,
+        unstable:   Boolean(rawUnstable),
+        apiVersion: rawApiVersion !== undefined ? Number(rawApiVersion) : 1,
+        source:     typeof rawSource === 'string' ? rawSource : String(rawSource || ''),
         replaces:   kind === 'page' ? isReplacingStockPath(path) : false,
       };
     });
+}
+
+/** Hydrate `source` (and missing `path`) via `GET /me/hooks/:id` for enabled hooks omitted from the list payload. */
+async function hydrateMissingSources(records: HookRecord[]): Promise<HookRecord[]> {
+  const missing = records.filter((h) => h.enabled !== false && !h.source);
+
+  if (missing.length === 0) {
+    return records;
+  }
+
+  await Promise.all(missing.map(async(hook) => {
+    try {
+      const detail = await getMyHook(hook.id);
+      const body = (detail && typeof detail === 'object' && (detail as { hook?: unknown }).hook && typeof (detail as { hook?: unknown }).hook === 'object'
+        ? (detail as { hook: Record<string, unknown> }).hook
+        : detail) as Record<string, unknown> | null;
+
+      if (!body || typeof body !== 'object') {
+        return;
+      }
+      const meta = (body.meta && typeof body.meta === 'object' ? body.meta : {}) as Record<string, unknown>;
+      const src = body.source !== undefined ? body.source : meta.source;
+
+      if (typeof src === 'string' && src) {
+        hook.source = src;
+      }
+      if (!hook.path) {
+        const p = body.path !== undefined ? body.path : meta.path;
+
+        if (typeof p === 'string' && p) {
+          hook.path = normalizeHookPath(p);
+          hook.replaces = hook.kind === 'page' ? isReplacingStockPath(hook.path) : false;
+        }
+      }
+    } catch {
+      // Leave source empty so compile reports a clean failure if needed.
+    }
+  }));
+
+  return records;
 }
 
 function showUpdateToast(hook: HookRecord): void {
@@ -351,6 +403,8 @@ export async function applyHooksSnapshot(
 
     return;
   }
+
+  await hydrateMissingSources(records);
 
   // F-6: set booting marker synchronously before evaluating hooks; clear on rAF after mount.
   writeSession(BOOTING_KEY, '1');
@@ -463,6 +517,7 @@ export async function applyHooksSnapshot(
               dismissed:    false,
               seenFailure:  false,
             };
+            hooksState.versionBump++;
             reportMyHookStatus(h.id, {
               state:   'runtime-error',
               version: h.version,

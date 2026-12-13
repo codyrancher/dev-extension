@@ -103,11 +103,16 @@ export default {
 
       <template #controls>
         <UiSplitButton
+          variant="primary"
+          small
           :options="view.options"
           :disabled="busy"
+          label="Edit with your agent"
           testid="dev-hook-failure-action"
           @pick="onPick"
-        />
+        >
+          Edit with your agent
+        </UiSplitButton>
       </template>
 
       <template

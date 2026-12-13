@@ -467,3 +467,61 @@ test('LH2.2: private hooks workspace uses private-workspace label, h-hooks-* id,
 
   assert.ok(relNotes.includes('export const RELEASE_AGENT_BOOT = "19c4e946b44b0aed";'), 'agent boot hash unchanged');
 });
+
+test('N=65 Blocker 1 & 3: hooksWorkspaceOpen calls conversationCreate and hooks list/get return flat fields + source alongside meta', async() => {
+  const serverSrc = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
+  const fnStart = serverSrc.indexOf('async function hooksWorkspaceOpen(');
+  const fnEnd = serverSrc.indexOf('\n}\n', fnStart);
+
+  assert.ok(fnStart > 0 && fnEnd > fnStart, 'hooksWorkspaceOpen exists in server.mjs');
+  const fnBody = serverSrc.slice(fnStart, fnEnd + 3);
+
+  assert.ok(fnBody.includes('await conversationCreate('), 'hooksWorkspaceOpen calls conversationCreate');
+  assert.equal(/\bcreateConversation\s*\(/.test(fnBody), false, 'hooksWorkspaceOpen never calls undefined createConversation(');
+
+  const { k8s } = makeFakeK8s();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lh-p2-flat-'));
+  const admin = { admin: true, userId: 'u-admin1', owner: 'admin1' };
+
+  try {
+    const hooks = hooksStoreCreate({ k8s, hooksRootFor: (p) => path.join(tmp, p.userId, 'hooks') });
+    const src = '<template><div>Hi</div></template><script>export default { name: "Hello" };</script>';
+
+    await hooks.put(admin, 'hello-page', {
+      kind: 'page', title: 'Hello', path: 'hello', source: src,
+    });
+
+    const listed = await hooks.list(admin);
+
+    assert.equal(listed.hooks.length, 1);
+    const entry = listed.hooks[0];
+
+    assert.equal(entry.id, 'hello-page');
+    assert.equal(entry.kind, 'page');
+    assert.equal(entry.title, 'Hello');
+    assert.equal(entry.path, 'hello');
+    assert.equal(entry.version, 1);
+    assert.equal(entry.enabled, true);
+    assert.equal(entry.unstable, false);
+    assert.equal(entry.apiVersion, 1);
+    assert.equal(entry.source, src);
+    assert.equal(entry.meta.kind, 'page');
+    assert.equal(entry.meta.path, 'hello');
+
+    const got = await hooks.get(admin, 'hello-page');
+
+    assert.equal(got.id, 'hello-page');
+    assert.equal(got.kind, 'page');
+    assert.equal(got.title, 'Hello');
+    assert.equal(got.path, 'hello');
+    assert.equal(got.version, 1);
+    assert.equal(got.enabled, true);
+    assert.equal(got.unstable, false);
+    assert.equal(got.apiVersion, 1);
+    assert.equal(got.source, src);
+    assert.equal(got.meta.kind, 'page');
+    assert.equal(got.meta.path, 'hello');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -272,10 +272,14 @@ export default {
       #actions
     >
       <UiSplitButton
+        variant="primary"
         :options="pageActions"
+        label="Open your hooks workspace"
         testid="dev-hooks-open-workspace"
         @pick="onPageAction"
-      />
+      >
+        Open your hooks workspace
+      </UiSplitButton>
     </template>
 
     <Stack gap="4">
@@ -364,7 +368,7 @@ export default {
             :key="hook.id"
             :data-testid="`dev-hooks-row-${ hook.id }`"
           >
-            <Stack gap="1">
+            <template #title>
               <Row
                 gap="2"
                 align="center"
@@ -382,18 +386,37 @@ export default {
                   {{ displayTitle(hook) }}
                 </UiText>
               </Row>
+            </template>
 
+            <template #meta>
               <UiText
                 size="sm"
                 tone="muted"
               >
                 {{ rowMeta(hook) }}
               </UiText>
+            </template>
 
-              <UiStatusLine
-                v-if="rowFailure(hook)"
-                :state="rowFailure(hook).state"
+            <template #actions>
+              <UiSplitButton
+                variant="secondary"
+                small
+                fit
+                :options="rowOptions(hook)"
+                :disabled="busyId === hook.id"
+                label="Edit with your agent"
+                :testid="`dev-hooks-row-action-${ hook.id }`"
+                @pick="(id) => onRowAction(hook, id)"
               >
+                Edit with your agent
+              </UiSplitButton>
+            </template>
+
+            <template
+              v-if="rowFailure(hook)"
+              #detail
+            >
+              <UiStatusLine :state="rowFailure(hook).state">
                 {{ rowFailure(hook).text }}
                 <template
                   v-if="rowFailure(hook).quote"
@@ -404,15 +427,6 @@ export default {
                   </UiQuote>
                 </template>
               </UiStatusLine>
-            </Stack>
-
-            <template #actions>
-              <UiSplitButton
-                :options="rowOptions(hook)"
-                :disabled="busyId === hook.id"
-                :testid="`dev-hooks-row-action-${ hook.id }`"
-                @pick="(id) => onRowAction(hook, id)"
-              />
             </template>
           </UiListRow>
         </UiList>

@@ -14517,10 +14517,11 @@ async function hooksWorkspaceOpen(req, body = {}) {
   let conversation = null;
 
   if (body?.createConversation !== false && body?.open !== false) {
-    conversation = await createConversation({
+    conversation = await conversationCreate({
       ...(body && typeof body === 'object' ? body : {}),
-      private: PRIVATE_WORKSPACE_HOOKS,
-      title:   String(body?.title || 'Your hooks'),
+      workspace: '',
+      private:   PRIVATE_WORKSPACE_HOOKS,
+      title:     String(body?.title || 'Your hooks'),
     }, req);
   }
 
