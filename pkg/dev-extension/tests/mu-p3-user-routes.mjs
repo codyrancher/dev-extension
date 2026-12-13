@@ -867,7 +867,11 @@ export const MU_P3_USER_ROUTES = [
     call: 'POST /workspaces/{x}/seen', now: 'p:me', where: 'Workspaces Shared with me', decision: 'own',
     from: ['api.ts:markWorkspaceSeen'],
   },
-  // Live hooks phase 2: private hooks API and cluster toggle (admin-only in Phase 2).
+  // Live hooks phase 2/3: private hooks API and cluster toggle (admin-only in Phase 2–3).
+  {
+    call: 'GET /hooks/stock/{x}', now: 'a', where: 'New hook modal (stock copy)', decision: 'admin',
+    from: ['api.ts:getHookStockSource'],
+  },
   {
     call: 'GET /me/hooks', now: 'a', where: 'every page: DevShell (Live Hooks)', decision: 'admin',
     from: ['api.ts:listMyHooks', 'hooks/loader.ts:startHooksLoader (hub)'],
@@ -1017,7 +1021,7 @@ export const MU_P3_ADMIN_SURFACES = [
   'hooks/loader.ts:startHooksLoader',
   'api.ts:listMyHooks', 'api.ts:getMyHook', 'api.ts:getMyHookVersions', 'api.ts:getMyHooksStatus',
   'api.ts:putMyHook', 'api.ts:deleteMyHook', 'api.ts:restoreMyHookVersion', 'api.ts:reportMyHookStatus',
-  'api.ts:openMyHooksWorkspace', 'api.ts:setClusterHooksEnabled',
+  'api.ts:openMyHooksWorkspace', 'api.ts:setClusterHooksEnabled', 'api.ts:getHookStockSource',
   ...MU_P3_HELD_AT_REQUEST,
 ];
 
