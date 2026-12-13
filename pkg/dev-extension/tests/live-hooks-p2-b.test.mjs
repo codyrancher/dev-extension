@@ -187,7 +187,7 @@ test('LH2.4 / U-1: lazy @vue/compiler-dom compiles fixture module, nav, and page
   });
 
   assert.equal(typeof compiled.rawComponent.render, 'function');
-  assert.equal(compiled.rawComponent.computed.heading(), 'REPORTS 1.0!');
+  assert.equal(compiled.rawComponent.computed.heading(), 'REPORTS 1.1!');
   assert.match(compiled.scopedCss, /\[data-hook-scope="reports"\] \.report-card/);
   assert.match(compiled.scopedCss, /\[data-hook-scope="reports"\] button, \[data-hook-scope="reports"\] \.btn/);
   assert.equal(compiled.unstable, false);

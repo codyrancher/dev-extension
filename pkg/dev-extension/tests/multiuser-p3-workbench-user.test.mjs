@@ -173,8 +173,9 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
   assert.match(server, /\['GET', \/\^\\\/members\\\/notifications\$\/, [\s\S]{0,400}?\n {2}\}, 'p:me'\],/);
   assert.match(server, /\['POST', \/\^\\\/members\\\/notifications\\\/read\$\/, [\s\S]{0,400}?\n {2}\}, 'p:me'\],/);
   assert.match(server, /\['POST', \/\^\\\/share\$\/, [\s\S]{0,2000}?\n {2}\}, 'p:me'\],/);
-  // Live Hooks Phase 4 (LH4.0) opened 16 `/me/hooks*`, `/hooks/guide`, and `/hooks/stock/:path` routes to `p:me` (43 + 16 = 59).
-  assert.equal((server.match(/'p:me'/g) || []).length, 59, 'and no other');
+  // Live Hooks Phase 4 (LH4.0) opened 16 `/me/hooks*`, `/hooks/guide`, and `/hooks/stock/:path` routes to `p:me` (43 + 16 = 59),
+  // and Conversation Hooks Phase 1 added `GET /me/hooks/context` (+1 = 60).
+  assert.equal((server.match(/'p:me'/g) || []).length, 60, 'and no other');
 });
 
 /** personHere as server.mjs has it: `person` with no record yet, `caller` as the guard classified them. */

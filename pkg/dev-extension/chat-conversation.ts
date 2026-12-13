@@ -84,9 +84,13 @@ import {
 } from './agent-reads.mjs';
 import { podStateText, PodStateUnavailable } from './pod-state';
 import {
-  startConversationPane, typeIntoConversation, pressConversationKeys, readConversationPlace, conversationReady, setConversationThinking, writeConversationImage,
+  startConversationPane, typeIntoConversation, pressConversationKeys, readConversationPlace, conversationReady, setConversationThinking, writeConversationImage, writeConversationAttachment,
   conversationChatUrl, conversationsHeard, onConversations, conversationLaunch, restConversation,
 } from './conversations';
+import { conversationProject } from './conversation-id.mjs';
+import { createHookConversationContext } from './chat-blocks.mjs';
+import { pageVisit } from './visit-gate.mjs';
+import type { HookConversationContext, HookConversationModalOptions } from './hooks/surface';
 import { conversationCostIn, chatCost } from './conversation-cost.mjs';
 import { freeImageChar, expandImages, markImages } from './draft-images.mjs';
 import { readDraft, writeDraft, draftSaver } from './page-memory.mjs';
@@ -487,6 +491,8 @@ function b64(text: string): string {
 
   return btoa(binary);
 }
+
+export { createHookConversationContext };
 
 export type Conversation = ReturnType<typeof useConversation>;
 
@@ -3415,18 +3421,24 @@ export function useConversation(source: () => ConversationSource) {
    * wait happens once, at the point it actually matters, and only if the upload has not finished
    * by then. It usually has, because typing the rest of the message takes longer.
    */
-  function attachImage(blob: File | null): Promise<void> {
+  function attachImage(
+    blob: File | Blob | null,
+    opts?: { filename?: string; raw?: boolean; insertInDraft?: boolean; onUploaded?: (path: string) => void },
+  ): Promise<void> {
     if (!blob) {
       return Promise.resolve();
     }
 
+    const insertInDraft = opts?.insertInDraft !== false;
+    const rawMode = Boolean(opts?.raw);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const original = (blob.type.split('/')[1] || 'png').replace(/[^a-z0-9]/g, '');
     // Naming the file before the bytes have been read means predicting what fitImage will do with
     // them, so the decision moves here and fitImage is told rather than asked. Only the rare
     // failure below can make this wrong, and it repairs itself.
-    const converting = blob.size >= 150_000 && typeof createImageBitmap === 'function';
-    let path = imagePathFor(from.value.imageDir || '/workspace/.images', from.value.session, `${ stamp }.${ converting ? 'jpg' : original }`);
+    const converting = !rawMode && blob.size >= 150_000 && typeof createImageBitmap === 'function';
+    const fileName = opts?.filename || `${ stamp }.${ converting ? 'jpg' : original }`;
+    let path = imagePathFor(from.value.imageDir || '/workspace/.images', from.value.session, fileName);
     /*
      * In the box before a byte has moved, as one character that the box draws as the picture and
      * send() writes out as its path (draft-images.mjs), so it reads as what it is and one Backspace
@@ -3435,39 +3447,53 @@ export function useConversation(source: () => ConversationSource) {
     const mark = freeImageChar(draft.value, draftImages.value);
     // The path moving after it was put in: the character's entry, or the text when there was none.
     const rename = (to: string) => {
-      if (mark) {
-        draftImages.value = { ...draftImages.value, [mark]: { url: draftImages.value[mark]?.url || '', path: to } };
-      } else {
-        draft.value = draft.value.split(path).join(to);
+      if (insertInDraft) {
+        if (mark) {
+          draftImages.value = { ...draftImages.value, [mark]: { url: draftImages.value[mark]?.url || '', path: to } };
+        } else {
+          draft.value = draft.value.split(path).join(to);
+        }
       }
       path = to;
     };
 
-    if (mark) {
-      draftImages.value = { ...draftImages.value, [mark]: { path, url: typeof URL !== 'undefined' && URL.createObjectURL ? URL.createObjectURL(blob) : '' } };
+    if (insertInDraft) {
+      if (mark) {
+        draftImages.value = { ...draftImages.value, [mark]: { path, url: typeof URL !== 'undefined' && URL.createObjectURL ? URL.createObjectURL(blob) : '' } };
+      }
+      draft.value = `${ draft.value }${ draft.value && !draft.value.endsWith(' ') ? ' ' : '' }${ mark || path } `;
     }
-    draft.value = `${ draft.value }${ draft.value && !draft.value.endsWith(' ') ? ' ' : '' }${ mark || path } `;
 
     const upload: Promise<void> = (async() => {
       try {
-        const { bytes, extension } = await fitImage(blob, converting);
+        let bytes: Uint8Array;
 
-        // The conversion was meant to happen and could not - a decoder that threw, or a JPEG
-        // that came out bigger than the PNG. The name is already in somebody's message, so the
-        // name is what moves: the file is written under its true extension and the text is
-        // corrected in place.
-        if (extension !== path.split('.').pop()) {
-          rename(path.replace(/\.[^.]+$/, `.${ extension }`));
+        if (rawMode) {
+          bytes = new Uint8Array(await blob.arrayBuffer());
+        } else {
+          const { bytes: fittedBytes, extension } = await fitImage(blob, converting);
+
+          bytes = fittedBytes;
+          // The conversion was meant to happen and could not - a decoder that threw, or a JPEG
+          // that came out bigger than the PNG. The name is already in somebody's message, so the
+          // name is what moves: the file is written under its true extension and the text is
+          // corrected in place.
+          if (extension !== path.split('.').pop()) {
+            rename(path.replace(/\.[^.]+$/, `.${ extension }`));
+          }
         }
         if (inAgentPod.value) {
-          pasting.value = 'Attaching the image';
-          const written = await writeConversationImage(paneId.value, path.split('/').pop() || '', bytes);
+          pasting.value = rawMode ? 'Attaching the file' : 'Attaching the image';
+          const written = rawMode
+            ? await writeConversationAttachment(paneId.value, path.split('/').pop() || '', bytes)
+            : await writeConversationImage(paneId.value, path.split('/').pop() || '', bytes);
 
           // Where agents-api put it is the conversation's own image directory, which is where the
           // path in the box already says unless this pane was told of another: the box follows.
           if (written !== path) {
             rename(written);
           }
+          opts?.onUploaded?.(path);
 
           return;
         }
@@ -3480,18 +3506,22 @@ export function useConversation(source: () => ConversationSource) {
 
         await run(`mkdir -p "$(dirname '${ path }')" && : > '${ path }.b64'`);
         for (let i = 0; i < encoded.length; i += CHUNK) {
-          pasting.value = `Attaching the image (${ Math.round((i / encoded.length) * 100) }%)`;
+          pasting.value = `Attaching the ${ rawMode ? 'file' : 'image' } (${ Math.round((i / encoded.length) * 100) }%)`;
           await run(`printf %s '${ encoded.slice(i, i + CHUNK) }' >> '${ path }.b64'`);
         }
         const out = await run(`base64 -d '${ path }.b64' > '${ path }' && rm -f '${ path }.b64' && wc -c < '${ path }'`);
 
         if (!parseInt(out.trim(), 10)) {
-          throw new Error(`the image did not land in ${ from.value.label || 'the agent' }`);
+          throw new Error(`the ${ rawMode ? 'file' : 'image' } did not land in ${ from.value.label || 'the agent' }`);
         }
+        opts?.onUploaded?.(path);
       } catch (e: any) {
         // Said, and not silently: the path is already in the message, so a failure here is a
         // message about to be sent that names a file which is not there.
         error.value = `${ path } could not be attached: ${ e.message || e }`;
+        if (!insertInDraft) {
+          throw e;
+        }
       } finally {
         uploads.value = uploads.value.filter((u) => u !== upload);
         if (!uploads.value.length) {
@@ -3503,6 +3533,84 @@ export function useConversation(source: () => ConversationSource) {
     uploads.value = [...uploads.value, upload];
 
     return upload;
+  }
+
+  /** Upload a hook attachment (image or text/JSON/SVG up to 5 MiB) without inserting it into the draft. */
+  async function uploadAttachment(
+    blob: Blob,
+    safeName: string,
+    meta?: { isImage?: boolean },
+  ): Promise<{ path: string; url: string }> {
+    let uploadedPath = '';
+
+    await attachImage(blob, {
+      filename:      safeName,
+      raw:           meta ? !meta.isImage : false,
+      insertInDraft: false,
+      onUploaded:    (p: string) => {
+        uploadedPath = p;
+      },
+    });
+    const url = typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+      ? URL.createObjectURL(blob)
+      : '';
+
+    return { path: uploadedPath, url };
+  }
+
+  /** Read a workspace/pod file path as a displayable data URL for conversation hooks. */
+  async function readHookFileUrl(filePath: string): Promise<string> {
+    if (filePath.startsWith('data:') || filePath.startsWith('blob:')) {
+      return filePath;
+    }
+    const thumb = await thumbFor(filePath);
+
+    if (thumb && thumb.startsWith('data:')) {
+      return thumb;
+    }
+    if (thumb === 'large') {
+      try {
+        const target = await mediaTarget();
+        const stat = target ? await statPodPath(target, filePath) : { kind: 'none', size: 0 };
+
+        if (stat.kind === 'file' && (stat as any).size > 0 && (stat as any).size <= 5_000_000) {
+          const ext = (filePath.split('.').pop() || '').toLowerCase();
+
+          return `data:${ MIME[ext] || 'image/png' };base64,${ await readPodFileBase64(target as PodTarget, filePath) }`;
+        }
+      } catch {
+        return '';
+      }
+    }
+
+    return '';
+  }
+
+  /** Construct the frozen `HookConversationContext` handle for chat hooks in this conversation. */
+  function hookContext(openModal?: (opts: HookConversationModalOptions) => Promise<unknown>): HookConversationContext {
+    return createHookConversationContext({
+      getId:        () => paneId.value,
+      getWorkspace: () => conversationProject(paneId.value) || '',
+      getCli:       () => cli.value,
+      isBusy:       () => working.value,
+      visitGate:    pageVisit(),
+      uploadAttachment,
+      readFileUrl:  readHookFileUrl,
+      openModal,
+      sendMessage:  async(text: string, opts?: { draftOnly?: boolean }) => {
+        if (opts?.draftOnly) {
+          draft.value = draft.value ? `${ draft.value.trimEnd() }\n${ text }` : text;
+
+          return true;
+        }
+        const prev = draft.value;
+
+        draft.value = prev ? `${ prev.trimEnd() }\n${ text }` : text;
+        await send();
+
+        return !secretWarning.value && !error.value;
+      },
+    }) as HookConversationContext;
   }
 
   /* ── What it has cost ─────────────────────────────────────────────────────────────────────── */
@@ -4317,6 +4425,8 @@ export function useConversation(source: () => ConversationSource) {
     thumbFor,
     pathExists,
     attachImage,
+    uploadAttachment,
+    hookContext,
     when,
     firstLine,
   };

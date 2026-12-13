@@ -24,9 +24,13 @@ export interface HookRuntimeProbe {
 
 export interface HookRecord {
   id:                   string;
-  kind:                 'nav' | 'page' | 'module' | 'tool';
+  kind:                 'nav' | 'page' | 'module' | 'tool' | 'chat';
   title?:               string;
   path?:                string;
+  sigil?:               string;
+  description?:         string;
+  context?:             string;
+  injectContext?:       'auto' | 'manual';
   version?:             number;
   enabled?:             boolean;
   unstable?:            boolean;
@@ -62,6 +66,14 @@ export interface CompiledPageHook {
   rawComponent: Record<string, unknown>;
   scopedCss:    string;
   unstable:     boolean;
+}
+
+export interface CompiledChatHook {
+  component:         Record<string, unknown>;
+  rawComponent:      Record<string, unknown>;
+  scopedCss:         string;
+  unstable:          boolean;
+  supportsStreaming: boolean;
 }
 
 const ALLOWED_LOCAL_IMPORT_RE = /^\.\/[a-z0-9][a-z0-9-]{0,62}(?:\.js)?$/i;
@@ -432,20 +444,39 @@ export function createHookErrorBoundary(
           } catch {
             // Never let error reporting re-throw out of the boundary.
           }
+          try {
+            const perBlock = attrs.onBlockError;
+
+            if (typeof perBlock === 'function') {
+              (perBlock as (e: Error, i?: string) => void)(normalized, info);
+            }
+          } catch {
+            // Never let per-block error callbacks re-throw out of the boundary.
+          }
 
           return false;
         });
       }
 
-      return () => h(
-        'div',
-        { 'data-hook-scope': opts.hookId },
-        [
-          captured.value
-            ? null
-            : h(innerComponent, attrs),
-        ],
-      );
+      return () => {
+        const forward: Record<string, unknown> = {};
+
+        for (const [k, v] of Object.entries(attrs)) {
+          if (k !== 'onBlockError') {
+            forward[k] = v;
+          }
+        }
+
+        return h(
+          'div',
+          { 'data-hook-scope': opts.hookId },
+          [
+            captured.value
+              ? null
+              : h(innerComponent, forward),
+          ],
+        );
+      };
     },
   };
 }
@@ -491,5 +522,60 @@ export function compileHookPage(hook: HookRecord, ctx: HookCompileContext): Comp
     rawComponent: options,
     scopedCss,
     unstable:     state.unstable,
+  };
+}
+
+/**
+ * Compile a `chat` hook SFC (`<template>`, `<script>`, `<style>`) into a Vue 3 component
+ * with Workbench `api.ui` primitives auto-registered and wrapped in `createHookErrorBoundary`.
+ */
+export function compileHookChat(hook: HookRecord, ctx: HookCompileContext): CompiledChatHook {
+  assertHookApiVersion(hook);
+  const parsed = parseSfc(hook.source);
+
+  if (!parsed.template && !parsed.script) {
+    throw new Error(`Chat hook "${ hook.id }" must contain a <template> or <script> block`);
+  }
+
+  const state = { unstable: Boolean(hook.unstable) };
+  let options: Record<string, unknown> = {};
+
+  if (parsed.script) {
+    const exportsObj = evaluateScriptBody(parsed.script, ctx, new Set([hook.id]), state);
+    const def = exportsObj.default ?? exportsObj;
+
+    if (!def || typeof def !== 'object') {
+      throw new Error(`Chat hook "${ hook.id }" <script> must export a component options object`);
+    }
+    options = { ...(def as Record<string, unknown>) };
+  }
+
+  const uiComponents = ctx.api?.ui && typeof ctx.api.ui === 'object' ? ctx.api.ui : {};
+  const existingComponents = options.components && typeof options.components === 'object'
+    ? (options.components as Record<string, unknown>)
+    : {};
+
+  if (Object.keys(uiComponents).length > 0) {
+    options.components = { ...uiComponents, ...existingComponents };
+  }
+
+  if (parsed.template) {
+    options.render = compileHookTemplate(parsed.template, ctx.vue);
+  }
+
+  const supportsStreaming = Boolean(options.supportsStreaming);
+  const scopedCss = parsed.styles.map((css) => scopeHookCss(css, hook.id)).filter(Boolean).join('\n');
+  const wrapped = createHookErrorBoundary(options, {
+    hookId:  hook.id,
+    vue:     ctx.vue,
+    onError: ctx.onError,
+  });
+
+  return {
+    component:    wrapped,
+    rawComponent: options,
+    scopedCss,
+    unstable:     state.unstable,
+    supportsStreaming,
   };
 }

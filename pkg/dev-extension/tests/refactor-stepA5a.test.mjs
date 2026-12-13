@@ -803,7 +803,7 @@ test('POST /conversations/{id}/image: bytes in, bytes on, the path back; over th
   assert.deepEqual(await rig.ask('POST', '/conversations/p-ws-24/image?name=..%2Fx.png', undefined, { bytes: Buffer.from('x') }), { status: 400, answer: { error: 'Bad name.' } });
   assert.deepEqual(await rig.ask('POST', '/conversations/p-ws-24/image?name=a.png', undefined, { bytes: Buffer.alloc(0) }), { status: 400, answer: { error: 'There is no image: send its bytes as the body.' } });
   // The handler reads it as bytes, in front of the JSON routes, and says so in its own words.
-  assert.match(server, /return send\(res, 200, await conversationImage\(conversationImageTo\[1\], url\.searchParams\.get\('name'\), await readBytes\(req, CONVERSATION_IMAGE_MAX\)\)\);/);
+  assert.match(server, /return send\(res, 200, await conversationImage\(\s*conversationImageTo\[1\],\s*url\.searchParams\.get\('name'\),\s*await readBytes\(req, CONVERSATION_IMAGE_MAX\)(?:,\s*\{[\s\S]*?\},?)?\s*\)\);/);
   assert.ok(server.indexOf('const conversationImageTo = ') < server.lastIndexOf('for (const [method, pattern, handler] of routes) {'));
   assert.equal(Number(/^const IMAGE_MAX = ([\d_]+);$/m.exec(service)[1].replace(/_/g, '')), 1_000_000, 'agents-api\'s limit is dev-api\'s');
   assert.match(server, /^const CONVERSATION_IMAGE_MAX = 1_000_000;$/m);
@@ -995,7 +995,7 @@ test('dev-api execs none of it: its pane calls, the page\'s routes and the autom
   assert.match(slice('conversationKeys'), /await agentsApiWrite\('\/conversations\/keys', body\.literal === true \? \{ id, keys: body\.keys, literal: true \} : \{ id, keys: body\.keys \}\);/);
   assert.match(slice('conversationThinking'), /await agentsApiWrite\('\/conversations\/thinking', \{ id, on: body\.on \}\);/);
   assert.match(slice('conversationRead'), /await agentsApi\(`\/conversations\/read\?\$\{ query \}`, \{ timeoutMs: CONVERSATION_READ_MS \}\);/);
-  assert.match(slice('conversationImage'), /agentsApiWrite\(`\/conversations\/image\?\$\{ new URLSearchParams\(\{ id, name: String\(name \|\| ''\) \}\) \}`, \{\}, \{ bytes \}\)/);
+  assert.match(slice('conversationImage'), /agentsApiWrite\(`\/conversations\/image\?\$\{ (?:params|new URLSearchParams\(\{ id, name: String\(name \|\| ''\) \}\)) \}`, \{\}, \{ bytes \}\)/);
   // Typing reads nothing first: not the document, not the pane.
   assert.doesNotMatch(slice('typeIntoPane') + slice('conversationType'), /agentsApi\(|conversationDoc|paneOf|paneAlive/);
   assert.doesNotMatch(server, /function agentInPane\(|function runningAgentPod\(|from '\.\.\/pane-send\.mjs'/, 'gone with the execs they served');

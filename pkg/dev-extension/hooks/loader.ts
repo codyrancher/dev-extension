@@ -35,6 +35,20 @@ import {
 } from './tab-state.mjs';
 import { hookUpdateToastMessage } from './ui-state.mjs';
 import type { HookRecord } from './runtime';
+import type { WorkbenchHookApi } from './surface';
+
+export interface CompiledChatHookEntry {
+  id:                string;
+  sigil:             string;
+  title:             string;
+  version:           number;
+  renderKey:         number;
+  sourceHash:        string;
+  component:         Record<string, unknown>;
+  rawComponent:      Record<string, unknown>;
+  api:               WorkbenchHookApi;
+  supportsStreaming: boolean;
+}
 
 const BOOTING_KEY = 'dev.hooks.booting';
 const ORIGINAL_PREFIX = 'dev.hooks.original.';
@@ -115,16 +129,24 @@ export const hooksState: HooksStoreState = reactive({
 const STOCK_PATH_SET = new Set(Object.values(STOCK_ROUTES).map((r) => normalizeHookPath(r.path)));
 
 let runtimePromise: Promise<typeof import('./runtime')> | null = null;
+let loadedRuntime: typeof import('./runtime') | null = null;
 let lastInteractionAt = 0;
 let deferTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingRecords: HookRecord[] | null = null;
 let toastSeq = 0;
 let appliedVersions = new Map<string, number>();
+const chatHooksBySigil = new Map<string, CompiledChatHookEntry>();
+const lastWorkingChatHooks = new Map<string, CompiledChatHookEntry>();
+const chatHookRenderKeys = new Map<string, { sig: string; key: number }>();
 
 /** Lazily load the `@vue/compiler-dom` runtime chunk (`R-1`). */
 function loadRuntimeChunk(): Promise<typeof import('./runtime')> {
   if (!runtimePromise) {
-    runtimePromise = import(/* webpackChunkName: "hooks-runtime" */ './runtime');
+    runtimePromise = import(/* webpackChunkName: "hooks-runtime" */ './runtime').then((mod) => {
+      loadedRuntime = mod;
+
+      return mod;
+    });
   }
 
   return runtimePromise;
@@ -249,6 +271,9 @@ export function noteHookUserActivity(now = Date.now()): void {
 export function clearHooksCache(): void {
   registerNavHook(null);
   clearHookPages();
+  chatHooksBySigil.clear();
+  lastWorkingChatHooks.clear();
+  chatHookRenderKeys.clear();
   hooksState.hooks = [];
   hooksState.statuses = {};
   hooksState.originalPaths = {};
@@ -308,9 +333,13 @@ export function normalizeHooksList(raw: unknown): HookRecord[] {
       const meta = (item.meta && typeof item.meta === 'object' ? item.meta : {}) as Record<string, unknown>;
       const pick = (key: string): unknown => (item[key] !== undefined ? item[key] : meta[key]);
       const rawKind = pick('kind');
-      const kind = rawKind === 'nav' || rawKind === 'module' || rawKind === 'tool' ? rawKind : 'page';
+      const kind = rawKind === 'nav' || rawKind === 'module' || rawKind === 'tool' || rawKind === 'chat' ? rawKind : 'page';
       const rawPath = pick('path');
       const path = typeof rawPath === 'string' ? normalizeHookPath(rawPath) : '';
+      const rawSigil = pick('sigil');
+      const rawDescription = pick('description');
+      const rawContext = pick('context');
+      const rawInjectContext = pick('injectContext');
       const rawTitle = pick('title');
       const rawVersion = pick('version');
       const rawEnabled = pick('enabled');
@@ -336,6 +365,10 @@ export function normalizeHooksList(raw: unknown): HookRecord[] {
         kind,
         title:               typeof rawTitle === 'string' && rawTitle ? rawTitle : String(item.id),
         path,
+        sigil:               typeof rawSigil === 'string' ? rawSigil.trim() : '',
+        description:         typeof rawDescription === 'string' ? rawDescription : '',
+        context:             typeof rawContext === 'string' ? rawContext : '',
+        injectContext:       rawInjectContext === 'manual' ? 'manual' : 'auto',
         version:             Number(rawVersion || 1),
         enabled:             rawEnabled !== false && !rawAdminDisabled,
         unstable:            Boolean(rawUnstable),
@@ -391,6 +424,25 @@ async function hydrateMissingSources(records: HookRecord[]): Promise<HookRecord[
           hook.replaces = hook.kind === 'page' ? isReplacingStockPath(hook.path) : false;
         }
       }
+      if (hook.kind === 'chat') {
+        const sig = body.sigil !== undefined ? body.sigil : meta.sigil;
+        const desc = body.description !== undefined ? body.description : meta.description;
+        const ctxText = body.context !== undefined ? body.context : meta.context;
+        const inject = body.injectContext !== undefined ? body.injectContext : meta.injectContext;
+
+        if (!hook.sigil && typeof sig === 'string') {
+          hook.sigil = sig.trim();
+        }
+        if (!hook.description && typeof desc === 'string') {
+          hook.description = desc;
+        }
+        if (!hook.context && typeof ctxText === 'string') {
+          hook.context = ctxText;
+        }
+        if (inject === 'manual' || inject === 'auto') {
+          hook.injectContext = inject;
+        }
+      }
     } catch {
       // Leave source empty so compile reports a clean failure if needed.
     }
@@ -433,6 +485,7 @@ export async function applyHooksSnapshot(
   if (!canRun || enabled.length === 0) {
     registerNavHook(null);
     clearHookPages();
+    chatHooksBySigil.clear();
     hooksState.versionBump++;
 
     return;
@@ -469,6 +522,7 @@ export async function applyHooksSnapshot(
       hooksState.cannotRun = probe.reason || 'csp';
       registerNavHook(null);
       clearHookPages();
+      chatHooksBySigil.clear();
       hooksState.versionBump++;
 
       return;
@@ -482,10 +536,12 @@ export async function applyHooksSnapshot(
       }
     }
 
+    const uiMod = await import('../ui').catch(() => ({} as Record<string, unknown>));
     const api = createHookApi({
       vue:          VueRuntime,
       rancherStore: opts.store ?? null,
       settings:     settingsSource.settings as Record<string, unknown>,
+      ui:           uiMod as Record<string, unknown>,
     });
 
     const ctxBase = {
@@ -607,6 +663,88 @@ export async function applyHooksSnapshot(
         hooksState.statuses[h.id] = {
           state:              'failed',
           version:            Number(h.version || 1),
+          error:              e.message || String(err),
+          apiVersionMismatch: Boolean(e.apiVersionMismatch),
+          requiredApiVersion: e.requiredApiVersion,
+          reason:             e.reason || '',
+          missingModule:      e.missingModule || '',
+          workbenchVersion:   OUR_VERSION,
+          seenFailure:        false,
+        };
+        reportMyHookStatus(h.id, { state: 'failed', version: h.version, error: e.message }).catch(() => undefined);
+      }
+    }
+
+    // Compile chat hooks (keyed by sigil, with per-sigil renderKey bump and last-working fallback).
+    chatHooksBySigil.clear();
+    for (const h of enabled) {
+      if (h.kind !== 'chat' || !h.sigil) {
+        continue;
+      }
+      const sigil = h.sigil.trim();
+
+      try {
+        const compiled = runtime.compileHookChat(h, {
+          ...ctxBase,
+          onError: (runtimeErr: Error) => {
+            hooksState.statuses[h.id] = {
+              state:        'runtime-error',
+              version:      Number(h.version || 1),
+              runtimeError: runtimeErr.message || String(runtimeErr),
+              dismissed:    false,
+              seenFailure:  false,
+            };
+            hooksState.versionBump++;
+            reportMyHookStatus(h.id, {
+              state:   'runtime-error',
+              version: h.version,
+              error:   runtimeErr.message || String(runtimeErr),
+            }).catch(() => undefined);
+          },
+        });
+
+        h.unstable = compiled.unstable;
+        runtime.injectHookStyle(h.id, compiled.scopedCss);
+        const sig = `${ Number(h.version || 1) }:${ h.source.length }:${ h.source.slice(0, 64) }:${ h.source.slice(-64) }`;
+        const prevKey = chatHookRenderKeys.get(sigil);
+        const renderKey = !prevKey ? 1 : (prevKey.sig === sig ? prevKey.key : prevKey.key + 1);
+
+        chatHookRenderKeys.set(sigil, { sig, key: renderKey });
+        const entry: CompiledChatHookEntry = {
+          id:                h.id,
+          sigil,
+          title:             h.title || h.id,
+          version:           Number(h.version || 1),
+          renderKey,
+          sourceHash:        sig,
+          component:         compiled.component,
+          rawComponent:      compiled.rawComponent,
+          api,
+          supportsStreaming: compiled.supportsStreaming,
+        };
+
+        chatHooksBySigil.set(sigil, entry);
+        lastWorkingChatHooks.set(h.id, entry);
+        hooksState.statuses[h.id] = { state: 'ok', version: Number(h.version || 1) };
+        const prevVer = appliedVersions.get(h.id);
+
+        if (opts.isLiveUpdate && prevVer !== undefined && prevVer !== Number(h.version || 1)) {
+          showUpdateToast(h);
+        }
+        appliedVersions.set(h.id, Number(h.version || 1));
+      } catch (err) {
+        const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number; reason?: string; missingModule?: string };
+        const fallback = lastWorkingChatHooks.get(h.id) || null;
+
+        if (fallback) {
+          chatHooksBySigil.set(sigil, fallback);
+        } else {
+          runtime.removeHookStyle(h.id);
+        }
+        hooksState.statuses[h.id] = {
+          state:              'failed',
+          version:            Number(h.version || 1),
+          showingVersion:     fallback ? fallback.version : undefined,
           error:              e.message || String(err),
           apiVersionMismatch: Boolean(e.apiVersionMismatch),
           requiredApiVersion: e.requiredApiVersion,
@@ -784,6 +922,86 @@ export function resolveActivePageHook(routePath: string): {
     showingOriginal,
     replaces:   Boolean(hook.replaces),
   };
+}
+
+/** Whether hooks are currently allowed to execute in this tab. */
+function hooksCanRun(): boolean {
+  return hooksState.clusterEnabled
+    && hooksState.tabState === 'on'
+    && !hooksState.cannotRun
+    && !hooksState.adminOffBy;
+}
+
+/** Fast reactive check: whether at least one enabled `chat` hook is active in this tab. */
+export function hasActiveChatHooks(): boolean {
+  void hooksState.versionBump;
+  if (!hooksCanRun()) {
+    return false;
+  }
+
+  return hooksState.hooks.some((h) => h.kind === 'chat' && Boolean(h.sigil) && h.enabled !== false && !h.adminDisabled);
+}
+
+/** Reactive list of compiled, active `chat` hook entries in this tab. */
+export function activeChatHooks(): CompiledChatHookEntry[] {
+  void hooksState.versionBump;
+  if (!hooksCanRun()) {
+    return [];
+  }
+
+  return [...chatHooksBySigil.values()];
+}
+
+/** Resolve an active `chat` hook by its `sigil` (respecting `?dev-hooks=off` and admin kill switches). */
+export function resolveChatHookBySigil(sigil: string): {
+  hook:   HookRecord | null;
+  entry:  CompiledChatHookEntry | null;
+  status: HookRuntimeStatus | null;
+} {
+  void hooksState.versionBump;
+  const clean = String(sigil || '').trim();
+
+  if (!clean || !hooksCanRun()) {
+    return { hook: null, entry: null, status: null };
+  }
+
+  const hook = hooksState.hooks.find((h) => (
+    h.kind === 'chat'
+    && h.sigil === clean
+    && h.enabled !== false
+    && !h.adminDisabled
+  )) || null;
+
+  if (!hook) {
+    return { hook: null, entry: null, status: null };
+  }
+
+  const entry = chatHooksBySigil.get(clean) || null;
+  const status = hooksState.statuses[hook.id] || null;
+
+  return { hook, entry, status };
+}
+
+/** Alias for `resolveChatHookBySigil`. */
+export const resolveChatHook = resolveChatHookBySigil;
+
+/**
+ * Wrap a modal component opened by a chat hook in `createHookErrorBoundary` when the lazy
+ * runtime chunk is already loaded (keeps `hooks/runtime.ts` lazy for zero-hook tabs).
+ */
+export function wrapHookModalComponent(
+  innerComponent: Record<string, unknown>,
+  opts: { hookId: string; onError?: (err: Error, info?: string) => void },
+): Record<string, unknown> {
+  if (loadedRuntime && typeof loadedRuntime.createHookErrorBoundary === 'function') {
+    return loadedRuntime.createHookErrorBoundary(innerComponent, {
+      hookId:  opts.hookId || 'chat-hook',
+      vue:     VueRuntime as unknown as Record<string, unknown>,
+      onError: opts.onError,
+    });
+  }
+
+  return innerComponent;
 }
 
 /**

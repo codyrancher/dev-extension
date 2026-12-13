@@ -30,7 +30,8 @@ import type {
 } from './surface';
 
 export const HOOK_API_MAJOR = 1;
-export const HOOK_API_VERSION: HookApiVersion = '1.0';
+export const HOOK_API_MINOR = 1;
+export const HOOK_API_VERSION: HookApiVersion = '1.1';
 
 /** Locked bar entry ids (`live-hooks/spec.md` §5.2, `N-5`). */
 export const STOCK_BAR_IDS: readonly StockBarId[] = Object.freeze([
@@ -82,11 +83,12 @@ export const STOCK_ROUTES: HookStockRoutes = deepFreeze({
 });
 
 /**
- * Machine-readable v1.0 contract manifest (`U-2`): lists every top-level member, its kind, and
+ * Machine-readable v1.1 contract manifest (`U-2`): lists every top-level member, its kind, and
  * nested method names/arities so contract tests fail on any accidental removal or breaking change.
  */
 export const HOOK_API_SURFACE_V1 = deepFreeze({
   major:   HOOK_API_MAJOR,
+  minor:   HOOK_API_MINOR,
   version: HOOK_API_VERSION,
   members: {
     version:    { kind: 'string' },

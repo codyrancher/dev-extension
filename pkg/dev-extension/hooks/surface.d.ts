@@ -1,5 +1,6 @@
 /**
- * Versioned `@workbench/hooks` v1.0 public contract (`live-hooks/spec.md` §5.2, §5.5).
+ * Versioned `@workbench/hooks` v1.1 public contract (`live-hooks/spec.md` §5.2, §5.5,
+ * `conversation-hooks/spec.md` §4.1).
  *
  * Within a major version this surface only grows. Removing or breaking any member or stock id
  * without bumping the major version fails the Phase 1 surface contract test (`U-2`, `N-5`).
@@ -185,6 +186,68 @@ export interface HookPageDescriptor {
   readonly component?: unknown;
 }
 
+export interface HookConversationAttachment {
+  readonly blob: Blob;
+  readonly filename?: string;
+}
+
+export interface HookConversationSendOptions {
+  readonly attachments?: readonly HookConversationAttachment[];
+  readonly draftOnly?: boolean;
+}
+
+export interface HookConversationSendResult {
+  readonly ok: boolean;
+  readonly paths: string[];
+}
+
+export interface HookConversationUploadResult {
+  readonly path: string;
+  readonly url: string;
+}
+
+export interface HookConversationModalOptions {
+  readonly title: string;
+  readonly component: unknown;
+  readonly props?: Record<string, unknown>;
+  readonly size?: 'sm' | 'md' | 'lg' | 'full';
+}
+
+export interface HookConversationContext {
+  readonly id: string;
+  readonly workspace: string;
+  readonly cli: 'claude' | 'agy' | string;
+  readonly busy: boolean;
+  readonly send: (text: string, opts?: HookConversationSendOptions) => Promise<HookConversationSendResult>;
+  readonly uploadAttachment: (blob: Blob, filename?: string) => Promise<HookConversationUploadResult>;
+  readonly readFileUrl: (path: string) => Promise<string>;
+  readonly openModal: (opts: HookConversationModalOptions) => Promise<unknown>;
+}
+
+export interface HookChatTurnMeta {
+  readonly key: string;
+  readonly at: string;
+  readonly latest: boolean;
+}
+
+export interface HookChatProps<TArgs = Readonly<Record<string, unknown>>> {
+  readonly args: TArgs;
+  readonly raw: string;
+  readonly streaming: boolean;
+  readonly turn: HookChatTurnMeta;
+  readonly conversation: HookConversationContext;
+  readonly api: WorkbenchHookApi;
+}
+
+export interface HookChatDescriptor {
+  readonly id: string;
+  readonly sigil: string;
+  readonly title: string;
+  readonly version: number;
+  readonly component?: unknown;
+  readonly supportsStreaming?: boolean;
+}
+
 declare module '@workbench/hooks' {
   export const version: WorkbenchHookApi['version'];
   export const vue: WorkbenchHookApi['vue'];
@@ -237,5 +300,14 @@ declare module '@workbench/hooks' {
     WorkbenchHookApi,
     HookNavEntry,
     HookPageDescriptor,
+    HookConversationAttachment,
+    HookConversationSendOptions,
+    HookConversationSendResult,
+    HookConversationUploadResult,
+    HookConversationModalOptions,
+    HookConversationContext,
+    HookChatTurnMeta,
+    HookChatProps,
+    HookChatDescriptor,
   };
 }

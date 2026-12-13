@@ -6,6 +6,7 @@
  */
 export {
   HOOK_API_MAJOR,
+  HOOK_API_MINOR,
   HOOK_API_VERSION,
   HOOK_API_SURFACE_V1,
   STOCK_BAR_IDS,
@@ -70,4 +71,13 @@ export type {
   WorkbenchHookApi,
   HookNavEntry,
   HookPageDescriptor,
+  HookConversationAttachment,
+  HookConversationSendOptions,
+  HookConversationSendResult,
+  HookConversationUploadResult,
+  HookConversationModalOptions,
+  HookConversationContext,
+  HookChatTurnMeta,
+  HookChatProps,
+  HookChatDescriptor,
 } from './surface';

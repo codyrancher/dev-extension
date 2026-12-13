@@ -16,14 +16,19 @@
 import { computed, ref } from 'vue';
 import { ago, fullTime, toolGroup } from '../../chat-state.mjs';
 import ChatToolRow from './ChatToolRow.vue';
+import ChatHookBlock from './ChatHookBlock.vue';
 import SubagentLaunch from './SubagentLaunch.vue';
 import CredentialWait from './CredentialWait.vue';
+import { linkPaths, renderMarkdown } from '../../chat';
+import { hasWorkbenchFence, parseChatBlocks } from '../../chat-blocks.mjs';
+import { hasActiveChatHooks } from '../../hooks/loader';
 import { credentialWaitsOf } from '../../chat-transcript.mjs';
 import { launchRow, LAUNCH_TOOLS } from '../../subagents.mjs';
 import {
   Box, Row, Spacer, Stack, UiButton, UiCode, UiCopyButton, UiDisclosure, UiImage, UiRichText, UiText,
 } from '../../ui';
 import type { ConversationTurn } from '../../chat-conversation';
+import type { HookConversationContext } from '../../hooks/surface';
 
 const props = defineProps<{
   turn: ConversationTurn;
@@ -41,6 +46,8 @@ const props = defineProps<{
   agent?: string;
   /** Everything running beside the conversation (subagents.mjs): a launching call's row says how its subagent is doing. */
   subagents?: any[];
+  /** Optional conversation handle for interactive `workbench:<sigil>` chat hooks. */
+  conversation?: HookConversationContext | null;
 }>();
 
 /** Its tool calls, folded once there are two or more: see toolGroup in chat-state.mjs. */
@@ -117,6 +124,15 @@ const firstLine = computed(() => (props.turn.text || '').split('\n').find((l) =>
 
 /** The person's and the agent's own messages copy whole, as they were written (markdown, not the drawn HTML). */
 const copyable = computed(() => (props.turn.role === 'user' || props.turn.role === 'assistant') && !!(props.turn.text || '').trim());
+
+/** Fast-path to `<UiRichText>` when no chat hooks are active or no `workbench:` fence appears. */
+const hookSegments = computed(() => {
+  if (props.turn.role !== 'assistant' || !hasActiveChatHooks() || !hasWorkbenchFence(props.turn.text)) {
+    return null;
+  }
+
+  return parseChatBlocks(props.turn.text, (md: string) => linkPaths(renderMarkdown(md)), { turnKey: props.turn.key });
+});
 </script>
 
 <template>
@@ -272,6 +288,28 @@ const copyable = computed(() => (props.turn.role === 'user' || props.turn.role =
         </template>
         <UiRichText :html="turn.html" copyable />
       </UiDisclosure>
+      <Stack
+        v-else-if="hookSegments"
+        gap="2"
+        data-copy-body
+      >
+        <template
+          v-for="seg in hookSegments"
+          :key="seg.key"
+        >
+          <UiRichText
+            v-if="seg.kind === 'markdown' && seg.html"
+            :html="seg.html"
+            copyable
+          />
+          <ChatHookBlock
+            v-else-if="seg.kind === 'hook'"
+            :segment="seg"
+            :turn="{ key: turn.key, at: turn.at, latest: Boolean(latest) }"
+            :conversation="conversation || null"
+          />
+        </template>
+      </Stack>
       <UiRichText
         v-else-if="turn.html"
         :html="turn.html"

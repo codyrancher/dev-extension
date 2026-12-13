@@ -24,8 +24,11 @@
 // This component is also three slots now - `transcript`, `message` and `composer` - each
 // defaulting to exactly the markup it drew before. A host that wants the same conversation in
 // a different shape overrides one of them rather than forking the file.
+import { markRaw, ref } from 'vue';
 import { useConversation, customizeFor } from '../chat-conversation';
-import { thumbHtml } from '../chat';
+import { linkPaths, renderMarkdown, thumbHtml } from '../chat';
+import { hasWorkbenchFence, parseChatBlocks } from '../chat-blocks.mjs';
+import { hasActiveChatHooks } from '../hooks/loader';
 import { readLook } from '../look';
 import { toolGroup } from '../chat-state.mjs';
 import { useImageFont } from '../draft-images.mjs';
@@ -38,6 +41,8 @@ import DevDialog from './DevDialog.vue';
 import { UiModal as DevModal } from '../ui'; // ── workspace design ── the library's modal from its index, never by file
 import MediaViewer from './media/MediaViewer.vue';
 import ChatQuestion from './chat/ChatQuestion.vue';
+import ChatHookBlock from './chat/ChatHookBlock.vue';
+import ChatHookModalHost from './chat/ChatHookModalHost.vue';
 import SubagentStrip from './chat/SubagentStrip.vue';
 import SubagentPanel from './chat/SubagentPanel.vue';
 import SubagentLaunch from './chat/SubagentLaunch.vue';
@@ -68,7 +73,7 @@ export default {
   name: 'ChatPane',
 
   components: {
-    Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait
+    Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, ChatHookBlock, ChatHookModalHost, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait
   },
 
   mixins: [ask],
@@ -125,8 +130,59 @@ export default {
       enabled:   true,
     }));
 
+    const hookModal = ref(null);
+    let resolveHookModal = null;
+
+    function openHookModal(opts) {
+      if (resolveHookModal) {
+        const prev = resolveHookModal;
+
+        resolveHookModal = null;
+        prev(undefined);
+      }
+
+      return new Promise((resolve) => {
+        resolveHookModal = resolve;
+        hookModal.value = opts
+          ? {
+            ...opts,
+            component: opts.component ? markRaw(opts.component) : null,
+          }
+          : null;
+      });
+    }
+
+    function closeHookModal(result) {
+      const resolve = resolveHookModal;
+
+      resolveHookModal = null;
+      hookModal.value = null;
+      resolve?.(result);
+    }
+
+    const hookConversation = conversation.hookContext(openHookModal);
+
+    function turnSegments(m) {
+      if (!m || m.role !== 'assistant' || !hasActiveChatHooks() || !hasWorkbenchFence(m.text)) {
+        return null;
+      }
+
+      return parseChatBlocks(m.text, (md) => linkPaths(renderMarkdown(md)), { turnKey: m.key });
+    }
+
+    function isLatestTurn(m) {
+      const list = conversation.turns.value;
+
+      return list.length > 0 && list[list.length - 1]?.key === m?.key;
+    }
+
     return {
       ...conversation,
+      hookModal,
+      closeHookModal,
+      hookConversation,
+      turnSegments,
+      isLatestTurn,
       agyModes:        AGY_MODES,
       secretWarningText: CONNECTION_CHAT_WARNING,
       signinChat:      SIGNIN_CHAT,
@@ -1799,8 +1855,34 @@ export default {
                     viewable
                     @view="viewSubagent"
                   />
+                  <Stack
+                    v-if="m.role === 'assistant' && turnSegments(m)"
+                    gap="2"
+                    data-copy-body=""
+                  >
+                    <template
+                      v-for="seg in turnSegments(m)"
+                      :key="seg.key"
+                    >
+                      <UiRichText
+                        v-if="seg.kind === 'markdown' && seg.html"
+                        :html="seg.html"
+                        :size="richSize"
+                        copyable
+                        transcript
+                      />
+                      <ChatHookBlock
+                        v-else-if="seg.kind === 'hook'"
+                        :segment="seg"
+                        :turn="{ key: m.key, at: m.at, latest: isLatestTurn(m) }"
+                        :conversation="hookConversation"
+                        :rich-size="richSize"
+                        transcript
+                      />
+                    </template>
+                  </Stack>
                   <UiRichText
-                    v-if="(m.role === 'assistant' || m.role === 'note' || (m.role === 'summary' && openSummaries[m.key])) && m.html"
+                    v-else-if="(m.role === 'assistant' || m.role === 'note' || (m.role === 'summary' && openSummaries[m.key])) && m.html"
                     :html="m.html"
                     :size="richSize"
                     :mono="m.role === 'note'"
@@ -2850,6 +2932,10 @@ export default {
       v-bind="asking.question"
       @confirm="asking.answer(true, $event)"
       @cancel="asking.answer(false)"
+    />
+    <ChatHookModalHost
+      :modal="hookModal"
+      @close="closeHookModal"
     />
   </Box>
 </template>
