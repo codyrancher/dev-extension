@@ -4922,3 +4922,78 @@ export async function patchMemberBinding(opts: {
     return created;
   }
 }
+
+/** List the current person's live hooks (GET /me/hooks). */
+export async function listMyHooks(): Promise<Json> {
+  return devFetch(`${ DEV_API }/me/hooks`, { timeoutMs: 10_000 });
+}
+
+/** Read one of the current person's live hooks (GET /me/hooks/:id). */
+export async function getMyHook(id: string): Promise<Json> {
+  return devFetch(`${ DEV_API }/me/hooks/${ encodeURIComponent(id) }`, { timeoutMs: 10_000 });
+}
+
+/** Read version history for one of the current person's live hooks (GET /me/hooks/:id/versions). */
+export async function getMyHookVersions(id: string): Promise<Json> {
+  return devFetch(`${ DEV_API }/me/hooks/${ encodeURIComponent(id) }/versions`, { timeoutMs: 10_000 });
+}
+
+/** Read the current person's hook runtime statuses (GET /me/hooks/status). */
+export async function getMyHooksStatus(): Promise<Json> {
+  return devFetch(`${ DEV_API }/me/hooks/status`, { timeoutMs: 10_000 });
+}
+
+/** Save a live hook for the current person (PUT /me/hooks/:id). */
+export async function putMyHook(id: string, payload: Record<string, unknown>): Promise<Json> {
+  return devFetch(`${ DEV_API }/me/hooks/${ encodeURIComponent(id) }`, {
+    method: 'PUT',
+    body:   JSON.stringify(payload),
+  });
+}
+
+/** Delete one of the current person's live hooks (DELETE /me/hooks/:id). */
+export async function deleteMyHook(id: string): Promise<Json> {
+  return devFetch(`${ DEV_API }/me/hooks/${ encodeURIComponent(id) }`, { method: 'DELETE' });
+}
+
+/** Enable or disable one of the current person's live hooks (POST /me/hooks/:id/enable|disable). */
+export async function setMyHookEnabled(id: string, enabled: boolean): Promise<Json> {
+  const action = enabled ? 'enable' : 'disable';
+
+  return devFetch(`${ DEV_API }/me/hooks/${ encodeURIComponent(id) }/${ action }`, {
+    method: 'POST',
+    body:   JSON.stringify({ enabled }),
+  });
+}
+
+/** Restore an earlier version of one of the current person's live hooks (POST /me/hooks/:id/restore). */
+export async function restoreMyHookVersion(id: string, version: number): Promise<Json> {
+  return devFetch(`${ DEV_API }/me/hooks/${ encodeURIComponent(id) }/restore`, {
+    method: 'POST',
+    body:   JSON.stringify({ version }),
+  });
+}
+
+/** Report a hook's client-side compile/mount/runtime status (POST /me/hooks/:id/status). */
+export async function reportMyHookStatus(id: string, status: Record<string, unknown>): Promise<Json> {
+  return devFetch(`${ DEV_API }/me/hooks/${ encodeURIComponent(id) }/status`, {
+    method: 'POST',
+    body:   JSON.stringify(status),
+  });
+}
+
+/** Open or ensure the current person's private hooks workspace (POST /me/hooks/workspace). */
+export async function openMyHooksWorkspace(opts: { hookId?: string; prompt?: string } = {}): Promise<Json> {
+  return devFetch(`${ DEV_API }/me/hooks/workspace`, {
+    method: 'POST',
+    body:   JSON.stringify(opts),
+  });
+}
+
+/** Toggle cluster-wide hooks enablement (PATCH /settings, admin-only). */
+export async function setClusterHooksEnabled(enabled: boolean): Promise<Json> {
+  return devFetch(`${ DEV_API }/settings`, {
+    method: 'PATCH',
+    body:   JSON.stringify({ hooksEnabled: enabled }),
+  });
+}

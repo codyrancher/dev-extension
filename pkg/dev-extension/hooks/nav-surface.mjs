@@ -164,9 +164,29 @@ export function buildStockBarEntries(ctx = {}) {
  */
 export function buildStockMenuEntries(ctx = {}) {
   const admin = ctx.admin === true;
+  const hooksShown = ctx.hooksShown === true && admin;
   const whatsNewShown = Boolean(ctx.whatsNewShown);
   const labShown = Boolean(ctx.labShown);
   const loginName = typeof ctx.loginName === 'string' ? ctx.loginName : '';
+
+  const liveEntry = {
+    id:      'live',
+    label:   'Live dev',
+    kind:    'live',
+    section: 'main',
+    kept:    true,
+    present: true,
+    visible: admin,
+  };
+  const hooksEntry = {
+    id:      'hooks',
+    label:   'Hooks',
+    kind:    'hooks',
+    section: 'main',
+    kept:    true,
+    present: hooksShown,
+    visible: hooksShown,
+  };
 
   return [
     {
@@ -206,24 +226,8 @@ export function buildStockMenuEntries(ctx = {}) {
       present: true,
       visible: labShown,
     },
-    {
-      id:      'live',
-      label:   'Live dev',
-      kind:    'live',
-      section: 'main',
-      kept:    true,
-      present: true,
-      visible: admin,
-    },
-    {
-      id:      'hooks',
-      label:   'Hooks',
-      kind:    'hooks',
-      section: 'main',
-      kept:    true,
-      present: false,
-      visible: false,
-    },
+    // In Phase 2 (hooksShown), Hooks sits above Live extension (design.md §2.2); Phase 1 callers keep STOCK_MENU_IDS order.
+    ...(hooksShown ? [hooksEntry, liveEntry] : [liveEntry, hooksEntry]),
     {
       id:      'login',
       label:   loginName,

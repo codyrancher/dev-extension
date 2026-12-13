@@ -779,8 +779,10 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5a\'s piece
   // plan's estimate: its line moved to 640,000.
   // Multi-user phase 5 (Q1, 2026-12-12): about 622,100 before phase 5, whose People, projects, PV/PVC, admission, and
   // downstream proof additions put R1 near 653,000 as sent: its line moved to 700,000.
+  // Live hooks phase 2 (LH2.0, 2026-12-13): about 669,800 before live hooks phase 2, whose hook store, versioning,
+  // validator, rate limiter, private hooks workspace, and guide put dev-api near 710,000 as sent: its line moved to 760,000.
   // The budget is 900,000.
-  assert.ok(devApiAsSent() < 700_000, `about 332,600, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it (${ devApiAsSent() })`);
+  assert.ok(devApiAsSent() < 760_000, `about 332,600, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it (${ devApiAsSent() })`);
   const devSource = devApiSource();
   const share = livedevP5aShare(devSource);
 

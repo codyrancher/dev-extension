@@ -80,6 +80,7 @@ import { MU_P3 } from './multiuser-p3-share.mjs';
 import { MU_P4 } from './multiuser-p4-share.mjs';
 import { MU_P5 } from './multiuser-p5-share.mjs';
 import { MU_P6 } from './multiuser-p6-share.mjs';
+import { LH_P2 } from './live-hooks-p2-share.mjs';
 
 /**
  * The bytes changed inside code that was already there: fixWork's feedback branch and stageInputs (-68, the rule it
@@ -170,7 +171,7 @@ import { MU_P6 } from './multiuser-p6-share.mjs';
  * `manual` and its summary, the start tick's timer in place of the idle stop's (1,186). Held a little above. Then
  * multi-user's phase 1, step by step (MU_P1.devApi), its phase 2 (MU_P2.devApi) and its phase 3 (MU_P3.devApi).
  */
-export const AFTER_P5B_SCATTERED = 71_900 + MU_P1.devApi + MU_P2.devApi + MU_P3.devApi + MU_P4.devApi + MU_P5.devApi + MU_P6.devApi;
+export const AFTER_P5B_SCATTERED = 71_900 + MU_P1.devApi + MU_P2.devApi + MU_P3.devApi + MU_P4.devApi + MU_P5.devApi + MU_P6.devApi + LH_P2.devApi;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -191,7 +192,7 @@ export const AFTER_P5B_SCATTERED = 71_900 + MU_P1.devApi + MU_P2.devApi + MU_P3.
  * its phase 3 (MU_P3.aggregator, which P3.5 took below zero by deleting the secret store's writer).
  * The pins that hold it as step 14 left it subtract this.
  */
-export const AFTER_P5B_AGGREGATOR = 548 + MU_P1.aggregator + MU_P2.aggregator + MU_P3.aggregator + MU_P4.aggregator + MU_P5.aggregator + MU_P6.aggregator;
+export const AFTER_P5B_AGGREGATOR = 548 + MU_P1.aggregator + MU_P2.aggregator + MU_P3.aggregator + MU_P4.aggregator + MU_P5.aggregator + MU_P6.aggregator + LH_P2.aggregator;
 
 /** The bytes of `src` from `from` to the end of the function that starts at `last`, which must come after it. */
 function afterP5bPiece(src, from, last) {
@@ -296,7 +297,7 @@ export function afterP5bShare(src) {
  * OpenAPI words saying so (2026-12-03: 110, merged into the Workbench beside the milestone): about 2,720. Held a little
  * above. Then multi-user's phase 1, step by step (MU_P1.extApi), its phase 2 (MU_P2.extApi) and its phase 3 (MU_P3.extApi).
  */
-export const AFTER_P5B_EXT_SCATTERED = 2_750 + MU_P1.extApi + MU_P2.extApi + MU_P3.extApi + MU_P4.extApi + MU_P5.extApi + MU_P6.extApi;
+export const AFTER_P5B_EXT_SCATTERED = 2_750 + MU_P1.extApi + MU_P2.extApi + MU_P3.extApi + MU_P4.extApi + MU_P5.extApi + MU_P6.extApi + LH_P2.extApi;
 
 /** The bytes of `src` (external-services-api's shipped server) that the threads read's and P1's settings' whole pieces are. */
 export function afterP5bExtShare(src) {

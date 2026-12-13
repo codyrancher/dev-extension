@@ -57,6 +57,8 @@ import {
 import { isNarrow, onNarrowChange } from '../design/narrow';
 import { CHANNEL, LIVE_NOTE_EVENT, liveNoteNow } from '../channel'; // ── theme ── the live note on "Dev Live"
 import LiveMenu from '../components/LiveMenu.vue';
+import HooksMenu from '../components/HooksMenu.vue';
+import HookFailureBar from '../components/HookFailureBar.vue';
 import WhatsNewSheet from '../components/tour/WhatsNewSheet.vue';
 import { unplayedWhatsNew, whatsNewShown, workbenchMenuLabel } from '../whats-new.mjs';
 import { playedTours, syncPlayedTours } from '../tour-play';
@@ -65,7 +67,7 @@ import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
 import LiveTourRow from '../components/LiveTourRow.vue';
 import { switcherPulses, SWITCHER_SEEN_MS } from '../live-differs.mjs';
 import {
-  AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText
+  AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
 } from '../ui';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { promptForSecret } from '../secret-prompt';
@@ -83,12 +85,16 @@ import {
 } from '../config/constants';
 import { resolveWorkbenchMenu } from '../hooks/nav-surface.mjs';
 import { resolvePageOverride } from '../hooks/page-lookup.mjs';
+import {
+  hooksState, startHooksLoader, resolveActivePageHook, markHookFailuresSeen,
+} from '../hooks/loader';
+import { hooksBarPillView } from '../hooks/ui-state.mjs';
 
 export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, AccessGate, LiveMenu, WhatsNewSheet, LiveTourRow, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, AccessGate, LiveMenu, HooksMenu, HookFailureBar, WhatsNewSheet, LiveTourRow, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
   },
 
   data() {
@@ -167,6 +173,9 @@ export default {
       stopVpn:       null,
       /** Create Workspace, opened from anywhere by openCreateWorkspace (create-workspace.ts). */
       createAsk:     createWorkspaceAsk,
+      /** Reactive Live Hooks runtime state (hooks/loader.ts). */
+      hooksState,
+      stopHooks:     null,
     };
   },
 
@@ -323,8 +332,11 @@ export default {
 
     /** The Workbench menu entries for this person, resolved through the data-driven nav surface. */
     workbenchMenuEntries() {
+      void this.hooksState.versionBump;
+
       return resolveWorkbenchMenu({
         admin:         this.install.admin === true,
+        hooksShown:    this.install.admin === true,
         whatsNewShown: this.whatsNewShown,
         labShown:      this.labShown,
         loginName:     this.principal?.loginName || '',
@@ -338,8 +350,23 @@ export default {
       return first ? first.id : '';
     },
 
-    /** Active page-hook override for the current route, or null for the stock `<RouterView>` (Phase 1 always null). */
+    /** Active page hook match and failure/original status for the current route. */
+    activePageHook() {
+      return resolveActivePageHook(this.$route?.path || '');
+    },
+
+    /** Bar UiBarPill model for Live Hooks (reviews/phase2-plan-design.md §3.1). */
+    hooksPill() {
+      return hooksBarPillView(this.hooksState, this.activePageHook.hook ? this.activePageHook : null);
+    },
+
+    /** Active page-hook override for the current route, or null for the stock `<RouterView>`. */
     pageOverride() {
+      void this.hooksState.versionBump;
+      if (this.activePageHook.showingOriginal) {
+        return null;
+      }
+
       return resolvePageOverride(this.$route?.path || '');
     },
   },
@@ -453,7 +480,14 @@ export default {
     });
     currentOwner().then((owner) => {
       this.owner = owner;
-    }).catch(() => {}).finally(() => {
+      if (!this.unmounted && !this.stopHooks) {
+        this.stopHooks = startHooksLoader({ owner, admin: true });
+      }
+    }).catch(() => {
+      if (!this.unmounted && !this.stopHooks) {
+        this.stopHooks = startHooksLoader({ owner: '', admin: true });
+      }
+    }).finally(() => {
       this.switcherSeen = readKept(this.switcherSeenKey);
     });
     // Seen in another tab of this browser is seen here too.
@@ -530,6 +564,7 @@ export default {
     this.stopVpn?.();
     this.stopGithubSignin?.();
     this.stopTours?.();
+    this.stopHooks?.();
     document.removeEventListener('keydown', this.onKey);
   },
 
@@ -599,6 +634,12 @@ export default {
       suseLabShown().then((on) => {
         this.labShown = on;
       }).catch(() => undefined);
+    },
+
+    /** The bar's hooks pill: acknowledge failure pulse and open the Workbench menu at Hooks. */
+    openHooksMenu() {
+      markHookFailuresSeen();
+      this.menu = true;
     },
 
     /** The bar's "On interrupt duty": open the menu with focus on its switch. */
@@ -713,6 +754,7 @@ export default {
           </UiBrandButton>
           <UiPopover
             align="start"
+            :sheet="narrow"
             data-testid="dev-menu"
             :open="menu"
             :anchor="$refs.brandWrap?.$el || $refs.brandWrap"
@@ -720,7 +762,7 @@ export default {
           >
             <Box
               pad="2"
-              max-width="280px"
+              max-width="300px"
             >
               <Stack gap="1">
                 <template
@@ -804,7 +846,16 @@ export default {
                     </UiText>
                   </template>
                   <!--
-                    Live dev, for an admin (decision 5, F43, design §7.2): where the always-on build on lte-live stands,
+                    Hooks, for an admin (Phase 2, reviews/phase2-plan-design.md §2): H0-H9 states. Hidden for non-admins.
+                  -->
+                  <HooksMenu
+                    v-else-if="entry.kind === 'hooks'"
+                    :admin="install.admin === true"
+                    :current-page="activePageHook.hook ? activePageHook : null"
+                    @close="menu = false"
+                  />
+                  <!--
+                    Live extension, for an admin (decision 5, F43, design §7.2): where the always-on build on lte-live stands,
                     and switching this tab to it. Nothing to start or stop. Hidden for non-admins.
                   -->
                   <LiveMenu
@@ -859,6 +910,18 @@ export default {
           hint="Interrupt duty is on. Opens the Workbench menu to turn it off."
           data-testid="dev-duty-indicator"
           @click="openDutyMenu"
+        />
+        <!-- Live hooks status pill (reviews/phase2-plan-design.md §3.1): between interrupt-duty pill and spacer. -->
+        <UiBarPill
+          v-if="install.admin === true && hooksPill"
+          :icon="hooksPill.icon"
+          :label="hooksPill.label"
+          :short-label="hooksPill.shortLabel"
+          :tone="hooksPill.tone"
+          :pulse="hooksPill.pulse"
+          :hint="hooksPill.hint"
+          data-testid="dev-hooks-indicator"
+          @click="openHooksMenu"
         />
         <Spacer />
         <!--
@@ -917,6 +980,12 @@ export default {
         </template>
       </UiText>
     </UiBanner>
+
+    <HookFailureBar
+      v-if="!blockingSetup && activePageHook.hook && activePageHook.status"
+      :hook="activePageHook.hook"
+      :status="activePageHook.status"
+    />
 
     <Stack
       v-if="blockingSetup"
@@ -1022,6 +1091,15 @@ export default {
         v-if="toursOpen"
         @close="toursOpen = false"
       />
+      <UiToast
+        v-if="hooksState.toast"
+        :key="hooksState.toast.id"
+        placement="end"
+        data-testid="dev-hooks-toast"
+        @close="hooksState.toast = null"
+      >
+        {{ hooksState.toast.message }}
+      </UiToast>
     </template>
   </AppShell>
 </template>

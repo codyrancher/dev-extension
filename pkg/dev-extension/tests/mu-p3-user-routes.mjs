@@ -867,6 +867,47 @@ export const MU_P3_USER_ROUTES = [
     call: 'POST /workspaces/{x}/seen', now: 'p:me', where: 'Workspaces Shared with me', decision: 'own',
     from: ['api.ts:markWorkspaceSeen'],
   },
+  // Live hooks phase 2: private hooks API and cluster toggle (admin-only in Phase 2).
+  {
+    call: 'GET /me/hooks', now: 'a', where: 'every page: DevShell (Live Hooks)', decision: 'admin',
+    from: ['api.ts:listMyHooks', 'hooks/loader.ts:startHooksLoader (hub)'],
+  },
+  {
+    call: 'GET /me/hooks/status', now: 'a', where: 'Hooks menu', decision: 'admin',
+    from: ['api.ts:getMyHooksStatus'],
+  },
+  {
+    call: 'POST /me/hooks/workspace', now: 'a', where: 'Hooks menu', decision: 'admin',
+    from: ['api.ts:openMyHooksWorkspace'],
+  },
+  {
+    call: 'GET /me/hooks/{x}', now: 'a', where: 'Hooks menu', decision: 'admin',
+    from: ['api.ts:getMyHook'],
+  },
+  {
+    call: 'PUT /me/hooks/{x}', now: 'a', where: 'Hooks menu', decision: 'admin',
+    from: ['api.ts:putMyHook'],
+  },
+  {
+    call: 'DELETE /me/hooks/{x}', now: 'a', where: 'Hooks menu', decision: 'admin',
+    from: ['api.ts:deleteMyHook'],
+  },
+  {
+    call: 'GET /me/hooks/{x}/versions', now: 'a', where: 'Hooks menu', decision: 'admin',
+    from: ['api.ts:getMyHookVersions'],
+  },
+  {
+    call: 'POST /me/hooks/{x}/restore', now: 'a', where: 'Hooks menu', decision: 'admin',
+    from: ['api.ts:restoreMyHookVersion'],
+  },
+  {
+    call: 'POST /me/hooks/{x}/status', now: 'a', where: 'every page: DevShell (Live Hooks)', decision: 'admin',
+    from: ['api.ts:reportMyHookStatus'],
+  },
+  {
+    call: 'PATCH /settings', now: 'a', where: 'Hooks menu', decision: 'admin',
+    from: ['api.ts:setClusterHooksEnabled'],
+  },
 ];
 
 /**
@@ -972,6 +1013,11 @@ export const MU_P3_ADMIN_SURFACES = [
   'api.ts:listPeople', 'api.ts:searchRancherUsers', 'api.ts:searchRancherGroups', 'api.ts:givePersonAccess',
   'api.ts:removePersonAccess', 'api.ts:restorePersonAccess', 'api.ts:stopPersonAgent', 'api.ts:removePersonData',
   'api.ts:removeOldCopy', 'api.ts:setAccessGroup', 'api.ts:clearAccessGroup',
+  // Live hooks phase 2: hooks loader and API helpers are started/invoked only for administrators (DevShell checks whenAdminKnown, HooksMenu is gated on install.admin === true).
+  'hooks/loader.ts:startHooksLoader',
+  'api.ts:listMyHooks', 'api.ts:getMyHook', 'api.ts:getMyHookVersions', 'api.ts:getMyHooksStatus',
+  'api.ts:putMyHook', 'api.ts:deleteMyHook', 'api.ts:restoreMyHookVersion', 'api.ts:reportMyHookStatus',
+  'api.ts:openMyHooksWorkspace', 'api.ts:setClusterHooksEnabled',
   ...MU_P3_HELD_AT_REQUEST,
 ];
 

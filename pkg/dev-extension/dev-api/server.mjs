@@ -194,8 +194,14 @@ import {
 import { vpnAllowLoopFor, VPN_ALLOW_EVERY_MS } from './vpn-allow.mjs';
 import { objectOwnerFor } from './object-owner.mjs';
 import {
-  privateWorkspaceBody, privateWorkspaceList, privateWorkspaceListPath, privateWorkspaceOwnsId, PRIVATE_WORKSPACE_HOOKS, PRIVATE_WORKSPACE_PREFIX,
+  privateWorkspaceBody, privateWorkspaceList, privateWorkspaceListPath, privateWorkspaceOwnsId, privateWorkspaceTree, PRIVATE_WORKSPACE_HOOKS, PRIVATE_WORKSPACE_PREFIX,
 } from './private-workspaces.mjs';
+import {
+  HOOKS_GUIDE_VERSION, hooksGuideMarkdown, hooksGuideStock,
+} from './hooks-guide.mjs';
+import {
+  hooksStoreCreate, hooksStoreRequireAdmin,
+} from './hooks-store.mjs';
 import {
   routeGuardFor, routeGuardOpenApi, ROUTE_GUARD_UNFINISHED, routeGuardAdminReason, routeGuardAdminAudit, ROUTE_GUARD_ADMIN_REASON_MESSAGE,
 } from './route-guard.mjs';
@@ -5252,6 +5258,62 @@ const OPENAPI = {
         description: 'A private workspace is a folder in its person\'s home, `tree` as their agent pod sees it, and a record in their namespace: no pod, tools or Installation. Every person has `hooks`, made the first time their pod starts. Only the caller\'s are listed, whoever the caller is.',
         responses:   { 200: { description: 'The caller\'s.' }, 409: { description: 'Workbench\'s update is not finished.' } },
       },
+    },
+    '/me/hooks': {
+      get: {
+        operationId: 'listMyHooks',
+        summary:     'List the administrator\'s live hooks in `dev-u-<uid>` with runtime status (Phase 2, admin-only).',
+        responses:   { 200: { description: '{ hooks, totalBytes }' }, 403: { description: 'Administrators only.' } },
+      },
+    },
+    '/me/hooks/status': {
+      get: {
+        operationId: 'readMyHooksStatus',
+        summary:     'Summary runtime status of the administrator\'s live hooks (Phase 2, admin-only).',
+        responses:   { 200: { description: '{ hooks, counts, updatedAt }' }, 403: { description: 'Administrators only.' } },
+      },
+    },
+    '/me/hooks/workspace': {
+      post: {
+        operationId: 'openMyHooksWorkspace',
+        summary:     'Ensure the administrator\'s private `hooks` workspace (`h-hooks-*`), lay in `HOOKS.md` and hook mirrors, and open a conversation.',
+        responses:   { 200: { description: '{ workspace, tree, conversationId, synced }' }, 403: { description: 'Administrators only.' } },
+      },
+    },
+    '/me/hooks/{id}': {
+      get:    { operationId: 'readMyHook', summary: 'Read one hook, its metadata, runtime status, and version list.', responses: { 200: { description: '{ id, source, meta, status, versions }' }, 404: { description: 'Hook not found.' } } },
+      put:    { operationId: 'saveMyHook', summary: 'Validate and save a hook to `dev-u-<uid>` and version history (rate-limited).', responses: { 200: { description: '{ id, version, meta, source }' }, 400: { description: 'Validation error.' }, 429: { description: 'Rate limit exceeded.' } } },
+      delete: { operationId: 'deleteMyHook', summary: 'Delete a hook from `dev-u-<uid>` and remove its workspace mirror.', responses: { 200: { description: '{ ok, id }' }, 404: { description: 'Hook not found.' } } },
+    },
+    '/me/hooks/{id}/enable': {
+      post: { operationId: 'enableMyHook', summary: 'Enable a hook.', responses: { 200: { description: '{ id, enabled, meta }' }, 404: { description: 'Hook not found.' } } },
+    },
+    '/me/hooks/{id}/disable': {
+      post: { operationId: 'disableMyHook', summary: 'Disable a hook.', responses: { 200: { description: '{ id, enabled, meta }' }, 404: { description: 'Hook not found.' } } },
+    },
+    '/me/hooks/{id}/state': {
+      post: { operationId: 'setMyHookState', summary: 'Set a hook\'s enabled state (`{ enabled }`).', responses: { 200: { description: '{ id, enabled, meta }' }, 404: { description: 'Hook not found.' } } },
+    },
+    '/me/hooks/{id}/versions': {
+      get: { operationId: 'listMyHookVersions', summary: 'List saved versions of a hook (last 10 plus last working).', responses: { 200: { description: '{ id, versions }' } } },
+    },
+    '/me/hooks/{id}/restore': {
+      post: { operationId: 'restoreMyHookVersion', summary: 'Restore a previous version of a hook (`{ version }`).', responses: { 200: { description: '{ id, version, restoredFrom, meta, source }' }, 404: { description: 'Version not found.' } } },
+    },
+    '/me/hooks/{id}/revert': {
+      post: { operationId: 'revertMyHookVersion', summary: 'Alias for restoring a previous version of a hook (`{ version }`).', responses: { 200: { description: '{ id, version, restoredFrom, meta, source }' }, 404: { description: 'Version not found.' } } },
+    },
+    '/me/hooks/{id}/status': {
+      post: { operationId: 'reportMyHookStatus', summary: 'Record browser runtime status for a hook without mutating its ConfigMap.', responses: { 200: { description: '{ id, status }' } } },
+    },
+    '/me/hooks/{id}/storage': {
+      post: { operationId: 'accessMyHookStorage', summary: 'Read or write per-hook KV storage (`{ op, key, value }`).', responses: { 200: { description: 'Storage response.' } } },
+    },
+    '/hooks/guide': {
+      get: { operationId: 'readHooksGuide', summary: 'Read the canonical HOOKS.md guide text (Phase 2, admin-only).', responses: { 200: { description: '{ version, markdown }' }, 403: { description: 'Administrators only.' } } },
+    },
+    '/hooks/stock/{path}': {
+      get: { operationId: 'readHooksStockRoute', summary: 'Inspect a stock Workbench route for hook authoring (Phase 2, admin-only).', responses: { 200: { description: 'Stock route descriptor and starter template.' }, 404: { description: 'Unknown stock route.' } } },
     },
     '/me/owner': {
       get: {
@@ -14421,7 +14483,57 @@ async function layoutChange(owner, change) {
   return answer;
 }
 
-const CLUSTER_SETTINGS_ALLOWED = new Set([...Object.keys(DEV_SETTINGS_KEYS), 'toolLimits']);
+/** Live Hooks Phase 2 store (LH2.1, LH2.2): ConfigMaps in `dev-u-<uid>` + `<home>/hooks/` history & mirrors. */
+const hooksStore = hooksStoreCreate({
+  k8s,
+  hooksRootFor: (person) => (person?.userId ? `${ PERSON_RECORD_MOUNTS.users }/${ person.userId }/hooks` : ''),
+});
+
+/** Resolve the authenticated admin caller for `/me/hooks*` and `/hooks/*` (403 for non-admins in Phase 2). */
+async function hooksCallerOf(req) {
+  const caller = await routeGuard.caller(req);
+
+  if (caller?.admin !== true) {
+    throw failure(403, 'Hooks are only available to administrators in this release.');
+  }
+  const person = await personHere(req);
+  const userId = String(person.userId || personIdOf(person.owner) || '');
+
+  return {
+    admin: true,
+    userId,
+    owner: String(person.owner || userId),
+  };
+}
+
+/** POST /me/hooks/workspace (LH2.2): ensure private `hooks` workspace, sync `HOOKS.md`, and open `h-hooks-*`. */
+async function hooksWorkspaceOpen(req, body = {}) {
+  const caller = await hooksCallerOf(req);
+
+  hooksStoreRequireAdmin(caller);
+  await privateHooksEnsure(caller);
+  const synced = await hooksStore.syncWorkspaceFiles(caller);
+  const tree = privateWorkspaceTree(PRIVATE_WORKSPACE_HOOKS);
+  let conversation = null;
+
+  if (body?.createConversation !== false && body?.open !== false) {
+    conversation = await createConversation({
+      ...(body && typeof body === 'object' ? body : {}),
+      private: PRIVATE_WORKSPACE_HOOKS,
+      title:   String(body?.title || 'Your hooks'),
+    }, req);
+  }
+
+  return {
+    workspace:      PRIVATE_WORKSPACE_HOOKS,
+    tree,
+    conversationId: conversation?.id || '',
+    conversation,
+    synced,
+  };
+}
+
+const CLUSTER_SETTINGS_ALLOWED = new Set([...Object.keys(DEV_SETTINGS_KEYS), 'toolLimits', 'hooksEnabled']);
 
 /** GET /defaults/layout (P4.6): cluster default My Work layout (`dev-system/dev-my-work`). */
 async function defaultsLayoutRead() {
@@ -14703,6 +14815,42 @@ const routes = [
   // The caller's own agent pod (multi-user phase 3): which, its state, and where its credential and login are.
   ['GET', /^\/me\/agent$/, async(m, url, body, req) => personAgentAnswer(req), 'p:me'],
   ['GET', /^\/me\/private-workspaces$/, async(m, url, body, req) => privateMine(req), 'p:me'],
+  // Live Hooks Phase 2 (LH2.1, LH2.2): admin-only `/me/hooks*` and `/hooks/*` routes.
+  ['GET', /^\/me\/hooks$/, async(m, url, body, req) => hooksStore.list(await hooksCallerOf(req)), 'a'],
+  ['GET', /^\/me\/hooks\/status$/, async(m, url, body, req) => hooksStore.statusSummary(await hooksCallerOf(req)), 'a'],
+  ['POST', /^\/me\/hooks\/workspace$/, async(m, url, body, req) => hooksWorkspaceOpen(req, body || {}), 'a'],
+  ['GET', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => hooksStore.get(await hooksCallerOf(req), m[1]), 'a'],
+  ['PUT', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => hooksStore.put(await hooksCallerOf(req), m[1], body || {}), 'a'],
+  ['DELETE', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => hooksStore.remove(await hooksCallerOf(req), m[1]), 'a'],
+  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/enable$/, async(m, url, body, req) => hooksStore.setEnabled(await hooksCallerOf(req), m[1], true), 'a'],
+  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/disable$/, async(m, url, body, req) => hooksStore.setEnabled(await hooksCallerOf(req), m[1], false), 'a'],
+  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/state$/, async(m, url, body, req) => hooksStore.setEnabled(await hooksCallerOf(req), m[1], body?.enabled !== false), 'a'],
+  ['GET', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/versions$/, async(m, url, body, req) => hooksStore.versions(await hooksCallerOf(req), m[1]), 'a'],
+  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/restore$/, async(m, url, body, req) => hooksStore.restore(await hooksCallerOf(req), m[1], body?.version), 'a'],
+  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/revert$/, async(m, url, body, req) => hooksStore.restore(await hooksCallerOf(req), m[1], body?.version), 'a'],
+  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/status$/, async(m, url, body, req) => {
+    const res = await hooksStore.reportStatus(await hooksCallerOf(req), m[1], body || {});
+
+    hubPublish(['/me/hooks/status']);
+
+    return res;
+  }, 'a'],
+  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/storage$/, async(m, url, body, req) => hooksStore.storage(await hooksCallerOf(req), m[1], body || {}), 'a'],
+  ['GET', /^\/hooks\/guide$/, async(m, url, body, req) => {
+    await hooksCallerOf(req);
+
+    return { version: HOOKS_GUIDE_VERSION, markdown: hooksGuideMarkdown() };
+  }, 'a'],
+  ['GET', /^\/hooks\/stock\/([a-z0-9:_-]+(?:\/[a-z0-9:_-]+)*)$/, async(m, url, body, req) => {
+    await hooksCallerOf(req);
+    const info = hooksGuideStock(m[1]);
+
+    if (!info.ok) {
+      throw failure(404, info.error);
+    }
+
+    return info;
+  }, 'a'],
   ['POST', /^\/me\/agent\/start$/, async(m, url, body, req) => personAgentStart(req), 'p:me'],
   ['POST', /^\/me\/agent\/restart$/, async(m, url, body, req) => personAgentStart(req, { restart: true }), 'p:me'],
   ['GET', /^\/me\/browser$/, async(m, url, body, req) => personBrowserAnswer(req), 'p:me'],

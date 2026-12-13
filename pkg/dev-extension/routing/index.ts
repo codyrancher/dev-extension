@@ -21,12 +21,20 @@ import { HOME_PAGE, HOME_ROUTE } from '../config/constants';
 import Home from '../pages/Home.vue';
 // ── end My Work landing route ──
 // ── onboarding: the setup page ──
-import { SETUP_PAGE, SETUP_ROUTE, HOOK_CATCHALL_ROUTE } from '../config/constants';
+import {
+  SETUP_PAGE, SETUP_ROUTE, HOOKS_PAGE, HOOKS_ROUTE, HOOK_CATCHALL_ROUTE,
+} from '../config/constants';
 import Setup from '../pages/Setup.vue';
 // ── end onboarding ──
+import HooksPage from '../pages/HooksPage.vue';
 import HookPageHost from '../components/HookPageHost.vue';
 
 const devMeta = { product: DEV_PRODUCT, cluster: BLANK_CLUSTER };
+
+/** Phase 2 /hooks summary page route, placed in children before the :hookPath(.*)* catch-all. */
+const hooksPageRoute = {
+  name: HOOKS_ROUTE, path: HOOKS_PAGE, component: HooksPage, meta: devMeta,
+};
 
 /*
  * Strata's pages load on first visit, as one chunk: the editor is Tiptap, ProseMirror and a code
@@ -129,7 +137,8 @@ const devRoutes: PluginRouteRecordRaw[] = [
           name: SETUP_ROUTE, path: SETUP_PAGE, component: Setup, meta: devMeta
         },
         // ── end onboarding ──
-        // ── live hooks: catch-all child route (registered last so no stock route is shadowed) ──
+        // ── live hooks: /hooks page before catch-all child route (catch-all registered last) ──
+        hooksPageRoute,
         {
           name: HOOK_CATCHALL_ROUTE, path: ':hookPath(.*)*', component: HookPageHost, meta: devMeta
         },

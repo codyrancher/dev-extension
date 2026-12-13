@@ -1,0 +1,687 @@
+/**
+ * Live Hooks bootstrap, live watcher, and runtime integration (`LH2.5`).
+ *
+ * Stays lightweight in the main bundle (`R-1`): `@vue/compiler-dom` and `hooks/runtime.ts`
+ * are ONLY dynamically imported when hooks are on AND at least one enabled hook exists.
+ */
+import * as VueRuntime from 'vue';
+import { reactive } from 'vue';
+import {
+  listMyHooks,
+  reportMyHookStatus,
+  setMyHookEnabled,
+  restoreMyHookVersion,
+  openMyHooksWorkspace,
+  setClusterHooksEnabled,
+  deleteMyHook,
+} from '../api';
+import { watch as watchApi } from '../events';
+import { settingsSource } from '../settings-source';
+import { openAgentPanel } from '../overlay';
+import { createHookApi, STOCK_ROUTES } from './api-adapter';
+import { registerNavHook } from './nav-surface.mjs';
+import {
+  clearHookPages,
+  normalizeHookPath,
+  registerHookPage,
+  resolveHookPage,
+} from './page-lookup.mjs';
+import {
+  readHooksTabState,
+  setHooksTabState,
+} from './tab-state.mjs';
+import { hookUpdateToastMessage } from './ui-state.mjs';
+import type { HookRecord } from './runtime';
+
+const BOOTING_KEY = 'dev.hooks.booting';
+const ORIGINAL_PREFIX = 'dev.hooks.original.';
+const INPUT_IDLE_MS = 2000;
+
+export interface HookRuntimeStatus {
+  state:               'ok' | 'failed' | 'runtime-error' | 'off';
+  version:             number;
+  showingVersion?:     number;
+  error?:              string;
+  runtimeError?:       string;
+  apiVersionMismatch?: boolean;
+  requiredApiVersion?: number;
+  dismissed?:          boolean;
+  seenFailure?:        boolean;
+}
+
+export interface HooksStoreState {
+  ready:          boolean;
+  loading:        boolean;
+  loadError:      string;
+  switching:      boolean;
+  tabState:       'on' | 'off';
+  tabSource:      string;
+  clusterEnabled: boolean;
+  adminOffBy:     string;
+  adminOffReason: string;
+  cannotRun:      '' | 'csp' | 'no-compiler';
+  seenHung:       boolean;
+  hooks:          HookRecord[];
+  statuses:       Record<string, HookRuntimeStatus>;
+  originalPaths:  Record<string, boolean>;
+  versionBump:    number;
+  toast:          { id: number; message: string } | null;
+  lastOwner:      string;
+}
+
+export const hooksState: HooksStoreState = reactive({
+  ready:          false,
+  loading:        false,
+  loadError:      '',
+  switching:      false,
+  tabState:       readHooksTabState(),
+  tabSource:      typeof window !== 'undefined' ? String((window as unknown as { __devHooks?: { source?: string } }).__devHooks?.source || 'default') : 'default',
+  clusterEnabled: true,
+  adminOffBy:     '',
+  adminOffReason: '',
+  cannotRun:      '',
+  seenHung:       false,
+  hooks:          [],
+  statuses:       {},
+  originalPaths:  {},
+  versionBump:    0,
+  toast:          null,
+  lastOwner:      '',
+});
+
+const STOCK_PATH_SET = new Set(Object.values(STOCK_ROUTES).map((r) => normalizeHookPath(r.path)));
+
+let runtimePromise: Promise<typeof import('./runtime')> | null = null;
+let lastInteractionAt = 0;
+let deferTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingRecords: HookRecord[] | null = null;
+let toastSeq = 0;
+let appliedVersions = new Map<string, number>();
+
+/** Lazily load the `@vue/compiler-dom` runtime chunk (`R-1`). */
+function loadRuntimeChunk(): Promise<typeof import('./runtime')> {
+  if (!runtimePromise) {
+    runtimePromise = import(/* webpackChunkName: "hooks-runtime" */ './runtime');
+  }
+
+  return runtimePromise;
+}
+
+function readSession(key: string): string {
+  try {
+    return typeof window !== 'undefined' && window.sessionStorage
+      ? (window.sessionStorage.getItem(key) || '')
+      : '';
+  } catch {
+    return '';
+  }
+}
+
+function writeSession(key: string, value: string): void {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      if (value) {
+        window.sessionStorage.setItem(key, value);
+      } else {
+        window.sessionStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Ignore storage quota or privacy-mode refusals.
+  }
+}
+
+/** Whether a hook path replaces one of Workbench's stock pages. */
+export function isReplacingStockPath(routePath: string): boolean {
+  const norm = normalizeHookPath(routePath);
+
+  if (!norm) {
+    return false;
+  }
+  if (STOCK_PATH_SET.has(norm)) {
+    return true;
+  }
+  const parts = norm.split('/');
+
+  for (const stock of STOCK_PATH_SET) {
+    const sp = stock.split('/');
+
+    if (sp.length !== parts.length) {
+      continue;
+    }
+    if (sp.every((seg, i) => seg.startsWith(':') || seg === parts[i])) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/** Whether the person chose "Show the original page" for `routePath` in this tab (`P-9`). */
+export function isOriginalPageShown(routePath: string): boolean {
+  const norm = normalizeHookPath(routePath);
+
+  if (!norm) {
+    return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(hooksState.originalPaths, norm)) {
+    return Boolean(hooksState.originalPaths[norm]);
+  }
+
+  return readSession(`${ ORIGINAL_PREFIX }${ norm }`) === '1';
+}
+
+/** Toggle per-tab "Show the original page" (`P-9`, zero dev-api writes). */
+export function setOriginalPageShown(routePath: string, showOriginal: boolean): void {
+  const norm = normalizeHookPath(routePath);
+
+  if (!norm) {
+    return;
+  }
+  hooksState.originalPaths[norm] = Boolean(showOriginal);
+  writeSession(`${ ORIGINAL_PREFIX }${ norm }`, showOriginal ? '1' : '');
+  hooksState.versionBump++;
+}
+
+/** Check whether the user is actively typing or just interacted with the page (`W-9`). */
+export function isInputBusy(now = Date.now()): boolean {
+  if (lastInteractionAt && now - lastInteractionAt < INPUT_IDLE_MS) {
+    return true;
+  }
+  if (typeof document === 'undefined') {
+    return false;
+  }
+  const active = document.activeElement as HTMLElement | null;
+
+  if (active) {
+    const tag = String(active.tagName || '').toUpperCase();
+
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || active.isContentEditable) {
+      return true;
+    }
+  }
+  try {
+    const fields = document.querySelectorAll('textarea, input[type="text"], input:not([type])');
+
+    for (const el of fields) {
+      const val = String((el as HTMLInputElement).value || '').trim();
+
+      if (val && el === document.activeElement) {
+        return true;
+      }
+    }
+  } catch {
+    // Ignore selector issues in non-DOM test environments.
+  }
+
+  return false;
+}
+
+/** Record user key/pointer activity for `W-9` redraw deferral. */
+export function noteHookUserActivity(now = Date.now()): void {
+  lastInteractionAt = now;
+}
+
+/** Clear all active hook registrations and in-memory state (`S-5` on sign-out / owner switch). */
+export function clearHooksCache(): void {
+  registerNavHook(null);
+  clearHookPages();
+  hooksState.hooks = [];
+  hooksState.statuses = {};
+  hooksState.originalPaths = {};
+  hooksState.toast = null;
+  appliedVersions.clear();
+  pendingRecords = null;
+  if (deferTimer) {
+    clearTimeout(deferTimer);
+    deferTimer = null;
+  }
+  if (typeof document !== 'undefined' && document.head) {
+    const styles = document.head.querySelectorAll('style[data-hook-style]');
+
+    for (const el of styles) {
+      el.remove();
+    }
+  }
+  hooksState.versionBump++;
+}
+
+/** Mark failing hook rows or hung state as seen (stops pill / row pulse). */
+export function markHookFailuresSeen(hookId?: string): void {
+  hooksState.seenHung = true;
+  if (hookId && hooksState.statuses[hookId]) {
+    hooksState.statuses[hookId].seenFailure = true;
+
+    return;
+  }
+  for (const st of Object.values(hooksState.statuses)) {
+    st.seenFailure = true;
+  }
+}
+
+/** Dismiss an `F-5` runtime error bar on the current page. */
+export function dismissHookRuntimeError(hookId: string): void {
+  if (hooksState.statuses[hookId]) {
+    hooksState.statuses[hookId].dismissed = true;
+  }
+}
+
+/** Normalize raw `/me/hooks` response into `HookRecord[]`. */
+function normalizeHooksList(raw: unknown): HookRecord[] {
+  const list = Array.isArray(raw)
+    ? raw
+    : (raw && typeof raw === 'object' && Array.isArray((raw as { hooks?: unknown[] }).hooks)
+      ? (raw as { hooks: unknown[] }).hooks
+      : []);
+
+  return list
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string'))
+    .map((item) => {
+      const kind = item.kind === 'nav' || item.kind === 'module' ? item.kind : 'page';
+      const path = typeof item.path === 'string' ? normalizeHookPath(item.path) : '';
+
+      return {
+        id:         String(item.id),
+        kind,
+        title:      typeof item.title === 'string' ? item.title : String(item.id),
+        path,
+        version:    Number(item.version || 1),
+        enabled:    item.enabled !== false,
+        unstable:   Boolean(item.unstable),
+        apiVersion: item.apiVersion !== undefined ? Number(item.apiVersion) : 1,
+        source:     String(item.source || ''),
+        replaces:   kind === 'page' ? isReplacingStockPath(path) : false,
+      };
+    });
+}
+
+function showUpdateToast(hook: HookRecord): void {
+  const message = hookUpdateToastMessage(hook);
+
+  if (!message) {
+    return;
+  }
+  hooksState.toast = { id: ++toastSeq, message };
+}
+
+/**
+ * Compile and apply a snapshot of hooks.
+ * Never loads `hooks/runtime.ts` when hooks are off or no enabled hooks exist (`R-1`, `S-8`).
+ */
+export async function applyHooksSnapshot(
+  records: HookRecord[],
+  opts: {
+    activePath?: string;
+    isLiveUpdate?: boolean;
+    router?: unknown;
+    store?: unknown;
+  } = {},
+): Promise<void> {
+  hooksState.hooks = records;
+
+  const canRun = hooksState.clusterEnabled
+    && hooksState.tabState === 'on'
+    && !hooksState.cannotRun
+    && !hooksState.adminOffBy;
+
+  const enabled = records.filter((h) => h.enabled !== false);
+
+  if (!canRun || enabled.length === 0) {
+    registerNavHook(null);
+    clearHookPages();
+    hooksState.versionBump++;
+
+    return;
+  }
+
+  // W-9: defer live redraw while the person is actively typing on the affected page.
+  if (opts.isLiveUpdate && isInputBusy()) {
+    pendingRecords = records;
+    if (!deferTimer) {
+      deferTimer = setTimeout(() => {
+        deferTimer = null;
+        if (pendingRecords) {
+          const next = pendingRecords;
+
+          pendingRecords = null;
+          void applyHooksSnapshot(next, opts);
+        }
+      }, INPUT_IDLE_MS);
+    }
+
+    return;
+  }
+
+  // F-6: set booting marker synchronously before evaluating hooks; clear on rAF after mount.
+  writeSession(BOOTING_KEY, '1');
+
+  try {
+    const runtime = await loadRuntimeChunk();
+    const probe = runtime.probeHookRuntime();
+
+    if (!probe.ok) {
+      hooksState.cannotRun = probe.reason || 'csp';
+      registerNavHook(null);
+      clearHookPages();
+      hooksState.versionBump++;
+
+      return;
+    }
+
+    const modulesById: Record<string, HookRecord> = {};
+
+    for (const h of enabled) {
+      if (h.kind === 'module') {
+        modulesById[h.id] = h;
+      }
+    }
+
+    const api = createHookApi({
+      vue:          VueRuntime,
+      rancherStore: opts.store ?? null,
+      settings:     settingsSource.settings as Record<string, unknown>,
+    });
+
+    const ctxBase = {
+      vue:     VueRuntime as unknown as Record<string, unknown>,
+      api,
+      modules: modulesById,
+    };
+
+    // Compile modules first so any errors are recorded.
+    for (const h of enabled) {
+      if (h.kind !== 'module') {
+        continue;
+      }
+      try {
+        const res = runtime.evaluateHookModule(h, ctxBase);
+
+        h.unstable = res.unstable;
+        hooksState.statuses[h.id] = { state: 'ok', version: Number(h.version || 1) };
+      } catch (err) {
+        const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number };
+
+        hooksState.statuses[h.id] = {
+          state:              'failed',
+          version:            Number(h.version || 1),
+          error:              e.message || String(err),
+          apiVersionMismatch: Boolean(e.apiVersionMismatch),
+          requiredApiVersion: e.requiredApiVersion,
+          seenFailure:        false,
+        };
+      }
+    }
+
+    // Compile nav hook (at most one active).
+    const navHook = enabled.find((h) => h.kind === 'nav');
+
+    if (navHook) {
+      try {
+        const res = runtime.evaluateNavHook(navHook, ctxBase);
+
+        navHook.unstable = res.unstable;
+        registerNavHook(res.transform);
+        hooksState.statuses[navHook.id] = { state: 'ok', version: Number(navHook.version || 1) };
+        const prevVer = appliedVersions.get(navHook.id);
+
+        if (opts.isLiveUpdate && prevVer !== undefined && prevVer !== Number(navHook.version || 1)) {
+          showUpdateToast(navHook);
+        }
+        appliedVersions.set(navHook.id, Number(navHook.version || 1));
+      } catch (err) {
+        const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number };
+
+        registerNavHook(null);
+        hooksState.statuses[navHook.id] = {
+          state:              'failed',
+          version:            Number(navHook.version || 1),
+          error:              e.message || String(err),
+          apiVersionMismatch: Boolean(e.apiVersionMismatch),
+          requiredApiVersion: e.requiredApiVersion,
+          seenFailure:        false,
+        };
+        reportMyHookStatus(navHook.id, { state: 'failed', version: navHook.version, error: e.message }).catch(() => undefined);
+      }
+    } else {
+      registerNavHook(null);
+    }
+
+    // Compile page hooks.
+    clearHookPages();
+    for (const h of enabled) {
+      if (h.kind !== 'page' || !h.path) {
+        continue;
+      }
+      try {
+        const compiled = runtime.compileHookPage(h, {
+          ...ctxBase,
+          onError: (runtimeErr: Error) => {
+            hooksState.statuses[h.id] = {
+              state:        'runtime-error',
+              version:      Number(h.version || 1),
+              runtimeError: runtimeErr.message || String(runtimeErr),
+              dismissed:    false,
+              seenFailure:  false,
+            };
+            reportMyHookStatus(h.id, {
+              state:   'runtime-error',
+              version: h.version,
+              error:   runtimeErr.message || String(runtimeErr),
+            }).catch(() => undefined);
+          },
+        });
+
+        h.unstable = compiled.unstable;
+        runtime.injectHookStyle(h.id, compiled.scopedCss);
+        registerHookPage(h.path, {
+          id:        h.id,
+          title:     h.title || h.id,
+          version:   h.version || 1,
+          replaces:  Boolean(h.replaces),
+          component: compiled.component,
+        });
+        hooksState.statuses[h.id] = { state: 'ok', version: Number(h.version || 1) };
+        const prevVer = appliedVersions.get(h.id);
+
+        if (opts.isLiveUpdate && prevVer !== undefined && prevVer !== Number(h.version || 1)) {
+          showUpdateToast(h);
+        }
+        appliedVersions.set(h.id, Number(h.version || 1));
+      } catch (err) {
+        const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number };
+
+        runtime.removeHookStyle(h.id);
+        hooksState.statuses[h.id] = {
+          state:              'failed',
+          version:            Number(h.version || 1),
+          error:              e.message || String(err),
+          apiVersionMismatch: Boolean(e.apiVersionMismatch),
+          requiredApiVersion: e.requiredApiVersion,
+          seenFailure:        false,
+        };
+        reportMyHookStatus(h.id, { state: 'failed', version: h.version, error: e.message }).catch(() => undefined);
+      }
+    }
+
+    hooksState.versionBump++;
+  } finally {
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => {
+        writeSession(BOOTING_KEY, '');
+      });
+    } else {
+      writeSession(BOOTING_KEY, '');
+    }
+  }
+}
+
+/** Toggle hooks on/off in this tab without reloading (`design.md` §2.2). */
+export async function toggleHooksInTab(on: boolean): Promise<void> {
+  hooksState.switching = true;
+  try {
+    const view = setHooksTabState(typeof window !== 'undefined' ? window : null, on ? 'on' : 'off');
+
+    hooksState.tabState = view.state as 'on' | 'off';
+    hooksState.tabSource = on ? 'api' : 'api';
+    await applyHooksSnapshot(hooksState.hooks);
+  } finally {
+    hooksState.switching = false;
+  }
+}
+
+/** Turn hooks on for everyone (H7 action, admin-only). */
+export async function turnHooksOnForEveryone(): Promise<void> {
+  await setClusterHooksEnabled(true);
+  hooksState.clusterEnabled = true;
+  await applyHooksSnapshot(hooksState.hooks);
+}
+
+/** Refresh hooks list from dev-api (`GET /me/hooks`). */
+export async function refreshMyHooks(isLiveUpdate = false): Promise<void> {
+  hooksState.loading = !hooksState.ready;
+  try {
+    const raw = await listMyHooks();
+    const list = normalizeHooksList(raw);
+
+    hooksState.loadError = '';
+    hooksState.ready = true;
+    await applyHooksSnapshot(list, { isLiveUpdate });
+  } catch (err) {
+    hooksState.loadError = err instanceof Error ? err.message : String(err);
+  } finally {
+    hooksState.loading = false;
+  }
+}
+
+/** Open the person's private `Your hooks` workspace (`h-hooks-*`) for editing. */
+export async function openHooksWorkspaceFor(hookId = ''): Promise<void> {
+  if (hookId) {
+    markHookFailuresSeen(hookId);
+  }
+  const res = await openMyHooksWorkspace(hookId ? { hookId } : {});
+  const convId = String(res?.conversation?.id || res?.conversationId || res?.id || '');
+
+  openAgentPanel(convId || undefined);
+}
+
+/** Disable or enable one hook and refresh. */
+export async function toggleSingleHook(id: string, enabled: boolean): Promise<void> {
+  await setMyHookEnabled(id, enabled);
+  await refreshMyHooks(true);
+}
+
+/** Restore an earlier version of a hook and refresh. */
+export async function restoreSingleHookVersion(id: string, version: number): Promise<void> {
+  await restoreMyHookVersion(id, version);
+  await refreshMyHooks(true);
+}
+
+/** Delete one hook and refresh. */
+export async function deleteSingleHook(id: string): Promise<void> {
+  await deleteMyHook(id);
+  await refreshMyHooks(true);
+}
+
+/** Resolve the current route's page hook descriptor, honoring per-tab "Show the original page" (`P-9`). */
+export function resolveActivePageHook(routePath: string): {
+  hook:            HookRecord | null;
+  descriptor:      Record<string, unknown> | null;
+  status:          HookRuntimeStatus | null;
+  showingOriginal: boolean;
+  replaces:        boolean;
+} {
+  // Touch versionBump so Vue computed properties re-evaluate whenever hooks update.
+  void hooksState.versionBump;
+  const norm = normalizeHookPath(routePath);
+
+  if (!norm) {
+    return { hook: null, descriptor: null, status: null, showingOriginal: false, replaces: false };
+  }
+
+  const descriptor = resolveHookPage(norm) as Record<string, unknown> | null;
+  const hook = hooksState.hooks.find((h) => h.kind === 'page' && h.enabled !== false && (
+    normalizeHookPath(h.path || '') === norm || (descriptor && descriptor.id === h.id)
+  )) || null;
+
+  if (!hook) {
+    return { hook: null, descriptor: null, status: null, showingOriginal: false, replaces: false };
+  }
+
+  const showingOriginal = isOriginalPageShown(norm);
+  const status = hooksState.statuses[hook.id] || null;
+
+  return {
+    hook,
+    descriptor: showingOriginal ? null : descriptor,
+    status,
+    showingOriginal,
+    replaces:   Boolean(hook.replaces),
+  };
+}
+
+/**
+ * Start the Live Hooks loader & live watcher for an administrator on Workbench routes (`S-7`, `F-6`, `S-5`).
+ * Returns a cleanup function.
+ */
+export function startHooksLoader(opts: { owner?: string; admin?: boolean } = {}): () => void {
+  if (!opts.admin) {
+    return () => undefined;
+  }
+
+  // S-5: clear caches if owner changed.
+  const owner = String(opts.owner || '');
+
+  if (owner && hooksState.lastOwner && hooksState.lastOwner !== owner) {
+    clearHooksCache();
+  }
+  if (owner) {
+    hooksState.lastOwner = owner;
+  }
+
+  // F-6: if previous load hung during hook boot, start this tab with hooks off ('hung').
+  if (readSession(BOOTING_KEY) === '1') {
+    writeSession(BOOTING_KEY, '');
+    setHooksTabState(typeof window !== 'undefined' ? window : null, 'off');
+    hooksState.tabState = 'off';
+    hooksState.tabSource = 'hung';
+    hooksState.seenHung = false;
+  } else {
+    hooksState.tabState = readHooksTabState();
+  }
+
+  hooksState.clusterEnabled = settingsSource.settings?.hooksEnabled !== false;
+
+  const onActivity = (): void => {
+    noteHookUserActivity();
+  };
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('keydown', onActivity, true);
+    document.addEventListener('pointerdown', onActivity, true);
+  }
+
+  // Initial load + live watch via dev-api hub `/me/hooks`.
+  void refreshMyHooks(false);
+  const stopWatch = watchApi('/me/hooks', (payload: unknown) => {
+    hooksState.clusterEnabled = settingsSource.settings?.hooksEnabled !== false;
+    if (payload !== undefined && payload !== null) {
+      const list = normalizeHooksList(payload);
+
+      hooksState.loadError = '';
+      hooksState.ready = true;
+      void applyHooksSnapshot(list, { isLiveUpdate: true });
+    }
+  }, { every: 5000 });
+
+  return () => {
+    stopWatch?.();
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('keydown', onActivity, true);
+      document.removeEventListener('pointerdown', onActivity, true);
+    }
+    if (deferTimer) {
+      clearTimeout(deferTimer);
+      deferTimer = null;
+    }
+  };
+}

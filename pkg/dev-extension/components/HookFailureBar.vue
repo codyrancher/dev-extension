@@ -1,0 +1,123 @@
+<script>
+// Page failure StatusBar shown above a failing or errored page hook (reviews/phase2-plan-design.md §3.2).
+// Primary face is "Edit with your agent" (opens Your hooks private workspace); caret carries
+// recovery/dismiss actions. Uses StatusBar stackNarrow so phone controls stack full-width.
+import {
+  openHooksWorkspaceFor,
+  restoreSingleHookVersion,
+  setOriginalPageShown,
+  toggleSingleHook,
+  dismissHookRuntimeError,
+} from '../hooks/loader';
+import { hookFailureBarView } from '../hooks/ui-state.mjs';
+import {
+  Box, StatusBar, UiQuote, UiSplitButton, UiStatusLine,
+} from '../ui';
+
+export default {
+  name: 'HookFailureBar',
+
+  components: {
+    Box, StatusBar, UiQuote, UiSplitButton, UiStatusLine,
+  },
+
+  props: {
+    /** The page hook record currently matched by the route. */
+    hook: {
+      type:    Object,
+      default: null,
+    },
+
+    /** Runtime status for `hook`. */
+    status: {
+      type:    Object,
+      default: null,
+    },
+  },
+
+  data() {
+    return { busy: false };
+  },
+
+  computed: {
+    view() {
+      return hookFailureBarView(this.hook, this.status);
+    },
+  },
+
+  methods: {
+    async onPick(id) {
+      if (!this.hook || this.busy) {
+        return;
+      }
+      if (id === 'edit-agent') {
+        await openHooksWorkspaceFor(this.hook.id).catch(() => undefined);
+
+        return;
+      }
+      if (id === 'dismiss') {
+        dismissHookRuntimeError(this.hook.id);
+
+        return;
+      }
+      if (id === 'show-original') {
+        setOriginalPageShown(this.hook.path || this.$route?.path || '', true);
+
+        return;
+      }
+      this.busy = true;
+      try {
+        if (id === 'restore') {
+          const opt = this.view?.options?.find((o) => o.id === 'restore');
+
+          if (opt?.version) {
+            await restoreSingleHookVersion(this.hook.id, opt.version);
+          }
+        } else if (id === 'disable') {
+          await toggleSingleHook(this.hook.id, false);
+        }
+      } catch {
+        // Leave the bar in place if the action fails.
+      } finally {
+        this.busy = false;
+      }
+    },
+  },
+};
+</script>
+
+<template>
+  <Box
+    v-if="view"
+    pad="3"
+    data-testid="dev-hook-failure-bar"
+    :data-state="view.state"
+  >
+    <StatusBar stack-narrow>
+      <UiStatusLine
+        :state="view.state"
+        strong
+      >
+        {{ view.message }}
+      </UiStatusLine>
+
+      <template #controls>
+        <UiSplitButton
+          :options="view.options"
+          :disabled="busy"
+          testid="dev-hook-failure-action"
+          @pick="onPick"
+        />
+      </template>
+
+      <template
+        v-if="view.quote"
+        #note
+      >
+        <UiQuote mono>
+          {{ view.quote }}
+        </UiQuote>
+      </template>
+    </StatusBar>
+  </Box>
+</template>

@@ -1512,6 +1512,9 @@ export function faceRuleOf(item) {
     // A docs pull request's checks are never the agent's to fix (action-applies.mjs fix-ci): they open, to run again.
     return item.workspace ? 'workspace' : 'pr';
   }
+  if (String(item?.conversation || '').startsWith('h-') || String(item?.workspace || '').startsWith('h-')) {
+    return 'hooks-workspace';
+  }
   if (isAgentCard(item) && !item.workspace) {
     return 'drawer';
   }
@@ -1661,7 +1664,7 @@ export function nextUpRowActions(item, now = new Date()) {
   const pr = item?.number && item?.repo && !/^(issue|docs):/.test(String(item.subject || '')) ? { repo: item.repo, number: Number(item.number) } : null;
   const primary = {
     // A docs card that cannot start opens its issue (action-registry.mjs open-issue), not the pool's "Pick one".
-    id: item?.task === 'docs-not-started' && rule === 'place' ? 'open-issue' : { workspace: 'open', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url' }[rule],
+    id: item?.task === 'docs-not-started' && rule === 'place' ? 'open-issue' : { workspace: 'open', 'hooks-workspace': 'open-hooks-workspace', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url' }[rule],
     label: faceLabel(item, rule),
     rule,
     link,

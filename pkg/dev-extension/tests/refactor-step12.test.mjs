@@ -1173,6 +1173,13 @@ const WRITES = [
   // Multi-user phase 6 (P6.3, P6.4): members notifications, workspace seen, and share creation.
   ['POST /members/notify', true], ['POST /members/notifications/read', true],
   ['POST /share', true], ['POST /workspaces/w-1/seen', true],
+  // Live hooks phase 2: private hooks CRUD, enable/disable/state/restore/revert/status/storage, and workspace.
+  ['POST /me/hooks/workspace', true],
+  ['PUT /me/hooks/h-1', true], ['DELETE /me/hooks/h-1', true],
+  ['POST /me/hooks/h-1/enable', true], ['POST /me/hooks/h-1/disable', true],
+  ['POST /me/hooks/h-1/state', true], ['POST /me/hooks/h-1/restore', true],
+  ['POST /me/hooks/h-1/revert', true], ['POST /me/hooks/h-1/status', true],
+  ['POST /me/hooks/h-1/storage', true],
 ];
 
 test('the static list of the writes the holder makes, against every write route server.mjs serves', () => {

@@ -386,6 +386,15 @@ if [ "$(id -u)" = 0 ]; then
   chown node:node "$(dirname "$MC_RESTART_FLAG")" 2>/dev/null || true
 fi
 
+if [ -f /seed/hooks-cli.mjs ]; then
+  mkdir -p "$HOME_DIR/.local/bin" 2>/dev/null || true
+  printf '#!/bin/sh\nexec node /seed/hooks-cli.mjs "$@"\n' > "$HOME_DIR/.local/bin/hooks" 2>/dev/null || true
+  chmod 755 "$HOME_DIR/.local/bin/hooks" 2>/dev/null || true
+  if [ "$(id -u)" = 0 ]; then
+    chown node:node "$HOME_DIR/.local/bin" "$HOME_DIR/.local/bin/hooks" 2>/dev/null || true
+  fi
+fi
+
 PANE_PATH="$HOME_DIR/.local/bin:$PATH"
 
 # No pane reaches the pod's own account by falling back to the apiserver's address (multi-user
@@ -510,6 +519,15 @@ fi
 # The pane's PATH has the home's own bin on the front of it, because that is where the claude
 # CLI now installs itself: natively, into whichever directory outlives this pod, so that it can
 # take an update and so that a restart does not reinstall it. See terminal-tools.sh.
+if [ -f /seed/hooks-cli.mjs ]; then
+  mkdir -p "$HOME_DIR/.local/bin" 2>/dev/null || true
+  printf '#!/bin/sh\nexec node /seed/hooks-cli.mjs "$@"\n' > "$HOME_DIR/.local/bin/hooks" 2>/dev/null || true
+  chmod 755 "$HOME_DIR/.local/bin/hooks" 2>/dev/null || true
+  if [ "$(id -u)" = 0 ]; then
+    chown node:node "$HOME_DIR/.local/bin" "$HOME_DIR/.local/bin/hooks" 2>/dev/null || true
+  fi
+fi
+
 PANE_PATH="$HOME_DIR/.local/bin:$PATH"
 
 # Without the address (I8): a tmux server this starts hands its environment to every pane.

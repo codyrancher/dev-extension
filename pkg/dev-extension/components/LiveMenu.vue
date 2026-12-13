@@ -241,7 +241,7 @@ export default {
             weight="semibold"
             tone="muted"
           >
-            Live dev
+            Live extension
           </UiText>
           <!-- The build's detail is kept on the row for the Chrome rig, not drawn: the title says enough (2026-11-26). -->
           <Row

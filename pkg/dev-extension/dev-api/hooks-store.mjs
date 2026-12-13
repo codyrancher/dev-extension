@@ -1,0 +1,715 @@
+// Live Hooks Phase 2 storage, versioning, status, rate-limiting, and workspace mirror (LH2.1, LH2.2).
+//
+// Each hook is persisted as a ConfigMap `hook-<id>` in the admin's private namespace `dev-u-<uid>`
+// labeled `dev.rancher.io/kind=hook` and `dev.rancher.io/hook-id=<id>`. Runtime status is NEVER
+// stored in the ConfigMap so reporting status never triggers ConfigMap watches.
+// Version history (last 10 + last-working.json beyond 10), status.json, storage.json, HOOKS.md,
+// and work/ mirrors live under `<home>/hooks/`.
+//
+// Inlined into dev-api/server.mjs by scripts/gen-dev-api.mjs, so every top-level identifier starts
+// with `hooksStore` or `HOOKS_STORE_`.
+import fsHooks from 'node:fs';
+import pathHooks from 'node:path';
+import { personIdNamespace } from '../person-id.mjs';
+import { hooksValidateId, hooksValidateHook } from './hooks-validate.mjs';
+import { hooksGuideMarkdown } from './hooks-guide.mjs';
+
+/** Label key/value marking a hook ConfigMap in `dev-u-<uid>`. */
+export const HOOKS_STORE_KIND_LABEL = 'dev.rancher.io/kind';
+export const HOOKS_STORE_KIND_VALUE = 'hook';
+export const HOOKS_STORE_ID_LABEL = 'dev.rancher.io/hook-id';
+export const HOOKS_STORE_HOOK_KIND_LABEL = 'dev.rancher.io/hook-kind';
+/** ConfigMap name prefix: `hook-<id>`. */
+export const HOOKS_STORE_CM_PREFIX = 'hook-';
+/** Maximum recent versions retained per hook (last-working.json is kept beyond this, F-8). */
+export const HOOKS_STORE_MAX_VERSIONS = 10;
+/** Per-person write rate limit (S-10): 60 writes per 60 seconds. */
+export const HOOKS_STORE_RATE_LIMIT = 60;
+export const HOOKS_STORE_RATE_WINDOW_MS = 60_000;
+/** Per-hook KV storage cap in bytes (64 KiB). */
+export const HOOKS_STORE_STORAGE_MAX_BYTES = 64 * 1024;
+/** Valid runtime status states reported by the browser tab. */
+const HOOKS_STORE_STATUS_STATES = new Set(['ok', 'mounted', 'failed', 'runtime-error', 'disabled', 'unknown']);
+
+function hooksStoreFail(status, message, extra = {}) {
+  return Object.assign(new Error(message), { status, ...extra });
+}
+
+/** Enforce Phase 2 admin-only access on all `/me/hooks*` and `/hooks/*` routes. */
+export function hooksStoreRequireAdmin(caller) {
+  if (!caller || caller.admin !== true) {
+    throw hooksStoreFail(403, 'Hooks are only available to administrators in this release.');
+  }
+  const userId = String(caller.userId || '').trim();
+  const namespace = personIdNamespace(userId);
+
+  if (!namespace) {
+    throw hooksStoreFail(400, 'Caller has no private namespace for hooks.');
+  }
+
+  return {
+    userId,
+    owner: String(caller.owner || userId),
+    namespace,
+  };
+}
+
+/** Sliding-window per-person write rate limiter (S-10: 60 writes/min -> 429). */
+export function hooksStoreRateLimiter({
+  limit = HOOKS_STORE_RATE_LIMIT,
+  windowMs = HOOKS_STORE_RATE_WINDOW_MS,
+  now = () => Date.now(),
+} = {}) {
+  const buckets = new Map();
+
+  return {
+    check(owner) {
+      const key = String(owner || '');
+      const t = now();
+      const cutoff = t - windowMs;
+      const list = (buckets.get(key) || []).filter((ts) => ts > cutoff);
+
+      if (list.length >= limit) {
+        const retryAfterSec = Math.max(1, Math.ceil((list[0] + windowMs - t) / 1000));
+
+        buckets.set(key, list);
+        throw hooksStoreFail(429, `Hook write rate limit exceeded (${ limit } writes per minute). Try again in ${ retryAfterSec }s.`, { retryAfterSec });
+      }
+      list.push(t);
+      buckets.set(key, list);
+
+      return { remaining: limit - list.length };
+    },
+    reset() {
+      buckets.clear();
+    },
+  };
+}
+
+/** ConfigMap name for hook `id`. */
+export function hooksStoreConfigMapName(id) {
+  return `${ HOOKS_STORE_CM_PREFIX }${ id }`;
+}
+
+/** Build the Kubernetes ConfigMap body for a hook (never includes runtime status). */
+export function hooksStoreConfigMapBody({
+  namespace, id, source, meta,
+}) {
+  return {
+    apiVersion: 'v1',
+    kind:       'ConfigMap',
+    metadata:   {
+      namespace,
+      name:   hooksStoreConfigMapName(id),
+      labels: {
+        [HOOKS_STORE_KIND_LABEL]:      HOOKS_STORE_KIND_VALUE,
+        [HOOKS_STORE_ID_LABEL]:        id,
+        [HOOKS_STORE_HOOK_KIND_LABEL]: String(meta?.kind || 'page'),
+        'app.kubernetes.io/managed-by': 'dev-api',
+      },
+    },
+    data: {
+      source:      String(source ?? ''),
+      'meta.json': JSON.stringify(meta),
+    },
+  };
+}
+
+/** Parse a hook ConfigMap back into `{ id, source, meta }`, or null if malformed. */
+export function hooksStoreParseConfigMap(cm) {
+  if (!cm || cm.metadata?.labels?.[HOOKS_STORE_KIND_LABEL] !== HOOKS_STORE_KIND_VALUE) {
+    return null;
+  }
+  const id = String(cm.metadata?.labels?.[HOOKS_STORE_ID_LABEL] || '');
+  const idCheck = hooksValidateId(id);
+
+  if (!idCheck.ok || cm.metadata?.name !== hooksStoreConfigMapName(idCheck.id)) {
+    return null;
+  }
+  let meta = null;
+
+  try {
+    meta = JSON.parse(String(cm.data?.['meta.json'] || '{}'));
+  } catch {
+    meta = {};
+  }
+  const source = String(cm.data?.source ?? '');
+
+  return {
+    id:     idCheck.id,
+    source,
+    meta:   {
+      id:         idCheck.id,
+      kind:       String(meta?.kind || cm.metadata?.labels?.[HOOKS_STORE_HOOK_KIND_LABEL] || 'page'),
+      title:      String(meta?.title || idCheck.id),
+      path:       String(meta?.path || ''),
+      version:    Number(meta?.version) || 1,
+      enabled:    meta?.enabled !== false,
+      unstable:   Boolean(meta?.unstable),
+      apiVersion: Number(meta?.apiVersion) || 1,
+      updatedAt:  String(meta?.updatedAt || ''),
+      updatedBy:  String(meta?.updatedBy || ''),
+      ...(meta?.restoredFrom ? { restoredFrom: Number(meta.restoredFrom) } : {}),
+    },
+  };
+}
+
+function hooksStoreReadJson(file, fallback = null) {
+  try {
+    return JSON.parse(fsHooks.readFileSync(file, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+
+function hooksStoreWriteTextSafe(file, text) {
+  try {
+    fsHooks.mkdirSync(pathHooks.dirname(file), { recursive: true });
+    const tmp = `${ file }.${ process.pid }.tmp`;
+
+    fsHooks.writeFileSync(tmp, text, 'utf8');
+    fsHooks.renameSync(tmp, file);
+
+    return true;
+  } catch (e) {
+    if (e?.code === 'EROFS' || e?.code === 'EACCES' || e?.code === 'EPERM') {
+      return false;
+    }
+    throw e;
+  }
+}
+
+function hooksStoreMirrorFilename(id, kind) {
+  return kind === 'page' ? `${ id }.vue` : `${ id }.js`;
+}
+
+/**
+ * Create a Live Hooks store backed by Kubernetes ConfigMaps in `dev-u-<uid>` and local
+ * version history / status / mirror files under `hooksRootFor(person)`.
+ */
+export function hooksStoreCreate({
+  k8s,
+  hooksRootFor,
+  ensureNamespace = null,
+  now = () => Date.now(),
+  rateLimit = HOOKS_STORE_RATE_LIMIT,
+  rateWindowMs = HOOKS_STORE_RATE_WINDOW_MS,
+} = {}) {
+  const limiter = hooksStoreRateLimiter({ limit: rateLimit, windowMs: rateWindowMs, now });
+
+  function rootDir(person) {
+    const dir = typeof hooksRootFor === 'function' ? hooksRootFor(person) : '';
+
+    return dir ? String(dir) : '';
+  }
+
+  function hookDir(person, id) {
+    const root = rootDir(person);
+
+    return root ? pathHooks.join(root, id) : '';
+  }
+
+  function readStatus(person, id) {
+    const dir = hookDir(person, id);
+
+    return dir ? hooksStoreReadJson(pathHooks.join(dir, 'status.json'), null) : null;
+  }
+
+  function readVersions(person, id) {
+    const dir = hookDir(person, id);
+
+    if (!dir) {
+      return [];
+    }
+    let files = [];
+
+    try {
+      files = fsHooks.readdirSync(dir).filter((f) => /^v\d+\.json$/.test(f));
+    } catch {
+      files = [];
+    }
+    const items = files
+      .map((f) => hooksStoreReadJson(pathHooks.join(dir, f), null))
+      .filter((v) => v && Number.isInteger(v.version))
+      .sort((a, b) => b.version - a.version);
+    const lastWorking = hooksStoreReadJson(pathHooks.join(dir, 'last-working.json'), null);
+    const seen = new Set(items.map((v) => v.version));
+
+    if (lastWorking && Number.isInteger(lastWorking.version)) {
+      if (seen.has(lastWorking.version)) {
+        for (const item of items) {
+          if (item.version === lastWorking.version) {
+            item.lastWorking = true;
+          }
+        }
+      } else {
+        items.push({ ...lastWorking, lastWorking: true });
+      }
+    }
+
+    return items;
+  }
+
+  function saveVersion(person, id, entry) {
+    const dir = hookDir(person, id);
+
+    if (!dir) {
+      return;
+    }
+    hooksStoreWriteTextSafe(pathHooks.join(dir, `v${ entry.version }.json`), `${ JSON.stringify(entry, null, 2) }\n`);
+    try {
+      const files = fsHooks.readdirSync(dir)
+        .filter((f) => /^v\d+\.json$/.test(f))
+        .map((f) => ({ file: f, version: Number(f.slice(1, -5)) }))
+        .sort((a, b) => b.version - a.version);
+
+      for (const old of files.slice(HOOKS_STORE_MAX_VERSIONS)) {
+        try {
+          fsHooks.unlinkSync(pathHooks.join(dir, old.file));
+        } catch {}
+      }
+    } catch {}
+  }
+
+  function mirrorWrite(person, id, kind, source) {
+    const root = rootDir(person);
+
+    if (!root) {
+      return;
+    }
+    const guide = hooksGuideMarkdown();
+
+    hooksStoreWriteTextSafe(pathHooks.join(root, 'HOOKS.md'), guide);
+    hooksStoreWriteTextSafe(pathHooks.join(root, 'work', 'HOOKS.md'), guide);
+    const workDir = pathHooks.join(root, 'work');
+
+    // Clean any alternate extension if kind changed between page and nav/module.
+    for (const ext of ['.vue', '.js']) {
+      const candidate = pathHooks.join(workDir, `${ id }${ ext }`);
+
+      if (pathHooks.basename(candidate) !== hooksStoreMirrorFilename(id, kind)) {
+        try {
+          fsHooks.unlinkSync(candidate);
+        } catch {}
+      }
+    }
+    hooksStoreWriteTextSafe(pathHooks.join(workDir, hooksStoreMirrorFilename(id, kind)), String(source ?? ''));
+  }
+
+  function mirrorRemove(person, id) {
+    const root = rootDir(person);
+
+    if (!root) {
+      return;
+    }
+    for (const ext of ['.vue', '.js']) {
+      try {
+        fsHooks.unlinkSync(pathHooks.join(root, 'work', `${ id }${ ext }`));
+      } catch {}
+    }
+  }
+
+  async function listConfigMaps(namespace) {
+    const selector = encodeURIComponent(`${ HOOKS_STORE_KIND_LABEL }=${ HOOKS_STORE_KIND_VALUE }`);
+    const res = await k8s(`/api/v1/namespaces/${ namespace }/configmaps?labelSelector=${ selector }`)
+      .catch((e) => (e?.status === 404 ? { items: [] } : Promise.reject(e)));
+
+    return (res?.items || []).map(hooksStoreParseConfigMap).filter(Boolean);
+  }
+
+  async function getConfigMap(namespace, id) {
+    const cm = await k8s(`/api/v1/namespaces/${ namespace }/configmaps/${ hooksStoreConfigMapName(id) }`)
+      .catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+
+    return cm ? { raw: cm, parsed: hooksStoreParseConfigMap(cm) } : null;
+  }
+
+  return {
+    limiter,
+
+    async list(caller) {
+      const person = hooksStoreRequireAdmin(caller);
+      const items = await listConfigMaps(person.namespace);
+      let totalBytes = 0;
+      const hooks = items
+        .map((item) => {
+          const bytes = Buffer.byteLength(item.source, 'utf8');
+
+          totalBytes += bytes;
+
+          return {
+            id:     item.id,
+            meta:   item.meta,
+            bytes,
+            status: readStatus(person, item.id),
+          };
+        })
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
+      return { hooks, totalBytes };
+    },
+
+    async get(caller, rawId) {
+      const person = hooksStoreRequireAdmin(caller);
+      const idCheck = hooksValidateId(rawId);
+
+      if (!idCheck.ok) {
+        throw hooksStoreFail(400, idCheck.error);
+      }
+      const hit = await getConfigMap(person.namespace, idCheck.id);
+
+      if (!hit?.parsed) {
+        throw hooksStoreFail(404, `Hook "${ idCheck.id }" was not found.`);
+      }
+
+      return {
+        id:       hit.parsed.id,
+        source:   hit.parsed.source,
+        meta:     hit.parsed.meta,
+        status:   readStatus(person, hit.parsed.id),
+        versions: readVersions(person, hit.parsed.id).map((v) => ({
+          version:     v.version,
+          savedAt:     v.savedAt || '',
+          lastWorking: Boolean(v.lastWorking),
+          title:       v.meta?.title || '',
+          kind:        v.meta?.kind || '',
+        })),
+      };
+    },
+
+    async put(caller, rawId, body = {}) {
+      const person = hooksStoreRequireAdmin(caller);
+
+      limiter.check(person.owner);
+      const idCheck = hooksValidateId(rawId);
+
+      if (!idCheck.ok) {
+        throw hooksStoreFail(400, idCheck.error);
+      }
+      if (typeof ensureNamespace === 'function') {
+        await ensureNamespace(person);
+      }
+      const existingList = await listConfigMaps(person.namespace);
+      const existingTotalBytes = existingList.reduce((sum, h) => sum + Buffer.byteLength(h.source, 'utf8'), 0);
+      const prevHit = await getConfigMap(person.namespace, idCheck.id);
+      const previousBytes = prevHit?.parsed ? Buffer.byteLength(prevHit.parsed.source, 'utf8') : 0;
+
+      const checked = hooksValidateHook({
+        id:                 idCheck.id,
+        kind:               body.kind ?? prevHit?.parsed?.meta?.kind,
+        title:              body.title ?? prevHit?.parsed?.meta?.title ?? '',
+        path:               body.path ?? prevHit?.parsed?.meta?.path ?? '',
+        source:             body.source,
+        apiVersion:         body.apiVersion ?? 1,
+        enabled:            body.enabled ?? prevHit?.parsed?.meta?.enabled ?? true,
+        existingTotalBytes,
+        previousBytes,
+      });
+
+      if (!checked.ok) {
+        throw hooksStoreFail(400, checked.errors[0], { errors: checked.errors });
+      }
+      const version = (prevHit?.parsed?.meta?.version || 0) + 1;
+      const updatedAt = new Date(now()).toISOString();
+      const meta = {
+        id:         idCheck.id,
+        kind:       checked.meta.kind,
+        title:      checked.meta.title,
+        path:       checked.meta.path,
+        version,
+        enabled:    checked.meta.enabled,
+        unstable:   checked.meta.unstable,
+        apiVersion: checked.meta.apiVersion,
+        updatedAt,
+        updatedBy:  person.owner,
+        ...(body.restoredFrom ? { restoredFrom: Number(body.restoredFrom) } : {}),
+      };
+      const cmBody = hooksStoreConfigMapBody({
+        namespace: person.namespace,
+        id:        idCheck.id,
+        source:    body.source,
+        meta,
+      });
+      const cmPath = `/api/v1/namespaces/${ person.namespace }/configmaps`;
+
+      if (prevHit?.raw) {
+        await k8s(`${ cmPath }/${ hooksStoreConfigMapName(idCheck.id) }`, {
+          method: 'PUT',
+          body:   JSON.stringify({
+            ...cmBody,
+            metadata: { ...cmBody.metadata, resourceVersion: prevHit.raw.metadata?.resourceVersion },
+          }),
+        });
+      } else {
+        await k8s(cmPath, { method: 'POST', body: JSON.stringify(cmBody) });
+      }
+      saveVersion(person, idCheck.id, {
+        version, source: body.source, meta, savedAt: updatedAt,
+      });
+      mirrorWrite(person, idCheck.id, meta.kind, body.source);
+
+      return {
+        id:      idCheck.id,
+        version,
+        meta,
+        source:  body.source,
+      };
+    },
+
+    async remove(caller, rawId) {
+      const person = hooksStoreRequireAdmin(caller);
+
+      limiter.check(person.owner);
+      const idCheck = hooksValidateId(rawId);
+
+      if (!idCheck.ok) {
+        throw hooksStoreFail(400, idCheck.error);
+      }
+      const hit = await getConfigMap(person.namespace, idCheck.id);
+
+      if (!hit?.raw) {
+        throw hooksStoreFail(404, `Hook "${ idCheck.id }" was not found.`);
+      }
+      await k8s(`/api/v1/namespaces/${ person.namespace }/configmaps/${ hooksStoreConfigMapName(idCheck.id) }`, { method: 'DELETE' });
+      mirrorRemove(person, idCheck.id);
+
+      return { ok: true, id: idCheck.id };
+    },
+
+    async setEnabled(caller, rawId, enabled) {
+      const person = hooksStoreRequireAdmin(caller);
+
+      limiter.check(person.owner);
+      const idCheck = hooksValidateId(rawId);
+
+      if (!idCheck.ok) {
+        throw hooksStoreFail(400, idCheck.error);
+      }
+      const hit = await getConfigMap(person.namespace, idCheck.id);
+
+      if (!hit?.parsed) {
+        throw hooksStoreFail(404, `Hook "${ idCheck.id }" was not found.`);
+      }
+      const nextMeta = {
+        ...hit.parsed.meta,
+        enabled:   Boolean(enabled),
+        updatedAt: new Date(now()).toISOString(),
+        updatedBy: person.owner,
+      };
+      const cmBody = hooksStoreConfigMapBody({
+        namespace: person.namespace,
+        id:        idCheck.id,
+        source:    hit.parsed.source,
+        meta:      nextMeta,
+      });
+
+      await k8s(`/api/v1/namespaces/${ person.namespace }/configmaps/${ hooksStoreConfigMapName(idCheck.id) }`, {
+        method: 'PUT',
+        body:   JSON.stringify({
+          ...cmBody,
+          metadata: { ...cmBody.metadata, resourceVersion: hit.raw.metadata?.resourceVersion },
+        }),
+      });
+
+      return { id: idCheck.id, enabled: nextMeta.enabled, meta: nextMeta };
+    },
+
+    async versions(caller, rawId) {
+      const person = hooksStoreRequireAdmin(caller);
+      const idCheck = hooksValidateId(rawId);
+
+      if (!idCheck.ok) {
+        throw hooksStoreFail(400, idCheck.error);
+      }
+      const list = readVersions(person, idCheck.id);
+
+      return {
+        id:       idCheck.id,
+        versions: list.map((v) => ({
+          version:     v.version,
+          savedAt:     v.savedAt || '',
+          lastWorking: Boolean(v.lastWorking),
+          meta:        v.meta || null,
+          source:      v.source || '',
+        })),
+      };
+    },
+
+    async restore(caller, rawId, rawVersion) {
+      const person = hooksStoreRequireAdmin(caller);
+      const idCheck = hooksValidateId(rawId);
+
+      if (!idCheck.ok) {
+        throw hooksStoreFail(400, idCheck.error);
+      }
+      const ver = Number(rawVersion);
+
+      if (!Number.isInteger(ver) || ver < 1) {
+        throw hooksStoreFail(400, 'A positive integer version number is required to restore.');
+      }
+      const list = readVersions(person, idCheck.id);
+      const target = list.find((v) => v.version === ver);
+
+      if (!target) {
+        throw hooksStoreFail(404, `Version ${ ver } of hook "${ idCheck.id }" was not found.`);
+      }
+
+      return this.put(caller, idCheck.id, {
+        kind:         target.meta?.kind,
+        title:        target.meta?.title,
+        path:         target.meta?.path,
+        source:       target.source,
+        apiVersion:   target.meta?.apiVersion ?? 1,
+        enabled:      target.meta?.enabled ?? true,
+        restoredFrom: ver,
+      });
+    },
+
+    async reportStatus(caller, rawId, body = {}) {
+      const person = hooksStoreRequireAdmin(caller);
+      const idCheck = hooksValidateId(rawId);
+
+      if (!idCheck.ok) {
+        throw hooksStoreFail(400, idCheck.error);
+      }
+      const state = HOOKS_STORE_STATUS_STATES.has(String(body.state || '')) ? String(body.state) : 'unknown';
+      const version = Number(body.version) || 0;
+      const updatedAt = new Date(now()).toISOString();
+      const status = {
+        version,
+        state,
+        error:        body.error ? String(body.error).slice(0, 2000) : '',
+        line:         Number.isInteger(Number(body.line)) && Number(body.line) > 0 ? Number(body.line) : 0,
+        deprecations: Array.isArray(body.deprecations) ? body.deprecations.map((d) => String(d).slice(0, 200)).slice(0, 20) : [],
+        updatedAt,
+      };
+      const dir = hookDir(person, idCheck.id);
+
+      if (dir) {
+        hooksStoreWriteTextSafe(pathHooks.join(dir, 'status.json'), `${ JSON.stringify(status, null, 2) }\n`);
+        // Pin last-working.json when the browser reports a clean mount/ok so fallback survives >10 bad saves (F-8).
+        if ((state === 'ok' || state === 'mounted') && version > 0) {
+          let snapshot = hooksStoreReadJson(pathHooks.join(dir, `v${ version }.json`), null);
+
+          if (!snapshot) {
+            const hit = await getConfigMap(person.namespace, idCheck.id).catch(() => null);
+
+            if (hit?.parsed && hit.parsed.meta.version === version) {
+              snapshot = {
+                version, source: hit.parsed.source, meta: hit.parsed.meta, savedAt: hit.parsed.meta.updatedAt,
+              };
+            }
+          }
+          if (snapshot) {
+            hooksStoreWriteTextSafe(pathHooks.join(dir, 'last-working.json'), `${ JSON.stringify({ ...snapshot, verifiedAt: updatedAt }, null, 2) }\n`);
+          }
+        }
+      }
+
+      return { id: idCheck.id, status };
+    },
+
+    async statusSummary(caller) {
+      const { hooks } = await this.list(caller);
+      let enabled = 0;
+      let failing = 0;
+      let ok = 0;
+
+      for (const h of hooks) {
+        if (h.meta?.enabled !== false) {
+          enabled++;
+        }
+        const st = h.status?.state || '';
+
+        if (st === 'failed' || st === 'runtime-error') {
+          failing++;
+        } else if (st === 'ok' || st === 'mounted') {
+          ok++;
+        }
+      }
+
+      return {
+        hooks:     hooks.map((h) => ({
+          id:     h.id,
+          kind:   h.meta?.kind || '',
+          title:  h.meta?.title || h.id,
+          path:   h.meta?.path || '',
+          version: h.meta?.version || 1,
+          enabled: h.meta?.enabled !== false,
+          status: h.status || null,
+        })),
+        counts:    { total: hooks.length, enabled, failing, ok },
+        updatedAt: new Date(now()).toISOString(),
+      };
+    },
+
+    async storage(caller, rawId, body = {}) {
+      const person = hooksStoreRequireAdmin(caller);
+      const idCheck = hooksValidateId(rawId);
+
+      if (!idCheck.ok) {
+        throw hooksStoreFail(400, idCheck.error);
+      }
+      const dir = hookDir(person, idCheck.id);
+      const file = dir ? pathHooks.join(dir, 'storage.json') : '';
+      const data = file ? hooksStoreReadJson(file, {}) : {};
+      const op = String(body.op || 'get');
+      const key = String(body.key || '');
+
+      if (op === 'keys') {
+        return { keys: Object.keys(data).sort() };
+      }
+      if (op === 'get') {
+        return { key, value: Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null };
+      }
+      if (op === 'set') {
+        limiter.check(person.owner);
+        if (!key || key.length > 128) {
+          throw hooksStoreFail(400, 'Storage key must be 1..128 characters.');
+        }
+        const next = { ...data, [key]: body.value ?? null };
+        const serialized = JSON.stringify(next);
+
+        if (Buffer.byteLength(serialized, 'utf8') > HOOKS_STORE_STORAGE_MAX_BYTES) {
+          throw hooksStoreFail(413, `Hook storage exceeds ${ HOOKS_STORE_STORAGE_MAX_BYTES } bytes.`);
+        }
+        if (file) {
+          hooksStoreWriteTextSafe(file, `${ serialized }\n`);
+        }
+
+        return { ok: true, key };
+      }
+      if (op === 'delete') {
+        limiter.check(person.owner);
+        const next = { ...data };
+
+        delete next[key];
+        if (file) {
+          hooksStoreWriteTextSafe(file, `${ JSON.stringify(next) }\n`);
+        }
+
+        return { ok: true, key };
+      }
+      throw hooksStoreFail(400, `Unknown storage op "${ op }".`);
+    },
+
+    async syncWorkspaceFiles(caller) {
+      const person = hooksStoreRequireAdmin(caller);
+      const root = rootDir(person);
+
+      if (!root) {
+        return { synced: 0, guideWritten: false };
+      }
+      const guide = hooksGuideMarkdown();
+      const g1 = hooksStoreWriteTextSafe(pathHooks.join(root, 'HOOKS.md'), guide);
+      const g2 = hooksStoreWriteTextSafe(pathHooks.join(root, 'work', 'HOOKS.md'), guide);
+      const items = await listConfigMaps(person.namespace);
+
+      for (const item of items) {
+        mirrorWrite(person, item.id, item.meta.kind, item.source);
+      }
+
+      return { synced: items.length, guideWritten: g1 || g2 };
+    },
+  };
+}

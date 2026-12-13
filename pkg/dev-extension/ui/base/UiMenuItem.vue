@@ -64,6 +64,12 @@ export default {
     <span class="ui-menu-item__content">
       <slot />
     </span>
+    <span
+      v-if="$slots.trail"
+      class="ui-menu-item__trail"
+    >
+      <slot name="trail" />
+    </span>
   </component>
 </template>
 
@@ -119,6 +125,13 @@ export default {
     gap:         var(--dev-space-2);
     flex:        1 1 auto;
     min-width:   0;
+  }
+
+  &__trail {
+    display:     inline-flex;
+    align-items: center;
+    flex:        0 0 auto;
+    margin-left: auto;
   }
 
   &:hover:not(:disabled),

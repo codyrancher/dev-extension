@@ -20,6 +20,7 @@ import {
   RELEASES_ROUTE
 } from '../config/constants';
 import { resolveNavBar } from '../hooks/nav-surface.mjs';
+import { hooksState } from '../hooks/loader';
 
 export default {
   name: 'DevDestinations',
@@ -51,6 +52,9 @@ export default {
   computed: {
     /** The entries this person on this screen gets, resolved through the data-driven nav surface. */
     shown() {
+      // Touch versionBump so live nav hook updates recompute the bar immediately.
+      void hooksState.versionBump;
+
       return resolveNavBar({
         narrow:     this.narrow,
         record:     !!meNow.record?.owner,
@@ -74,15 +78,32 @@ export default {
   },
 
   methods: {
-    to(route) {
-      return { name: route, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
+    to(entry) {
+      if (typeof entry === 'string') {
+        return { name: entry, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
+      }
+      if (entry?.route) {
+        return { name: entry.route, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
+      }
+      const raw = String(entry?.to || '').replace(/^\/+/, '');
+
+      return `/${ DEV_PRODUCT }/c/${ BLANK_CLUSTER }/${ raw }`;
     },
 
     /** This entry's page, or one under it: Strata's note and label pages light Notes, a workspace lights Workspaces. */
-    isActive(route) {
-      const name = String(this.$route.name || '');
+    isActive(entry) {
+      const route = typeof entry === 'string' ? entry : entry?.route;
 
-      return name === route || name.startsWith(`${ route }-`);
+      if (route) {
+        const name = String(this.$route.name || '');
+
+        return name === route || name.startsWith(`${ route }-`);
+      }
+      const raw = String(entry?.to || '').replace(/^\/+/, '');
+      const full = `/${ DEV_PRODUCT }/c/${ BLANK_CLUSTER }/${ raw }`;
+      const path = String(this.$route.path || '');
+
+      return Boolean(raw) && (path === full || path.startsWith(`${ full }/`));
     },
   },
 };
@@ -121,8 +142,8 @@ export default {
       </UiNavItem>
       <UiNavItem
         v-else
-        :to="to(global.route)"
-        :current="isActive(global.route)"
+        :to="to(global)"
+        :current="isActive(global)"
       >
         <template #glyph>
           <ClaudeLogo v-if="global.logo" />
@@ -169,9 +190,9 @@ export default {
       <UiNavItem
         v-else
         bar
-        :to="to(global.route)"
-        :current="isActive(global.route)"
-        :aria-current="isActive(global.route) ? 'page' : undefined"
+        :to="to(global)"
+        :current="isActive(global)"
+        :aria-current="isActive(global) ? 'page' : undefined"
         :data-testid="global.testid || `dev-nav-${ global.label.toLowerCase().replace(/\s+/g, '-') }`"
       >
         <template #name>

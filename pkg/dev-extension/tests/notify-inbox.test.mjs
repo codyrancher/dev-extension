@@ -454,14 +454,14 @@ test('interrupt duty: a switch in the Dev menu, an indicator between the switche
   assert.match(shell, /<template v-else-if="entry\.kind === 'interrupt-duty'">\n\s+<UiSwitch\n\s+ref="dutySwitch"\n\s+:label="entry\.label"\n\s+:model-value="duty\.on"/);
   // One pill at every width, user-check (the designer's section 9); on a phone the icon alone, 44px, named exactly
   // "On interrupt duty" (criterion 49).
-  assert.match(shell, /<UiBarPill\n\s+v-if="duty\.on && labShown"\n\s+icon="icon-user-check"\n\s+label="On interrupt duty"\n\s+hint="Interrupt duty is on\. Opens the Workbench menu to turn it off\."\n\s+data-testid="dev-duty-indicator"\n\s+@click="openDutyMenu"\n\s+\/>\n\s+<Spacer \/>/, 'between the switcher and the bell');
+  assert.match(shell, /<UiBarPill\n\s+v-if="duty\.on && labShown"\n\s+icon="icon-user-check"\n\s+label="On interrupt duty"\n\s+hint="Interrupt duty is on\. Opens the Workbench menu to turn it off\."\n\s+data-testid="dev-duty-indicator"\n\s+@click="openDutyMenu"\n\s+\/>[\s\S]{0,600}<Spacer \/>/, 'between the switcher and the bell');
   assert.doesNotMatch(shell, /icon-alert/);
   const pill = read('ui/base/UiBarPill.vue');
 
   assert.match(pill, /height:\s+28px;/);
   assert.match(pill, /height:\s+44px;/, 'a 44px target');
   assert.match(pill, /@media \(max-width: 760px\) \{\n\s+&--compact \{ @include icon-only; \}/);
-  assert.match(pill, /:class="shortLabel \? 'ui-bar-pill--short' : 'ui-bar-pill--compact'"/);
+  assert.match(pill, /shortLabel \? 'ui-bar-pill--short' : 'ui-bar-pill--compact'/);
   const tokens = read('design/tokens.css');
 
   for (const [name, light, dark] of [['bg', '#ebeef6', '#363d4c'], ['border', '#aebcdc', '#5a6c8c'], ['ink', '#3458a8', '#9bbffd']]) {

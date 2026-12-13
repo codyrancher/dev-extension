@@ -33,16 +33,17 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 // ── P5.0: Soft-line bump ────────────────────────────────────────────────────────────────────────
 
-test('P5.0: all 7 soft-line pins enforce 700,000 with Phase 5 Q1 note and dev-api is under it', () => {
+test('P5.0: all 7 soft-line pins enforce 760,000 with Phase 5 Q1 + Live hooks LH2.0 notes and dev-api is under it', () => {
   const pins = ['livedev-phase0b', 'livedev-phase1', 'livedev-phase3', 'livedev-phase5a', 'livedev-phase5b', 'livedev-phase5c', 'refactor-step21'];
 
   for (const pin of pins) {
     const src = fs.readFileSync(path.join(here, `${ pin }.test.mjs`), 'utf8');
 
-    assert.ok(src.includes('assert.ok(devApiAsSent() < 700_000,'), `${ pin } uses 700_000`);
+    assert.ok(src.includes('assert.ok(devApiAsSent() < 760_000,'), `${ pin } uses 760_000`);
     assert.ok(src.includes('Multi-user phase 5 (Q1, 2026-12-12)'), `${ pin } documents Q1`);
+    assert.ok(src.includes('Live hooks phase 2 (LH2.0, 2026-12-13)'), `${ pin } documents LH2.0`);
   }
-  assert.ok(devApiAsSent() < 700_000, `dev-api asSent (${ devApiAsSent() }) < 700,000`);
+  assert.ok(devApiAsSent() < 760_000, `dev-api asSent (${ devApiAsSent() }) < 760,000`);
 });
 
 // ── P5.1: Admission policies (S28, S29) and namespace provenance ────────────────────────────────

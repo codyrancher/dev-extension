@@ -27,6 +27,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LIVE_LIBRARY, LIVE_TOOL_KIND } from '../live-tool.mjs';
 import { liveMenuView, liveTabOf } from '../live-menu.mjs';
 import { livePluginBody } from '../live-plugin.mjs';
+import { buildStockMenuEntries } from '../hooks/nav-surface.mjs';
 import { shellStore, ADMIN_SCHEMAS } from './shell-store.mjs';
 import { page, chromeTimers } from './live-page.mjs';
 import { pageFiles } from './page-write-sites.mjs';
@@ -513,7 +514,11 @@ test('the section is in the Dev dropdown, drawn by LiveMenu for an admin; no pag
   assert.match(navSurface, /id:\s+'live',[\s\S]*?kind:\s+'live',[\s\S]*?visible:\s+admin,/);
   assert.match(popover, /v-for="entry in workbenchMenuEntries"/);
   assert.match(popover, /<LiveMenu\s+v-else-if="entry\.kind === 'live'"\s+:live-diff="liveDiff"\s+@close="menu = false"\s+\/>/);
-  assert.ok(navSurface.indexOf("id:      'live'") > navSurface.indexOf("id:      'interrupt-duty'") && navSurface.indexOf("id:      'live'") < navSurface.indexOf("id:      'back-to-rancher'"), 'after Interrupt duty, before the way back to Rancher');
+  for (const hooksShown of [false, true]) {
+    const ids = buildStockMenuEntries({ admin: true, labShown: true, hooksShown }).map((e) => e.id);
+
+    assert.ok(ids.indexOf('live') > ids.indexOf('interrupt-duty') && ids.indexOf('live') < ids.indexOf('back-to-rancher'), 'after Interrupt duty, before the way back to Rancher');
+  }
   assert.ok(popover.indexOf('<LiveMenu') > popover.indexOf("entry.kind === 'interrupt-duty'") && popover.indexOf('<LiveMenu') < popover.indexOf("entry.kind === 'back-to-rancher'"), 'rendered after Interrupt duty, before the way back to Rancher');
   const menuScript = scriptOf(read('components/LiveMenu.vue'));
 
