@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.937",
+    "date": "2026-12-13",
+    "summary": "Refreshes cluster credentials automatically and tidies Workbench's backend under the hood; nothing looks different."
+  },
+  {
     "version": "0.3.936",
     "date": "2026-12-13",
     "summary": "Unified frontend API calls, shared relative-time and clock utilities, agent prompt helpers, and error retry copy across Workbench."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.901",
     "date": "2026-12-10",
     "summary": "Fixes a restart that, when refused, could delete every Workbench pod instead of its own; a refused restart now waits for the next page."
-  },
-  {
-    "version": "0.3.900",
-    "date": "2026-12-10",
-    "summary": "Fixes an update that could leave Workbench's services on old code when the page installing it was closed partway; the next page now finishes it."
   }
 ];
 
