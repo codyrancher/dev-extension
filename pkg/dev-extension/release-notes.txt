@@ -1,3 +1,4 @@
+0.3.934 2026-12-13 Added conversation chat-block hooks: agents can emit custom workbench:<sigil> blocks with automatic context injection, modal annotation, and attachment replies.
 0.3.933 2026-12-13 Removed legacy route aliases, unused exports, and 120 historical size-accounting files, and hardened timing-sensitive tests.
 0.3.932 2026-12-13 Removed retired multi-user migration scaffolding, unused pages and components, dead Settings and sidebar code, and legacy scripts to trim bundle size.
 0.3.931 2026-12-13 Removed retired multi-user migration scaffolding, unused pages and components, dead Settings and sidebar code, and legacy scripts to trim bundle size.
