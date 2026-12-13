@@ -56,7 +56,10 @@ export default {
     :disabled="disabled"
     @click="toggle"
   >
-    <span class="ui-switch__label">{{ label }}</span>
+    <span class="ui-switch__label">
+      {{ label }}
+      <slot name="indicator" />
+    </span>
     <span
       class="ui-switch__track"
       aria-hidden="true"
@@ -99,7 +102,11 @@ export default {
   }
 
   &__label {
-    flex: 1 1 auto;
+    flex:        1 1 auto;
+    display:     inline-flex;
+    align-items: center;
+    gap:         var(--dev-space-3);
+    min-width:   0;
   }
 
   &__track {

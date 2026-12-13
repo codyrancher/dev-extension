@@ -9,14 +9,14 @@ import { switchToLive, backToStable } from '../channel';
 import { liveMenuView, liveTabOf } from '../live-menu.mjs';
 import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
 import {
-  Box, Row, Stack, UiDot, UiSwitch, UiText,
+  Box, Stack, UiDot, UiSwitch, UiText,
 } from '../ui';
 
 export default {
   name: 'LiveMenu',
 
   components: {
-    Box, Row, Stack, UiDot, UiSwitch, UiText,
+    Box, Stack, UiDot, UiSwitch, UiText,
   },
 
   props: {
@@ -123,9 +123,20 @@ export default {
         label="Live"
         :model-value="liveTab"
         :disabled="switchDisabled"
+        :aria-label="liveAvailable ? 'Live (changes ready)' : undefined"
         data-testid="dev-menu-live-switch"
         @update:model-value="toggleLive"
-      />
+      >
+        <template
+          v-if="liveAvailable"
+          #indicator
+        >
+          <UiDot
+            tone="info"
+            data-testid="dev-menu-live-available"
+          />
+        </template>
+      </UiSwitch>
       <Box
         v-if="errorLine"
         gutter
@@ -138,24 +149,6 @@ export default {
         >
           {{ errorLine }}
         </UiText>
-      </Box>
-      <Box
-        v-else-if="liveAvailable"
-        gutter
-        data-testid="dev-menu-live-available"
-      >
-        <Row
-          gap="1"
-          align="center"
-        >
-          <UiDot tone="info" />
-          <UiText
-            size="xs"
-            tone="info"
-          >
-            Changes ready
-          </UiText>
-        </Row>
       </Box>
     </Stack>
   </Box>
