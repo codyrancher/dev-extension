@@ -826,7 +826,7 @@ function yamlBlock(text: string, indent: number): string {
 
 export function rancherWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED): Json {
   const nonroot = !!released;
-  const tree = treeVolumes('${install}');
+  const tree = treeVolumes('${install}', { pvc: false });
   const labels = [
     `    ${ LABEL_WORKSPACE }: \${install}`,
     `    ${ LABEL_APP }: \${app}`,

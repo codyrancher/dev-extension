@@ -53,15 +53,27 @@ function assertTreeOnly(pod, tree, what, { storeIn = [] } = {}) {
 }
 
 test('the uid 1000 workspace (lte-workspace and the all-in-one) mounts its own tree, the caches and the read-only objects', () => {
-  for (const name of ['lteWorkspaceApp', 'rancherWorkspaceApp']) {
-    const pod = podOf(renderApp(APPS[name](RELEASED)));
+  // P5.12 (R2, S15): lte-workspace mounts its tree, caches, and store exclusively via PVCs (zero hostPath).
+  const ltePod = podOf(renderApp(APPS.lteWorkspaceApp(RELEASED)));
 
-    assertTreeOnly(pod, 'lte-x', name, { storeIn: ['tree-owner'] });
-    // The tree at the path the agent pod has it at, so a path a conversation forwards means the same thing here.
-    assert.ok(hostMounts(pod).some((m) => m.container === 'workspace' && m.path === `${ TREES_ROOT }/lte-x` && m.mountPath === '/workspaces/lte-x' && !m.readOnly), name);
-  }
+  assert.deepEqual(hostMounts(ltePod), [], 'lteWorkspaceApp emits zero hostPath volumes in P5.12 R2');
+  const ltePvcs = Object.fromEntries(ltePod.volumes.filter((v) => v.persistentVolumeClaim).map((v) => [v.name, v.persistentVolumeClaim]));
+
+  assert.equal(ltePvcs.tree?.claimName, 'ws-tree-lte-x');
+  assert.equal(ltePvcs.cache?.claimName, 'ws-cache-lte-x');
+  assert.equal(ltePvcs['store-objects']?.claimName, 'ws-store-ro-lte-x');
+  assert.equal(ltePvcs['store-objects']?.readOnly, true);
+  assert.equal(ltePvcs.store?.claimName, 'ws-store-ro-lte-x');
+  assert.equal(ltePvcs.store?.readOnly, true);
+  assert.ok(containersOf(ltePod).some((c) => c.name === 'workspace' && (c.volumeMounts || []).some((m) => m.name === 'tree' && m.mountPath === '/workspaces/lte-x' && !m.readOnly)));
+
+  // Legacy all-in-one workspace still mounts its tree, caches, and read-only objects (never the trees root).
+  const aioPod = podOf(renderApp(APPS.rancherWorkspaceApp(RELEASED)));
+
+  assertTreeOnly(aioPod, 'lte-x', 'rancherWorkspaceApp', { storeIn: ['tree-owner'] });
+  assert.ok(hostMounts(aioPod).some((m) => m.container === 'workspace' && m.path === `${ TREES_ROOT }/lte-x` && m.mountPath === '/workspaces/lte-x' && !m.readOnly), 'rancherWorkspaceApp');
   // The all-in-one's browser takes its artifacts and the a11y tier out of the same tree, by subPath.
-  const browser = hostMounts(podOf(renderApp(APPS.rancherWorkspaceApp(RELEASED)))).filter((m) => m.container === 'browser');
+  const browser = hostMounts(aioPod).filter((m) => m.container === 'browser');
 
   assert.deepEqual(browser.map((m) => [m.path, m.subPath, m.mountPath]), [
     [`${ TREES_ROOT }/lte-x`, 'artifacts', '/artifacts'],

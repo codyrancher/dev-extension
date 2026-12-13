@@ -22881,7 +22881,7 @@ async function wsFinishNamespace(name, title, say) {
     nsPatch.metadata.annotations = { ...(nsPatch.metadata.annotations || {}), [TITLE_ANNOTATION]: trimmed };
   }
   await k8s(`/api/v1/namespaces/${ namespace }`, { method: 'PATCH', body: JSON.stringify(nsPatch) }).catch(() => {});
-  if ((inst?.spec?.values?.pvc || projectId) && !personProjectIsExcludedNamespace(namespace)) {
+  if (!personProjectIsExcludedNamespace(namespace)) {
     await treeVolumesEnsure({ k8s, workspace: name, namespace }).catch((e) => console.error(`[dev-api] workspace ${ name }: tree volumes could not be ensured:`, e.message || e));
   }
 

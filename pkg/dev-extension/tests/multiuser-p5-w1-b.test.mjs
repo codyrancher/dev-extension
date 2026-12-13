@@ -203,13 +203,25 @@ test('P5.2: treeVolumes(pvc: true) and lteWorkspaceApp(pvc: true) emit zero host
   assert.equal(pvcStore.persistentVolumeClaim.claimName, 'ws-store-ro-lte-pr-42');
   assert.equal(pvcStore.hostPath, undefined);
 
-  // Legacy hostPath fallback remains available while pvc: false
-  const hostTree = treeVolumes('lte-pr-42');
+  // P5.12 (R2): treeVolumes and treeStoreVolume default to PVC with zero hostPath volumes;
+  // lteWorkspaceApp never emits hostPath even without options or with legacy { pvc: false }.
+  const defaultTree = treeVolumes('lte-pr-42');
 
-  assert.ok(hostTree.volumes.every((v) => v.hostPath && !v.persistentVolumeClaim));
+  assert.ok(defaultTree.volumes.every((v) => v.persistentVolumeClaim && !v.hostPath), 'treeVolumes defaults to PVC in R2');
+  assert.equal(treeStoreVolume('lte-pr-42').persistentVolumeClaim.claimName, 'ws-store-ro-lte-pr-42');
+  assert.equal(treeStoreVolume('lte-pr-42').hostPath, undefined);
+
+  const defaultWsDep = lteWorkspaceApp('ghcr.io/rancher/ws:0.3.920').spec.templates.find((t) => t.name === 'deployment.yaml').content;
+
+  assert.doesNotMatch(defaultWsDep, /hostPath:/, 'P5.12 R2: lteWorkspaceApp emits zero hostPath volumes by default');
+  assert.match(defaultWsDep, /persistentVolumeClaim:/);
+
+  const forcedLegacyWsDep = lteWorkspaceApp('ghcr.io/rancher/ws:0.3.920', { pvc: false }).spec.templates.find((t) => t.name === 'deployment.yaml').content;
+
+  assert.doesNotMatch(forcedLegacyWsDep, /hostPath:/, 'P5.12 R2: lteWorkspaceApp ignores legacy pvc: false');
 
   // Full rendered workspace App in PVC + projected mode has zero hostPath volumes and carries baseline + projectId
-  const app = lteWorkspaceApp('ghcr.io/rancher/ws:0.3.920', { pvc: true, projectId: 'local:p-alice' });
+  const app = lteWorkspaceApp('ghcr.io/rancher/ws:0.3.920', { projectId: 'local:p-alice' });
   const nsYaml = app.spec.templates.find((t) => t.name === 'namespace.yaml').content;
   const depYaml = app.spec.templates.find((t) => t.name === 'deployment.yaml').content;
 

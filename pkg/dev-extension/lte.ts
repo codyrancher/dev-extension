@@ -191,12 +191,13 @@ export function treePvcNames(tree: string): { tree: string; cache: string; store
  * names it (`${install}` in the workspace, `${workspace}` in a tool). The store's objects are read-only and are what
  * a tree's `.git/objects/info/alternates` names; `objects: false` leaves them out, for a pod that runs no git.
  *
- * When `pvc: true` (P5.2, S15), emits `persistentVolumeClaim` volumes so pods pass `baseline` Pod Security with zero
- * `hostPath` volumes while binding the exact same on-node paths through static PVs. When `pvc: false` (legacy pre-Finish
- * fallback until R2), uses `hostPath` with DirectoryOrCreate as before.
+ * Emits `persistentVolumeClaim` volumes by default (P5.2 / P5.12 R2, S15) so workspace pods pass `baseline` Pod
+ * Security with zero `hostPath` volumes while binding the exact same on-node paths through static PVs. Tool Apps
+ * (`TOOL_TREE`, `FIREFOX_TREE`) and the legacy all-in-one App pass `pvc: false` explicitly so their pinned templates
+ * stay unchanged.
  */
 export function treeVolumes(tree: string, {
-  caches = true, objects = true, pvc = false, cacheClaim = '', storeClaim = '',
+  caches = true, objects = true, pvc = true, cacheClaim = '', storeClaim = '',
 } = {}): { volumes: Json[]; mounts: Json[] } {
   if (pvc) {
     const claims = treePvcNames(tree);
@@ -400,8 +401,8 @@ export function treeOwnerContainer(tree: { mounts: Json[] }, indent: number, scr
 /** The store's volume, which only tree-owner mounts. */
 export const TREE_STORE_VOLUME = { name: 'store', hostPath: { path: `${ TREES_ROOT }/${ TREE_STORE.slice('/workspaces/'.length) }`, type: 'DirectoryOrCreate' } };
 
-/** The store's volume in PVC mode (`pvc: true`, S15) or legacy hostPath mode (`pvc: false`). */
-export function treeStoreVolume(tree: string, { pvc = false, storeClaim = '' } = {}): Json {
+/** The store's volume in PVC mode by default (P5.12 R2, S15); `pvc: false` only for legacy callers. */
+export function treeStoreVolume(tree: string, { pvc = true, storeClaim = '' } = {}): Json {
   if (pvc) {
     return { name: 'store', persistentVolumeClaim: { claimName: storeClaim || treePvcNames(tree).store, readOnly: true } };
   }
@@ -410,11 +411,11 @@ export function treeStoreVolume(tree: string, { pvc = false, storeClaim = '' } =
 }
 
 export function lteWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED, {
-  pvc = false, projectId = '', cacheClaim = '', storeClaim = '',
+  projectId = '', cacheClaim = '', storeClaim = '',
 } = {}): Json {
   const nonroot = !!released;
-  const tree = treeVolumes('${install}', { pvc, cacheClaim, storeClaim });
-  const storeVolume = treeStoreVolume('${install}', { pvc, storeClaim });
+  const tree = treeVolumes('${install}', { pvc: true, cacheClaim, storeClaim });
+  const storeVolume = treeStoreVolume('${install}', { pvc: true, storeClaim });
   const baselineLabels = projectId
     ? Object.entries(BASELINE_POD_SECURITY_LABELS).map(([k, v]) => `    ${ k }: ${ v }`)
     : [];
@@ -734,7 +735,7 @@ const E2E_IMAGE = 'cypress/browsers:node-24.22.1-chrome-156.0.8078.47-1-ff-158.0
  * paths the whole root had them (P1.9b). It used to mount the whole root, so a tool of one workspace saw every other.
  * `${workspace}` is dev-api's to fill, after the request's values, so a request cannot point it elsewhere.
  */
-const TOOL_TREE = treeVolumes('${workspace}');
+const TOOL_TREE = treeVolumes('${workspace}', { pvc: false });
 
 /**
  * The dev server, as a pod of its own.
@@ -979,7 +980,7 @@ function firefoxSpec(): string {
  * what the namespace annotation points at, so the dashboard frames it like any other tool.
  */
 /** Firefox's view of the disk: its workspace's tree and nothing else. */
-const FIREFOX_TREE = treeVolumes('${workspace}', { caches: false, objects: false });
+const FIREFOX_TREE = treeVolumes('${workspace}', { caches: false, objects: false, pvc: false });
 
 function firefoxToolApp(): Json {
   return {
