@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.925",
+    "date": "2026-12-13",
+    "summary": "Administrators can now customize their own Workbench bar, menu, and pages with hooks from the Workbench menu, with changes appearing live. Live dev is now Live extension."
+  },
+  {
     "version": "0.3.924",
     "date": "2026-12-13",
     "summary": "Fixes under the hood; nothing looks different."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.889",
     "date": "2026-12-07",
     "summary": "A phone opens on Workbench after logging in, pages hold their shape while loading, and a new install's first fix waits for Claude Code to download instead of failing."
-  },
-  {
-    "version": "0.3.888",
-    "date": "2026-12-06",
-    "summary": "Findings links open the pull request's Conversation tab, its description shows in full and renders like GitHub, and pages load without jumping."
   }
 ];
 

@@ -1,1 +1,1 @@
-0.3.924	19c4e946b44b0aed	Fixes under the hood; nothing looks different.
+0.3.925	19c4e946b44b0aed	Administrators can now customize their own Workbench bar, menu, and pages with hooks from the Workbench menu, with changes appearing live. Live dev is now Live extension.
