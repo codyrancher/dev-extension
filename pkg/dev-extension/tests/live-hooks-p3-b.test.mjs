@@ -405,12 +405,14 @@ test('LH3.5 (3 Phase 2 polish items): compactNarrow in DevShell (zero styles), i
   // Polish #2: H4 failing UiMenuItem passes icon-tone="error"
   assert.match(hooksMenuSrc, /v-for="row in view\.failing"[\s\S]*?icon-tone="error"/);
 
-  // Polish #3 (P-10): DevShell owns document.title (`${title} · Workbench`), re-asserts after router settle,
-  // and restores on leave/unmount; HookPageHost does not reset document.title on unmount.
+  // Polish #3 (P-10): DevShell owns document.title (`${title} · Workbench`), guards unmounted ticks,
+  // never snapshots another hook title as previousTitle, and restores only if still applied;
+  // HookPageHost does not reset document.title on unmount.
   assert.match(devShellSrc, /activePageHookTitle\(\)/);
   assert.match(devShellSrc, /\$\{ title \} · Workbench/);
   assert.match(devShellSrc, /syncHookDocumentTitle\(/);
-  assert.match(devShellSrc, /document\.title = nextTitle/);
-  assert.match(devShellSrc, /document\.title = this\.hookPreviousTitle/);
+  assert.match(devShellSrc, /!this\.unmounted && this\.activePageHookTitle === nextTitle/);
+  assert.match(devShellSrc, /!current\.endsWith\(' · Workbench'\)/);
+  assert.match(devShellSrc, /applied && document\.title === applied/);
   assert.doesNotMatch(hostSrc, /document\.title\s*=/);
 });

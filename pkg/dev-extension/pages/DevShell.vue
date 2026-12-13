@@ -177,6 +177,7 @@ export default {
       hooksState,
       stopHooks:          null,
       hookPreviousTitle:  '',
+      hookAppliedTitle:   '',
       stopHookTitleGuard: null,
     };
   },
@@ -590,10 +591,11 @@ export default {
     this.stopHooks?.();
     this.stopHookTitleGuard?.();
     this.stopHookTitleGuard = null;
-    if (typeof document !== 'undefined' && this.hookPreviousTitle) {
+    if (typeof document !== 'undefined' && this.hookPreviousTitle && this.hookAppliedTitle && document.title === this.hookAppliedTitle) {
       document.title = this.hookPreviousTitle;
-      this.hookPreviousTitle = '';
     }
+    this.hookPreviousTitle = '';
+    this.hookAppliedTitle = '';
     document.removeEventListener('keydown', this.onKey);
   },
 
@@ -672,25 +674,30 @@ export default {
     },
 
     /** Keep `document.title` aligned with an active custom page hook (`P-10`), restoring when leaving. */
-    syncHookDocumentTitle(nextTitle = this.activePageHookTitle, prevTitle = '') {
-      if (typeof document === 'undefined') {
+    syncHookDocumentTitle(nextTitle = this.activePageHookTitle) {
+      if (typeof document === 'undefined' || this.unmounted) {
         return;
       }
       if (nextTitle) {
-        if (!prevTitle && !this.hookPreviousTitle) {
-          this.hookPreviousTitle = document.title;
+        if (!this.hookPreviousTitle) {
+          const current = String(document.title || '').trim();
+
+          this.hookPreviousTitle = current && current !== nextTitle && !current.endsWith(' · Workbench') ? current : 'Rancher';
         }
+        this.hookAppliedTitle = nextTitle;
         document.title = nextTitle;
         this.$nextTick(() => {
-          if (this.activePageHookTitle === nextTitle && document.title !== nextTitle) {
+          if (!this.unmounted && this.activePageHookTitle === nextTitle && document.title !== nextTitle) {
             document.title = nextTitle;
           }
         });
-      } else if (this.hookPreviousTitle) {
-        const restore = this.hookPreviousTitle;
+      } else if (this.hookPreviousTitle || this.hookAppliedTitle) {
+        const restore = this.hookPreviousTitle || 'Rancher';
+        const applied = this.hookAppliedTitle;
 
         this.hookPreviousTitle = '';
-        if (!prevTitle || document.title === prevTitle) {
+        this.hookAppliedTitle = '';
+        if (applied && document.title === applied) {
           document.title = restore;
         }
       }
