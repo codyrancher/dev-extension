@@ -147,7 +147,7 @@ test('the probe: a page that is not an administrator\'s asks GET /me alone, neve
 test('DevShell starts nothing of the pages for anyone who is not an administrator, whatever the gate draws', () => {
   const shell = read('pages/DevShell.vue');
   const mounted = shell.slice(shell.indexOf('  async mounted() {'), shell.indexOf('\n  },\n', shell.indexOf('  async mounted() {')));
-  const end = mounted.indexOf('if (!admin || this.install.noAccess || this.install.drawerOnly || this.unmounted) {\n      return;\n    }');
+  const end = mounted.indexOf('if (this.install.noAccess || this.install.drawerOnly || this.unmounted) {');
 
   assert.ok(end > 0);
   assert.match(mounted.slice(0, end), /const admin = await whenAdminKnown\(\)\.catch\(\(\) => true\);/);

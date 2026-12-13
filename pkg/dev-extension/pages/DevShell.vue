@@ -339,7 +339,7 @@ export default {
 
       return resolveWorkbenchMenu({
         admin:         this.install.admin === true,
-        hooksShown:    this.install.admin === true,
+        hooksShown:    true,
         whatsNewShown: this.whatsNewShown,
         labShown:      this.labShown,
         loginName:     this.principal?.loginName || '',
@@ -463,15 +463,13 @@ export default {
     if (!admin && !this.install.checked) {
       await probeDevApiHealth();
     }
-    // Not an administrator (decision 17): the drawer is theirs and the pages are not, so nothing of the pages starts,
-    // whichever state the gate draws (the drawer's, no access, Finish's second form, or dev-api not answering). Whether
-    // the page is a phone's is followed, for the drawer state's words and its face.
-    if (!admin && !this.unmounted) {
-      this.stopNarrow = onNarrowChange((narrow) => {
-        this.narrow = narrow;
-      });
-    }
-    if (!admin || this.install.noAccess || this.install.drawerOnly || this.unmounted) {
+    if (this.install.noAccess || this.install.drawerOnly || this.unmounted) {
+      if (!this.unmounted) {
+        this.stopNarrow = onNarrowChange((narrow) => {
+          this.narrow = narrow;
+        });
+      }
+
       return;
     }
     // The Assistant's feed, for the header's badge on every Workbench page (spec step 2a).
@@ -499,11 +497,11 @@ export default {
     currentOwner().then((owner) => {
       this.owner = owner;
       if (!this.unmounted && !this.stopHooks) {
-        this.stopHooks = startHooksLoader({ owner, admin: true });
+        this.stopHooks = startHooksLoader({ owner, admin: this.install.admin === true });
       }
     }).catch(() => {
       if (!this.unmounted && !this.stopHooks) {
-        this.stopHooks = startHooksLoader({ owner: '', admin: true });
+        this.stopHooks = startHooksLoader({ owner: '', admin: this.install.admin === true });
       }
     }).finally(() => {
       this.switcherSeen = readKept(this.switcherSeenKey);
@@ -761,7 +759,7 @@ export default {
   <AppShell
     :bare="blockingSetup"
     :drawer-open="drawer"
-    :compact-narrow="Boolean(duty.on && labShown && install.admin === true && hooksPill)"
+    :compact-narrow="Boolean(duty.on && labShown && hooksPill)"
     @close-drawer="drawer = false"
   >
     <template #mobile-toggle>
@@ -805,7 +803,7 @@ export default {
             :pulse="brandPulse"
             :aria-label="switcherLabel"
             data-testid="dev-menu-toggle"
-            :compact-narrow="Boolean(duty.on && labShown && install.admin === true && hooksPill)"
+            :compact-narrow="Boolean(duty.on && labShown && hooksPill)"
             @click="menu = !menu"
           >
             <template #icon>
@@ -976,7 +974,7 @@ export default {
         />
         <!-- Live hooks status pill (reviews/phase2-plan-design.md §3.1): between interrupt-duty pill and spacer. -->
         <UiBarPill
-          v-if="install.admin === true && hooksPill"
+          v-if="hooksPill"
           :icon="hooksPill.icon"
           :label="hooksPill.label"
           :short-label="hooksPill.shortLabel"

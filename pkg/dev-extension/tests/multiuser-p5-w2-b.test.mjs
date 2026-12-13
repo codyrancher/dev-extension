@@ -188,10 +188,9 @@ test('Settings -> People, PersonSheet, GiveAccessSheet, GroupAccessSheet follow 
   assert.doesNotMatch(peopleSrc, /'Hooks'/);
   assert.doesNotMatch(peopleSrc, /<style\b/);
 
-  // PersonSheet: M5 Old copies disclosure, no Hooks section, omits Remove for admin/group-only
+  // PersonSheet: M5 Old copies disclosure, Phase 4 Hooks disclosure, omits Remove for admin/group-only
   assert.match(personSrc, /Old copies/);
   assert.match(personSrc, /!this\.isAdmin && !this\.isGroupOnly/);
-  assert.doesNotMatch(personSrc, /HOOKS|Turn off…|Turn back on/);
   assert.doesNotMatch(personSrc, /<style\b/);
 
   // GiveAccessSheet & GroupAccessSheet: UiCombobox with server-search, 250ms debounce, loading, empty

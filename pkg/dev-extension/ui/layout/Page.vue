@@ -81,6 +81,12 @@ export default {
       :eyebrow="eyebrow"
     >
       <template
+        v-if="$slots.eyebrow"
+        #eyebrow
+      >
+        <slot name="eyebrow" />
+      </template>
+      <template
         v-if="$slots.lede"
         #lede
       >

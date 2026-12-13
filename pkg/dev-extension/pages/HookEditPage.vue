@@ -29,7 +29,7 @@ import HookVersionsModal from '../components/hooks/HookVersionsModal.vue';
 import {
   Box, Card, Page, Row, Section, Spacer, SplitLayout, Stack, UiBadge, UiCodeEditor,
   UiCombobox, UiDialog, UiDisclosure, UiEmptyState, UiFacts, UiLink, UiList, UiListRow,
-  UiNavItem, UiSegmented, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiText,
+  UiNavItem, UiQuote, UiSegmented, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiText,
 } from '../ui';
 
 const PREVIEW_DEBOUNCE_MS = 500;
@@ -40,7 +40,7 @@ export default {
   components: {
     Box, Card, Page, Row, Section, Spacer, SplitLayout, Stack, UiBadge, UiCodeEditor,
     UiCombobox, UiDialog, UiDisclosure, UiEmptyState, UiFacts, UiLink, UiList, UiListRow,
-    UiNavItem, UiSegmented, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiText,
+    UiNavItem, UiQuote, UiSegmented, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiText,
     HookNavEditor, HookVersionsModal,
   },
 
@@ -147,7 +147,7 @@ export default {
       return 'vue';
     },
 
-    factsItems() {
+    factsRows() {
       if (!this.hook) {
         return [];
       }
@@ -156,15 +156,35 @@ export default {
       if (this.isNav) {
         const form = isNavYaml(this.source) ? 'as a list' : 'as code';
 
-        return [{ label: 'Hook', value: `Navigation · ${ ver } · ${ form }` }];
+        return [
+          { k: 'Kind', v: 'Navigation', bare: true },
+          { k: 'Version', v: ver, bare: true },
+          { k: 'Format', v: form, bare: true },
+        ];
       }
       if (this.isModule) {
-        return [{ label: 'Hook', value: `Shared code · ${ ver }` }];
+        return [
+          { k: 'Kind', v: 'Shared code', bare: true },
+          { k: 'Version', v: ver, bare: true },
+        ];
       }
       const p = this.hook.path ? `/${ this.hook.path }` : '/';
       const kindText = this.hook.replaces ? 'replaces the original' : 'new page';
 
-      return [{ label: 'Hook', value: `Page · ${ kindText } · ${ p } · ${ ver }` }];
+      if (this.narrow) {
+        return [
+          { k: 'Kind', v: 'Page', bare: true },
+          { k: 'Path', v: p, bare: true },
+          { k: 'Version', v: ver, bare: true },
+        ];
+      }
+
+      return [
+        { k: 'Kind', v: 'Page', bare: true },
+        { k: 'Mode', v: kindText, bare: true },
+        { k: 'Path', v: p, bare: true },
+        { k: 'Version', v: ver, bare: true },
+      ];
     },
 
     viewOptions() {
@@ -244,7 +264,9 @@ export default {
       if (this.isDirty) {
         opts.push({ id: 'discard', label: 'Discard changes' });
       }
-      opts.push({ id: 'toggle', label: this.hook?.enabled === false ? 'Turn on' : 'Turn off' });
+      if (!this.hook?.adminDisabled && !(this.hook?.enabled === false && this.hooksState.adminOffBy)) {
+        opts.push({ id: 'toggle', label: this.hook?.enabled === false ? 'Turn on' : 'Turn off' });
+      }
       opts.push({ id: 'delete', label: 'Delete' });
 
       return opts;
@@ -341,9 +363,7 @@ export default {
         this.viewMode = 'code';
       }
     });
-    if (this.admin) {
-      void this.loadHook();
-    }
+    void this.loadHook();
   },
 
   beforeUnmount() {
@@ -379,16 +399,20 @@ export default {
         const ver = Number(raw.version || meta.version || 1);
 
         this.hook = {
-          id:         this.hookId,
+          id:                  this.hookId,
           kind,
-          title:      String(raw.title || meta.title || this.hookId),
-          path:       String(raw.path || meta.path || ''),
-          version:    ver,
-          enabled:    (raw.enabled ?? meta.enabled) !== false,
-          unstable:   Boolean(raw.unstable ?? meta.unstable),
-          apiVersion: Number(raw.apiVersion || meta.apiVersion || 1),
-          replaces:   Boolean(raw.replaces ?? meta.replaces),
-          source:     src,
+          title:               String(raw.title || meta.title || this.hookId),
+          path:                String(raw.path || meta.path || ''),
+          version:             ver,
+          enabled:             (raw.enabled ?? meta.enabled) !== false && !Boolean(raw.adminDisabled ?? meta.adminDisabled),
+          unstable:            Boolean(raw.unstable ?? meta.unstable),
+          apiVersion:          Number(raw.apiVersion || meta.apiVersion || 1),
+          replaces:            Boolean(raw.replaces ?? meta.replaces),
+          source:              src,
+          adminDisabled:       Boolean(raw.adminDisabled ?? meta.adminDisabled),
+          adminDisabledBy:     String(raw.adminDisabledBy || meta.adminDisabledBy || ''),
+          adminDisabledReason: String(raw.adminDisabledReason || meta.adminDisabledReason || ''),
+          adminDisabledAt:     String(raw.adminDisabledAt || meta.adminDisabledAt || ''),
         };
         this.savedSource = src;
         this.savedVersion = ver;
@@ -639,19 +663,7 @@ export default {
 
 <template>
   <Page
-    v-if="!admin"
-    title="Hooks"
-    width="content"
-    data-testid="dev-hook-edit-non-admin"
-  >
-    <UiEmptyState
-      icon="icon-code"
-      title="Hooks are not on for you yet."
-    />
-  </Page>
-
-  <Page
-    v-else-if="loading"
+    v-if="loading"
     :title="hookId || 'Hook'"
     width="wide"
     data-testid="dev-hook-edit-loading"
@@ -699,7 +711,10 @@ export default {
     data-testid="dev-hook-edit-page"
   >
     <template #eyebrow>
-      <UiLink :to="hooksListTo">
+      <UiLink
+        :to="hooksListTo"
+        data-testid="dev-hook-edit-eyebrow"
+      >
         Hooks
       </UiLink>
     </template>
@@ -728,7 +743,8 @@ export default {
       >
         <UiFacts
           layout="strip"
-          :items="factsItems"
+          :rows="factsRows"
+          data-testid="dev-hook-edit-facts"
         />
         <UiBadge
           v-if="hook.unstable || previewUnstable"
@@ -781,11 +797,28 @@ export default {
       </UiStatusLine>
 
       <UiStatusLine
-        v-if="hook.enabled === false"
+        v-if="hook.adminDisabled"
+        state="idle"
+        data-testid="dev-hook-edit-admin-off"
+      >
+        {{ hook.adminDisabledBy || 'An administrator' }} turned this hook off.
+        <template
+          v-if="hook.adminDisabledReason"
+          #quote
+        >
+          <UiQuote>{{ hook.adminDisabledReason }}</UiQuote>
+        </template>
+        <template #fix>
+          Only an administrator can turn it back on. You can still edit and save it.
+        </template>
+      </UiStatusLine>
+
+      <UiStatusLine
+        v-else-if="hook.enabled === false"
         state="idle"
         data-testid="dev-hook-edit-off-notice"
       >
-        This hook is off. Turn it on to run it in your tabs.
+        This hook is off. It runs again when you turn it on.
       </UiStatusLine>
 
       <HookNavEditor

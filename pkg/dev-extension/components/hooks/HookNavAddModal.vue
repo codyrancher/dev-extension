@@ -6,6 +6,7 @@ import { hooksState } from '../../hooks/loader';
 import { isValidNavTarget } from '../../hooks/nav-yaml.mjs';
 import { isProtectedHookPath, normalizeHookPath } from '../../hooks/page-lookup.mjs';
 import { hookDisplayTitle } from '../../hooks/ui-state.mjs';
+import { NarrowMixin } from '../../design/narrow';
 import {
   Stack, UiButton, UiCombobox, UiField, UiInput, UiModal, UiResultLine, UiText,
 } from '../../ui';
@@ -27,6 +28,8 @@ export default {
   components: {
     Stack, UiButton, UiCombobox, UiField, UiInput, UiModal, UiResultLine, UiText,
   },
+
+  mixins: [NarrowMixin],
 
   props: {
     /** Which nav surface the entry is added to: `'bar'` or `'menu'`. */
@@ -192,6 +195,7 @@ export default {
     <template #footer>
       <UiButton
         variant="primary"
+        :block="narrow"
         :disabled="!canAdd"
         data-testid="dev-hook-nav-add-submit"
         @click="submit"

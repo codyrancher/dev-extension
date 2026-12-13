@@ -34,13 +34,15 @@ export default {
   <!-- A div, not a <header>: Rancher styles every bare header as a grid. -->
   <div
     class="dev-page-header"
-    :class="{ 'dev-page-header--eyebrow': eyebrow }"
+    :class="{ 'dev-page-header--eyebrow': eyebrow || $slots.eyebrow }"
   >
     <p
-      v-if="eyebrow"
+      v-if="eyebrow || $slots.eyebrow"
       class="dev-page-header__eyebrow"
     >
-      {{ eyebrow }}
+      <slot name="eyebrow">
+        {{ eyebrow }}
+      </slot>
     </p>
     <h1 class="dev-page-header__title">
       <slot name="title">

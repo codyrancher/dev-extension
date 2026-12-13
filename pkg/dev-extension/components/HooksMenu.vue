@@ -48,7 +48,7 @@ export default {
 
   computed: {
     view() {
-      return hooksMenuView(this.hooksState, this.currentPage);
+      return hooksMenuView(this.hooksState, this.currentPage, { admin: this.admin });
     },
 
     hooksTo() {
@@ -111,7 +111,6 @@ export default {
 
 <template>
   <Box
-    v-if="admin"
     data-testid="dev-menu-hooks"
     :data-state="view.code"
   >
@@ -236,7 +235,7 @@ export default {
       </UiMenuItem>
 
       <UiMenuItem
-        v-if="view.showTurnOnForAll"
+        v-if="admin && view.showTurnOnForAll"
         :disabled="turningOnAll"
         data-testid="dev-menu-hooks-turn-on-all"
         @click="onTurnOnAll"

@@ -160,18 +160,18 @@ export function buildStockBarEntries(ctx = {}) {
 
 /**
  * Build the ordered list of stock Workbench menu entries with stable ids and evaluated stock visibility.
- * Keeps `"Live dev"` unchanged in Phase 1 and reserves `hooks` with `present: false, visible: false`.
+ * Shows `"Hooks"` for all Workbench users when `hooksShown` is true and keeps `"Live extension"` admin-only (E-3).
  */
 export function buildStockMenuEntries(ctx = {}) {
   const admin = ctx.admin === true;
-  const hooksShown = ctx.hooksShown === true && admin;
+  const hooksShown = ctx.hooksShown === true;
   const whatsNewShown = Boolean(ctx.whatsNewShown);
   const labShown = Boolean(ctx.labShown);
   const loginName = typeof ctx.loginName === 'string' ? ctx.loginName : '';
 
   const liveEntry = {
     id:      'live',
-    label:   'Live dev',
+    label:   'Live extension',
     kind:    'live',
     section: 'main',
     kept:    true,

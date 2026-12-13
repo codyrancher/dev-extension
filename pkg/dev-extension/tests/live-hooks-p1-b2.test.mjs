@@ -93,7 +93,7 @@ test('buildStockMenuEntries emits exact STOCK_MENU_IDS order, keeps "Live dev" u
   const liveEntry = all.find((e) => e.id === 'live');
   const hooksEntry = all.find((e) => e.id === 'hooks');
 
-  assert.equal(liveEntry.label, 'Live dev', 'Phase 1 keeps "Live dev" label unchanged');
+  assert.equal(liveEntry.label, 'Live extension', 'Live extension label');
   assert.equal(liveEntry.kept, true);
   assert.equal(hooksEntry.present, false, 'hooks menu section is reserved, not rendered in Phase 1');
   assert.equal(hooksEntry.visible, false);
@@ -145,7 +145,7 @@ test('registerNavHook extension point: zero-hook parity, transform, kept-entry &
     const back = hookedMenu.find((e) => e.id === 'back-to-rancher');
 
     assert.ok(live, 'kept entry live cannot be removed');
-    assert.equal(live.label, 'Live dev', 'kept entry live cannot be renamed');
+    assert.equal(live.label, 'Live extension', 'kept entry live cannot be renamed');
     assert.ok(back, 'kept entry back-to-rancher cannot be removed');
     assert.equal(back.label, 'Back to Rancher', 'kept entry back-to-rancher cannot be renamed');
   } finally {

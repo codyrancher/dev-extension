@@ -131,6 +131,10 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
     'GET \\/me',
     'GET \\/me\\/agent',
     'GET \\/me\\/browser',
+    'GET \\/me\\/hooks',
+    'GET \\/me\\/hooks\\/([a-z0-9][a-z0-9-]{0,62})',
+    'GET \\/me\\/hooks\\/([a-z0-9][a-z0-9-]{0,62})\\/versions',
+    'GET \\/me\\/hooks\\/status',
     'GET \\/me\\/private-workspaces',
     'GET \\/me\\/ranchers\\/ec2',
     'GET \\/settings',
@@ -143,6 +147,8 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
     'POST \\/me\\/agent\\/restart',
     'POST \\/me\\/agent\\/start',
     'POST \\/me\\/browser\\/start',
+    'POST \\/me\\/hooks\\/([a-z0-9][a-z0-9-]{0,62})\\/storage',
+    'POST \\/me\\/hooks\\/workspace',
     'PUT \\/me\\/agent-credential',
     'PUT \\/me\\/ranchers\\/ec2',
   ]);
@@ -167,7 +173,8 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
   assert.match(server, /\['GET', \/\^\\\/members\\\/notifications\$\/, [\s\S]{0,400}?\n {2}\}, 'p:me'\],/);
   assert.match(server, /\['POST', \/\^\\\/members\\\/notifications\\\/read\$\/, [\s\S]{0,400}?\n {2}\}, 'p:me'\],/);
   assert.match(server, /\['POST', \/\^\\\/share\$\/, [\s\S]{0,2000}?\n {2}\}, 'p:me'\],/);
-  assert.equal((server.match(/'p:me'/g) || []).length, 43, 'and no other');
+  // Live Hooks Phase 4 (LH4.0) opened 16 `/me/hooks*`, `/hooks/guide`, and `/hooks/stock/:path` routes to `p:me` (43 + 16 = 59).
+  assert.equal((server.match(/'p:me'/g) || []).length, 59, 'and no other');
 });
 
 /** personHere as server.mjs has it: `person` with no record yet, `caller` as the guard classified them. */

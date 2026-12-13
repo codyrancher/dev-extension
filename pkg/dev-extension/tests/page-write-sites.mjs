@@ -317,6 +317,8 @@ export const SITES = {
   'github-signin.ts:githubSigninCancel':              ['dev-api'],
   'browser-contexts.ts:browserContextClose':          ['dev-api'],
   'browser-contexts.ts:browserTabClose':              ['dev-api'],
+  'api.ts:adminSetPersonHookEnabled':                 ['dev-api'],
+  'api.ts:adminSetPersonAllHooksEnabled':             ['dev-api'],
   'vpn.ts:vpnLogin':                                  ['dev-api'],
   'vpn.ts:vpnLogout':                                 ['dev-api'],
   'workspace-service.ts:deepenReviewVia':             ['dev-api'],

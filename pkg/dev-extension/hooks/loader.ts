@@ -55,6 +55,16 @@ export interface HookRuntimeStatus {
   seenFailure?:        boolean;
 }
 
+export interface HookAdminNotice {
+  id:         string;
+  action:     'disable-one' | 'enable-one' | 'disable-all' | 'enable-all' | string;
+  hookId?:    string;
+  hookTitle?: string;
+  by:         string;
+  reason:     string;
+  at:         string;
+}
+
 export interface HooksStoreState {
   ready:          boolean;
   loading:        boolean;
@@ -65,6 +75,8 @@ export interface HooksStoreState {
   clusterEnabled: boolean;
   adminOffBy:     string;
   adminOffReason: string;
+  adminOffAt:     string;
+  adminNotices:   HookAdminNotice[];
   cannotRun:      '' | 'csp' | 'no-compiler';
   seenHung:       boolean;
   hooks:          HookRecord[];
@@ -85,6 +97,8 @@ export const hooksState: HooksStoreState = reactive({
   clusterEnabled: true,
   adminOffBy:     '',
   adminOffReason: '',
+  adminOffAt:     '',
+  adminNotices:   [],
   cannotRun:      '',
   seenHung:       false,
   hooks:          [],
@@ -235,6 +249,10 @@ export function clearHooksCache(): void {
   hooksState.hooks = [];
   hooksState.statuses = {};
   hooksState.originalPaths = {};
+  hooksState.adminOffBy = '';
+  hooksState.adminOffReason = '';
+  hooksState.adminOffAt = '';
+  hooksState.adminNotices = [];
   hooksState.toast = null;
   appliedVersions.clear();
   pendingRecords = null;
@@ -299,21 +317,29 @@ export function normalizeHooksList(raw: unknown): HookRecord[] {
       const rawOriginallyNew = pick('originallyNew');
       const rawSavedBy = pick('savedBy');
       const rawFormat = pick('format');
+      const rawAdminDisabled = pick('adminDisabled');
+      const rawAdminDisabledBy = pick('adminDisabledBy');
+      const rawAdminDisabledReason = pick('adminDisabledReason');
+      const rawAdminDisabledAt = pick('adminDisabledAt');
 
       return {
-        id:            String(item.id),
+        id:                  String(item.id),
         kind,
-        title:         typeof rawTitle === 'string' && rawTitle ? rawTitle : String(item.id),
+        title:               typeof rawTitle === 'string' && rawTitle ? rawTitle : String(item.id),
         path,
-        version:       Number(rawVersion || 1),
-        enabled:       rawEnabled !== false,
-        unstable:      Boolean(rawUnstable),
-        apiVersion:    rawApiVersion !== undefined ? Number(rawApiVersion) : 1,
-        source:        typeof rawSource === 'string' ? rawSource : String(rawSource || ''),
-        replaces:      kind === 'page' ? isReplacingStockPath(path) : false,
-        originallyNew: Boolean(rawOriginallyNew),
-        savedBy:       typeof rawSavedBy === 'string' ? rawSavedBy : '',
-        format:        typeof rawFormat === 'string' ? rawFormat : '',
+        version:             Number(rawVersion || 1),
+        enabled:             rawEnabled !== false && !rawAdminDisabled,
+        unstable:            Boolean(rawUnstable),
+        apiVersion:          rawApiVersion !== undefined ? Number(rawApiVersion) : 1,
+        source:              typeof rawSource === 'string' ? rawSource : String(rawSource || ''),
+        replaces:            kind === 'page' ? isReplacingStockPath(path) : false,
+        originallyNew:       Boolean(rawOriginallyNew),
+        savedBy:             typeof rawSavedBy === 'string' ? rawSavedBy : '',
+        format:              typeof rawFormat === 'string' ? rawFormat : '',
+        adminDisabled:       Boolean(rawAdminDisabled),
+        adminDisabledBy:     typeof rawAdminDisabledBy === 'string' ? rawAdminDisabledBy : '',
+        adminDisabledReason: typeof rawAdminDisabledReason === 'string' ? rawAdminDisabledReason : '',
+        adminDisabledAt:     typeof rawAdminDisabledAt === 'string' ? rawAdminDisabledAt : '',
       };
     });
 }
@@ -387,7 +413,7 @@ export async function applyHooksSnapshot(
     && !hooksState.cannotRun
     && !hooksState.adminOffBy;
 
-  const enabled = records.filter((h) => h.enabled !== false);
+  const enabled = records.filter((h) => h.enabled !== false && !h.adminDisabled);
 
   if (!canRun || enabled.length === 0) {
     registerNavHook(null);
@@ -611,11 +637,50 @@ export async function turnHooksOnForEveryone(): Promise<void> {
   await applyHooksSnapshot(hooksState.hooks);
 }
 
+/** Apply `adminOff` and `notices` metadata from a `GET /me/hooks` object payload (`S-12`). */
+export function applyHooksPayloadMeta(raw: unknown): void {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return;
+  }
+  const obj = raw as {
+    adminOff?: { allDisabled?: boolean; by?: string; reason?: string; at?: string } | null;
+    notices?:  unknown[];
+  };
+
+  if ('adminOff' in obj) {
+    if (obj.adminOff && obj.adminOff.allDisabled) {
+      hooksState.adminOffBy = String(obj.adminOff.by || 'An administrator');
+      hooksState.adminOffReason = String(obj.adminOff.reason || '');
+      hooksState.adminOffAt = String(obj.adminOff.at || '');
+    } else {
+      hooksState.adminOffBy = '';
+      hooksState.adminOffReason = '';
+      hooksState.adminOffAt = '';
+    }
+  }
+  if (Array.isArray(obj.notices)) {
+    hooksState.adminNotices = obj.notices
+      .filter((n): n is Record<string, unknown> => Boolean(n && typeof n === 'object'))
+      .map((n) => ({
+        id:        String(n.id || ''),
+        action:    String(n.action || ''),
+        hookId:    typeof n.hookId === 'string' ? n.hookId : '',
+        hookTitle: typeof n.hookTitle === 'string' ? n.hookTitle : '',
+        by:        String(n.by || 'An administrator'),
+        reason:    String(n.reason || ''),
+        at:        String(n.at || ''),
+      }))
+      .filter((n) => Boolean(n.id && n.action));
+  }
+}
+
 /** Refresh hooks list from dev-api (`GET /me/hooks`). */
 export async function refreshMyHooks(isLiveUpdate = false): Promise<void> {
   hooksState.loading = !hooksState.ready;
   try {
     const raw = await listMyHooks();
+
+    applyHooksPayloadMeta(raw);
     const list = normalizeHooksList(raw);
 
     hooksState.loadError = '';
@@ -683,7 +748,7 @@ export function resolveActivePageHook(routePath: string): {
   }
 
   const descriptor = resolveHookPage(norm) as Record<string, unknown> | null;
-  const hook = hooksState.hooks.find((h) => h.kind === 'page' && h.enabled !== false && (
+  const hook = hooksState.hooks.find((h) => h.kind === 'page' && (h.enabled !== false || h.adminDisabled) && (
     normalizeHookPath(h.path || '') === norm || (descriptor && descriptor.id === h.id)
   )) || null;
 
@@ -696,7 +761,7 @@ export function resolveActivePageHook(routePath: string): {
 
   return {
     hook,
-    descriptor: showingOriginal ? null : descriptor,
+    descriptor: (showingOriginal || hook.adminDisabled) ? null : descriptor,
     status,
     showingOriginal,
     replaces:   Boolean(hook.replaces),
@@ -704,14 +769,10 @@ export function resolveActivePageHook(routePath: string): {
 }
 
 /**
- * Start the Live Hooks loader & live watcher for an administrator on Workbench routes (`S-7`, `F-6`, `S-5`).
+ * Start the Live Hooks loader & live watchers for any Workbench user (`D2`, `S-7`, `F-6`, `S-5`, `S-11`).
  * Returns a cleanup function.
  */
 export function startHooksLoader(opts: { owner?: string; admin?: boolean } = {}): () => void {
-  if (!opts.admin) {
-    return () => undefined;
-  }
-
   // S-5: clear caches if owner changed.
   const owner = String(opts.owner || '');
 
@@ -744,11 +805,12 @@ export function startHooksLoader(opts: { owner?: string; admin?: boolean } = {})
     document.addEventListener('pointerdown', onActivity, true);
   }
 
-  // Initial load + live watch via dev-api hub `/me/hooks`.
+  // Initial load + live watch via dev-api hub `/me/hooks` and `/settings` (`S-11`).
   void refreshMyHooks(false);
   const stopWatch = watchApi('/me/hooks', (payload: unknown) => {
     hooksState.clusterEnabled = settingsSource.settings?.hooksEnabled !== false;
     if (payload !== undefined && payload !== null) {
+      applyHooksPayloadMeta(payload);
       const list = normalizeHooksList(payload);
 
       hooksState.loadError = '';
@@ -757,8 +819,28 @@ export function startHooksLoader(opts: { owner?: string; admin?: boolean } = {})
     }
   }, { every: 5000 });
 
+  const stopSettingsWatch = watchApi('/settings', (payload: unknown) => {
+    if (!payload || typeof payload !== 'object') {
+      return;
+    }
+    const raw = (payload as { data?: Record<string, unknown> }).data && typeof (payload as { data?: unknown }).data === 'object'
+      ? (payload as { data: Record<string, unknown> }).data
+      : (payload as Record<string, unknown>);
+    const val = raw.hooksEnabled;
+    const nextEnabled = val === false || String(val ?? '').toLowerCase() === 'false' ? false : true;
+
+    if (settingsSource.settings && typeof settingsSource.settings === 'object') {
+      settingsSource.settings.hooksEnabled = nextEnabled;
+    }
+    if (hooksState.clusterEnabled !== nextEnabled) {
+      hooksState.clusterEnabled = nextEnabled;
+      void applyHooksSnapshot(hooksState.hooks, { isLiveUpdate: true });
+    }
+  }, { every: 5000 });
+
   return () => {
     stopWatch?.();
+    stopSettingsWatch?.();
     if (typeof document !== 'undefined') {
       document.removeEventListener('keydown', onActivity, true);
       document.removeEventListener('pointerdown', onActivity, true);

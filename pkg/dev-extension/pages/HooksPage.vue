@@ -1,9 +1,8 @@
 <script>
-// Full Phase 3 /hooks manager page (`reviews/phase3-plan-design.md` §1, `design.md` §3).
-// Non-administrators see UiEmptyState "Hooks are not on for you yet." with no action.
-// Administrators see Navigation, Pages, and Shared code sections (Tools deferred to Phase 5),
+// Live Hooks `/hooks` manager page (`design.md` §3, Phase 4: open to all Workbench users).
+// Shows Navigation, Pages, and Shared code sections (Tools deferred to Phase 5),
 // empty-state starter UiFeature tiles, New hook modal, Versions & diff modal, P-7 stock-page
-// collision notice, and kind-specific Delete dialogs (zero Cancel buttons per N4).
+// collision notice, admin-off states (`D10`, `S-12`), and kind-specific Delete dialogs (zero Cancel buttons per N4).
 import { isAdminUser } from '@shell/store/type-map';
 import { OUR_VERSION } from '../api';
 import { DEV_PRODUCT, BLANK_CLUSTER, HOOK_EDIT_ROUTE } from '../config/constants';
@@ -35,6 +34,19 @@ import {
 
 const UNSTABLE_TOOLTIP = 'It uses Workbench\'s own modules, which any release can change. If a release breaks it, the original shows and your inbox says so.';
 const STOCK_PATHS = Object.values(STOCK_ROUTES).map((r) => r.path);
+
+function formatShortDate(iso) {
+  if (!iso) {
+    return '';
+  }
+  const d = new Date(iso);
+
+  if (Number.isNaN(d.getTime())) {
+    return '';
+  }
+
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
 
 export default {
   name: 'HooksPage',
@@ -73,7 +85,7 @@ export default {
     },
 
     menuView() {
-      return hooksMenuView(this.hooksState, null);
+      return hooksMenuView(this.hooksState, null, { admin: this.admin });
     },
 
     statusNotice() {
@@ -82,7 +94,7 @@ export default {
       if (code === 'H7') {
         return {
           state: 'idle',
-          text:  'Hooks are off on this Rancher.',
+          text:  this.admin ? 'Hooks are off on this Rancher.' : 'An administrator turned hooks off on this Rancher.',
           fix:   'You can still edit your hooks; none runs until they are back on.',
         };
       }
@@ -105,7 +117,7 @@ export default {
       if (this.menuView.code === 'H5' || this.menuView.code === 'H6') {
         opts.push({ id: 'turn-on-tab', label: 'Turn hooks on in this tab' });
       }
-      if (this.menuView.code === 'H7') {
+      if (this.admin && this.menuView.code === 'H7') {
         opts.push({ id: 'turn-on-all', label: 'Turn hooks on for everyone' });
       }
 
@@ -153,7 +165,7 @@ export default {
   },
 
   mounted() {
-    if (this.admin && !this.hooksState.ready && !this.hooksState.loading) {
+    if (!this.hooksState.ready && !this.hooksState.loading) {
       void refreshMyHooks(false);
     }
   },
@@ -205,7 +217,7 @@ export default {
     },
 
     rowBadge(hook) {
-      if (hook.enabled === false) {
+      if (hook.adminDisabled || this.hooksState.adminOffBy || hook.enabled === false) {
         return { label: 'Off', tone: 'idle' };
       }
       const st = this.hooksState.statuses?.[hook.id];
@@ -221,6 +233,18 @@ export default {
     },
 
     rowFailure(hook) {
+      if (hook.adminDisabled) {
+        const by = hook.adminDisabledBy || 'An administrator';
+        const onDate = formatShortDate(hook.adminDisabledAt);
+
+        return {
+          state: 'idle',
+          text:  `${ by } turned it off${ onDate ? ` on ${ onDate }` : '' }.`,
+          quote: String(hook.adminDisabledReason || ''),
+          fix:   'Only an administrator can turn it back on. You can still edit and save it.',
+          mono:  false,
+        };
+      }
       if (hook.enabled === false) {
         return null;
       }
@@ -234,6 +258,8 @@ export default {
         state: st.state === 'runtime-error' ? 'warn' : 'error',
         text:  failingHookRowLabel(hook, st),
         quote: String(st.runtimeError || st.error || ''),
+        fix:   '',
+        mono:  true,
       };
     },
 
@@ -248,11 +274,13 @@ export default {
       ];
       const st = this.hooksState.statuses?.[hook.id];
 
-      if (hook.kind === 'page' && hook.enabled !== false && (!st || st.state === 'ok') && hook.path) {
+      if (hook.kind === 'page' && hook.enabled !== false && !hook.adminDisabled && !this.hooksState.adminOffBy && (!st || st.state === 'ok') && hook.path) {
         opts.push({ id: 'open-page', label: 'Open the page' });
       }
       opts.push({ id: 'versions', label: 'Versions' });
-      opts.push({ id: 'toggle', label: hook.enabled === false ? 'Turn on' : 'Turn off' });
+      if (!hook.adminDisabled && !(hook.enabled === false && this.hooksState.adminOffBy)) {
+        opts.push({ id: 'toggle', label: hook.enabled === false ? 'Turn on' : 'Turn off' });
+      }
       opts.push({ id: 'delete', label: 'Delete' });
 
       return opts;
@@ -369,19 +397,6 @@ export default {
 
 <template>
   <Page
-    v-if="!admin"
-    title="Hooks"
-    width="content"
-    data-testid="dev-hooks-page-non-admin"
-  >
-    <UiEmptyState
-      icon="icon-code"
-      title="Hooks are not on for you yet."
-    />
-  </Page>
-
-  <Page
-    v-else
     title="Hooks"
     lede="Change your own Workbench: replace a page, add one, or change the bar and the menu. Only you see your hooks."
     phone-actions="foot"
@@ -596,9 +611,15 @@ export default {
                     v-if="rowFailure(hook).quote"
                     #quote
                   >
-                    <UiQuote mono>
+                    <UiQuote :mono="rowFailure(hook).mono !== false">
                       {{ rowFailure(hook).quote }}
                     </UiQuote>
+                  </template>
+                  <template
+                    v-if="rowFailure(hook).fix"
+                    #fix
+                  >
+                    {{ rowFailure(hook).fix }}
                   </template>
                 </UiStatusLine>
               </template>
@@ -809,9 +830,15 @@ export default {
                     v-if="rowFailure(hook).quote"
                     #quote
                   >
-                    <UiQuote mono>
+                    <UiQuote :mono="rowFailure(hook).mono !== false">
                       {{ rowFailure(hook).quote }}
                     </UiQuote>
+                  </template>
+                  <template
+                    v-if="rowFailure(hook).fix"
+                    #fix
+                  >
+                    {{ rowFailure(hook).fix }}
                   </template>
                 </UiStatusLine>
               </template>

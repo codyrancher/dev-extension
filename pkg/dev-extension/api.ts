@@ -5004,3 +5004,42 @@ export async function getHookStockSource(routePath: string): Promise<Json> {
 
   return devFetch(`${ DEV_API }/hooks/stock/${ encodeURIComponent(clean) }`, { timeoutMs: 10_000 });
 }
+
+/** Cluster-wide hooks summary count for Settings → Hooks (`GET /people/hooks-summary`, admin-only, `S-6`). */
+export async function getHooksSummary(): Promise<Json> {
+  return devFetch(`${ DEV_API }/people/hooks-summary`, { timeoutMs: 10_000 });
+}
+
+/** Metadata-only list of one person's hooks for Settings → People (`GET /people/:id/hooks`, admin-only, `S-6`). */
+export async function getPersonHooks(userId: string): Promise<Json> {
+  return devFetch(`${ DEV_API }/people/${ encodeURIComponent(userId) }/hooks`, { timeoutMs: 10_000 });
+}
+
+/** Admin turn off or turn back on one hook for a person with a required reason (`S-12`, `D10`). */
+export async function adminSetPersonHookEnabled(
+  userId: string,
+  hookId: string,
+  enabled: boolean,
+  reason: string,
+): Promise<Json> {
+  const action = enabled ? 'enable' : 'disable';
+
+  return devFetch(`${ DEV_API }/people/${ encodeURIComponent(userId) }/hooks/${ encodeURIComponent(hookId) }/${ action }`, {
+    method: 'POST',
+    body:   JSON.stringify({ reason }),
+  });
+}
+
+/** Admin turn off or turn back on all hooks for a person with a required reason (`S-12`). */
+export async function adminSetPersonAllHooksEnabled(
+  userId: string,
+  enabled: boolean,
+  reason: string,
+): Promise<Json> {
+  const action = enabled ? 'enable' : 'disable';
+
+  return devFetch(`${ DEV_API }/people/${ encodeURIComponent(userId) }/hooks/${ action }`, {
+    method: 'POST',
+    body:   JSON.stringify({ reason }),
+  });
+}

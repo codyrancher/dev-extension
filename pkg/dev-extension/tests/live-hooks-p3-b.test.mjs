@@ -211,7 +211,6 @@ test('LH3.3 (W-8): HookEditPage uses UiCodeEditor, 500 ms debounced preview, sav
   assert.match(src, /Not saved\. Presses here are real\./);
   assert.match(tpl, /Leave without saving\?/);
   assert.match(tpl, /Your agent saved version/);
-  assert.match(tpl, /Hooks are not on for you yet\./);
 
   // preview.ts must never import putMyHook or mutate active registries
   const previewSrc = read('hooks/preview.ts');

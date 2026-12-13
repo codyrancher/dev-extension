@@ -20,7 +20,7 @@
  * `{x}` is one segment. tests/mu-p3-user-routes.mjs marks these `own` (held equal by the test).
  */
 export const PERSON_ROUTES = [
-  'DELETE /browser/contexts/{x}', 'DELETE /browser/tabs/{x}', 'DELETE /conversations/{x}',
+  'DELETE /browser/contexts/{x}', 'DELETE /browser/tabs/{x}', 'DELETE /conversations/{x}', 'DELETE /me/hooks/{x}',
   'DELETE /my-work/dependabot/reviews/{x}', 'DELETE /my-work/pr/{x}/{x}/{x}/comments/{x}',
   'DELETE /my-work/pr/{x}/{x}/{x}/reply-drafts/{x}', 'DELETE /prefs/{x}/layout', 'DELETE /strata/images/{x}',
   'DELETE /strata/labels/{x}', 'DELETE /strata/line-labels/{x}', 'DELETE /strata/notes/{x}',
@@ -35,8 +35,8 @@ export const PERSON_ROUTES = [
   'GET /conversations/{x}/screen', 'GET /conversations/{x}/terminal', 'GET /defaults/layout', 'GET /events',
   'GET /events/stream', 'GET /github/collaborators', 'GET /github/issues', 'GET /github/items',
   'GET /github/project-view', 'GET /github/read', 'GET /github/releases', 'GET /github/session',
-  'GET /github/signin', 'GET /github/users', 'GET /github/viewer', 'GET /jira/rest/{x}', 'GET /me',
-  'GET /me/agent', 'GET /me/browser', 'GET /me/ranchers/ec2', 'GET /me/usage', 'GET /members', 'GET /members/search', 'GET /my-work/dependabot',
+  'GET /github/signin', 'GET /github/users', 'GET /github/viewer', 'GET /hooks/stock/{x}', 'GET /jira/rest/{x}', 'GET /me',
+  'GET /me/agent', 'GET /me/browser', 'GET /me/hooks', 'GET /me/hooks/status', 'GET /me/hooks/{x}', 'GET /me/hooks/{x}/versions', 'GET /me/ranchers/ec2', 'GET /me/usage', 'GET /members', 'GET /members/search', 'GET /my-work/dependabot',
   'GET /my-work/dependabot/reviews', 'GET /my-work/gh-asset', 'GET /my-work/jira/changes',
   'GET /my-work/jira/queue', 'GET /my-work/jira/{x}/detail', 'GET /my-work/jira/{x}/options',
   'GET /my-work/jira/{x}/recommendation', 'GET /my-work/jira/{x}/run/{x}', 'GET /my-work/pr/{x}/artifact',
@@ -58,7 +58,7 @@ export const PERSON_ROUTES = [
   'POST /conversations/{x}/rest', 'POST /conversations/{x}/start', 'POST /conversations/{x}/thinking',
   'POST /conversations/{x}/type', 'POST /github/refresh', 'POST /github/signin/cancel',
   'POST /github/signin/dismiss', 'POST /github/signin/login', 'POST /github/signin/otp',
-  'POST /github/signin/signout', 'POST /github/write', 'POST /me/agent/{x}', 'POST /me/browser/start', 'POST /members/notify',
+  'POST /github/signin/signout', 'POST /github/write', 'POST /me/agent/{x}', 'POST /me/browser/start', 'POST /me/hooks/workspace', 'POST /me/hooks/{x}/restore', 'POST /me/hooks/{x}/status', 'POST /members/notify',
   'POST /my-work/jira/{x}/apply', 'POST /my-work/jira/{x}/attach',
   'POST /my-work/jira/{x}/recommendation/dismiss', 'POST /my-work/pr/{x}/{x}/{x}/ci/rerun',
   'POST /my-work/pr/{x}/{x}/{x}/comments', 'POST /my-work/pr/{x}/{x}/{x}/reply-drafts/send',
@@ -69,7 +69,7 @@ export const PERSON_ROUTES = [
   'POST /workspaces/{x}/prepare', 'POST /workspaces/{x}/rancher-token', 'POST /workspaces/{x}/review/deepen',
   'POST /workspaces/{x}/running', 'POST /workspaces/{x}/seen', 'POST /workspaces/{x}/setup/retry', 'POST /workspaces/{x}/status/refresh',
   'PUT /automations/mutes', 'PUT /automations/team', 'PUT /automations/{x}', 'PUT /automations/{x}/{x}',
-  'PUT /me/agent-credential', 'PUT /my-work/dependabot/reviews/{x}', 'PUT /my-work/jira/{x}/recommendation',
+  'PUT /me/agent-credential', 'PUT /me/hooks/{x}', 'PUT /my-work/dependabot/reviews/{x}', 'PUT /my-work/jira/{x}/recommendation',
   'PUT /my-work/pr/{x}/{x}/{x}/comments/{x}', 'PUT /my-work/pr/{x}/{x}/{x}/reply-drafts/{x}',
   'PUT /prefs/{x}/layout', 'PUT /strata/labels/{x}', 'PUT /strata/notes/{x}', 'PUT /workspaces/{x}/role',
   'PUT /workspaces/{x}/stage',

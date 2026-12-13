@@ -1039,7 +1039,8 @@ test('the aggregator forwards a review\'s keyed writes and its submit, and still
   // Multi-user P5 added 7 People & access write routes (`/people*`).
   // Multi-user P6 added 1 entry (`POST /members/notify`) and widened `/workspaces/:w/...` with `|seen`.
   // Live hooks phase 2 added 3 entries (`/me/hooks/workspace`, `/me/hooks/:id`, `/me/hooks/:id/(enable|disable|restore|revert|state|status|storage)`).
-  assert.equal(UI_AGG_DEV_API_WRITES.length, 54, 'no entry added by step 14: two widened (+7 in phase 5, +1 in phase 6, +3 in live hooks phase 2)');
+  // Live hooks phase 4 added 1 entry (`/people/:id/hooks(/:a)?/(disable|enable)`).
+  assert.equal(UI_AGG_DEV_API_WRITES.length, 55, 'no entry added by step 14: two widened (+7 in phase 5, +1 in phase 6, +3 in live hooks phase 2, +1 in live hooks phase 4)');
 });
 
 test('the sizes: dev-api as sent under its budget and grown by step 14\'s pieces; the aggregator by its one part and one alternative', () => {

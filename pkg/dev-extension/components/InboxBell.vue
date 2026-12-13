@@ -13,7 +13,22 @@ import InboxPanel from './InboxPanel.vue';
 import {
   inboxState, watchInbox, openInbox, closeInbox, markInboxRead, inboxSheetShown,
 } from '../inbox';
+import { hooksState } from '../hooks/loader';
+import { hookAdminInboxItems } from '../hooks/ui-state.mjs';
 import { isNarrow, onNarrowChange } from '../design/narrow';
+
+const HOOK_ADMIN_DISMISSED_KEY = 'dev.hooks.adminNoticeDismissed';
+
+function readDismissedHookAdmin() {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage?.getItem(HOOK_ADMIN_DISMISSED_KEY) : '';
+    const parsed = raw ? JSON.parse(raw) : [];
+
+    return new Set(Array.isArray(parsed) ? parsed.filter((s) => typeof s === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
 
 export default {
   name: 'InboxBell',
@@ -24,7 +39,7 @@ export default {
 
   data() {
     return {
-      inbox: inboxState, narrow: isNarrow(), stopNarrow: null, stop: null, polite: '', assertive: '', said: new Set(),
+      inbox: inboxState, hooksState, narrow: isNarrow(), stopNarrow: null, stop: null, polite: '', assertive: '', said: new Set(),
       /** Whether the last press on the bell was a key: only then does the panel's heading show a focus ring. */
       byKeyboard: false,
       /** From the bell to 8px under the bar it sits in (notifications-v2.md: the panel hangs clear of the bar). */
@@ -35,6 +50,12 @@ export default {
   computed: {
     view() {
       return this.inbox.view;
+    },
+
+    hookAdminFyiCount() {
+      void this.hooksState.versionBump;
+
+      return hookAdminInboxItems(this.hooksState.adminNotices, readDismissedHookAdmin()).length;
     },
 
     /** Something in the panel has not been seen there yet, and the panel is closed: the bell breathes. */
@@ -48,7 +69,8 @@ export default {
         return 0;
       }
 
-      const n = this.view.badge || this.view.fyiUnread || 0;
+      const fyi = (this.view.fyiUnread || 0) + (this.hookAdminFyiCount || 0);
+      const n = this.view.badge || fyi || 0;
 
       return n > 99 ? '99+' : n;
     },

@@ -20,13 +20,14 @@ import { inboxRelative, INBOX_GROUPS, INBOX_GROUP_LABEL } from '../inbox-items.m
 import { listMembers, OUR_VERSION } from '../api';
 import { DEV_PRODUCT, BLANK_CLUSTER, HOOKS_ROUTE, HOOK_EDIT_ROUTE } from '../config/constants';
 import { hooksState, openHooksWorkspaceFor } from '../hooks/loader';
-import { hookUpgradeInboxItems } from '../hooks/ui-state.mjs';
+import { hookUpgradeInboxItems, hookAdminInboxItems } from '../hooks/ui-state.mjs';
 
 const HOOK_UPGRADE_DISMISSED_KEY = 'dev.hooks.upgradeDismissed';
+const HOOK_ADMIN_DISMISSED_KEY = 'dev.hooks.adminNoticeDismissed';
 
-function readDismissedHookUpgrades() {
+function readDismissedList(storageKey) {
   try {
-    const raw = typeof window !== 'undefined' ? window.localStorage?.getItem(HOOK_UPGRADE_DISMISSED_KEY) : '';
+    const raw = typeof window !== 'undefined' ? window.localStorage?.getItem(storageKey) : '';
     const parsed = raw ? JSON.parse(raw) : [];
 
     return Array.isArray(parsed) ? parsed.filter((s) => typeof s === 'string') : [];
@@ -35,14 +36,22 @@ function readDismissedHookUpgrades() {
   }
 }
 
-function writeDismissedHookUpgrades(list) {
+function writeDismissedList(storageKey, list) {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(HOOK_UPGRADE_DISMISSED_KEY, JSON.stringify([...new Set(list)]));
+      window.localStorage.setItem(storageKey, JSON.stringify([...new Set(list)]));
     }
   } catch {
     // Ignore storage quota / privacy-mode errors.
   }
+}
+
+function readDismissedHookUpgrades() {
+  return readDismissedList(HOOK_UPGRADE_DISMISSED_KEY);
+}
+
+function writeDismissedHookUpgrades(list) {
+  writeDismissedList(HOOK_UPGRADE_DISMISSED_KEY, list);
 }
 
 function stockBellText(member, stock) {
@@ -95,6 +104,7 @@ export default {
       stockMemberItems:      [],
       hooksState,
       dismissedHookUpgrades: readDismissedHookUpgrades(),
+      dismissedHookAdmin:    readDismissedList(HOOK_ADMIN_DISMISSED_KEY),
     };
   },
 
@@ -109,12 +119,19 @@ export default {
       return hookUpgradeInboxItems(this.hooksState, OUR_VERSION, new Set(this.dismissedHookUpgrades));
     },
 
+    hookAdminItems() {
+      void this.hooksState.versionBump;
+
+      return hookAdminInboxItems(this.hooksState.adminNotices, new Set(this.dismissedHookAdmin));
+    },
+
     shownItems() {
       const base = this.view.shown || [];
       const ids = new Set(base.map((i) => i.id));
       const extra = [
         ...this.stockMemberItems.filter((i) => !ids.has(i.id)),
         ...this.hookUpgradeItems.filter((i) => !ids.has(i.id)),
+        ...this.hookAdminItems.filter((i) => !ids.has(i.id)),
       ];
 
       if (!extra.length) {
@@ -205,6 +222,24 @@ export default {
 
         return;
       }
+      if (item.action?.id === 'open-hook' && item.hookId) {
+        this.$emit('close');
+        this.$router?.push?.({
+          name:   HOOK_EDIT_ROUTE,
+          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id: item.hookId },
+        }).catch?.(() => {});
+
+        return;
+      }
+      if (item.action?.id === 'open-hooks') {
+        this.$emit('close');
+        this.$router?.push?.({
+          name:   HOOKS_ROUTE,
+          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
+        }).catch?.(() => {});
+
+        return;
+      }
       if (item.action?.id === 'read-transcripts') {
         this.$emit('close');
         window.dispatchEvent(new CustomEvent('dev:open-conversations'));
@@ -235,6 +270,13 @@ export default {
     },
 
     dismiss(item) {
+      if (item?.hookAdminNotice && item.noticeId) {
+        this.dismissedHookAdmin = [...new Set([...this.dismissedHookAdmin, item.noticeId])];
+        writeDismissedList(HOOK_ADMIN_DISMISSED_KEY, this.dismissedHookAdmin);
+        this.hooksState.versionBump++;
+
+        return;
+      }
       dismissInboxItem(item);
     },
 

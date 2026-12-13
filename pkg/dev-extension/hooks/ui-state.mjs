@@ -69,10 +69,11 @@ export function failingHooksOf(state) {
  *
  * `currentPage` is `{ hook, showingOriginal, replaces }` when the current route matches a page hook, else null.
  */
-export function hooksMenuView(state = {}, currentPage = null) {
+export function hooksMenuView(state = {}, currentPage = null, opts = {}) {
   const hooks = Array.isArray(state.hooks) ? state.hooks : [];
-  const enabledCount = hooks.filter((h) => h && h.enabled !== false).length;
+  const enabledCount = hooks.filter((h) => h && h.enabled !== false && !h.adminDisabled).length;
   const failing = failingHooksOf(state);
+  const isAdmin = opts.admin !== undefined ? Boolean(opts.admin) : state.isAdmin !== false;
 
   // H9: Hooks cannot run here (CSP blocked or no compiler).
   if (state.cannotRun === 'csp' || state.cannotRun === 'no-compiler') {
@@ -95,8 +96,11 @@ export function hooksMenuView(state = {}, currentPage = null) {
     return {
       code:             'H7',
       showSwitch:       false,
-      statusLine:       { state: 'idle', text: 'Hooks are off on this Rancher.' },
-      showTurnOnForAll: true,
+      statusLine:       {
+        state: 'idle',
+        text:  isAdmin ? 'Hooks are off on this Rancher.' : 'An administrator turned hooks off on this Rancher.',
+      },
+      showTurnOnForAll: isAdmin,
       failing:          [],
       trail:            null,
     };
@@ -174,7 +178,7 @@ export function hooksMenuView(state = {}, currentPage = null) {
   }
 
   // H3: Showing the original in this tab (P-9).
-  if (currentPage?.hook && currentPage.showingOriginal) {
+  if (currentPage?.hook && !currentPage.hook.adminDisabled && currentPage.showingOriginal) {
     return {
       code:         'H3',
       showSwitch:   true,
@@ -187,7 +191,7 @@ export function hooksMenuView(state = {}, currentPage = null) {
   }
 
   // H2: On a page a hook draws.
-  if (currentPage?.hook) {
+  if (currentPage?.hook && !currentPage.hook.adminDisabled) {
     return {
       code:             'H2',
       showSwitch:       true,
@@ -298,7 +302,7 @@ export function hooksBarPillView(state = {}, currentPage = null) {
   }
 
   // 7. Showing original of replaced page (P-9)
-  if (currentPage?.hook && currentPage.showingOriginal) {
+  if (currentPage?.hook && !currentPage.hook.adminDisabled && currentPage.showingOriginal) {
     return {
       icon:       'icon-code',
       label:      'Original page',
@@ -310,7 +314,7 @@ export function hooksBarPillView(state = {}, currentPage = null) {
   }
 
   // 8. On a custom page, working
-  if (currentPage?.hook) {
+  if (currentPage?.hook && !currentPage.hook.adminDisabled) {
     return {
       icon:       'icon-code',
       label:      'Custom page',
@@ -334,11 +338,31 @@ export function hooksBarPillView(state = {}, currentPage = null) {
  * Returns `null` when the current page hook has no failure or dismissed runtime error.
  */
 export function hookFailureBarView(hook, status) {
-  if (!hook || !status) {
+  if (!hook) {
     return null;
   }
   const title = hookDisplayTitle(hook);
   const replaces = Boolean(hook.replaces);
+
+  // Off by an administrator (S-12, design.md §7.1): idle bar with quoted reason and single Edit button.
+  if (hook.adminDisabled) {
+    const adminBy = String(hook.adminDisabledBy || 'An administrator');
+
+    return {
+      state:     'idle',
+      faceId:    'edit',
+      faceLabel: 'Edit',
+      message:   replaces
+        ? `${ adminBy } turned your ${ title } page off, so the original is showing. Only an administrator can turn it back on.`
+        : `${ adminBy } turned your ${ title } page off. Only an administrator can turn it back on.`,
+      quote:     String(hook.adminDisabledReason || ''),
+      options:   [{ id: 'edit', label: 'Edit' }],
+    };
+  }
+
+  if (!status) {
+    return null;
+  }
 
   if (status.state === 'runtime-error') {
     if (status.dismissed) {
@@ -733,4 +757,58 @@ export function hookUpgradeInboxItems(state = {}, currentVersion = '', dismissed
       ],
     };
   });
+}
+
+/**
+ * Synthesize `"For your information"` Inbox notices for administrator actions on the person's hooks (`design.md` §7.6, `S-12`).
+ * Covers `disable-one`, `disable-all`, `enable-one`, `enable-all` only (no Phase 5 tool-stop copy).
+ */
+export function hookAdminInboxItems(notices = [], dismissedIds = new Set()) {
+  const list = Array.isArray(notices) ? notices : [];
+  const dismissed = dismissedIds instanceof Set
+    ? dismissedIds
+    : new Set(Array.isArray(dismissedIds) ? dismissedIds : []);
+  const out = [];
+
+  for (const n of list) {
+    if (!n || typeof n !== 'object' || !n.id || dismissed.has(String(n.id))) {
+      continue;
+    }
+    const by = String(n.by || 'An administrator');
+    const reason = String(n.reason || '').trim();
+    const hookTitle = String(n.hookTitle || n.hookId || 'hook');
+    let title = '';
+    let action = null;
+
+    if (n.action === 'disable-one') {
+      title = `${ by } turned off your hook ${ hookTitle }: “${ reason }” Only an administrator can turn it back on.`;
+      action = n.hookId ? { id: 'open-hook', label: 'Open the hook' } : { id: 'open-hooks', label: 'Open Hooks' };
+    } else if (n.action === 'disable-all') {
+      title = `${ by } turned your hooks off: “${ reason }” Only an administrator can turn them back on.`;
+      action = { id: 'open-hooks', label: 'Open Hooks' };
+    } else if (n.action === 'enable-one') {
+      title = `${ by } turned your hook ${ hookTitle } back on: “${ reason }”.`;
+      action = n.hookId ? { id: 'open-hook', label: 'Open the hook' } : { id: 'open-hooks', label: 'Open Hooks' };
+    } else if (n.action === 'enable-all') {
+      title = `${ by } turned your hooks back on: “${ reason }”.`;
+      action = { id: 'open-hooks', label: 'Open Hooks' };
+    } else {
+      continue;
+    }
+
+    out.push({
+      id:              `hook-admin-${ n.id }`,
+      noticeId:        String(n.id),
+      group:           'fyi',
+      hookAdminNotice: true,
+      hookId:          String(n.hookId || ''),
+      at:              String(n.at || ''),
+      title,
+      unread:          true,
+      dismissible:     true,
+      action,
+    });
+  }
+
+  return out;
 }

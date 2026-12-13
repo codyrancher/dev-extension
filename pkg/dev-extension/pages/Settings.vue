@@ -23,6 +23,7 @@ import SkillsRow from '../components/connect/SkillsRow.vue';
 import RemoveDevSection from '../components/setup/RemoveDevSection.vue';
 import DevVersionSection from '../components/version/DevVersionSection.vue';
 import PeopleSection from '../components/settings/PeopleSection.vue';
+import HooksSettingsSection from '../components/settings/HooksSettingsSection.vue';
 import { versionSheet, runnerOn } from '../release-updates';
 import { readPrefs, patchPrefs } from '../prefs';
 import { CLI_CHOICES } from '../agent-clis.mjs';
@@ -45,7 +46,7 @@ export default {
   name: 'DevSettings',
 
   components: {
-    AsyncButton, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields, ConnectionsSection, ConnectionRow, SkillsRow, RemoveDevSection, DevVersionSection, PeopleSection,
+    AsyncButton, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields, ConnectionsSection, ConnectionRow, SkillsRow, RemoveDevSection, DevVersionSection, PeopleSection, HooksSettingsSection,
     Page, Section, Stack, Row, Grid, Box, Divider,
     UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCode, UiCheckbox, UiRadioGroup, UiModal, UiList,
   },
@@ -66,6 +67,7 @@ export default {
       showCreds:    false,
       showCli:      false,
       showDefaults: false,
+      showHooks:    false,
       install:      installState,
       me:           meNow,
       /** dev-api's health as setup-status last heard it: Claude Code's sign-in, which the Agent CLI card says (2026-12-01b, N8). */
@@ -379,6 +381,7 @@ export default {
           credentials:         { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
           'cloud-credentials': { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
           defaults:            { id: 'defaults', open: () => { this.showDefaults = true; } },
+          hooks:               { id: 'hooks', open: () => { this.showHooks = true; } },
           'instance-admins':   { id: 'instance-admins', open: () => { this.showDefaults = true; } },
           cli:                 { id: 'cli', open: () => { this.showCli = true; } },
           'agent-cli':         { id: 'cli', open: () => { this.showCli = true; } },
@@ -789,6 +792,12 @@ export default {
       />
 
       <PeopleSection v-if="isAdmin" />
+
+      <HooksSettingsSection
+        v-if="isAdmin"
+        v-model:open="showHooks"
+        :tone="highlighted === 'hooks' ? 'accent' : 'plain'"
+      />
 
       <Section
         v-if="isAdmin || canEditDefaults"

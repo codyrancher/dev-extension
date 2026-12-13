@@ -128,7 +128,7 @@ export default {
         v-if="view.quote"
         #note
       >
-        <UiQuote mono>
+        <UiQuote :mono="view.state !== 'idle'">
           {{ view.quote }}
         </UiQuote>
       </template>

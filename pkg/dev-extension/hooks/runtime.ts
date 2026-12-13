@@ -23,19 +23,23 @@ export interface HookRuntimeProbe {
 }
 
 export interface HookRecord {
-  id:             string;
-  kind:           'nav' | 'page' | 'module';
-  title?:         string;
-  path?:          string;
-  version?:       number;
-  enabled?:       boolean;
-  unstable?:      boolean;
-  apiVersion?:    number;
-  source:         string;
-  replaces?:      boolean;
-  originallyNew?: boolean;
-  savedBy?:       string;
-  format?:        string;
+  id:                   string;
+  kind:                 'nav' | 'page' | 'module';
+  title?:               string;
+  path?:                string;
+  version?:             number;
+  enabled?:             boolean;
+  unstable?:            boolean;
+  apiVersion?:          number;
+  source:               string;
+  replaces?:            boolean;
+  originallyNew?:       boolean;
+  savedBy?:             string;
+  format?:              string;
+  adminDisabled?:       boolean;
+  adminDisabledBy?:     string;
+  adminDisabledReason?: string;
+  adminDisabledAt?:     string;
 }
 
 export interface HookCompileContext {

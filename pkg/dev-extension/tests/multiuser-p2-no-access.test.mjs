@@ -185,9 +185,8 @@ test('nothing is read after the answer that decided it: the shell starts nothing
 
   // Before anything else: a page that is not an administrator's waits for the probe's answer (product.ts asks it too,
   // and GET /me is read once), and with no access returns before any watcher, read or socket is started.
-  // Since decision 17 (phase 3) a page that is not an administrator's starts nothing of the pages whatever the answer.
-  assert.match(mounted, /^ {2}async mounted\(\) \{\n(\s+\/\/[^\n]*\n)+\s+const admin = await whenAdminKnown\(\)\.catch\(\(\) => true\);\n\n\s+if \(!admin && !this\.install\.checked\) \{\n\s+await probeDevApiHealth\(\);\n\s+\}\n(\s+\/\/[^\n]*\n)+\s+if \(!admin && !this\.unmounted\) \{\n\s+this\.stopNarrow = onNarrowChange\(\(narrow\) => \{\n\s+this\.narrow = narrow;\n\s+\}\);\n\s+\}\n\s+if \(!admin \|\| this\.install\.noAccess \|\| this\.install\.drawerOnly \|\| this\.unmounted\) \{\n\s+return;\n\s+\}\n/);
-  const first = mounted.indexOf('if (!admin || this.install.noAccess || this.install.drawerOnly || this.unmounted) {');
+  assert.match(mounted, /^ {2}async mounted\(\) \{\n(\s+\/\/[^\n]*\n)+\s+const admin = await whenAdminKnown\(\)\.catch\(\(\) => true\);\n\n\s+if \(!admin && !this\.install\.checked\) \{\n\s+await probeDevApiHealth\(\);\n\s+\}\n\s+if \(this\.install\.noAccess \|\| this\.install\.drawerOnly \|\| this\.unmounted\) \{\n\s+if \(!this\.unmounted\) \{\n\s+this\.stopNarrow = onNarrowChange\(\(narrow\) => \{\n\s+this\.narrow = narrow;\n\s+\}\);\n\s+\}\n\n\s+return;\n\s+\}\n/);
+  const first = mounted.indexOf('if (this.install.noAccess || this.install.drawerOnly || this.unmounted) {');
 
   for (const start of ['followAssistant()', 'watchSetupStatus(', 'watchApi(', 'pageVisit()', 'loadAnswered()', 'currentOwner()', 'socketsWork()', 'setInterval(', 'readLab()', 'watchInterruptDuty(']) {
     assert.ok(mounted.indexOf(start) > first, `${ start } only after it`);

@@ -97,11 +97,25 @@ export default {
   }
 
   &--block {
+    box-sizing:  border-box;
+    width:       100%;
     margin:      0;
     padding:     var(--dev-space-2) var(--dev-space-3);
     border:      1px solid var(--dev-card-border);
     overflow:    auto;
     line-height: 1.5;
+
+    // Reset Rancher's global `code` chip border/padding/fill so block code renders with one clean border at full width.
+    > code {
+      display:       block;
+      margin:        0;
+      padding:       0;
+      border:        0;
+      border-radius: 0;
+      background:    none;
+      font:          inherit;
+      color:         inherit;
+    }
   }
 
   &--wrap {

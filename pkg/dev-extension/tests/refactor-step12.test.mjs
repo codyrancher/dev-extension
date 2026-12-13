@@ -1180,6 +1180,9 @@ const WRITES = [
   ['POST /me/hooks/h-1/state', true], ['POST /me/hooks/h-1/restore', true],
   ['POST /me/hooks/h-1/revert', true], ['POST /me/hooks/h-1/status', true],
   ['POST /me/hooks/h-1/storage', true],
+  // Live hooks phase 4: admin per-person hook disable/enable.
+  ['POST /people/u-1/hooks/disable', true],
+  ['POST /people/u-1/hooks/h-1/disable', true],
 ];
 
 test('the static list of the writes the holder makes, against every write route server.mjs serves', () => {

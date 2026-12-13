@@ -1,15 +1,42 @@
 <script>
-// A person's sheet (multi-user Phase 5, design.md §6.3, N1.3, N1.4, N1.5, M5): shows one person's footprint on this
-// Rancher (workspaces, conversations, 30-day cost, disk, project, access, last active, plus Old copies for the adopted
-// person) and lets an administrator stop their agent or remove access with a required reason. Hooks section is omitted
-// until Hooks ships.
+// A person's sheet (multi-user Phase 5, design.md §6.3, N1.3, N1.4, N1.5, M5; Live Hooks Phase 4, design.md §8.2, S-6, S-12):
+// shows one person's footprint on this Rancher (workspaces, conversations, 30-day cost, disk, project, access, last
+// active, Hooks metadata disclosure, plus Old copies for the adopted person) and lets an administrator stop their agent,
+// turn off/on their hooks with a required reason, or remove access. Zero hook source or error text is ever fetched or drawn.
 import {
-  Row, Stack, UiActionSheet, UiDialog, UiDisclosure, UiDot, UiFacts, UiList, UiListRow, UiModal, UiResultLine,
-  UiSplitButton, UiStat, UiStatGroup, UiText,
+  Row, Stack, UiActionSheet, UiButton, UiDialog, UiDisclosure, UiDot, UiFacts, UiList, UiListRow, UiModal,
+  UiResultLine, UiSkeleton, UiSplitButton, UiStat, UiStatGroup, UiText,
 } from '../../ui';
 import ask from '../ask';
 import { NarrowMixin } from '../../design/narrow';
-import { stopPersonAgent, removePersonAccess, removeOldCopy } from '../../api';
+import {
+  stopPersonAgent, removePersonAccess, removeOldCopy,
+  getPersonHooks, adminSetPersonHookEnabled, adminSetPersonAllHooksEnabled,
+} from '../../api';
+
+function formatShortDate(iso) {
+  if (!iso) {
+    return '';
+  }
+  const d = new Date(iso);
+
+  if (Number.isNaN(d.getTime())) {
+    return '';
+  }
+
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function hookKindLabel(kind) {
+  if (kind === 'nav') {
+    return 'Bar and menu';
+  }
+  if (kind === 'module') {
+    return 'Shared code';
+  }
+
+  return 'Page';
+}
 
 function formatBytes(bytes) {
   const n = Number(bytes);
@@ -33,8 +60,8 @@ export default {
   name: 'PersonSheet',
 
   components: {
-    Row, Stack, UiActionSheet, UiDialog, UiDisclosure, UiDot, UiFacts, UiList, UiListRow, UiModal, UiResultLine,
-    UiSplitButton, UiStat, UiStatGroup, UiText,
+    Row, Stack, UiActionSheet, UiButton, UiDialog, UiDisclosure, UiDot, UiFacts, UiList, UiListRow, UiModal,
+    UiResultLine, UiSkeleton, UiSplitButton, UiStat, UiStatGroup, UiText,
   },
 
   mixins: [ask, NarrowMixin],
@@ -52,6 +79,11 @@ export default {
       busy:          false,
       error:         '',
       moreOpen:      false,
+      hooksLoading:  true,
+      hooksError:    false,
+      hooksData:     null,
+      hooksOpen:     false,
+      hookBusyId:    '',
     };
   },
 
@@ -142,9 +174,70 @@ export default {
         ...(this.person.projectName || this.person.projectId ? [{ k: 'Project', v: this.person.projectName || `Workbench: ${ this.personName }` }] : []),
         { k: 'Access', v: this.accessLine },
         { k: 'Last active', v: this.person.lastActive || 'Never' },
+        { k: 'Hooks', v: '', slot: 'hooks' },
       ];
 
       return rows;
+    },
+
+    hasHooks() {
+      return Boolean(this.hooksData && Number(this.hooksData.total || 0) > 0);
+    },
+
+    hooksSummaryText() {
+      if (!this.hooksData) {
+        return 'None';
+      }
+      const total = Number(this.hooksData.total || 0);
+
+      if (total <= 0) {
+        return 'None';
+      }
+      const countWord = total === 1 ? '1 hook' : `${ total } hooks`;
+
+      if (this.hooksData.allDisabled) {
+        const by = this.hooksData.allDisabledBy || 'an administrator';
+        const onDate = formatShortDate(this.hooksData.allDisabledAt);
+
+        return `${ countWord }, all turned off by ${ by }${ onDate ? ` on ${ onDate }` : '' }`;
+      }
+      const parts = [countWord];
+      const failing = Number(this.hooksData.failing || 0);
+      const adminOff = Number(this.hooksData.adminDisabledCount || 0);
+
+      if (failing > 0) {
+        parts.push(`${ failing } failing`);
+      }
+      if (adminOff > 0) {
+        parts.push(`${ adminOff } turned off by an administrator`);
+      }
+
+      return parts.join(' · ');
+    },
+
+    sortedPersonHooks() {
+      const list = Array.isArray(this.hooksData?.hooks) ? this.hooksData.hooks : [];
+
+      return [...list].sort((a, b) => {
+        const fa = a.state === 'failing' ? 0 : 1;
+        const fb = b.state === 'failing' ? 0 : 1;
+
+        if (fa !== fb) {
+          return fa - fb;
+        }
+
+        return String(a.title || a.id || '').localeCompare(String(b.title || b.id || ''));
+      });
+    },
+
+    hooksAllAction() {
+      if (!this.hasHooks) {
+        return null;
+      }
+
+      return this.hooksData.allDisabled
+        ? { id: 'enable-all-hooks', label: `Turn ${ this.firstName }'s hooks back on…`, variant: 'secondary' }
+        : { id: 'disable-all-hooks', label: `Turn all of ${ this.firstName }'s hooks off…`, variant: 'secondary' };
     },
 
     /** Adopted person's M5 old copies disclosure (absent for everyone else). */
@@ -162,6 +255,9 @@ export default {
       if (this.person.projectId) {
         return { id: 'open-project', label: `Open ${ this.firstName }'s project in Rancher`, variant: 'secondary' };
       }
+      if (this.hooksAllAction) {
+        return this.hooksAllAction;
+      }
 
       return null;
     },
@@ -172,6 +268,9 @@ export default {
       if (this.canRemove && this.footerFace?.id !== 'remove-access') {
         items.push({ id: 'remove-access', label: 'Remove access…', danger: true });
       }
+      if (this.hooksAllAction && this.footerFace?.id !== this.hooksAllAction.id) {
+        items.push({ id: this.hooksAllAction.id, label: this.hooksAllAction.label });
+      }
       if (this.person.projectId && this.footerFace?.id !== 'open-project') {
         items.push({ id: 'open-project', label: `Open ${ this.firstName }'s project in Rancher` });
       }
@@ -180,7 +279,66 @@ export default {
     },
   },
 
+  watch: {
+    'person.userId': {
+      immediate: true,
+      handler(id) {
+        if (id) {
+          void this.loadHooks();
+        }
+      },
+    },
+  },
+
   methods: {
+    async loadHooks() {
+      if (!this.person?.userId) {
+        this.hooksLoading = false;
+        this.hooksData = null;
+
+        return;
+      }
+      this.hooksLoading = true;
+      this.hooksError = false;
+      try {
+        this.hooksData = await getPersonHooks(this.person.userId);
+      } catch {
+        this.hooksError = true;
+      } finally {
+        this.hooksLoading = false;
+      }
+    },
+
+    hookRowState(hook) {
+      if (hook.state === 'failing') {
+        return 'error';
+      }
+      if (hook.state === 'on') {
+        return 'done';
+      }
+
+      return 'idle';
+    },
+
+    hookRowMeta(hook) {
+      const kind = hookKindLabel(hook.kind);
+
+      if (hook.state === 'failing') {
+        return `${ kind } · Failing`;
+      }
+      if (hook.state === 'on') {
+        return `${ kind } · On`;
+      }
+      if (hook.adminDisabled) {
+        const by = hook.adminDisabledBy || 'an administrator';
+        const onDate = formatShortDate(hook.adminDisabledAt);
+
+        return `${ kind } · Off, turned off by ${ by }${ onDate ? ` on ${ onDate }` : '' }`;
+      }
+
+      return `${ kind } · Off`;
+    },
+
     async pickFooter(id) {
       this.moreOpen = false;
       this.error = '';
@@ -193,6 +351,83 @@ export default {
         await this.askStopAgent();
       } else if (id === 'remove-access') {
         await this.askRemoveAccess();
+      } else if (id === 'disable-all-hooks') {
+        await this.askSetAllHooks(false);
+      } else if (id === 'enable-all-hooks') {
+        await this.askSetAllHooks(true);
+      }
+    },
+
+    async askSetOneHook(hook, enable) {
+      this.error = '';
+      const title = String(hook.title || hook.id || '');
+
+      try {
+        const res = await this.askText({
+          title:        enable
+            ? `Turn ${ this.personName }'s hook ${ title } back on?`
+            : `Turn off ${ this.personName }'s hook ${ title }?`,
+          message:      enable
+            ? `It runs again in ${ this.firstName }'s tabs. ${ this.firstName } sees that you turned it on, and why.`
+            : `It stops running in all of ${ this.firstName }'s tabs, and Workbench's own takes its place. ${ this.firstName } sees that you turned it off, and why. Only an administrator can turn it back on; ${ this.firstName } can still edit it.`,
+          input:        true,
+          inputLabel:   'Why',
+          placeholder:  `${ this.firstName } sees this`,
+          confirmLabel: enable ? 'Turn it on' : 'Turn it off',
+          work:         async(reason) => {
+            this.hookBusyId = hook.id;
+            try {
+              await adminSetPersonHookEnabled(this.person.userId, hook.id, enable, reason);
+              await this.loadHooks();
+            } finally {
+              this.hookBusyId = '';
+            }
+          },
+        });
+
+        if (res !== null) {
+          this.$emit('changed');
+        }
+      } catch (e) {
+        this.error = `Could not update ${ this.firstName }'s hook: ${ e?.message || e }.`;
+      }
+    },
+
+    async askSetAllHooks(enable) {
+      this.error = '';
+      const total = Number(this.hooksData?.total || 0);
+      const countText = total === 1
+        ? `${ this.firstName }'s 1 hook stops running in all of ${ this.firstName }'s tabs, and Workbench's own takes its place. ${ this.firstName } sees that you turned it off, and why. Only an administrator can turn it back on; ${ this.firstName } can still edit it.`
+        : `${ this.firstName }'s ${ total } hooks stop running in all of ${ this.firstName }'s tabs, and Workbench's own takes their place. ${ this.firstName } sees that you turned them off, and why. Only an administrator can turn them back on; ${ this.firstName } can still edit them.`;
+
+      try {
+        const res = await this.askText({
+          title:        enable
+            ? `Turn ${ this.personName }'s hooks back on?`
+            : `Turn off all of ${ this.personName }'s hooks?`,
+          message:      enable
+            ? `${ this.firstName }'s hooks run again in ${ this.firstName }'s tabs, apart from any turned off one by one. ${ this.firstName } sees that you turned them on, and why.`
+            : countText,
+          input:        true,
+          inputLabel:   'Why',
+          placeholder:  `${ this.firstName } sees this`,
+          confirmLabel: enable ? 'Turn them on' : 'Turn them off',
+          work:         async(reason) => {
+            this.busy = true;
+            try {
+              await adminSetPersonAllHooksEnabled(this.person.userId, enable, reason);
+              await this.loadHooks();
+            } finally {
+              this.busy = false;
+            }
+          },
+        });
+
+        if (res !== null) {
+          this.$emit('changed');
+        }
+      } catch (e) {
+        this.error = `Could not update ${ this.firstName }'s hooks: ${ e?.message || e }.`;
       }
     },
 
@@ -312,9 +547,8 @@ export default {
         layout="aside"
         :rows="facts"
       >
-        <template #value="{ row }">
+        <template #value:Agent="{ row }">
           <Row
-            v-if="row.dot"
             gap="2"
             align="center"
           >
@@ -324,9 +558,104 @@ export default {
             />
             <UiText>{{ row.v }}</UiText>
           </Row>
-          <UiText v-else>
-            {{ row.v }}
+        </template>
+        <template #value:hooks>
+          <UiSkeleton
+            v-if="hooksLoading"
+            width="8em"
+            data-testid="person-hooks-loading"
+          />
+          <Row
+            v-else-if="hooksError"
+            gap="2"
+            align="center"
+            data-testid="person-hooks-error"
+          >
+            <UiText tone="muted">
+              Could not read.
+            </UiText>
+            <UiButton
+              variant="ghost"
+              small
+              @click="loadHooks"
+            >
+              Try again
+            </UiButton>
+          </Row>
+          <UiText
+            v-else-if="!hasHooks"
+            data-testid="person-hooks-none"
+          >
+            None
           </UiText>
+          <UiDisclosure
+            v-else
+            v-model:open="hooksOpen"
+            flush
+            data-testid="person-hooks-disclosure"
+          >
+            <template #summary>
+              <UiText>{{ hooksSummaryText }}</UiText>
+            </template>
+            <UiList
+              label="Person's hooks"
+              data-testid="person-hooks-list"
+            >
+              <UiListRow
+                v-for="hook in sortedPersonHooks"
+                :key="hook.id"
+                :state="hookRowState(hook)"
+                :data-testid="`person-hook-row-${ hook.id }`"
+              >
+                <template #title>
+                  <UiText>{{ hook.title || hook.id }}</UiText>
+                </template>
+                <template #meta>
+                  <UiText
+                    size="sm"
+                    tone="muted"
+                  >
+                    {{ hookRowMeta(hook) }}
+                  </UiText>
+                </template>
+                <template
+                  v-if="hook.state === 'on' || hook.state === 'failing' || (hook.state === 'off' && hook.adminDisabled)"
+                  #actions
+                >
+                  <UiSplitButton
+                    v-if="hook.state === 'on' || hook.state === 'failing'"
+                    variant="secondary"
+                    small
+                    :options="[{ id: 'disable', label: 'Turn off…' }]"
+                    value="disable"
+                    :menu="[]"
+                    :block="narrow"
+                    :busy="hookBusyId === hook.id"
+                    :label="`Turn off ${ hook.title || hook.id }`"
+                    :testid="`person-hook-action-${ hook.id }`"
+                    @pick="askSetOneHook(hook, false)"
+                  >
+                    Turn off…
+                  </UiSplitButton>
+                  <UiSplitButton
+                    v-else-if="hook.state === 'off' && hook.adminDisabled"
+                    variant="secondary"
+                    small
+                    :options="[{ id: 'enable', label: 'Turn back on…' }]"
+                    value="enable"
+                    :menu="[]"
+                    :block="narrow"
+                    :busy="hookBusyId === hook.id"
+                    :label="`Turn ${ hook.title || hook.id } back on`"
+                    :testid="`person-hook-action-${ hook.id }`"
+                    @pick="askSetOneHook(hook, true)"
+                  >
+                    Turn back on…
+                  </UiSplitButton>
+                </template>
+              </UiListRow>
+            </UiList>
+          </UiDisclosure>
         </template>
       </UiFacts>
 

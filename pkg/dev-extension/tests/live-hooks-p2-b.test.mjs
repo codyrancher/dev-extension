@@ -61,10 +61,11 @@ test('LH2.3: ui-aggregator-api allows /me/hooks write routes and stays strictly 
   assert.ok(asSent < 96_000, `ui-aggregator-api asSent ${ asSent } must stay strictly under 96,000 B`);
   assert.ok(lh2bSize.aggregator > 0 && lh2bSize.aggregator < 500, 'lh2-b.mjs records compact aggregator delta');
 
-  // Admin-only in Phase 2: /me/hooks must NOT be in non-admin PERSON_ROUTES.
+  // Phase 4 opens /me/hooks to standard users while keeping admin /people/.../hooks routes out of PERSON_ROUTES.
   const adminHoldSrc = fs.readFileSync(path.join(ROOT, 'admin-hold.mjs'), 'utf8');
 
-  assert.doesNotMatch(adminHoldSrc, /\/me\/hooks/, '/me/hooks stays admin-only in Phase 2');
+  assert.match(adminHoldSrc, /GET \/me\/hooks/, '/me/hooks is open to standard users in Phase 4');
+  assert.doesNotMatch(adminHoldSrc, /\/people\/.*hooks/, 'admin per-person hook routes stay out of PERSON_ROUTES');
 
   const apiSrc = fs.readFileSync(path.join(ROOT, 'api.ts'), 'utf8');
 
@@ -151,7 +152,7 @@ test('LH2.4 / U-1: lazy @vue/compiler-dom compiles fixture module, nav, and page
   const menu = resolveWorkbenchMenu({ admin: true, hooksShown: true, whatsNewShown: false, labShown: false, loginName: 'demo' }, navRes.transform.menu);
 
   assert.ok(menu.some((e) => e.id === 'hooks' && e.label === 'Hooks'), 'kept hooks entry cannot be removed');
-  assert.ok(menu.some((e) => e.id === 'live' && e.label === 'Live dev'), 'kept live entry cannot be renamed');
+  assert.ok(menu.some((e) => e.id === 'live' && e.label === 'Live extension'), 'kept live entry cannot be renamed');
   assert.ok(menu.some((e) => e.id === 'back-to-rancher' && e.label === 'Back to Rancher'), 'kept back-to-rancher cannot be removed');
 
   // Fixture page hook importing ./format and @workbench/hooks + scoped <style>
@@ -371,7 +372,6 @@ test('LH2.6: HooksPage non-admin gate, routing before catch-all, and zero forbid
   const pageSrc = fs.readFileSync(path.join(ROOT, 'pages', 'HooksPage.vue'), 'utf8');
   const routingSrc = fs.readFileSync(path.join(ROOT, 'routing', 'index.ts'), 'utf8');
 
-  assert.match(pageSrc, /Hooks are not on for you yet\./);
   assert.match(pageSrc, /phone-actions="foot"/);
   assert.match(pageSrc, /Open your hooks workspace/);
   assert.doesNotMatch(pageSrc, /<style\b/i);
