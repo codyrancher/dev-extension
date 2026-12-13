@@ -64,10 +64,10 @@ export default {
       launchChoices: null,
       launchSaving:  '',
       /** The cards that fold, shut until opened: what is in them is changed rarely. */
-      showCreds:    false,
-      showCli:      false,
-      showDefaults: false,
-      showHooks:    false,
+      showCreds:     false,
+      showCli:       false,
+      showAdminOrgs: false,
+      showHooks:     false,
       install:      installState,
       me:           meNow,
       /** dev-api's health as setup-status last heard it: Claude Code's sign-in, which the Agent CLI card says (2026-12-01b, N8). */
@@ -149,20 +149,13 @@ export default {
       return this.install.admin === true;
     },
 
-    /** Whether the viewer may edit cluster defaults (administrators or workbench-defaults-editor, F40.4). */
-    canEditDefaults() {
-      return this.isAdmin || this.me.record?.canEditDefaults === true || this.me.record?.defaultsEditor === true;
-    },
-
-    /** Summary line on the collapsed Defaults for everyone section. */
-    defaultsMeta() {
-      const parts = [this.cliLabel];
-
-      if (this.isAdmin && this.adminOrgsSaved.length) {
-        parts.push(`${ this.adminOrgsSaved.length } instance admin organization${ this.adminOrgsSaved.length === 1 ? '' : 's' }`);
+    /** Summary line on the collapsed Instance admin organizations section. */
+    adminOrgsMeta() {
+      if (!this.adminOrgsSaved.length) {
+        return 'None set: creator only';
       }
 
-      return parts.join(' · ');
+      return `${ this.adminOrgsSaved.length } organization${ this.adminOrgsSaved.length === 1 ? '' : 's' }`;
     },
 
     /** What the pin means for this tab, in a sentence (release-pin.mjs). */
@@ -380,9 +373,9 @@ export default {
           creds:               { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
           credentials:         { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
           'cloud-credentials': { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
-          defaults:            { id: 'defaults', open: () => { this.showDefaults = true; } },
+          defaults:            { id: 'instance-admins', open: () => { this.showAdminOrgs = true; } },
           hooks:               { id: 'hooks', open: () => { this.showHooks = true; } },
-          'instance-admins':   { id: 'instance-admins', open: () => { this.showDefaults = true; } },
+          'instance-admins':   { id: 'instance-admins', open: () => { this.showAdminOrgs = true; } },
           cli:                 { id: 'cli', open: () => { this.showCli = true; } },
           'agent-cli':         { id: 'cli', open: () => { this.showCli = true; } },
           team:                { id: 'team', open: () => { this.showTeam = true; } },
@@ -457,6 +450,9 @@ export default {
 
       readAgentDefaults().then((d) => {
         this.launch = { claude: d.claude, agy: d.agy };
+        if (d.cli && !this.cli) {
+          this.cli = d.cli;
+        }
       });
       readAgentChoices().then((c) => {
         this.launchChoices = c;
@@ -781,12 +777,11 @@ export default {
       </Section>
 
       <!--
-        For everyone on this Rancher (design §6.1, F38, F40.4): Defaults for everyone (cluster defaults for
-        administrators and workbench-defaults-editor; instanceAdminOrgs strictly administrator-only) and Filesystem
-        (administrators only). Omitted with its divider for everyone else.
+        For everyone on this Rancher: administrator-only cluster-wide settings (People, Hooks, Instance admin
+        organizations, Filesystem). Omitted with its divider for everyone else.
       -->
       <Divider
-        v-if="isAdmin || canEditDefaults"
+        v-if="isAdmin"
         label="For everyone on this Rancher"
         data-testid="settings-everyone-divider"
       />
@@ -800,97 +795,53 @@ export default {
       />
 
       <Section
-        v-if="isAdmin || canEditDefaults"
-        id="defaults"
-        v-model:open="showDefaults"
+        v-if="isAdmin"
+        id="instance-admins"
+        v-model:open="showAdminOrgs"
         boxed
         collapsible
-        :tone="highlighted === 'defaults' || highlighted === 'instance-admins' ? 'accent' : 'plain'"
-        title="Defaults for everyone"
+        :tone="highlighted === 'instance-admins' ? 'accent' : 'plain'"
+        title="Instance admin organizations"
         icon="icon-gear"
-        :meta="defaultsMeta"
-        data-testid="settings-defaults"
-        head-testid="settings-defaults-toggle"
+        :meta="adminOrgsMeta"
+        data-testid="settings-instance-admins"
+        head-testid="settings-instance-admins-toggle"
       >
-        <Section
-          id="cluster-defaults"
-          variant="label"
-          level="4"
-          title="New conversations start with"
-          meta="What a person's conversations start with until they choose their own."
+        <UiText
+          as="p"
+          size="sm"
+          tone="muted"
         >
-          <UiRadioGroup
-            :model-value="cli || 'claude'"
-            :options="CLI_CHOICES.map((c) => ({ value: c.id, label: c.label }))"
-            @update:model-value="setCli"
-          />
-          <Stack
-            v-for="choice in CLI_CHOICES"
-            :key="`default-launch-${ choice.id }`"
-            gap="2"
-          >
-            <Row
-              gap="2"
-              align="baseline"
-            >
-              <UiText weight="semibold">
-                {{ choice.label }} starts with
-              </UiText>
-              <UiText
-                v-if="launchSaving === choice.id"
-                size="sm"
-                tone="muted"
-              >
-                Saving…
-              </UiText>
-            </Row>
-            <LaunchFields
-              :cli="choice.id"
-              :value="launch[choice.id]"
-              :choices="launchChoices ? launchChoices[choice.id] : null"
-              :unset="launchUnset(choice.id)"
-              @update:value="setLaunch(choice.id, $event)"
+          GitHub organization numeric IDs whose members can sign in as administrators on every newly provisioned Rancher instance and share host. When unset, only the creator can sign in.
+        </UiText>
+        <ArrayList
+          v-model:value="adminOrgRows"
+          :protip="false"
+          add-label="Add organization ID"
+          remove-label="Remove"
+          value-placeholder="Numeric GitHub organization ID"
+          data-testid="settings-admin-orgs-list"
+        />
+        <Stack gap="1">
+          <Row>
+            <AsyncButton
+              mode="apply"
+              action-label="Save organizations"
+              :disabled="!adminOrgsChanged()"
+              :aria-describedby="errorAt === 'admin-orgs' ? 'settings-error-admin-orgs' : undefined"
+              @click="saveAdminOrgs"
             />
-          </Stack>
-        </Section>
-
-        <Section
-          v-if="isAdmin"
-          id="instance-admins"
-          variant="label"
-          level="4"
-          title="Instance admin organizations"
-          meta="GitHub organization numeric IDs whose members can sign in as administrators on every newly provisioned Rancher instance and share host. When unset, only the creator can sign in."
-        >
-          <ArrayList
-            v-model:value="adminOrgRows"
-            :protip="false"
-            add-label="Add organization ID"
-            remove-label="Remove"
-            value-placeholder="Numeric GitHub organization ID"
-            data-testid="settings-admin-orgs-list"
-          />
-          <Stack gap="1">
-            <Row>
-              <AsyncButton
-                mode="apply"
-                action-label="Save organizations"
-                :disabled="!adminOrgsChanged()"
-                :aria-describedby="errorAt === 'admin-orgs' ? 'settings-error-admin-orgs' : undefined"
-                @click="saveAdminOrgs"
-              />
-            </Row>
-            <UiText
-              v-if="error && errorAt === 'admin-orgs'"
-              id="settings-error-admin-orgs"
-              size="sm"
-              tone="error"
-              role="alert"
-            >
-              {{ error }}
-            </UiText>
-          </Stack>
-        </Section>
+          </Row>
+          <UiText
+            v-if="error && errorAt === 'admin-orgs'"
+            id="settings-error-admin-orgs"
+            size="sm"
+            tone="error"
+            role="alert"
+          >
+            {{ error }}
+          </UiText>
+        </Stack>
       </Section>
 
       <Section

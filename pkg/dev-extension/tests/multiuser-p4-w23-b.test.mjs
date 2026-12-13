@@ -162,17 +162,16 @@ test('P4.9 browser-session.mjs and connections.mjs use per-person "your agents" 
   assert.equal(connectionInboxItem('browser', { set: true, problem: 'expired' }).title, 'Your agents\' github.com session ended.');
 });
 
-test('P4.9 Settings.vue has Designer §6.1 copy, role split, and strictly admin-only instanceAdminOrgs', () => {
+test('P4.9 Settings.vue has Designer §6.1 copy, role split, personal-only CLI settings, and strictly admin-only instanceAdminOrgs', () => {
   const src = read('pages/Settings.vue');
 
   assert.match(src, /lede="Your connections and defaults\."/);
   assert.match(src, /of your cloud credentials go into your new Ranchers/);
   assert.match(src, /meta="Choose which of your cloud credentials are copied into the Ranchers you create\."/);
   assert.match(src, /You have no cloud credentials on this Rancher yet\. Workbench asks for one the first time you create a Rancher\./);
-  assert.match(src, /<Divider[\s\S]*?v-if="isAdmin \|\| canEditDefaults"[\s\S]*?label="For everyone on this Rancher"/);
-  assert.match(src, /title="Defaults for everyone"/);
-  assert.match(src, /title="New conversations start with"/);
-  assert.match(src, /meta="What a person's conversations start with until they choose their own\."/);
+  assert.match(src, /<Divider[\s\S]*?v-if="isAdmin"[\s\S]*?label="For everyone on this Rancher"/);
+  assert.doesNotMatch(src, /title="Defaults for everyone"/);
+  assert.doesNotMatch(src, /title="New conversations start with"/);
   assert.match(src, /<Section[\s\S]*?v-if="isAdmin"[\s\S]*?id="instance-admins"/);
   assert.match(src, /<Section[\s\S]*?v-if="isAdmin"[\s\S]*?title="Filesystem"/);
   assert.match(src, /<UiModal[\s\S]*?v-if="isAdmin && showFiles"/);

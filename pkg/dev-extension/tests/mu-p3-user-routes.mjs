@@ -322,6 +322,14 @@ export const MU_P3_USER_ROUTES = [
     from: ['credential.ts:writeSecret'],
   },
   {
+    call: 'GET /me/agent-defaults', now: 'p', where: 'Settings and setup', decision: 'own',
+    from: ['launch-defaults.ts:readAgentDefaults'],
+  },
+  {
+    call: 'PUT /me/agent-defaults', now: 'p', where: 'Settings and setup', decision: 'own',
+    from: ['launch-defaults.ts:saveAgentDefaults'],
+  },
+  {
     call: 'POST /me/agent/{x}', now: 'p:me', where: 'drawer and conversations', decision: 'own',
     from: ['agent-now.ts:agentPress'],
   },

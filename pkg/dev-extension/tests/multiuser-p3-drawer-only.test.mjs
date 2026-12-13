@@ -209,13 +209,14 @@ test('the drawer\'s sign-in and setup read the person\'s own sign-ins, GET /me/u
   assert.ok(!/watchApi\('\/system\/health'/.test(slice(setup, 'function follow(): void {')), 'follow starts it only through watchHealth');
 });
 
-test('the new conversation sheet offers each CLI\'s own to anyone but an administrator, and asks dev-api nothing', async() => {
+test('the new conversation sheet reads personal agent defaults via /me/agent-defaults and choices for both admins and standard users', async() => {
   const defaults = read('launch-defaults.ts');
   const run = async(admin) => {
     const T = { reads: [] };
     const mod = await sandbox([
       `import { launchDefaultsOf } from ${ href('launch-options.mjs') };`,
       `const installState = { admin: ${ JSON.stringify(admin) } };`,
+      'const viaMe = async(path: string, send: (p: string) => Promise<Json>) => send(`/me${ path }`);',
       'const devApi = async(path: string) => { T.reads.push(path); return {}; };',
       'const readPrefs = async() => ({ cli: \'agy\' });',
       'let held: Promise<Json> | null = null;',
@@ -229,10 +230,9 @@ test('the new conversation sheet offers each CLI\'s own to anyone but an adminis
   };
   const person = await run(false);
 
-  assert.deepEqual(person.T.reads, []);
-  assert.equal(person.d.cli, 'agy', 'the CLI their preferences name');
-  assert.deepEqual(person.c.claude, { models: [], efforts: [], modes: [] });
-  assert.deepEqual((await run(true)).T.reads, ['/agent-defaults', '/agent-defaults/choices']);
+  assert.deepEqual(person.T.reads, ['/me/agent-defaults', '/agent-defaults/choices']);
+  assert.equal(person.d.cli, 'agy', 'falls back to the CLI their preferences name');
+  assert.deepEqual((await run(true)).T.reads, ['/me/agent-defaults', '/agent-defaults/choices']);
 });
 
 test('the bell, the release notice, housekeeping, the node\'s numbers and Finish are an administrator\'s', async() => {

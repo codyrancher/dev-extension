@@ -2870,7 +2870,7 @@ async function agentDefaultsSave(body = {}, person = null) {
     await writeDoc(AGENT_DEFAULTS_DOC, AGENT_DEFAULTS_KEY, kept);
     agentDefaultsHeld.put(kept);
   }
-  hubPublish((path) => path === '/agent-defaults');
+  hubPublish((path) => path === '/agent-defaults' || path === '/me/agent-defaults');
 
   return kept;
 }
@@ -5389,6 +5389,7 @@ const OPENAPI = {
       put: { operationId: 'commentStyleSaveMine', summary: 'Change your own comment profile; every key is optional.', responses: { 200: { description: 'The profile kept.' }, 409: { description: 'Workbench\'s update is not finished.' } } },
     },
     '/me/agent-defaults': {
+      get: { operationId: 'agentDefaultsMine', summary: 'Read your own CLI defaults: `{ cli, claude: { model, effort, mode }, agy: { ... } }`.', responses: { 200: { description: 'The defaults.' } } },
       put: { operationId: 'agentDefaultsSaveMine', summary: 'Change your own CLI defaults: `{ cli?, claude?, agy? }`, merged.', responses: { 200: { description: 'The defaults kept.' }, 400: { description: 'A value its CLI does not take.' } } },
     },
     '/me/actions': {
@@ -15733,6 +15734,7 @@ const routes = [
   }, 'a'],
   // The caller's own defaults (P2.11): the page's Settings, Skills and actions, over everyone's, which the routes above set.
   ['PUT', /^\/me\/comment-style$/, async(m, url, body, req) => commentStyleSave(body || {}, await defaultsWhere(req)), 'p'],
+  ['GET', /^\/me\/agent-defaults$/, async() => defaultsOf('agent-defaults'), 'p'],
   ['PUT', /^\/me\/agent-defaults$/, async(m, url, body, req) => agentDefaultsSave(body || {}, await defaultsWhere(req)), 'p'],
   ['PUT', /^\/me\/actions$/, async(m, url, body, req) => {
     const doc = actionsChecked(body);
