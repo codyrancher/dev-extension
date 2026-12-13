@@ -20,6 +20,7 @@
   .dev-modal,
   .mc-agent {
     --dev-inset:       var(--dev-space-4);
+    --dev-nav-pad-l:   var(--dev-space-4);
     --dev-gutter-wide: var(--dev-space-4);
     --dev-card-pad:    14px;
     /* A conversation's one inset, as the page's own: 16 a side would cost every line 12px on a 390 screen. */

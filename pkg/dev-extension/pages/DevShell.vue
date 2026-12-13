@@ -786,6 +786,7 @@ export default {
     <template #mobile-toggle>
       <UiIconButton
         :icon="drawer ? 'icon-close' : 'icon-menu'"
+        size="bar"
         aria-label="Workbench's pages"
         :aria-expanded="drawer ? 'true' : 'false'"
         data-testid="dev-drawer-toggle"

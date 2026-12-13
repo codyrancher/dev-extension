@@ -295,7 +295,8 @@ export default {
   }
 
   .ui-shell__mobile-toggle {
-    display: inline-flex;
+    display:     inline-flex;
+    margin-left: calc(-1 * var(--dev-inset));
   }
 
   // Over the agent panel (DockPanel, --dev-z-panel), which a phone docks across most of the screen: the pages menu
@@ -326,6 +327,10 @@ export default {
   .ui-shell--compact-narrow .ui-shell__header {
     gap:     var(--dev-space-1);
     padding: 0 var(--dev-space-2) 0 var(--dev-space-1);
+  }
+
+  .ui-shell--compact-narrow .ui-shell__mobile-toggle {
+    margin-left: calc(-1 * var(--dev-space-1));
   }
 }
 </style>

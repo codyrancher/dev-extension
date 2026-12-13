@@ -160,7 +160,7 @@ test('the panel closes by Escape, a press outside, the bell, the sheet\'s close,
 
   // The one ✕ is the sheet's, 44px on a phone; a desktop popover has no visible header or close (notifications-v2.md).
   assert.equal((panel.match(/icon="icon-close"/g) || []).length, 1);
-  assert.match(panel, /<Row\n\s+v-if="sheet"[\s\S]*?<UiIconButton\n\s+icon="icon-close"\n\s+size="bar"\n\s+aria-label="Close notifications"/);
+  assert.match(panel, /<(?:Box|Row)\n\s+v-if="sheet"[\s\S]*?<UiIconButton\n\s+icon="icon-close"\n\s+size="bar"\n\s+aria-label="Close notifications"/);
   assert.match(panel, /<UiText\n\s+v-else\n\s+sr-only\n\s+as="div"\n\s+>\n\s+<UiHeading\n\s+ref="heading"\n\s+:level="2"\n\s+focus-target/, 'a hidden heading as the focus target');
   assert.match(panel, /requestAnimationFrame\(\(\) => this\.focusHeading\(tries - 1\)\);/, 'focus in, once the popover has shown its panel');
   const store = readFile('inbox.ts');
@@ -488,7 +488,7 @@ test('a phone sheet has a scrim that closes it on a tap, a grabber that closes i
   assert.match(read('design/tokens.css'), /--r-lg: {3}18px;/);
   // The sheet's title at 15/20 semibold: UiHeading level 3 on the type tokens.
   assert.match(read('ui/base/UiHeading.vue'), /&--h3 \{ font-size: var\(--dev-h3\); line-height: var\(--dev-h3-lh\); \}/);
-  assert.match(read('components/InboxPanel.vue'), /<Row\n\s+v-if="sheet"[\s\S]*?<UiHeading\n\s+ref="heading"\n\s+:level="3"/);
+  assert.match(read('components/InboxPanel.vue'), /<(?:Box|Row)\n\s+v-if="sheet"[\s\S]*?<UiHeading\n\s+ref="heading"\n\s+:level="3"/);
 });
 
 test('the desktop panel hangs 8px under the bar the bell sits in, not into it', () => {
