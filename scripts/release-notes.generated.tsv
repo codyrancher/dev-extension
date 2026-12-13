@@ -1,1 +1,1 @@
-0.3.926	19c4e946b44b0aed	Administrators can now create, edit, preview, and restore hooks in the browser on the Hooks page, edit the bar and menu as a list, and see broken-hook notices in Inbox.
+0.3.927	19c4e946b44b0aed	Live Hooks is now open to all Workbench users, with a cluster switch in Settings → Hooks, per-person admin disable controls with reasons in Settings → People, and editor/modal visual polish.

@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.927",
+    "date": "2026-12-13",
+    "summary": "Live Hooks is now open to all Workbench users, with a cluster switch in Settings → Hooks, per-person admin disable controls with reasons in Settings → People, and editor/modal visual polish."
+  },
+  {
     "version": "0.3.926",
     "date": "2026-12-13",
     "summary": "Administrators can now create, edit, preview, and restore hooks in the browser on the Hooks page, edit the bar and menu as a list, and see broken-hook notices in Inbox."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.891",
     "date": "2026-12-07",
     "summary": "Every workspace's stage menu offers Delete the workspace, a phone's menu shows the 5 hr meters at its foot, and a slow link no longer shows the setup page on reload."
-  },
-  {
-    "version": "0.3.890",
-    "date": "2026-12-07",
-    "summary": "An update rolls the agent pod after the services, a rollback reruns its page's installers, and a failed rollback clears itself once its checks pass."
   }
 ];
 
