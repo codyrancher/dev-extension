@@ -32,7 +32,9 @@ test('the routes: the state, an agent\'s ask that can wait, and the page\'s not 
 });
 
 test('an upload that finds the browser signed out asks, in both places it can find out', () => {
-  assert.equal((server.match(/await githubSigninAsk\(githubSigninWho\(file\), `uploading \$\{ name \}`\)\.catch\(\(\) => \{\}\);/g) || []).length, 2);
+  const uploadSrc = read('dev-api/browser-upload.mjs');
+
+  assert.equal((uploadSrc.match(/await githubSigninAsk\(githubSigninWho\(file\), `uploading \$\{ name \}`\)\.catch\(\(\) => \{\}\);/g) || []).length, 2);
   assert.match(server, /function githubSigninWho\(file\) \{\n\s+return \(\/\\\/workspaces\\\/\(\[a-z0-9\]\[a-z0-9-\]\*\)\\\/\/\.exec/);
 });
 

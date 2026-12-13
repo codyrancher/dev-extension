@@ -244,7 +244,7 @@ test('B3: no skills repository is said on My Work\'s setup card with the sheet t
 
   assert.match(widget, /<SkillsNotice v-if="status && status\.checked && ready" \/>/);
   // A fresh install with the chart's metadata follows the default with nobody typing it: env > skillsRepo > chart > none.
-  assert.match(read('dev-api/server.mjs'), /aiSkillsDefaultRepo = devSettingsSkillsDefault\(plugin\);/);
+  assert.match(read('dev-api/ai-skills-store.mjs'), /aiSkillsDefaultRepo = devSettingsSkillsDefault\(plugin\);/);
 });
 
 // ── W5: the browser's GitHub session ─────────────────────────────────────────────────────────

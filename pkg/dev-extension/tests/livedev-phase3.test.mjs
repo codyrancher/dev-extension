@@ -526,12 +526,13 @@ test('dev-api patches and deletes the UIPlugin by its name only, on the Lease ho
 
   // Every UIPlugin request in dev-api names one object: the live one, or Dev's own, which it only reads (onboarding
   // P4, the default skills repository); none is a create or a list.
-  const uses = [...server.matchAll(/\/uiplugins[^`'\n]*/g)].map((m) => m[0]);
+  const bundled = server + read('dev-api/ai-skills-store.mjs');
+  const uses = [...bundled.matchAll(/\/uiplugins[^`'\n]*/g)].map((m) => m[0]);
 
   assert.deepEqual([...new Set(uses)].sort(), ['/uiplugins/${ DEV_SETTINGS_PLUGIN.name }', '/uiplugins/${ LIVE_PLUGIN_NAME }']);
-  assert.equal((server.match(/uiplugins\/\$\{ DEV_SETTINGS_PLUGIN\.name \}/g) || []).length, 1, 'read once, in aiSkillsDefaultRefresh');
-  assert.match(server, /const plugin = await k8s\(`\/apis\/catalog\.cattle\.io\/v1\/namespaces\/\$\{ DEV_SETTINGS_PLUGIN\.namespace \}\/uiplugins\/\$\{ DEV_SETTINGS_PLUGIN\.name \}`\)\.catch/, 'a GET, no method');
-  assert.doesNotMatch(server, /method: 'POST'[^\n]*uiplugins|uiplugins[^\n]*method: 'POST'/);
+  assert.equal((bundled.match(/uiplugins\/\$\{ DEV_SETTINGS_PLUGIN\.name \}/g) || []).length, 1, 'read once, in aiSkillsDefaultRefresh');
+  assert.match(bundled, /const plugin = await k8s\(`\/apis\/catalog\.cattle\.io\/v1\/namespaces\/\$\{ DEV_SETTINGS_PLUGIN\.namespace \}\/uiplugins\/\$\{ DEV_SETTINGS_PLUGIN\.name \}`\)\.catch/, 'a GET, no method');
+  assert.doesNotMatch(bundled, /method: 'POST'[^\n]*uiplugins|uiplugins[^\n]*method: 'POST'/);
 });
 
 test('the stop, the sweep and the start bring the UIPlugin with the tool', () => {

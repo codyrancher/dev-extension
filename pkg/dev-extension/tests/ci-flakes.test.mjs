@@ -51,11 +51,12 @@ test('the verdict', () => {
 
 test('dev-api: the verdict, the rerun counting the flakes it reruns, the registry, and the page using them', () => {
   const server = read('dev-api/server.mjs');
+  const store = read('dev-api/tours-flakes.mjs');
 
   assert.match(server, /\['GET', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/ci\\\/verdict\$\//);
-  assert.match(server, /path: `\/repos\/\$\{ repo \}\/actions\/runs\/\$\{ run \}\/rerun-failed-jobs`/);
-  assert.match(server, /await ciFlakeSeen\(id, \{ repo, pr: num \}\)/);
-  assert.match(server, /return Array\.isArray\(doc\?\.flakes\) \? doc\.flakes : CI_FLAKES_SEED;/, 'seeded until written');
+  assert.match(store, /path: `\/repos\/\$\{ repo \}\/actions\/runs\/\$\{ run \}\/rerun-failed-jobs`/);
+  assert.match(store, /await ciFlakeSeen\(id, \{ repo, pr: num \}\)/);
+  assert.match(store, /return Array\.isArray\(doc\?\.flakes\) \? doc\.flakes : CI_FLAKES_SEED;/, 'seeded until written');
   assert.ok(uiAggDevApiAllowed('POST', '/my-work/pr/rancher/dashboard/19838/ci/rerun'));
   assert.ok(!uiAggDevApiAllowed('POST', '/ci/flakes'), 'the registry is triage\'s, not a page\'s');
   assert.match(read('components/WorkspaceRail.vue'), /label: `Checks \$\{ ci\.failing \} failing\$\{ read\?\.flakesOnly \? ' · known flake' : '' \}`,/);

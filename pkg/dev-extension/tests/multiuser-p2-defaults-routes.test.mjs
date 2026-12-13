@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { EventEmitter } from 'node:events';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +30,9 @@ import {
 } from '../dev-api/route-guard.mjs';
 import { objectOwnerFor } from '../dev-api/object-owner.mjs';
 import { k8sUpsertConfigMap, k8sUpsertSecret } from '../dev-api/k8s-upsert.mjs';
+import {
+  SKILLS_MAP, SKILL_NAME, SKILL_FILE, overrideKey, aiSkillsStoreFor,
+} from '../dev-api/ai-skills-store.mjs';
 import { secretStoreOwnerName } from '../secret-stores.mjs';
 import {
   launchFor, launchProblem, launchDefaultsOf, LAUNCH_CLIS,
@@ -205,16 +209,42 @@ function rig({ records = [recordA(), recordC()] } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-p2-defaults-'));
   const owners = { 'ws-a': A, 'ws-c': C };
   const registrarDoc = { workspaces: [] };
+  const fakeSnapshot = {
+    sha:         '0123456789abcdef0123',
+    files:       { 'layout.mjs': 'shipped', 'skills/my-pr-review/SKILL.md': BAKED },
+    automations: { defs: {} },
+  };
+  const aiSkillsStore = aiSkillsStoreFor({
+    k8s:               async(p, init) => {
+      if (p.endsWith('/dev-ai-skills')) {
+        return {
+          metadata: { name: 'dev-ai-skills', namespace: NS, resourceVersion: '1' },
+          data:     { 'snapshot.json.gz.b64': zlib.gzipSync(Buffer.from(JSON.stringify(fakeSnapshot))).toString('base64') },
+        };
+      }
+
+      return api.k8s(p, init);
+    },
+    namespace:         NS,
+    failure,
+    githubRaw:         async() => ({ text: async() => '0123456789abcdef0123' }),
+    githubOwner:       async() => '',
+    ghRest:            async() => ({}),
+    bakedSeed:         () => ({ 'CLAUDE.dev.md': 'shipped' }),
+    skillOverridesFor: (person) => fns.personDefaults.skillOverridesFor(person),
+    defaultsPerson:    () => fns.defaultsPerson(),
+    routeGuardCaller:  async(req) => req?.caller || null,
+    peopleAgent:       async() => null,
+    devSettingsFn:     () => ({ skillsRepo: 'org/skills' }),
+  });
   const code = [
     slice('readDoc'), slice('writeDoc'),
     line('const COMMENT_STYLE_DOC = '), line('const COMMENT_STYLE_KEY = '), line('const commentStyleHeld = '), slice('commentStyle'), slice('commentStyleSave'),
     line('const AGENT_DEFAULTS_DOC = '), line('const AGENT_DEFAULTS_KEY = '), line('const agentDefaultsHeld = '), slice('agentDefaults'), slice('agentDefaultsSave'), slice('launchOfAsk'),
-    line('const SKILLS_MAP = '), line('const SKILL_NAME = '), line('const SKILL_FILE = '), slice('overrideKey'), slice('skillOverrides'), slice('promptOverrides'),
-    line('const ACTIONS_MAP = '), line('const ACTIONS_KEY = '), slice('actionsDocRead'), slice('actionsDocWrite'), slice('actionsEditedBody'), slice('writeConfigValue'),
-    slice('dropSkillOverride'), slice('writeSkillOverride'),
+    slice('promptOverrides'),
+    line('const ACTIONS_MAP = '), line('const ACTIONS_KEY = '), slice('actionsDocRead'), slice('actionsDocWrite'), slice('actionsEditedBody'),
     statement('const personDefaults = personDefaultsFor({'), line('const personDefaultsMaps = '), slice('personDefaultsMap'), slice('defaultsPerson'), slice('defaultsOf'),
-    slice('workspacePersonOf'), slice('agentSeed'), line('let bakedVersion = '), slice('fnv'), slice('seedVersion'), slice('skillDescription'), slice('listSkills'),
-    slice('skillFileNames'), slice('readSkill'),
+    slice('workspacePersonOf'),
     slice('partsPerson'), slice('personFinish'), slice('personUnsaved'), slice('personFinished'), slice('personHere'),
     slice('defaultsOwnWrite'), slice('defaultsWhere'), slice('actionsChecked'), slice('promptMine'), slice('skillMine'), line('const SECRET_KEY = '), slice('secretsMine'),
     statement('const layoutStore = layoutStoreFor({'), slice('layoutChange'), slice('prefsScopeOf'), statement('const prefsWrites = prefsWritesFor({'),
@@ -228,11 +258,25 @@ function rig({ records = [recordA(), recordC()] } = {}) {
     line("  ['PUT', /^\\/comment-style$/"), routeLines("  ['PUT', /^\\/actions$/", "  }, 'a'],"),
     '];',
   ].join('\n');
+
   const fns = built({
     k8s:                    api.k8s,
     k8sUpsertConfigMap,
     k8sUpsertSecret,
     NAMESPACE:              NS,
+    SKILLS_MAP,
+    SKILL_NAME,
+    SKILL_FILE,
+    overrideKey,
+    skillOverrides:         aiSkillsStore.skillOverrides,
+    aiSkillsFiles:          aiSkillsStore.aiSkillsFiles,
+    writeConfigValue:       aiSkillsStore.writeConfigValue,
+    dropSkillOverride:      aiSkillsStore.dropSkillOverride,
+    writeSkillOverride:     aiSkillsStore.writeSkillOverride,
+    agentSeed:              aiSkillsStore.agentSeed,
+    seedVersion:            aiSkillsStore.seedVersion,
+    listSkills:             aiSkillsStore.listSkills,
+    readSkill:              aiSkillsStore.readSkill,
     process:                { env: {} },
     failure,
     heldFor,
@@ -267,8 +311,6 @@ function rig({ records = [recordA(), recordC()] } = {}) {
     LAUNCH_CLIS,
     commentStyleOf,
     hubPublish:             (match) => published.push(match),
-    aiSkillsFiles:          async() => ({ sha: '0123456789abcdef0123', files: { 'skills/my-pr-review/SKILL.md': BAKED } }),
-    shippedSeed:            () => ({ 'layout.mjs': 'shipped' }),
     saveSkill:              async(name, body) => said.saved.push([name, body.path, body.content]),
     kickSeedRollout:        () => said.kicked++,
     agentSeedSkills:        async() => ({}),
@@ -284,9 +326,13 @@ function rig({ records = [recordA(), recordC()] } = {}) {
     fs,
     console:                { log() {}, error() {} },
   }, code, [
-    'defaultsOf', 'launchOfAsk', 'actionsEditedBody', 'agentSeed', 'seedVersion', 'listSkills', 'readSkill', 'workspacePersonOf', 'layoutStore',
+    'personDefaults', 'defaultsPerson', 'defaultsOf', 'launchOfAsk', 'actionsEditedBody', 'workspacePersonOf', 'layoutStore',
     'prefsWrites', 'skillRollout', 'seedRolloutAnswer', 'readBody', 'routes', 'ROUTES_TEXT', 'personDefaultsMaps',
   ]);
+  fns.agentSeed = aiSkillsStore.agentSeed;
+  fns.seedVersion = aiSkillsStore.seedVersion;
+  fns.listSkills = aiSkillsStore.listSkills;
+  fns.readSkill = aiSkillsStore.readSkill;
   /** A caller on the page, the agent pod, or a workspace's command, as caller-class.mjs would say and person-scope.mjs place. */
   const callers = {
     A:     { class: 'person', names: [A], admin: true },

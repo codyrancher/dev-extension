@@ -19,6 +19,7 @@ import {
 } from '../dev-api/route-guard.mjs';
 import { objectOwnerFor } from '../dev-api/object-owner.mjs';
 import { personDefaultsFor } from '../dev-api/person-defaults.mjs';
+import { aiSkillsStoreFor } from '../dev-api/ai-skills-store.mjs';
 import { PERSON_SCOPE_AGENT_POD } from '../dev-api/person-scope.mjs';
 import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
 import { serverPods } from './server-pods-rig.mjs';
@@ -266,14 +267,59 @@ function seedSkills({ agent }) {
     own:           async(namespace, name) => maps[`${ namespace }/${ name }`] || null,
   });
 
-  return built({
-    routeGuard:    { caller: async(req) => req.caller },
-    people:        { agent: async() => agent },
-    failure:       (status, message) => Object.assign(new Error(message), { status }),
-    shippedSeed:   () => ({ 'skills/review-pr/SKILL.md': 'shipped review', 'skills/shipped/SKILL.md': 'shipped', 'boot.sh': 'not a skill' }),
-    aiSkillsFiles: async() => ({ files: { 'skills/repo/SKILL.md': 'the repository\'s', 'layout.mjs': 'not a skill' } }),
-    personDefaults,
-  }, [slice('agentSeed'), slice('agentSeedSkills')].join('\n'), ['agentSeedSkills']).agentSeedSkills;
+  const store = aiSkillsStoreFor({
+    k8s:               async() => {
+      throw Object.assign(new Error('404'), { status: 404 });
+    },
+    namespace:         'dev-system',
+    failure:           (status, message) => Object.assign(new Error(message), { status }),
+    githubRaw:         async() => ({ text: async() => '0123456789ab' }),
+    githubOwner:       async() => 'alice',
+    ghRest:            async() => ({}),
+    bakedSeed:         () => ({ 'CLAUDE.dev.md': 'shipped' }),
+    skillOverridesFor: (person) => personDefaults.skillOverridesFor(person),
+    defaultsPerson:    () => null,
+    routeGuardCaller:  async(req) => req.caller,
+    peopleAgent:       async() => agent,
+    devSettingsFn:     () => ({ skillsRepo: 'org/skills' }),
+  });
+
+  // Override shippedSeed/aiSkillsFiles inputs via a real snapshot in k8s:
+  const snapshot = {
+    sha:         '0123456789abcdef',
+    files:       {
+      'layout.mjs':             'not a skill',
+      'skills/review-pr/SKILL.md': 'shipped review',
+      'skills/shipped/SKILL.md':   'shipped',
+      'skills/repo/SKILL.md':      'the repository\'s',
+    },
+    automations: { defs: {} },
+  };
+  const snapStore = aiSkillsStoreFor({
+    k8s:               async(p) => {
+      if (p.endsWith('/dev-ai-skills')) {
+        const zlib = await import('node:zlib');
+
+        return { data: { 'snapshot.json.gz.b64': zlib.gzipSync(Buffer.from(JSON.stringify(snapshot))).toString('base64') } };
+      }
+      throw Object.assign(new Error('404'), { status: 404 });
+    },
+    namespace:         'dev-system',
+    failure:           (status, message) => Object.assign(new Error(message), { status }),
+    githubRaw:         async() => ({ text: async() => snapshot.sha }),
+    githubOwner:       async() => 'alice',
+    ghRest:            async() => ({}),
+    bakedSeed:         () => ({ 'CLAUDE.dev.md': 'not a skill' }),
+    skillOverridesFor: (person) => personDefaults.skillOverridesFor(person),
+    defaultsPerson:    () => null,
+    routeGuardCaller:  async(req) => req.caller,
+    peopleAgent:       async() => agent,
+    devSettingsFn:     () => ({ skillsRepo: 'org/skills' }),
+  });
+
+  void store;
+
+  return snapStore.agentSeedSkills;
 }
 
 test('GET /agent-seed/skills holds the agent person\'s overrides and not C\'s; a workspace caller gets 403, proven or not', async() => {

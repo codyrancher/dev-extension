@@ -10,8 +10,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const server = fs.readFileSync(path.join(PKG, 'dev-api/server.mjs'), 'utf8');
-const upload = server.slice(server.indexOf('async function uploadToGithub('), server.indexOf('function cleanAttachments('));
+const mod = fs.readFileSync(path.join(PKG, 'dev-api/browser-upload.mjs'), 'utf8');
+const upload = mod.slice(mod.indexOf('async function uploadToGithub('));
 
 test('signed out is told from the page GitHub serves, as soon as it is in, with where to sign in', () => {
   assert.match(upload, /signedOut: !document\.querySelector\('meta\[name="user-login"\]'\)\?\.content,/);

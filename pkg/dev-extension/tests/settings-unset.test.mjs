@@ -122,10 +122,12 @@ test('with every key unset: no repository is Dev\'s own, live dev, Ship and the 
   assert.match(refused.message, /extensionRepo is not set/);
   // dev-api's routes say the same: the skills, a ship message, and the runner's reads.
   const server = read('dev-api/server.mjs');
+  const skills = read('dev-api/ai-skills-store.mjs');
 
-  assert.match(server, /throw failure\(409, `No skills repository is set: \$\{ devSettingsMissing\('skillsRepo'\) \}`\);/);
+  assert.match(skills, /throw failure\(409, `No skills repository is set: \$\{ devSettingsMissing\('skillsRepo'\) \}`\);/);
   assert.match(server, /throw failure\(409, `Nothing is shipped from here: \$\{ devSettingsMissing\('extensionRepo'\) \}`\);/);
   assert.doesNotMatch(server, /DEV_AI_SKILLS_REPO \|\| '|DEV_JIRA_BASE \|\| '|DEV_JIRA_TRIAGE_OWNER \|\| '|DEV_JIRA_TEAM_FIELD \|\| '/);
+  assert.doesNotMatch(skills, /DEV_AI_SKILLS_REPO \|\| '/);
 });
 
 test('with every key unset: the Jira queue is "not configured" naming jiraQueue, and Jira is never asked', async() => {

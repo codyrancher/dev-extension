@@ -25,7 +25,13 @@ import {
 } from '../dev-api/release-verify.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+import zlib from 'node:zlib';
+import { sharedVpnFor } from '../dev-api/shared-vpn.mjs';
+import { aiSkillsStoreFor } from '../dev-api/ai-skills-store.mjs';
+
 const server = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
+const sharedVpnSrc = fs.readFileSync(path.join(PKG, 'dev-api', 'shared-vpn.mjs'), 'utf8');
+const aiSkillsSrc = fs.readFileSync(path.join(PKG, 'dev-api', 'ai-skills-store.mjs'), 'utf8');
 const A = 'local---u-a';
 const C = 'local---u-c';
 const E = 'local---u-e';
@@ -114,15 +120,99 @@ function rig() {
     saved: [], jobs: [], outage: false, asksTold: 0, knocked: [], prs: [],
   };
   const githubDenied = (as, repo) => (!tokens[as]?.github ? failure(503, NO_GITHUB) : !tokens[as].github.includes(repo) ? Object.assign(failure(404, 'external-services-api answered 404'), { github: 404 }) : null);
+  const secretFromStoresFn = async(key, caller = '') => {
+    const person = caller ? await people.byOwner(caller) : await fns.personActing();
+
+    return stores[person?.owner]?.[key] || '';
+  };
+  const githubRawFn = async(apiPath, accept, { owner } = {}) => {
+    const as = await fns.githubOwner(owner);
+    const repo = /^\/repos\/([^/]+\/[^/]+)\//.exec(apiPath)?.[1] || '';
+
+    ext.push({ as, what: `github raw ${ apiPath }` });
+    if (said.outage) {
+      throw failure(502, 'external-services-api answered 502');
+    }
+    const denied = githubDenied(as, repo);
+
+    if (denied) {
+      throw denied;
+    }
+    if (apiPath.includes('/commits/')) {
+      return { text: async() => `${ heads[repo] }\n` };
+    }
+    if (apiPath.includes('/tarball/')) {
+      return { arrayBuffer: async() => tarOf(repo) };
+    }
+
+    return { text: async() => JSON.stringify({ version: `0.3.9${ as === C ? '2' : '1' }` }) };
+  };
+  const sharedVpn = sharedVpnFor({
+    k8s:                async() => Promise.reject(failure(404, 'not found')),
+    namespace:          'dev-system',
+    applyObject:        async() => {},
+    readDoc:            async() => ({ asks: [] }),
+    writeDoc:           async() => {},
+    heldFor,
+    failure,
+    hubPublish:         () => {},
+    secretFromStores:   secretFromStoresFn,
+    forgetSecretStores: () => {},
+    callerOf:           async() => ({}),
+    personOf:           async(req) => req?.person || null,
+    secretOwnerOf:      async() => '',
+    fetch:              async() => Promise.reject(new Error('no pod')),
+    net:                {
+      connect: (port, host) => {
+        const socket = Object.assign(new EventEmitter(), { setTimeout() {}, destroy() {} });
+
+        said.knocked.push(`${ host }:${ port }`);
+        setImmediate(() => socket.emit('connect'));
+
+        return socket;
+      },
+    },
+  });
+  const aiSkillsStore = aiSkillsStoreFor({
+    k8s:                 async(p) => {
+      if (p.endsWith('/dev-ai-skills') && said.snapshot) {
+        return { data: { 'snapshot.json.gz.b64': zlib.gzipSync(Buffer.from(JSON.stringify(said.snapshot))).toString('base64') } };
+      }
+
+      return Promise.reject(failure(404, 'not found'));
+    },
+    k8sUpsertConfigMapFn: async(_k8s, { data }) => {
+      const snap = JSON.parse(zlib.gunzipSync(Buffer.from(data['snapshot.json.gz.b64'], 'base64')).toString('utf8'));
+
+      said.saved.push(snap.sha);
+    },
+    namespace:          'dev-system',
+    failure,
+    githubRaw:          githubRawFn,
+    githubOwner:        (owner) => fns.githubOwner(owner),
+    ghRest:             async() => ({}),
+    bakedSeed:          () => ({}),
+    skillOverridesFor:  async() => ({ skills: {}, files: {}, version: '' }),
+    defaultsPerson:     () => callerRequest.getStore()?.person || null,
+    routeGuardCaller:   async() => ({ admin: true }),
+    peopleAgent:        async() => null,
+    devSettingsFn:      () => ({
+      releasePlanning: {
+        page: '42', dashboard: 'acme/dashboard', rancher: 'acme/rancher', dynamicContent: 'acme/dc',
+      },
+      skillsRepo: PRIVATE,
+    }),
+    untarFn:            (buf) => JSON.parse(buf.toString('utf8')),
+    initialDefaultRepo: DEFAULT,
+    log:                () => {},
+    logError:           () => {},
+  });
   const code = [
     slice('personActing'), slice('githubOwner'),
     line('let credentialAsks = '), slice('credentialAskNote'), slice('confluenceCall'),
     statement('const labPage = labPagesBy({'), slice('labStatus'),
     line('const releasesHeld = '), line('const releasesTests = '), line('const releasesPrime = '), line('const releasesStagingDates = '),
     slice('releasesGet'), slice('releasesRead'), slice('releasesChecks'),
-    statement('const VPN_SECRETS = {', '};'), slice('vpnSecrets'), slice('vpnMissing'), slice('vpnStatus'), slice('labAnswers'),
-    line('const aiSkillsHeld = '), line('const aiSkillsInFlight = '), line('const aiSkillsShas = '), line('let aiSkillsSaved;'),
-    slice('aiSkillsUnreadable'), slice('aiSkillsCommit'), slice('aiSkillsFiles'), slice('aiSkillsRead'),
     slice('releaseRunnerVersionAt'), slice('releaseRunnerMakeJob'), slice('releaseVerifyShipCheck'),
     'const routes = [',
     line("  ['GET', /^\\/lab$/"), line("  ['GET', /^\\/releases$/"), statement("  ['GET', /^\\/vpn$/", "  }, 'p:me'],"),
@@ -188,9 +278,8 @@ function rig() {
       return { data: said.prs.length ? { d: { m: { bm: { nodes: merged } } } } : {} };
     },
     releasesImages:          async() => ({ hub: {}, staging: {}, prime: {}, errors: [] }),
-    // The tunnel is the node's: its pod does not answer, and there is no Deployment.
-    vpnDoc:                  async() => ({ asks: [] }),
-    vpnControl:              async() => Promise.reject(new Error('no pod')),
+    vpnStatus:               sharedVpn.vpnStatus,
+    labAnswers:              sharedVpn.labAnswers,
     k8s:                     async(p, opts = {}) => {
       if (opts.method === 'POST') {
         said.jobs.push(JSON.parse(opts.body));
@@ -201,63 +290,14 @@ function rig() {
       return Promise.reject(failure(404, 'not found'));
     },
     NAMESPACE:               'dev-system',
-    VPN_NAME:                'dev-vpn',
-    vpnRemotes:              (text) => (text ? [text] : []),
-    vpnProbe:                (text) => (text ? { host: 'lab.example', port: 1 } : null),
-    net:                     {
-      connect: (port, host) => {
-        const socket = Object.assign(new EventEmitter(), { setTimeout() {}, destroy() {} });
-
-        said.knocked.push(`${ host }:${ port }`);
-        setImmediate(() => socket.emit('connect'));
-
-        return socket;
-      },
-    },
-    secretStores:            { forget() {} },
-    // The store of the person named, else the acting one's, as server.mjs's secretFromStores reads it.
-    secretFromStores:        async(key, caller = '') => {
-      const person = caller ? await people.byOwner(caller) : await fns.personActing();
-
-      return stores[person?.owner]?.[key] || '';
-    },
-    githubRaw:               async(apiPath, accept, { owner } = {}) => {
-      const as = await fns.githubOwner(owner);
-      const repo = /^\/repos\/([^/]+\/[^/]+)\//.exec(apiPath)?.[1] || '';
-
-      ext.push({ as, what: `github raw ${ apiPath }` });
-      if (said.outage) {
-        throw failure(502, 'external-services-api answered 502');
-      }
-      const denied = githubDenied(as, repo);
-
-      if (denied) {
-        throw denied;
-      }
-      if (apiPath.includes('/commits/')) {
-        return { text: async() => `${ heads[repo] }\n` };
-      }
-      if (apiPath.includes('/tarball/')) {
-        return { arrayBuffer: async() => tarOf(repo) };
-      }
-
-      return { text: async() => JSON.stringify({ version: `0.3.9${ as === C ? '2' : '1' }` }) };
-    },
-    AI_SKILLS_REF:           'main',
-    AI_SKILLS_CHECK_MS:      60_000,
-    AI_SKILLS_ROOT:          'rancher-dashboard',
-    SHIPPED_KEY:             'CLAUDE.dev.md',
-    aiSkillsDefaultRepo:     DEFAULT,
-    aiSkillsRepoOrRefuse:    () => PRIVATE,
-    aiSkillsSnapshot:        async() => said.snapshot || null,
-    saveAiSkillsSnapshot:    async(snapshot) => said.saved.push(snapshot.sha),
-    untar:                   (buf) => JSON.parse(buf.toString('utf8')),
-    seedKeyFor:              (p) => p.replace(/^rancher-dashboard\/(\.claude\/|seed\/)/, ''),
-    automationRepoParse:     () => ({ hasDir: false, defs: {} }),
+    secretFromStores:        secretFromStoresFn,
+    githubRaw:               githubRawFn,
+    aiSkillsStore,
+    aiSkillsFiles:           aiSkillsStore.aiSkillsFiles,
     devSettingsSkills,
     devSettingsRefresh:      async() => {},
     aiSkillsDefaultRefresh:  async() => {},
-    listSkills:              async(person) => Object.keys((await fns.aiSkillsFiles(false, person)).files).filter((k) => k.endsWith('SKILL.md')).map((k) => ({ name: k })),
+    listSkills:              async(person) => Object.keys((await aiSkillsStore.aiSkillsFiles(false, person)).files).filter((k) => k.endsWith('SKILL.md')).map((k) => ({ name: k })),
     seedVersion:             async() => 'v',
     defaultsPerson:          () => callerRequest.getStore()?.person || null,
     releaseRunnerRepo:       () => 'acme/dashboard',
@@ -277,9 +317,12 @@ function rig() {
     fs:                      { lstatSync: () => ({ isFile: () => true, size: 10 }), readFileSync: () => '[user]\n\temail = x@example.invalid\n' },
     console:                 { log() {}, error() {} },
   }, code, [
-    'routes', 'labStatus', 'releasesGet', 'releasesTests', 'releasesChecks', 'vpnStatus', 'labAnswers', 'aiSkillsFiles', 'releaseRunnerVersionAt', 'releaseRunnerMakeJob', 'releaseVerifyShipCheck',
+    'routes', 'labStatus', 'releasesGet', 'releasesTests', 'releasesChecks', 'releaseRunnerVersionAt', 'releaseRunnerMakeJob', 'releaseVerifyShipCheck',
     'personActing', 'githubOwner', 'credentialAsksNow: () => credentialAsks',
   ]);
+  fns.vpnStatus = sharedVpn.vpnStatus;
+  fns.labAnswers = sharedVpn.labAnswers;
+  fns.aiSkillsFiles = aiSkillsStore.aiSkillsFiles;
   /** A request by `owner`'s page: the dispatcher's person on it, the handler run under it. */
   const call = async(owner, p) => {
     const person = owner ? await people.byOwner(owner) : null;
@@ -389,7 +432,7 @@ test('the VPN status: the node\'s tunnel, and whether this person has keys; /vpn
   assert.equal(await r.people.run(RECORDS[0], () => r.labAnswers(RECORDS[1])), false);
   assert.deepEqual(r.said.knocked, []);
   assert.equal(await r.people.run(RECORDS[1], () => r.labAnswers(RECORDS[0])), true);
-  assert.deepEqual(r.said.knocked, ['lab.example:1']);
+  assert.deepEqual(r.said.knocked, ['lab.example:22']);
 });
 
 test('the skills: each owner\'s own token reads the repository; one that cannot gets Workbench\'s default, `built-in`, and a commit read once serves everyone who resolves it', async() => {
@@ -450,7 +493,7 @@ test('the skills when GitHub cannot be reached: each keeps their own copy, said;
   assert.equal((await r.aiSkillsFiles(true, e)).files['skills/my-pr-review/SKILL.md'], `${ PRIVATE }'s review`);
   const restarted = rig();
 
-  restarted.said.snapshot = { sha: r.heads[PRIVATE], files: { 'skills/x/SKILL.md': 'kept' }, automations: {} };
+  restarted.said.snapshot = { sha: r.heads[PRIVATE], files: { 'layout.mjs': 'kept', 'skills/x/SKILL.md': 'kept' }, automations: {} };
   restarted.said.outage = true;
   assert.equal((await restarted.aiSkillsFiles(false, e)).files['skills/x/SKILL.md'], 'kept');
 
@@ -512,7 +555,7 @@ test('server.mjs: the routes hand the request\'s person in; every read of a rele
   const start = slice('releaseRunnerStart');
   const pass = slice('releaseRunnerLook');
   const image = slice('releaseRunnerImageStart');
-  const vpnRequest = slice('vpnRequest');
+  const vpnRequest = sharedVpnSrc.slice(sharedVpnSrc.indexOf('async function vpnRequest('), sharedVpnSrc.indexOf('async function vpnLogin('));
   const sync = slice('syncAutomationsFromRepo');
 
   // P4.8: releaseRunnerShipped authors as lte-live's verified admin owner when set, else falls back to personOf(req).
@@ -527,6 +570,11 @@ test('server.mjs: the routes hand the request\'s person in; every read of a rele
   assert.ok(sync.indexOf('aiSkillsFiles(false, person)') > sync.indexOf('find(autoAdopted)'), 'read once the adopted person is known, as them');
   assert.match(sync, /fresh\.source === 'built-in'\) \{\n\s+return;/);
   for (const name of ['agentSeed', 'seedVersion', 'listSkills', 'readSkill']) {
-    assert.match(slice(name), /aiSkillsFiles\(false, person\)/, `${ name } reads as its person`);
+    const startIdx = aiSkillsSrc.indexOf(`async function ${ name }(`);
+
+    assert.ok(startIdx >= 0, `ai-skills-store.mjs has ${ name }`);
+    const body = aiSkillsSrc.slice(startIdx, aiSkillsSrc.indexOf('\n  }\n', startIdx) + 5);
+
+    assert.match(body, /aiSkillsFiles\(false, person\)/, `${ name } reads as its person`);
   }
 });
