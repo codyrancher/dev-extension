@@ -328,7 +328,9 @@ export function hooksBarPillView(state = {}, currentPage = null) {
 }
 
 /**
- * Compute the page failure StatusBar view model (`reviews/phase2-plan-design.md` §3.2).
+ * Compute the page failure StatusBar view model (`reviews/phase3-plan-design.md` §3, `design.md` §7.1).
+ * Primary face is **Edit** (`/hooks/<id>`) with **Edit with your agent** in the caret; keeps
+ * **Fix with your agent** as the primary face for `U-5` upgrade-broken hooks.
  * Returns `null` when the current page hook has no failure or dismissed runtime error.
  */
 export function hookFailureBarView(hook, status) {
@@ -344,10 +346,13 @@ export function hookFailureBarView(hook, status) {
     }
 
     return {
-      state:   'warn',
-      message: `Your ${ title } page hit an error.`,
-      quote:   String(status.runtimeError || status.error || ''),
-      options: [
+      state:     'warn',
+      faceId:    'edit',
+      faceLabel: 'Edit',
+      message:   `Your ${ title } page hit an error.`,
+      quote:     String(status.runtimeError || status.error || ''),
+      options:   [
+        { id: 'edit', label: 'Edit' },
         { id: 'edit-agent', label: 'Edit with your agent' },
         { id: 'dismiss', label: 'Dismiss' },
       ],
@@ -358,17 +363,40 @@ export function hookFailureBarView(hook, status) {
     return null;
   }
 
+  // Upgrade-broken unstable module (U-5): primary face stays "Fix with your agent".
+  if (status.reason === 'unstable-removed') {
+    const ver = status.workbenchVersion ? ` ${ status.workbenchVersion }` : '';
+
+    return {
+      state:     'error',
+      faceId:    'edit-agent',
+      faceLabel: 'Fix with your agent',
+      message:   replaces
+        ? `Your ${ title } page stopped working with Workbench${ ver }. It used a module that release removed, so the original is showing.`
+        : `Your ${ title } page stopped working with Workbench${ ver }. It used a module that release removed, so there is nothing to show here.`,
+      quote:     String(status.error || ''),
+      options:   [
+        { id: 'edit-agent', label: 'Fix with your agent' },
+        { id: 'edit', label: 'Edit' },
+        { id: 'disable', label: 'Turn it off' },
+      ],
+    };
+  }
+
   // Needs a newer hook API (U-4)
   if (status.apiVersionMismatch) {
     const req = Number(status.requiredApiVersion || 2);
 
     return {
-      state:   'error',
-      message: replaces
+      state:     'error',
+      faceId:    'edit',
+      faceLabel: 'Edit',
+      message:   replaces
         ? `Your ${ title } page needs hook API ${ req }, and this Workbench has 1, so the original is showing.`
         : `Your ${ title } page needs hook API ${ req }, and this Workbench has 1, so there is nothing to show here.`,
-      quote:   '',
-      options: [
+      quote:     '',
+      options:   [
+        { id: 'edit', label: 'Edit' },
         { id: 'edit-agent', label: 'Edit with your agent' },
         { id: 'disable', label: 'Turn it off' },
       ],
@@ -380,6 +408,7 @@ export function hookFailureBarView(hook, status) {
     const n = Number(status.version || hook.version || 1);
     const m = Number(status.showingVersion);
     const options = [
+      { id: 'edit', label: 'Edit' },
       { id: 'edit-agent', label: 'Edit with your agent' },
       { id: 'restore', label: `Make version ${ m } current`, version: m },
     ];
@@ -390,21 +419,26 @@ export function hookFailureBarView(hook, status) {
     options.push({ id: 'disable', label: 'Turn it off' });
 
     return {
-      state:   'error',
-      message: `Your ${ title } page failed at version ${ n }, so version ${ m } is showing.`,
-      quote:   String(status.error || ''),
+      state:     'error',
+      faceId:    'edit',
+      faceLabel: 'Edit',
+      message:   `Your ${ title } page failed at version ${ n }, so version ${ m } is showing.`,
+      quote:     String(status.error || ''),
       options,
     };
   }
 
   // No version works
   return {
-    state:   'error',
-    message: replaces
+    state:     'error',
+    faceId:    'edit',
+    faceLabel: 'Edit',
+    message:   replaces
       ? `Your ${ title } page failed, so the original is showing.`
       : `Your ${ title } page failed, so there is nothing to show here.`,
-    quote:   String(status.error || ''),
-    options: [
+    quote:     String(status.error || ''),
+    options:   [
+      { id: 'edit', label: 'Edit' },
       { id: 'edit-agent', label: 'Edit with your agent' },
       { id: 'disable', label: 'Turn it off' },
     ],
@@ -423,4 +457,280 @@ export function hookUpdateToastMessage(hook) {
   }
 
   return `${ hookDisplayTitle(hook) } was updated to version ${ version }.`;
+}
+
+/** Format `savedBy` metadata (`editor | agent | cli | restore`) for `HookVersionsModal` (`design.md` §3.5). */
+export function formatHookSavedBy(savedBy) {
+  return savedBy === 'agent' ? 'Your agent' : 'You';
+}
+
+/**
+ * Kind-specific delete confirmation copy (`reviews/phase3-plan-design.md` §1, `design.md` §3.6).
+ * Returns `{ title, message, confirmLabel }` for `UiDialog` (`danger`, zero Cancel button per N4).
+ */
+export function hookDeleteCopy(hook, { dependents = [], inBar = false } = {}) {
+  if (!hook) {
+    return { title: 'Delete hook?', message: 'Deletes it and its versions.', confirmLabel: 'Delete' };
+  }
+  const title = hookDisplayTitle(hook);
+
+  if (hook.kind === 'nav') {
+    return {
+      title:        'Delete your bar and menu changes?',
+      message:      'The bar and the menu go back to how Workbench ships them, in all your tabs.',
+      confirmLabel: 'Delete',
+    };
+  }
+  if (hook.kind === 'module') {
+    const deps = Array.isArray(dependents) ? dependents.filter(Boolean) : [];
+
+    if (deps.length === 1) {
+      return {
+        title:        `Delete ${ hook.id }?`,
+        message:      `${ deps[0] } uses it, and fails until you change it.`,
+        confirmLabel: 'Delete anyway',
+      };
+    }
+    if (deps.length > 1) {
+      return {
+        title:        `Delete ${ hook.id }?`,
+        message:      `${ deps.join(', ') } use it, and fail until you change them.`,
+        confirmLabel: 'Delete anyway',
+      };
+    }
+
+    return {
+      title:        `Delete ${ hook.id }?`,
+      message:      'Deletes it and its versions.',
+      confirmLabel: 'Delete',
+    };
+  }
+  if (hook.replaces) {
+    return {
+      title:        `Delete your ${ title } page?`,
+      message:      `Deletes it and its versions. Workbench's original ${ title } shows in all your tabs from now on.`,
+      confirmLabel: 'Delete',
+    };
+  }
+  const pathText = hook.path ? `/${ hook.path }` : '/';
+
+  return {
+    title:        `Delete your ${ title } page?`,
+    message:      inBar
+      ? `Deletes it, its versions and its entry in your bar. ${ pathText } shows nothing from now on.`
+      : `Deletes it and its versions. ${ pathText } shows nothing from now on.`,
+    confirmLabel: 'Delete',
+  };
+}
+
+/**
+ * Compute a simple line-by-line unified diff text between `currentSource` and `selectedSource`
+ * for `HookVersionsModal` (`design.md` §3.5).
+ */
+export function hookVersionDiffText(currentSource, selectedSource) {
+  const cur = String(currentSource ?? '').split('\n');
+  const sel = String(selectedSource ?? '').split('\n');
+
+  if (cur.join('\n') === sel.join('\n')) {
+    return 'No differences from the current version.';
+  }
+  const out = [];
+  const max = Math.max(cur.length, sel.length);
+
+  for (let i = 0; i < max; i++) {
+    const a = cur[i];
+    const b = sel[i];
+
+    if (a === b) {
+      out.push(`  ${ a }`);
+    } else {
+      if (a !== undefined) {
+        out.push(`- ${ a }`);
+      }
+      if (b !== undefined) {
+        out.push(`+ ${ b }`);
+      }
+    }
+  }
+
+  return out.join('\n');
+}
+
+/**
+ * Generate a `W-10` starter template for a new hook.
+ * - Page replacing a stock page defaults to `"parts"` (imports only `vue` and `@workbench/hooks`, NOT unstable).
+ * - Page copying a stock page (`"stock-copy"`) includes `@workbench/hooks/unstable/<path>` (marked Unstable).
+ * - New page imports only `vue` and `@workbench/hooks`.
+ * - Shared code (`module`) exports a helper function.
+ */
+export function hookStarterTemplate({
+  kind = 'page',
+  id = 'custom-page',
+  title = 'Custom Page',
+  path = 'custom-page',
+  replaces = false,
+  startFrom = 'parts',
+  stockSource = '',
+} = {}) {
+  if (kind === 'nav') {
+    return [
+      'kind: nav',
+      'apiVersion: 1',
+      'bar:',
+      '  - id: my-work',
+      '  - id: workspaces',
+      '  - id: tools',
+      '  - id: automations',
+      '  - id: notes',
+      '  - id: settings',
+      'menu:',
+      '  - id: home',
+      '  - id: hooks',
+      '  - id: live',
+      '  - id: back-to-rancher',
+      '',
+    ].join('\n');
+  }
+  if (kind === 'module') {
+    return [
+      `// Shared code imported by your other hooks as ./${ id }.`,
+      'export function formatLabel(text) {',
+      '  return String(text || \'\').trim();',
+      '}',
+      '',
+    ].join('\n');
+  }
+  if (replaces && startFrom === 'stock-copy') {
+    if (stockSource && stockSource.trim()) {
+      return stockSource;
+    }
+    const cleanPath = String(path || id).replace(/^\/+|\/+$/g, '');
+
+    return [
+      '<template>',
+      '  <section>',
+      `    <h1>${ title }</h1>`,
+      '    <component :is="StockPage" />',
+      '  </section>',
+      '</template>',
+      '',
+      '<script>',
+      `import StockPage from '@workbench/hooks/unstable/pages/${ cleanPath }';`,
+      '',
+      'export default {',
+      `  name: '${ id }',`,
+      '  components: { StockPage },',
+      '};',
+      '</script>',
+      '',
+    ].join('\n');
+  }
+
+  return [
+    '<template>',
+    '  <section>',
+    `    <h1>${ title }</h1>`,
+    '    <p>Built from Workbench\'s parts.</p>',
+    '  </section>',
+    '</template>',
+    '',
+    '<script>',
+    'import api from \'@workbench/hooks\';',
+    '',
+    'export default {',
+    `  name: '${ id }',`,
+    '  data() {',
+    '    return { apiVersion: api.version };',
+    '  },',
+    '};',
+    '</script>',
+    '',
+  ].join('\n');
+}
+
+/**
+ * Synthesize `U-5` upgrade-broken `"Needs you"` Inbox notices (`reviews/phase3-plan-design.md` §3, `design.md` §7.6).
+ * - 1–2 hooks: one item per hook naming the hook and version, face "Fix with your agent", caret "Open the hook" / "Dismiss".
+ * - >= 3 hooks: one grouped item `"<n> of your hooks stopped working with Workbench <ver>. The originals are showing."`,
+ *   face "Open Hooks", caret "Dismiss".
+ * - Dismissed `(hookId, version)` keys are filtered out; recovery / disable / delete clears them naturally.
+ */
+export function hookUpgradeInboxItems(state = {}, currentVersion = '', dismissedKeys = new Set()) {
+  const hooks = Array.isArray(state?.hooks) ? state.hooks : [];
+  const statuses = state?.statuses && typeof state.statuses === 'object' ? state.statuses : {};
+  const dismissed = dismissedKeys instanceof Set ? dismissedKeys : new Set(Array.isArray(dismissedKeys) ? dismissedKeys : []);
+  const broken = [];
+
+  for (const hook of hooks) {
+    if (!hook || hook.enabled === false) {
+      continue;
+    }
+    const st = statuses[hook.id];
+
+    if (!st || st.state !== 'failed' || st.reason !== 'unstable-removed') {
+      continue;
+    }
+    const ver = String(st.workbenchVersion || currentVersion || '').trim();
+    const dismissKey = `${ hook.id }@${ ver }`;
+
+    if (dismissed.has(dismissKey)) {
+      continue;
+    }
+    broken.push({ hook, status: st, version: ver, dismissKey });
+  }
+
+  if (broken.length === 0) {
+    return [];
+  }
+
+  if (broken.length >= 3) {
+    const ver = broken[0].version || String(currentVersion || '');
+    const groupKey = `hooks-upgrade-group@${ ver }`;
+
+    if (dismissed.has(groupKey)) {
+      return [];
+    }
+
+    return [{
+      id:           `hooks-upgrade-${ ver || 'current' }`,
+      group:        'needs',
+      hookUpgrade:  true,
+      grouped:      true,
+      dismissKey:   groupKey,
+      dismissKeys:  broken.map((b) => b.dismissKey),
+      title:        `${ broken.length } of your hooks stopped working with Workbench ${ ver }. The originals are showing.`,
+      dismissible:  true,
+      action:       { id: 'open-hooks', label: 'Open Hooks' },
+      menu:         [{ id: 'dismiss', label: 'Dismiss' }],
+    }];
+  }
+
+  return broken.map(({ hook, version, dismissKey }) => {
+    const ver = version || String(currentVersion || '');
+    let title;
+
+    if (hook.kind === 'nav') {
+      title = `Your bar and menu stopped working with Workbench ${ ver }. It used a module that release removed, so the original is showing.`;
+    } else if (hook.kind === 'module') {
+      title = `Your shared code ${ hook.id } stopped working with Workbench ${ ver }. It used a module that release removed, so the original is showing.`;
+    } else {
+      title = `Your ${ hookDisplayTitle(hook) } page stopped working with Workbench ${ ver }. It used a module that release removed, so the original is showing.`;
+    }
+
+    return {
+      id:          `hook-upgrade-${ hook.id }`,
+      group:       'needs',
+      hookUpgrade: true,
+      grouped:     false,
+      hookId:      hook.id,
+      dismissKey,
+      title,
+      dismissible: true,
+      action:      { id: 'fix-agent', label: 'Fix with your agent' },
+      menu:        [
+        { id: 'open-hook', label: 'Open the hook' },
+        { id: 'dismiss', label: 'Dismiss', divider: true },
+      ],
+    };
+  });
 }

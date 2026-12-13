@@ -58,9 +58,10 @@ export const HOME_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ HOME_PAGE }`;
 export const SETUP_PAGE = 'setup';
 export const SETUP_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ SETUP_PAGE }`;
 // ── end onboarding ──
-// ── live hooks: /hooks summary page (Phase 2) & catch-all child route (components/HookPageHost.vue) ──
+// ── live hooks: /hooks manager, lazy /hooks/:id editor, & catch-all child route (components/HookPageHost.vue) ──
 export const HOOKS_PAGE = 'hooks';
 export const HOOKS_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ HOOKS_PAGE }`;
+export const HOOK_EDIT_ROUTE = `${ DEV_PRODUCT }-c-cluster-hook-edit`;
 export const HOOK_CATCHALL_ROUTE = `${ DEV_PRODUCT }-c-cluster-hook-page`;
 
 /**

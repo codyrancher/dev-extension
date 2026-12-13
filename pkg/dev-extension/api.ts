@@ -4997,3 +4997,10 @@ export async function setClusterHooksEnabled(enabled: boolean): Promise<Json> {
     body:   JSON.stringify({ hooksEnabled: enabled }),
   });
 }
+
+/** Fetch Workbench's stock source for a page path when creating an unstable copy (`W-10`, GET /hooks/stock/:path). */
+export async function getHookStockSource(routePath: string): Promise<Json> {
+  const clean = String(routePath || '').replace(/^\/+|\/+$/g, '');
+
+  return devFetch(`${ DEV_API }/hooks/stock/${ encodeURIComponent(clean) }`, { timeoutMs: 10_000 });
+}

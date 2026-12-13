@@ -1,15 +1,14 @@
 <script>
-// Workbench menu "Hooks" section (H0-H9, reviews/phase2-plan-design.md §2).
-// Admin-only in Phase 2. Edit this page (H2) and failing hook rows (H4) open the private
-// Your hooks workspace (h-hooks-*) until Phase 3 ships /hooks/<id>.
+// Workbench menu "Hooks" section (H0-H9, `reviews/phase3-plan-design.md` §3).
+// Admin-only in Phase 3. Edit this page (H2) and failing hook rows (H4) navigate directly to `/hooks/<id>`.
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, HOOKS_ROUTE,
+  DEV_PRODUCT, BLANK_CLUSTER, HOOKS_ROUTE, HOOK_EDIT_ROUTE,
 } from '../config/constants';
 import {
   hooksState,
   toggleHooksInTab,
   turnHooksOnForEveryone,
-  openHooksWorkspaceFor,
+  markHookFailuresSeen,
   setOriginalPageShown,
 } from '../hooks/loader';
 import { hooksMenuView } from '../hooks/ui-state.mjs';
@@ -79,9 +78,18 @@ export default {
       }
     },
 
-    async openForHook(hookId) {
+    openForHook(hookId) {
       this.$emit('close');
-      await openHooksWorkspaceFor(hookId).catch(() => undefined);
+      if (hookId) {
+        markHookFailuresSeen(hookId);
+        this.$router?.push?.({
+          name:   HOOK_EDIT_ROUTE,
+          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id: hookId },
+        });
+
+        return;
+      }
+      this.$router?.push?.(this.hooksTo);
     },
 
     showOriginal() {
@@ -211,6 +219,7 @@ export default {
         v-for="row in view.failing"
         :key="row.id"
         :pulse="row.pulse"
+        icon-tone="error"
         :data-testid="`dev-menu-hooks-failing-${ row.id }`"
         @click="openForHook(row.id)"
       >

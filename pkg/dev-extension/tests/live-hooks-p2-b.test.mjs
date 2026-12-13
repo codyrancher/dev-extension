@@ -348,18 +348,19 @@ test('LH2.6: HooksMenu H0-H9, bar UiBarPill precedence, HookFailureBar, and UiTo
   assert.equal(hooksBarPillView({ hooks: [pageHook], tabState: 'on', clusterEnabled: true }, { hook: pageHook, showingOriginal: true, replaces: true })?.label, 'Original page');
   assert.equal(hooksBarPillView({ hooks: [pageHook], tabState: 'on', clusterEnabled: true }, { hook: pageHook, showingOriginal: false, replaces: true })?.label, 'Custom page');
 
-  // HookFailureBar
+  // HookFailureBar (Phase 3 promotes "Edit" to primary face with "Edit with your agent" in caret)
   const fbOlder = hookFailureBarView(pageHook, { state: 'failed', version: 4, showingVersion: 3, error: 'Line 12: bad' });
 
   assert.equal(fbOlder.message, 'Your My Work page failed at version 4, so version 3 is showing.');
-  assert.equal(fbOlder.options[0].label, 'Edit with your agent');
-  assert.equal(fbOlder.options[1].label, 'Make version 3 current');
+  assert.equal(fbOlder.options[0].label, 'Edit');
+  assert.equal(fbOlder.options[1].label, 'Edit with your agent');
+  assert.equal(fbOlder.options[2].label, 'Make version 3 current');
 
   const fbRuntime = hookFailureBarView(pageHook, { state: 'runtime-error', version: 4, runtimeError: 'TypeError' });
 
   assert.equal(fbRuntime.state, 'warn');
   assert.equal(fbRuntime.message, 'Your My Work page hit an error.');
-  assert.equal(fbRuntime.options[1].label, 'Dismiss');
+  assert.equal(fbRuntime.options[2].label, 'Dismiss');
 
   // Update toast
   assert.equal(hookUpdateToastMessage({ kind: 'page', title: 'My Work', version: 6 }), 'My Work was updated to version 6.');
@@ -404,9 +405,9 @@ test('N=65 Blocker 2 & 3: UiSplitButton default slots, UiListRow #title/#meta, n
     assert.doesNotMatch(src, /<UiSplitButton[^>]*@run=/, `${ name } must use @pick, not @run on UiSplitButton`);
   }
 
-  assert.match(hooksPageSrc, /<UiSplitButton[\s\S]*?@pick="onPageAction"[\s\S]*?>\s*Open your hooks workspace\s*<\/UiSplitButton>/);
-  assert.match(hooksPageSrc, /<UiSplitButton[\s\S]*?@pick="\(id\) => onRowAction\(hook, id\)"[\s\S]*?>\s*Edit with your agent\s*<\/UiSplitButton>/);
-  assert.match(failureBarSrc, /<UiSplitButton[\s\S]*?@pick="onPick"[\s\S]*?>\s*Edit with your agent\s*<\/UiSplitButton>/);
+  assert.match(hooksPageSrc, /<UiSplitButton[\s\S]*?@pick="onPageAction"[\s\S]*?>\s*New hook\s*<\/UiSplitButton>/);
+  assert.match(hooksPageSrc, /<UiSplitButton[\s\S]*?@pick="\(id\) => onRowAction\(hook, id\)"[\s\S]*?>\s*Edit\s*<\/UiSplitButton>/);
+  assert.match(failureBarSrc, /<UiSplitButton[\s\S]*?@pick="onPick"[\s\S]*?>\s*\{\{ view\.faceLabel \|\| 'Edit' \}\}\s*<\/UiSplitButton>/);
 
   // UiListRow in HooksPage uses named #title, #meta, and #actions slots (no dropped default slot).
   const listRowBlock = hooksPageSrc.slice(hooksPageSrc.indexOf('<UiListRow'), hooksPageSrc.indexOf('</UiListRow>'));

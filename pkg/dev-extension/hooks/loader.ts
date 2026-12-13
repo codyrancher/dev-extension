@@ -9,12 +9,14 @@ import { reactive } from 'vue';
 import {
   listMyHooks,
   getMyHook,
+  putMyHook,
   reportMyHookStatus,
   setMyHookEnabled,
   restoreMyHookVersion,
   openMyHooksWorkspace,
   setClusterHooksEnabled,
   deleteMyHook,
+  OUR_VERSION,
 } from '../api';
 import { watch as watchApi } from '../events';
 import { settingsSource } from '../settings-source';
@@ -46,6 +48,9 @@ export interface HookRuntimeStatus {
   runtimeError?:       string;
   apiVersionMismatch?: boolean;
   requiredApiVersion?: number;
+  reason?:             string;
+  missingModule?:      string;
+  workbenchVersion?:   string;
   dismissed?:          boolean;
   seenFailure?:        boolean;
 }
@@ -291,18 +296,24 @@ export function normalizeHooksList(raw: unknown): HookRecord[] {
       const rawUnstable = pick('unstable');
       const rawApiVersion = pick('apiVersion');
       const rawSource = pick('source');
+      const rawOriginallyNew = pick('originallyNew');
+      const rawSavedBy = pick('savedBy');
+      const rawFormat = pick('format');
 
       return {
-        id:         String(item.id),
+        id:            String(item.id),
         kind,
-        title:      typeof rawTitle === 'string' && rawTitle ? rawTitle : String(item.id),
+        title:         typeof rawTitle === 'string' && rawTitle ? rawTitle : String(item.id),
         path,
-        version:    Number(rawVersion || 1),
-        enabled:    rawEnabled !== false,
-        unstable:   Boolean(rawUnstable),
-        apiVersion: rawApiVersion !== undefined ? Number(rawApiVersion) : 1,
-        source:     typeof rawSource === 'string' ? rawSource : String(rawSource || ''),
-        replaces:   kind === 'page' ? isReplacingStockPath(path) : false,
+        version:       Number(rawVersion || 1),
+        enabled:       rawEnabled !== false,
+        unstable:      Boolean(rawUnstable),
+        apiVersion:    rawApiVersion !== undefined ? Number(rawApiVersion) : 1,
+        source:        typeof rawSource === 'string' ? rawSource : String(rawSource || ''),
+        replaces:      kind === 'page' ? isReplacingStockPath(path) : false,
+        originallyNew: Boolean(rawOriginallyNew),
+        savedBy:       typeof rawSavedBy === 'string' ? rawSavedBy : '',
+        format:        typeof rawFormat === 'string' ? rawFormat : '',
       };
     });
 }
@@ -453,7 +464,7 @@ export async function applyHooksSnapshot(
         h.unstable = res.unstable;
         hooksState.statuses[h.id] = { state: 'ok', version: Number(h.version || 1) };
       } catch (err) {
-        const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number };
+        const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number; reason?: string; missingModule?: string };
 
         hooksState.statuses[h.id] = {
           state:              'failed',
@@ -461,6 +472,9 @@ export async function applyHooksSnapshot(
           error:              e.message || String(err),
           apiVersionMismatch: Boolean(e.apiVersionMismatch),
           requiredApiVersion: e.requiredApiVersion,
+          reason:             e.reason || '',
+          missingModule:      e.missingModule || '',
+          workbenchVersion:   OUR_VERSION,
           seenFailure:        false,
         };
       }
@@ -483,7 +497,7 @@ export async function applyHooksSnapshot(
         }
         appliedVersions.set(navHook.id, Number(navHook.version || 1));
       } catch (err) {
-        const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number };
+        const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number; reason?: string; missingModule?: string };
 
         registerNavHook(null);
         hooksState.statuses[navHook.id] = {
@@ -492,6 +506,9 @@ export async function applyHooksSnapshot(
           error:              e.message || String(err),
           apiVersionMismatch: Boolean(e.apiVersionMismatch),
           requiredApiVersion: e.requiredApiVersion,
+          reason:             e.reason || '',
+          missingModule:      e.missingModule || '',
+          workbenchVersion:   OUR_VERSION,
           seenFailure:        false,
         };
         reportMyHookStatus(navHook.id, { state: 'failed', version: navHook.version, error: e.message }).catch(() => undefined);
@@ -543,7 +560,7 @@ export async function applyHooksSnapshot(
         }
         appliedVersions.set(h.id, Number(h.version || 1));
       } catch (err) {
-        const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number };
+        const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number; reason?: string; missingModule?: string };
 
         runtime.removeHookStyle(h.id);
         hooksState.statuses[h.id] = {
@@ -552,6 +569,9 @@ export async function applyHooksSnapshot(
           error:              e.message || String(err),
           apiVersionMismatch: Boolean(e.apiVersionMismatch),
           requiredApiVersion: e.requiredApiVersion,
+          reason:             e.reason || '',
+          missingModule:      e.missingModule || '',
+          workbenchVersion:   OUR_VERSION,
           seenFailure:        false,
         };
         reportMyHookStatus(h.id, { state: 'failed', version: h.version, error: e.message }).catch(() => undefined);
@@ -629,6 +649,15 @@ export async function toggleSingleHook(id: string, enabled: boolean): Promise<vo
 export async function restoreSingleHookVersion(id: string, version: number): Promise<void> {
   await restoreMyHookVersion(id, version);
   await refreshMyHooks(true);
+}
+
+/** Save a hook (`PUT /me/hooks/:id`) and refresh live state. */
+export async function saveSingleHook(id: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const res = await putMyHook(id, payload);
+
+  await refreshMyHooks(true);
+
+  return (res && typeof res === 'object' ? res : {}) as Record<string, unknown>;
 }
 
 /** Delete one hook and refresh. */

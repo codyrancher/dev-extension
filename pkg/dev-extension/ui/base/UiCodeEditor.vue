@@ -221,7 +221,7 @@ export default {
         :class="{ 'ui-code-editor__ln--error': errorLines.has(n) }"
         :data-line="n"
         :data-error="errorLines.has(n) ? 'true' : undefined"
-        :title="errorLines.get(n) || undefined"
+        v-clean-tooltip="errorLines.get(n) || undefined"
       >
         {{ n }}
       </div>

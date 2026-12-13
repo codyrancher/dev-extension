@@ -5,6 +5,7 @@
  * Never statically imported by the main bundle so zero-hook and `?dev-hooks=off` tabs pay zero bytes.
  */
 import { compile as compileTemplate } from '@vue/compiler-dom';
+import { isNavYaml, createNavYamlTransform } from './nav-yaml.mjs';
 import type { WorkbenchHookApi } from './surface';
 
 /** Major hook API version supported by this runtime (`U-4`). */
@@ -22,16 +23,19 @@ export interface HookRuntimeProbe {
 }
 
 export interface HookRecord {
-  id:          string;
-  kind:        'nav' | 'page' | 'module';
-  title?:      string;
-  path?:       string;
-  version?:    number;
-  enabled?:    boolean;
-  unstable?:   boolean;
-  apiVersion?: number;
-  source:      string;
-  replaces?:   boolean;
+  id:             string;
+  kind:           'nav' | 'page' | 'module';
+  title?:         string;
+  path?:          string;
+  version?:       number;
+  enabled?:       boolean;
+  unstable?:      boolean;
+  apiVersion?:    number;
+  source:         string;
+  replaces?:      boolean;
+  originallyNew?: boolean;
+  savedBy?:       string;
+  format?:        string;
 }
 
 export interface HookCompileContext {
@@ -277,11 +281,22 @@ function evaluateScriptBody(
 
       state.unstable = true;
       ctx.onUnstable?.(subpath);
-      if (typeof ctx.unstableResolve === 'function') {
-        return ctx.unstableResolve(subpath);
-      }
+      try {
+        if (typeof ctx.unstableResolve === 'function') {
+          return ctx.unstableResolve(subpath);
+        }
 
-      return ctx.api.unstable.require(subpath);
+        return ctx.api.unstable.require(subpath);
+      } catch (err) {
+        const e = (err instanceof Error ? err : new Error(String(err))) as Error & {
+          reason?: string;
+          missingModule?: string;
+        };
+
+        e.reason = 'unstable-removed';
+        e.missingModule = subpath;
+        throw e;
+      }
     }
     if (ALLOWED_LOCAL_IMPORT_RE.test(s)) {
       const modId = s.slice(2).replace(/\.js$/i, '');
@@ -331,12 +346,18 @@ export function evaluateHookModule(
   return { exports: exportsObj, unstable: state.unstable };
 }
 
-/** Evaluate a code-form `nav` hook into `{ bar?, menu? }` transforms (`N-1`–`N-6`). */
+/** Evaluate a YAML list-form or code-form `nav` hook into `{ bar?, menu? }` transforms (`N-1`–`N-7`). */
 export function evaluateNavHook(
   hook: HookRecord,
   ctx: HookCompileContext,
 ): { transform: { bar?: Function; menu?: Function }; unstable: boolean } {
   assertHookApiVersion(hook);
+  if (isNavYaml(hook.source)) {
+    return {
+      transform: createNavYamlTransform(hook.source),
+      unstable:  false,
+    };
+  }
   const state = { unstable: Boolean(hook.unstable) };
   const exportsObj = evaluateScriptBody(hook.source, ctx, new Set([hook.id]), state);
   const def = (exportsObj.default && typeof exportsObj.default === 'object' ? exportsObj.default : exportsObj) as Record<string, unknown>;

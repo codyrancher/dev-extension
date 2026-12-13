@@ -17,7 +17,33 @@ import {
   inboxState, dismissInboxItem, restoreInboxItem, runInboxAction,
 } from '../inbox';
 import { inboxRelative, INBOX_GROUPS, INBOX_GROUP_LABEL } from '../inbox-items.mjs';
-import { listMembers } from '../api';
+import { listMembers, OUR_VERSION } from '../api';
+import { DEV_PRODUCT, BLANK_CLUSTER, HOOKS_ROUTE, HOOK_EDIT_ROUTE } from '../config/constants';
+import { hooksState, openHooksWorkspaceFor } from '../hooks/loader';
+import { hookUpgradeInboxItems } from '../hooks/ui-state.mjs';
+
+const HOOK_UPGRADE_DISMISSED_KEY = 'dev.hooks.upgradeDismissed';
+
+function readDismissedHookUpgrades() {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage?.getItem(HOOK_UPGRADE_DISMISSED_KEY) : '';
+    const parsed = raw ? JSON.parse(raw) : [];
+
+    return Array.isArray(parsed) ? parsed.filter((s) => typeof s === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeDismissedHookUpgrades(list) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(HOOK_UPGRADE_DISMISSED_KEY, JSON.stringify([...new Set(list)]));
+    }
+  } catch {
+    // Ignore storage quota / privacy-mode errors.
+  }
+}
 
 function stockBellText(member, stock) {
   const name = member.displayName || member.login || member.userId || 'Someone';
@@ -66,7 +92,9 @@ export default {
   data() {
     return {
       inbox: inboxState, showDismissed: false, busy: '', done: {}, errors: {}, now: Date.now(), timer: null, expanded: {}, severity: SEVERITY, updates,
-      stockMemberItems: [],
+      stockMemberItems:      [],
+      hooksState,
+      dismissedHookUpgrades: readDismissedHookUpgrades(),
     };
   },
 
@@ -75,10 +103,19 @@ export default {
       return this.inbox.view;
     },
 
+    hookUpgradeItems() {
+      void this.hooksState.versionBump;
+
+      return hookUpgradeInboxItems(this.hooksState, OUR_VERSION, new Set(this.dismissedHookUpgrades));
+    },
+
     shownItems() {
       const base = this.view.shown || [];
       const ids = new Set(base.map((i) => i.id));
-      const extra = this.stockMemberItems.filter((i) => !ids.has(i.id));
+      const extra = [
+        ...this.stockMemberItems.filter((i) => !ids.has(i.id)),
+        ...this.hookUpgradeItems.filter((i) => !ids.has(i.id)),
+      ];
 
       if (!extra.length) {
         return base;
@@ -245,6 +282,39 @@ export default {
       }
     },
 
+    async pickHookUpgrade(item, id) {
+      if (id === 'dismiss') {
+        const keys = item.grouped && Array.isArray(item.dismissKeys)
+          ? [item.dismissKey, ...item.dismissKeys]
+          : [item.dismissKey];
+
+        this.dismissedHookUpgrades = [...new Set([...this.dismissedHookUpgrades, ...keys.filter(Boolean)])];
+        writeDismissedHookUpgrades(this.dismissedHookUpgrades);
+
+        return;
+      }
+      this.$emit('close');
+      if (id === 'fix-agent') {
+        await openHooksWorkspaceFor(item.hookId || '').catch(() => undefined);
+
+        return;
+      }
+      if (id === 'open-hook' && item.hookId) {
+        this.$router?.push?.({
+          name:   HOOK_EDIT_ROUTE,
+          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id: item.hookId },
+        }).catch?.(() => {});
+
+        return;
+      }
+      if (id === 'open-hooks') {
+        this.$router?.push?.({
+          name:   HOOKS_ROUTE,
+          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
+        }).catch?.(() => {});
+      }
+    },
+
     restore(item) {
       restoreInboxItem(item);
     },
@@ -357,6 +427,26 @@ export default {
           >
             {{ errors[item.id] }}
           </UiText>
+        </UiNoticeRow>
+        <UiNoticeRow
+          v-else-if="item.hookUpgrade"
+          :icon="severity[item.group].icon"
+          :tone="severity[item.group].tone"
+          :label="severity[item.group].label"
+          :message="item.title"
+          wrap
+          :data-inbox-item="item.id"
+          :data-testid="`dev-inbox-item-${ item.id }`"
+        >
+          <SetupAction
+            v-if="item.action"
+            :face="item.action"
+            :menu="item.menu || []"
+            variant="primary"
+            about="Broken hook"
+            :testid="`dev-inbox-action-${ item.id }`"
+            @pick="(id) => pickHookUpgrade(item, id)"
+          />
         </UiNoticeRow>
         <UiNoticeRow
           v-else

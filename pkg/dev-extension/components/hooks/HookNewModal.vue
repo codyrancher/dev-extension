@@ -1,0 +1,488 @@
+<script>
+// New hook modal (`reviews/phase3-plan-design.md` §1, `design.md` §3.4, `W-10`).
+// Phase 3 supports `page` (replace stock or add new) and `module` (shared code); Phase 5 "A tool" is omitted.
+// Zero Cancel button (`N4`): header × and Escape close; footer holds one UiSplitButton.
+import { getHookStockSource } from '../../api';
+import { STOCK_ROUTES } from '../../hooks/api-adapter';
+import {
+  hooksState,
+  saveSingleHook,
+  openHooksWorkspaceFor,
+  isReplacingStockPath,
+} from '../../hooks/loader';
+import { isProtectedHookPath, normalizeHookPath } from '../../hooks/page-lookup.mjs';
+import { isNavYaml, parseNavYaml, serializeNavYaml } from '../../hooks/nav-yaml.mjs';
+import { hookStarterTemplate } from '../../hooks/ui-state.mjs';
+import {
+  Stack, UiCheckbox, UiCombobox, UiField, UiInput, UiModal, UiRadioGroup, UiResultLine,
+  UiSplitButton, UiText, UiTextarea,
+} from '../../ui';
+
+const PATH_RE = /^[a-z0-9:_-]+(?:\/[a-z0-9:_-]+)*$/;
+const ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+function titleFromPath(p) {
+  const seg = String(p || '').split('/').filter(Boolean).pop() || 'Custom Page';
+
+  return seg
+    .replace(/^:/, '')
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
+
+function idFromPath(p) {
+  return String(p || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 63) || 'custom-page';
+}
+
+export default {
+  name: 'HookNewModal',
+
+  components: {
+    Stack, UiCheckbox, UiCombobox, UiField, UiInput, UiModal, UiRadioGroup, UiResultLine,
+    UiSplitButton, UiText, UiTextarea,
+  },
+
+  props: {
+    /** Optional initial kind (`page` | `module`). */
+    initialKind: {
+      type:    String,
+      default: 'page',
+    },
+
+    /** Optional initial page path (e.g. `my-work` from empty-state starter tile). */
+    initialPath: {
+      type:    String,
+      default: '',
+    },
+  },
+
+  emits: ['close', 'created'],
+
+  data() {
+    const startPath = normalizeHookPath(this.initialPath);
+
+    return {
+      hooksState,
+      kind:           this.initialKind === 'module' ? 'module' : 'page',
+      address:        startPath,
+      startFrom:      'parts',
+      addToBar:       true,
+      barLabel:       startPath ? titleFromPath(startPath) : '',
+      barLabelEdited: false,
+      moduleName:     '',
+      request:        '',
+      busy:           false,
+      submitError:    '',
+    };
+  },
+
+  computed: {
+    kindOptions() {
+      return [
+        { value: 'page', label: 'A page' },
+        { value: 'module', label: 'Shared code for your other hooks' },
+      ];
+    },
+
+    stockPageOptions() {
+      return Object.values(STOCK_ROUTES)
+        .filter((r) => !isProtectedHookPath(r.path))
+        .map((r) => ({
+          value:  normalizeHookPath(r.path),
+          label:  r.title,
+          detail: `/${ normalizeHookPath(r.path) }`,
+        }));
+    },
+
+    normalizedAddress() {
+      return normalizeHookPath(this.address);
+    },
+
+    matchedStockPage() {
+      if (!this.normalizedAddress) {
+        return null;
+      }
+
+      return this.stockPageOptions.find((o) => o.value === this.normalizedAddress) || null;
+    },
+
+    isReplacing() {
+      return Boolean(this.normalizedAddress && (this.matchedStockPage || isReplacingStockPath(this.normalizedAddress)));
+    },
+
+    startFromOptions() {
+      const pageLabel = this.matchedStockPage?.label || titleFromPath(this.normalizedAddress);
+
+      return [
+        { value: 'parts', label: 'A new page from Workbench\'s parts (keeps working across releases)' },
+        { value: 'stock-copy', label: `A copy of Workbench's ${ pageLabel } (unstable: it uses Workbench's own modules)` },
+      ];
+    },
+
+    navHook() {
+      return (this.hooksState.hooks || []).find((h) => h.kind === 'nav') || null;
+    },
+
+    navIsCodeForm() {
+      return Boolean(this.navHook && !isNavYaml(this.navHook.source));
+    },
+
+    existingPaths() {
+      return new Set(
+        (this.hooksState.hooks || [])
+          .filter((h) => h.kind === 'page' && h.path)
+          .map((h) => normalizeHookPath(h.path)),
+      );
+    },
+
+    existingIds() {
+      return new Set((this.hooksState.hooks || []).map((h) => h.id));
+    },
+
+    validationError() {
+      if (this.kind === 'page') {
+        const p = this.normalizedAddress;
+
+        if (!p) {
+          return '';
+        }
+        if (isProtectedHookPath(p)) {
+          return 'Hooks and Setup are always Workbench\'s own, so they cannot be replaced.';
+        }
+        if (p.includes('..') || p.includes('//') || !PATH_RE.test(p)) {
+          return 'Use lowercase letters, digits, dashes and slashes.';
+        }
+        if (this.existingPaths.has(p)) {
+          return `You already have a hook at ${ p }. Edit it from the list.`;
+        }
+
+        return '';
+      }
+
+      const name = String(this.moduleName || '').trim();
+
+      if (!name) {
+        return '';
+      }
+      if (!ID_RE.test(name)) {
+        return 'Use lowercase letters, digits and dashes.';
+      }
+      if (this.existingIds.has(name)) {
+        return `You already have a hook named ${ name }. Edit it from the list.`;
+      }
+
+      return '';
+    },
+
+    addressHint() {
+      if (!this.normalizedAddress || this.validationError) {
+        return '';
+      }
+      if (this.isReplacing) {
+        const name = this.matchedStockPage?.label || titleFromPath(this.normalizedAddress);
+
+        return `Replaces Workbench's ${ name }, for you.`;
+      }
+
+      return `A new page at /dashboard/dev/c/_/${ this.normalizedAddress }.`;
+    },
+
+    canSubmit() {
+      if (this.busy || this.validationError) {
+        return false;
+      }
+
+      return this.kind === 'page'
+        ? Boolean(this.normalizedAddress)
+        : Boolean(String(this.moduleName || '').trim());
+    },
+
+    hasRequest() {
+      return Boolean(String(this.request || '').trim());
+    },
+
+    footerFaceLabel() {
+      return this.hasRequest ? 'Ask your agent' : 'Open in the editor';
+    },
+
+    footerOptions() {
+      return this.hasRequest
+        ? [
+          { id: 'ask-agent', label: 'Ask your agent' },
+          { id: 'open-editor', label: 'Open in the editor' },
+        ]
+        : [
+          { id: 'open-editor', label: 'Open in the editor' },
+          { id: 'ask-agent', label: 'Ask your agent' },
+        ];
+    },
+  },
+
+  watch: {
+    normalizedAddress(next) {
+      if (!this.barLabelEdited) {
+        this.barLabel = next ? titleFromPath(next) : '';
+      }
+    },
+  },
+
+  methods: {
+    onBarLabelInput(val) {
+      this.barLabel = val;
+      this.barLabelEdited = true;
+    },
+
+    async addPageToBarIfRequested(id, path, label) {
+      if (this.kind !== 'page' || this.isReplacing || !this.addToBar || this.navIsCodeForm) {
+        return;
+      }
+      const entryLabel = String(label || titleFromPath(path)).trim();
+
+      if (!entryLabel) {
+        return;
+      }
+      const current = this.navHook;
+      let model = { apiVersion: 1, bar: [], menu: null };
+
+      if (current && isNavYaml(current.source)) {
+        const parsed = parseNavYaml(current.source);
+
+        if (parsed.ok) {
+          model = {
+            apiVersion: 1,
+            bar:        Array.isArray(parsed.bar) ? [...parsed.bar] : [],
+            menu:       Array.isArray(parsed.menu) ? [...parsed.menu] : null,
+          };
+        }
+      }
+      if (!model.bar.some((e) => e.id === id)) {
+        model.bar.push({ id, label: entryLabel, to: path });
+      }
+      const yaml = serializeNavYaml(model);
+
+      await saveSingleHook('nav', {
+        kind:    'nav',
+        title:   'Bar and menu',
+        source:  yaml,
+        savedBy: 'editor',
+      });
+    },
+
+    async onPick(actionId) {
+      if (!this.canSubmit) {
+        return;
+      }
+      this.busy = true;
+      this.submitError = '';
+      try {
+        const isPage = this.kind === 'page';
+        const path = isPage ? this.normalizedAddress : '';
+        const id = isPage ? idFromPath(path) : String(this.moduleName || '').trim();
+        const title = isPage ? (this.matchedStockPage?.label || titleFromPath(path)) : id;
+        let stockSource = '';
+
+        if (isPage && this.isReplacing && this.startFrom === 'stock-copy') {
+          try {
+            const res = await getHookStockSource(path);
+
+            stockSource = typeof res?.source === 'string' ? res.source : '';
+          } catch {
+            stockSource = '';
+          }
+        }
+
+        const source = hookStarterTemplate({
+          kind:        this.kind,
+          id,
+          title,
+          path,
+          replaces:    isPage && this.isReplacing,
+          startFrom:   this.startFrom,
+          stockSource,
+        });
+
+        await saveSingleHook(id, {
+          kind:          this.kind,
+          title,
+          path,
+          source,
+          originallyNew: isPage && !this.isReplacing,
+          savedBy:       'editor',
+        });
+
+        await this.addPageToBarIfRequested(id, path, this.barLabel);
+
+        if (actionId === 'ask-agent') {
+          await openHooksWorkspaceFor(id).catch(() => undefined);
+          this.$emit('close');
+
+          return;
+        }
+
+        this.$emit('created', { id, kind: this.kind, path });
+      } catch (err) {
+        this.submitError = err instanceof Error ? err.message : String(err);
+      } finally {
+        this.busy = false;
+      }
+    },
+  },
+};
+</script>
+
+<template>
+  <UiModal
+    title="New hook"
+    width="sm"
+    :dismissible="!busy"
+    testid="dev-hook-new-modal"
+    @close="$emit('close')"
+  >
+    <Stack gap="4">
+      <Stack gap="1">
+        <UiText size="sm">
+          A new hook: a page, or shared code for your other hooks.
+        </UiText>
+        <UiText
+          size="sm"
+          tone="muted"
+        >
+          It changes only your own Workbench, and shows in your tabs a few seconds after you save it.
+        </UiText>
+      </Stack>
+
+      <UiField label="What it is">
+        <UiRadioGroup
+          v-model="kind"
+          :options="kindOptions"
+          data-testid="dev-hook-new-kind"
+        />
+      </UiField>
+
+      <template v-if="kind === 'page'">
+        <UiField
+          label="Address"
+          :hint="addressHint"
+          required
+        >
+          <UiCombobox
+            v-model="address"
+            :options="stockPageOptions"
+            placeholder="my-work or reports"
+            aria-label="Address"
+            input-test-id="dev-hook-new-address"
+          />
+        </UiField>
+
+        <UiResultLine
+          v-if="validationError"
+          tone="error"
+          data-testid="dev-hook-new-validation"
+        >
+          {{ validationError }}
+        </UiResultLine>
+
+        <UiField
+          v-if="isReplacing && !validationError"
+          label="Start from"
+        >
+          <UiRadioGroup
+            v-model="startFrom"
+            :options="startFromOptions"
+            data-testid="dev-hook-new-start-from"
+          />
+        </UiField>
+
+        <Stack
+          v-if="normalizedAddress && !isReplacing && !validationError"
+          gap="2"
+        >
+          <UiCheckbox
+            v-model="addToBar"
+            label="Add it to the bar as"
+            :disabled="navIsCodeForm"
+            data-testid="dev-hook-new-add-to-bar"
+          />
+          <UiInput
+            v-if="addToBar && !navIsCodeForm"
+            :model-value="barLabel"
+            placeholder="Reports"
+            aria-label="Bar label"
+            data-testid="dev-hook-new-bar-label"
+            @update:model-value="onBarLabelInput"
+          />
+          <UiText
+            v-if="navIsCodeForm"
+            size="xs"
+            tone="muted"
+          >
+            Your bar is written as code: add the entry there.
+          </UiText>
+        </Stack>
+      </template>
+
+      <template v-else>
+        <UiField
+          label="Name"
+          :hint="moduleName ? `Your other hooks import it as ./${ moduleName }.` : 'Your other hooks import it as ./<name>.'"
+          required
+        >
+          <UiInput
+            v-model="moduleName"
+            placeholder="format"
+            aria-label="Name"
+            data-testid="dev-hook-new-module-name"
+          />
+        </UiField>
+
+        <UiResultLine
+          v-if="validationError"
+          tone="error"
+          data-testid="dev-hook-new-validation"
+        >
+          {{ validationError }}
+        </UiResultLine>
+      </template>
+
+      <UiField
+        label="What should it do?"
+        hint="For your agent. Leave it empty to write it yourself."
+      >
+        <UiTextarea
+          v-model="request"
+          :rows="3"
+          placeholder="Optional"
+          aria-label="What should it do?"
+          data-testid="dev-hook-new-request"
+        />
+      </UiField>
+
+      <UiResultLine
+        v-if="submitError"
+        tone="error"
+      >
+        {{ submitError }}
+      </UiResultLine>
+    </Stack>
+
+    <template #footer>
+      <UiSplitButton
+        variant="primary"
+        :options="footerOptions"
+        :disabled="!canSubmit"
+        :busy="busy"
+        :label="footerFaceLabel"
+        testid="dev-hook-new-submit"
+        @pick="onPick"
+      >
+        {{ footerFaceLabel }}
+      </UiSplitButton>
+    </template>
+  </UiModal>
+</template>

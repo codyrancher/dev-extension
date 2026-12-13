@@ -700,6 +700,7 @@ export default {
   <AppShell
     :bare="blockingSetup"
     :drawer-open="drawer"
+    :compact-narrow="Boolean(duty.on && labShown && install.admin === true && hooksPill)"
     @close-drawer="drawer = false"
   >
     <template #mobile-toggle>
@@ -741,6 +742,7 @@ export default {
             :live-note="liveNote"
             :open="menu"
             :pulse="brandPulse"
+            :compact-narrow="Boolean(duty.on && labShown && install.admin === true && hooksPill)"
             :aria-label="switcherLabel"
             data-testid="dev-menu-toggle"
             @click="menu = !menu"

@@ -184,3 +184,35 @@ export function resolvePageOverride(routePath, registry = null) {
 
   return null;
 }
+
+/**
+ * Detect whether a custom `page` hook originally created as a new path (`originallyNew === true`)
+ * now collides with a stock Workbench route shipped in the current release (`P-7`).
+ * The user's hook still renders at that path; `/hooks` shows a quiet `UiStatusLine info` notice.
+ */
+export function detectStockCollision(hook, stockPaths = []) {
+  if (!hook || hook.kind !== 'page' || !hook.originallyNew || !hook.path) {
+    return null;
+  }
+  const norm = normalizeHookPath(hook.path);
+
+  if (!norm) {
+    return null;
+  }
+  const stockSet = new Set(
+    (Array.isArray(stockPaths) ? stockPaths : [...stockPaths])
+      .map((p) => normalizeHookPath(p))
+      .filter(Boolean),
+  );
+
+  if (stockSet.has(norm)) {
+    return { path: norm };
+  }
+  for (const stock of stockSet) {
+    if (stock.includes(':') && matchHookPattern(stock, norm)) {
+      return { path: norm };
+    }
+  }
+
+  return null;
+}

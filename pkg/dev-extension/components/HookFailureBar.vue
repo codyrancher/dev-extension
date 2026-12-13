@@ -1,7 +1,8 @@
 <script>
-// Page failure StatusBar shown above a failing or errored page hook (reviews/phase2-plan-design.md §3.2).
-// Primary face is "Edit with your agent" (opens Your hooks private workspace); caret carries
-// recovery/dismiss actions. Uses StatusBar stackNarrow so phone controls stack full-width.
+// Page failure StatusBar shown above a failing or errored page hook (`reviews/phase3-plan-design.md` §3).
+// Primary face is "Edit" (navigating to `/hooks/<id>`), with "Edit with your agent" in the caret;
+// keeps "Fix with your agent" primary for U-5 upgrade-broken hooks. Uses StatusBar stackNarrow.
+import { DEV_PRODUCT, BLANK_CLUSTER, HOOK_EDIT_ROUTE } from '../config/constants';
 import {
   openHooksWorkspaceFor,
   restoreSingleHookVersion,
@@ -48,6 +49,14 @@ export default {
   methods: {
     async onPick(id) {
       if (!this.hook || this.busy) {
+        return;
+      }
+      if (id === 'edit') {
+        this.$router?.push?.({
+          name:   HOOK_EDIT_ROUTE,
+          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id: this.hook.id },
+        });
+
         return;
       }
       if (id === 'edit-agent') {
@@ -107,11 +116,11 @@ export default {
           small
           :options="view.options"
           :disabled="busy"
-          label="Edit with your agent"
+          :label="view.faceLabel || 'Edit'"
           testid="dev-hook-failure-action"
           @pick="onPick"
         >
-          Edit with your agent
+          {{ view.faceLabel || 'Edit' }}
         </UiSplitButton>
       </template>
 

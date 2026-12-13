@@ -22,7 +22,7 @@ import Home from '../pages/Home.vue';
 // ── end My Work landing route ──
 // ── onboarding: the setup page ──
 import {
-  SETUP_PAGE, SETUP_ROUTE, HOOKS_PAGE, HOOKS_ROUTE, HOOK_CATCHALL_ROUTE,
+  SETUP_PAGE, SETUP_ROUTE, HOOKS_PAGE, HOOKS_ROUTE, HOOK_EDIT_ROUTE, HOOK_CATCHALL_ROUTE,
 } from '../config/constants';
 import Setup from '../pages/Setup.vue';
 // ── end onboarding ──
@@ -31,9 +31,15 @@ import HookPageHost from '../components/HookPageHost.vue';
 
 const devMeta = { product: DEV_PRODUCT, cluster: BLANK_CLUSTER };
 
-/** Phase 2 /hooks summary page route, placed in children before the :hookPath(.*)* catch-all. */
+/** Phase 2/3 /hooks manager page route, placed in children before the :hookPath(.*)* catch-all. */
 const hooksPageRoute = {
   name: HOOKS_ROUTE, path: HOOKS_PAGE, component: HooksPage, meta: devMeta,
+};
+
+/** Phase 3 lazy /hooks/:id editor chunk (`R-1`: zero-hook users never download UiCodeEditor or preview). */
+const HookEditPage = () => import(/* webpackChunkName: "hooks-editor" */ '../pages/HookEditPage.vue');
+const hookEditRoute = {
+  name: HOOK_EDIT_ROUTE, path: `${ HOOKS_PAGE }/:id`, component: HookEditPage, meta: devMeta,
 };
 
 /*
@@ -137,8 +143,9 @@ const devRoutes: PluginRouteRecordRaw[] = [
           name: SETUP_ROUTE, path: SETUP_PAGE, component: Setup, meta: devMeta
         },
         // ── end onboarding ──
-        // ── live hooks: /hooks page before catch-all child route (catch-all registered last) ──
+        // ── live hooks: /hooks & /hooks/:id routes before catch-all child route (catch-all registered last) ──
         hooksPageRoute,
+        hookEditRoute,
         {
           name: HOOK_CATCHALL_ROUTE, path: ':hookPath(.*)*', component: HookPageHost, meta: devMeta
         },

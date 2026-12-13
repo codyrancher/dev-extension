@@ -1,9 +1,13 @@
 <script>
-// Phase 2 /hooks page (reviews/phase2-plan-design.md §4).
+// Full Phase 3 /hooks manager page (`reviews/phase3-plan-design.md` §1, `design.md` §3).
 // Non-administrators see UiEmptyState "Hooks are not on for you yet." with no action.
-// Administrators see the Phase 2 Hooks summary screen linking to their private hooks workspace.
+// Administrators see Navigation, Pages, and Shared code sections (Tools deferred to Phase 5),
+// empty-state starter UiFeature tiles, New hook modal, Versions & diff modal, P-7 stock-page
+// collision notice, and kind-specific Delete dialogs (zero Cancel buttons per N4).
 import { isAdminUser } from '@shell/store/type-map';
-import { DEV_PRODUCT, BLANK_CLUSTER } from '../config/constants';
+import { OUR_VERSION } from '../api';
+import { DEV_PRODUCT, BLANK_CLUSTER, HOOK_EDIT_ROUTE } from '../config/constants';
+import { STOCK_ROUTES } from '../hooks/api-adapter';
 import {
   hooksState,
   refreshMyHooks,
@@ -12,32 +16,47 @@ import {
   turnHooksOnForEveryone,
   toggleSingleHook,
   deleteSingleHook,
+  saveSingleHook,
 } from '../hooks/loader';
+import { detectStockCollision } from '../hooks/page-lookup.mjs';
 import {
   hooksMenuView,
   hookDisplayTitle,
-  failingHooksOf,
   failingHookRowLabel,
+  hookDeleteCopy,
+  hookStarterTemplate,
 } from '../hooks/ui-state.mjs';
+import HookNewModal from '../components/hooks/HookNewModal.vue';
+import HookVersionsModal from '../components/hooks/HookVersionsModal.vue';
 import {
-  Page, Row, Section, Stack, UiBadge, UiButton, UiDialog, UiEmptyState, UiList, UiListRow,
-  UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
+  Grid, Page, Row, Section, Stack, UiBadge, UiButton, UiDialog, UiEmptyState, UiFeature,
+  UiList, UiListRow, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
 } from '../ui';
+
+const UNSTABLE_TOOLTIP = 'It uses Workbench\'s own modules, which any release can change. If a release breaks it, the original shows and your inbox says so.';
+const STOCK_PATHS = Object.values(STOCK_ROUTES).map((r) => r.path);
 
 export default {
   name: 'HooksPage',
 
   components: {
-    Page, Row, Section, Stack, UiBadge, UiButton, UiDialog, UiEmptyState, UiList, UiListRow,
-    UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
+    Grid, Page, Row, Section, Stack, UiBadge, UiButton, UiDialog, UiEmptyState, UiFeature,
+    UiList, UiListRow, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
+    HookNewModal, HookVersionsModal,
   },
 
   data() {
     return {
       hooksState,
-      busyId:       '',
-      confirmDelete: null,
-      deleting:     false,
+      busyId:           '',
+      newModalOpen:     false,
+      newModalKind:     'page',
+      newModalPath:     '',
+      versionsHook:     null,
+      confirmDelete:    null,
+      deleting:         false,
+      unstableTooltip:  UNSTABLE_TOOLTIP,
+      workbenchVersion: OUR_VERSION,
     };
   },
 
@@ -78,7 +97,10 @@ export default {
     },
 
     pageActions() {
-      const opts = [{ id: 'open-workspace', label: 'Open your hooks workspace' }];
+      const opts = [
+        { id: 'new-hook', label: 'New hook' },
+        { id: 'open-workspace', label: 'Open your hooks workspace' },
+      ];
 
       if (this.menuView.code === 'H5' || this.menuView.code === 'H6') {
         opts.push({ id: 'turn-on-tab', label: 'Turn hooks on in this tab' });
@@ -90,30 +112,43 @@ export default {
       return opts;
     },
 
-    failingCount() {
-      return failingHooksOf(this.hooksState).length;
+    emptyActions() {
+      return [
+        { id: 'new-hook', label: 'New hook' },
+        { id: 'ask-agent', label: 'Ask your agent for one' },
+      ];
     },
 
-    sortedHooks() {
-      const hooks = Array.isArray(this.hooksState.hooks) ? [...this.hooksState.hooks] : [];
-      const statuses = this.hooksState.statuses || {};
+    allHooks() {
+      return Array.isArray(this.hooksState.hooks) ? this.hooksState.hooks : [];
+    },
 
-      const isFail = (h) => {
-        const st = statuses[h.id];
+    navHooks() {
+      return this.sortRows(this.allHooks.filter((h) => h.kind === 'nav'));
+    },
 
-        return Boolean(h.enabled !== false && st && (st.state === 'failed' || (st.state === 'runtime-error' && !st.dismissed)));
-      };
+    pageHooks() {
+      return this.sortRows(this.allHooks.filter((h) => h.kind === 'page'));
+    },
 
-      return hooks.sort((a, b) => {
-        const fa = isFail(a) ? 0 : 1;
-        const fb = isFail(b) ? 0 : 1;
+    moduleHooks() {
+      return this.sortRows(this.allHooks.filter((h) => h.kind === 'module'));
+    },
 
-        if (fa !== fb) {
-          return fa - fb;
-        }
+    deleteDialogCopy() {
+      if (!this.confirmDelete) {
+        return { title: '', message: '', confirmLabel: 'Delete' };
+      }
+      const hook = this.confirmDelete;
+      const dependents = hook.kind === 'module'
+        ? this.allHooks
+          .filter((h) => h.id !== hook.id && typeof h.source === 'string' && new RegExp(`['"]\\.\\/${ hook.id }(?:\\.js)?['"]`).test(h.source))
+          .map((h) => hookDisplayTitle(h))
+        : [];
+      const navHook = this.allHooks.find((h) => h.kind === 'nav');
+      const inBar = Boolean(hook.kind === 'page' && navHook && typeof navHook.source === 'string' && navHook.source.includes(hook.id));
 
-        return hookDisplayTitle(a).localeCompare(hookDisplayTitle(b));
-      });
+      return hookDeleteCopy(hook, { dependents, inBar });
     },
   },
 
@@ -124,6 +159,29 @@ export default {
   },
 
   methods: {
+    isHookFailing(hook) {
+      const st = this.hooksState.statuses?.[hook.id];
+
+      return Boolean(hook.enabled !== false && st && (st.state === 'failed' || (st.state === 'runtime-error' && !st.dismissed)));
+    },
+
+    sortRows(list) {
+      return [...list].sort((a, b) => {
+        const fa = this.isHookFailing(a) ? 0 : 1;
+        const fb = this.isHookFailing(b) ? 0 : 1;
+
+        if (fa !== fb) {
+          return fa - fb;
+        }
+
+        return hookDisplayTitle(a).localeCompare(hookDisplayTitle(b));
+      });
+    },
+
+    sectionFailCount(list) {
+      return list.filter((h) => this.isHookFailing(h)).length;
+    },
+
     displayTitle(hook) {
       return hookDisplayTitle(hook);
     },
@@ -132,7 +190,9 @@ export default {
       const v = Number(hook.version || 1);
 
       if (hook.kind === 'nav') {
-        return `Navigation · v${ v }`;
+        const form = hook.format === 'code' ? 'as code' : 'as a list';
+
+        return `Navigation · v${ v } · ${ form }`;
       }
       if (hook.kind === 'module') {
         return `Shared code · v${ v }`;
@@ -177,21 +237,63 @@ export default {
       };
     },
 
+    rowCollision(hook) {
+      return detectStockCollision(hook, STOCK_PATHS);
+    },
+
     rowOptions(hook) {
-      const opts = [{ id: 'edit-agent', label: 'Edit with your agent' }];
+      const opts = [
+        { id: 'edit', label: 'Edit' },
+        { id: 'edit-agent', label: 'Edit with your agent' },
+      ];
       const st = this.hooksState.statuses?.[hook.id];
 
       if (hook.kind === 'page' && hook.enabled !== false && (!st || st.state === 'ok') && hook.path) {
         opts.push({ id: 'open-page', label: 'Open the page' });
       }
+      opts.push({ id: 'versions', label: 'Versions' });
       opts.push({ id: 'toggle', label: hook.enabled === false ? 'Turn on' : 'Turn off' });
       opts.push({ id: 'delete', label: 'Delete' });
 
       return opts;
     },
 
+    openEditor(hookId) {
+      this.$router?.push?.({
+        name:   HOOK_EDIT_ROUTE,
+        params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id: hookId },
+      });
+    },
+
+    openNewModal(kind = 'page', initialPath = '') {
+      this.newModalKind = kind;
+      this.newModalPath = initialPath;
+      this.newModalOpen = true;
+    },
+
+    async startNavHook() {
+      const existing = this.allHooks.find((h) => h.kind === 'nav');
+
+      if (existing) {
+        this.openEditor(existing.id);
+
+        return;
+      }
+      const source = hookStarterTemplate({ kind: 'nav' });
+
+      await saveSingleHook('nav', {
+        kind:    'nav',
+        title:   'Bar and menu',
+        source,
+        savedBy: 'editor',
+      });
+      this.openEditor('nav');
+    },
+
     async onPageAction(id) {
-      if (id === 'open-workspace') {
+      if (id === 'new-hook') {
+        this.openNewModal('page', '');
+      } else if (id === 'open-workspace' || id === 'ask-agent') {
         await openHooksWorkspaceFor('').catch(() => undefined);
       } else if (id === 'turn-on-tab') {
         await toggleHooksInTab(true).catch(() => undefined);
@@ -200,11 +302,12 @@ export default {
       }
     },
 
-    async openWorkspace() {
-      await openHooksWorkspaceFor('').catch(() => undefined);
-    },
-
     async onRowAction(hook, id) {
+      if (id === 'edit') {
+        this.openEditor(hook.id);
+
+        return;
+      }
       if (id === 'edit-agent') {
         await openHooksWorkspaceFor(hook.id).catch(() => undefined);
 
@@ -212,6 +315,11 @@ export default {
       }
       if (id === 'open-page' && hook.path) {
         this.$router?.push?.(`/${ DEV_PRODUCT }/c/${ BLANK_CLUSTER }/${ hook.path }`);
+
+        return;
+      }
+      if (id === 'versions') {
+        this.versionsHook = hook;
 
         return;
       }
@@ -228,6 +336,19 @@ export default {
           this.busyId = '';
         }
       }
+    },
+
+    onCreated({ id }) {
+      this.newModalOpen = false;
+      this.openEditor(id);
+    },
+
+    onOpenVersion({ hookId, version }) {
+      this.$router?.push?.({
+        name:   HOOK_EDIT_ROUTE,
+        params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id: hookId },
+        query:  version ? { version: String(version) } : undefined,
+      });
     },
 
     async confirmRemove() {
@@ -268,17 +389,17 @@ export default {
     data-testid="dev-hooks-page"
   >
     <template
-      v-if="!hooksState.loadError && !hooksState.loading && sortedHooks.length > 0"
+      v-if="!hooksState.loadError && !hooksState.loading && allHooks.length > 0"
       #actions
     >
       <UiSplitButton
         variant="primary"
         :options="pageActions"
-        label="Open your hooks workspace"
-        testid="dev-hooks-open-workspace"
+        label="New hook"
+        testid="dev-hooks-new-action"
         @pick="onPageAction"
       >
-        Open your hooks workspace
+        New hook
       </UiSplitButton>
     </template>
 
@@ -315,129 +436,411 @@ export default {
         </template>
       </UiStatusLine>
 
-      <Section
-        v-else-if="hooksState.loading"
-        title="Your hooks"
-        boxed
-        aria-busy="true"
-        data-testid="dev-hooks-loading"
-      >
-        <Stack gap="3">
-          <UiSkeleton width="72%" />
-          <UiSkeleton width="58%" />
-          <UiSkeleton width="64%" />
-        </Stack>
-      </Section>
+      <template v-else-if="hooksState.loading">
+        <Section
+          title="Navigation"
+          boxed
+          aria-busy="true"
+          data-testid="dev-hooks-loading"
+        >
+          <Stack gap="3">
+            <UiSkeleton width="62%" />
+          </Stack>
+        </Section>
+        <Section
+          title="Pages"
+          boxed
+          aria-busy="true"
+        >
+          <Stack gap="3">
+            <UiSkeleton width="72%" />
+            <UiSkeleton width="58%" />
+          </Stack>
+        </Section>
+      </template>
 
-      <UiEmptyState
-        v-else-if="sortedHooks.length === 0"
-        icon="icon-code"
-        title="No hooks yet"
-        description="Ask your agent in your hooks workspace to change your bar, menu, or pages, or use the hooks command there."
+      <Stack
+        v-else-if="allHooks.length === 0"
+        gap="5"
         data-testid="dev-hooks-empty"
       >
-        <template #actions>
-          <UiButton
-            variant="primary"
-            data-testid="dev-hooks-empty-action"
-            @click="openWorkspace"
-          >
-            Open your hooks workspace
-          </UiButton>
-        </template>
-      </UiEmptyState>
-
-      <Section
-        v-else
-        title="Your hooks"
-        boxed
-        data-testid="dev-hooks-list-section"
-      >
-        <template
-          v-if="failingCount > 0"
-          #meta
+        <UiEmptyState
+          icon="icon-code"
+          title="No hooks yet"
+          description="A hook changes your own Workbench, and only yours. Start from one of these, or ask your agent."
         >
-          <UiBadge tone="error">
-            {{ failingCount }} failing
-          </UiBadge>
-        </template>
-
-        <UiList>
-          <UiListRow
-            v-for="hook in sortedHooks"
-            :key="hook.id"
-            :data-testid="`dev-hooks-row-${ hook.id }`"
-          >
-            <template #title>
-              <Row
-                gap="2"
-                align="center"
-              >
-                <UiBadge :tone="rowBadge(hook).tone">
-                  {{ rowBadge(hook).label }}
-                </UiBadge>
-                <UiBadge
-                  v-if="hook.unstable"
-                  tone="attention"
-                >
-                  Unstable
-                </UiBadge>
-                <UiText weight="semibold">
-                  {{ displayTitle(hook) }}
-                </UiText>
-              </Row>
-            </template>
-
-            <template #meta>
-              <UiText
-                size="sm"
-                tone="muted"
-              >
-                {{ rowMeta(hook) }}
-              </UiText>
-            </template>
-
-            <template #actions>
-              <UiSplitButton
-                variant="secondary"
-                small
-                fit
-                :options="rowOptions(hook)"
-                :disabled="busyId === hook.id"
-                label="Edit with your agent"
-                :testid="`dev-hooks-row-action-${ hook.id }`"
-                @pick="(id) => onRowAction(hook, id)"
-              >
-                Edit with your agent
-              </UiSplitButton>
-            </template>
-
-            <template
-              v-if="rowFailure(hook)"
-              #detail
+          <template #actions>
+            <UiSplitButton
+              variant="primary"
+              :options="emptyActions"
+              label="New hook"
+              testid="dev-hooks-empty-action"
+              @pick="onPageAction"
             >
-              <UiStatusLine :state="rowFailure(hook).state">
-                {{ rowFailure(hook).text }}
-                <template
-                  v-if="rowFailure(hook).quote"
-                  #quote
+              New hook
+            </UiSplitButton>
+          </template>
+        </UiEmptyState>
+
+        <Grid
+          cols="3"
+          gap="4"
+          data-testid="dev-hooks-empty-tiles"
+        >
+          <UiFeature
+            icon="icon-list-flat"
+            hue="blue"
+            title="Your own My Work"
+            interactive
+            data-testid="dev-hooks-tile-my-work"
+            @select="openNewModal('page', 'my-work')"
+          >
+            Replace My Work with a page you write, using the same widgets.
+          </UiFeature>
+          <UiFeature
+            icon="icon-code"
+            hue="green"
+            title="A page of your own"
+            interactive
+            data-testid="dev-hooks-tile-new-page"
+            @select="openNewModal('page', '')"
+          >
+            Add a page at an address you choose, with a place in the bar.
+          </UiFeature>
+          <UiFeature
+            icon="icon-menu"
+            hue="violet"
+            title="Your bar and menu"
+            interactive
+            data-testid="dev-hooks-tile-nav"
+            @select="startNavHook"
+          >
+            Rename, hide, move or add entries.
+          </UiFeature>
+        </Grid>
+      </Stack>
+
+      <template v-else>
+        <Section
+          title="Navigation"
+          boxed
+          data-testid="dev-hooks-section-nav"
+        >
+          <template
+            v-if="sectionFailCount(navHooks) > 0"
+            #meta
+          >
+            <UiBadge tone="error">
+              {{ sectionFailCount(navHooks) }} failing
+            </UiBadge>
+          </template>
+
+          <UiList v-if="navHooks.length > 0">
+            <UiListRow
+              v-for="hook in navHooks"
+              :key="hook.id"
+              :data-testid="`dev-hooks-row-${ hook.id }`"
+            >
+              <template #title>
+                <Row
+                  gap="2"
+                  align="center"
                 >
-                  <UiQuote mono>
-                    {{ rowFailure(hook).quote }}
-                  </UiQuote>
-                </template>
-              </UiStatusLine>
-            </template>
-          </UiListRow>
-        </UiList>
-      </Section>
+                  <UiBadge :tone="rowBadge(hook).tone">
+                    {{ rowBadge(hook).label }}
+                  </UiBadge>
+                  <UiBadge
+                    v-if="hook.unstable"
+                    tone="attention"
+                    :title="unstableTooltip"
+                  >
+                    Unstable
+                  </UiBadge>
+                  <UiText weight="semibold">
+                    {{ displayTitle(hook) }}
+                  </UiText>
+                </Row>
+              </template>
+
+              <template #meta>
+                <UiText
+                  size="sm"
+                  tone="muted"
+                >
+                  {{ rowMeta(hook) }}
+                </UiText>
+              </template>
+
+              <template #actions>
+                <UiSplitButton
+                  variant="secondary"
+                  small
+                  fit
+                  :options="rowOptions(hook)"
+                  :disabled="busyId === hook.id"
+                  label="Edit"
+                  :testid="`dev-hooks-row-action-${ hook.id }`"
+                  @pick="(id) => onRowAction(hook, id)"
+                >
+                  Edit
+                </UiSplitButton>
+              </template>
+
+              <template
+                v-if="rowFailure(hook)"
+                #detail
+              >
+                <UiStatusLine :state="rowFailure(hook).state">
+                  {{ rowFailure(hook).text }}
+                  <template
+                    v-if="rowFailure(hook).quote"
+                    #quote
+                  >
+                    <UiQuote mono>
+                      {{ rowFailure(hook).quote }}
+                    </UiQuote>
+                  </template>
+                </UiStatusLine>
+              </template>
+            </UiListRow>
+          </UiList>
+
+          <UiList v-else>
+            <UiListRow data-testid="dev-hooks-row-nav-default">
+              <template #title>
+                <UiText weight="semibold">
+                  Bar and menu
+                </UiText>
+              </template>
+              <template #meta>
+                <UiText
+                  size="sm"
+                  tone="muted"
+                >
+                  Workbench's original bar and menu
+                </UiText>
+              </template>
+              <template #actions>
+                <UiButton
+                  variant="secondary"
+                  small
+                  data-testid="dev-hooks-start-nav"
+                  @click="startNavHook"
+                >
+                  Edit
+                </UiButton>
+              </template>
+            </UiListRow>
+          </UiList>
+        </Section>
+
+        <Section
+          v-if="pageHooks.length > 0"
+          title="Pages"
+          boxed
+          data-testid="dev-hooks-section-pages"
+        >
+          <template
+            v-if="sectionFailCount(pageHooks) > 0"
+            #meta
+          >
+            <UiBadge tone="error">
+              {{ sectionFailCount(pageHooks) }} failing
+            </UiBadge>
+          </template>
+
+          <UiList>
+            <UiListRow
+              v-for="hook in pageHooks"
+              :key="hook.id"
+              :data-testid="`dev-hooks-row-${ hook.id }`"
+            >
+              <template #title>
+                <Row
+                  gap="2"
+                  align="center"
+                >
+                  <UiBadge :tone="rowBadge(hook).tone">
+                    {{ rowBadge(hook).label }}
+                  </UiBadge>
+                  <UiBadge
+                    v-if="hook.unstable"
+                    tone="attention"
+                    :title="unstableTooltip"
+                  >
+                    Unstable
+                  </UiBadge>
+                  <UiText weight="semibold">
+                    {{ displayTitle(hook) }}
+                  </UiText>
+                </Row>
+              </template>
+
+              <template #meta>
+                <UiText
+                  size="sm"
+                  tone="muted"
+                >
+                  {{ rowMeta(hook) }}
+                </UiText>
+              </template>
+
+              <template #actions>
+                <UiSplitButton
+                  variant="secondary"
+                  small
+                  fit
+                  :pulse="Boolean(rowCollision(hook))"
+                  :options="rowOptions(hook)"
+                  :disabled="busyId === hook.id"
+                  label="Edit"
+                  :testid="`dev-hooks-row-action-${ hook.id }`"
+                  @pick="(id) => onRowAction(hook, id)"
+                >
+                  Edit
+                </UiSplitButton>
+              </template>
+
+              <template
+                v-if="rowFailure(hook) || rowCollision(hook)"
+                #detail
+              >
+                <Stack gap="2">
+                  <UiStatusLine
+                    v-if="rowCollision(hook)"
+                    state="info"
+                    :data-testid="`dev-hooks-collision-${ hook.id }`"
+                  >
+                    Workbench {{ workbenchVersion }} added its own page at /{{ rowCollision(hook).path }}. Yours is still shown.
+                  </UiStatusLine>
+                  <UiStatusLine
+                    v-if="rowFailure(hook)"
+                    :state="rowFailure(hook).state"
+                  >
+                    {{ rowFailure(hook).text }}
+                    <template
+                      v-if="rowFailure(hook).quote"
+                      #quote
+                    >
+                      <UiQuote mono>
+                        {{ rowFailure(hook).quote }}
+                      </UiQuote>
+                    </template>
+                  </UiStatusLine>
+                </Stack>
+              </template>
+            </UiListRow>
+          </UiList>
+        </Section>
+
+        <Section
+          v-if="moduleHooks.length > 0"
+          title="Shared code"
+          boxed
+          data-testid="dev-hooks-section-modules"
+        >
+          <template
+            v-if="sectionFailCount(moduleHooks) > 0"
+            #meta
+          >
+            <UiBadge tone="error">
+              {{ sectionFailCount(moduleHooks) }} failing
+            </UiBadge>
+          </template>
+
+          <UiList>
+            <UiListRow
+              v-for="hook in moduleHooks"
+              :key="hook.id"
+              :data-testid="`dev-hooks-row-${ hook.id }`"
+            >
+              <template #title>
+                <Row
+                  gap="2"
+                  align="center"
+                >
+                  <UiBadge :tone="rowBadge(hook).tone">
+                    {{ rowBadge(hook).label }}
+                  </UiBadge>
+                  <UiBadge
+                    v-if="hook.unstable"
+                    tone="attention"
+                    :title="unstableTooltip"
+                  >
+                    Unstable
+                  </UiBadge>
+                  <UiText weight="semibold">
+                    {{ displayTitle(hook) }}
+                  </UiText>
+                </Row>
+              </template>
+
+              <template #meta>
+                <UiText
+                  size="sm"
+                  tone="muted"
+                >
+                  {{ rowMeta(hook) }}
+                </UiText>
+              </template>
+
+              <template #actions>
+                <UiSplitButton
+                  variant="secondary"
+                  small
+                  fit
+                  :options="rowOptions(hook)"
+                  :disabled="busyId === hook.id"
+                  label="Edit"
+                  :testid="`dev-hooks-row-action-${ hook.id }`"
+                  @pick="(id) => onRowAction(hook, id)"
+                >
+                  Edit
+                </UiSplitButton>
+              </template>
+
+              <template
+                v-if="rowFailure(hook)"
+                #detail
+              >
+                <UiStatusLine :state="rowFailure(hook).state">
+                  {{ rowFailure(hook).text }}
+                  <template
+                    v-if="rowFailure(hook).quote"
+                    #quote
+                  >
+                    <UiQuote mono>
+                      {{ rowFailure(hook).quote }}
+                    </UiQuote>
+                  </template>
+                </UiStatusLine>
+              </template>
+            </UiListRow>
+          </UiList>
+        </Section>
+      </template>
     </Stack>
+
+    <HookNewModal
+      v-if="newModalOpen"
+      :initial-kind="newModalKind"
+      :initial-path="newModalPath"
+      @close="newModalOpen = false"
+      @created="onCreated"
+    />
+
+    <HookVersionsModal
+      v-if="versionsHook"
+      :hook="versionsHook"
+      @close="versionsHook = null"
+      @open-version="onOpenVersion"
+    />
 
     <UiDialog
       v-if="confirmDelete"
-      :title="`Delete ${ displayTitle(confirmDelete) }?`"
-      message="This removes the hook from your Workbench."
-      confirm-label="Delete"
+      :title="deleteDialogCopy.title"
+      :message="deleteDialogCopy.message"
+      :confirm-label="deleteDialogCopy.confirmLabel"
       danger
       :busy="deleting"
       @confirm="confirmRemove"
