@@ -21,9 +21,10 @@ import { HOME_PAGE, HOME_ROUTE } from '../config/constants';
 import Home from '../pages/Home.vue';
 // ── end My Work landing route ──
 // ── onboarding: the setup page ──
-import { SETUP_PAGE, SETUP_ROUTE } from '../config/constants';
+import { SETUP_PAGE, SETUP_ROUTE, HOOK_CATCHALL_ROUTE } from '../config/constants';
 import Setup from '../pages/Setup.vue';
 // ── end onboarding ──
+import HookPageHost from '../components/HookPageHost.vue';
 
 const devMeta = { product: DEV_PRODUCT, cluster: BLANK_CLUSTER };
 
@@ -128,6 +129,10 @@ const devRoutes: PluginRouteRecordRaw[] = [
           name: SETUP_ROUTE, path: SETUP_PAGE, component: Setup, meta: devMeta
         },
         // ── end onboarding ──
+        // ── live hooks: catch-all child route (registered last so no stock route is shadowed) ──
+        {
+          name: HOOK_CATCHALL_ROUTE, path: ':hookPath(.*)*', component: HookPageHost, meta: devMeta
+        },
       ],
     }
   }

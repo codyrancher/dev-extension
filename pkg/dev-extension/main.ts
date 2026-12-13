@@ -44,6 +44,7 @@ import { startDevSettings } from './settings-source';
 import { CHANNEL } from './channel';
 import { hideLivePillEarly, tipLivePill } from './live-pill';
 import { resumeTour } from './tour-play';
+import { initHooksTabState } from './hooks/tab-state.mjs';
 
 /** The longest an update keeps the agent pod waiting for the services installer before rolling it anyway. */
 const AGENT_AFTER_SERVICES_MS = 3 * 60_000;
@@ -52,6 +53,10 @@ const AGENT_AFTER_SERVICES_MS = 3 * 60_000;
 export default function(plugin: IPlugin): void {
   // Counting what the page calls, before anything calls anything: see page-calls.ts.
   countPageCalls();
+
+  // Per-tab ?dev-hooks=on|off state (live-hooks Phase 1, LH1.2): reads & strips the query param
+  // once at startup and publishes frozen window.__devHooks without changing any routes or UI.
+  initHooksTabState(window);
 
   // ── onboarding: a live tab on a Dev page shows "Dev Live" in its switcher, so an earlier release's gate's floating
   // Live pill is taken out at once rather than once the Dev bar mounts (live-pill.ts). ──

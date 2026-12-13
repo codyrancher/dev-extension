@@ -81,6 +81,8 @@ import { socketsWork, rancherOwnAddress } from '../sockets';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, HOME_ROUTE
 } from '../config/constants';
+import { resolveWorkbenchMenu } from '../hooks/nav-surface.mjs';
+import { resolvePageOverride } from '../hooks/page-lookup.mjs';
 
 export default {
   name: 'DevShell',
@@ -317,6 +319,28 @@ export default {
 
     host() {
       return window.location.host;
+    },
+
+    /** The Workbench menu entries for this person, resolved through the data-driven nav surface. */
+    workbenchMenuEntries() {
+      return resolveWorkbenchMenu({
+        admin:         this.install.admin === true,
+        whatsNewShown: this.whatsNewShown,
+        labShown:      this.labShown,
+        loginName:     this.principal?.loginName || '',
+      });
+    },
+
+    /** The first footer-section menu entry id, so the Divider sits in the exact stock spot. */
+    firstFooterMenuId() {
+      const first = this.workbenchMenuEntries.find((entry) => entry.section === 'footer');
+
+      return first ? first.id : '';
+    },
+
+    /** Active page-hook override for the current route, or null for the stock `<RouterView>` (Phase 1 always null). */
+    pageOverride() {
+      return resolvePageOverride(this.$route?.path || '');
     },
   },
 
@@ -580,7 +604,11 @@ export default {
     /** The bar's "On interrupt duty": open the menu with focus on its switch. */
     openDutyMenu() {
       this.menu = true;
-      setTimeout(() => this.$refs.dutySwitch?.focus?.(), 60);
+      setTimeout(() => {
+        const sw = Array.isArray(this.$refs.dutySwitch) ? this.$refs.dutySwitch[0] : this.$refs.dutySwitch;
+
+        sw?.focus?.();
+      }, 60);
     },
 
     onVisibility() {
@@ -695,115 +723,122 @@ export default {
               max-width="280px"
             >
               <Stack gap="1">
-                <UiMenuItem
-                  :to="homeTo"
-                  @click="menu = false"
+                <template
+                  v-for="entry in workbenchMenuEntries"
+                  :key="entry.id"
                 >
-                  <template #icon>
-                    <UiImage
-                      :src="workbenchMark"
-                      alt=""
-                      width="18px"
-                    />
-                  </template>
-                  Workbench
-                </UiMenuItem>
-                <UiMenuItem
-                  v-if="whatsNewShown"
-                  data-testid="dev-menu-tours"
-                  :pulse="whatsNewPulse"
-                  :aria-label="whatsNewLabel"
-                  @click="menu = false; toursOpen = true"
-                >
-                  <template #icon>
-                    <UiIcon
-                      name="icon-star"
-                      size="xs"
-                      tone="muted"
-                    />
-                  </template>
-                  What's new
-                </UiMenuItem>
-                <!-- In an admin's Live tab only: the tour of what this Live build has that the installed version does not (live-tour.mjs, F43). -->
-                <LiveTourRow
-                  v-if="install.admin === true"
-                  :live-diff="liveDiff"
-                  @close="menu = false"
-                />
-                <!--
-                  Interrupt duty: the person's Dev-wide state, set here and nowhere else (home/interrupt-duty.ts). Only
-                  while the SUSE lab connections are shown, since all it does is bring SUSE's Jira bugs into Next up.
-                -->
-                <template v-if="labShown">
-                  <UiSwitch
-                    ref="dutySwitch"
-                    label="Interrupt duty"
-                    :model-value="duty.on"
-                    :busy="duty.saving"
-                    aria-describedby="dev-menu-duty-what"
-                    data-testid="dev-menu-duty"
-                    @update:model-value="toggleDuty"
+                  <Divider v-if="entry.id === firstFooterMenuId" />
+                  <UiMenuItem
+                    v-if="entry.kind === 'home'"
+                    :to="homeTo"
+                    @click="menu = false"
+                  >
+                    <template #icon>
+                      <UiImage
+                        :src="workbenchMark"
+                        alt=""
+                        width="18px"
+                      />
+                    </template>
+                    {{ entry.label }}
+                  </UiMenuItem>
+                  <UiMenuItem
+                    v-else-if="entry.kind === 'whats-new'"
+                    data-testid="dev-menu-tours"
+                    :pulse="whatsNewPulse"
+                    :aria-label="whatsNewLabel"
+                    @click="menu = false; toursOpen = true"
+                  >
+                    <template #icon>
+                      <UiIcon
+                        :name="entry.icon || 'icon-star'"
+                        size="xs"
+                        tone="muted"
+                      />
+                    </template>
+                    {{ entry.label }}
+                  </UiMenuItem>
+                  <!-- In an admin's Live tab only: the tour of what this Live build has that the installed version does not (live-tour.mjs, F43). -->
+                  <LiveTourRow
+                    v-else-if="entry.kind === 'tour'"
+                    :live-diff="liveDiff"
+                    @close="menu = false"
                   />
-                  <Box gutter>
+                  <!--
+                    Interrupt duty: the person's Dev-wide state, set here and nowhere else (home/interrupt-duty.ts). Only
+                    while the SUSE lab connections are shown, since all it does is bring SUSE's Jira bugs into Next up.
+                  -->
+                  <template v-else-if="entry.kind === 'interrupt-duty'">
+                    <UiSwitch
+                      ref="dutySwitch"
+                      :label="entry.label"
+                      :model-value="duty.on"
+                      :busy="duty.saving"
+                      aria-describedby="dev-menu-duty-what"
+                      data-testid="dev-menu-duty"
+                      @update:model-value="toggleDuty"
+                    />
+                    <Box gutter>
+                      <UiText
+                        id="dev-menu-duty-what"
+                        size="xs"
+                        tone="muted"
+                      >
+                        {{ dutyWhat }}
+                      </UiText>
+                    </Box>
                     <UiText
-                      id="dev-menu-duty-what"
+                      v-if="duty.local"
                       size="xs"
                       tone="muted"
                     >
-                      {{ dutyWhat }}
+                      {{ dutyNote }}
                     </UiText>
-                  </Box>
-                  <UiText
-                    v-if="duty.local"
-                    size="xs"
-                    tone="muted"
+                    <UiText
+                      v-if="duty.error"
+                      size="xs"
+                      tone="error"
+                      role="alert"
+                    >
+                      {{ duty.error }}
+                    </UiText>
+                  </template>
+                  <!--
+                    Live dev, for an admin (decision 5, F43, design §7.2): where the always-on build on lte-live stands,
+                    and switching this tab to it. Nothing to start or stop. Hidden for non-admins.
+                  -->
+                  <LiveMenu
+                    v-else-if="entry.kind === 'live'"
+                    :live-diff="liveDiff"
+                    @close="menu = false"
+                  />
+                  <Box
+                    v-else-if="entry.kind === 'login'"
+                    gutter
+                    pad="1"
                   >
-                    {{ dutyNote }}
-                  </UiText>
-                  <UiText
-                    v-if="duty.error"
-                    size="xs"
-                    tone="error"
-                    role="alert"
-                  >
-                    {{ duty.error }}
-                  </UiText>
-                </template>
-                <!--
-                  Live dev, for an admin (decision 5, F43, design §7.2): where the always-on build on lte-live stands,
-                  and switching this tab to it. Nothing to start or stop. Hidden for non-admins.
-                -->
-                <LiveMenu
-                  v-if="install.admin === true"
-                  :live-diff="liveDiff"
-                  @close="menu = false"
-                />
-                <Divider />
-                <Box
-                  v-if="principal && principal.loginName"
-                  gutter
-                  pad="1"
-                >
-                  <UiText
-                    size="xs"
-                    tone="muted"
-                  >
-                    {{ principal.loginName }}
-                  </UiText>
-                </Box>
-                <UiMenuItem
-                  data-testid="dev-back-to-rancher"
-                  @click="toRancher"
-                >
-                  <template #icon>
-                    <UiIcon
-                      name="icon-chevron-left"
+                    <UiText
                       size="xs"
                       tone="muted"
-                    />
-                  </template>
-                  Back to Rancher
-                </UiMenuItem>
+                    >
+                      {{ entry.label }}
+                    </UiText>
+                  </Box>
+                  <UiMenuItem
+                    v-else-if="entry.kind === 'back-to-rancher'"
+                    data-testid="dev-back-to-rancher"
+                    @click="toRancher"
+                  >
+                    <template #icon>
+                      <UiIcon
+                        :name="entry.icon || 'icon-chevron-left'"
+                        size="xs"
+                        tone="muted"
+                      />
+                    </template>
+                    {{ entry.label }}
+                  </UiMenuItem>
+                </template>
               </Stack>
             </Box>
           </UiPopover>
@@ -921,6 +956,11 @@ export default {
         <ClusterSetup :preview="setupPreview" />
       </Box>
     </Stack>
+    <component
+      :is="pageOverride.component"
+      v-else-if="pageOverride && pageOverride.component"
+      v-bind="pageOverride.props || {}"
+    />
     <RouterView v-else />
 
     <!--

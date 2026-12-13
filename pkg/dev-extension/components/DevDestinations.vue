@@ -19,6 +19,7 @@ import {
   DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE, MY_WORK_ROUTE, TOOLS_ROUTE, SETTINGS_ROUTE, AGENTS_ROUTE, STRATA_ROUTE,
   RELEASES_ROUTE
 } from '../config/constants';
+import { resolveNavBar } from '../hooks/nav-surface.mjs';
 
 export default {
   name: 'DevDestinations',
@@ -47,58 +48,24 @@ export default {
   /** `conversations`: the phone's way to the terminal drawer's conversations; the shell owns that drawer. */
   emits: ['conversations'],
 
-  data() {
-    return {
-      /*
-       * My Work first, because it is the page somebody opens the product to look at; Settings last, because it is the
-       * one you go to to change something rather than to work. `list-flat` for My Work because it is a list, and
-       * Rancher's `user` icon already means an account elsewhere in the product.
-       */
-      globals: [
-        {
-          label: 'My Work', icon: 'icon-list-flat', route: MY_WORK_ROUTE
-        },
-        {
-          label: 'Workspaces', icon: 'icon-folder', route: WORKSPACES_ROUTE, workspaces: true
-        },
-        // What can be attached to a piece of work, and what is attached now: a mark of its own, because Rancher's
-        // font has no tool in it (ToolMark).
-        {
-          label: 'Tools', mark: 'ToolMark', route: TOOLS_ROUTE
-        },
-        {
-          label: 'Automations', logo: true, route: AGENTS_ROUTE
-        },
-        // Notes, and the labels on them and on their lines: Strata, brought in as a page.
-        {
-          label: 'Notes', mark: 'StrataMark', route: STRATA_ROUTE
-        },
-        // Where the Rancher release stands, only on a cluster whose settings name its planning page.
-        {
-          label: 'Releases', icon: 'icon-history', route: RELEASES_ROUTE, setting: 'releasePlanning'
-        },
-        /*
-         * The terminal drawer's conversations, on a phone only: a laptop opens those with the chord, a phone has no
-         * chord. The only entry that is not a page, which is why it carries an action. For anyone whose GET /me answers a
-         * record, as the drawer is (multi-user phase 3, design review 5.1).
-         */
-        {
-          label: 'Conversations', mark: 'ChatMark', action: 'conversations', phone: true, record: true
-        },
-        {
-          label: 'Settings', icon: 'icon-gear', route: SETTINGS_ROUTE
-        },
-      ],
-    };
-  },
-
   computed: {
-    /** The entries this person on this screen gets. */
+    /** The entries this person on this screen gets, resolved through the data-driven nav surface. */
     shown() {
-      const record = !!meNow.record?.owner;
-      const settings = settingsSource.settings;
-
-      return this.globals.filter((g) => (!g.phone || this.narrow) && (!g.record || record) && (!g.workspaces || this.workspaces) && (!g.setting || settings[g.setting]));
+      return resolveNavBar({
+        narrow:     this.narrow,
+        record:     !!meNow.record?.owner,
+        workspaces: this.workspaces,
+        settings:   settingsSource.settings,
+        routes:     {
+          'my-work':   MY_WORK_ROUTE,
+          workspaces:  WORKSPACES_ROUTE,
+          tools:       TOOLS_ROUTE,
+          automations: AGENTS_ROUTE,
+          notes:       STRATA_ROUTE,
+          releases:    RELEASES_ROUTE,
+          settings:    SETTINGS_ROUTE,
+        },
+      });
     },
   },
 
@@ -129,12 +96,12 @@ export default {
   >
     <template
       v-for="global in shown"
-      :key="`list-${ global.label }`"
+      :key="`list-${ global.id }`"
     >
       <UiNavItem
         v-if="global.action"
         as="button"
-        :data-testid="`dev-nav-${ global.action }`"
+        :data-testid="global.testid || `dev-nav-${ global.action }`"
         @click="$emit(global.action)"
       >
         <template #glyph>
@@ -186,13 +153,13 @@ export default {
   >
     <template
       v-for="global in shown"
-      :key="global.label"
+      :key="global.id"
     >
       <UiNavItem
         v-if="global.action"
         as="button"
         bar
-        :data-testid="`dev-nav-${ global.action }`"
+        :data-testid="global.testid || `dev-nav-${ global.action }`"
         @click="$emit(global.action)"
       >
         <template #name>
@@ -205,7 +172,7 @@ export default {
         :to="to(global.route)"
         :current="isActive(global.route)"
         :aria-current="isActive(global.route) ? 'page' : undefined"
-        :data-testid="`dev-nav-${ global.label.toLowerCase().replace(/\s+/g, '-') }`"
+        :data-testid="global.testid || `dev-nav-${ global.label.toLowerCase().replace(/\s+/g, '-') }`"
       >
         <template #name>
           {{ global.label }}

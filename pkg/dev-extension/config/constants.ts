@@ -58,6 +58,8 @@ export const HOME_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ HOME_PAGE }`;
 export const SETUP_PAGE = 'setup';
 export const SETUP_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ SETUP_PAGE }`;
 // ── end onboarding ──
+// ── live hooks: catch-all child route for user-defined pages (components/HookPageHost.vue) ──
+export const HOOK_CATCHALL_ROUTE = `${ DEV_PRODUCT }-c-cluster-hook-page`;
 
 /**
  * The pod this dashboard is served from, which is what the global terminal attaches to.
