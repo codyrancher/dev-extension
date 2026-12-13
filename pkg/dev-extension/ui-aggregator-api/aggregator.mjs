@@ -311,40 +311,6 @@ export function uiAggregator({
   const asCaller = uiAggCallerClient({
     root: apiserver, token, tls: apiserverTls, onCall: noteCaller, now,
   });
-  const adminCache = new Map();
-
-  async function checkAdmin(identity) {
-    const g = identity?.user?.groups || [];
-
-    if (g.includes('system:masters')) {
-      return true;
-    }
-    const u = String(identity?.user?.username || '').trim();
-
-    if (!u) {
-      return false;
-    }
-    const k = `${ u }\0${ g.join('\0') }`;
-    const hit = adminCache.get(k);
-
-    if (hit && hit.until > now()) {
-      return hit.allowed;
-    }
-    const r = await asCaller(identity, {
-      method: 'POST', path: '/apis/authorization.k8s.io/v1/selfsubjectaccessreviews', body: { apiVersion: 'authorization.k8s.io/v1', kind: 'SelfSubjectAccessReview', spec: { resourceAttributes: { verb: '*', resource: '*' } } }, note: 'admin check',
-    });
-    const ok = r.status === 200 || r.status === 201;
-    const allowed = ok && r.body?.status?.allowed === true;
-
-    if (ok) {
-      if (adminCache.size >= 256) {
-        adminCache.delete(adminCache.keys().next().value);
-      }
-      adminCache.set(k, { allowed, until: now() + 60_000 });
-    }
-
-    return allowed;
-  }
 
   /** A workspace's scale, for a caller the front proxy vouched for. Never rejects. */
   async function scaleRoute(req, res, url, target, identity) {
@@ -392,7 +358,7 @@ export function uiAggregator({
   async function readRoute(req, res, url, target, identity) {
     try {
       const answer = await uiAggRead({
-        method: req.method, target, query: url.searchParams, identity, devApi, isAdmin: checkAdmin,
+        method: req.method, target, query: url.searchParams, identity, devApi,
       });
 
       state.devApiReads[answer.status] = (state.devApiReads[answer.status] || 0) + 1;

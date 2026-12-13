@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { uiAggDevApiAllowed, uiAggDevApiWrite } from '../ui-aggregator-api/dev-api-writes.mjs';
+import { UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_APISERVICE } from '../ui-aggregator-api/names.mjs';
 import { uiAggReadTarget, uiAggRead } from '../ui-aggregator-api/workspace-reads.mjs';
 import { meRecordKeeps } from '../me-record.mjs';
 import { admissionConfigS28Policy, admissionConfigS29Policy } from '../dev-api/admission-config.mjs';
@@ -375,14 +376,14 @@ test('N=56 Blocker 1: S28/S29 policies match admission-config.mjs CEL and ensure
   const api = read('api.ts');
   const file = variantFile('p5-w2-b-s28-update', { api, ensure: read('ensure.ts'), apps: read('apps.ts') });
   const s28Path = `${ K }/v1/admissionregistration.k8s.io.validatingadmissionpolicies/${ WORKBENCH_ROLES_POLICY }`;
-  const apiSvcPath = `${ K }/v1/apiregistration.k8s.io.apiservices/v1alpha1.ui.dev-extension.ourhome.dev`;
+  const apiSvcPath = `${ K }/v1/apiregistration.k8s.io.apiservices/${ UI_AGG_APISERVICE }`;
   const pkgJson = JSON.parse(read('package.json'));
   const world = {
     [apiSvcPath]: {
       apiVersion: 'apiregistration.k8s.io/v1',
       kind:       'APIService',
-      metadata:   { name: 'v1alpha1.ui.dev-extension.ourhome.dev', labels: { 'dev.rancher.io/version': pkgJson.version } },
-      spec:       { group: 'ui.dev-extension.ourhome.dev', version: 'v1alpha1' },
+      metadata:   { name: UI_AGG_APISERVICE, labels: { 'dev.rancher.io/version': pkgJson.version } },
+      spec:       { group: UI_AGG_GROUP, version: UI_AGG_VERSION },
     },
     [s28Path]: {
       apiVersion: 'admissionregistration.k8s.io/v1',
@@ -403,43 +404,31 @@ test('N=56 Blocker 1: S28/S29 policies match admission-config.mjs CEL and ensure
   assert.deepEqual(res.state.get(s28Path).spec.variables, aS28.spec.variables);
 });
 
-test('N=56 Blocker 3b: ui-aggregator-api filters /workspaces and /workspacestatuses to caller-owned items for non-admins', async() => {
-  const registrar = {
-    rev:        3,
-    changedAt:  '2026-12-12T00:00:00Z',
-    checkedAt:  '2026-12-12T00:00:00Z',
-    workspaces: [
-      { name: 'mu-b-ws1', namespace: 'dev-mu-b-ws1', owner: 'local---u-mub' },
-      { name: 'mu-a-ws1', namespace: 'dev-mu-a-ws1', owner: 'local---u-mua' },
-      { name: 'mu-d-ws1', namespace: 'dev-mu-d-ws1', owner: '' },
-    ],
-  };
-  const statuses = {
-    at:        '2026-12-12T00:00:00Z',
-    checkedAt: '2026-12-12T00:00:00Z',
-    holder:    'dev-api-0',
-    error:     '',
-    statuses:  {
-      'mu-b-ws1': { stage: 'code' },
-      'mu-a-ws1': { stage: 'review' },
-      'mu-d-ws1': { stage: 'idle' },
-    },
-    stages: {
-      'mu-b-ws1': { stage: 'code' },
-      'mu-a-ws1': { stage: 'review' },
-      'mu-d-ws1': { stage: 'idle' },
-    },
-  };
-  const devApi = {
-    get: async(_id, p) => (p === '/registrar' ? registrar : statuses),
-  };
+test('N=56 Blocker 3b: ui-aggregator-api forwards caller identity to dev-api GET /registrar so dev-api enforces non-admin isolation', async() => {
+  const seen = [];
   const mub = { user: { username: 'u-mub', groups: ['system:authenticated'], extra: {} } };
   const admin = { user: { username: 'u-admin', groups: ['system:authenticated'], extra: {} } };
-  const base = '/apis/ui.dev-extension.ourhome.dev/v1alpha1';
+  const allRows = [
+    { name: 'mu-b-ws1', namespace: 'dev-mu-b-ws1', owner: 'local---u-mub' },
+    { name: 'mu-a-ws1', namespace: 'dev-mu-a-ws1', owner: 'local---u-mua' },
+    { name: 'mu-d-ws1', namespace: 'dev-mu-d-ws1', owner: '' },
+  ];
+  // dev-api/server.mjs filters /registrar per caller (verified via caller identity forwarded by ui-aggregator-api).
+  const devApi = {
+    get: async(id, p) => {
+      seen.push({ user: id?.user?.username, path: p });
+      const rows = id?.user?.username === 'u-admin' ? allRows : allRows.filter((r) => r.owner === `local---${ id?.user?.username }`);
 
-  // Non-admin list /workspaces -> only mu-b-ws1 (never mu-a-ws1 or unowned mu-d-ws1)
+      return {
+        rev: 3, changedAt: '2026-12-12T00:00:00Z', checkedAt: '2026-12-12T00:00:00Z', workspaces: rows,
+      };
+    },
+  };
+  const base = `/apis/${ UI_AGG_GROUP }/${ UI_AGG_VERSION }`;
+
+  // Non-admin list /workspaces -> forwards mub identity to dev-api GET /registrar; receives only mu-b-ws1
   const wsList = await uiAggRead({
-    method: 'GET', target: uiAggReadTarget(`${ base }/workspaces`), query: new URLSearchParams(), identity: mub, devApi, isAdmin: false,
+    method: 'GET', target: uiAggReadTarget(`${ base }/workspaces`), query: new URLSearchParams(), identity: mub, devApi,
   });
 
   assert.equal(wsList.status, 200);
@@ -447,27 +436,23 @@ test('N=56 Blocker 3b: ui-aggregator-api filters /workspaces and /workspacestatu
 
   // Non-admin get on unowned or other user's workspace -> 404
   const unownedGet = await uiAggRead({
-    method: 'GET', target: uiAggReadTarget(`${ base }/namespaces/dev-mu-d-ws1/workspaces/mu-d-ws1`), query: new URLSearchParams(), identity: mub, devApi, isAdmin: false,
+    method: 'GET', target: uiAggReadTarget(`${ base }/namespaces/dev-mu-d-ws1/workspaces/mu-d-ws1`), query: new URLSearchParams(), identity: mub, devApi,
   });
 
   assert.equal(unownedGet.status, 404);
 
-  // Non-admin list /workspacestatuses -> only mu-b-ws1 (and metadata.stages filtered)
-  const stList = await uiAggRead({
-    method: 'GET', target: uiAggReadTarget(`${ base }/workspacestatuses`), query: new URLSearchParams(), identity: mub, devApi, isAdmin: false,
-  });
-
-  assert.equal(stList.status, 200);
-  assert.deepEqual(stList.body.items.map((i) => i.metadata.name), ['mu-b-ws1']);
-  assert.deepEqual(Object.keys(stList.body.metadata.stages), ['mu-b-ws1']);
-
-  // Admin sees all 3 workspaces and all 3 statuses
+  // Admin list /workspaces -> forwards admin identity to dev-api GET /registrar; receives all 3
   const adminWs = await uiAggRead({
-    method: 'GET', target: uiAggReadTarget(`${ base }/workspaces`), query: new URLSearchParams(), identity: admin, devApi, isAdmin: true,
+    method: 'GET', target: uiAggReadTarget(`${ base }/workspaces`), query: new URLSearchParams(), identity: admin, devApi,
   });
 
   assert.equal(adminWs.status, 200);
   assert.deepEqual(adminWs.body.items.map((i) => i.metadata.name), ['mu-b-ws1', 'mu-a-ws1', 'mu-d-ws1']);
+  assert.deepEqual(seen, [
+    { user: 'u-mub', path: '/registrar' },
+    { user: 'u-mub', path: '/registrar' },
+    { user: 'u-admin', path: '/registrar' },
+  ]);
 });
 
 test('N=56 Blocker 3c: meRecordKeeps and WorkspacesPage hide unowned workspaces from non-admin / non-adopted users', () => {

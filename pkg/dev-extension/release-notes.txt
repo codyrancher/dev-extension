@@ -8,6 +8,7 @@
 # Ship adds the new version's line at the top. Then `node scripts/gen-release-notes.mjs` (the tests run --check, and a
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
+0.3.921 2026-12-12 Administrators can now give other people access to Workbench under Settings → People. Each person gets their own Rancher project and workspaces. Finish the update in Settings → About.
 0.3.920 2026-12-12 Fixes under the hood; nothing looks different.
 0.3.919 2026-12-12 Everyone now gets their own GitHub browser, Ranchers and tool limits, and Settings separates your own from this Rancher's. Finish the update in Settings → About.
 0.3.916 2026-12-12 Removes the old shared-agent fallbacks now that each person's sign-in and credential live in their own space, and guards agent credentials against direct edits.

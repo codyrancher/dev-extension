@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.921",
+    "date": "2026-12-12",
+    "summary": "Administrators can now give other people access to Workbench under Settings → People. Each person gets their own Rancher project and workspaces. Finish the update in Settings → About."
+  },
+  {
     "version": "0.3.920",
     "date": "2026-12-12",
     "summary": "Fixes under the hood; nothing looks different."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.885",
     "date": "2026-12-04",
     "summary": "Messages, quotes and code in a conversation can be copied in one tap, and the chat no longer says a delivered message has no record."
-  },
-  {
-    "version": "0.3.884",
-    "date": "2026-12-03",
-    "summary": "A conversation opens at once from what this browser last read, and a brief network drop no longer shows an error in the chat."
   }
 ];
 

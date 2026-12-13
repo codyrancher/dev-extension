@@ -793,8 +793,9 @@ test('the page installs in order: its source (rolled only on a write that landed
   assert.match(api, /import \{ UI_AGG_SERVER \} from '\.\/ui-aggregator-api\.generated';/);
   // The cheap read after the source: an APIService stamped by this release or a later one ends it.
   assert.ok(install.indexOf('ensureSourceConfigMap(') < install.indexOf('apiregistration.k8s.io.apiservices/'));
-  // Live dev's Phase 5c: a later stamp ends it unless the release pin names this release (api.ts pinnedHere).
-  assert.match(install, /stamped === OUR_VERSION \|\| \(?laterThan\(stamped, OUR_VERSION\)(?: && !pinnedHere\(\)\))?\)\) \{\s+return;/);
+  // Live dev's Phase 5c: a later stamp ends it unless the release pin names this release (api.ts pinnedHere);
+  // Phase 5 refreshes admission policies before returning when stamped === OUR_VERSION.
+  assert.match(install, /laterThan\(stamped, OUR_VERSION\) && !pinnedHere\(\)\) \{\s+return;\s+\}\s+if \(live && stamped === OUR_VERSION\) \{[\s\S]*?return;/);
   const order = ['objects.serviceAccount,', 'objects.role,', 'objects.roleBinding,', 'objects.authReaderBinding,', 'objects.clusterRole,', 'objects.clusterRoleBinding,', 'objects.callersRole,', 'objects.callersBinding,', 'objects.deployment,', 'objects.service,', 'ensureUiAggregatorApiService(objects, base)'];
 
   for (let i = 1; i < order.length; i++) {
