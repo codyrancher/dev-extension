@@ -48,11 +48,14 @@ export function hooksCliUsage() {
     '      --title <title>                           Required for page and chat hooks',
     '      --path <path>                             Required for page hooks',
     '      --sigil <sigil>                           Required for chat hooks',
-    '      --description <text>                      Optional one-line description for chat hooks',
-    '      --context <text>                          Optional agent prompt snippet for chat hooks',
-    '      --inject-context <auto|manual>            Context injection mode for chat hooks (default: auto)',
+    '      --description <text>                      Optional one-line description (<= 200 chars, any kind)',
+    '      --context <text>                          Optional agent prompt snippet (<= 4 KiB, any kind)',
+    '      --context-file <path>                     Read agent prompt snippet from file',
+    '      --skill <text>                            Optional SKILL.md body (<= 16 KiB, any kind)',
+    '      --skill-file <path>                       Read SKILL.md body from file',
+    '      --inject-context <auto|manual>            Agent context/skill sharing mode (default: auto)',
     '      --api-version <n>                         Hook API version (default: 1)',
-    '  context [sigil]                               Print active conversation hook context',
+    '  context [id|sigil]                            Print active hook agent context (all or one hook)',
     '  enable <id> | on <id>                         Enable a hook',
     '  disable <id> | off <id>                       Disable a hook',
     '  versions <id>                                 List saved versions',
@@ -153,6 +156,12 @@ export async function hooksCliRun(argv, {
     }
     const source = readFile(file);
     const kind = flags.kind || (file.endsWith('.vue') ? 'page' : (id === 'nav' ? 'nav' : 'module'));
+    const contextVal = flags['context-file'] !== undefined
+      ? readFile(String(flags['context-file']))
+      : (flags.context !== undefined ? String(flags.context) : undefined);
+    const skillVal = flags['skill-file'] !== undefined
+      ? readFile(String(flags['skill-file']))
+      : (flags.skill !== undefined ? String(flags.skill) : undefined);
     const body = {
       kind,
       source,
@@ -160,7 +169,8 @@ export async function hooksCliRun(argv, {
       ...(flags.path !== undefined ? { path: String(flags.path) } : {}),
       ...(flags.sigil !== undefined ? { sigil: String(flags.sigil) } : {}),
       ...(flags.description !== undefined ? { description: String(flags.description) } : {}),
-      ...(flags.context !== undefined ? { context: String(flags.context) } : {}),
+      ...(contextVal !== undefined ? { context: contextVal } : {}),
+      ...(skillVal !== undefined ? { skill: skillVal } : {}),
       ...(flags['inject-context'] !== undefined ? { injectContext: String(flags['inject-context']) } : {}),
       ...(flags['api-version'] !== undefined ? { apiVersion: Number(flags['api-version']) || flags['api-version'] } : {}),
     };
@@ -280,28 +290,35 @@ export async function hooksCliRun(argv, {
   }
 
   case 'context': {
-    const sigil = positionals[0] ? String(positionals[0]).trim() : '';
+    const query = positionals[0] ? String(positionals[0]).trim() : '';
     const r = await req('GET', '/me/hooks/context');
 
     if (!r.ok) {
       return { code: 1, stdout: '', stderr: `${ r.error }\n` };
     }
-    if (sigil) {
-      const hit = (r.data?.hooks || []).find((h) => h.sigil === sigil);
+    if (query) {
+      const hit = (r.data?.hooks || []).find((h) => h.sigil === query || h.id === query);
 
       if (!hit) {
-        return { code: 1, stdout: '', stderr: `No active conversation hook with sigil "${ sigil }".\n` };
+        return { code: 1, stdout: '', stderr: `No active hook with id or sigil "${ query }".\n` };
       }
       if (flags.json) {
         return { code: 0, stdout: `${ JSON.stringify(hit, null, 2) }\n`, stderr: '' };
       }
-      const lines = [`## \`workbench:${ hit.sigil }\` — ${ hit.title || hit.sigil }`];
+      const isChat = hit.kind === 'chat' || (!hit.kind && Boolean(hit.sigil));
+      const heading = isChat
+        ? `## \`workbench:${ hit.sigil }\` — ${ hit.title || hit.sigil }`
+        : `## ${ hit.title || hit.id } (\`${ hit.kind }\`: \`${ hit.id }\`)`;
+      const lines = [heading];
 
       if (hit.description) {
         lines.push(hit.description);
       }
       if (hit.context) {
         lines.push('', hit.context);
+      }
+      if (hit.hasSkill) {
+        lines.push('', `Full instructions are installed as skill \`hook-${ hit.id }\`.`);
       }
 
       return { code: 0, stdout: `${ lines.join('\n') }\n`, stderr: '' };
@@ -312,7 +329,7 @@ export async function hooksCliRun(argv, {
 
     return {
       code:   0,
-      stdout: r.data?.markdown ? `${ r.data.markdown.trimEnd() }\n` : 'No active conversation hooks.\n',
+      stdout: r.data?.markdown ? `${ r.data.markdown.trimEnd() }\n` : 'No active hooks with agent context.\n',
       stderr: '',
     };
   }

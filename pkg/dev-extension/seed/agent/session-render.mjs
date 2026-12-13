@@ -123,7 +123,7 @@ export async function storePath({ namespace = '', principal = '', me = async() =
   return owner ? `/k8s/clusters/local/api/v1/namespaces/dev-system/secrets/dev-secrets-${ owner }` : '';
 }
 
-/** Read the person's active conversation hooks markdown from `<home>/hooks/CONVERSATION-HOOKS.md` if present. */
+/** Read the person's active hooks markdown from `<home>/hooks/HOOKS-CONTEXT.md` (fallback `CONVERSATION-HOOKS.md`). */
 export function readConversationHooksFile({ home = process.env.HOME || '', hooksFile = '' } = {}) {
   const candidates = [];
 
@@ -131,10 +131,12 @@ export function readConversationHooksFile({ home = process.env.HOME || '', hooks
     candidates.push(hooksFile);
   }
   if (home) {
+    candidates.push(path.join(home, 'hooks', 'HOOKS-CONTEXT.md'));
     candidates.push(path.join(home, 'hooks', 'CONVERSATION-HOOKS.md'));
     const parent = path.dirname(home);
 
     if (parent && parent !== home) {
+      candidates.push(path.join(parent, 'hooks', 'HOOKS-CONTEXT.md'));
       candidates.push(path.join(parent, 'hooks', 'CONVERSATION-HOOKS.md'));
     }
   }

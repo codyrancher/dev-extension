@@ -12,7 +12,7 @@ import fsHooks from 'node:fs';
 import pathHooks from 'node:path';
 import { personIdNamespace } from '../person-id.mjs';
 import {
-  HOOKS_VALIDATE_CHAT_CONTEXT_BUDGET, hooksValidateId, hooksValidateHook, hooksValidateIsNavYaml,
+  HOOKS_VALIDATE_CONTEXT_BUDGET, hooksValidateId, hooksValidateHook, hooksValidateIsNavYaml,
 } from './hooks-validate.mjs';
 import { hooksGuideMarkdown } from './hooks-guide.mjs';
 
@@ -197,12 +197,11 @@ export function hooksStoreParseConfigMap(cm) {
       ...(meta?.savedBy ? { savedBy: String(meta.savedBy) } : {}),
       ...(meta?.format ? { format: String(meta.format) } : {}),
       ...(meta?.restoredFrom ? { restoredFrom: Number(meta.restoredFrom) } : {}),
-      ...(kind === 'chat' ? {
-        sigil,
-        description:   String(meta?.description || ''),
-        context:       String(meta?.context || ''),
-        injectContext: meta?.injectContext === 'manual' ? 'manual' : 'auto',
-      } : {}),
+      ...(kind === 'chat' ? { sigil } : {}),
+      description:   String(meta?.description || ''),
+      context:       String(meta?.context || ''),
+      skill:         String(meta?.skill || ''),
+      injectContext: meta?.injectContext === 'manual' ? 'manual' : 'auto',
       ...(meta?.toolName ? { toolName: String(meta.toolName) } : {}),
       ...(meta?.toolKind ? { toolKind: String(meta.toolKind) } : {}),
       ...(meta?.image ? { image: String(meta.image) } : {}),
@@ -258,37 +257,95 @@ function hooksStoreUnlinkSafe(file) {
   }
 }
 
+function hooksStoreRmDirSafe(dir) {
+  try {
+    fsHooks.rmSync(dir, { recursive: true, force: true });
+
+    return true;
+  } catch (e) {
+    if (e?.code === 'ENOENT' || e?.code === 'EROFS' || e?.code === 'EACCES' || e?.code === 'EPERM') {
+      return false;
+    }
+    throw e;
+  }
+}
+
+const HOOKS_STORE_SKILL_DIR_RE = /^hook-[a-z0-9][a-z0-9-]{0,62}$/;
+
+/** Build normalized SKILL.md with valid YAML frontmatter for an active hook skill. */
+function hooksStoreSkillMarkdown(id, title, description, rawSkill) {
+  const descRaw = String(description || title || `Workbench hook ${ id }`).replace(/[\r\n]+/g, ' ').trim() || `Workbench hook ${ id }`;
+  let body = String(rawSkill || '').replace(/^\uFEFF/, '');
+  const fm = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(body);
+
+  if (fm) {
+    body = body.slice(fm[0].length);
+  }
+  body = body.trim();
+
+  return `---\nname: hook-${ id }\ndescription: ${ JSON.stringify(descRaw) }\n---\n\n${ body }\n`;
+}
+
 /**
- * Build deterministic agent-facing markdown context for enabled `auto` `chat` hooks.
+ * Build deterministic agent-facing markdown context for enabled `auto` hooks across all 5 kinds.
  * Falls back to a compact index when the combined markdown exceeds `budget` (default 16 KiB).
  */
-export function hooksStoreBuildContext(hooks, { budget = HOOKS_VALIDATE_CHAT_CONTEXT_BUDGET } = {}) {
-  const maxBytes = Math.max(256, Number(budget) || HOOKS_VALIDATE_CHAT_CONTEXT_BUDGET);
-  const entries = (Array.isArray(hooks) ? hooks : [])
+export function hooksStoreBuildContext(hooks, { budget = HOOKS_VALIDATE_CONTEXT_BUDGET } = {}) {
+  const maxBytes = Math.max(256, Number(budget) || HOOKS_VALIDATE_CONTEXT_BUDGET);
+  const rawEntries = (Array.isArray(hooks) ? hooks : [])
     .map((h) => {
       const m = h?.meta || h || {};
+      const skill = String(m.skill || '').trim();
 
       return {
         id:            String(h?.id || m.id || ''),
         kind:          String(m.kind || ''),
         sigil:         String(m.sigil || ''),
+        path:          String(m.path || ''),
+        toolKind:      String(m.toolKind || ''),
         title:         String(m.title || h?.id || m.sigil || ''),
         description:   String(m.description || '').trim(),
         context:       String(m.context || '').trim(),
+        hasSkill:      Boolean(skill),
         enabled:       m.enabled !== false,
         adminDisabled: Boolean(m.adminDisabled),
         injectContext: m.injectContext === 'manual' ? 'manual' : 'auto',
       };
     })
-    .filter((h) => h.kind === 'chat' && h.enabled && !h.adminDisabled && h.injectContext === 'auto' && h.sigil)
-    .sort((a, b) => (a.sigil < b.sigil ? -1 : a.sigil > b.sigil ? 1 : 0))
-    .map(({
-      id, sigil, title, description, context,
-    }) => ({
-      id, sigil, title, description, context,
-    }));
+    .filter((h) => {
+      if (!h.enabled || h.adminDisabled || h.injectContext !== 'auto') {
+        return false;
+      }
+      if (h.kind === 'chat') {
+        return Boolean(h.sigil);
+      }
 
-  if (!entries.length) {
+      return Boolean(h.id && (h.context || h.hasSkill));
+    })
+    .sort((a, b) => {
+      const aChat = a.kind === 'chat' ? 0 : 1;
+      const bChat = b.kind === 'chat' ? 0 : 1;
+
+      if (aChat !== bChat) {
+        return aChat - bChat;
+      }
+      if (aChat === 0) {
+        return a.sigil < b.sigil ? -1 : a.sigil > b.sigil ? 1 : 0;
+      }
+      if (a.kind !== b.kind) {
+        return a.kind < b.kind ? -1 : 1;
+      }
+
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
+
+  const entries = rawEntries.map(({
+    id, kind, sigil, title, description, context, hasSkill,
+  }) => ({
+    id, kind, sigil, title, description, context, hasSkill,
+  }));
+
+  if (!rawEntries.length) {
     return {
       version:   1,
       count:     0,
@@ -300,21 +357,41 @@ export function hooksStoreBuildContext(hooks, { budget = HOOKS_VALIDATE_CHAT_CON
     };
   }
 
-  const header = [
-    '# Active Workbench Conversation Hooks',
-    '',
-    'You may emit fenced code blocks with `workbench:<sigil>` and a JSON payload to render interactive UI in the user\'s chat view. Only emit a sigil when relevant.',
-  ];
+  const hasChat = rawEntries.some((h) => h.kind === 'chat');
+  const hasAnySkill = rawEntries.some((h) => h.hasSkill);
+  const introParts = [];
+
+  if (hasChat) {
+    introParts.push('For chat hooks, emit fenced code blocks with `workbench:<sigil>` and a JSON payload to render interactive UI in the user\'s chat view. Only emit a sigil when relevant.');
+  }
+  if (hasAnySkill) {
+    introParts.push('Hooks with detailed instructions are installed as auto-discovered skills (`hook-<id>`).');
+  }
+  if (!introParts.length) {
+    introParts.push('The user has enabled the following Workbench hooks with agent instructions.');
+  }
+  const header = ['# Active Workbench Hooks', '', introParts.join(' ')];
 
   const fullParts = [...header];
 
-  for (const h of entries) {
-    fullParts.push('', `## \`workbench:${ h.sigil }\` — ${ h.title }`);
+  for (const h of rawEntries) {
+    if (h.kind === 'chat') {
+      fullParts.push('', `## \`workbench:${ h.sigil }\` — ${ h.title }`);
+    } else {
+      const extra = h.kind === 'page' && h.path
+        ? `, \`/${ h.path.replace(/^\/+/, '') }\``
+        : (h.kind === 'tool' && h.toolKind ? `, \`${ h.toolKind }\`` : '');
+
+      fullParts.push('', `## ${ h.title } (\`${ h.kind }\`: \`${ h.id }\`${ extra })`);
+    }
     if (h.description) {
       fullParts.push(h.description);
     }
     if (h.context) {
       fullParts.push('', h.context);
+    }
+    if (h.hasSkill) {
+      fullParts.push('', `Full instructions are installed as skill \`hook-${ h.id }\`.`);
     }
   }
   const fullMarkdown = `${ fullParts.join('\n') }\n`;
@@ -335,14 +412,17 @@ export function hooksStoreBuildContext(hooks, { budget = HOOKS_VALIDATE_CHAT_CON
   const compactHeader = [
     ...header,
     '',
-    'Full hook instructions exceeded the context budget; run `hooks context <sigil>` for the schema and examples.',
+    'Full hook instructions exceeded the context budget; run `hooks context <id|sigil>` for details.',
     '',
   ];
   const compactLines = [...compactHeader];
 
-  for (const h of entries) {
+  for (const h of rawEntries) {
     const desc = h.description ? `: ${ h.description }` : '';
-    const line = `- \`workbench:${ h.sigil }\` — ${ h.title }${ desc } (run \`hooks context ${ h.sigil }\` for schema)`;
+    const skillNote = h.hasSkill ? `, skill \`hook-${ h.id }\`` : '';
+    const line = h.kind === 'chat'
+      ? `- \`workbench:${ h.sigil }\` — ${ h.title }${ desc } (run \`hooks context ${ h.sigil }\` for schema${ skillNote })`
+      : `- ${ h.title } (\`${ h.kind }\`: \`${ h.id }\`)${ desc } (run \`hooks context ${ h.id }\`${ skillNote })`;
     const candidate = `${ [...compactLines, line].join('\n') }\n`;
 
     if (Buffer.byteLength(candidate, 'utf8') > maxBytes) {
@@ -507,34 +587,72 @@ export function hooksStoreCreate({
     }
   }
 
-  function conversationHookTargets(root) {
+  function agentHookTargets(root) {
     const homeDir = pathHooks.dirname(root);
-    const targets = [
+    const ruleFiles = [
+      pathHooks.join(root, 'HOOKS-CONTEXT.md'),
       pathHooks.join(root, 'CONVERSATION-HOOKS.md'),
+      pathHooks.join(homeDir, '.claude', 'rules', 'workbench-hooks.md'),
+      pathHooks.join(homeDir, '.agents', 'rules', 'workbench-hooks.md'),
+    ];
+    const legacyRuleFiles = [
       pathHooks.join(homeDir, '.claude', 'rules', 'workbench-conversation-hooks.md'),
       pathHooks.join(homeDir, '.agents', 'rules', 'workbench-conversation-hooks.md'),
+    ];
+    const skillRoots = [
+      pathHooks.join(homeDir, '.claude', 'skills'),
+      pathHooks.join(homeDir, '.agents', 'skills'),
     ];
     const dotHome = pathHooks.join(homeDir, '.home');
 
     try {
       if (fsHooks.existsSync(dotHome)) {
-        targets.push(
+        ruleFiles.push(
+          pathHooks.join(dotHome, '.claude', 'rules', 'workbench-hooks.md'),
+          pathHooks.join(dotHome, '.agents', 'rules', 'workbench-hooks.md'),
+        );
+        legacyRuleFiles.push(
           pathHooks.join(dotHome, '.claude', 'rules', 'workbench-conversation-hooks.md'),
           pathHooks.join(dotHome, '.agents', 'rules', 'workbench-conversation-hooks.md'),
+        );
+        skillRoots.push(
+          pathHooks.join(dotHome, '.claude', 'skills'),
+          pathHooks.join(dotHome, '.agents', 'skills'),
         );
       }
     } catch {}
 
-    return targets;
+    return { ruleFiles, legacyRuleFiles, skillRoots };
   }
 
-  async function syncConversationHooks(person, { items = null, adminOff = null } = {}) {
+  function pruneSkillDirs(skillRoots, activeNames) {
+    for (const skillRoot of skillRoots) {
+      let entries = [];
+
+      try {
+        entries = fsHooks.readdirSync(skillRoot, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (entry.isDirectory() && HOOKS_STORE_SKILL_DIR_RE.test(entry.name) && !activeNames.has(entry.name)) {
+          hooksStoreRmDirSafe(pathHooks.join(skillRoot, entry.name));
+        }
+      }
+    }
+  }
+
+  async function syncAgentHooks(person, { items = null, adminOff = null } = {}) {
     const root = rootDir(person);
 
     if (!root) {
       return;
     }
-    const targets = conversationHookTargets(root);
+    const { ruleFiles, legacyRuleFiles, skillRoots } = agentHookTargets(root);
+
+    for (const legacy of legacyRuleFiles) {
+      hooksStoreUnlinkSafe(legacy);
+    }
     let enabled = true;
 
     if (typeof isHooksEnabled === 'function') {
@@ -547,9 +665,10 @@ export function hooksStoreCreate({
       allDisabled = (await readAdminState(ns).catch(() => ({ state: emptyAdminState() }))).state.allDisabled;
     }
     if (!enabled || allDisabled) {
-      for (const file of targets) {
+      for (const file of ruleFiles) {
         hooksStoreUnlinkSafe(file);
       }
+      pruneSkillDirs(skillRoots, new Set());
 
       return;
     }
@@ -557,14 +676,35 @@ export function hooksStoreCreate({
     const ctx = hooksStoreBuildContext(list);
 
     if (ctx.count > 0 && ctx.markdown) {
-      for (const file of targets) {
+      for (const file of ruleFiles) {
         hooksStoreWriteTextSafe(file, ctx.markdown);
       }
     } else {
-      for (const file of targets) {
+      for (const file of ruleFiles) {
         hooksStoreUnlinkSafe(file);
       }
     }
+
+    const activeSkillNames = new Set();
+
+    for (const item of list) {
+      const m = item?.meta || item || {};
+      const id = String(item?.id || m.id || '');
+      const rawSkill = String(m.skill || '').trim();
+
+      if (!id || !rawSkill || m.enabled === false || m.adminDisabled || m.injectContext === 'manual') {
+        continue;
+      }
+      const dirName = `hook-${ id }`;
+
+      activeSkillNames.add(dirName);
+      const skillDoc = hooksStoreSkillMarkdown(id, m.title, m.description, m.skill);
+
+      for (const skillRoot of skillRoots) {
+        hooksStoreWriteTextSafe(pathHooks.join(skillRoot, dirName, 'SKILL.md'), skillDoc);
+      }
+    }
+    pruneSkillDirs(skillRoots, activeSkillNames);
   }
 
   async function listConfigMaps(namespace) {
@@ -793,6 +933,7 @@ export function hooksStoreCreate({
         sigil:              body.sigil ?? prevMeta?.sigil ?? '',
         description:        body.description ?? prevMeta?.description ?? '',
         context:            body.context ?? prevMeta?.context ?? '',
+        skill:              body.skill ?? prevMeta?.skill ?? '',
         injectContext:      body.injectContext ?? prevMeta?.injectContext,
         source:             body.source,
         apiVersion:         body.apiVersion ?? 1,
@@ -824,12 +965,11 @@ export function hooksStoreCreate({
         updatedAt,
         updatedBy:  person.owner,
         savedBy,
-        ...(checked.meta.kind === 'chat' ? {
-          sigil:         checked.meta.sigil,
-          description:   checked.meta.description,
-          context:       checked.meta.context,
-          injectContext: checked.meta.injectContext,
-        } : {}),
+        ...(checked.meta.kind === 'chat' ? { sigil: checked.meta.sigil } : {}),
+        description:   checked.meta.description,
+        context:       checked.meta.context,
+        skill:         checked.meta.skill,
+        injectContext: checked.meta.injectContext,
         ...(checked.meta.format ? { format: checked.meta.format } : {}),
         ...(checked.meta.toolName ? { toolName: checked.meta.toolName } : {}),
         ...(checked.meta.toolKind ? { toolKind: checked.meta.toolKind } : {}),
@@ -869,9 +1009,7 @@ export function hooksStoreCreate({
         version, source: body.source, meta, savedAt: updatedAt, savedBy,
       });
       mirrorWrite(person, idCheck.id, meta.kind, body.source);
-      if (meta.kind === 'chat' || prevMeta?.kind === 'chat') {
-        await syncConversationHooks(person);
-      }
+      await syncAgentHooks(person);
 
       return {
         id:      idCheck.id,
@@ -897,9 +1035,7 @@ export function hooksStoreCreate({
       }
       await k8s(`/api/v1/namespaces/${ person.namespace }/configmaps/${ hooksStoreConfigMapName(idCheck.id) }`, { method: 'DELETE' });
       mirrorRemove(person, idCheck.id);
-      if (hit.parsed?.meta?.kind === 'chat') {
-        await syncConversationHooks(person);
-      }
+      await syncAgentHooks(person);
       if (hit.parsed?.meta?.kind === 'tool' && typeof onToolDeleted === 'function') {
         const toolKind = String(hit.parsed.meta.toolKind || `u-${ idCheck.id }`);
 
@@ -954,9 +1090,7 @@ export function hooksStoreCreate({
           metadata: { ...cmBody.metadata, resourceVersion: hit.raw.metadata?.resourceVersion },
         }),
       });
-      if (nextMeta.kind === 'chat') {
-        await syncConversationHooks(person);
-      }
+      await syncAgentHooks(person);
 
       return { id: idCheck.id, enabled: nextMeta.enabled, meta: nextMeta };
     },
@@ -1009,6 +1143,7 @@ export function hooksStoreCreate({
         sigil:         target.meta?.sigil,
         description:   target.meta?.description,
         context:       target.meta?.context,
+        skill:         target.meta?.skill,
         injectContext: target.meta?.injectContext,
         source:        target.source,
         apiVersion:    target.meta?.apiVersion ?? 1,
@@ -1062,7 +1197,7 @@ export function hooksStoreCreate({
       return { id: idCheck.id, status };
     },
 
-    async context(caller, { budget = HOOKS_VALIDATE_CHAT_CONTEXT_BUDGET, hooksEnabled = true } = {}) {
+    async context(caller, { budget = HOOKS_VALIDATE_CONTEXT_BUDGET, hooksEnabled = true } = {}) {
       const person = hooksStoreRequireCaller(caller);
 
       if (!hooksEnabled) {
@@ -1181,7 +1316,7 @@ export function hooksStoreCreate({
       for (const item of items) {
         mirrorWrite(person, item.id, item.meta.kind, item.source);
       }
-      await syncConversationHooks(person, { items });
+      await syncAgentHooks(person, { items });
 
       return { synced: items.length, guideWritten: g1 || g2 };
     },
@@ -1354,9 +1489,7 @@ export function hooksStoreCreate({
         ...adminDoc.state,
         notices: [notice, ...adminDoc.state.notices].slice(0, HOOKS_STORE_MAX_NOTICES),
       }, adminDoc.raw);
-      if (hit.parsed.meta.kind === 'chat') {
-        await syncConversationHooks({ userId: target.userId, namespace: target.namespace });
-      }
+      await syncAgentHooks({ userId: target.userId, namespace: target.namespace });
 
       if (typeof audit === 'function') {
         audit({
@@ -1407,7 +1540,7 @@ export function hooksStoreCreate({
       };
 
       await writeAdminState(target.namespace, target.userId, nextState, adminDoc.raw);
-      await syncConversationHooks({ userId: target.userId, namespace: target.namespace }, { adminOff: !enabled });
+      await syncAgentHooks({ userId: target.userId, namespace: target.namespace }, { adminOff: !enabled });
 
       if (typeof audit === 'function') {
         audit({

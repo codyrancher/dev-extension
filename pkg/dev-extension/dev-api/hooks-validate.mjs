@@ -7,13 +7,21 @@
 export const HOOKS_VALIDATE_KINDS = ['nav', 'page', 'module', 'tool', 'chat'];
 /** Chat hook `sigil` grammar: 1..32 lowercase alphanumeric and hyphens starting with a letter. */
 export const HOOKS_VALIDATE_SIGIL_RE = /^[a-z][a-z0-9-]{0,31}$/;
-/** Maximum length of a `chat` hook's one-line description in characters. */
-export const HOOKS_VALIDATE_CHAT_DESC_MAX = 200;
-/** Maximum size of a `chat` hook's agent-facing context prompt in UTF-8 bytes (4 KiB). */
-export const HOOKS_VALIDATE_CHAT_CONTEXT_MAX = 4096;
-/** Maximum combined agent-facing context budget across all active `chat` hooks in UTF-8 bytes (16 KiB). */
-export const HOOKS_VALIDATE_CHAT_CONTEXT_BUDGET = 16 * 1024;
-/** Valid `injectContext` modes for `chat` hooks. */
+/** Maximum length of a hook's one-line description in characters. */
+export const HOOKS_VALIDATE_DESC_MAX = 200;
+/** Backward-compatible alias for `HOOKS_VALIDATE_DESC_MAX`. */
+export const HOOKS_VALIDATE_CHAT_DESC_MAX = HOOKS_VALIDATE_DESC_MAX;
+/** Maximum size of a hook's agent-facing context prompt in UTF-8 bytes (4 KiB). */
+export const HOOKS_VALIDATE_CONTEXT_MAX = 4096;
+/** Backward-compatible alias for `HOOKS_VALIDATE_CONTEXT_MAX`. */
+export const HOOKS_VALIDATE_CHAT_CONTEXT_MAX = HOOKS_VALIDATE_CONTEXT_MAX;
+/** Maximum combined agent-facing context budget across all active hooks in UTF-8 bytes (16 KiB). */
+export const HOOKS_VALIDATE_CONTEXT_BUDGET = 16 * 1024;
+/** Backward-compatible alias for `HOOKS_VALIDATE_CONTEXT_BUDGET`. */
+export const HOOKS_VALIDATE_CHAT_CONTEXT_BUDGET = HOOKS_VALIDATE_CONTEXT_BUDGET;
+/** Maximum size of a hook's optional SKILL.md body in UTF-8 bytes (16 KiB). */
+export const HOOKS_VALIDATE_SKILL_MAX = 16 * 1024;
+/** Valid `injectContext` modes for hooks. */
 export const HOOKS_VALIDATE_INJECT_CONTEXT = Object.freeze(['auto', 'manual']);
 /** Tool hook `name` grammar: 1..20 lowercase alphanumeric and hyphens, producing kind `u-<name>`. */
 export const HOOKS_VALIDATE_TOOL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,19}$/;
@@ -251,47 +259,53 @@ export function hooksValidateManifest(manifest) {
     if (!sigilCheck.ok) {
       errors.push(sigilCheck.error);
     }
-    const description = String(manifest.description ?? '').trim();
-
-    if (description.length > HOOKS_VALIDATE_CHAT_DESC_MAX) {
-      errors.push(`Chat hook description must be at most ${ HOOKS_VALIDATE_CHAT_DESC_MAX } characters.`);
-    }
-    const context = typeof manifest.context === 'string' ? manifest.context : String(manifest.context ?? '');
-    const contextBytes = Buffer.byteLength(context, 'utf8');
-
-    if (contextBytes > HOOKS_VALIDATE_CHAT_CONTEXT_MAX) {
-      errors.push(`Chat hook context is ${ contextBytes } bytes, exceeding the ${ HOOKS_VALIDATE_CHAT_CONTEXT_MAX }-byte limit.`);
-    }
-    const rawInject = manifest.injectContext === undefined || manifest.injectContext === null || manifest.injectContext === ''
-      ? 'auto'
-      : String(manifest.injectContext).trim().toLowerCase();
-
-    if (!HOOKS_VALIDATE_INJECT_CONTEXT.includes(rawInject)) {
-      errors.push(`Chat hook injectContext must be one of: ${ HOOKS_VALIDATE_INJECT_CONTEXT.join(', ') }.`);
-    }
-    chatFields = {
-      sigil:         sigilCheck.sigil,
-      description,
-      context,
-      injectContext: HOOKS_VALIDATE_INJECT_CONTEXT.includes(rawInject) ? rawInject : 'auto',
-    };
+    chatFields = { sigil: sigilCheck.sigil };
   } else if (kind === 'nav') {
     normalizedPath = '';
   } else if (kind === 'module' || kind === 'tool') {
     normalizedPath = '';
   }
+  const description = String(manifest.description ?? '').trim();
+
+  if (description.length > HOOKS_VALIDATE_DESC_MAX) {
+    errors.push(`Hook description must be at most ${ HOOKS_VALIDATE_DESC_MAX } characters.`);
+  }
+  const context = typeof manifest.context === 'string' ? manifest.context : String(manifest.context ?? '');
+  const contextBytes = Buffer.byteLength(context, 'utf8');
+
+  if (contextBytes > HOOKS_VALIDATE_CONTEXT_MAX) {
+    errors.push(`Hook context is ${ contextBytes } bytes, exceeding the ${ HOOKS_VALIDATE_CONTEXT_MAX }-byte limit.`);
+  }
+  const skill = typeof manifest.skill === 'string' ? manifest.skill : String(manifest.skill ?? '');
+  const skillBytes = Buffer.byteLength(skill, 'utf8');
+
+  if (skillBytes > HOOKS_VALIDATE_SKILL_MAX) {
+    errors.push(`Hook skill is ${ skillBytes } bytes, exceeding the ${ HOOKS_VALIDATE_SKILL_MAX }-byte limit.`);
+  }
+  const rawInject = manifest.injectContext === undefined || manifest.injectContext === null || manifest.injectContext === ''
+    ? 'auto'
+    : String(manifest.injectContext).trim().toLowerCase();
+
+  if (!HOOKS_VALIDATE_INJECT_CONTEXT.includes(rawInject)) {
+    errors.push(`Hook injectContext must be one of: ${ HOOKS_VALIDATE_INJECT_CONTEXT.join(', ') }.`);
+  }
+  const injectContext = HOOKS_VALIDATE_INJECT_CONTEXT.includes(rawInject) ? rawInject : 'auto';
   const enabled = manifest.enabled === undefined ? true : Boolean(manifest.enabled);
 
   return {
     ok:     errors.length === 0,
     errors,
     meta:   {
-      id:         idCheck.id,
+      id:            idCheck.id,
       kind,
-      title:      title || (kind === 'nav' ? 'Bar and menu' : idCheck.id),
-      path:       normalizedPath,
-      apiVersion: apiCheck.apiVersion,
+      title:         title || (kind === 'nav' ? 'Bar and menu' : idCheck.id),
+      path:          normalizedPath,
+      apiVersion:    apiCheck.apiVersion,
       enabled,
+      description,
+      context,
+      skill,
+      injectContext,
       ...(chatFields || {}),
     },
   };
@@ -1047,6 +1061,7 @@ export function hooksValidateHook({
   sigil = '',
   description = '',
   context = '',
+  skill = '',
   injectContext = undefined,
   source = '',
   apiVersion = 1,
@@ -1057,7 +1072,7 @@ export function hooksValidateHook({
   toolPolicy = null,
 } = {}) {
   const manifestCheck = hooksValidateManifest({
-    id, kind, title, path, sigil, description, context, injectContext, apiVersion, enabled,
+    id, kind, title, path, sigil, description, context, skill, injectContext, apiVersion, enabled,
   });
   const errors = [...manifestCheck.errors];
   const srcText = typeof source === 'string' ? source : '';

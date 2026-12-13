@@ -256,10 +256,10 @@ test('hooks-store: chat persistence, unique sigil, mirrors, restore, S-6 metadat
 
     assert.equal(cm.metadata.annotations[HOOKS_STORE_SIGIL_ANNOTATION], 'mock-review');
 
-    // CONVERSATION-HOOKS.md and user rules files are mirrored atomically
+    // HOOKS-CONTEXT.md, CONVERSATION-HOOKS.md, and user rules files are mirrored atomically
     const convFile = path.join(tmp, 'u-alice', 'hooks', 'CONVERSATION-HOOKS.md');
-    const claudeRule = path.join(tmp, 'u-alice', '.claude', 'rules', 'workbench-conversation-hooks.md');
-    const agentsRule = path.join(tmp, 'u-alice', '.agents', 'rules', 'workbench-conversation-hooks.md');
+    const claudeRule = path.join(tmp, 'u-alice', '.claude', 'rules', 'workbench-hooks.md');
+    const agentsRule = path.join(tmp, 'u-alice', '.agents', 'rules', 'workbench-hooks.md');
 
     for (const f of [convFile, claudeRule, agentsRule]) {
       assert.ok(fs.existsSync(f), `${ f } should exist`);
@@ -643,7 +643,7 @@ test('hooks-cli: `hooks context [sigil]` and `hooks put --kind chat` flags', asy
   const missing = await hooksCliRun(['context', 'nope'], { apiBase: 'http://fake', fetchImpl: fakeFetch });
 
   assert.equal(missing.code, 1);
-  assert.match(missing.stderr, /No active conversation hook/);
+  assert.match(missing.stderr, /No active hook/);
 
   // Put with chat flags
   const putRes = await hooksCliRun([
