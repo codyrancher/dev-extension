@@ -175,7 +175,9 @@ export default {
       createAsk:     createWorkspaceAsk,
       /** Reactive Live Hooks runtime state (hooks/loader.ts). */
       hooksState,
-      stopHooks:     null,
+      stopHooks:          null,
+      hookPreviousTitle:  '',
+      stopHookTitleGuard: null,
     };
   },
 
@@ -369,6 +371,16 @@ export default {
 
       return resolvePageOverride(this.$route?.path || '');
     },
+
+    /** Document title for an active custom page hook (`P-10`), empty for stock pages or when showing original. */
+    activePageHookTitle() {
+      if (!this.pageOverride) {
+        return '';
+      }
+      const title = String(this.pageOverride.title || this.activePageHook?.hook?.title || '').trim();
+
+      return title ? `${ title } · Workbench` : '';
+    },
   },
 
   watch: {
@@ -406,6 +418,11 @@ export default {
       this.drawer = false;
       this.menu = false;
       this.checkQuickSetup();
+      this.syncHookDocumentTitle(this.activePageHookTitle);
+    },
+
+    activePageHookTitle(next, prev) {
+      this.syncHookDocumentTitle(next, prev);
     },
 
     /**
@@ -545,6 +562,12 @@ export default {
       }
     }, 5000);
     this.checkQuickSetup();
+    this.syncHookDocumentTitle(this.activePageHookTitle);
+    if (typeof this.$router?.afterEach === 'function') {
+      this.stopHookTitleGuard = this.$router.afterEach(() => {
+        this.syncHookDocumentTitle(this.activePageHookTitle);
+      });
+    }
   },
 
   beforeUnmount() {
@@ -565,6 +588,12 @@ export default {
     this.stopGithubSignin?.();
     this.stopTours?.();
     this.stopHooks?.();
+    this.stopHookTitleGuard?.();
+    this.stopHookTitleGuard = null;
+    if (typeof document !== 'undefined' && this.hookPreviousTitle) {
+      document.title = this.hookPreviousTitle;
+      this.hookPreviousTitle = '';
+    }
     document.removeEventListener('keydown', this.onKey);
   },
 
@@ -640,6 +669,31 @@ export default {
     openHooksMenu() {
       markHookFailuresSeen();
       this.menu = true;
+    },
+
+    /** Keep `document.title` aligned with an active custom page hook (`P-10`), restoring when leaving. */
+    syncHookDocumentTitle(nextTitle = this.activePageHookTitle, prevTitle = '') {
+      if (typeof document === 'undefined') {
+        return;
+      }
+      if (nextTitle) {
+        if (!prevTitle && !this.hookPreviousTitle) {
+          this.hookPreviousTitle = document.title;
+        }
+        document.title = nextTitle;
+        this.$nextTick(() => {
+          if (this.activePageHookTitle === nextTitle && document.title !== nextTitle) {
+            document.title = nextTitle;
+          }
+        });
+      } else if (this.hookPreviousTitle) {
+        const restore = this.hookPreviousTitle;
+
+        this.hookPreviousTitle = '';
+        if (!prevTitle || document.title === prevTitle) {
+          document.title = restore;
+        }
+      }
     },
 
     /** The bar's "On interrupt duty": open the menu with focus on its switch. */

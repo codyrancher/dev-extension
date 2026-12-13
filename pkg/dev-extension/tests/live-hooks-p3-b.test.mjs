@@ -392,7 +392,7 @@ test('LH3.5 (U-5): hookUpgradeInboxItems builds single (1-2) and grouped (>=3) N
   assert.equal(INBOX_GROUPS.indexOf('needs'), 1);
 });
 
-test('LH3.5 (3 Phase 2 polish items): compactNarrow in DevShell (zero styles), icon-tone="error" in HooksMenu, document.title in HookPageHost', () => {
+test('LH3.5 (3 Phase 2 polish items): compactNarrow in DevShell (zero styles), icon-tone="error" in HooksMenu, document.title in DevShell', () => {
   const devShellSrc = read('pages/DevShell.vue');
   const hooksMenuSrc = read('components/HooksMenu.vue');
   const hostSrc = read('components/HookPageHost.vue');
@@ -405,9 +405,12 @@ test('LH3.5 (3 Phase 2 polish items): compactNarrow in DevShell (zero styles), i
   // Polish #2: H4 failing UiMenuItem passes icon-tone="error"
   assert.match(hooksMenuSrc, /v-for="row in view\.failing"[\s\S]*?icon-tone="error"/);
 
-  // Polish #3 (P-10): HookPageHost sets document.title to `${title} · Workbench` and restores on unmount
-  assert.match(hostSrc, /\$\{ title \} · Workbench/);
-  assert.match(hostSrc, /document\.title = this\.pageTitle/);
-  assert.match(hostSrc, /beforeUnmount\(\)/);
-  assert.match(hostSrc, /document\.title = this\.previousTitle/);
+  // Polish #3 (P-10): DevShell owns document.title (`${title} · Workbench`), re-asserts after router settle,
+  // and restores on leave/unmount; HookPageHost does not reset document.title on unmount.
+  assert.match(devShellSrc, /activePageHookTitle\(\)/);
+  assert.match(devShellSrc, /\$\{ title \} · Workbench/);
+  assert.match(devShellSrc, /syncHookDocumentTitle\(/);
+  assert.match(devShellSrc, /document\.title = nextTitle/);
+  assert.match(devShellSrc, /document\.title = this\.hookPreviousTitle/);
+  assert.doesNotMatch(hostSrc, /document\.title\s*=/);
 });

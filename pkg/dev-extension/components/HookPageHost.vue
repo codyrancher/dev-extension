@@ -3,8 +3,8 @@
 //
 // Whenever no hook page matches the path (P-4 / Q1 (a)), this renders nothing:
 // zero error, zero visual noise, matching the empty `<RouterView>` baseline at 0.3.923.
-// Updates `document.title` to `${title} · Workbench` while a custom hook page is mounted (`P-10`),
-// re-asserting after Rancher's router settles and restoring the previous title on unmount.
+// Custom page `document.title` (`P-10`) is owned by `DevShell.vue`, which swaps `<RouterView>`
+// out when `pageOverride` is active so unmounting this catch-all never resets the title.
 import { resolvePageOverride } from '../hooks/page-lookup.mjs';
 import { hooksState, resolveActivePageHook } from '../hooks/loader';
 
@@ -12,11 +12,7 @@ export default {
   name: 'HookPageHost',
 
   data() {
-    return {
-      hooksState,
-      previousTitle:    '',
-      stopRouteGuard:   null,
-    };
+    return { hooksState };
   },
 
   computed: {
@@ -43,52 +39,6 @@ export default {
       }
 
       return resolvePageOverride(this.hookPath);
-    },
-
-    pageTitle() {
-      const title = String(this.matchedPage?.title || this.activeHook?.hook?.title || '').trim();
-
-      return title ? `${ title } · Workbench` : '';
-    },
-  },
-
-  watch: {
-    pageTitle() {
-      this.applyDocumentTitle();
-    },
-  },
-
-  mounted() {
-    if (typeof document !== 'undefined') {
-      this.previousTitle = document.title;
-    }
-    this.applyDocumentTitle();
-    if (typeof this.$router?.afterEach === 'function') {
-      this.stopRouteGuard = this.$router.afterEach(() => {
-        this.applyDocumentTitle();
-      });
-    }
-  },
-
-  beforeUnmount() {
-    this.stopRouteGuard?.();
-    this.stopRouteGuard = null;
-    if (typeof document !== 'undefined' && this.previousTitle) {
-      document.title = this.previousTitle;
-    }
-  },
-
-  methods: {
-    applyDocumentTitle() {
-      if (typeof document === 'undefined' || !this.pageTitle) {
-        return;
-      }
-      document.title = this.pageTitle;
-      this.$nextTick(() => {
-        if (this.pageTitle && document.title !== this.pageTitle) {
-          document.title = this.pageTitle;
-        }
-      });
     },
   },
 };
