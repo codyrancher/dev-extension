@@ -120,9 +120,9 @@ test('N-5: stock bar, menu, and kept ids match spec.md §5.2 in exact order', ()
     'my-work',
     'workspaces',
     'conversations',
+    'notes',
     'automations',
     'tools',
-    'notes',
     'releases',
     'settings',
   ]);

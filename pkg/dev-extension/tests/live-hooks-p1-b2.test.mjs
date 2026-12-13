@@ -29,9 +29,9 @@ test('N-5: STOCK_BAR_IDS, STOCK_MENU_IDS, and KEPT_MENU_IDS match spec.md §5.2 
     'my-work',
     'workspaces',
     'conversations',
+    'notes',
     'automations',
     'tools',
-    'notes',
     'releases',
     'settings',
   ]);
@@ -57,30 +57,30 @@ test('buildStockBarEntries emits exact STOCK_BAR_IDS order and preserves 0.3.923
   // Desktop default (no releasePlanning setting, not narrow)
   const desktop = resolveNavBar({ narrow: false, record: true, workspaces: true, settings: {} });
 
-  assert.deepEqual(desktop.map((e) => e.id), ['my-work', 'workspaces', 'automations', 'tools', 'notes', 'settings']);
+  assert.deepEqual(desktop.map((e) => e.id), ['my-work', 'workspaces', 'notes', 'automations', 'tools', 'settings']);
   assert.deepEqual(
     desktop.map((e) => e.label),
-    ['My Work', 'Workspaces', 'Automations', 'Tools', 'Notes', 'Settings']
+    ['My Work', 'Workspaces', 'Notes', 'Automations', 'Tools', 'Settings']
   );
   assert.deepEqual(
     desktop.map((e) => e.testid),
-    ['dev-nav-my-work', 'dev-nav-workspaces', 'dev-nav-automations', 'dev-nav-tools', 'dev-nav-notes', 'dev-nav-settings']
+    ['dev-nav-my-work', 'dev-nav-workspaces', 'dev-nav-notes', 'dev-nav-automations', 'dev-nav-tools', 'dev-nav-settings']
   );
 
   // Desktop with releasePlanning enabled
   const withReleases = resolveNavBar({ narrow: false, record: true, workspaces: true, settings: { releasePlanning: true } });
 
-  assert.deepEqual(withReleases.map((e) => e.id), ['my-work', 'workspaces', 'automations', 'tools', 'notes', 'releases', 'settings']);
+  assert.deepEqual(withReleases.map((e) => e.id), ['my-work', 'workspaces', 'notes', 'automations', 'tools', 'releases', 'settings']);
 
   // Phone drawer (narrow: true, workspaces: false in sidebar, record: true)
   const phoneSidebar = resolveNavBar({ narrow: true, record: true, workspaces: false, settings: {} });
 
-  assert.deepEqual(phoneSidebar.map((e) => e.id), ['my-work', 'conversations', 'automations', 'tools', 'notes', 'settings']);
+  assert.deepEqual(phoneSidebar.map((e) => e.id), ['my-work', 'conversations', 'notes', 'automations', 'tools', 'settings']);
 
   // Phone drawer without a /me record: Conversations stays hidden
   const phoneNoRecord = resolveNavBar({ narrow: true, record: false, workspaces: false, settings: {} });
 
-  assert.deepEqual(phoneNoRecord.map((e) => e.id), ['my-work', 'automations', 'tools', 'notes', 'settings']);
+  assert.deepEqual(phoneNoRecord.map((e) => e.id), ['my-work', 'notes', 'automations', 'tools', 'settings']);
 });
 
 test('buildStockMenuEntries emits exact STOCK_MENU_IDS order, keeps "Live dev" unchanged, and gates admin/lab/whatsNew', () => {
@@ -159,11 +159,11 @@ test('registerNavHook extension point: zero-hook parity, transform, kept-entry &
     resolveNavEntries(stockBar, () => {
       throw new Error('boom');
     }).map((e) => e.id),
-    ['my-work', 'workspaces', 'automations', 'tools', 'notes', 'settings']
+    ['my-work', 'workspaces', 'notes', 'automations', 'tools', 'settings']
   );
   assert.deepEqual(
     resolveNavEntries(stockBar, () => 'not-an-array').map((e) => e.id),
-    ['my-work', 'workspaces', 'automations', 'tools', 'notes', 'settings']
+    ['my-work', 'workspaces', 'notes', 'automations', 'tools', 'settings']
   );
 });
 
