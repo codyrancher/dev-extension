@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.941",
+    "date": "2026-12-13",
+    "summary": "Simplified the Workbench menu footer to show the Rancher logo beside Rancher without the username or chevron."
+  },
+  {
     "version": "0.3.940",
     "date": "2026-12-13",
     "summary": "Hooks can now carry agent prompts and skills across all hook kinds, the Hooks page opens agent prompts directly, and the Workbench menu uses a compact Live toggle."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.908",
     "date": "2026-12-11",
     "summary": "After one step in Settings → About, each person here sees only their own work. If you go back to an earlier version, enter again any token you changed after that step."
-  },
-  {
-    "version": "0.3.907",
-    "date": "2026-12-11",
-    "summary": "A pull request's Conversation has Needs you, Yours and All views; each thread says whose it is, and Yours shows only your threads with something new since your review."
   }
 ];
 

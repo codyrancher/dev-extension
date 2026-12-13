@@ -41,7 +41,6 @@ test('N-5: STOCK_BAR_IDS, STOCK_MENU_IDS, and KEPT_MENU_IDS match spec.md §5.2 
     'tour',
     'interrupt-duty',
     'live',
-    'login',
     'back-to-rancher',
   ]);
   assert.deepEqual(KEPT_MENU_IDS, ['live', 'back-to-rancher']);
@@ -98,12 +97,12 @@ test('buildStockMenuEntries emits exact STOCK_MENU_IDS order, keeps "Live dev" u
   // Admin with all optional entries active
   const adminVisible = resolveWorkbenchMenu({ admin: true, whatsNewShown: true, labShown: true, loginName: 'demo-user' });
 
-  assert.deepEqual(adminVisible.map((e) => e.id), ['home', 'whats-new', 'tour', 'interrupt-duty', 'live', 'login', 'back-to-rancher']);
+  assert.deepEqual(adminVisible.map((e) => e.id), ['home', 'whats-new', 'tour', 'interrupt-duty', 'live', 'back-to-rancher']);
 
   // Standard user (non-admin, no lab, no whatsNew, with loginName)
   const stdVisible = resolveWorkbenchMenu({ admin: false, whatsNewShown: false, labShown: false, loginName: 'demo-user' });
 
-  assert.deepEqual(stdVisible.map((e) => e.id), ['home', 'login', 'back-to-rancher']);
+  assert.deepEqual(stdVisible.map((e) => e.id), ['home', 'back-to-rancher']);
 
   // Non-admin without loginName
   const anonVisible = resolveWorkbenchMenu({ admin: false, whatsNewShown: false, labShown: false, loginName: '' });
@@ -144,7 +143,7 @@ test('registerNavHook extension point: zero-hook parity, transform, kept-entry &
     assert.ok(live, 'kept entry live cannot be removed');
     assert.equal(live.label, 'Live', 'kept entry live cannot be renamed');
     assert.ok(back, 'kept entry back-to-rancher cannot be removed');
-    assert.equal(back.label, 'Back to Rancher', 'kept entry back-to-rancher cannot be renamed');
+    assert.equal(back.label, 'Rancher', 'kept entry back-to-rancher cannot be renamed');
   } finally {
     unregister();
   }

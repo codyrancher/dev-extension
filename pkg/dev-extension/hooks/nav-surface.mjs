@@ -21,7 +21,6 @@ export const STOCK_MENU_IDS = Object.freeze([
   'tour',
   'interrupt-duty',
   'live',
-  'login',
   'back-to-rancher',
 ]);
 
@@ -214,18 +213,9 @@ export function buildStockMenuEntries(ctx = {}) {
       visible: admin,
     },
     {
-      id:      'login',
-      label:   loginName,
-      kind:    'login',
-      section: 'footer',
-      kept:    false,
-      present: true,
-      visible: Boolean(loginName),
-    },
-    {
       id:      'back-to-rancher',
-      label:   'Back to Rancher',
-      icon:    'icon-chevron-left',
+      label:   'Rancher',
+      icon:    'icon-longhorn',
       kind:    'back-to-rancher',
       section: 'footer',
       kept:    true,

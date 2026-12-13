@@ -1,1 +1,1 @@
-0.3.940	19c4e946b44b0aed	Hooks can now carry agent prompts and skills across all hook kinds, the Hooks page opens agent prompts directly, and the Workbench menu uses a compact Live toggle.
+0.3.941	19c4e946b44b0aed	Simplified the Workbench menu footer to show the Rancher logo beside Rancher without the username or chevron.

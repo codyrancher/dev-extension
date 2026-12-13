@@ -925,18 +925,6 @@ export default {
                     :live-diff="liveDiff"
                     @close="menu = false"
                   />
-                  <Box
-                    v-else-if="entry.kind === 'login'"
-                    gutter
-                    pad="1"
-                  >
-                    <UiText
-                      size="xs"
-                      tone="muted"
-                    >
-                      {{ entry.label }}
-                    </UiText>
-                  </Box>
                   <UiMenuItem
                     v-else-if="entry.kind === 'back-to-rancher'"
                     data-testid="dev-back-to-rancher"
@@ -944,8 +932,8 @@ export default {
                   >
                     <template #icon>
                       <UiIcon
-                        :name="entry.icon || 'icon-chevron-left'"
-                        size="xs"
+                        :name="entry.icon || 'icon-longhorn'"
+                        size="md"
                         tone="muted"
                       />
                     </template>

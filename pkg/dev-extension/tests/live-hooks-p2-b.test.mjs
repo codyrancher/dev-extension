@@ -151,7 +151,7 @@ test('LH2.4 / U-1: lazy @vue/compiler-dom compiles fixture module, nav, and page
 
   assert.equal(menu.some((e) => e.id === 'hooks'), false, 'hooks entry is not in the Workbench menu');
   assert.ok(menu.some((e) => e.id === 'live' && e.label === 'Live'), 'kept live entry cannot be renamed');
-  assert.ok(menu.some((e) => e.id === 'back-to-rancher' && e.label === 'Back to Rancher'), 'kept back-to-rancher cannot be removed');
+  assert.ok(menu.some((e) => e.id === 'back-to-rancher' && e.label === 'Rancher'), 'kept back-to-rancher cannot be removed');
 
   // Fixture page hook importing ./format and @workbench/hooks + scoped <style>
   const pageHook = {
