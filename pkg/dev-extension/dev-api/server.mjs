@@ -17153,7 +17153,7 @@ function resourceFilter(src) {
 
   return (resource, event) => {
     try {
-      return !!script.runInNewContext({ resource: JSON.parse(JSON.stringify(resource)), event }, { timeout: 50 });
+      return !!script.runInNewContext({ resource: JSON.parse(JSON.stringify(resource)), event }, { timeout: 250 });
     } catch {
       return false;
     }
