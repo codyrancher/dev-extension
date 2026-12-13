@@ -1,1 +1,1 @@
-0.3.934	19c4e946b44b0aed	Added conversation chat-block hooks: agents can emit custom workbench:<sigil> blocks with automatic context injection, modal annotation, and attachment replies.
+0.3.935	19c4e946b44b0aed	Added conversation chat-block hooks: agents can emit custom workbench:<sigil> blocks with automatic context injection, modal annotation, and attachment replies.

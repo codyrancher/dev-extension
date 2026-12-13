@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.935",
+    "date": "2026-12-13",
+    "summary": "Added conversation chat-block hooks: agents can emit custom workbench:<sigil> blocks with automatic context injection, modal annotation, and attachment replies."
+  },
+  {
     "version": "0.3.934",
     "date": "2026-12-13",
     "summary": "Added conversation chat-block hooks: agents can emit custom workbench:<sigil> blocks with automatic context injection, modal annotation, and attachment replies."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.899",
     "date": "2026-12-10",
     "summary": "Fixes the health check showing Workbench's own API as unknown on older installs."
-  },
-  {
-    "version": "0.3.898",
-    "date": "2026-12-10",
-    "summary": "Fixes starting a conversation from a workspace, which 0.3.896 broke. 0.3.897 carried the same fix but could not be installed."
   }
 ];
 
