@@ -397,7 +397,10 @@ export default {
           ? { id: 'collaborator', label: 'Make collaborator' }
           : { id: 'viewer', label: 'Make viewer' });
       }
-      items.push({ id: 'remove', label: 'Remove from your workspaces', danger: true, divider: true });
+      if (items.length) {
+        items.push({ divider: true });
+      }
+      items.push({ id: 'remove', label: 'Remove from your workspaces', danger: true });
 
       return items;
     },

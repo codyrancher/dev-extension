@@ -25,6 +25,7 @@ export default {
     /** The work: `fix` or `review`, for what Next up shows it for. */
     kind: { type: String, default: 'fix' },
     retrying: { type: Boolean, default: false },
+    readOnly: { type: Boolean, default: false },
   },
 
   emits: ['retry'],
@@ -116,7 +117,7 @@ export default {
       </template>
     </UiStatusLine>
     <Row
-      v-if="view.retry"
+      v-if="view.retry && !readOnly"
       justify="end"
     >
       <UiSplitButton

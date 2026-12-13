@@ -14,7 +14,7 @@ import {
 } from './person-pod.mjs';
 import { PRIVATE_WORKSPACE_KIND, PRIVATE_WORKSPACE_HOOKS } from './private-workspaces.mjs';
 import {
-  collabExecEnsure, collabExecRemove, COLLAB_EXEC_KIND,
+  collabExecEnsure, collabExecRemove, collabExecWorkspaceImage, COLLAB_EXEC_KIND,
 } from './collab-exec.mjs';
 
 export const PROJECT_MEMBERS_SYNC_EVERY_MS = 60_000;
@@ -366,8 +366,22 @@ export function projectMembersWriteBellItem({
   return next;
 }
 
+/** Exec Role in `dev-<ws>` granting `get`/`list` on `deployments` and `pods` plus `create` on `pods/exec`. */
+export function projectMembersExecRole(namespace) {
+  const base = personPodExecRole(namespace);
+
+  return {
+    ...base,
+    rules: [
+      { apiGroups: [''], resources: ['pods'], verbs: ['get', 'list'] },
+      { apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list'] },
+      { apiGroups: [''], resources: ['pods/exec'], verbs: ['create'] },
+    ],
+  };
+}
+
 async function projectMembersEnsureExecAccess(k8s, namespace, userId) {
-  const role = personPodExecRole(namespace);
+  const role = projectMembersExecRole(namespace);
   const binding = personPodExecBinding(namespace, userId);
 
   if (!binding) {
@@ -375,7 +389,11 @@ async function projectMembersEnsureExecAccess(k8s, namespace, userId) {
   }
   await k8s(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ namespace }/roles`, {
     method: 'POST', body: JSON.stringify(role),
-  }).catch((e) => (projectMembersIsStatus(e, 409) ? null : Promise.reject(e)));
+  }).catch((e) => (projectMembersIsStatus(e, 409)
+    ? k8s(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ namespace }/roles/${ role.metadata.name }`, {
+      method: 'PATCH', body: JSON.stringify({ rules: role.rules }),
+    }).catch(() => null)
+    : Promise.reject(e)));
   const created = await k8s(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ namespace }/rolebindings`, {
     method: 'POST', body: JSON.stringify(binding),
   }).then(() => true, (e) => (projectMembersIsStatus(e, 409) ? false : Promise.reject(e)));
@@ -431,6 +449,7 @@ export async function projectMembersSync({
     // 1. Grant dev-agent-exec RoleBindings and ensure <ws>-u-<hash> Deployments for active collaborators.
     for (const ws of ownerWs) {
       const ns = `dev-${ ws }`;
+      const wsImage = activeCollabs.size ? await collabExecWorkspaceImage(k8s, ws, ns) : '';
 
       for (const uid of activeCollabs) {
         const granted = await projectMembersEnsureExecAccess(k8s, ns, uid).catch(() => false);
@@ -439,7 +458,7 @@ export async function projectMembersSync({
           result.grantedBindings.push(`${ ns }/${ PERSON_POD_EXEC }-${ uid }`);
         }
         const ensured = await collabExecEnsure({
-          k8s, workspace: ws, namespace: ns, userId: uid, owner: entry.owner,
+          k8s, workspace: ws, namespace: ns, userId: uid, owner: entry.owner, image: wsImage,
         }).catch(() => null);
 
         if (ensured?.created) {

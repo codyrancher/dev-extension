@@ -222,3 +222,60 @@ test('N=59 fixes: UiSplitButton default slots, MembersSheet @select + username, 
   assert.ok(widget.includes('home.counts = { ...home.counts, [this.widget.id]:'), 'WorkspacesWidget updates home.counts with own + shared rows');
   assert.ok(widgetsReg.includes('home.counts[widget.id] ??'), 'home/widgets.ts workspaces count uses home.counts[widget.id]');
 });
+
+test('N=60 fixes: MembersSheet rowSplitMenu caret + Viewer empty conversation pane and failed-setup Retry', () => {
+  const sheet = readPkg('components/MembersSheet.vue');
+  const rail = readPkg('components/WorkspaceRail.vue');
+  const setupStage = readPkg('components/WorkspaceSetupStage.vue');
+
+  // Defect 1: rowSplitMenu never puts divider: true on the remove item itself (otherwise SplitButton hides the caret).
+  const menuMatch = sheet.match(/rowSplitMenu\(member\)\s*\{[\s\S]*?\n\s{4}\},/);
+
+  assert.ok(menuMatch, 'MembersSheet defines rowSplitMenu(member)');
+  const menuBody = menuMatch[0];
+
+  assert.ok(
+    menuBody.includes("items.push({ id: 'remove', label: 'Remove from your workspaces', danger: true });"),
+    'remove item must not set divider: true',
+  );
+  assert.ok(
+    !menuBody.includes("id: 'remove', label: 'Remove from your workspaces', danger: true, divider: true"),
+    'remove item must never combine id: remove with divider: true',
+  );
+  assert.ok(
+    menuBody.includes('if (items.length)') && menuBody.includes('items.push({ divider: true });'),
+    'divider row is emitted only when a preceding menu item exists (stock-role rows)',
+  );
+
+  // Defect 2: Viewer empty conversation pane omits New conversation button and shows owner-named copy.
+  assert.ok(
+    rail.includes('return `${ this.ownerFirstName } has no conversations here yet.`;'),
+    'WorkspaceRail emptyWords returns "<Owner first name> has no conversations here yet." for Viewers',
+  );
+  assert.ok(
+    /<template\s+v-if="closedConversations\.length \|\| !isViewer"\s+#actions\s*>/.test(rail),
+    'desktop empty conversation pane omits #actions slot for Viewers with no closed conversations',
+  );
+  assert.ok(
+    /<UiButton\s+v-if="!isViewer"[\s\S]*?data-testid="dev-conversation-new-first"/.test(rail),
+    'desktop empty conversation pane omits New conversation button for Viewers',
+  );
+  assert.ok(
+    rail.includes('data-testid="dev-conversation-empty-viewer-phone"'),
+    'phone empty conversation view renders owner-named empty copy for Viewers',
+  );
+  assert.ok(
+    rail.includes(":empty=\"isViewer ? '' : (steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.')\""),
+    'WorkspaceLinks suppresses generic "Nothing to show yet." duplication for Viewers',
+  );
+
+  // Polish: hide failed-setup Retry button for Viewers.
+  assert.ok(
+    /<WorkspaceSetupStage[\s\S]*?:read-only="isViewer"/.test(rail),
+    'WorkspaceRail passes :read-only="isViewer" to WorkspaceSetupStage',
+  );
+  assert.ok(
+    setupStage.includes('readOnly: { type: Boolean, default: false }') && setupStage.includes('v-if="view.retry && !readOnly"'),
+    'WorkspaceSetupStage hides Retry button when readOnly is true',
+  );
+});

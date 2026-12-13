@@ -17,6 +17,11 @@ import {
 } from '../dev-api/route-guard.mjs';
 import { reviewDocsFor } from '../dev-api/review-docs.mjs';
 import { browserRelayActorOf, browserRelayTarget } from '../dev-api/browser-relay.mjs';
+import {
+  ADMISSION_CONFIG_MAP, ADMISSION_CONFIG_MANAGED_BY_LABEL, ADMISSION_CONFIG_MANAGED_BY_VALUE, ADMISSION_CONFIG_WORKSPACE_LABEL,
+  admissionConfigClusterAdmins, admissionConfigSync, admissionConfigReconcile, admissionConfigEvalS29,
+} from '../dev-api/admission-config.mjs';
+import { callerClassPlace } from '../dev-api/caller-class.mjs';
 
 const SERVER_SRC = fs.readFileSync(new URL('../dev-api/server.mjs', import.meta.url), 'utf8');
 
@@ -401,11 +406,12 @@ test('N=59 Blocker 4: POST /workspaces/:w/proofs resolves caller.userId when cal
 
   for (const needle of [
     "const actorUid = String(caller.userId || caller.username || '');",
-    'execDeploy: execTarget.execDeploy,',
-    'execPod:    execTarget.execPod,',
-    'actorUid:   execTarget.uid,',
-    "umask:      '002',",
-    'actor:      { userId: actorUid, owner: actorOwner },',
+    'execDeploy:  execTarget.execDeploy,',
+    'execPod:     execTarget.execDeploy,',
+    'execPodName: execTarget.execPod,',
+    'actorUid:    execTarget.uid,',
+    "umask:       '002',",
+    'actor:       { userId: actorUid, owner: actorOwner },',
     "secretFromStores('GIT_NAME', actorOwner)",
     "secretFromStores('GIT_EMAIL', actorOwner)",
     'gitName:',
@@ -499,4 +505,129 @@ test('N=59 Blocker 3: accessPeopleFilterRegistrar includes shared collaborator/v
   assert.ok(regBlock.includes('accessPeopleFilterRegistrar(doc, {'));
   assert.ok(regBlock.includes('memberships'));
   assert.ok(regBlock.includes('ownerNames'));
+});
+
+test('S29 real-world fix: admissionConfigSync & admissionConfigReconcile populate cluster admins from globalrolebindings and stamp dev-lte-live provenance', async() => {
+  const bindings = [
+    { globalRoleName: 'admin', userName: 'user-r4mdd' },
+    { globalRoleName: 'admin', userName: 'user-r4mdd' },
+    { globalRoleName: 'admin', userName: 'user-admin2' },
+    { globalRoleName: 'user', userName: 'user-regular' },
+    { globalRoleName: 'admin', userName: 'user-deleting', metadata: { deletionTimestamp: '2026-12-13T00:00:00Z' } },
+    { globalRoleName: 'admin', userName: '' },
+  ];
+
+  assert.deepEqual(admissionConfigClusterAdmins(bindings), ['user-admin2', 'user-r4mdd']);
+
+  const cmUrl = `/api/v1/namespaces/dev-system/configmaps/${ ADMISSION_CONFIG_MAP }`;
+  const liveNsUrl = '/api/v1/namespaces/dev-lte-live';
+  const liveInstUrl = '/apis/appsplus.io/v1alpha1/appinstances/lte-live';
+  const grbUrl = '/apis/management.cattle.io/v3/globalrolebindings';
+  const store = new Map([
+    [cmUrl, { metadata: { name: ADMISSION_CONFIG_MAP, namespace: 'dev-system' }, data: { projects: '{"p-1":"u-a"}', 'project.p-1': 'u-a', admins: '["u-existing"]' } }],
+    [grbUrl, { items: bindings }],
+    [liveInstUrl, { metadata: { name: 'lte-live', labels: { 'dev.rancher.io/owner': 'rancher-user-r4mdd' } }, spec: { namespace: 'dev-lte-live' } }],
+    [liveNsUrl, { metadata: { name: 'dev-lte-live', labels: { 'dev.rancher.io/workspace': 'lte-live', 'dev.rancher.io/app': 'lte-workspace' } } }],
+  ]);
+  const k8s = async(url, init = {}) => {
+    const method = init.method || 'GET';
+
+    if (method === 'GET') {
+      if (!store.has(url)) {
+        throw Object.assign(new Error('not found'), { status: 404 });
+      }
+
+      return store.get(url);
+    }
+    if (method === 'PATCH') {
+      const held = store.get(url);
+      const patch = JSON.parse(init.body);
+
+      if (patch.data) {
+        const nextData = { ...(held.data || {}) };
+
+        for (const [k, v] of Object.entries(patch.data)) {
+          if (v === null) {
+            delete nextData[k];
+          } else {
+            nextData[k] = v;
+          }
+        }
+        const next = { ...held, data: nextData };
+
+        store.set(url, next);
+
+        return next;
+      }
+      if (patch.metadata?.labels) {
+        const next = {
+          ...held,
+          metadata: { ...held.metadata, labels: { ...(held.metadata?.labels || {}), ...patch.metadata.labels } },
+        };
+
+        store.set(url, next);
+
+        return next;
+      }
+    }
+    throw new Error(`unexpected ${ method } ${ url }`);
+  };
+
+  // Before reconcile, dev-lte-live lacks S29 provenance and user-r4mdd is denied by S29.
+  const livePod = { metadata: { name: 'lte-live-0', namespace: 'dev-lte-live', uid: 'uid-live' }, status: { phase: 'Running' }, spec: {} };
+
+  assert.equal(callerClassPlace([livePod], { instance: store.get(liveInstUrl), namespaceObj: store.get(liveNsUrl) }).class, 'unproven');
+  assert.equal(admissionConfigEvalS29({
+    object:  { metadata: { name: 'dev-ws1' } },
+    request: { userInfo: { username: 'user-r4mdd', groups: ['system:authenticated'] } },
+    params:  store.get(cmUrl),
+  }).allowed, false);
+
+  // Reconcile populates cluster admins (preserving existing admins & projects) and stamps dev-lte-live.
+  const first = await admissionConfigReconcile({ k8s });
+
+  assert.equal(first.wrote, true);
+  assert.equal(first.stampedLive, true);
+  assert.deepEqual(JSON.parse(store.get(cmUrl).data.admins), ['u-existing', 'user-admin2', 'user-r4mdd']);
+  assert.equal(store.get(cmUrl).data['project.p-1'], 'u-a');
+  assert.equal(store.get(liveNsUrl).metadata.labels[ADMISSION_CONFIG_MANAGED_BY_LABEL], ADMISSION_CONFIG_MANAGED_BY_VALUE);
+  assert.equal(store.get(liveNsUrl).metadata.labels[ADMISSION_CONFIG_WORKSPACE_LABEL], 'lte-live');
+
+  // After reconcile, S29 allows user-r4mdd (still denying regular users) and callerClassPlace recognizes dev-lte-live.
+  assert.equal(admissionConfigEvalS29({
+    object:  { metadata: { name: 'dev-ws1' } },
+    request: { userInfo: { username: 'user-r4mdd', groups: ['system:authenticated'] } },
+    params:  store.get(cmUrl),
+  }).allowed, true);
+  assert.equal(admissionConfigEvalS29({
+    object:  { metadata: { name: 'dev-ws1' } },
+    request: { userInfo: { username: 'user-regular', groups: ['system:authenticated'] } },
+    params:  store.get(cmUrl),
+  }).allowed, false);
+  const placed = callerClassPlace([livePod], { instance: store.get(liveInstUrl), namespaceObj: store.get(liveNsUrl) });
+
+  assert.equal(placed.class, 'workspace');
+  assert.equal(placed.workspace, 'lte-live');
+
+  // Second reconcile is a no-op.
+  const second = await admissionConfigReconcile({ k8s });
+
+  assert.equal(second.wrote, false);
+  assert.equal(second.stampedLive, false);
+
+  // Direct admissionConfigSync also merges cluster admins from globalrolebindings.
+  await admissionConfigSync({ k8s, projects: { 'p-1': 'u-a' }, admins: ['u-manual'] });
+  assert.deepEqual(JSON.parse(store.get(cmUrl).data.admins), ['u-manual', 'user-admin2', 'user-r4mdd']);
+
+  // Without Installation lte-live, dev-lte-live is NOT stamped (S29 stays strict).
+  store.delete(liveInstUrl);
+  store.set(liveNsUrl, { metadata: { name: 'dev-lte-live', labels: { 'dev.rancher.io/workspace': 'lte-live' } } });
+  const rogue = await admissionConfigReconcile({ k8s });
+
+  assert.equal(rogue.stampedLive, false);
+  assert.equal(store.get(liveNsUrl).metadata.labels[ADMISSION_CONFIG_MANAGED_BY_LABEL], undefined);
+
+  // server.mjs wires admissionConfigReconcileRun on startup and 60s interval.
+  assert.ok(SERVER_SRC.includes('async function admissionConfigReconcileRun()'));
+  assert.ok(SERVER_SRC.includes('admissionConfigReconcileRun().catch('));
 });

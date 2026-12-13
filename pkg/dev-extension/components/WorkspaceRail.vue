@@ -1289,9 +1289,14 @@ export default {
 
     /** What the empty strip says: the closed ones when there are any, else that none was ever started. */
     emptyWords() {
-      return this.closedConversations.length
-        ? `${ this.closedWords }. Everything said in ${ this.closedConversations.length === 1 ? 'it' : 'them' } is kept.`
-        : 'No conversation has been started in this workspace yet.';
+      if (this.closedConversations.length) {
+        return `${ this.closedWords }. Everything said in ${ this.closedConversations.length === 1 ? 'it' : 'them' } is kept.`;
+      }
+      if (this.isViewer) {
+        return `${ this.ownerFirstName } has no conversations here yet.`;
+      }
+
+      return 'No conversation has been started in this workspace yet.';
     },
 
     /** The closed conversations as a split button's rows: the newest is its face. */
@@ -4170,6 +4175,7 @@ export default {
       :repo="repo"
       :kind="status && status.kind === 'review' ? 'review' : 'fix'"
       :retrying="retryingSetup"
+      :read-only="isViewer"
       data-testid="dev-setup-banner"
       @retry="retrySetupNow"
     />
@@ -4392,7 +4398,7 @@ export default {
           :ci="forReviewCi"
           :approval="approvalChip"
           :reading="reading"
-          :empty="steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.'"
+          :empty="isViewer ? '' : (steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.')"
           @open="openCameBack"
           @approval="openApproval"
           @notice="notice = $event"
@@ -4525,6 +4531,11 @@ export default {
         >
           <UiText>{{ closedWords }} · Open</UiText>
         </SplitButton>
+        <UiEmptyState
+          v-if="isViewer && !railConversations.length && !closedConversations.length"
+          :description="emptyWords"
+          data-testid="dev-conversation-empty-viewer-phone"
+        />
         <SplitButton
           v-if="!isViewer"
           variant="secondary"
@@ -4565,7 +4576,7 @@ export default {
         :ci="forReviewCi"
         :approval="approvalChip"
         :reading="reading"
-        :empty="steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.'"
+        :empty="isViewer ? '' : (steps.length ? 'Nothing to show for this stage yet.' : 'Nothing to show yet.')"
         @open="openCameBack"
         @approval="openApproval"
         @notice="notice = $event"
@@ -4772,7 +4783,10 @@ export default {
           :description="emptyWords"
           fill
         >
-          <template #actions>
+          <template
+            v-if="closedConversations.length || !isViewer"
+            #actions
+          >
             <SplitButton
               v-if="closedConversations.length"
               variant="primary"
@@ -4785,6 +4799,7 @@ export default {
               Open
             </SplitButton>
             <UiButton
+              v-if="!isViewer"
               :variant="closedConversations.length ? 'secondary' : 'primary'"
               data-testid="dev-conversation-new-first"
               :disabled="starting"

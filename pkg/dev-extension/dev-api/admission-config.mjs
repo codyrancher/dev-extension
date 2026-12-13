@@ -100,11 +100,38 @@ export function admissionConfigParse(configMap) {
   };
 }
 
+/** Extract unique Rancher cluster admin user ids from GlobalRoleBindings (`globalRoleName === 'admin'`). */
+export function admissionConfigClusterAdmins(bindings) {
+  const out = [];
+
+  for (const b of bindings || []) {
+    if (b?.metadata?.deletionTimestamp || b?.globalRoleName !== 'admin') {
+      continue;
+    }
+    const user = String(b?.userName || '').trim();
+
+    if (user) {
+      out.push(user);
+    }
+  }
+
+  return [...new Set(out)].sort();
+}
+
 /** Create or update dev-system/workbench-admission when projects or admins change. */
 export async function admissionConfigSync({
-  k8s, namespace = 'dev-system', projects = {}, admins = [],
+  k8s, namespace = 'dev-system', projects = {}, admins = [], globalRoleBindings = null,
 }) {
-  const body = admissionConfigMapBody({ namespace, projects, admins });
+  let clusterAdmins = [];
+
+  if (Array.isArray(globalRoleBindings)) {
+    clusterAdmins = admissionConfigClusterAdmins(globalRoleBindings);
+  } else if (globalRoleBindings !== false) {
+    const grb = await k8s('/apis/management.cattle.io/v3/globalrolebindings').catch(() => null);
+
+    clusterAdmins = admissionConfigClusterAdmins(grb?.items || []);
+  }
+  const body = admissionConfigMapBody({ namespace, projects, admins: [...(admins || []), ...clusterAdmins] });
   const url = `/api/v1/namespaces/${ namespace }/configmaps/${ ADMISSION_CONFIG_MAP }`;
   const held = await k8s(url).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
 
@@ -312,4 +339,52 @@ export function admissionConfigNamespaceProvenance(nsObj, workspace) {
   }
 
   return true;
+}
+
+/**
+ * Reconcile `dev-system/workbench-admission` with Rancher cluster admins from GlobalRoleBindings
+ * (preserving existing projects and admins) and stamp `dev-<liveWorkspace>` with S29 Workbench
+ * provenance when its Installation exists.
+ */
+export async function admissionConfigReconcile({
+  k8s, namespace = 'dev-system', liveWorkspace = 'lte-live', instancesPath = '/apis/appsplus.io/v1alpha1/appinstances',
+}) {
+  const [cm, grb] = await Promise.all([
+    k8s(`/api/v1/namespaces/${ namespace }/configmaps/${ ADMISSION_CONFIG_MAP }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e))),
+    k8s('/apis/management.cattle.io/v3/globalrolebindings').catch(() => null),
+  ]);
+  const parsed = admissionConfigParse(cm);
+  const synced = await admissionConfigSync({
+    k8s,
+    namespace,
+    projects:           parsed.projects,
+    admins:             parsed.admins,
+    globalRoleBindings: grb?.items || [],
+  });
+  let stampedLive = false;
+
+  if (liveWorkspace) {
+    const nsName = `dev-${ liveWorkspace }`;
+    const [inst, nsObj] = await Promise.all([
+      k8s(`${ instancesPath }/${ liveWorkspace }`).catch(() => null),
+      k8s(`/api/v1/namespaces/${ nsName }`).catch(() => null),
+    ]);
+
+    if (inst && !inst.metadata?.deletionTimestamp && nsObj && !nsObj.metadata?.deletionTimestamp && !admissionConfigNamespaceProvenance(nsObj, liveWorkspace)) {
+      await k8s(`/api/v1/namespaces/${ nsName }`, {
+        method: 'PATCH',
+        body:   JSON.stringify({
+          metadata: {
+            labels: {
+              [ADMISSION_CONFIG_MANAGED_BY_LABEL]: ADMISSION_CONFIG_MANAGED_BY_VALUE,
+              [ADMISSION_CONFIG_WORKSPACE_LABEL]:  String(liveWorkspace),
+            },
+          },
+        }),
+      });
+      stampedLive = true;
+    }
+  }
+
+  return { ...synced, stampedLive };
 }

@@ -10,12 +10,13 @@
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with
 // `collabExec` or `COLLAB_EXEC_`.
 import { personIdValid } from '../person-id.mjs';
+import { WORKSPACE_IMAGE_BASE, WORKSPACE_IMAGE_RELEASED } from '../workspace-image.mjs';
 import { treeVolumesPodSpec } from './tree-volumes.mjs';
 import { personProjectIsExcludedNamespace } from './person-project.mjs';
 
 export const COLLAB_EXEC_KIND = 'collab-exec';
-export const COLLAB_EXEC_CONTAINER = 'exec';
-export const COLLAB_EXEC_IMAGE = 'node:24';
+export const COLLAB_EXEC_CONTAINER = 'workspace';
+export const COLLAB_EXEC_IMAGE = WORKSPACE_IMAGE_RELEASED || WORKSPACE_IMAGE_BASE;
 export const COLLAB_EXEC_GID = 1000;
 export const COLLAB_EXEC_FS_GROUP = 1000;
 export const COLLAB_EXEC_UID_MIN = 10000;
@@ -169,12 +170,24 @@ export function collabExecDeployment({
   };
 }
 
+/** Read the `workspace` container image from `deploy/dev-<ws>`, falling back to `COLLAB_EXEC_IMAGE`. */
+export async function collabExecWorkspaceImage(k8s, workspace, namespace = `dev-${ workspace }`) {
+  const ns = String(namespace || `dev-${ workspace }`).trim();
+  const dep = await k8s(`/apis/apps/v1/namespaces/${ ns }/deployments/${ ns }`).catch(() => null);
+  const containers = dep?.spec?.template?.spec?.containers || [];
+  const wsContainer = containers.find((c) => c?.name === COLLAB_EXEC_CONTAINER) || containers[0];
+  const img = String(wsContainer?.image || '').trim();
+
+  return img || COLLAB_EXEC_IMAGE;
+}
+
 /** Ensure `<ws>-u-<hash>` Deployment exists in `dev-<ws>` with desired replicas (idempotent, 409-safe). */
 export async function collabExecEnsure({
-  k8s, workspace, namespace = `dev-${ workspace }`, userId, owner = '', image = COLLAB_EXEC_IMAGE, replicas = 1,
+  k8s, workspace, namespace = `dev-${ workspace }`, userId, owner = '', image = '', replicas = 1,
 }) {
+  const resolvedImage = String(image || '').trim() || await collabExecWorkspaceImage(k8s, workspace, namespace);
   const body = collabExecDeployment({
-    workspace, namespace, userId, owner, image, replicas,
+    workspace, namespace, userId, owner, image: resolvedImage, replicas,
   });
   const ns = body.metadata.namespace;
   const name = body.metadata.name;
@@ -191,8 +204,21 @@ export async function collabExecEnsure({
         throw e;
       }
     }
-  } else if (Number(existing.spec?.replicas ?? 1) !== Number(body.spec.replicas)) {
-    await k8s(url, { method: 'PATCH', body: JSON.stringify({ spec: { replicas: body.spec.replicas } }) });
+  } else {
+    const curC = existing.spec?.template?.spec?.containers?.[0];
+    const needsTemplate = curC?.name !== COLLAB_EXEC_CONTAINER || (resolvedImage && curC?.image !== resolvedImage);
+
+    if (Number(existing.spec?.replicas ?? 1) !== Number(body.spec.replicas) || needsTemplate) {
+      await k8s(url, {
+        method: 'PATCH',
+        body:   JSON.stringify({
+          spec: {
+            replicas: body.spec.replicas,
+            ...(needsTemplate ? { template: body.spec.template } : {}),
+          },
+        }),
+      });
+    }
   }
 
   return { name, namespace: ns, uid: collabExecUid(userId), created: false };

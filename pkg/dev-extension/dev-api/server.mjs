@@ -146,7 +146,7 @@ import { callCounter, k8sCall, shapeOf, execCallKey } from '../call-counter.mjs'
 import { callerIdentityGate } from './caller-identity.mjs';
 import { callerWriteName } from './caller-writes.mjs';
 import { callerClassFor, callerClassDownstreamVerify, CALLER_CLASS_DOWNSTREAM_SECRET } from './caller-class.mjs';
-import { admissionConfigNamespaceProvenance } from './admission-config.mjs';
+import { admissionConfigNamespaceProvenance, admissionConfigReconcile } from './admission-config.mjs';
 import { personProjectIsExcludedNamespace } from './person-project.mjs';
 import {
   ACCESS_PEOPLE_REVOKE_EVERY_MS, accessPeopleBindings, accessPeopleList, accessPeopleGrantUser, accessPeopleRevokeUser,
@@ -15645,13 +15645,14 @@ const routes = [
         if (execTarget) {
           return {
             ...minted,
-            execDeploy: execTarget.execDeploy,
-            execPod:    execTarget.execPod,
-            actorUid:   execTarget.uid,
-            umask:      '002',
-            actor:      { userId: actorUid, owner: actorOwner },
-            gitName:    String(gitName || ''),
-            gitEmail:   String(gitEmail || ''),
+            execDeploy:  execTarget.execDeploy,
+            execPod:     execTarget.execDeploy,
+            execPodName: execTarget.execPod,
+            actorUid:    execTarget.uid,
+            umask:       '002',
+            actor:       { userId: actorUid, owner: actorOwner },
+            gitName:     String(gitName || ''),
+            gitEmail:    String(gitEmail || ''),
           };
         }
       }
@@ -24783,6 +24784,15 @@ const projectMembersSyncRun = singleFlight(async() => {
   });
 });
 
+async function admissionConfigReconcileRun() {
+  return admissionConfigReconcile({
+    k8s,
+    namespace:     NAMESPACE,
+    liveWorkspace: LIVE_SLOT_WORKSPACE,
+    instancesPath: INSTANCES,
+  });
+}
+
 async function collabExecReconcileEditRun() {
   const nsList = await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_WORKSPACE) }`).catch(() => ({ items: [] }));
 
@@ -26706,15 +26716,17 @@ server.listen(PORT, () => {
       accessPeopleSweepRun().catch((e) => console.error('[dev-api] access revoke:', e?.message || e));
     }
   }, ACCESS_PEOPLE_REVOKE_EVERY_MS);
-  // P6.1 project membership sync (60 s interval) + P6.2 S31 stale edit RoleBinding cleanup.
+  // P6.1 project membership sync (60 s interval) + P6.2 S31 stale edit RoleBinding cleanup + S29 admission admins & live provenance.
   setTimeout(() => {
     if (auto.holder) {
+      admissionConfigReconcileRun().catch((e) => console.error('[dev-api] admission-config reconcile:', e?.message || e));
       collabExecReconcileEditRun().catch((e) => console.error('[dev-api] collab-exec edit reconcile:', e?.message || e));
       projectMembersSyncRun().catch((e) => console.error('[dev-api] project-members sync:', e?.message || e));
     }
   }, 15_000);
   setInterval(() => {
     if (auto.holder) {
+      admissionConfigReconcileRun().catch((e) => console.error('[dev-api] admission-config reconcile:', e?.message || e));
       projectMembersSyncRun().catch((e) => console.error('[dev-api] project-members sync:', e?.message || e));
       collabExecReconcileEditRun().catch((e) => console.error('[dev-api] collab-exec edit reconcile:', e?.message || e));
     }

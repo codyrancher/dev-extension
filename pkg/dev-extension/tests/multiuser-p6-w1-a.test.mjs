@@ -10,10 +10,10 @@ import {
   PROJECT_MEMBERS_SYNC_EVERY_MS, PROJECT_MEMBERS_ENDED_FILE, PROJECT_MEMBERS_BELL_FILE,
   projectMembersClassifyRole, projectMembersResolveBindings, projectMembersLoadAll,
   projectMembersCallerRole, projectMembersSharedTreesFor, projectMembersMarkEndedTranscripts,
-  projectMembersBellText, projectMembersSync,
+  projectMembersBellText, projectMembersExecRole, projectMembersSync,
 } from '../dev-api/project-members.mjs';
 import {
-  COLLAB_EXEC_KIND, COLLAB_EXEC_GID, COLLAB_EXEC_FS_GROUP, COLLAB_EXEC_UID_MIN, COLLAB_EXEC_UID_SPAN,
+  COLLAB_EXEC_KIND, COLLAB_EXEC_CONTAINER, COLLAB_EXEC_IMAGE, COLLAB_EXEC_GID, COLLAB_EXEC_FS_GROUP, COLLAB_EXEC_UID_MIN, COLLAB_EXEC_UID_SPAN,
   collabExecHash, collabExecUid, collabExecDeploymentName, collabExecDeployment,
   collabExecEnsure, collabExecRemove, collabExecPodFor, collabExecReconcileStaleEditBindings,
 } from '../dev-api/collab-exec.mjs';
@@ -306,6 +306,8 @@ test('P6.2 S20: collabExecDeployment creates <ws>-u-<hash> with deterministic no
   assert.equal(podSpec.securityContext.fsGroup, COLLAB_EXEC_FS_GROUP);
   const c = podSpec.containers[0];
 
+  assert.equal(COLLAB_EXEC_CONTAINER, 'workspace');
+  assert.equal(c.name, 'workspace');
   assert.equal(c.securityContext.runAsUser, uidBob);
   assert.equal(c.securityContext.runAsGroup, COLLAB_EXEC_GID);
   assert.equal(c.securityContext.allowPrivilegeEscalation, false);
@@ -366,5 +368,58 @@ test('P6.2: collabExecPodFor resolves running collaborator pod and server.mjs wi
   assert.match(serverSrc, /projectMembersSyncRun\(\)/);
   assert.match(serverSrc, /collabExecReconcileEditRun\(\)/);
   assert.match(serverSrc, /execDeploy:\s*execTarget\.execDeploy/);
-  assert.match(serverSrc, /execPod:\s*execTarget\.execPod/);
+  assert.match(serverSrc, /execPod:\s*execTarget\.execDeploy/);
+  assert.match(serverSrc, /execPodName:\s*execTarget\.execPod/);
+});
+
+test('N=60 Blocker 1: collabExecEnsure uses workspace container image from deploy/dev-<ws> and projectMembersExecRole grants deployments get/list', async() => {
+  const role = projectMembersExecRole('dev-lte-ws1');
+
+  assert.deepEqual(role.rules, [
+    { apiGroups: [''], resources: ['pods'], verbs: ['get', 'list'] },
+    { apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list'] },
+    { apiGroups: [''], resources: ['pods/exec'], verbs: ['create'] },
+  ]);
+
+  let posted = null;
+  const k8sWithWs = async(url, init = {}) => {
+    if (init.method === 'POST') {
+      posted = JSON.parse(init.body);
+
+      return posted;
+    }
+    if (url === '/apis/apps/v1/namespaces/dev-lte-ws1/deployments/dev-lte-ws1') {
+      return {
+        spec: {
+          template: {
+            spec: {
+              containers: [
+                { name: 'sidecar', image: 'busybox:latest' },
+                { name: 'workspace', image: 'ghcr.io/rancher/dev-workspace@sha256:abc123' },
+              ],
+            },
+          },
+        },
+      };
+    }
+    throw Object.assign(new Error('not found'), { status: 404 });
+  };
+
+  await collabExecEnsure({ k8s: k8sWithWs, workspace: 'lte-ws1', userId: 'u-bob', owner: 'local---u-alice' });
+  assert.equal(posted.spec.template.spec.containers[0].name, 'workspace');
+  assert.equal(posted.spec.template.spec.containers[0].image, 'ghcr.io/rancher/dev-workspace@sha256:abc123');
+
+  // Fallback to COLLAB_EXEC_IMAGE when deploy/dev-<ws> is absent.
+  posted = null;
+  const k8sFallback = async(_url, init = {}) => {
+    if (init.method === 'POST') {
+      posted = JSON.parse(init.body);
+
+      return posted;
+    }
+    throw Object.assign(new Error('not found'), { status: 404 });
+  };
+
+  await collabExecEnsure({ k8s: k8sFallback, workspace: 'lte-ws1', userId: 'u-bob', owner: 'local---u-alice' });
+  assert.equal(posted.spec.template.spec.containers[0].image, COLLAB_EXEC_IMAGE);
 });
