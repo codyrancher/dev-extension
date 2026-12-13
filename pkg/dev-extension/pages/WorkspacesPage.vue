@@ -736,10 +736,11 @@ export default {
         :badge="membersBadge"
         :badge-tone="membersBadgeTone"
         :label="membersAccessibleLabel"
-        data-testid="dev-workspaces-members-btn"
-        @run="membersOpen = true"
+        testid="dev-workspaces-members-btn"
         @pick="membersOpen = true"
-      />
+      >
+        Members
+      </UiSplitButton>
     </template>
     <!-- Its line held while the list comes, so the page under it does not move down when the count lands. -->
     <template

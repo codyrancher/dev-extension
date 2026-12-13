@@ -80,6 +80,22 @@ export default {
     },
   },
 
+  watch: {
+    rows: {
+      immediate: true,
+      handler(list) {
+        if (home.workspacesLoaded || this.sharedLoaded) {
+          home.counts = { ...home.counts, [this.widget.id]: list.length };
+        }
+      },
+    },
+    sharedLoaded(loaded) {
+      if (loaded) {
+        home.counts = { ...home.counts, [this.widget.id]: this.rows.length };
+      }
+    },
+  },
+
   mounted() {
     listSharedWorkspaces().then((list) => {
       this.sharedWorkspaces = Array.isArray(list) ? list : [];

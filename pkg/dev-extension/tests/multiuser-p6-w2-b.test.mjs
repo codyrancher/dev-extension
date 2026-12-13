@@ -187,3 +187,38 @@ test('P6.7 Shared views: WorkspacesPage, WorkspacesWidget, WorkspaceRail N2.12, 
   assert.ok(convs.includes('Ended when ${ owner } lost access'), 'N2.8 Divider label: owner-removed');
   assert.ok(convs.includes('<Divider :label="group.label" />'));
 });
+
+test('N=59 fixes: UiSplitButton default slots, MembersSheet @select + username, WorkspaceDetail shared resolution, WorkspacesWidget count', () => {
+  const wsPage = readPkg('pages/WorkspacesPage.vue');
+  const sheet = readPkg('components/MembersSheet.vue');
+  const detail = readPkg('pages/WorkspaceDetail.vue');
+  const widget = readPkg('components/home/widgets/WorkspacesWidget.vue');
+  const widgetsReg = readPkg('home/widgets.ts');
+
+  // Blocker 1: no self-closing <UiSplitButton ... /> (which falls back to '+') in WorkspacesPage.vue or MembersSheet.vue.
+  for (const [name, src] of [['WorkspacesPage.vue', wsPage], ['MembersSheet.vue', sheet]]) {
+    const selfClosing = src.match(/<UiSplitButton\b[^>]*\/>/g) || [];
+
+    assert.equal(selfClosing.length, 0, `${ name } must not have self-closing <UiSplitButton /> without slot text`);
+  }
+  assert.ok(wsPage.includes('testid="dev-workspaces-members-btn"'), 'WorkspacesPage Members button passes testid');
+  assert.ok(/testid="dev-workspaces-members-btn"[\s\S]*?>\s*Members\s*<\/UiSplitButton>/.test(wsPage), 'WorkspacesPage Members button renders Members in default slot');
+  assert.ok(/testid="members-add-button"[\s\S]*?>\s*\{\{\s*addFaceLabel\s*\}\}\s*<\/UiSplitButton>/.test(sheet), 'MembersSheet footer button renders addFaceLabel in default slot');
+  assert.ok(/\{\{\s*rowSplitOptions\(m\)\[0\]\.label\s*\}\}\s*<\/UiSplitButton>/.test(sheet), 'MembersSheet row action button renders rowSplitOptions label in default slot');
+
+  // Blocker 2 & Polish 1: MembersSheet @select resolves string value from UiCombobox options and displays m.username || m.login.
+  assert.ok(sheet.includes("typeof selected === 'string'"), 'MembersSheet onSelect handles UiCombobox string value payload');
+  assert.ok(sheet.includes('this.options.find((o) => o.value === selected)'), 'MembersSheet onSelect looks up full option by value');
+  assert.ok(sheet.includes('member.username || member.login'), 'MembersSheet rowMeta/rowDetail uses member.username || member.login');
+  assert.ok(sheet.includes('m.username || m.login'), 'MembersSheet row title/filter uses m.username || m.login');
+
+  // Blocker 3 (UI side): WorkspaceDetail resolves shared workspaces before notYours() and preserves shared metadata.
+  assert.ok(detail.includes('listSharedWorkspaces'), 'WorkspaceDetail imports and calls listSharedWorkspaces');
+  assert.ok(detail.includes('sharedMeta()'), 'WorkspaceDetail checks sharedRecord / workspace / registrarState for shareRole');
+  assert.ok(detail.includes('await this.resolveShared()'), 'WorkspaceDetail resolves shared workspace before notYours()');
+  assert.ok(detail.includes('!this.isSharedViewer'), 'WorkspaceDetail does not auto-start stopped shared workspaces for viewers');
+
+  // Polish 2: WorkspacesWidget publishes own + shared count to home.counts and widgets.ts reads it.
+  assert.ok(widget.includes('home.counts = { ...home.counts, [this.widget.id]:'), 'WorkspacesWidget updates home.counts with own + shared rows');
+  assert.ok(widgetsReg.includes('home.counts[widget.id] ??'), 'home/widgets.ts workspaces count uses home.counts[widget.id]');
+});

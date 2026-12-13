@@ -36,7 +36,7 @@ import { workspaceLookupRefused } from '../workspace-lookup.mjs';
 import { devServerState, startDevServer, stopDevServer } from '../workspace-tools';
 import {
   getWorkspace, takeRegistrar, setWorkspaceRunning, workspacePod, workspaceLogTail, setCluster, activeCluster, workspaceFromInstance, missingCluster, workspaceIdentity, workspaceStartPieces,
-  registrarState, meNow, readMe, markWorkspaceSeen,
+  registrarState, meNow, readMe, markWorkspaceSeen, listSharedWorkspaces,
 } from '../api';
 import { meRecordKeeps } from '../me-record.mjs';
 import { rememberWorkspace } from '../recent';
@@ -107,6 +107,10 @@ export default {
       role:        '',
       /** Whose it is (LABEL_OWNER), from its Installation or its row in the list; '' for nobody, or not read yet. */
       owner:       registrarState.list?.workspaces?.find((w) => w.name === (this.name || this.$route?.params?.workspace))?.owner || '',
+      /** Shared workspace record from GET /workspaces?scope=shared when this workspace is shared with the viewer. */
+      sharedRecord:  null,
+      /** Workspace name for which listSharedWorkspaces() has already been checked. */
+      sharedChecked: '',
       /** Whether its dev server was stopped on purpose, which is not the same as not being up. */
       devPaused:   false,
       devPausedAt: 0,
@@ -158,10 +162,28 @@ export default {
       return this.name || this.$route.params.workspace;
     },
 
-    isSharedWorkspace() {
-      const r = this.workspace?.shareRole || this.workspace?.role || '';
+    sharedMeta() {
+      const fromShared = this.sharedRecord?.name === this.wsName ? this.sharedRecord : null;
+      const fromWs = this.workspace?.name === this.wsName ? this.workspace : null;
+      const fromReg = (registrarState.list?.workspaces || []).find((w) => w.name === this.wsName) || null;
+      const candidate = fromShared
+        || ((fromWs?.shareRole || fromWs?.role) ? fromWs : null)
+        || ((fromReg?.shareRole || fromReg?.role) ? fromReg : null);
+      const r = candidate?.shareRole || candidate?.role || '';
 
-      return r === 'collaborator' || r === 'viewer';
+      return (r === 'collaborator' || r === 'viewer') ? candidate : null;
+    },
+
+    isSharedWorkspace() {
+      return Boolean(this.sharedMeta);
+    },
+
+    isSharedViewer() {
+      if (!this.sharedMeta) {
+        return false;
+      }
+
+      return Boolean(this.sharedMeta.ownerRemoved || this.sharedMeta.ownerState === 'removed' || (this.sharedMeta.shareRole || this.sharedMeta.role) === 'viewer');
     },
 
     /**
@@ -556,6 +578,28 @@ export default {
       }
     },
 
+    async resolveShared() {
+      const name = this.wsName;
+
+      try {
+        const list = await listSharedWorkspaces();
+        const hit = (Array.isArray(list) ? list : []).find((w) => w && w.name === name) || null;
+
+        if (this.wsName === name) {
+          this.sharedRecord = hit;
+          if (hit?.owner) {
+            this.owner = hit.owner;
+          }
+        }
+      } catch {
+        /* ignore */
+      } finally {
+        if (this.wsName === name) {
+          this.sharedChecked = name;
+        }
+      }
+    },
+
     async refresh({ quick = false } = {}) {
       // Until the workspace is known, BASE may be pointed at the wrong cluster - a downstream
       // workspace is not in `local` - so resolve the cluster from the Installation first, and keep
@@ -563,6 +607,10 @@ export default {
       // Once the workspace is loaded, the setCluster below keeps BASE on its cluster.
       if (!this.workspace?.cluster || this.clusterGone) {
         await this.resolveCluster();
+      }
+
+      if (this.resolveShared && !this.isSharedWorkspace && this.sharedChecked !== this.wsName && (this.notYours || !this.owner)) {
+        await this.resolveShared();
       }
 
       // Someone else's: nothing more of it is read, polled or started, and the page draws it as one that is not here.
@@ -580,8 +628,23 @@ export default {
       }
 
       const fresh = await getWorkspace(this.wsName);
+      const resolved = fresh
+        ? (this.sharedMeta ? {
+          ...this.sharedMeta,
+          ...fresh,
+          shareRole:        this.sharedMeta.shareRole || this.sharedMeta.role || fresh.shareRole || fresh.role,
+          ownerDisplayName: this.sharedMeta.ownerDisplayName || this.sharedMeta.ownerName || fresh.ownerDisplayName || fresh.ownerName,
+          ownerRemoved:     Boolean(this.sharedMeta.ownerRemoved || this.sharedMeta.ownerState === 'removed' || fresh.ownerRemoved),
+          seen:             this.sharedMeta.seen ?? fresh.seen,
+        } : fresh)
+        : (this.sharedMeta ? {
+          ...this.sharedMeta,
+          state:    this.sharedMeta.state || 'running',
+          replicas: this.sharedMeta.replicas ?? (this.sharedMeta.state === 'stopped' ? 0 : 1),
+          ready:    this.sharedMeta.ready ?? (this.sharedMeta.state === 'running' ? 1 : 0),
+        } : null);
 
-      if (!fresh) {
+      if (!resolved) {
         // No namespace is not the same as no workspace. A workspace being re-rendered onto a
         // changed App has its namespace deleted and made again, and for those seconds - or for
         // one failed request - this page used to declare it deleted, stop polling, and tear
@@ -630,7 +693,7 @@ export default {
         return;
       }
       this.restarting = false;
-      this.workspace = fresh;
+      this.workspace = resolved;
 
       // Point everything that follows at the cluster this workspace is actually on. It is set
       // here rather than by the router because a page is about one workspace and every request
@@ -651,7 +714,7 @@ export default {
       // whoever or whatever stopped it. Once per open; the next poll reads it as `starting`.
       // ── workspace design ── Starting a pod is a write: only once a person is here (visit-gate.mjs),
       // never under a preview, and never after the person stopped it here.
-      if (!this.autoStarted && !this.heldStopped && !this.startPreview && this.workspace?.state === 'stopped' && !this.startWait) {
+      if (!this.autoStarted && !this.heldStopped && !this.startPreview && !this.isSharedViewer && this.workspace?.state === 'stopped' && !this.startWait) {
         this.startWait = pageVisit().onVisit(() => {
           if (this.gone || this.autoStarted || this.heldStopped || this.workspace?.state !== 'stopped') {
             return;
@@ -669,7 +732,9 @@ export default {
       }
 
       // Only ask for the pod when there could be one: a stopped workspace has none.
-      this.pod = this.workspace.replicas > 0 ? await workspacePod(this.wsName) || '' : '';
+      const foundPod = this.workspace.replicas > 0 ? await workspacePod(this.wsName).catch(() => '') || '' : '';
+
+      this.pod = foundPod || (this.isSharedWorkspace && this.workspace.state === 'running' ? (this.workspace.pod || this.wsName) : '');
       if (!this.pod && this.workspace.replicas > 0) {
         this.startAskedAt = this.startAskedAt || Date.now();
       }

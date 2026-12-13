@@ -51,7 +51,7 @@ export const WIDGETS: Record<string, WidgetEntry> = {
   workspaces: {
     component: lazy(() => import(/* webpackChunkName: "my-work-lists" */ '../components/home/widgets/WorkspacesWidget.vue')),
     sources:   ['workspaces', 'prefs'],
-    count:     (widget) => (home.workspacesLoaded ? home.workspaces.filter((w) => widget.config.includeStopped || w.state !== 'stopped').length : null),
+    count:     (widget) => (home.counts[widget.id] ?? (home.workspacesLoaded ? home.workspaces.filter((w) => widget.config.includeStopped || w.state !== 'stopped').length : null)),
   },
   dependabot: {
     component: lazy(() => import(/* webpackChunkName: "my-work-rota" */ '../components/home/widgets/DependabotWidget.vue')),

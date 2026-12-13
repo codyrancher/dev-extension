@@ -10,6 +10,7 @@ import {
   personProjectBackingNamespace, personProjectEnsure, PERSON_PROJECT_KIND, PERSON_PROJECT_CLUSTER,
 } from './person-project.mjs';
 import { PERSON_RECORD_KEY } from './person-record.mjs';
+import { projectMembersCallerRole } from './project-members.mjs';
 
 export const ACCESS_PEOPLE_CLUSTER_ROLE = 'workbench-user';
 export const ACCESS_PEOPLE_CRB_USER_PREFIX = 'workbench-user-u-';
@@ -772,17 +773,48 @@ export async function accessPeopleRestoreUser(opts) {
   return accessPeopleGrantUser(opts);
 }
 
-/** Filter a `/registrar` response so non-admins see only their own workspaces (never unowned or another user's). */
-export function accessPeopleFilterRegistrar(doc, { caller = null, person = null } = {}) {
+/**
+ * Filter a `/registrar` response so non-admins see their own workspaces plus non-private workspaces
+ * shared with them via Rancher project membership (`collaborator` / `viewer`), never unowned,
+ * private (N3.2), or other users' unshared workspaces.
+ */
+export function accessPeopleFilterRegistrar(doc, {
+  caller = null, person = null, memberships = null, ownerNames = null, users = [], records = [],
+} = {}) {
   if (caller?.admin === true) {
     return doc;
   }
   const mine = new Set([person?.owner, caller?.owner, ...(caller?.names || [])].filter(Boolean));
-  const workspaces = (doc?.workspaces || []).filter((ws) => {
+  const namesMap = ownerNames instanceof Map ? ownerNames : ((users?.length || records?.length) ? accessPeopleOwnerDisplayNames({ users, records }) : null);
+  const workspaces = [];
+
+  for (const ws of doc?.workspaces || []) {
     const wsOwner = String(ws?.owner || '').trim();
 
-    return Boolean(wsOwner) && mine.has(wsOwner);
-  });
+    if (!wsOwner) {
+      continue;
+    }
+    if (mine.has(wsOwner)) {
+      workspaces.push(ws);
+      continue;
+    }
+    if (!memberships || ws?.preview === true || ws?.app === 'rancher-share') {
+      continue;
+    }
+    const shareRole = projectMembersCallerRole({ caller, workspace: ws, memberships });
+
+    if (shareRole !== 'collaborator' && shareRole !== 'viewer') {
+      continue;
+    }
+    const entry = memberships?.byOwner?.get(wsOwner) || memberships?.byOwnerUserId?.get(wsOwner) || null;
+
+    workspaces.push({
+      ...ws,
+      shareRole,
+      ownerDisplayName: accessPeopleResolveOwnerDisplayName(wsOwner, { users, records, map: namesMap }),
+      ownerRemoved:     entry?.ownerState === 'removed',
+    });
+  }
 
   return { ...doc, workspaces };
 }

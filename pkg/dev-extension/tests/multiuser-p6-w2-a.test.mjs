@@ -4,8 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  projectMembersResolveBindings, projectMembersMarkEndedTranscripts,
+  projectMembersResolveBindings, projectMembersMarkEndedTranscripts, projectMembersCallerRole,
 } from '../dev-api/project-members.mjs';
+import { accessPeopleFilterRegistrar } from '../dev-api/access-people.mjs';
+import { collabExecPodFor, collabExecDeploymentName, collabExecUid } from '../dev-api/collab-exec.mjs';
 import {
   membersIsSystemUser, membersSearchUsers, membersListForOwner, membersRecordNotify,
   membersMarkSeen, membersReadSeen, membersReadBell, membersMarkBellRead, membersReadEnded,
@@ -342,4 +344,159 @@ test('P6.3 N2.8 & server.mjs wiring: endedByShare, scope=shared, POST /share, F1
   ]) {
     assert.ok(SERVER_SRC.includes(needle), `server.mjs must wire ${ needle }`);
   }
+});
+
+test('N=59 Blocker 4: POST /workspaces/:w/proofs resolves caller.userId when caller.username is absent and returns execPod/execDeploy/actorUid/umask/actor/gitName/gitEmail', async() => {
+  // Agent pod caller sets caller.userId (not caller.username).
+  const agentCaller = {
+    class: 'agent', userId: 'u-collab1', names: ['rancher-u-collab1'], admin: false, user: true,
+  };
+  const resolved = projectMembersResolveBindings({
+    ownerUserId:      'u-owner1',
+    projectId:        'p-proj1',
+    backingNamespace: 'local-p-proj1',
+    prtbs:            [
+      { metadata: { name: 'prtb-own' }, userName: 'u-owner1', roleTemplateName: 'workbench-owner' },
+      { metadata: { name: 'prtb-col' }, userName: 'u-collab1', roleTemplateName: 'workbench-collaborator' },
+    ],
+  });
+  const memberships = {
+    byOwnerUserId: new Map([['u-owner1', resolved]]),
+    byOwner:       new Map([[resolved.owner, resolved]]),
+  };
+  const role = projectMembersCallerRole({
+    caller:    agentCaller,
+    workspace: { name: 'lte-shared-ws', owner: resolved.owner },
+    memberships,
+  });
+
+  assert.equal(role, 'collaborator');
+
+  // Verify collaborator exec target resolution with agentCaller.userId (username absent).
+  const actorUid = String(agentCaller.userId || agentCaller.username || '');
+
+  assert.equal(actorUid, 'u-collab1');
+  const deployName = collabExecDeploymentName('lte-shared-ws', actorUid);
+  const k8s = async(url) => {
+    if (url.includes('/pods?')) {
+      return { items: [{ metadata: { name: `${ deployName }-pod1` }, status: { phase: 'Running' } }] };
+    }
+
+    return { items: [] };
+  };
+  const execTarget = await collabExecPodFor({ k8s, workspace: 'lte-shared-ws', userId: actorUid });
+
+  assert.equal(execTarget.execDeploy, deployName);
+  assert.equal(execTarget.execPod, `${ deployName }-pod1`);
+  assert.equal(execTarget.uid, collabExecUid('u-collab1'));
+
+  // Verify server.mjs POST /workspaces/:w/proofs reads caller.userId || caller.username and returns full collaborator proof fields.
+  const proofsStart = SERVER_SRC.indexOf("['POST', /^\\/workspaces\\/([a-z0-9][a-z0-9-]{0,40})\\/proofs$/,");
+
+  assert.ok(proofsStart > 0, 'POST /workspaces/:w/proofs route must exist');
+  const proofsEnd = SERVER_SRC.indexOf("}, 'p:ws1'],", proofsStart);
+
+  assert.ok(proofsEnd > proofsStart, 'POST /workspaces/:w/proofs route block must terminate');
+  const proofsBlock = SERVER_SRC.slice(proofsStart, proofsEnd);
+
+  for (const needle of [
+    "const actorUid = String(caller.userId || caller.username || '');",
+    'execDeploy: execTarget.execDeploy,',
+    'execPod:    execTarget.execPod,',
+    'actorUid:   execTarget.uid,',
+    "umask:      '002',",
+    'actor:      { userId: actorUid, owner: actorOwner },',
+    "secretFromStores('GIT_NAME', actorOwner)",
+    "secretFromStores('GIT_EMAIL', actorOwner)",
+    'gitName:',
+    'gitEmail:',
+  ]) {
+    assert.ok(proofsBlock.includes(needle), `POST /workspaces/:w/proofs must include ${ needle }`);
+  }
+});
+
+test('N=59 Blocker 3: accessPeopleFilterRegistrar includes shared collaborator/viewer workspaces with metadata and excludes unowned, private, and unshared', () => {
+  const resolvedA = projectMembersResolveBindings({
+    ownerUserId:      'u-a',
+    projectId:        'p-a',
+    backingNamespace: 'local-p-a',
+    ownerState:       'active',
+    prtbs:            [
+      { metadata: { name: 'prtb-a-own' }, userName: 'u-a', roleTemplateName: 'workbench-owner' },
+      { metadata: { name: 'prtb-a-col' }, userName: 'u-b', roleTemplateName: 'workbench-collaborator' },
+    ],
+  });
+  const resolvedC = projectMembersResolveBindings({
+    ownerUserId:      'u-c',
+    projectId:        'p-c',
+    backingNamespace: 'local-p-c',
+    ownerState:       'removed',
+    prtbs:            [
+      { metadata: { name: 'prtb-c-own' }, userName: 'u-c', roleTemplateName: 'workbench-owner' },
+      { metadata: { name: 'prtb-c-vwr' }, userName: 'u-b', roleTemplateName: 'workbench-viewer' },
+    ],
+  });
+  const resolvedD = projectMembersResolveBindings({
+    ownerUserId:      'u-d',
+    projectId:        'p-d',
+    backingNamespace: 'local-p-d',
+    ownerState:       'active',
+    prtbs:            [
+      { metadata: { name: 'prtb-d-own' }, userName: 'u-d', roleTemplateName: 'workbench-owner' },
+      { metadata: { name: 'prtb-d-stk' }, userName: 'u-b', roleTemplateName: 'project-member' },
+    ],
+  });
+  const memberships = {
+    byOwner:       new Map([[resolvedA.owner, resolvedA], [resolvedC.owner, resolvedC], [resolvedD.owner, resolvedD]]),
+    byOwnerUserId: new Map([['u-a', resolvedA], ['u-c', resolvedC], ['u-d', resolvedD]]),
+  };
+  const users = [
+    { metadata: { name: 'u-a' }, username: 'testa', displayName: 'Test A' },
+    { metadata: { name: 'u-c' }, username: 'testc', displayName: 'Test C' },
+    { metadata: { name: 'u-d' }, username: 'testd', displayName: 'Test D' },
+  ];
+  const doc = {
+    rev:        12,
+    workspaces: [
+      { name: 'ws-own', owner: 'rancher-u-b' },
+      { name: 'ws-a-shared', owner: resolvedA.owner },
+      { name: 'ws-a-private', owner: resolvedA.owner, private: true },
+      { name: 'hooks', owner: resolvedA.owner },
+      { name: 'ws-a-preview', owner: resolvedA.owner, preview: true },
+      { name: 'ws-c-viewed', owner: resolvedC.owner },
+      { name: 'ws-d-stock', owner: resolvedD.owner },
+      { name: 'ws-other-unshared', owner: 'rancher-u-e' },
+      { name: 'ws-unowned', owner: '' },
+      { name: 'ws-no-owner' },
+    ],
+  };
+  const callerB = {
+    class: 'person', admin: false, user: true, username: 'u-b', names: ['rancher-u-b'],
+  };
+  const filtered = accessPeopleFilterRegistrar(doc, {
+    caller: callerB,
+    person: { owner: 'rancher-u-b', userId: 'u-b' },
+    memberships,
+    users,
+  });
+
+  assert.equal(filtered.rev, 12);
+  assert.deepEqual(filtered.workspaces.map((w) => w.name), ['ws-own', 'ws-a-shared', 'ws-c-viewed']);
+  assert.equal(filtered.workspaces[0].shareRole, undefined);
+  assert.equal(filtered.workspaces[1].shareRole, 'collaborator');
+  assert.equal(filtered.workspaces[1].ownerDisplayName, 'Test A');
+  assert.equal(filtered.workspaces[1].ownerRemoved, false);
+  assert.equal(filtered.workspaces[2].shareRole, 'viewer');
+  assert.equal(filtered.workspaces[2].ownerDisplayName, 'Test C');
+  assert.equal(filtered.workspaces[2].ownerRemoved, true);
+
+  // Verify registrarAnswerFor in server.mjs passes memberships & ownerNames into accessPeopleFilterRegistrar.
+  const regStart = SERVER_SRC.indexOf('async function registrarAnswerFor(req)');
+
+  assert.ok(regStart > 0);
+  const regBlock = SERVER_SRC.slice(regStart, regStart + 900);
+
+  assert.ok(regBlock.includes('accessPeopleFilterRegistrar(doc, {'));
+  assert.ok(regBlock.includes('memberships'));
+  assert.ok(regBlock.includes('ownerNames'));
 });

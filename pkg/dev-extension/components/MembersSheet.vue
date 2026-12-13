@@ -164,7 +164,7 @@ export default {
       }
 
       return this.members.filter((m) => {
-        const hay = `${ m.displayName || '' } ${ m.login || '' } ${ m.userId || '' }`.toLowerCase();
+        const hay = `${ m.displayName || '' } ${ m.username || m.login || '' } ${ m.userId || '' }`.toLowerCase();
 
         return hay.includes(q);
       });
@@ -241,19 +241,21 @@ export default {
         this.options = (users || [])
           .filter((u) => u && !skip.has(String(u.userId || '')) && !skip.has(String(u.principalId || '')))
           .map((u) => {
-            const login = u.login ? `@${ u.login }` : '';
+            const username = u.username || u.login || '';
+            const login = username ? `@${ username }` : '';
             const detail = u.hasAccess === false
               ? (login ? `${ login } · no Workbench access yet` : 'no Workbench access yet')
               : login;
 
             return {
               value:       String(u.principalId || u.userId || u.id || ''),
-              label:       String(u.displayName || u.login || u.userId || ''),
+              label:       String(u.displayName || username || u.userId || ''),
               detail,
-              userId:      u.userId,
-              principalId: u.principalId,
-              displayName: u.displayName || u.login || u.userId || '',
-              login:       u.login || '',
+              userId:      u.userId || '',
+              principalId: u.principalId || '',
+              displayName: u.displayName || username || u.userId || '',
+              username,
+              login:       username,
               hasAccess:   u.hasAccess,
             };
           });
@@ -274,9 +276,21 @@ export default {
       this.runSearch(q);
     },
 
-    onSelect(opt) {
-      this.picked = opt;
-      this.query = opt?.displayName || opt?.label || '';
+    onSelect(selected) {
+      const opt = typeof selected === 'string'
+        ? this.options.find((o) => o.value === selected) || null
+        : (selected && typeof selected === 'object' ? selected : null);
+
+      this.picked = opt ? {
+        userId:      opt.userId || '',
+        principalId: opt.principalId || '',
+        displayName: opt.displayName || opt.label || '',
+        username:    opt.username || opt.login || '',
+        login:       opt.login || opt.username || '',
+        label:       opt.label || opt.displayName || '',
+        value:       opt.value || '',
+      } : null;
+      this.query = this.picked?.displayName || this.picked?.label || '';
       this.addError = '';
     },
 
@@ -328,7 +342,8 @@ export default {
     },
 
     rowMeta(member) {
-      const login = member.login ? `@${ member.login }` : '';
+      const handle = member.username || member.login || '';
+      const login = handle ? `@${ handle }` : '';
 
       if (this.isStockRow(member)) {
         const label = stockRoleLabel(this.primaryStockRole(member)?.kind);
@@ -350,7 +365,7 @@ export default {
         return '';
       }
 
-      return stockRoleSentence(this.primaryStockRole(member)?.kind, member.displayName || member.login);
+      return stockRoleSentence(this.primaryStockRole(member)?.kind, member.displayName || member.username || member.login);
     },
 
     rowSplitOptions(member) {
@@ -391,7 +406,7 @@ export default {
       if (actionId === 'done' || this.rowBusy) {
         return;
       }
-      const name = member.displayName || member.login || member.userId;
+      const name = member.displayName || member.username || member.login || member.userId;
       const first = firstName(name);
       const count = Number(member.activeConversations || 0);
 
@@ -525,7 +540,7 @@ export default {
           });
         }
         await notifyMembers({ action: 'remove', userId: member.userId }).catch(() => {});
-        const name = member.displayName || member.login || member.userId;
+        const name = member.displayName || member.username || member.login || member.userId;
         const count = Number(member.activeConversations || 0);
         const roleTemplateName = member.role === 'collaborator' ? 'workbench-collaborator' : 'workbench-viewer';
 
@@ -684,7 +699,7 @@ export default {
             :data-testid="`member-row-${ m.userId }`"
           >
             <template #title>
-              {{ m.displayName || m.login || m.userId }}
+              {{ m.displayName || m.username || m.login || m.userId }}
             </template>
             <template #meta>
               {{ rowMeta(m) }}
@@ -700,16 +715,20 @@ export default {
             <template #actions>
               <UiSplitButton
                 variant="secondary"
-                size="sm"
+                small
                 :options="rowSplitOptions(m)"
                 :value="rowSplitOptions(m)[0].id"
                 :menu="rowSplitMenu(m)"
+                :label="rowSplitOptions(m)[0].label"
                 :busy="rowBusy === m.userId"
+                :done="Boolean(rowDone[m.userId])"
+                :done-label="rowDone[m.userId] || ''"
                 :disabled="Boolean(rowBusy) && rowBusy !== m.userId"
-                :more-sheet="narrow"
-                @run="onRowAction(m, $event)"
+                :testid="`member-row-action-${ m.userId }`"
                 @pick="onRowAction(m, $event)"
-              />
+              >
+                {{ rowSplitOptions(m)[0].label }}
+              </UiSplitButton>
             </template>
           </UiListRow>
         </UiList>
@@ -729,12 +748,14 @@ export default {
           :label="addAccessibleLabel"
           :face-disabled="!picked || saving"
           :busy="saving"
+          :done="Boolean(addDone)"
+          :done-label="addDone"
           :block="narrow"
-          :more-sheet="narrow"
-          data-testid="members-add-button"
-          @run="onAddPick('collaborator')"
+          testid="members-add-button"
           @pick="onAddPick($event)"
-        />
+        >
+          {{ addFaceLabel }}
+        </UiSplitButton>
       </Row>
     </template>
 

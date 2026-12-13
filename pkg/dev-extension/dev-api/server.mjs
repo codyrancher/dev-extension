@@ -14791,6 +14791,7 @@ const routes = [
         console.log(`[dev-api] share-audit ${ JSON.stringify(notice.audit) }`);
       }
     }
+    hubPublish((p) => p === '/registrar');
 
     return { ok: true, synced, ...(notice ? { notice: notice.item } : {}) };
   }, 'p:me'],
@@ -15611,8 +15612,9 @@ const routes = [
     }
     const inst = await k8s(`${ INSTANCES }/${ m[1] }`).catch(() => null);
     const owner = String(inst?.metadata?.labels?.['dev.rancher.io/owner'] || '');
+    const memberships = projectMembersState.current || (owner ? await projectMembersLoadAll({ k8s, records: await people.people().catch(() => []) }).catch(() => null) : null);
     const role = owner
-      ? projectMembersCallerRole({ caller, workspace: inst || { name: m[1], owner }, memberships: projectMembersState.current })
+      ? projectMembersCallerRole({ caller, workspace: inst || { name: m[1], owner }, memberships })
       : (caller.admin === true ? 'owner' : 'none');
 
     if (role !== 'owner' && role !== 'collaborator') {
@@ -15627,14 +15629,18 @@ const routes = [
     });
 
     if (role === 'collaborator') {
-      const actorUid = String(caller.username || '');
+      const actorUid = String(caller.userId || caller.username || '');
       const ns = `dev-${ m[1] }`;
 
       if (actorUid) {
         await collabExecEnsure({
           k8s, workspace: m[1], namespace: ns, userId: actorUid, owner,
         }).catch(() => null);
-        const execTarget = await collabExecPodFor({ k8s, workspace: m[1], namespace: ns, userId: actorUid }).catch(() => null);
+        const [execTarget, gitName, gitEmail] = await Promise.all([
+          collabExecPodFor({ k8s, workspace: m[1], namespace: ns, userId: actorUid }).catch(() => null),
+          secretFromStores('GIT_NAME', actorOwner).catch(() => ''),
+          secretFromStores('GIT_EMAIL', actorOwner).catch(() => ''),
+        ]);
 
         if (execTarget) {
           return {
@@ -15644,6 +15650,8 @@ const routes = [
             actorUid:   execTarget.uid,
             umask:      '002',
             actor:      { userId: actorUid, owner: actorOwner },
+            gitName:    String(gitName || ''),
+            gitEmail:   String(gitEmail || ''),
           };
         }
       }
@@ -18057,7 +18065,20 @@ async function registrarAnswerFor(req) {
     personOf(req).catch(() => null),
   ]);
 
-  return accessPeopleFilterRegistrar(doc, { caller, person });
+  if (caller?.admin === true) {
+    return doc;
+  }
+  const [usersRes, records] = await Promise.all([
+    meUsers.get().catch(() => null),
+    people.people().catch(() => []),
+  ]);
+  const users = Array.isArray(usersRes) ? usersRes : (usersRes?.items || []);
+  const memberships = projectMembersState.current || await projectMembersLoadAll({ k8s, records: records || [] }).catch(() => null);
+  const ownerNames = accessPeopleOwnerDisplayNames({ users, records: records || [] });
+
+  return accessPeopleFilterRegistrar(doc, {
+    caller, person, memberships, ownerNames, users, records: records || [],
+  });
 }
 
 /**
