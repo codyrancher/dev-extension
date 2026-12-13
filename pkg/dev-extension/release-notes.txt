@@ -1,3 +1,4 @@
+0.3.936 2026-12-13 Unified frontend API calls, shared relative-time and clock utilities, agent prompt helpers, and error retry copy across Workbench.
 0.3.935 2026-12-13 Added conversation chat-block hooks: agents can emit custom workbench:<sigil> blocks with automatic context injection, modal annotation, and attachment replies.
 0.3.934 2026-12-13 Added conversation chat-block hooks: agents can emit custom workbench:<sigil> blocks with automatic context injection, modal annotation, and attachment replies.
 0.3.933 2026-12-13 Removed legacy route aliases, unused exports, and 120 historical size-accounting files, and hardened timing-sensitive tests.

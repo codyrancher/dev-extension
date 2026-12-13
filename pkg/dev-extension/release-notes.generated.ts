@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.936",
+    "date": "2026-12-13",
+    "summary": "Unified frontend API calls, shared relative-time and clock utilities, agent prompt helpers, and error retry copy across Workbench."
+  },
+  {
     "version": "0.3.935",
     "date": "2026-12-13",
     "summary": "Added conversation chat-block hooks: agents can emit custom workbench:<sigil> blocks with automatic context injection, modal annotation, and attachment replies."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.900",
     "date": "2026-12-10",
     "summary": "Fixes an update that could leave Workbench's services on old code when the page installing it was closed partway; the next page now finishes it."
-  },
-  {
-    "version": "0.3.899",
-    "date": "2026-12-10",
-    "summary": "Fixes the health check showing Workbench's own API as unknown on older installs."
   }
 ];
 

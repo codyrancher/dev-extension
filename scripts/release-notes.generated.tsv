@@ -1,1 +1,1 @@
-0.3.935	19c4e946b44b0aed	Added conversation chat-block hooks: agents can emit custom workbench:<sigil> blocks with automatic context injection, modal annotation, and attachment replies.
+0.3.936	19c4e946b44b0aed	Unified frontend API calls, shared relative-time and clock utilities, agent prompt helpers, and error retry copy across Workbench.
