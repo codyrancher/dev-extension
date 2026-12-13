@@ -76,7 +76,7 @@ import { installState } from '../install-state';
 import { whenAdminKnown } from '../install-gate';
 import { removalState } from '../install-remove';
 import { gateView } from '../gate-view.mjs';
-import { ME_RECORD_NO_ACCESS, ME_RECORD_DRAWER_ONLY } from '../me-record.mjs';
+import { ME_RECORD_NO_ACCESS } from '../me-record.mjs';
 import { watch as watchApi } from '../events';
 import { VPN_PATH } from '../vpn';
 import { socketsWork, rancherOwnAddress } from '../sockets';
@@ -102,8 +102,6 @@ export default {
       drawer: false, menu: false, socketsBlocked: false, ownAddress: '', drawerLive,
       /** The no-access state's words, the panel's own (me-record.mjs), so the two cannot drift apart. */
       noAccessWords:  ME_RECORD_NO_ACCESS,
-      /** The drawer's state on a Workbench page (decision 17): one place for its words. */
-      drawerWords:    ME_RECORD_DRAWER_ONLY,
       drawerSheet:    false,
       /** What's new (components/tour/WhatsNewSheet.vue): the tours of this version and, for an admin, of Live. */
       toursOpen: false,
@@ -313,7 +311,7 @@ export default {
      */
     gate() {
       return gateView({
-        preview: this.setupPreview, noAccess: this.install.noAccess, drawerOnly: this.install.drawerOnly, phase: this.install.phase, admin: this.install.admin, checked: this.install.checked, readyCard: this.install.readyCard, setupStartedAt: this.install.setupStartedAt, setupDoneAt: this.install.setupDoneAt, removalActive: this.removal.active, removalDone: this.removal.done,
+        preview: this.setupPreview, noAccess: this.install.noAccess, phase: this.install.phase, admin: this.install.admin, checked: this.install.checked, readyCard: this.install.readyCard, setupStartedAt: this.install.setupStartedAt, setupDoneAt: this.install.setupDoneAt, removalActive: this.removal.active, removalDone: this.removal.done,
       });
     },
 
@@ -463,15 +461,20 @@ export default {
     if (!admin && !this.install.checked) {
       await probeDevApiHealth();
     }
-    if (this.install.noAccess || this.install.drawerOnly || this.unmounted) {
+    if (this.install.noAccess || this.unmounted) {
       if (!this.unmounted) {
         this.stopNarrow = onNarrowChange((narrow) => {
           this.narrow = narrow;
         });
-        if (!this.install.noAccess) {
-          this.startHooksForSession();
-        }
       }
+
+      return;
+    }
+    if (!admin) {
+      this.stopNarrow = onNarrowChange((narrow) => {
+        this.narrow = narrow;
+      });
+      this.startHooksForSession();
 
       return;
     }

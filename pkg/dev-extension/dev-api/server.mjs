@@ -175,7 +175,7 @@ import {
   PERSON_POD_NAME, PERSON_POD_ANNOTATIONS, PERSON_POD_WAITING, PERSON_POD_KIND,
 } from './person-pod.mjs';
 import {
-  personBrowserAdopted, personBrowserNamespace, personBrowserPlace, personBrowserObjects, personBrowserState, personBrowserActions,
+  personBrowserAdopted, personBrowserNamespace, personBrowserPlace, personBrowserPlaces, personBrowserObjects, personBrowserState, personBrowserActions,
   PERSON_BROWSER_NAME, PERSON_BROWSER_SERVICES_SRC,
 } from './person-browser.mjs';
 import {
@@ -218,42 +218,18 @@ import {
 import {
   routeGuardFor, routeGuardOpenApi, ROUTE_GUARD_UNFINISHED, routeGuardAdminReason, routeGuardAdminAudit, ROUTE_GUARD_ADMIN_REASON_MESSAGE,
 } from './route-guard.mjs';
-import {
-  migrateP1For, migrateP1Counts, MIGRATE_P1_CONFIGMAP,
-} from './migrate-p1.mjs';
-import { MIGRATE_P2_REGISTRY, MIGRATE_P2_COPIED, migrateP2Copied, migrateP2Merge } from './migrate-p2.mjs';
-import { MIGRATE_P3_REGISTRY, migrateP3Phased, migrateP3AgentCounts } from './migrate-p3.mjs';
-import { MIGRATE_P3_LOGIN } from './migrate-p3-login.mjs';
-import { MIGRATE_P3_CREDENTIAL } from './migrate-p3-credential.mjs';
-import {
-  MIGRATE_P4_BROWSER_NAME, MIGRATE_P4_REGISTRY, MIGRATE_P4_BROWSER, migrateP4Phased, migrateP4BrowserPlaces, migrateP4BrowserCounts,
-} from './migrate-p4-browser.mjs';
-import {
-  MIGRATE_P5_REGISTRY, MIGRATE_P5_PROJECT, migrateP5Phased,
-} from './migrate-p5-project.mjs';
-import { MIGRATE_P2_PERSON, migrateP2PersonLiveNotes, migrateP2PersonMerged } from './migrate-p2-person.mjs';
-import { MIGRATE_P2_STORE, migrateP2StoreGroup } from './migrate-p2-store.mjs';
-import { MIGRATE_P2_OWNERS, MIGRATE_P2_OWNERS_BY, migrateP2OwnersUnowned } from './migrate-p2-owners.mjs';
-import {
-  MIGRATE_P2_DOCS, MIGRATE_P2_DOCS_BY, MIGRATE_P2_DOCS_DEFAULTS, MIGRATE_P2_DOCS_SKILL_KEYS, migrateP2DocsCarry,
-} from './migrate-p2-docs.mjs';
-import { MIGRATE_P2_AUTOMATIONS, migrateP2AutomationsPlace } from './migrate-p2-automations.mjs';
-import { MIGRATE_P1_PREVIEWS } from './migrate-p1-previews.mjs';
 import { aggHereFor } from './agg-here.mjs';
-import { MIGRATE_P1_TOKENS } from './migrate-p1-tokens.mjs';
-import { MIGRATE_P1_GRANTS } from './migrate-p1-grants.mjs';
-import { MIGRATE_P1_VALUES } from './migrate-p1-values.mjs';
 import {
   networkPolicyLoopFor, networkPolicyLoopReach, networkPolicyLoopSources, NETWORK_POLICY_LOOP_EVERY_MS, NETWORK_POLICY_LOOP_PROBE_MS,
 } from './network-policy-loop.mjs';
-import { treeLinksFor, treeLinksGateFor, treeLinksShared, TREE_LINKS_RELINK } from './tree-links.mjs';
+import { treeLinksFor, treeLinksGateFor, treeLinksShared } from './tree-links.mjs';
 import { prefsWritesFor, prefsWriteStored } from './prefs-writes.mjs';
 import {
   reviewDocsFor, reviewDocKeyed, reviewDocAlias, reviewDocTopic,
 } from './review-docs.mjs';
 import { reviewSubmitFor } from './review-submit.mjs';
 import {
-  SYSTEM_HEALTH_HOLD_MS, SYSTEM_HEALTH_DEPLOYMENTS, systemHealthOf, systemHealthUnfinished, systemHealthForCaller, systemHealthCli,
+  SYSTEM_HEALTH_HOLD_MS, SYSTEM_HEALTH_DEPLOYMENTS, systemHealthOf, systemHealthForCaller, systemHealthCli,
 } from './system-health.mjs';
 import { CREDENTIAL_ASK_MISSING, credentialAskAdd, credentialAskList } from './credential-asks.mjs';
 import {
@@ -904,11 +880,6 @@ async function personOf(req) {
   return req ? people.forCaller(await routeGuard.caller(req)) : null;
 }
 
-/** What an apply was asked: the plan's hash, the Finish sheet's pick (body or `?person=`) and who asked (`by`). */
-function migrationApplyAsked(body, url, by) {
-  return { ...(body || {}), person: String(body?.person || url.searchParams.get('person') || ''), by };
-}
-
 /*
  * GET /me (multi-user P2.2): the caller's record for the page and the agent guide. Before Finish it is a person's
  * route like any other and answers 409 (P2.15; the page reads /system/health's `update.finish` instead), and nobody's
@@ -972,9 +943,7 @@ async function meAnswer(req) {
   };
 
   if (person.finishedBy && person.finishedBy !== person.owner) {
-    const adopt = (await migrations.get('person-adopt').catch(() => null))?.body;
-
-    out.finishedBy = { owner: person.finishedBy, name: await meNameOf(personIdOf(person.finishedBy)), setup: !!adopt?.setup };
+    out.finishedBy = { owner: person.finishedBy, name: await meNameOf(personIdOf(person.finishedBy)), setup: false };
   }
   if (!out.agentPod) {
     const agent = await people.agent();
@@ -986,30 +955,13 @@ async function meAnswer(req) {
 }
 
 /**
- * The migration registry's list (migrateP1For's `list`), held as /system/health holds itself, and forgotten when a
- * migration is planned, applied or put back (migrationAnswered). Null when it cannot be read.
- */
-const personFinishRegistry = heldFor(SYSTEM_HEALTH_HOLD_MS, () => migrations.list().catch(() => null));
-
-/**
- * Whether a migration R2 needs is not applied yet, by /system/health's own rule over the same list
- * (systemHealthUnfinished). A list that cannot be read is unfinished: the gate stays until each is known applied.
- */
-async function personMigrationsOpen() {
-  return systemHealthUnfinished(await personFinishRegistry.get()) !== false;
-}
-
-/**
- * What is unfinished (2.8): 'needed', or 'setup' when there is nothing to adopt, until person-adopt and every other
- * migration R2 needs are applied (N=21: a Finish stopped after person-adopt left person-docs and automation-defs, so a
- * person's notes and automations would have been read and written in the wrong place); '' once they all are, and ''
- * when the records cannot be read, which personFinished answers 503. The guard reads it on every caller
- * (callerClass's `finish`).
+ * Whether person adoption is still open. Returns '' once an active adopted person record exists (or when records cannot
+ * be read, which personFinished answers 503).
  */
 async function personFinish() {
   const adopted = await people.adopted();
 
-  if (adopted === null || (adopted && !await personMigrationsOpen())) {
+  if (adopted === null || adopted) {
     return '';
   }
 
@@ -1028,14 +980,14 @@ async function personUnsaved() {
   return Object.assign(failure(409, ROUTE_GUARD_UNFINISHED[finish]), { finish });
 }
 
-/** Refused with personUnsaved() until every migration R2 needs is applied; a 503 when the records cannot be read. */
+/** Refused with personUnsaved() until an active adopted person record exists; a 503 when the records cannot be read. */
 async function personFinished() {
   const adopted = await people.adopted();
 
   if (adopted === null) {
     throw failure(503, 'dev-api could not read the person records; ask again.');
   }
-  if (!adopted || await personMigrationsOpen()) {
+  if (!adopted) {
     throw await personUnsaved();
   }
 }
@@ -1066,8 +1018,6 @@ function personMade(person) {
       if (!record) {
         throw failure(409, 'Your Workbench record was put back by an Undo, so nothing is saved for you until Workbench\'s update is finished again.');
       }
-      // Their preferences waited in dev-system for this record (person-docs' `waiting`): moved before it is read.
-      await migrateP2DocsCarry(record.owner, await docsMigrationDeps()).catch((e) => console.log(`[dev-api] person-docs: a new record's preferences did not move: ${ e?.message || e }`));
 
       return record;
     })().finally(() => personMaking.delete(userId)));
@@ -4978,60 +4928,12 @@ const OPENAPI = {
         responses:   { 200: { description: 'The prompts.' } },
       },
     },
-    '/system/migrations': {
-      get: {
-        operationId: 'listMigrations',
-        summary:     'Multi-user phase 1\'s, phase 2\'s and phase 3\'s migrations: each one\'s step and phase, whether this release has it, its newest plan and its items\' states.',
-        description: 'Administrators. A migration this release does not have yet is listed with its step and `ready: false`. The reports are kept in the ConfigMap `configMap`. Since phase 2 each also has `label` (the Finish sheet\'s words), `count` (what its newest plan moves, by kind), `kept` (old objects and paths its applies left in place), `applied` (every item of the newest report applied or already; person-adopt: an active record it wrote exists) and `state` (none, planned, running, applied, partial, failed or restored), and person-adopt `setup` (nothing was adopted).',
-        responses:   { 200: { description: '`{ migrations: [{ name, step, phase, label, title, ready, running, planned, applied, state, count, kept, setup }], configMap }`, `phase` the number 1, 2 or 3.' } },
-      },
-    },
-    '/system/migrations/{name}': {
-      get: {
-        operationId: 'readMigration',
-        summary:     'One migration with its newest plan whole: every item, and each item\'s result.',
-        description: 'With `verify=1`, also `verify: { ok, items: [{ id, ok, why }] }`: whether each item\'s object or path is still where apply left it.',
-        parameters:  [{ name: 'verify', in: 'query', schema: { type: 'string', enum: ['1'] } }],
-        responses:   { 200: { description: 'The state, and `report`: `{ hash, at, report: { items, counts, notes }, results }`.' }, 404: { description: 'No such migration.' } },
-      },
-    },
-    '/system/migrations/{name}/plan': {
-      post: {
-        operationId: 'planMigration',
-        summary:     'Read what the migration would change, write nothing but the report, and answer it with its hash.',
-        description: 'Each object by uid and each file by path, what it will become, and the counts. Planning again with nothing changed answers the same hash and writes nothing.',
-        responses:   { 200: { description: '`{ name, hash, at, report }`.' }, 409: { description: 'This release does not have it, or it is running.' } },
-      },
-    },
-    '/system/migrations/{name}/apply': {
-      post: {
-        operationId: 'applyMigration',
-        summary:     'Apply the newest plan, named by its hash: `{"hash": "<hash>"}`, or only some of its items: `{"hash": "<hash>", "ids": ["<item id>", ...]}`, and for person-adopt the person chosen, `"person": "<user id>"` (or `?person=`).',
-        description: 'Starts at once and answers what it started; GET /system/migrations/{name} shows each item as it lands. Items already applied are skipped, so applying again does nothing.',
-        responses:   { 200: { description: '`{ name, hash, started, skipped }`.' }, 400: { description: 'ids that are not items of the newest plan.' }, 409: { description: 'No plan, a hash that is not the newest plan\'s, or it is running.' } },
-      },
-    },
-    '/system/migrations/{name}/restore': {
-      post: {
-        operationId: 'restoreMigration',
-        summary:     'Put items back: `{"ids": ["<item id>", ...]}`. Only an item this runner applied is put back.',
-        responses:   { 200: { description: '`{ name, started, left }`.' }, 400: { description: 'No ids.' }, 409: { description: 'Nothing here applied any of them.' } },
-      },
-    },
     '/system/agent-pods': {
       get: {
         operationId: 'listAgentPods',
         summary:     'Every agent pod: each person\'s that multi-user phase 3 made, and the adopted one (P3.12, for Go back).',
         description: 'Administrators. `state` is GET /me/agent\'s, `running` how many conversations and automation runs a stop would cut off, `adopted` true for `dev-agents/agent`, and `version` the Workbench release that made the pod (written when its Deployment is made, never after), \'\' for the adopted one.',
         responses:   { 200: { description: '`[{ owner, userId, name, pod, state, running, adopted, version }]`, `pod` as `<namespace>/<name>`.' } },
-      },
-    },
-    '/system/counts': {
-      get: {
-        operationId: 'readSystemCounts',
-        summary:     'How many of each kind of thing there is, to compare before and after a migration (spec M8).',
-        description: 'Workspaces, conversation folders and rows, notes, labels, line labels, automations and their runs, Assistant messages, review documents, each secret store\'s key names and a hash of each value, and each preference document\'s fields, by owner, each person\'s from where they read it, and each person\'s agent sign-in and Rancher token (`agentLogin`, `agentCredential`), a hash by owner, from where their pod reads them. `hash` is the whole snapshot\'s; `unread` lists the kinds that could not be read; `unowned` counts, per kind of record, those with no owner.',
-        responses:   { 200: { description: '`{ counts, unowned, unread, hash }`.' } },
       },
     },
     '/access': {
@@ -7824,7 +7726,7 @@ async function browserDocWrite(place, value, owner = '') {
 }
 
 async function githubSigninAsks(person = null) {
-  const places = migrateP4BrowserPlaces(person);
+  const places = personBrowserPlaces(person);
   const doc = (places ? await browserDocRead(places.signin).catch(() => null) : null) || {};
 
   return (Array.isArray(doc.asks) ? doc.asks : []).filter((a) => Date.now() - (Date.parse(a.at) || 0) < GITHUB_SIGNIN_ASK_MS);
@@ -7832,7 +7734,7 @@ async function githubSigninAsks(person = null) {
 
 /** Write `person`'s asks and tell their pages watching /github/signin. */
 async function githubSigninWrite(asks, person = null) {
-  const places = migrateP4BrowserPlaces(person);
+  const places = personBrowserPlaces(person);
 
   if (places) {
     await browserDocWrite(places.signin, { asks }, String(person.owner || ''));
@@ -7961,14 +7863,14 @@ const browserContextAsks = new Map();
 let browserTabsFirstSeen = {};
 
 async function browserContextRecords(person = null) {
-  const places = migrateP4BrowserPlaces(person);
+  const places = personBrowserPlaces(person);
   const doc = (places ? await browserDocRead(places.contexts).catch(() => null) : null) || {};
 
   return doc.contexts && typeof doc.contexts === 'object' ? doc.contexts : {};
 }
 
 async function browserContextsWrite(contexts, person = null) {
-  const places = migrateP4BrowserPlaces(person);
+  const places = personBrowserPlaces(person);
 
   if (places) {
     await browserDocWrite(places.contexts, { contexts }, String(person.owner || ''));
@@ -13895,479 +13797,8 @@ const routeGuard = routeGuardFor({
   audit:     (entry) => console.log(`[dev-api] admin-audit ${ JSON.stringify(entry) }`),
 });
 
-/*
- * Multi-user phase 2's migrations' reads and writes (P2.3): what owners (migrate-p2-owners.mjs) and person-docs
- * (migrate-p2-docs.mjs) are handed. Each module holds its rule and its report; the objects and files are here.
- */
 const migrationHash = (text) => crypto.createHash('sha256').update(text).digest('hex');
-
-/** The adopted person's owner name once person-adopt is applied; '' before it. */
-async function migrationAdopted() {
-  return await people.adopted() ? String((await people.agent())?.owner || '') : '';
-}
-
-/** An owner name's canonical form (I2), by the users; '' for one that names nobody here. */
-async function migrationCanonical() {
-  const users = await meUsers.get().catch(() => null);
-
-  return (owner) => personIdCanonical(personIdOf(owner, users)) || '';
-}
-
-/** A copy of `entry` without the owner fields the owners migration writes. */
-function ownersDropped(entry) {
-  const rest = { ...entry };
-
-  delete rest.owner;
-  delete rest.writtenBy;
-  delete rest.ownerWas;
-
-  return rest;
-}
-
-/** One of the owners migration's kinds that is a label: the objects `list()` reads, each patched at `at(object)`. */
-function ownersLabelKind(kind, list, at, workspaceOf = () => '') {
-  const record = (o) => ({
-    ref:       String(o.metadata?.uid || ''),
-    name:      String(o.metadata?.name || ''),
-    owner:     String(o.metadata?.labels?.['dev.rancher.io/owner'] || ''),
-    was:       String(o.metadata?.annotations?.['dev.rancher.io/owner-was'] || ''),
-    workspace: workspaceOf(o),
-  });
-  const byRef = async(ref) => (await list()).find((o) => o.metadata?.uid === ref) || null;
-  const patch = (o, labels, annotations) => k8s(at(o), { method: 'PATCH', body: JSON.stringify({ metadata: { labels, annotations } }) });
-
-  return {
-    kind,
-    list:  async() => (await list()).map(record),
-    read:  async(ref) => (await byRef(ref).then((o) => o && record(o))),
-    write: async(changes) => {
-      for (const c of changes) {
-        const o = await byRef(c.ref);
-
-        // The name it had, for restore: a legacy name is put back as it was.
-        await (o && patch(o, { 'dev.rancher.io/owner': c.owner }, { 'dev.rancher.io/written-by': MIGRATE_P2_OWNERS_BY, ...(c.was ? { 'dev.rancher.io/owner-was': c.was } : {}) }));
-      }
-    },
-    unwrite: async(refs, was) => {
-      for (const ref of refs) {
-        const o = await byRef(ref);
-        const said = o?.metadata?.annotations || {};
-
-        await (o && patch(o, { 'dev.rancher.io/owner': was?.[ref] || null }, {
-          'dev.rancher.io/owner-was': null, ...(said['dev.rancher.io/written-by'] === MIGRATE_P2_OWNERS_BY ? { 'dev.rancher.io/written-by': null } : {}),
-        }));
-      }
-    },
-  };
-}
-
-/**
- * One of the owners migration's kinds that is JSON under the artifacts folder (2.6): `entries(doc)`, `[ref, entry]`
- * pairs read from its documents, and `change(fn)`, which writes each entry back as `fn(ref, entry)` answers it, a whole
- * document at once, written then renamed. An entry's owner is its `owner` field, with `writtenBy` beside it.
- */
-function ownersEntryKind(kind, entries, change) {
-  return {
-    kind,
-    batch:   true,
-    list:    async() => entries().map(([ref, e]) => ({ ref, owner: String(e?.owner || ''), was: String(e?.ownerWas || '') })),
-    write:   async(changes) => {
-      const to = new Map(changes.map((c) => [c.ref, c]));
-
-      // The name it had beside the stamp, for restore.
-      change((ref, e) => (to.has(ref) ? { ...e, owner: to.get(ref).owner, writtenBy: MIGRATE_P2_OWNERS_BY, ...(to.get(ref).was ? { ownerWas: to.get(ref).was } : {}) } : e));
-    },
-    unwrite: async(refs, was) => {
-      const back = new Set(refs);
-
-      change((ref, e) => (back.has(ref) ? { ...ownersDropped(e), ...(was?.[ref] ? { owner: was[ref] } : {}) } : e));
-    },
-  };
-}
-
-/** The object documents of a kind of folder under the artifacts folder (`jira-<key>`, a review's), by path. */
-function ownersFiles(folder, names) {
-  const root = reviewStore();
-  const dirs = fs.existsSync(root) ? fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory() && folder.test(d.name)) : [];
-
-  return dirs.flatMap((d) => names(path.join(root, d.name)).map((file) => path.relative(root, file)))
-    .filter((rel) => {
-      const doc = readStoreDoc(path.join(root, rel));
-
-      return !!doc && typeof doc === 'object' && !Array.isArray(doc);
-    });
-}
-
-/** Files of documents, each one entry whose ref is its path under the artifacts folder. */
-function ownersFileKind(kind, files) {
-  const at = (rel) => path.join(reviewStore(), rel);
-
-  return ownersEntryKind(kind, () => files().map((rel) => [rel, readStoreDoc(at(rel))]), (fn) => {
-    for (const rel of files()) {
-      const doc = readStoreDoc(at(rel));
-      const next = fn(rel, doc);
-
-      if (next !== doc) {
-        writeStoreDoc(at(rel), next);
-      }
-    }
-  });
-}
-
-/** One document's entries, `[ref, entry]`, and its writer: `put(doc, fn)` the document with each entry changed. */
-function ownersDocKind(kind, rel, entries, put) {
-  const at = path.join(reviewStore(), rel);
-
-  return ownersEntryKind(kind, () => entries(readStoreDoc(at)), (fn) => {
-    const doc = readStoreDoc(at);
-
-    if (doc) {
-      writeStoreDoc(at, put(doc, fn));
-    }
-  });
-}
-
-/**
- * Automation runs (2.6): each an entry of its automation's `runs/<name>.json` in the old automations folder, which is
- * the adopted person's (adopted in place). A run made since this release names its owner (newAutoRun); older ones and
- * nobody's are the adopted person's.
- */
-function ownersRunsKind() {
-  const at = path.join(AUTO_DIR, 'runs');
-  const files = () => (fs.existsSync(at) ? fs.readdirSync(at).filter((f) => /^[a-z0-9-]+\.json$/.test(f)) : []);
-  const runsOf = (f) => [autoReadJson(path.join(at, f), [])].filter(Array.isArray).flat();
-  const entry = (run) => !!run && typeof run === 'object';
-  const ref = (f, run) => `runs/${ f }#${ run.id }`;
-
-  return ownersEntryKind('runs', () => files().flatMap((f) => runsOf(f).filter(entry).map((run) => [ref(f, run), run])), (fn) => {
-    for (const f of files()) {
-      const runs = runsOf(f);
-      const next = runs.map((run) => (entry(run) ? fn(ref(f, run), run) : run));
-
-      if (next.some((run, i) => run !== runs[i])) {
-        autoWriteJson(path.join(at, f), next);
-      }
-    }
-  });
-}
-
-/**
- * The owners migration's deps: every kind 2.6 counts in `unowned`. AppInstances (not rancher-master or lte-live, which
- * the module leaves out), automation definitions, conversation rows (written by the lease holder), and under the
- * artifacts folder the Assistant's messages, the Jira change log, Dependabot reviews, Jira triage and review documents.
- */
-async function ownersMigrationDeps() {
-  const instances = async() => (kubeList('instances') || await k8s(INSTANCES))?.items || [];
-  const listed = await instances();
-  const workspaceOf = (i) => {
-    const ws = String(i.metadata?.labels?.[LABEL_WORKSPACE] || '');
-
-    return ws && ws !== i.metadata?.name ? ws : '';
-  };
-  const owners = new Map(listed.filter((i) => !workspaceOf(i)).map((i) => [String(i.metadata?.labels?.[LABEL_WORKSPACE] || i.metadata?.name || ''), String(i.metadata?.labels?.['dev.rancher.io/owner'] || '')]));
-  const definitions = async() => (await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps?labelSelector=${ encodeURIComponent('dev.rancher.io/kind=agent') }`)).items || [];
-  const entryHash = (e) => migrationHash(JSON.stringify(ownersDropped(e))).slice(0, 16);
-
-  return {
-    hash:           migrationHash,
-    canonical:      await migrationCanonical(),
-    adopted:        migrationAdopted,
-    workspaceOwner: (name) => owners.get(name) || '',
-    kinds:          [
-      ownersLabelKind('appinstances', instances, (o) => `${ INSTANCES }/${ o.metadata.name }`, workspaceOf),
-      ownersLabelKind('automations', definitions, (o) => `/api/v1/namespaces/${ NAMESPACE }/configmaps/${ o.metadata.name }`),
-      {
-        kind:    'conversations',
-        batch:   true,
-        list:    async() => Object.values((await conversationDoc())?.items || {})
-          .map((r) => ({
-            ref: String(r.id), owner: String(r.owner || ''), was: String(r.ownerWas || ''), workspace: String(r.workspace || ''), drawer: !r.workspace,
-          })),
-        write:   (changes) => conversationOwnersSet(Object.fromEntries(changes.map((c) => [c.ref, c.owner])), Object.fromEntries(changes.map((c) => [c.ref, c.was]))),
-        unwrite: (refs, was) => conversationOwnersSet(Object.fromEntries(refs.map((ref) => [ref, was?.[ref] || '']))),
-      },
-      ownersEntryKind('assistant', () => assistantDoc(readStoreDoc(assistantFile(reviewStore()))).messages.map((m) => [`m:${ m.key }`, m]),
-        (fn) => assistantChange((doc) => ({ doc: { messages: doc.messages.map((m) => fn(`m:${ m.key }`, m)) }, changed: true }), reviewStore())),
-      ownersDocKind('changelog', '.jira/changes.json', (doc) => (doc?.changes || []).map((e) => [`c:${ entryHash(e) }`, e]),
-        (doc, fn) => ({ ...doc, changes: (doc.changes || []).map((e) => fn(`c:${ entryHash(e) }`, e)) })),
-      ownersDocKind('dependabot', '.dependabot/reviews.json', (doc) => Object.entries(doc || {}).map(([pr, e]) => [`pr:${ pr }`, e]),
-        (doc, fn) => Object.fromEntries(Object.entries(doc).map(([pr, e]) => [pr, fn(`pr:${ pr }`, e)]))),
-      ownersFileKind('triage', () => ownersFiles(/^jira-[A-Z]+-\d+$/, (dir) => fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => path.join(dir, f)))),
-      ownersFileKind('reviews', () => ownersFiles(/^(?:[\w.-]+__[\w.-]+-)?pr-\d+$/, (dir) => ['run.json', 'submit.json'].map((f) => path.join(dir, 'review', f)).filter((f) => fs.existsSync(f)))),
-      ownersRunsKind(),
-    ],
-  };
-}
-
-/**
- * Add a copied kind to a person's record's `moved`, or take it out (person-docs, and C's secret-store): under the
- * version read, again on a conflict. Only an active record in its trusted namespace; answers whether it changed.
- */
-async function personMovedSet(userId, kind, on) {
-  const namespace = personIdNamespace(userId);
-  const at = `/api/v1/namespaces/${ namespace }/configmaps/${ PERSON_ID_RECORD }`;
-  const missing = (e) => (e?.status === 404 ? null : Promise.reject(e));
-
-  for (let tries = 0; tries < 3; tries++) {
-    const [ns, configMap] = await Promise.all([k8s(`/api/v1/namespaces/${ namespace }`).catch(missing), k8s(at).catch(missing)]);
-    const record = configMap ? personRecordParse(configMap) : null;
-
-    if (!record || !personRecordNamespaceTrusted(ns, userId) || !personRecordActive(record)) {
-      throw failure(409, 'they have no active record: an administrator\'s is made on their first Workbench page after Finish');
-    }
-    if (record.moved.includes(kind) === on) {
-      return false;
-    }
-    const moved = new Set(record.moved);
-
-    moved[on ? 'add' : 'delete'](kind);
-    const body = personRecordBody({ ...record, moved: PERSON_RECORD_KINDS.filter((k) => moved.has(k)) });
-
-    body.metadata = {
-      ...configMap.metadata, ...body.metadata, labels: { ...(configMap.metadata.labels || {}), ...body.metadata.labels }, resourceVersion: configMap.metadata.resourceVersion,
-    };
-    delete body.metadata.managedFields;
-    try {
-      await k8s(at, { method: 'PUT', body: JSON.stringify(body) });
-
-      return true;
-    } catch (e) {
-      if (Number(e?.status) !== 409) {
-        throw e;
-      }
-    }
-  }
-  throw failure(409, 'their record kept changing while `moved` was written');
-}
-
-/**
- * Whose a `dev-prefs-<owner>` document is to person-docs: its owner label's, else its name's, canonical; '' for nobody
- * here, whose document stays where it is. /system/counts counts by it too, whatever of Finish is applied (N=31, N=34).
- */
-function docsMigrationPrefsOwner(canonical, metadata) {
-  return canonical(String(metadata?.labels?.['dev.rancher.io/owner'] || String(metadata?.name || '').slice('dev-prefs-'.length)));
-}
-
-/**
- * What person-docs copies, as it is now: each `dev-prefs-<owner>` by its uid, field by field, and the cluster's
- * defaults (comment style, agent defaults, actions, the person's skills and prompts, My Work) for the adopted person.
- */
-async function docsMigrationDocuments(canonical) {
-  const maps = (await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps`)).items || [];
-  const named = (name) => maps.find((c) => c.metadata?.name === name) || null;
-  const fields = (c) => Object.fromEntries(Object.entries(prefsWriteStored(c)).map(([k, v]) => [k, JSON.stringify(v)]));
-  const prefs = maps.filter((c) => String(c.metadata?.name || '').startsWith('dev-prefs-')).map((c) => {
-    const owner = docsMigrationPrefsOwner(canonical, c.metadata);
-
-    return owner && {
-      id: `prefs:${ c.metadata.uid }`, kind: 'prefs', owner, sources: [String(c.metadata.uid)], targets: [{ to: 'prefs', units: fields(c) }],
-    };
-  }).filter(Boolean);
-  const defaults = MIGRATE_P2_DOCS_DEFAULTS.map((d) => ({ ...d, map: named(d.name === 'dev-actions' ? ACTIONS_MAP : d.name) })).filter((d) => typeof d.map?.data?.[d.key] === 'string');
-  const skills = named(SKILLS_MAP);
-  const myWork = named('dev-my-work');
-
-  return [...prefs, {
-    id:      'docs',
-    kind:    'docs',
-    owner:   '',
-    sources: [...defaults.map((d) => d.map), skills, myWork].filter(Boolean).map((c) => String(c.metadata.uid)),
-    targets: [
-      { to: 'defaults', units: Object.fromEntries(defaults.map((d) => [d.as, d.map.data[d.key]])) },
-      { to: 'skills', units: Object.fromEntries(Object.entries(skills?.data || {}).filter(([k]) => MIGRATE_P2_DOCS_SKILL_KEYS.test(k))) },
-      ...(myWork ? [{ to: 'my-work', units: { ...(myWork.data || {}) } }] : []),
-    ],
-  }];
-}
-
-/** person-docs' deps: the documents, the person's own (`dev-u-<id>/<to>`), and their record's `moved`. */
-async function docsMigrationDeps() {
-  const users = await meUsers.get().catch(() => null);
-  const missing = (e) => (e?.status === 404 ? null : Promise.reject(e));
-  const at = (owner) => personIdNamespace(personIdOf(owner, users));
-  const units = (c, to) => (to === 'prefs' ? Object.fromEntries(Object.entries(prefsWriteStored(c)).map(([k, v]) => [k, JSON.stringify(v)])) : { ...(c?.data || {}) });
-  const canonical = await migrationCanonical();
-
-  return {
-    hash:      migrationHash,
-    adopted:   migrationAdopted,
-    owners:    async() => ((await peopleRecordsNow()) || []).map((r) => r.owner).filter(Boolean),
-    documents: () => docsMigrationDocuments(canonical),
-    target:    async(owner, to) => {
-      const ns = at(owner);
-
-      if (!ns || !await k8s(`/api/v1/namespaces/${ ns }`).catch(missing)) {
-        return null;
-      }
-
-      return units(await k8s(`/api/v1/namespaces/${ ns }/configmaps/${ to }`).catch(missing), to);
-    },
-    // What the migration last copied into each unit, kept on the document (pm N=26); {} for none.
-    copied: async(owner, to) => migrateP2Copied((await k8s(`/api/v1/namespaces/${ at(owner) }/configmaps/${ to }`).catch(missing))?.metadata),
-    write:  async(owner, to, written, copied) => {
-      const where = `/api/v1/namespaces/${ at(owner) }/configmaps/${ to }`;
-      const now = await k8s(where).catch(missing);
-      const metadata = { labels: { 'dev.rancher.io/owner': owner, 'dev.rancher.io/kind': to }, annotations: { 'dev.rancher.io/written-by': MIGRATE_P2_DOCS_BY, ...(copied ? { [MIGRATE_P2_COPIED]: JSON.stringify(copied) } : {}) } };
-      // Preferences are fields of one key, merged over what is there; the others are keys of their own. None when only
-      // the record moved.
-      const data = !Object.keys(written).length ? undefined : to === 'prefs' ? { 'prefs.json': JSON.stringify({ ...prefsWriteStored(now), ...Object.fromEntries(Object.entries(written).map(([k, v]) => [k, JSON.parse(v)])) }) } : written;
-
-      await (now ? k8s(where, { method: 'PATCH', body: JSON.stringify({ metadata: { ...metadata, resourceVersion: now.metadata.resourceVersion }, data }) }) : k8s(where.slice(0, where.lastIndexOf('/')), {
-        method: 'POST',
-        body:   JSON.stringify({
-          apiVersion: 'v1', kind: 'ConfigMap', metadata: { ...metadata, namespace: at(owner), name: to }, data,
-        }),
-      }));
-    },
-    moved: (owner, kind, on) => personMovedSet(personIdOf(owner, users), kind, on),
-    // Whether they have an active record, read now: the informer can trail person-adopt's write by the next step.
-    recorded: async(owner) => {
-      const userId = personIdOf(owner, users);
-      const ns = personIdNamespace(userId);
-      const [held, record] = ns ? await Promise.all([k8s(`/api/v1/namespaces/${ ns }`).catch(missing), k8s(`/api/v1/namespaces/${ ns }/configmaps/${ PERSON_ID_RECORD }`).catch(missing)]) : [];
-
-      return !!record && personRecordNamespaceTrusted(held, userId) && personRecordActive(personRecordParse(record));
-    },
-  };
-}
-
-/*
- * Multi-user phase 1's migrations (migrate-p1.mjs, P1.2): each planned, read, applied by its plan's hash and put
- * back item by item, with the reports and results in dev-system/dev-migrations. Each migration's own module is
- * handed what it reads and writes here; a step that brings one adds its line below.
- */
 const WS_PERSON_READER = { namespace: NAMESPACE, name: 'external-services-api' };
-const migrateP1TokenDeps = () => ({
-  root:      WORKSPACES_ROOT,
-  fs,
-  path,
-  k8s,
-  instances: () => k8s(INSTANCES),
-  apps:      () => k8s(APPS),
-  users:     () => k8s('/apis/management.cattle.io/v3/users'),
-  hash:      (text) => crypto.createHash('sha256').update(text).digest('hex'),
-  inPod:     async(workspace, script, { asNode, proof = false } = {}) => inWorkspacePod(await wsPodReady(workspace, () => {}, 0, { wake: false }), workspace, script, asNode, { proof }),
-  works:     async({ token, rancher, workspace }) => {
-    const target = await wsPodReady(workspace, () => {}, 0, { wake: false }).catch(() => null);
-    const said = target ? String(await inWorkspacePod(target, workspace, firstWorkingTokenScript([token], [rancher])).catch(() => '')) : '';
-
-    return said.trim().split('\n').pop().startsWith(`${ token } `);
-  },
-  prepare: async(workspace) => {
-    await workspacePrepare(workspace, true);
-  },
-  reader:  WS_PERSON_READER,
-  service: EXT_SERVICES_URL,
-});
-/** Multi-user phase 2's modules (P2.3), each with its deps, in the registry's order. */
-const migrationsP2 = [
-  {
-    ...MIGRATE_P2_PERSON,
-    deps: async() => ({
-      k8s,
-      hash:        migrationHash,
-      users:       () => meUsers.get(),
-      // The SubjectAccessReview callerClass makes: whether a candidate is an administrator.
-      review:      async(spec) => (await k8s('/apis/authorization.k8s.io/v1/subjectaccessreviews', {
-        method: 'POST', body: JSON.stringify({ apiVersion: 'authorization.k8s.io/v1', kind: 'SubjectAccessReview', spec }),
-      })).status,
-      instances:   () => k8s(INSTANCES),
-      // Apps Plus's Apps: which AppInstances are workspaces, as the Workspaces page tells them (R2-F1).
-      apps:        () => k8s(APPS),
-      namespace:   NAMESPACE,
-      nothing:     () => meNothingHeld.get(),
-      // What the sheet shows becoming theirs: the records the owners migration gives them, and the old place's notes.
-      owners:      ownersMigrationDeps,
-      legacyNotes: async() => (fs.existsSync(path.join(STRATA_DIR, STRATA_STORES[''])) ? migrateP2PersonLiveNotes(await strataDbAt(STRATA_DIR)) : 0),
-      // dev-api's own Deployment: the folders it mounts are where the adopted person's paths are.
-      mounts:      async() => personRecordMounts(await k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments/dev-api`), 'api'),
-      fs,
-      reader:      WS_PERSON_READER,
-      // The plan's: the administrator who pressed it, preselected when there is no store. Apply's is the runner's.
-      by:          await personOwnerOf(callerRequest.getStore()),
-    }),
-  },
-  { ...MIGRATE_P2_OWNERS, deps: ownersMigrationDeps },
-  {
-    ...MIGRATE_P2_STORE,
-    deps: () => ({
-      k8s, hash: migrationHash, users: () => meUsers.get(), namespace: NAMESPACE, reader: WS_PERSON_READER,
-    }),
-  },
-  { ...MIGRATE_P2_DOCS, deps: docsMigrationDeps },
-  {
-    ...MIGRATE_P2_AUTOMATIONS, deps: () => ({
-      k8s, hash: migrationHash, users: () => meUsers.get(), namespace: NAMESPACE,
-    }),
-  },
-];
-// Multi-user phase 3's (P3.12, 2.10): the adopted person's agent sign-in and Rancher token into their own namespace,
-// in the registry's order, so Undo, last first, takes the token back before the sign-in.
-const migrationsP3 = [
-  { ...MIGRATE_P3_LOGIN, deps: () => ({ k8s, hash: migrationHash, adopted: () => people.agent() }) },
-  { ...MIGRATE_P3_CREDENTIAL, deps: () => ({ k8s, hash: migrationHash, adopted: () => people.agent() }) },
-];
-// Multi-user phase 4's (P4.10): adopt `dev-system/github-browser` in place without rolling it, and copy its asks
-// and contexts into the adopted person's private namespace.
-const migrationsP4 = [
-  {
-    ...MIGRATE_P4_BROWSER,
-    deps: async() => ({
-      k8s,
-      hash:        migrationHash,
-      adopted:     () => people.agent(),
-      browserPath: `${ (await personPodRoots.get().catch(() => null))?.nodeRoot || '/var/lib/rancher/dev-extension' }/browser`,
-    }),
-  },
-];
-// Multi-user phase 5's (P5.11): adopt the standing owner's existing workspaces into their Rancher project without restarting pods (M10).
-const migrationsP5 = [
-  {
-    ...MIGRATE_P5_PROJECT,
-    deps: () => ({
-      k8s,
-      hash:          migrationHash,
-      adopted:       () => people.agent(),
-      instances:     async() => (await k8s(`${ INSTANCES }?labelSelector=${ LABEL_WORKSPACE }`).catch(() => ({ items: [] })))?.items || [],
-      namespaces:    async() => (await k8s('/api/v1/namespaces').catch(() => ({ items: [] })))?.items || [],
-      instancesPath: INSTANCES,
-    }),
-  },
-];
-const migrations = migrateP1For({
-  migrations: [
-    { ...MIGRATE_P1_PREVIEWS, deps: async() => ({ k8s, instances: () => k8s(INSTANCES), groupVersion: (await aggHere()).groupVersion }) },
-    ...MIGRATE_P1_TOKENS.map((m) => ({ ...m, deps: migrateP1TokenDeps })),
-    // P1.8: wsFinishNamespace no longer makes the bindings it removes, so an applied item stays applied.
-    { ...MIGRATE_P1_GRANTS, deps: () => ({ k8s }) },
-    // P1.7: the renderer reads the values Secret an Installation names (wsRenderBundle, renderCheck), so a moved
-    // Installation renders from its Secret and not from the App's defaults.
-    { ...MIGRATE_P1_VALUES, deps: () => ({ k8s, hash: (text) => crypto.createHash('sha256').update(text).digest('hex') }) },
-    // P1.9a's relink (S7): a tree's or template's node_modules linked into another person's becomes its own, a tree's
-    // while nothing works in it. Whose each is comes from its place, so it is not handed the standing person.
-    {
-      ...TREE_LINKS_RELINK,
-      deps: () => ({
-        fs, path, root: WORKSPACES_ROOT, run: treeLinksRun, owner: treeLinksOwner, idle: treeLinksIdle, hash: (text) => crypto.createHash('sha256').update(text).digest('hex'),
-      }),
-    },
-    ...migrationsP2,
-    ...migrationsP3,
-    ...migrationsP4,
-    ...migrationsP5,
-  ],
-  // Multi-user phase 2's entries after phase 1's (2.8), phase 3's after those (P3.12), phase 4's (P4.10), and phase 5's last (P5.11).
-  extra: [...MIGRATE_P2_REGISTRY, ...MIGRATE_P3_REGISTRY, ...MIGRATE_P4_REGISTRY, ...MIGRATE_P5_REGISTRY],
-  read:  async() => (await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ MIGRATE_P1_CONFIGMAP }`).catch((e) => {
-    if (e?.status === 404) {
-      return null;
-    }
-    throw e;
-  }))?.data || {},
-  write: (name, value) => writeDoc(MIGRATE_P1_CONFIGMAP, name, value, { 'dev.rancher.io/kind': 'migrations' }),
-  hash:  (text) => crypto.createHash('sha256').update(text).digest('hex'),
-  log:   (line) => console.error(`[dev-api] migrations: ${ line }`),
-});
 
 /*
  * node_modules by hard links from the owner's template, done here rather than in the pod (tree-links.mjs, P1.9a),
@@ -14485,204 +13916,6 @@ const treeLinksGate = treeLinksGateFor({
   relayout:   (workspace) => workspacePrepare(workspace, true),
   imageReady: treeLinksImageReady,
 });
-
-/** A runner's answer as a route's: the body, or its refusal thrown with its status. */
-function migrationAnswered({ status, body }) {
-  // A plan, an apply or a put-back can change what is applied, so the gate (personFinish) and /system/health's
-  // `update.finish` both read the registry again, and together.
-  personFinishRegistry.forget();
-  healthPersonsHeld.forget();
-  systemHealth.forget();
-  if (status >= 400) {
-    throw Object.assign(new Error(body?.error || `migration refused (${ status })`), { status });
-  }
-
-  return body;
-}
-
-/**
- * The M8 snapshot (P1.2, GET /system/counts): each kind read fresh, never from a cache that a count taken after a
- * migration would be compared against, and nothing made that is not there (a notes database is counted only if it
- * exists). A kind that could not be read is null, and listed in `unread`. Nothing here is the caller's: the counts
- * are the same whoever asks.
- */
-async function systemCounts() {
-  const maybe = (load) => Promise.resolve().then(load).catch(() => null);
-  const dirs = (dir) => fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
-  const total = (list) => list.reduce((a, b) => a + b, 0);
-  const [workspaces, rows, definitions, stores, prefs, records, canonical] = await Promise.all([
-    maybe(async() => (await k8s(`${ INSTANCES }?labelSelector=${ encodeURIComponent(LABEL_WORKSPACE) }`)).items || []),
-    maybe(async() => Object.keys((await conversationDoc(true))?.items || {})),
-    maybe(async() => (await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps?labelSelector=dev.rancher.io%2Fkind%3Dagent`)).items || []),
-    maybe(async() => (await secretStores.get(true)).items || []),
-    maybe(async() => {
-      const maps = ((await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps`, { headers: { accept: 'application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1' } })).items || [])
-        .filter((c) => String(c.metadata?.name || '').startsWith('dev-prefs-'));
-
-      return Promise.all(maps.map(async(c) => ({ name: c.metadata.name, labels: c.metadata.labels || {}, fields: (await prefsWrites.read(c.metadata.name.slice('dev-prefs-'.length), null))?.prefs || {} })));
-    }),
-    maybe(() => peopleRecordsNow()),
-    migrationCanonical(),
-  ]);
-  // The per-person mode (multi-user phase 2, 2.8): stores, preferences and definitions by canonical owner, each item
-  // once, in the old place, the person's own or both, until the person reads the kind from their own place; then
-  // there alone. The people are exactly those
-  // whose own places the next Finish's copies merge into (migrateP2PersonMerged, N=30): every active record, whether or
-  // not Finish is applied now (M8), and while undone the adopted person's restored one too. Its own place keeps what
-  // they wrote there while Finish was applied, and the next Finish merges the old place over it and keeps that.
-  const persons = records && migrateP2PersonMerged(records);
-  // A kind a person has not moved yet is counted as a Finish's copies will leave it (N=27): its copies merge key by key
-  // over the person's own place and keep the rest, so the items are the old place's and their own together, each
-  // once. Their own place alone said "5 saved preferences before, 10 now" after keys had gone from it, and the old
-  // place alone says the same of anything kept there through an Undo (N=15). Whatever their own place holds counts:
-  // an Undo's restore takes the kind out of `moved` and leaves the copy (N=28). That holds in every state of Finish,
-  // not only while it is undone: a Finish stopped before its last step and carried on takes its "before" with some
-  // kinds moved and some not, and counting an unmoved person's own place only while undone said "5 automations before,
-  // 6 now" of one kept only in their own place (N=34). A kind they read from their own place, once Finish is applied
-  // and their record has moved it, is counted there alone, so a copy that did not land is one fewer: what Finish's
-  // check is for. While Finish is undone everyone reads the old places (spec M7, plan 2.2), whatever `moved` says.
-  const undone = !!records && !personScopeAdopted(records);
-  const ownerOf = (labels, fallback) => {
-    const named = String(labels?.['dev.rancher.io/owner'] || fallback || '');
-
-    return canonical(named) || named;
-  };
-  // A folder kind's places: the old one and each person's own, each once (the adopted person's are the old ones).
-  const places = (key, old) => [...new Set([old, ...persons.map((p) => people.scope(p)?.path(key) || '')].filter(Boolean).map((dir) => path.resolve(dir)))];
-  const strata = await maybe(async() => {
-    const each = await Promise.all(places('notes', STRATA_DIR).map(async(dir) => {
-      if (!fs.existsSync(path.join(dir, STRATA_STORES['']))) {
-        return [0, 0, 0];
-      }
-      const db = await strataDbAt(dir);
-
-      return ['notes', 'labels', 'line_labels'].map((table) => Number(db.prepare(`SELECT COUNT(*) AS n FROM ${ table }`).get().n));
-    }));
-
-    return { notes: total(each.map((n) => n[0])), labels: total(each.map((n) => n[1])), lineLabels: total(each.map((n) => n[2])) };
-  });
-  // A folder's runs: each automation's `runs/<name>.json`, a list, as autoRunNames and autoRuns read them.
-  const runsIn = (dir) => {
-    const at = path.join(dir, 'runs');
-    const lists = fs.existsSync(at) ? fs.readdirSync(at).filter((f) => /^[a-z0-9-]+\.json$/.test(f)).map((f) => autoReadJson(path.join(at, f), [])) : [];
-
-    return total(lists.map((runs) => (Array.isArray(runs) ? runs.length : 0)));
-  };
-  const own = (p, rest) => k8s(`/api/v1/namespaces/${ personIdNamespace(p.userId) }/${ rest }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
-  // Whether `p` reads `kind` from their own place alone: Finish applied, and their record's `moved` names it.
-  const ownAlone = (p, kind) => !undone && (p.moved || []).includes(kind);
-  // Every merged person's own place. One who reads a kind from the old place and has no own copy is left to the old
-  // place (null); one who reads it from their own has nothing else, so a missing copy counts as empty. Nobody known is
-  // unread.
-  const present = (list) => list.filter(Boolean);
-  const [newStores, newPrefs, newDefinitions] = await Promise.all([
-    maybe(() => Promise.all(persons.map(async(p) => {
-      const held = await own(p, `secrets/${ PERSON_ID_STORE_SECRET }`);
-
-      return held || ownAlone(p, 'secrets') ? { owner: p.owner, data: held?.data || {} } : null;
-    })).then(present)),
-    maybe(() => Promise.all(persons.map(async(p) => {
-      const held = await own(p, 'configmaps/prefs');
-
-      return held || ownAlone(p, 'prefs') ? { owner: p.owner, data: prefsWriteStored(held) } : null;
-    })).then(present)),
-    maybe(() => Promise.all(persons.map(async(p) => {
-      const names = ((await own(p, 'configmaps'))?.items || []).map((c) => String(c.metadata?.name || '')).filter((name) => name.startsWith('automation-'));
-
-      return names.length || ownAlone(p, 'automations') ? { owner: p.owner, data: Object.fromEntries(names.map((name) => [name, 1])) } : null;
-    })).then(present)),
-  ]);
-  /*
-   * Each copied kind as a Finish's merge leaves it (N=31), by each migration's own identity for an item: the person it
-   * copies the item to and the unit it copies it as (secret-store's migrateP2StoreGroup, a key of each person's stores
-   * together; person-docs' docsMigrationPrefsOwner, a field; automation-defs' migrateP2AutomationsPlace,
-   * `automation-<name>`, a definition with no owner going to the person adopted), over each merged person's own place
-   * (migrate-p2.mjs migrateP2Merge). What a migration leaves where it is, or whose person has no record to reach, is
-   * counted where it is. An old item copied to someone who reads its kind from their own place is not counted: that
-   * place alone is theirs (N=34).
-   */
-  // Rancher's users, for an owner that is not a local principal; unread, a local one is still told.
-  const users = await maybe(() => meUsers.get());
-  const reached = new Set((persons || []).map((p) => p.owner));
-  const adoptedOwner = (persons || []).find((p) => p.adoptedBy === 'person-adopt')?.owner || '';
-  const to = (owner) => (owner && reached.has(owner) ? owner : '');
-  const unmoved = (kind, items) => {
-    const gone = new Set((persons || []).filter((p) => ownAlone(p, kind)).map((p) => p.owner));
-
-    return items.filter((item) => !(item.to && gone.has(item.to)));
-  };
-  const mergedStores = () => {
-    const { stores: grouped, unplaced } = migrateP2StoreGroup(stores, users);
-
-    return migrateP2Merge(unmoved('secrets', [
-      ...grouped.map((st) => ({ to: to(st.owner), owner: st.owner, units: st.data })),
-      ...unplaced.map((st) => ({ to: '', owner: ownerOf(st.metadata?.labels, String(st.metadata?.name || '').replace(/^dev-secrets-/, '')), units: st.data || {} })),
-    ]), newStores);
-  };
-  const mergedPrefs = () => migrateP2Merge(unmoved('prefs', prefs.map((p) => {
-    const owner = docsMigrationPrefsOwner(canonical, { name: p.name, labels: p.labels });
-
-    return { to: to(owner), owner: owner || ownerOf(p.labels, p.name.slice('dev-prefs-'.length)), units: p.fields };
-  })), newPrefs);
-  const mergedDefinitions = () => migrateP2Merge(unmoved('automations', definitions.map((c) => {
-    const place = migrateP2AutomationsPlace(c, users);
-    const owner = place.owner || adoptedOwner;
-
-    return { to: place.target ? to(owner) : '', owner: owner || ownerOf(c.metadata?.labels, ''), units: { [place.target || String(c.metadata?.name || '')]: 1 } };
-  })), newDefinitions);
-  const automations = definitions && newDefinitions && mergedDefinitions().reduce((sum, d) => sum + Object.keys(d.data).length, 0);
-  // Phase 3's (P3.12 / R2 P3.13): each person's agent sign-in and token in their own namespace.
-  const agent = persons && await maybe(() => migrateP3AgentCounts({ k8s, persons }));
-  // Phase 4's (P4.10 / R2 P4.11): each person's GitHub browser sign-in asks and contexts.
-  const browser = persons && await maybe(() => migrateP4BrowserCounts({ k8s, persons }));
-
-  return migrateP1Counts({
-    workspaces,
-    conversationFolders: await maybe(() => dirs(path.join(AGENT_ROOT, '.home', '.claude', 'projects'))),
-    conversationRows:    rows,
-    notes:               strata?.notes ?? null,
-    labels:              strata?.labels ?? null,
-    lineLabels:          strata?.lineLabels ?? null,
-    automations,
-    automationRuns:      await maybe(() => total(places('automations', AUTO_DIR).map(runsIn))),
-    assistantMessages:   await maybe(() => total(places('artifacts', reviewStore()).map((root) => assistantDoc(readStoreDoc(assistantFile(root))).messages.length))),
-    reviewDocuments:     await maybe(() => places('artifacts', reviewStore()).flatMap((root) => (fs.existsSync(root) ? dirs(root) : [])
-      .filter((name) => /^(?:[\w.-]+__[\w.-]+-)?pr-\d+$/.test(name) && fs.existsSync(path.join(root, name, 'review'))))),
-    stores:              stores && newStores && mergedStores(),
-    prefs:               prefs && newPrefs && mergedPrefs().map((p) => ({ owner: p.owner, fields: p.data })),
-    unowned:             await countsUnowned(stores, prefs),
-    agentLogin:          agent && agent.agentLogin,
-    agentCredential:     agent && agent.agentCredential,
-    signinAsks:          browser && browser.signinAsks,
-    browserContexts:     browser && browser.browserContexts,
-  }, migrationHash);
-}
-
-/**
- * M9's `unowned` (2.6): per kind, the records with no owner. The owners migration's kinds, as its plan reads them;
- * secret stores and preference documents still in dev-system; credential asks; and the ConfigMaps and Secrets in each
- * person's namespace but the cluster's own CA bundle. A kind that could not be read is null.
- */
-async function countsUnowned(stores, prefs) {
-  const unlabeled = (labels) => !labels?.['dev.rancher.io/owner'];
-  const kinds = await migrateP2OwnersUnowned((await ownersMigrationDeps().catch(() => null))?.kinds || []);
-  const records = await peopleRecordsNow().catch(() => null);
-  const objects = records && await Promise.all(records.map(async(r) => {
-    const partial = { headers: { accept: 'application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1' } };
-    const ns = personIdNamespace(r.userId);
-    const [maps, secrets] = await Promise.all([k8s(`/api/v1/namespaces/${ ns }/configmaps`, partial), k8s(`/api/v1/namespaces/${ ns }/secrets`, partial)]);
-
-    return [...maps.items || [], ...secrets.items || []].filter((o) => o.metadata?.name !== 'kube-root-ca.crt' && unlabeled(o.metadata?.labels)).length;
-  })).then((n) => n.reduce((a, b) => a + b, 0), () => null);
-
-  return {
-    ...kinds,
-    stores:        stores ? stores.filter((st) => unlabeled(st.metadata?.labels)).length : null,
-    prefs:         prefs ? prefs.filter((p) => unlabeled(p.labels)).length : null,
-    asks:          credentialAsks.filter((a) => !a.owner).length,
-    personObjects: objects ?? null,
-  };
-}
 
 /*
  * A person's own defaults written (multi-user P2.11): `PUT /me/<kind>`, the prompts' and the skills' keys, into
@@ -15170,9 +14403,6 @@ const routes = [
   }, 'a'],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus(), 'a'],
-  // Multi-user phase 1 (P1.2): the migrations, each planned, applied by its plan's hash and put back by item, and the
-  // M8 counts to compare before and after one.
-  ['GET', /^\/system\/migrations$/, async() => ({ migrations: migrateP5Phased(await migrations.list(), MIGRATE_P2_REGISTRY, MIGRATE_P3_REGISTRY, MIGRATE_P4_REGISTRY), configMap: `${ NAMESPACE }/${ MIGRATE_P1_CONFIGMAP }` }), 'a'],
   // People & access API (multi-user phase 5, P5.3).
   ['GET', /^\/access$/, async() => accessPeopleListNow(), 'a'],
   ['GET', /^\/people$/, async() => accessPeopleListNow(), 'a'],
@@ -15273,13 +14503,6 @@ const routes = [
   ['GET', /^\/system\/fs$/, async(m, url) => systemFsList(url), 'a'],
   ['GET', /^\/system\/fs\/file$/, async(m, url) => systemFsFile(url), 'a'],
   ['GET', /^\/system\/agent-pods$/, () => systemAgentPods(), 'a'],
-  // `?verify=1`: each item's object or path still where apply left it (M12), for the Finish sheet's last check.
-  ['GET', /^\/system\/migrations\/([a-z0-9-]{1,60})$/, async(m, url) => migrationAnswered(await migrations.get(m[1], { verify: url.searchParams.get('verify') === '1' })), 'a'],
-  ['POST', /^\/system\/migrations\/([a-z0-9-]{1,60})\/plan$/, async(m) => migrationAnswered(await migrations.plan(m[1])), 'a'],
-  // The Finish sheet's pick (`person`, a user id, in the body or `?person=`) and who pressed it (`by`, for finishedBy).
-  ['POST', /^\/system\/migrations\/([a-z0-9-]{1,60})\/apply$/, async(m, url, body, req) => migrationAnswered(await migrations.apply(m[1], migrationApplyAsked(body, url, await personOwnerOf(req)))), 'a'],
-  ['POST', /^\/system\/migrations\/([a-z0-9-]{1,60})\/restore$/, async(m, url, body) => migrationAnswered(await migrations.restore(m[1], body || {})), 'a'],
-  ['GET', /^\/system\/counts$/, async() => systemCounts(), 'a'],
   // Multi-user P2.2: the caller's own record (GET /me/owner, its owner alone as text, is served before this table).
   ['GET', /^\/me$/, async(m, url, body, req) => meAnswer(req), 'p:me'],
   // The caller's own agent pod (multi-user phase 3): which, its state, and where its credential and login are.
@@ -27026,8 +26249,6 @@ async function readSystemHealth() {
  * the Deployments systemHealth already has.
  */
 async function healthPersons() {
-  // The gate's own reading of the registry (personFinishRegistry), so `update.finish` and the gate read one list.
-  const list = await personFinishRegistry.get();
   const everyone = (await people.people().catch(() => null)) || [];
   const reader = `system:serviceaccount:${ NAMESPACE }:external-services-api`;
   const persons = await Promise.all(everyone.map(async(person) => {
@@ -27048,7 +26269,7 @@ async function healthPersons() {
   }));
 
   return {
-    migrations: list, nothingToAdopt: list?.some((m) => !m.applied) ? await meNothingHeld.get().catch(() => false) : false, people: persons, drift: await healthDriftHeld.get().catch(() => []),
+    migrations: null, nothingToAdopt: false, people: persons, drift: [],
   };
 }
 
@@ -27093,22 +26314,6 @@ async function systemAgentPods() {
 
   return pods.filter(Boolean);
 }
-
-/**
- * A copy migration's `drift(newest, deps)`: a kept copy whose old place changed since it was applied (pm S8). Held
- * five minutes, since it reads every document the migration copies.
- */
-const healthDriftHeld = heldFor(5 * 60_000, async() => {
-  const drift = [];
-
-  for (const m of [...migrationsP2, ...migrationsP3].filter((one) => one.drift)) {
-    const newest = (await migrations.get(m.name).catch(() => null))?.body?.report;
-
-    drift.push(...newest ? await Promise.resolve().then(async() => m.drift(newest, await m.deps())).catch(() => []) : []);
-  }
-
-  return drift;
-});
 
 const systemHealth = heldFor(SYSTEM_HEALTH_HOLD_MS, readSystemHealth);
 

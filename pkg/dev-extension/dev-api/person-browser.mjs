@@ -42,6 +42,24 @@ export function personBrowserNamespace(person) {
   return !person || personBrowserAdopted(person) ? '' : personIdNamespace(String(person.userId || ''));
 }
 
+/** Where `person`'s browser sign-in asks and context records live (`dev-u-<id>/*`). */
+export function personBrowserPlaces(person) {
+  if (!person) {
+    return null;
+  }
+  const ns = personIdNamespace(String(person.userId || ''));
+
+  if (!ns) {
+    return null;
+  }
+
+  return {
+    legacy:   false,
+    signin:   { namespace: ns, name: 'github-signin', key: 'signin.json', legacy: false },
+    contexts: { namespace: ns, name: 'browser-contexts', key: 'contexts.json', legacy: false },
+  };
+}
+
 /** Where `person`'s browser is served: `{ namespace, service, adopted, cdpUrl, desktopPath }`, or null. */
 export function personBrowserPlace(person) {
   if (!person) {

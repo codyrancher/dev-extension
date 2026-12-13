@@ -17,10 +17,6 @@ import { setupStatusOf } from '../setup-status.mjs';
 import {
   SIGNIN_COPY, SIGNIN_AGENT_CLI, SIGNIN_CHAT, signinNeeded, agentSigninRow,
 } from '../agent-signin.mjs';
-import {
-  finishUpdateFormFrom, finishUpdateSheet, finishUpdateVersion, finishUpdateCard, finishUpdatePreview, finishUpdateUndoSteps, finishUpdateOwnSteps, finishUpdateWhole,
-  finishUpdateCountsDiffer, FINISH_UPDATE_AGENT_STATES, FINISH_UPDATE_PHASE2,
-} from '../finish-update.mjs';
 import { releaseUpdatesView } from '../release-updates.mjs';
 import { releaseUpdatesPreviewFacts } from '../release-updates-previews.mjs';
 import { goBackAgentsLines, goBackAgentsStops } from '../go-back-agents.mjs';
@@ -128,124 +124,6 @@ test('P3.6: the sign-in starts when the caller\'s own Claude Code is signed out,
   assert.equal(signinNeeded({ cli: { claude: { state: 'signed-in' } } }, { now: NOW }), false);
   assert.equal(signinNeeded(null, { now: NOW }), false, 'an unknown health never stops an action');
   assert.equal(agentSigninRow({ cli: { claude: { state: 'signed-out' } } }).note, SIGNIN_AGENT_CLI.signedOut);
-});
-
-// ── Finish in phase 3's form ────────────────────────────────────────────────────────────────────────
-
-/** GET /system/migrations with phase 1's and 2's applied, and phase 3's two as asked. */
-function registry({ p2 = true, p3 = false } = {}) {
-  return [
-    ...['grants', 'tokens'].map((name) => ({ name, phase: 1, applied: true })),
-    ...FINISH_UPDATE_PHASE2.map((name) => ({
-      name, phase: 2, applied: p2, count: name === 'person-adopt' ? { workspaces: 26, notes: 214 } : undefined,
-    })),
-    ...['agent-login', 'agent-credential'].map((name) => ({ name, phase: 3, applied: p3 })),
-  ];
-}
-
-test('Finish takes phase 3\'s form only when every step left is phase 3\'s', () => {
-  assert.equal(finishUpdateFormFrom(registry(), null), 'agent');
-  assert.equal(finishUpdateFormFrom(registry({ p2: false }), null), 'needed', 'phase 2\'s left too: phase 2\'s words');
-  assert.equal(finishUpdateFormFrom(registry({ p3: true }), null), 'needed', 'nothing left: not phase 3\'s');
-  assert.equal(finishUpdateFormFrom(registry().map((e) => ({ ...e, phase: undefined })), null), 'needed', 'a dev-api with no tags');
-  assert.equal(finishUpdateFormFrom(registry().map((e) => (e.phase === 3 ? { ...e, phase: '3' } : e)), null), 'needed', 'the tag is a number');
-  // "Step 1 of 2": phase 3's own two, not the seven.
-  assert.deepEqual(finishUpdateOwnSteps(registry(), 'agent'), ['agent-login', 'agent-credential']);
-  assert.deepEqual(finishUpdateWhole(registry(), finishUpdateOwnSteps(registry(), 'agent')), ['agent-login', 'agent-credential']);
-  assert.deepEqual(finishUpdateOwnSteps(registry(), 'needed'), FINISH_UPDATE_PHASE2);
-});
-
-test('decision 14: Undo restores phase 3\'s two, last first, and never person-adopt; phase 2\'s where none is phase 3\'s', () => {
-  assert.deepEqual([...finishUpdateUndoSteps(registry({ p3: true }))].reverse(), ['agent-credential', 'agent-login']);
-  assert.deepEqual(finishUpdateUndoSteps(registry().filter((e) => e.phase !== 3)), FINISH_UPDATE_PHASE2);
-  assert.deepEqual(finishUpdateUndoSteps(null), FINISH_UPDATE_PHASE2);
-  const ts = read('finish-update.ts');
-
-  assert.match(ts, /const steps = finishUpdateUndoSteps\(await readMigrations\(\) \|\| finishRun\.migrations\);\n\n\s+for \(const name of \[\.\.\.steps\]\.reverse\(\)\) \{/);
-  assert.doesNotMatch(code(ts), /FINISH_PHASE2/);
-  assert.match(ts, /const whole = finishUpdateWhole\(list, finishUpdateOwnSteps\(list, finishRun\.form\)\);/);
-  assert.match(ts, /finishRun\.tiles = finishRun\.form === 'agent' \|\| finishRun\.form === 'browser' \? \{\} : finishUpdateTiles\(list\)/);
-});
-
-/** What a sheet says, as a person reads it. */
-const words = (sheet) => sheet.blocks.flatMap((b) => [b.text, b.fix, b.label, ...(b.rows || []).map((r) => `${ r.k } ${ r.v }`)]).filter(Boolean);
-
-test('review 6.4: the sheet in phase 3\'s form gives the agent its sign-ins, with no heading, tiles or chooser', () => {
-  const mine = finishUpdateSheet(finishUpdatePreview('agent-planned'));
-
-  assert.equal(mine.title, 'Finish the update');
-  assert.deepEqual(mine.face, { id: 'finish', label: 'Finish the update' });
-  assert.equal(mine.faceOff, false);
-  assert.deepEqual(mine.blocks, [
-    { kind: 'text', text: 'This step gives your agent its own Claude Code sign-in and Rancher access.' },
-    { kind: 'secondary', text: 'From now on each agent uses only its own person\'s sign-ins. Nobody signs in again, and nothing you see changes.' },
-  ]);
-  const theirs = finishUpdateSheet(finishUpdatePreview('agent-planned-for'));
-
-  assert.equal(theirs.blocks[0].text, 'This step gives Alex Chen\'s agent its own Claude Code sign-in and Rancher access.');
-  assert.equal(theirs.blocks.length, 2);
-  // Even with tiles and candidates handed in, none is drawn.
-  const loud = finishUpdateSheet({
-    ...finishUpdatePreview('agent-planned'), tiles: { workspaces: 26 }, choice: { ...finishUpdatePreview('agent-planned').choice, candidates: [{ userId: 'u-x', name: 'X' }, { userId: 'u-y', name: 'Y' }], others: 2 },
-  });
-
-  assert.deepEqual(loud.blocks.map((b) => b.kind), ['text', 'secondary']);
-  const running = finishUpdateSheet(finishUpdatePreview('agent-running'));
-
-  assert.equal(running.blocks[0].fix, 'Step 2 of 2. Keep this page open until it\'s done.');
-  assert.match(words(finishUpdateSheet(finishUpdatePreview('agent-failed'))).join('\n'), /The update stopped at step 2 of 2\./);
-  const done = finishUpdateSheet({ ...finishUpdatePreview('agent-done'), tiles: { workspaces: 26 }, undo: false });
-
-  assert.equal(done.blocks[0].text, 'The update is finished.');
-  assert.equal(done.blocks[0].fix, 'Everything is where it was.');
-  assert.deepEqual(done.caret, []);
-  assert.equal(finishUpdateSheet(finishUpdatePreview('agent-changed')).blocks[2].text, 'Something changed while this was open. Workbench checked again.', 'the designer\'s 10, 1');
-  // With the adopted person unread and the viewer not them (10, 2).
-  const unread = { ...finishUpdatePreview('agent-planned-for'), choice: { ...finishUpdatePreview('agent-planned-for').choice, adopt: null } };
-
-  assert.equal(finishUpdateSheet(unread).blocks[0].text, 'This step gives Workbench\'s first agent its own Claude Code sign-in and Rancher access.');
-  assert.equal(finishUpdateVersion('agent', '0.3.904').text, 'One more step gives Workbench\'s first agent sign-ins of its own, as everyone else\'s has.');
-  // Every state draws, and no internal word reaches the person.
-  for (const state of FINISH_UPDATE_AGENT_STATES) {
-    const sheet = finishUpdateSheet(finishUpdatePreview(`agent-${ state }`));
-
-    assert.ok(sheet.face, state);
-    assert.doesNotMatch(words(sheet).join('\n'), /agent-login|agent-credential|Secret|dev-agents|claude-credentials|token-|phase 3|migration/i, state);
-  }
-  assert.equal(finishUpdatePreview('agent-choose'), null, 'phase 3\'s form chooses no one');
-});
-
-test('review 6.4: phase 3\'s count words, the setup form\'s new words, and About\'s line', () => {
-  assert.deepEqual(finishUpdateCountsDiffer({ counts: { agentCredential: 1 } }, { counts: { agentCredential: 0 } }), { kind: 'agentCredential', before: 1, after: 0 });
-  assert.match(words(finishUpdateSheet({ ...finishUpdatePreview('agent-counts-differ'), undo: false })).join('\n'), /^1 agent's Rancher token before, 0 now\. Workbench still has everything from before this step\. If something looks wrong, go back to 0\.3\.899 and undo this step there\./m);
-  assert.match(words(finishUpdateSheet({ ...finishUpdatePreview('agent-counts-differ'), differ: { kind: 'agentLogin', before: 2, after: 1 } })).join('\n'), /^2 Claude Code sign-ins before, 1 now\./m);
-  // The setup form (a fresh install).
-  const setup = finishUpdateSheet(finishUpdatePreview('setup-planned'));
-
-  assert.equal(setup.blocks[0].text, 'This step says whose the agent Workbench set up is.');
-  assert.equal(setup.blocks[1].text, 'It acts as you, with your access. Everyone else gets an agent of their own when they first use one.');
-  assert.equal(finishUpdateSheet({ ...finishUpdatePreview('setup-choose'), picked: 'u-alex' }).blocks[1].text, 'It acts as Alex Chen, with their access. Everyone else gets an agent of their own when they first use one.');
-  assert.equal(finishUpdateSheet(finishUpdatePreview('setup-done')).blocks[0].fix, 'The agent here acts as you.');
-  assert.equal(finishUpdateCard({ form: 'setup', admin: true }).text, 'Workbench keeps each person\'s work and agent separate. This step says whose the agent it set up is.');
-  // About's line, as the adopted person and as someone finishing for them; the bell is phase 2's.
-  const alex = { userId: 'u-alex', name: 'Alex Chen' };
-
-  assert.equal(finishUpdateVersion('agent', '0.3.904', { person: alex, mine: true }).text, 'One more step gives your agent sign-ins of its own, as everyone else\'s has.');
-  assert.equal(finishUpdateVersion('agent', '0.3.904', { person: alex }).text, 'One more step gives Alex Chen\'s agent sign-ins of its own, as everyone else\'s has.');
-  assert.equal(finishUpdateVersion('agent', '0.3.904').fix, 'Until then Workbench works as it does now.');
-  assert.equal(finishUpdateVersion('agent', '0.3.904').bell, finishUpdateVersion('needed', '0.3.904').bell);
-  assert.equal(finishUpdateVersion('agent', '0.3.904').face.label, 'Finish the update');
-  for (const [id, line] of [['finish-agent', 'One more step gives your agent sign-ins of its own, as everyone else\'s has.'], ['finish-agent-for', 'One more step gives Alex Chen\'s agent sign-ins of its own, as everyone else\'s has.']]) {
-    const view = releaseUpdatesView(releaseUpdatesPreviewFacts(id, { role: 'admin', now: NOW }));
-
-    assert.equal(view.state, 'finish', id);
-    assert.equal(view.form, 'agent', id);
-    assert.deepEqual(view.blocks.find((b) => b.id === 'finish'), {
-      kind: 'status', state: 'warn', text: line, fix: 'Until then Workbench works as it does now.', id: 'finish',
-    }, id);
-  }
-  assert.match(read('finish-update.ts'), /if \(!finishRun\.adopted && finishRun\.migrations && \['agent', 'browser'\]\.includes\(finishUpdateFormFrom\(finishRun\.migrations, null\)\)\) \{\n\s+finishRun\.adopted = \(await readAdopted\(\)\)\.adopt;/);
-  assert.match(read('release-updates.ts'), /adopted: {7}finishRun\.adopted,/);
 });
 
 // ── Go back's lines about agents ───────────────────────────────────────────────────────────────────

@@ -20,7 +20,7 @@ import { CHANNEL } from './channel';
 import {
   setInstallStep, noteInstallStateProblem, markInstallStarted, markInstallCompleted, markDevApiReachable, registerInstallRetry, installState, resolveClusterChecked, markNoAccess,
   resolveServicesInstalled,
-  markInstallWriting, verifyInstallNow, markFinish, finishOfHealth, markDrawerOnly,
+  markInstallWriting, verifyInstallNow, markFinish, finishOfHealth,
 } from './install-state';
 import { WORKSPACE_API_FILES } from './workspace-api';
 import { EXT_API_SERVER } from './ext-api.generated';
@@ -2036,7 +2036,6 @@ async function probeAsPerson(): Promise<boolean> {
   const me = await readMe(!!installState.finish);
   const form = meRecordFinishForm(me) || meNow.finish;
 
-  markDrawerOnly(!!me && !form);
   if (me || form) {
     markFinish(form);
     markDevApiReachable(true);

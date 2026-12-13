@@ -378,7 +378,6 @@ for (const [name, why] of [
       assert.ok(result.calls.some((c) => c.kind === 'dev-api' && c.route === '/prefs/local---u-rigb/layout' && c.status === 200), 'desktopDrawer: non-admin My Work fetches /prefs/{owner}/layout');
     }
     assert.equal(result.install.admin, false);
-    assert.equal(result.install.drawerOnly, true);
     // Phase 5 opens Workbench pages to non-admins with access (no drawer-only stand-in).
     assert.doesNotMatch(result.text, DRAWER_ONLY);
     if (name === 'desktopTerminal') {

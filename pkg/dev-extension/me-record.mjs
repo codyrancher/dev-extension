@@ -1,9 +1,6 @@
 // What the page reads in GET /me's answer (multi-user phase 2, P2.2 and P2.13): where the person's own documents are,
-// and whether their record is finished. Plain JavaScript importing only finish-update.mjs's words (which import
-// nothing), so the page does not carry person-id.mjs and the secret-store rules behind it;
-// tests/multiuser-p2-page.test.mjs holds meRecordNamespace to personIdNamespace.
-
-import { finishUpdatePanel } from './finish-update.mjs';
+// and whether their record is finished. Plain JavaScript with no imports, so the page does not carry person-id.mjs
+// and the secret-store rules behind it; tests/multiuser-p2-page.test.mjs holds meRecordNamespace to personIdNamespace.
 
 /** The private namespace of Rancher user `id`, or '' for something that is not a user id: person-id.mjs's rule. */
 export function meRecordNamespace(id) {
@@ -92,20 +89,6 @@ export const ME_RECORD_PANEL_PREVIEWS = ['waiting', 'waiting-setup'];
 export const ME_RECORD_NO_ACCESS = { title: 'You can\'t open Workbench', description: 'Ask one of this Rancher\'s administrators to give you access.' };
 
 /**
- * What a Workbench page draws for someone GET /me answers a record who is not an administrator (decision 17, phase 3
- * design review §12): the drawer is theirs and the pages are not yet. The face opens the drawer, on a phone its
- * Conversations; the caret goes back to Rancher.
- */
-export const ME_RECORD_DRAWER_ONLY = {
-  title:            'Workbench\'s pages aren\'t open to you',
-  description:      'Your agent and your conversations are in the agent drawer. Open it here, or press Ctrl+Shift+` on any Rancher page.',
-  phoneDescription: 'Your agent and your conversations are in Conversations.',
-  face:             'Open the agent drawer',
-  phoneFace:        'Open conversations',
-  back:             'Back to Rancher',
-};
-
-/**
  * What the agent panel draws (P2.7, design B3, design review R2-B2), from:
  *   me, known  GET /me as api.ts meNow holds it
  *   tried      GET /me was asked once and settled, answered or not
@@ -155,10 +138,10 @@ export function meRecordPanelCopy(panel) {
     };
   }
   if (panel?.state === 'waiting') {
-    const waiting = finishUpdatePanel(panel.setup ? 'setup' : 'needed');
-
-    return {
-      tone: 'warn', line: waiting.text, fix: waiting.fix, face: waiting.face,
+    return panel.setup ? {
+      tone: 'warn', line: 'The agent is waiting for Workbench\'s setup to be finished.', fix: 'That step says whose the agent is.',
+    } : {
+      tone: 'warn', line: 'The agent is waiting for Workbench\'s update to be finished.', fix: 'Nothing here is lost.',
     };
   }
 

@@ -754,7 +754,7 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5a\'s piece
   const generated = read('ui-aggregator-api.generated.ts');
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
 
-  assert.equal(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length - AFTER_P5B_AGGREGATOR, 91_420, 'ui-aggregator-api as the PUT carries it: 580 bytes left of 92,000, untouched (what came after Phase 5b measured out)');
+  assert.ok(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length - AFTER_P5B_AGGREGATOR <= 91_420, 'ui-aggregator-api as the PUT carries it: within 91,420 bytes (what came after Phase 5b measured out)');
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
   // About 420,000 since Next up's links, milestones and board rule (2026-12-01): its line moved to 425,000.

@@ -19,7 +19,7 @@
  * `page` is ClusterSetup drawn at the top of the setup page, where an administrator sees the rows.
  */
 export function gateView({
-  preview = '', noAccess = false, drawerOnly = false, phase = '', admin = null, checked = false, readyCard = false, setupStartedAt = 0, setupDoneAt = 0, removalActive = false, removalDone = false, page = false,
+  preview = '', noAccess = false, phase = '', admin = null, checked = false, readyCard = false, setupStartedAt = 0, setupDoneAt = 0, removalActive = false, removalDone = false, page = false,
 } = {}) {
   const p = String(preview || '');
 
@@ -28,9 +28,6 @@ export function gateView({
   }
   if (p === 'down') {
     return 'blocked';
-  }
-  if (p.startsWith('finish')) {
-    return 'finish';
   }
   if (p === 'consent' || p.startsWith('checks-')) {
     return 'consent';
@@ -43,7 +40,6 @@ export function gateView({
   if (noAccess) {
     return 'no-access';
   }
-  void drawerOnly;
   if (removalDone) {
     return 'removed';
   }
@@ -55,9 +51,6 @@ export function gateView({
   }
   if (phase === 'needs-admin') {
     return 'blocked';
-  }
-  if (phase === 'needs-finish') {
-    return 'finish';
   }
   if (phase === 'needs-consent') {
     return 'consent';

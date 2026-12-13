@@ -49,7 +49,7 @@ test('the gate holds the pages exactly when it has something to draw: every view
   }
   views.delete('');
   // DevShell's rule is gate-view.mjs's, and it holds the pages when, and only when, the view is not ''.
-  assert.match(shell, /gate\(\) \{\n\s+return gateView\(\{\n\s+preview: this\.setupPreview, noAccess: this\.install\.noAccess, drawerOnly: this\.install\.drawerOnly, phase: this\.install\.phase, admin: this\.install\.admin, checked: this\.install\.checked, readyCard: this\.install\.readyCard, setupStartedAt: this\.install\.setupStartedAt, setupDoneAt: this\.install\.setupDoneAt, removalActive: this\.removal\.active, removalDone: this\.removal\.done,\n\s+\}\);/);
+  assert.match(shell, /gate\(\) \{\n\s+return gateView\(\{\n\s+preview: this\.setupPreview, noAccess: this\.install\.noAccess, phase: this\.install\.phase, admin: this\.install\.admin, checked: this\.install\.checked, readyCard: this\.install\.readyCard, setupStartedAt: this\.install\.setupStartedAt, setupDoneAt: this\.install\.setupDoneAt, removalActive: this\.removal\.active, removalDone: this\.removal\.done,\n\s+\}\);/);
   assert.match(shell, /blockingSetup\(\) \{\n\s+return this\.gate !== '';\n\s+\}/);
   assert.match(setup, /view\(\) \{\n\s+return gateView\(\{\n\s+preview: this\.preview, noAccess: this\.install\.noAccess, phase: this\.install\.phase, admin: this\.install\.admin, checked: this\.install\.checked, readyCard: this\.install\.readyCard, setupStartedAt: this\.install\.setupStartedAt, setupDoneAt: this\.install\.setupDoneAt, removalActive: this\.removal\.active, removalDone: this\.removal\.done, page: this\.page,\n\s+\}\);/, 'ClusterSetup\'s card is the same rule');
   // Each view has its drawing: two in DevShell's frame, the rest ClusterSetup's cards.
@@ -62,11 +62,10 @@ test('the gate holds the pages exactly when it has something to draw: every view
     }
     assert.match(setup, new RegExp(`v-(else-)?if="view === '${ view }'"`), `ClusterSetup draws ${ view }`);
   }
-  assert.deepEqual([...views].sort(), ['access-removed', 'blocked', 'checking', 'consent', 'finish', 'no-access', 'notice', 'progress', 'ready', 'remove-review', 'removed', 'removing']);
+  assert.deepEqual([...views].sort(), ['access-removed', 'blocked', 'checking', 'consent', 'no-access', 'notice', 'progress', 'ready', 'remove-review', 'removed', 'removing']);
   // The one way in before (N=21): a `?setup-gate=` the gate does not know held the page with nothing in it. Now it
   // changes nothing.
   assert.equal(gateView({ preview: 'nope', phase: 'ready', admin: true, checked: true }), '');
-  assert.equal(gateView({ preview: 'nope', phase: 'needs-finish', admin: true, checked: true }), 'finish');
 });
 
 test('no access: the one state on every Workbench page, before Finish and after, whatever else the page knows', () => {
@@ -106,7 +105,6 @@ test('checking: a page that is not an administrator\'s is held until dev-api say
   assert.equal(gateView({ phase: 'idle', admin: false, checked: false }), 'checking');
   // It ends in one of the states R4-M1 names: no access, the Finish card's second form, `needs-admin`, or the pages.
   assert.equal(gateView({ phase: 'idle', admin: false, checked: true, noAccess: true }), 'no-access');
-  assert.equal(gateView({ phase: 'needs-finish', admin: false, checked: true }), 'finish');
   assert.equal(gateView({ phase: 'needs-admin', admin: false, checked: true }), 'blocked');
   assert.equal(gateView({ phase: 'ready', admin: false, checked: true }), '');
   // An administrator's page, or one whose answer is not in yet, draws as it did (the person, 2026-12-07: never held on a
@@ -185,8 +183,8 @@ test('nothing is read after the answer that decided it: the shell starts nothing
 
   // Before anything else: a page that is not an administrator's waits for the probe's answer (product.ts asks it too,
   // and GET /me is read once), and with no access returns before any watcher, read or socket is started.
-  assert.match(mounted, /^ {2}async mounted\(\) \{\n(\s+\/\/[^\n]*\n)+\s+const admin = await whenAdminKnown\(\)\.catch\(\(\) => true\);\n\n\s+if \(!admin && !this\.install\.checked\) \{\n\s+await probeDevApiHealth\(\);\n\s+\}\n\s+if \(this\.install\.noAccess \|\| this\.install\.drawerOnly \|\| this\.unmounted\) \{\n\s+if \(!this\.unmounted\) \{\n\s+this\.stopNarrow = onNarrowChange\(\(narrow\) => \{\n\s+this\.narrow = narrow;\n\s+\}\);\n\s+if \(!this\.install\.noAccess\) \{\n\s+this\.startHooksForSession\(\);\n\s+\}\n\s+\}\n\n\s+return;\n\s+\}\n/);
-  const first = mounted.indexOf('if (this.install.noAccess || this.install.drawerOnly || this.unmounted) {');
+  assert.match(mounted, /^ {2}async mounted\(\) \{\n(\s+\/\/[^\n]*\n)+\s+const admin = await whenAdminKnown\(\)\.catch\(\(\) => true\);\n\n\s+if \(!admin && !this\.install\.checked\) \{\n\s+await probeDevApiHealth\(\);\n\s+\}\n\s+if \(this\.install\.noAccess \|\| this\.unmounted\) \{\n\s+if \(!this\.unmounted\) \{\n\s+this\.stopNarrow = onNarrowChange\(\(narrow\) => \{\n\s+this\.narrow = narrow;\n\s+\}\);\n\s+\}\n\n\s+return;\n\s+\}\n/);
+  const first = mounted.indexOf('if (this.install.noAccess || this.unmounted) {');
 
   for (const start of ['followAssistant()', 'watchSetupStatus(', 'watchApi(', 'pageVisit()', 'loadAnswered()', 'currentOwner()', 'socketsWork()', 'setInterval(', 'readLab()', 'watchInterruptDuty(']) {
     assert.ok(mounted.indexOf(start) > first, `${ start } only after it`);
@@ -218,5 +216,4 @@ test('nothing is read after the answer that decided it: the shell starts nothing
   assert.doesNotMatch(agentPanel, /<SMenu\b/, 'no options menu (removed in Phase 5 F25.4)');
   assert.match(agentPanel, /<UiIconButton\n\s+icon="icon-close"[\s\S]*?data-testid="agent-panel-close"/, 'the × stays, drawn for everyone');
   assert.equal(meRecordPanelCopy(panel).face, undefined, 'no button in the body');
-  assert.match(agentPanel, /<SetupAction\n\s+v-if="whoseCopy\.face && admin"/);
 });

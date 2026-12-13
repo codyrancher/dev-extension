@@ -268,10 +268,10 @@ test('N=70 Blocker 1 & Note B: DevShell boots hooks loader for standard users (n
   const devShellSrc = read('pages/DevShell.vue');
   const barSrc = read('components/HookFailureBar.vue');
 
-  // Blocker 1: drawerOnly standard users start hooks loader; noAccess users still start nothing.
+  // Blocker 1: standard users (!admin) start hooks loader; noAccess users still start nothing.
   assert.match(
     devShellSrc,
-    /if \(this\.install\.noAccess \|\| this\.install\.drawerOnly \|\| this\.unmounted\) \{[\s\S]{0,260}?if \(!this\.install\.noAccess\) \{\s*this\.startHooksForSession\(\);\s*\}/,
+    /if \(this\.install\.noAccess \|\| this\.unmounted\) \{[\s\S]{0,200}?return;\s*\}\s*if \(!admin\) \{[\s\S]{0,160}?this\.startHooksForSession\(\);/,
   );
   assert.match(devShellSrc, /startHooksForSession\(\) \{[\s\S]{0,400}?startHooksLoader\(/);
 

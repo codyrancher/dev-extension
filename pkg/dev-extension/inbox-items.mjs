@@ -12,7 +12,6 @@
 // Pure, for node tests; inbox.ts reads the sources and keeps what was read and dismissed.
 import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
 import { connectionInboxItem } from './connections.mjs';
-import { finishUpdateFinishedBy } from './finish-update.mjs';
 
 export const INBOX_GROUPS = ['blocking', 'needs', 'fyi'];
 export const INBOX_GROUP_LABEL = { blocking: 'Blocking', needs: 'Needs you', fyi: 'For your information' };
@@ -56,7 +55,9 @@ export function inboxFinishedByTitle(me) {
     return '';
   }
 
-  return finishUpdateFinishedBy(by);
+  const name = String(by.name || '').trim() || 'An administrator';
+
+  return by.setup ? `${ name } finished setting up Workbench. The agent here acts as you.` : `${ name } finished Workbench's update. The work that was here is yours.`;
 }
 
 /** `?inbox-preview=` values (multi-user P2.13 part 2's captures): the bell with one of phase 2's items, from fixtures. */

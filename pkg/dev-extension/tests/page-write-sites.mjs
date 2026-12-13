@@ -213,10 +213,6 @@ export const SITES = {
   // Since multi-user P3.13 (R2) dev-api's PUT /me/agent-credential is the sole writer.
   'credential.ts:writeSecret':                        ['dev-api'],
   'ensure.ts:replaceIfStale':                         ['install'],
-  // Multi-user P2.13 part 3: Finish the update plans, applies and restores each step left, as the person.
-  'finish-update.ts:planFinish':                      ['dev-api'],
-  'finish-update.ts:pressFinish':                     ['dev-api'],
-  'finish-update.ts:pressUndo':                       ['dev-api'],
   'github-store.ts:markReady':                        ['dev-api'],
   'github-store.ts:refreshGithub':                    ['dev-api'],
   'github-store.ts:setBoardStatus':                   ['dev-api'],

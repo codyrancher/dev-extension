@@ -13,10 +13,7 @@ import { meRecordAdopted } from '../../me-record.mjs';
 import WhatChangedSheet from './WhatChangedSheet.vue';
 import GoBackSheet from './GoBackSheet.vue';
 import StopConversationsSheet from './StopConversationsSheet.vue';
-import FinishUpdateSheet from './FinishUpdateSheet.vue';
-import { versionSheet, runVersionAction, updates, updatesViewBeforeFinish } from '../../release-updates';
-import { finishRun, previewFinish } from '../../finish-update';
-import { finishUpdatePreview } from '../../finish-update.mjs';
+import { versionSheet, runVersionAction, updates } from '../../release-updates';
 
 /** What `?goback-preview=` draws: one version to go back to, or three to choose from (the radio group). */
 const GO_BACK_PREVIEWS = {
@@ -54,12 +51,12 @@ export default {
   name: 'VersionSheets',
 
   components: {
-    WhatChangedSheet, GoBackSheet, StopConversationsSheet, FinishUpdateSheet,
+    WhatChangedSheet, GoBackSheet, StopConversationsSheet,
   },
 
   data() {
     return {
-      sheet: versionSheet, updates, done: false, finish: finishRun, goBackPreview: false, goBackPods: null, me: meNow,
+      sheet: versionSheet, updates, done: false, goBackPreview: false, goBackPods: null, me: meNow,
     };
   },
 
@@ -75,11 +72,6 @@ export default {
   },
 
   mounted() {
-    const asked = finishUpdatePreview(this.$route?.query?.['finish-preview']);
-
-    if (asked) {
-      previewFinish(asked);
-    }
     const back = GO_BACK_PREVIEWS[this.$route?.query?.['goback-preview']];
 
     if (back) {
@@ -93,14 +85,6 @@ export default {
   },
 
   methods: {
-    /**
-     * The Finish sheet's Failed state offers Go back where there is no Undo (R2): the Go back sheet, over the page, with
-     * only the versions that run without Finish (design review R4-S2).
-     */
-    finishBack(row) {
-      runVersionAction('go-back', updatesViewBeforeFinish(), row || {});
-    },
-
     close() {
       this.sheet.open = '';
       this.goBackPreview = false;
@@ -176,10 +160,6 @@ export default {
     :busy="['go-back', 'finish-back'].includes(updates.busy)"
     @close="close"
     @pick="back"
-  />
-  <FinishUpdateSheet
-    v-else-if="finish.open"
-    @go-back="finishBack"
   />
   <StopConversationsSheet
     v-else-if="sheet.open === 'stop'"

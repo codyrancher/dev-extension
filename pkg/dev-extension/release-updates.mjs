@@ -12,9 +12,6 @@ import { releaseInstallCompare, RELEASE_INSTALL_STALE_MS } from './release-insta
 import { releaseNotesForbiddenIn, RELEASE_NOTES_PERSON_FORBIDDEN } from './release-notes.mjs';
 import { RELEASE_TRACK_ROWS as RELEASE_UPDATES_TRACKED } from './release-track.mjs';
 import { releasePhase1Floor, releasePhase1Keep } from './release-floor.mjs';
-import {
-  finishUpdateLeft, finishUpdateFormFrom, finishUpdateUndoable, finishUpdateVersion, finishUpdateNeedsOf,
-} from './finish-update.mjs';
 
 /** The four rows a person reads (the design's 2.3): the services release-track.mjs checks, named and linked. */
 export const RELEASE_TRACK_ROWS = RELEASE_UPDATES_TRACKED.map((row) => ({
@@ -303,8 +300,7 @@ export function releaseUpdatesFromIndex(index, chart = 'dev-extension') {
       summary:      String(a['dev.rancher.io/summary'] || '').trim(),
       boot:         String(a['dev.rancher.io/agent-boot'] || '').trim(),
       rancherRange: String(a['catalog.cattle.io/rancher-version'] || ''),
-      // The migrations it needs applied before it is installed (multi-user P2.13, P2.15): R2 names phase 2's five.
-      needs:        finishUpdateNeedsOf(a['dev.rancher.io/needs-migration']),
+      needs:        String(a['dev.rancher.io/needs-migration'] || '').split(',').map((s) => s.trim()).filter(Boolean),
       created:      String(e.created || ''),
     });
   }
@@ -643,13 +639,6 @@ export function releaseUpdatesView(facts) {
   } else if (fitting.length && f.owner) {
     state = admin ? 'available' : 'member-available';
   }
-  // Multi-user P2.13 part 3: a step of an update that is not applied, any phase's, is the news in place of being up to
-  // date or an update offered, for administrators. It never interrupts an install, a roll or a go-back (design review R2-S8).
-  const finishLeft = admin && finishUpdateLeft(f.migrations);
-
-  if (finishLeft && ['current', 'running', 'available'].includes(state)) {
-    state = 'finish';
-  }
   if (!admin && ['claim-held', 'continuing', 'installing', 'refused', 'install-timeout', 'rollback-install-failed', 'rollback-checks-failed', 'no-earlier-version', 'bundle-missing', 'downgraded-outside'].includes(state)) {
     state = 'current';
   }
@@ -668,9 +657,6 @@ export function releaseUpdatesView(facts) {
   };
 
   view.second = [checked].filter(Boolean);
-  // After an update's Finish, in R1: its Undo, which opens the Finish sheet in its Undo state (design 2.1). Offered until
-  // the next version is installed (M7), so with one available too, after Version history as when there is none.
-  const undoFinish = admin && finishUpdateUndoable(f.migrations) ? { id: 'finish-undo', label: 'Undo finishing the update…' } : null;
 
   switch (state) {
   case 'current': {
@@ -678,29 +664,8 @@ export function releaseUpdatesView(facts) {
     view.tone = 'done';
     if (admin) {
       view.face = face('check', 'Check for updates');
-      view.caret = caretOf([history_, undoFinish], [goBack]);
+      view.caret = caretOf([history_], [goBack]);
     }
-    break;
-  }
-  case 'finish': {
-    view.form = finishUpdateFormFrom(f.migrations, f.meRecord);
-    // Phase 3's form names whose agent it is (its design review 6.4): the viewer's own when GET /me says they are the
-    // adopted person and the record is unread.
-    const words = finishUpdateVersion(view.form, installed, {
-      person: f.adopted || null, mine: f.adopted ? f.adopted.userId === String(f.meRecord?.userId || '') : f.meRecord?.adopted === true,
-    });
-
-    view.statusText = words.status;
-    view.tone = 'attention';
-    view.blocks.push({
-      kind: 'status', state: 'warn', text: words.text, fix: words.fix, id: 'finish',
-    });
-    if (fitting.length) {
-      view.blocks.push({ kind: 'note', text: words.newer });
-    }
-    view.face = face('finish', words.face.label, 'primary');
-    view.pulse = !f.finishSeen;
-    view.caret = caretUsual();
     break;
   }
   case 'available':
@@ -718,7 +683,7 @@ export function releaseUpdatesView(facts) {
         view.blocks.push(agent);
       }
       view.face = face('update', `Update to ${ newest.version }`, 'primary');
-      view.caret = caretOf([{ id: 'not-now', label: 'Not now' }, check, history_, undoFinish], [goBack]);
+      view.caret = caretOf([{ id: 'not-now', label: 'Not now' }, check, history_], [goBack]);
     } else {
       view.blocks.push({ kind: 'note', text: 'A Rancher administrator can install it.' });
       view.face = face('copy-available', 'Copy a note for your administrator');
@@ -825,7 +790,7 @@ export function releaseUpdatesView(facts) {
     }
     if (admin) {
       view.face = face('changed', 'What changed');
-      view.caret = caretUsual(undoFinish);
+      view.caret = caretUsual();
     } else {
       view.face = face('changed', 'What changed');
     }
@@ -896,7 +861,7 @@ export function releaseUpdatesView(facts) {
       view.target = offer.version;
     }
     view.face = later(ours, installed) ? face('reload', 'Reload page', 'primary') : offer ? { ...face('update', `Update to ${ offer.version }`, 'primary'), version: offer.version } : face('check', 'Check for updates');
-    view.caret = caretOf([left ? { id: 'try-again', label: `Try ${ left } again`, version: left } : null, { id: 'resume', label: 'Resume updates' }, later(ours, installed) || offer ? check : null, history_, undoFinish], [ranHere.find((v) => v !== to) ? { id: 'go-back', label: `Go back to ${ ranHere.find((v) => v !== to) }…`, version: ranHere.find((v) => v !== to) } : null]);
+    view.caret = caretOf([left ? { id: 'try-again', label: `Try ${ left } again`, version: left } : null, { id: 'resume', label: 'Resume updates' }, later(ours, installed) || offer ? check : null, history_], [ranHere.find((v) => v !== to) ? { id: 'go-back', label: `Go back to ${ ranHere.find((v) => v !== to) }…`, version: ranHere.find((v) => v !== to) } : null]);
     break;
   }
   case 'paused':
@@ -917,7 +882,7 @@ export function releaseUpdatesView(facts) {
     view.blocks.push({ kind: 'note', text: `Workbench stays on ${ installed } until you press Resume updates.` });
     view.blocks.push({ kind: 'note', text: RELEASE_UPDATES_RESUME_NOTE });
     view.face = face('resume', 'Resume updates', 'primary');
-    view.caret = caretOf([newest ? { id: 'update', label: `Update to ${ newest.version }`, version: newest.version } : null, check, history_, undoFinish]);
+    view.caret = caretOf([newest ? { id: 'update', label: `Update to ${ newest.version }`, version: newest.version } : null, check, history_]);
     view.pausedBy = who(track.holdBy);
     break;
   }
@@ -1161,14 +1126,6 @@ export function releaseUpdatesInbox(view, ctx) {
   const fixOf = (p) => `${ p.text } ${ p.fix }`;
 
   switch (view.state) {
-  case 'finish': {
-    // Needs you (multi-user P2.13 part 3, design 2.1): the one step an administrator presses, counted on the bell.
-    const words = finishUpdateVersion(view.form, installed);
-
-    return item({
-      group: 'needs', quiet: false, dismissible: false, declineInCaret: false, title: words.bell, action: { id: 'finish', label: words.face.label }, fp: `finish:${ view.form }:${ installed }`,
-    });
-  }
   case 'available': {
     if (!admin || owner || !newest) {
       return null;
@@ -1326,14 +1283,6 @@ export function releaseUpdatesAllCopy() {
     }
   }
   out.push(RELEASE_UPDATES_RESUME_NOTE, 'No change needed', 'Goes back when this page reloads');
-  for (const form of ['needed', 'setup', 'agent']) {
-    for (const who of [{}, { mine: true }, { person: { userId: 'u-alex', name: 'Alex Chen' } }]) {
-      const words = finishUpdateVersion(form, '0.3.871', who);
-
-      out.push(words.status, words.text, words.fix, words.face.label, words.bell, words.newer);
-    }
-  }
-  out.push('Undo finishing the update…');
   for (const kind of ['available', 'member-first', 'going-back', 'refused']) {
     out.push(releaseUpdatesNote(kind, { origin: 'https://rancher.example', version: '0.3.871', from: '0.3.870', message: 'forbidden' }));
   }

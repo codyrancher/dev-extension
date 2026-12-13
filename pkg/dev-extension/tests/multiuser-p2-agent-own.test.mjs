@@ -205,14 +205,13 @@ test('the panel: agentFor names the agent\'s person, never the viewer, and \'\' 
 
   assert.deepEqual(waiting, { state: 'waiting', setup: false });
   assert.deepEqual(meRecordPanelCopy(waiting), {
-    tone: 'warn', line: 'The agent is waiting for Workbench\'s update to be finished.', fix: 'Nothing here is lost.', face: { id: 'finish', label: 'Finish the update' },
+    tone: 'warn', line: 'The agent is waiting for Workbench\'s update to be finished.', fix: 'Nothing here is lost.',
   });
   const setup = meRecordPanelCopy(meRecordPanel({ me: { ...NOBODY, finish: 'setup' }, known: true }));
 
   assert.equal(setup.line, 'The agent is waiting for Workbench\'s setup to be finished.');
   assert.equal(setup.fix, 'That step says whose the agent is.');
-  assert.equal(setup.face.label, 'Finish setting up');
-  assert.ok(![setup.line, setup.fix, setup.face.label].some((w) => /update/i.test(w)), 'the setup form never says update (R3-B1)');
+  assert.ok(![setup.line, setup.fix].some((w) => /update/i.test(w)), 'the setup form never says update (R3-B1)');
 });
 
 test('the panel: the agent\'s own person, unknown, a failed read, and health\'s update.finish', () => {
@@ -233,10 +232,6 @@ test('the panel: ?drawer-preview=waiting and waiting-setup draw the waiting stat
   assert.deepEqual(meRecordPanel({ me: A, known: true, preview: 'waiting-setup' }), { state: 'waiting', setup: true });
   assert.deepEqual(meRecordPanel({ me: A, known: true, preview: 'empty' }), { state: 'own' });
   const panel = read('components/AgentPanel.vue');
-  const finish = panel.slice(panel.indexOf('    finishFromPanel() {'), panel.indexOf('\n    },', panel.indexOf('    finishFromPanel() {')));
-
-  // A preview's Finish the update opens nothing, and since decision 17 nobody's but an administrator's does.
-  assert.match(finish, /if \(DRAWER_PREVIEW \|\| !isAdminUser\(this\.\$store\.getters\)\) \{\s*return;/, 'a preview\'s Finish the update opens nothing');
   const open = panel.slice(panel.indexOf('    setOpen(open'), panel.indexOf('    startAgent() {'));
   const early = open.indexOf('if (ME_RECORD_PANEL_PREVIEWS.includes(DRAWER_PREVIEW) || this.whose.state === \'no-access\') {');
 
