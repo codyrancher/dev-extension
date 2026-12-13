@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.931",
+    "date": "2026-12-13",
+    "summary": "Removed retired multi-user migration scaffolding, unused pages and components, dead Settings and sidebar code, and legacy scripts to trim bundle size."
+  },
+  {
     "version": "0.3.930",
     "date": "2026-12-13",
     "summary": "Agent CLI settings are now strictly per-person for both administrators and standard users, removing the duplicate global defaults section in Settings."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.895",
     "date": "2026-12-10",
     "summary": "A starting workspace shows each step as it goes, starts itself again once if a step stalls, and says why when it can't start. Workspaces are no longer stopped for being idle."
-  },
-  {
-    "version": "0.3.894",
-    "date": "2026-12-10",
-    "summary": "Approving, asking for changes, posting findings and sending replies each offer a box again for a comment at the top of the review."
   }
 ];
 
