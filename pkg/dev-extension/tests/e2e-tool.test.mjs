@@ -49,10 +49,16 @@ test('every tool route takes a kind with a digit in it: e2e reached none of them
   const server = read('dev-api/server.mjs');
   const routes = [...server.matchAll(/\['(GET|POST|DELETE)', (\/\^\\\/tools\\\/[^\n]*?\$\/), /g)];
 
-  assert.equal(routes.length, 6, 'the list, one tool, its renew, its logs, its start and its stop');
+  assert.equal(routes.length, 7, 'the list, one tool, its renew, its logs, its start, its stop, and admin stop');
   for (const [, method, literal] of routes) {
     const re = new RegExp(literal.slice(1, -1));
-    const path = /renew/.test(literal) ? '/tools/lte-x/e2e/renew' : /logs/.test(literal) ? '/tools/lte-x/e2e/logs' : (/\(\[a-z0-9-\]\+\)\$/.test(literal) && !/\\\/\(\[a-z0-9-\]\+\)\\\//.test(literal) ? '/tools/lte-x' : '/tools/lte-x/e2e');
+    const path = /renew/.test(literal)
+      ? '/tools/lte-x/e2e/renew'
+      : /stop/.test(literal)
+        ? '/tools/lte-x/e2e/stop'
+        : /logs/.test(literal)
+          ? '/tools/lte-x/e2e/logs'
+          : (/\(\[a-z0-9-\]\+\)\$/.test(literal) && !/\\\/\(\[a-z0-9-\]\+\)\\\//.test(literal) ? '/tools/lte-x' : '/tools/lte-x/e2e');
 
     assert.match(path, re, `${ method } ${ literal }`);
   }

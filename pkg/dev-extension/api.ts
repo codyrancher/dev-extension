@@ -672,12 +672,13 @@ export async function devFetch(path: string, init?: RequestInit & { timeoutMs?: 
     // since C4a, whether a failure through ui-aggregator-api was dev-api's own answer.
     // Since P1.3 the aggregator marks a passed-through answer of dev-api's in a header rather than its body.
     const answeredBy = data?.[UI_AGG_ANSWERED_BY] || resp.headers.get(UI_AGG_ANSWERED_HEADER);
+    const fields = data?.fields && typeof data.fields === 'object' ? { fields: data.fields } : {};
     const message = resp.status === 401 && data?.unproven ? UNPROVEN_MESSAGE : data.message || data.error || `HTTP ${ resp.status }`;
 
     // Multi-user R2: a person's route before Finish answers 409 with the form of Finish it waits on (route-guard.mjs).
     const finish = typeof data?.finish === 'string' ? { finish: data.finish } : {};
 
-    throw Object.assign(new Error(message), { status: resp.status, ...finish, ...(answeredBy ? { [UI_AGG_ANSWERED_BY]: answeredBy } : {}) });
+    throw Object.assign(new Error(message), { status: resp.status, ...finish, ...fields, ...(answeredBy ? { [UI_AGG_ANSWERED_BY]: answeredBy } : {}) });
   }
 
   return data;

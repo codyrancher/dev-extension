@@ -56,9 +56,8 @@ test('LH3.2: HooksPage renders Navigation, Pages, Shared code sections, empty ti
   assert.doesNotMatch(src, /<style\b/i, 'HooksPage must have zero <style> blocks');
   assert.match(tpl, /title="Navigation"/);
   assert.match(tpl, /title="Pages"/);
+  assert.match(tpl, /title="Tools"/);
   assert.match(tpl, /title="Shared code"/);
-  assert.doesNotMatch(tpl, /or add a tool/i, 'Phase 5 "or add a tool" copy must be omitted');
-  assert.doesNotMatch(tpl, /title="Tools"/, 'Phase 5 Tools section must be omitted');
 
   // Empty state with 3 interactive UiFeature tiles (no Tools tile)
   assert.match(tpl, /title="No hooks yet"/);
@@ -104,13 +103,11 @@ test('LH3.2: detectStockCollision (P-7) flags originally-new page hooks that now
   );
 });
 
-test('LH3.2: HookNewModal omits Phase 5 "A tool", has zero Cancel button (N4), and W-10 templates distinguish parts vs unstable stock copy', () => {
+test('LH3.2: HookNewModal has zero Cancel button (N4), and W-10 templates distinguish parts vs unstable stock copy', () => {
   const src = read('components/hooks/HookNewModal.vue');
   const tpl = src.slice(src.indexOf('<template>'));
 
   assert.doesNotMatch(src, /<style\b/i);
-  assert.doesNotMatch(tpl, /A tool|or add a tool/i, 'Phase 5 tool option omitted');
-  assert.doesNotMatch(src, /value:\s*'tool'/, 'Phase 5 tool radio value omitted');
   assert.doesNotMatch(tpl, />\s*Cancel\s*</, 'zero Cancel button per N4');
   assert.match(src, /Hooks and Setup are always Workbench\\'s own, so they cannot be replaced\./);
   assert.match(src, /A new page from Workbench\\'s parts \(keeps working across releases\)/);

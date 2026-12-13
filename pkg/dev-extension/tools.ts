@@ -5,20 +5,23 @@
 // workspace with `tools start dev-server`, so the button on the page and the command in the
 // conversation do the same thing to the same objects - there is no second path that can drift.
 
-import { devApi } from './reviews';
+import { devApi, devApiUrl } from './reviews';
 import { DEFAULT_LEASE_MINUTES, TOOL_KINDS, ToolKind } from './config/constants';
 import { SHARED_BROWSER_USE } from './browser-session.mjs';
 
 export type { ToolKind };
 
 /**
- * A kind the tool routes take: every kind a workspace is offered, and `extension-live`, the live build of this
- * extension, which only the owner starts and only on a workspace of its own repository (live-feed.ts).
+ * A kind the tool routes take: every kind a workspace is offered, `extension-live`, and user-defined `u-*` tool hooks.
  */
-export type AnyToolKind = ToolKind | 'extension-live';
+export type AnyToolKind = ToolKind | 'extension-live' | `u-${ string }`;
+
+export function isUserToolKind(kind: unknown): kind is `u-${ string }` {
+  return typeof kind === 'string' && kind.startsWith('u-');
+}
 
 export interface Tool {
-  kind: ToolKind;
+  kind: AnyToolKind;
   workspace: string;
   /** Whether it exists at all: a namespace, or a browser context. */
   running: boolean;
@@ -51,6 +54,17 @@ export interface Tool {
   paused?: boolean;
   pin?: string;
   error?: string;
+  /** Live Hooks Phase 5 user-defined tool metadata (`LH5.1` / `LH5.3`). */
+  userTool?: boolean;
+  hookId?: string;
+  label?: string;
+  what?: string;
+  image?: string;
+  ownerName?: string;
+  memberOpenOnly?: boolean;
+  adminCanStop?: boolean;
+  enabled?: boolean;
+  adminDisabled?: boolean;
 }
 
 /**
@@ -153,6 +167,20 @@ export async function renewTool(workspace: string, kind: AnyToolKind, minutes = 
 
 export async function stopTool(workspace: string, kind: AnyToolKind): Promise<void> {
   await devApi(`/tools/${ encodeURIComponent(workspace) }/${ kind }`, { method: 'DELETE' });
+}
+
+/** Admin-only stop of a person's running user tool with a required reason (`T-9`). */
+export async function adminStopUserTool(workspace: string, kind: AnyToolKind, reason: string): Promise<Record<string, unknown>> {
+  return devApi(`/tools/${ encodeURIComponent(workspace) }/${ encodeURIComponent(kind) }/stop`, {
+    method:  'POST',
+    headers: { 'content-type': 'application/json' },
+    body:    JSON.stringify({ reason }),
+  });
+}
+
+/** Logs URL for a running tool pod, opened in a new tab. */
+export function toolLogsHref(workspace: string, kind: AnyToolKind): string {
+  return `${ window.location.origin }${ devApiUrl(`/tools/${ encodeURIComponent(workspace) }/${ encodeURIComponent(kind) }/logs`) }`;
 }
 
 /**

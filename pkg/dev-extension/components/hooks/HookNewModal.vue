@@ -1,8 +1,9 @@
 <script>
-// New hook modal (`reviews/phase3-plan-design.md` §1, `design.md` §3.4, `W-10`).
-// Phase 3 supports `page` (replace stock or add new) and `module` (shared code); Phase 5 "A tool" is omitted.
+// New hook modal (`design.md` §3.4, `W-10`, `LH5.2`).
+// Supports `page` (replace stock or add new), `tool` (container tool hook), and `module` (shared code).
 // Zero Cancel button (`N4`): header × and Escape close; footer holds one UiSplitButton.
-import { getHookStockSource } from '../../api';
+import { isAdminUser } from '@shell/store/type-map';
+import { currentUserId, getHookStockSource } from '../../api';
 import { STOCK_ROUTES } from '../../hooks/api-adapter';
 import {
   hooksState,
@@ -12,7 +13,14 @@ import {
 } from '../../hooks/loader';
 import { isProtectedHookPath, normalizeHookPath } from '../../hooks/page-lookup.mjs';
 import { isNavYaml, parseNavYaml, serializeNavYaml } from '../../hooks/nav-yaml.mjs';
+import {
+  DEFAULT_TOOL_IMAGES,
+  TOOL_NAME_RE,
+  checkUserToolsAccess,
+  toolStarterYaml,
+} from '../../hooks/tool-yaml.mjs';
 import { hookStarterTemplate } from '../../hooks/ui-state.mjs';
+import { settingsSource } from '../../settings-source';
 import {
   Stack, UiCheckbox, UiCombobox, UiField, UiInput, UiModal, UiRadioGroup, UiResultLine,
   UiSplitButton, UiText, UiTextarea,
@@ -49,7 +57,7 @@ export default {
   },
 
   props: {
-    /** Optional initial kind (`page` | `module`). */
+    /** Optional initial kind (`page` | `tool` | `module`). */
     initialKind: {
       type:    String,
       default: 'page',
@@ -67,14 +75,19 @@ export default {
   data() {
     const startPath = normalizeHookPath(this.initialPath);
 
+    const initKind = this.initialKind === 'module' || this.initialKind === 'tool' ? this.initialKind : 'page';
+
     return {
       hooksState,
-      kind:           this.initialKind === 'module' ? 'module' : 'page',
+      settingsSource,
+      userId:         '',
+      kind:           initKind,
       address:        startPath,
       startFrom:      'parts',
       addToBar:       true,
       barLabel:       startPath ? titleFromPath(startPath) : '',
       barLabelEdited: false,
+      toolName:       '',
       moduleName:     '',
       request:        '',
       busy:           false,
@@ -83,9 +96,33 @@ export default {
   },
 
   computed: {
+    admin() {
+      if (!this.$store?.state?.managementReady) {
+        return false;
+      }
+      try {
+        return !!isAdminUser(this.$store.getters);
+      } catch {
+        return false;
+      }
+    },
+
+    canAddTools() {
+      return checkUserToolsAccess(this.settingsSource.settings, {
+        admin:  this.admin,
+        userId: this.userId,
+        owner:  this.hooksState.lastOwner,
+      }).allowed;
+    },
+
     kindOptions() {
       return [
         { value: 'page', label: 'A page' },
+        {
+          value:    'tool',
+          label:    this.canAddTools ? 'A tool' : 'A tool (an administrator has not let you add tools)',
+          disabled: !this.canAddTools,
+        },
         { value: 'module', label: 'Shared code for your other hooks' },
       ];
     },
@@ -165,6 +202,27 @@ export default {
         return '';
       }
 
+      if (this.kind === 'tool') {
+        const name = String(this.toolName || '').trim();
+
+        if (!name) {
+          return '';
+        }
+        if (!TOOL_NAME_RE.test(name)) {
+          return 'Use lowercase letters, digits and dashes, up to 20.';
+        }
+        const existingTool = (this.hooksState.hooks || []).some((h) => h.kind === 'tool' && (h.id === name || h.toolName === name));
+
+        if (existingTool) {
+          return `You already have a tool called ${ name }.`;
+        }
+        if (this.existingIds.has(name)) {
+          return `You already have a hook named ${ name }. Edit it from the list.`;
+        }
+
+        return '';
+      }
+
       const name = String(this.moduleName || '').trim();
 
       if (!name) {
@@ -196,6 +254,9 @@ export default {
     canSubmit() {
       if (this.busy || this.validationError) {
         return false;
+      }
+      if (this.kind === 'tool') {
+        return this.canAddTools && Boolean(String(this.toolName || '').trim());
       }
 
       return this.kind === 'page'
@@ -230,6 +291,12 @@ export default {
         this.barLabel = next ? titleFromPath(next) : '';
       }
     },
+  },
+
+  mounted() {
+    currentUserId().then((id) => {
+      this.userId = id || '';
+    }).catch(() => undefined);
   },
 
   methods: {
@@ -282,9 +349,18 @@ export default {
       this.submitError = '';
       try {
         const isPage = this.kind === 'page';
+        const isTool = this.kind === 'tool';
         const path = isPage ? this.normalizedAddress : '';
-        const id = isPage ? idFromPath(path) : String(this.moduleName || '').trim();
-        const title = isPage ? (this.matchedStockPage?.label || titleFromPath(path)) : id;
+        const id = isPage
+          ? idFromPath(path)
+          : isTool
+            ? String(this.toolName || '').trim()
+            : String(this.moduleName || '').trim();
+        const title = isPage
+          ? (this.matchedStockPage?.label || titleFromPath(path))
+          : isTool
+            ? titleFromPath(id)
+            : id;
         let stockSource = '';
 
         if (isPage && this.isReplacing && this.startFrom === 'stock-copy') {
@@ -297,15 +373,27 @@ export default {
           }
         }
 
-        const source = hookStarterTemplate({
-          kind:        this.kind,
-          id,
-          title,
-          path,
-          replaces:    isPage && this.isReplacing,
-          startFrom:   this.startFrom,
-          stockSource,
-        });
+        let source = '';
+
+        if (isTool) {
+          const allowed = Array.isArray(this.settingsSource.settings?.hooksToolsImages) && this.settingsSource.settings.hooksToolsImages.length > 0
+            ? this.settingsSource.settings.hooksToolsImages
+            : DEFAULT_TOOL_IMAGES;
+          const prefix = String(allowed[0] || 'quay.io').replace(/\/+$/, '');
+          const starterImage = prefix === 'quay.io' ? 'quay.io/jupyter/base-notebook:latest' : `${ prefix }/tool:latest`;
+
+          source = toolStarterYaml({ name: id, label: title, image: starterImage });
+        } else {
+          source = hookStarterTemplate({
+            kind:        this.kind,
+            id,
+            title,
+            path,
+            replaces:    isPage && this.isReplacing,
+            startFrom:   this.startFrom,
+            stockSource,
+          });
+        }
 
         await saveSingleHook(id, {
           kind:          this.kind,
@@ -347,7 +435,7 @@ export default {
     <Stack gap="4">
       <Stack gap="1">
         <UiText size="sm">
-          A new hook: a page, or shared code for your other hooks.
+          A new hook: a page, a tool, or shared code for your other hooks.
         </UiText>
         <UiText
           size="sm"
@@ -425,6 +513,29 @@ export default {
             Your bar is written as code: add the entry there.
           </UiText>
         </Stack>
+      </template>
+
+      <template v-else-if="kind === 'tool'">
+        <UiField
+          label="Name"
+          :hint="`Agents start it with tools start u-${ toolName || 'notebook' }. Lowercase letters, digits and dashes, up to 20.`"
+          required
+        >
+          <UiInput
+            v-model="toolName"
+            placeholder="notebook"
+            aria-label="Name"
+            data-testid="dev-hook-new-tool-name"
+          />
+        </UiField>
+
+        <UiResultLine
+          v-if="validationError"
+          tone="error"
+          data-testid="dev-hook-new-validation"
+        >
+          {{ validationError }}
+        </UiResultLine>
       </template>
 
       <template v-else>

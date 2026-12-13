@@ -40,7 +40,9 @@ function settingsFromApi(res: Json): Json {
       continue;
     }
     if (Array.isArray(value)) {
-      data[key] = value.join(',');
+      data[key] = key === 'hooksToolsUsers' || key === 'hooksToolsImages'
+        ? JSON.stringify(value)
+        : value.join(',');
     } else if (typeof value === 'object') {
       data[key] = JSON.stringify(value);
     } else {
@@ -75,7 +77,7 @@ export async function readDevSettings(): Promise<void> {
 }
 
 /** Patch cluster settings through dev-api (`PATCH /settings`, admin-only) and refresh the local cache. */
-export async function patchDevSettings(changes: Record<string, string>): Promise<void> {
+export async function patchDevSettings(changes: Record<string, unknown>): Promise<void> {
   await devFetch(SETTINGS_PATH, {
     method: 'PATCH',
     body:   JSON.stringify(changes),

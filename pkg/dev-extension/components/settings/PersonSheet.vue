@@ -13,6 +13,7 @@ import {
   stopPersonAgent, removePersonAccess, removeOldCopy,
   getPersonHooks, adminSetPersonHookEnabled, adminSetPersonAllHooksEnabled,
 } from '../../api';
+import { adminStopUserTool } from '../../tools';
 
 function formatShortDate(iso) {
   if (!iso) {
@@ -30,6 +31,9 @@ function formatShortDate(iso) {
 function hookKindLabel(kind) {
   if (kind === 'nav') {
     return 'Bar and menu';
+  }
+  if (kind === 'tool') {
+    return 'Tool';
   }
   if (kind === 'module') {
     return 'Shared code';
@@ -327,6 +331,14 @@ export default {
         return `${ kind } · Failing`;
       }
       if (hook.state === 'on') {
+        const running = hook.kind === 'tool' && Array.isArray(hook.runningInstances)
+          ? hook.runningInstances.map((r) => String(r?.workspace || '')).filter(Boolean)
+          : [];
+
+        if (running.length > 0) {
+          return `${ kind } · On · running for ${ running.join(', ') }`;
+        }
+
         return `${ kind } · On`;
       }
       if (hook.adminDisabled) {
@@ -337,6 +349,63 @@ export default {
       }
 
       return `${ kind } · Off`;
+    },
+
+    hookRowStopMenu(hook) {
+      if (hook?.kind !== 'tool' || !Array.isArray(hook.runningInstances)) {
+        return [];
+      }
+
+      return hook.runningInstances
+        .map((r) => String(r?.workspace || '').trim())
+        .filter(Boolean)
+        .map((ws) => ({ id: `stop-tool:${ ws }`, label: `Stop it in ${ ws }…` }));
+    },
+
+    onHookRowPick(hook, actionId) {
+      if (String(actionId || '').startsWith('stop-tool:')) {
+        const ws = String(actionId).slice('stop-tool:'.length);
+
+        void this.askStopTool(hook, ws);
+
+        return;
+      }
+      void this.askSetOneHook(hook, false);
+    },
+
+    async askStopTool(hook, workspace) {
+      const label = String(hook?.title || hook?.id || 'tool');
+      const toolKind = String(hook?.toolKind || (hook?.id ? `u-${ hook.id }` : ''));
+
+      if (!toolKind || !workspace) {
+        return;
+      }
+      try {
+        const res = await this.askText({
+          title:        `Stop ${ this.personName }'s ${ label }?`,
+          message:      `The one running for ${ workspace } stops now, and ${ this.firstName } can start it again. ${ this.firstName } sees that you stopped it, and why.`,
+          input:        true,
+          inputLabel:   'Why',
+          placeholder:  `${ this.firstName } sees this`,
+          confirmLabel: 'Stop it',
+          danger:       true,
+          work:         async(reason) => {
+            this.hookBusyId = hook.id;
+            try {
+              await adminStopUserTool(workspace, toolKind, reason);
+              await this.loadHooks();
+            } finally {
+              this.hookBusyId = '';
+            }
+          },
+        });
+
+        if (res !== null) {
+          this.$emit('changed');
+        }
+      } catch (e) {
+        this.error = `Could not stop ${ this.firstName }'s ${ label }: ${ e?.message || e }.`;
+      }
     },
 
     async pickFooter(id) {
@@ -628,12 +697,12 @@ export default {
                     small
                     :options="[{ id: 'disable', label: 'Turn off…' }]"
                     value="disable"
-                    :menu="[]"
+                    :menu="hookRowStopMenu(hook)"
                     :block="narrow"
                     :busy="hookBusyId === hook.id"
                     :label="`Turn off ${ hook.title || hook.id }`"
                     :testid="`person-hook-action-${ hook.id }`"
-                    @pick="askSetOneHook(hook, false)"
+                    @pick="(id) => onHookRowPick(hook, id)"
                   >
                     Turn off…
                   </UiSplitButton>

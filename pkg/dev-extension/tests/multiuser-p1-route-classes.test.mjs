@@ -132,7 +132,7 @@ test('a route that names an object says which, and the guard finds the name wher
   // a workspace's may instead be its own pod's alone (`w:ws1`).
   const naming = [
     [/^\^\\\/workspaces\\\/\(\[a-z0-9\]/, /^[pw]:ws1$/],
-    [/^\^\\\/tools\\\/\(\[a-z0-9-\]\+\)\\\/\(/, 'p:tool1'],
+    [/^\^\\\/tools\\\/\(\[a-z0-9-\]\+\)\\\/\(/, /^(?:p:tool1|a)$/],
     [/^\^\\\/tools\\\/\(\[a-z0-9-\]\+\)\$$/, 'p:ws1'],
     [/^\^\\\/browser\\\/contexts\\\/\(/, 'p:ws1'],
     [/^\^\\\/conversations\\\/\(agent/, 'p:conv1'],

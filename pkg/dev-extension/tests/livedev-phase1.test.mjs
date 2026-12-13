@@ -344,6 +344,7 @@ function starting({ caller = '', instance = {}, holders = [] } = {}) {
     toolsMoved: () => calls.push('moved'),
     // Phase 3: a start of the slot moves a live UIPlugin left from another binding (tests/livedev-phase3.test.mjs).
     toolNs:             (ws, kind) => `dev-${ ws }-${ kind }`,
+    userToolIsKind:     () => false,
     liveSlotPluginKeep: async({ binding }) => calls.push(`plugin ${ binding.namespace }`),
   }, slice('async function startTool('), 'startTool');
 

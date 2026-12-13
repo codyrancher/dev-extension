@@ -6,7 +6,7 @@
 import { markRaw } from 'vue';
 import { isAdminUser } from '@shell/store/type-map';
 import { getMyHook, getMyHookVersions } from '../api';
-import { DEV_PRODUCT, BLANK_CLUSTER, HOOKS_ROUTE } from '../config/constants';
+import { DEV_PRODUCT, BLANK_CLUSTER, HOOKS_ROUTE, TOOLS_ROUTE } from '../config/constants';
 import { isNarrow, onNarrowChange } from '../design/narrow';
 import { settingsSource } from '../settings-source';
 import {
@@ -25,6 +25,7 @@ import {
   hookStarterTemplate,
 } from '../hooks/ui-state.mjs';
 import HookNavEditor from '../components/hooks/HookNavEditor.vue';
+import HookToolEditor from '../components/hooks/HookToolEditor.vue';
 import HookVersionsModal from '../components/hooks/HookVersionsModal.vue';
 import {
   Box, Card, Page, Row, Section, Spacer, SplitLayout, Stack, UiBadge, UiCodeEditor,
@@ -41,7 +42,7 @@ export default {
     Box, Card, Page, Row, Section, Spacer, SplitLayout, Stack, UiBadge, UiCodeEditor,
     UiCombobox, UiDialog, UiDisclosure, UiEmptyState, UiFacts, UiLink, UiList, UiListRow,
     UiNavItem, UiQuote, UiSegmented, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiText,
-    HookNavEditor, HookVersionsModal,
+    HookNavEditor, HookToolEditor, HookVersionsModal,
   },
 
   beforeRouteLeave(_to, _from, next) {
@@ -70,6 +71,7 @@ export default {
       savedJustNow:       false,
       saveMessage:        '',
       saveError:          '',
+      fieldErrors:        {},
       externalVersion:    0,
       previewing:         false,
       previewTimer:       null,
@@ -132,6 +134,10 @@ export default {
       return this.hook?.kind === 'page';
     },
 
+    isTool() {
+      return this.hook?.kind === 'tool';
+    },
+
     hasWorkspaceParam() {
       return Boolean(this.isPage && String(this.hook?.path || '').includes(':workspace'));
     },
@@ -153,6 +159,15 @@ export default {
       }
       const ver = this.narrow ? `v${ this.savedVersion }` : `version ${ this.savedVersion }`;
 
+      if (this.isTool) {
+        const toolKind = String(this.hook.toolKind || `u-${ this.hook.id }`);
+
+        return [
+          { k: 'Kind', v: 'Tool', bare: true },
+          { k: 'Tool', v: toolKind, bare: true },
+          { k: 'Version', v: ver, bare: true },
+        ];
+      }
       if (this.isNav) {
         const form = isNavYaml(this.source) ? 'as a list' : 'as code';
 
@@ -191,6 +206,12 @@ export default {
       if (this.isModule) {
         return [];
       }
+      if (this.isTool) {
+        return [
+          { id: 'form', label: 'Form' },
+          { id: 'yaml', label: 'YAML' },
+        ];
+      }
       if (this.isNav) {
         return this.narrow
           ? [
@@ -217,6 +238,9 @@ export default {
     },
 
     showEditorPane() {
+      if (this.isTool) {
+        return false;
+      }
       if (this.isModule) {
         return true;
       }
@@ -225,7 +249,7 @@ export default {
     },
 
     showPreviewPane() {
-      if (this.isModule) {
+      if (this.isModule || this.isTool) {
         return false;
       }
       if (this.isNav && !this.narrow) {
@@ -257,6 +281,8 @@ export default {
       }
       if (this.isPage && this.hook?.path) {
         opts.push({ id: 'save-open', label: 'Save and open the page' });
+      } else if (this.isTool) {
+        opts.push({ id: 'open-tools', label: 'Open on the Tools page' });
       }
       opts.push({ id: 'versions', label: 'Versions' });
       opts.push({ id: 'edit-agent', label: 'Edit with your agent' });
@@ -409,6 +435,12 @@ export default {
           apiVersion:          Number(raw.apiVersion || meta.apiVersion || 1),
           replaces:            Boolean(raw.replaces ?? meta.replaces),
           source:              src,
+          toolName:            String(raw.toolName || meta.toolName || ''),
+          toolKind:            String(raw.toolKind || meta.toolKind || ''),
+          image:               String(raw.image || meta.image || ''),
+          port:                Number(raw.port || meta.port || 0),
+          scheme:              String(raw.scheme || meta.scheme || ''),
+          what:                String(raw.what || meta.what || ''),
           adminDisabled:       Boolean(raw.adminDisabled ?? meta.adminDisabled),
           adminDisabledBy:     String(raw.adminDisabledBy || meta.adminDisabledBy || ''),
           adminDisabledReason: String(raw.adminDisabledReason || meta.adminDisabledReason || ''),
@@ -419,7 +451,9 @@ export default {
         this.source = src;
 
         // Default view mode per kind & viewport.
-        if (kind === 'nav') {
+        if (kind === 'tool') {
+          this.viewMode = 'form';
+        } else if (kind === 'nav') {
           this.viewMode = isNavYaml(src) ? 'list' : 'code';
         } else if (kind === 'module') {
           this.viewMode = 'code';
@@ -452,6 +486,9 @@ export default {
     },
 
     schedulePreview() {
+      if (this.isTool) {
+        return;
+      }
       clearTimeout(this.previewTimer);
       this.previewing = true;
       this.previewTimer = setTimeout(() => {
@@ -460,7 +497,7 @@ export default {
     },
 
     runPreviewNow() {
-      if (!this.hook) {
+      if (!this.hook || this.isTool) {
         this.previewing = false;
 
         return;
@@ -513,6 +550,7 @@ export default {
       this.saving = true;
       this.saveError = '';
       this.saveMessage = '';
+      this.fieldErrors = {};
       try {
         const res = await saveSingleHook(this.hook.id, {
           kind:       this.hook.kind,
@@ -523,13 +561,24 @@ export default {
           savedBy:    'editor',
         });
         const nextVer = Number(res?.version || this.savedVersion + 1);
+        const nextMeta = res?.meta && typeof res.meta === 'object' ? res.meta : {};
 
         this.savedSource = this.source;
         this.savedVersion = nextVer;
         this.externalVersion = 0;
-        this.hook = { ...this.hook, version: nextVer, source: this.source, unstable: this.previewUnstable };
+        this.hook = {
+          ...this.hook,
+          title:    String(nextMeta.title || res?.title || this.hook.title),
+          version:  nextVer,
+          source:   this.source,
+          unstable: this.previewUnstable,
+          ...(nextMeta.toolKind ? { toolKind: String(nextMeta.toolKind) } : {}),
+          ...(nextMeta.image ? { image: String(nextMeta.image) } : {}),
+        };
         this.savedJustNow = true;
-        this.saveMessage = `Saved as version ${ nextVer }. Your open tabs show it within seconds.`;
+        this.saveMessage = this.isTool
+          ? `Saved as version ${ nextVer }.`
+          : `Saved as version ${ nextVer }. Your open tabs show it within seconds.`;
         setTimeout(() => {
           this.savedJustNow = false;
         }, 1000);
@@ -539,6 +588,9 @@ export default {
         }
       } catch (err) {
         this.saveError = err instanceof Error ? err.message : String(err);
+        if (err && typeof err === 'object' && err.fields && typeof err.fields === 'object') {
+          this.fieldErrors = { ...err.fields };
+        }
       } finally {
         this.saving = false;
       }
@@ -552,6 +604,14 @@ export default {
       }
       if (id === 'save-open') {
         await this.saveHook(true);
+
+        return;
+      }
+      if (id === 'open-tools') {
+        this.$router?.push?.({
+          name:   TOOLS_ROUTE,
+          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
+        });
 
         return;
       }
@@ -821,8 +881,19 @@ export default {
         This hook is off. It runs again when you turn it on.
       </UiStatusLine>
 
+      <HookToolEditor
+        v-if="isTool"
+        v-model="source"
+        :view-mode="viewMode"
+        :hook-id="hook.id"
+        :saved="true"
+        :narrow="narrow"
+        :field-errors="fieldErrors"
+        @save="saveHook(false)"
+      />
+
       <HookNavEditor
-        v-if="isNav && viewMode === 'list'"
+        v-else-if="isNav && viewMode === 'list'"
         v-model="source"
         :rendered-preview="previewNav"
       />

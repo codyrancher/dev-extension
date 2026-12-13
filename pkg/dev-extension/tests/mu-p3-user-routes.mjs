@@ -694,6 +694,10 @@ export const MU_P3_USER_ROUTES = [
     from: ['tools.ts:renewTool'],
   },
   {
+    call: 'POST /tools/{x}/{x}/stop', now: 'a', where: 'Settings → People and WorkspaceTools (admin)', decision: 'admin',
+    from: ['tools.ts:adminStopUserTool'],
+  },
+  {
     call: 'GET /tours', now: 'p', where: 'Live dev; every page: DevShell', decision: 'own',
     from: ['components/LiveTourRow.vue:row (hub)', 'pages/DevShell.vue:mounted (hub)', 'tour-play.ts:listTours'],
   },
@@ -1050,6 +1054,8 @@ export const MU_P3_ADMIN_SURFACES = [
   // Finish opens from an administrator's control only: the drawer's waiting line offers its face to an administrator
   // (AgentPanel's \`admin\`, finishFromPanel), ClusterSetup's card offers it on the administrator's form (finishAdmin; the
   // other form's face is Try again), and the update road's version action is an administrator's (runVersionAction).
+  // Live Hooks Phase 5 (T-9): admin-only stop of a person's running user tool, invoked only from PersonSheet / admin WorkspaceTools.
+  'tools.ts:adminStopUserTool',
   'finish-update.ts',
   // P4.8: FileExplorer.vue checks `this.install.admin === false` before calling GET /system/fs.
   'components/FileExplorer.vue:read',

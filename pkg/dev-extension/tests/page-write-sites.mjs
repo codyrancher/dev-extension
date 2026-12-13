@@ -304,6 +304,7 @@ export const SITES = {
   'strata/api.ts:updateLabel':                        ['dev-api'],
   'strata/api.ts:updateNote':                         ['dev-api'],
   'strata/api.ts:uploadImage':                        ['dev-api'],
+  'tools.ts:adminStopUserTool':                       ['dev-api'],
   'tools.ts:createWorkspaceTool':                     ['dev-api'],
   'tools.ts:removeWorkspaceTool':                     ['dev-api'],
   'tools.ts:renewTool':                               ['dev-api'],

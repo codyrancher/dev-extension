@@ -3,6 +3,8 @@
 // Keeps all verbatim copy, H0-H9 Workbench menu states, bar UiBarPill precedence,
 // and page failure StatusBar states in one node-testable module with zero Vue/DOM deps.
 
+import { toolStarterYaml } from './tool-yaml.mjs';
+
 /** Human-readable display title for a hook (`design.md` §2.2, §4.2). */
 export function hookDisplayTitle(hook) {
   if (!hook) {
@@ -493,12 +495,28 @@ export function formatHookSavedBy(savedBy) {
  * Kind-specific delete confirmation copy (`reviews/phase3-plan-design.md` §1, `design.md` §3.6).
  * Returns `{ title, message, confirmLabel }` for `UiDialog` (`danger`, zero Cancel button per N4).
  */
-export function hookDeleteCopy(hook, { dependents = [], inBar = false } = {}) {
+export function hookDeleteCopy(hook, { dependents = [], inBar = false, runningWorkspaces = [] } = {}) {
   if (!hook) {
     return { title: 'Delete hook?', message: 'Deletes it and its versions.', confirmLabel: 'Delete' };
   }
   const title = hookDisplayTitle(hook);
 
+  if (hook.kind === 'tool') {
+    const running = Array.isArray(runningWorkspaces) ? runningWorkspaces.filter(Boolean) : [];
+    let suffix = '';
+
+    if (running.length === 1) {
+      suffix = ` The one running for ${ running[0] } stops now.`;
+    } else if (running.length > 1) {
+      suffix = ` The ${ running.length } running for ${ running.join(', ') } stop now.`;
+    }
+
+    return {
+      title:        `Delete your ${ title } tool?`,
+      message:      `Deletes it and its versions.${ suffix }`,
+      confirmLabel: 'Delete',
+    };
+  }
   if (hook.kind === 'nav') {
     return {
       title:        'Delete your bar and menu changes?',
@@ -597,6 +615,9 @@ export function hookStarterTemplate({
   startFrom = 'parts',
   stockSource = '',
 } = {}) {
+  if (kind === 'tool') {
+    return toolStarterYaml({ name: id, label: title });
+  }
   if (kind === 'nav') {
     return [
       'kind: nav',
@@ -761,8 +782,8 @@ export function hookUpgradeInboxItems(state = {}, currentVersion = '', dismissed
 }
 
 /**
- * Synthesize `"For your information"` Inbox notices for administrator actions on the person's hooks (`design.md` §7.6, `S-12`).
- * Covers `disable-one`, `disable-all`, `enable-one`, `enable-all` only (no Phase 5 tool-stop copy).
+ * Synthesize `"For your information"` Inbox notices for administrator actions on the person's hooks or tools (`design.md` §7.6, `S-12`, `T-9`).
+ * Covers `disable-one`, `disable-all`, `enable-one`, `enable-all`, and `stop-tool`.
  */
 export function hookAdminInboxItems(notices = [], dismissedIds = new Set()) {
   const list = Array.isArray(notices) ? notices : [];
@@ -793,6 +814,14 @@ export function hookAdminInboxItems(notices = [], dismissedIds = new Set()) {
     } else if (n.action === 'enable-all') {
       title = `${ by } turned your hooks back on: “${ reason }”.`;
       action = { id: 'open-hooks', label: 'Open Hooks' };
+    } else if (n.action === 'stop-tool') {
+      const toolLabel = String(n.toolLabel || n.hookTitle || n.toolKind || 'tool');
+      const ws = String(n.workspace || '');
+
+      title = ws
+        ? `${ by } stopped your ${ toolLabel } in ${ ws }: “${ reason }”`
+        : `${ by } stopped your ${ toolLabel }: “${ reason }”`;
+      action = { id: 'open-tools', label: 'Open Tools' };
     } else {
       continue;
     }
@@ -803,6 +832,8 @@ export function hookAdminInboxItems(notices = [], dismissedIds = new Set()) {
       group:           'fyi',
       hookAdminNotice: true,
       hookId:          String(n.hookId || ''),
+      toolKind:        String(n.toolKind || ''),
+      workspace:       String(n.workspace || ''),
       at:              String(n.at || ''),
       title,
       unread:          true,

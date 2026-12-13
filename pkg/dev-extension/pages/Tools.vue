@@ -9,20 +9,32 @@
  */
 import LabeledSelect from '@shell/components/form/LabeledSelect';
 import {
-  Box, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTable, UiText
+  Box, Divider, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTable, UiText
 } from '../ui';
 import { readKept, writeKept } from '../page-memory.mjs';
 import { inject } from 'vue';
 import {
-  TOOLS, TOOL_ORDER, WORKSPACE_TOOL, toolHref
+  TOOLS, TOOL_ORDER, WORKSPACE_TOOL, toolHref, toolLogsHref, renewTool, isUserToolKind,
 } from '../tools';
+import { DEV_PRODUCT, BLANK_CLUSTER, HOOK_EDIT_ROUTE } from '../config/constants';
 import { DEV_SOURCES, restSources } from '../ioc';
 import { toolLimit, leaseLeft } from '../tool-limits.mjs';
 import { ago } from '../workspace-rail';
 import { listRanchers } from '../ranchers';
 import {
-  devFetch, globalBrowserUrl, DEV_API, listAllWorkspaces, registrarState, meNow, readMe
+  currentUserId, devFetch, globalBrowserUrl, DEV_API, listAllWorkspaces, registrarState, meNow, readMe
 } from '../api';
+import { hooksState, refreshMyHooks, toggleSingleHook } from '../hooks/loader';
+import {
+  DEFAULT_TOOL_IMAGES,
+  DEFAULT_TOOL_LIMITS,
+  checkToolImageAllowed,
+  checkUserToolsAccess,
+  formatYourToolsSummary,
+} from '../hooks/tool-yaml.mjs';
+import { hookDisplayTitle } from '../hooks/ui-state.mjs';
+import { settingsSource } from '../settings-source';
+import ToolStartModal from '../components/hooks/ToolStartModal.vue';
 import { meRecordKeeps, meRecordAgentOwn, meRecordAdopted } from '../me-record.mjs';
 import { installState, sharedBrowserRow } from '../install-state';
 import { ask as askConnect } from '../connect';
@@ -85,7 +97,7 @@ export default {
   name: 'DevTools',
 
   components: {
-    Box, LabeledSelect, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTable, UiText, VpnLogin, SharedBrowserState
+    Box, Divider, LabeledSelect, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTable, UiText, VpnLogin, SharedBrowserState, ToolStartModal
   },
 
   /**
@@ -160,6 +172,12 @@ export default {
       moveTo:       '',
       /** Choosing an earlier build to serve, from its action's menu. */
       choosingBuild: false,
+      /** Live Hooks Phase 5: user-defined tool hooks & start modal (`LH5.3`). */
+      hooksState,
+      settingsSource,
+      userId:          '',
+      ownWorkspaces:   [],
+      startModalHook:  null,
     };
   },
 
@@ -172,6 +190,54 @@ export default {
     /** Whether the viewer is a Rancher administrator. */
     isAdmin() {
       return this.install.admin === true;
+    },
+
+    userToolsAccess() {
+      return checkUserToolsAccess(this.settingsSource.settings, {
+        admin:  this.isAdmin,
+        userId: this.userId,
+        owner:  this.hooksState.lastOwner,
+      });
+    },
+
+    allowedUserToolImages() {
+      const list = this.settingsSource.settings?.hooksToolsImages;
+
+      return Array.isArray(list) && list.length > 0 ? list : [...DEFAULT_TOOL_IMAGES];
+    },
+
+    userToolMaxRunning() {
+      return Number(this.settingsSource.settings?.hooksToolsLimits?.maxRunning || DEFAULT_TOOL_LIMITS.maxRunning);
+    },
+
+    userToolHooks() {
+      return (this.hooksState.hooks || []).filter((h) => h && h.kind === 'tool');
+    },
+
+    runningUserTools() {
+      return (this.running || []).filter((t) => t && t.running && !t.memberOpenOnly && (t.userTool || isUserToolKind(t.kind)));
+    },
+
+    atUserToolCeiling() {
+      return this.runningUserTools.length >= this.userToolMaxRunning;
+    },
+
+    yourToolsSummary() {
+      return formatYourToolsSummary({
+        runningCount: this.runningUserTools.length,
+        maxRunning:   this.userToolMaxRunning,
+        clusterOff:   this.userToolsAccess.clusterOff,
+        allowed:      this.userToolsAccess.allowed,
+      });
+    },
+
+    userToolHeaders() {
+      return [
+        { name: 'workspace', label: 'Workspace', value: 'workspace' },
+        { name: 'state', label: 'State', value: 'ready' },
+        { name: 'lease', label: 'Runs until', value: 'expires' },
+        { name: 'actions', label: '', align: 'right', width: 170 },
+      ];
     },
 
     /**
@@ -505,6 +571,12 @@ export default {
 
   mounted() {
     this.refresh();
+    if (!this.hooksState.ready && !this.hooksState.loading) {
+      void refreshMyHooks(false);
+    }
+    currentUserId().then((id) => {
+      this.userId = id || '';
+    }).catch(() => undefined);
     this.stopVpn = watchApi(VPN_PATH, (value) => {
       this.vpn = value || null;
       this.vpnHeard = true;
@@ -607,6 +679,188 @@ export default {
       return row.expires ? leaseLeft(row.expires) : '';
     },
 
+    userToolTitle(hook) {
+      return hookDisplayTitle(hook);
+    },
+
+    userToolKind(hook) {
+      return String(hook?.toolKind || (hook?.id ? `u-${ hook.id }` : ''));
+    },
+
+    userToolInstances(hook) {
+      const tk = this.userToolKind(hook);
+
+      return this.runningUserTools.filter((t) => t.kind === tk);
+    },
+
+    userToolBadge(hook) {
+      if (hook.adminDisabled || this.hooksState.adminOffBy || hook.enabled === false) {
+        return { label: 'Off', tone: 'idle' };
+      }
+      if (!this.userToolsAccess.allowed) {
+        return { label: 'Not allowed for you', tone: 'idle' };
+      }
+      if (hook.image && !checkToolImageAllowed(hook.image, this.allowedUserToolImages).allowed) {
+        return { label: 'Image not allowed', tone: 'error' };
+      }
+
+      return null;
+    },
+
+    userToolSectionFace(hook) {
+      const off = hook.enabled === false && !hook.adminDisabled && !this.hooksState.adminOffBy;
+
+      if (off) {
+        return { id: 'turn-on', label: 'Turn on', disabled: false };
+      }
+      const blocked = hook.adminDisabled
+        || Boolean(this.hooksState.adminOffBy)
+        || !this.userToolsAccess.allowed
+        || (hook.image && !checkToolImageAllowed(hook.image, this.allowedUserToolImages).allowed);
+
+      if (blocked) {
+        return { id: 'edit', label: 'Edit', disabled: false };
+      }
+
+      return { id: 'start', label: 'Start', disabled: this.atUserToolCeiling };
+    },
+
+    userToolSectionOptions(hook) {
+      const face = this.userToolSectionFace(hook);
+
+      if (face.id === 'turn-on') {
+        return [
+          { id: 'turn-on', label: 'Turn on' },
+          { id: 'edit', label: 'Edit' },
+        ];
+      }
+      if (face.id === 'edit') {
+        return [{ id: 'edit', label: 'Edit' }];
+      }
+
+      return [
+        { id: 'start', label: 'Start' },
+        { id: 'edit', label: 'Edit' },
+        { id: 'turn-off', label: 'Turn off' },
+      ];
+    },
+
+    latestAdminStopFor(hook) {
+      const tk = this.userToolKind(hook);
+      const runningWs = new Set(this.userToolInstances(hook).map((t) => t.workspace));
+      const notices = Array.isArray(this.hooksState.adminNotices) ? this.hooksState.adminNotices : [];
+
+      return notices.find((n) => n && n.action === 'stop-tool' && n.toolKind === tk && (!n.workspace || !runningWs.has(n.workspace))) || null;
+    },
+
+    formatStopTime(iso) {
+      if (!iso) {
+        return '';
+      }
+      const d = new Date(iso);
+
+      if (Number.isNaN(d.getTime())) {
+        return '';
+      }
+
+      return ` at ${ d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) }`;
+    },
+
+    isLeaseEndingSoon(row) {
+      const left = Date.parse(row?.expires || '') - Date.now();
+
+      return Number.isFinite(left) && left > 0 && left <= 10 * 60_000;
+    },
+
+    userToolRowFace(row) {
+      if (!row.ready) {
+        return { id: 'logs', label: 'Logs' };
+      }
+      if (this.isLeaseEndingSoon(row)) {
+        return { id: 'renew', label: 'Add 90 minutes' };
+      }
+
+      return { id: 'open', label: 'Open' };
+    },
+
+    userToolRowOptions(row) {
+      if (!row.ready) {
+        return [
+          { id: 'logs', label: 'Logs' },
+          { id: 'stop', label: 'Stop', divider: true },
+        ];
+      }
+      if (this.isLeaseEndingSoon(row)) {
+        return [
+          { id: 'renew', label: 'Add 90 minutes' },
+          { id: 'open', label: 'Open' },
+          { id: 'logs', label: 'Logs' },
+          { id: 'stop', label: 'Stop', divider: true },
+        ];
+      }
+
+      return [
+        { id: 'open', label: 'Open' },
+        { id: 'renew', label: 'Add 90 minutes' },
+        { id: 'logs', label: 'Logs' },
+        { id: 'stop', label: 'Stop', divider: true },
+      ];
+    },
+
+    async onUserToolSectionPick(hook, actionId) {
+      if (actionId === 'start') {
+        this.startModalHook = hook;
+
+        return;
+      }
+      if (actionId === 'edit') {
+        this.$router?.push?.({
+          name:   HOOK_EDIT_ROUTE,
+          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id: hook.id },
+        });
+
+        return;
+      }
+      if (actionId === 'turn-on' || actionId === 'turn-off') {
+        await toggleSingleHook(hook.id, actionId === 'turn-on').catch((e) => {
+          this.error = e?.message || String(e);
+        });
+      }
+    },
+
+    async onUserToolRowPick(row, actionId) {
+      if (actionId === 'open') {
+        const href = toolHref(row);
+
+        if (href) {
+          window.open(href, '_blank', 'noopener');
+        }
+
+        return;
+      }
+      if (actionId === 'logs') {
+        window.open(toolLogsHref(row.workspace, row.kind), '_blank', 'noopener');
+
+        return;
+      }
+      if (actionId === 'renew') {
+        this.busy = `${ row.workspace }/${ row.kind }`;
+        try {
+          await renewTool(row.workspace, row.kind, 90);
+          await this.refresh();
+        } catch (e) {
+          this.error = e?.message || String(e);
+        } finally {
+          this.busy = '';
+        }
+
+        return;
+      }
+      if (actionId === 'stop') {
+        await this.stop(row);
+      }
+    },
+
     async refresh() {
       this.error = '';
       this.loading = true;
@@ -614,7 +868,7 @@ export default {
 
       try {
         // With the workspaces and GET /me, so a tool is drawn already knowing whose it is, plus per-person limits and clusterFull.
-        const [tools, rawTools] = await Promise.all([
+        const [tools, rawTools, workspaces] = await Promise.all([
           this.sources.allTools(),
           devFetch(`${ DEV_API }/tools`).catch(() => null),
           listAllWorkspaces().catch(() => []),
@@ -622,6 +876,8 @@ export default {
         ]);
 
         this.running = tools;
+        this.ownWorkspaces = (Array.isArray(workspaces) ? workspaces : [])
+          .filter((w) => w && w.name && (!w.role || w.role === 'owner'));
         if (rawTools && typeof rawTools === 'object') {
           this.toolLimits = rawTools.limits || null;
           this.clusterFull = rawTools.clusterFull || {};
@@ -1321,6 +1577,125 @@ export default {
         </UiTable>
       </Section>
 
+      <!-- Live Hooks Phase 5: Your tools (`design.md` §6.3, hidden when user has 0 tool hooks). -->
+      <Stack
+        v-if="userToolHooks.length > 0"
+        gap="4"
+        data-testid="dev-tools-your-tools"
+      >
+        <Divider label="Your tools" />
+        <UiText
+          size="sm"
+          :tone="yourToolsSummary.tone"
+          data-testid="dev-tools-your-summary"
+        >
+          {{ yourToolsSummary.text }}
+        </UiText>
+
+        <Section
+          v-for="hook in userToolHooks"
+          :key="hook.id"
+          boxed
+          :title="userToolTitle(hook)"
+          icon="icon-extension"
+          :data-testid="`dev-tools-user-${ hook.id }`"
+        >
+          <template
+            v-if="userToolBadge(hook)"
+            #badges
+          >
+            <UiBadge :tone="userToolBadge(hook).tone">
+              {{ userToolBadge(hook).label }}
+            </UiBadge>
+          </template>
+
+          <template #actions>
+            <UiSplitButton
+              variant="secondary"
+              small
+              fit
+              :options="userToolSectionOptions(hook)"
+              :face-disabled="userToolSectionFace(hook).disabled"
+              :label="userToolSectionFace(hook).label"
+              :testid="`dev-tools-user-action-${ hook.id }`"
+              @pick="(id) => onUserToolSectionPick(hook, id)"
+            >
+              {{ userToolSectionFace(hook).label }}
+            </UiSplitButton>
+          </template>
+
+          <Stack gap="3">
+            <Row
+              gap="2"
+              align="center"
+              wrap
+            >
+              <UiText
+                v-if="hook.what"
+                size="sm"
+                tone="muted"
+              >
+                {{ hook.what }}
+              </UiText>
+              <UiCode>tools start {{ userToolKind(hook) }}</UiCode>
+            </Row>
+
+            <UiStatusLine
+              v-if="latestAdminStopFor(hook)"
+              state="info"
+              :data-testid="`dev-tools-admin-stop-${ hook.id }`"
+            >
+              {{ latestAdminStopFor(hook).by }} stopped the one running for {{ latestAdminStopFor(hook).workspace }}{{ formatStopTime(latestAdminStopFor(hook).at) }}: “{{ latestAdminStopFor(hook).reason }}”
+            </UiStatusLine>
+
+            <UiTable
+              v-if="userToolInstances(hook).length > 0"
+              :headers="userToolHeaders"
+              :rows="userToolInstances(hook)"
+            >
+              <template #cell:workspace="{ row }">
+                <UiText weight="semibold">
+                  {{ row.workspace }}
+                </UiText>
+              </template>
+              <template #cell:state="{ row }">
+                <UiBadge :tone="row.ready ? 'done' : 'muted'">
+                  {{ row.ready ? 'Running' : (row.detail || 'Starting') }}
+                </UiBadge>
+              </template>
+              <template #cell:lease="{ row }">
+                <UiText
+                  v-if="leaseEnds(row)"
+                  :tone="isLeaseEndingSoon(row) ? 'attention' : undefined"
+                >
+                  {{ leaseEnds(row) }}
+                </UiText>
+                <UiText
+                  v-else
+                  tone="muted"
+                >
+                  &mdash;
+                </UiText>
+              </template>
+              <template #cell:actions="{ row }">
+                <UiSplitButton
+                  variant="secondary"
+                  small
+                  fit
+                  :options="userToolRowOptions(row)"
+                  :disabled="busy === `${ row.workspace }/${ row.kind }`"
+                  :label="userToolRowFace(row).label"
+                  :testid="`dev-tools-user-row-${ row.workspace }-${ row.kind }`"
+                  @pick="(id) => onUserToolRowPick(row, id)"
+                >
+                  {{ userToolRowFace(row).label }}
+                </UiSplitButton>
+              </template>
+            </UiTable>
+          </Stack>
+        </Section>
+      </Stack>
+
       <!--
         The workspace, which is what the tools above attach to rather than one of them. Listed so
         that somebody reading this page to find out what agents work with does not have to know
@@ -1339,5 +1714,16 @@ export default {
         </UiText>
       </Section>
     </Stack>
+
+    <ToolStartModal
+      v-if="startModalHook"
+      :tool="startModalHook"
+      :workspaces="ownWorkspaces"
+      :running-workspaces="userToolInstances(startModalHook).map((t) => t.workspace)"
+      :running-total="runningUserTools.length"
+      :max-running="userToolMaxRunning"
+      @close="startModalHook = null"
+      @started="refresh"
+    />
   </Page>
 </template>

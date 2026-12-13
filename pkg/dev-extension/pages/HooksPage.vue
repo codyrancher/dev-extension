@@ -1,11 +1,10 @@
 <script>
-// Live Hooks `/hooks` manager page (`design.md` §3, Phase 4: open to all Workbench users).
-// Shows Navigation, Pages, and Shared code sections (Tools deferred to Phase 5),
-// empty-state starter UiFeature tiles, New hook modal, Versions & diff modal, P-7 stock-page
+// Live Hooks `/hooks` manager page (`design.md` §3, Phase 5: Navigation, Pages, Tools, Shared code).
+// Shows empty-state starter UiFeature tiles, New hook modal, Versions & diff modal, P-7 stock-page
 // collision notice, admin-off states (`D10`, `S-12`), and kind-specific Delete dialogs (zero Cancel buttons per N4).
 import { isAdminUser } from '@shell/store/type-map';
-import { OUR_VERSION } from '../api';
-import { DEV_PRODUCT, BLANK_CLUSTER, HOOK_EDIT_ROUTE } from '../config/constants';
+import { currentUserId, OUR_VERSION } from '../api';
+import { DEV_PRODUCT, BLANK_CLUSTER, HOOK_EDIT_ROUTE, TOOLS_ROUTE } from '../config/constants';
 import { STOCK_ROUTES } from '../hooks/api-adapter';
 import {
   hooksState,
@@ -19,12 +18,20 @@ import {
 } from '../hooks/loader';
 import { detectStockCollision } from '../hooks/page-lookup.mjs';
 import {
+  DEFAULT_TOOL_IMAGES,
+  checkToolImageAllowed,
+  checkUserToolsAccess,
+  formatRunningWorkspacesMeta,
+} from '../hooks/tool-yaml.mjs';
+import {
   hooksMenuView,
   hookDisplayTitle,
   failingHookRowLabel,
   hookDeleteCopy,
   hookStarterTemplate,
 } from '../hooks/ui-state.mjs';
+import { settingsSource } from '../settings-source';
+import { allTools } from '../tools';
 import HookNewModal from '../components/hooks/HookNewModal.vue';
 import HookVersionsModal from '../components/hooks/HookVersionsModal.vue';
 import {
@@ -60,6 +67,9 @@ export default {
   data() {
     return {
       hooksState,
+      settingsSource,
+      userId:           '',
+      runningTools:     [],
       busyId:           '',
       newModalOpen:     false,
       newModalKind:     'page',
@@ -139,8 +149,30 @@ export default {
       return this.sortRows(this.allHooks.filter((h) => h.kind === 'nav'));
     },
 
+    toolsAccess() {
+      return checkUserToolsAccess(this.settingsSource.settings, {
+        admin:  this.admin,
+        userId: this.userId,
+        owner:  this.hooksState.lastOwner,
+      });
+    },
+
+    canAddTools() {
+      return this.toolsAccess.allowed;
+    },
+
+    allowedToolImages() {
+      const list = this.settingsSource.settings?.hooksToolsImages;
+
+      return Array.isArray(list) && list.length > 0 ? list : [...DEFAULT_TOOL_IMAGES];
+    },
+
     pageHooks() {
       return this.sortRows(this.allHooks.filter((h) => h.kind === 'page'));
+    },
+
+    toolHooks() {
+      return this.sortRows(this.allHooks.filter((h) => h.kind === 'tool'));
     },
 
     moduleHooks() {
@@ -159,8 +191,9 @@ export default {
         : [];
       const navHook = this.allHooks.find((h) => h.kind === 'nav');
       const inBar = Boolean(hook.kind === 'page' && navHook && typeof navHook.source === 'string' && navHook.source.includes(hook.id));
+      const runningWorkspaces = hook.kind === 'tool' ? this.runningWorkspacesFor(hook) : [];
 
-      return hookDeleteCopy(hook, { dependents, inBar });
+      return hookDeleteCopy(hook, { dependents, inBar, runningWorkspaces });
     },
   },
 
@@ -168,6 +201,12 @@ export default {
     if (!this.hooksState.ready && !this.hooksState.loading) {
       void refreshMyHooks(false);
     }
+    currentUserId().then((id) => {
+      this.userId = id || '';
+    }).catch(() => undefined);
+    allTools().then((list) => {
+      this.runningTools = Array.isArray(list) ? list : [];
+    }).catch(() => undefined);
   },
 
   methods: {
@@ -198,9 +237,37 @@ export default {
       return hookDisplayTitle(hook);
     },
 
+    runningWorkspacesFor(hook) {
+      const tk = String(hook?.toolKind || (hook?.id ? `u-${ hook.id }` : ''));
+
+      if (!tk) {
+        return [];
+      }
+
+      return (this.runningTools || [])
+        .filter((t) => t && t.running && !t.memberOpenOnly && t.kind === tk && t.workspace)
+        .map((t) => String(t.workspace));
+    },
+
     rowMeta(hook) {
       const v = Number(hook.version || 1);
 
+      if (hook.kind === 'tool') {
+        const tk = String(hook.toolKind || `u-${ hook.id }`);
+        const parts = [tk];
+
+        if (hook.image) {
+          parts.push(String(hook.image));
+        }
+        const runText = formatRunningWorkspacesMeta(this.runningWorkspacesFor(hook).length);
+
+        if (runText) {
+          parts.push(runText);
+        }
+        parts.push(`v${ v }`);
+
+        return parts.join(' · ');
+      }
       if (hook.kind === 'nav') {
         const form = hook.format === 'code' ? 'as code' : 'as a list';
 
@@ -219,6 +286,16 @@ export default {
     rowBadge(hook) {
       if (hook.adminDisabled || this.hooksState.adminOffBy || hook.enabled === false) {
         return { label: 'Off', tone: 'idle' };
+      }
+      if (hook.kind === 'tool') {
+        if (!this.toolsAccess.allowed) {
+          return { label: 'Not allowed for you', tone: 'idle' };
+        }
+        if (hook.image && !checkToolImageAllowed(hook.image, this.allowedToolImages).allowed) {
+          return { label: 'Image not allowed', tone: 'error' };
+        }
+
+        return { label: 'On', tone: 'done' };
       }
       const st = this.hooksState.statuses?.[hook.id];
 
@@ -246,6 +323,34 @@ export default {
         };
       }
       if (hook.enabled === false) {
+        return null;
+      }
+      if (hook.kind === 'tool') {
+        if (!this.toolsAccess.allowed) {
+          return {
+            state: 'idle',
+            text:  this.toolsAccess.clusterOff
+              ? 'An administrator turned off people\'s own tools, so it cannot start.'
+              : 'An administrator has not let you add tools, so it cannot start.',
+            quote: '',
+            fix:   '',
+            mono:  false,
+          };
+        }
+        if (hook.image) {
+          const check = checkToolImageAllowed(hook.image, this.allowedToolImages);
+
+          if (!check.allowed) {
+            return {
+              state: 'error',
+              text:  `Its image is from ${ check.registry }, which is not on this Rancher's list, so it cannot start.`,
+              quote: '',
+              fix:   '',
+              mono:  false,
+            };
+          }
+        }
+
         return null;
       }
       const st = this.hooksState.statuses?.[hook.id];
@@ -276,6 +381,8 @@ export default {
 
       if (hook.kind === 'page' && hook.enabled !== false && !hook.adminDisabled && !this.hooksState.adminOffBy && (!st || st.state === 'ok') && hook.path) {
         opts.push({ id: 'open-page', label: 'Open the page' });
+      } else if (hook.kind === 'tool') {
+        opts.push({ id: 'open-tools', label: 'Open on the Tools page' });
       }
       opts.push({ id: 'versions', label: 'Versions' });
       if (!hook.adminDisabled && !(hook.enabled === false && this.hooksState.adminOffBy)) {
@@ -346,6 +453,14 @@ export default {
 
         return;
       }
+      if (id === 'open-tools') {
+        this.$router?.push?.({
+          name:   TOOLS_ROUTE,
+          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
+        });
+
+        return;
+      }
       if (id === 'versions') {
         this.versionsHook = hook;
 
@@ -398,7 +513,7 @@ export default {
 <template>
   <Page
     title="Hooks"
-    lede="Change your own Workbench: replace a page, add one, or change the bar and the menu. Only you see your hooks."
+    lede="Change your own Workbench: replace a page, add one, change the bar and the menu, or add a tool. Only you see your hooks."
     phone-actions="foot"
     width="content"
     data-testid="dev-hooks-page"
@@ -429,7 +544,9 @@ export default {
           v-if="statusNotice.quote"
           #quote
         >
-          <UiQuote>{{ statusNotice.quote }}</UiQuote>
+          <UiQuote :mono="false">
+            {{ statusNotice.quote }}
+          </UiQuote>
         </template>
         <template
           v-if="statusNotice.fix"
@@ -498,7 +615,7 @@ export default {
         </UiEmptyState>
 
         <Grid
-          cols="3"
+          :cols="canAddTools ? 4 : 3"
           gap="4"
           data-testid="dev-hooks-empty-tiles"
         >
@@ -531,6 +648,17 @@ export default {
             @select="startNavHook"
           >
             Rename, hide, move or add entries.
+          </UiFeature>
+          <UiFeature
+            v-if="canAddTools"
+            icon="icon-extension"
+            hue="orange"
+            title="A tool"
+            interactive
+            data-testid="dev-hooks-tile-tool"
+            @select="openNewModal('tool', '')"
+          >
+            A container your agents can start for one of your workspaces.
           </UiFeature>
         </Grid>
       </Stack>
@@ -743,12 +871,94 @@ export default {
                       v-if="rowFailure(hook).quote"
                       #quote
                     >
-                      <UiQuote mono>
+                      <UiQuote :mono="rowFailure(hook).mono !== false">
                         {{ rowFailure(hook).quote }}
                       </UiQuote>
                     </template>
+                    <template
+                      v-if="rowFailure(hook).fix"
+                      #fix
+                    >
+                      {{ rowFailure(hook).fix }}
+                    </template>
                   </UiStatusLine>
                 </Stack>
+              </template>
+            </UiListRow>
+          </UiList>
+        </Section>
+
+        <Section
+          v-if="toolHooks.length > 0"
+          title="Tools"
+          boxed
+          data-testid="dev-hooks-section-tools"
+        >
+          <UiList>
+            <UiListRow
+              v-for="hook in toolHooks"
+              :key="hook.id"
+              :data-testid="`dev-hooks-row-${ hook.id }`"
+            >
+              <template #title>
+                <Row
+                  gap="2"
+                  align="center"
+                >
+                  <UiBadge :tone="rowBadge(hook).tone">
+                    {{ rowBadge(hook).label }}
+                  </UiBadge>
+                  <UiText weight="semibold">
+                    {{ displayTitle(hook) }}
+                  </UiText>
+                </Row>
+              </template>
+
+              <template #meta>
+                <UiText
+                  size="sm"
+                  tone="muted"
+                >
+                  {{ rowMeta(hook) }}
+                </UiText>
+              </template>
+
+              <template #actions>
+                <UiSplitButton
+                  variant="secondary"
+                  small
+                  fit
+                  :options="rowOptions(hook)"
+                  :disabled="busyId === hook.id"
+                  label="Edit"
+                  :testid="`dev-hooks-row-action-${ hook.id }`"
+                  @pick="(id) => onRowAction(hook, id)"
+                >
+                  Edit
+                </UiSplitButton>
+              </template>
+
+              <template
+                v-if="rowFailure(hook)"
+                #detail
+              >
+                <UiStatusLine :state="rowFailure(hook).state">
+                  {{ rowFailure(hook).text }}
+                  <template
+                    v-if="rowFailure(hook).quote"
+                    #quote
+                  >
+                    <UiQuote :mono="rowFailure(hook).mono !== false">
+                      {{ rowFailure(hook).quote }}
+                    </UiQuote>
+                  </template>
+                  <template
+                    v-if="rowFailure(hook).fix"
+                    #fix
+                  >
+                    {{ rowFailure(hook).fix }}
+                  </template>
+                </UiStatusLine>
               </template>
             </UiListRow>
           </UiList>

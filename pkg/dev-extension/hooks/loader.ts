@@ -57,9 +57,12 @@ export interface HookRuntimeStatus {
 
 export interface HookAdminNotice {
   id:         string;
-  action:     'disable-one' | 'enable-one' | 'disable-all' | 'enable-all' | string;
+  action:     'disable-one' | 'enable-one' | 'disable-all' | 'enable-all' | 'stop-tool' | string;
   hookId?:    string;
   hookTitle?: string;
+  toolKind?:  string;
+  toolLabel?: string;
+  workspace?: string;
   by:         string;
   reason:     string;
   at:         string;
@@ -305,7 +308,7 @@ export function normalizeHooksList(raw: unknown): HookRecord[] {
       const meta = (item.meta && typeof item.meta === 'object' ? item.meta : {}) as Record<string, unknown>;
       const pick = (key: string): unknown => (item[key] !== undefined ? item[key] : meta[key]);
       const rawKind = pick('kind');
-      const kind = rawKind === 'nav' || rawKind === 'module' ? rawKind : 'page';
+      const kind = rawKind === 'nav' || rawKind === 'module' || rawKind === 'tool' ? rawKind : 'page';
       const rawPath = pick('path');
       const path = typeof rawPath === 'string' ? normalizeHookPath(rawPath) : '';
       const rawTitle = pick('title');
@@ -317,6 +320,12 @@ export function normalizeHooksList(raw: unknown): HookRecord[] {
       const rawOriginallyNew = pick('originallyNew');
       const rawSavedBy = pick('savedBy');
       const rawFormat = pick('format');
+      const rawToolName = pick('toolName');
+      const rawToolKind = pick('toolKind');
+      const rawImage = pick('image');
+      const rawPort = pick('port');
+      const rawScheme = pick('scheme');
+      const rawWhat = pick('what');
       const rawAdminDisabled = pick('adminDisabled');
       const rawAdminDisabledBy = pick('adminDisabledBy');
       const rawAdminDisabledReason = pick('adminDisabledReason');
@@ -336,6 +345,12 @@ export function normalizeHooksList(raw: unknown): HookRecord[] {
         originallyNew:       Boolean(rawOriginallyNew),
         savedBy:             typeof rawSavedBy === 'string' ? rawSavedBy : '',
         format:              typeof rawFormat === 'string' ? rawFormat : '',
+        toolName:            typeof rawToolName === 'string' ? rawToolName : '',
+        toolKind:            typeof rawToolKind === 'string' ? rawToolKind : '',
+        image:               typeof rawImage === 'string' ? rawImage : '',
+        port:                rawPort !== undefined ? Number(rawPort) : 0,
+        scheme:              typeof rawScheme === 'string' ? rawScheme : '',
+        what:                typeof rawWhat === 'string' ? rawWhat : '',
         adminDisabled:       Boolean(rawAdminDisabled),
         adminDisabledBy:     typeof rawAdminDisabledBy === 'string' ? rawAdminDisabledBy : '',
         adminDisabledReason: typeof rawAdminDisabledReason === 'string' ? rawAdminDisabledReason : '',
@@ -346,7 +361,7 @@ export function normalizeHooksList(raw: unknown): HookRecord[] {
 
 /** Hydrate `source` (and missing `path`) via `GET /me/hooks/:id` for enabled hooks omitted from the list payload. */
 async function hydrateMissingSources(records: HookRecord[]): Promise<HookRecord[]> {
-  const missing = records.filter((h) => h.enabled !== false && !h.source);
+  const missing = records.filter((h) => h.enabled !== false && h.kind !== 'tool' && !h.source);
 
   if (missing.length === 0) {
     return records;
@@ -413,7 +428,7 @@ export async function applyHooksSnapshot(
     && !hooksState.cannotRun
     && !hooksState.adminOffBy;
 
-  const enabled = records.filter((h) => h.enabled !== false && !h.adminDisabled);
+  const enabled = records.filter((h) => h.enabled !== false && !h.adminDisabled && h.kind !== 'tool');
 
   if (!canRun || enabled.length === 0) {
     registerNavHook(null);
@@ -666,6 +681,9 @@ export function applyHooksPayloadMeta(raw: unknown): void {
         action:    String(n.action || ''),
         hookId:    typeof n.hookId === 'string' ? n.hookId : '',
         hookTitle: typeof n.hookTitle === 'string' ? n.hookTitle : '',
+        toolKind:  typeof n.toolKind === 'string' ? n.toolKind : '',
+        toolLabel: typeof n.toolLabel === 'string' ? n.toolLabel : '',
+        workspace: typeof n.workspace === 'string' ? n.workspace : '',
         by:        String(n.by || 'An administrator'),
         reason:    String(n.reason || ''),
         at:        String(n.at || ''),

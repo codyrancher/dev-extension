@@ -11,11 +11,11 @@
 // calls. So a dev server attached from a conversation appears on this list, and one released
 // here is gone for the agent too; there is no second path that can drift.
 import {
-  workspaceTools, startTool, stopTool, renewTool, toolHref, toolState, TOOLS, TOOLS_SHOWN
+  workspaceTools, startTool, stopTool, renewTool, adminStopUserTool, isUserToolKind, toolHref, toolLogsHref, toolState, TOOLS, TOOLS_SHOWN
 } from '../tools';
-import { DEFAULT_LEASE_MINUTES } from '../config/constants';
+import { DEV_PRODUCT, BLANK_CLUSTER, DEFAULT_LEASE_MINUTES, HOOK_EDIT_ROUTE } from '../config/constants';
 import {
-  Box, Card, Row, Stack, UiBadge, UiButton, UiCopyButton, UiEmptyState, UiFacts, UiIcon, UiLink, UiLinkAction, UiList, UiListRow, UiModal, UiText,
+  Box, Card, Row, Stack, UiBadge, UiButton, UiCopyButton, UiDialog, UiEmptyState, UiFacts, UiIcon, UiLink, UiLinkAction, UiList, UiListRow, UiModal, UiSplitButton, UiText,
 } from '../ui';
 import { previewState, agentShares } from '../previews';
 import {
@@ -34,7 +34,7 @@ export default {
   name: 'WorkspaceTools',
 
   components: {
-    Box, Card, Row, Stack, UiBadge, UiButton, UiCopyButton, UiEmptyState, UiFacts, UiIcon, UiLink, UiLinkAction, UiList, UiListRow, UiModal, UiText,
+    Box, Card, Row, Stack, UiBadge, UiButton, UiCopyButton, UiDialog, UiEmptyState, UiFacts, UiIcon, UiLink, UiLinkAction, UiList, UiListRow, UiModal, UiSplitButton, UiText,
   },
 
   props: {
@@ -142,8 +142,11 @@ export default {
       /** Stacked Tools sheet (?open=tools, design.md §5.6, D14 (a)). */
       toolsSheetOpen: false,
       /** The live slot's record (dev-api's GET /live), for a checkout of this extension; null elsewhere. */
-      live:      null,
-      stopLive:  null,
+      live:            null,
+      stopLive:        null,
+      /** Admin stop-with-reason target for a running user tool (`T-9`, `design.md` §8.3). */
+      adminStopTarget: null,
+      adminStopping:   false,
     };
   },
 
@@ -170,17 +173,46 @@ export default {
       return `Ask ${ this.ownerFirstName } to make you a collaborator if you need to open them.`;
     },
 
+    userToolRows() {
+      return (this.tools || []).filter((t) => t && (t.userTool || isUserToolKind(t.kind)));
+    },
+
+    runningUserTools() {
+      return this.userToolRows.filter((t) => t.running);
+    },
+
+    visibleUserTools() {
+      if (this.isAdminOnly || this.role === 'collaborator' || this.role === 'viewer') {
+        return this.runningUserTools;
+      }
+
+      return this.userToolRows;
+    },
+
+    adminStopOwnerFirst() {
+      const name = String(this.adminStopTarget?.ownerName || this.ownerDisplayName || '').trim();
+
+      return name ? name.split(/\s+/)[0] : 'the owner';
+    },
+
     runningToolsCount() {
-      return (this.tools || []).filter((t) => t && t.state !== 'stopped').length;
+      return (this.tools || []).filter((t) => t && (t.running || (t.state && t.state !== 'stopped'))).length;
     },
 
     startingTools() {
-      return (this.tools || []).some((t) => t && t.state === 'starting');
+      return (this.tools || []).some((t) => t && ((t.running && !t.ready) || t.state === 'starting'));
     },
 
+    /**
+     * Designer Guardrail #1 (`D11`): Viewers on a shared workspace (when `!ownerRemoved`) can open
+     * the Tools link to see and click Open on running `u-*` user tools, while stock tools stay hidden.
+     */
     showToolsLink() {
-      if (this.isViewer) {
+      if (this.ownerRemoved) {
         return false;
+      }
+      if (this.role === 'viewer') {
+        return this.runningUserTools.length > 0;
       }
       if (this.isAdminOnly) {
         return this.runningToolsCount > 0;
@@ -470,6 +502,103 @@ export default {
       this.closeEntry();
     },
 
+    toolHref,
+    toolState,
+
+    memberToolOwner(ut) {
+      return String(ut?.ownerName || this.ownerDisplayName || 'Owner');
+    },
+
+    memberToolTitle(ut) {
+      const owner = this.memberToolOwner(ut);
+      const label = String(ut?.label || ut?.kind || 'Tool');
+
+      return `${ owner }'s ${ label }`;
+    },
+
+    ownerUserToolOptions(ut) {
+      if (ut?.running) {
+        return [
+          { id: 'open', label: 'Open' },
+          { id: 'renew', label: 'Add 90 minutes' },
+          { id: 'logs', label: 'Logs' },
+          { id: 'stop', label: 'Stop', divider: true },
+        ];
+      }
+
+      return [
+        { id: 'start', label: 'Start' },
+        { id: 'edit', label: 'Edit' },
+      ];
+    },
+
+    async onOwnerUserToolPick(ut, actionId) {
+      if (!ut) {
+        return;
+      }
+      if (actionId === 'open') {
+        const href = toolHref(ut);
+
+        if (href) {
+          window.open(href, '_blank', 'noopener');
+        }
+
+        return;
+      }
+      if (actionId === 'logs') {
+        window.open(toolLogsHref(this.workspace, ut.kind), '_blank', 'noopener');
+
+        return;
+      }
+      if (actionId === 'edit') {
+        const id = String(ut.hookId || String(ut.kind || '').replace(/^u-/, ''));
+
+        this.toolsSheetOpen = false;
+        this.$router?.push?.({
+          name:   HOOK_EDIT_ROUTE,
+          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER, id },
+        });
+
+        return;
+      }
+      if (actionId === 'start') {
+        await this.attach(ut.kind);
+
+        return;
+      }
+      if (actionId === 'renew') {
+        await this.extend(ut.kind);
+
+        return;
+      }
+      if (actionId === 'stop') {
+        await this.release(ut.kind);
+      }
+    },
+
+    openAdminStop(ut) {
+      this.adminStopTarget = ut;
+    },
+
+    async confirmAdminStop(reason) {
+      const target = this.adminStopTarget;
+      const clean = String(reason || '').trim();
+
+      if (!target || !clean || this.adminStopping) {
+        return;
+      }
+      this.adminStopping = true;
+      try {
+        await adminStopUserTool(this.workspace, target.kind, clean);
+        this.adminStopTarget = null;
+        await this.read();
+      } catch (e) {
+        this.$emit('error', e);
+      } finally {
+        this.adminStopping = false;
+      }
+    },
+
     /** The lease a tool is attached for, said in the Renew button rather than left to be guessed. */
     leaseMinutes() {
       return DEFAULT_LEASE_MINUTES;
@@ -497,7 +626,7 @@ export default {
         this.replace(tool);
         this.$emit('notice', kind === 'browser'
           ? 'The browser tool is attached: a window and a session of its own on the shared browser.'
-          : `The ${ TOOLS[kind].label.toLowerCase() } is starting, and is leased for ${ DEFAULT_LEASE_MINUTES } minutes.`);
+          : `The ${ (TOOLS[kind]?.label || kind).toLowerCase() } is starting, and is leased for ${ DEFAULT_LEASE_MINUTES } minutes.`);
         // It takes a moment to have a pod; read it back so the row stops saying "starting" by
         // itself rather than on the next visit.
         setTimeout(() => this.read().catch(() => {}), 4000);
@@ -514,7 +643,7 @@ export default {
       try {
         await stopTool(this.workspace, kind);
         this.replace({ kind, workspace: this.workspace, running: false });
-        this.$emit('notice', `The ${ TOOLS[kind].label.toLowerCase() } is released.`);
+        this.$emit('notice', `The ${ (TOOLS[kind]?.label || kind).toLowerCase() } is released.`);
       } catch (e) {
         this.$emit('error', e);
       } finally {
@@ -652,10 +781,40 @@ export default {
         </UiText>
       </Stack>
       <UiEmptyState
+        v-if="ownerRemoved || (role === 'viewer' && runningUserTools.length === 0)"
         title="Viewers can't open this workspace's tools"
         :description="viewerToolsDescription"
         data-testid="workspace-tools-viewer-empty"
       />
+      <UiList
+        v-else
+        boxed
+        label="Workspace tools"
+        data-testid="workspace-tools-viewer-user-tools"
+      >
+        <UiListRow
+          v-for="ut in runningUserTools"
+          :key="ut.kind"
+          :data-testid="`workspace-tools-user-row-${ ut.kind }`"
+        >
+          <template #title>
+            {{ memberToolTitle(ut) }}
+          </template>
+          <template #meta>
+            Running · {{ memberToolOwner(ut) }}'s tool
+          </template>
+          <template #actions>
+            <UiLink
+              v-if="toolHref(ut)"
+              :href="toolHref(ut)"
+              external
+              :data-testid="`workspace-tools-user-open-${ ut.kind }`"
+            >
+              Open
+            </UiLink>
+          </template>
+        </UiListRow>
+      </UiList>
     </Stack>
     <Stack
       v-else
@@ -665,7 +824,7 @@ export default {
         The tools for this workspace.
       </UiText>
       <UiList
-        v-if="rows && rows.length"
+        v-if="(rows && rows.length) || visibleUserTools.length"
         boxed
         label="Workspace tools"
       >
@@ -713,9 +872,71 @@ export default {
             </Row>
           </template>
         </UiListRow>
+
+        <UiListRow
+          v-for="ut in visibleUserTools"
+          :key="ut.kind"
+          :data-testid="`workspace-tools-user-row-${ ut.kind }`"
+        >
+          <template #title>
+            {{ isAdminOnly || ut.memberOpenOnly || role === 'collaborator' ? memberToolTitle(ut) : (ut.label || ut.kind) }}
+          </template>
+          <template #meta>
+            {{ isAdminOnly || ut.memberOpenOnly || role === 'collaborator'
+              ? `Running · ${ memberToolOwner(ut) }'s tool`
+              : (ut.running ? toolState(ut) : 'Your tool · not running') }}
+          </template>
+          <template #actions>
+            <UiButton
+              v-if="isAdminOnly"
+              variant="secondary"
+              size="small"
+              :disabled="busy === ut.kind || adminStopping"
+              :data-testid="`workspace-tools-admin-stop-${ ut.kind }`"
+              @click="openAdminStop(ut)"
+            >
+              Stop {{ memberToolTitle(ut) }}…
+            </UiButton>
+            <UiLink
+              v-else-if="ut.memberOpenOnly || role === 'collaborator'"
+              :href="toolHref(ut)"
+              external
+              :data-testid="`workspace-tools-user-open-${ ut.kind }`"
+            >
+              Open
+            </UiLink>
+            <UiSplitButton
+              v-else
+              variant="secondary"
+              small
+              fit
+              :options="ownerUserToolOptions(ut)"
+              :disabled="busy === ut.kind"
+              :label="ut.running ? 'Open' : 'Start'"
+              :testid="`workspace-tools-user-action-${ ut.kind }`"
+              @pick="(id) => onOwnerUserToolPick(ut, id)"
+            >
+              {{ ut.running ? 'Open' : 'Start' }}
+            </UiSplitButton>
+          </template>
+        </UiListRow>
       </UiList>
     </Stack>
   </UiModal>
+
+  <UiDialog
+    v-if="adminStopTarget"
+    :title="`Stop ${ memberToolTitle(adminStopTarget) }?`"
+    :message="`The one running for ${ workspace } stops now, and ${ adminStopOwnerFirst } can start it again. ${ adminStopOwnerFirst } sees that you stopped it, and why.`"
+    input
+    input-label="Why"
+    :placeholder="`${ adminStopOwnerFirst } sees this`"
+    confirm-label="Stop it"
+    danger
+    :busy="adminStopping"
+    @confirm="confirmAdminStop"
+    @cancel="adminStopTarget = null"
+  />
 
   <!--
     One thing, and what can be done to it. The actions are full buttons here rather than the

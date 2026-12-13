@@ -24,7 +24,7 @@ export interface HookRuntimeProbe {
 
 export interface HookRecord {
   id:                   string;
-  kind:                 'nav' | 'page' | 'module';
+  kind:                 'nav' | 'page' | 'module' | 'tool';
   title?:               string;
   path?:                string;
   version?:             number;
@@ -36,6 +36,12 @@ export interface HookRecord {
   originallyNew?:       boolean;
   savedBy?:             string;
   format?:              string;
+  toolName?:            string;
+  toolKind?:            string;
+  image?:               string;
+  port?:                number;
+  scheme?:              string;
+  what?:                string;
   adminDisabled?:       boolean;
   adminDisabledBy?:     string;
   adminDisabledReason?: string;

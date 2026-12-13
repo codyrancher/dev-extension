@@ -81,7 +81,7 @@ test('LH4.2: hooksMenuView H7 distinguishes admin vs standard user copy and acti
 
 // ── LH4.3: Settings → Hooks & Settings → People PersonSheet ────────────────────────────────────
 
-test('LH4.3: HooksSettingsSection implements design.md §8.1 with zero Phase 5 tool controls and zero Cancel button (N4)', () => {
+test('LH4.3: HooksSettingsSection implements design.md §8.1 with zero Cancel button (N4)', () => {
   const src = read('components/settings/HooksSettingsSection.vue');
   const settingsSrc = read('pages/Settings.vue');
 
@@ -109,11 +109,6 @@ test('LH4.3: HooksSettingsSection implements design.md §8.1 with zero Phase 5 t
   }
 
   for (const forbidden of [
-    'Tools of people',
-    'People can add tools',
-    'Who may add them',
-    'Images tools may use',
-    'CPUs per tool',
     'cancel-label',
     '<style',
   ]) {
@@ -154,8 +149,6 @@ test('LH4.3: PersonSheet implements design.md §8.2 Hooks disclosure, S-6 privac
     'hook.source',
     'hook.error',
     'hook.versions',
-    'Stop a running tool',
-    'Stop it in',
     'cancel-label',
     '<style',
   ]) {

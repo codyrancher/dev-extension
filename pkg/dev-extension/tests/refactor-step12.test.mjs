@@ -1183,6 +1183,8 @@ const WRITES = [
   // Live hooks phase 4: admin per-person hook disable/enable.
   ['POST /people/u-1/hooks/disable', true],
   ['POST /people/u-1/hooks/h-1/disable', true],
+  // Live hooks phase 5: admin stop of a person's running user tool.
+  ['POST /tools/w-1/u-demo/stop', true],
 ];
 
 test('the static list of the writes the holder makes, against every write route server.mjs serves', () => {

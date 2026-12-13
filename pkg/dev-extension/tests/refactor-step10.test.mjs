@@ -661,6 +661,8 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     // Step 17: the registrar's rows and the status tick's list say what each workspace is for.
     identityOf,
     identityRow,
+    USER_TOOL_OWNER_LABEL:     'dev.rancher.io/owner',
+    USER_TOOL_OWNER_UID_LABEL: 'dev.rancher.io/owner-uid',
   };
   const heads = [
     lineOf(server, 'const noInstallations = new Set();'),
