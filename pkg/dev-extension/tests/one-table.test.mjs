@@ -35,7 +35,7 @@ test('SortableTable is imported by DevTable alone, and ResourceTable only by the
 
 test('the pages that drew their own tables and fact lists use DevTable and Facts', () => {
   const tables = [
-    'pages/MyWork.vue', 'pages/Tools.vue', 'pages/Workspaces.vue', 'pages/AgentEdit.vue',
+    'pages/MyWork.vue', 'pages/Tools.vue', 'pages/WorkspacesPage.vue', 'pages/AgentEdit.vue',
     'components/automations/AutomationsTab.vue', 'components/automations/EventsTab.vue',
     'detail/appsplus.io.app.vue', 'detail/appsplus.io.appinstance.vue',
     // My Work's lists are UiList rows since the editable home, and none of them is a table either.

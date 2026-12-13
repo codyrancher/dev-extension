@@ -106,32 +106,6 @@ test('the Workspaces page keeps the viewer\'s own and unowned rows once finished
   }
 });
 
-test('the older Workspaces table (unrouted) lists and redirects to the viewer\'s own only', async() => {
-  const page = await pageComputed('pages/Workspaces.vue', ['ownRows() {']);
-
-  for (const [record, kept, why] of CASES) {
-    page.meNow.record = record;
-    assert.deepEqual(names(page.computed.ownRows.call({ rows: ROWS })), kept, why);
-  }
-  const source = read('pages/Workspaces.vue');
-
-  assert.match(source, /:rows="ownRows"/, 'the table draws the kept rows');
-  assert.match(source, /const going = asked \? null : \(this\.ownRows\.find\(\(row\) => row\.name === last\) \|\| this\.ownRows\[0\]\);/, 'and never lands on someone else\'s');
-});
-
-test('the sidebar\'s workspace rows keep the viewer\'s own and unowned rows once finished', async() => {
-  const page = await pageComputed('components/DevSidebar.vue', ['roleGroups() {']);
-
-  for (const [record, kept, why] of CASES) {
-    page.meNow.record = record;
-    const self = {
-      apps: [], workspaces: ROWS, search: '', hits: () => true, rolesIn: (rows) => [{ id: 'all', rows }],
-    };
-
-    assert.deepEqual(names(page.computed.roleGroups.call(self)[0].rows), kept, why);
-  }
-});
-
 test('the Tools page lists the tools of the viewer\'s own and unowned workspaces once finished; the in-use count stays the cluster\'s', async() => {
   const page = await pageComputed('pages/Tools.vue', ['tools() {', 'workspaceOwners() {'], [
     'const TOOL_ORDER = [\'storybook\'];',

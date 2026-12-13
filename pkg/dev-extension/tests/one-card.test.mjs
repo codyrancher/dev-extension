@@ -59,7 +59,7 @@ test('no page draws its own title and lede: the one h1 is PageHeader\'s', () => 
   for (const file of ALL) {
     assert.doesNotMatch(source(file), /class="subheader\b/, `${ file } writes a page's lede by hand`);
   }
-  for (const file of ['pages/MyWork.vue', 'pages/Workspaces.vue', 'pages/Settings.vue', 'pages/Tools.vue', 'pages/Agents.vue', 'pages/AgentEdit.vue', 'pages/Strata.vue']) {
+  for (const file of ['pages/MyWork.vue', 'pages/WorkspacesPage.vue', 'pages/Settings.vue', 'pages/Tools.vue', 'pages/Agents.vue', 'pages/AgentEdit.vue', 'pages/Strata.vue']) {
     assert.match(source(file), /import\s+(?:Page\s+from\s+'\.\.\/design\/Page\.vue'|\{[^}]*\bPage\b[^}]*\}\s+from\s+'\.\.\/ui')/, file);
     assert.match(template(file), /<Page\b/, file);
   }

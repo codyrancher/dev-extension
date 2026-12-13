@@ -394,12 +394,12 @@ test('GitHub\'s answer as a verdict: refused, no repo, a missing scope, fine-gra
   const one = 'scopes=repo,workflow,read:org,user:email,project';
 
   assert.ok(GITHUB_TOKEN_NEW_URL.endsWith(one) && SETUP_GITHUB_TOKEN_URL.endsWith(one), 'the links tick every scope');
-  for (const file of ['connections.mjs', 'github-token.mjs', 'setup-status.mjs', 'secrets.ts']) {
+  for (const file of ['connections.mjs', 'github-token.mjs', 'setup-status.mjs']) {
     assert.match(read(file), /from '\.\/github-scopes\.mjs'/, `${ file } reads the one list`);
     assert.doesNotMatch(read(file), /scopes=repo|'read:user'|read:project/, `${ file } spells no scope list of its own`);
   }
   assert.doesNotMatch(read('inbox-items.mjs'), /github-scope|Replace token/, 'no later ask to replace the token for a scope');
-  assert.doesNotMatch(read('connections.mjs') + read('secrets.ts') + read('secret-prompt.ts'), /read:project/);
+  assert.doesNotMatch(read('connections.mjs') + read('secret-prompt.ts'), /read:project/);
 });
 
 // Onboarding P3 replaced the GitHub step with the connect sheet: a save follows an accepted check, and nothing else.

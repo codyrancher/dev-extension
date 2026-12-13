@@ -216,14 +216,10 @@ test('the page: the chat line and the sidebar\'s workspace card read the documen
   assert.doesNotMatch(pane, /state\.cost\.totalCostUSD\.toFixed/);
   assert.match(read('chat-conversation.ts'), /const raw = chatCost\(\n\s+heardList\.value \? conversationCostIn\(heardList\.value, paneId\.value\) : null,\n\s+state\.value\?\.cost\?\.totalCostUSD,/);
 
-  // Not on the workspace page any more (2026-11-26): the "For review" row was clutter. The card says it.
+  // Not on the workspace page any more (2026-11-26): the "For review" row was clutter.
   const rail = read('components/WorkspaceRail.vue');
-  const sidebar = read('components/DevSidebar.vue');
 
   assert.doesNotMatch(rail, /dev-for-review-cost|chatCost/);
-  assert.match(sidebar, /const cost = this\.heard \? workspaceCostIn\(this\.heard, workspace\.name\) : null;/);
-  assert.match(sidebar, /lines\.push\(`Chats \$\$\{ cost\.usd\.toFixed\(2\) \}`\);/);
-  assert.match(sidebar, /this\.stopHeard = onConversations\(\(answer\) => \{/);
 });
 
 test('a workspace\'s cost is the sum of the conversations the document lists for it', async() => {

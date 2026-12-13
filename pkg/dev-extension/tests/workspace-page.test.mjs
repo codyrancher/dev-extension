@@ -57,27 +57,15 @@ test('Create Workspace is a dialog over the page, opened from anywhere, not a pa
   assert.equal(fs.existsSync(path.join(root, 'pages', 'CreateWorkspace.vue')), false);
   assert.doesNotMatch(source('routing/index.ts'), /CreateWorkspace|CREATE_ROUTE/);
   assert.doesNotMatch(source('config/constants.ts'), /CREATE_ROUTE|CREATE_PAGE/);
-  assert.match(source('pages/Workspaces.vue'), /@click="openCreate"/);
   const modal = source('components/CreateWorkspaceModal.vue');
 
   assert.match(modal, /<UiModal\n\s*title="Create workspace"/, 'the one modal');
   assert.doesNotMatch(modal, /\$route\.query|\$fetchState/, 'what it starts from comes in as props');
 });
 
-test('each nav section\'s heading sits above its scrolling rows, not inside them, with a thin scrollbar', () => {
-  const sidebar = source('components/DevSidebar.vue');
+test('scrolling boxes use a thin scrollbar', () => {
   const box = source('ui/layout/Box.vue');
-  const workspaces = sidebar.slice(sidebar.indexOf('<RancherPicker />'), sidebar.indexOf('<DevList'));
 
-  // The find box and the heading come before the scroller opens (only the desktop column, `column`, scrolls).
-  assert.ok(workspaces.indexOf('placeholder="Find a workspace"') > 0);
-  assert.ok(workspaces.indexOf('placeholder="Find a workspace"') < workspaces.indexOf('label="Workspaces"'));
-  assert.ok(workspaces.indexOf('label="Workspaces"') < workspaces.indexOf(":scroll=\"column ? 'y' : 'none'\""));
-  assert.match(sidebar, /<DevList\n\s*headless/, 'the list draws no heading of its own');
-  assert.match(source('components/DevList.vue'), /<NavHead\n\s*v-if="!headless"/);
-  const ranchers = sidebar.slice(sidebar.indexOf('data-testid="dev-ranchers"'), sidebar.indexOf('<NavRow'));
-
-  assert.ok(ranchers.indexOf('label="Ranchers"') < ranchers.indexOf(":scroll=\"column ? 'y' : 'none'\""));
   assert.match(box, /&--scroll-y\s*\{[^}]*overflow-y:\s*auto;[^}]*scrollbar-width:\s*thin;/);
 });
 

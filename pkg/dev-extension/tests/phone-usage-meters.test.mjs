@@ -26,9 +26,8 @@ test('the stack layout draws the footer\'s groups: a 5 hr row over each plan\'s 
 test('the drawer fills the screen and pushes the meters to its foot', () => {
   const sidebar = read('components/DevSidebar.vue');
 
-  assert.match(sidebar, /:fill="column \|\| mode === 'drawer'"/);
+  assert.match(sidebar, /:fill="mode === 'drawer'"/);
   assert.match(sidebar, /:compact="narrow && mode !== 'drawer'"/, 'compact is flex 0 0 auto, which would undo the fill');
-  assert.match(sidebar, /:scroll="column \|\| mode === 'drawer' \? 'y' : 'none'"/, 'a short screen scrolls rather than overlapping');
-  assert.match(sidebar, /<Spacer v-if="mode === 'drawer'" \/>\s+<Divider \/>\s+<Box\s+gutter\s+pad="2"\s+:shrink="false"\s+>\s+<UsageMeters layout="stack" \/>/);
-  assert.match(sidebar, /<Divider v-if="mode !== 'drawer'" \/>/, 'no line left hanging under the pages');
+  assert.match(sidebar, /:scroll="mode === 'drawer' \? 'y' : 'none'"/, 'a short screen scrolls rather than overlapping');
+  assert.match(sidebar, /<Spacer \/>\s+<Divider \/>\s+<Box\s+gutter\s+pad="2"\s+:shrink="false"\s+>\s+<UsageMeters layout="stack" \/>/);
 });

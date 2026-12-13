@@ -1175,7 +1175,6 @@ test('the Chrome rig\'s loader is the shell\'s own text, where shell 3.0.11 has 
   const manager = path.join(REPO, 'node_modules', '@rancher', 'shell', 'core', 'extension-manager-impl.js');
 
   assert.ok(fs.existsSync(path.join(here, 'livedev-p2-rig.mjs')));
-  assert.ok(fs.existsSync(path.join(REPO, 'scripts', 'livedev-p2-rig.sh')));
   if (!fs.existsSync(manager)) {
     t.skip('no node_modules here');
 

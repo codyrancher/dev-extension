@@ -736,8 +736,7 @@ test('the page stops through the aggregator, as the person, through Rancher\'s p
 
   assert.match(running, /if \(running \|\| reason\) \{\s+await setWorkspaceRunningVia\(name, running, \{ reason \}\);\s+\} else \{\s+const \{ stopWorkspace \} = await import\('\.\/ui-aggregator'\);\s+await stopWorkspace\(name, \(\) => setWorkspaceRunningVia\(name, false\)\);/);
   assert.match(running, /forgetPod\(workspaceNamespace\(name\)\);/);
-  // Every stop the page makes is that function: the list, the detail page's restart, the idle spin-down.
-  assert.match(read('pages/Workspaces.vue'), /setWorkspaceRunning\(workspace\.name, false\)/);
+  // Every stop the page makes is that function: the detail page's restart, the idle spin-down.
   assert.match(read('pages/WorkspaceDetail.vue'), /await setWorkspaceRunning\(this\.wsName, false\);/);
   // The idle stop was the third (workspace-status.ts, autoStopIdle) until step 11 moved it to dev-api,
   // which stops a workspace nobody is using with its own account, as it ends a tool's lease.

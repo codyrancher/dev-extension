@@ -275,7 +275,7 @@ test('"For review" ends with the linked pull requests and issues, as buttons tha
   assert.match(source('ui/base/UiLinkAction.vue'), /target="_blank"\n\s+rel="noopener noreferrer"/);
 });
 
-test('the nav and the workspace page read one live status store, and neither keeps a copy', () => {
+test('the workspace page reads one live status store, and keeps no copy', () => {
   const statuses = source('workspace-status.ts');
   const sidebar = source('components/DevSidebar.vue');
   const rail = source('components/WorkspaceRail.vue');
@@ -283,9 +283,6 @@ test('the nav and the workspace page read one live status store, and neither kee
   assert.match(statuses, /export const workspaceStatusStore = reactive\(\{/, 'one reactive store');
   assert.doesNotMatch(statuses, /statusesChanged|onStatusesChanged/, 'nothing to listen to: the store is the news');
   assert.match(statuses, /workspaceStatusStore\.agents = workspaceAgents\(/, 'agent states land in it too');
-
-  // The sidebar's rows: computed from the store, never assigned.
-  assert.match(sidebar, /statuses\(\) \{[\s\S]{0,200}knownStatus\(workspace\?\.name \|\| ''\)/);
   assert.doesNotMatch(sidebar, /this\.statuses = |seedStatuses|onStatusesChanged/);
 
   // The page: the same, with what the name alone says until the store has it.

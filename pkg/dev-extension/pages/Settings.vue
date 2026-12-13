@@ -8,11 +8,9 @@
 import AsyncButton from '@shell/components/AsyncButton';
 import {
   setSecretKeys,
-  listCloudCredentials, setCloudCredentialPropagate, OUR_VERSION, releasePin, pinnedInstalls, meNow, readMe,
+  listCloudCredentials, setCloudCredentialPropagate, OUR_VERSION, meNow, readMe,
 } from '../api';
 import { installState } from '../install-state';
-import { releasePinLine, releasePinStops } from '../release-pin.mjs';
-import { whoami as askWhoami } from '../ui-aggregator';
 import ConnectionsSection from '../components/connect/ConnectionsSection.vue';
 import ConnectionRow from '../components/connect/ConnectionRow.vue';
 import { watchSetupStatus, setupHealth } from '../setup-status';
@@ -24,7 +22,7 @@ import RemoveDevSection from '../components/setup/RemoveDevSection.vue';
 import DevVersionSection from '../components/version/DevVersionSection.vue';
 import PeopleSection from '../components/settings/PeopleSection.vue';
 import HooksSettingsSection from '../components/settings/HooksSettingsSection.vue';
-import { versionSheet, runnerOn } from '../release-updates';
+import { versionSheet } from '../release-updates';
 import { readPrefs, patchPrefs } from '../prefs';
 import { CLI_CHOICES } from '../agent-clis.mjs';
 import { readTeam, setTeam } from '../automations';
@@ -39,7 +37,7 @@ import { DEV_PRODUCT, BLANK_CLUSTER, SKILLS_ROUTE } from '../config/constants';
 import FileExplorer from '../components/FileExplorer';
 import {
   Page, Section, Stack, Row, Grid, Box, Divider,
-  UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCode, UiCheckbox, UiRadioGroup, UiModal, UiList,
+  UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCheckbox, UiRadioGroup, UiModal, UiList,
 } from '../ui';
 
 export default {
@@ -48,7 +46,7 @@ export default {
   components: {
     AsyncButton, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields, ConnectionsSection, ConnectionRow, SkillsRow, RemoveDevSection, DevVersionSection, PeopleSection, HooksSettingsSection,
     Page, Section, Stack, Row, Grid, Box, Divider,
-    UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCode, UiCheckbox, UiRadioGroup, UiModal, UiList,
+    UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCheckbox, UiRadioGroup, UiModal, UiList,
   },
 
   async fetch() {
@@ -99,21 +97,6 @@ export default {
       error:    '',
       /** Which Save the error is from (a section's id, `creds`, `team`), so it shows under that button; '' for none. */
       errorAt:  '',
-      /**
-       * Who the cluster says this person is, from ui-aggregator-api's whoami (step C1), or why it
-       * could not be read. Read once when the page opens, after it has drawn: nothing else on the
-       * page waits for it.
-       */
-      whoami:      null,
-      whoamiError: '',
-      /**
-       * The release pin as this page load read it (api.ts releasePin, one read a load), and the installers it kept from
-       * writing. Asked when the page opens; the install asked first, on load, so this is its answer, not a second read.
-       * Drawn only on the owner's cluster, where the release runner's pin is the owner's own vocabulary: everyone else
-       * reads Dev version's plain words (onboarding P5, U4).
-       */
-      pin:         null,
-      pinSkipped:  [],
       highlighted: '',
       highlightTimer: null,
     };
@@ -158,38 +141,6 @@ export default {
       return `${ this.adminOrgsSaved.length } organization${ this.adminOrgsSaved.length === 1 ? '' : 's' }`;
     },
 
-    /** What the pin means for this tab, in a sentence (release-pin.mjs). */
-    pinLine() {
-      return releasePinLine(this.pin, OUR_VERSION);
-    },
-
-    /** Whether the pin names another release, so this tab's installers wrote nothing. */
-    pinStops() {
-      return releasePinStops(this.pin, OUR_VERSION);
-    },
-
-    /** The owner's cluster, with the release runner on: the pin's line is theirs to read in About. */
-    ownerCluster: () => runnerOn(),
-
-    /** `loading`, `ok` or `error`: what the About card's whoami line is showing, for a check to read. */
-    whoamiState() {
-      if (this.whoami) {
-        return 'ok';
-      }
-
-      return this.whoamiError ? 'error' : 'loading';
-    },
-
-    whoamiText() {
-      if (this.whoami) {
-        const groups = this.whoami.groups.length ? ` (${ this.whoami.groups.join(', ') })` : '';
-
-        return `The cluster knows you as ${ this.whoami.username }${ groups }.`;
-      }
-
-      return this.whoamiError ? `ui-aggregator-api could not say who you are: ${ this.whoamiError }` : 'Asking the cluster who you are...';
-    },
-
     /** The CLIs to choose between; a module constant is not visible to the template. */
     CLI_CHOICES: () => CLI_CHOICES,
 
@@ -230,8 +181,6 @@ export default {
   },
 
   mounted() {
-    this.readWhoami();
-    this.readPin();
     this.stopAgentHealth = watchSetupStatus((status) => {
       this.agentHealth = setupHealth();
       this.agentOwn = status.agentOwn;
@@ -245,23 +194,6 @@ export default {
         await askAgentSignin();
       } else if (id === 'open') {
         openAgentPanel();
-      }
-    },
-
-    /** The release pin this load read; it never fails, an unreadable pin is a state of its own. */
-    async readPin() {
-      this.pin = await releasePin();
-      this.pinSkipped = pinnedInstalls();
-    },
-
-    /** Ask ui-aggregator-api who the cluster says this is; a failure is said, never thrown. */
-    async readWhoami() {
-      try {
-        this.whoami = await askWhoami();
-        this.whoamiError = '';
-      } catch (e) {
-        this.whoami = null;
-        this.whoamiError = e.message || String(e);
       }
     },
 
@@ -856,12 +788,6 @@ export default {
         @go="showFiles = true"
       />
 
-      <!--
-        Who the cluster says you are: ui-aggregator-api's whoami (step C1), read through Rancher's proxy and the
-        apiserver's aggregation layer, so it names the identity the aggregator acts as when it makes changes for you.
-        Something to check, not to set. Dev's own version, and anything about updating it, is Dev version below; the
-        owner's cluster also keeps the release pin's line here, as the release runner says it.
-      -->
       <Section
         id="about"
         boxed
@@ -871,45 +797,6 @@ export default {
         data-testid="settings-about"
       >
         <Stack gap="4">
-          <template v-if="false">
-            <!-- The owner's cluster only: the release runner's pin, in the Live section's own words. -->
-            <template v-if="ownerCluster">
-              <UiText
-                as="p"
-                size="sm"
-                tone="muted"
-                data-testid="settings-pin"
-                :data-state="pin ? pin.state : 'loading'"
-                :data-pin="pin ? pin.pin : ''"
-              >
-                {{ pinLine }}
-              </UiText>
-              <!-- While the pin keeps this tab from installing, what it held back: the inbox says so, this names them. -->
-              <Stack
-                v-if="pinStops && pinSkipped.length"
-                gap="1"
-              >
-                <Row
-                  v-for="what in pinSkipped"
-                  :key="what"
-                  gap="2"
-                >
-                  <UiCode>{{ what }}</UiCode>
-                </Row>
-              </Stack>
-            </template>
-            <UiText
-              as="p"
-              size="sm"
-              tone="muted"
-              data-testid="settings-whoami"
-              :data-state="whoamiState"
-              :data-username="whoami ? whoami.username : ''"
-            >
-              {{ whoamiText }}
-            </UiText>
-          </template>
-
           <!-- P5: Dev's version and its updates, for everyone; only administrators get its actions. -->
           <DevVersionSection />
 

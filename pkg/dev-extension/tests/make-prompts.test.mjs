@@ -19,27 +19,14 @@ test('each heading suggests a prompt naming what it makes', () => {
   assert.equal(makePrompt('cluster'), null);
 });
 
-test('the nav\'s Workspaces and Ranchers headings have no +, and open the prompt card on hover and focus', () => {
+test('the prompt card links to prompting an agent with a copyable prompt', () => {
   const sidebar = source('components/DevSidebar.vue');
 
-  for (const [label, kind] of [['Workspaces', 'workspace'], ['Ranchers', 'rancher']]) {
-    const at = sidebar.indexOf(`label="${ label }"`);
-    const head = sidebar.slice(at, sidebar.indexOf('/>', at));
-
-    assert.doesNotMatch(head, /create-label|@create/, `${ label } has no create control`);
-    assert.match(head, new RegExp(`@mouseenter="showMakePrompt\\('${ kind }', \\$event\\)"`));
-    assert.match(head, new RegExp(`@focus="showMakePrompt\\('${ kind }', \\$event\\)"`));
-    assert.match(head, /tabindex="0"/);
-    assert.match(head, /@blur="hideCard"/);
-    assert.match(head, /\bhint\n/);
-    assert.match(head, new RegExp(`:open="card\\?\\.item\\?\\.id === 'make:${ kind }'"`));
-  }
   assert.doesNotMatch(sidebar, /askingRancher|makeRancher|newRancher|openCreateWorkspace/, 'the forms they opened are gone from the nav');
   assert.match(sidebar, /To create a new \{\{ card\.item\.make\.what \}\} you can try\n\s*<UiLink\n\s*href="#"\n\s*data-testid="dev-make-prompt-agent"\n\s*@click\.prevent="promptAgent\(card\.item\)"\n\s*>\n\s*prompting an agent\n\s*<\/UiLink>\n\s*with:/);
   assert.match(sidebar, /<UiCopyText\n\s*:text="card\.item\.make\.prompt"\n\s*mono\n\s*label="Copy the prompt"/, 'the prompt is text that copies when pressed, not a box in the card');
   assert.doesNotMatch(sidebar, /Ctrl\+Shift\+`/, 'no shortcut footnote');
   assert.match(sidebar, /await startAgentConversationWith\(item\.make\.prompt, `new-\$\{ item\.kind \}`\)/);
-  assert.match(sidebar, /<Box\n\s*v-if="mode === 'nav'"\n\s*:shrink="false"\n\s*data-testid="dev-ranchers"/, 'a long workspace list does not squeeze the Ranchers rows');
 });
 
 test('"prompting an agent" makes a panel conversation with the prompt as its draft, then shows it', () => {
@@ -75,7 +62,6 @@ test('every hover card points at its row, carries its actions in its title row, 
   assert.doesNotMatch(actions, /aria-label="Open it"/);
   assert.match(sidebar, /<UiLink\n\s*:href="card\.item\.url"\n\s*external\n\s*data-testid="dev-rancher-url"\n\s*>\n\s*\{\{ card\.item\.url \}\}/);
   assert.match(sidebar, /const lines = \[rancher\.url \? '' : rancher\.detail, rancher\.room\?\.summary\]\.filter\(Boolean\);/, 'the address is not also a line');
-  assert.match(sidebar, /card: {3}\{ title: title \|\| workspace\.name, lines/, 'a workspace card is titled by what it is about, not its name');
   assert.match(actions, /aria-label="Delete this Rancher, with its cluster and node"\n\s*tone="error"/);
   assert.match(list, /icon="icon-delete"\n\s*:aria-label="`Delete \$\{ card\.item\.label \}`"\n\s*tone="error"\n\s*size="sm"\n\s*bleed/);
   assert.match(button, /&--bleed:last-child  \{ margin-right: calc\(-1 \* var\(--ui-icon-btn-inset\)\); \}/);

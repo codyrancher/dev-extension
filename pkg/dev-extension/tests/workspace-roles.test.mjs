@@ -21,13 +21,6 @@ test('a label names the role; without one the name says it', () => {
   assert.equal(roleOf({ name: 'lte-pr-9', role: 'nonsense' }), 'reviewer', 'a label nothing answers to falls back to the name');
 });
 
-test('the nav and the Create page share the rule', () => {
-  const sidebar = source('components/DevSidebar.vue');
-
-  assert.match(sidebar, /import \{ ROLES, roleOf \} from '\.\.\/workspace-roles\.mjs';/);
-  assert.doesNotMatch(sidebar, /^const ROLES = \[|^function roleOf\(/m, 'no second copy');
-});
-
 test('Create Workspace has a Role, defaulting to the name\'s, and makes the workspace with it', () => {
   const page = source('components/CreateWorkspaceModal.vue');
 

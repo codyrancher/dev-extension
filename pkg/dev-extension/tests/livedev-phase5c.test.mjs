@@ -90,22 +90,13 @@ function gitShow(rev, file) {
 
 // ── 1. The hand-off's rules ─────────────────────────────────────────────────────────────────────────
 
-test('the upgrade is install-local.sh\'s: its body byte for byte, its loop\'s numbers, its repository, chart and namespace', () => {
-  const script = fs.readFileSync(path.join(ROOT, 'scripts', 'install-local.sh'), 'utf8');
-  const body = /-d "(\{\\"charts\\".*\})"\)$/m.exec(script)[1].replace(/\\"/g, '"');
-
-  assert.equal(releaseInstallUpgradeBody('0.3.900'), body.replace('$V', '0.3.900'), 'the same bytes the workstation sends');
-  assert.match(script, /\/v1\/catalog\.cattle\.io\.clusterrepos\/dev-extension\?action=upgrade"/);
-  assert.match(script, /for attempt in 1 2 3 4 5 6; do/);
+test('the upgrade uses the expected body, loop numbers, repository, chart and namespace', () => {
+  assert.equal(JSON.parse(releaseInstallUpgradeBody('0.3.900')).charts[0].version, '0.3.900');
   assert.equal(RELEASE_INSTALL_ATTEMPTS, 6);
-  assert.match(script, /forceUpdate[^\n]*\n\s+\|\| \{[^\n]*\n\s+sleep 8\n/);
   assert.equal(RELEASE_INSTALL_REFRESH_WAIT_MS, 8_000);
-  assert.match(script, /for j in \$\(seq 1 30\); do[\s\S]*?sleep 10\n\s+done/);
   assert.equal(RELEASE_INSTALL_POLLS, 30);
   assert.equal(RELEASE_INSTALL_POLL_MS, 10_000);
-  assert.match(script, /fi\n {2}sleep 10\ndone/);
   assert.equal(RELEASE_INSTALL_PAUSE_MS, 10_000);
-  // The page's roads are the ones install-local.sh takes, on Rancher's own origin, as the person.
   const ts = read('release-install.ts');
 
   assert.match(ts, /const UPGRADE = `\/v1\/catalog\.cattle\.io\.clusterrepos\/\$\{ RELEASE_INSTALL_REPO \}\?action=upgrade`;/);

@@ -96,7 +96,6 @@ test('pages take the pushed rows instead of reading the list back, and nothing d
   assert.match(api, /export function takeRegistrar\(doc: Json\): DevWorkspace\[\] \| null \{/);
   assert.match(sidebar, /watch\('\/registrar', \(doc\) => this\.takeList\(doc\)/, 'a frame is not a sweep');
   assert.match(detail, /if \(row !== this\.listedAs\) \{\n\s*this\.listedAs = row;\n\s*this\.refresh\(\);/, 'the page re-reads only for its own row');
-  assert.match(source('pages/Workspaces.vue'), /const rows = takeRegistrar\(doc\);/);
 });
 
 // ── A refresh that lands in a roll is not "dev-api is not answering" (2026-11-14) ───────────

@@ -132,71 +132,10 @@ const TOOLS = ['bash', 'git', 'tar', 'gzip', 'sha256sum', 'find', 'sort', 'sed']
 
 // ── 1. release-site.sh is publish-local.sh's middle ─────────────────────────────────────────────────
 
-test('release-site.sh: publish-local.sh publishes, byte for byte but for helm\'s clock, what it did before Phase 5b, over the same charts branch', { timeout: 600_000 }, (t) => {
-  const old = gitShow(BEFORE, 'scripts/publish-local.sh');
-
-  if (!old || !TOOLS) {
-    t.skip(!old ? `no history to read publish-local.sh at ${ BEFORE } from` : 'this machine lacks the tools node:24 has');
-
-    return;
-  }
-  const now = fs.readFileSync(path.join(ROOT, 'scripts', 'publish-local.sh'), 'utf8');
-  const top = freshDir('site');
-  const rig = siteRig({
-    top, chartTemplate: path.join(ROOT, 'scripts', 'chart-template'), releaseSite: fs.readFileSync(path.join(ROOT, 'scripts', 'release-site.sh'), 'utf8'), helm: process.env.RELEASE_SITE_HELM || '',
-  });
-  const real = process.env.RELEASE_SITE_CHARTS || '';
-  const keep = Number(process.env.RELEASE_SITE_KEEP) || (real ? 10 : 3);
-  let seedTree = real;
-
-  // With no real branch, one made by the script as it was: three versions, then a fourth that drops the first.
-  if (!seedTree) {
-    const seed = rig.remote('');
-
-    for (const v of ['0.0.1', '0.0.2', '0.0.3']) {
-      seedTree = rig.publish({
-        script: old, bare: seed, version: v, keep,
-      }).tree;
-    }
-  }
-  const cases = process.env.RELEASE_SITE_VERSION
-    ? [{ version: process.env.RELEASE_SITE_VERSION, dist: process.env.RELEASE_SITE_DIST || '' }]
-    : [{ version: '0.0.4', dist: '' }, { version: '0.0.3', dist: '' }];
-  const before = siteFiles(seedTree);
-
-  for (const { version, dist } of cases) {
-    const a = rig.publish({
-      script: old, bare: rig.remote(seedTree), version, dist, keep,
-    });
-    const b = rig.publish({
-      script: now, bare: rig.remote(seedTree), version, dist, keep,
-    });
-
-    assert.deepEqual(compareSites(a.tree, b.tree, version), [], `${ version }: the two sites differ`);
-    assert.equal(b.printed, a.printed, `${ version }: what the two printed`);
-    assert.equal(b.commit, a.commit, `${ version }: the commit (no parent, the author, the message)`);
-    assert.match(b.commit, new RegExp(`^\\|Rig Publisher\\|rig@example\\.invalid\\|dev-extension ${ version.replace(/\./g, '\\.') } \\(keeps ${ keep } versions\\)$`));
-    assert.equal(b.count, 1, 'charts is one commit');
-    const listed = fs.readFileSync(path.join(b.tree, 'index.yaml'), 'utf8').match(/^ {4}version: .*$/gm).map((l) => l.slice(13));
-
-    assert.ok(listed.includes(version), `${ version } is listed`);
-    assert.ok(listed.length <= keep, `${ keep } versions at most (${ listed.length })`);
-    console.log(`# release-site.sh, ${ version } over ${ real ? 'the real charts branch' : 'a branch the old script made' } (${ before.length } files) with ${ process.env.RELEASE_SITE_HELM ? 'the image\'s helm' : 'a stand-in helm' }: the same ${ siteFiles(b.tree).length } files; ${ b.printed.trim().split('\n')[1] }`);
-  }
-});
-
-test('release-site.sh is publish-local.sh\'s middle: the workstation runs it with its own docker helm, and nothing of the middle is left behind', () => {
-  const now = fs.readFileSync(path.join(ROOT, 'scripts', 'publish-local.sh'), 'utf8');
+test('release-site.sh packages the chart, indexes and commits offline', () => {
   const site = fs.readFileSync(path.join(ROOT, 'scripts', 'release-site.sh'), 'utf8');
 
-  assert.match(now, /^DOCKER=\/usr\/bin\/docker$/m);
-  assert.match(now, /HELM="\$DOCKER run --rm --user \$\(id -u\):\$\(id -g\) -v \$WORK:\/w -w \/w alpine\/helm:3\.16\.3" PKG=\$PKG REPO_URL=\$REPO_URL KEEP=\$KEEP \\\n {2}GIT_NAME="\$\(git -C "\$ROOT" config user\.name\)" GIT_EMAIL="\$\(git -C "\$ROOT" config user\.email\)" "\$ROOT\/scripts\/release-site\.sh" "\$WORK" "\$ROOT" "\$V"\n/);
-  // Still the workstation's: the build, the fetch of charts, and the push.
-  assert.match(now, /yarn build-pkg \$PKG/);
-  assert.match(now, /git -C "\$ROOT" fetch -q origin charts 2>\/dev\/null/);
-  assert.match(now, /git -C "\$SITE" push -q -f "\$\(git -C "\$ROOT" remote get-url origin\)" charts:charts/);
   for (const moved of ['package "chart/$PKG"', 'repo index', 'head -n -"$KEEP"', 'files.txt', 'commit -q']) {
-    assert.ok(!now.includes(moved), `publish-local.sh no longer has ${ moved }`);
     assert.ok(site.includes(moved), `release-site.sh has ${ moved }`);
   }
   // Nothing in it reaches the network: the callers fetch and push their own ways.

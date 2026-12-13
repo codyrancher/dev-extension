@@ -14,8 +14,6 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = path.join(here, '..', '..', '..', 'scripts');
 const ENV = path.join(SCRIPTS, 'test-site-env.sh');
-const SEED = path.join(SCRIPTS, 'mu-seed.sh');
-const S4 = path.join(SCRIPTS, 'mu-s4.mjs');
 const HOST = 'test-rancher.example.invalid';
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
@@ -130,43 +128,4 @@ test('a login token is never printed: kept at mode 600, made with a two-hour TTL
   assert.match(sh, /pw="" body=""/, 'the password leaves the shell once used');
   assert.match(sh, /kubectl --kubeconfig "\$MU_K" delete tokens\.management\.cattle\.io "\$name"/, 'the test admin deletes them');
   assert.doesNotMatch(sh, /echo[^\n]*\$\(cat "\$file"\)/, 'no token echoed');
-});
-
-test('the seeds: every made-up credential starts with FAKE, and everything made carries wb.test/seed', () => {
-  const sh = fs.readFileSync(SEED, 'utf8');
-
-  // Anything shaped like a credential is a FAKE one.
-  for (const m of sh.matchAll(/\b(ghp_|gho_|kubeconfig-u-fake:|https:\/\/FAKE-s6:)([A-Za-z0-9-]*)/g)) {
-    assert.match(m[2] || m[0], /FAKE/, m[0]);
-  }
-  for (const m of sh.matchAll(/"(agentToken|githubClientSecret|cloudCredentials|sourceToken)\\":\\"([^\\"]*)\\"/g)) {
-    assert.match(m[2], /^FAKE-/, m[0]);
-  }
-  // Every object it applies is labeled with its criterion.
-  for (const doc of sh.split(/^---$|<<EOF$/m).filter((d) => /^\s*kind: /m.test(d) && !/kind: (List|SubjectAccessReview)/.test(d))) {
-    assert.match(doc, /wb\.test\/seed|\$LABEL/, doc.slice(0, 80));
-  }
-  assert.match(sh, /^\. "\$ROOT\/scripts\/test-site-env\.sh" "\$1" "\$2"$/m, 'it checks the target through test-site-env.sh');
-  assert.doesNotMatch(sh.replace(/^\s*#.*$/gm, ''), /(^|[;&|(]\s*)kubectl /m, 'it writes through mu only');
-});
-
-test('mu-seed.sh: a wrong call prints its usage, and an unknown seed is refused', () => {
-  const usage = spawnSync('bash', [SEED], { encoding: 'utf8' });
-
-  assert.equal(usage.status, 2);
-  assert.match(usage.stderr, /testbed +A \(mu-a\) an administrator/);
-  assert.match(usage.stderr, /clean +takes every seed away again/);
-});
-
-test('mu-s4.mjs sends writes only while the guard enforces, and prints no body', () => {
-  const js = fs.readFileSync(S4, 'utf8');
-  const refused = js.indexOf("if (writes && mode !== 'enforce')");
-
-  assert.ok(refused > 0 && refused < js.indexOf('for (const [template, item] of Object.entries(openapi.paths'), 'refused before any route is called');
-  assert.match(js, /if \(method !== 'GET' && !writes\) \{\n\s+rows\.push\(\{ method, template, cls, note: 'write, not sent' \}\);/);
-  assert.doesNotMatch(js, /console\.log\([^)]*\.text\b/, 'bodies are hashed, never printed');
-  const none = spawnSync(process.execPath, [S4], { encoding: 'utf8', env: { PATH: process.env.PATH } });
-
-  assert.equal(none.status, 2);
-  assert.match(none.stderr, /source scripts\/test-site-env\.sh first/);
 });

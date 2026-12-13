@@ -535,7 +535,7 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /registrar', now: 'p', where: 'the sidebar, Workspaces and a workspace; every page: the event socket; My Work, Next up and a workspace\'s PR tabs', decision: 'own',
-    from: ['api.ts:readRegistrarDoc', 'components/DevSidebar.vue:mounted (hub)', 'events.ts:AGGREGATED_READS (hub)', 'home/home-data.ts:workspacesSource (hub)', 'pages/WorkspaceDetail.vue:mounted (hub)', 'pages/Workspaces.vue:mounted (hub)', 'pages/WorkspacesPage.vue:mounted (hub)'],
+    from: ['api.ts:readRegistrarDoc', 'components/DevSidebar.vue:mounted (hub)', 'events.ts:AGGREGATED_READS (hub)', 'home/home-data.ts:workspacesSource (hub)', 'pages/WorkspaceDetail.vue:mounted (hub)', 'pages/WorkspacesPage.vue:mounted (hub)'],
   },
   {
     call: 'GET /releases', now: 'p', where: 'Releases', decision: 'own',
@@ -995,7 +995,6 @@ export const MU_P3_HELD_AT_REQUEST = [
   'pages/Releases.vue',
   'pages/Tools.vue',
   'pages/WorkspaceDetail.vue',
-  'pages/Workspaces.vue',
   'pages/WorkspacesPage.vue',
   'rancher-master.ts',
   'strata/api.ts',

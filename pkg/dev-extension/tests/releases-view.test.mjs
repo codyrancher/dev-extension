@@ -14,7 +14,6 @@ import {
   releasesChips, releasesHeaderLine, releasesInMonth, releasesLede, releasesListRows, releasesMilestonePill, releasesMonth,
   releasesBadge, releasesNext30, releasesPanel, releasesProblems, releasesStepsDone, releasesTimeline, releasesWindow,
 } from '../releases-view.mjs';
-import { releasesSeedFrom } from '../../../scripts/releases-seed.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const answer = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'releases', 'answer.json'), 'utf8'));
@@ -327,32 +326,4 @@ test('each source that could not be read is one banner, in one sentence', () => 
   // The checks banner says what a pull request shows when its read failed: the last finished run kept, else Unknown.
   assert.deepEqual(releasesProblems({ testErrors: ['GitHub answered 502.'] }).map((p) => `${ p.key }: ${ p.text }`),
     ['tests: Some pull requests\' checks could not be read (GitHub answered 502). Each shows its last finished run read before, or Unknown when there is none.']);
-});
-
-test('the seed keeps only what the page shows from the console\'s releases.json, its notes included', () => {
-  const seed = releasesSeedFrom({
-    generatedAt: '2026-11-30T16:29:54Z',
-    releases:    [
-      {
-        version: 'v2.15.3', label: 'Prime and Community', month: 'October 2026', notes: [' A note. ', '', 7, 'Another.'], rancherBranch: true,
-        dates:    { codeFreeze: '2026-10-16', tentativeRelease: '2026-10-28', 'bad key': '2026-10-01', bugComplete: 'TBD' },
-        versions: [{ version: 'v2.15.3', category: 'Prime and Community', rancherTag: { exists: true } }, { version: 'not a version', category: 'x' }],
-      },
-      { version: 'v2.16.x', label: 'a line', dates: {}, versions: [], notes: 'not a list' },
-      { version: 'next', dates: {} },
-    ],
-  });
-
-  assert.deepEqual(seed, {
-    at:       '2026-11-30T16:29:54Z',
-    source:   'release console',
-    releases: [
-      {
-        version: 'v2.15.3', label: 'Prime and Community', month: 'October 2026', dates: { codeFreeze: '2026-10-16', tentativeRelease: '2026-10-28' }, versions: [{ version: 'v2.15.3', category: 'Prime and Community' }], notes: ['A note.', 'Another.'],
-      },
-      {
-        version: 'v2.16.x', label: 'a line', month: '', dates: {}, versions: [], notes: [],
-      },
-    ],
-  });
 });

@@ -817,7 +817,7 @@ test('the page installs in order: its source (rolled only on a write that landed
 
 // ── The page ──────────────────────────────────────────────────────────────────────────────────
 
-test('the page asks whoami through Rancher\'s proxy to the apiserver, not dev-api\'s service proxy, and Settings shows it behind a testid', () => {
+test('the page asks whoami through Rancher\'s proxy to the apiserver, not dev-api\'s service proxy', () => {
   const client = read('ui-aggregator.ts');
 
   assert.match(client, /devFetch\(`\$\{ clusterBase\('local'\) \}\$\{ WHOAMI_PATH \}`/);
@@ -825,12 +825,7 @@ test('the page asks whoami through Rancher\'s proxy to the apiserver, not dev-ap
   assert.doesNotMatch(client, /services\/http:dev-api/);
   const settings = read('pages/Settings.vue');
 
-  assert.match(settings, /data-testid="settings-whoami"\s+:data-state="whoamiState"\s+:data-username="whoami \? whoami\.username : ''"/);
   assert.match(settings, /data-testid="settings-about"/);
-  assert.match(settings, /import \{ whoami as askWhoami \} from '\.\.\/ui-aggregator';/);
-  // A failure is said on the line, never thrown into the page.
-  assert.match(settings, /async readWhoami\(\) \{\s+try \{[\s\S]*?\} catch \(e\) \{\s+this\.whoami = null;\s+this\.whoamiError = e\.message \|\| String\(e\);/);
-  // No other call moved in C1: the group's names are the install's and the client's, and only Settings uses the client.
   const pageFiles = [
     ...fs.readdirSync(path.join(here, '..')).filter((f) => /\.ts$/.test(f) && !f.endsWith('.generated.ts')),
     ...['pages', 'components'].flatMap((dir) => fs.readdirSync(path.join(here, '..', dir), { recursive: true }).filter((f) => /\.(vue|ts)$/.test(f)).map((f) => `${ dir }/${ f }`)),
@@ -846,7 +841,7 @@ test('the page asks whoami through Rancher\'s proxy to the apiserver, not dev-ap
   // link); the setup card names it through install-objects.mjs, generated from the aggregator's own objects. And the one
   // that asks the cluster which of its two groups it uses (install-names.ts).
   assert.deepEqual(naming.sort(), ['api.ts', 'apps.ts', 'install-names.ts', 'install-readiness.ts', 'install-remove.ts', 'install-setup.ts', 'install-state.ts', 'ranchers.ts', 'ui-aggregator.ts']);
-  assert.deepEqual(calling, ['pages/Settings.vue']);
+  assert.deepEqual(calling, []);
 });
 
 // ── The boundary, and the sizes ───────────────────────────────────────────────────────────────
