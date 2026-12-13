@@ -335,7 +335,7 @@ test('P5.9 G4 / N4: DevDialog has zero Cancel button, wraps inputLabel in UiFiel
 });
 
 test('P5.9 G5: Page and Section support phoneActions="foot" with @media (max-width: 760px) rules inside primitives', () => {
-  for (const [file, cls] of [['ui/layout/Page.vue', 'ui-page__foot-actions'], ['design/Section.vue', 'dev-section__foot-actions']]) {
+  for (const [file, cls] of [['ui/layout/Page.vue', 'ui-page__foot-actions'], ['ui/layout/Section.vue', 'dev-section__foot-actions']]) {
     const src = read(file);
 
     assert.match(src, /phoneActions:\s*\{[\s\S]*?\['head', 'foot'\]/, `${ file } defines phoneActions prop`);

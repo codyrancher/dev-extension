@@ -21,7 +21,7 @@
 // badge, whether it is still to go ("draft · to go", "finding · good"). A card whose drafted reply
 // answers a comment that is no longer on the pull request (`gone`) can only be discarded.
 import {
-  computed, nextTick, onBeforeUnmount, reactive, ref
+  computed, nextTick, reactive, ref
 } from 'vue';
 import {
   Box, Card, Divider, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiIcon, UiIconButton, UiLink, UiMenu, UiRichText, UiText, UiTextarea
@@ -41,7 +41,7 @@ import {
 } from '../../reviews';
 import { commentStyleProblems } from '../../comment-style.mjs';
 import { requireSetup } from '../../setup-status';
-import { isNarrow, onNarrowChange } from '../../design/narrow';
+import { useNarrow } from '../../design/narrow';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -123,12 +123,7 @@ const { asking, ask } = useAsk();
 const root = ref<Json>(null);
 
 /** A phone: Mark good the card's width at 44, the rest of a draft's actions sharing a 44 row. */
-const narrow = ref(isNarrow());
-const stopNarrow = onNarrowChange((now) => {
-  narrow.value = now;
-});
-
-onBeforeUnmount(stopNarrow);
+const narrow = useNarrow();
 
 const c = computed(() => props.thread || {});
 

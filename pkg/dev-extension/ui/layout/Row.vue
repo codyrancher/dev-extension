@@ -8,7 +8,7 @@
 // `spread` is worth naming rather than leaving to `justify-content`, because what people
 // actually want is almost always one of two things: everything at the start, or the two ends
 // apart. `justify` covers both; one thing pushed to the end is `margin-left: auto` on it.
-import { SPACE, spaceVar } from './tokens';
+import { SPACE, spaceVar } from '../tokens';
 
 export default {
   name: 'Row',

@@ -17,9 +17,8 @@ import { watch } from '../events';
 import { meNow, readMe, devFetch, DEV_API } from '../api';
 import { meRecordAgentOwn } from '../me-record.mjs';
 import {
-  Box, Row, Stack, UiIcon, UiProgressBar, UiText
+  Box, CliMark, Row, Stack, UiIcon, UiProgressBar, UiText
 } from '../ui';
-import CliMark from './CliMark.vue';
 import { cliMark } from '../agent-clis.mjs';
 
 /** A value kept in this browser, or null where storage is off or holds nothing usable. */

@@ -119,11 +119,11 @@ test('N-5: stock bar, menu, and kept ids match spec.md §5.2 in exact order', ()
   assert.deepEqual([...STOCK_BAR_IDS], [
     'my-work',
     'workspaces',
-    'tools',
+    'conversations',
     'automations',
+    'tools',
     'notes',
     'releases',
-    'conversations',
     'settings',
   ]);
   assert.deepEqual([...STOCK_MENU_IDS], [

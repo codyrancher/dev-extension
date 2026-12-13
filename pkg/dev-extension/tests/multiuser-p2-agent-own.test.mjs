@@ -276,7 +276,7 @@ test('Settings\' Agent CLI, the footer\'s plan bars and the Automations line fol
 
   assert.match(meters, /return meRecordAgentOwn\(meNow\.record, meNow\.known\) === true;/);
   assert.match(meters, /const plans = this\.agentOwn \? \[plan\('claude'/, 'the node\'s bars stay');
-  const agents = read('pages/Agents.vue');
+  const agents = read('pages/Automations.vue');
 
   assert.match(agents, /return whose\.state === 'other' \? meRecordPanelCopy\(whose\) : null;/, 'B3\'s line, with the same words, only for someone else\'s agent');
   assert.match(agents, /data-testid="agents-new"/, 'New automation stays');

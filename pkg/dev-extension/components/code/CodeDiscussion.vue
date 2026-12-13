@@ -60,7 +60,7 @@ import { paneCommand, listConversations, onConversations } from '../../conversat
 import { onReadMarks, markConversationRead } from '../../conversation-reads';
 import { conversationUnread, conversationReadAt, DISCUSSION_LOOKBACK_MS } from '../../conversation-unread.mjs';
 import { startDiscussion } from '../../reviews';
-import { isNarrow, onNarrowChange } from '../../design/narrow';
+import { useNarrow } from '../../design/narrow';
 import type { ConversationOrigin } from '../../agent';
 import { requireSetup } from '../../setup-status';
 import { keepAnchor } from '../../discussion-anchor';
@@ -111,10 +111,16 @@ const starting = ref(false);
 const error = ref('');
 const draft = ref('');
 /** Phone-width, where the discussion is the conversation dialog over the page rather than a box. */
-const narrow = ref(isNarrow());
+const narrow = useNarrow();
 /** On a phone, whether its dialog is up; with it down the discussion draws nothing, and its Discuss shows it. */
 const sheet = ref(false);
-let stopNarrow: () => void = () => {};
+
+watch(narrow, (now) => {
+  // Wide again: the box takes the dialog's place, and the discussion stays open.
+  if (!now) {
+    sheet.value = false;
+  }
+});
 
 /** The desktop box's header, where its pane's Terminal/Chat switch goes (conversation-head.ts); the dialog has its own. */
 const head = createConversationHead();
@@ -284,13 +290,6 @@ onMounted(() => {
   if (!asRow.value) {
     wake(true);
   }
-  stopNarrow = onNarrowChange((now) => {
-    narrow.value = now;
-    // Wide again: the box takes the dialog's place, and the discussion stays open.
-    if (!now) {
-      sheet.value = false;
-    }
-  });
   (root.value?.$el || root.value)?.addEventListener?.('dev-discussion-open', raise);
   if (narrow.value && props.sheetOnMount) {
     nextTick(openSheet);
@@ -301,7 +300,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   stopRows();
   stopMarks();
-  stopNarrow();
   (root.value?.$el || root.value)?.removeEventListener?.('dev-discussion-open', raise);
   emit('shown', false);
 });

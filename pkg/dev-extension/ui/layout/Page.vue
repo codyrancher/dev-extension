@@ -1,6 +1,6 @@
 <script>
 // Standard page frame with header, inset padding, and optional full-height flex fill.
-import PageHeader from '../../design/PageHeader.vue';
+import PageHeader from './PageHeader.vue';
 import { NarrowMixin } from '../../design/narrow';
 
 export default {

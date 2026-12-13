@@ -23,7 +23,6 @@ import DevDestinations from '../components/DevDestinations.vue';
 import UsageMeters from '../components/UsageMeters.vue';
 import GlobalConversations from '../components/GlobalConversations.vue';
 import { readKept, writeKept } from '../page-memory.mjs';
-import ClaudeLogo from '../components/ClaudeLogo.vue';
 import VpnLogin from '../components/VpnLogin.vue';
 import GithubSignin from '../components/GithubSignin.vue';
 import { GITHUB_SIGNIN_PATH, notifyGithubSigninDone } from '../github-signin';
@@ -33,7 +32,6 @@ import AgentSignin from '../components/AgentSignin.vue';
 import { signinAsk } from '../agent-signin';
 import VersionSheets from '../components/version/VersionSheets.vue';
 import InboxBell from '../components/InboxBell.vue';
-import ChatMark from '../components/ChatMark.vue';
 import { toggleAgentPanel, openAgentPanel } from '../overlay';
 import { followAssistant, assistantView } from '../assistant';
 import { drawerLive } from '../drawer';
@@ -67,7 +65,7 @@ import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
 import LiveTourRow from '../components/LiveTourRow.vue';
 import { switcherPulses, SWITCHER_SEEN_MS } from '../live-differs.mjs';
 import {
-  AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
+  AppShell, Box, ChatMark, ClaudeLogo, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
 } from '../ui';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { promptForSecret } from '../secret-prompt';

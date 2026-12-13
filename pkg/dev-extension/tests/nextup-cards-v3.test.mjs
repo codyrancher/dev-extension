@@ -75,7 +75,7 @@ test('agentFigure: the Dev mark on every agent waiting on the person, in the ask
   const icon = read('ui/base/UiIcon.vue');
 
   assert.match(icon, /'dev-agent': \{\n\s+viewBox: '8 13 48 48',/);
-  assert.ok(icon.includes(read('components/ClaudeLogo.vue').match(/d="([^"]+)"/)[1]), 'the mascot\'s own path');
+  assert.ok(icon.includes(read('ui/base/ClaudeLogo.vue').match(/d="([^"]+)"/)[1]), 'the mascot\'s own path');
   assert.match(icon, /:role="label \? 'img' : undefined"\n\s+:aria-label="label \|\| undefined"\n\s+:aria-hidden="label \? undefined : 'true'"\n\s+v-clean-tooltip="label \|\| title \|\| undefined"/);
   assert.match(icon, /&--size-xl \{ font-size: 20px; \}/);
   assert.doesNotMatch(icon, /from '\.\.\/\.\.\/components/, 'ui/ imports nothing outside itself');

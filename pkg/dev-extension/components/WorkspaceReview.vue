@@ -43,7 +43,7 @@ import RangePanel from './review/RangePanel.vue';
 import DiscussionDock from './review/DiscussionDock.vue';
 import type { DiscussionItem, DiscussionPlace, OpenDiscussion } from './review/types';
 import { openLayer } from './layers';
-import { isNarrow, onNarrowChange } from '../design/narrow';
+import { useNarrow } from '../design/narrow';
 import { listConversations } from '../conversations';
 import type { ProjectConversation } from '../conversations';
 import { readInWorkspace } from '../workspace-tools';
@@ -544,10 +544,7 @@ const navOpen = ref(false);
  * line of code, so they say less, and drop what a phone has no use for - the keyboard's list, a
  * refresh the view does by itself, and folding every file at once.
  */
-const narrow = ref(isNarrow());
-const stopNarrow = onNarrowChange((now) => {
-  narrow.value = now;
-});
+const narrow = useNarrow();
 
 async function goToFile(path: string) {
   navOpen.value = false;
@@ -1266,7 +1263,6 @@ onMounted(async() => {
 
 onBeforeUnmount(() => {
   stopBeat?.();
-  stopNarrow();
   closeLayer();
   window.removeEventListener('pagehide', saveView);
   viewSaver.cancel();

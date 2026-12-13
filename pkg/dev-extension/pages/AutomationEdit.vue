@@ -110,7 +110,7 @@ const EVENTS = [
 ];
 
 export default {
-  name: 'AgentEdit',
+  name: 'AutomationEdit',
 
   components: {
     AsyncButton, Box, Card, Divider, EventOutcomes, Grid, LabeledInput, LabeledSelect, Page, Row, ScriptEditor, Section, Stack, UiBanner, UiButton, UiCheckbox, UiChip, UiCode, UiDot, UiIcon, UiLink, UiModal, UiText, UiTextarea

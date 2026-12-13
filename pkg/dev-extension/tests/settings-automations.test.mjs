@@ -40,7 +40,7 @@ test('Automations: no Start from or Team rows; a line in place of the list until
 });
 
 test('the templates are a Start from choice in the new-automation editor', () => {
-  const edit = source('pages/AgentEdit.vue');
+  const edit = source('pages/AutomationEdit.vue');
 
   assert.match(edit, /<LabeledSelect\n\s*v-if="!editing"\n\s*:value="startedFrom"\n\s*label="Start from"/);
   for (const id of ['review-requests', 'review-new-commits', 'address-feedback', 'fix-when-assigned', 'stage-script']) {

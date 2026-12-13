@@ -10,7 +10,7 @@
 //
 // `interactive` and `selected` are the option card - a box the whole of which is pressed, and
 // the one that is chosen - which three dialogs drew for themselves as well.
-import { SPACE, spaceVar } from './tokens';
+import { SPACE, spaceVar } from '../tokens';
 
 const step = (value) => SPACE.includes(Number(value));
 

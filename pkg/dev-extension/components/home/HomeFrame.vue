@@ -13,7 +13,7 @@ import { home, serviceState } from '../../home/home-data';
 import { setupCardTitle } from '../../setup-status.mjs';
 import { firstStepsNow } from '../../home/first-steps';
 import { widgetDescription } from '../../first-run-copy.mjs';
-import { NarrowMixin, isNarrow } from '../../design/narrow';
+import { NarrowMixin } from '../../design/narrow';
 import { readKept, writeKept } from '../../page-memory.mjs';
 import {
   HEIGHTS_KEPT, heightsFromKept, withHeight, keptHeights, reserveFor,
@@ -66,8 +66,12 @@ export default {
        * will fill, held (no more and no less) so the widgets under it do not move when it lands. 0 for none kept, or
        * once it has landed.
        */
-      reserve: this.open ? reserveFor(heightsNow(), isNarrow() ? 'narrow' : 'wide', this.widget.id) : 0,
+      reserve: 0,
     };
+  },
+
+  created() {
+    this.reserve = this.open ? reserveFor(heightsNow(), this.narrow ? 'narrow' : 'wide', this.widget.id) : 0;
   },
 
   computed: {

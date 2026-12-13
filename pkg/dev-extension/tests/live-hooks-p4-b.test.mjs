@@ -236,7 +236,7 @@ test('LH4.4: HooksPage and HookEditPage enforce D10 (no Turn on while admin-off,
 // ── LH4.5: Three Phase 3 designer polish items ─────────────────────────────────────────────────
 
 test('LH4.5: Polish #1 HookEditPage eyebrow link & UiFacts strip, #2 UiCode single full-width border, #3 HookNavAddModal phone block button', () => {
-  const pageHeaderSrc = read('design/PageHeader.vue');
+  const pageHeaderSrc = read('ui/layout/PageHeader.vue');
   const pageSrc = read('ui/layout/Page.vue');
   const editPageSrc = read('pages/HookEditPage.vue');
   const uiCodeSrc = read('ui/base/UiCode.vue');

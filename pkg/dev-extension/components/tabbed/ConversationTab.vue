@@ -12,10 +12,9 @@
 // that owns the conversation does the renaming, popping and ending, because those are API calls.
 import { agentLabel } from '../../workspace-status';
 import { cliMark } from '../../agent-clis.mjs';
-import CliMark from '../CliMark.vue';
 import SMenu from '../ui/SMenu.vue';
 import {
-  Row, UiDot, UiIconButton, UiInput, UiText,
+  CliMark, Row, UiDot, UiIconButton, UiInput, UiText,
 } from '../../ui';
 
 export default {

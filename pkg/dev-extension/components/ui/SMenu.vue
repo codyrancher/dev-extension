@@ -11,7 +11,7 @@
 // elsewhere, choosing something) and the z-index are DevPopover's; what is here is the rows. A
 // host that wants its own control rather than the icon button draws it in the `toggle` slot
 // and calls `toggle`, which is what the split button's caret and a tab's caret are.
-import CliMark from '../CliMark.vue';
+import CliMark from '../../ui/base/CliMark.vue';
 import DevPopover from '../DevPopover.vue';
 import SIcon from './SIcon.vue';
 

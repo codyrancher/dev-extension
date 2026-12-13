@@ -20,10 +20,9 @@
 import NavHead from './NavHead.vue';
 import { colorForState, stateDisplay } from '@shell/plugins/dashboard-store/resource-class';
 import HoverCard from './HoverCard.vue';
-import CliMark from './CliMark.vue';
 import hoverCard from './hover-card';
 import {
-  Box, Row, Stack, UiDot, UiIcon, UiIconButton, UiInput, UiNavItem, UiSpinner, UiText,
+  Box, CliMark, Row, Stack, UiDot, UiIcon, UiIconButton, UiInput, UiNavItem, UiSpinner, UiText,
 } from '../ui';
 
 // A status tone to the dot colour that matches its status text. The same palette the detail line

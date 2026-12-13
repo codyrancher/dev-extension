@@ -104,7 +104,7 @@ test('each widget holds its last height on this screen while it loads, and keeps
 
   const frame = read('components/home/HomeFrame.vue');
 
-  assert.match(frame, /reserve: this\.open \? reserveFor\(heightsNow\(\), isNarrow\(\) \? 'narrow' : 'wide', this\.widget\.id\) : 0,/);
+  assert.match(frame, /created\(\) \{\n\s+this\.reserve = this\.open \? reserveFor\(heightsNow\(\), this\.narrow \? 'narrow' : 'wide', this\.widget\.id\) : 0;/);
   assert.match(frame, /const busy = \(\) => !el\.firstElementChild \|\| !!el\.querySelector\('\[aria-busy="true"\]'\);/);
   assert.match(frame, /<Box\n\s+ref="body"\n\s+:min-height="reserve \? `\$\{ reserve \}px` : undefined"/);
 });
@@ -169,10 +169,11 @@ test('a widget is never an empty frame: its chunk loads under the widget\'s own 
 
 test('phone or wide screen is decided before the first frame, never set on mount', () => {
   assert.match(read('design/narrow.ts'), /data\(\) \{\n\s+return \{ narrow: isNarrow\(\) \};/, 'NarrowMixin');
+  assert.match(read('design/narrow.ts'), /export function useNarrow\(\): Ref<boolean> \{\n\s+const narrow = ref\(isNarrow\(\)\);/, 'useNarrow');
   const pr = read('components/WorkspacePr.vue');
 
   assert.match(pr, /const isNarrow = ref\(viewportIsNarrow\(\)\);/);
-  assert.match(pr, /const sheetNarrow = ref\(viewportIsNarrow\(\)\);/);
+  assert.match(pr, /const sheetNarrow = useNarrow\(\);/);
   assert.doesNotMatch(pr, /const (isNarrow|sheetNarrow) = ref\(false\)/);
   assert.match(read('components/DevModal.vue'), /this\.overSheet = modalStack\.dialogs > 0 && isNarrow\(\);/);
 });

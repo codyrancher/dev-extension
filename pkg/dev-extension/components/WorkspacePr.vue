@@ -36,7 +36,7 @@ import {
   UiRichText, UiSkeleton, UiSpinner, UiTabBar, UiText, UiTextarea, UiToast, UiFacts, UiDot, UiModalHead, UiDisclosure, UiFeedRow, Divider, UiAttentionStrip
 } from '../ui';
 // Aliased: this file already has an `isNarrow` ref (the Files tab's media query), which shadowed the import.
-import { isNarrow as viewportIsNarrow, onNarrowChange } from '../design/narrow';
+import { isNarrow as viewportIsNarrow, useNarrow } from '../design/narrow';
 import { UiCodeLines, UiPath } from '../ui/code';
 import StudioTerminal from './StudioTerminal.vue';
 import ConversationModal from './ConversationModal.vue';
@@ -3544,12 +3544,7 @@ function onKey(event: KeyboardEvent) {
 // ── The tabs ──
 const checkList = computed(() => (runs.value ? checkRows(runs.value) : null));
 /** A phone: the dialog's decisions are its pinned footer, and the PR's facts are behind Details. */
-const sheetNarrow = ref(viewportIsNarrow());
-const stopSheetNarrow = onNarrowChange((now) => {
-  sheetNarrow.value = now;
-});
-
-onBeforeUnmount(stopSheetNarrow);
+const sheetNarrow = useNarrow();
 
 /**
  * The tabs (§6, split by what owns each thing on 2026-12-04; pr-view.mjs prTabs): a count only for what needs

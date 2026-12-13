@@ -203,7 +203,7 @@ test('a control\'s boundary is 3:1 on the page, a card, the current row and a ch
   for (const file of ['ui/base/UiChip.vue', 'ui/base/UiInput.vue', 'ui/base/UiTextarea.vue', 'ui/base/UiCombobox.vue']) {
     assert.match(read(file), /border(-bottom)?:\s+1px solid var\(--dev-control-border\)/, `${ file } draws its boundary in the control token`);
   }
-  assert.match(read('design/Card.vue'), /button\.dev-card \{\n\s+border-color:\s+var\(--dev-control-border\);/, 'a card that is a button has a control\'s edge');
+  assert.match(read('ui/layout/Card.vue'), /button\.dev-card \{\n\s+border-color:\s+var\(--dev-control-border\);/, 'a card that is a button has a control\'s edge');
 });
 
 test('a filled button\'s label is 4.5:1 on its fill, and a selected chip\'s on the selected tint, in both themes', () => {

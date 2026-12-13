@@ -10,7 +10,7 @@
 // what squeezed a fixed-height row down to its content twice in this codebase before anyone
 // noticed. A Stack says which of its children takes the leftover room, and the rest keep the
 // size they asked for.
-import { SPACE, spaceVar } from './tokens';
+import { SPACE, spaceVar } from '../tokens';
 
 export default {
   name: 'Stack',

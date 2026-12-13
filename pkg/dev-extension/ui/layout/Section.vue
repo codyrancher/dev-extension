@@ -19,8 +19,8 @@
 // (shell assets/styles/global/_layout.scss), which is how two of the old boxes came to be 48px
 // tall at the top for no reason anybody chose.
 import Card from './Card.vue';
-import { NarrowMixin } from './narrow';
-import { SPACE, spaceVar } from './tokens';
+import { NarrowMixin } from '../../design/narrow';
+import { SPACE, spaceVar } from '../tokens';
 
 const step = (value) => value === null || SPACE.includes(Number(value));
 

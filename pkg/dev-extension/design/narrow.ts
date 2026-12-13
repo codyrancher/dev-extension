@@ -5,6 +5,9 @@
 // with nine columns does not become readable by being narrower - the columns worth a phone are
 // fewer, and which they are is a decision in JavaScript. One matchMedia, shared, rather than a
 // resize listener per component.
+import { onBeforeUnmount, onMounted, ref } from 'vue';
+import type { Ref } from 'vue';
+
 const QUERY = '(max-width: 760px)';
 
 const media = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(QUERY) : null;
@@ -20,6 +23,26 @@ export function onNarrowChange(listen: (narrow: boolean) => void): () => void {
   media?.addEventListener('change', changed);
 
   return () => media?.removeEventListener('change', changed);
+}
+
+/** Reactive phone-width ref (`<= 760px`) for `<script setup>`, with automatic listener cleanup. */
+export function useNarrow(): Ref<boolean> {
+  const narrow = ref(isNarrow());
+  let stop: (() => void) | null = null;
+
+  onMounted(() => {
+    narrow.value = isNarrow();
+    stop = onNarrowChange((now) => {
+      narrow.value = now;
+    });
+  });
+
+  onBeforeUnmount(() => {
+    stop?.();
+    stop = null;
+  });
+
+  return narrow;
 }
 
 /** `this.narrow`, kept current while the component is mounted. */

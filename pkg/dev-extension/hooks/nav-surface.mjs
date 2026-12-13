@@ -7,11 +7,11 @@
 export const STOCK_BAR_IDS = Object.freeze([
   'my-work',
   'workspaces',
-  'tools',
+  'conversations',
   'automations',
+  'tools',
   'notes',
   'releases',
-  'conversations',
   'settings',
 ]);
 
@@ -97,12 +97,14 @@ export function buildStockBarEntries(ctx = {}) {
       testid:     'dev-nav-workspaces',
     },
     {
-      id:     'tools',
-      label:  'Tools',
-      mark:   'ToolMark',
-      route:  routes.tools,
-      kind:   'route',
-      testid: 'dev-nav-tools',
+      id:     'conversations',
+      label:  'Conversations',
+      mark:   'ChatMark',
+      action: 'conversations',
+      phone:  true,
+      record: true,
+      kind:   'action',
+      testid: 'dev-nav-conversations',
     },
     {
       id:     'automations',
@@ -111,6 +113,14 @@ export function buildStockBarEntries(ctx = {}) {
       route:  routes.automations,
       kind:   'route',
       testid: 'dev-nav-automations',
+    },
+    {
+      id:     'tools',
+      label:  'Tools',
+      mark:   'ToolMark',
+      route:  routes.tools,
+      kind:   'route',
+      testid: 'dev-nav-tools',
     },
     {
       id:     'notes',
@@ -128,16 +138,6 @@ export function buildStockBarEntries(ctx = {}) {
       setting: 'releasePlanning',
       kind:    'route',
       testid:  'dev-nav-releases',
-    },
-    {
-      id:     'conversations',
-      label:  'Conversations',
-      mark:   'ChatMark',
-      action: 'conversations',
-      phone:  true,
-      record: true,
-      kind:   'action',
-      testid: 'dev-nav-conversations',
     },
     {
       id:     'settings',

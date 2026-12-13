@@ -35,7 +35,7 @@ test('SortableTable is imported by DevTable alone, and ResourceTable only by the
 
 test('the pages that drew their own tables and fact lists use DevTable and Facts', () => {
   const tables = [
-    'pages/MyWork.vue', 'pages/Tools.vue', 'pages/WorkspacesPage.vue', 'pages/AgentEdit.vue',
+    'pages/MyWork.vue', 'pages/Tools.vue', 'pages/WorkspacesPage.vue', 'pages/AutomationEdit.vue',
     'components/automations/AutomationsTab.vue', 'components/automations/EventsTab.vue',
     'detail/appsplus.io.app.vue', 'detail/appsplus.io.appinstance.vue',
     // My Work's lists are UiList rows since the editable home, and none of them is a table either.
@@ -65,7 +65,7 @@ test('a run, an attempt and a tried event are rows of a table, not a component o
 
   assert.match(autos, /data-testid="automation-run-row"/);
   assert.match(autos, /<EventOutcomes\b/, 'Did not run on');
-  assert.match(source('pages/AgentEdit.vue'), /<EventOutcomes\b/, 'Try it on recent events');
+  assert.match(source('pages/AutomationEdit.vue'), /<EventOutcomes\b/, 'Try it on recent events');
 });
 
 test('both detail pages draw their values through the one ValuesTable', () => {

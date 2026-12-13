@@ -8,14 +8,14 @@ import {
   STRATA_LABEL_PAGE, STRATA_LABEL_ROUTE, RELEASES_PAGE, RELEASES_ROUTE
 } from '../config/constants';
 import Skills from '../pages/Skills.vue';
-import AgentEdit from '../pages/AgentEdit.vue';
+import AutomationEdit from '../pages/AutomationEdit.vue';
 import DevShell from '../pages/DevShell.vue';
 import WorkspacesPage from '../pages/WorkspacesPage.vue';
 import WorkspaceDetail from '../pages/WorkspaceDetail.vue';
 import MyWork from '../pages/MyWork.vue';
 import Tools from '../pages/Tools.vue';
 import Settings from '../pages/Settings.vue';
-import Agents from '../pages/Agents.vue';
+import Automations from '../pages/Automations.vue';
 // ── My Work: the landing route ──
 import { HOME_PAGE, HOME_ROUTE } from '../config/constants';
 import Home from '../pages/Home.vue';
@@ -108,13 +108,13 @@ const devRoutes: PluginRouteRecordRaw[] = [
           name: SETTINGS_ROUTE, path: SETTINGS_PAGE, component: Settings, meta: devMeta
         },
         {
-          name: AGENTS_ROUTE, path: AGENTS_PAGE, component: Agents, meta: devMeta
+          name: AGENTS_ROUTE, path: AGENTS_PAGE, component: Automations, meta: devMeta
         },
         {
           name: SKILLS_ROUTE, path: SKILLS_PAGE, component: Skills, meta: devMeta
         },
         {
-          name: AGENT_EDIT_ROUTE, path: `${ AGENT_EDIT_PAGE }/:name?`, component: AgentEdit, meta: devMeta
+          name: AGENT_EDIT_ROUTE, path: `${ AGENT_EDIT_PAGE }/:name?`, component: AutomationEdit, meta: devMeta
         },
         // Strata: the notes list, one note, one label.
         {

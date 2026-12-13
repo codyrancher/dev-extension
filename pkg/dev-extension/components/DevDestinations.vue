@@ -5,15 +5,11 @@
 // They were the sidebar's icon row. The sidebar left the desktop on 2026-11-30, when the workspaces became a page of
 // their own, so the row moved up into the header and Workspaces joined it as a destination (`workspaces`); the
 // sidebar's own row leaves it out, since the list under it is the workspaces.
-import ToolMark from './ToolMark.vue';
-import StrataMark from './StrataMark.vue';
-import ChatMark from './ChatMark.vue';
-import ClaudeLogo from './ClaudeLogo.vue';
 import { meNow, readMe } from '../api';
 import { settingsSource } from '../settings-source';
 import { NarrowMixin } from '../design/narrow';
 import {
-  Row, Stack, UiIcon, UiNavItem
+  ChatMark, ClaudeLogo, Row, Stack, StrataMark, ToolMark, UiIcon, UiNavItem
 } from '../ui';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, WORKSPACES_ROUTE, MY_WORK_ROUTE, TOOLS_ROUTE, SETTINGS_ROUTE, AGENTS_ROUTE, STRATA_ROUTE,

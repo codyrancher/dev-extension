@@ -30,10 +30,10 @@ function vueFiles(dir) {
   });
 }
 
-const ALL = ['components', 'pages', 'detail', 'list', 'edit', 'design'].filter((dir) => exists(dir)).flatMap(vueFiles);
+const ALL = ['components', 'pages', 'detail', 'list', 'edit', 'design', 'ui/layout'].filter((dir) => exists(dir)).flatMap(vueFiles);
 
-test('the box, the heading and the page header live in design/, and the old ones are gone', () => {
-  for (const file of ['design/Card.vue', 'design/Section.vue', 'design/PageHeader.vue', 'ui/layout/Page.vue']) {
+test('the box, the heading and the page header live in ui/layout/, and the old ones are gone', () => {
+  for (const file of ['ui/layout/Card.vue', 'ui/layout/Section.vue', 'ui/layout/PageHeader.vue', 'ui/layout/Page.vue']) {
     assert.ok(exists(file), file);
   }
   assert.equal(exists('components/DevPage.vue'), false, 'the page frame is ui/layout/Page.vue');
@@ -47,7 +47,7 @@ test('the box, the heading and the page header live in design/, and the old ones
   }
 
   // Rancher draws every bare HEADER as a 48px grid, so none of the three may be one.
-  for (const file of ['design/Card.vue', 'design/Section.vue', 'design/PageHeader.vue', 'ui/layout/Page.vue']) {
+  for (const file of ['ui/layout/Card.vue', 'ui/layout/Section.vue', 'ui/layout/PageHeader.vue', 'ui/layout/Page.vue']) {
     assert.doesNotMatch(template(file), /<header\b/, file);
   }
 });
@@ -55,11 +55,11 @@ test('the box, the heading and the page header live in design/, and the old ones
 test('no page draws its own title and lede: the one h1 is PageHeader\'s', () => {
   const h1 = ALL.filter((file) => /<h1\b/.test(source(file)));
 
-  assert.deepEqual(h1, [path.join('design', 'PageHeader.vue')]);
+  assert.deepEqual(h1, [path.join('ui', 'layout', 'PageHeader.vue')]);
   for (const file of ALL) {
     assert.doesNotMatch(source(file), /class="subheader\b/, `${ file } writes a page's lede by hand`);
   }
-  for (const file of ['pages/MyWork.vue', 'pages/WorkspacesPage.vue', 'pages/Settings.vue', 'pages/Tools.vue', 'pages/Agents.vue', 'pages/AgentEdit.vue', 'pages/Strata.vue']) {
+  for (const file of ['pages/MyWork.vue', 'pages/WorkspacesPage.vue', 'pages/Settings.vue', 'pages/Tools.vue', 'pages/Automations.vue', 'pages/AutomationEdit.vue', 'pages/Strata.vue']) {
     assert.match(source(file), /import\s+(?:Page\s+from\s+'\.\.\/design\/Page\.vue'|\{[^}]*\bPage\b[^}]*\}\s+from\s+'\.\.\/ui')/, file);
     assert.match(template(file), /<Page\b/, file);
   }
@@ -79,7 +79,7 @@ test('Settings is Sections: the head that folds is written once, in Section, and
     assert.match(settings, new RegExp(`(data-testid|head-testid)="${ id }"`), id);
   }
 
-  const section = source('design/Section.vue');
+  const section = source('ui/layout/Section.vue');
 
   assert.match(section, /:role="pressable \? 'button' : undefined"/);
   assert.match(section, /:aria-expanded="collapsible \? String\(shown\) : undefined"/);
@@ -90,7 +90,7 @@ test('the titled panels are boxed Sections, not boxes of their own', () => {
   const panels = {
     'pages/Tools.vue':                        /dev-tools__tool\b|dev-tools__head\b/,
     'components/automations/SourcesTab.vue':  /source__head|class="source\b/,
-    'pages/AgentEdit.vue':                    /agent-edit__section|<h3>/,
+    'pages/AutomationEdit.vue':               /agent-edit__section|<h3>/,
     'components/WorkspaceShare.vue':          /workspace-share__card|workspace-share__head\b/,
     'detail/appsplus.io.appinstance.vue':     /cluster-panel/,
   };
@@ -109,7 +109,7 @@ test('an option card is a Card that is interactive and selected', () => {
   const options = {
     'components/RancherPicker.vue':  /rancher-picker__row\b/,
     'components/WorkspaceTools.vue': /workspace-tools__choice"|workspace-tools__choices/,
-    'pages/AgentEdit.vue':           /agent-edit__kind--on/,
+    'pages/AutomationEdit.vue':      /agent-edit__kind--on/,
   };
 
   for (const [file, gone] of Object.entries(options)) {
@@ -117,7 +117,7 @@ test('an option card is a Card that is interactive and selected', () => {
     assert.doesNotMatch(source(file), gone, file);
   }
   assert.match(template('components/RancherPicker.vue'), /:selected="row\.ready && row\.value === selected"/);
-  assert.match(template('pages/AgentEdit.vue'), /:selected="def\.action === 'agent'"/);
+  assert.match(template('pages/AutomationEdit.vue'), /:selected="def\.action === 'agent'"/);
 
   const note = template('components/strata/NoteCard.vue');
 

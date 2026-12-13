@@ -1,13 +1,13 @@
 {
   "layout": {
     "Stack": {
-      "source": "design/Stack.vue",
+      "source": "ui/layout/Stack.vue",
       "purpose": "Vertical flex column on the spacing token scale",
       "props": ["gap", "align", "justify", "fill"],
       "replaces": ["div (flex-direction: column)"]
     },
     "Row": {
-      "source": "design/Row.vue",
+      "source": "ui/layout/Row.vue",
       "purpose": "Horizontal flex row on the spacing token scale",
       "props": ["gap", "align", "justify", "wrap", "fill", "rowGap"],
       "replaces": ["div (display: flex)"]
@@ -89,20 +89,20 @@
       "replaces": ["main", "div.page"]
     },
     "PageHeader": {
-      "source": "design/PageHeader.vue",
+      "source": "ui/layout/PageHeader.vue",
       "purpose": "Page title, lede, and trailing actions bar",
       "props": ["title", "lede", "eyebrow"],
       "slots": ["lede", "actions"],
       "replaces": ["header"]
     },
     "Section": {
-      "source": "design/Section.vue",
+      "source": "ui/layout/Section.vue",
       "purpose": "Heading paired with content (boxed, collapsible, inline, strip); `description` is the head's hover text and accessible description, never drawn",
       "props": ["title", "variant", "boxed", "collapsible", "open", "inline", "tone", "icon", "meta", "description"],
       "replaces": ["section"]
     },
     "Card": {
-      "source": "design/Card.vue",
+      "source": "ui/layout/Card.vue",
       "purpose": "Bordered surface card with optional interactive and selected states; `flat` is a list's row instead (no border or ground; selected takes the current row's ground and accent bar)",
       "props": ["as", "row", "interactive", "selected", "pad", "gap", "tone", "fill", "flat"],
       "replaces": ["article", "div.card"]
@@ -635,6 +635,36 @@
       "purpose": "What a UiTimeline's marks mean, drawn with the same UiTimelineNodes: `items` `[{ variant, marker?, icon?, label }]` in a wrapping row, a list to a screen reader",
       "props": ["items", "ariaLabel"],
       "replaces": ["ul.legend"]
+    },
+    "ChatMark": {
+      "source": "ui/base/ChatMark.vue",
+      "purpose": "Inline SVG mark for Conversations (currentColor, inherits icon size)",
+      "props": [],
+      "replaces": ["svg (conversations mark)"]
+    },
+    "ClaudeLogo": {
+      "source": "ui/base/ClaudeLogo.vue",
+      "purpose": "Inline SVG mark for Claude / Automations (currentColor, inherits icon size)",
+      "props": ["size"],
+      "replaces": ["svg (claude mascot)"]
+    },
+    "CliMark": {
+      "source": "ui/base/CliMark.vue",
+      "purpose": "Inline SVG provider mark for an agent CLI (currentColor, optional status/tooltip)",
+      "props": ["mark", "size", "status", "untitled"],
+      "replaces": ["svg (cli provider logo)"]
+    },
+    "StrataMark": {
+      "source": "ui/base/StrataMark.vue",
+      "purpose": "Inline SVG mark for Notes / Strata (currentColor, inherits icon size)",
+      "props": [],
+      "replaces": ["svg (notes mark)"]
+    },
+    "ToolMark": {
+      "source": "ui/base/ToolMark.vue",
+      "purpose": "Inline SVG mark for Tools (currentColor, inherits icon size)",
+      "props": [],
+      "replaces": ["svg (tools mark)"]
     }
   }
 }

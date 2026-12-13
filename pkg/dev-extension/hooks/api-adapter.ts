@@ -37,11 +37,11 @@ export const HOOK_API_VERSION: HookApiVersion = '1.1';
 export const STOCK_BAR_IDS: readonly StockBarId[] = Object.freeze([
   'my-work',
   'workspaces',
-  'tools',
+  'conversations',
   'automations',
+  'tools',
   'notes',
   'releases',
-  'conversations',
   'settings',
 ]);
 
