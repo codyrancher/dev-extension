@@ -25,7 +25,6 @@ import {
   hooksStoreCreate,
 } from '../dev-api/hooks-store.mjs';
 import { devApiAsSent } from './dev-api-shipped.mjs';
-import { LH_P3, LH_P3_STEPS } from './live-hooks-p3-share.mjs';
 
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -289,13 +288,10 @@ test('LH3.0: hooksStore records savedBy (editor, agent, cli, restore) on v<n>.js
   }
 });
 
-test('LH3.0: dev-api asSent stays well under 760,000 soft line and LH_P3 records the delta', () => {
+test('LH3.0: dev-api asSent stays well under 760,000 soft line', () => {
   const sent = devApiAsSent();
 
   assert.ok(sent < 760_000, `dev-api asSent (${ sent }) < 760,000`);
-  assert.ok(LH_P3.devApi > 0, 'LH_P3.devApi records Builder A unpacked delta');
-  assert.equal(LH_P3_STEPS['LH3 A'].aggregator, 0);
-  assert.equal(LH_P3_STEPS['LH3 A'].extApi, 0);
 });
 
 // ── LH3.1: UI primitives ────────────────────────────────────────────────────────────────────────

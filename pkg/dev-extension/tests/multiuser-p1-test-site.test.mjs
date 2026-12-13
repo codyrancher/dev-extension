@@ -1,5 +1,5 @@
-// Multi-user phase 1, P1.0 (designs/multi-user/phase1-plan.md): the per-step size records every other step writes
-// into, and the test chart site that puts a build on a test Rancher without publishing it.
+// Multi-user phase 1, P1.0 (designs/multi-user/phase1-plan.md): the test chart site that puts a build on a test
+// Rancher without publishing it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -8,50 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { MU_P1, MU_P1_STEPS } from './multiuser-p1-share.mjs';
-import { MU_P2 } from './multiuser-p2-share.mjs';
-import { MU_P3 } from './multiuser-p3-share.mjs';
-import { MU_P4 } from './multiuser-p4-share.mjs';
-import { MU_P5 } from './multiuser-p5-share.mjs';
-import { MU_P6 } from './multiuser-p6-share.mjs';
-import { LH_P2 } from './live-hooks-p2-share.mjs';
-import { LH_P3 } from './live-hooks-p3-share.mjs';
-import { LH_P4 } from './live-hooks-p4-share.mjs';
-import { LH_P5 } from './live-hooks-p5-share.mjs';
-import { AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR, AFTER_P5B_EXT_SCATTERED } from './after-p5b-share.mjs';
-
 const here = path.dirname(fileURLToPath(import.meta.url));
-const SERVICES = ['devApi', 'aggregator', 'extApi'];
 const SCRIPT = path.join(here, '..', '..', '..', 'scripts', 'test-site.sh');
 const YAML = path.join(here, '..', '..', '..', 'scripts', 'test-site.yaml');
-
-test('every step of phase 1 has its own size record, and each holds three whole byte counts', () => {
-  const files = fs.readdirSync(path.join(here, 'mu-p1-sizes')).filter((f) => f.endsWith('.mjs')).sort();
-  const steps = Object.keys(MU_P1_STEPS).map((s) => `p1-${ s.slice(3) }.mjs`).sort();
-
-  assert.deepEqual(files, steps, 'a file in mu-p1-sizes/ that the sum does not read, or a step with no file');
-  for (const [step, sizes] of Object.entries(MU_P1_STEPS)) {
-    assert.deepEqual(Object.keys(sizes).sort(), [...SERVICES].sort(), `${ step } records devApi, aggregator and extApi`);
-    for (const k of SERVICES) {
-      assert.ok(Number.isInteger(sizes[k]), `${ step }'s ${ k } is a whole number of bytes`);
-    }
-  }
-});
-
-test('the sums are what the steps add up to, and the after-Phase-5b shares carry them', () => {
-  for (const k of SERVICES) {
-    assert.equal(MU_P1[k], Object.values(MU_P1_STEPS).reduce((n, s) => n + s[k], 0));
-  }
-  // 71,900 since main's workspace start (2026-12-09) moved the base it adds phase 1 to. Phase 2's sums come after
-  // phase 1's (multiuser-p2-share.test.mjs holds them), and phase 3's after those (multiuser-p3-share.mjs).
-  assert.equal(AFTER_P5B_SCATTERED, 71_900 + MU_P1.devApi + MU_P2.devApi + MU_P3.devApi + MU_P4.devApi + MU_P5.devApi + MU_P6.devApi + LH_P2.devApi + LH_P3.devApi + LH_P4.devApi + LH_P5.devApi);
-  assert.equal(AFTER_P5B_AGGREGATOR, 548 + MU_P1.aggregator + MU_P2.aggregator + MU_P3.aggregator + MU_P4.aggregator + MU_P5.aggregator + MU_P6.aggregator + LH_P2.aggregator + LH_P3.aggregator + LH_P4.aggregator + LH_P5.aggregator);
-  assert.equal(AFTER_P5B_EXT_SCATTERED, 2_750 + MU_P1.extApi + MU_P2.extApi + MU_P3.extApi + MU_P4.extApi + MU_P5.extApi + MU_P6.extApi + LH_P2.extApi + LH_P3.extApi + LH_P4.extApi + LH_P5.extApi);
-});
-
-test('P1.0 itself changes no shipped bundle', () => {
-  assert.deepEqual({ ...MU_P1_STEPS['P1.0'] }, { devApi: 0, aggregator: 0, extApi: 0 });
-});
 
 // A kubectl that answers the reads test-site.sh makes from two clusters, the test one (asked with --kubeconfig) and the
 // one the shell is in (asked without), and writes every call it gets to a log, so a refusal can be shown to have

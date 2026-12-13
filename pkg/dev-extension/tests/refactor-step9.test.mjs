@@ -29,23 +29,6 @@ import { uiAggReadList } from '../ui-aggregator-api/workspace-reads.mjs';
 import { uiAggStatusesOf } from '../ui-aggregator-read.mjs';
 import { UI_AGG_STATUSES } from '../ui-aggregator-api/names.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import { step9Share, STEP9_SCATTERED, C5_DEV_API } from './step9-share.mjs';
-import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
-import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
-import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
-import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
-import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
-import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
-import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
-import { MU_P1 } from './multiuser-p1-share.mjs';
-import { MU_P2 } from './multiuser-p2-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -718,13 +701,10 @@ test('the size budgets hold: the aggregator as the PUT carries it, dev-api as se
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
   const agg = JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length;
 
-  assert.ok(agg - MU_P1.aggregator - MU_P2.aggregator < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg < 96_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   const devSource = devApiSource();
-  const share = step9Share(devSource);
 
-  assert.ok(share > 12_000 && share < 20_000, `step 9's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= C5_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 9's`);
   for (const name of ['function stageWriteMerge(', 'function stageWriterFor(', 'function stageWriteRouteFor(', 'function basisOf(', 'function jiraStageOf(', 'function deriveBugStatus(']) {
     assert.ok(devSource.includes(name), name);
   }

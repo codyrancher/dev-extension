@@ -156,7 +156,7 @@ test('the pod-only, administrator-only and person routes are the ones the plan n
     a: ['GET /system/calls', 'GET /system/releases', 'GET /housekeeping', 'POST /vpn/login',
       'PUT /rancher-master', 'POST /live/hold/30', 'GET /system/health', 'GET /live', 'PATCH /settings',
       'GET /system/fs', 'GET /system/fs/file'],
-    'a:defaults': ['PUT /actions', 'PUT /skills/x', 'POST /skills/x/reset', 'PUT /comment-style', 'PUT /agent-defaults', 'PUT /tours/intro', 'PUT /defaults/layout', 'DELETE /defaults/layout'],
+    'a:defaults': ['PUT /actions', 'PUT /skills/x', 'POST /skills/x/reset', 'PUT /comment-style', 'PUT /tours/intro', 'PUT /defaults/layout', 'DELETE /defaults/layout'],
     // Since phase 3's N=42 the caller's own routes are `p:me`: a person bound to Workbench's user roles reaches them.
     // N=44 adds the drawer's: the pass-through to their own pod, the event socket, the Assistant, the list's refresh.
     'p:me': ['GET /me', 'GET /me/owner', 'GET /me/agent', 'GET /me/browser', 'POST /me/browser/start', 'GET /me/ranchers/ec2', 'PUT /me/ranchers/ec2',

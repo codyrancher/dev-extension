@@ -123,6 +123,7 @@ function resourceRig() {
   const runs = [];
   const started = [];
   const recorded = [];
+  const inFlight = [];
   const ref = {};
   const stubs = {
     vm,
@@ -143,11 +144,12 @@ function resourceRig() {
 
       watches.push(watch);
       while (!loop.abort.signal.aborted) {
-        const { change, resource } = await new Promise((resolve) => {
+        const { change, resource, done } = await new Promise((resolve) => {
           watch.fire = resolve;
         });
 
         ref.resourceChanged(pathKey, change, resource);
+        done();
       }
     },
     newAutoRun: (def, trigger) => {
@@ -155,8 +157,14 @@ function resourceRig() {
 
       return { id: `run-${ runs.length }` };
     },
-    startAutoRun: async(def, run) => {
-      started.push({ automation: def.name, run: run.id, by: by() });
+    startAutoRun: (def, run) => {
+      const p = (async() => {
+        started.push({ automation: def.name, run: run.id, by: by() });
+      })();
+
+      inFlight.push(p);
+
+      return p;
     },
     autoAppend: (events) => recorded.push(...events.map((e) => ({ by: by(), automations: e.matches.map((m) => m.automation) }))),
   };
@@ -172,8 +180,14 @@ function resourceRig() {
 
   ref.resourceChanged = got.resourceChanged;
   const fire = async(i, change, resource) => {
-    watches[i].fire({ change, resource });
-    await new Promise((resolve) => setImmediate(resolve));
+    let done;
+    const handled = new Promise((resolve) => {
+      done = resolve;
+    });
+
+    watches[i].fire({ change, resource, done });
+    await handled;
+    await Promise.all(inFlight.splice(0));
   };
 
   return {

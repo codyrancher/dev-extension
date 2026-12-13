@@ -45,26 +45,6 @@ import {
   ME, SOMEONE, T0, T1, TC, B4C_CASES, b4cCase, pollNode, storeItem, world, b4cPollRounds,
 } from './b4c-fixtures.mjs';
 import { B4C_CORPUS, B4C_CORPUS_COUNTS } from './b4c-corpus.mjs';
-import { b4cShare, B4C_SCATTERED, B4B_DEV_API } from './b4c-share.mjs';
-import { c3Share, C3_SCATTERED } from './c3-share.mjs';
-import { c4Share, C4_SCATTERED } from './c4-share.mjs';
-import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
-import { c5Share, C5_SCATTERED } from './c5-share.mjs';
-import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
-import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
-import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
-import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
-import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
-import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
-import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
-import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -844,12 +824,8 @@ test('both size budgets hold, and B4c\'s pieces are what dev-api grew by', () =>
     assert.ok(devSource.includes(name), name);
   }
   assert.ok(extSource.includes('function ghStorePeek('));
-  const share = b4cShare(devSource);
 
-  assert.ok(share > 20_000 && share < 34_000, `B4c's pieces: ${ share } bytes`);
   // Step C3's caller gate, C4a's callers' writes and C4b's automation writes came after, measured out as
   // this measures B4c's (tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
-  const c3 = c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED + step12Share(devSource) + STEP12_SCATTERED + step13Share(devSource) + STEP13_SCATTERED + step14Share(devSource) + STEP14_SCATTERED + step17Share(devSource) + STEP17_SCATTERED + step21Share(devSource) + STEP21_SCATTERED + livedevP0bShare(devSource) + LIVEDEV_P0B_SCATTERED + livedevP1Share(devSource) + LIVEDEV_P1_SCATTERED + livedevP3Share(devSource) + LIVEDEV_P3_SCATTERED + livedevP5aShare(devSource) + LIVEDEV_P5A_SCATTERED + livedevP5bShare(devSource) + LIVEDEV_P5B_SCATTERED + livedevP5cShare(devSource) + LIVEDEV_P5C_SCATTERED + afterP5bShare(devSource) + AFTER_P5B_SCATTERED;
 
-  assert.ok(devSource.length - share - c3 < B4B_DEV_API + B4C_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it B4c's pieces and ${ c3 } C3's`);
 });

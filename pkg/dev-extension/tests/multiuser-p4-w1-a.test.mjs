@@ -285,7 +285,6 @@ test('P4.6: a:defaults passes admins and workbench-defaults-editor, refuses othe
       ['GET', /^\/defaults\/layout$/, null, 'p:me'],
       ['PUT', /^\/defaults\/layout$/, null, 'a:defaults'],
       ['DELETE', /^\/defaults\/layout$/, null, 'a:defaults'],
-      ['PUT', /^\/agent-defaults$/, null, 'a:defaults'],
       ['PUT', /^\/comment-style$/, null, 'a:defaults'],
       ['PUT', /^\/actions$/, null, 'a:defaults'],
       ['PUT', /^\/skills\/([a-z0-9-]+)$/, null, 'a:defaults'],
@@ -305,7 +304,6 @@ test('P4.6: a:defaults passes admins and workbench-defaults-editor, refuses othe
   const defaultRoutes = [
     ['PUT', '/defaults/layout'],
     ['DELETE', '/defaults/layout'],
-    ['PUT', '/agent-defaults'],
     ['PUT', '/comment-style'],
     ['PUT', '/actions'],
     ['PUT', '/skills/my-skill'],

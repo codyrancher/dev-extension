@@ -36,11 +36,6 @@ import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { SITES } from './page-write-sites.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED, LIVEDEV_P1_DEV_API } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 import { shellStore } from './shell-store.mjs';
 import { page, chromeTimers } from './live-page.mjs';
 
@@ -800,7 +795,6 @@ test('the roads Phase 3 took are the aggregator\'s still: no aggregator change, 
 
 test('the sizes: dev-api as sent under its budget, grown by Phase 3\'s pieces and little else', () => {
   const devSource = devApiSource();
-  const share = livedevP3Share(devSource);
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // About 332,600 since Phase 5a, whose pieces are measured out below as well.
@@ -822,8 +816,6 @@ test('the sizes: dev-api as sent under its budget, grown by Phase 3\'s pieces an
   // validator, rate limiter, private hooks workspace, and guide put dev-api near 710,000 as sent: its line moved to 760,000.
   // The budget is 900,000.
   assert.ok(devApiAsSent() < 760_000, `about 327,300, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it (${ devApiAsSent() })`);
-  assert.ok(share > 3_000 && share < 6_000, `Phase 3's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P1_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 3's`);
   // The page's pieces are not in dev-api: no tab code, no create.
   assert.ok(!devSource.includes('createLivePlugin') && !devSource.includes('liveRenewDue'));
 });

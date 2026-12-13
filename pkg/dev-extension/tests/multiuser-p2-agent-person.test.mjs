@@ -134,7 +134,7 @@ test('with no record naming the agent pod it is nobody\'s, and says what is unfi
 const tables = [[
   ['GET', /^\/$/, null, 'h'],
   ['GET', /^\/strata\/notes$/, null, 'p'],
-  ['PUT', /^\/agent-defaults$/, null, 'a'],
+  ['PUT', /^\/comment-style$/, null, 'a'],
   ['PATCH', /^\/prefs\/([a-z0-9][a-z0-9.-]{0,200})$/, null, 'p:prefs1'],
   ['PUT', /^\/automations\/([a-z0-9][a-z0-9.-]{0,200})\/([a-z0-9-]+)$/, null, 'p:auto1'],
   ['GET', /^\/agent-seed\/skills$/, null, 'w'],
@@ -168,7 +168,7 @@ test('an agent no record names gets the gate\'s 409 on a person\'s route, its po
 
   assert.equal(before.status, 409);
   assert.equal(before.body.error, 'Workbench\'s update isn\'t finished, so it shows nobody\'s work yet. An administrator finishes it on any Workbench page.');
-  assert.equal((await g.check({ caller: nobody('setup') }, 'PUT', '/agent-defaults')).body.error, ROUTE_GUARD_UNFINISHED.setup);
+  assert.equal((await g.check({ caller: nobody('setup') }, 'PUT', '/comment-style')).body.error, ROUTE_GUARD_UNFINISHED.setup);
   assert.equal((await g.check({ caller: nobody('needed') }, 'PATCH', `/prefs/${ A }`)).status, 409, 'before the object, so nothing is said of it');
   assert.equal(await g.check({ caller: nobody('needed') }, 'GET', '/agent-seed/skills'), null, 'class w is the pod\'s, whoever it is');
   // Finished, and still no record names it (a record deactivated): nobody's, which is no unfinished update.

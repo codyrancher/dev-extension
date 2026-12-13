@@ -224,7 +224,7 @@ function rig({ records = [recordA(), recordC()] } = {}) {
     routeLines("  ['PUT', /^\\/me\\/comment-style$/", "  ['PATCH', /^\\/me\\/secrets$/"),
     routeLines("  ['PATCH', /^\\/prefs\\/(", "  ['DELETE', /^\\/prefs\\/([a-z0-9][a-z0-9.-]{0,200})\\/layout$/"),
     routeLines("  ['GET', /^\\/agent-seed$/", "  ['GET', /^\\/agent-seed\\/rollout$/"),
-    line("  ['PUT', /^\\/comment-style$/"), line("  ['PUT', /^\\/agent-defaults$/"), routeLines("  ['PUT', /^\\/actions$/", "  }, 'a'],"),
+    line("  ['PUT', /^\\/comment-style$/"), routeLines("  ['PUT', /^\\/actions$/", "  }, 'a'],"),
     '];',
   ].join('\n');
   const fns = built({
@@ -335,13 +335,13 @@ test('a new conversation starts with its creator\'s defaults: A\'s own model for
   assert.equal((await r.as('A', () => r.launchOfAsk('claude', {}))).model, 'sonnet');
 });
 
-test('PUT /agent-defaults, everyone\'s, is an administrator\'s; PUT /me/agent-defaults is the caller\'s own and nobody else\'s', async() => {
+test('PUT /comment-style, everyone\'s, is an administrator\'s; PUT /me/agent-defaults is the caller\'s own and nobody else\'s', async() => {
   const r = rig();
   const classOf = (method, p) => routeGuardFind([r.routes], method, p)?.cls;
 
   r.api.put('configmaps', NS, 'dev-agent-defaults', { 'defaults.json': JSON.stringify({ claude: { model: 'sonnet' } }) });
   // The guard: the cluster's route is class a:defaults (P4.6: admins and delegated defaults editors), so a plain person is refused it.
-  assert.equal(classOf('PUT', '/agent-defaults'), 'a:defaults');
+  assert.equal(classOf('PUT', '/comment-style'), 'a:defaults');
   assert.equal(routeGuardRule(r.callers.C, routeGuardParse('a:defaults')).status, 403);
   assert.equal(routeGuardRule(r.callers.A, routeGuardParse('a:defaults')).pass, true);
   for (const p of ['/me/agent-defaults', '/me/comment-style', '/me/actions', '/me/prompts/review', '/me/skills/my-pr-review', '/me/secrets']) {
@@ -358,7 +358,7 @@ test('PUT /agent-defaults, everyone\'s, is an administrator\'s; PUT /me/agent-de
   assert.equal(JSON.parse(r.api.data('configmaps', NS, 'dev-agent-defaults')['defaults.json']).claude.model, 'sonnet');
   assert.equal((await r.as('A', () => r.defaultsOf('agent-defaults'))).claude.model, 'haiku');
   assert.equal((await r.as('C', () => r.defaultsOf('agent-defaults'))).claude.model, 'sonnet');
-  assert.ok(r.published.some((f) => f('/agent-defaults')), 'the topic is told');
+  assert.ok(r.published.some((f) => f('/me/agent-defaults')), 'the topic is told');
   assert.equal(r.api.object('configmaps', 'dev-u-u-a', 'defaults').metadata.labels['dev.rancher.io/owner'], A, 'made with its owner');
   // A second write is merged over A's own, not over everyone's.
   assert.deepEqual((await r.call('A', 'PUT', '/me/agent-defaults', { claude: { effort: 'low' } })).claude, { model: 'haiku', effort: 'low', mode: '' });
@@ -367,10 +367,6 @@ test('PUT /agent-defaults, everyone\'s, is an administrator\'s; PUT /me/agent-de
 
   await assert.rejects(r.call('A', 'PUT', '/me/agent-defaults', { claude: { effort: 'huge' } }), (e) => e.status === 400);
   assert.equal(r.api.writes().length, before);
-  // The administrator's write of everyone's reaches C, and not A, whose own stands.
-  await r.call('A', 'PUT', '/agent-defaults', { claude: { model: 'opus' } });
-  assert.equal((await r.as('C', () => r.defaultsOf('agent-defaults'))).claude.model, 'opus');
-  assert.equal((await r.as('A', () => r.defaultsOf('agent-defaults'))).claude.model, 'haiku');
 });
 
 test('the other /me writes: the comment style and the actions whole, a prompt and a skill\'s file a key each, each over everyone\'s and taken back to it', async() => {
@@ -637,7 +633,7 @@ test('server.mjs: every reader of a default is the acting person\'s, the seed an
   // Readers.
   for (const route of [
     /\['GET', \/\^\\\/comment-style\$\/, async\(\) => defaultsOf\('comment-style'\), 'p'\],/,
-    /\['GET', \/\^\\\/agent-defaults\$\/, async\(\) => defaultsOf\('agent-defaults'\), 'p'\],/,
+    /\['GET', \/\^\\\/me\\\/agent-defaults\$\/, async\(\) => defaultsOf\('agent-defaults'\), 'p'\],/,
     /\['GET', \/\^\\\/actions\$\/, async\(\) => \(\{ actions: await defaultsOf\('actions'\) \}\), 'p'\],/,
     /\['GET', \/\^\\\/prompts\$\/, async\(\) => \(\{ prompts: await defaultsOf\('prompts'\) \}\), 'p'\],/,
     /commentStyleProblems\(String\(body\?\.body \|\| ''\), await defaultsOf\('comment-style'\), \{ review: !!body\?\.review \}\)/,
@@ -661,7 +657,7 @@ test('server.mjs: every reader of a default is the acting person\'s, the seed an
   assert.doesNotMatch(server, /seedVersion\(\)/, 'no version is nobody\'s by accident');
   // The layout's topic, and the old routes kept as everyone's.
   assert.match(server, /\[\/\^\\\/prefs\\\/\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\\\/layout\$\/, 5_000\],/);
-  for (const p of ['comment-style', 'agent-defaults']) {
+  for (const p of ['comment-style']) {
     assert.match(server, new RegExp(`\\['PUT', \\/\\^\\\\\\/${ p }\\$\\/, [^\\n]+, 'a:defaults'\\],`), p);
   }
   for (const [head, cls] of [

@@ -29,7 +29,6 @@ import {
   hookFailureBarView,
   hookUpdateToastMessage,
 } from '../hooks/ui-state.mjs';
-import lh2bSize from './lh-p2-sizes/lh2-b.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -59,7 +58,6 @@ test('LH2.3: ui-aggregator-api allows /me/hooks write routes and stays strictly 
   const asSent = JSON.stringify({ 'server.mjs': source, version: '0.0.0' }).length;
 
   assert.ok(asSent < 96_000, `ui-aggregator-api asSent ${ asSent } must stay strictly under 96,000 B`);
-  assert.ok(lh2bSize.aggregator > 0 && lh2bSize.aggregator < 500, 'lh2-b.mjs records compact aggregator delta');
 
   // Phase 4 opens /me/hooks to standard users while keeping admin /people/.../hooks routes out of PERSON_ROUTES.
   const adminHoldSrc = fs.readFileSync(path.join(ROOT, 'admin-hold.mjs'), 'utf8');

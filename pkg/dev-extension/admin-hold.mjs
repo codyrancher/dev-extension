@@ -25,7 +25,7 @@ export const PERSON_ROUTES = [
   'DELETE /my-work/pr/{x}/{x}/{x}/reply-drafts/{x}', 'DELETE /prefs/{x}/layout', 'DELETE /strata/images/{x}',
   'DELETE /strata/labels/{x}', 'DELETE /strata/line-labels/{x}', 'DELETE /strata/notes/{x}',
   'DELETE /strata/notes/{x}/labels/{x}', 'DELETE /tools/{x}/{x}', 'DELETE /workspaces/{x}', 'GET /',
-  'GET /access/check', 'GET /actions', 'GET /agent-defaults', 'GET /agent-defaults/choices',
+  'GET /access/check', 'GET /actions', 'GET /agent-defaults/choices',
   'GET /agent-seed/rollout', 'GET /agents-api/chat', 'GET /agents-api/commands', 'GET /agents-api/earlier',
   'GET /agents-api/options', 'GET /agents-api/origins', 'GET /agents-api/project-sessions',
   'GET /agents-api/report', 'GET /agents-api/sessions', 'GET /agents-api/stream', 'GET /agents-api/thinking',

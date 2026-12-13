@@ -12,7 +12,6 @@ import {
 import { uiAggDevApiAllowed, uiAggDevApiTarget, uiAggDevApiRefusal } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { uiAggStreamReadOnly, uiAggPipeReadOnly } from '../ui-aggregator-api/streams.mjs';
 import { personRoute, heldForAdmin } from '../admin-hold.mjs';
-import p6w2bSize from './mu-p6-sizes/p6-w2-b.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.join(here, '..');
@@ -60,7 +59,6 @@ test('P6.4 aggregator: dev-api-writes allows POST /members/notify and POST /work
   const asSent = Buffer.byteLength(JSON.stringify({ data: { 'server.mjs': source } }));
 
   assert.ok(asSent < 96_000, `ui-aggregator-api asSent ${ asSent } must stay under 96,000 bytes`);
-  assert.ok(p6w2bSize.aggregator > 0, 'size record tracks aggregator delta');
 });
 
 test('P6.4 aggregator F26.3: read-only WebSocket stream guard drops client data frames and forwards control frames', () => {

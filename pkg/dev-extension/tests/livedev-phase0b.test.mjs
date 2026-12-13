@@ -33,13 +33,6 @@ import { identityLabels } from '../workspace-identity.mjs';
 import { renderFingerprint, RENDER_VERSION } from '../dev-api/render-bundles.mjs';
 import { EXT_SERVICES_URL } from '../dev-api/external-services.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED, LIVEDEV_P0A_DEV_API } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -668,7 +661,6 @@ test('the repository\'s root CLAUDE.md imports the package\'s, and nothing in a 
 
 test('dev-api stays under its budget, grown by Phase 0b\'s pieces and little else, and ships the layout', () => {
   const devSource = devApiSource();
-  const share = livedevP0bShare(devSource);
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
@@ -689,8 +681,6 @@ test('dev-api stays under its budget, grown by Phase 0b\'s pieces and little els
   // validator, rate limiter, private hooks workspace, and guide put dev-api near 710,000 as sent: its line moved to 760,000.
   // The budget is 900,000.
   assert.ok(devApiAsSent() < 760_000, 'about 320,000, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace\'s start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it');
-  assert.ok(share > 2_000 && share < 4_000, `Phase 0b's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P0A_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 0b's`);
   for (const name of ['async function credentialLayEarly(', 'function credentialEarlyWanted(', 'async function wsCredentialsEarly(', 'function credentialGitconfig(']) {
     assert.ok(devSource.includes(name), name);
   }

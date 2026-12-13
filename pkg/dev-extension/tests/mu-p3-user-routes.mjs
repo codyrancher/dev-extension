@@ -22,14 +22,6 @@ export const MU_P3_USER_ROUTES = [
     from: ['actions-store.ts:saveActions'],
   },
   {
-    call: 'GET /agent-defaults', now: 'p', where: 'Settings and setup', decision: 'own',
-    from: ['launch-defaults.ts:readAgentDefaults'],
-  },
-  {
-    call: 'PUT /agent-defaults', now: 'a', where: 'Settings and setup', decision: 'admin',
-    from: ['launch-defaults.ts:saveAgentDefaults'],
-  },
-  {
     call: 'GET /agent-defaults/choices', now: 'p', where: 'Settings and setup', decision: 'own',
     from: ['launch-defaults.ts:readAgentChoices'],
   },

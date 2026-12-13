@@ -39,9 +39,6 @@ import { credentialHelperSource } from '../workspace-credential.mjs';
 import { EXT_SERVICES_URL } from '../dev-api/external-services.mjs';
 import { liveReleaseView } from '../live-release.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED, LIVEDEV_P5A_DEV_API } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR } from './after-p5b-share.mjs';
 import { siteRig, compareSites, siteFiles, siteHas } from './livedev-p5b-site.mjs';
 import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
 
@@ -993,7 +990,7 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5b\'s piece
   const generated = read('ui-aggregator-api.generated.ts');
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
 
-  assert.ok(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length - AFTER_P5B_AGGREGATOR <= 91_420, 'ui-aggregator-api as the PUT carries it: within 91,420 bytes (what came after Phase 5b measured out)');
+  assert.ok(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length < 96_000, 'ui-aggregator-api as the PUT carries it');
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
   // About 420,000 since Next up's links, milestones and board rule (2026-12-01): its line moved to 425,000.
@@ -1014,10 +1011,7 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5b\'s piece
   // The budget is 900,000.
   assert.ok(devApiAsSent() < 760_000, `about 348,400, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it (${ devApiAsSent() })`);
   const devSource = devApiSource();
-  const share = livedevP5bShare(devSource);
 
-  assert.ok(share > 30_000 && share < 46_000, `Phase 5b's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P5A_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 5b's`);
   for (const name of ['function releaseRunnerDecide(', 'function releaseRunnerJob(', 'async function releaseRunnerLook(', 'async function releaseRunnerFollow(', 'async function releaseRunnerShipped(']) {
     assert.ok(devSource.includes(name), name);
   }

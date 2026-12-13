@@ -82,7 +82,7 @@ export const UI_AGG_DEV_API_WRITES = [
   'POST /my-work/pr/:p/(comments|review-run|upload|review/submit|reply-drafts/send|ci/rerun)', 'PUT|DELETE /my-work/pr/:p/(comments|reply-drafts)/:n', 'POST /my-work/queue/refresh', 'PUT|DELETE /my-work/dependabot/reviews/:n',
   'POST /my-work/jira/:k/(apply|attach|recommendation/dismiss|run/:a)', 'PUT /my-work/jira/:k/recommendation',
   'POST /github/(write|refresh)',
-  'POST /automations/events/poll', 'PUT /automations/(mutes|team)', 'PUT /(me/)?(comment-style|agent-defaults)', 'POST /automations/runs/:r/stop', 'POST /automations/(:o/)?:a/run', 'DELETE /automations/(:o/)?:a/runs', 'PUT|DELETE /automations/(:o/)?:a',
+  'POST /automations/events/poll', 'PUT /automations/(mutes|team)', 'PUT /((me/)?comment-style|me/agent-defaults)', 'POST /automations/runs/:r/stop', 'POST /automations/(:o/)?:a/run', 'DELETE /automations/(:o/)?:a/runs', 'PUT|DELETE /automations/(:o/)?:a',
   'POST|DELETE /tools/:w/:a', 'POST /tools/:w/:a/(renew|stop)', 'POST /vpn/(login|logout|dismiss)', 'POST /github/signin/(dismiss|login|otp|cancel|signout)', 'POST /connections/check', 'DELETE /browser/(contexts|tabs)/:id(/:id)?', 'PUT|DELETE /(rancher-master|defaults/layout)',
   'PUT /((me/)?skills|tours)/:a', 'POST /(me/)?skills/:a/reset', 'PUT|DELETE /(me/)?(prompts/:id|actions)', 'PATCH /(prefs/:o|me/secrets|settings)',
   'POST /me/(agent/(start|restart)|browser/start)', 'PUT /me/(agent-credential|ranchers/ec2)',

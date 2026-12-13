@@ -252,7 +252,7 @@ test('P4.7 settings-source.ts & ui-aggregator-api: reads GET /settings, writes P
     ['PUT', '/defaults/layout'],
     ['DELETE', '/defaults/layout'],
     ['PATCH', '/settings'],
-    ['PUT', '/agent-defaults'],
+    ['PUT', '/me/agent-defaults'],
     ['PUT', '/comment-style'],
     ['PUT', '/actions'],
     ['PUT', '/skills/my-skill'],

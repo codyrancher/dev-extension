@@ -2793,8 +2793,8 @@ async function agentDefaults() {
 }
 
 /**
- * PUT /agent-defaults: `{ cli?, claude?: {model, effort, mode}, agy?: {...} }`, merged; a value its CLI does not take is
- * a 400. With `person`, PUT /me/agent-defaults (P2.11): merged over their own and saved as theirs.
+ * PUT /me/agent-defaults: `{ cli?, claude?: {model, effort, mode}, agy?: {...} }`, merged; a value its CLI does not take
+ * is a 400. With `person`, merged over their own and saved as theirs.
  */
 async function agentDefaultsSave(body = {}, person = null) {
   const b = body && typeof body === 'object' ? body : {};
@@ -2820,7 +2820,7 @@ async function agentDefaultsSave(body = {}, person = null) {
     await writeDoc(AGENT_DEFAULTS_DOC, AGENT_DEFAULTS_KEY, kept);
     agentDefaultsHeld.put(kept);
   }
-  hubPublish((path) => path === '/agent-defaults' || path === '/me/agent-defaults');
+  hubPublish((path) => path === '/me/agent-defaults');
 
   return kept;
 }
@@ -5577,7 +5577,7 @@ const OPENAPI = {
           'or `{ path, line, label }`, which the id carries), `context` (given to the agent with the first',
           'thing said, and not drawn by the chat), `prompt` (queued for its pane to open with), `cli`',
           '(`claude` or `agy`, for its pane), `model`, `effort` and `mode` (what that CLI starts with, every',
-          'time its pane starts; each not named is GET /agent-defaults\' for the CLI, and \'\' the CLI\'s own),',
+          'time its pane starts; each not named is GET /me/agent-defaults\' for the CLI, and \'\' the CLI\'s own),',
           '`by` (`panel` or `api`: whether the drawer lists it), `private` (one of the caller\'s private workspaces,',
           'GET /me/private-workspaces: the id is `h-<name>-<n>`, and its pane runs in their own pod, in its tree), `start`',
           '(start its pane detached now) and `prepare` (with `start`: start a stopped workspace and prepare',
@@ -6200,16 +6200,6 @@ const OPENAPI = {
         responses:   { 200: { description: 'The run as recorded.' } },
       },
     },
-    '/agents/{name}/runs': {
-      parameters: [{
-        name: 'name', in: 'path', required: true, schema: { type: 'string' },
-      }],
-      get: {
-        operationId: 'agentRuns',
-        summary:     "That agent's runs, newest first.",
-        responses:   { 200: { description: '{ runs }' } },
-      },
-    },
     '/automations/events': {
       get: {
         operationId: 'automationEvents',
@@ -6784,10 +6774,6 @@ const OPENAPI = {
       get: { operationId: 'releasesGet', summary: 'The Releases page\'s sources in one answer, kept five minutes (`?refresh` reads again): the planning page (the releasePlanning setting) and the dates memory, which keeps every dated table the page has had; the dashboard\'s branches-metadata.json, version.js and ui-dynamic-content\'s versions.yaml histories with their pull requests, the release branches, every version\'s tags and step 3\'s setting; each step pull request\'s e2e-test checks; and the Docker Hub, staging (the staging chart index\'s newest head build of each line, dated in the registry) and Prime images. `?refresh` also drops what earlier reads kept. Writes only the dates memory (dev-system/dev-releases), and never after a failed read of it; 404 while the setting is unset.', responses: { 200: { description: '{ at, planning, versions, seed: { releases } | { releases: [], error }, memory: { tables, on, left, error?, writeError? }, confluence: { version, storage } | { error }, github: { data, errors }, step3, step3Prs, tests, testErrors, images: { hub, staging, prime, errors } }' } } },
     },
 
-    '/agent-defaults': {
-      get: { operationId: 'agentDefaults', summary: 'What a new conversation\'s CLI starts with when its creator does not say: `{ cli, claude: { model, effort, mode }, agy: { ... } }`, \'\' for the CLI\'s own default. POST /conversations and a workspace message take `model`, `effort` and `mode` to start one otherwise.', responses: { 200: { description: 'The defaults.' } } },
-      put: { operationId: 'agentDefaultsSave', summary: 'Change the defaults: `{ cli?, claude?, agy? }`, each CLI\'s fields merged. A value the CLI does not take is a 400.', responses: { 200: { description: 'The defaults kept.' }, 400: { description: 'A value its CLI does not take.' } } },
-    },
     '/defaults/layout': {
       get:    { operationId: 'clusterLayoutRead', summary: 'Cluster default My Work layout (`dev-system/dev-my-work`): `{ layout, source }`.', responses: { 200: { description: 'The layout.' } } },
       put:    { operationId: 'clusterLayoutWrite', summary: 'Write the cluster default My Work layout (`a:defaults`): YAML text or `{ layout, readme? }`.', responses: { 200: { description: 'The layout kept.' }, 400: { description: 'Invalid YAML layout.' } } },
@@ -15077,7 +15063,6 @@ const routes = [
 
     return { queued: true, run: answer.run };
   }, 'p'],
-  ['GET', /^\/agents\/([a-z0-9-]+)\/runs$/, async(m) => ({ runs: autoRuns(m[1]) }), 'p'],
   /*
    * The Automations page: the events log and the runs (see the Automations section below).
    *
@@ -16556,8 +16541,6 @@ const routes = [
   ['GET', /^\/lab$/, async(m, url, body, req) => labStatus(url.searchParams, await personOf(req)), 'p'],
   ['GET', /^\/releases$/, async(m, url, body, req) => releasesGet(url, await personOf(req)), 'p'],
   ['PUT', /^\/comment-style$/, async(m, url, body) => commentStyleSave(body || {}), 'a:defaults'],
-  ['GET', /^\/agent-defaults$/, async() => defaultsOf('agent-defaults'), 'p'],
-  ['PUT', /^\/agent-defaults$/, async(m, url, body) => agentDefaultsSave(body || {}), 'a:defaults'],
   ['GET', /^\/agent-defaults\/choices$/, async() => agentChoices(), 'p'],
   ['GET', /^\/tours$/, async() => tours(), 'p'],
   ['GET', /^\/tours\/([a-z0-9][a-z0-9-]{0,63})$/, async(m) => tourRead(m[1]), 'p'],
