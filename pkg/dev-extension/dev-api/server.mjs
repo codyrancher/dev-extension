@@ -200,7 +200,7 @@ import {
   HOOKS_GUIDE_VERSION, hooksGuideMarkdown, hooksGuideStock,
 } from './hooks-guide.mjs';
 import {
-  hooksStoreCreate, hooksStoreRequireAdmin,
+  hooksStoreCreate, hooksStoreRequireAdmin, hooksStoreRequireCaller,
 } from './hooks-store.mjs';
 import {
   routeGuardFor, routeGuardOpenApi, ROUTE_GUARD_UNFINISHED, routeGuardAdminReason, routeGuardAdminAudit, ROUTE_GUARD_ADMIN_REASON_MESSAGE,
@@ -5096,6 +5096,13 @@ const OPENAPI = {
         responses:   { 200: { description: '`{ groups }`.' } },
       },
     },
+    '/people/hooks-summary': {
+      get: {
+        operationId: 'readPeopleHooksSummary',
+        summary:     'Cluster summary count of people with hooks and total hooks (admin only, counts only).',
+        responses:   { 200: { description: '`{ peopleWithHooks, totalHooks }`.' } },
+      },
+    },
     '/people/group': {
       put: {
         operationId: 'setAccessGroup',
@@ -5141,6 +5148,41 @@ const OPENAPI = {
         operationId: 'removePersonOldCopy',
         summary:     'Remove one old copy from an adopted person\'s sheet.',
         responses:   { 200: { description: '`{ ok, userId, kind }`.' } },
+      },
+    },
+    '/people/{id}/hooks': {
+      get: {
+        operationId: 'listPersonHooks',
+        summary:     'List a person\'s hook metadata only (admin only; never returns source or error text).',
+        responses:   { 200: { description: '`{ userId, total, failing, adminDisabledCount, allDisabled, allDisabledBy, allDisabledAt, hooks }`.' } },
+      },
+    },
+    '/people/{id}/hooks/disable': {
+      post: {
+        operationId: 'disablePersonAllHooks',
+        summary:     'Turn off all of a person\'s hooks with a required reason (admin only).',
+        responses:   { 200: { description: '`{ ok, userId, allDisabled, at }`.' }, 400: { description: 'Reason is required.' } },
+      },
+    },
+    '/people/{id}/hooks/enable': {
+      post: {
+        operationId: 'enablePersonAllHooks',
+        summary:     'Turn all of a person\'s hooks back on with a required reason (admin only).',
+        responses:   { 200: { description: '`{ ok, userId, allDisabled, at }`.' }, 400: { description: 'Reason is required.' } },
+      },
+    },
+    '/people/{id}/hooks/{hookId}/disable': {
+      post: {
+        operationId: 'disablePersonHook',
+        summary:     'Turn off one of a person\'s hooks with a required reason (admin only).',
+        responses:   { 200: { description: '`{ ok, userId, hookId, enabled, adminDisabled, at }`.' }, 400: { description: 'Reason is required.' }, 404: { description: 'Hook not found.' } },
+      },
+    },
+    '/people/{id}/hooks/{hookId}/enable': {
+      post: {
+        operationId: 'enablePersonHook',
+        summary:     'Turn one of a person\'s hooks back on with a required reason (admin only).',
+        responses:   { 200: { description: '`{ ok, userId, hookId, enabled, adminDisabled, at }`.' }, 400: { description: 'Reason is required.' }, 404: { description: 'Hook not found.' } },
       },
     },
     '/me': {
@@ -5262,22 +5304,22 @@ const OPENAPI = {
     '/me/hooks': {
       get: {
         operationId: 'listMyHooks',
-        summary:     'List the administrator\'s live hooks in `dev-u-<uid>` with runtime status (Phase 2, admin-only).',
-        responses:   { 200: { description: '{ hooks, totalBytes }' }, 403: { description: 'Administrators only.' } },
+        summary:     'List the caller\'s live hooks in `dev-u-<uid>` with runtime status, admin-off state, and notices.',
+        responses:   { 200: { description: '{ hooks, totalBytes, adminOff, notices }' } },
       },
     },
     '/me/hooks/status': {
       get: {
         operationId: 'readMyHooksStatus',
-        summary:     'Summary runtime status of the administrator\'s live hooks (Phase 2, admin-only).',
-        responses:   { 200: { description: '{ hooks, counts, updatedAt }' }, 403: { description: 'Administrators only.' } },
+        summary:     'Summary runtime status of the caller\'s live hooks.',
+        responses:   { 200: { description: '{ hooks, counts, adminOff, updatedAt }' } },
       },
     },
     '/me/hooks/workspace': {
       post: {
         operationId: 'openMyHooksWorkspace',
-        summary:     'Ensure the administrator\'s private `hooks` workspace (`h-hooks-*`), lay in `HOOKS.md` and hook mirrors, and open a conversation.',
-        responses:   { 200: { description: '{ workspace, tree, conversationId, synced }' }, 403: { description: 'Administrators only.' } },
+        summary:     'Ensure the caller\'s private `hooks` workspace (`h-hooks-*`), lay in `HOOKS.md` and hook mirrors, and open a conversation.',
+        responses:   { 200: { description: '{ workspace, tree, conversationId, synced }' } },
       },
     },
     '/me/hooks/{id}': {
@@ -5310,10 +5352,10 @@ const OPENAPI = {
       post: { operationId: 'accessMyHookStorage', summary: 'Read or write per-hook KV storage (`{ op, key, value }`).', responses: { 200: { description: 'Storage response.' } } },
     },
     '/hooks/guide': {
-      get: { operationId: 'readHooksGuide', summary: 'Read the canonical HOOKS.md guide text (Phase 2, admin-only).', responses: { 200: { description: '{ version, markdown }' }, 403: { description: 'Administrators only.' } } },
+      get: { operationId: 'readHooksGuide', summary: 'Read the canonical HOOKS.md guide text.', responses: { 200: { description: '{ version, markdown }' } } },
     },
     '/hooks/stock/{path}': {
-      get: { operationId: 'readHooksStockRoute', summary: 'Inspect a stock Workbench route for hook authoring (Phase 2, admin-only).', responses: { 200: { description: 'Stock route descriptor and starter template.' }, 404: { description: 'Unknown stock route.' } } },
+      get: { operationId: 'readHooksStockRoute', summary: 'Inspect a stock Workbench route for hook authoring.', responses: { 200: { description: 'Stock route descriptor and starter template.' }, 404: { description: 'Unknown stock route.' } } },
     },
     '/me/owner': {
       get: {
@@ -14489,28 +14531,50 @@ const hooksStore = hooksStoreCreate({
   hooksRootFor: (person) => (person?.userId ? `${ PERSON_RECORD_MOUNTS.users }/${ person.userId }/hooks` : ''),
 });
 
-/** Resolve the authenticated admin caller for `/me/hooks*` and `/hooks/*` (403 for non-admins in Phase 2). */
+/** Resolve the authenticated Workbench caller for `/me/hooks*` and `/hooks/*` (Phase 4: any Workbench user). */
 async function hooksCallerOf(req) {
-  const caller = await routeGuard.caller(req);
-
-  if (caller?.admin !== true) {
-    throw failure(403, 'Hooks are only available to administrators in this release.');
-  }
-  const person = await personHere(req);
+  const [caller, person] = await Promise.all([
+    routeGuard.caller(req),
+    personHere(req),
+  ]);
   const userId = String(person.userId || personIdOf(person.owner) || '');
 
   return {
-    admin: true,
+    admin: caller?.admin === true,
     userId,
     owner: String(person.owner || userId),
+    name:  String(person.name || person.owner || userId),
   };
 }
 
-/** POST /me/hooks/workspace (LH2.2): ensure private `hooks` workspace, sync `HOOKS.md`, and open `h-hooks-*`. */
-async function hooksWorkspaceOpen(req, body = {}) {
+/** Resolve an administrator caller for `/people/hooks-summary` and `/people/:id/hooks*` (Phase 4). */
+async function hooksAdminCallerOf(req) {
   const caller = await hooksCallerOf(req);
 
   hooksStoreRequireAdmin(caller);
+
+  return caller;
+}
+
+/** GET /people/hooks-summary (LH4.0): cluster counts only (`{ peopleWithHooks, totalHooks }`). */
+async function hooksAdminSummaryNow(req) {
+  const [caller, recs] = await Promise.all([
+    hooksAdminCallerOf(req),
+    people.people().catch(() => []),
+  ]);
+
+  return hooksStore.adminSummary(caller, (recs || []).map((r) => r.userId));
+}
+
+function hooksPublishChange() {
+  hubPublish((p) => p === '/me/hooks' || p === '/me/hooks/status');
+}
+
+/** POST /me/hooks/workspace (LH2.2, LH4.0): ensure private `hooks` workspace, sync `HOOKS.md`, and open `h-hooks-*`. */
+async function hooksWorkspaceOpen(req, body = {}) {
+  const caller = await hooksCallerOf(req);
+
+  hooksStoreRequireCaller(caller);
   await privateHooksEnsure(caller);
   const synced = await hooksStore.syncWorkspaceFiles(caller);
   const tree = privateWorkspaceTree(PRIVATE_WORKSPACE_HOOKS);
@@ -14731,6 +14795,7 @@ const routes = [
   ['GET', /^\/people$/, async() => accessPeopleListNow(), 'a'],
   ['GET', /^\/people\/search$/, async(m, url) => accessPeopleSearchUsersNow(url), 'a'],
   ['GET', /^\/people\/groups$/, async(m, url) => accessPeopleSearchGroupsNow(url), 'a'],
+  ['GET', /^\/people\/hooks-summary$/, async(m, url, body, req) => hooksAdminSummaryNow(req), 'a'],
   ['PUT', /^\/people\/group$/, async(m, url, body) => accessPeopleSetGroup({
     k8s,
     groupId:          String(body?.groupId || body?.id || ''),
@@ -14774,6 +14839,27 @@ const routes = [
   ['DELETE', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})\/old-copies\/([a-z0-9-]{1,40})$/, async(m) => accessPeopleRemoveOldCopy({
     k8s, userId: m[1], kind: m[2],
   }), 'a'],
+  ['GET', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})\/hooks$/, async(m, url, body, req) => hooksStore.adminListForPerson(await hooksAdminCallerOf(req), m[1]), 'a'],
+  ['POST', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})\/hooks\/(disable|enable)$/, async(m, url, body, req) => {
+    const res = await hooksStore.adminSetAllEnabled(await hooksAdminCallerOf(req), m[1], m[2] === 'enable', {
+      reason: routeGuardAdminReason(req, body),
+      audit:  (entry) => console.log(`[dev-api] admin-audit ${ JSON.stringify(routeGuardAdminAudit(entry)) }`),
+    });
+
+    hooksPublishChange();
+
+    return res;
+  }, 'a'],
+  ['POST', /^\/people\/([a-z0-9][a-z0-9._-]{0,120})\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/(disable|enable)$/, async(m, url, body, req) => {
+    const res = await hooksStore.adminSetHookEnabled(await hooksAdminCallerOf(req), m[1], m[2], m[3] === 'enable', {
+      reason: routeGuardAdminReason(req, body),
+      audit:  (entry) => console.log(`[dev-api] admin-audit ${ JSON.stringify(routeGuardAdminAudit(entry)) }`),
+    });
+
+    hooksPublishChange();
+
+    return res;
+  }, 'a'],
   ['POST', /^\/access\/users$/, async(m, url, body, req) => accessPeopleGrantUserNow(body?.userId, body?.displayName, req), 'a'],
   ['DELETE', /^\/access\/users\/([a-z0-9][a-z0-9._-]{0,120})$/, async(m, url, body, req) => accessPeopleRevokeUserNow(m[1], body, req), 'a'],
   ['POST', /^\/access\/groups$/, async(m, url, body) => accessPeopleGrantGroup({
@@ -14816,32 +14902,74 @@ const routes = [
   // The caller's own agent pod (multi-user phase 3): which, its state, and where its credential and login are.
   ['GET', /^\/me\/agent$/, async(m, url, body, req) => personAgentAnswer(req), 'p:me'],
   ['GET', /^\/me\/private-workspaces$/, async(m, url, body, req) => privateMine(req), 'p:me'],
-  // Live Hooks Phase 2 (LH2.1, LH2.2): admin-only `/me/hooks*` and `/hooks/*` routes.
-  ['GET', /^\/me\/hooks$/, async(m, url, body, req) => hooksStore.list(await hooksCallerOf(req)), 'a'],
-  ['GET', /^\/me\/hooks\/status$/, async(m, url, body, req) => hooksStore.statusSummary(await hooksCallerOf(req)), 'a'],
-  ['POST', /^\/me\/hooks\/workspace$/, async(m, url, body, req) => hooksWorkspaceOpen(req, body || {}), 'a'],
-  ['GET', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => hooksStore.get(await hooksCallerOf(req), m[1]), 'a'],
-  ['PUT', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => hooksStore.put(await hooksCallerOf(req), m[1], body || {}), 'a'],
-  ['DELETE', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => hooksStore.remove(await hooksCallerOf(req), m[1]), 'a'],
-  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/enable$/, async(m, url, body, req) => hooksStore.setEnabled(await hooksCallerOf(req), m[1], true), 'a'],
-  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/disable$/, async(m, url, body, req) => hooksStore.setEnabled(await hooksCallerOf(req), m[1], false), 'a'],
-  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/state$/, async(m, url, body, req) => hooksStore.setEnabled(await hooksCallerOf(req), m[1], body?.enabled !== false), 'a'],
-  ['GET', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/versions$/, async(m, url, body, req) => hooksStore.versions(await hooksCallerOf(req), m[1]), 'a'],
-  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/restore$/, async(m, url, body, req) => hooksStore.restore(await hooksCallerOf(req), m[1], body?.version), 'a'],
-  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/revert$/, async(m, url, body, req) => hooksStore.restore(await hooksCallerOf(req), m[1], body?.version), 'a'],
+  // Live Hooks (LH2.1, LH2.2, LH4.0): per-person `/me/hooks*` and `/hooks/*` routes for all Workbench users.
+  ['GET', /^\/me\/hooks$/, async(m, url, body, req) => hooksStore.list(await hooksCallerOf(req)), 'p:me'],
+  ['GET', /^\/me\/hooks\/status$/, async(m, url, body, req) => hooksStore.statusSummary(await hooksCallerOf(req)), 'p:me'],
+  ['POST', /^\/me\/hooks\/workspace$/, async(m, url, body, req) => hooksWorkspaceOpen(req, body || {}), 'p:me'],
+  ['GET', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => hooksStore.get(await hooksCallerOf(req), m[1]), 'p:me'],
+  ['PUT', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => {
+    const res = await hooksStore.put(await hooksCallerOf(req), m[1], body || {});
+
+    hooksPublishChange();
+
+    return res;
+  }, 'p:me'],
+  ['DELETE', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => {
+    const res = await hooksStore.remove(await hooksCallerOf(req), m[1]);
+
+    hooksPublishChange();
+
+    return res;
+  }, 'p:me'],
+  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/enable$/, async(m, url, body, req) => {
+    const res = await hooksStore.setEnabled(await hooksCallerOf(req), m[1], true);
+
+    hooksPublishChange();
+
+    return res;
+  }, 'p:me'],
+  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/disable$/, async(m, url, body, req) => {
+    const res = await hooksStore.setEnabled(await hooksCallerOf(req), m[1], false);
+
+    hooksPublishChange();
+
+    return res;
+  }, 'p:me'],
+  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/state$/, async(m, url, body, req) => {
+    const res = await hooksStore.setEnabled(await hooksCallerOf(req), m[1], body?.enabled !== false);
+
+    hooksPublishChange();
+
+    return res;
+  }, 'p:me'],
+  ['GET', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/versions$/, async(m, url, body, req) => hooksStore.versions(await hooksCallerOf(req), m[1]), 'p:me'],
+  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/restore$/, async(m, url, body, req) => {
+    const res = await hooksStore.restore(await hooksCallerOf(req), m[1], body?.version);
+
+    hooksPublishChange();
+
+    return res;
+  }, 'p:me'],
+  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/revert$/, async(m, url, body, req) => {
+    const res = await hooksStore.restore(await hooksCallerOf(req), m[1], body?.version);
+
+    hooksPublishChange();
+
+    return res;
+  }, 'p:me'],
   ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/status$/, async(m, url, body, req) => {
     const res = await hooksStore.reportStatus(await hooksCallerOf(req), m[1], body || {});
 
-    hubPublish(['/me/hooks/status']);
+    hooksPublishChange();
 
     return res;
-  }, 'a'],
-  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/storage$/, async(m, url, body, req) => hooksStore.storage(await hooksCallerOf(req), m[1], body || {}), 'a'],
+  }, 'p:me'],
+  ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/storage$/, async(m, url, body, req) => hooksStore.storage(await hooksCallerOf(req), m[1], body || {}), 'p:me'],
   ['GET', /^\/hooks\/guide$/, async(m, url, body, req) => {
     await hooksCallerOf(req);
 
     return { version: HOOKS_GUIDE_VERSION, markdown: hooksGuideMarkdown() };
-  }, 'a'],
+  }, 'p:me'],
   ['GET', /^\/hooks\/stock\/([a-z0-9:_-]+(?:\/[a-z0-9:_-]+)*)$/, async(m, url, body, req) => {
     await hooksCallerOf(req);
     const info = hooksGuideStock(m[1]);
@@ -14851,7 +14979,7 @@ const routes = [
     }
 
     return info;
-  }, 'a'],
+  }, 'p:me'],
   ['POST', /^\/me\/agent\/start$/, async(m, url, body, req) => personAgentStart(req), 'p:me'],
   ['POST', /^\/me\/agent\/restart$/, async(m, url, body, req) => personAgentStart(req, { restart: true }), 'p:me'],
   ['GET', /^\/me\/browser$/, async(m, url, body, req) => personBrowserAnswer(req), 'p:me'],
@@ -18051,6 +18179,11 @@ const WATCHABLE = [
   // Workspace setups: pushed as each one moves (wsSetupPublish); the floor is for another replica's.
   [/^\/workspaces\/setup$/, 15_000],
   [/^\/workspaces\/[a-z0-9-]+\/setup$/, 15_000],
+  // Cluster settings: pushed by PATCH /settings so open tabs react live (e.g. hooksEnabled).
+  [/^\/settings$/, 30_000],
+  // Live Hooks: pushed by hook writes, status reports, and admin disable/enable actions.
+  [/^\/me\/hooks$/, 15_000],
+  [/^\/me\/hooks\/status$/, 15_000],
 ];
 
 /** How often a page may ask for the same path, at most, whatever it says it wants. */

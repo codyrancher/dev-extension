@@ -55,6 +55,9 @@ export const DEV_SETTINGS_KEYS = {
   devApiWorkspaceProof: {
     env: 'DEV_API_WORKSPACE_PROOF', about: 'compat, report or enforce: whether a workspace command without a proof acts as the workspace\'s owner on a person\'s route (compat, counted; report, counted as a refusal too) or as nobody. Unset: enforce where ui-aggregator-api serves this cluster\'s pages, compat elsewhere',
   },
+  hooksEnabled: {
+    env: 'DEV_HOOKS_ENABLED', about: 'true or false: whether Live Hooks run for everyone on this Rancher. Unset: true (on)',
+  },
 };
 
 const DEV_SETTINGS_REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
@@ -162,6 +165,7 @@ export function devSettingsFrom(data = {}, env = {}) {
     suseLab:              ['on', 'off'].includes(devSettingsText(data, env, 'suseLab')) ? devSettingsText(data, env, 'suseLab') : '',
     devApiCallerProof:    ['report', 'enforce'].includes(devSettingsText(data, env, 'devApiCallerProof')) ? devSettingsText(data, env, 'devApiCallerProof') : '',
     devApiWorkspaceProof: ['compat', 'report', 'enforce'].includes(devSettingsText(data, env, 'devApiWorkspaceProof')) ? devSettingsText(data, env, 'devApiWorkspaceProof') : '',
+    hooksEnabled:         devSettingsText(data, env, 'hooksEnabled').toLowerCase() !== 'false',
   };
 }
 

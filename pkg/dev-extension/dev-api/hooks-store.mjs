@@ -17,6 +17,9 @@ import { hooksGuideMarkdown } from './hooks-guide.mjs';
 /** Label key/value marking a hook ConfigMap in `dev-u-<uid>`. */
 export const HOOKS_STORE_KIND_LABEL = 'dev.rancher.io/kind';
 export const HOOKS_STORE_KIND_VALUE = 'hook';
+export const HOOKS_STORE_ADMIN_KIND_VALUE = 'hooks-admin';
+export const HOOKS_STORE_ADMIN_CM_NAME = 'hooks-admin';
+export const HOOKS_STORE_MAX_NOTICES = 30;
 export const HOOKS_STORE_ID_LABEL = 'dev.rancher.io/hook-id';
 export const HOOKS_STORE_HOOK_KIND_LABEL = 'dev.rancher.io/hook-kind';
 /** ConfigMap name prefix: `hook-<id>`. */
@@ -58,12 +61,12 @@ function hooksStoreFail(status, message, extra = {}) {
   return Object.assign(new Error(message), { status, ...extra });
 }
 
-/** Enforce Phase 2 admin-only access on all `/me/hooks*` and `/hooks/*` routes. */
-export function hooksStoreRequireAdmin(caller) {
-  if (!caller || caller.admin !== true) {
-    throw hooksStoreFail(403, 'Hooks are only available to administrators in this release.');
+/** Enforce authenticated Workbench caller with a private namespace `dev-u-<uid>` (Phase 4). */
+export function hooksStoreRequireCaller(caller) {
+  if (!caller || !String(caller.userId || '').trim()) {
+    throw hooksStoreFail(401, 'Authentication is required for hooks.');
   }
-  const userId = String(caller.userId || '').trim();
+  const userId = String(caller.userId).trim();
   const namespace = personIdNamespace(userId);
 
   if (!namespace) {
@@ -71,10 +74,21 @@ export function hooksStoreRequireAdmin(caller) {
   }
 
   return {
+    admin:     caller.admin === true,
     userId,
-    owner: String(caller.owner || userId),
+    owner:     String(caller.owner || userId),
+    name:      String(caller.name || caller.displayName || caller.owner || userId),
     namespace,
   };
+}
+
+/** Enforce administrator caller for admin-only per-person hook controls. */
+export function hooksStoreRequireAdmin(caller) {
+  if (!caller || caller.admin !== true) {
+    throw hooksStoreFail(403, 'Administrator access is required.');
+  }
+
+  return hooksStoreRequireCaller(caller);
 }
 
 /** Sliding-window per-person write rate limiter (S-10: 60 writes/min -> 429). */
@@ -175,6 +189,13 @@ export function hooksStoreParseConfigMap(cm) {
       ...(meta?.savedBy ? { savedBy: String(meta.savedBy) } : {}),
       ...(meta?.format ? { format: String(meta.format) } : {}),
       ...(meta?.restoredFrom ? { restoredFrom: Number(meta.restoredFrom) } : {}),
+      ...(meta?.adminDisabled ? {
+        adminDisabled:       true,
+        adminDisabledBy:     String(meta.adminDisabledBy || ''),
+        adminDisabledById:   String(meta.adminDisabledById || ''),
+        adminDisabledReason: String(meta.adminDisabledReason || ''),
+        adminDisabledAt:     String(meta.adminDisabledAt || ''),
+      } : {}),
     },
   };
 }
@@ -228,6 +249,7 @@ export function hooksStoreCreate({
   rateWindowMs = HOOKS_STORE_RATE_WINDOW_MS,
 } = {}) {
   const limiter = hooksStoreRateLimiter({ limit: rateLimit, windowMs: rateWindowMs, now });
+  let noticeSeq = 0;
 
   function rootDir(person) {
     const dir = typeof hooksRootFor === 'function' ? hooksRootFor(person) : '';
@@ -358,12 +380,114 @@ export function hooksStoreCreate({
     return cm ? { raw: cm, parsed: hooksStoreParseConfigMap(cm) } : null;
   }
 
+  function emptyAdminState() {
+    return {
+      allDisabled: false, by: '', byId: '', reason: '', at: '', notices: [],
+    };
+  }
+
+  async function readAdminState(namespace) {
+    const cm = await k8s(`/api/v1/namespaces/${ namespace }/configmaps/${ HOOKS_STORE_ADMIN_CM_NAME }`)
+      .catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+
+    if (!cm) {
+      return { raw: null, state: emptyAdminState() };
+    }
+    let parsed = null;
+
+    try {
+      parsed = JSON.parse(String(cm.data?.['state.json'] || '{}'));
+    } catch {
+      parsed = {};
+    }
+
+    return {
+      raw:   cm,
+      state: {
+        allDisabled: Boolean(parsed?.allDisabled),
+        by:          String(parsed?.by || ''),
+        byId:        String(parsed?.byId || ''),
+        reason:      String(parsed?.reason || ''),
+        at:          String(parsed?.at || ''),
+        notices:     Array.isArray(parsed?.notices) ? parsed.notices.slice(0, HOOKS_STORE_MAX_NOTICES) : [],
+      },
+    };
+  }
+
+  async function writeAdminState(namespace, targetUserId, state, prevRaw) {
+    const next = {
+      allDisabled: Boolean(state?.allDisabled),
+      by:          String(state?.by || ''),
+      byId:        String(state?.byId || ''),
+      reason:      String(state?.reason || ''),
+      at:          String(state?.at || ''),
+      notices:     Array.isArray(state?.notices) ? state.notices.slice(0, HOOKS_STORE_MAX_NOTICES) : [],
+    };
+    const cmBody = {
+      apiVersion: 'v1',
+      kind:       'ConfigMap',
+      metadata:   {
+        namespace,
+        name:   HOOKS_STORE_ADMIN_CM_NAME,
+        labels: {
+          [HOOKS_STORE_KIND_LABEL]:       HOOKS_STORE_ADMIN_KIND_VALUE,
+          'app.kubernetes.io/managed-by': 'dev-api',
+        },
+      },
+      data: { 'state.json': JSON.stringify(next) },
+    };
+    const base = `/api/v1/namespaces/${ namespace }/configmaps`;
+
+    if (prevRaw) {
+      await k8s(`${ base }/${ HOOKS_STORE_ADMIN_CM_NAME }`, {
+        method: 'PUT',
+        body:   JSON.stringify({
+          ...cmBody,
+          metadata: { ...cmBody.metadata, resourceVersion: prevRaw.metadata?.resourceVersion },
+        }),
+      });
+    } else {
+      await k8s(base, { method: 'POST', body: JSON.stringify(cmBody) });
+    }
+    const root = rootDir({ userId: targetUserId });
+
+    if (root) {
+      hooksStoreWriteTextSafe(pathHooks.join(root, 'admin-state.json'), `${ JSON.stringify(next, null, 2) }\n`);
+    }
+
+    return next;
+  }
+
+  function requireTarget(rawUserId) {
+    const userId = String(rawUserId || '').trim();
+    const namespace = personIdNamespace(userId);
+
+    if (!userId || !namespace) {
+      throw hooksStoreFail(400, 'A valid person userId is required.');
+    }
+
+    return { userId, namespace };
+  }
+
+  function requireReason(reason) {
+    const clean = String(reason || '').trim();
+
+    if (!clean) {
+      throw hooksStoreFail(400, 'A reason is required.');
+    }
+
+    return clean.slice(0, 500);
+  }
+
   return {
     limiter,
 
     async list(caller) {
-      const person = hooksStoreRequireAdmin(caller);
-      const items = await listConfigMaps(person.namespace);
+      const person = hooksStoreRequireCaller(caller);
+      const [items, adminDoc] = await Promise.all([
+        listConfigMaps(person.namespace),
+        readAdminState(person.namespace),
+      ]);
       let totalBytes = 0;
       const hooks = items
         .map((item) => {
@@ -381,12 +505,24 @@ export function hooksStoreCreate({
           };
         })
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const adminOff = adminDoc.state.allDisabled ? {
+        allDisabled: true,
+        by:          adminDoc.state.by,
+        byId:        adminDoc.state.byId,
+        reason:      adminDoc.state.reason,
+        at:          adminDoc.state.at,
+      } : null;
 
-      return { hooks, totalBytes };
+      return {
+        hooks,
+        totalBytes,
+        adminOff,
+        notices: adminDoc.state.notices,
+      };
     },
 
     async get(caller, rawId) {
-      const person = hooksStoreRequireAdmin(caller);
+      const person = hooksStoreRequireCaller(caller);
       const idCheck = hooksValidateId(rawId);
 
       if (!idCheck.ok) {
@@ -416,7 +552,7 @@ export function hooksStoreCreate({
     },
 
     async put(caller, rawId, body = {}) {
-      const person = hooksStoreRequireAdmin(caller);
+      const person = hooksStoreRequireCaller(caller);
 
       limiter.check(person.owner);
       const idCheck = hooksValidateId(rawId);
@@ -430,16 +566,18 @@ export function hooksStoreCreate({
       const existingList = await listConfigMaps(person.namespace);
       const existingTotalBytes = existingList.reduce((sum, h) => sum + Buffer.byteLength(h.source, 'utf8'), 0);
       const prevHit = await getConfigMap(person.namespace, idCheck.id);
+      const prevMeta = prevHit?.parsed?.meta || null;
       const previousBytes = prevHit?.parsed ? Buffer.byteLength(prevHit.parsed.source, 'utf8') : 0;
+      const lockedOff = prevMeta?.adminDisabled === true;
 
       const checked = hooksValidateHook({
         id:                 idCheck.id,
-        kind:               body.kind ?? prevHit?.parsed?.meta?.kind,
-        title:              body.title ?? prevHit?.parsed?.meta?.title ?? '',
-        path:               body.path ?? prevHit?.parsed?.meta?.path ?? '',
+        kind:               body.kind ?? prevMeta?.kind,
+        title:              body.title ?? prevMeta?.title ?? '',
+        path:               body.path ?? prevMeta?.path ?? '',
         source:             body.source,
         apiVersion:         body.apiVersion ?? 1,
-        enabled:            body.enabled ?? prevHit?.parsed?.meta?.enabled ?? true,
+        enabled:            lockedOff ? false : (body.enabled ?? prevMeta?.enabled ?? true),
         existingTotalBytes,
         previousBytes,
       });
@@ -447,7 +585,7 @@ export function hooksStoreCreate({
       if (!checked.ok) {
         throw hooksStoreFail(400, checked.errors[0], { errors: checked.errors });
       }
-      const version = (prevHit?.parsed?.meta?.version || 0) + 1;
+      const version = (prevMeta?.version || 0) + 1;
       const updatedAt = new Date(now()).toISOString();
       const savedBy = hooksStoreResolveSavedBy(body, caller);
       const meta = {
@@ -456,7 +594,7 @@ export function hooksStoreCreate({
         title:      checked.meta.title,
         path:       checked.meta.path,
         version,
-        enabled:    checked.meta.enabled,
+        enabled:    lockedOff ? false : checked.meta.enabled,
         unstable:   checked.meta.unstable,
         apiVersion: checked.meta.apiVersion,
         updatedAt,
@@ -464,6 +602,13 @@ export function hooksStoreCreate({
         savedBy,
         ...(checked.meta.format ? { format: checked.meta.format } : {}),
         ...(body.restoredFrom ? { restoredFrom: Number(body.restoredFrom) } : {}),
+        ...(lockedOff ? {
+          adminDisabled:       true,
+          adminDisabledBy:     String(prevMeta.adminDisabledBy || ''),
+          adminDisabledById:   String(prevMeta.adminDisabledById || ''),
+          adminDisabledReason: String(prevMeta.adminDisabledReason || ''),
+          adminDisabledAt:     String(prevMeta.adminDisabledAt || ''),
+        } : {}),
       };
       const cmBody = hooksStoreConfigMapBody({
         namespace: person.namespace,
@@ -498,7 +643,7 @@ export function hooksStoreCreate({
     },
 
     async remove(caller, rawId) {
-      const person = hooksStoreRequireAdmin(caller);
+      const person = hooksStoreRequireCaller(caller);
 
       limiter.check(person.owner);
       const idCheck = hooksValidateId(rawId);
@@ -518,7 +663,7 @@ export function hooksStoreCreate({
     },
 
     async setEnabled(caller, rawId, enabled) {
-      const person = hooksStoreRequireAdmin(caller);
+      const person = hooksStoreRequireCaller(caller);
 
       limiter.check(person.owner);
       const idCheck = hooksValidateId(rawId);
@@ -530,6 +675,9 @@ export function hooksStoreCreate({
 
       if (!hit?.parsed) {
         throw hooksStoreFail(404, `Hook "${ idCheck.id }" was not found.`);
+      }
+      if (Boolean(enabled) && hit.parsed.meta.adminDisabled === true) {
+        throw hooksStoreFail(403, 'Only an administrator can turn it back on.');
       }
       const nextMeta = {
         ...hit.parsed.meta,
@@ -556,7 +704,7 @@ export function hooksStoreCreate({
     },
 
     async versions(caller, rawId) {
-      const person = hooksStoreRequireAdmin(caller);
+      const person = hooksStoreRequireCaller(caller);
       const idCheck = hooksValidateId(rawId);
 
       if (!idCheck.ok) {
@@ -578,7 +726,7 @@ export function hooksStoreCreate({
     },
 
     async restore(caller, rawId, rawVersion) {
-      const person = hooksStoreRequireAdmin(caller);
+      const person = hooksStoreRequireCaller(caller);
       const idCheck = hooksValidateId(rawId);
 
       if (!idCheck.ok) {
@@ -609,7 +757,7 @@ export function hooksStoreCreate({
     },
 
     async reportStatus(caller, rawId, body = {}) {
-      const person = hooksStoreRequireAdmin(caller);
+      const person = hooksStoreRequireCaller(caller);
       const idCheck = hooksValidateId(rawId);
 
       if (!idCheck.ok) {
@@ -653,13 +801,13 @@ export function hooksStoreCreate({
     },
 
     async statusSummary(caller) {
-      const { hooks } = await this.list(caller);
+      const { hooks, adminOff } = await this.list(caller);
       let enabled = 0;
       let failing = 0;
       let ok = 0;
 
       for (const h of hooks) {
-        if (h.meta?.enabled !== false) {
+        if (h.meta?.enabled !== false && !h.meta?.adminDisabled && !adminOff?.allDisabled) {
           enabled++;
         }
         const st = h.status?.state || '';
@@ -673,21 +821,23 @@ export function hooksStoreCreate({
 
       return {
         hooks:     hooks.map((h) => ({
-          id:     h.id,
-          kind:   h.meta?.kind || '',
-          title:  h.meta?.title || h.id,
-          path:   h.meta?.path || '',
-          version: h.meta?.version || 1,
-          enabled: h.meta?.enabled !== false,
-          status: h.status || null,
+          id:            h.id,
+          kind:          h.meta?.kind || '',
+          title:         h.meta?.title || h.id,
+          path:          h.meta?.path || '',
+          version:       h.meta?.version || 1,
+          enabled:       h.meta?.enabled !== false,
+          adminDisabled: Boolean(h.meta?.adminDisabled),
+          status:        h.status || null,
         })),
         counts:    { total: hooks.length, enabled, failing, ok },
+        adminOff,
         updatedAt: new Date(now()).toISOString(),
       };
     },
 
     async storage(caller, rawId, body = {}) {
-      const person = hooksStoreRequireAdmin(caller);
+      const person = hooksStoreRequireCaller(caller);
       const idCheck = hooksValidateId(rawId);
 
       if (!idCheck.ok) {
@@ -737,7 +887,7 @@ export function hooksStoreCreate({
     },
 
     async syncWorkspaceFiles(caller) {
-      const person = hooksStoreRequireAdmin(caller);
+      const person = hooksStoreRequireCaller(caller);
       const root = rootDir(person);
 
       if (!root) {
@@ -753,6 +903,209 @@ export function hooksStoreCreate({
       }
 
       return { synced: items.length, guideWritten: g1 || g2 };
+    },
+
+    /** Admin-only cluster summary counts (S-6: counts only, never source or error text). */
+    async adminSummary(adminCaller, userIds = []) {
+      hooksStoreRequireAdmin(adminCaller);
+      const seen = new Set();
+      let peopleWithHooks = 0;
+      let totalHooks = 0;
+
+      for (const rawId of userIds || []) {
+        const uid = String(rawId || '').trim();
+        const ns = personIdNamespace(uid);
+
+        if (!uid || !ns || seen.has(uid)) {
+          continue;
+        }
+        seen.add(uid);
+        const items = await listConfigMaps(ns);
+
+        if (items.length > 0) {
+          peopleWithHooks++;
+          totalHooks += items.length;
+        }
+      }
+
+      return { peopleWithHooks, totalHooks };
+    },
+
+    /** Admin-only per-person hook metadata (S-6: never returns source, error text, line, versions, or storage). */
+    async adminListForPerson(adminCaller, targetUserId) {
+      hooksStoreRequireAdmin(adminCaller);
+      const target = requireTarget(targetUserId);
+      const [items, adminDoc] = await Promise.all([
+        listConfigMaps(target.namespace),
+        readAdminState(target.namespace),
+      ]);
+      const hooks = items
+        .map((item) => {
+          const st = readStatus({ userId: target.userId }, item.id)?.state || '';
+          const off = adminDoc.state.allDisabled || item.meta.adminDisabled === true || item.meta.enabled === false;
+          const failing = !off && (st === 'failed' || st === 'runtime-error' || st === 'error');
+          const state = off ? 'off' : failing ? 'failing' : 'on';
+
+          return {
+            id:              item.id,
+            title:           String(item.meta.title || item.id),
+            kind:            String(item.meta.kind || 'page'),
+            state,
+            adminDisabled:   Boolean(item.meta.adminDisabled),
+            adminDisabledBy: String(item.meta.adminDisabledBy || ''),
+            adminDisabledAt: String(item.meta.adminDisabledAt || ''),
+          };
+        })
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
+      return {
+        userId:             target.userId,
+        total:              hooks.length,
+        failing:            hooks.filter((h) => h.state === 'failing').length,
+        adminDisabledCount: hooks.filter((h) => h.adminDisabled).length,
+        allDisabled:        Boolean(adminDoc.state.allDisabled),
+        allDisabledBy:      String(adminDoc.state.by || ''),
+        allDisabledAt:      String(adminDoc.state.at || ''),
+        hooks,
+      };
+    },
+
+    /** Admin-only disable/enable of a single hook with required reason, D10 lock, audit, and owner notice (S-12). */
+    async adminSetHookEnabled(adminCaller, targetUserId, rawHookId, enabled, { reason = '', audit = null } = {}) {
+      const actor = hooksStoreRequireAdmin(adminCaller);
+      const target = requireTarget(targetUserId);
+      const idCheck = hooksValidateId(rawHookId);
+
+      if (!idCheck.ok) {
+        throw hooksStoreFail(400, idCheck.error);
+      }
+      const cleanReason = requireReason(reason);
+      const hit = await getConfigMap(target.namespace, idCheck.id);
+
+      if (!hit?.parsed) {
+        throw hooksStoreFail(404, `Hook "${ idCheck.id }" was not found.`);
+      }
+      const ts = now();
+      const at = new Date(ts).toISOString();
+      const nextMeta = { ...hit.parsed.meta };
+
+      if (enabled) {
+        delete nextMeta.adminDisabled;
+        delete nextMeta.adminDisabledBy;
+        delete nextMeta.adminDisabledById;
+        delete nextMeta.adminDisabledReason;
+        delete nextMeta.adminDisabledAt;
+        nextMeta.enabled = true;
+      } else {
+        nextMeta.enabled = false;
+        nextMeta.adminDisabled = true;
+        nextMeta.adminDisabledBy = actor.name;
+        nextMeta.adminDisabledById = actor.userId;
+        nextMeta.adminDisabledReason = cleanReason;
+        nextMeta.adminDisabledAt = at;
+      }
+      nextMeta.updatedAt = at;
+      nextMeta.updatedBy = actor.owner;
+
+      const cmBody = hooksStoreConfigMapBody({
+        namespace: target.namespace,
+        id:        idCheck.id,
+        source:    hit.parsed.source,
+        meta:      nextMeta,
+      });
+
+      await k8s(`/api/v1/namespaces/${ target.namespace }/configmaps/${ hooksStoreConfigMapName(idCheck.id) }`, {
+        method: 'PUT',
+        body:   JSON.stringify({
+          ...cmBody,
+          metadata: { ...cmBody.metadata, resourceVersion: hit.raw.metadata?.resourceVersion },
+        }),
+      });
+
+      const adminDoc = await readAdminState(target.namespace);
+      const notice = {
+        id:        `hn-${ ts }-${ ++noticeSeq }`,
+        action:    enabled ? 'enable-one' : 'disable-one',
+        hookId:    idCheck.id,
+        hookTitle: String(hit.parsed.meta.title || idCheck.id),
+        by:        actor.name,
+        byId:      actor.userId,
+        reason:    cleanReason,
+        at,
+      };
+
+      await writeAdminState(target.namespace, target.userId, {
+        ...adminDoc.state,
+        notices: [notice, ...adminDoc.state.notices].slice(0, HOOKS_STORE_MAX_NOTICES),
+      }, adminDoc.raw);
+
+      if (typeof audit === 'function') {
+        audit({
+          actor:       actor.userId,
+          targetOwner: target.userId,
+          action:      enabled ? 'hooks-enable-one' : 'hooks-disable-one',
+          resource:    `hook:${ idCheck.id }`,
+          reason:      cleanReason,
+          at,
+        });
+      }
+
+      return {
+        ok:            true,
+        userId:        target.userId,
+        hookId:        idCheck.id,
+        enabled:       Boolean(enabled),
+        adminDisabled: !enabled,
+        at,
+      };
+    },
+
+    /** Admin-only disable/enable of all of a person's hooks with required reason, audit, and owner notice (S-12). */
+    async adminSetAllEnabled(adminCaller, targetUserId, enabled, { reason = '', audit = null } = {}) {
+      const actor = hooksStoreRequireAdmin(adminCaller);
+      const target = requireTarget(targetUserId);
+      const cleanReason = requireReason(reason);
+      const ts = now();
+      const at = new Date(ts).toISOString();
+      const adminDoc = await readAdminState(target.namespace);
+      const notice = {
+        id:        `hn-${ ts }-${ ++noticeSeq }`,
+        action:    enabled ? 'enable-all' : 'disable-all',
+        hookId:    '',
+        hookTitle: '',
+        by:        actor.name,
+        byId:      actor.userId,
+        reason:    cleanReason,
+        at,
+      };
+      const nextState = {
+        allDisabled: !enabled,
+        by:          enabled ? '' : actor.name,
+        byId:        enabled ? '' : actor.userId,
+        reason:      enabled ? '' : cleanReason,
+        at:          enabled ? '' : at,
+        notices:     [notice, ...adminDoc.state.notices].slice(0, HOOKS_STORE_MAX_NOTICES),
+      };
+
+      await writeAdminState(target.namespace, target.userId, nextState, adminDoc.raw);
+
+      if (typeof audit === 'function') {
+        audit({
+          actor:       actor.userId,
+          targetOwner: target.userId,
+          action:      enabled ? 'hooks-enable-all' : 'hooks-disable-all',
+          resource:    'hooks:all',
+          reason:      cleanReason,
+          at,
+        });
+      }
+
+      return {
+        ok:          true,
+        userId:      target.userId,
+        allDisabled: !enabled,
+        at,
+      };
     },
   };
 }

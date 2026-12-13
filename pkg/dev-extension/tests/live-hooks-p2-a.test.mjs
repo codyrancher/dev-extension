@@ -222,27 +222,36 @@ test('LH2.0 guide: HOOKS.md documents surface v1.0 and stock route helper works'
 
 // ── LH2.1: Admin-only /me/hooks* store, ConfigMaps, versioning, rate limit, RBAC ────────────────
 
-test('LH2.1: non-admins receive 403 on every hooks store operation', async() => {
+test('LH2.1: unauthenticated callers receive 401 on hooks store operations and non-admins receive 403 on admin operations', async() => {
   const { k8s } = makeFakeK8s();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lh-p2-nonadmin-'));
 
   try {
     const store = hooksStoreCreate({ k8s, hooksRootFor: () => tmp });
     const nonAdmin = { admin: false, userId: 'u-user1', owner: 'user1' };
+    const anon = { admin: false, userId: '', owner: '' };
 
     assert.throws(() => hooksStoreRequireAdmin(nonAdmin), (e) => e.status === 403);
     for (const fn of [
-      () => store.list(nonAdmin),
-      () => store.get(nonAdmin, 'nav'),
-      () => store.put(nonAdmin, 'nav', { kind: 'nav', source: 'export default () => ({});' }),
-      () => store.remove(nonAdmin, 'nav'),
-      () => store.setEnabled(nonAdmin, 'nav', false),
-      () => store.versions(nonAdmin, 'nav'),
-      () => store.restore(nonAdmin, 'nav', 1),
-      () => store.reportStatus(nonAdmin, 'nav', { state: 'ok', version: 1 }),
-      () => store.statusSummary(nonAdmin),
-      () => store.storage(nonAdmin, 'nav', { op: 'keys' }),
-      () => store.syncWorkspaceFiles(nonAdmin),
+      () => store.list(anon),
+      () => store.get(anon, 'nav'),
+      () => store.put(anon, 'nav', { kind: 'nav', source: 'export default () => ({});' }),
+      () => store.remove(anon, 'nav'),
+      () => store.setEnabled(anon, 'nav', false),
+      () => store.versions(anon, 'nav'),
+      () => store.restore(anon, 'nav', 1),
+      () => store.reportStatus(anon, 'nav', { state: 'ok', version: 1 }),
+      () => store.statusSummary(anon),
+      () => store.storage(anon, 'nav', { op: 'keys' }),
+      () => store.syncWorkspaceFiles(anon),
+    ]) {
+      await assert.rejects(fn, (e) => e.status === 401);
+    }
+    for (const fn of [
+      () => store.adminSummary(nonAdmin, ['u-user1']),
+      () => store.adminListForPerson(nonAdmin, 'u-user1'),
+      () => store.adminSetHookEnabled(nonAdmin, 'u-user1', 'nav', false, { reason: 'x' }),
+      () => store.adminSetAllEnabled(nonAdmin, 'u-user1', false, { reason: 'x' }),
     ]) {
       await assert.rejects(fn, (e) => e.status === 403);
     }
