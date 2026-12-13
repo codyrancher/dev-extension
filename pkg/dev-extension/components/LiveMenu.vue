@@ -8,13 +8,15 @@ import { watch as watchApi } from '../events';
 import { switchToLive, backToStable } from '../channel';
 import { liveMenuView, liveTabOf } from '../live-menu.mjs';
 import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
-import { Box, Stack, UiSwitch, UiText } from '../ui';
+import {
+  Box, Row, Stack, UiDot, UiSwitch, UiText,
+} from '../ui';
 
 export default {
   name: 'LiveMenu',
 
   components: {
-    Box, Stack, UiSwitch, UiText,
+    Box, Row, Stack, UiDot, UiSwitch, UiText,
   },
 
   props: {
@@ -62,6 +64,10 @@ export default {
 
     fallbackReason() {
       return String(window?.__devChannel?.fallback || '');
+    },
+
+    liveAvailable() {
+      return !this.liveTab && !this.errorLine && Boolean(this.liveDiff?.differs);
     },
 
     errorLine() {
@@ -132,6 +138,24 @@ export default {
         >
           {{ errorLine }}
         </UiText>
+      </Box>
+      <Box
+        v-else-if="liveAvailable"
+        gutter
+        data-testid="dev-menu-live-available"
+      >
+        <Row
+          gap="1"
+          align="center"
+        >
+          <UiDot tone="info" />
+          <UiText
+            size="xs"
+            tone="info"
+          >
+            Changes ready
+          </UiText>
+        </Row>
       </Box>
     </Stack>
   </Box>
