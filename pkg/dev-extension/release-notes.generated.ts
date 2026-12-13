@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.939",
+    "date": "2026-12-13",
+    "summary": "Hooks can now carry agent prompts and skills across all hook kinds, the Hooks page opens agent prompts directly, and the Workbench menu uses a compact Live toggle."
+  },
+  {
     "version": "0.3.938",
     "date": "2026-12-13",
     "summary": "Reordered navigation to put My Work, Workspaces, Conversations, and Automations first, and reorganized Workbench's UI code under the hood."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.903",
     "date": "2026-12-10",
     "summary": "Fixes keeping a person's Rancher token in their own namespace, which Workbench's API was not allowed to do."
-  },
-  {
-    "version": "0.3.902",
-    "date": "2026-12-10",
-    "summary": "A migration can be applied to some of its items first, so one can be checked before the rest."
   }
 ];
 

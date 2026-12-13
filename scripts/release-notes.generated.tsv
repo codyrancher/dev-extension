@@ -1,1 +1,1 @@
-0.3.938	19c4e946b44b0aed	Reordered navigation to put My Work, Workspaces, Conversations, and Automations first, and reorganized Workbench's UI code under the hood.
+0.3.939	19c4e946b44b0aed	Hooks can now carry agent prompts and skills across all hook kinds, the Hooks page opens agent prompts directly, and the Workbench menu uses a compact Live toggle.
