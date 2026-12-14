@@ -67,6 +67,10 @@ export default {
   emits: ['close'],
 
   data() {
+    const kept = readKept('conversations-chat', 'session');
+    const last = this.resumeLast ? readKept('conversations-last-chat') : '';
+    const initialChat = kept || last || '';
+
     return {
       agentNow,
       sessions:   [],
@@ -84,17 +88,19 @@ export default {
       /** The conversation being renamed in its row, and the text so far. */
       renaming:   '',
       draft:      '',
-      /** The conversation open over the list, by id, or '' for none. */
-      chat:             '',
+      /** The conversation open over the list, by id, or '' for none. Pre-filled on frame 1 when resuming last chat. */
+      chat:             initialChat,
+      lastTitle:        readKept('conversations-last-title') || '',
+      lastCli:          readKept('conversations-last-cli') || '',
       /** Whether resumeLast has already run for this mount. */
-      resumedOnce:      false,
+      resumedOnce:      Boolean(initialChat),
       /** Whether the list's layer has an entry in history: 0 or 1 (the conversation's is ConversationModal's). */
-      entries:    0,
+      entries:          0,
       /** The mark the list's entry was pushed with (history-entry.mjs): the key alone is also on the entries a reload left. */
-      entryMark:  '',
+      entryMark:        '',
       /** Quietly retrying the agent credential after a transient failure once session reads succeed. */
       retryingIdentity: false,
-      timer:      null,
+      timer:            null,
     };
   },
 
@@ -158,7 +164,24 @@ export default {
 
     /** Looked up fresh, so a refresh that replaces the list cannot strand the open one. */
     chatSession() {
-      return this.sessions.find((s) => s.id === this.chat) || null;
+      if (!this.chat) {
+        return null;
+      }
+      const found = this.sessions.find((s) => s.id === this.chat);
+
+      if (found) {
+        return found;
+      }
+      if (this.loading) {
+        return {
+          id:    this.chat,
+          title: this.lastTitle || conversationLabel(this.chat),
+          state: 'none',
+          cli:   this.lastCli || '',
+        };
+      }
+
+      return null;
     },
   },
 
@@ -256,6 +279,15 @@ export default {
 
         if (kept && !this.chat && this.sessions.some((s) => s.id === kept)) {
           this.open({ id: kept });
+        } else if (this.chat && !this.sessions.some((s) => s.id === this.chat)) {
+          const fallback = this.activeSessions[0];
+
+          if (fallback) {
+            this.open(fallback);
+          } else {
+            this.chat = '';
+            writeKept('conversations-chat', '', 'session');
+          }
         } else if (this.resumeLast && !this.resumedOnce && !this.chat) {
           this.resumedOnce = true;
           const last = readKept('conversations-last-chat');
@@ -314,7 +346,11 @@ export default {
     open(session) {
       this.renaming = '';
       this.chat = session.id;
+      this.lastTitle = session.title || '';
+      this.lastCli = session.cli || '';
       writeKept('conversations-last-chat', session.id);
+      writeKept('conversations-last-title', this.lastTitle);
+      writeKept('conversations-last-cli', this.lastCli);
       writeKept('conversations-chat', session.id, 'session');
       // Opened - new, forked or picked from the list - is somewhere to type: the cursor goes in its box.
       focusConversation(session.id);
@@ -446,6 +482,7 @@ export default {
 
 <template>
   <UiModal
+    v-if="!chatSession"
     size="large"
     :padded="true"
     below-header
@@ -643,8 +680,8 @@ export default {
     v-if="chatSession"
     :title="chatSession.title || 'Conversation'"
     below-header
-    close-icon="back"
-    close-label="Back to conversations"
+    close-icon="list"
+    close-label="Conversations"
     @close="closeChat"
   >
     <AgentStateBody

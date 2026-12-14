@@ -7,7 +7,6 @@
 export const STOCK_BAR_IDS = Object.freeze([
   'my-work',
   'workspaces',
-  'conversations',
   'notes',
   'automations',
   'tools',
@@ -92,16 +91,6 @@ export function buildStockBarEntries(ctx = {}) {
       workspaces: true,
       kind:       'route',
       testid:     'dev-nav-workspaces',
-    },
-    {
-      id:     'conversations',
-      label:  'Conversations',
-      mark:   'ChatMark',
-      action: 'conversations',
-      phone:  true,
-      record: true,
-      kind:   'action',
-      testid: 'dev-nav-conversations',
     },
     {
       id:     'notes',

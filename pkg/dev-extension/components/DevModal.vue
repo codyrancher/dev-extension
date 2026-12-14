@@ -199,11 +199,11 @@ export default {
       default: false,
     },
 
-    /** Icon for the header close button: `close` (×) or `back` (‹, e.g. returning to a parent list). */
+    /** Icon for the header close button: `close` (×), `back` (‹), or `list` (conversations list). */
     closeIcon: {
       type:      String,
       default:   'close',
-      validator: (v) => ['close', 'back'].includes(v),
+      validator: (v) => ['close', 'back', 'list'].includes(v),
     },
 
     /** Accessible label and tooltip for the header close/back button (defaults to "Close"). */
@@ -628,7 +628,31 @@ export default {
               stroke-linecap="round"
               stroke-linejoin="round"
               fill="none"
-            /><path
+            /><g
+              v-else-if="closeIcon === 'list'"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              fill="none"
+            ><path d="M5.5 4h8M5.5 8h8M5.5 12h8" /><circle
+              cx="2.75"
+              cy="4"
+              r="0.9"
+              fill="currentColor"
+              stroke="none"
+            /><circle
+              cx="2.75"
+              cy="8"
+              r="0.9"
+              fill="currentColor"
+              stroke="none"
+            /><circle
+              cx="2.75"
+              cy="12"
+              r="0.9"
+              fill="currentColor"
+              stroke="none"
+            /></g><path
               v-else
               d="M4 4l8 8M12 4l-8 8"
               stroke="currentColor"

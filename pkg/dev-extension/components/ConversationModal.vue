@@ -87,11 +87,11 @@ export default {
       default: false,
     },
 
-    /** Header close button icon: `close` (×) or `back` (‹, returning to the conversations list). */
+    /** Header close button icon: `close` (×), `back` (‹), or `list` (conversations list). */
     closeIcon: {
       type:      String,
       default:   'close',
-      validator: (v) => ['close', 'back'].includes(v),
+      validator: (v) => ['close', 'back', 'list'].includes(v),
     },
 
     /** Accessible label for the header close/back button. */

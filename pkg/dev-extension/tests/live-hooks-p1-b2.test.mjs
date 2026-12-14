@@ -28,7 +28,6 @@ test('N-5: STOCK_BAR_IDS, STOCK_MENU_IDS, and KEPT_MENU_IDS match spec.md §5.2 
   assert.deepEqual(STOCK_BAR_IDS, [
     'my-work',
     'workspaces',
-    'conversations',
     'notes',
     'automations',
     'tools',
@@ -75,9 +74,9 @@ test('buildStockBarEntries emits exact STOCK_BAR_IDS order and preserves 0.3.923
   // Phone drawer (narrow: true, workspaces: false in sidebar, record: true)
   const phoneSidebar = resolveNavBar({ narrow: true, record: true, workspaces: false, settings: {} });
 
-  assert.deepEqual(phoneSidebar.map((e) => e.id), ['my-work', 'conversations', 'notes', 'automations', 'tools', 'settings']);
+  assert.deepEqual(phoneSidebar.map((e) => e.id), ['my-work', 'notes', 'automations', 'tools', 'settings']);
 
-  // Phone drawer without a /me record: Conversations stays hidden
+  // Phone drawer without a /me record
   const phoneNoRecord = resolveNavBar({ narrow: true, record: false, workspaces: false, settings: {} });
 
   assert.deepEqual(phoneNoRecord.map((e) => e.id), ['my-work', 'notes', 'automations', 'tools', 'settings']);
@@ -117,10 +116,10 @@ test('registerNavHook extension point: zero-hook parity, transform, kept-entry &
   const baselineMenu = resolveWorkbenchMenu(ctx);
   const baselineBar = resolveNavBar({ narrow: false, record: false, workspaces: true, settings: {} });
 
-  // Register a hook that tries to drop kept entries, rename "Live dev", and force hidden "conversations" visible
+  // Register a hook that tries to drop kept entries, rename "Live", and force hidden "releases" visible
   const unregister = registerNavHook({
     bar: (entries) => [
-      { id: 'conversations', label: 'Forced', action: 'conversations' },
+      { id: 'releases', label: 'Forced', to: 'releases' },
       { id: 'custom-reports', label: 'Reports', to: 'reports' },
       ...entries.filter((e) => e.id !== 'settings'),
     ],
@@ -133,7 +132,7 @@ test('registerNavHook extension point: zero-hook parity, transform, kept-entry &
   try {
     const hookedBar = resolveNavBar({ narrow: false, record: false, workspaces: true, settings: {} });
 
-    assert.ok(!hookedBar.some((e) => e.id === 'conversations'), 'hook cannot force a hidden stock bar entry visible');
+    assert.ok(!hookedBar.some((e) => e.id === 'releases'), 'hook cannot force a hidden stock bar entry visible');
     assert.equal(hookedBar[0].id, 'custom-reports');
 
     const hookedMenu = resolveWorkbenchMenu(ctx);

@@ -229,7 +229,6 @@ test('review 5.1: the chord, the restored drawer and the phone\'s Conversations 
 
   assert.match(nav, /resolveNavBar\(\{[\s\S]*?record:\s+!!meNow\.record\?\.owner,/);
   assert.doesNotMatch(nav, /admin: true/);
-  assert.match(barBuilder, /id:\s+'conversations',\n\s+label:\s+'Conversations',\n\s+mark:\s+'ChatMark',\n\s+action:\s+'conversations',\n\s+phone:\s+true,\n\s+record:\s+true,/);
   assert.doesNotMatch(barBuilder, /admin: true/);
   assert.match(barBuilder, /\(!g\.record \|\| record\)/);
   // Mutation: the chord gated by isAdminUser again, and the first assert fails.
