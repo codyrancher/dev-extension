@@ -61,6 +61,14 @@ function formatShortDate(iso) {
 export default {
   name: 'HooksPage',
 
+  props: {
+    /** Rendered inside Tools' Hooks tab rather than as a standalone Page. */
+    embedded: {
+      type:    Boolean,
+      default: false,
+    },
+  },
+
   components: {
     Grid, Page, Row, Section, Stack, UiBadge, UiButton, UiCopyText, UiDialog, UiEmptyState,
     UiFeature, UiList, UiListRow, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
@@ -533,15 +541,18 @@ export default {
 </script>
 
 <template>
-  <Page
-    title="Hooks"
-    lede="Change your own Workbench with your agent: replace a page, add one, change the bar and the menu, add a tool, or add a chat block. Only you see your hooks."
-    phone-actions="foot"
-    width="content"
+  <component
+    :is="embedded ? 'Box' : 'Page'"
+    v-bind="embedded ? {} : {
+      title: 'Hooks',
+      lede: 'Change your own Workbench with your agent: replace a page, add one, change the bar and the menu, add a tool, or add a chat block. Only you see your hooks.',
+      phoneActions: 'foot',
+      width: 'content',
+    }"
     data-testid="dev-hooks-page"
   >
     <template
-      v-if="!hooksState.loadError && !hooksState.loading && allHooks.length > 0"
+      v-if="!embedded && !hooksState.loadError && !hooksState.loading && allHooks.length > 0"
       #actions
     >
       <UiSplitButton
@@ -556,6 +567,30 @@ export default {
     </template>
 
     <Stack gap="4">
+      <Row
+        v-if="embedded"
+        gap="3"
+        align="center"
+        justify="between"
+        wrap
+      >
+        <UiText
+          size="sm"
+          tone="muted"
+        >
+          Change your own Workbench with your agent: replace a page, add one, change the bar and the menu, add a tool, or add a chat block. Only you see your hooks.
+        </UiText>
+        <UiSplitButton
+          v-if="!hooksState.loadError && !hooksState.loading && allHooks.length > 0"
+          variant="primary"
+          :options="pageActions"
+          label="Ask an agent"
+          testid="dev-hooks-new-action"
+          @pick="onPageAction"
+        >
+          Ask an agent
+        </UiSplitButton>
+      </Row>
       <UiStatusLine
         v-if="statusNotice"
         :state="statusNotice.state"
@@ -1325,5 +1360,5 @@ export default {
       @confirm="confirmRemove"
       @cancel="confirmDelete = null"
     />
-  </Page>
+  </component>
 </template>

@@ -34,7 +34,7 @@ import LaunchFields from '../components/LaunchFields.vue';
 import ArrayList from '@shell/components/form/ArrayList';
 import GithubLoginInput from '../components/GithubLoginInput.vue';
 import CloudCredentialInput from '../components/CloudCredentialInput.vue';
-import { DEV_PRODUCT, BLANK_CLUSTER, HOOKS_ROUTE, SKILLS_ROUTE } from '../config/constants';
+import { DEV_PRODUCT, BLANK_CLUSTER, SKILLS_ROUTE } from '../config/constants';
 import FileExplorer from '../components/FileExplorer';
 import {
   Page, Section, Stack, Row, Grid, Box, Divider,
@@ -148,15 +148,6 @@ export default {
     /** Where the Skills page is - a link here now, rather than its own shortcut in the rail. */
     skillsTo() {
       return { name: SKILLS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
-    },
-
-    /** Where the Hooks list page is, reachable for all users when hooks are enabled on the cluster. */
-    hooksTo() {
-      return { name: HOOKS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
-    },
-
-    hooksEnabledOnCluster() {
-      return settingsSource.settings?.hooksEnabled !== false;
     },
 
     /** The CLI new conversations run with, as the shut Agent CLI card names it, and when Claude Code needs signing in. */
@@ -716,37 +707,6 @@ export default {
         data-testid="settings-skills"
       >
         <SkillsRow />
-      </Section>
-
-      <Section
-        v-if="hooksEnabledOnCluster"
-        boxed
-        title="Hooks"
-        icon="icon-code"
-        id="my-hooks"
-        data-testid="settings-my-hooks"
-      >
-        <Row
-          gap="3"
-          align="center"
-          justify="between"
-          wrap
-        >
-          <UiText
-            size="sm"
-            tone="muted"
-          >
-            Customize your own pages, chat blocks, bar and menu, tools, and shared code with your agent.
-          </UiText>
-          <UiButton
-            variant="secondary"
-            size="small"
-            data-testid="settings-open-hooks"
-            @click="$router.push(hooksTo)"
-          >
-            Open Hooks
-          </UiButton>
-        </Row>
       </Section>
 
       <!--

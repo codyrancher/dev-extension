@@ -9,8 +9,9 @@
  */
 import LabeledSelect from '@shell/components/form/LabeledSelect';
 import {
-  Box, Divider, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTable, UiText
+  Box, Divider, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTab, UiTable, UiTabs, UiText
 } from '../ui';
+import HooksPage from './HooksPage.vue';
 import { readKept, writeKept } from '../page-memory.mjs';
 import { inject } from 'vue';
 import {
@@ -100,7 +101,7 @@ export default {
   name: 'DevTools',
 
   components: {
-    Box, Divider, LabeledSelect, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTable, UiText, VpnLogin, SharedBrowserState, HookPromptHelp, ToolStartModal
+    Box, Divider, HooksPage, LabeledSelect, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTab, UiTable, UiTabs, UiText, VpnLogin, SharedBrowserState, HookPromptHelp, ToolStartModal
   },
 
   /**
@@ -181,6 +182,7 @@ export default {
       userId:          '',
       ownWorkspaces:   [],
       startModalHook:  null,
+      activeTab:       String(this.$route?.hash || '').replace(/^#/, '') === 'hooks' ? 'hooks' : 'workspace-tools',
     };
   },
 
@@ -193,6 +195,10 @@ export default {
     /** Whether the viewer is a Rancher administrator. */
     isAdmin() {
       return this.install.admin === true;
+    },
+
+    hooksEnabledOnCluster() {
+      return this.settingsSource.settings?.hooksEnabled !== false;
     },
 
     userToolsAccess() {
@@ -1053,12 +1059,22 @@ export default {
       </UiButton>
     </template>
 
-    <UiBanner
-      v-if="error"
-      color="warning"
+    <UiTabs
+      :default-tab="activeTab"
+      responsive-tables
+      @changed="(t) => { activeTab = t?.selectedName || t; }"
     >
-      {{ error }}
-    </UiBanner>
+      <UiTab
+        name="workspace-tools"
+        label="Workspace tools"
+        :weight="2"
+      >
+        <UiBanner
+          v-if="error"
+          color="warning"
+        >
+          {{ error }}
+        </UiBanner>
 
     <!--
       While the first reads come: each section's frame, title and words where they will be, the VPN's first when the
@@ -1727,6 +1743,16 @@ export default {
         </UiText>
       </Section>
     </Stack>
+      </UiTab>
+      <UiTab
+        v-if="hooksEnabledOnCluster"
+        name="hooks"
+        label="Hooks"
+        :weight="1"
+      >
+        <HooksPage embedded />
+      </UiTab>
+    </UiTabs>
 
     <ToolStartModal
       v-if="startModalHook"

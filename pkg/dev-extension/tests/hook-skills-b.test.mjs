@@ -112,10 +112,14 @@ test('Agent-first HooksPage: browser hook editor removed, example prompts open g
   assert.match(hooksPage, /hookAgentMetaParts\(hook\)/);
 
   const settings = read('pages/Settings.vue');
+  const tools = read('pages/Tools.vue');
 
-  assert.match(settings, /data-testid="settings-my-hooks"/);
-  assert.match(settings, /data-testid="settings-open-hooks"/);
-  assert.match(settings, /Open Hooks/);
+  assert.doesNotMatch(settings, /data-testid="settings-my-hooks"/);
+  assert.match(tools, /name="workspace-tools"/);
+  assert.match(tools, /label="Workspace tools"/);
+  assert.match(tools, /name="hooks"/);
+  assert.match(tools, /label="Hooks"/);
+  assert.match(tools, /<HooksPage\s+embedded\s*\/>/);
 
   for (const file of ['components/HookFailureBar.vue', 'components/chat/ChatHookBlock.vue', 'components/chat/ChatHookModalHost.vue']) {
     const src = read(file);
