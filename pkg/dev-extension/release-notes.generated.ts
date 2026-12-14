@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.950",
+    "date": "2026-12-14",
+    "summary": "Restored the Conversations button next to Notifications on mobile with one-tap resume of your last chat, one-tap close, and an in-chat switcher."
+  },
+  {
     "version": "0.3.949",
     "date": "2026-12-14",
     "summary": "Unified mobile modal headers and spacing with the navigation bar and redesigned Automation cards on mobile."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.913",
     "date": "2026-12-11",
     "summary": "Removes the old shared-storage fallbacks now that each person's work is in their own space; going back to an earlier version is no longer offered."
-  },
-  {
-    "version": "0.3.911",
-    "date": "2026-12-11",
-    "summary": "A workspace that is already running no longer waits for its new image before a review or fix starts in it; it moves to the new image later, once that image is on its node."
   }
 ];
 
