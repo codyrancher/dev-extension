@@ -421,6 +421,9 @@ const PAGE_DEV_API_WRITES = [
   ['POST', '/people/u-abc/hooks/disable'], ['POST', '/people/u-abc/hooks/enable'],
   ['POST', '/people/u-abc/hooks/h-1/disable'], ['POST', '/people/u-abc/hooks/h-1/enable'],
   ['POST', '/me/hooks/h-1/restore'], ['POST', '/me/hooks/h-1/status'],
+  // Hook primitives v1.2: custom hook events, generic session-expired asks, and personal tools.
+  ['POST', '/me/hook-events'], ['POST', '/me/session-asks'], ['DELETE', '/me/session-asks/a-1'],
+  ['POST', '/tools/me/u-demo'], ['DELETE', '/tools/me/u-demo'],
 ];
 
 /**
@@ -1182,7 +1185,7 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
   // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);
   // C4b added an automation's save and removal, step 11 a token's claim and a workspace page's presence,
   // step 14 a review's submit; the Focus page's removal took its document's PUT out; Edit actions' Save (2026-12-01).
-  assert.equal(PAGE_DEV_API_WRITES.length, 126, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, onboarding P3's sign-out of the shared browser and credential check, the action buttons' document, and multi-user P2.13's eight writes under /me/, four by an automation's owner, and phase 3's own agent's start, restart and token, and the Review tab's deepening under a setup proof, and phase 5's eight People & access writes, and phase 6's two member/seen writes, and live hooks phase 2's seven private hooks writes, and live hooks phase 4's four admin hooks writes, and fresh-install admin adoption (POST /system/adopt)");
+  assert.equal(PAGE_DEV_API_WRITES.length, 131, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, onboarding P3's sign-out of the shared browser and credential check, the action buttons' document, and multi-user P2.13's eight writes under /me/, four by an automation's owner, and phase 3's own agent's start, restart and token, and the Review tab's deepening under a setup proof, and phase 5's eight People & access writes, and phase 6's two member/seen writes, and live hooks phase 2's seven private hooks writes, and live hooks phase 4's four admin hooks writes, and fresh-install admin adoption (POST /system/adopt), and Hook Primitives v1.2's five writes (SessionSigninModal, hook events, session asks, inbox dismiss)");
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────

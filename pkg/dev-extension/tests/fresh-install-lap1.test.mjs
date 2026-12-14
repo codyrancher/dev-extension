@@ -74,18 +74,26 @@ test('P2: for every task kind and every shape, the spoken text is the face\'s ow
   assert.equal(checked, Object.keys(TASKS).length * 4);
 });
 
-test('P2: "See the new commits" opens the pull request at its new commits, and its card says so, not that it makes a workspace', () => {
+test('P2: "See the new commits" starts a workspace when none exists and opens it when one does, and a PR-rule card says it opens the pull request', () => {
   const item = {
     task: 'review-response', key: 'k', repo: 'o/r', number: 12, url: 'https://github.com/o/r/pull/12', subject: 'o/r#12', data: {},
   };
   const { primary } = nextUpRowActions(item);
 
   assert.equal(primary.label, 'See the new commits');
-  assert.equal(primary.rule, 'pr');
-  assert.equal(faceDoes(item, primary), 'opens the pull request at its new commits');
-  assert.equal(srSentences([TASKS['review-response'].label, faceDoes(item, primary), 'waiting 3 d']), 'New commits since your review. Opens the pull request at its new commits. Waiting 3 d.');
+  assert.equal(primary.rule, 'start');
+  assert.equal(faceDoes(item, primary), 'makes a workspace and starts your agent on it');
+  assert.equal(srSentences([TASKS['review-response'].label, faceDoes(item, primary), 'waiting 3 d']), 'New commits since your review. Makes a workspace and starts your agent on it. Waiting 3 d.');
   // With its workspace, the same card opens the workspace at the new commits.
   assert.equal(faceDoes({ ...item, workspace: 'lte-pr-12' }), 'opens its workspace at the new commits');
+  // A PR-rule card with no workspace (e.g. behind) still says it opens the pull request, not that it makes a workspace.
+  const behind = {
+    task: 'behind', key: 'k2', repo: 'o/r', number: 12, url: 'https://github.com/o/r/pull/12', subject: 'o/r#12', data: {},
+  };
+  const behindPrimary = nextUpRowActions(behind).primary;
+
+  assert.equal(behindPrimary.rule, 'pr');
+  assert.equal(faceDoes(behind, behindPrimary), 'opens the pull request at its merge box');
 });
 
 test('P2: a face that starts nothing yet says nothing, and "Open it" after a start opens what it started', () => {

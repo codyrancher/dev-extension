@@ -1,6 +1,6 @@
 /**
- * Versioned `@workbench/hooks` v1.1 public contract (`live-hooks/spec.md` §5.2, §5.5,
- * `conversation-hooks/spec.md` §4.1).
+ * Versioned `@workbench/hooks` v1.2 public contract (`live-hooks/spec.md` §5.2, §5.5,
+ * `conversation-hooks/spec.md` §4.1, `hook-primitives/spec.md` §5.2).
  *
  * Within a major version this surface only grows. Removing or breaking any member or stock id
  * without bumping the major version fails the Phase 1 surface contract test (`U-2`, `N-5`).
@@ -122,6 +122,56 @@ export interface HookToolsApi {
   readonly start: (workspace: string, kind: string, minutes?: number, values?: Record<string, unknown>) => Promise<unknown>;
   readonly renew: (workspace: string, kind: string, minutes?: number) => Promise<unknown>;
   readonly stop: (workspace: string, kind: string) => Promise<void>;
+  /** Start a standing personal tool (`scope: personal`) for the signed-in person. */
+  readonly startPersonal: (kind: string, values?: Record<string, unknown>) => Promise<unknown>;
+  /** Stop a running personal tool (`scope: personal`) for the signed-in person. */
+  readonly stopPersonal: (kind: string) => Promise<void>;
+  /** Fetch an HTTP path on a running personal tool (`scope: personal`) through Rancher's service proxy. */
+  readonly fetch: (kind: string, path?: string, init?: RequestInit) => Promise<unknown>;
+}
+
+export interface HookEventInput {
+  readonly source: string;
+  readonly type: string;
+  readonly title: string;
+  readonly summary?: string;
+  readonly url?: string;
+  readonly data?: Readonly<Record<string, unknown>>;
+}
+
+export interface HookEventRecord extends HookEventInput {
+  readonly id: string;
+  readonly owner: string;
+  readonly eventName: string;
+  readonly at: string;
+}
+
+export interface HookEventsApi {
+  readonly emit: (event: HookEventInput) => Promise<HookEventRecord>;
+  readonly list: (opts?: { source?: string; type?: string; since?: string; limit?: number }) => Promise<HookEventRecord[]>;
+  readonly watch: (cb: (events: HookEventRecord[]) => void, opts?: { source?: string; type?: string; every?: number }) => () => void;
+}
+
+export interface HookSessionAskInput {
+  readonly id?: string;
+  readonly source: string;
+  readonly label: string;
+  readonly reason?: string;
+  readonly url: string;
+  readonly mode?: 'browser' | 'route';
+}
+
+export interface HookSessionAskRecord extends HookSessionAskInput {
+  readonly id: string;
+  readonly mode: 'browser' | 'route';
+  readonly at: string;
+}
+
+export interface HookSessionAsksApi {
+  readonly raise: (ask: HookSessionAskInput) => Promise<HookSessionAskRecord>;
+  readonly ask: (ask: HookSessionAskInput) => Promise<HookSessionAskRecord>;
+  readonly list: () => Promise<HookSessionAskRecord[]>;
+  readonly clear: (id: string) => Promise<void>;
 }
 
 export interface HookAgentApi {
@@ -164,6 +214,8 @@ export interface WorkbenchHookApi {
   readonly widgets: Readonly<Record<string, unknown>>;
   readonly workspaces: HookWorkspacesApi;
   readonly tools: HookToolsApi;
+  readonly events: HookEventsApi;
+  readonly sessionAsks: HookSessionAsksApi;
   readonly agent: HookAgentApi;
   readonly connect: (service: string, opts?: Record<string, unknown>) => Promise<boolean>;
   readonly narrow: HookNarrowRef;
@@ -248,6 +300,19 @@ export interface HookChatDescriptor {
   readonly supportsStreaming?: boolean;
 }
 
+export interface HookWidgetProps<TConfig = Readonly<Record<string, unknown>>> {
+  readonly api: WorkbenchHookApi;
+  readonly config: TConfig;
+  readonly widgetId: string;
+}
+
+export interface HookWidgetDescriptor {
+  readonly id: string;
+  readonly title: string;
+  readonly version: number;
+  readonly component?: unknown;
+}
+
 declare module '@workbench/hooks' {
   export const version: WorkbenchHookApi['version'];
   export const vue: WorkbenchHookApi['vue'];
@@ -266,6 +331,8 @@ declare module '@workbench/hooks' {
   export const widgets: WorkbenchHookApi['widgets'];
   export const workspaces: WorkbenchHookApi['workspaces'];
   export const tools: WorkbenchHookApi['tools'];
+  export const events: WorkbenchHookApi['events'];
+  export const sessionAsks: WorkbenchHookApi['sessionAsks'];
   export const agent: WorkbenchHookApi['agent'];
   export const connect: WorkbenchHookApi['connect'];
   export const narrow: WorkbenchHookApi['narrow'];
@@ -292,6 +359,12 @@ declare module '@workbench/hooks' {
     HookStorage,
     HookWorkspacesApi,
     HookToolsApi,
+    HookEventInput,
+    HookEventRecord,
+    HookEventsApi,
+    HookSessionAskInput,
+    HookSessionAskRecord,
+    HookSessionAsksApi,
     HookAgentApi,
     HookNarrowRef,
     HookStockRouteDescriptor,
@@ -309,5 +382,7 @@ declare module '@workbench/hooks' {
     HookChatTurnMeta,
     HookChatProps,
     HookChatDescriptor,
+    HookWidgetProps,
+    HookWidgetDescriptor,
   };
 }

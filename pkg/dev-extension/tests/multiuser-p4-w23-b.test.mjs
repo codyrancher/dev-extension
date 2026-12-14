@@ -215,7 +215,7 @@ test('P4.9 DevShell.vue gates LiveMenu, LiveTourRow, switcher pulse, and VpnLogi
   assert.match(navSurface, /id:\s+'live',[\s\S]*?kind:\s+'live',[\s\S]*?visible:\s+admin,/);
   assert.match(navSurface, /hiddenStockIds\.has\(item\.id\)/);
   assert.match(src, /<LiveMenu\n\s+v-else-if="entry\.kind === 'live'"/);
-  assert.match(src, /<LiveTourRow\n\s+v-else-if="entry\.kind === 'tour'"/);
+  assert.match(src, /v-if="liveTourInMenu"[\s\S]{0,120}<LiveTourRow\n\s+inline/);
   assert.match(src, /<VpnLogin[\s\S]*?v-if="install\.admin === true && vpnPrompt"/);
   assert.match(src, /return this\.install\.admin === true && this\.switcherSeen !== null/);
   assert.match(src, /syncPlayedTours/);

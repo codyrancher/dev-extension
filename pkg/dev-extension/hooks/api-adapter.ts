@@ -10,6 +10,9 @@ import { pageVisit } from '../visit-gate.mjs';
 import type {
   HookAgentApi,
   HookApiVersion,
+  HookEventInput,
+  HookEventRecord,
+  HookEventsApi,
   HookMe,
   HookNarrowRef,
   HookPrefsApi,
@@ -18,6 +21,9 @@ import type {
   HookRouteLocation,
   HookRouteRef,
   HookRouter,
+  HookSessionAskInput,
+  HookSessionAskRecord,
+  HookSessionAsksApi,
   HookStockRoutes,
   HookStorage,
   HookToolsApi,
@@ -30,8 +36,8 @@ import type {
 } from './surface';
 
 export const HOOK_API_MAJOR = 1;
-export const HOOK_API_MINOR = 1;
-export const HOOK_API_VERSION: HookApiVersion = '1.1';
+export const HOOK_API_MINOR = 2;
+export const HOOK_API_VERSION: HookApiVersion = '1.2';
 
 /** Locked bar entry ids (`live-hooks/spec.md` §5.2, `N-5`). */
 export const STOCK_BAR_IDS: readonly StockBarId[] = Object.freeze([
@@ -103,9 +109,11 @@ export const HOOK_API_SURFACE_V1 = deepFreeze({
     storage:    { kind: 'object', methods: { get: 1, set: 2, delete: 1, keys: 0 } },
     ui:         { kind: 'object' },
     widgets:    { kind: 'object' },
-    workspaces: { kind: 'object', methods: { list: 0, open: 1, create: 1 } },
-    tools:      { kind: 'object', methods: { list: 1, start: 4, renew: 3, stop: 2 } },
-    agent:      { kind: 'object', methods: { ask: 2, open: 1 } },
+    workspaces:  { kind: 'object', methods: { list: 0, open: 1, create: 1 } },
+    tools:       { kind: 'object', methods: { list: 1, start: 4, renew: 3, stop: 2, startPersonal: 2, stopPersonal: 1, fetch: 3 } },
+    events:      { kind: 'object', methods: { emit: 1, list: 1, watch: 2 } },
+    sessionAsks: { kind: 'object', methods: { raise: 1, ask: 1, list: 0, clear: 1 } },
+    agent:       { kind: 'object', methods: { ask: 2, open: 1 } },
     connect:    { kind: 'function', arity: 2 },
     narrow:     { kind: 'ref', props: ['value'] },
     routes:     { kind: 'object' },
@@ -232,11 +240,42 @@ export interface HookApiDeps {
   widgets?: Record<string, unknown>;
   workspaces?: Partial<HookWorkspacesApi>;
   tools?: Partial<HookToolsApi>;
+  events?: Partial<HookEventsApi>;
+  sessionAsks?: Partial<HookSessionAsksApi>;
   agent?: Partial<HookAgentApi>;
   connect?: (service: string, opts?: Record<string, unknown>) => Promise<boolean>;
   isNarrow?: () => boolean;
   visitGate?: HookVisitGate;
   unstableRequire?: (path: string) => unknown;
+}
+
+function normalizePersonalToolKind(kind: string): string {
+  const clean = String(kind || '').trim();
+
+  return clean && !clean.startsWith('u-') ? `u-${ clean }` : clean;
+}
+
+function buildHookEventsQuery(opts?: { source?: string; type?: string; since?: string; limit?: number }): string {
+  if (!opts || typeof opts !== 'object') {
+    return '';
+  }
+  const params = new URLSearchParams();
+
+  if (opts.source) {
+    params.set('source', String(opts.source));
+  }
+  if (opts.type) {
+    params.set('type', String(opts.type));
+  }
+  if (opts.since) {
+    params.set('since', String(opts.since));
+  }
+  if (opts.limit !== undefined && Number.isFinite(Number(opts.limit))) {
+    params.set('limit', String(Number(opts.limit)));
+  }
+  const qs = params.toString();
+
+  return qs ? `?${ qs }` : '';
 }
 
 function isWriteMethod(init?: RequestInit): boolean {
@@ -415,6 +454,44 @@ export function createHookApi(deps: HookApiDeps = {}): WorkbenchHookApi {
     },
   });
 
+  const personalProxyCache = new Map<string, { proxy: string; at: number }>();
+
+  const resolvePersonalToolProxy = async(kind: string): Promise<string> => {
+    const target = normalizePersonalToolKind(kind);
+
+    if (!target) {
+      throw new Error('Tool kind is required');
+    }
+    const cached = personalProxyCache.get(target);
+
+    if (cached && Date.now() - cached.at < 30_000) {
+      return cached.proxy;
+    }
+    if (typeof deps.tools?.list !== 'function') {
+      throw new Error(`Tool "${ target }" is not running`);
+    }
+    const listed = await deps.tools.list('me');
+    const items = Array.isArray(listed) ? listed : [];
+    const found = items.find((item) => {
+      if (!item || typeof item !== 'object') {
+        return false;
+      }
+      const rec = item as { kind?: string; running?: boolean; proxy?: string };
+
+      return rec.running && (rec.kind === target || normalizePersonalToolKind(String(rec.kind || '')) === target);
+    }) as { proxy?: string } | undefined;
+
+    if (!found?.proxy) {
+      personalProxyCache.delete(target);
+      throw new Error(`Tool "${ target }" is not running`);
+    }
+    const proxy = String(found.proxy).replace(/\/+$/, '');
+
+    personalProxyCache.set(target, { proxy, at: Date.now() });
+
+    return proxy;
+  };
+
   const tools: HookToolsApi = Object.freeze({
     list: async(workspace?: string): Promise<unknown[]> => {
       if (typeof deps.tools?.list !== 'function') {
@@ -444,8 +521,154 @@ export function createHookApi(deps: HookApiDeps = {}): WorkbenchHookApi {
         throw new Error('tools.stop is not available in this context');
       }
       await gate.whenVisited();
+      if (workspace === 'me') {
+        personalProxyCache.delete(normalizePersonalToolKind(kind));
+      }
 
       return deps.tools.stop(workspace, kind);
+    },
+    startPersonal: async(kind: string, values?: Record<string, unknown>): Promise<unknown> => {
+      await gate.whenVisited();
+      const target = normalizePersonalToolKind(kind);
+
+      personalProxyCache.delete(target);
+      if (typeof deps.tools?.startPersonal === 'function') {
+        return deps.tools.startPersonal(target, values);
+      }
+      if (typeof deps.tools?.start === 'function') {
+        return deps.tools.start('me', target, undefined, values);
+      }
+      throw new Error('tools.startPersonal is not available in this context');
+    },
+    stopPersonal: async(kind: string): Promise<void> => {
+      await gate.whenVisited();
+      const target = normalizePersonalToolKind(kind);
+
+      personalProxyCache.delete(target);
+      if (typeof deps.tools?.stopPersonal === 'function') {
+        return deps.tools.stopPersonal(target);
+      }
+      if (typeof deps.tools?.stop === 'function') {
+        return deps.tools.stop('me', target);
+      }
+      throw new Error('tools.stopPersonal is not available in this context');
+    },
+    fetch: async(kind: string, path?: string, init?: RequestInit): Promise<unknown> => {
+      if (isWriteMethod(init)) {
+        await gate.whenVisited();
+      }
+      if (typeof deps.tools?.fetch === 'function') {
+        return deps.tools.fetch(kind, path, init);
+      }
+      if (typeof deps.rancherFetch !== 'function') {
+        throw new Error('tools.fetch is not available in this context');
+      }
+      const proxyBase = await resolvePersonalToolProxy(kind);
+      const cleanPath = String(path ?? '').replace(/^\/+/, '');
+      const fullPath = cleanPath ? `${ proxyBase }/${ cleanPath }` : `${ proxyBase }/`;
+
+      return deps.rancherFetch(fullPath, init);
+    },
+  });
+
+  const events: HookEventsApi = Object.freeze({
+    emit: async(event: HookEventInput): Promise<HookEventRecord> => {
+      await gate.whenVisited();
+      if (typeof deps.events?.emit === 'function') {
+        return deps.events.emit(event);
+      }
+      if (typeof deps.devApi !== 'function') {
+        throw new Error('events.emit is not available in this context');
+      }
+      const res = await deps.devApi('/me/hook-events', {
+        method:  'POST',
+        headers: { 'content-type': 'application/json' },
+        body:    JSON.stringify(event),
+      });
+
+      return ((res && typeof res === 'object' && 'event' in (res as Record<string, unknown>))
+        ? (res as { event: HookEventRecord }).event
+        : res) as HookEventRecord;
+    },
+    list: async(opts?: { source?: string; type?: string; since?: string; limit?: number }): Promise<HookEventRecord[]> => {
+      if (typeof deps.events?.list === 'function') {
+        return deps.events.list(opts);
+      }
+      if (typeof deps.devApi !== 'function') {
+        return [];
+      }
+      const res = await deps.devApi(`/me/hook-events${ buildHookEventsQuery(opts) }`);
+
+      return Array.isArray((res as { events?: unknown[] })?.events)
+        ? (res as { events: HookEventRecord[] }).events
+        : [];
+    },
+    watch: (cb: (items: HookEventRecord[]) => void, opts?: { source?: string; type?: string; every?: number }): (() => void) => {
+      if (typeof deps.events?.watch === 'function') {
+        return deps.events.watch(cb, opts);
+      }
+      if (typeof deps.watch !== 'function') {
+        return () => undefined;
+      }
+      const qs = buildHookEventsQuery(opts);
+
+      return deps.watch(`/me/hook-events${ qs }`, (val: unknown) => {
+        const list = Array.isArray((val as { events?: unknown[] })?.events)
+          ? (val as { events: HookEventRecord[] }).events
+          : (Array.isArray(val) ? (val as HookEventRecord[]) : []);
+
+        cb(list);
+      }, opts?.every ? { every: opts.every } : undefined);
+    },
+  });
+
+  const raiseSessionAsk = async(askInput: HookSessionAskInput): Promise<HookSessionAskRecord> => {
+    await gate.whenVisited();
+    if (typeof deps.sessionAsks?.raise === 'function') {
+      return deps.sessionAsks.raise(askInput);
+    }
+    if (typeof deps.sessionAsks?.ask === 'function') {
+      return deps.sessionAsks.ask(askInput);
+    }
+    if (typeof deps.devApi !== 'function') {
+      throw new Error('sessionAsks.raise is not available in this context');
+    }
+    const res = await deps.devApi('/me/session-asks', {
+      method:  'POST',
+      headers: { 'content-type': 'application/json' },
+      body:    JSON.stringify(askInput),
+    });
+
+    return ((res && typeof res === 'object' && 'ask' in (res as Record<string, unknown>))
+      ? (res as { ask: HookSessionAskRecord }).ask
+      : res) as HookSessionAskRecord;
+  };
+
+  const sessionAsks: HookSessionAsksApi = Object.freeze({
+    raise: (askInput: HookSessionAskInput): Promise<HookSessionAskRecord> => raiseSessionAsk(askInput),
+    ask:   (askInput: HookSessionAskInput): Promise<HookSessionAskRecord> => raiseSessionAsk(askInput),
+    list:  async(): Promise<HookSessionAskRecord[]> => {
+      if (typeof deps.sessionAsks?.list === 'function') {
+        return deps.sessionAsks.list();
+      }
+      if (typeof deps.devApi !== 'function') {
+        return [];
+      }
+      const res = await deps.devApi('/me/session-asks');
+
+      return Array.isArray((res as { asks?: unknown[] })?.asks)
+        ? (res as { asks: HookSessionAskRecord[] }).asks
+        : [];
+    },
+    clear: async(id: string): Promise<void> => {
+      await gate.whenVisited();
+      if (typeof deps.sessionAsks?.clear === 'function') {
+        return deps.sessionAsks.clear(id);
+      }
+      if (typeof deps.devApi !== 'function') {
+        throw new Error('sessionAsks.clear is not available in this context');
+      }
+      await deps.devApi(`/me/session-asks/${ encodeURIComponent(String(id || '')) }`, { method: 'DELETE' });
     },
   });
 
@@ -511,6 +734,8 @@ export function createHookApi(deps: HookApiDeps = {}): WorkbenchHookApi {
     widgets:  createCopyObject(deps.widgets),
     workspaces,
     tools,
+    events,
+    sessionAsks,
     agent,
     connect,
     narrow,

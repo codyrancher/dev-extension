@@ -5,7 +5,7 @@
 // budget notice, Versions modal, P-7 stock-page collision notice, admin-off states, and Delete dialogs.
 import { isAdminUser } from '@shell/store/type-map';
 import { currentUserId, getMyHooksContext, OUR_VERSION } from '../api';
-import { DEV_PRODUCT, BLANK_CLUSTER, TOOLS_ROUTE } from '../config/constants';
+import { DEV_PRODUCT, BLANK_CLUSTER, MY_WORK_ROUTE, TOOLS_ROUTE } from '../config/constants';
 import { STOCK_ROUTES } from '../hooks/api-adapter';
 import {
   hooksState,
@@ -173,6 +173,10 @@ export default {
       return this.sortRows(this.allHooks.filter((h) => h.kind === 'page'));
     },
 
+    widgetHooks() {
+      return this.sortRows(this.allHooks.filter((h) => h.kind === 'widget'));
+    },
+
     chatHooks() {
       return this.sortRows(this.allHooks.filter((h) => h.kind === 'chat'));
     },
@@ -313,11 +317,30 @@ export default {
       return hookDisplayTitle(hook);
     },
 
+    isPersonalToolRunning(hook) {
+      const tk = String(hook?.toolKind || (hook?.id ? `u-${ hook.id }` : ''));
+
+      if (!tk) {
+        return false;
+      }
+
+      return (this.runningTools || []).some((t) => (
+        t
+        && t.running
+        && !t.memberOpenOnly
+        && t.kind === tk
+        && (t.personal || t.scope === 'personal' || !t.workspace || t.workspace === 'me')
+      ));
+    },
+
     runningWorkspacesFor(hook) {
       const tk = String(hook?.toolKind || (hook?.id ? `u-${ hook.id }` : ''));
 
       if (!tk) {
         return [];
+      }
+      if (hook?.scope === 'personal') {
+        return this.isPersonalToolRunning(hook) ? ['me'] : [];
       }
 
       return (this.runningTools || [])
@@ -336,14 +359,21 @@ export default {
         if (hook.image) {
           parts.push(String(hook.image));
         }
-        const runText = formatRunningWorkspacesMeta(this.runningWorkspacesFor(hook).length);
+        if (hook.scope === 'personal') {
+          parts.push('Personal', this.isPersonalToolRunning(hook) ? 'Running' : 'Stopped');
+        } else {
+          const runText = formatRunningWorkspacesMeta(this.runningWorkspacesFor(hook).length);
 
-        if (runText) {
-          parts.push(runText);
+          if (runText) {
+            parts.push(runText);
+          }
         }
         parts.push(...agentParts, `v${ v }`);
 
         return parts.join(' · ');
+      }
+      if (hook.kind === 'widget') {
+        return ['My Work widget', hook.id, ...agentParts, `v${ v }`].join(' · ');
       }
       if (hook.kind === 'chat') {
         return ['Chat block', ...agentParts, `v${ v }`].join(' · ');
@@ -459,6 +489,9 @@ export default {
 
       if (hook.kind === 'page' && hook.enabled !== false && !hook.adminDisabled && !this.hooksState.adminOffBy && (!st || st.state === 'ok') && hook.path) {
         opts.push({ id: 'open-page', label: 'Open the page' });
+      } else if (hook.kind === 'widget' && hook.enabled !== false && !hook.adminDisabled && !this.hooksState.adminOffBy && (!st || st.state === 'ok')) {
+        opts.push({ id: 'open-my-work', label: 'Open My Work' });
+        opts.push({ id: 'add-to-my-work', label: 'Add to My Work' });
       } else if (hook.kind === 'tool') {
         opts.push({ id: 'open-tools', label: 'Open on the Tools page' });
       }
@@ -489,6 +522,22 @@ export default {
       }
       if (id === 'open-page' && hook.path) {
         this.$router?.push?.(`/${ DEV_PRODUCT }/c/${ BLANK_CLUSTER }/${ hook.path }`);
+
+        return;
+      }
+      if (id === 'open-my-work') {
+        this.$router?.push?.({
+          name:   MY_WORK_ROUTE,
+          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
+        });
+
+        return;
+      }
+      if (id === 'add-to-my-work') {
+        await this.sendAgentPrompt(
+          `Add my My Work widget hook ${ hook.id } as a hook-widget entry in my My Work layout.`,
+          `hooks-add-widget-${ hook.id }`,
+        );
 
         return;
       }
@@ -541,7 +590,7 @@ export default {
     :is="embedded ? 'Box' : 'Page'"
     v-bind="embedded ? {} : {
       title: 'Hooks',
-      lede: 'Change your own Workbench with your agent: replace a page, add one, change the bar and the menu, add a tool, or add a chat block. Only you see your hooks.',
+      lede: 'Change your own Workbench with your agent: replace a page, add one, add a My Work widget, change the bar and the menu, add a tool, or add a chat block. Only you see your hooks.',
       phoneActions: 'foot',
       width: 'content',
     }"
@@ -574,7 +623,7 @@ export default {
           size="sm"
           tone="muted"
         >
-          Change your own Workbench with your agent: replace a page, add one, change the bar and the menu, add a tool, or add a chat block. Only you see your hooks.
+          Change your own Workbench with your agent: replace a page, add one, add a My Work widget, change the bar and the menu, add a tool, or add a chat block. Only you see your hooks.
         </UiText>
         <UiSplitButton
           v-if="!hooksState.loadError && !hooksState.loading && allHooks.length > 0"
@@ -933,6 +982,148 @@ export default {
                 small
                 data-testid="dev-hooks-new-page"
                 @click="askNewHook('page')"
+              >
+                Ask an agent
+              </UiButton>
+            </Row>
+          </Stack>
+        </Section>
+
+        <Section
+          title="Widgets"
+          boxed
+          data-testid="dev-hooks-section-widgets"
+        >
+          <template #badges>
+            <HookPromptHelp
+              kind="widget"
+              mode="create"
+              testid="dev-hooks-help-widget"
+            />
+          </template>
+          <template
+            v-if="sectionFailCount(widgetHooks) > 0"
+            #meta
+          >
+            <UiBadge tone="error">
+              {{ sectionFailCount(widgetHooks) }} failing
+            </UiBadge>
+          </template>
+
+          <Stack gap="3">
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              Add custom cards to your My Work page, arranged through your layout.
+            </UiText>
+
+            <UiList v-if="widgetHooks.length > 0">
+              <UiListRow
+                v-for="hook in widgetHooks"
+                :key="hook.id"
+                :data-testid="`dev-hooks-row-${ hook.id }`"
+              >
+                <template #title>
+                  <Row
+                    gap="2"
+                    align="center"
+                    wrap
+                  >
+                    <UiBadge :tone="rowBadge(hook).tone">
+                      {{ rowBadge(hook).label }}
+                    </UiBadge>
+                    <UiBadge
+                      v-if="hook.unstable"
+                      tone="attention"
+                      :title="unstableTooltip"
+                    >
+                      Unstable
+                    </UiBadge>
+                    <UiText weight="semibold">
+                      {{ displayTitle(hook) }}
+                    </UiText>
+                  </Row>
+                </template>
+
+                <template #meta>
+                  <Stack gap="1">
+                    <UiText
+                      size="sm"
+                      tone="muted"
+                    >
+                      {{ rowMeta(hook) }}
+                    </UiText>
+                    <UiText
+                      v-if="hook.description"
+                      size="xs"
+                      tone="muted"
+                      truncate
+                    >
+                      {{ hook.description }}
+                    </UiText>
+                  </Stack>
+                </template>
+
+                <template #actions>
+                  <UiSplitButton
+                    variant="secondary"
+                    small
+                    fit
+                    :options="rowOptions(hook)"
+                    :disabled="busyId === hook.id"
+                    label="Edit with an agent"
+                    :testid="`dev-hooks-row-action-${ hook.id }`"
+                    @pick="(id) => onRowAction(hook, id)"
+                  >
+                    Edit with an agent
+                  </UiSplitButton>
+                </template>
+
+                <template
+                  v-if="rowFailure(hook)"
+                  #detail
+                >
+                  <UiStatusLine :state="rowFailure(hook).state">
+                    {{ rowFailure(hook).text }}
+                    <template
+                      v-if="rowFailure(hook).quote"
+                      #quote
+                    >
+                      <UiQuote :mono="rowFailure(hook).mono !== false">
+                        {{ rowFailure(hook).quote }}
+                      </UiQuote>
+                    </template>
+                    <template
+                      v-if="rowFailure(hook).fix"
+                      #fix
+                    >
+                      {{ rowFailure(hook).fix }}
+                    </template>
+                  </UiStatusLine>
+                </template>
+              </UiListRow>
+            </UiList>
+
+            <Row
+              v-else
+              gap="3"
+              align="center"
+              justify="between"
+              wrap
+              data-testid="dev-hooks-widgets-empty"
+            >
+              <UiText
+                size="sm"
+                tone="muted"
+              >
+                No custom widgets yet.
+              </UiText>
+              <UiButton
+                variant="secondary"
+                small
+                data-testid="dev-hooks-new-widget"
+                @click="askNewHook('widget')"
               >
                 Ask an agent
               </UiButton>

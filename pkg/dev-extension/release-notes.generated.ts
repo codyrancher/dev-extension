@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.963",
+    "date": "2026-12-14",
+    "summary": "Added standing personal tool hooks, custom hook events and session sign-in prompts, custom My Work widget hooks, and fixed agent workspace creation and mobile nav polish."
+  },
+  {
     "version": "0.3.962",
     "date": "2026-12-14",
     "summary": "Fixed fresh Rancher installs and clean removal, added user-turn chat hooks and per-kind Hooks sections, and refined the mobile Hooks toggle and keyboard sizing."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.929",
     "date": "2026-12-13",
     "summary": "Agent CLI settings are now strictly per-person for both administrators and standard users, removing the duplicate global defaults section in Settings."
-  },
-  {
-    "version": "0.3.928",
-    "date": "2026-12-13",
-    "summary": "Live Hooks now supports user-defined tools: define a container tool in Hooks, start it for a workspace from Tools or your agent, and manage access, allowed images, limits, and stops in Settings."
   }
 ];
 

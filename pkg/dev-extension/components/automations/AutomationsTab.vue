@@ -594,40 +594,37 @@ export default {
             :title="lastNote(row.last)"
             @click.prevent="runId = row.last.id"
           >
-            <Stack gap="1">
-              <Row
-                gap="2"
-                align="baseline"
-                wrap
-              >
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  Last run
-                </UiText>
-                <UiText
-                  size="xs"
-                  weight="semibold"
-                  :tone="runStateTone(row.last.state)"
-                >
-                  {{ runStateWord(row.last.state) }}
-                </UiText>
-                <UiText
-                  size="xs"
-                  tone="muted"
-                >
-                  {{ lastStamp(row.last) }}
-                </UiText>
-              </Row>
+            <Row
+              gap="2"
+              align="center"
+              wrap
+            >
               <UiText
-                v-if="lastNote(row.last)"
                 size="xs"
                 tone="muted"
               >
-                {{ lastNote(row.last) }}
+                Last run
               </UiText>
-            </Stack>
+              <UiText
+                size="xs"
+                weight="semibold"
+                :tone="runStateTone(row.last.state)"
+              >
+                {{ runStateWord(row.last.state) }}
+              </UiText>
+              <UiText
+                size="xs"
+                tone="muted"
+              >
+                {{ lastStamp(row.last) }}
+              </UiText>
+              <Spacer />
+              <UiIcon
+                name="icon-chevron-right"
+                size="xs"
+                tone="muted"
+              />
+            </Row>
           </UiLink>
           <UiText
             v-else
@@ -726,33 +723,24 @@ export default {
           :title="lastNote(row.last)"
           @click.prevent="runId = row.last.id"
         >
-          <Stack gap="1">
-            <Row
-              gap="2"
-              align="baseline"
-            >
-              <UiText
-                size="xs"
-                weight="semibold"
-                :tone="runStateTone(row.last.state)"
-              >
-                {{ runStateWord(row.last.state) }}
-              </UiText>
-              <UiText
-                size="xs"
-                tone="muted"
-              >
-                {{ lastStamp(row.last) }}
-              </UiText>
-            </Row>
+          <Row
+            gap="2"
+            align="baseline"
+          >
             <UiText
-              v-if="lastNote(row.last)"
               size="xs"
-              truncate
+              weight="semibold"
+              :tone="runStateTone(row.last.state)"
             >
-              {{ lastNote(row.last) }}
+              {{ runStateWord(row.last.state) }}
             </UiText>
-          </Stack>
+            <UiText
+              size="xs"
+              tone="muted"
+            >
+              {{ lastStamp(row.last) }}
+            </UiText>
+          </Row>
         </UiLink>
         <UiText
           v-else

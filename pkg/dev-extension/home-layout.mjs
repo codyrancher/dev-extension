@@ -278,6 +278,22 @@ export const WIDGET_TYPES = {
       { key: 'rows', label: 'Rows shown per queue', kind: 'rows', options: ROW_CHOICES },
     ],
   },
+  'hook-widget': {
+    label:      'Custom widget',
+    blurb:      'A widget hook you built, placed on My Work with its own settings.',
+    icon:       'icon-extension',
+    needs:      [],
+    sizes:      ['full', 'half'],
+    defaults:   {
+      title:  '',
+      size:   'full',
+      config: { hook: '' },
+    },
+    openConfig: true,
+    fields:     [
+      { key: 'hook', label: 'Widget hook id', kind: 'choice' },
+    ],
+  },
 };
 
 /**
@@ -307,6 +323,7 @@ export function defaultLayout() {
 const plain = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : null);
 const REPO = /^[\w.-]+\/[\w.-]+$/;
 const ID = /^[a-z][\w-]{0,40}$/i;
+const HOOK_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const ENTRY_KEYS = ['id', 'type', 'title', 'size', 'collapsed', 'config'];
 const TOP_KEYS = ['v', 'landing', 'editOption', 'widgets'];
 const show = (value) => JSON.stringify(value);
@@ -318,6 +335,9 @@ export function titleOf(type, entry) {
   }
   if (type === 'pr-list') {
     return entry?.config?.source === 'mine' ? 'My pull requests' : 'PRs assigned to me';
+  }
+  if (type === 'hook-widget') {
+    return (typeof entry?.config?.hook === 'string' && entry.config.hook.trim()) || WIDGET_TYPES['hook-widget'].label;
   }
 
   return WIDGET_TYPES[type]?.defaults.title || WIDGET_TYPES[type]?.label || type;
@@ -355,7 +375,11 @@ export function checkConfig(type, given, at = 'config') {
 
   for (const key of Object.keys(plain(given) || {})) {
     if (!def.fields.some((field) => field.key === key) && !(def.retired || []).includes(key)) {
-      problems.push(`${ at }: unknown key ${ show(key) }, ignored`);
+      if (def.openConfig) {
+        config[key] = plain(given)[key];
+      } else {
+        problems.push(`${ at }: unknown key ${ show(key) }, ignored`);
+      }
     }
   }
   for (const field of def.fields) {
@@ -380,6 +404,10 @@ export function checkConfig(type, given, at = 'config') {
       allowed.has(value) ? (config[field.key] = value) : wrong(`must be one of ${ [...allowed].join(', ') }`);
       break;
     case 'choice':
+      if (def.openConfig && field.key === 'hook') {
+        typeof value === 'string' && HOOK_ID.test(value.trim()) ? (config[field.key] = value.trim()) : wrong('must be a valid widget hook id');
+        break;
+      }
       // A choice whose options come from the data (a repository, a board status) is any text.
       typeof value === 'string' && (!allowed || allowed.has(value)) ? (config[field.key] = value) : wrong(allowed ? `must be one of ${ [...allowed].join(', ') }` : 'must be text');
       break;
@@ -613,7 +641,11 @@ export function layoutReadme() {
       return `    ${ field.key }: ${ free || `${ many ? 'a list of ' : 'one of ' }${ valuesOf(field) }` }. Default ${ perSource }${ extra }.`;
     });
 
-    return [`  ${ type }${ def.single ? ' (at most one)' : '' }: ${ def.label }. ${ def.blurb } Sizes: ${ def.sizes.join(', ') }.`, ...lines].join('\n');
+    return [
+      `  ${ type }${ def.single ? ' (at most one)' : '' }: ${ def.label }. ${ def.blurb } Sizes: ${ def.sizes.join(', ') }.`,
+      ...lines,
+      ...(def.openConfig ? ['    Any extra config keys are passed through to the widget hook as props.config.'] : []),
+    ].join('\n');
   });
 
   const owner = '$(curl -s $API/me/owner)';

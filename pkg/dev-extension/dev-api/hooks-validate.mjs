@@ -3,8 +3,8 @@
 // Pure ES module with no external dependencies, inlined into dev-api/server.mjs by scripts/gen-dev-api.mjs.
 // Every top-level identifier starts with `hooksValidate` or `HOOKS_VALIDATE_` so inlining never collides.
 
-/** Hook kinds accepted (Phase 5 adds `tool`, Conversation Hooks adds `chat`). */
-export const HOOKS_VALIDATE_KINDS = ['nav', 'page', 'module', 'tool', 'chat'];
+/** Hook kinds accepted (Phase 5 adds `tool`, Conversation Hooks adds `chat`, v1.2 adds `widget`). */
+export const HOOKS_VALIDATE_KINDS = ['nav', 'page', 'module', 'tool', 'chat', 'widget'];
 /** Chat hook `sigil` grammar: 1..32 lowercase alphanumeric and hyphens starting with a letter. */
 export const HOOKS_VALIDATE_SIGIL_RE = /^[a-z][a-z0-9-]{0,31}$/;
 /** Maximum length of a hook's one-line description in characters. */
@@ -26,9 +26,10 @@ export const HOOKS_VALIDATE_INJECT_CONTEXT = Object.freeze(['auto', 'manual']);
 /** Tool hook `name` grammar: 1..20 lowercase alphanumeric and hyphens, producing kind `u-<name>`. */
 export const HOOKS_VALIDATE_TOOL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,19}$/;
 const HOOKS_VALIDATE_TOOL_KEYS = new Set([
-  'kind', 'apiVersion', 'name', 'label', 'what', 'image', 'command', 'args',
+  'kind', 'apiVersion', 'name', 'label', 'what', 'scope', 'image', 'command', 'args',
   'env', 'port', 'scheme', 'mounts', 'resources', 'lease', 'ready',
 ]);
+const HOOKS_VALIDATE_TOOL_SCOPES = new Set(['workspace', 'personal']);
 const HOOKS_VALIDATE_TOOL_MOUNTS = new Set(['scratch', 'workspace']);
 const HOOKS_VALIDATE_TOOL_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const HOOKS_VALIDATE_TOOL_DEFAULT_IMAGES = Object.freeze(['quay.io', 'ghcr.io', 'docker.io/library']);
@@ -260,6 +261,11 @@ export function hooksValidateManifest(manifest) {
       errors.push(sigilCheck.error);
     }
     chatFields = { sigil: sigilCheck.sigil };
+  } else if (kind === 'widget') {
+    normalizedPath = '';
+    if (!title) {
+      errors.push('Widget hooks require a non-empty title.');
+    }
   } else if (kind === 'nav') {
     normalizedPath = '';
   } else if (kind === 'module' || kind === 'tool') {
@@ -940,6 +946,11 @@ export function hooksValidateToolYaml(source, {
   if (what.length > 240) {
     addErr('what', 'Field "what" must be at most 240 characters.');
   }
+  const scope = doc.scope === undefined || doc.scope === '' ? 'workspace' : String(doc.scope).trim().toLowerCase();
+
+  if (!HOOKS_VALIDATE_TOOL_SCOPES.has(scope)) {
+    addErr('scope', 'Field "scope" must be "workspace" or "personal".');
+  }
   const image = String(doc.image ?? '').trim();
 
   if (!image) {
@@ -986,6 +997,9 @@ export function hooksValidateToolYaml(source, {
         mounts.push(m);
       }
     }
+  }
+  if (scope === 'personal' && mounts.includes('workspace')) {
+    addErr('mounts', 'Personal tools cannot mount a workspace tree; use scratch or omit mounts.');
   }
   const rawRes = doc.resources && typeof doc.resources === 'object' ? doc.resources : {};
 
@@ -1035,6 +1049,7 @@ export function hooksValidateToolYaml(source, {
       toolKind:   name ? `u-${ name }` : '',
       label,
       what,
+      scope:      HOOKS_VALIDATE_TOOL_SCOPES.has(scope) ? scope : 'workspace',
       image,
       command,
       args,
@@ -1104,7 +1119,7 @@ export function hooksValidateHook({
   let toolFields = null;
   let toolSpec = null;
 
-  if (manifestCheck.meta?.kind === 'page' || manifestCheck.meta?.kind === 'chat') {
+  if (manifestCheck.meta?.kind === 'page' || manifestCheck.meta?.kind === 'chat' || manifestCheck.meta?.kind === 'widget') {
     const sfc = hooksValidateSfc(srcText);
 
     if (!sfc.ok) {
@@ -1155,6 +1170,7 @@ export function hooksValidateHook({
         port:     toolSpec.port,
         scheme:   toolSpec.scheme,
         what:     toolSpec.what,
+        scope:    toolSpec.scope || 'workspace',
       } : {}),
       unstable,
       bytes,

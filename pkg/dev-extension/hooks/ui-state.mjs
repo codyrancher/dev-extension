@@ -50,6 +50,8 @@ export function hookKindLabel(kind) {
       return 'Tool';
     case 'page':
       return 'Page';
+    case 'widget':
+      return 'Widget';
     default:
       return String(kind || '');
   }
@@ -72,12 +74,13 @@ export function chatHookAgentsFact(injectContext) {
   return injectContext === 'manual' ? 'Manual' : 'Shared';
 }
 
-/** Group a user's hooks into UI sections (`nav`, `pages`, `chat`, `tools`, `modules`). */
+/** Group a user's hooks into UI sections (`nav`, `pages`, `widgets`, `chat`, `tools`, `modules`). */
 export function groupHooksBySection(hooks) {
   const list = Array.isArray(hooks) ? hooks : [];
   const grouped = {
     nav:     null,
     pages:   [],
+    widgets: [],
     chat:    [],
     tools:   [],
     modules: [],
@@ -89,6 +92,8 @@ export function groupHooksBySection(hooks) {
     }
     if (h.kind === 'nav') {
       grouped.nav = h;
+    } else if (h.kind === 'widget') {
+      grouped.widgets.push(h);
     } else if (h.kind === 'chat') {
       grouped.chat.push(h);
     } else if (h.kind === 'tool') {
@@ -708,6 +713,13 @@ export function hookDeleteCopy(hook, { dependents = [], inBar = false, runningWo
   }
   const title = hookDisplayTitle(hook);
 
+  if (hook.kind === 'widget') {
+    return {
+      title:        `Delete your ${ title } widget?`,
+      message:      `Deletes ${ title } and its versions. Any My Work layout entry referencing it will show as missing until removed.`,
+      confirmLabel: 'Delete',
+    };
+  }
   if (hook.kind === 'chat') {
     const sigil = String(hook.sigil || hook.id || '').trim();
     const fence = sigil ? `workbench:${ sigil }` : 'this block';
@@ -722,7 +734,11 @@ export function hookDeleteCopy(hook, { dependents = [], inBar = false, runningWo
     const running = Array.isArray(runningWorkspaces) ? runningWorkspaces.filter(Boolean) : [];
     let suffix = '';
 
-    if (running.length === 1) {
+    if (hook.scope === 'personal') {
+      if (running.length > 0) {
+        suffix = ' The running personal instance stops now.';
+      }
+    } else if (running.length === 1) {
       suffix = ` The one running for ${ running[0] } stops now.`;
     } else if (running.length > 1) {
       suffix = ` The ${ running.length } running for ${ running.join(', ') } stop now.`;
@@ -866,6 +882,28 @@ export function hookStarterTemplate(arg1 = {}, templateIdArg = '') {
       '',
     ].join('\n');
   }
+  if (kind === 'widget') {
+    return [
+      '<template>',
+      '  <Stack gap="2">',
+      `    <UiText weight="semibold">${ title }</UiText>`,
+      '    <UiText size="sm" tone="muted">Custom My Work widget.</UiText>',
+      '  </Stack>',
+      '</template>',
+      '',
+      '<script>',
+      'export default {',
+      `  name: '${ id }',`,
+      '  props: { api: Object, config: Object, widgetId: String },',
+      '  emits: [\'count\'],',
+      '  mounted() {',
+      '    this.$emit(\'count\', 0);',
+      '  },',
+      '};',
+      '</script>',
+      '',
+    ].join('\n');
+  }
   if (kind === 'module') {
     return [
       `// Shared code imported by your other hooks as ./${ id }.`,
@@ -990,6 +1028,8 @@ export function hookUpgradeInboxItems(state = {}, currentVersion = '', dismissed
       title = `Your shared code ${ hook.id } stopped working with Workbench ${ ver }. It used a module that release removed, so the original is showing.`;
     } else if (hook.kind === 'chat') {
       title = `Your ${ hookDisplayTitle(hook) } chat block stopped working with Workbench ${ ver }. It used a module that release removed, so older messages show as plain code blocks.`;
+    } else if (hook.kind === 'widget') {
+      title = `Your ${ hookDisplayTitle(hook) } widget stopped working with Workbench ${ ver }. It used a module that release removed, so it is paused on My Work.`;
     } else {
       title = `Your ${ hookDisplayTitle(hook) } page stopped working with Workbench ${ ver }. It used a module that release removed, so the original is showing.`;
     }

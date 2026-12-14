@@ -9,8 +9,9 @@ import { requireSetup } from '../setup-status';
 import { requireAuthor } from '../connect';
 import {
   startPrReview, startIssueFix, startIssueDocs, startAlertFix, startDependabotReview, startCiTriage, startJiraTriage, startDiscussion, ownPrRequest,
-  ensureWorkspace,
+  ensureWorkspace, alertWorkspaceName,
 } from '../reviews';
+import { jiraWorkspaceName } from '../jira-steps.mjs';
 import { patchPrefs } from '../prefs';
 import { actionForBug, TRIAGE_ACTIONS } from '../jira';
 import { ANSWER_FEEDBACK_TEMPLATE } from '../review-prompt.mjs';
@@ -59,22 +60,58 @@ function whyOf(id: string, item: Json): string {
   }[id] || 'Workbench needs this before it can start the work.';
 }
 
-/** The workspace a PR's start runs in: the row's, or one made for it (the same name a review or a fix would take). */
+/** The workspace a card's start runs in: the row's, or one made for it (the same name its own kind of work takes). */
 async function workspaceFor(item: Json): Promise<string> {
   if (item.workspace) {
     return item.workspace;
   }
+  const store = homeStore();
+  const repo = repoOf(item);
+  const subj = String(item.subject || '');
+
+  if (subj.startsWith('issue:') || item.origin === 'issue') {
+    const title = item.data?.issue?.title || item.title || '';
+    const name = await ensureWorkspace(store, `issue-${ item.number }`, title, repo, true, { issue: item.number });
+
+    noteWorkspace({
+      name, repo, identity: { kind: 'fix', issue: item.number }, createdAt: new Date().toISOString(), state: 'creating', title,
+    });
+
+    return name;
+  }
+  if (subj.startsWith('bug:') || item.origin === 'bug' || item.data?.bug?.key) {
+    const key = String(item.data?.bug?.key || subj.slice('bug:'.length) || '').toUpperCase();
+    const title = item.data?.bug?.summary || item.title || key;
+    const name = await ensureWorkspace(store, jiraWorkspaceName(key), title, repo, true, { bug: key });
+
+    noteWorkspace({
+      name, repo, identity: { kind: 'other', bug: key }, createdAt: new Date().toISOString(), state: 'creating', title,
+    });
+
+    return name;
+  }
+  if (subj.startsWith('alert:') || item.origin === 'alert' || item.data?.group) {
+    const group = item.data?.group || { slug: subj.slice('alert:'.length), title: item.title || '' };
+    const title = group.title || item.title || '';
+    const name = await ensureWorkspace(store, alertWorkspaceName(group), title, repo, true);
+
+    noteWorkspace({
+      name, repo, identity: { kind: 'other' }, createdAt: new Date().toISOString(), state: 'creating', title,
+    });
+
+    return name;
+  }
   // The person's own pull request (a card that is not a review): their work on it goes where it lives, its fix
   // workspace or a developer workspace on its branch (own-pr-workspace.mjs), not a review of it.
-  const own = String(item.task || '').startsWith('review-') ? null : await ownPrRequest({ number: item.number }, repoOf(item));
+  const own = String(item.task || '').startsWith('review-') ? null : await ownPrRequest({ number: item.number }, repo);
   const title = item.data?.pr?.title || item.title || '';
   const name = own
-    ? await ensureWorkspace(homeStore(), own.name, title, repoOf(item), true, own.context, { ...(own.role ? { role: own.role } : {}), branch: own.branch, branchRepo: own.branchRepo })
-    : await ensureWorkspace(homeStore(), `pr-${ item.number }`, title, repoOf(item), true, { pr: item.number });
+    ? await ensureWorkspace(store, own.name, title, repo, true, own.context, { ...(own.role ? { role: own.role } : {}), branch: own.branch, branchRepo: own.branchRepo })
+    : await ensureWorkspace(store, `pr-${ item.number }`, title, repo, true, { pr: item.number });
   const identity = own ? (own.context?.issue ? { kind: 'fix', issue: own.context.issue } : { kind: 'other' }) : { kind: 'review', pr: item.number };
 
   noteWorkspace({
-    name, repo: repoOf(item), identity, createdAt: new Date().toISOString(), state: 'creating', title: item.title || '',
+    name, repo, identity, createdAt: new Date().toISOString(), state: 'creating', title: item.title || '',
   });
 
   return name;
@@ -132,11 +169,6 @@ export async function startNextUp(id: string, item: Json, press: Event | null, v
       started = await startPrReview(store, pr, repo, item.task === 'review-unstarted' ? item.workspace : '', editedPrompt('full-review', vars));
       break;
     case 'review-again':
-      if (!item.workspace) {
-        started = await startPrReview(store, pr, repo, '', editedPrompt('full-review', vars));
-        break;
-      }
-
       return await startSkill(item, 'Review the new commits', docsWorkPressPrompt('review-new-commits', { repo, pr: item.number }) || editedPrompt('review-new-commits', vars) || `Use the my-pr-review-new-commits skill on ${ repo } PR ${ item.number }.`);
     case 'fix':
       started = await startIssueFix(store, { number: item.number, title: item.data?.issue?.title || item.title || '' }, repo, editedPrompt('fix-issue', vars));
@@ -195,7 +227,7 @@ export async function startNextUpPrompt(item: Json, sent: { title: string; text:
   if (!(await requireSetup(['github', 'agent'], `${ sent.title } starts your coding agent in the workspace for it.`))) {
     return { ok: false, cancelled: true };
   }
-  if (!item.workspace && !item.number) {
+  if (!item.workspace && !item.number && !item.data?.bug?.key && !item.data?.group && !/^(bug|alert):/.test(String(item.subject || ''))) {
     return { ok: false, error: `${ sent.title } needs a workspace, and this card has none.` };
   }
   try {

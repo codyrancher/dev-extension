@@ -225,12 +225,12 @@ test('chat-blocks: enforces max 10 hook blocks per turn', () => {
 
 // ── 2. Runtime & @workbench/hooks v1.1 contract ──────────────────────────────────────────────
 
-test('hooks v1.1: api-adapter bumps version to 1.1 and surface.d.ts exports conversation types', () => {
+test('hooks v1.1: api-adapter bumps version to 1.2 and surface.d.ts exports conversation types', () => {
   assert.equal(HOOK_API_MAJOR, 1);
-  assert.equal(HOOK_API_MINOR, 1);
-  assert.equal(HOOK_API_VERSION, '1.1');
-  assert.equal(HOOK_API_SURFACE_V1.version, '1.1');
-  assert.equal(createHookApi().version, '1.1');
+  assert.equal(HOOK_API_MINOR, 2);
+  assert.equal(HOOK_API_VERSION, '1.2');
+  assert.equal(HOOK_API_SURFACE_V1.version, '1.2');
+  assert.equal(createHookApi().version, '1.2');
 
   const dts = readPkg('hooks/surface.d.ts');
 

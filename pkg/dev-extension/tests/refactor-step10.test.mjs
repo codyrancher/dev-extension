@@ -647,8 +647,9 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     // Step 17: the registrar's rows and the status tick's list say what each workspace is for.
     identityOf,
     identityRow,
-    USER_TOOL_OWNER_LABEL:     'dev.rancher.io/owner',
-    USER_TOOL_OWNER_UID_LABEL: 'dev.rancher.io/owner-uid',
+    USER_TOOL_OWNER_LABEL:       'dev.rancher.io/owner',
+    USER_TOOL_OWNER_UID_LABEL:   'dev.rancher.io/owner-uid',
+    userToolIsPersonalNamespace: () => false,
   };
   const heads = [
     lineOf(server, 'const noInstallations = new Set();'),
@@ -868,7 +869,7 @@ test('a tool namespace moving publishes its workspace\'s /tools; a definition sa
 
 test('podTool answers a tool that is not running from the copy, and asks the apiserver for the one it has just started', async() => {
   const calls = [];
-  const build = (held) => new Function('kube', 'k8s', 'toolNs', 'TOOL_PORTS', 'TOOL_SCHEMES', 'TOOL_DRIVE_PORTS', 'LEASE_ANNOTATION', 'LEASE_MINUTES_ANNOTATION', 'podTrouble', `${ fnOf(server, 'async function podTool(workspace, kind, fresh = false) {') }\nreturn podTool;`)(
+  const build = (held) => new Function('kube', 'k8s', 'toolNs', 'TOOL_PORTS', 'TOOL_SCHEMES', 'TOOL_DRIVE_PORTS', 'LEASE_ANNOTATION', 'LEASE_MINUTES_ANNOTATION', 'podTrouble', `${ fnOf(server, 'async function podTool(workspace, kind, fresh = false, nsOverride = \'\') {') }\nreturn podTool;`)(
     { get: () => held },
     async(p) => {
       calls.push(p);

@@ -95,7 +95,7 @@ widgets:
     'widgets[0].config: unknown key "flavour", ignored',
     'widgets[0].config.columns: "bogus" not one of repo, author, ci, updated, issue, draft, approved, reviewed, commented, size, left out',
     'widgets[0].config.rows must be one of 3, 5, 10, 25; using 5',
-    'widgets[1] needs a type (one of setup, pr-list, next-up, issue-list, workspaces, dependabot, jira); left out',
+    'widgets[1] needs a type (one of setup, pr-list, next-up, issue-list, workspaces, dependabot, jira, hook-widget); left out',
     'widgets[3]: there can be one next-up widget; this one is left out',
   ]);
   assert.deepEqual(types(layout), ['pr-list:mine', 'next-up']);

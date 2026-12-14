@@ -177,12 +177,18 @@ export const PROJECT_ID_ANNOTATION = 'field.cattle.io/projectId';
 /** Tool kinds that stay outside any Rancher project and `baseline` Pod Security (S16: privileged Rancher, live build). */
 export const EXEMPT_PROJECT_TOOLS = new Set(['rancher', 'extension-live']);
 
-/** Deterministic PVC names for a workspace's static PV/PVC mounts (P5.2, S15). */
-export function treePvcNames(tree: string): { tree: string; cache: string; store: string } {
+/** Deterministic PVC names for a workspace's static PV/PVC mounts (P5.2, S15; must match dev-api/tree-volumes.mjs). */
+export function treePvcNames(tree: string): {
+  tree: string;
+  caches: Record<string, string>;
+  storeObjects: string;
+  store: string;
+} {
   return {
-    tree:  `ws-tree-${ tree }`,
-    cache: `ws-cache-${ tree }`,
-    store: `ws-store-ro-${ tree }`,
+    tree:         `ws-tree-${ tree }`,
+    caches:       Object.fromEntries(TREE_CACHES.map((c) => [c, `ws-cache-${ c }`])),
+    storeObjects: `ws-store-objects-${ tree }`,
+    store:        `ws-store-ro-${ tree }`,
   };
 }
 
@@ -191,10 +197,10 @@ export function treePvcNames(tree: string): { tree: string; cache: string; store
  * names it (`${install}` in the workspace, `${workspace}` in a tool). The store's objects are read-only and are what
  * a tree's `.git/objects/info/alternates` names; `objects: false` leaves them out, for a pod that runs no git.
  *
- * Emits `persistentVolumeClaim` volumes by default (P5.2 / P5.12 R2, S15) so workspace pods pass `baseline` Pod
- * Security with zero `hostPath` volumes while binding the exact same on-node paths through static PVs. Tool Apps
- * (`TOOL_TREE`, `FIREFOX_TREE`) and the legacy all-in-one App pass `pvc: false` explicitly so their pinned templates
- * stay unchanged.
+ * Emits `persistentVolumeClaim` volumes by default (P5.2 / P5.12 R2, S15) matching the static PVCs created by
+ * `dev-api/tree-volumes.mjs` (`treeVolumesObjects`) so workspace pods pass `baseline` Pod Security with zero
+ * `hostPath` volumes while binding the exact same on-node paths through static PVs. Tool Apps (`TOOL_TREE`,
+ * `FIREFOX_TREE`) and the legacy all-in-one App pass `pvc: false` explicitly so their pinned templates stay unchanged.
  */
 export function treeVolumes(tree: string, {
   caches = true, objects = true, pvc = true, cacheClaim = '', storeClaim = '',
@@ -205,16 +211,30 @@ export function treeVolumes(tree: string, {
     const mounts: Json[] = [{ name: 'tree', mountPath: `/workspaces/${ tree }` }];
 
     if (caches) {
-      volumes.push({ name: 'cache', persistentVolumeClaim: { claimName: cacheClaim || claims.cache } });
-      for (const c of TREE_CACHES) {
-        mounts.push({ name: 'cache', mountPath: `/workspaces/.shared/${ c }`, subPath: c });
+      if (cacheClaim) {
+        volumes.push({ name: 'cache', persistentVolumeClaim: { claimName: cacheClaim } });
+        for (const c of TREE_CACHES) {
+          mounts.push({ name: 'cache', mountPath: `/workspaces/.shared/${ c }`, subPath: c });
+        }
+      } else {
+        for (const c of TREE_CACHES) {
+          volumes.push({ name: `cache-${ c }`, persistentVolumeClaim: { claimName: claims.caches[c] } });
+          mounts.push({ name: `cache-${ c }`, mountPath: `/workspaces/.shared/${ c }` });
+        }
       }
     }
     if (objects) {
-      volumes.push({ name: 'store-objects', persistentVolumeClaim: { claimName: storeClaim || claims.store, readOnly: true } });
-      mounts.push({
-        name: 'store-objects', mountPath: `${ TREE_STORE }/objects`, subPath: 'objects', readOnly: true,
-      });
+      if (storeClaim) {
+        volumes.push({ name: 'store-objects', persistentVolumeClaim: { claimName: storeClaim, readOnly: true } });
+        mounts.push({
+          name: 'store-objects', mountPath: `${ TREE_STORE }/objects`, subPath: 'objects', readOnly: true,
+        });
+      } else {
+        volumes.push({ name: 'store-objects', persistentVolumeClaim: { claimName: claims.storeObjects, readOnly: true } });
+        mounts.push({
+          name: 'store-objects', mountPath: `${ TREE_STORE }/objects`, readOnly: true,
+        });
+      }
     }
 
     return { volumes, mounts };

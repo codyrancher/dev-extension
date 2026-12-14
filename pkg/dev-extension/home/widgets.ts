@@ -85,4 +85,9 @@ export const WIDGETS: Record<string, WidgetEntry> = {
       }
     },
   },
+  'hook-widget': {
+    component: lazy(() => import(/* webpackChunkName: "my-work-hook-widget" */ '../components/home/widgets/HookWidget.vue')),
+    sources:   [],
+    count:     (widget) => home.counts[widget.id] ?? null,
+  },
 };

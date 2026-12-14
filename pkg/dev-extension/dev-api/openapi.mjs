@@ -365,6 +365,37 @@ export const OPENAPI = {
         responses: { 200: { description: 'Where it is, or `installed: false`.' } },
       },
     },
+    '/tools/me': {
+      get: {
+        operationId: 'listMyPersonalTools',
+        summary:     'The caller\'s standing personal tool hooks (`scope: personal`) merged with their live pod state.',
+        responses:   { 200: { description: '{ workspace: "me", tools }' } },
+      },
+    },
+    '/tools/me/{kind}': {
+      get: {
+        operationId: 'readMyPersonalTool',
+        summary:     'Live state of one of the caller\'s standing personal tools.',
+        responses:   { 200: { description: 'The personal tool state.' } },
+      },
+      post: {
+        operationId: 'startMyPersonalTool',
+        summary:     'Start one of the caller\'s standing personal tools (no workspace lease expiry).',
+        responses:   { 200: { description: 'The started personal tool.' } },
+      },
+      delete: {
+        operationId: 'stopMyPersonalTool',
+        summary:     'Stop one of the caller\'s running standing personal tools.',
+        responses:   { 200: { description: 'Stopped.' } },
+      },
+    },
+    '/tools/me/{kind}/logs': {
+      get: {
+        operationId: 'readMyPersonalToolLogs',
+        summary:     'Pod logs for one of the caller\'s standing personal tools. `?tail=` to bound it.',
+        responses:   { 200: { description: 'The log.' } },
+      },
+    },
     '/tools/{workspace}': {
       get: {
         operationId: 'workspaceTools',
@@ -852,6 +883,17 @@ export const OPENAPI = {
     },
     '/me/hooks/{id}/storage': {
       post: { operationId: 'accessMyHookStorage', summary: 'Read or write per-hook KV storage (`{ op, key, value }`).', responses: { 200: { description: 'Storage response.' } } },
+    },
+    '/me/hook-events': {
+      get:  { operationId: 'listMyHookEvents', summary: 'List custom hook events from the caller\'s bounded ring buffer (filter by source, type, since, limit).', responses: { 200: { description: '{ events, total }' } } },
+      post: { operationId: 'emitMyHookEvent', summary: 'Emit a custom hook event into the caller\'s ring buffer and owner-scoped Automations (`hook.<source>.<type>`).', responses: { 200: { description: '{ event }' }, 400: { description: 'Validation error.' }, 413: { description: 'Payload exceeds 16 KiB.' }, 429: { description: 'Rate limit exceeded.' } } },
+    },
+    '/me/session-asks': {
+      get:  { operationId: 'listMySessionAsks', summary: 'List active generic session-expired asks for the caller.', responses: { 200: { description: '{ asks }' } } },
+      post: { operationId: 'upsertMySessionAsk', summary: 'Create or update an active session-expired ask surfaced in the Notifications bell.', responses: { 200: { description: '{ ask }' }, 400: { description: 'Validation error.' }, 409: { description: 'Maximum active asks reached.' }, 429: { description: 'Rate limit exceeded.' } } },
+    },
+    '/me/session-asks/{id}': {
+      delete: { operationId: 'deleteMySessionAsk', summary: 'Clear an active session-expired ask by id.', responses: { 200: { description: '{ ok, deleted }' } } },
     },
     '/hooks/guide': {
       get: { operationId: 'readHooksGuide', summary: 'Read the canonical HOOKS.md guide text.', responses: { 200: { description: '{ version, markdown }' } } },

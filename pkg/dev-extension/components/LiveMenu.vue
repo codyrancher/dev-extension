@@ -21,6 +21,8 @@ export default {
 
   props: {
     liveDiff: { type: Object, default: null },
+    /** Optional status/error note from the inlined Live tour control, rendered full-width beneath the switch. */
+    tourNote: { type: Object, default: null },
   },
 
   emits: ['close'],
@@ -136,6 +138,12 @@ export default {
             data-testid="dev-menu-live-available"
           />
         </template>
+        <template
+          v-if="liveTab && $slots.tour"
+          #action
+        >
+          <slot name="tour" />
+        </template>
       </UiSwitch>
       <Box
         v-if="errorLine"
@@ -148,6 +156,20 @@ export default {
           data-testid="dev-menu-live-error"
         >
           {{ errorLine }}
+        </UiText>
+      </Box>
+      <Box
+        v-if="tourNote && tourNote.text"
+        gutter
+      >
+        <UiText
+          size="xs"
+          :tone="tourNote.tone || 'muted'"
+          :role="tourNote.tone === 'error' ? 'alert' : undefined"
+          :aria-live="tourNote.tone === 'error' ? undefined : 'polite'"
+          :data-testid="tourNote.testid || 'dev-menu-live-tour-note'"
+        >
+          {{ tourNote.text }}
         </UiText>
       </Box>
     </Stack>

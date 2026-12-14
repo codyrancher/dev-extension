@@ -208,6 +208,7 @@ export function hooksStoreParseConfigMap(cm) {
       ...(meta?.port ? { port: Number(meta.port) } : {}),
       ...(meta?.scheme ? { scheme: String(meta.scheme) } : {}),
       ...(meta?.what ? { what: String(meta.what) } : {}),
+      ...(meta?.scope ? { scope: meta.scope === 'personal' ? 'personal' : 'workspace' } : {}),
       ...(meta?.adminDisabled ? {
         adminDisabled:       true,
         adminDisabledBy:     String(meta.adminDisabledBy || ''),
@@ -444,7 +445,7 @@ export function hooksStoreBuildContext(hooks, { budget = HOOKS_VALIDATE_CONTEXT_
 }
 
 function hooksStoreMirrorFilename(id, kind, source = '') {
-  if (kind === 'page' || kind === 'chat') {
+  if (kind === 'page' || kind === 'chat' || kind === 'widget') {
     return `${ id }.vue`;
   }
   if (kind === 'tool' || (kind === 'nav' && hooksValidateIsNavYaml(source))) {
@@ -977,6 +978,7 @@ export function hooksStoreCreate({
         ...(checked.meta.port ? { port: checked.meta.port } : {}),
         ...(checked.meta.scheme ? { scheme: checked.meta.scheme } : {}),
         ...(checked.meta.what ? { what: checked.meta.what } : {}),
+        ...(checked.meta.scope ? { scope: checked.meta.scope } : {}),
         ...(body.restoredFrom ? { restoredFrom: Number(body.restoredFrom) } : {}),
         ...(lockedOff ? {
           adminDisabled:       true,

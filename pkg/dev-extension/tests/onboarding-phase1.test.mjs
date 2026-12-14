@@ -591,7 +591,7 @@ test('live differing from stable pulses the switcher and the Live entries slowly
   for (const name of ['UiBrandButton', 'UiIconButton', 'UiMenuItem']) {
     assert.ok(entries.some(([key, entry]) => key === name && entry.props?.includes('pulse')), `${ name } catalogs pulse`);
   }
-  assert.match(read('pages/DevShell.vue'), /:pulse="brandPulse"\n\s+:aria-label="switcherLabel"/);
+  assert.match(read('pages/DevShell.vue'), /:pulse="!narrow && brandPulse"\n\s+:aria-label="switcherLabel"/);
   const menu = read('components/LiveMenu.vue');
 
   assert.match(menu, /<UiSwitch[\s\S]*?label="Live"[\s\S]*?data-testid="dev-menu-live-switch"/);

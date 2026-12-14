@@ -3,6 +3,7 @@
 // Zero Node or DOM dependencies so both Vue components and `node --test` import it directly.
 
 export const TOOL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,19}$/;
+export const TOOL_SCOPES = Object.freeze(['workspace', 'personal']);
 export const DEFAULT_TOOL_IMAGES = Object.freeze(['quay.io', 'ghcr.io', 'docker.io/library']);
 export const DEFAULT_TOOL_LIMITS = Object.freeze({
   cpu:           2,
@@ -180,6 +181,7 @@ export function parseToolYamlToModel(source, fallbackId = '') {
     name:        String(fallbackId || '').replace(/^u-/, ''),
     label:       '',
     what:        '',
+    scope:       'workspace',
     image:       '',
     commandText: '',
     argsText:    '',
@@ -241,6 +243,8 @@ export function parseToolYamlToModel(source, fallbackId = '') {
         model.label = val;
       } else if (key === 'what') {
         model.what = val;
+      } else if (key === 'scope') {
+        model.scope = val === 'personal' ? 'personal' : 'workspace';
       } else if (key === 'image') {
         model.image = val;
       } else if (key === 'port') {
@@ -306,6 +310,11 @@ export function serializeToolModelToYaml(model = {}) {
   if (what) {
     lines.push(`what: ${ quoteYaml(what) }`);
   }
+  const scope = model.scope === 'personal' ? 'personal' : 'workspace';
+
+  if (scope === 'personal') {
+    lines.push('scope: personal');
+  }
   lines.push(`image: ${ quoteYaml(String(model.image || '').trim()) }`);
 
   const command = String(model.commandText || '').trim().split(/\s+/).filter(Boolean);
@@ -350,13 +359,15 @@ export function serializeToolModelToYaml(model = {}) {
   lines.push(`port: ${ Number.isFinite(portNum) && portNum > 0 ? Math.floor(portNum) : String(model.port || '8888').trim() }`);
   lines.push(`scheme: ${ model.scheme === 'https' ? 'https' : 'http' }`);
   lines.push('mounts:');
-  lines.push(`  - ${ model.storage === 'workspace' ? 'workspace' : 'scratch' }`);
+  lines.push(`  - ${ scope !== 'personal' && model.storage === 'workspace' ? 'workspace' : 'scratch' }`);
   lines.push('resources:');
   lines.push(`  cpu: ${ quoteYaml(String(model.cpu || '500m').trim()) }`);
   lines.push(`  memory: ${ quoteYaml(String(model.memory || '512Mi').trim()) }`);
-  const leaseNum = Number(model.lease);
+  if (scope !== 'personal') {
+    const leaseNum = Number(model.lease);
 
-  lines.push(`lease: ${ Number.isFinite(leaseNum) && leaseNum > 0 ? Math.floor(leaseNum) : String(model.lease || '90').trim() }`);
+    lines.push(`lease: ${ Number.isFinite(leaseNum) && leaseNum > 0 ? Math.floor(leaseNum) : String(model.lease || '90').trim() }`);
+  }
 
   const ready = String(model.ready || '').trim();
 
@@ -372,6 +383,7 @@ export function toolStarterYaml({
   name = 'notebook',
   label = '',
   image = 'quay.io/jupyter/base-notebook:latest',
+  scope = 'workspace',
 } = {}) {
   const cleanName = String(name || 'notebook').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 20) || 'notebook';
   const cleanLabel = String(label || '').trim() || cleanName
@@ -379,11 +391,13 @@ export function toolStarterYaml({
     .filter(Boolean)
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
     .join(' ');
+  const cleanScope = scope === 'personal' ? 'personal' : 'workspace';
 
   return serializeToolModelToYaml({
     name:        cleanName,
     label:       cleanLabel,
-    what:        'A container tool for your workspaces.',
+    what:        cleanScope === 'personal' ? 'A standing personal container tool.' : 'A container tool for your workspaces.',
+    scope:       cleanScope,
     image,
     commandText: '',
     argsText:    '',

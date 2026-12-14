@@ -260,7 +260,7 @@ test('LH5.4: InboxPanel routes stop-tool open-tools action', () => {
 // ── Hooks Agent-Prompt Tooltips (`hooks-prompt-tooltips.md`) ─────────────────────────────────────
 
 test('LH5.5: hookPromptHelp returns exact copy for all 5 create kinds, all 4 edit kinds (with/without hookId), and fallbacks', () => {
-  assert.deepEqual(HOOK_PROMPT_KINDS, ['hook', 'nav', 'page', 'chat', 'tool', 'module']);
+  assert.deepEqual(HOOK_PROMPT_KINDS, ['hook', 'nav', 'page', 'widget', 'chat', 'tool', 'module']);
 
   const createExpected = {
     hook: {
@@ -280,6 +280,12 @@ test('LH5.5: hookPromptHelp returns exact copy for all 5 create kinds, all 4 edi
       intro:  'To create a new page hook you can try',
       prompt: 'Create a page hook at /standup showing my open pull requests and recent workspaces',
       tag:    'new-hook-page',
+    },
+    widget: {
+      label:  'Ask an agent to create a widget hook',
+      intro:  'To create a new My Work widget you can try',
+      prompt: 'Create a My Work widget hook called status-feed that lists recent hook events with a live count badge, and add it to my My Work layout',
+      tag:    'new-hook-widget',
     },
     chat: {
       label:  'Ask an agent to create a chat block',

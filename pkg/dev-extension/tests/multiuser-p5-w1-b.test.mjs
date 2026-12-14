@@ -186,16 +186,25 @@ test('P5.2: treeVolumes(pvc: true) and lteWorkspaceApp(pvc: true) emit zero host
   const pvcNames = treePvcNames('lte-pr-42');
 
   assert.deepEqual(pvcNames, {
-    tree:  'ws-tree-lte-pr-42',
-    cache: 'ws-cache-lte-pr-42',
-    store: 'ws-store-ro-lte-pr-42',
+    tree:   'ws-tree-lte-pr-42',
+    caches: {
+      yarn:       'ws-cache-yarn',
+      npm:        'ws-cache-npm',
+      cypress:    'ws-cache-cypress',
+      playwright: 'ws-cache-playwright',
+    },
+    storeObjects: 'ws-store-objects-lte-pr-42',
+    store:        'ws-store-ro-lte-pr-42',
   });
 
   const pvcTree = treeVolumes('lte-pr-42', { pvc: true });
 
   assert.ok(pvcTree.volumes.every((v) => v.persistentVolumeClaim && !v.hostPath), 'all volumes use PVC');
   assert.equal(pvcTree.volumes.find((v) => v.name === 'tree').persistentVolumeClaim.claimName, 'ws-tree-lte-pr-42');
-  assert.equal(pvcTree.volumes.find((v) => v.name === 'cache').persistentVolumeClaim.claimName, 'ws-cache-lte-pr-42');
+  for (const c of ['yarn', 'npm', 'cypress', 'playwright']) {
+    assert.equal(pvcTree.volumes.find((v) => v.name === `cache-${ c }`).persistentVolumeClaim.claimName, `ws-cache-${ c }`);
+  }
+  assert.equal(pvcTree.volumes.find((v) => v.name === 'store-objects').persistentVolumeClaim.claimName, 'ws-store-objects-lte-pr-42');
   assert.equal(pvcTree.volumes.find((v) => v.name === 'store-objects').persistentVolumeClaim.readOnly, true);
 
   const pvcStore = treeStoreVolume('lte-pr-42', { pvc: true });

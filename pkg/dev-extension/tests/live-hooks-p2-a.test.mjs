@@ -140,7 +140,7 @@ test('LH2.0: dev-api soft line is bumped to 760,000 and dev-api asSent stays wel
 });
 
 test('LH2.0 validator: validates id, kind, protected paths, apiVersion, SFC rules, imports, and size caps', () => {
-  assert.deepEqual(HOOKS_VALIDATE_KINDS, ['nav', 'page', 'module', 'tool', 'chat']);
+  assert.deepEqual(HOOKS_VALIDATE_KINDS, ['nav', 'page', 'module', 'tool', 'chat', 'widget']);
   assert.equal(hooksValidateId('my-work').ok, true);
   assert.equal(hooksValidateId('Bad_Id').ok, false);
   assert.equal(hooksValidateId('').ok, false);

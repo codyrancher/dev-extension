@@ -39,7 +39,7 @@ export function pageFiles() {
 
 /** A line that writes: a method in a request, a GitHub or Strata helper's method, or a store model saved or removed. */
 export const WRITE_SITE = /method:\s*'(POST|PUT|PATCH|DELETE)'|(?<!includes)\(\s*'(POST|PUT|PATCH|DELETE)'\s*,|,\s*'(POST|PUT|PATCH|DELETE)'\s*[,)]|\b(?:instance|bundle|existing|app|created|super)\.(?:save|remove)\(|backupNow: \(\) => devFetch/;
-export const ENCLOSING = [/^(?:export )?(?:async )?function\*? (\w+)/, /^\s*(?:async\s+)?(\w+)\s*\([^)]*\)\s*(?::\s*[^{=]+)?\{\s*$/, /^\s*(\w+):\s*(?:async\s*)?\(/, /^(?:export )?const (\w+) = (?:async\s*)?\(/];
+export const ENCLOSING = [/^(?:export )?(?:async )?function\*? (\w+)/, /^\s*(?:async\s+)?(\w+)\s*\([^)]*\)\s*(?::\s*[^{=]+)?\{\s*$/, /^\s*(\w+):\s*(?:async\s*)?\(/, /^(?:export )?const (\w+) = (?:async\s*)?\(/, /^\s*const (\w+) = async\(/];
 // The roads a C4b write is handed (uiAggKubeWriteOr's options) are arguments, not functions of their
 // own: a site in one is its enclosing function's.
 export const NOT_A_NAME = new Set(['if', 'for', 'while', 'switch', 'catch', 'function', 'return', 'viaAggregator', 'viaSteve']);
@@ -186,7 +186,9 @@ export const SITES = {
   'components/BuilderPanel.vue:createApp':            ['apps-plus'],
   'components/BuilderPanel.vue:save':                 ['apps-plus'],
   // Multi-user P4.9: start the caller's own browser pod (POST /me/browser/start) before GitHub sign-in.
-  'components/GithubSignin.vue:ensureBrowserReady':   ['dev-api'],
+  'components/GithubSignin.vue:ensureBrowserReady':       ['dev-api'],
+  // Hook Primitives v1.2: start the caller's own browser pod before signing into a hook's session.
+  'components/SessionSigninModal.vue:ensureBrowserReady': ['dev-api'],
   // Onboarding P3's asks: a check from the cluster and the browser's sign-out through dev-api, the fork through
   // dev-api's GitHub writes, an address only an administrator sets, and a token Dev made revoked as its person.
   'connect.ts:checkAws':                              ['rancher-credential'],
@@ -223,6 +225,11 @@ export const SITES = {
   'github.ts:removeReviewers':                        ['dev-api'],
   'github.ts:requestReviewers':                       ['dev-api'],
   'github.ts:rerunFailed':                            ['dev-api'],
+  // Hook Primitives v1.2: hook events and session asks (POST /me/hook-events, POST/DELETE /me/session-asks).
+  'hooks/api-adapter.ts:clear':                       ['dev-api'],
+  'hooks/api-adapter.ts:emit':                        ['dev-api'],
+  'hooks/api-adapter.ts:raiseSessionAsk':             ['dev-api'],
+  'inbox.ts:dismissInboxItem':                        ['dev-api'],
   'jira.ts:amendJiraRecommendation':                  ['dev-api'],
   'jira.ts:attachToJira':                             ['dev-api'],
   'jira.ts:dismissJiraRecommendation':                ['dev-api'],

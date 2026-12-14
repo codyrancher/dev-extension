@@ -165,9 +165,9 @@ test('U-2: STOCK_ROUTES locks all 14 stock child routes in config/constants.ts a
 
 test('U-2: surface.d.ts declares every v1 member and matches createHookApi() 1:1', () => {
   assert.equal(HOOK_API_MAJOR, 1);
-  assert.equal(HOOK_API_VERSION, '1.1');
+  assert.equal(HOOK_API_VERSION, '1.2');
   assert.equal(HOOK_API_SURFACE_V1.major, 1);
-  assert.equal(HOOK_API_SURFACE_V1.version, '1.1');
+  assert.equal(HOOK_API_SURFACE_V1.version, '1.2');
 
   const dts = readPkg('hooks/surface.d.ts');
 

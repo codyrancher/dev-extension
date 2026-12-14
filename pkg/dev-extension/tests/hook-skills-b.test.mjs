@@ -98,7 +98,7 @@ test('Agent-first HooksPage: browser hook editor removed, example prompts open g
 
   const ids = HOOK_EXAMPLE_PROMPTS.map((p) => p.id);
 
-  assert.deepEqual(ids, ['mock-review', 'page', 'nav', 'chat', 'tool', 'module']);
+  assert.deepEqual(ids, ['mock-review', 'page', 'widget', 'nav', 'chat', 'tool', 'module']);
   for (const p of HOOK_EXAMPLE_PROMPTS) {
     assert.ok(p.prompt && p.tag.startsWith('hooks-'), `example ${ p.id } has prompt and hooks-* tag`);
   }
@@ -110,6 +110,7 @@ test('Agent-first HooksPage: browser hook editor removed, example prompts open g
   assert.doesNotMatch(hooksPage, /data-testid="dev-hooks-example-prompts"/);
   assert.match(hooksPage, /data-testid="dev-hooks-section-nav"/);
   assert.match(hooksPage, /data-testid="dev-hooks-section-pages"/);
+  assert.match(hooksPage, /data-testid="dev-hooks-section-widgets"/);
   assert.match(hooksPage, /data-testid="dev-hooks-section-chat"/);
   assert.match(hooksPage, /data-testid="dev-hooks-section-tools"/);
   assert.match(hooksPage, /data-testid="dev-hooks-section-modules"/);

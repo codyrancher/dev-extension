@@ -16,8 +16,13 @@ import {
   openMyHooksWorkspace,
   setClusterHooksEnabled,
   deleteMyHook,
+  devFetch,
   OUR_VERSION,
 } from '../api';
+import { devApi as devApiHttp } from '../http';
+import {
+  allTools, workspaceTools, startTool, renewTool, stopTool,
+} from '../tools';
 import { watch as watchApi } from '../events';
 import { settingsSource } from '../settings-source';
 import { openAgentPanel } from '../overlay';
@@ -48,6 +53,17 @@ export interface CompiledChatHookEntry {
   rawComponent:      Record<string, unknown>;
   api:               WorkbenchHookApi;
   supportsStreaming: boolean;
+}
+
+export interface CompiledWidgetHookEntry {
+  id:           string;
+  title:        string;
+  version:      number;
+  renderKey:    number;
+  sourceHash:   string;
+  component:    Record<string, unknown>;
+  rawComponent: Record<string, unknown>;
+  api:          WorkbenchHookApi;
 }
 
 const BOOTING_KEY = 'dev.hooks.booting';
@@ -138,6 +154,9 @@ let appliedVersions = new Map<string, number>();
 const chatHooksBySigil = new Map<string, CompiledChatHookEntry>();
 const lastWorkingChatHooks = new Map<string, CompiledChatHookEntry>();
 const chatHookRenderKeys = new Map<string, { sig: string; key: number }>();
+const widgetHooksById = new Map<string, CompiledWidgetHookEntry>();
+const lastWorkingWidgetHooks = new Map<string, CompiledWidgetHookEntry>();
+const widgetHookRenderKeys = new Map<string, { sig: string; key: number }>();
 
 /** Lazily load the `@vue/compiler-dom` runtime chunk (`R-1`). */
 function loadRuntimeChunk(): Promise<typeof import('./runtime')> {
@@ -274,6 +293,9 @@ export function clearHooksCache(): void {
   chatHooksBySigil.clear();
   lastWorkingChatHooks.clear();
   chatHookRenderKeys.clear();
+  widgetHooksById.clear();
+  lastWorkingWidgetHooks.clear();
+  widgetHookRenderKeys.clear();
   hooksState.hooks = [];
   hooksState.statuses = {};
   hooksState.originalPaths = {};
@@ -333,10 +355,11 @@ export function normalizeHooksList(raw: unknown): HookRecord[] {
       const meta = (item.meta && typeof item.meta === 'object' ? item.meta : {}) as Record<string, unknown>;
       const pick = (key: string): unknown => (item[key] !== undefined ? item[key] : meta[key]);
       const rawKind = pick('kind');
-      const kind = rawKind === 'nav' || rawKind === 'module' || rawKind === 'tool' || rawKind === 'chat' ? rawKind : 'page';
+      const kind = rawKind === 'nav' || rawKind === 'module' || rawKind === 'tool' || rawKind === 'chat' || rawKind === 'widget' ? rawKind : 'page';
       const rawPath = pick('path');
       const path = typeof rawPath === 'string' ? normalizeHookPath(rawPath) : '';
       const rawSigil = pick('sigil');
+      const rawScope = pick('scope');
       const rawDescription = pick('description');
       const rawContext = pick('context');
       const rawInjectContext = pick('injectContext');
@@ -366,6 +389,7 @@ export function normalizeHooksList(raw: unknown): HookRecord[] {
         title:               typeof rawTitle === 'string' && rawTitle ? rawTitle : String(item.id),
         path,
         sigil:               typeof rawSigil === 'string' ? rawSigil.trim() : '',
+        scope:               rawScope === 'personal' ? 'personal' : (rawScope === 'workspace' ? 'workspace' : ''),
         description:         typeof rawDescription === 'string' ? rawDescription : '',
         context:             typeof rawContext === 'string' ? rawContext : '',
         injectContext:       rawInjectContext === 'manual' ? 'manual' : 'auto',
@@ -486,6 +510,7 @@ export async function applyHooksSnapshot(
     registerNavHook(null);
     clearHookPages();
     chatHooksBySigil.clear();
+    widgetHooksById.clear();
     hooksState.versionBump++;
 
     return;
@@ -523,6 +548,7 @@ export async function applyHooksSnapshot(
       registerNavHook(null);
       clearHookPages();
       chatHooksBySigil.clear();
+      widgetHooksById.clear();
       hooksState.versionBump++;
 
       return;
@@ -540,6 +566,17 @@ export async function applyHooksSnapshot(
     const api = createHookApi({
       vue:          VueRuntime,
       rancherStore: opts.store ?? null,
+      rancherFetch: (path, init) => devFetch(path, init as Parameters<typeof devFetch>[1]),
+      devApi:       (path, init) => devApiHttp(path, init),
+      watch:        (path, cb, watchOpts) => watchApi(path, cb, watchOpts as Parameters<typeof watchApi>[2]),
+      tools:        {
+        list:          (workspace?: string) => (workspace ? workspaceTools(workspace) : allTools()),
+        start:         (workspace: string, kind: string, minutes?: number, values?: Record<string, unknown>) => startTool(workspace, kind as Parameters<typeof startTool>[1], minutes, values),
+        renew:         (workspace: string, kind: string, minutes?: number) => renewTool(workspace, kind as Parameters<typeof renewTool>[1], minutes),
+        stop:          (workspace: string, kind: string) => stopTool(workspace, kind as Parameters<typeof stopTool>[1]),
+        startPersonal: (kind: string, values?: Record<string, unknown>) => startTool('me', kind as Parameters<typeof startTool>[1], undefined, values),
+        stopPersonal:  (kind: string) => stopTool('me', kind as Parameters<typeof stopTool>[1]),
+      },
       settings:     settingsSource.settings as Record<string, unknown>,
       ui:           uiMod as Record<string, unknown>,
     });
@@ -738,6 +775,84 @@ export async function applyHooksSnapshot(
 
         if (fallback) {
           chatHooksBySigil.set(sigil, fallback);
+        } else {
+          runtime.removeHookStyle(h.id);
+        }
+        hooksState.statuses[h.id] = {
+          state:              'failed',
+          version:            Number(h.version || 1),
+          showingVersion:     fallback ? fallback.version : undefined,
+          error:              e.message || String(err),
+          apiVersionMismatch: Boolean(e.apiVersionMismatch),
+          requiredApiVersion: e.requiredApiVersion,
+          reason:             e.reason || '',
+          missingModule:      e.missingModule || '',
+          workbenchVersion:   OUR_VERSION,
+          seenFailure:        false,
+        };
+        reportMyHookStatus(h.id, { state: 'failed', version: h.version, error: e.message }).catch(() => undefined);
+      }
+    }
+
+    // Compile widget hooks (keyed by hook id, with renderKey bump and last-working fallback).
+    widgetHooksById.clear();
+    for (const h of enabled) {
+      if (h.kind !== 'widget') {
+        continue;
+      }
+      try {
+        const compiled = runtime.compileHookWidget(h, {
+          ...ctxBase,
+          onError: (runtimeErr: Error) => {
+            hooksState.statuses[h.id] = {
+              state:        'runtime-error',
+              version:      Number(h.version || 1),
+              runtimeError: runtimeErr.message || String(runtimeErr),
+              dismissed:    false,
+              seenFailure:  false,
+            };
+            hooksState.versionBump++;
+            reportMyHookStatus(h.id, {
+              state:   'runtime-error',
+              version: h.version,
+              error:   runtimeErr.message || String(runtimeErr),
+            }).catch(() => undefined);
+          },
+        });
+
+        h.unstable = compiled.unstable;
+        runtime.injectHookStyle(h.id, compiled.scopedCss);
+        const sig = `${ Number(h.version || 1) }:${ h.source.length }:${ h.source.slice(0, 64) }:${ h.source.slice(-64) }`;
+        const prevKey = widgetHookRenderKeys.get(h.id);
+        const renderKey = !prevKey ? 1 : (prevKey.sig === sig ? prevKey.key : prevKey.key + 1);
+
+        widgetHookRenderKeys.set(h.id, { sig, key: renderKey });
+        const entry: CompiledWidgetHookEntry = {
+          id:           h.id,
+          title:        h.title || h.id,
+          version:      Number(h.version || 1),
+          renderKey,
+          sourceHash:   sig,
+          component:    compiled.component,
+          rawComponent: compiled.rawComponent,
+          api,
+        };
+
+        widgetHooksById.set(h.id, entry);
+        lastWorkingWidgetHooks.set(h.id, entry);
+        hooksState.statuses[h.id] = { state: 'ok', version: Number(h.version || 1) };
+        const prevVer = appliedVersions.get(h.id);
+
+        if (opts.isLiveUpdate && prevVer !== undefined && prevVer !== Number(h.version || 1)) {
+          showUpdateToast(h);
+        }
+        appliedVersions.set(h.id, Number(h.version || 1));
+      } catch (err) {
+        const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number; reason?: string; missingModule?: string };
+        const fallback = lastWorkingWidgetHooks.get(h.id) || null;
+
+        if (fallback) {
+          widgetHooksById.set(h.id, fallback);
         } else {
           runtime.removeHookStyle(h.id);
         }
@@ -993,6 +1108,51 @@ export function resolveChatHookBySigil(sigil: string): {
 
 /** Alias for `resolveChatHookBySigil`. */
 export const resolveChatHook = resolveChatHookBySigil;
+
+/** Reactive list of compiled, active `widget` hook entries in this tab. */
+export function activeWidgetHooks(): CompiledWidgetHookEntry[] {
+  void hooksState.versionBump;
+  if (!hooksCanRun()) {
+    return [];
+  }
+
+  return [...widgetHooksById.values()];
+}
+
+/** Resolve an active `widget` hook by its `id` (respecting `?dev-hooks=off` and admin kill switches). */
+export function resolveWidgetHookById(id: string): {
+  hook:   HookRecord | null;
+  entry:  CompiledWidgetHookEntry | null;
+  status: HookRuntimeStatus | null;
+} {
+  void hooksState.versionBump;
+  const clean = String(id || '').trim();
+
+  if (!clean) {
+    return { hook: null, entry: null, status: null };
+  }
+
+  const hook = hooksState.hooks.find((h) => h.kind === 'widget' && h.id === clean) || null;
+
+  if (!hook) {
+    return { hook: null, entry: null, status: null };
+  }
+
+  const status = hooksState.statuses[hook.id] || null;
+
+  if (!hooksCanRun() || hook.enabled === false || hook.adminDisabled) {
+    return { hook, entry: null, status };
+  }
+
+  const entry = widgetHooksById.get(clean) || null;
+
+  return { hook, entry, status };
+}
+
+/** Convenience accessor for a compiled `widget` hook entry by id. */
+export function getCompiledWidgetHook(id: string): CompiledWidgetHookEntry | null {
+  return resolveWidgetHookById(id).entry;
+}
 
 /**
  * Wrap a modal component opened by a chat hook in `createHookErrorBoundary` when the lazy

@@ -812,8 +812,10 @@ export const RELEASE_RUNNER_IMAGE = [
   'rm -f "$HOME/.basic"',
   'unset PACKAGES_TOKEN AUTH',
   'digest() { curl -sfI --max-time 60 -H @"$HOME/.bearer" -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json" "https://ghcr.io/v2/$P/manifests/$HASH" | tr -d "\\r" | sed -n "s/^[Dd]ocker-[Cc]ontent-[Dd]igest: *//p" | head -n 1; }',
+  'public_pull() { curl -sf --max-time 30 "https://ghcr.io/token?service=ghcr.io&scope=repository:$P:pull" | node -e \'let s="";process.stdin.on("data",(d)=>{s+=d;}).on("end",()=>{const t=JSON.parse(s||"{}").token;if(!t){process.exit(1);}process.stdout.write("Authorization: Bearer "+t+"\\n");})\' > "$HOME/.anon" && curl -sfI --max-time 30 -H @"$HOME/.anon" -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json" "https://ghcr.io/v2/$P/manifests/$1" >/dev/null; }',
   'D=$(digest)',
   'if [ -n "$D" ]; then',
+  '  public_pull "$D" || fail "$IMAGE@$D is not anonymously pullable on ghcr.io (package is private); make $P public in GitHub Packages settings so workspace pods can pull it"',
   '  say "image: $IMAGE@$D (its hash had an image already: nothing pushed)"',
   '  exit 0',
   'fi',
@@ -821,6 +823,7 @@ export const RELEASE_RUNNER_IMAGE = [
   'WORKSPACE_IMAGE_DECISION=8a bash "$S/scripts/workspace-image.sh" --push "$IMAGE:$HASH" || fail "scripts/workspace-image.sh did not build and push it"',
   'D=$(digest)',
   '[[ "$D" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "$IMAGE:$HASH was pushed, and ghcr.io names no digest for it"',
+  'public_pull "$D" || fail "$IMAGE@$D is not anonymously pullable on ghcr.io (package is private); make $P public in GitHub Packages settings so workspace pods can pull it"',
   'say "image: $IMAGE@$D (pushed)"',
 ].join('\n');
 

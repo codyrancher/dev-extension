@@ -213,11 +213,15 @@ import {
   USER_TOOL_OWNER_UID_LABEL,
   USER_TOOL_PORT_ANNOTATION,
   USER_TOOL_SCHEME_ANNOTATION,
+  USER_TOOL_SCOPE_LABEL,
   userToolAllowedForCaller,
   userToolApply,
   userToolIsKind,
+  userToolIsPersonalNamespace,
   userToolLimitCheck,
+  userToolPersonalNamespace,
 } from './user-tools.mjs';
+import { hookEventsCreate, hookEventsToAutoEvent } from './hook-events.mjs';
 import {
   routeGuardFor, routeGuardOpenApi, ROUTE_GUARD_UNFINISHED, routeGuardAdminReason, routeGuardAdminAudit, ROUTE_GUARD_ADMIN_REASON_MESSAGE,
 } from './route-guard.mjs';
@@ -775,15 +779,16 @@ async function ownerOfCaller(req) {
 
 /**
  * Whose secret store answers a request (onboarding P3, P-6): a page's own person, by the principals the
- * aggregator vouched for (secret-stores.mjs, secretOwnerForPerson), else the workspace the call came from.
- * So "as you" is true on a cluster with two people, and a person with no token of their own is asked for theirs.
+ * aggregator vouched for (secret-stores.mjs, secretOwnerForPerson), else the workspace or agent pod the
+ * call came from. So "as you" is true on a cluster with two people, and a person with no token of their
+ * own is asked for theirs.
  */
 async function secretOwnerOf(req) {
   if (req?.devCaller) {
     return secretOwnerForPerson((await secretStores.get().catch(() => null))?.items || [], req.devCaller);
   }
 
-  return ownerOfCaller(req);
+  return (await ownerOfCaller(req)) || String((await personOf(req).catch(() => null))?.owner || '');
 }
 
 /**
@@ -5442,8 +5447,8 @@ async function rancherMasterTool(workspace) {
  * per read. `fresh` - a start or a renew, answering about a namespace it has just written - asks the
  * apiserver, since the watch may not have brought it yet; the informer's event then publishes /tools.
  */
-async function podTool(workspace, kind, fresh = false) {
-  const namespace = toolNs(workspace, kind);
+async function podTool(workspace, kind, fresh = false, nsOverride = '') {
+  const namespace = nsOverride || toolNs(workspace, kind);
   const held = fresh ? undefined : kube.get('toolNamespaces', namespace);
   const ns = held !== undefined ? held : await k8s(`/api/v1/namespaces/${ namespace }`).catch((e) => {
     if (e.status === 404) {
@@ -5466,6 +5471,7 @@ async function podTool(workspace, kind, fresh = false) {
 
   const pod = (pods.items || [])[0] || null;
   const isUserTool = userToolIsKind(kind) || ns.metadata?.labels?.[USER_TOOL_LABEL] === 'true';
+  const isPersonal = userToolIsPersonalNamespace(ns);
   const port = TOOL_PORTS[kind] || Number(ns.metadata?.annotations?.[USER_TOOL_PORT_ANNOTATION] || 0);
   const scheme = TOOL_SCHEMES[kind] || ns.metadata?.annotations?.[USER_TOOL_SCHEME_ANNOTATION] || 'http';
   const ready = (deployment?.status?.readyReplicas || 0) > 0;
@@ -5520,6 +5526,8 @@ async function podTool(workspace, kind, fresh = false) {
     ...(kind === 'rancher' ? { login: { username: 'admin', password: toolPasswordOf(admin), secret: `${ namespace }/${ TOOL_PASSWORD_SECRET }` } } : {}),
     ...(isUserTool ? {
       userTool: true,
+      scope:    isPersonal ? 'personal' : 'workspace',
+      ...(isPersonal ? { personal: true, workspace: '', expires: '' } : {}),
       label:    ns.metadata?.annotations?.[USER_TOOL_LABEL_ANNOTATION] || kind,
       owner:    ns.metadata?.labels?.[USER_TOOL_OWNER_LABEL] || '',
       ownerUid: ns.metadata?.labels?.[USER_TOOL_OWNER_UID_LABEL] || '',
@@ -5684,10 +5692,13 @@ async function userToolRunningListForUser(userId) {
     }
     const labels = ns?.metadata?.labels || {};
     const kind = String(labels[LABEL_TOOL] || '');
-    const ws = String(labels[LABEL_TOOL_OF] || '');
+    const isPersonal = userToolIsPersonalNamespace(ns);
+    const ws = isPersonal ? '' : String(labels[LABEL_TOOL_OF] || '');
 
-    if ((labels[USER_TOOL_LABEL] === 'true' || userToolIsKind(kind)) && labels[USER_TOOL_OWNER_UID_LABEL] === uid && ws) {
-      out.push({ toolKind: kind, workspace: ws, namespace: ns.metadata.name });
+    if ((labels[USER_TOOL_LABEL] === 'true' || userToolIsKind(kind)) && labels[USER_TOOL_OWNER_UID_LABEL] === uid && (ws || isPersonal)) {
+      out.push({
+        toolKind: kind, workspace: isPersonal ? 'me' : ws, personal: isPersonal, namespace: ns.metadata.name,
+      });
     }
   }
 
@@ -5737,6 +5748,9 @@ async function userToolsForWorkspace(workspace, inst, role, caller) {
   const out = [];
 
   for (const def of defs) {
+    if (def.meta?.scope === 'personal') {
+      continue;
+    }
     const kind = String(def.meta?.toolKind || `u-${ def.id }`);
 
     seen.add(kind);
@@ -5786,6 +5800,9 @@ async function startUserTool(workspace, kind, body = {}, req = null) {
 
   if (!hook) {
     throw failure(404, `No tool hook defining ${ kind } was found.`);
+  }
+  if (hook.meta?.scope === 'personal') {
+    throw failure(400, `Tool hook "${ hook.meta?.title || kind }" is a personal tool; start it via /tools/me/${ kind }.`);
   }
   if (hook.meta?.adminDisabled || hook.meta?.enabled === false) {
     throw failure(403, `Tool hook "${ hook.meta?.title || kind }" is turned off.`);
@@ -5845,6 +5862,199 @@ async function startUserTool(workspace, kind, body = {}, req = null) {
   });
 }
 
+/** List the caller's standing personal tool hooks (`scope: personal`) merged with their live pod state. */
+async function userToolsForPerson(req) {
+  const caller = await hooksCallerOf(req);
+
+  hooksStoreRequireCaller(caller);
+  const [defs, namespaces] = await Promise.all([
+    hooksStore.listToolHooks(caller.userId).catch(() => []),
+    Promise.resolve(kubeList('toolNamespaces')).then((l) => l || k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => ({ items: [] }))),
+  ]);
+  const personalDefs = defs.filter((d) => d.meta?.scope === 'personal');
+  const seen = new Set();
+  const out = [];
+
+  for (const def of personalDefs) {
+    const kind = String(def.meta?.toolKind || `u-${ def.id }`);
+    const nsName = userToolPersonalNamespace(caller.userId, kind);
+
+    seen.add(kind);
+    const state = await podTool('', kind, false, nsName).catch(() => ({
+      kind, workspace: '', running: false,
+    }));
+
+    out.push({
+      ...state,
+      kind,
+      workspace:     '',
+      scope:         'personal',
+      personal:      true,
+      userTool:      true,
+      hookId:        def.id,
+      label:         String(def.meta?.title || state.label || kind),
+      what:          String(def.meta?.what || ''),
+      image:         String(def.meta?.image || ''),
+      port:          state.port || Number(def.meta?.port || 0),
+      scheme:        state.scheme || String(def.meta?.scheme || 'http'),
+      enabled:       def.meta?.enabled !== false && !def.meta?.adminDisabled,
+      adminDisabled: Boolean(def.meta?.adminDisabled),
+    });
+  }
+  for (const ns of namespaces?.items || []) {
+    if (ns?.metadata?.deletionTimestamp || !userToolIsPersonalNamespace(ns)) {
+      continue;
+    }
+    const labels = ns.metadata?.labels || {};
+    const kind = String(labels[LABEL_TOOL] || '');
+
+    if (!kind || seen.has(kind) || labels[USER_TOOL_OWNER_UID_LABEL] !== caller.userId) {
+      continue;
+    }
+    const state = await podTool('', kind, false, ns.metadata.name).catch(() => null);
+
+    if (state?.running) {
+      out.push({
+        ...state, userTool: true, scope: 'personal', personal: true, workspace: '',
+      });
+    }
+  }
+
+  return { workspace: 'me', tools: out };
+}
+
+/** Start one of the caller's standing personal tools (`POST /tools/me/:kind`). */
+async function startPersonalTool(kind, req) {
+  if (!userToolIsKind(kind)) {
+    throw failure(400, `Personal tools must be user tools (u-<name>); got "${ kind }".`);
+  }
+  const caller = await hooksCallerOf(req);
+
+  hooksStoreRequireCaller(caller);
+  const settings = await devSettingsRefresh();
+  const access = userToolAllowedForCaller(caller, settings);
+
+  if (!access.allowed) {
+    throw failure(403, access.reason);
+  }
+  const defs = await hooksStore.listToolHooks(caller.userId);
+  const hook = defs.find((d) => String(d.meta?.toolKind || `u-${ d.id }`) === kind);
+
+  if (!hook) {
+    throw failure(404, `No tool hook defining ${ kind } was found.`);
+  }
+  if ((hook.meta?.scope || 'workspace') !== 'personal') {
+    throw failure(400, `Tool hook "${ hook.meta?.title || kind }" is a workspace tool; start it on a workspace.`);
+  }
+  if (hook.meta?.adminDisabled || hook.meta?.enabled === false) {
+    throw failure(403, `Tool hook "${ hook.meta?.title || kind }" is turned off.`);
+  }
+  const checked = hooksValidateToolYaml(hook.source, {
+    allowedImages: settings.hooksToolsImages,
+    limits:        settings.hooksToolsLimits,
+  });
+
+  if (!checked.ok) {
+    throw Object.assign(failure(422, checked.errors[0]), { errors: checked.errors, fields: checked.fields });
+  }
+
+  return inToolTurn('user-tools', async() => {
+    const namespaces = kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => ({ items: [] }));
+    const limitCheck = userToolLimitCheck(caller.userId, 'me', kind, namespaces?.items || [], settings.hooksToolsLimits?.maxRunning);
+
+    if (limitCheck.refused) {
+      throw Object.assign(failure(409, limitCheck.message), { reason: 'per-person' });
+    }
+    const ownerRec = await people.byOwner(caller.owner).catch(() => null);
+    const projectId = String(ownerRec?.projectId || '');
+
+    await userToolApply({
+      k8s,
+      caller,
+      workspace: '',
+      kind,
+      spec:      checked.spec,
+      owner:     caller.owner,
+      ownerUid:  caller.userId,
+      projectId,
+      scope:     'personal',
+    });
+    toolsMoved('me');
+    const nsName = userToolPersonalNamespace(caller.userId, kind);
+
+    console.log(`[dev-api] started personal user tool ${ kind } (owner=${ caller.owner } uid=${ caller.userId })`);
+
+    return {
+      ...(await podTool('', kind, true, nsName)),
+      userTool: true,
+      scope:    'personal',
+      personal: true,
+      label:    checked.spec.label,
+    };
+  });
+}
+
+async function personalToolState(kind, req) {
+  if (!userToolIsKind(kind)) {
+    throw failure(400, `Personal tools must be user tools (u-<name>); got "${ kind }".`);
+  }
+  const caller = await hooksCallerOf(req);
+
+  hooksStoreRequireCaller(caller);
+  const nsName = userToolPersonalNamespace(caller.userId, kind);
+
+  return {
+    ...(await podTool('', kind, false, nsName)),
+    userTool: true,
+    scope:    'personal',
+    personal: true,
+  };
+}
+
+async function stopPersonalTool(kind, req) {
+  if (!userToolIsKind(kind)) {
+    throw failure(400, `Personal tools must be user tools (u-<name>); got "${ kind }".`);
+  }
+  const caller = await hooksCallerOf(req);
+
+  hooksStoreRequireCaller(caller);
+  const nsName = userToolPersonalNamespace(caller.userId, kind);
+
+  await k8s(`/api/v1/namespaces/${ nsName }`, { method: 'DELETE' }).catch((e) => {
+    if (e.status !== 404) {
+      throw e;
+    }
+  });
+  toolsMoved('me');
+  console.log(`[dev-api] stopped personal user tool ${ kind } (owner=${ caller.owner } uid=${ caller.userId })`);
+
+  return {
+    kind, workspace: '', scope: 'personal', personal: true, running: false,
+  };
+}
+
+async function personalToolLogs(kind, tail = 60, req = null) {
+  if (!userToolIsKind(kind)) {
+    throw failure(400, `Personal tools must be user tools (u-<name>); got "${ kind }".`);
+  }
+  const caller = await hooksCallerOf(req);
+
+  hooksStoreRequireCaller(caller);
+  const namespace = userToolPersonalNamespace(caller.userId, kind);
+  const pods = await k8s(`/api/v1/namespaces/${ namespace }/pods`).catch(() => ({ items: [] }));
+  const pod = (pods.items || [])[0];
+
+  if (!pod) {
+    return { kind, workspace: 'me', log: `The personal tool ${ kind } is not running.` };
+  }
+  const lines = Math.min(Math.max(Number(tail) || 60, 1), 2000);
+  const log = await k8sText(`/api/v1/namespaces/${ namespace }/pods/${ pod.metadata.name }/log?tailLines=${ lines }`).catch((e) => `could not read the log: ${ e.message }`);
+
+  return {
+    kind, workspace: 'me', pod: pod.metadata.name, log,
+  };
+}
+
 async function adminStopUserTool(workspace, kind, req, body = {}) {
   if (!userToolIsKind(kind)) {
     throw failure(400, `Admin stop with reason is for user tools (u-<name>); got "${ kind }".`);
@@ -5855,26 +6065,37 @@ async function adminStopUserTool(workspace, kind, req, body = {}) {
   if (!reason) {
     throw failure(400, 'A reason is required to stop a person\'s running tool.');
   }
-  const nsName = toolNs(workspace, kind);
+  const isPersonalTarget = workspace === 'me' || workspace.startsWith('u-');
+  const targetUid = workspace === 'me' ? adminCaller.userId : (workspace.startsWith('u-') ? workspace : '');
+  const nsName = isPersonalTarget ? userToolPersonalNamespace(targetUid, kind) : toolNs(workspace, kind);
   const ns = await k8s(`/api/v1/namespaces/${ nsName }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
-  let ownerUid = String(ns?.metadata?.labels?.[USER_TOOL_OWNER_UID_LABEL] || '');
+  let ownerUid = String(ns?.metadata?.labels?.[USER_TOOL_OWNER_UID_LABEL] || targetUid || '');
   const toolLabel = String(ns?.metadata?.annotations?.[USER_TOOL_LABEL_ANNOTATION] || kind);
 
-  if (!ownerUid) {
+  if (!ownerUid && !isPersonalTarget) {
     const inst = await installationNamed(workspace).catch(() => null);
     const wsOwner = String(inst?.metadata?.labels?.['dev.rancher.io/owner'] || '');
     const rec = wsOwner ? await people.byOwner(wsOwner).catch(() => null) : null;
 
     ownerUid = String(rec?.userId || personIdOf(wsOwner) || '');
   }
-  await stopTool(workspace, kind);
+  if (isPersonalTarget) {
+    await k8s(`/api/v1/namespaces/${ nsName }`, { method: 'DELETE' }).catch((e) => {
+      if (e.status !== 404) {
+        throw e;
+      }
+    });
+    toolsMoved('me');
+  } else {
+    await stopTool(workspace, kind);
+  }
   let notice = null;
 
   if (ownerUid) {
     const recorded = await hooksStore.recordToolStopped(adminCaller, ownerUid, {
       toolKind: kind,
       toolLabel,
-      workspace,
+      workspace: isPersonalTarget ? '' : workspace,
       reason,
       audit:    (entry) => console.log(`[dev-api] admin-audit ${ JSON.stringify(routeGuardAdminAudit(entry)) }`),
     });
@@ -5885,7 +6106,8 @@ async function adminStopUserTool(workspace, kind, req, body = {}) {
 
   return {
     ok:        true,
-    workspace,
+    workspace: isPersonalTarget ? '' : workspace,
+    ...(isPersonalTarget ? { scope: 'personal', personal: true } : {}),
     kind,
     running:   false,
     reason,
@@ -6174,7 +6396,7 @@ async function reapTools() {
   let liveGone = '';
 
   for (const ns of namespaces?.items || []) {
-    if (ns.metadata?.deletionTimestamp) {
+    if (ns.metadata?.deletionTimestamp || userToolIsPersonalNamespace(ns)) {
       continue;
     }
     const kind = ns.metadata?.labels?.[LABEL_TOOL];
@@ -10215,13 +10437,65 @@ const hooksStore = hooksStoreCreate({
 
     for (const item of running) {
       if (item.toolKind === toolKind) {
-        await stopTool(item.workspace, item.toolKind).catch(() => null);
+        if (item.personal && item.namespace) {
+          await k8s(`/api/v1/namespaces/${ item.namespace }`, { method: 'DELETE' }).catch(() => null);
+          toolsMoved('me');
+        } else {
+          await stopTool(item.workspace, item.toolKind).catch(() => null);
+        }
       }
     }
   },
   runningToolsForUser: (userId) => userToolRunningListForUser(userId),
   isHooksEnabled:      async() => (await devSettingsRefresh()).hooksEnabled !== false,
 });
+
+/** Per-person custom hook events ring buffer and generic session-expired asks (Hook Primitives v1.2). */
+const hookEventsStore = hookEventsCreate({
+  rootFor: (person) => (person?.userId ? `${ PERSON_RECORD_MOUNTS.users }/${ person.userId }/hooks` : ''),
+});
+
+function hookEventsPublish() {
+  hubPublish((p) => p === '/me/hook-events' || p.startsWith('/me/hook-events?'));
+}
+
+function sessionAsksPublish() {
+  hubPublish((p) => p === '/me/session-asks');
+}
+
+/** Dispatch a custom hook event into Automations strictly scoped to `def.owner === event.owner`. */
+async function recordHookAutoEvent(event) {
+  if (!event || auto.ids.has(event.id)) {
+    return;
+  }
+  const defs = await automationDefs().catch(() => []);
+  const check = conditionChecker(event);
+  const starts = [];
+
+  event.matches = [];
+  for (const def of defs) {
+    if (!event.owner || def.owner !== event.owner) {
+      continue;
+    }
+    const verdict = evaluateEvent(def, event, { muted: autoMuted(event), check });
+
+    if (!verdict) {
+      continue;
+    }
+    if (verdict.outcome === 'run') {
+      const run = newAutoRun(def, 'event', event);
+
+      verdict.runId = run.id;
+      starts.push([def, run, event]);
+    }
+    event.matches.push(verdict);
+  }
+  autoAppend([event]);
+  assistantFromEvents([event]);
+  for (const [def, run, ev] of starts) {
+    startAutoRun(def, run, ev).catch(() => {});
+  }
+}
 
 /** Resolve the authenticated Workbench caller for `/me/hooks*` and `/hooks/*` (Phase 4: any Workbench user). */
 async function hooksCallerOf(req) {
@@ -10650,6 +10924,36 @@ const routes = [
     return res;
   }, 'p:me'],
   ['POST', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})\/storage$/, async(m, url, body, req) => hooksStore.storage(await hooksCallerOf(req), m[1], body || {}), 'p:me'],
+  ['GET', /^\/me\/hook-events$/, async(m, url, body, req) => hookEventsStore.list(await hooksCallerOf(req), {
+    source: url.searchParams.get('source') || '',
+    type:   url.searchParams.get('type') || '',
+    since:  url.searchParams.get('since') || '',
+    limit:  url.searchParams.get('limit') || '',
+  }), 'p:me'],
+  ['POST', /^\/me\/hook-events$/, async(m, url, body, req) => {
+    const caller = await hooksCallerOf(req);
+    const res = hookEventsStore.emit(caller, body || {});
+
+    hookEventsPublish();
+    recordHookAutoEvent(hookEventsToAutoEvent(res.event)).catch(() => {});
+
+    return res;
+  }, 'p:me'],
+  ['GET', /^\/me\/session-asks$/, async(m, url, body, req) => hookEventsStore.listAsks(await hooksCallerOf(req)), 'p:me'],
+  ['POST', /^\/me\/session-asks$/, async(m, url, body, req) => {
+    const res = hookEventsStore.upsertAsk(await hooksCallerOf(req), body || {});
+
+    sessionAsksPublish();
+
+    return res;
+  }, 'p:me'],
+  ['DELETE', /^\/me\/session-asks\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => {
+    const res = hookEventsStore.deleteAsk(await hooksCallerOf(req), m[1]);
+
+    sessionAsksPublish();
+
+    return res;
+  }, 'p:me'],
   ['GET', /^\/hooks\/guide$/, async(m, url, body, req) => {
     await hooksCallerOf(req);
 
@@ -11664,13 +11968,55 @@ const routes = [
 
     for (const ns of namespaces.items || []) {
       const kind = ns.metadata?.labels?.[LABEL_TOOL];
-      const ws = ns.metadata?.labels?.[LABEL_TOOL_OF];
+      const isPersonal = userToolIsPersonalNamespace(ns);
+      const ws = isPersonal ? '' : ns.metadata?.labels?.[LABEL_TOOL_OF];
 
-      if (!kind || !ws) {
+      if (!kind || (!ws && !isPersonal)) {
         continue;
       }
       if (!ns.metadata?.deletionTimestamp) {
         activeByKind[kind] = (activeByKind[kind] || 0) + 1;
+      }
+      if (isPersonal) {
+        const nsOwnerUid = String(ns.metadata?.labels?.[USER_TOOL_OWNER_UID_LABEL] || '');
+        const nsOwner = String(ns.metadata?.labels?.[USER_TOOL_OWNER_LABEL] || '');
+        const callerUid = String(person?.userId || '');
+        const isMine = (callerOwner && nsOwner === callerOwner) || (callerUid && nsOwnerUid === callerUid);
+
+        if (!isMine && !isAdmin) {
+          continue;
+        }
+        const item = await podTool('', kind, false, ns.metadata.name).catch(() => ({
+          kind, workspace: '', running: true, scope: 'personal', personal: true,
+        }));
+
+        if (isMine) {
+          tools.push({
+            ...toolStripPassword(item),
+            scope:    'personal',
+            personal: true,
+            workspace: '',
+            expires:  '',
+          });
+        } else {
+          const ownerName = await userToolOwnerDisplayName(nsOwnerUid, nsOwner);
+
+          tools.push({
+            kind,
+            workspace:      nsOwnerUid || 'me',
+            scope:          'personal',
+            personal:       true,
+            running:        true,
+            ready:          Boolean(item.ready),
+            label:          item.label || kind,
+            ownerName,
+            proxy:          item.proxy || '',
+            userTool:       true,
+            memberOpenOnly: true,
+            adminCanStop:   true,
+          });
+        }
+        continue;
       }
       const wsOwner = ownerByWs.get(ws) || '';
       const wsInst = (instances?.items || []).find((i) => String(i.metadata?.name || '') === ws);
@@ -11715,6 +12061,11 @@ const routes = [
       clusterFull,
     };
   }, 'p:me'],
+  ['GET', /^\/tools\/me$/, async(m, url, body, req) => userToolsForPerson(req), 'p:me'],
+  ['GET', /^\/tools\/me\/([a-z0-9-]+)$/, async(m, url, body, req) => personalToolState(m[1], req), 'p:me'],
+  ['POST', /^\/tools\/me\/([a-z0-9-]+)$/, async(m, url, body, req) => startPersonalTool(m[1], req), 'p:me'],
+  ['DELETE', /^\/tools\/me\/([a-z0-9-]+)$/, async(m, url, body, req) => stopPersonalTool(m[1], req), 'p:me'],
+  ['GET', /^\/tools\/me\/([a-z0-9-]+)\/logs$/, async(m, url, body, req) => personalToolLogs(m[1], url.searchParams.get('tail'), req), 'p:me'],
   ['GET', /^\/tools\/([a-z0-9-]+)$/, async(m, url, body, req) => {
     const [list, caller, inst] = await Promise.all([
       toolsOf(m[1]),
@@ -13889,6 +14240,8 @@ const WATCHABLE = [
   // Live Hooks: pushed by hook writes, status reports, and admin disable/enable actions.
   [/^\/me\/hooks$/, 15_000],
   [/^\/me\/hooks\/status$/, 15_000],
+  [/^\/me\/hook-events$/, 15_000],
+  [/^\/me\/session-asks$/, 30_000],
 ];
 
 /** How often a page may ask for the same path, at most, whatever it says it wants. */

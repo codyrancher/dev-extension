@@ -242,7 +242,7 @@ test('the panel draws only the line for anyone else, and starts nothing: no conv
   const panel = read('components/AgentPanel.vue');
   const template = panel.slice(panel.indexOf('<template>'));
 
-  assert.match(template, /<Box v-if="agentOwn">\s*<SplitButton\s+label="New conversation"/, 'New conversation is the agent\'s own');
+  assert.match(template, /<Box v-if="agentOwn && !narrow">\s*<SplitButton\s+label="New conversation"/, 'New conversation is the agent\'s own and desktop-only');
   assert.match(template, /v-if="whoseCopy"[\s\S]*?<UiStatusLine\s+:state="whoseCopy.tone"\s+strong/);
   assert.match(template, /v-else-if="agentOwn"\s+fill\s+scroll="y"\s+data-testid="assistant-scroller"/, 'the composer, the feed and Other things to ask only for the agent\'s person');
   assert.match(panel, /return this\.phoneChat && this\.agentOwn \? this\.byId\(this\.phoneChat\) : null;/, 'no conversation dialog for anyone else');
@@ -358,7 +358,7 @@ test('a run that did not run (design review W4): `skipped`, "didn\'t run" in the
   // Wherever a run's state is drawn: the Last run cell ("didn't run 09:21:52 AM" over the note), the run list, RunLog.
   const tab = read('components/automations/AutomationsTab.vue');
 
-  assert.match(tab, /:tone="runStateTone\(row\.last\.state\)"\n\s+>\n\s+\{\{ runStateWord\(row\.last\.state\) \}\}\n\s+<\/UiText>\n\s+<UiText\n\s+size="xs"\n\s+tone="muted"\n\s+>\n\s+\{\{ lastStamp\(row\.last\) \}\}[\s\S]{0,200}\{\{ lastNote\(row\.last\) \}\}/);
+  assert.match(tab, /:tone="runStateTone\(row\.last\.state\)"\n\s+>\n\s+\{\{ runStateWord\(row\.last\.state\) \}\}\n\s+<\/UiText>\n\s+<UiText\n\s+size="xs"\n\s+tone="muted"\n\s+>\n\s+\{\{ lastStamp\(row\.last\) \}\}/);
   assert.match(tab, /state: {3}runStateWord\(run\.state\),/);
   assert.equal((tab.match(/:tone="runStateTone\(row\.run\.state\)"/g) || []).length, 2, 'the run list\'s dot and word');
   const log = read('components/automations/RunLog.vue');

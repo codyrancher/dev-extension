@@ -1484,7 +1484,7 @@ export function isAgentCard(item) {
 
 /** What a start starts, by task, when its work has no workspace yet (nextup-workspace-modal.md §2.1 rule 2). */
 const STARTS = {
-  'review-asked': 'review', 'review-unstarted': 'review', 'issue-not-started': 'fix', 'issue-in-progress': 'fix', 'jira-bug': 'jira-triage', 'jira-urgent': 'jira-triage', 'changes-requested': 'address-feedback', 'fix-feedback': 'address-feedback', 'pr-red': 'fix-ci',
+  'review-asked': 'review', 'review-unstarted': 'review', 'review-response': 'review-again', 'issue-not-started': 'fix', 'issue-in-progress': 'fix', 'jira-bug': 'jira-triage', 'jira-urgent': 'jira-triage', 'changes-requested': 'address-feedback', 'fix-feedback': 'address-feedback', 'pr-red': 'fix-ci', conflicts: 'resolve-conflicts', thin: 'describe',
   'docs-not-started': 'doc',
 };
 
@@ -1578,7 +1578,7 @@ function faceLabel(item, rule) {
   case 'pr-red':
     return rule === 'start' ? 'Fix checks' : 'See the failing checks';
   case 'conflicts':
-    return 'See the conflicts';
+    return rule === 'start' ? 'Resolve conflicts' : 'See the conflicts';
   case 'behind':
     return 'Update branch…';
   case 'merge':
@@ -1590,7 +1590,7 @@ function faceLabel(item, rule) {
   case 'needs-reviewers':
     return 'Request reviewers…';
   case 'thin':
-    return 'See the description';
+    return rule === 'start' ? 'Describe it' : 'See the description';
   case 'draft-to-read':
     return 'Read the draft';
   case 'no-pr':

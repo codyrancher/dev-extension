@@ -3,17 +3,36 @@
 // Inlined into dev-api/server.mjs by scripts/gen-dev-api.mjs, so every top-level identifier starts
 // with `userTool` or `USER_TOOL_`.
 import { DEV_SETTINGS_HOOKS_TOOLS_IMAGES_DEFAULT, DEV_SETTINGS_HOOKS_TOOLS_LIMITS_DEFAULT } from '../dev-settings.mjs';
+import { personIdNamespace } from '../person-id.mjs';
 import { HOOKS_VALIDATE_TOOL_NAME_RE, hooksValidateImageAllowed } from './hooks-validate.mjs';
 import { TREE_VOLUMES_ROOT, treeVolumesObjects, treeVolumesPodSpec } from './tree-volumes.mjs';
 
 export const USER_TOOL_PREFIX = 'u-';
 export const USER_TOOL_LABEL = 'dev.rancher.io/user-tool';
+export const USER_TOOL_SCOPE_LABEL = 'dev.rancher.io/tool-scope';
 export const USER_TOOL_OWNER_LABEL = 'dev.rancher.io/owner';
 export const USER_TOOL_OWNER_UID_LABEL = 'dev.rancher.io/owner-uid';
 export const USER_TOOL_PORT_ANNOTATION = 'dev.rancher.io/tool-port';
 export const USER_TOOL_SCHEME_ANNOTATION = 'dev.rancher.io/tool-scheme';
 export const USER_TOOL_LABEL_ANNOTATION = 'dev.rancher.io/tool-label';
 export const USER_TOOL_SCRATCH_LIMIT = '10Gi';
+
+/** Build the Kubernetes Namespace name for a standing personal tool (`dev-u-<uid>-<kind>`, max 63 chars). */
+export function userToolPersonalNamespace(ownerUid, kind) {
+  const base = personIdNamespace(ownerUid);
+  const k = String(kind || '').trim();
+
+  if (!base || !k) {
+    return '';
+  }
+
+  return `${ base }-${ k }`.slice(0, 63).replace(/-+$/, '');
+}
+
+/** Return true when a Namespace object is a standing personal user tool. */
+export function userToolIsPersonalNamespace(ns) {
+  return ns?.metadata?.labels?.[USER_TOOL_SCOPE_LABEL] === 'personal';
+}
 
 /** Return true when `kind` is a valid user-tool kind (`u-<name>`). */
 export function userToolIsKind(kind) {
@@ -67,6 +86,7 @@ export function userToolAllowedForCaller(caller, settings = {}) {
 export function userToolLimitCheck(callerUserId, workspace, kind, runningNamespaces = [], maxRunning = DEV_SETTINGS_HOOKS_TOOLS_LIMITS_DEFAULT.maxRunning) {
   const uid = String(callerUserId || '').trim();
   const limit = Math.max(1, Number(maxRunning) || DEV_SETTINGS_HOOKS_TOOLS_LIMITS_DEFAULT.maxRunning);
+  const isPersonalTarget = !workspace || workspace === 'me';
   const own = [];
 
   for (const ns of runningNamespaces || []) {
@@ -75,17 +95,19 @@ export function userToolLimitCheck(callerUserId, workspace, kind, runningNamespa
     }
     const labels = ns?.metadata?.labels || {};
     const nsKind = String(labels['dev.rancher.io/tool'] || '');
-    const nsWs = String(labels['dev.rancher.io/tool-of'] || '');
+    const nsScope = labels[USER_TOOL_SCOPE_LABEL] === 'personal' ? 'personal' : 'workspace';
+    const nsWs = nsScope === 'personal' ? '' : String(labels['dev.rancher.io/tool-of'] || '');
     const isUserTool = labels[USER_TOOL_LABEL] === 'true' || userToolIsKind(nsKind);
 
     if (!isUserTool || labels[USER_TOOL_OWNER_UID_LABEL] !== uid) {
       continue;
     }
-    if (nsWs === workspace && nsKind === kind) {
+    if (nsKind === kind && ((isPersonalTarget && nsScope === 'personal') || (!isPersonalTarget && nsScope !== 'personal' && nsWs === workspace))) {
       continue;
     }
     own.push({
-      workspace: nsWs,
+      workspace: nsScope === 'personal' ? 'personal' : nsWs,
+      scope:     nsScope,
       kind:      nsKind,
       label:     String(ns?.metadata?.annotations?.[USER_TOOL_LABEL_ANNOTATION] || nsKind),
     });
@@ -140,23 +162,58 @@ function userToolShortProjectId(projectId) {
   return s.includes(':') ? s.split(':').pop() : s;
 }
 
-/** Build the restricted Namespace manifest for a user tool (`T-1`, `T-3`). */
+/** Build the restricted Namespace manifest for a user tool (`T-1`, `T-3`, and `scope: personal`). */
 export function userToolNamespace({
-  workspace,
+  workspace = '',
   kind,
   spec,
   owner,
   ownerUid,
   projectId = '',
-  lease,
-  appInstanceUid,
+  lease = null,
+  appInstanceUid = '',
+  scope = '',
 }) {
+  const effectiveScope = (scope || spec?.scope) === 'personal' ? 'personal' : 'workspace';
+  const fullProjectId = String(projectId || '').trim();
+  const shortProjectId = userToolShortProjectId(fullProjectId);
+
+  if (effectiveScope === 'personal') {
+    const name = userToolPersonalNamespace(ownerUid, kind);
+
+    if (!name) {
+      throw Object.assign(new Error('Personal tool requires an authenticated ownerUid and valid tool kind.'), { status: 400 });
+    }
+
+    return {
+      apiVersion: 'v1',
+      kind:       'Namespace',
+      metadata:   {
+        name,
+        labels: {
+          'dev.rancher.io/tool':                        kind,
+          [USER_TOOL_SCOPE_LABEL]:                      'personal',
+          [USER_TOOL_OWNER_LABEL]:                      String(owner || ''),
+          [USER_TOOL_OWNER_UID_LABEL]:                  String(ownerUid || ''),
+          [USER_TOOL_LABEL]:                            'true',
+          'app.kubernetes.io/managed-by':               'dev-api',
+          'pod-security.kubernetes.io/enforce':         'restricted',
+          'pod-security.kubernetes.io/enforce-version': 'latest',
+          ...(shortProjectId ? { 'field.cattle.io/projectId': shortProjectId } : {}),
+        },
+        annotations: {
+          ...(fullProjectId ? { 'field.cattle.io/projectId': fullProjectId } : {}),
+          [USER_TOOL_PORT_ANNOTATION]:   String(spec?.port || 0),
+          [USER_TOOL_SCHEME_ANNOTATION]: String(spec?.scheme || 'http'),
+          [USER_TOOL_LABEL_ANNOTATION]:  String(spec?.label || kind),
+        },
+      },
+    };
+  }
   if (!appInstanceUid) {
     throw Object.assign(new Error(`The workspace ${ workspace } has no uid yet, so a tool made now could not be owned by it.`), { status: 409 });
   }
   const name = `dev-${ workspace }-${ kind }`;
-  const fullProjectId = String(projectId || '').trim();
-  const shortProjectId = userToolShortProjectId(fullProjectId);
 
   return {
     apiVersion: 'v1',
@@ -197,9 +254,10 @@ export function userToolNamespace({
 
 /** Build the restricted Deployment manifest for a user tool (`T-3`: non-root, drop ALL, RuntimeDefault, zero hostPath). */
 export function userToolDeployment({
-  workspace, kind, spec, owner, ownerUid,
+  workspace = '', kind, spec, owner, ownerUid, scope = '', namespace: nsOverride = '',
 }) {
-  const namespace = `dev-${ workspace }-${ kind }`;
+  const effectiveScope = (scope || spec?.scope) === 'personal' ? 'personal' : 'workspace';
+  const namespace = nsOverride || (effectiveScope === 'personal' ? userToolPersonalNamespace(ownerUid, kind) : `dev-${ workspace }-${ kind }`);
   const cpu = String(spec?.resources?.cpu || '500m');
   const memory = String(spec?.resources?.memory || '512Mi');
   const mounts = Array.isArray(spec?.mounts) ? spec.mounts : [];
@@ -210,7 +268,7 @@ export function userToolDeployment({
     volumes.push({ name: 'scratch', emptyDir: { sizeLimit: USER_TOOL_SCRATCH_LIMIT } });
     volumeMounts.push({ name: 'scratch', mountPath: '/scratch' });
   }
-  if (mounts.includes('workspace')) {
+  if (effectiveScope !== 'personal' && mounts.includes('workspace')) {
     const tree = treeVolumesPodSpec(workspace, { caches: false, objects: false, store: false });
 
     volumes.push(...tree.volumes);
@@ -218,6 +276,9 @@ export function userToolDeployment({
   }
   const env = Object.entries(spec?.env || {}).map(([name, value]) => ({ name, value: String(value) }));
   const scheme = String(spec?.scheme || 'http').toUpperCase();
+  const scopeLabels = effectiveScope === 'personal'
+    ? { [USER_TOOL_SCOPE_LABEL]: 'personal' }
+    : { 'dev.rancher.io/tool-of': workspace };
   const container = {
     name:  'tool',
     image: String(spec?.image || ''),
@@ -253,7 +314,7 @@ export function userToolDeployment({
       labels: {
         app:                          namespace,
         'dev.rancher.io/tool':        kind,
-        'dev.rancher.io/tool-of':     workspace,
+        ...scopeLabels,
         [USER_TOOL_OWNER_LABEL]:      String(owner || ''),
         [USER_TOOL_OWNER_UID_LABEL]:  String(ownerUid || ''),
         [USER_TOOL_LABEL]:            'true',
@@ -268,7 +329,7 @@ export function userToolDeployment({
           labels: {
             app:                         namespace,
             'dev.rancher.io/tool':       kind,
-            'dev.rancher.io/tool-of':    workspace,
+            ...scopeLabels,
             [USER_TOOL_OWNER_LABEL]:     String(owner || ''),
             [USER_TOOL_OWNER_UID_LABEL]: String(ownerUid || ''),
             [USER_TOOL_LABEL]:           'true',
@@ -292,10 +353,16 @@ export function userToolDeployment({
 }
 
 /** Build the ClusterIP Service manifest for a user tool (`T-5`: never NodePort). */
-export function userToolService({ workspace, kind, spec }) {
-  const namespace = `dev-${ workspace }-${ kind }`;
+export function userToolService({
+  workspace = '', kind, spec, ownerUid = '', scope = '', namespace: nsOverride = '',
+}) {
+  const effectiveScope = (scope || spec?.scope) === 'personal' ? 'personal' : 'workspace';
+  const namespace = nsOverride || (effectiveScope === 'personal' ? userToolPersonalNamespace(ownerUid, kind) : `dev-${ workspace }-${ kind }`);
   const port = Number(spec?.port || 80);
   const scheme = String(spec?.scheme || 'http');
+  const scopeLabels = effectiveScope === 'personal'
+    ? { [USER_TOOL_SCOPE_LABEL]: 'personal' }
+    : { 'dev.rancher.io/tool-of': workspace };
 
   return {
     apiVersion: 'v1',
@@ -306,7 +373,7 @@ export function userToolService({ workspace, kind, spec }) {
       labels: {
         app:                            namespace,
         'dev.rancher.io/tool':          kind,
-        'dev.rancher.io/tool-of':       workspace,
+        ...scopeLabels,
         [USER_TOOL_LABEL]:              'true',
         'app.kubernetes.io/managed-by': 'dev-api',
       },
@@ -343,29 +410,33 @@ async function userToolUpsert(client, collectionPath, itemPath, object) {
 export async function userToolApply({
   k8s,
   caller,
-  workspace,
+  workspace = '',
   kind,
   spec,
   owner,
   ownerUid,
   projectId = '',
-  lease,
-  appInstanceUid,
+  lease = null,
+  appInstanceUid = '',
+  scope = '',
   root = TREE_VOLUMES_ROOT,
 }) {
+  const effectiveScope = (scope || spec?.scope) === 'personal' ? 'personal' : 'workspace';
   const asUser = userToolK8sAsUser(k8s, caller);
   const nsObj = userToolNamespace({
-    workspace, kind, spec, owner, ownerUid, projectId, lease, appInstanceUid,
+    workspace, kind, spec, owner, ownerUid, projectId, lease, appInstanceUid, scope: effectiveScope,
   });
   const namespace = nsObj.metadata.name;
   const depObj = userToolDeployment({
-    workspace, kind, spec, owner, ownerUid,
+    workspace, kind, spec, owner, ownerUid, scope: effectiveScope, namespace,
   });
-  const svcObj = userToolService({ workspace, kind, spec });
+  const svcObj = userToolService({
+    workspace, kind, spec, ownerUid, scope: effectiveScope, namespace,
+  });
 
   await userToolUpsert(asUser, '/api/v1/namespaces', `/api/v1/namespaces/${ namespace }`, nsObj);
 
-  if (Array.isArray(spec?.mounts) && spec.mounts.includes('workspace')) {
+  if (effectiveScope !== 'personal' && Array.isArray(spec?.mounts) && spec.mounts.includes('workspace')) {
     const { pvs, pvcs } = treeVolumesObjects({
       workspace, namespace, root, caches: false, objects: false, store: false,
     });

@@ -940,6 +940,23 @@ export const MU_P3_USER_ROUTES = [
     call: 'POST /people/{x}/hooks/{x}/disable', now: 'a', where: 'Settings → People person sheet (disable/enable one)', decision: 'admin',
     from: ['api-hooks.ts:adminSetPersonHookEnabled'],
   },
+  // Hook Primitives v1.2: hook events and session asks.
+  {
+    call: 'POST /me/hook-events', now: 'p:me', where: 'Live hooks (events)', decision: 'own',
+    from: ['hooks/api-adapter.ts:emit'],
+  },
+  {
+    call: 'GET /me/session-asks', now: 'p:me', where: 'Live hooks and the bell (session asks)', decision: 'own',
+    from: ['hooks/api-adapter.ts:raise', 'inbox.ts:follow (hub)'],
+  },
+  {
+    call: 'POST /me/session-asks', now: 'p:me', where: 'Live hooks (session asks)', decision: 'own',
+    from: ['hooks/api-adapter.ts:watch'],
+  },
+  {
+    call: 'DELETE /me/session-asks/{x}', now: 'p:me', where: 'Live hooks and the bell (session asks)', decision: 'own',
+    from: ['hooks/api-adapter.ts:raise', 'inbox.ts:dismissInboxItem'],
+  },
 ];
 
 /**

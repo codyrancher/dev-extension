@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import {
   appsFromSource, renderApp, renderTool, podOf, containersOf, RELEASED, TREES_ROOT,
 } from './multiuser-p1-templates.mjs';
+import { treeVolumesObjects } from '../dev-api/tree-volumes.mjs';
 
 const APPS = appsFromSource();
 const CACHES = ['yarn', 'npm', 'cypress', 'playwright'];
@@ -60,11 +61,19 @@ test('the uid 1000 workspace (lte-workspace and the all-in-one) mounts its own t
   const ltePvcs = Object.fromEntries(ltePod.volumes.filter((v) => v.persistentVolumeClaim).map((v) => [v.name, v.persistentVolumeClaim]));
 
   assert.equal(ltePvcs.tree?.claimName, 'ws-tree-lte-x');
-  assert.equal(ltePvcs.cache?.claimName, 'ws-cache-lte-x');
-  assert.equal(ltePvcs['store-objects']?.claimName, 'ws-store-ro-lte-x');
+  for (const c of CACHES) {
+    assert.equal(ltePvcs[`cache-${ c }`]?.claimName, `ws-cache-${ c }`);
+  }
+  assert.equal(ltePvcs['store-objects']?.claimName, 'ws-store-objects-lte-x');
   assert.equal(ltePvcs['store-objects']?.readOnly, true);
   assert.equal(ltePvcs.store?.claimName, 'ws-store-ro-lte-x');
   assert.equal(ltePvcs.store?.readOnly, true);
+  // Every PVC claim the workspace template references must be one dev-api/tree-volumes.mjs actually creates.
+  const ensuredClaims = new Set(treeVolumesObjects({ workspace: 'lte-x', namespace: 'dev-lte-x' }).pvcs.map((p) => p.metadata.name));
+
+  for (const [vol, pvc] of Object.entries(ltePvcs)) {
+    assert.ok(ensuredClaims.has(pvc.claimName), `lteWorkspaceApp volume ${ vol } references PVC ${ pvc.claimName }, which treeVolumesObjects does not create`);
+  }
   assert.ok(containersOf(ltePod).some((c) => c.name === 'workspace' && (c.volumeMounts || []).some((m) => m.name === 'tree' && m.mountPath === '/workspaces/lte-x' && !m.readOnly)));
 
   // Legacy all-in-one workspace still mounts its tree, caches, and read-only objects (never the trees root).

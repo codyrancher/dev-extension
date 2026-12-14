@@ -259,6 +259,34 @@ export function inboxItems(src) {
       id: 'github-signin', group: 'needs', title: 'Your agents\' browser needs a GitHub sign-in before screenshots and recordings can go to GitHub.', at: s.signin.at, action: { id: 'github-signin', label: 'Sign in to GitHub' }, fp: s.signin.at,
     });
   }
+  for (const ask of s.sessionAsks || []) {
+    if (!ask || !ask.id) {
+      continue;
+    }
+    const label = String(ask.label || ask.source || ask.id).trim();
+    const reason = String(ask.reason || '').trim();
+    const mode = ask.mode === 'route' ? 'route' : 'browser';
+    const at = String(ask.at || ask.createdAt || '');
+
+    add({
+      id:      `session-ask-${ ask.id }`,
+      group:   'needs',
+      icon:    'icon-warning',
+      tone:    'attention',
+      title:   inboxShort(`${ label } needs you to sign in.${ reason ? ` ${ reason }` : '' }`, 120),
+      details: reason.slice(0, 200),
+      at,
+      action:  {
+        id:    'session-ask',
+        label: mode === 'route' ? `Open ${ inboxShort(label, 24) }` : 'Sign in',
+        askId: String(ask.id),
+        mode,
+        url:   String(ask.url || ''),
+        name:  label,
+      },
+      fp:      String(ask.fingerprint || `${ ask.id }:${ at }`),
+    });
+  }
 
   // A person whose secret store Workbench's API that reads stores can't read: their calls fail (design S10). Only an
   // administrator can fix the grant, so only they are told (INBOX_ADMIN_ONLY).

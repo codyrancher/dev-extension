@@ -66,7 +66,7 @@ test('the image Job: dev-system, the base as root and no more, the token from it
 });
 
 /** The image Job's script in a scratch directory, over a fake curl and a fake workspace-image.sh. */
-function imageRun({ present = false, token = TOKEN } = {}) {
+function imageRun({ present = false, token = TOKEN, anonPull = true } = {}) {
   const top = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-image-'));
   const src = path.join(top, 'src');
   const bin = path.join(top, 'bin');
@@ -84,7 +84,8 @@ function imageRun({ present = false, token = TOKEN } = {}) {
   fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/bash
 echo "$*" >> "${ state }/curl.args"
 for a in "$@"; do case "$a" in
-  *"/token?"*) echo '{"token":"bearer-from-the-test"}'; exit 0 ;;
+  *"/token?"*"pull,push"*) echo '{"token":"bearer-from-the-test"}'; exit 0 ;;
+  *"/token?"*) ${ anonPull ? `echo '{"token":"anon-from-the-test"}'; exit 0` : 'exit 22' } ;;
   *"/manifests/"*) [ -f "${ state }/present" ] || exit 22; printf 'HTTP/2 200\\r\\ndocker-content-digest: ${ DIGEST }\\r\\n\\r\\n'; exit 0 ;;
 esac; done
 exit 2
@@ -131,6 +132,14 @@ test('a new hash is built and pushed once, under its hash, with the token in cra
   assert.match(run.script, new RegExp(`^decision=8a args=--push ghcr.io/acme-co/dev-workspace:${ hash } token=unset config=\\{"auths":\\{"ghcr.io":\\{"auth":"${ Buffer.from(`release:${ TOKEN }`).toString('base64') }"\\}\\}\\}`));
   assert.deepEqual(releaseRunnerImageOf(run.stdout), { ref: `ghcr.io/acme-co/dev-workspace@${ DIGEST }`, pushed: true });
   assert.ok(!run.stdout.includes(TOKEN) && !run.curl.includes(TOKEN));
+});
+
+test('a private ghcr.io package (anonymous pull refused) fails the image job before a release can bake an unpullable digest', () => {
+  const run = imageRun({ present: true, anonPull: false });
+
+  assert.notEqual(run.status, 0);
+  assert.match(run.stdout + run.stderr, /not anonymously pullable on ghcr\.io \(package is private\)/);
+  assert.equal(releaseRunnerImageOf(run.stdout), null);
 });
 
 test('no token, no push: the Job fails and says so', () => {

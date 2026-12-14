@@ -9,13 +9,13 @@
  */
 import LabeledSelect from '@shell/components/form/LabeledSelect';
 import {
-  Box, Divider, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTab, UiTable, UiTabs, UiText
+  Box, Divider, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTab, UiTable, UiTabs, UiText
 } from '../ui';
 import HooksPage from './HooksPage.vue';
 import { readKept, writeKept } from '../page-memory.mjs';
 import { inject } from 'vue';
 import {
-  TOOLS, TOOL_ORDER, WORKSPACE_TOOL, toolHref, toolLogsHref, renewTool, isUserToolKind,
+  TOOLS, TOOL_ORDER, WORKSPACE_TOOL, toolHref, toolLogsHref, startTool, renewTool, isUserToolKind,
 } from '../tools';
 import { promptAgentWith } from '../overlay';
 import { hookPromptHelp } from '../hooks/prompt-help.mjs';
@@ -67,18 +67,6 @@ const LEASE_HEADERS = [
   },
 ];
 
-/**
- * The command chip, only on the tools agents start with it. Counted over the agents' transcripts on 2026-12-05:
- * `tools start` ran for the dev server 310 times, a Rancher 69, Storybook 25 and the e2e runner 20, and Firefox 5,
- * so Firefox's chip is noise; the shared tools are never started.
- */
-const START_COMMANDS = {
-  'dev-server': 'tools start dev-server',
-  rancher:      'tools start rancher',
-  storybook:    'tools start storybook',
-  e2e:          'tools start e2e',
-};
-
 /** The VPN phases that need the person, drawn as a warning: every other phase but connected is only on its way. */
 const VPN_NEEDS_YOU = ['need-login', 'failed', 'down'];
 
@@ -101,7 +89,7 @@ export default {
   name: 'DevTools',
 
   components: {
-    Box, Divider, HooksPage, LabeledSelect, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiCode, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTab, UiTable, UiTabs, UiText, VpnLogin, SharedBrowserState, HookPromptHelp, ToolStartModal
+    Box, Divider, HooksPage, LabeledSelect, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTab, UiTable, UiTabs, UiText, VpnLogin, SharedBrowserState, HookPromptHelp, ToolStartModal
   },
 
   /**
@@ -511,7 +499,6 @@ export default {
             icon:            meta.icon,
             what:            meta.what,
             multitenant:     meta.multitenant,
-            command:         START_COMMANDS[kind] || '',
             instances,
             perPersonLimit,
             clusterLimit,
@@ -530,6 +517,17 @@ export default {
     /** Each workspace's owner, by name, from the list dev-api last gave this tab: whose a running tool is. */
     workspaceOwners() {
       return new Map((registrarState.list?.workspaces || []).map((w) => [w.name, w.owner || '']));
+    },
+
+    /** Scannable key/value rows for the Rancher (master) status block. */
+    masterFactRows() {
+      const rows = [{ k: 'Serving' }];
+
+      if (this.masterBehind) {
+        rows.push({ k: 'Master' });
+      }
+
+      return rows;
     },
   },
 
@@ -696,10 +694,39 @@ export default {
       return String(hook?.toolKind || (hook?.id ? `u-${ hook.id }` : ''));
     },
 
+    isPersonalTool(hook) {
+      return hook?.scope === 'personal';
+    },
+
     userToolInstances(hook) {
       const tk = this.userToolKind(hook);
 
       return this.runningUserTools.filter((t) => t.kind === tk);
+    },
+
+    personalToolInstance(hook) {
+      return this.userToolInstances(hook).find((t) => (
+        t.personal || t.scope === 'personal' || !t.workspace || t.workspace === 'me'
+      )) || null;
+    },
+
+    personalToolRuntimeBadge(hook) {
+      if (!this.isPersonalTool(hook) || this.userToolBadge(hook)) {
+        return null;
+      }
+      const inst = this.personalToolInstance(hook);
+
+      if (!inst) {
+        return { label: 'Stopped', tone: 'idle' };
+      }
+      if (inst.removing) {
+        return { label: 'Stopping', tone: 'muted' };
+      }
+      if (inst.ready) {
+        return { label: 'Running', tone: 'done' };
+      }
+
+      return { label: 'Starting', tone: 'muted' };
     },
 
     userToolBadge(hook) {
@@ -730,6 +757,16 @@ export default {
       if (blocked) {
         return { id: 'edit', label: 'Edit', disabled: false };
       }
+      if (this.isPersonalTool(hook)) {
+        const inst = this.personalToolInstance(hook);
+        const busyKey = `me/${ this.userToolKind(hook) }`;
+
+        if (inst) {
+          return { id: 'stop', label: 'Stop', disabled: this.busy === busyKey || Boolean(inst.removing) };
+        }
+
+        return { id: 'start', label: 'Start', disabled: this.atUserToolCeiling || this.busy === busyKey };
+      }
 
       return { id: 'start', label: 'Start', disabled: this.atUserToolCeiling };
     },
@@ -745,6 +782,21 @@ export default {
       }
       if (face.id === 'edit') {
         return [{ id: 'edit', label: 'Edit' }];
+      }
+      if (this.isPersonalTool(hook) && face.id === 'stop') {
+        const inst = this.personalToolInstance(hook);
+        const opts = [{ id: 'stop', label: 'Stop' }];
+
+        if (inst?.ready && toolHref(inst)) {
+          opts.push({ id: 'open', label: 'Open' });
+        }
+        opts.push(
+          { id: 'logs', label: 'Logs' },
+          { id: 'edit', label: 'Edit' },
+          { id: 'turn-off', label: 'Turn off' },
+        );
+
+        return opts;
       }
 
       return [
@@ -817,8 +869,53 @@ export default {
     },
 
     async onUserToolSectionPick(hook, actionId) {
+      const tk = this.userToolKind(hook);
+
       if (actionId === 'start') {
+        if (this.isPersonalTool(hook)) {
+          this.busy = `me/${ tk }`;
+          this.error = '';
+          try {
+            await startTool('me', tk);
+            await this.refresh();
+          } catch (e) {
+            this.error = e?.message || String(e);
+          } finally {
+            this.busy = '';
+          }
+
+          return;
+        }
         this.startModalHook = hook;
+
+        return;
+      }
+      if (actionId === 'stop') {
+        this.busy = `me/${ tk }`;
+        this.error = '';
+        try {
+          await this.sources.stopTool('me', tk);
+          await this.refresh();
+        } catch (e) {
+          this.error = e?.message || String(e);
+        } finally {
+          this.busy = '';
+        }
+
+        return;
+      }
+      if (actionId === 'open') {
+        const inst = this.personalToolInstance(hook);
+        const href = inst ? toolHref(inst) : '';
+
+        if (href) {
+          window.open(href, '_blank', 'noopener');
+        }
+
+        return;
+      }
+      if (actionId === 'logs') {
+        window.open(toolLogsHref('me', tk), '_blank', 'noopener');
 
         return;
       }
@@ -1105,9 +1202,7 @@ export default {
           as="p"
           tone="muted"
         >
-          {{ tool.what }} <UiCode v-if="tool.command">
-            {{ tool.command }}
-          </UiCode>
+          {{ tool.what }}
         </UiText>
       </Section>
     </Stack>
@@ -1121,6 +1216,14 @@ export default {
       v-else
       gap="4"
     >
+      <UiText
+        as="p"
+        size="sm"
+        tone="muted"
+        data-testid="tools-agent-blurb"
+      >
+        Ask your agent in any workspace to use these for you — for example, “Start the dev server and reproduce the bug in the browser” or “Run Storybook for this branch.”
+      </UiText>
       <Section
         v-if="vpnKnown()"
         boxed
@@ -1250,9 +1353,7 @@ export default {
           as="p"
           tone="muted"
         >
-          {{ tool.what }} <UiCode v-if="tool.command">
-            {{ tool.command }}
-          </UiCode>
+          {{ tool.what }}
         </UiText>
 
         <UiStatusLine
@@ -1335,49 +1436,66 @@ export default {
             <!-- What it serves; master's own head is only news when it is ahead of that. -->
             <UiFacts
               v-if="master.status"
-              :rows="[{ k: 'Serving' }]"
+              :rows="masterFactRows"
             >
               <template #value:Serving>
                 <UiText
                   v-if="!master.status.current"
                   tone="muted"
                 >
-                  nothing yet: the first build is being fetched
+                  Waiting for the first build…
                 </UiText>
-                <Row
+                <Stack
                   v-else
-                  gap="2"
-                  wrap
-                  align="center"
+                  gap="1"
                 >
-                  <UiLink
-                    :href="masterCommitUrl(master.status.current)"
-                    external
+                  <Row
+                    gap="2"
+                    wrap
+                    align="center"
                   >
-                    <UiText
-                      size="sm"
-                      mono
-                    >
-                      {{ master.status.current }}
-                    </UiText>
-                  </UiLink>
-                  <UiText>{{ masterServing ? masterServing.message : '' }}</UiText>
-                  <UiText
-                    v-if="masterBehind"
-                    tone="muted"
-                  >
-                    &middot; master is at
                     <UiLink
-                      :href="masterCommitUrl(master.status.head)"
+                      :href="masterCommitUrl(master.status.current)"
                       external
                     >
                       <UiText
                         size="sm"
                         mono
                       >
-                        {{ master.status.head.slice(0, 7) }}
+                        {{ master.status.current }}
                       </UiText>
-                    </UiLink>{{ master.status.paused || master.status.pin ? '' : ', its build lands about 15 minutes after the push' }}
+                    </UiLink>
+                    <UiText
+                      v-if="masterServing && masterServing.message"
+                      size="sm"
+                    >
+                      {{ masterServing.message }}
+                    </UiText>
+                  </Row>
+                </Stack>
+              </template>
+              <template #value:Master>
+                <Row
+                  gap="2"
+                  wrap
+                  align="center"
+                >
+                  <UiLink
+                    :href="masterCommitUrl(master.status.head)"
+                    external
+                  >
+                    <UiText
+                      size="sm"
+                      mono
+                    >
+                      {{ master.status.head.slice(0, 7) }}
+                    </UiText>
+                  </UiLink>
+                  <UiText
+                    size="sm"
+                    tone="muted"
+                  >
+                    {{ master.status.paused || master.status.pin ? 'ahead (held)' : 'ahead · build lands ~15 min after push' }}
                   </UiText>
                 </Row>
               </template>
@@ -1398,11 +1516,9 @@ export default {
             </UiStatusLine>
 
             <!-- Serve an earlier build, from the action's menu: one kept build is the one served, so there is something to go back to. -->
-            <Row
+            <Stack
               v-if="isAdmin && choosingBuild && master.status && (master.status.builds || []).length > 1"
               gap="2"
-              wrap
-              align="center"
             >
               <LabeledSelect
                 v-model:value="back"
@@ -1414,63 +1530,75 @@ export default {
                 :clearable="false"
                 :disabled="!!busy"
               />
-              <UiButton
-                size="small"
-                variant="secondary"
-                :disabled="!!busy || !back || back === master.status.current"
-                @click="serveBuild"
+              <Row
+                gap="2"
+                align="center"
               >
-                Serve this build
-              </UiButton>
-              <UiButton
-                variant="secondary"
-                size="small"
-                :disabled="!!busy"
-                @click="choosingBuild = false"
-              >
-                Cancel
-              </UiButton>
-            </Row>
+                <UiButton
+                  size="small"
+                  variant="primary"
+                  :disabled="!!busy || !back || back === master.status.current"
+                  @click="serveBuild"
+                >
+                  Serve this build
+                </UiButton>
+                <UiButton
+                  variant="link"
+                  size="small"
+                  :disabled="!!busy"
+                  @click="choosingBuild = false"
+                >
+                  Cancel
+                </UiButton>
+              </Row>
+            </Stack>
 
             <!-- Put it in front of another Rancher, from the action's menu. -->
             <Stack
               v-if="isAdmin && moving"
               gap="2"
             >
-              <Row
-                gap="2"
-                wrap
-                align="center"
-              >
-                <template v-if="moveChoices.length">
-                  <LabeledSelect
-                    v-model:value="moveTo"
-                    label="The Rancher to put master in front of instead"
-                    :options="moveChoices.map((r) => r.name)"
-                    :clearable="false"
-                    :disabled="!!busy"
-                  />
-                  <UiButton
-                    size="small"
-                    variant="secondary"
-                    :disabled="!!busy || !moveTo"
-                    @click="moveMaster"
-                  >
-                    <UiSpinner
-                      v-if="busy === 'master/move'"
-                      size="sm"
-                    />
-                    Move it there
-                  </UiButton>
-                </template>
+              <template v-if="moveChoices.length">
+                <LabeledSelect
+                  v-model:value="moveTo"
+                  label="The Rancher to put master in front of instead"
+                  :options="moveChoices.map((r) => r.name)"
+                  :clearable="false"
+                  :disabled="!!busy"
+                />
                 <UiText
-                  v-else
+                  size="xs"
                   tone="muted"
                 >
-                  No other Rancher that Apps Plus made is up with a public node.
+                  It is reinstalled on that Rancher's cluster, so the link changes, kept builds stay behind and it goes back to following master.
                 </UiText>
+              </template>
+              <UiText
+                v-else
+                size="sm"
+                tone="muted"
+              >
+                No other Rancher that Apps Plus made is up with a public node.
+              </UiText>
+              <Row
+                gap="2"
+                align="center"
+              >
                 <UiButton
-                  variant="secondary"
+                  v-if="moveChoices.length"
+                  size="small"
+                  variant="primary"
+                  :disabled="!!busy || !moveTo"
+                  @click="moveMaster"
+                >
+                  <UiSpinner
+                    v-if="busy === 'master/move'"
+                    size="sm"
+                  />
+                  Move it there
+                </UiButton>
+                <UiButton
+                  variant="link"
                   size="small"
                   :disabled="!!busy"
                   @click="moving = false"
@@ -1478,13 +1606,6 @@ export default {
                   Cancel
                 </UiButton>
               </Row>
-              <UiText
-                v-if="moveChoices.length"
-                size="sm"
-                tone="muted"
-              >
-                It is reinstalled on that Rancher's cluster, so the link changes, kept builds stay behind and it goes back to following master.
-              </UiText>
             </Stack>
           </template>
 
@@ -1496,11 +1617,9 @@ export default {
             >
               It runs in front of a Rancher that Apps Plus made, one with a public node, so its link opens from anywhere.
             </UiText>
-            <Row
+            <Stack
               v-if="ranchers.length"
               gap="2"
-              wrap
-              align="center"
             >
               <LabeledSelect
                 v-model:value="pick"
@@ -1508,15 +1627,20 @@ export default {
                 :options="ranchers.map((r) => r.name)"
                 :clearable="false"
               />
-              <UiButton
-                size="small"
-                variant="secondary"
-                :disabled="!!busy || !pick"
-                @click="installMaster"
+              <Row
+                gap="2"
+                align="center"
               >
-                Install
-              </UiButton>
-            </Row>
+                <UiButton
+                  size="small"
+                  variant="primary"
+                  :disabled="!!busy || !pick"
+                  @click="installMaster"
+                >
+                  Install
+                </UiButton>
+              </Row>
+            </Stack>
             <UiText
               v-else
               as="p"
@@ -1630,11 +1754,26 @@ export default {
           :data-testid="`dev-tools-user-${ hook.id }`"
         >
           <template
-            v-if="userToolBadge(hook)"
+            v-if="isPersonalTool(hook) || userToolBadge(hook)"
             #badges
           >
-            <UiBadge :tone="userToolBadge(hook).tone">
+            <UiBadge
+              v-if="isPersonalTool(hook)"
+              tone="muted"
+            >
+              Personal
+            </UiBadge>
+            <UiBadge
+              v-if="userToolBadge(hook)"
+              :tone="userToolBadge(hook).tone"
+            >
               {{ userToolBadge(hook).label }}
+            </UiBadge>
+            <UiBadge
+              v-else-if="isPersonalTool(hook) && personalToolRuntimeBadge(hook)"
+              :tone="personalToolRuntimeBadge(hook).tone"
+            >
+              {{ personalToolRuntimeBadge(hook).label }}
             </UiBadge>
           </template>
 
@@ -1654,31 +1793,29 @@ export default {
           </template>
 
           <Stack gap="3">
-            <Row
-              gap="2"
-              align="center"
-              wrap
+            <UiText
+              v-if="hook.what"
+              size="sm"
+              tone="muted"
             >
-              <UiText
-                v-if="hook.what"
-                size="sm"
-                tone="muted"
-              >
-                {{ hook.what }}
-              </UiText>
-              <UiCode>tools start {{ userToolKind(hook) }}</UiCode>
-            </Row>
+              {{ hook.what }}
+            </UiText>
 
             <UiStatusLine
               v-if="latestAdminStopFor(hook)"
               state="info"
               :data-testid="`dev-tools-admin-stop-${ hook.id }`"
             >
-              {{ latestAdminStopFor(hook).by }} stopped the one running for {{ latestAdminStopFor(hook).workspace }}{{ formatStopTime(latestAdminStopFor(hook).at) }}: “{{ latestAdminStopFor(hook).reason }}”
+              <template v-if="isPersonalTool(hook)">
+                {{ latestAdminStopFor(hook).by }} stopped it{{ formatStopTime(latestAdminStopFor(hook).at) }}: “{{ latestAdminStopFor(hook).reason }}”
+              </template>
+              <template v-else>
+                {{ latestAdminStopFor(hook).by }} stopped the one running for {{ latestAdminStopFor(hook).workspace }}{{ formatStopTime(latestAdminStopFor(hook).at) }}: “{{ latestAdminStopFor(hook).reason }}”
+              </template>
             </UiStatusLine>
 
             <UiTable
-              v-if="userToolInstances(hook).length > 0"
+              v-if="!isPersonalTool(hook) && userToolInstances(hook).length > 0"
               :headers="userToolHeaders"
               :rows="userToolInstances(hook)"
             >

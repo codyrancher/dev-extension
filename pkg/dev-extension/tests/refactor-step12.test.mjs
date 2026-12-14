@@ -1175,6 +1175,12 @@ const WRITES = [
   ['POST /tools/w-1/u-demo/stop', true],
   // Fresh-install auto-adoption of the installing administrator.
   ['POST /system/adopt', true],
+  // Hook Primitives v1.2: hook events, session asks, and personal user-tool start/stop.
+  ['POST /me/hook-events', true],
+  ['POST /me/session-asks', true],
+  ['DELETE /me/session-asks/a-1', true],
+  ['POST /tools/me/u-demo', true],
+  ['DELETE /tools/me/u-demo', true],
 ];
 
 test('the static list of the writes the holder makes, against every write route server.mjs serves', () => {

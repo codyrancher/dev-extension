@@ -1,1 +1,1 @@
-0.3.962	19c4e946b44b0aed	Fixed fresh Rancher installs and clean removal, added user-turn chat hooks and per-kind Hooks sections, and refined the mobile Hooks toggle and keyboard sizing.
+0.3.963	19c4e946b44b0aed	Added standing personal tool hooks, custom hook events and session sign-in prompts, custom My Work widget hooks, and fixed agent workspace creation and mobile nav polish.

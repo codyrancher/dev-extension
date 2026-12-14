@@ -128,6 +128,12 @@ export default {
       default: true,
     },
 
+    /** Hide the header's close/back button while still allowing Escape and programmatic close. */
+    hideClose: {
+      type:    Boolean,
+      default: false,
+    },
+
     // ── A sheet's header on a phone (Next up's decision sources, 2026-11-27) ──
     /**
      * At 760px and below, draw the header as a sheet's: ‹ back at the left (it closes, as the system
@@ -652,7 +658,7 @@ export default {
             </template>
           </SMenu>
           <RcButton
-            v-if="closable"
+            v-if="closable && !hideClose"
             variant="secondary"
             type="button"
             class="dev-modal__close"

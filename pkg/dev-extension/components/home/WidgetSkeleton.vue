@@ -39,6 +39,19 @@ export default {
       width="70%"
     />
   </Stack>
+  <Stack
+    v-else-if="widget && widget.type === 'hook-widget'"
+    gap="2"
+    aria-busy="true"
+    data-testid="home-hook-widget-loading"
+  >
+    <UiSkeleton width="45%" />
+    <UiSkeleton width="85%" />
+    <UiSkeleton
+      size="meta"
+      width="65%"
+    />
+  </Stack>
   <WorkList
     v-else
     :rows="[]"

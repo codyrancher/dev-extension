@@ -25,6 +25,7 @@ import GlobalConversations from '../components/GlobalConversations.vue';
 import { readKept, writeKept } from '../page-memory.mjs';
 import VpnLogin from '../components/VpnLogin.vue';
 import GithubSignin from '../components/GithubSignin.vue';
+import SessionSigninModal from '../components/SessionSigninModal.vue';
 import { GITHUB_SIGNIN_PATH, notifyGithubSigninDone } from '../github-signin';
 import CreateWorkspaceModal from '../components/CreateWorkspaceModal.vue';
 import ConnectSheet from '../components/connect/ConnectSheet.vue';
@@ -92,7 +93,7 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, AccessGate, LiveMenu, HookFailureBar, WhatsNewSheet, LiveTourRow, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, SessionSigninModal, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, AccessGate, LiveMenu, HookFailureBar, WhatsNewSheet, LiveTourRow, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
   },
 
   data() {
@@ -103,6 +104,8 @@ export default {
       drawerSheet:    false,
       /** What's new (components/tour/WhatsNewSheet.vue): the tours of this version and, for an admin, of Live. */
       toursOpen: false,
+      /** Status/error note emitted by the inlined LiveTourRow, shown beneath the Live switch. */
+      liveTourNote:  null,
       /** The Rancher's tours (GET /tours) and the ones this browser has played: What's new pulses for one not played yet. */
       tours:          [],
       playedTours,
@@ -342,6 +345,11 @@ export default {
       });
     },
 
+    /** Whether the Live tour entry is enabled in the Workbench menu (inlined on the Live switch row). */
+    liveTourInMenu() {
+      return this.workbenchMenuEntries.some((entry) => entry.kind === 'tour');
+    },
+
     /** The first footer-section menu entry id, so the Divider sits in the exact stock spot. */
     firstFooterMenuId() {
       const first = this.workbenchMenuEntries.find((entry) => entry.section === 'footer');
@@ -414,6 +422,24 @@ export default {
           const fp = this.liveDiff.differs ? this.liveDiff.fp : '';
 
           if (this.menu && fp && fp !== this.switcherSeen) {
+            this.switcherSeen = fp;
+            writeKept(this.switcherSeenKey, fp);
+          }
+        }, SWITCHER_SEEN_MS);
+      }
+    },
+
+    /** On mobile, Live lives in the nav drawer: open 800ms clears the nav-menu pulse just as the desktop menu does. */
+    drawer(open) {
+      if (open) {
+        this.readLab();
+      }
+      clearTimeout(this.switcherSeenTimer);
+      if (open && !this.liveTab) {
+        this.switcherSeenTimer = setTimeout(() => {
+          const fp = this.liveDiff.differs ? this.liveDiff.fp : '';
+
+          if (this.drawer && fp && fp !== this.switcherSeen) {
             this.switcherSeen = fp;
             writeKept(this.switcherSeenKey, fp);
           }
@@ -843,7 +869,8 @@ export default {
       <UiIconButton
         :icon="drawer ? 'icon-close' : 'icon-menu'"
         size="bar"
-        aria-label="Workbench's pages"
+        :pulse="brandPulse && !drawer"
+        :aria-label="brandPulse ? switcherLabel : 'Workbench\'s pages'"
         :aria-expanded="drawer ? 'true' : 'false'"
         data-testid="dev-drawer-toggle"
         @click="drawer = !drawer; if (drawer) conversations = false"
@@ -879,7 +906,7 @@ export default {
             :live-note="liveNote"
             :open="!narrow && menu"
             :show-chevron="!narrow"
-            :pulse="brandPulse"
+            :pulse="!narrow && brandPulse"
             :aria-label="switcherLabel"
             data-testid="dev-menu-toggle"
             :compact-narrow="Boolean(duty.on && labShown && hooksPill)"
@@ -940,12 +967,6 @@ export default {
                     </template>
                     {{ entry.label }}
                   </UiMenuItem>
-                  <!-- In an admin's Live tab only: the tour of what this Live build has that the installed version does not (live-tour.mjs, F43). -->
-                  <LiveTourRow
-                    v-else-if="entry.kind === 'tour'"
-                    :live-diff="liveDiff"
-                    @close="menu = false"
-                  />
                   <!--
                     Interrupt duty: the person's Dev-wide state, set here and nowhere else (home/interrupt-duty.ts). Only
                     while the SUSE lab connections are shown, since all it does is bring SUSE's Jira bugs into Next up.
@@ -981,8 +1002,21 @@ export default {
                   <LiveMenu
                     v-else-if="entry.kind === 'live'"
                     :live-diff="liveDiff"
+                    :tour-note="liveTourNote"
                     @close="menu = false"
-                  />
+                  >
+                    <template
+                      v-if="liveTourInMenu"
+                      #tour
+                    >
+                      <LiveTourRow
+                        inline
+                        :live-diff="liveDiff"
+                        @note="liveTourNote = $event"
+                        @close="menu = false"
+                      />
+                    </template>
+                  </LiveMenu>
                   <UiMenuItem
                     v-else-if="entry.kind === 'back-to-rancher'"
                     data-testid="dev-back-to-rancher"
@@ -1126,11 +1160,6 @@ export default {
                   </template>
                   {{ entry.label }}
                 </UiMenuItem>
-                <LiveTourRow
-                  v-else-if="entry.kind === 'tour'"
-                  :live-diff="liveDiff"
-                  @close="drawer = false"
-                />
                 <template v-else-if="entry.kind === 'interrupt-duty'">
                   <UiSwitch
                     ref="dutySwitch"
@@ -1159,8 +1188,21 @@ export default {
                 <LiveMenu
                   v-else-if="entry.kind === 'live'"
                   :live-diff="liveDiff"
+                  :tour-note="liveTourNote"
                   @close="drawer = false"
-                />
+                >
+                  <template
+                    v-if="liveTourInMenu"
+                    #tour
+                  >
+                    <LiveTourRow
+                      inline
+                      :live-diff="liveDiff"
+                      @note="liveTourNote = $event"
+                      @close="drawer = false"
+                    />
+                  </template>
+                </LiveMenu>
                 <UiMenuItem
                   v-else-if="entry.kind === 'back-to-rancher'"
                   data-testid="dev-back-to-rancher"
@@ -1294,6 +1336,11 @@ export default {
         v-if="githubPrompt && !vpnPrompt"
         :status="githubSignin"
         @close="closeSignin"
+      />
+      <SessionSigninModal
+        v-if="inbox.sessionAskModal"
+        :ask="inbox.sessionAskModal"
+        @close="inbox.sessionAskModal = null"
       />
       <!-- The one ask (connect.ts): one credential, over the page the person is on, when something needs it. -->
       <ConnectSheet

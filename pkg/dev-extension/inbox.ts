@@ -25,6 +25,7 @@ import { openSetupPrompt } from './setup-prompt';
 import { ask as askConnect, readConnectionMeta } from './connect';
 import { promptForSecret } from './secret-prompt';
 import { onPrefs, readPrefs, patchPrefs, PrefsOp } from './prefs';
+import { devApi } from './http';
 import { watch as watchApi } from './events';
 import { readKept, writeKept } from './page-memory.mjs';
 import { subscribeNow } from './now';
@@ -58,17 +59,19 @@ export const inboxState = reactive<{
   focusId: string;
   /** A prompt an item's button asked DevShell to open: 'vpn' or 'github-signin'. */
   forced: string;
+  /** Generic browser sign-in modal requested by a `session-ask` notification (`design.md` §2.2). */
+  sessionAskModal: { id: string; label: string; url: string } | null;
   view: Json;
 }>({
-  ready: false, open: false, focusId: '', forced: '', view: viewOf([], {}),
+  ready: false, open: false, focusId: '', forced: '', sessionAskModal: null, view: viewOf([], {}),
 });
 
 const src = reactive<{
-  setup: Json; credential: Json; live: Json; asks: Json[]; vpnStatus: Json; signinStatus: Json; pin: string; connections: Json;
+  setup: Json; credential: Json; live: Json; asks: Json[]; sessionAsks: Json[]; vpnStatus: Json; signinStatus: Json; pin: string; connections: Json;
   owner: string; local: Record<string, Mark>; prefs: Record<string, Mark> | null; asked: Record<string, { at: string; reason: string }>; now: number;
   releaseNews: Json[];
 }>({
-  setup: null, credential: null, live: null, asks: [], vpnStatus: null, signinStatus: null, pin: '', connections: null, owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [],
+  setup: null, credential: null, live: null, asks: [], sessionAsks: [], vpnStatus: null, signinStatus: null, pin: '', connections: null, owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [],
 });
 
 const listeners = new Set<(view: Json) => void>();
@@ -159,6 +162,7 @@ function recompute(): void {
     credential:    src.credential,
     connections:   src.connections,
     asks:          src.asks.filter((a: Json) => (src.setup?.steps || []).find((s: Json) => s.id === a.service)?.state !== 'done'),
+    sessionAsks:   src.sessionAsks,
     vpn:           vpnAsk && src.vpnStatus?.phase !== 'connected' ? vpnAsk : null,
     signin:        signinAsk && !src.signinStatus?.signedIn ? signinAsk : null,
     pin:           src.pin,
@@ -339,6 +343,18 @@ function follow(): void {
   };
 
   vueWatch(() => installState.devApiReachable && installState.admin === true, whenUp, { immediate: true });
+  // Generic per-person session-expired asks apply to any authenticated user (not admin-only).
+  let watchingSessionAsks = false;
+
+  vueWatch(() => installState.devApiReachable, (reachable) => {
+    if (!reachable || watchingSessionAsks) {
+      return;
+    }
+    watchingSessionAsks = true;
+    watchApi('/me/session-asks', (value: Json) => {
+      src.sessionAsks = Array.isArray(value?.asks) ? value.asks : [];
+    }, { every: 30_000 });
+  }, { immediate: true });
   const readCredential = () => {
     readAgentCredential().then((c) => {
       src.credential = c;
@@ -472,6 +488,15 @@ export function closeInbox(): Promise<void> {
 export function dismissInboxItem(item: Json): void {
   if (item?.dismissible) {
     mark(item, 'dismissed');
+    const id = String(item?.id || '');
+
+    if (id.startsWith('session-ask-')) {
+      const askId = String(item?.action?.askId || id.slice('session-ask-'.length)).trim();
+
+      if (askId) {
+        devApi(`/me/session-asks/${ encodeURIComponent(askId) }`, { method: 'DELETE' }).catch(() => undefined);
+      }
+    }
   }
 }
 
@@ -590,6 +615,29 @@ export async function runInboxAction(item: Json): Promise<boolean> {
     await router()?.push({ name: action.route, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } }).catch(() => undefined);
 
     return false;
+  case 'session-ask': {
+    await closeInbox();
+    const targetUrl = String(action.url || '').trim();
+
+    if (action.mode === 'route') {
+      if (targetUrl.startsWith('/dashboard/') || targetUrl.startsWith(`/${ DEV_PRODUCT }/`)) {
+        await router()?.push(targetUrl).catch(() => undefined);
+      } else {
+        const clean = targetUrl.replace(/^\/+/, '');
+
+        await router()?.push(`/${ DEV_PRODUCT }/c/${ BLANK_CLUSTER }/${ clean }`).catch(() => undefined);
+      }
+
+      return false;
+    }
+    inboxState.sessionAskModal = {
+      id:    String(action.askId || item?.id || ''),
+      label: String(action.askLabel || item?.askLabel || ''),
+      url:   targetUrl,
+    };
+
+    return false;
+  }
   default:
     return false;
   }

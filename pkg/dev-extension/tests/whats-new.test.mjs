@@ -71,6 +71,6 @@ test('the Workbench menu button pulses while What\'s new has a tour not played h
 
   assert.match(shell, /brandPulse\(\) \{\n\s+return this\.pulse \|\| this\.whatsNewPulse;/, 'What\'s new is beside Live\'s rule, not in it');
   assert.match(shell, /return workbenchMenuLabel\(\{ liveTab: this\.liveTab, liveWhy: this\.pulse \? this\.liveDiff\.why : '', whatsNew: this\.whatsNewPulse \}\);/);
-  assert.match(shell, /:pulse="brandPulse"\n\s+:aria-label="switcherLabel"\n\s+data-testid="dev-menu-toggle"/);
+  assert.match(shell, /:pulse="!narrow && brandPulse"\n\s+:aria-label="switcherLabel"\n\s+data-testid="dev-menu-toggle"/);
   assert.match(read('ui/base/UiBrandButton.vue'), /'ui-brand-button--pulse': pulse,/, 'a live tab\'s button breathes when asked to');
 });

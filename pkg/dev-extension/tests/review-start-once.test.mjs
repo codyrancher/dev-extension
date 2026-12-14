@@ -52,12 +52,14 @@ test('dev-api: the person\'s review comes from their reviews when latestReviews 
   assert.ok(MY_WORK_SHOW_VERSION >= 3 && myWorkShowStale({ show: { v: 2 } }), 'shows built before are read again');
 });
 
-test('re-requested after the person\'s approval, with a push: the new commits, not a start', () => {
+test('re-requested after the person\'s approval, with a push: starts review-again and creates a workspace if none exists', () => {
   assert.deepEqual(cards([{ ...PR, reviewedAt: APPROVED_AT, myReviewState: 'APPROVED' }]), [['review-response', 'See the new commits']]);
   const [card] = reviewingItems([{ ...PR, reviewedAt: APPROVED_AT, myReviewState: 'APPROVED' }]);
+  const { primary } = nextUpRowActions(card);
 
   assert.equal(card.needs, 'Asked again: new commits since your review', 'clear it is a re-look');
-  assert.equal(nextUpRowActions(card).primary.rule, 'pr', 'the PR view, never an agent review');
+  assert.equal(primary.rule, 'start', 'creates a workspace and starts the new-commits review when no workspace exists');
+  assert.equal(primary.id, 'review-again', 'runs review-again, not a fresh review');
 });
 
 test('approved by the person with nothing new: no start; asked again with nothing pushed: a light Look again', () => {

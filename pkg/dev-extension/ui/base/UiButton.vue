@@ -191,6 +191,19 @@ export default {
       inset:    calc((var(--dev-control-sm, 28px) - 44px) / 2 - 1px) min(-1px, calc((100% - 44px) / 2 - 1px));
     }
   }
+
+  .dev-root .ui-button.ui-button--reach.ui-button--xs,
+  .dev-modal .ui-button.ui-button--reach.ui-button--xs {
+    min-height: var(--dev-control-row, 24px) !important;
+    height:     var(--dev-control-row, 24px) !important;
+    position:   relative;
+
+    &::after {
+      content:  '';
+      position: absolute;
+      inset:    calc((var(--dev-control-row, 24px) - 44px) / 2 - 1px) min(-1px, calc((100% - 44px) / 2 - 1px));
+    }
+  }
 }
 
 // ── workspace design ── one height per size, from the tokens. RcButton sizes itself with

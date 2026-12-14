@@ -1,7 +1,7 @@
 // Copy and agent prompts for Live Hooks `(i)` prompt-help popovers.
 // Pure module (zero DOM/Node deps) so every hook placement shares one source of truth and unit tests can import it directly.
 
-export const HOOK_PROMPT_KINDS = Object.freeze(['hook', 'nav', 'page', 'chat', 'tool', 'module']);
+export const HOOK_PROMPT_KINDS = Object.freeze(['hook', 'nav', 'page', 'widget', 'chat', 'tool', 'module']);
 
 /**
  * Clickable example prompts shown on `/hooks` (`HooksPage.vue`).
@@ -27,6 +27,16 @@ export const HOOK_EXAMPLE_PROMPTS = Object.freeze([
     summary: 'Replace My Work or add a new page at an address you choose, with an entry in your bar.',
     prompt:  'Create a page hook at /standup showing my open pull requests and recent workspaces, and add it to my bar.',
     tag:     'hooks-page',
+  }),
+  Object.freeze({
+    id:      'widget',
+    kind:    'widget',
+    icon:    'icon-dashboard',
+    hue:     'cyan',
+    title:   'A My Work widget',
+    summary: 'Add a custom card to My Work with live counts and collapse support.',
+    prompt:  'Create a My Work widget hook called status-feed that lists recent hook events with a live count badge, and add it to my My Work layout.',
+    tag:     'hooks-widget',
   }),
   Object.freeze({
     id:      'nav',
@@ -93,6 +103,13 @@ const CREATE_SPECS = Object.freeze({
     prompt: 'Create a page hook at /standup showing my open pull requests and recent workspaces',
     tag:    'new-hook-page',
   }),
+  widget: Object.freeze({
+    what:   'My Work widget hook',
+    label:  'Ask an agent to create a widget hook',
+    intro:  'To create a new My Work widget you can try',
+    prompt: 'Create a My Work widget hook called status-feed that lists recent hook events with a live count badge, and add it to my My Work layout',
+    tag:    'new-hook-widget',
+  }),
   chat: Object.freeze({
     what:   'chat block hook',
     label:  'Ask an agent to create a chat block',
@@ -128,6 +145,12 @@ const EDIT_SPECS = Object.freeze({
     label:  'Ask an agent to edit this page hook',
     intro:  'To edit this page hook you can try',
     action: 'to add a filter bar and refresh button',
+  }),
+  widget: Object.freeze({
+    what:   'My Work widget hook',
+    label:  'Ask an agent to edit this widget hook',
+    intro:  'To edit this widget hook you can try',
+    action: 'to update its items, filters, or badge count',
   }),
   chat: Object.freeze({
     what:   'chat block hook',

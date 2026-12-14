@@ -501,6 +501,7 @@ export default {
     size="large"
     :padded="true"
     below-header
+    hide-close
     title="Conversations"
     @close="back"
   >

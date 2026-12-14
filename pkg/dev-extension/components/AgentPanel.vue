@@ -1449,8 +1449,8 @@ export default {
         />
       </template>
       <template #tab-row-extras>
-        <!-- New conversation and the Terminal/Chat switch are the agent's own: absent for anyone else (design B3). -->
-        <Box v-if="agentOwn">
+        <!-- New conversation and the Terminal/Chat switch are the agent's own: absent for anyone else (design B3) and on mobile where global conversations live in their own overlay. -->
+        <Box v-if="agentOwn && !narrow">
           <SplitButton
             label="New conversation"
             :value="defaultCli"
@@ -1678,52 +1678,54 @@ export default {
           </Box>
         </Box>
       </Tab>
-      <Tab
-        v-for="(session, i) in orderedSessions"
-        :key="session.id"
-        :name="session.id"
-        :label="session.title || 'Conversation'"
-        :weight="orderedSessions.length - i"
-      >
-        <!--
-          What went wrong, at the top of the conversation and closable: it was a red sentence wrapping
-          over two lines in the tab bar, which holds tabs only (design consult, section 6, D4).
-        -->
-        <Box
-          v-if="(error || tokenEnded) && session.id === active"
-          gutter
-          pad="1"
-          compact
+      <template v-if="!narrow">
+        <Tab
+          v-for="(session, i) in orderedSessions"
+          :key="session.id"
+          :name="session.id"
+          :label="session.title || 'Conversation'"
+          :weight="orderedSessions.length - i"
         >
-          <!-- The drawer's token is gone (sign-off F): said once, at the top of what the person is looking at. -->
-          <UiNoticeRow
-            v-if="tokenEnded"
-            as="div"
-            tone="muted"
-            message="Reopen this panel to continue."
-            data-testid="agent-panel-token-ended"
+          <!--
+            What went wrong, at the top of the conversation and closable: it was a red sentence wrapping
+            over two lines in the tab bar, which holds tabs only (design consult, section 6, D4).
+          -->
+          <Box
+            v-if="(error || tokenEnded) && session.id === active"
+            gutter
+            pad="1"
+            compact
+          >
+            <!-- The drawer's token is gone (sign-off F): said once, at the top of what the person is looking at. -->
+            <UiNoticeRow
+              v-if="tokenEnded"
+              as="div"
+              tone="muted"
+              message="Reopen this panel to continue."
+              data-testid="agent-panel-token-ended"
+            />
+            <UiBanner
+              v-if="error"
+              color="error"
+              :label="error"
+              closable
+              data-testid="agent-panel-error"
+              @close="error = ''"
+            />
+          </Box>
+          <AgentStateBody
+            v-if="agentBody"
+            :body="agentBody"
+            :busy="!!agentNow.pressing"
+            @pick="agentPick"
           />
-          <UiBanner
-            v-if="error"
-            color="error"
-            :label="error"
-            closable
-            data-testid="agent-panel-error"
-            @close="error = ''"
+          <PodTerminal
+            v-else-if="seen.includes(session.id) && !narrow"
+            :session="session.id"
+            :mode="session.cli || ''"
           />
-        </Box>
-        <AgentStateBody
-          v-if="agentBody"
-          :body="agentBody"
-          :busy="!!agentNow.pressing"
-          @pick="agentPick"
-        />
-        <PodTerminal
-          v-else-if="seen.includes(session.id) && !narrow"
-          :session="session.id"
-          :mode="session.cli || ''"
-        />
-      </Tab>
+        </Tab>
+      </template>
     </ConversationTabbed>
     <!-- A phone: the conversation in the conversation dialog every conversation opens in, over the drawer. -->
     <ConversationModal
