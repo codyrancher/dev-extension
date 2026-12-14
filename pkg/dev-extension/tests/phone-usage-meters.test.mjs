@@ -29,5 +29,5 @@ test('the drawer fills the screen and pushes the meters to its foot', () => {
   assert.match(sidebar, /:fill="mode === 'drawer'"/);
   assert.match(sidebar, /:compact="narrow && mode !== 'drawer'"/, 'compact is flex 0 0 auto, which would undo the fill');
   assert.match(sidebar, /:scroll="mode === 'drawer' \? 'y' : 'none'"/, 'a short screen scrolls rather than overlapping');
-  assert.match(sidebar, /<Spacer \/>\s+<Divider \/>\s+<Box\s+gutter\s+pad="2"\s+:shrink="false"\s+>\s+<UsageMeters layout="stack" \/>/);
+  assert.match(sidebar, /<Spacer \/>\s+(?:<slot name="drawer-extra" \/>\s+)?<Divider \/>\s+<Box\s+gutter\s+pad="2"\s+:shrink="false"\s+>\s+<UsageMeters layout="stack" \/>/);
 });
