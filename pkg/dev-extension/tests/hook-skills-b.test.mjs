@@ -107,7 +107,12 @@ test('Agent-first HooksPage: browser hook editor removed, example prompts open g
 
   assert.doesNotMatch(hooksPage, /<style\b/i);
   assert.match(hooksPage, /promptAgentWith\(/);
-  assert.match(hooksPage, /data-testid="dev-hooks-example-prompts"/);
+  assert.doesNotMatch(hooksPage, /data-testid="dev-hooks-example-prompts"/);
+  assert.match(hooksPage, /data-testid="dev-hooks-section-nav"/);
+  assert.match(hooksPage, /data-testid="dev-hooks-section-pages"/);
+  assert.match(hooksPage, /data-testid="dev-hooks-section-chat"/);
+  assert.match(hooksPage, /data-testid="dev-hooks-section-tools"/);
+  assert.match(hooksPage, /data-testid="dev-hooks-section-modules"/);
   assert.match(hooksPage, /Edit with an agent/);
   assert.match(hooksPage, /hookAgentMetaParts\(hook\)/);
 

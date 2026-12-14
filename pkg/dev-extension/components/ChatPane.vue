@@ -163,7 +163,7 @@ export default {
     const hookConversation = conversation.hookContext(openHookModal);
 
     function turnSegments(m) {
-      if (!m || m.role !== 'assistant' || !hasActiveChatHooks() || !hasWorkbenchFence(m.text)) {
+      if (!m || (m.role !== 'assistant' && m.role !== 'user') || !hasActiveChatHooks() || !hasWorkbenchFence(m.text)) {
         return null;
       }
 
@@ -1856,7 +1856,7 @@ export default {
                     @view="viewSubagent"
                   />
                   <Stack
-                    v-if="m.role === 'assistant' && turnSegments(m)"
+                    v-if="(m.role === 'assistant' || m.role === 'user') && turnSegments(m)"
                     gap="2"
                     data-copy-body=""
                   >
@@ -1913,7 +1913,7 @@ export default {
                     </UiCode>
                   </UiDisclosure>
                   <UiRichText
-                    v-else-if="m.role === 'user'"
+                    v-else-if="m.role === 'user' && !turnSegments(m)"
                     :html="m.html"
                     :size="richSize"
                     transcript

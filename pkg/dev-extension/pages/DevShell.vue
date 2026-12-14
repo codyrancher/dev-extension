@@ -83,7 +83,7 @@ import {
 import { resolveWorkbenchMenu } from '../hooks/nav-surface.mjs';
 import { resolvePageOverride } from '../hooks/page-lookup.mjs';
 import {
-  hooksState, startHooksLoader, resolveActivePageHook, markHookFailuresSeen,
+  hooksState, startHooksLoader, resolveActivePageHook, markHookFailuresSeen, toggleHooksInTab,
 } from '../hooks/loader';
 import { hooksBarPillView } from '../hooks/ui-state.mjs';
 
@@ -355,6 +355,28 @@ export default {
     /** Bar UiBarPill model for Live Hooks (reviews/phase2-plan-design.md §3.1). */
     hooksPill() {
       return hooksBarPillView(this.hooksState, this.activePageHook.hook ? this.activePageHook : null);
+    },
+
+    /** Show the mobile drawer Hooks toggle whenever the person has hooks or hooks are off in this tab. */
+    showDrawerHooksSwitch() {
+      return (Array.isArray(this.hooksState.hooks) && this.hooksState.hooks.length > 0)
+        || this.hooksState.tabState === 'off'
+        || Boolean(this.hooksPill && this.hooksPill.tone !== 'error');
+    },
+
+    /** Effective on/off state of the mobile drawer Hooks toggle. */
+    drawerHooksOn() {
+      return this.hooksState.tabState === 'on'
+        && this.hooksState.clusterEnabled !== false
+        && !this.hooksState.adminOffBy
+        && !this.hooksState.cannotRun;
+    },
+
+    /** Disabled when hooks are turned off cluster-wide, by an admin, or blocked by CSP. */
+    drawerHooksDisabled() {
+      return this.hooksState.clusterEnabled === false
+        || Boolean(this.hooksState.adminOffBy)
+        || Boolean(this.hooksState.cannotRun);
     },
 
     /** Active page-hook override for the current route, or null for the stock `<RouterView>`. */
@@ -756,6 +778,11 @@ export default {
       this.conversations = true;
     },
 
+    /** Toggle hooks on/off in this tab from the mobile nav drawer switch. */
+    toggleDrawerHooks(on) {
+      void toggleHooksInTab(Boolean(on)).catch(() => undefined);
+    },
+
     /** Escape shuts the phone's drawer. The wordmark menu is a DevPopover, which shuts itself. */
     onKey(event) {
       if (event.key === 'Escape') {
@@ -1036,27 +1063,38 @@ export default {
           >
             <Stack gap="1">
               <Divider />
-              <UiMenuItem
-                v-if="hooksPill"
-                :icon-tone="hooksPill.tone === 'error' ? 'error' : 'muted'"
-                :pulse="hooksPill.pulse"
-                data-testid="dev-drawer-hooks-status"
-                @click="drawer = false; openHooksMenu()"
-              >
-                <template #icon>
-                  <UiIcon
-                    :name="hooksPill.icon || 'icon-code'"
-                    size="sm"
-                    :tone="hooksPill.tone === 'error' ? 'error' : hooksPill.tone === 'attention' ? 'attention' : 'muted'"
-                  />
-                </template>
-                {{ hooksPill.label }}
-              </UiMenuItem>
               <template
                 v-for="entry in workbenchMenuEntries"
                 :key="`drawer-${ entry.id }`"
               >
-                <Divider v-if="entry.id === firstFooterMenuId" />
+                <template v-if="entry.id === firstFooterMenuId">
+                  <UiMenuItem
+                    v-if="hooksPill && hooksPill.tone === 'error'"
+                    icon-tone="error"
+                    :pulse="hooksPill.pulse"
+                    data-testid="dev-drawer-hooks-status"
+                    @click="drawer = false; openHooksMenu()"
+                  >
+                    <template #icon>
+                      <UiIcon
+                        :name="hooksPill.icon || 'icon-code'"
+                        size="sm"
+                        tone="error"
+                      />
+                    </template>
+                    {{ hooksPill.label }}
+                  </UiMenuItem>
+                  <UiSwitch
+                    v-else-if="showDrawerHooksSwitch"
+                    label="Hooks"
+                    :model-value="drawerHooksOn"
+                    :busy="hooksState.switching"
+                    :disabled="drawerHooksDisabled"
+                    data-testid="dev-drawer-hooks-switch"
+                    @update:model-value="toggleDrawerHooks"
+                  />
+                  <Divider />
+                </template>
                 <UiMenuItem
                   v-if="entry.kind === 'whats-new'"
                   data-testid="dev-menu-tours"

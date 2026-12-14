@@ -186,9 +186,12 @@ export default {
   },
 
   created() {
-    // Push the list's history entry before any immediately-mounted ConversationModal child pushes its own,
-    // so backing out of a resumed chat lands on the list rather than popping both entries at once.
-    this.push();
+    // Only push the list's history entry when opening on the list; when resuming straight into a
+    // chat, ConversationModal pushes its own entry so closing via the header toggle or nav drawer
+    // never leaves an orphaned devConversations entry behind in window.history.
+    if (!this.chat) {
+      this.push();
+    }
   },
 
   mounted() {
@@ -204,6 +207,10 @@ export default {
   beforeUnmount() {
     window.removeEventListener('popstate', this.onPop);
     clearInterval(this.timer);
+    if (this.entries >= 1 && historyEntryIs(history.state, HISTORY_KEY, this.entryMark)) {
+      this.entries = 0;
+      history.back();
+    }
   },
 
   methods: {
@@ -257,10 +264,13 @@ export default {
       this.$emit('close');
     },
 
-    /** The conversation's dialog went (back, ‹, Escape, or another conversation took its place): back to the list. */
+    /** The conversation's dialog went (back, list icon, Escape, or another conversation took its place): back to the list. */
     closeChat() {
       this.chat = '';
       writeKept('conversations-chat', '', 'session');
+      if (!this.entries) {
+        this.push();
+      }
     },
 
     // -----------------------------------------------------------------------

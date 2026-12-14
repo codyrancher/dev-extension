@@ -7,12 +7,13 @@
 // `?drawer-preview=agent-<state>` and `?rail-preview=restart-waiting[-many]` draw agent-start.mjs's previews: nothing is
 // read, and a press does nothing.
 import { reactive } from 'vue';
-import { DEV_API, devFetch } from './api';
+import { activeBase, DEV_API, devFetch } from './api';
 import { agentStartPreview, agentStartView, AGENT_START_LATE_MS } from './agent-start.mjs';
 
 /** GET /me/agent (A, P3.4). */
 export interface AgentAnswer {
   pod: string;
+  podName?: string;
   adopted: boolean;
   state: 'stopped' | 'starting' | 'restarting' | 'running' | 'failed' | 'no-room';
   reason: string;
@@ -125,6 +126,50 @@ export async function readAgentPod(): Promise<string | null> {
   const agent = await readAgent(agentNow.agent?.state !== 'running');
 
   return agentPodName(agent);
+}
+
+let resolvedPodCache: { key: string; name: string } | null = null;
+
+/**
+ * Resolve the actual Kubernetes Pod name (e.g. `agent-57f95dfc68-7v72f`) for exec-based file
+ * reads (`thumbFor` / `PodFileViewer`), since `GET /me/agent`'s `pod` field holds the deployment
+ * identifier (`dev-agents/agent`). Prefers `agent.podName` from dev-api and falls back to listing
+ * the running pod in that namespace.
+ */
+export async function resolveAgentPodName(): Promise<string | null> {
+  const agent = await readAgent(agentNow.agent?.state !== 'running');
+
+  if (!agent || agent.state !== 'running') {
+    return null;
+  }
+  if (agent.podName) {
+    return agent.podName;
+  }
+  const parts = String(agent.pod || '').split('/');
+  const ns = parts.length > 1 ? parts[0] : 'dev-agents';
+  const label = parts[parts.length - 1] || 'agent';
+  const key = `${ ns }/${ label }`;
+
+  if (resolvedPodCache && resolvedPodCache.key === key && resolvedPodCache.name) {
+    return resolvedPodCache.name;
+  }
+  try {
+    const list = await devFetch(`${ activeBase() }/v1/pods/${ encodeURIComponent(ns) }`, { timeoutMs: 8000 });
+    const items = Array.isArray(list?.data) ? list.data : Array.isArray(list?.items) ? list.items : [];
+    const matched = items.filter((p: any) => p?.metadata?.labels?.app === label && !p?.metadata?.deletionTimestamp);
+    const hit = matched.find((p: any) => p?.status?.phase === 'Running') || matched[0];
+    const name = String(hit?.metadata?.name || '');
+
+    if (name) {
+      resolvedPodCache = { key, name };
+
+      return name;
+    }
+  } catch {
+    // Non-admin or transient error.
+  }
+
+  return null;
 }
 
 /**

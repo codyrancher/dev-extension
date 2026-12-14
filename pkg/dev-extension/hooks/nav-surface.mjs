@@ -17,9 +17,9 @@ export const STOCK_BAR_IDS = Object.freeze([
 export const STOCK_MENU_IDS = Object.freeze([
   'home',
   'whats-new',
-  'tour',
   'interrupt-duty',
   'live',
+  'tour',
   'back-to-rancher',
 ]);
 
@@ -175,15 +175,6 @@ export function buildStockMenuEntries(ctx = {}) {
       visible: whatsNewShown,
     },
     {
-      id:      'tour',
-      label:   'Live tour',
-      kind:    'tour',
-      section: 'main',
-      kept:    false,
-      present: true,
-      visible: admin,
-    },
-    {
       id:      'interrupt-duty',
       label:   'Interrupt duty',
       kind:    'interrupt-duty',
@@ -198,6 +189,15 @@ export function buildStockMenuEntries(ctx = {}) {
       kind:    'live',
       section: 'main',
       kept:    true,
+      present: true,
+      visible: admin,
+    },
+    {
+      id:      'tour',
+      label:   'Live tour',
+      kind:    'tour',
+      section: 'main',
+      kept:    false,
       present: true,
       visible: admin,
     },

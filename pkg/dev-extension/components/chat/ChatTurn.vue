@@ -127,7 +127,7 @@ const copyable = computed(() => (props.turn.role === 'user' || props.turn.role =
 
 /** Fast-path to `<UiRichText>` when no chat hooks are active or no `workbench:` fence appears. */
 const hookSegments = computed(() => {
-  if (props.turn.role !== 'assistant' || !hasActiveChatHooks() || !hasWorkbenchFence(props.turn.text)) {
+  if ((props.turn.role !== 'assistant' && props.turn.role !== 'user') || !hasActiveChatHooks() || !hasWorkbenchFence(props.turn.text)) {
     return null;
   }
 

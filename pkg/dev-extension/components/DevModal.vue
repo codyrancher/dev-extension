@@ -232,6 +232,8 @@ export default {
       entered: false,
       /** `fill`: the visible viewport's insets from the window's top and bottom, in px (followViewport). */
       viewport: null,
+      vpRaf:    0,
+      vpTimers: [],
       /** Opened over another dialog on a phone, whose sheet already covers the screen: in place at once (`instant`). */
       overSheet: false,
     };
@@ -275,7 +277,16 @@ export default {
 
     /** `fill`: where the visible viewport is, which a phone's dialog keeps to (the rule is in the 760px block). */
     viewportStyle() {
-      return this.fill && this.viewport ? { '--dm-vv-top': `${ this.viewport.top }px`, '--dm-vv-bottom': `${ this.viewport.bottom }px` } : null;
+      if (!this.fill || !this.viewport) {
+        return null;
+      }
+      const style = { '--dm-vv-top': `${ this.viewport.top }px`, '--dm-vv-bottom': `${ this.viewport.bottom }px` };
+
+      if (this.viewport.height) {
+        style['--dm-vv-height'] = `${ this.viewport.height }px`;
+      }
+
+      return style;
     },
   },
 
@@ -349,6 +360,9 @@ export default {
       this.onViewport = () => this.followViewport();
       window.visualViewport.addEventListener('resize', this.onViewport);
       window.visualViewport.addEventListener('scroll', this.onViewport);
+      window.addEventListener('resize', this.onViewport);
+      document.addEventListener('focusin', this.onViewport, true);
+      document.addEventListener('focusout', this.onViewport, true);
       this.followViewport();
     }
     this.returnTo = document.activeElement;
@@ -370,9 +384,13 @@ export default {
 
   beforeUnmount() {
     clearTimeout(this.enterTimer);
+    this.clearViewportTimers();
     if (this.onViewport) {
       window.visualViewport?.removeEventListener('resize', this.onViewport);
       window.visualViewport?.removeEventListener('scroll', this.onViewport);
+      window.removeEventListener('resize', this.onViewport);
+      document.removeEventListener('focusin', this.onViewport, true);
+      document.removeEventListener('focusout', this.onViewport, true);
     }
     this.closeLayer?.();
     modalStack.dialogs = Math.max(0, modalStack.dialogs - 1);
@@ -397,11 +415,39 @@ export default {
      * `fill`: how far the visible viewport is from the window's top and bottom (viewport-insets.mjs). A keyboard
      * covers the bottom, and a phone may pan the top away to show the caret.
      */
-    followViewport() {
-      const { top, bottom } = visibleInsets(window.innerHeight, window.visualViewport);
+    clearViewportTimers() {
+      if (this.vpRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(this.vpRaf);
+        this.vpRaf = 0;
+      }
+      for (const id of this.vpTimers) {
+        clearTimeout(id);
+      }
+      this.vpTimers = [];
+    },
 
-      if (this.viewport?.top !== top || this.viewport?.bottom !== bottom) {
-        this.viewport = { top, bottom };
+    followViewport(recheck = true) {
+      const { top, bottom } = visibleInsets(window.innerHeight, window.visualViewport);
+      const vv = window.visualViewport;
+      const unzoomed = vv && Math.abs((Number(vv.scale) || 1) - 1) <= 0.01;
+      const height = bottom > 1 && unzoomed && Number.isFinite(Number(vv.height)) && Number(vv.height) > 0 ? Math.round(Number(vv.height)) : 0;
+
+      if (this.viewport?.top !== top || this.viewport?.bottom !== bottom || this.viewport?.height !== height) {
+        this.viewport = { top, bottom, height };
+      }
+      // Mobile keyboards animate open/closed over ~200-450ms and Android Chrome can omit a final
+      // visualViewport resize after tapping Send; re-measure on rAF and after the animation settles.
+      if (recheck) {
+        this.clearViewportTimers();
+        if (typeof requestAnimationFrame === 'function') {
+          this.vpRaf = requestAnimationFrame(() => {
+            this.vpRaf = 0;
+            this.followViewport(false);
+          });
+        }
+        this.vpTimers = [150, 350, 650].map((ms) => setTimeout(() => {
+          this.followViewport(false);
+        }, ms));
       }
     },
 
@@ -1178,8 +1224,8 @@ export default {
 
     &--below-header.dev-modal--fill {
       top:    max(var(--header-height, 55px), var(--dm-vv-top, 0px));
-      bottom: var(--dm-vv-bottom, 0px);
-      height: auto;
+      bottom: auto;
+      height: calc(var(--dm-vv-height, 100dvh) - max(var(--header-height, 55px), var(--dm-vv-top, 0px)));
     }
   }
 }

@@ -1231,7 +1231,7 @@ async function personAgentAnswer(req) {
   }
 
   return {
-    pod: `${ namespace }/${ PERSON_POD_NAME }`, adopted, ...state, restart, places: agentPlaces(person),
+    pod: `${ namespace }/${ PERSON_POD_NAME }`, podName: up?.metadata?.name || '', adopted, ...state, restart, places: agentPlaces(person),
   };
 }
 

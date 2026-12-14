@@ -37,9 +37,9 @@ test('N-5: STOCK_BAR_IDS, STOCK_MENU_IDS, and KEPT_MENU_IDS match spec.md §5.2 
   assert.deepEqual(STOCK_MENU_IDS, [
     'home',
     'whats-new',
-    'tour',
     'interrupt-duty',
     'live',
+    'tour',
     'back-to-rancher',
   ]);
   assert.deepEqual(KEPT_MENU_IDS, ['live', 'back-to-rancher']);
@@ -96,7 +96,7 @@ test('buildStockMenuEntries emits exact STOCK_MENU_IDS order, keeps "Live dev" u
   // Admin with all optional entries active
   const adminVisible = resolveWorkbenchMenu({ admin: true, whatsNewShown: true, labShown: true, loginName: 'demo-user' });
 
-  assert.deepEqual(adminVisible.map((e) => e.id), ['home', 'whats-new', 'tour', 'interrupt-duty', 'live', 'back-to-rancher']);
+  assert.deepEqual(adminVisible.map((e) => e.id), ['home', 'whats-new', 'interrupt-duty', 'live', 'tour', 'back-to-rancher']);
 
   // Standard user (non-admin, no lab, no whatsNew, with loginName)
   const stdVisible = resolveWorkbenchMenu({ admin: false, whatsNewShown: false, labShown: false, loginName: 'demo-user' });

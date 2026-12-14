@@ -380,9 +380,9 @@ test('LH5.5: HookPromptHelp.vue uses HoverCard + UiIconButton + UiCopyText with 
 test('LH5.5: HookPromptHelp is wired in HooksPage and Tools with exact gating and testids', () => {
   const hooksPage = read('pages/HooksPage.vue');
 
-  assert.match(hooksPage, /<HookPromptHelp[\s\S]*?kind="hook"[\s\S]*?testid="dev-hooks-empty-help"/);
   assert.match(hooksPage, /<HookPromptHelp[\s\S]*?kind="nav"[\s\S]*?testid="dev-hooks-help-nav"/);
   assert.match(hooksPage, /<HookPromptHelp[\s\S]*?kind="page"[\s\S]*?testid="dev-hooks-help-page"/);
+  assert.match(hooksPage, /<HookPromptHelp[\s\S]*?kind="chat"[\s\S]*?testid="dev-hooks-help-chat"/);
   assert.match(hooksPage, /v-if="canAddTools"[\s\S]*?#badges[\s\S]*?<HookPromptHelp[\s\S]*?kind="tool"[\s\S]*?testid="dev-hooks-help-tool"/);
   assert.match(hooksPage, /<HookPromptHelp[\s\S]*?kind="module"[\s\S]*?testid="dev-hooks-help-module"/);
 

@@ -16,7 +16,7 @@ import {
   deleteSingleHook,
 } from '../hooks/loader';
 import { detectStockCollision } from '../hooks/page-lookup.mjs';
-import { HOOK_EXAMPLE_PROMPTS, hookPromptHelp } from '../hooks/prompt-help.mjs';
+import { hookPromptHelp } from '../hooks/prompt-help.mjs';
 import {
   DEFAULT_TOOL_IMAGES,
   checkToolImageAllowed,
@@ -38,8 +38,8 @@ import { allTools } from '../tools';
 import HookPromptHelp from '../components/hooks/HookPromptHelp.vue';
 import HookVersionsModal from '../components/hooks/HookVersionsModal.vue';
 import {
-  Grid, Page, Row, Section, Stack, UiBadge, UiButton, UiCopyText, UiDialog, UiEmptyState,
-  UiFeature, UiList, UiListRow, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
+  Page, Row, Section, Stack, UiBadge, UiButton, UiDialog,
+  UiList, UiListRow, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
 } from '../ui';
 
 const UNSTABLE_TOOLTIP = 'It uses Workbench\'s own modules, which any release can change. If a release breaks it, the original shows and your inbox says so.';
@@ -70,8 +70,8 @@ export default {
   },
 
   components: {
-    Grid, Page, Row, Section, Stack, UiBadge, UiButton, UiCopyText, UiDialog, UiEmptyState,
-    UiFeature, UiList, UiListRow, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
+    Page, Row, Section, Stack, UiBadge, UiButton, UiDialog,
+    UiList, UiListRow, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
     HookPromptHelp, HookVersionsModal,
   },
 
@@ -161,10 +161,6 @@ export default {
 
     canAddTools() {
       return this.toolsAccess.allowed;
-    },
-
-    examplePrompts() {
-      return HOOK_EXAMPLE_PROMPTS.filter((p) => !p.requiresToolsAccess || this.canAddTools);
     },
 
     allowedToolImages() {
@@ -664,58 +660,6 @@ export default {
         </Section>
       </template>
 
-      <Stack
-        v-else-if="allHooks.length === 0"
-        gap="5"
-        data-testid="dev-hooks-empty"
-      >
-        <UiEmptyState
-          icon="icon-code"
-          title="No hooks yet"
-          description="A hook changes your own Workbench, and only yours. Pick an example prompt below to open a conversation with your agent."
-        >
-          <template #actions>
-            <Row
-              gap="2"
-              align="center"
-              justify="center"
-            >
-              <UiButton
-                variant="primary"
-                data-testid="dev-hooks-empty-action"
-                @click="askNewHook('hook')"
-              >
-                Ask an agent
-              </UiButton>
-              <HookPromptHelp
-                kind="hook"
-                mode="create"
-                testid="dev-hooks-empty-help"
-              />
-            </Row>
-          </template>
-        </UiEmptyState>
-
-        <Grid
-          :cols="3"
-          gap="4"
-          data-testid="dev-hooks-empty-tiles"
-        >
-          <UiFeature
-            v-for="example in examplePrompts"
-            :key="example.id"
-            :icon="example.icon"
-            :hue="example.hue"
-            :title="example.title"
-            interactive
-            :data-testid="`dev-hooks-tile-${ example.id }`"
-            @select="runExamplePrompt(example)"
-          >
-            {{ example.summary }}
-          </UiFeature>
-        </Grid>
-      </Stack>
-
       <template v-else>
         <Section
           title="Navigation"
@@ -738,7 +682,15 @@ export default {
             </UiBadge>
           </template>
 
-          <UiList v-if="navHooks.length > 0">
+          <Stack gap="3">
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              Rename, hide, reorder, or add entries in your Workbench bar and menu.
+            </UiText>
+
+            <UiList v-if="navHooks.length > 0">
             <UiListRow
               v-for="hook in navHooks"
               :key="hook.id"
@@ -814,37 +766,37 @@ export default {
             </UiListRow>
           </UiList>
 
-          <UiList v-else>
-            <UiListRow data-testid="dev-hooks-row-nav-default">
-              <template #title>
-                <UiText weight="semibold">
-                  Bar and menu
-                </UiText>
-              </template>
-              <template #meta>
-                <UiText
-                  size="sm"
-                  tone="muted"
-                >
-                  Workbench's original bar and menu
-                </UiText>
-              </template>
-              <template #actions>
-                <UiButton
-                  variant="secondary"
-                  small
-                  data-testid="dev-hooks-start-nav"
-                  @click="askNewHook('nav')"
-                >
-                  Ask an agent
-                </UiButton>
-              </template>
-            </UiListRow>
-          </UiList>
+            <UiList v-else>
+              <UiListRow data-testid="dev-hooks-row-nav-default">
+                <template #title>
+                  <UiText weight="semibold">
+                    Bar and menu
+                  </UiText>
+                </template>
+                <template #meta>
+                  <UiText
+                    size="sm"
+                    tone="muted"
+                  >
+                    Workbench's original bar and menu
+                  </UiText>
+                </template>
+                <template #actions>
+                  <UiButton
+                    variant="secondary"
+                    small
+                    data-testid="dev-hooks-start-nav"
+                    @click="askNewHook('nav')"
+                  >
+                    Ask an agent
+                  </UiButton>
+                </template>
+              </UiListRow>
+            </UiList>
+          </Stack>
         </Section>
 
         <Section
-          v-if="pageHooks.length > 0"
           title="Pages"
           boxed
           data-testid="dev-hooks-section-pages"
@@ -865,7 +817,15 @@ export default {
             </UiBadge>
           </template>
 
-          <UiList>
+          <Stack gap="3">
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              Add a new Workbench page at a path you choose, or replace an existing page like My Work.
+            </UiText>
+
+            <UiList v-if="pageHooks.length > 0">
             <UiListRow
               v-for="hook in pageHooks"
               :key="hook.id"
@@ -952,7 +912,32 @@ export default {
                 </Stack>
               </template>
             </UiListRow>
-          </UiList>
+            </UiList>
+
+            <Row
+              v-else
+              gap="3"
+              align="center"
+              justify="between"
+              wrap
+              data-testid="dev-hooks-pages-empty"
+            >
+              <UiText
+                size="sm"
+                tone="muted"
+              >
+                No custom pages yet.
+              </UiText>
+              <UiButton
+                variant="secondary"
+                small
+                data-testid="dev-hooks-new-page"
+                @click="askNewHook('page')"
+              >
+                Ask an agent
+              </UiButton>
+            </Row>
+          </Stack>
         </Section>
 
         <Section
@@ -992,6 +977,13 @@ export default {
           </template>
 
           <Stack gap="3">
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              Turn structured blocks from your agent into interactive cards, mock comparisons, or forms inside a conversation.
+            </UiText>
+
             <UiList v-if="chatHooks.length > 0">
               <UiListRow
                 v-for="hook in chatHooks"
@@ -1102,7 +1094,7 @@ export default {
                 size="sm"
                 tone="muted"
               >
-                No chat blocks yet. Ask an agent to create one for custom cards, mock reviews, or forms right inside a conversation.
+                No chat blocks yet.
               </UiText>
               <UiButton
                 variant="secondary"
@@ -1117,7 +1109,7 @@ export default {
         </Section>
 
         <Section
-          v-if="toolHooks.length > 0"
+          v-if="canAddTools || toolHooks.length > 0"
           title="Tools"
           boxed
           data-testid="dev-hooks-section-tools"
@@ -1132,7 +1124,15 @@ export default {
               testid="dev-hooks-help-tool"
             />
           </template>
-          <UiList>
+          <Stack gap="3">
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              Register a container image your agents can start on demand for one of your workspaces.
+            </UiText>
+
+            <UiList v-if="toolHooks.length > 0">
             <UiListRow
               v-for="hook in toolHooks"
               :key="hook.id"
@@ -1199,11 +1199,35 @@ export default {
                 </UiStatusLine>
               </template>
             </UiListRow>
-          </UiList>
+            </UiList>
+
+            <Row
+              v-else
+              gap="3"
+              align="center"
+              justify="between"
+              wrap
+              data-testid="dev-hooks-tools-empty"
+            >
+              <UiText
+                size="sm"
+                tone="muted"
+              >
+                No custom tools yet.
+              </UiText>
+              <UiButton
+                variant="secondary"
+                small
+                data-testid="dev-hooks-new-tool"
+                @click="askNewHook('tool')"
+              >
+                Ask an agent
+              </UiButton>
+            </Row>
+          </Stack>
         </Section>
 
         <Section
-          v-if="moduleHooks.length > 0"
           title="Shared code"
           boxed
           data-testid="dev-hooks-section-modules"
@@ -1224,7 +1248,15 @@ export default {
             </UiBadge>
           </template>
 
-          <UiList>
+          <Stack gap="3">
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              Share helper functions and reusable blocks across your other hooks.
+            </UiText>
+
+            <UiList v-if="moduleHooks.length > 0">
             <UiListRow
               v-for="hook in moduleHooks"
               :key="hook.id"
@@ -1298,50 +1330,34 @@ export default {
                 </UiStatusLine>
               </template>
             </UiListRow>
-          </UiList>
-        </Section>
-      </template>
+            </UiList>
 
-      <Section
-        v-if="!hooksState.loadError && !hooksState.loading"
-        title="Example prompts"
-        boxed
-        data-testid="dev-hooks-example-prompts"
-      >
-        <UiList>
-          <UiListRow
-            v-for="example in examplePrompts"
-            :key="example.id"
-            :data-testid="`dev-hooks-prompt-row-${ example.id }`"
-          >
-            <template #title>
-              <UiText weight="semibold">
-                {{ example.title }}
+            <Row
+              v-else
+              gap="3"
+              align="center"
+              justify="between"
+              wrap
+              data-testid="dev-hooks-modules-empty"
+            >
+              <UiText
+                size="sm"
+                tone="muted"
+              >
+                No shared code yet.
               </UiText>
-            </template>
-
-            <template #meta>
-              <UiCopyText
-                :text="example.prompt"
-                mono
-                label="Copy the prompt"
-                :data-testid="`dev-hooks-prompt-copy-${ example.id }`"
-              />
-            </template>
-
-            <template #actions>
               <UiButton
                 variant="secondary"
                 small
-                :data-testid="`dev-hooks-prompt-run-${ example.id }`"
-                @click="runExamplePrompt(example)"
+                data-testid="dev-hooks-new-module"
+                @click="askNewHook('module')"
               >
                 Ask an agent
               </UiButton>
-            </template>
-          </UiListRow>
-        </UiList>
-      </Section>
+            </Row>
+          </Stack>
+        </Section>
+      </template>
     </Stack>
 
     <HookVersionsModal

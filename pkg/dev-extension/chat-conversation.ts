@@ -101,8 +101,9 @@ import {
 import {
   podExecOnce, statPodPath, readPodFileBase64, listPodDir, imagePathFor, kubectlPrefix, fitImage, type PodTarget,
 } from './pod';
-import { agentPod, sessionCommand } from './agent';
-import { currentOwner } from './api';
+import { sessionCommand } from './agent';
+import { resolveAgentPodName } from './agent-now';
+import { currentOwner, DEV_API, devFetch } from './api';
 import { taskDone } from './task-done';
 import { connectionLooksSecret } from './connections.mjs';
 import { chatSignedOut } from './agent-signin.mjs';
@@ -1159,7 +1160,7 @@ export function useConversation(source: () => ConversationSource) {
     try {
       const find = from.value.findPod;
 
-      return find ? await find() : await agentPod();
+      return find ? await find() : await resolveAgentPodName();
     } catch {
       return null;
     }
@@ -3375,24 +3376,51 @@ export function useConversation(source: () => ConversationSource) {
   async function thumbFor(path: string): Promise<string> {
     const cached = thumbs.value[path];
 
-    if (cached) {
+    if (cached && cached !== 'missing') {
       return cached;
     }
     let data = 'missing';
+    let confirmed = false;
+
+    if (inAgentPod.value) {
+      try {
+        const got = await devFetch(`${ DEV_API }/system/fs/file?path=${ encodeURIComponent(path) }`, { timeoutMs: 10_000 });
+
+        if (got?.kind === 'file' && got?.base64) {
+          const ext = (path.split('.').pop() || '').toLowerCase();
+
+          data = `data:${ MIME[ext] || 'image/png' };base64,${ got.base64 }`;
+          thumbs.value = { ...thumbs.value, [path]: data };
+
+          return data;
+        }
+        if (got?.kind === 'none' || got?.kind === 'dir') {
+          thumbs.value = { ...thumbs.value, [path]: 'missing' };
+
+          return 'missing';
+        }
+      } catch { /* fall through to pod exec fallback */ }
+    }
 
     try {
       const target = await mediaTarget();
-      const stat = target ? await statPodPath(target, path) : { kind: 'none', size: 0 };
 
-      if (stat.kind === 'file' && (stat as any).size > 0 && (stat as any).size <= THUMB_MAX) {
-        const ext = (path.split('.').pop() || '').toLowerCase();
+      if (target) {
+        const stat = await statPodPath(target, path);
 
-        data = `data:${ MIME[ext] || 'image/png' };base64,${ await readPodFileBase64(target as PodTarget, path) }`;
-      } else if (stat.kind === 'file') {
-        data = 'large';
+        confirmed = true;
+        if (stat.kind === 'file' && (stat as any).size > 0 && (stat as any).size <= THUMB_MAX) {
+          const ext = (path.split('.').pop() || '').toLowerCase();
+
+          data = `data:${ MIME[ext] || 'image/png' };base64,${ await readPodFileBase64(target as PodTarget, path) }`;
+        } else if (stat.kind === 'file') {
+          data = 'large';
+        }
       }
-    } catch { /* missing it is */ }
-    thumbs.value = { ...thumbs.value, [path]: data };
+    } catch { /* transient pod lookup / exec error: do not poison cache */ }
+    if (data !== 'missing' || confirmed) {
+      thumbs.value = { ...thumbs.value, [path]: data };
+    }
 
     return data;
   }

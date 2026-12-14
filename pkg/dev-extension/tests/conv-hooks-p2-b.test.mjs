@@ -21,7 +21,7 @@ test('P2-B: HooksPage is agent-first with example prompts, Chat blocks section, 
   assert.doesNotMatch(tpl, />\s*Cancel\s*</, 'HooksPage has zero Cancel buttons (N4)');
 
   assert.match(tpl, /add a tool, or add a chat block/);
-  assert.match(tpl, /data-testid="dev-hooks-example-prompts"/);
+  assert.doesNotMatch(tpl, /data-testid="dev-hooks-example-prompts"/);
   assert.match(tpl, /data-testid="dev-hooks-section-chat"/);
   assert.ok(tpl.indexOf('title="Pages"') < tpl.indexOf('title="Chat blocks"'), 'Chat blocks appears after Pages');
   assert.ok(tpl.indexOf('title="Chat blocks"') < tpl.indexOf('title="Tools"'), 'Chat blocks appears before Tools');
@@ -39,7 +39,6 @@ test('P2-B: HooksPage is agent-first with example prompts, Chat blocks section, 
     'chatContextBudgetNotice',
     'hookAgentMetaParts',
     'chatHookSigilChip',
-    'HOOK_EXAMPLE_PROMPTS',
     'promptAgentWith',
     "hook.kind === 'chat'",
   ]) {

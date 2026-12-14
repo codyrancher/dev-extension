@@ -759,12 +759,21 @@ export async function applyHooksSnapshot(
 
     hooksState.versionBump++;
   } finally {
+    const clearBooting = (): void => {
+      writeSession(BOOTING_KEY, '');
+    };
+
     if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      // Mobile browsers pause rAF while backgrounded; also clear on a macrotask so a background
+      // poll followed by a reload does not false-trip the hang guard into "Hooks off".
+      const fallback = setTimeout(clearBooting, 0);
+
       window.requestAnimationFrame(() => {
-        writeSession(BOOTING_KEY, '');
+        clearTimeout(fallback);
+        clearBooting();
       });
     } else {
-      writeSession(BOOTING_KEY, '');
+      clearBooting();
     }
   }
 }

@@ -56,14 +56,16 @@ test('LH3.2: HooksPage renders Navigation, Pages, Tools, Shared code sections, e
   assert.doesNotMatch(src, /<style\b/i, 'HooksPage must have zero <style> blocks');
   assert.match(tpl, /title="Navigation"/);
   assert.match(tpl, /title="Pages"/);
+  assert.match(tpl, /title="Chat blocks"/);
   assert.match(tpl, /title="Tools"/);
   assert.match(tpl, /title="Shared code"/);
-  assert.match(tpl, /title="Example prompts"/);
+  assert.doesNotMatch(tpl, /title="Example prompts"/);
 
-  // Empty state with interactive UiFeature tiles backed by HOOK_EXAMPLE_PROMPTS
-  assert.match(tpl, /title="No hooks yet"/);
-  assert.match(tpl, /v-for="example in examplePrompts"/);
-  assert.match(tpl, /@select="runExamplePrompt\(example\)"/);
+  // Per-kind sections with inline empty-state "Ask an agent" actions
+  assert.match(tpl, /data-testid="dev-hooks-pages-empty"/);
+  assert.match(tpl, /data-testid="dev-hooks-chat-empty"/);
+  assert.match(tpl, /data-testid="dev-hooks-tools-empty"/);
+  assert.match(tpl, /data-testid="dev-hooks-modules-empty"/);
 
   // UiSplitButton default slot + @pick, UiListRow named slots
   assert.doesNotMatch(src, /<UiSplitButton[^>]*\/>/);
