@@ -10,7 +10,9 @@ import {
   PERSON_RECORD_AGENT_POD, PERSON_RECORD_KINDS,
 } from '../dev-api/person-record.mjs';
 import { personScopeActive, personScopeAdopted } from '../dev-api/person-scope.mjs';
-import { personIdCanonical, personIdValid } from '../person-id.mjs';
+import {
+  personIdCanonical, personIdNamespace, personIdValid, PERSON_ID_STORE_SECRET,
+} from '../person-id.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { extServicesRetry } from '../dev-api/external-services.mjs';
 
@@ -19,6 +21,7 @@ const server = fs.readFileSync(path.join(PKG, 'dev-api', 'server.mjs'), 'utf8');
 const openapi = fs.readFileSync(path.join(PKG, 'dev-api', 'openapi.mjs'), 'utf8');
 const installSetup = fs.readFileSync(path.join(PKG, 'install-setup.ts'), 'utf8');
 const installReadiness = fs.readFileSync(path.join(PKG, 'install-readiness.ts'), 'utf8');
+const installRemove = fs.readFileSync(path.join(PKG, 'install-remove.ts'), 'utf8');
 
 function slice(name) {
   const start = server.search(new RegExp(`^(async )?function ${ name }\\(`, 'm'));
@@ -62,14 +65,17 @@ const DEV_API_DEPLOYMENT = {
 
 function harnessAdopt({
   records = [], nothing = true, caller = { class: 'person', admin: true, username: 'user-admin1' },
-  displayName = 'Default Admin',
+  displayName = 'Default Admin', alreadyExists = false,
 } = {}) {
-  const state = { records, nothing, forgot: 0, ensured: [] };
+  const state = { records, nothing, forgot: 0, ensured: [], posted: [] };
   const { systemAdoptFresh } = built({
     NAMESPACE:               'dev-system',
     WS_PERSON_READER:        { namespace: 'dev-system', name: 'external-services-api' },
+    SECRET_KIND_LABEL:       'dev.rancher.io/kind',
+    PERSON_ID_STORE_SECRET,
     PERSON_RECORD_AGENT_POD,
     PERSON_RECORD_KINDS,
+    personIdNamespace,
     personRecordMounts,
     personRecordLegacyPlaces,
     personScopeActive,
@@ -77,7 +83,23 @@ function harnessAdopt({
     personIdValid,
     failure,
     fs:                      {},
-    k8s:                     async(p) => (p.endsWith('/deployments/dev-api') ? DEV_API_DEPLOYMENT : null),
+    k8s:                     async(p, init) => {
+      if (p.endsWith('/deployments/dev-api')) {
+        return DEV_API_DEPLOYMENT;
+      }
+      if (init?.method === 'POST') {
+        const body = JSON.parse(init.body);
+
+        state.posted.push({ path: p, body });
+        if (alreadyExists) {
+          throw failure(409, 'AlreadyExists');
+        }
+
+        return body;
+      }
+
+      return null;
+    },
     peopleRecordsNow:        async() => state.records,
     meNothingHeld:           { get: async() => state.nothing, forget: () => { state.forgot++; } },
     routeGuard:              { caller: async() => caller },
@@ -124,6 +146,19 @@ test('POST /system/adopt adopts the installing admin on a brand-new fresh instal
   assert.deepEqual(state.ensured[0].adopt.moved, PERSON_RECORD_KINDS);
   assert.equal(state.ensured[0].adopt.home, '/var/lib/rancher/dev-extension/agent');
   assert.equal(state.forgot, 1, 'meNothingHeld cache is cleared after adoption');
+  assert.equal(state.posted.length, 2, 'seeds empty secrets Secret and prefs ConfigMap');
+  assert.equal(state.posted[0].path, '/api/v1/namespaces/dev-u-user-admin1/secrets');
+  assert.equal(state.posted[0].body.metadata.name, PERSON_ID_STORE_SECRET);
+  assert.deepEqual(state.posted[0].body.data, {});
+  assert.equal(state.posted[1].path, '/api/v1/namespaces/dev-u-user-admin1/configmaps');
+  assert.equal(state.posted[1].body.metadata.name, 'prefs');
+  assert.equal(state.posted[1].body.data['prefs.json'], '{}\n');
+
+  // Tolerates 409 AlreadyExists when seeding secrets/prefs.
+  const existingSeeds = harnessAdopt({ alreadyExists: true });
+
+  await existingSeeds.systemAdoptFresh({});
+  assert.equal(existingSeeds.state.posted.length, 2);
 
   // Calling again is a no-op returning the existing adopted owner.
   const again = await systemAdoptFresh({});
@@ -247,4 +282,42 @@ test('followGithub exits quietly without logging or retrying when an ownerless s
 
   // Verify dev-api also probes GET / before followGithubAll starts.
   assert.match(server, /setTimeout\(\(\) => extServices\.call\('\/', \{ service: true \}\)\.catch\(\(\) => \{\}\), 2_000\);/);
+});
+
+test('fetchDependabot returns empty unconnected payload when GitHub token is not set, and rethrows real errors', async() => {
+  const run = (githubCall) => built({ githubCall }, slice('fetchDependabot'), ['fetchDependabot']).fetchDependabot;
+
+  const unconnected = await run(async() => {
+    throw failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.');
+  })('rancher/dashboard');
+
+  assert.deepEqual(unconnected, {
+    groups:    [],
+    prs:       [],
+    url:       'https://github.com/rancher/dashboard/security/dependabot',
+    repo:      'rancher/dashboard',
+    connected: false,
+  });
+
+  await assert.rejects(
+    run(async() => {
+      throw Object.assign(failure(503, 'external-services-api is not answering'), { unavailable: true });
+    })('rancher/dashboard'),
+    (e) => e.status === 503 && e.unavailable === true,
+  );
+
+  await assert.rejects(
+    run(async() => {
+      throw failure(502, 'GitHub GET -> 500');
+    })('rancher/dashboard'),
+    (e) => e.status === 502,
+  );
+});
+
+test('install-remove cleans up per-person dev-u-* namespaces, workbench-user/workbench-defaults-editor ClusterRoles, and bindings', () => {
+  assert.match(installRemove, /labelSelector=dev\.rancher\.io%2Fkind%3Dperson/);
+  assert.match(installRemove, /ns\.metadata\?\.labels\?\.\['dev\.rancher\.io\/kind'\] === 'person' && \/\^dev-u-\/\.test\(ns\.metadata\?\.name \|\| ''\)/);
+  assert.match(installRemove, /\[\.\.\.installCreates\(\)\.flatMap\(\(i\) => i\.objects\), \.\.\.installAccessObjects\(\)\]/);
+  assert.match(installRemove, /await del\(`\$\{ ROLE_KINDS\.ClusterRole \}\/\$\{ WORKBENCH_DEFAULTS_EDITOR \}`\)/);
+  assert.match(installRemove, /crb\.roleRef\?\.name === WORKBENCH_USER && \/\^workbench-user-\[ug\]-\/\.test\(name\)/);
 });

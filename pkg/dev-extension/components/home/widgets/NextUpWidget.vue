@@ -269,7 +269,7 @@ export default {
     window.addEventListener('scroll', this.onScrolled, { capture: true, passive: true });
     // The Assistant's asks take the Workbench as the person sees it while it is drawn (assistant.ts).
     this.stops = [watchNextUp(), watchDuty(), provideWorkbenchSnapshot((scope) => this.assistantSnapshot(scope)), provideWorkbenchCard((ref) => this.assistantCard(ref))];
-    if (!dependabotOf(homeRepo()).loaded) {
+    if (serviceState('github') === 'done' && !dependabotOf(homeRepo()).loaded) {
       readDependabot(homeRepo());
     }
   },
@@ -872,6 +872,10 @@ export default {
     },
 
     /** "GitHub as of 2 min ago". */
+    githubState() {
+      return serviceState('github');
+    },
+
     githubAge() {
       const at = home.queue.checkedAt || home.queue.standing?.checkedAt;
 
@@ -892,6 +896,13 @@ export default {
           workspaceEmbeds();
         }
       },
+    },
+
+    /** Read Dependabot once GitHub is connected, avoiding unnecessary fetches on a fresh install. */
+    githubState(state) {
+      if (state === 'done' && !dependabotOf(homeRepo()).loaded) {
+        readDependabot(homeRepo());
+      }
     },
 
     /** The saved view in use, by name, for the Assistant's "This view · Fleet". */

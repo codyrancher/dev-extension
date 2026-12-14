@@ -29,7 +29,7 @@ import { HOLDER_LEASE_NAME } from './dev-api/holder-lease.mjs';
 import { LIVE_PLUGIN_NAMESPACE, LIVE_PLUGIN_RULES } from './live-plugin.mjs';
 import { note, log } from './dev-log.mjs';
 import {
-  RELEASE_PIN_NAMESPACE, RELEASE_PIN_NAME, releasePinOf, releasePinUnread, releasePinStops, releasePinLine, releasePinHere,
+  RELEASE_PIN_NAMESPACE, RELEASE_PIN_NAME, releasePinOf, releasePinUnread, releasePinStops, releasePinLine, releasePinHere, releaseRecordRecentlyAbsent, noteReleaseRecordAbsent,
 } from './release-pin.mjs';
 import {
   DEV_POD_NAMESPACE as POD_NAMESPACE, DEV_POD_SERVED, LABEL_WORKSPACE, workspaceRoot, APP_INSTANCE,
@@ -640,8 +640,26 @@ export function releasePin(): Promise<ReleasePin> {
   if (!releasePinRead) {
     const began = Date.now();
 
+    if (releaseRecordRecentlyAbsent()) {
+      const pin = releasePinUnread({ status: 404 }) as ReleasePin;
+
+      releasePinKnown = pin;
+      releasePinRead = Promise.resolve(pin);
+
+      return releasePinRead;
+    }
     releasePinRead = devFetch(`${ clusterBase(DEFAULT_CLUSTER) }/v1/configmaps/${ RELEASE_PIN_NAMESPACE }/${ RELEASE_PIN_NAME }`)
-      .then((configMap) => releasePinOf(configMap) as ReleasePin, (e: Error) => releasePinUnread(e) as ReleasePin)
+      .then((configMap) => {
+        noteReleaseRecordAbsent(false);
+
+        return releasePinOf(configMap) as ReleasePin;
+      }, (e: Error) => {
+        if (Number((e as Json)?.status) === 404) {
+          noteReleaseRecordAbsent(true);
+        }
+
+        return releasePinUnread(e) as ReleasePin;
+      })
       .then((pin) => {
         releasePinKnown = pin;
         if (pin.state === 'unreadable' || releasePinStops(pin, OUR_VERSION)) {
@@ -693,6 +711,7 @@ export function forgetReleasePin(): void {
   releasePinRead = null;
   releasePinKnown = null;
   releasePinSkips.clear();
+  noteReleaseRecordAbsent(false);
 }
 
 /**

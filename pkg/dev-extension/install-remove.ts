@@ -12,7 +12,8 @@ import {
 } from './api';
 import { AGENT_NS } from './pod';
 import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
-import { installCreates, INSTALL_APPS } from './install-objects.mjs';
+import { installCreates, installAccessObjects, INSTALL_APPS } from './install-objects.mjs';
+import { WORKBENCH_DEFAULTS_EDITOR, WORKBENCH_USER } from './ui-aggregator-install.mjs';
 import {
   REMOVAL_ANNOTATION, FOLDERS_KEPT_ANNOTATION, removalRows, removalKeepTypes, removalTokenIsDev, removalStays, removalDoneWords,
   removalStateOf, removalCleanupScript, removalFoldersRecord,
@@ -95,7 +96,7 @@ export async function readRemovalFacts(): Promise<Json> {
   const previews = others.filter((i) => appOf(i) === 'dashboard-preview').length;
   const shares = others.filter((i) => appOf(i) === 'rancher-share').length;
   const workspaces = others.length - previews - shares;
-  const created = installCreates().flatMap((i) => i.objects);
+  const created = [...installCreates().flatMap((i) => i.objects), ...installAccessObjects()];
   // The roles that exist of those setup creates; what could not be read counts as there.
   const existing = new Set([...clusterRoles.map((r: Json) => `ClusterRole ${ r.metadata?.name }`), ...clusterBindings.map((r: Json) => `ClusterRoleBinding ${ r.metadata?.name }`)]);
   const roles = created.filter((o) => (o.kind === 'ClusterRole' || o.kind === 'ClusterRoleBinding') && (!existing.size || existing.has(`${ o.kind } ${ o.name }`))).length;
@@ -179,7 +180,11 @@ async function holderOf(ns: string): Promise<string> {
 }
 
 const ROLE_KINDS: Record<string, string> = {
-  ClusterRole: '/apis/rbac.authorization.k8s.io/v1/clusterroles', ClusterRoleBinding: '/apis/rbac.authorization.k8s.io/v1/clusterrolebindings',
+  ClusterRole:                      '/apis/rbac.authorization.k8s.io/v1/clusterroles',
+  ClusterRoleBinding:               '/apis/rbac.authorization.k8s.io/v1/clusterrolebindings',
+  RoleTemplate:                     '/apis/management.cattle.io/v3/roletemplates',
+  ValidatingAdmissionPolicy:        '/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicies',
+  ValidatingAdmissionPolicyBinding: '/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicybindings',
 };
 
 /** Each row's work. Throws a Stall with a person's words when it cannot finish. */
@@ -242,10 +247,21 @@ const STEPS: Record<string, () => Promise<string>> = {
   },
 
   async namespaces() {
-    for (const ns of [AGENT_NS, DEV_SYSTEM_NAMESPACE]) {
+    // Include per-person namespaces (dev-u-*) labeled by Workbench; double-check both label and prefix so no other
+    // namespace on the cluster is ever touched.
+    const personNamespaces = (await list('/api/v1/namespaces?labelSelector=dev.rancher.io%2Fkind%3Dperson'))
+      .filter((ns: Json) => ns.metadata?.labels?.['dev.rancher.io/kind'] === 'person' && /^dev-u-/.test(ns.metadata?.name || ''))
+      .map((ns: Json) => String(ns.metadata.name));
+    const allNamespaces = [AGENT_NS, DEV_SYSTEM_NAMESPACE, ...personNamespaces];
+
+    for (const ns of allNamespaces) {
       await del(`/api/v1/namespaces/${ ns }`);
     }
-    const went = await until(async() => !(await get(`/api/v1/namespaces/${ DEV_SYSTEM_NAMESPACE }`)) && !(await get(`/api/v1/namespaces/${ AGENT_NS }`)), 4 * 60_000);
+    const went = await until(async() => {
+      const remaining = await Promise.all(allNamespaces.map((ns) => get(`/api/v1/namespaces/${ ns }`)));
+
+      return remaining.every((n) => !n);
+    }, 4 * 60_000);
 
     if (!went) {
       throw new Stall({
@@ -260,11 +276,22 @@ const STEPS: Record<string, () => Promise<string>> = {
   },
 
   async roles() {
-    for (const o of installCreates().flatMap((i) => i.objects)) {
+    const objects = [...installCreates().flatMap((i) => i.objects), ...installAccessObjects()];
+
+    for (const o of objects) {
       if (ROLE_KINDS[o.kind]) {
         await del(`${ ROLE_KINDS[o.kind] }/${ o.name }`);
       } else if ((o.kind === 'Role' || o.kind === 'RoleBinding') && !['dev-system', 'dev-agents'].includes(o.namespace)) {
         await del(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ o.namespace }/${ o.kind === 'Role' ? 'roles' : 'rolebindings' }/${ o.name }`);
+      }
+    }
+    // Remove workbench-defaults-editor ClusterRole and any per-user/group workbench-user ClusterRoleBindings.
+    await del(`${ ROLE_KINDS.ClusterRole }/${ WORKBENCH_DEFAULTS_EDITOR }`);
+    for (const crb of await list(ROLE_KINDS.ClusterRoleBinding)) {
+      const name = String(crb.metadata?.name || '');
+
+      if (crb.roleRef?.name === WORKBENCH_USER && /^workbench-user-[ug]-/.test(name)) {
+        await del(`${ ROLE_KINDS.ClusterRoleBinding }/${ name }`);
       }
     }
 

@@ -1044,6 +1044,31 @@ async function systemAdoptFresh(req) {
     mounts,
   });
 
+  // Seed empty secrets Secret and prefs ConfigMap in the new person namespace so fresh-install reads answer 200
+  // instead of spamming 404s before the user saves their first token or preference.
+  const personNs = personIdNamespace(userId);
+  const personLabels = { 'dev.rancher.io/owner': record.owner, 'dev.rancher.io/user': userId };
+
+  await k8s(`/api/v1/namespaces/${ personNs }/secrets`, {
+    method: 'POST',
+    body:   JSON.stringify({
+      apiVersion: 'v1',
+      kind:       'Secret',
+      type:       'Opaque',
+      metadata:   { namespace: personNs, name: PERSON_ID_STORE_SECRET, labels: { [SECRET_KIND_LABEL]: 'secrets', ...personLabels } },
+      data:       {},
+    }),
+  }).catch((e) => (e?.status === 409 ? null : Promise.reject(e)));
+  await k8s(`/api/v1/namespaces/${ personNs }/configmaps`, {
+    method: 'POST',
+    body:   JSON.stringify({
+      apiVersion: 'v1',
+      kind:       'ConfigMap',
+      metadata:   { namespace: personNs, name: 'prefs', labels: { 'dev.rancher.io/kind': 'prefs', ...personLabels } },
+      data:       { 'prefs.json': '{}\n' },
+    }),
+  }).catch((e) => (e?.status === 409 ? null : Promise.reject(e)));
+
   meNothingHeld.forget();
   const deadline = Date.now() + 3_000;
 
@@ -5096,7 +5121,21 @@ const RUN_STATES = ['starting', 'waiting-for-sidecars', 'running', 'idle', 'comp
 // one of those needs: GitHub and nothing else, answered whole by external-services-api since B1.
 
 async function fetchDependabot(repo) {
-  return githubCall(`/github/dependabot/${ repo }`);
+  try {
+    return await githubCall(`/github/dependabot/${ repo }`);
+  } catch (e) {
+    // When GitHub is not connected yet (no token for this person), return an empty unconnected payload instead of 503.
+    if (e?.status === 503 && !e?.unavailable && /No GitHub token/i.test(String(e?.message || ''))) {
+      return {
+        groups:    [],
+        prs:       [],
+        url:       `https://github.com/${ repo }/security/dependabot`,
+        repo,
+        connected: false,
+      };
+    }
+    throw e;
+  }
 }
 
 async function dependabotReviewContext(repo, num) {

@@ -67,6 +67,9 @@ const backupFace = computed(() => {
   if (backupBusy.value) {
     return 'Saving…';
   }
+  if (!backupLogin.value) {
+    return 'Keep on this Rancher only';
+  }
 
   return { local: 'Save', create: 'Create & enable backup', existing: 'Enable daily backup' }[backupMode.value];
 });

@@ -479,7 +479,7 @@ export function dependabotOf(repo: string) {
 export async function readDependabot(repo: string): Promise<void> {
   const held = dependabotOf(repo);
 
-  if (held.loading) {
+  if (held.loading || serviceState('github') === 'todo') {
     return;
   }
   held.loading = true;

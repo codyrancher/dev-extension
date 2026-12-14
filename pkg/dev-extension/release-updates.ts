@@ -23,8 +23,9 @@ import { whenAdminKnown } from './install-gate';
 import { releaseNotice, watchReleaseNotice } from './release-notice';
 import { settingsSource, startDevSettings } from './settings-source';
 import {
-  RELEASE_INSTALL_TAB, readReleaseRecord, installByPress, releaseCarryOn, useChartRepo, writeReleaseRecord, refreshChartRepo,
+  RELEASE_INSTALL_TAB, readReleaseRecord, installByPress, releaseCarryOn, useChartRepo, writeReleaseRecord, refreshChartRepo, releaseRecordRecentlyAbsent,
 } from './release-install';
+import { whenSetupReleased } from './setup-hold.mjs';
 import { findChartRepo } from './release-repo';
 import { subscribeNow } from './now';
 import { releaseInstallOf, RELEASE_INSTALL_NAMESPACE, RELEASE_INSTALL_CHART } from './release-install.mjs';
@@ -171,16 +172,21 @@ async function readRepo({ withIndex = false } = {}): Promise<void> {
   }
 }
 
+/** Whether this load already saw a 404 for the release record, so background ticks do not repeat 404s. */
+let recordMissing = false;
+
 /**
  * The release record, as the person, through release-install.ts's own reader (the one place the page reads it): the
- * install record, its tracking keys and the pin. A member Rancher refuses stops asking.
+ * install record, its tracking keys and the pin. A member Rancher refuses stops asking; a missing record is not
+ * re-polled on background ticks until an update writes it or a forced check runs.
  */
-async function readRecord(): Promise<void> {
-  if (updates.recordUnreadable) {
+async function readRecord(force = false): Promise<void> {
+  if (updates.recordUnreadable || (!force && (recordMissing || releaseRecordRecentlyAbsent()))) {
     return;
   }
   try {
     updates.configMap = (await readReleaseRecord()).configMap;
+    recordMissing = !updates.configMap;
   } catch (e) {
     const status = Number((e as Json)?.status) || 0;
 
@@ -351,7 +357,7 @@ async function adoptOutsideUpdate(): Promise<void> {
       } : {}),
     };
   });
-  await readRecord();
+  await readRecord(true);
   // This load's installers read the pin before it was cleared and wrote nothing: they run again, now with no pin.
   if (cleared && pinnedInstalls().length) {
     forgetReleasePin();
@@ -458,6 +464,9 @@ export function watchUpdates(): void {
     }
   }).catch(() => undefined);
   whenAdminKnown().then(async(admin) => {
+    await new Promise<void>((resolve) => {
+      whenSetupReleased(resolve);
+    });
     // Whether the owner's runner is on is the cluster's settings' word: read before anything acts on it.
     for (let i = 0; i < 50 && !settingsSource.read; i++) {
       await new Promise((resolve) => setTimeout(resolve, 200));
@@ -529,7 +538,7 @@ async function pressing(id: string, work: () => Promise<void>): Promise<void> {
   // The claim and each step the press writes are read back while it runs, so this page draws "Installing…" as
   // every other administrator's page does.
   const following = setInterval(() => {
-    readRecord().catch(() => undefined);
+    readRecord(true).catch(() => undefined);
   }, 3000);
 
   try {
@@ -539,7 +548,7 @@ async function pressing(id: string, work: () => Promise<void>): Promise<void> {
   } finally {
     clearInterval(following);
     updates.busy = '';
-    await readRecord().catch(() => undefined);
+    await readRecord(true).catch(() => undefined);
     schedule();
   }
 }

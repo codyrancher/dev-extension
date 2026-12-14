@@ -19,6 +19,10 @@ import {
   uiAggDevApiReadOr, uiAggReadRoad, resetUiAggReadRoad,
 } from '../ui-aggregator-write.mjs';
 import { liveMenuView } from '../live-menu.mjs';
+import {
+  releaseRecordRecentlyAbsent, noteReleaseRecordAbsent, RELEASE_RECORD_ABSENT_TTL_MS,
+} from '../release-pin.mjs';
+import { strataBackupPreselect } from '../strata/backup-view.mjs';
 
 const PKG = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -278,4 +282,56 @@ test('P2: LiveMenu hides the Live toggle when extensionRepo is unset via setting
   assert.match(src, /settingsSource\.read && !settingsSource\.settings\.extensionRepo/, 'hides when settingsSource says extensionRepo is unset');
   assert.match(src, /String\(this\.record\?\.always\?\.why \|\| ''\)\.includes\('extensionRepo'\)/, 'hides when /live record says extensionRepo is unset');
   assert.equal(liveMenuView({ admin: true, tab: { active: 'stable', build: 0 }, off: true }).show, false);
+});
+
+// ── 5. N=2 P1: dev-release 404 suppression & Dependabot pre-GitHub gating ────────────────────────
+
+test('N=2 P1: releaseRecordRecentlyAbsent caches 404 within TTL and clears on write, preventing repeated dev-release 404s', () => {
+  assert.equal(releaseRecordRecentlyAbsent(), false, 'false without window/sessionStorage');
+
+  const store = new Map();
+  const prevWindow = globalThis.window;
+
+  globalThis.window = {
+    sessionStorage: {
+      getItem:    (k) => (store.has(k) ? store.get(k) : null),
+      setItem:    (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    },
+  };
+
+  try {
+    const t0 = 1_700_000_000_000;
+
+    assert.equal(releaseRecordRecentlyAbsent(t0), false);
+    noteReleaseRecordAbsent(true, t0);
+    assert.equal(releaseRecordRecentlyAbsent(t0 + 1_000), true, 'suppressed immediately after 404');
+    assert.equal(releaseRecordRecentlyAbsent(t0 + RELEASE_RECORD_ABSENT_TTL_MS - 1), true, 'suppressed until TTL');
+    assert.equal(releaseRecordRecentlyAbsent(t0 + RELEASE_RECORD_ABSENT_TTL_MS), false, 'expires at TTL');
+
+    noteReleaseRecordAbsent(true, t0);
+    noteReleaseRecordAbsent(false);
+    assert.equal(releaseRecordRecentlyAbsent(t0 + 1_000), false, 'cleared on write or explicit reset');
+  } finally {
+    globalThis.window = prevWindow;
+  }
+
+  assert.match(read('api-bootstrap.ts'), /if \(releaseRecordRecentlyAbsent\(\)\) \{/, 'releasePin skips redundant 404 in same tab');
+  assert.match(read('release-install.ts'), /noteReleaseRecordAbsent\(!configMap\);/, 'readReleaseRecord records absent state');
+  assert.match(read('release-install.ts'), /noteReleaseRecordAbsent\(false\);/, 'writeReleaseRecord clears absent state');
+  assert.match(read('release-updates.ts'), /if \(updates\.recordUnreadable \|\| \(!force && \(recordMissing \|\| releaseRecordRecentlyAbsent\(\)\)\)\) \{/, 'release-updates skips background 404 polling');
+  assert.match(read('release-updates.ts'), /whenSetupReleased\(resolve\);/, 'watchUpdates waits for Cluster Setup');
+});
+
+test('N=2 P1: Dependabot does not poll before GitHub is connected', () => {
+  assert.match(read('home/home-data.ts'), /if \(held\.loading \|\| serviceState\('github'\) === 'todo'\) \{/, 'readDependabot skips when GitHub is not connected');
+  assert.match(read('components/home/widgets/NextUpWidget.vue'), /if \(serviceState\('github'\) === 'done' && !dependabotOf\(homeRepo\(\)\)\.loaded\) \{/, 'NextUpWidget only reads Dependabot once GitHub is connected');
+  assert.match(read('components/home/widgets/NextUpWidget.vue'), /githubState\(state\) \{\n\s+if \(state === 'done' && !dependabotOf\(homeRepo\(\)\)\.loaded\) \{/, 'NextUpWidget loads Dependabot when GitHub connects later');
+});
+
+// ── 6. N=2 P2: Strata backup modal button copy when GitHub is not connected ──────────────────────
+
+test('N=2 P2: Strata backup modal defaults to local and labels primary action "Keep on this Rancher only" when GitHub is not connected', () => {
+  assert.equal(strataBackupPreselect({ mode: 'unset', repo: '' }, '').mode, 'local');
+  assert.match(read('pages/Strata.vue'), /if \(!backupLogin\.value\) \{\n\s+return 'Keep on this Rancher only';\n\s+\}/);
 });

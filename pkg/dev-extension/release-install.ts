@@ -26,7 +26,11 @@ import { clusterBase, devFetch, OUR_VERSION, DEV_API } from './api';
 import { goBackAgentsStopList } from './go-back-agents.mjs';
 import { log } from './dev-log.mjs';
 import { setReleaseInstallProbe } from './page-calls';
-import { RELEASE_PIN_NAMESPACE, RELEASE_PIN_NAME } from './release-pin.mjs';
+import {
+  RELEASE_PIN_NAMESPACE, RELEASE_PIN_NAME, noteReleaseRecordAbsent, releaseRecordRecentlyAbsent,
+} from './release-pin.mjs';
+
+export { releaseRecordRecentlyAbsent };
 import {
   RELEASE_INSTALL_REPO, RELEASE_INSTALL_CHART, RELEASE_INSTALL_NAMESPACE, RELEASE_INSTALL_ATTEMPTS, RELEASE_INSTALL_REFRESH_WAIT_MS,
   RELEASE_INSTALL_POLL_MS, RELEASE_INSTALL_POLLS, RELEASE_INSTALL_PAUSE_MS, RELEASE_INSTALL_BEAT_MS, RELEASE_INSTALL_STALE_MS,
@@ -109,6 +113,8 @@ export async function readReleaseRecord(): Promise<{ configMap: Json; record: Js
     }
     throw e;
   });
+
+  noteReleaseRecordAbsent(!configMap);
   const data = configMap?.data || {};
 
   return {
@@ -136,6 +142,8 @@ export async function writeReleaseRecord(configMap: Json, data: Record<string, s
         }),
       });
     }
+
+    noteReleaseRecordAbsent(false);
 
     return true;
   } catch (e) {
@@ -222,7 +230,9 @@ async function keepClaim(change: Json): Promise<boolean> {
     const record = { ...now.record, ...change, at: new Date().toISOString() };
 
     if (await writeReleaseRecord(now.configMap, releaseInstallData(now.configMap?.data, record))) {
-      return true;
+      noteReleaseRecordAbsent(false);
+
+    return true;
     }
   }
 
