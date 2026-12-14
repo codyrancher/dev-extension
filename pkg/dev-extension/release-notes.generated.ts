@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.958",
+    "date": "2026-12-14",
+    "summary": "Moved the mobile Hooks status pill out of the top bar into the navigation drawer so it never overlaps the Workbench wordmark."
+  },
+  {
     "version": "0.3.957",
     "date": "2026-12-14",
     "summary": "Unified mobile navigation, Tools tabs for Workspace tools and Hooks, instant mobile chat resume, and cleaned up mobile Automation cards."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.924",
     "date": "2026-12-13",
     "summary": "Fixes under the hood; nothing looks different."
-  },
-  {
-    "version": "0.3.923",
-    "date": "2026-12-13",
-    "summary": "Share your workspaces under Members on the Workspaces page. Collaborators work in them as themselves with their own conversations; viewers read only."
   }
 ];
 

@@ -1,3 +1,4 @@
+0.3.958 2026-12-14 Moved the mobile Hooks status pill out of the top bar into the navigation drawer so it never overlaps the Workbench wordmark.
 0.3.957 2026-12-14 Unified mobile navigation, Tools tabs for Workspace tools and Hooks, instant mobile chat resume, and cleaned up mobile Automation cards.
 0.3.956 2026-12-14 Fixed the mobile chat list button so it returns to the conversations list instead of closing back to the page.
 0.3.955 2026-12-14 Moved personal Hooks into Tools as Workspace tools and Hooks tabs, removing the duplicate Hooks card from Settings.
