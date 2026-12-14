@@ -160,6 +160,7 @@ export default {
        */
       // Open again after a reload of this tab, if it was open (page-memory.mjs).
       conversations: readKept('conversations-open', 'session') === '1',
+      conversationsResume: false,
       /** dev-api's /vpn, watched on every page: whether something is waiting for a VPN login. */
       vpn:           null,
       /** dev-api's /github/signin, watched on every page: whether something is waiting for the shared browser's GitHub sign-in. */
@@ -619,8 +620,20 @@ export default {
         });
       }
     },
-    /** Ask Dev: the agent panel opens (or closes), as the chord does. */
+    /** Ask Dev: on desktop toggles the agent panel; on mobile toggles conversations (resuming the last chat). */
     askDev() {
+      if (this.narrow) {
+        this.drawer = false;
+        if (this.conversations) {
+          this.conversations = false;
+          this.conversationsResume = false;
+        } else {
+          this.conversationsResume = true;
+          this.conversations = true;
+        }
+
+        return;
+      }
       toggleAgentPanel();
     },
 
@@ -739,6 +752,7 @@ export default {
     /** The drawer goes as the list comes: it is a nav entry, and a nav entry leaves the drawer. */
     openConversations() {
       this.drawer = false;
+      this.conversationsResume = false;
       this.conversations = true;
     },
 
@@ -976,20 +990,19 @@ export default {
         />
         <Spacer />
         <!--
-          Ask Dev (onboarding P4, R15): the agent panel, which was only the chord. Words and glyph on a desktop, hidden
-          on a phone; the chord to toggle it in its hover text. Immediately before the bell, which stays last.
+          Conversations / Assistant button next to the notifications bell on both desktop and mobile.
+          Desktop toggles the agent panel; mobile opens directly into the last-used conversation (1 tap in, 1 tap out).
         -->
         <UiIconButton
-          v-if="!narrow"
           size="bar"
-          :aria-label="assistantBadge.count ? `Assistant: ${ assistantBadge.count } for you` : 'Assistant'"
-          hint="Toggle the Assistant (Ctrl+Shift+`): ask what to work on, or talk to your agent"
-          :badge="assistantBadge.count || ''"
+          :aria-label="narrow ? 'Conversations' : (assistantBadge.count ? `Assistant: ${ assistantBadge.count } for you` : 'Assistant')"
+          :hint="narrow ? 'Open conversations' : 'Toggle the Assistant (Ctrl+Shift+`): ask what to work on, or talk to your agent'"
+          :badge="narrow ? '' : (assistantBadge.count || '')"
           :badge-tone="assistantBadge.tone"
-          :pulse="assistantBadge.pulse"
+          :pulse="!narrow && assistantBadge.pulse"
           aria-keyshortcuts="Control+Shift+Backquote"
-          :aria-expanded="drawerLive.open ? 'true' : 'false'"
-          :active="drawerLive.open"
+          :aria-expanded="(narrow ? conversations : drawerLive.open) ? 'true' : 'false'"
+          :active="narrow ? conversations : drawerLive.open"
           data-testid="dev-ask"
           @click="askDev"
         >
@@ -1107,7 +1120,8 @@ export default {
       <GrowlManager />
       <GlobalConversations
         v-if="conversations"
-        @close="conversations = false"
+        :resume-last="conversationsResume"
+        @close="conversations = false; conversationsResume = false"
       />
       <CreateWorkspaceModal
         v-if="createAsk.open"
