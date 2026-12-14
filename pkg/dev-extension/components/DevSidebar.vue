@@ -686,6 +686,7 @@ export default {
     />
 
     <template v-if="mode === 'drawer'">
+      <slot name="drawer-extra" />
       <!-- A phone's drawer keeps the meters at its foot, however few pages are above them (the person, 2026-12-07). -->
       <Spacer />
       <Divider />

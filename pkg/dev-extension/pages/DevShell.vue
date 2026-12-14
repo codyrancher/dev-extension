@@ -835,12 +835,13 @@ export default {
             brand
             :live="liveTab"
             :live-note="liveNote"
-            :open="menu"
+            :open="!narrow && menu"
+            :show-chevron="!narrow"
             :pulse="brandPulse"
             :aria-label="switcherLabel"
             data-testid="dev-menu-toggle"
             :compact-narrow="Boolean(duty.on && labShown && hooksPill)"
-            @click="menu = !menu"
+            @click="narrow ? $router.push(homeTo) : (menu = !menu)"
           >
             <template #icon>
               <UiImage
@@ -850,8 +851,8 @@ export default {
             </template>
           </UiBrandButton>
           <UiPopover
+            v-if="!narrow"
             align="start"
-            :sheet="narrow"
             data-testid="dev-menu"
             :open="menu"
             :anchor="$refs.brandWrap?.$el || $refs.brandWrap"
@@ -1025,7 +1026,91 @@ export default {
       <DevSidebar
         mode="drawer"
         @conversations="openConversations"
-      />
+      >
+        <template #drawer-extra>
+          <Box
+            pad="2"
+            pad-inline="1"
+            :shrink="false"
+            data-testid="dev-drawer-modes"
+          >
+            <Stack gap="1">
+              <Divider />
+              <template
+                v-for="entry in workbenchMenuEntries"
+                :key="`drawer-${ entry.id }`"
+              >
+                <Divider v-if="entry.id === firstFooterMenuId" />
+                <UiMenuItem
+                  v-if="entry.kind === 'whats-new'"
+                  data-testid="dev-menu-tours"
+                  :pulse="whatsNewPulse"
+                  :aria-label="whatsNewLabel"
+                  @click="drawer = false; toursOpen = true"
+                >
+                  <template #icon>
+                    <UiIcon
+                      :name="entry.icon || 'icon-star'"
+                      size="xs"
+                      tone="muted"
+                    />
+                  </template>
+                  {{ entry.label }}
+                </UiMenuItem>
+                <LiveTourRow
+                  v-else-if="entry.kind === 'tour'"
+                  :live-diff="liveDiff"
+                  @close="drawer = false"
+                />
+                <template v-else-if="entry.kind === 'interrupt-duty'">
+                  <UiSwitch
+                    ref="dutySwitch"
+                    :label="entry.label"
+                    :model-value="duty.on"
+                    :busy="duty.saving"
+                    data-testid="dev-menu-duty"
+                    @update:model-value="toggleDuty"
+                  />
+                  <UiText
+                    v-if="duty.local"
+                    size="xs"
+                    tone="muted"
+                  >
+                    {{ dutyNote }}
+                  </UiText>
+                  <UiText
+                    v-if="duty.error"
+                    size="xs"
+                    tone="error"
+                    role="alert"
+                  >
+                    {{ duty.error }}
+                  </UiText>
+                </template>
+                <LiveMenu
+                  v-else-if="entry.kind === 'live'"
+                  :live-diff="liveDiff"
+                  @close="drawer = false"
+                />
+                <UiMenuItem
+                  v-else-if="entry.kind === 'back-to-rancher'"
+                  data-testid="dev-back-to-rancher"
+                  @click="toRancher"
+                >
+                  <template #icon>
+                    <UiIcon
+                      :name="entry.icon || 'icon-longhorn'"
+                      size="md"
+                      tone="muted"
+                    />
+                  </template>
+                  {{ entry.label }}
+                </UiMenuItem>
+              </template>
+            </Stack>
+          </Box>
+        </template>
+      </DevSidebar>
     </template>
 
     <UiBanner
