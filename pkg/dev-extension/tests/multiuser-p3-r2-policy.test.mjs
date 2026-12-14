@@ -38,11 +38,27 @@ async function loadPodModule({ channel = 'release', devFetch }) {
   }
 }
 
-/** Evaluate the policy's simple CEL expressions against an AdmissionRequest fixture. */
+/** Evaluate the policy's simple CEL expressions against an AdmissionRequest fixture (supports CEL `has(obj.key)`). */
 function evalCel(expr, request) {
-  const fn = new Function('request', `return (${ expr });`);
+  const jsExpr = expr.replace(/has\((\w+(?:\.\w+)*)\)/g, (_, pathExpr) => {
+    const parts = pathExpr.split('.');
+    const key = parts.pop();
 
-  return Boolean(fn(request));
+    return `(${ parts.join('.') } != null && Object.prototype.hasOwnProperty.call(${ parts.join('.') }, ${ JSON.stringify(key) }))`;
+  });
+  // Mimic CEL's strict field access: accessing a missing key on request throws an error.
+  const strictRequest = new Proxy(request, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && !(prop in target)) {
+        throw new Error(`no such key: ${ prop }`);
+      }
+
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const fn = new Function('request', `return (${ jsExpr });`);
+
+  return Boolean(fn(strictRequest));
 }
 
 test('Q2 ValidatingAdmissionPolicy + Binding manifest and CEL rules guard agent-credential in dev-agents and dev-u-*', async() => {
@@ -85,6 +101,10 @@ test('Q2 ValidatingAdmissionPolicy + Binding manifest and CEL rules guard agent-
   ]) {
     assert.equal(evalCel(matchExpr, { namespace, name }), expectedMatch, `${ namespace }/${ name }`);
   }
+
+  // DELETECOLLECTION requests from Kubernetes' namespace controller omit request.name; must evaluate to false without throwing.
+  assert.equal(evalCel(matchExpr, { namespace: 'dev-u-u-abc12' }), false, 'DELETECOLLECTION without request.name');
+  assert.equal(evalCel(matchExpr, { name: 'agent-credential' }), false, 'request without request.namespace');
 
   // Allowed writers: only dev-api's service account.
   assert.equal(evalCel(allowExpr, { userInfo: { username: 'system:serviceaccount:dev-system:dev-api' } }), true);

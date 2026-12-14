@@ -314,7 +314,10 @@ test('fetchDependabot returns empty unconnected payload when GitHub token is not
   );
 });
 
-test('install-remove cleans up per-person dev-u-* namespaces, workbench-user/workbench-defaults-editor ClusterRoles, and bindings', () => {
+test('install-remove cleans up per-person dev-u-* namespaces, admission policies before namespaces, workbench-user/workbench-defaults-editor ClusterRoles, and bindings', () => {
+  assert.match(installRemove, /import \{ AGENT_NS, AGENT_CREDENTIAL_POLICY \} from '\.\/pod';/);
+  assert.match(installRemove, /async namespaces\(\) \{\n\s+\/\/[^\n]+\n\s+await removeAdmissionPolicies\(\);/);
+  assert.match(installRemove, /const names = new Set<string>\(\[AGENT_CREDENTIAL_POLICY\]\);/);
   assert.match(installRemove, /labelSelector=dev\.rancher\.io%2Fkind%3Dperson/);
   assert.match(installRemove, /ns\.metadata\?\.labels\?\.\['dev\.rancher\.io\/kind'\] === 'person' && \/\^dev-u-\/\.test\(ns\.metadata\?\.name \|\| ''\)/);
   assert.match(installRemove, /\[\.\.\.installCreates\(\)\.flatMap\(\(i\) => i\.objects\), \.\.\.installAccessObjects\(\)\]/);

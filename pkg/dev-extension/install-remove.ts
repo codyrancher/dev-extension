@@ -10,7 +10,7 @@ import { reactive } from 'vue';
 import {
   devFetch, clusterBase, DEV_SYSTEM_NAMESPACE, K8S_METADATA_ONLY,
 } from './api';
-import { AGENT_NS } from './pod';
+import { AGENT_NS, AGENT_CREDENTIAL_POLICY } from './pod';
 import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
 import { installCreates, installAccessObjects, INSTALL_APPS } from './install-objects.mjs';
 import { WORKBENCH_DEFAULTS_EDITOR, WORKBENCH_USER } from './ui-aggregator-install.mjs';
@@ -187,6 +187,23 @@ const ROLE_KINDS: Record<string, string> = {
   ValidatingAdmissionPolicyBinding: '/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicybindings',
 };
 
+/** Remove Workbench's ValidatingAdmissionPolicyBindings and Policies before deleting namespaces so nothing blocks termination. */
+async function removeAdmissionPolicies(): Promise<void> {
+  const names = new Set<string>([AGENT_CREDENTIAL_POLICY]);
+
+  for (const o of installAccessObjects()) {
+    if (o.kind === 'ValidatingAdmissionPolicy' || o.kind === 'ValidatingAdmissionPolicyBinding') {
+      names.add(o.name);
+    }
+  }
+  for (const name of names) {
+    await del(`${ ROLE_KINDS.ValidatingAdmissionPolicyBinding }/${ name }`);
+  }
+  for (const name of names) {
+    await del(`${ ROLE_KINDS.ValidatingAdmissionPolicy }/${ name }`);
+  }
+}
+
 /** Each row's work. Throws a Stall with a person's words when it cannot finish. */
 const STEPS: Record<string, () => Promise<string>> = {
   async clouds() {
@@ -247,6 +264,8 @@ const STEPS: Record<string, () => Promise<string>> = {
   },
 
   async namespaces() {
+    // Delete admission policies/bindings first so an older or active VAP can never deadlock namespace deletion.
+    await removeAdmissionPolicies();
     // Include per-person namespaces (dev-u-*) labeled by Workbench; double-check both label and prefix so no other
     // namespace on the cluster is ever touched.
     const personNamespaces = (await list('/api/v1/namespaces?labelSelector=dev.rancher.io%2Fkind%3Dperson'))
@@ -285,7 +304,9 @@ const STEPS: Record<string, () => Promise<string>> = {
         await del(`/apis/rbac.authorization.k8s.io/v1/namespaces/${ o.namespace }/${ o.kind === 'Role' ? 'roles' : 'rolebindings' }/${ o.name }`);
       }
     }
-    // Remove workbench-defaults-editor ClusterRole and any per-user/group workbench-user ClusterRoleBindings.
+    // Remove workbench-defaults-editor ClusterRole, dev-agent-credential-writer VAP/binding, and any per-user/group
+    // workbench-user ClusterRoleBindings.
+    await removeAdmissionPolicies();
     await del(`${ ROLE_KINDS.ClusterRole }/${ WORKBENCH_DEFAULTS_EDITOR }`);
     for (const crb of await list(ROLE_KINDS.ClusterRoleBinding)) {
       const name = String(crb.metadata?.name || '');

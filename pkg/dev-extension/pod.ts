@@ -490,7 +490,9 @@ export function agentCredentialPolicyBody(): Record<string, unknown> {
       },
       matchConditions: [{
         name:       'agent-credential-secret',
-        expression: `request.name == 'agent-credential' && (request.namespace == '${ AGENT_NS }' || request.namespace.startsWith('dev-u-'))`,
+        // Guard request.name and request.namespace with has() so DELETECOLLECTION requests from Kubernetes' namespace
+        // controller (which carry no request.name) evaluate cleanly to false instead of deadlocking namespace deletion.
+        expression: `has(request.name) && request.name == 'agent-credential' && has(request.namespace) && (request.namespace == '${ AGENT_NS }' || request.namespace.startsWith('dev-u-'))`,
       }],
       validations: [{
         expression: `request.userInfo.username == '${ AGENT_CREDENTIAL_WRITER_SA }'`,
