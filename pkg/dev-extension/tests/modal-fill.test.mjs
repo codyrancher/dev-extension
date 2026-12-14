@@ -36,7 +36,7 @@ test('UiModal `fill`: the body is a clipped flex column, never a scroller, and a
   // A filling one clips instead: `clip`, so a focus or a landing inside cannot scroll it the way it can a hidden box.
   assert.match(modal, /&--fill &__body \{\n\s+overflow: hidden;\n\s+overflow: clip;\n\s+\}/);
   // Two classes, so the phone's one-class `overflow-x: hidden` cannot turn the clip back into a hidden scroller.
-  assert.match(modal, /&__body \{ padding: 16px; overflow-x: hidden; min-width: 0; \}/);
+  assert.match(modal, /&__body \{ padding: (?:16px|var\(--dev-inset\)); overflow-x: hidden; min-width: 0; \}/);
 });
 
 test('UiModal `fill` on a phone keeps to the visible viewport, so the keyboard covers nothing of its foot', () => {

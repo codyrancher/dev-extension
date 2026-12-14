@@ -51,15 +51,15 @@ test('LH4.2: DevShell, startHooksLoader, HooksPage, and Settings Hooks link are 
   const devShellSrc = read('pages/DevShell.vue');
   const loaderSrc = read('hooks/loader.ts');
   const hooksPageSrc = read('pages/HooksPage.vue');
-  const settingsSrc = read('pages/Settings.vue');
+  const toolsSrc = read('pages/Tools.vue');
 
   assert.doesNotMatch(devShellSrc, /<HooksMenu\b|import HooksMenu/, 'DevShell no longer mounts HooksMenu in Workbench dropdown');
-  assert.match(devShellSrc, /v-if="hooksPill"/, 'Bar hooks pill is shown for standard users');
+  assert.match(devShellSrc, /v-if="(?:!narrow && )?hooksPill"/, 'Bar hooks pill is shown for standard users');
   assert.doesNotMatch(loaderSrc, /if \(!opts\.admin\)/, 'startHooksLoader runs for standard users');
   assert.match(loaderSrc, /watchApi\('\/settings'/, 'startHooksLoader watches /settings for live cluster toggle (S-11)');
 
   assert.doesNotMatch(hooksPageSrc, /Hooks are not on for you yet\./, 'HooksPage removes Phase 2/3 non-admin gate');
-  assert.match(settingsSrc, /data-testid="settings-open-hooks"/, 'Settings links to /hooks for all users');
+  assert.match(toolsSrc, /<HooksPage\s+embedded\s*\/>/, 'Tools embeds HooksPage tab for all users');
 });
 
 test('LH4.2: hooksMenuView H7 distinguishes admin vs standard user copy and action', () => {

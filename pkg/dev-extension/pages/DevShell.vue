@@ -699,10 +699,10 @@ export default {
       }).catch(() => undefined);
     },
 
-    /** The bar's hooks pill: acknowledge failure pulse and open the Hooks page. */
+    /** The bar's hooks pill: acknowledge failure pulse and open Tools → Hooks. */
     openHooksMenu() {
       markHookFailuresSeen();
-      this.$router?.push?.({ name: HOOKS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } });
+      this.$router?.push?.({ path: `/${ DEV_PRODUCT }/c/${ BLANK_CLUSTER }/tools`, hash: '#hooks' });
     },
 
     /** Keep `document.title` aligned with an active custom page hook (`P-10`), restoring when leaving. */
@@ -977,9 +977,9 @@ export default {
           data-testid="dev-duty-indicator"
           @click="openDutyMenu"
         />
-        <!-- Live hooks status pill (reviews/phase2-plan-design.md §3.1): between interrupt-duty pill and spacer. -->
+        <!-- Live hooks status pill (desktop top bar only; shown inside the nav drawer on mobile to avoid crowding the wordmark). -->
         <UiBarPill
-          v-if="hooksPill"
+          v-if="!narrow && hooksPill"
           :icon="hooksPill.icon"
           :label="hooksPill.label"
           :short-label="hooksPill.shortLabel"
@@ -1036,6 +1036,22 @@ export default {
           >
             <Stack gap="1">
               <Divider />
+              <UiMenuItem
+                v-if="hooksPill"
+                :icon-tone="hooksPill.tone === 'error' ? 'error' : 'muted'"
+                :pulse="hooksPill.pulse"
+                data-testid="dev-drawer-hooks-status"
+                @click="drawer = false; openHooksMenu()"
+              >
+                <template #icon>
+                  <UiIcon
+                    :name="hooksPill.icon || 'icon-code'"
+                    size="sm"
+                    :tone="hooksPill.tone === 'error' ? 'error' : hooksPill.tone === 'attention' ? 'attention' : 'muted'"
+                  />
+                </template>
+                {{ hooksPill.label }}
+              </UiMenuItem>
               <template
                 v-for="entry in workbenchMenuEntries"
                 :key="`drawer-${ entry.id }`"
