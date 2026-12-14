@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.955",
+    "date": "2026-12-14",
+    "summary": "Moved personal Hooks into Tools as Workspace tools and Hooks tabs, removing the duplicate Hooks card from Settings."
+  },
+  {
     "version": "0.3.954",
     "date": "2026-12-14",
     "summary": "Anchored mobile nav mode options at the bottom of the navigation drawer right above the usage meters."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.921",
     "date": "2026-12-12",
     "summary": "Administrators can now give other people access to Workbench under Settings → People. Each person gets their own Rancher project and workspaces. Finish the update in Settings → About."
-  },
-  {
-    "version": "0.3.920",
-    "date": "2026-12-12",
-    "summary": "Fixes under the hood; nothing looks different."
   }
 ];
 
