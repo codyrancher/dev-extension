@@ -50,7 +50,7 @@ test('the bell still says a row stopped, with Open setup', () => {
 test('the gate records a set-up cluster, the load pass respects it, and the shell checks again every five seconds', () => {
   const gate = read('install-gate.ts');
 
-  assert.match(gate, /if \(found\.kind === 'set-up'\) \{\s+installState\.setUp = true;\s+return true;/);
+  assert.match(gate, /if \(found\.kind === 'set-up'\) \{\s+(?:releaseSetupHold\(\);\s+)?installState\.setUp = true;\s+return true;/);
   assert.match(gate, /const before = installNames\.known && await setUpBefore\(\);\s+installState\.setUp = before;/, 'a set-up cluster found by its dev-api Deployment, when the facts could not be read');
 
   const state = read('install-state.ts');

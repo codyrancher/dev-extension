@@ -195,6 +195,7 @@ async function dependabotRig(name) {
   fs.writeFileSync(path.join(dir, 'rd.ts'), `
 const it = globalThis.p3U1Dep;
 const whenAdminKnown = () => it.admin();
+const serviceState = () => 'done';
 const dependabotData = async(repo) => { it.asked.push(repo); return { groups: [{ slug: 'a' }], prs: [] }; };
 const dependabotReviews = async() => { it.reviews++; return {}; };
 const readBotVerdicts = async() => {};

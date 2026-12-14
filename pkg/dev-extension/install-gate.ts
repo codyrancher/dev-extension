@@ -129,8 +129,8 @@ export function whenInstallAllowed(then: () => void): void {
         return false;
       }
       if (found.kind === 'set-up') {
-        installState.setUp = true;
         releaseSetupHold();
+        installState.setUp = true;
 
         return true;
       }

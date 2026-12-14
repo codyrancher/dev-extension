@@ -222,6 +222,9 @@ function answer(method, call) {
   if (/^\/(v1|v3)\/[^/?]+(\?.*)?$/.test(call.where)) {
     return [200, { data: [] }];
   }
+  if (scenario.admin && /^\/k8s\/clusters\/local\/v1\/(?:namespaces\/dev-system|apps\.deployments\/dev-system\/dev-api)$/.test(call.where)) {
+    return [200, { metadata: { name: call.where.split('/').pop(), annotations: {} } }];
+  }
 
   return [404, { message: 'not found' }];
 }

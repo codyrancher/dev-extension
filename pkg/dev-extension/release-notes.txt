@@ -1,3 +1,4 @@
+0.3.962 2026-12-14 Fixed fresh Rancher installs and clean removal, added user-turn chat hooks and per-kind Hooks sections, and refined the mobile Hooks toggle and keyboard sizing.
 0.3.961 2026-12-14 Fixed fresh Rancher installs and clean removal, added user-turn chat hooks and per-kind Hooks sections, and refined the mobile Hooks toggle and keyboard sizing.
 0.3.960 2026-12-14 Fixed fresh Rancher installs and clean removal, added user-turn chat hooks and per-kind Hooks sections, and refined the mobile Hooks toggle and keyboard sizing.
 0.3.959 2026-12-14 Unified mobile navigation, Tools tabs for Workspace tools and Hooks, instant mobile chat toggle, and mobile Hooks status in the nav drawer.

@@ -21,6 +21,7 @@ const SOURCES = [
   [/^call\('\/connections\/check', \{$/, '/connections/check, by githubOwner (the request\'s caller)'],
   [/^follow\('\/github\/stream'/, 'the change stream: a person\'s store\'s by its owner since P2.5, else the service\'s own'],
   [/^call\('\/system\/credentials', \{ service: true/, 'the service\'s own counts'],
+  [/^call\('\/', \{ service: true/, 'the service\'s own version probe on boot'],
 ];
 
 test('every direct call of the client says whose it is', () => {
