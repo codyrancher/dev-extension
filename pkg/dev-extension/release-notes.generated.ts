@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.959",
+    "date": "2026-12-14",
+    "summary": "Unified mobile navigation, Tools tabs for Workspace tools and Hooks, instant mobile chat toggle, and mobile Hooks status in the nav drawer."
+  },
+  {
     "version": "0.3.958",
     "date": "2026-12-14",
     "summary": "Moved the mobile Hooks status pill out of the top bar into the navigation drawer so it never overlaps the Workbench wordmark."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.925",
     "date": "2026-12-13",
     "summary": "Administrators can now customize their own Workbench bar, menu, and pages with hooks from the Workbench menu, with changes appearing live. Live dev is now Live extension."
-  },
-  {
-    "version": "0.3.924",
-    "date": "2026-12-13",
-    "summary": "Fixes under the hood; nothing looks different."
   }
 ];
 

@@ -1,1 +1,1 @@
-0.3.958	19c4e946b44b0aed	Moved the mobile Hooks status pill out of the top bar into the navigation drawer so it never overlaps the Workbench wordmark.
+0.3.959	19c4e946b44b0aed	Unified mobile navigation, Tools tabs for Workspace tools and Hooks, instant mobile chat toggle, and mobile Hooks status in the nav drawer.
