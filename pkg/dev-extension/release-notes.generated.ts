@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.961",
+    "date": "2026-12-14",
+    "summary": "Fixed fresh Rancher installs and clean removal, added user-turn chat hooks and per-kind Hooks sections, and refined the mobile Hooks toggle and keyboard sizing."
+  },
+  {
     "version": "0.3.960",
     "date": "2026-12-14",
     "summary": "Fixed fresh Rancher installs and clean removal, added user-turn chat hooks and per-kind Hooks sections, and refined the mobile Hooks toggle and keyboard sizing."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.927",
     "date": "2026-12-13",
     "summary": "Live Hooks is now open to all Workbench users, with a cluster switch in Settings → Hooks, per-person admin disable controls with reasons in Settings → People, and editor/modal visual polish."
-  },
-  {
-    "version": "0.3.926",
-    "date": "2026-12-13",
-    "summary": "Administrators can now create, edit, preview, and restore hooks in the browser on the Hooks page, edit the bar and menu as a list, and see broken-hook notices in Inbox."
   }
 ];
 

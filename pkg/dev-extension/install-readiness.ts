@@ -183,11 +183,11 @@ export async function readInstallReadiness(): Promise<boolean> {
       }
     }
     settleService(step, name, read, failure, download);
+    // A Ready pod's program may not answer yet: the shared browser's Chromium starts tens of seconds after (lap 5's R2).
+    row.runningSince = row.status === 'ready' ? installPodsRunningSince(pods) : 0;
     if (step === 'uiAgg' && read.state === 'ready') {
       resetUiAggReadRoad();
     }
-    // A Ready pod's program may not answer yet: the shared browser's Chromium starts tens of seconds after (lap 5's R2).
-    row.runningSince = row.status === 'ready' ? installPodsRunningSince(pods) : 0;
   }));
 
   const apps = installState.steps.find((s) => s.id === 'apps');
