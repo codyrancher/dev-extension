@@ -35,7 +35,7 @@ test('Automations: no Start from or Team rows; a line in place of the list until
   assert.doesNotMatch(tab, /Start from|automation-template|autos__templates/);
   // A line rather than an info banner since the notification work (no info banners).
   assert.match(tab, /<UiText\n\s*v-if="teamUnset"/);
-  assert.match(tab, /<UiTable\n\s*v-if="!teamUnset"/);
+  assert.match(tab, /<UiTable\n\s*v-(?:else-)?if="!teamUnset"/);
   assert.match(tab, /teamUnset\(\) \{\n\s*return Array\.isArray\(this\.status\?\.team\) && !this\.status\.team\.length;/, 'not before dev-api has answered');
 });
 

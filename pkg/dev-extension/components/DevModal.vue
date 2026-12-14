@@ -999,8 +999,9 @@ export default {
 
     &__head,
     &--page &__head {
-      padding:     calc(8px + env(safe-area-inset-top, 0px)) 16px 8px 16px;
-      min-height:  52px;
+      padding:    calc(var(--dev-space-2) + env(safe-area-inset-top, 0px)) var(--dev-inset) var(--dev-space-2);
+      min-height: var(--header-height, 55px);
+      gap:        var(--dev-space-2);
     }
 
     /*
@@ -1010,8 +1011,8 @@ export default {
      */
     &__head--sheet {
       flex-wrap: wrap;
-      padding:   calc(6px + env(safe-area-inset-top, 0px)) 16px 6px 16px;
-      gap:       0 4px;
+      padding:   calc(var(--dev-space-2) + env(safe-area-inset-top, 0px)) var(--dev-inset) var(--dev-space-2);
+      gap:       0 var(--dev-space-2);
 
       .dev-modal__back,
       .dev-modal__menu { display: inline-flex; }
@@ -1022,35 +1023,54 @@ export default {
       .dev-modal__title { flex: 1 1 0; min-width: 0; }
 
       .dev-modal__extra {
-        order:      5;
-        flex:       1 1 100%;
-        padding:    0 48px;
-        min-width:  0;
+        order:     5;
+        flex:      1 1 100%;
+        padding:   0 calc(44px - var(--dev-inset) + var(--dev-space-2));
+        min-width: 0;
       }
     }
 
-    // Top-left on phones so every full-screen modal has its close button in the same leading
-    // corner, clear of the top-right Live badge.
+    // Matches AppShell's mobile toggle: borderless 44px bar button pulled to left: 0 so × / ‹
+    // sits in the exact same top-left corner (cx = 22px) as the navigation drawer's close button.
     &__head &__close.btn-medium {
-      order:  -1;
-      width:  44px;
-      height: 44px;
+      order:       -1;
+      width:       44px;
+      height:      44px;
+      min-width:   44px;
+      margin-left: calc(-1 * var(--dev-inset));
+      border:      0;
+      background:  transparent;
+      color:       var(--body-text);
+
+      svg {
+        width:  18px;
+        height: 18px;
+      }
+    }
+
+    &__head &__back.btn-medium {
+      margin-left: calc(-1 * var(--dev-inset));
+      color:       var(--body-text);
+    }
+
+    &__head &__menu-toggle.btn-medium {
+      margin-right: calc(-1 * var(--dev-inset));
     }
 
     // A row of controls scrolls sideways rather than pushing the close button off the screen.
     &__extra { overflow-x: auto; scrollbar-width: none; }
 
-    &__body { padding: 16px; overflow-x: hidden; min-width: 0; }
+    &__body { padding: var(--dev-inset); overflow-x: hidden; min-width: 0; }
     &__panel--flush &__body { padding: 0; }
 
-    &__foot { padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); }
+    &__foot { padding: var(--dev-inset) var(--dev-inset) calc(var(--dev-inset) + env(safe-area-inset-bottom, 0px)); }
 
     // ── workspace design ── a sheet's pinned decision is 48 tall, the sheet's own primary (nextup-mobile §7).
     // Important only to meet design/mobile.css's 44px touch backstop for every dialog control, which is.
     &__head--sheet ~ &__foot :deep(.ui-button.ui-button--large.btn-large:not(.btn-sm)) { min-height: 48px !important; }
 
     // With no footer the body is the last thing on the screen, so it keeps clear of the home bar.
-    &__body:last-child { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+    &__body:last-child { padding-bottom: calc(var(--dev-inset) + env(safe-area-inset-bottom, 0px)); }
     &__panel--flush &__body:last-child { padding-bottom: env(safe-area-inset-bottom, 0px); }
 
     // ── Next up's decision sheets: the whole screen, a phone's header (‹ 44, the title at 15/20, ⋯ 44) ──
@@ -1071,8 +1091,8 @@ export default {
     }
 
     &--wsheet &__head {
-      min-height: 56px;
-      padding:    calc(6px + env(safe-area-inset-top, 0px)) 16px 6px 16px;
+      min-height: var(--header-height, 55px);
+      padding:    calc(var(--dev-space-2) + env(safe-area-inset-top, 0px)) var(--dev-inset) var(--dev-space-2);
     }
 
     &--wsheet &__head &__menu-toggle.btn-medium {
@@ -1085,9 +1105,9 @@ export default {
       line-height: var(--dev-font-lg-lh, 20px);
     }
 
-    &--wsheet &__panel:not(.dev-modal__panel--flush) &__body { padding: 16px; }
+    &--wsheet &__panel:not(.dev-modal__panel--flush) &__body { padding: var(--dev-inset); }
 
-    &--wsheet &__foot { padding: 8px 16px calc(8px + env(safe-area-inset-bottom, 0px)); }
+    &--wsheet &__foot { padding: var(--dev-inset) var(--dev-inset) calc(var(--dev-inset) + env(safe-area-inset-bottom, 0px)); }
     // ── end of the decision sheets ──
 
     // `fill`: the visible viewport (followViewport), so the keyboard covers nothing of the dialog's foot.
