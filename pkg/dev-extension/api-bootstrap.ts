@@ -5,9 +5,10 @@
 import { CHANNEL } from './channel';
 import {
   setInstallStep, noteInstallStateProblem, markInstallStarted, markInstallCompleted, markDevApiReachable, registerInstallRetry, installState, resolveClusterChecked, markNoAccess,
-  resolveServicesInstalled,
+  resolveServicesInstalled, setupRunning,
   markInstallWriting, verifyInstallNow, markFinish, finishOfHealth,
 } from './install-state';
+import { resetUiAggReadRoad } from './ui-aggregator-write.mjs';
 import { WORKSPACE_API_FILES } from './workspace-api';
 import { EXT_API_SERVER } from './ext-api.generated';
 import { extApiObjects, EXT_API_NAME, EXT_API_INSTALLATIONS } from './ext-api-install.mjs';
@@ -249,7 +250,11 @@ export async function installDevResources(store: Store): Promise<void> {
     (e) => setInstallStep('apps', 'failed', String(e?.message || e).slice(0, 160)),
   );
 
-  await probeDevApiHealth();
+  // During a fresh setup, pods and ui-aggregator-api are still starting; install-readiness.ts probes once they are Ready.
+  if (!setupRunning()) {
+    resetUiAggReadRoad();
+    await probeDevApiHealth();
+  }
   await verifyInstallNow();
   markInstallCompleted();
   // ── end onboarding ──

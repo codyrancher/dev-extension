@@ -10,6 +10,10 @@
 // call(), and the socket), then read by hand.
 export const MU_P3_USER_ROUTES = [
   {
+    call: 'POST /system/adopt', now: 'a', where: 'Cluster setup', decision: 'admin',
+    from: ['install-setup.ts:markSetupDone'],
+  },
+  {
     call: 'GET /', now: 'h', where: 'Settings and setup', decision: 'own',
     from: ['release-updates.ts:readOnce'],
   },
@@ -1044,6 +1048,8 @@ export const MU_P3_ADMIN_SURFACES = [
   // Live hooks phase 4: admin cluster/per-person hook controls are only called from admin-only Settings sections / H7.
   'api-hooks.ts:setClusterHooksEnabled', 'api-hooks.ts:getHooksSummary', 'api-hooks.ts:getPersonHooks',
   'api-hooks.ts:adminSetPersonHookEnabled', 'api-hooks.ts:adminSetPersonAllHooksEnabled',
+  // Fresh-install adoption: markSetupDone runs only from admin-only Cluster Setup once all rows are Ready.
+  'install-setup.ts:markSetupDone',
   ...MU_P3_HELD_AT_REQUEST,
 ];
 

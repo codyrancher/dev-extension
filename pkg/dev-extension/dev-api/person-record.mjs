@@ -369,7 +369,7 @@ export async function personEnsure({
     projectId:   '',
     ...places,
     agentPod:    adopt ? String(adopt.agentPod || PERSON_RECORD_AGENT_POD) : '',
-    moved:       adopt ? [] : [...PERSON_RECORD_KINDS],
+    moved:       adopt ? (Array.isArray(adopt.moved) ? [...adopt.moved] : []) : [...PERSON_RECORD_KINDS],
     state:       'active',
     adoptedBy:   adopt ? 'person-adopt' : '',
     finishedBy:  adopt ? String(adopt.finishedBy || '') : '',

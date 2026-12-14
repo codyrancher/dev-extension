@@ -70,6 +70,7 @@ import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { promptForSecret } from '../secret-prompt';
 import { probeDevApiHealth, currentOwner, OUR_VERSION } from '../api';
 import { installState } from '../install-state';
+import { setupHeld, whenSetupReleased } from '../setup-hold.mjs';
 import { whenAdminKnown } from '../install-gate';
 import { removalState } from '../install-remove';
 import { gateView } from '../gate-view.mjs';
@@ -171,6 +172,7 @@ export default {
       /** Reactive Live Hooks runtime state (hooks/loader.ts). */
       hooksState,
       stopHooks:          null,
+      stopSetupHold:      null,
       hookPreviousTitle:  '',
       hookAppliedTitle:   '',
       stopHookTitleGuard: null,
@@ -496,15 +498,7 @@ export default {
 
       return;
     }
-    // The Assistant's feed, for the header's badge on every Workbench page (spec step 2a).
-    followAssistant();
     this.stopSetupHost = registerAskHost();
-    // The saved credentials checked once a day, on a person's visit (onboarding P3, section 7): never on an automated load.
-    this.stopDaily = pageVisit().onVisit(() => {
-      dailyCheck().catch(() => undefined);
-    });
-    loadAnswered();
-    void syncPlayedTours();
     if (this.liveTab) {
       this.stopPill = hideLivePillWhileMounted();
       // ── theme ── the live note follows the badge's
@@ -513,22 +507,8 @@ export default {
       };
       window.addEventListener(LIVE_NOTE_EVENT, this.onLiveNote);
     }
-    this.stopDuty = watchInterruptDuty(() => undefined);
-    this.readLab();
     this.stopNarrow = onNarrowChange((narrow) => {
       this.narrow = narrow;
-    });
-    currentOwner().then((owner) => {
-      this.owner = owner;
-      if (!this.unmounted && !this.stopHooks) {
-        this.stopHooks = startHooksLoader({ owner, admin: this.install.admin === true });
-      }
-    }).catch(() => {
-      if (!this.unmounted && !this.stopHooks) {
-        this.stopHooks = startHooksLoader({ owner: '', admin: this.install.admin === true });
-      }
-    }).finally(() => {
-      this.switcherSeen = readKept(this.switcherSeenKey);
     });
     // Seen in another tab of this browser is seen here too.
     this.onSwitcherSeen = (event) => {
@@ -538,31 +518,60 @@ export default {
     };
     window.addEventListener('storage', this.onSwitcherSeen);
     document.addEventListener('visibilitychange', this.onVisibility);
-    this.stopSetup = watchSetupStatus((s) => {
-      this.setup = s;
-    });
-    this.stopVpn = watchApi(VPN_PATH, (value) => {
-      this.vpn = value || null;
-    }, { every: 5000 });
-    this.stopTours = watchApi('/tours', (list) => {
-      this.tours = Array.isArray(list) ? list : [];
-    }, { every: LIVE_FEED_EVERY_MS });
-    this.stopGithubSignin = watchApi(GITHUB_SIGNIN_PATH, (value) => {
-      this.githubSignin = value || null;
-      if (value?.signedIn) {
-        notifyGithubSigninDone();
-      }
-    }, { every: 30000 });
     document.addEventListener('keydown', this.onKey);
-    // One probe, so a page whose websockets cannot connect says so once instead of leaving
-    // every terminal dead and the console full of the same line. See sockets.ts.
-    if (await socketsWork() === 'blocked') {
-      this.socketsBlocked = true;
-      this.ownAddress = await rancherOwnAddress(this.$store);
-    }
-    if (!this.install.checked) {
-      await probeDevApiHealth();
-    }
+    // Hold dev-api pollers, hub watches, and hooks loader until Cluster Setup is ready so pre-setup and setup screens
+    // do not fire 404/401/WS storms.
+    this.stopSetupHold = whenSetupReleased(async() => {
+      if (this.unmounted) {
+        return;
+      }
+      // The Assistant's feed, for the header's badge on every Workbench page (spec step 2a).
+      followAssistant();
+      // The saved credentials checked once a day, on a person's visit (onboarding P3, section 7): never on an automated load.
+      this.stopDaily = pageVisit().onVisit(() => {
+        dailyCheck().catch(() => undefined);
+      });
+      loadAnswered();
+      void syncPlayedTours();
+      this.stopDuty = watchInterruptDuty(() => undefined);
+      this.readLab();
+      currentOwner().then((owner) => {
+        this.owner = owner;
+        if (!this.unmounted && !this.stopHooks) {
+          this.stopHooks = startHooksLoader({ owner, admin: this.install.admin === true });
+        }
+      }).catch(() => {
+        if (!this.unmounted && !this.stopHooks) {
+          this.stopHooks = startHooksLoader({ owner: '', admin: this.install.admin === true });
+        }
+      }).finally(() => {
+        this.switcherSeen = readKept(this.switcherSeenKey);
+      });
+      this.stopSetup = watchSetupStatus((s) => {
+        this.setup = s;
+      });
+      this.stopVpn = watchApi(VPN_PATH, (value) => {
+        this.vpn = value || null;
+      }, { every: 5000 });
+      this.stopTours = watchApi('/tours', (list) => {
+        this.tours = Array.isArray(list) ? list : [];
+      }, { every: LIVE_FEED_EVERY_MS });
+      this.stopGithubSignin = watchApi(GITHUB_SIGNIN_PATH, (value) => {
+        this.githubSignin = value || null;
+        if (value?.signedIn) {
+          notifyGithubSigninDone();
+        }
+      }, { every: 30000 });
+      // One probe, so a page whose websockets cannot connect says so once instead of leaving
+      // every terminal dead and the console full of the same line. See sockets.ts.
+      if (await socketsWork() === 'blocked') {
+        this.socketsBlocked = true;
+        this.ownAddress = await rancherOwnAddress(this.$store);
+      }
+      if (!this.unmounted && !this.install.checked) {
+        await probeDevApiHealth();
+      }
+    });
     let ticks = 0;
 
     this.healthTimer = setInterval(() => {
@@ -573,6 +582,11 @@ export default {
 
       // No access is an end (R4-M1): nothing is asked again.
       if (this.install.noAccess) {
+        return;
+      }
+
+      // Do not probe dev-api while waiting for Cluster Setup consent or before setup services are ready.
+      if (setupHeld() || this.install.phase === 'needs-consent') {
         return;
       }
 
@@ -610,6 +624,7 @@ export default {
     this.stopVpn?.();
     this.stopGithubSignin?.();
     this.stopTours?.();
+    this.stopSetupHold?.();
     this.stopHooks?.();
     this.stopHookTitleGuard?.();
     this.stopHookTitleGuard = null;

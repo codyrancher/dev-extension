@@ -19,6 +19,7 @@ import {
 import { readSetupFacts, setupSituation, adoptHere } from './install-setup';
 import { installNames } from './install-names';
 import { takeAdminAnswer } from './admin-hold.mjs';
+import { markSetupPending, releaseSetupHold } from './setup-hold.mjs';
 // Registers the readiness reads with install-state, for the installers to ask for.
 import './install-readiness';
 
@@ -96,6 +97,8 @@ export function whenInstallAllowed(then: () => void): void {
   if (!allowed) {
     allowed = whenAdminKnown().then(async(admin) => {
       if (!admin) {
+        releaseSetupHold();
+
         return false;
       }
       let facts: Json = null;
@@ -108,6 +111,11 @@ export function whenInstallAllowed(then: () => void): void {
         const before = installNames.known && await setUpBefore();
 
         installState.setUp = before;
+        if (before) {
+          releaseSetupHold();
+        } else {
+          markSetupPending();
+        }
 
         return before;
       }
@@ -115,16 +123,19 @@ export function whenInstallAllowed(then: () => void): void {
 
       setupFound.kind = found.kind;
       if (found.kind === 'removing') {
+        markSetupPending();
         onRemoving?.();
 
         return false;
       }
       if (found.kind === 'set-up') {
         installState.setUp = true;
+        releaseSetupHold();
 
         return true;
       }
       if (found.kind === 'following') {
+        markSetupPending();
         installState.phase = 'bootstrapping';
         installState.following = true;
         // Every row is read from the cluster here: none is this tab's to create.
@@ -143,6 +154,7 @@ export function whenInstallAllowed(then: () => void): void {
         return true;
       }
       if (found.kind === 'resume') {
+        markSetupPending();
         installState.phase = 'bootstrapping';
         installState.interrupted = true;
         installState.setupStartedAt = Number(facts.marker?.startedAt) || Date.now();
@@ -172,7 +184,9 @@ export function whenInstallAllowed(then: () => void): void {
         return true;
       }
       if (choice === 'set-up-elsewhere') {
+        installState.setUp = true;
         installState.phase = 'idle';
+        releaseSetupHold();
 
         return true;
       }

@@ -62,6 +62,7 @@ async function hubRig(tag) {
   fs.writeFileSync(path.join(dir, 'http.mjs'), 'export async function devApi() { return {}; }\n');
   fs.writeFileSync(path.join(dir, 'dev-log.mjs'), 'export function note() {}\n');
   fs.writeFileSync(path.join(dir, 'admin-hold.mjs'), `${ read('admin-hold.mjs') }\n// An administrator's page: the shell has answered.\ntakeAdminAnswer(true);\n`);
+  fs.writeFileSync(path.join(dir, 'setup-hold.mjs'), read('setup-hold.mjs'));
   fs.writeFileSync(path.join(dir, 'ui-aggregator-stream.mjs'), read('ui-aggregator-stream.mjs')
     .replace("from './ui-aggregator-api/names.mjs';", `from '${ real('ui-aggregator-api/names.mjs') }';`)
     .replace("from './ui-aggregator-group.mjs';", `from '${ real('ui-aggregator-group.mjs') }?${ tag }';`)
@@ -286,6 +287,7 @@ export async function devFetch(url, init = {}) {
   it.reads++;
   return it.states.length > 1 ? it.states.shift() : it.states[0];
 }
+export function activeBase() { return '/k8s/clusters/local'; }
 `);
   fs.writeFileSync(path.join(dir, 'agent-now.ts'), read('agent-now.ts')
     .replace("from 'vue';", "from './vue.mjs';")

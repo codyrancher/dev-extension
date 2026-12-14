@@ -206,11 +206,28 @@ export default {
   // No navigation column at all (a host that draws its navigation in the header): the main area takes its width.
   &--no-nav {
     --nav-width: 0px;
+
+    .ui-shell__content:not(.ui-shell__content--bare) {
+      grid-template-areas:   'header' 'main';
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
+  // Declare the grid template directly rather than relying on Rancher's `.dashboard-content`, which on Rancher
+  // v2.12.3 ships `grid-template-areas: none` and otherwise stretches `.ui-shell__header` to fill the viewport.
   &__content {
-    height:     100%;
-    min-height: 0;
+    display:               grid;
+    grid-template-areas:   'header header' 'nav main';
+    grid-template-rows:    var(--header-height, 55px) minmax(0, 1fr);
+    grid-template-columns: var(--nav-width, 240px) minmax(0, 1fr);
+    height:                100%;
+    min-height:            0;
+
+    &--bare {
+      grid-template-areas:   'main';
+      grid-template-rows:    minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   &__header {
@@ -287,6 +304,11 @@ export default {
 @media (max-width: 760px) {
   .ui-shell {
     --nav-width: 0px;
+  }
+
+  .ui-shell__content:not(.ui-shell__content--bare) {
+    grid-template-areas:   'header' 'main';
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .ui-shell__header {

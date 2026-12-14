@@ -54,7 +54,7 @@ export default {
         admin:  this.admin,
         tab:    this.tab,
         record: this.record,
-        off:    settingsSource.read && !settingsSource.settings.extensionRepo,
+        off:    (settingsSource.read && !settingsSource.settings.extensionRepo) || String(this.record?.always?.why || '').includes('extensionRepo'),
       });
     },
 

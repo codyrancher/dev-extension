@@ -270,11 +270,13 @@ test('P4.7 settings-source.ts & ui-aggregator-api: reads GET /settings, writes P
   assert.match(src, /\$\{ DEV_API \}\/settings/);
 
   const devSettingsUrl = pathToFileURL(path.join(PKG, 'dev-settings.mjs')).href;
+  const setupHoldUrl = pathToFileURL(path.join(PKG, 'setup-hold.mjs')).href;
   const rewritten = src
     .replace("import { reactive } from 'vue';", 'const reactive = <T>(o: T): T => o;')
     .replace("import { devFetch, DEV_API } from './api';", 'const DEV_API = "/dev-api"; const devFetch = (...args: any[]) => (globalThis as any).p4s.devFetch(...args);')
     .replace("import { whenLoggedIn } from './dashboard-app';", 'const whenLoggedIn = (fn: () => void) => fn();')
-    .replace("from './dev-settings.mjs'", `from '${ devSettingsUrl }'`);
+    .replace("from './dev-settings.mjs'", `from '${ devSettingsUrl }'`)
+    .replace("from './setup-hold.mjs'", `from '${ setupHoldUrl }'`);
 
   fs.writeFileSync(path.join(dir, 'settings-source.ts'), rewritten);
   const {

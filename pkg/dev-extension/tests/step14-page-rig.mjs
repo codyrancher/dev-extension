@@ -86,6 +86,7 @@ write('page-calls.mjs', 'export const countPageCall = () => {}; export const not
 write('ui-aggregator-stream.mjs', "export const uiAggStreamUrl = () => 'wss://dashboard.test/events'; export const uiAggStreamProbe = async() => ({ absent: false, status: 426, why: '' }); export const uiAggStreamGroupKnown = () => true; export const uiAggStreamGroupReady = async() => true;\n");
 write('dev-log.mjs', 'export const note = () => {};\n');
 write('admin-hold.mjs', `${ read('admin-hold.mjs') }\n// An administrator's page: the shell has answered.\ntakeAdminAnswer(true);\n`);
+write('setup-hold.mjs', read('setup-hold.mjs'));
 write('vue.mjs', `export { reactive } from '${ pathToFileURL(path.join(PKG, '..', '..', 'node_modules', '@vue', 'reactivity', 'index.js')).href }';\n`);
 write('http.mjs', `
 export async function devApi(path) { globalThis.rig.reads.push(String(path)); throw Object.assign(new Error('no HTTP in this rig'), { status: 599 }); }

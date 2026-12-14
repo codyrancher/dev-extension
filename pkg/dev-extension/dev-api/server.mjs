@@ -82,7 +82,7 @@ import {
   proofMint, proofVerify, proofKeyParse, proofKeyMake, proofKeyRotate, PROOF_KEY_SECRET, PROOF_HEADER, proofReleaseMint,
 } from '../workspace-proof.mjs';
 import {
-  personIdOf, personIdNamespace, personIdCanonical, PERSON_ID_TOKEN_SHAPE, PERSON_ID_STORE_SECRET, PERSON_ID_RECORD,
+  personIdOf, personIdNamespace, personIdCanonical, personIdValid, PERSON_ID_TOKEN_SHAPE, PERSON_ID_STORE_SECRET, PERSON_ID_RECORD,
 } from '../person-id.mjs';
 import { personNamespaceTokenRead, personNamespaceTokenWrite } from './person-namespace.mjs';
 import {
@@ -168,8 +168,8 @@ import {
 } from './person-defaults.mjs';
 import { layoutStoreFor, layoutStoreCheck, LAYOUT_STORE_CLUSTER, LAYOUT_STORE_KEY } from './layout-store.mjs';
 import {
-  PERSON_RECORD_SELECTOR, PERSON_RECORD_KINDS, PERSON_RECORD_MOUNTS, personRecordParse, personRecordBody, personRecordActive, personRecordNamespaceTrusted,
-  personRecordMounts, personEnsure,
+  PERSON_RECORD_SELECTOR, PERSON_RECORD_KINDS, PERSON_RECORD_MOUNTS, PERSON_RECORD_AGENT_POD, personRecordParse, personRecordBody, personRecordActive, personRecordNamespaceTrusted,
+  personRecordMounts, personRecordLegacyPlaces, personEnsure,
 } from './person-record.mjs';
 import { agentPlaces, agentPlacesAdopted } from './agent-places.mjs';
 import {
@@ -996,6 +996,62 @@ async function personFinished() {
   if (!adopted) {
     throw await personUnsaved();
   }
+}
+
+/**
+ * Fresh-install adoption (`POST /system/adopt`): creates the installing administrator's adopted person record
+ * (`dev-u-<id>/person` with `adoptedBy: 'person-adopt'`, `agentPod: 'dev-agents/agent'`, and all kinds already
+ * `moved`) when a brand-new cluster has no person records and no legacy data to migrate. Idempotent if an active
+ * adopted record already exists; refuses upgraded clusters with legacy data or restored records from an Undo.
+ */
+async function systemAdoptFresh(req) {
+  const all = await peopleRecordsNow();
+
+  if (all === null) {
+    throw failure(503, 'dev-api could not read the person records; ask again.');
+  }
+  if (personScopeAdopted(all)) {
+    const existing = all.find((r) => personScopeActive(r) && r.adoptedBy === 'person-adopt');
+
+    return { adopted: true, owner: existing.owner, userId: existing.userId, wrote: [] };
+  }
+  if (all.length > 0) {
+    throw failure(409, 'Person records already exist on this cluster; fresh-install adoption only runs when there are none.');
+  }
+  if (!(await meNothingHeld.get().catch(() => false))) {
+    throw failure(409, 'Existing Workbench data was found on this cluster; fresh-install adoption only runs on a fresh install.');
+  }
+  const caller = await routeGuard.caller(req);
+  const userId = String(caller?.username || '');
+
+  if (!personIdValid(userId)) {
+    throw failure(400, 'Fresh-install adoption must be called by a Rancher user.');
+  }
+  const mounts = personRecordMounts(await k8s(`/apis/apps/v1/namespaces/${ NAMESPACE }/deployments/dev-api`), 'api');
+  const displayName = await meNameOf(userId);
+  const { record, wrote } = await personEnsure({
+    k8s,
+    fs,
+    userId,
+    displayName,
+    adopt: {
+      ...personRecordLegacyPlaces(mounts),
+      agentPod:   PERSON_RECORD_AGENT_POD,
+      moved:      [...PERSON_RECORD_KINDS],
+      finishedBy: '',
+    },
+    reader: WS_PERSON_READER,
+    mounts,
+  });
+
+  meNothingHeld.forget();
+  const deadline = Date.now() + 3_000;
+
+  while (Date.now() < deadline && !(await people.adopted().catch(() => false))) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  return { adopted: true, owner: record.owner, userId: record.userId, wrote };
 }
 
 /** Records being made, one call per user at a time (person-record.mjs's personEnsure asks for that). */
@@ -4710,6 +4766,11 @@ async function followGithub(owner = '', signal = null) {
     const lasted = Date.now() - opened;
 
     if (signal?.aborted) {
+      return;
+    }
+    // Once external-services-api has announced per-person streams (v8+), an ownerless stream always answers 400; exit
+    // quietly so followGithubAll opens per-person streams on its next pass without logging a retry loop.
+    if (!owner && extServices.speaks('person')) {
       return;
     }
     retryMs = extServicesRetry(retryMs, lasted);
@@ -10370,6 +10431,8 @@ const routes = [
 
     return { ...outboundCalls.report(minutes), inbound: inboundCalls.report(minutes), callers: callerIdentity.report(), informer: kube.report(), renders: renderReport(), lease: holderLease.report(), forwarded: writeForwards.report(), reviewAliases: reviewAliasReport(), identity: identityBackfillReport(), guard: routeGuard.report(), borrowed: people.report() };
   }, 'a'],
+  // Fresh-install adoption: creates the installing admin's adopted person record on an empty cluster.
+  ['POST', /^\/system\/adopt$/, async(m, url, body, req) => systemAdoptFresh(req), 'a'],
   // Whether dev-api can reach agents-api, and what it last did to keep it running.
   ['GET', /^\/system\/agents-api$/, async() => agentsApiStatus(), 'a'],
   // People & access API (multi-user phase 5, P5.3).
@@ -22420,6 +22483,9 @@ server.listen(PORT, () => {
   // The GitHub store is external-services-api's since step B1: every process follows its change
   // stream, to push what moved to the pages on its own hub, and the one holding the lease says who
   // wants what. See followGithubAll: one stream per person since P2.5.
+  // Probe external-services-api's version before followGithubAll starts so a v8+ service is known immediately and
+  // dev-api does not open an ownerless /github/stream that answers 400 on boot.
+  setTimeout(() => extServices.call('/', { service: true }).catch(() => {}), 2_000);
   setTimeout(() => followGithubAll().catch((e) => console.error('[dev-api] external-services-api\'s change streams stopped:', e.message || e)), 4_000);
   // Live dev Phase 5a: this release's source kept on the disk, a few seconds in, then the other two services'
   // once the Lease is settled, and again on a slow clock for a release of theirs that came after this start.

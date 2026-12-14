@@ -178,6 +178,18 @@ export const UI_AGG_READ_ABSENT = [404, 405, 503];
  */
 export const uiAggReadRoad = { state: 'unknown', why: '' };
 
+/**
+ * Forget an earlier `absent` decision so the next read tries ui-aggregator-api again: called when Cluster Setup
+ * brings ui-aggregator-api up on a page that loaded before it existed, or when dev-api's service proxy answers 401
+ * (meaning dev-api is up and requires caller identity from ui-aggregator-api).
+ */
+export function resetUiAggReadRoad() {
+  if (uiAggReadRoad.state === 'absent') {
+    uiAggReadRoad.state = 'unknown';
+    uiAggReadRoad.why = '';
+  }
+}
+
 /** Whether a failed read through devapis/proxy never reached dev-api: one of the three, and not marked as dev-api's. */
 export function uiAggDevApiReadAbsent(error) {
   return UI_AGG_READ_ABSENT.includes(Number(error?.status)) && !error?.[UI_AGG_ANSWERED_BY];
@@ -215,8 +227,13 @@ export async function uiAggDevApiReadOr({
 
       return answer;
     } catch (e) {
+      const status = Number(e?.status) || 0;
+
+      if (status === 401 && uiAggReadRoad.state === 'absent') {
+        resetUiAggReadRoad();
+      }
       note({
-        resource, path: 'dev-api', status: Number(e?.status) || 0, why: `${ why }; then dev-api: ${ String(e?.message || e) }`, at: at(),
+        resource, path: 'dev-api', status, why: `${ why }; then dev-api: ${ String(e?.message || e) }`, at: at(),
       });
       throw e;
     }

@@ -8,6 +8,7 @@ import { reactive } from 'vue';
 import { devFetch, DEV_API } from './api';
 import { whenLoggedIn } from './dashboard-app';
 import { devSettingsFrom, devSettingsUse } from './dev-settings.mjs';
+import { whenSetupReleased } from './setup-hold.mjs';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -87,14 +88,16 @@ export async function patchDevSettings(changes: Record<string, unknown>): Promis
 
 let started = false;
 
-/** Read them once signed in, and again every SETTINGS_READ_MS. */
+/** Read them once signed in and Cluster Setup is ready, and again every SETTINGS_READ_MS. */
 export function startDevSettings(): void {
   if (started) {
     return;
   }
   started = true;
   whenLoggedIn(() => {
-    readDevSettings();
-    setInterval(() => readDevSettings(), SETTINGS_READ_MS);
+    whenSetupReleased(() => {
+      readDevSettings();
+      setInterval(() => readDevSettings(), SETTINGS_READ_MS);
+    });
   });
 }

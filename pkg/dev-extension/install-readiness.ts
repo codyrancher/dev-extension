@@ -8,8 +8,10 @@
 // Admins only: it reads Deployments, pods, events, an APIService and CRDs, which nobody else may. Everybody else
 // reads the same facts from dev-api's GET /system/health (status.ts).
 import {
-  devFetch, clusterBase, askUiAggregatorApiService, DEV_SYSTEM_NAMESPACE, OUR_VERSION,
+  devFetch, clusterBase, askUiAggregatorApiService, probeDevApiHealth, DEV_SYSTEM_NAMESPACE, OUR_VERSION,
 } from './api';
+import { resetUiAggReadRoad } from './ui-aggregator-write.mjs';
+import { releaseSetupHold } from './setup-hold.mjs';
 import { CHANNEL } from './channel';
 import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
 import { AGENT_NS, AGENT_OBJECT } from './pod';
@@ -181,6 +183,9 @@ export async function readInstallReadiness(): Promise<boolean> {
       }
     }
     settleService(step, name, read, failure, download);
+    if (step === 'uiAgg' && read.state === 'ready') {
+      resetUiAggReadRoad();
+    }
     // A Ready pod's program may not answer yet: the shared browser's Chromium starts tens of seconds after (lap 5's R2).
     row.runningSince = row.status === 'ready' ? installPodsRunningSince(pods) : 0;
   }));
@@ -207,16 +212,20 @@ export async function readInstallReadiness(): Promise<boolean> {
     }
   }
 
-  // Every row that holds the gate is ready: the page that started (or follows) setup turns to "Dev is installed." (R14),
-  // and the tab running it says so on the marker (install-setup.ts).
+  // Every row that holds the gate is ready: adopt the installing admin and stamp the marker before releasing the setup
+  // hold and showing "Dev is installed." (R14) so background pollers and Continue never hit a 409 lock.
   if (installState.setupStartedAt && !installState.setupDoneAt && installSetupReady(installState.steps)) {
-    installState.setupDoneAt = Date.now();
-    installState.readyCard = true;
+    resetUiAggReadRoad();
     if (!installState.following) {
       const { markSetupDone } = await import('./install-setup');
 
-      markSetupDone().catch(() => undefined);
+      await markSetupDone().catch(() => undefined);
     }
+    installState.setupDoneAt = Date.now();
+    installState.setUp = true;
+    installState.readyCard = true;
+    releaseSetupHold();
+    probeDevApiHealth().catch(() => undefined);
   }
 
   // While a setup this page started or follows is not done, a failed row is read again too: the cluster may recover by

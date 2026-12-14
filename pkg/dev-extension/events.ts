@@ -53,6 +53,7 @@ import {
 import { newsOf } from './dev-api/news.mjs';
 import { note } from './dev-log.mjs';
 import { hubMayWatch, onAdminHold } from './admin-hold.mjs';
+import { setupHeld, onSetupReleased } from './setup-hold.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -172,7 +173,7 @@ function deliver(watch: Watch, value: Json) {
 
 /** The fallback: ask for the path the way the page used to, on the cadence it used to. */
 function startPolling(watch: Watch) {
-  if (watch.timer) {
+  if (watch.timer || setupHeld()) {
     return;
   }
 
@@ -212,6 +213,20 @@ function hubPaths(): string[] {
 // Once the shell has answered, or the wait for it lapsed, the subscription follows: the rest on an administrator's
 // page, or after a lapse; the person's own again after a no.
 onAdminHold(() => sendSubscription());
+
+// Once Cluster Setup finishes, start polling and connect fresh through ui-aggregator-api for any held watches.
+onSetupReleased(() => {
+  if (!watches.size) {
+    return;
+  }
+  road = 'ui-aggregator-api';
+  roadWhy = '';
+  streamAround = false;
+  if (!up) {
+    pollAll();
+    connect();
+  }
+});
 
 /**
  * Tell the server what this page wants, once per turn of the event loop.
@@ -499,7 +514,7 @@ function connectStream() {
 }
 
 function connect() {
-  if (socket || stream || probing || waitingGroup || !watches.size || typeof window === 'undefined') {
+  if (socket || stream || probing || waitingGroup || !watches.size || setupHeld() || typeof window === 'undefined') {
     return;
   }
   if (transport === 'ws' && typeof WebSocket === 'undefined') {
@@ -604,7 +619,7 @@ if (typeof document !== 'undefined') {
         }
       }
     }
-    if (visible() && !up) {
+    if (visible() && !up && !setupHeld()) {
       // Back in front of someone with no socket: fetch now rather than at the end of an
       // interval that has been running against a hidden tab.
       for (const watch of watches.values()) {
@@ -653,7 +668,9 @@ export function watch(path: string, onValue: Listener, opts: { every?: number; r
     });
   }
 
-  if (up) {
+  if (setupHeld()) {
+    // Registered and waiting: onSetupReleased starts polling and connects once Cluster Setup finishes.
+  } else if (up) {
     sendSubscription();
   } else {
     startPolling(entry);
@@ -700,7 +717,7 @@ export function socketUp(): boolean {
 export function nudge(path: string, opts: { force?: boolean } = {}): void {
   const held = watches.get(path);
 
-  if (!held) {
+  if (!held || setupHeld()) {
     return;
   }
   /*

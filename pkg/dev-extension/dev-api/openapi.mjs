@@ -950,6 +950,17 @@ export const OPENAPI = {
         responses:   { 200: { description: 'The rates.' } },
       },
     },
+    '/system/adopt': {
+      post: {
+        operationId: 'adoptFreshInstall',
+        summary:     'Adopt the installing administrator on a brand-new fresh install.',
+        description: 'Administrators. Creates the calling administrator\'s adopted person record (`dev-u-<id>/person`) when the cluster has no person records and no legacy data to migrate. Idempotent once an adopted record exists; returns 409 if legacy data or restored records are present.',
+        responses:   {
+          200: { description: '{ adopted: true, owner, userId, wrote }' },
+          409: { description: 'Legacy data or existing person records are present.' },
+        },
+      },
+    },
     '/system/agents-api': {
       get: {
         operationId: 'readAgentsApi',

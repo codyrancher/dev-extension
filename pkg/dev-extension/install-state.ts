@@ -14,6 +14,7 @@ import {
 } from './install-phase.mjs';
 import { previewBrowserRow, previewArrivingRow } from './install-previews.mjs';
 import { SHARED_BROWSER_USE } from './browser-session.mjs';
+import { markSetupPending, releaseSetupHold } from './setup-hold.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -264,6 +265,7 @@ export function markDevApiReachable(reachable: boolean, status = 0) {
   installState.checked = true;
   if (reachable) {
     installState.noAccess = false;
+    releaseSetupHold();
   }
   syncPhase();
 }
@@ -304,6 +306,7 @@ export function markNeedsAdmin() {
 export function markNeedsConsent() {
   installState.checked = true;
   installState.phase = 'needs-consent';
+  markSetupPending();
 }
 
 export function markAdmin(admin: boolean) {

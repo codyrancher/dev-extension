@@ -536,6 +536,7 @@ async function hubModule(name) {
 
   fs.writeFileSync(path.join(dir, 'page-calls.mjs'), 'export function countPageCall() {}\nexport function notePageStream(note) { globalThis.p13Hub.notes.push(note); }\n');
   fs.writeFileSync(path.join(dir, 'admin-hold.mjs'), `${ read('admin-hold.mjs') }\n// An administrator's page: the shell has answered.\ntakeAdminAnswer(true);\n`);
+  fs.writeFileSync(path.join(dir, 'setup-hold.mjs'), read('setup-hold.mjs'));
   fs.writeFileSync(path.join(dir, 'api.mjs'), [
     `import { uiAggDevApiLoadUrl } from '${ real('ui-aggregator-write.mjs') }';`,
     `export const DEV_API = '${ DEV_API }';`,

@@ -45,6 +45,7 @@ import { CHANNEL } from './channel';
 import { hideLivePillEarly, tipLivePill } from './live-pill';
 import { resumeTour } from './tour-play';
 import { initHooksTabState } from './hooks/tab-state.mjs';
+import { holdUntilSetUp } from './setup-hold.mjs';
 
 /** The longest an update keeps the agent pod waiting for the services installer before rolling it anyway. */
 const AGENT_AFTER_SERVICES_MS = 3 * 60_000;
@@ -54,6 +55,9 @@ const AGENT_AFTER_SERVICES_MS = 3 * 60_000;
 export default function(plugin: IPlugin, internal?: any): void {
   // Counting what the page calls, before anything calls anything: see page-calls.ts.
   countPageCalls();
+
+  // Hold background dev-api pollers and hub sockets until install-gate.ts confirms Cluster Setup is complete.
+  holdUntilSetUp();
 
   // Per-tab ?dev-hooks=on|off state (live-hooks Phase 1, LH1.2): reads & strips the query param
   // once at startup (including the shell's pending initial route) and publishes frozen window.__devHooks.
