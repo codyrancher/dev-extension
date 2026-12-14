@@ -80,6 +80,25 @@ export default {
       type:    String,
       default: 'conversation-modal',
     },
+
+    /** On mobile, open below the app header so the title-bar Conversations button stays in place to toggle closed. */
+    belowHeader: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Header close button icon: `close` (×) or `back` (‹, returning to the conversations list). */
+    closeIcon: {
+      type:      String,
+      default:   'close',
+      validator: (v) => ['close', 'back'].includes(v),
+    },
+
+    /** Accessible label for the header close/back button. */
+    closeLabel: {
+      type:    String,
+      default: '',
+    },
   },
 
   /** `close`, with why: 'back' (the back gesture, ×, Escape), or 'replaced' (another conversation took its place). */
@@ -165,6 +184,9 @@ export default {
     fill
     :padded="false"
     head-controls
+    :below-header="belowHeader"
+    :close-icon="closeIcon"
+    :close-label="closeLabel"
     :title="label"
     :testid="testid"
     @close="requestClose"

@@ -804,7 +804,7 @@ export default {
         aria-label="Workbench's pages"
         :aria-expanded="drawer ? 'true' : 'false'"
         data-testid="dev-drawer-toggle"
-        @click="drawer = !drawer"
+        @click="drawer = !drawer; if (drawer) conversations = false"
       />
     </template>
 
@@ -995,8 +995,9 @@ export default {
         -->
         <UiIconButton
           size="bar"
-          :aria-label="narrow ? 'Conversations' : (assistantBadge.count ? `Assistant: ${ assistantBadge.count } for you` : 'Assistant')"
-          :hint="narrow ? 'Open conversations' : 'Toggle the Assistant (Ctrl+Shift+`): ask what to work on, or talk to your agent'"
+          :aria-label="narrow ? (conversations ? 'Close conversations' : 'Conversations') : (assistantBadge.count ? `Assistant: ${ assistantBadge.count } for you` : 'Assistant')"
+          :tone="narrow && conversations ? 'accent' : 'muted'"
+          :hint="narrow ? (conversations ? 'Close conversations' : 'Open conversations') : 'Toggle the Assistant (Ctrl+Shift+`): ask what to work on, or talk to your agent'"
           :badge="narrow ? '' : (assistantBadge.count || '')"
           :badge-tone="assistantBadge.tone"
           :pulse="!narrow && assistantBadge.pulse"

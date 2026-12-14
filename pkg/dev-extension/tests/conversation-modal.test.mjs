@@ -86,7 +86,7 @@ test('a discussion names what it is about: "Discussing: <file>:<line>", the whol
 test('every entry point opens its conversation in ConversationModal at a phone\'s width', () => {
   const entries = {
     // The drawer's (and the phone drawer's) Conversations list: the chat over the list.
-    'components/GlobalConversations.vue': /<ConversationModal\n\s+v-if="chatSession"\n\s+:title="chatSession\.title \|\| 'Conversation'"\n\s+@close="closeChat"\n\s+>\n\s+(?:<AgentStateBody\n[^>]*\/>\n\s+)?<PodTerminal/,
+    'components/GlobalConversations.vue': /<ConversationModal\n\s+v-if="chatSession"\n\s+:title="chatSession\.title \|\| 'Conversation'"[\s\S]{0,160}@close="closeChat"\n\s+>\n\s+(?:<AgentStateBody\n[^>]*\/>\n\s+)?<PodTerminal/,
     // The agent panel (Ctrl+Shift+`, Ask, Next up, the inbox, First steps, Settings): over the drawer.
     'components/AgentPanel.vue':          /<ConversationModal\n\s+v-if="narrow && phoneChatSession"[\s\S]{0,1000}<PodTerminal\n\s+(?:v-else\n\s+)?:key="phoneChatSession\.id"/,
     // A workspace's conversations and its larger view.

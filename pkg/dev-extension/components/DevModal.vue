@@ -192,6 +192,25 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /** On mobile, open below the app header so the header's toggle button stays visible in the same spot. */
+    belowHeader: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Icon for the header close button: `close` (×) or `back` (‹, e.g. returning to a parent list). */
+    closeIcon: {
+      type:      String,
+      default:   'close',
+      validator: (v) => ['close', 'back'].includes(v),
+    },
+
+    /** Accessible label and tooltip for the header close/back button (defaults to "Close"). */
+    closeLabel: {
+      type:    String,
+      default: '',
+    },
   },
 
   /**
@@ -460,7 +479,7 @@ export default {
   <Teleport to="body">
     <div
       class="dev-modal"
-      :class="{ [`dev-modal--${ size }`]: true, 'dev-modal--in-page': size === 'large' && inPage, 'dev-modal--wsheet': !!width, [`dev-modal--w-${ width }`]: !!width, 'dev-modal--entered': !!width && entered, 'dev-modal--fill': fill, 'dev-modal--instant': instant || overSheet }"
+      :class="{ [`dev-modal--${ size }`]: true, 'dev-modal--in-page': size === 'large' && inPage, 'dev-modal--wsheet': !!width, [`dev-modal--w-${ width }`]: !!width, 'dev-modal--entered': !!width && entered, 'dev-modal--fill': fill, 'dev-modal--instant': instant || overSheet, 'dev-modal--below-header': belowHeader }"
       :style="[layerStyle, viewportStyle]"
       :data-testid="testid || null"
       @pointerdown="onVeilPress"
@@ -591,8 +610,8 @@ export default {
             variant="secondary"
             type="button"
             class="dev-modal__close"
-            aria-label="Close"
-            v-clean-tooltip="'Close (Esc)'"
+            :aria-label="closeLabel || (closeIcon === 'back' ? 'Back' : 'Close')"
+            v-clean-tooltip="closeLabel || (closeIcon === 'back' ? 'Back (Esc)' : 'Close (Esc)')"
             :data-testid="testid ? `${ testid }-close` : null"
             @click="$emit('close', 'button')"
           >
@@ -602,6 +621,15 @@ export default {
               height="16"
               aria-hidden="true"
             ><path
+              v-if="closeIcon === 'back'"
+              d="M10 3L5 8l5 5"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              fill="none"
+            /><path
+              v-else
               d="M4 4l8 8M12 4l-8 8"
               stroke="currentColor"
               stroke-width="1.6"
@@ -1113,6 +1141,19 @@ export default {
     // `fill`: the visible viewport (followViewport), so the keyboard covers nothing of the dialog's foot.
     &--fill {
       top:    var(--dm-vv-top, 0px);
+      bottom: var(--dm-vv-bottom, 0px);
+      height: auto;
+    }
+
+    // `belowHeader`: opens beneath the app's top bar so the title-bar toggle stays in the exact same position.
+    &--below-header {
+      top:    var(--header-height, 55px);
+      height: calc(100vh - var(--header-height, 55px));
+      height: calc(100dvh - var(--header-height, 55px));
+    }
+
+    &--below-header.dev-modal--fill {
+      top:    max(var(--header-height, 55px), var(--dm-vv-top, 0px));
       bottom: var(--dm-vv-bottom, 0px);
       height: auto;
     }

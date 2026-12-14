@@ -19,7 +19,7 @@
 // (multi-user phase 3, design review 4.2), and a conversation opened while it is not up shows that in its body.
 import { installState } from '../install-state';
 import {
-  Box, Divider, Row, Spacer, Stack, UiActionSheet, UiButton, UiDot, UiIcon, UiIconButton, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
+  Box, Divider, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
 } from '../ui';
 import SetupAction from './setup/SetupAction.vue';
 import AgentStateBody from './agent/AgentStateBody.vue';
@@ -53,7 +53,7 @@ export default {
   name: 'GlobalConversations',
 
   components: {
-    AgentStateBody, Box, ConversationModal, Divider, NewConversationModal, PodTerminal, Row, SetupAction, Spacer, Stack, UiActionSheet, UiButton, UiDot, UiIcon, UiIconButton, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
+    AgentStateBody, Box, ConversationModal, Divider, NewConversationModal, PodTerminal, Row, SetupAction, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
   },
 
   props: {
@@ -86,12 +86,8 @@ export default {
       draft:      '',
       /** The conversation open over the list, by id, or '' for none. */
       chat:             '',
-      /** Opened directly into a chat from the title bar; closing the chat returns straight to the page in 1 tap. */
-      resumedDirectly:  false,
       /** Whether resumeLast has already run for this mount. */
       resumedOnce:      false,
-      /** Quick conversation switcher bottom sheet open over the active chat. */
-      switching:        false,
       /** Whether the list's layer has an entry in history: 0 or 1 (the conversation's is ConversationModal's). */
       entries:    0,
       /** The mark the list's entry was pushed with (history-entry.mjs): the key alone is also on the entries a reload left. */
@@ -164,24 +160,6 @@ export default {
     chatSession() {
       return this.sessions.find((s) => s.id === this.chat) || null;
     },
-
-    /** Items for the in-chat quick switcher sheet: active chats + New + Manage. */
-    switchItems() {
-      const stateWord = { working: 'Working', input: 'Waiting for you', finished: 'Done' };
-      const rows = this.activeSessions.map((s) => ({
-        id:          `chat:${ s.id }`,
-        label:       s.title || 'Conversation',
-        description: stateWord[s.state] || '',
-      }));
-
-      if (rows.length) {
-        rows.push({ id: '__div__', divider: true });
-      }
-      rows.push({ id: '__new__', label: 'New conversation', icon: 'icon-plus' });
-      rows.push({ id: '__manage__', label: 'Manage conversations', icon: 'icon-edit' });
-
-      return rows;
-    },
   },
 
   mounted() {
@@ -251,39 +229,10 @@ export default {
       this.$emit('close');
     },
 
-    /** The conversation's dialog went (back, ×, Escape, or another conversation took its place): the list is under it. */
+    /** The conversation's dialog went (back, ‹, Escape, or another conversation took its place): back to the list. */
     closeChat() {
-      this.switching = false;
       this.chat = '';
       writeKept('conversations-chat', '', 'session');
-      if (this.resumedDirectly) {
-        this.resumedDirectly = false;
-        this.back();
-      }
-    },
-
-    /** Handle a pick from the in-chat conversation switcher sheet. */
-    pickSwitch(id) {
-      this.switching = false;
-      if (id === '__new__') {
-        this.startNew(this.defaultCli);
-
-        return;
-      }
-      if (id === '__manage__') {
-        this.resumedDirectly = false;
-        this.chat = '';
-        writeKept('conversations-chat', '', 'session');
-
-        return;
-      }
-      if (id.startsWith('chat:')) {
-        const target = this.sessions.find((s) => s.id === id.slice(5));
-
-        if (target) {
-          this.open(target);
-        }
-      }
     },
 
     // -----------------------------------------------------------------------
@@ -313,7 +262,6 @@ export default {
           const target = this.sessions.find((s) => s.id === last) || this.activeSessions[0];
 
           if (target) {
-            this.resumedDirectly = true;
             this.open(target);
           }
         }
@@ -500,6 +448,7 @@ export default {
   <UiModal
     size="large"
     :padded="true"
+    below-header
     title="Conversations"
     @close="back"
   >
@@ -693,6 +642,9 @@ export default {
   <ConversationModal
     v-if="chatSession"
     :title="chatSession.title || 'Conversation'"
+    below-header
+    close-icon="back"
+    close-label="Back to conversations"
     @close="closeChat"
   >
     <AgentStateBody
@@ -708,24 +660,5 @@ export default {
       :mode="chatSession.cli || ''"
       :read-only="Boolean(chatSession.endedByShare)"
     />
-    <template #actions>
-      <UiIconButton
-        icon="icon-list-flat"
-        size="bar"
-        aria-label="Switch conversation"
-        data-testid="conversation-switch"
-        @click="switching = true"
-      />
-    </template>
   </ConversationModal>
-  <UiActionSheet
-    v-if="switching && chatSession"
-    title="Conversations"
-    :items="switchItems"
-    :current="`chat:${ chatSession.id }`"
-    rows-label="Conversations"
-    list
-    @pick="pickSwitch"
-    @close="switching = false"
-  />
 </template>
