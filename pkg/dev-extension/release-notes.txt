@@ -1,3 +1,4 @@
+0.3.951 2026-12-14 Mobile conversations now open below the title bar so the Conversations button stays in place to toggle open and closed, with a back button in chat to return to the list.
 0.3.950 2026-12-14 Restored the Conversations button next to Notifications on mobile with one-tap resume of your last chat, one-tap close, and an in-chat switcher.
 0.3.949 2026-12-14 Unified mobile modal headers and spacing with the navigation bar and redesigned Automation cards on mobile.
 0.3.948 2026-12-13 Aligned mobile close buttons, dropdown and section padding, and navigation icons, moved the Live ready indicator inline, and added a lightning-bolt icon for Automations.

@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.951",
+    "date": "2026-12-14",
+    "summary": "Mobile conversations now open below the title bar so the Conversations button stays in place to toggle open and closed, with a back button in chat to return to the list."
+  },
+  {
     "version": "0.3.950",
     "date": "2026-12-14",
     "summary": "Restored the Conversations button next to Notifications on mobile with one-tap resume of your last chat, one-tap close, and an in-chat switcher."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.914",
     "date": "2026-12-11",
     "summary": "Each person gets their own agent and sign-in after one step in Settings → About; Conversation now shows stage actions at the bottom, and mobile sign-in and timer glitches are fixed."
-  },
-  {
-    "version": "0.3.913",
-    "date": "2026-12-11",
-    "summary": "Removes the old shared-storage fallbacks now that each person's work is in their own space; going back to an earlier version is no longer offered."
   }
 ];
 

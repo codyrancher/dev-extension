@@ -1,1 +1,1 @@
-0.3.950	19c4e946b44b0aed	Restored the Conversations button next to Notifications on mobile with one-tap resume of your last chat, one-tap close, and an in-chat switcher.
+0.3.951	19c4e946b44b0aed	Mobile conversations now open below the title bar so the Conversations button stays in place to toggle open and closed, with a back button in chat to return to the list.
