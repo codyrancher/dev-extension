@@ -1,1 +1,1 @@
-0.3.951	19c4e946b44b0aed	Mobile conversations now open below the title bar so the Conversations button stays in place to toggle open and closed, with a back button in chat to return to the list.
+0.3.952	19c4e946b44b0aed	Mobile conversations open directly into your last chat without flashing the list, use a list icon to switch back to the list, and no longer duplicate Conversations in navigation.
