@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.960",
+    "date": "2026-12-14",
+    "summary": "Fixed fresh Rancher installs and clean removal, added user-turn chat hooks and per-kind Hooks sections, and refined the mobile Hooks toggle and keyboard sizing."
+  },
+  {
     "version": "0.3.959",
     "date": "2026-12-14",
     "summary": "Unified mobile navigation, Tools tabs for Workspace tools and Hooks, instant mobile chat toggle, and mobile Hooks status in the nav drawer."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.926",
     "date": "2026-12-13",
     "summary": "Administrators can now create, edit, preview, and restore hooks in the browser on the Hooks page, edit the bar and menu as a list, and see broken-hook notices in Inbox."
-  },
-  {
-    "version": "0.3.925",
-    "date": "2026-12-13",
-    "summary": "Administrators can now customize their own Workbench bar, menu, and pages with hooks from the Workbench menu, with changes appearing live. Live dev is now Live extension."
   }
 ];
 
