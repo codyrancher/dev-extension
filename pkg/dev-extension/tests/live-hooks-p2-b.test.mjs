@@ -370,7 +370,7 @@ test('LH2.6: HooksPage non-admin gate, routing before catch-all, and zero forbid
   const pageSrc = fs.readFileSync(path.join(ROOT, 'pages', 'HooksPage.vue'), 'utf8');
   const routingSrc = fs.readFileSync(path.join(ROOT, 'routing', 'index.ts'), 'utf8');
 
-  assert.match(pageSrc, /phone-actions="foot"/);
+  assert.match(pageSrc, /phone-actions="foot"|phoneActions:\s*'foot'/);
   assert.match(pageSrc, /promptAgentWith/);
   assert.doesNotMatch(pageSrc, /<style\b/i);
 
