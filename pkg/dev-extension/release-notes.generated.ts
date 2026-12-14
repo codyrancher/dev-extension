@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.954",
+    "date": "2026-12-14",
+    "summary": "Anchored mobile nav mode options at the bottom of the navigation drawer right above the usage meters."
+  },
+  {
     "version": "0.3.953",
     "date": "2026-12-14",
     "summary": "Moved mobile mode toggles and Rancher link directly into the navigation drawer so mobile has a single unified menu."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.920",
     "date": "2026-12-12",
     "summary": "Fixes under the hood; nothing looks different."
-  },
-  {
-    "version": "0.3.919",
-    "date": "2026-12-12",
-    "summary": "Everyone now gets their own GitHub browser, Ranchers and tool limits, and Settings separates your own from this Rancher's. Finish the update in Settings → About."
   }
 ];
 
