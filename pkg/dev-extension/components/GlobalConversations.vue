@@ -185,12 +185,17 @@ export default {
     },
   },
 
+  created() {
+    // Push the list's history entry before any immediately-mounted ConversationModal child pushes its own,
+    // so backing out of a resumed chat lands on the list rather than popping both entries at once.
+    this.push();
+  },
+
   mounted() {
     readPrefs().then((prefs) => {
       this.defaultCli = prefs.cli || '';
     }).catch(() => {});
     window.addEventListener('popstate', this.onPop);
-    this.push();
     agentWake().catch(() => undefined);
     this.refresh();
     this.timer = setInterval(() => this.pollStates(), STATES_POLL_MS);
