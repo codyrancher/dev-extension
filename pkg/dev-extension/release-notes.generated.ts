@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.956",
+    "date": "2026-12-14",
+    "summary": "Fixed the mobile chat list button so it returns to the conversations list instead of closing back to the page."
+  },
+  {
     "version": "0.3.955",
     "date": "2026-12-14",
     "summary": "Moved personal Hooks into Tools as Workspace tools and Hooks tabs, removing the duplicate Hooks card from Settings."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.922",
     "date": "2026-12-13",
     "summary": "Fixes under the hood; nothing looks different."
-  },
-  {
-    "version": "0.3.921",
-    "date": "2026-12-12",
-    "summary": "Administrators can now give other people access to Workbench under Settings → People. Each person gets their own Rancher project and workspaces. Finish the update in Settings → About."
   }
 ];
 

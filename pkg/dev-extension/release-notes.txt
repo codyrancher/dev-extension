@@ -1,3 +1,4 @@
+0.3.956 2026-12-14 Fixed the mobile chat list button so it returns to the conversations list instead of closing back to the page.
 0.3.955 2026-12-14 Moved personal Hooks into Tools as Workspace tools and Hooks tabs, removing the duplicate Hooks card from Settings.
 0.3.954 2026-12-14 Anchored mobile nav mode options at the bottom of the navigation drawer right above the usage meters.
 0.3.953 2026-12-14 Moved mobile mode toggles and Rancher link directly into the navigation drawer so mobile has a single unified menu.
