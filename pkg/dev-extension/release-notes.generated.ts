@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.953",
+    "date": "2026-12-14",
+    "summary": "Moved mobile mode toggles and Rancher link directly into the navigation drawer so mobile has a single unified menu."
+  },
+  {
     "version": "0.3.952",
     "date": "2026-12-14",
     "summary": "Mobile conversations open directly into your last chat without flashing the list, use a list icon to switch back to the list, and no longer duplicate Conversations in navigation."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.919",
     "date": "2026-12-12",
     "summary": "Everyone now gets their own GitHub browser, Ranchers and tool limits, and Settings separates your own from this Rancher's. Finish the update in Settings → About."
-  },
-  {
-    "version": "0.3.916",
-    "date": "2026-12-12",
-    "summary": "Removes the old shared-agent fallbacks now that each person's sign-in and credential live in their own space, and guards agent credentials against direct edits."
   }
 ];
 
