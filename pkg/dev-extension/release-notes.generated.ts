@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.949",
+    "date": "2026-12-14",
+    "summary": "Unified mobile modal headers and spacing with the navigation bar and redesigned Automation cards on mobile."
+  },
+  {
     "version": "0.3.948",
     "date": "2026-12-13",
     "summary": "Aligned mobile close buttons, dropdown and section padding, and navigation icons, moved the Live ready indicator inline, and added a lightning-bolt icon for Automations."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.911",
     "date": "2026-12-11",
     "summary": "A workspace that is already running no longer waits for its new image before a review or fix starts in it; it moves to the new image later, once that image is on its node."
-  },
-  {
-    "version": "0.3.910",
-    "date": "2026-12-11",
-    "summary": "Releases publish again: the release Job carries its own short proof for git, and a new workspace on a private repository gets its first checkout."
   }
 ];
 

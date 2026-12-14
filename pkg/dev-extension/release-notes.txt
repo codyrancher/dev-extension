@@ -1,3 +1,4 @@
+0.3.949 2026-12-14 Unified mobile modal headers and spacing with the navigation bar and redesigned Automation cards on mobile.
 0.3.948 2026-12-13 Aligned mobile close buttons, dropdown and section padding, and navigation icons, moved the Live ready indicator inline, and added a lightning-bolt icon for Automations.
 0.3.942 2026-12-13 Placed Notes after Conversations in navigation and added a Changes ready indicator under Live in the Workbench menu.
 0.3.941 2026-12-13 Simplified the Workbench menu footer to show the Rancher logo beside Rancher without the username or chevron.
