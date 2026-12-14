@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.957",
+    "date": "2026-12-14",
+    "summary": "Unified mobile navigation, Tools tabs for Workspace tools and Hooks, instant mobile chat resume, and cleaned up mobile Automation cards."
+  },
+  {
     "version": "0.3.956",
     "date": "2026-12-14",
     "summary": "Fixed the mobile chat list button so it returns to the conversations list instead of closing back to the page."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.923",
     "date": "2026-12-13",
     "summary": "Share your workspaces under Members on the Workspaces page. Collaborators work in them as themselves with their own conversations; viewers read only."
-  },
-  {
-    "version": "0.3.922",
-    "date": "2026-12-13",
-    "summary": "Fixes under the hood; nothing looks different."
   }
 ];
 
