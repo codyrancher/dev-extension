@@ -884,6 +884,16 @@ export const OPENAPI = {
     '/me/hooks/{id}/storage': {
       post: { operationId: 'accessMyHookStorage', summary: 'Read or write per-hook KV storage (`{ op, key, value }`).', responses: { 200: { description: 'Storage response.' } } },
     },
+    '/me/hooks/repo': {
+      get: { operationId: 'readMyHooksRepo', summary: 'Read the caller\'s private hooks repository sync configuration and last sync status.', responses: { 200: { description: '{ repo, branch, lastPush, lastPull, lastCommit, lastError, hookCount }' } } },
+      put: { operationId: 'saveMyHooksRepo', summary: 'Save or clear the caller\'s private hooks repository slug (`owner/name`).', responses: { 200: { description: 'Updated repository sync state.' }, 400: { description: 'Invalid repository slug.' } } },
+    },
+    '/me/hooks/repo/push': {
+      post: { operationId: 'pushMyHooksRepo', summary: 'Push all of the caller\'s hooks to their private GitHub repository (creating it as private if missing).', responses: { 200: { description: '{ changed, commit, repo, branch, created, hookCount, uploaded, removed, state }' }, 409: { description: 'Repository is public.' } } },
+    },
+    '/me/hooks/repo/pull': {
+      post: { operationId: 'pullMyHooksRepo', summary: 'Pull hooks from the caller\'s private GitHub repository and upsert them into hook storage.', responses: { 200: { description: '{ repo, branch, commit, applied, errors, state }' }, 404: { description: 'Repository or hooks.json not found.' } } },
+    },
     '/me/hook-events': {
       get:  { operationId: 'listMyHookEvents', summary: 'List custom hook events from the caller\'s bounded ring buffer (filter by source, type, since, limit).', responses: { 200: { description: '{ events, total }' } } },
       post: { operationId: 'emitMyHookEvent', summary: 'Emit a custom hook event into the caller\'s ring buffer and owner-scoped Automations (`hook.<source>.<type>`).', responses: { 200: { description: '{ event }' }, 400: { description: 'Validation error.' }, 413: { description: 'Payload exceeds 16 KiB.' }, 429: { description: 'Rate limit exceeded.' } } },

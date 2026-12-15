@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.972",
+    "date": "2026-12-15",
+    "summary": "Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks."
+  },
+  {
     "version": "0.3.971",
     "date": "2026-12-15",
     "summary": "Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.936",
     "date": "2026-12-13",
     "summary": "Unified frontend API calls, shared relative-time and clock utilities, agent prompt helpers, and error retry copy across Workbench."
-  },
-  {
-    "version": "0.3.935",
-    "date": "2026-12-13",
-    "summary": "Added conversation chat-block hooks: agents can emit custom workbench:<sigil> blocks with automatic context injection, modal annotation, and attachment replies."
   }
 ];
 
