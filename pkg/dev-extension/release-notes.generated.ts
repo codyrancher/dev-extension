@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.973",
+    "date": "2026-12-15",
+    "summary": "Fixed caller context resolution when pushing or pulling hooks to a private GitHub repository."
+  },
+  {
     "version": "0.3.972",
     "date": "2026-12-15",
     "summary": "Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.937",
     "date": "2026-12-13",
     "summary": "Refreshes cluster credentials automatically and tidies Workbench's backend under the hood; nothing looks different."
-  },
-  {
-    "version": "0.3.936",
-    "date": "2026-12-13",
-    "summary": "Unified frontend API calls, shared relative-time and clock utilities, agent prompt helpers, and error retry copy across Workbench."
   }
 ];
 

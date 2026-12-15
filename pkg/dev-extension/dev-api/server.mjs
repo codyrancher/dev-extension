@@ -10618,7 +10618,6 @@ async function hooksRepoPushNow(req, body = {}) {
   if (!repo) {
     throw failure(400, 'Choose a private GitHub repository first.');
   }
-  const person = people.from(req);
   const listed = await hooksStore.list(caller);
   const fullHooks = [];
 
@@ -10631,7 +10630,7 @@ async function hooksRepoPushNow(req, body = {}) {
   }
   const at = new Date().toISOString();
 
-  return people.run(person, async() => {
+  return personAs(caller.owner, async() => {
     try {
       const [login, rancher] = await Promise.all([githubViewer(), strataRancherId()]);
       const res = await hooksRepoPush({
@@ -10673,10 +10672,9 @@ async function hooksRepoPullNow(req, body = {}) {
   if (!repo) {
     throw failure(400, 'Choose a private GitHub repository first.');
   }
-  const person = people.from(req);
   const at = new Date().toISOString();
 
-  return people.run(person, async() => {
+  return personAs(caller.owner, async() => {
     try {
       const pulled = await hooksRepoPull({ gh: ghAnswer, repo });
       const applied = [];
