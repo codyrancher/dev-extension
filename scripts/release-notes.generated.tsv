@@ -1,1 +1,1 @@
-0.3.973	19c4e946b44b0aed	Fixed caller context resolution when pushing or pulling hooks to a private GitHub repository.
+0.3.974	19c4e946b44b0aed	Fixed hooks repository push reading full hook records from hooksStore.list().

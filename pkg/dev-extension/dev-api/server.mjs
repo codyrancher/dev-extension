@@ -10619,15 +10619,7 @@ async function hooksRepoPushNow(req, body = {}) {
     throw failure(400, 'Choose a private GitHub repository first.');
   }
   const listed = await hooksStore.list(caller);
-  const fullHooks = [];
-
-  for (const item of (listed?.hooks || [])) {
-    const full = await hooksStore.get(caller, item.id).catch(() => null);
-
-    if (full?.hook) {
-      fullHooks.push(full.hook);
-    }
-  }
+  const fullHooks = Array.isArray(listed?.hooks) ? listed.hooks : [];
   const at = new Date().toISOString();
 
   return personAs(caller.owner, async() => {

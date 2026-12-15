@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.974",
+    "date": "2026-12-15",
+    "summary": "Fixed hooks repository push reading full hook records from hooksStore.list()."
+  },
+  {
     "version": "0.3.973",
     "date": "2026-12-15",
     "summary": "Fixed caller context resolution when pushing or pulling hooks to a private GitHub repository."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.938",
     "date": "2026-12-13",
     "summary": "Reordered navigation to put My Work, Workspaces, Conversations, and Automations first, and reorganized Workbench's UI code under the hood."
-  },
-  {
-    "version": "0.3.937",
-    "date": "2026-12-13",
-    "summary": "Refreshes cluster credentials automatically and tidies Workbench's backend under the hood; nothing looks different."
   }
 ];
 
