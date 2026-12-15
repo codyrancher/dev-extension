@@ -226,6 +226,9 @@ export const SITES = {
   'github.ts:requestReviewers':                       ['dev-api'],
   'github.ts:rerunFailed':                            ['dev-api'],
   // Hook Primitives v1.2: hook events and session asks (POST /me/hook-events, POST/DELETE /me/session-asks).
+  'api-hooks.ts:pullMyHooksRepo':                     ['dev-api'],
+  'api-hooks.ts:pushMyHooksRepo':                     ['dev-api'],
+  'api-hooks.ts:saveMyHooksRepo':                     ['dev-api'],
   'hooks/api-adapter.ts:clear':                       ['dev-api'],
   'hooks/api-adapter.ts:emit':                        ['dev-api'],
   'hooks/api-adapter.ts:raiseSessionAsk':             ['dev-api'],

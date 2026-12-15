@@ -135,6 +135,7 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
     'GET \\/me\\/hooks',
     'GET \\/me\\/hooks\\/([a-z0-9][a-z0-9-]{0,62})',
     'GET \\/me\\/hooks\\/([a-z0-9][a-z0-9-]{0,62})\\/versions',
+    'GET \\/me\\/hooks\\/repo',
     'GET \\/me\\/hooks\\/status',
     'GET \\/me\\/private-workspaces',
     'GET \\/me\\/ranchers\\/ec2',
@@ -153,9 +154,12 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
     'POST \\/me\\/agent\\/start',
     'POST \\/me\\/browser\\/start',
     'POST \\/me\\/hooks\\/([a-z0-9][a-z0-9-]{0,62})\\/storage',
+    'POST \\/me\\/hooks\\/repo\\/pull',
+    'POST \\/me\\/hooks\\/repo\\/push',
     'POST \\/me\\/hooks\\/workspace',
     'POST \\/tools\\/me\\/([a-z0-9-]+)',
     'PUT \\/me\\/agent-credential',
+    'PUT \\/me\\/hooks\\/repo',
     'PUT \\/me\\/ranchers\\/ec2',
   ]);
   // N=44: the drawer's and browser CDP relay, each the caller's own (multiuser-p3-user-routes.test.mjs holds the page's whole list).
@@ -180,9 +184,9 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
   assert.match(server, /\['POST', \/\^\\\/members\\\/notifications\\\/read\$\/, [\s\S]{0,400}?\n {2}\}, 'p:me'\],/);
   assert.match(server, /\['POST', \/\^\\\/share\$\/, [\s\S]{0,2000}?\n {2}\}, 'p:me'\],/);
   // Live Hooks Phase 4 (LH4.0) opened 16 `/me/hooks*`, `/hooks/guide`, and `/hooks/stock/:path` routes to `p:me` (43 + 16 = 59),
-  // Conversation Hooks Phase 1 added `GET /me/hooks/context` (+1 = 60), and Hook Primitives v1.2 added 10 `/me/hook-events`,
-  // `/me/session-asks*`, and `/tools/me*` routes (+10 = 70).
-  assert.equal((server.match(/'p:me'/g) || []).length, 70, 'and no other');
+  // Conversation Hooks Phase 1 added `GET /me/hooks/context` (+1 = 60), Hook Primitives v1.2 added 10 `/me/hook-events`,
+  // `/me/session-asks*`, and `/tools/me*` routes (+10 = 70), and hooks private repo sync added 4 `/me/hooks/repo*` routes (+4 = 74).
+  assert.equal((server.match(/'p:me'/g) || []).length, 74, 'and no other');
 });
 
 /** personHere as server.mjs has it: `person` with no record yet, `caller` as the guard classified them. */

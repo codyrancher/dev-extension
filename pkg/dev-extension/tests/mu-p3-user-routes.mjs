@@ -957,6 +957,22 @@ export const MU_P3_USER_ROUTES = [
     call: 'DELETE /me/session-asks/{x}', now: 'p:me', where: 'Live hooks and the bell (session asks)', decision: 'own',
     from: ['hooks/api-adapter.ts:raise', 'inbox.ts:dismissInboxItem'],
   },
+  {
+    call: 'GET /me/hooks/repo', now: 'p:me', where: 'Tools → Hooks (repository sync)', decision: 'own',
+    from: ['api-hooks.ts:readMyHooksRepo'],
+  },
+  {
+    call: 'PUT /me/hooks/repo', now: 'p:me', where: 'Tools → Hooks (repository sync)', decision: 'own',
+    from: ['api-hooks.ts:saveMyHooksRepo'],
+  },
+  {
+    call: 'POST /me/hooks/repo/push', now: 'p:me', where: 'Tools → Hooks (repository sync)', decision: 'own',
+    from: ['api-hooks.ts:pushMyHooksRepo'],
+  },
+  {
+    call: 'POST /me/hooks/repo/pull', now: 'p:me', where: 'Tools → Hooks (repository sync)', decision: 'own',
+    from: ['api-hooks.ts:pullMyHooksRepo'],
+  },
 ];
 
 /**

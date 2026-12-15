@@ -222,6 +222,7 @@ import {
   userToolPersonalNamespace,
 } from './user-tools.mjs';
 import { hookEventsCreate, hookEventsToAutoEvent } from './hook-events.mjs';
+import { hooksRepoNormalize, hooksRepoPush, hooksRepoPull } from './hooks-repo.mjs';
 import {
   routeGuardFor, routeGuardOpenApi, ROUTE_GUARD_UNFINISHED, routeGuardAdminReason, routeGuardAdminAudit, ROUTE_GUARD_ADMIN_REASON_MESSAGE,
 } from './route-guard.mjs';
@@ -10544,6 +10545,195 @@ function hooksPublishChange() {
   hubPublish((p) => p === '/me/hooks' || p === '/me/hooks/status' || p === '/me/hooks/context');
 }
 
+function hooksRepoStatePath(caller) {
+  const uid = String(caller?.userId || '').trim();
+
+  return uid ? path.join(PERSON_RECORD_MOUNTS.users, uid, 'hooks', 'repo.json') : '';
+}
+
+function hooksRepoReadState(caller) {
+  const file = hooksRepoStatePath(caller);
+
+  if (!file) {
+    return { repo: '' };
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+
+    return raw && typeof raw === 'object' ? raw : { repo: '' };
+  } catch {
+    return { repo: '' };
+  }
+}
+
+function hooksRepoWriteState(caller, next) {
+  const file = hooksRepoStatePath(caller);
+
+  if (!file) {
+    return;
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${ file }.${ process.pid }.tmp`;
+
+  fs.writeFileSync(tmp, `${ JSON.stringify(next, null, 2) }\n`, { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+async function hooksRepoGet(req) {
+  const caller = hooksStoreRequireCaller(await hooksCallerOf(req));
+  const state = hooksRepoReadState(caller);
+
+  return {
+    repo:       String(state.repo || ''),
+    branch:     String(state.branch || ''),
+    lastPush:   String(state.lastPush || ''),
+    lastPull:   String(state.lastPull || ''),
+    lastCommit: String(state.lastCommit || ''),
+    lastError:  String(state.lastError || ''),
+    hookCount:  Number(state.hookCount || 0),
+  };
+}
+
+async function hooksRepoSet(req, body = {}) {
+  const caller = hooksStoreRequireCaller(await hooksCallerOf(req));
+  const repo = hooksRepoNormalize(body?.repo);
+  const before = hooksRepoReadState(caller);
+  const next = {
+    ...before,
+    repo,
+    lastError: '',
+    ...(repo !== before.repo ? { branch: '', lastCommit: '' } : {}),
+  };
+
+  hooksRepoWriteState(caller, next);
+
+  return hooksRepoGet(req);
+}
+
+async function hooksRepoPushNow(req, body = {}) {
+  const caller = hooksStoreRequireCaller(await hooksCallerOf(req));
+  const before = hooksRepoReadState(caller);
+  const repo = body?.repo !== undefined ? hooksRepoNormalize(body.repo) : String(before.repo || '');
+
+  if (!repo) {
+    throw failure(400, 'Choose a private GitHub repository first.');
+  }
+  const person = people.from(req);
+  const listed = await hooksStore.list(caller);
+  const fullHooks = [];
+
+  for (const item of (listed?.hooks || [])) {
+    const full = await hooksStore.get(caller, item.id).catch(() => null);
+
+    if (full?.hook) {
+      fullHooks.push(full.hook);
+    }
+  }
+  const at = new Date().toISOString();
+
+  return people.run(person, async() => {
+    try {
+      const [login, rancher] = await Promise.all([githubViewer(), strataRancherId()]);
+      const res = await hooksRepoPush({
+        hooks:   fullHooks,
+        gh:      ghAnswer,
+        hash:    gitBlobSha,
+        repo,
+        login,
+        rancher,
+        message: typeof body?.message === 'string' ? body.message.trim() : '',
+      });
+      const next = {
+        ...before,
+        repo:       res.repo,
+        branch:     res.branch,
+        lastPush:   at,
+        lastCommit: res.commit,
+        lastError:  '',
+        hookCount:  res.hookCount,
+      };
+
+      hooksRepoWriteState(caller, next);
+
+      return { ...res, state: next };
+    } catch (e) {
+      const next = { ...before, repo, lastError: e?.message || String(e) };
+
+      hooksRepoWriteState(caller, next);
+      throw e;
+    }
+  });
+}
+
+async function hooksRepoPullNow(req, body = {}) {
+  const caller = hooksStoreRequireCaller(await hooksCallerOf(req));
+  const before = hooksRepoReadState(caller);
+  const repo = body?.repo !== undefined ? hooksRepoNormalize(body.repo) : String(before.repo || '');
+
+  if (!repo) {
+    throw failure(400, 'Choose a private GitHub repository first.');
+  }
+  const person = people.from(req);
+  const at = new Date().toISOString();
+
+  return people.run(person, async() => {
+    try {
+      const pulled = await hooksRepoPull({ gh: ghAnswer, repo });
+      const applied = [];
+      const errors = [];
+
+      for (const h of pulled.hooks) {
+        try {
+          await hooksStore.put(caller, h.id, {
+            kind:          h.kind,
+            title:         h.title,
+            path:          h.path,
+            sigil:         h.sigil,
+            apiVersion:    h.apiVersion,
+            enabled:       h.enabled,
+            description:   h.description,
+            injectContext: h.injectContext,
+            source:        h.source,
+            context:       h.context,
+            skill:         h.skill,
+          });
+          applied.push(h.id);
+        } catch (e) {
+          errors.push({ id: h.id, error: e?.message || String(e) });
+        }
+      }
+      if (applied.length) {
+        hooksPublishChange();
+      }
+      const next = {
+        ...before,
+        repo:       pulled.repo,
+        branch:     pulled.branch,
+        lastPull:   at,
+        lastCommit: pulled.commit,
+        lastError:  errors.length ? `${ errors.length } hook(s) failed validation` : '',
+        hookCount:  applied.length,
+      };
+
+      hooksRepoWriteState(caller, next);
+
+      return {
+        repo:    pulled.repo,
+        branch:  pulled.branch,
+        commit:  pulled.commit,
+        applied,
+        errors,
+        state:   next,
+      };
+    } catch (e) {
+      const next = { ...before, repo, lastError: e?.message || String(e) };
+
+      hooksRepoWriteState(caller, next);
+      throw e;
+    }
+  });
+}
+
 /** POST /me/hooks/workspace (LH2.2, LH4.0): ensure private `hooks` workspace, sync `HOOKS.md`, and open `h-hooks-*`. */
 async function hooksWorkspaceOpen(req, body = {}) {
   const caller = await hooksCallerOf(req);
@@ -10865,6 +11055,10 @@ const routes = [
     return hooksStore.context(caller, { hooksEnabled: settings.hooksEnabled !== false });
   }, 'p:me'],
   ['POST', /^\/me\/hooks\/workspace$/, async(m, url, body, req) => hooksWorkspaceOpen(req, body || {}), 'p:me'],
+  ['GET', /^\/me\/hooks\/repo$/, async(m, url, body, req) => hooksRepoGet(req), 'p:me'],
+  ['PUT', /^\/me\/hooks\/repo$/, async(m, url, body, req) => hooksRepoSet(req, body || {}), 'p:me'],
+  ['POST', /^\/me\/hooks\/repo\/push$/, async(m, url, body, req) => hooksRepoPushNow(req, body || {}), 'p:me'],
+  ['POST', /^\/me\/hooks\/repo\/pull$/, async(m, url, body, req) => hooksRepoPullNow(req, body || {}), 'p:me'],
   ['GET', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => hooksStore.get(await hooksCallerOf(req), m[1]), 'p:me'],
   ['PUT', /^\/me\/hooks\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => {
     const res = await hooksStore.put(await hooksCallerOf(req), m[1], body || {});

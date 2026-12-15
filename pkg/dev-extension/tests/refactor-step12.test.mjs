@@ -1181,6 +1181,10 @@ const WRITES = [
   ['DELETE /me/session-asks/a-1', true],
   ['POST /tools/me/u-demo', true],
   ['DELETE /tools/me/u-demo', true],
+  // Hooks private repository sync.
+  ['PUT /me/hooks/repo', true],
+  ['POST /me/hooks/repo/push', true],
+  ['POST /me/hooks/repo/pull', true],
 ];
 
 test('the static list of the writes the holder makes, against every write route server.mjs serves', () => {

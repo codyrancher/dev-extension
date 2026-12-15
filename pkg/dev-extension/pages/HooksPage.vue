@@ -4,7 +4,10 @@
 // (Navigation, Pages, Chat blocks, Tools, Shared code), agent-sharing & Skill metadata, 16 KiB
 // budget notice, Versions modal, P-7 stock-page collision notice, admin-off states, and Delete dialogs.
 import { isAdminUser } from '@shell/store/type-map';
-import { currentUserId, getMyHooksContext, OUR_VERSION } from '../api';
+import {
+  currentUserId, getMyHooksContext, OUR_VERSION,
+  readMyHooksRepo, saveMyHooksRepo, pushMyHooksRepo, pullMyHooksRepo,
+} from '../api';
 import { DEV_PRODUCT, BLANK_CLUSTER, MY_WORK_ROUTE, TOOLS_ROUTE } from '../config/constants';
 import { STOCK_ROUTES } from '../hooks/api-adapter';
 import {
@@ -38,7 +41,7 @@ import { allTools } from '../tools';
 import HookPromptHelp from '../components/hooks/HookPromptHelp.vue';
 import HookVersionsModal from '../components/hooks/HookVersionsModal.vue';
 import {
-  Page, Row, Section, Stack, UiBadge, UiButton, UiDialog,
+  Page, Row, Section, Stack, UiBadge, UiButton, UiDialog, UiInput, UiLink,
   UiList, UiListRow, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
 } from '../ui';
 
@@ -70,7 +73,7 @@ export default {
   },
 
   components: {
-    Page, Row, Section, Stack, UiBadge, UiButton, UiDialog,
+    Page, Row, Section, Stack, UiBadge, UiButton, UiDialog, UiInput, UiLink,
     UiList, UiListRow, UiQuote, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
     HookPromptHelp, HookVersionsModal,
   },
@@ -89,6 +92,11 @@ export default {
       deleting:         false,
       unstableTooltip:  UNSTABLE_TOOLTIP,
       workbenchVersion: OUR_VERSION,
+      repoInput:        '',
+      repoState:        null,
+      repoBusy:         '',
+      repoNotice:       '',
+      repoError:        '',
     };
   },
 
@@ -240,9 +248,90 @@ export default {
     if (this.allHooks.length > 0) {
       void this.refreshChatContext();
     }
+    void this.loadHooksRepo();
   },
 
   methods: {
+    async loadHooksRepo() {
+      try {
+        const res = await readMyHooksRepo();
+
+        this.repoState = res || null;
+        this.repoInput = String(res?.repo || '');
+      } catch {
+        this.repoState = null;
+      }
+    },
+
+    async onSaveHooksRepo() {
+      this.repoBusy = 'save';
+      this.repoError = '';
+      this.repoNotice = '';
+      try {
+        const res = await saveMyHooksRepo(this.repoInput.trim());
+
+        this.repoState = res || null;
+        this.repoInput = String(res?.repo || '');
+        this.repoNotice = this.repoInput ? `Saved ${ this.repoInput }.` : 'Cleared hooks repository.';
+      } catch (e) {
+        this.repoError = e?.message || String(e);
+      } finally {
+        this.repoBusy = '';
+      }
+    },
+
+    async onPushHooksRepo() {
+      const repo = this.repoInput.trim();
+
+      if (!repo) {
+        this.repoError = 'Enter a private GitHub repository (owner/name) first.';
+
+        return;
+      }
+      this.repoBusy = 'push';
+      this.repoError = '';
+      this.repoNotice = '';
+      try {
+        const res = await pushMyHooksRepo({ repo });
+
+        this.repoState = res?.state || this.repoState;
+        this.repoInput = String(res?.repo || repo);
+        this.repoNotice = res?.changed
+          ? `Pushed ${ res.hookCount } hook${ res.hookCount === 1 ? '' : 's' } to ${ res.repo } (${ String(res.commit || '').slice(0, 7) }).`
+          : `Already up to date with ${ res?.repo || repo }.`;
+      } catch (e) {
+        this.repoError = e?.message || String(e);
+      } finally {
+        this.repoBusy = '';
+      }
+    },
+
+    async onPullHooksRepo() {
+      const repo = this.repoInput.trim();
+
+      if (!repo) {
+        this.repoError = 'Enter a private GitHub repository (owner/name) first.';
+
+        return;
+      }
+      this.repoBusy = 'pull';
+      this.repoError = '';
+      this.repoNotice = '';
+      try {
+        const res = await pullMyHooksRepo({ repo });
+
+        this.repoState = res?.state || this.repoState;
+        this.repoInput = String(res?.repo || repo);
+        const count = Array.isArray(res?.applied) ? res.applied.length : 0;
+
+        this.repoNotice = `Pulled ${ count } hook${ count === 1 ? '' : 's' } from ${ res?.repo || repo }.`;
+        await refreshMyHooks(true);
+      } catch (e) {
+        this.repoError = e?.message || String(e);
+      } finally {
+        this.repoBusy = '';
+      }
+    },
     async refreshChatContext() {
       try {
         this.hooksContext = await getMyHooksContext();
@@ -1545,6 +1634,109 @@ export default {
               >
                 Ask an agent
               </UiButton>
+            </Row>
+          </Stack>
+        </Section>
+
+        <Section
+          title="Repository"
+          boxed
+          data-testid="dev-hooks-section-repo"
+        >
+          <Stack gap="3">
+            <UiText
+              size="sm"
+              tone="muted"
+            >
+              Sync your hooks to a private GitHub repository. If it does not exist yet under your account, pushing creates it as private. Runtime hook storage is never pushed.
+            </UiText>
+
+            <Row
+              gap="2"
+              align="end"
+              wrap
+            >
+              <UiInput
+                v-model="repoInput"
+                label="Private repository"
+                placeholder="owner/dev-extension-hooks-priv"
+                :disabled="!!repoBusy"
+                data-testid="dev-hooks-repo-input"
+              />
+              <UiButton
+                variant="secondary"
+                small
+                :busy="repoBusy === 'save'"
+                :disabled="!!repoBusy"
+                data-testid="dev-hooks-repo-save"
+                @click="onSaveHooksRepo"
+              >
+                Save
+              </UiButton>
+              <UiButton
+                variant="primary"
+                small
+                :busy="repoBusy === 'push'"
+                :disabled="!!repoBusy || !repoInput.trim()"
+                data-testid="dev-hooks-repo-push"
+                @click="onPushHooksRepo"
+              >
+                Push hooks
+              </UiButton>
+              <UiButton
+                variant="secondary"
+                small
+                :busy="repoBusy === 'pull'"
+                :disabled="!!repoBusy || !repoInput.trim()"
+                data-testid="dev-hooks-repo-pull"
+                @click="onPullHooksRepo"
+              >
+                Pull hooks
+              </UiButton>
+            </Row>
+
+            <UiStatusLine
+              v-if="repoError"
+              state="error"
+              data-testid="dev-hooks-repo-error"
+            >
+              {{ repoError }}
+            </UiStatusLine>
+            <UiStatusLine
+              v-else-if="repoNotice"
+              state="done"
+              data-testid="dev-hooks-repo-notice"
+            >
+              {{ repoNotice }}
+            </UiStatusLine>
+
+            <Row
+              v-if="repoState && repoState.repo"
+              gap="2"
+              align="center"
+              wrap
+            >
+              <UiLink
+                :href="`https://github.com/${ repoState.repo }`"
+                external
+              >
+                {{ repoState.repo }}
+              </UiLink>
+              <UiText
+                v-if="repoState.lastCommit"
+                size="xs"
+                tone="muted"
+                mono
+              >
+                {{ repoState.lastCommit.slice(0, 7) }}
+              </UiText>
+              <UiText
+                v-if="repoState.lastPush"
+                size="xs"
+                tone="muted"
+              >
+                Last pushed {{ formatShortDate(repoState.lastPush) }}
+              </UiText>
             </Row>
           </Stack>
         </Section>

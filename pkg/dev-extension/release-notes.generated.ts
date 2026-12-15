@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.970",
+    "date": "2026-12-15",
+    "summary": "Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks."
+  },
+  {
     "version": "0.3.969",
     "date": "2026-12-15",
     "summary": "Fixed personal user tool namespace creation by qualifying bare Rancher project IDs with the local cluster prefix."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.934",
     "date": "2026-12-13",
     "summary": "Added conversation chat-block hooks: agents can emit custom workbench:<sigil> blocks with automatic context injection, modal annotation, and attachment replies."
-  },
-  {
-    "version": "0.3.933",
-    "date": "2026-12-13",
-    "summary": "Removed legacy route aliases, unused exports, and 120 historical size-accounting files, and hardened timing-sensitive tests."
   }
 ];
 

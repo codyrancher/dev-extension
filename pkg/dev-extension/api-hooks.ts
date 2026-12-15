@@ -93,6 +93,37 @@ export async function openMyHooksWorkspace(opts: { hookId?: string; prompt?: str
   });
 }
 
+/** Read the current person's hooks repository sync settings and status (GET /me/hooks/repo). */
+export async function readMyHooksRepo(): Promise<Json> {
+  return devFetch(`${ DEV_API }/me/hooks/repo`, { timeoutMs: 10_000 });
+}
+
+/** Save the current person's hooks repository slug (PUT /me/hooks/repo). */
+export async function saveMyHooksRepo(repo: string): Promise<Json> {
+  return devFetch(`${ DEV_API }/me/hooks/repo`, {
+    method: 'PUT',
+    body:   JSON.stringify({ repo }),
+  });
+}
+
+/** Push all of the current person's hooks to their private GitHub repository (POST /me/hooks/repo/push). */
+export async function pushMyHooksRepo(opts: { repo?: string; message?: string } = {}): Promise<Json> {
+  return devFetch(`${ DEV_API }/me/hooks/repo/push`, {
+    method:    'POST',
+    body:      JSON.stringify(opts),
+    timeoutMs: 60_000,
+  });
+}
+
+/** Pull hooks from the current person's private GitHub repository (POST /me/hooks/repo/pull). */
+export async function pullMyHooksRepo(opts: { repo?: string } = {}): Promise<Json> {
+  return devFetch(`${ DEV_API }/me/hooks/repo/pull`, {
+    method:    'POST',
+    body:      JSON.stringify(opts),
+    timeoutMs: 60_000,
+  });
+}
+
 /** Toggle cluster-wide hooks enablement (PATCH /settings, admin-only). */
 export async function setClusterHooksEnabled(enabled: boolean): Promise<Json> {
   return devFetch(`${ DEV_API }/settings`, {

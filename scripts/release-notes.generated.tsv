@@ -1,1 +1,1 @@
-0.3.969	19c4e946b44b0aed	Fixed personal user tool namespace creation by qualifying bare Rancher project IDs with the local cluster prefix.
+0.3.970	19c4e946b44b0aed	Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks.
