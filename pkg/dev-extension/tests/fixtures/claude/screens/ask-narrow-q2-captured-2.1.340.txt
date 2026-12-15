@@ -1,0 +1,24 @@
+
+
+────────────────────────────────────────────────
+  Ask  P1.11 ✔   Test accts   Submit
+
+  │ Some multi-user checks need real accounts
+  │ on the test Rancher: three test GitHub
+  │ accounts with classic tokens (S6 now;
+  │ phase 2's pull request and queue checks),
+  │ and later three Claude logins plus Jira
+  │ and Confluence test tokens. Will you
+  │ provide them?
+  ❯ 1. I'll provide them
+       Tell me where they are when ready.
+       Checks that need them wait; everything
+       else continues.
+    2. Finish without them
+       Those checks are recorded as NOT
+       CHECKED, with the reason, and the
+       phases go on without them.
+    3. Type something else
+
+  enter to select · esc to cancel
+

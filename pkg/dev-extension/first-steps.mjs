@@ -13,6 +13,7 @@
 // A step is done because the thing happened, never because a button was pressed (G-3), and it stays done when its
 // workspace is deleted, because it is the record that says so, not the workspace list (R8).
 import { setupStageEstimate, SETUP_STAGE_USUAL } from './setup-stage.mjs';
+import { agoSpaced } from './time-format.mjs';
 
 /** The preference that holds the record. */
 export const FIRST_STEPS_PREF = 'firstSteps';
@@ -75,14 +76,9 @@ function firstStepsMinutes(n) {
 }
 
 function firstStepsAgo(at, now) {
-  const ms = Number(now) - Date.parse(at || '');
+  const rel = agoSpaced(at, now, { maxUnit: 'hours', emptyOnInvalid: true });
 
-  if (!Number.isFinite(ms)) {
-    return '';
-  }
-  const min = Math.max(0, Math.round(ms / 60_000));
-
-  return min < 1 ? 'started just now' : (min < 60 ? `started ${ min } min ago` : `started ${ Math.round(min / 60) } h ago`);
+  return rel ? `started ${ rel }` : '';
 }
 
 /** The newest workspace of `kind` made since the list began, with its status: the one a row follows. */
@@ -328,8 +324,8 @@ function firstStepsInFlight(row, kind, flight, found, { now, seen, findings = nu
     const words = n === 0 ? 'Your agent found nothing to raise' : (n === null ? 'The findings are ready for you' : `${ n } finding${ n === 1 ? ' is' : 's are' } ready for you`);
 
     return {
-      // Next up's own words for the same press ("Go through 4 findings"), so the two never disagree.
-      ...base, state: 'ready', words, face: { id: 'ready', label: n === 0 ? 'Finish the review' : (n ? `Go through ${ n } finding${ n === 1 ? '' : 's' }` : 'Go through the findings'), pulse: !seen.review },
+      // Next up's own words for the same press ("Review 4 findings"), so the two never disagree.
+      ...base, state: 'ready', words, face: { id: 'ready', label: n === 0 ? 'Finish the review' : (n ? `Review ${ n } finding${ n === 1 ? '' : 's' }` : 'Review the findings'), pulse: !seen.review },
     };
   }
 

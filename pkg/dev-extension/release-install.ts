@@ -22,15 +22,20 @@
  * something else.
  */
 import { CHANNEL } from './channel';
-import { clusterBase, devFetch, OUR_VERSION } from './api';
+import { clusterBase, devFetch, OUR_VERSION, DEV_API } from './api';
+import { goBackAgentsStopList } from './go-back-agents.mjs';
 import { log } from './dev-log.mjs';
 import { setReleaseInstallProbe } from './page-calls';
-import { RELEASE_PIN_NAMESPACE, RELEASE_PIN_NAME } from './release-pin.mjs';
+import {
+  RELEASE_PIN_NAMESPACE, RELEASE_PIN_NAME, noteReleaseRecordAbsent, releaseRecordRecentlyAbsent,
+} from './release-pin.mjs';
+
+export { releaseRecordRecentlyAbsent };
 import {
   RELEASE_INSTALL_REPO, RELEASE_INSTALL_CHART, RELEASE_INSTALL_NAMESPACE, RELEASE_INSTALL_ATTEMPTS, RELEASE_INSTALL_REFRESH_WAIT_MS,
   RELEASE_INSTALL_POLL_MS, RELEASE_INSTALL_POLLS, RELEASE_INSTALL_PAUSE_MS, RELEASE_INSTALL_BEAT_MS, RELEASE_INSTALL_STALE_MS,
   releaseInstallCompare, releaseInstallUpgradeBody, releaseInstallOf, releaseInstallWanted, releaseInstallDecide, releaseInstallClaim,
-  releaseInstallData, releaseInstallLoadDue, releaseInstallNews,
+  releaseInstallData, releaseInstallLoadDue, releaseInstallNews, releaseInstallRerunDue,
 } from './release-install.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -108,6 +113,8 @@ export async function readReleaseRecord(): Promise<{ configMap: Json; record: Js
     }
     throw e;
   });
+
+  noteReleaseRecordAbsent(!configMap);
   const data = configMap?.data || {};
 
   return {
@@ -135,6 +142,8 @@ export async function writeReleaseRecord(configMap: Json, data: Record<string, s
         }),
       });
     }
+
+    noteReleaseRecordAbsent(false);
 
     return true;
   } catch (e) {
@@ -221,7 +230,9 @@ async function keepClaim(change: Json): Promise<boolean> {
     const record = { ...now.record, ...change, at: new Date().toISOString() };
 
     if (await writeReleaseRecord(now.configMap, releaseInstallData(now.configMap?.data, record))) {
-      return true;
+      noteReleaseRecordAbsent(false);
+
+    return true;
     }
   }
 
@@ -262,9 +273,42 @@ function tell(news: Json): void {
 }
 
 /**
+ * Going back (multi-user P3.12): every pod phase 3 started that the version gone back to does not know is scaled to 0 by
+ * its Deployment's name first, from GET /system/agent-pods, since nothing there would place or stop it after. Nothing is
+ * deleted; their Deployments and everything of theirs stay for the next update. Answers what was stopped; one that
+ * cannot be is said in the log, and the install goes on.
+ */
+async function stopAgentsBefore(target: string): Promise<string[]> {
+  if (CHANNEL === 'live') {
+    return [];
+  }
+  const pods = await devFetch(`${ DEV_API }/system/agent-pods`, { timeoutMs: 15_000 }).catch(() => null);
+  const stopped: string[] = [];
+
+  for (const { namespace, name } of goBackAgentsStopList(Array.isArray(pods) ? pods : pods?.pods, target)) {
+    try {
+      await devFetch(`${ clusterBase('local') }/apis/apps/v1/namespaces/${ namespace }/deployments/${ name }/scale`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/merge-patch+json' }, body: JSON.stringify({ spec: { replicas: 0 } }),
+      });
+      stopped.push(`${ namespace }/${ name }`);
+    } catch (e) {
+      step('agent not stopped', `${ namespace }/${ name }: ${ String((e as Json)?.message || e).slice(0, 200) }`);
+    }
+  }
+  if (stopped.length) {
+    step('agents stopped', stopped.join(', '));
+  }
+
+  return stopped;
+}
+
+/**
  * The loop, once this tab holds the claim: install-local.sh's, step for step. Answers the record's last word.
  */
 async function installAs(wanted: Json): Promise<Json> {
+  if (wanted.purpose === 'rollback') {
+    await stopAgentsBefore(String(wanted.version));
+  }
   // A release (not a rollback) the UIPlugin already runs, or is past: nothing to upgrade, and the record says so.
   if (wanted.purpose === 'release') {
     const running = await pluginVersion();
@@ -319,8 +363,41 @@ async function installAs(wanted: Json): Promise<Json> {
   return { state: 'failed', why: `the UIPlugin did not report ${ wanted.version } after ${ RELEASE_INSTALL_ATTEMPTS } upgrades` };
 }
 
-/** One hand-off: the claim, then the loop, then the record's last word. */
+/** How long a release held for Finish waits before its hand-off looks again (the index and the migrations, read again). */
+const HOLD_LOOK_MS = 5 * 60_000;
+
+/** The chart repository's index (`?link=index`, Rancher's own), as the refresh and the upgrade find the repository; null unread. */
+async function readChartIndex(): Promise<Json> {
+  const index = (path: string) => devFetch(`${ path }?link=index`, { timeoutMs: 20_000 });
+
+  if (knownRepo) {
+    return index(repoPath(REPO, knownRepo)).catch(() => null);
+  }
+
+  return index(REPO).catch(async(e: Json) => (Number(e?.status) === 404 ? index(repoPath(REPO, await installedRepo())) : null)).catch(() => null);
+}
+
+/**
+ * Release install gate. Multi-user migrations are retired, so installs are never held on migrations.
+ */
+export async function releaseHeld(wanted: { version: string; purpose: string }): Promise<{ held: string[]; why: string }> {
+  void wanted;
+
+  return { held: [], why: '' };
+}
+
+/** One hand-off: the hold, the claim, then the loop, then the record's last word. */
 async function handOff(wanted: Json, key: string): Promise<void> {
+  // Before anything is claimed: a release Finish has not readied is left as it is, and looked at again later.
+  const hold = await releaseHeld(wanted);
+
+  if (hold.held.length) {
+    step('held', `${ wanted.version } needs ${ hold.held.join(', ') } first`);
+    quietUntil.set(key, Date.now() + HOLD_LOOK_MS);
+    lookAgainAt(Date.now() + HOLD_LOOK_MS + 1_000);
+
+    return;
+  }
   const read = await readReleaseRecord();
   // The rules are plain JavaScript, whose answers TypeScript reads one shape at a time; `until` is there when it is held.
   const decision: Json = releaseInstallDecide({ record: read.record, wanted, now: Date.now() });
@@ -395,6 +472,14 @@ export async function installByPress(wanted: { version: string; purpose: 'releas
   if (CHANNEL === 'live') {
     return { outcome: 'lost', why: 'a live build installs nothing' };
   }
+  // The same gate as the hand-off's (releaseHeld): Finish the update first. Going back is never held.
+  const hold = await releaseHeld(wanted);
+
+  if (hold.held.length) {
+    step('held', `${ wanted.version } needs ${ hold.held.join(', ') } first`);
+
+    return { outcome: 'held', why: hold.why };
+  }
   const read = await readReleaseRecord();
   const decision: Json = releaseInstallDecide({ record: read.record, wanted: wanted as Json, now: Date.now() });
 
@@ -459,6 +544,9 @@ export function releaseCarryOn(release: Json): void {
   releaseHandOff(release);
 }
 
+/** The installs this page ran its installers again for (sayLoaded), once each. */
+const rerunsMade = new Set<string>();
+
 /** The first page of the release just installed: say so, once, so the runner's checks have their ten minutes from here. */
 async function sayLoaded(release: Json): Promise<void> {
   const key = `${ release.state } ${ release.version } ${ release.rollback?.to || '' }`;
@@ -476,6 +564,21 @@ async function sayLoaded(release: Json): Promise<void> {
     loadsSaid.add(key);
 
     return;
+  }
+  // This page was open before the release was installed (the tab that installed a rollback to the release it already
+  // runs): its installers ran then, under the pin it read then, so it runs them again before the checks' ten minutes
+  // start. Without it the rollback to 0.3.888 left 0.3.889's external-services-api and seed in place until another page
+  // loaded, after the checks had given up (2026-12-07). The agent pod last, as on a load (main.ts).
+  const rerun = `${ record.version } ${ record.purpose } ${ record.at }`;
+
+  if (!rerunsMade.has(rerun) && releaseInstallRerunDue(record, performance.timeOrigin)) {
+    rerunsMade.add(rerun);
+    loadsSaid.add(key);
+    step('rerun', `${ OUR_VERSION } was installed after this page loaded: its installers run again`);
+    await import('./install-rerun').then(({ rerunInstallers }) => rerunInstallers(), () => undefined);
+    loadsSaid.delete(key);
+
+    return sayLoaded(release);
   }
   if (await writeReleaseRecord(now.configMap, releaseInstallData(now.configMap?.data, { ...record, loadedAt: new Date().toISOString(), loadedBy: RELEASE_INSTALL_TAB }))) {
     loadsSaid.add(key);

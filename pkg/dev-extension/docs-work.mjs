@@ -109,6 +109,9 @@ export function docsWorkForkFound(found, repo) {
  * person's fork and drafts the replies; opening the pull request is its writing skill's draft step. The code's skills
  * (my-pr-full-review, my-pr-address-feedback, my-pr-create) run the dashboard's tests and lint, push to `origin`, which
  * in a docs workspace is the docs repository itself, and open the pull request on rancher/dashboard.
+ *
+ * @param {string} id
+ * @param {{ repo?: string, pr?: number, workspace?: { name?: string, repo?: string } | null }} [at]
  */
 export function docsWorkPressPrompt(id, { repo = '', pr = 0, workspace = null } = {}) {
   const docs = docsWorkRow('docs', repo);

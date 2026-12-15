@@ -69,9 +69,9 @@ test('a stamp with any field wrong is no stamp', () => {
 });
 
 test('every seed version dev-api can serve fits the shape, and seedVersion still says what this assumes', () => {
-  const server = fs.readFileSync(path.join(PKG, 'dev-api/server.mjs'), 'utf8');
+  const skills = fs.readFileSync(path.join(PKG, 'dev-api/ai-skills-store.mjs'), 'utf8');
 
-  assert.match(server, /return `\$\{ bakedVersion \}\+\$\{ sha\.slice\(0, 12\) \}\$\{ version \? `\+\$\{ version \}` : '' \}`;/);
+  assert.match(skills, /return `\$\{ bakedVersion \}\+\$\{ sha\.slice\(0, 12\) \}\$\{ version \? `\+\$\{ version \}` : '' \}`;/);
   for (const served of [SERVED, `${ SERVED }+77`, 'a+0123456789ab']) {
     for (const [issue, pr] of [['123', ''], ['', '45'], ['', '']]) {
       const seed = `${ served }:${ issue }:${ pr }:${ WS }`;

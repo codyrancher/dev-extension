@@ -45,7 +45,7 @@ import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { identityOf } from '../workspace-identity.mjs';
 import { EXT_SERVICES_URL, EXT_SERVICES_VERSION, EXT_SERVICES_SINCE } from '../dev-api/external-services.mjs';
 import {
-  environmentScript, checkoutScript, toolsCheckScript, toolsScript, toolsMissing, nodeScript, rootScript, GH_VERSION, JQ_VERSION, SHARED_TOOLS,
+  environmentScript, checkoutScript, toolsCheckScript, toolsScript, toolsMissing, nodeScript, rootScript, GH_VERSION, JQ_VERSION, SHARED_TOOLS, RANCHER_ENV_NOTE,
 } from '../workspace-provision.mjs';
 import {
   credentialScript, credentialHelperSource, ghWrapperSource, credentialHelperWanted, CREDENTIAL_HELPER_LABEL, CREDENTIAL_HELPER_VALUE, CREDENTIAL_HELPER_NAME,
@@ -86,7 +86,12 @@ const b64 = (s) => Buffer.from(s).toString('base64');
 /** A command run without blocking this process, which serves the fakes the command calls. */
 function run(cmd, args, { input = '', env = {}, cwd } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    // Without the proof a dev-shell command carries (multi-user phase 1): with it, the helper asks that command's broker.
+    const outer = { ...process.env };
+
+    delete outer.DEV_PROOF;
+    delete outer.DEV_PROOF_API;
+    const child = spawn(cmd, args, { cwd, env: { ...outer, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
     const out = [];
     const err = [];
 
@@ -111,6 +116,8 @@ const TOKENS = { alice: 'ghp_alice_B3_DO_NOT_PRINT_01', bob: 'ghp_bob_B3_DO_NOT_
 const ALL_TOKENS = Object.values(TOKENS);
 const LOGINS = { [TOKENS.alice]: 'alice-gh', [TOKENS.bob]: 'bob-gh' };
 const stores = (names = ['alice', 'bob']) => ({ items: names.map((n) => ({ metadata: { name: `dev-secrets-${ n }` }, data: { GH_TOKEN: b64(TOKENS[n]) } })) });
+/** One person's store, read by name, as ext-api's server.mjs reads it since multi-user phase 2 (person-store.mjs). */
+const storeOf = (names) => async(owner) => stores(names).items.find((s) => s.metadata.name === `dev-secrets-${ owner }`) || null;
 const account = (namespace, name = 'dev-workspace') => `system:serviceaccount:${ namespace }:${ name }`;
 const DEV_API = 'system:serviceaccount:dev-system:dev-api';
 const INSTALLATIONS = {
@@ -154,7 +161,7 @@ async function serviceOn({ reviews, names = ['alice', 'bob'], installations = IN
   const github = fakeGithub();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'b3-store-'));
   const service = githubService({
-    fetch: github.fetch, secrets: async() => stores(names), asking: () => asking.getStore() || {}, fs, path, dir,
+    fetch: github.fetch, store: storeOf(names), asking: () => asking.getStore() || {}, fs, path, dir,
   });
   const installationReads = [];
   const credentials = credentialService({
@@ -256,8 +263,8 @@ test('over HTTP: each workspace is answered with its owner\'s token, by git\'s p
   const ask = (token, target, init = {}) => fetch(`${ at.url }${ target }`, { ...init, headers: { authorization: `Bearer ${ token }`, ...(init.headers || {}) } });
 
   try {
-    // dev-api names the standing owner, as it does on every call; a workspace never can.
-    assert.equal((await ask('dev', '/github/viewer', { headers: { 'x-dev-secret-owner': 'alice' } })).status, 200);
+    // dev-api names the person, as it does on every call; a workspace never can.
+    assert.equal((await ask('dev', '/github/viewer', { headers: { 'x-dev-owner': 'alice' } })).status, 200);
 
     const git = await ask('ws-alice', CRED_GIT_PATH, { method: 'POST', body: GIT_ASK, headers: { 'content-type': 'text/plain' } });
 
@@ -279,14 +286,18 @@ test('over HTTP: each workspace is answered with its owner\'s token, by git\'s p
     assert.equal(bobs.username, 'bob-gh');
 
     // Owner headers from a workspace are not read: whose workspace it is comes from its Installation.
-    const claimed = gitAnswer(await (await ask('ws-bob', CRED_GIT_PATH, { method: 'POST', body: GIT_ASK, headers: { 'x-dev-owner': 'alice', 'x-dev-secret-owner': 'alice' } })).text());
+    const claimed = gitAnswer(await (await ask('ws-bob', CRED_GIT_PATH, { method: 'POST', body: GIT_ASK, headers: { 'x-dev-owner': 'alice' } })).text());
 
     assert.ok(claimed.password === TOKENS.bob, 'a workspace cannot say it is somebody else\'s');
 
-    // No owner on the Installation: the standing owner dev-api named, as a pre-B3 .env got.
-    assert.ok(gitAnswer(await (await ask('ws-issue', CRED_GIT_PATH, { method: 'POST', body: GIT_ASK })).text()).password === TOKENS.alice);
-    // An owner label that is not a name is no owner.
-    assert.ok(gitAnswer(await (await ask('ws-odd', CRED_GIT_PATH, { method: 'POST', body: GIT_ASK })).text()).password === TOKENS.alice);
+    // No owner on the Installation, or an owner label that is not a name: nobody's token, since multi-user phase 2
+    // left no standing owner to answer for them (S18).
+    for (const nobody of ['ws-issue', 'ws-odd']) {
+      const none = await ask(nobody, CRED_GIT_PATH, { method: 'POST', body: GIT_ASK });
+
+      assert.equal(none.status, 404, nobody);
+      assert.match((await none.json()).error, /has no owner/);
+    }
 
     // Another host, or http: nothing, which is git's "not mine".
     for (const other of ['protocol=https\nhost=gitlab.com\n\n', 'protocol=http\nhost=github.com\n\n', '']) {
@@ -312,7 +323,10 @@ test('over HTTP: each workspace is answered with its owner\'s token, by git\'s p
     // The counts dev-api can read, which say who asked and never what was given.
     const report = await (await ask('dev', '/system/credentials')).json();
 
-    assert.deepEqual(report.answered, { git: 5, gh: 1, whoami: 1 });
+    // Multi-user P1.6 counts the Rancher route beside them; it answers nothing until its proof exists.
+    assert.deepEqual(report.answered, {
+      git: 3, gh: 1, whoami: 1, rancher: 0,
+    });
     assert.equal(report.elsewhere, 3);
     assert.deepEqual({ ...report.lastAnswer, at: '' }, {
       workspace: 'lte-alice', owner: 'alice', route: 'whoami', at: '',
@@ -338,11 +352,11 @@ test('over HTTP: refused callers - a workspace off its routes, dev-api on them, 
   };
 
   try {
-    assert.equal((await ask('dev', '/github/viewer', { headers: { 'x-dev-secret-owner': 'alice' } })).status, 200);
+    assert.equal((await ask('dev', '/github/viewer', { headers: { 'x-dev-owner': 'alice' } })).status, 200);
 
     // A workspace's account reaches its credentials and nothing else.
     for (const [target, init] of [['/github/items', {}], ['/github/viewer', {}], ['/system/credentials', {}], ['/system/auth', {}], ['/jira/rest', { method: 'POST', body: '{}' }], [CRED_GIT_PATH, {}], [CRED_GH_PATH, { method: 'POST' }]]) {
-      await refused(await ask('ws-alice', target, init), 403, /answered on \/credentials\/git, \/credentials\/gh and \/credentials\/whoami, and nowhere else/);
+      await refused(await ask('ws-alice', target, init), 403, /answered on \/credentials\/git, \/credentials\/gh, \/credentials\/rancher, \/credentials\/whoami and \/credentials\/proofs\/redeem, and nowhere else/);
     }
     // dev-api, which may call everything else, is given no workspace's credentials.
     await refused(await ask('dev', CRED_GIT_PATH, { method: 'POST', body: GIT_ASK }), 403, /given to a workspace's own account, and to no other caller/);
@@ -367,7 +381,9 @@ test('over HTTP: refused callers - a workspace off its routes, dev-api on them, 
 
     assert.equal(report.refused, 5);
     assert.equal(report.lastRefusal.workspace, 'lte-unreadable');
-    assert.deepEqual(report.answered, { git: 0, gh: 0, whoami: 0 });
+    assert.deepEqual(report.answered, {
+      git: 0, gh: 0, whoami: 0, rancher: 0,
+    });
     seen.push(JSON.stringify(report), JSON.stringify(at.auth.report()));
   } finally {
     await at.close();
@@ -379,7 +395,7 @@ test('over HTTP: refused callers - a workspace off its routes, dev-api on them, 
   }
 });
 
-test('no token where it should not be: other answers are still guarded, an owner with no token is said, two stores and no owner are refused, and a bad token is not passed on', async() => {
+test('no token where it should not be: other answers are still guarded, an owner with no token is said, a workspace with no owner is refused, and a bad token is not passed on', async() => {
   const logs = [];
   const at = await serviceOn({ reviews: reviewOf, logs });
   const ask = (token, target, init = {}) => fetch(`${ at.url }${ target }`, { ...init, headers: { authorization: `Bearer ${ token }`, ...(init.headers || {}) } });
@@ -390,15 +406,17 @@ test('no token where it should not be: other answers are still guarded, an owner
   console.error = (...args) => said.push(args.join(' '));
   console.log = (...args) => said.push(args.join(' '));
   try {
-    // Before dev-api has named a standing owner, a workspace with no owner is two stores and no name.
+    // A workspace with no owner is given nobody's token: since multi-user phase 2 there is no standing owner to fall back on.
+    const reads = at.github.calls.length;
     const unplaced = await ask('ws-issue', CRED_GH_PATH);
 
-    assert.equal(unplaced.status, 409);
-    assert.match((await unplaced.json()).error, /2 secret stores hold GH_TOKEN/);
+    assert.equal(unplaced.status, 404);
+    assert.match((await unplaced.json()).error, /has no owner/);
+    assert.equal(at.github.calls.length, reads);
 
     // The token is in the cache now; an answer of any other route that would carry it is withheld.
     assert.equal((await ask('ws-alice', CRED_GH_PATH)).status, 200);
-    const echo = await ask('dev', '/github/rest', { method: 'POST', body: JSON.stringify({ path: '/echo' }), headers: { 'x-dev-owner': 'alice', 'x-dev-secret-owner': 'alice' } });
+    const echo = await ask('dev', '/github/rest', { method: 'POST', body: JSON.stringify({ path: '/echo' }), headers: { 'x-dev-owner': 'alice' } });
 
     assert.equal(echo.status, 500);
     assert.match(await echo.text(), /withheld/);
@@ -459,6 +477,7 @@ test('the owner is the Installation\'s, held a minute; a refusal is not held; gi
     now:    () => clock.now,
   });
 
+  // Phase 5 (P5.6) removed the downstream exemption, so `place()` returns `{ workspace, owner }`.
   assert.deepEqual(await svc.place('lte-x'), { workspace: 'lte-x', owner: 'carol' });
   clock.now = 59_000;
   assert.deepEqual(await svc.place('lte-x'), { workspace: 'lte-x', owner: 'carol' });
@@ -505,12 +524,16 @@ test('an existing workspace is provisioned exactly as before step B3, byte for b
     workspace: 'issue-1', rancher: 'token-abcde:xyz', github: '', login: 'alice', browser: '', browserCdp: 'http://x', githubCdp: 'http://y', devApi: 'http://z',
   })), BEFORE_B3.envNoGh);
   assert.equal(sha(environmentScript({ ...ENV_ARGS, helper: false })), BEFORE_B3.env, 'helper: false is the old script too');
-  assert.equal(sha(checkoutScript({
+  // R1 added one line, the first checkout when there is no HEAD (r1-release-proof.test.mjs), which does nothing in a
+  // tree that has one, as every existing workspace's does: the rest is B3's, byte for byte.
+  const beforeR1 = (script) => script.split('\n').filter((line) => !line.startsWith('if [ -n "$REPO" ] && ! git rev-parse -q --verify HEAD')).join('\n');
+
+  assert.equal(sha(beforeR1(checkoutScript({
     name: 'A', email: 'a@x', fork: 'alice', github: 'FAKE_GH_VALUE', pr: 12, repo: 'rancher/dashboard',
-  })), BEFORE_B3.co);
-  assert.equal(sha(checkoutScript({
+  }))), BEFORE_B3.co);
+  assert.equal(sha(beforeR1(checkoutScript({
     name: '', email: '', fork: 'alice', github: '', pr: 0, repo: '',
-  })), BEFORE_B3.co2);
+  }))), BEFORE_B3.co2);
   assert.equal(sha(toolsCheckScript()), BEFORE_B3.tc);
   assert.equal(sha(toolsScript(BOTH_TOOLS)), BEFORE_B3.ts);
   assert.deepEqual(toolsMissing('gh '), [{ tool: 'jq', version: JQ_VERSION }]);
@@ -527,6 +550,11 @@ test('a new workspace\'s scripts write no token: no GH_TOKEN, no hosts.yml, no .
   const note = env.split('\n').find((l) => l.startsWith('# No GitHub token here'));
 
   assert.doesNotMatch(note, /[`$\\]/);
+  // Multi-user P1.6a's Rancher note stands in the same heredoc, and must run nothing either.
+  const rancherNote = environmentScript({ ...ENV_ARGS, helper: true, rancherHelper: true }).split('\n').find((l) => l.startsWith('# No Rancher token here'));
+
+  assert.equal(rancherNote, RANCHER_ENV_NOTE);
+  assert.doesNotMatch(rancherNote, /[`$\\]/);
   for (const line of ['RANCHER_TOKEN=token-abcde:xyz', 'KUBECONFIG=$WS/.kube/config', 'CLAUDE_BROWSER_CDP=http://localhost:9222', 'echo ENV-OK']) {
     assert.ok(env.includes(line), line);
   }
@@ -644,6 +672,7 @@ function preparing({ helper, owner = 'alice' }) {
     baseScript:         () => 'BASE',
     seedMark:           () => 'v1',
     seedVersion:        async() => 'v1',
+    workspacePersonOf:  async() => null,
     seedCurrent:        () => true,
     seedCheckScript:    () => 'SEEDCHECK',
     seedScript:         () => 'SEED',
@@ -683,6 +712,7 @@ function preparing({ helper, owner = 'alice' }) {
       return 'ENV';
     },
     cdpBase:              async() => 'http://cdp',
+    browserRelayUrl:      (base) => `${ base }/browser/cdp`,
     GITHUB_BROWSER_CDP:   'http://github-browser',
     DEV_API_FOR_PODS:     'http://dev-api',
     NeedsDashboard:       class NeedsDashboard extends Error {},
@@ -719,7 +749,8 @@ test('dev-api prepares a new workspace with the helper and reads no GH_TOKEN for
 
   await fresh.prepare();
   assert.equal(fresh.calls.githubToken, 0, 'GH_TOKEN not read for a workspace with the helper');
-  assert.deepEqual(fresh.calls.credential, [{ service: EXT_SERVICES_URL }]);
+  // Multi-user P1.6a: the Rancher helper in every tree, and GitHub's where the workspace has it.
+  assert.deepEqual(fresh.calls.credential, [{ service: EXT_SERVICES_URL, github: true }]);
   assert.equal(EXT_SERVICES_URL, 'http://external-services-api.dev-system.svc:8080');
   assert.deepEqual(fresh.asked.find((a) => a.script === 'CREDENTIAL'), { script: 'CREDENTIAL', asNode: true }, 'laid out as the pane\'s user, not root');
   const order = ['TOOLS', 'CREDENTIAL', 'ENV', 'CHECKOUT'].map((s) => fresh.asked.findIndex((a) => a.script === s));
@@ -737,9 +768,15 @@ test('dev-api prepares a new workspace with the helper and reads no GH_TOKEN for
 
   await old.prepare();
   assert.equal(old.calls.githubToken, 1, 'TRANSITIONAL: GH_TOKEN still read for an existing workspace');
-  assert.deepEqual(old.calls.credential, []);
-  assert.ok(!old.asked.some((a) => a.script === 'CREDENTIAL'));
-  assert.ok(!('helper' in old.calls.env[0]), 'the environment is asked for exactly as before');
+  // Multi-user P1.6a: the Rancher helper alone, and the environment with no Rancher token in it.
+  assert.deepEqual(old.calls.credential, [{ service: EXT_SERVICES_URL, github: false }]);
+  assert.ok(old.asked.some((a) => a.script === 'CREDENTIAL'));
+  assert.ok(!('helper' in old.calls.env[0]), 'GitHub\'s half of the environment is asked for exactly as before');
+  // No token kept for the person yet (the wsRancherToken stub keeps none): .env keeps the token, as before phase 1.
+  for (const env of [fresh.calls.env[0], old.calls.env[0]]) {
+    assert.equal(env.rancher, 'token-x:abc');
+    assert.equal(env.rancherHelper, false);
+  }
   assert.ok(old.calls.env[0].github === TOKENS.alice);
   assert.ok(old.calls.checkout[0].github === TOKENS.alice);
   assert.deepEqual(old.calls.viewer, [{ patient: true }]);
@@ -1100,7 +1137,8 @@ test('the helper and the wrapper are what provisioning writes: self-contained, e
 
   const source = credentialHelperSource({ service: EXT_SERVICES_URL });
 
-  assert.match(source, /^#!\/usr\/bin\/env node\n/);
+  // sh reads its first two lines (multi-user P1.6: a command with a proof goes to the broker's python client), node the rest.
+  assert.match(source, /^#!\/bin\/sh\n":" \/\/; [^\n]*; exec node "\$0" "\$@"\n/);
   assert.match(source, /\("http:\/\/external-services-api\.dev-system\.svc:8080", "", "\/var\/run\/secrets\/kubernetes\.io\/serviceaccount"\)/);
   assert.doesNotMatch(source, /\brequire\(|^import /m, 'runs as CommonJS or as a module');
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'b3-src-')), 'git-credential-dev.mjs');
@@ -1128,8 +1166,15 @@ test('the install: a ClusterRole of its own to read an Installation, bound to th
   const o = extApiObjects({ namespace: 'dev-system', workspacesHostPath: '/var/lib/rancher/dev-workspaces' });
 
   assert.equal(EXT_API_INSTALLATIONS, 'external-services-api-installations');
-  assert.deepEqual(o.installationsRole.rules, [{ apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get'] }], 'get by name, no list');
-  assert.deepEqual(Object.keys(o.installationsRole.rules[0]), [...Object.keys(o.installationsRole.rules[0])].sort(), 'in the order the apiserver hands back');
+  // Multi-user P1.6a lists Rancher's users beside it, to place an owner who is not a local principal; phase 2 reads a
+  // namespace by name, to read a person record only in the user's own namespace (ext-api/person-store.mjs).
+  assert.deepEqual(o.installationsRole.rules, [
+    { apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get'] }, { apiGroups: ['management.cattle.io'], resources: ['users'], verbs: ['list'] },
+    { apiGroups: [''], resources: ['namespaces'], verbs: ['get'] },
+  ], 'get by name, no list');
+  for (const rule of o.installationsRole.rules) {
+    assert.deepEqual(Object.keys(rule), [...Object.keys(rule)].sort(), 'in the order the apiserver hands back');
+  }
   assert.equal(o.installationsRole.metadata.name, EXT_API_INSTALLATIONS);
   assert.deepEqual(o.installationsRole.metadata.labels, { app: EXT_API_NAME });
   assert.deepEqual(o.installationsBinding.roleRef, { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: EXT_API_INSTALLATIONS });
@@ -1140,7 +1185,7 @@ test('the install: a ClusterRole of its own to read an Installation, bound to th
 
   assert.ok(!env.some((e) => /TOKEN|CALLERS/.test(e.name)), 'nothing in the Deployment changed for it: the allowlist is code');
 
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const ensureExt = api.slice(api.indexOf('export async function ensureExternalServicesApi('), api.indexOf('\n}\n', api.indexOf('export async function ensureExternalServicesApi(')));
   const order = ["ensure('rbac.authorization.k8s.io.rolebindings'", 'EXT_API_INSTALLATIONS, objects.installationsRole', 'EXT_API_INSTALLATIONS, objects.installationsBinding', "ensure('apps.deployments'"].map((s) => ensureExt.indexOf(s));
 
@@ -1149,15 +1194,18 @@ test('the install: a ClusterRole of its own to read an Installation, bound to th
   assert.match(ensureExt, /await ensureRules\('rbac\.authorization\.k8s\.io\.clusterroles', EXT_API_INSTALLATIONS, objects\.installationsRole, base\);/);
   assert.match(extServer, /installation: \(name\) => k8s\(`\/apis\/appsplus\.io\/v1alpha1\/appinstances\/\$\{ encodeURIComponent\(name\) \}`\)/);
 
-  // A workspace's account can already mint its own token: every workspace App binds `edit` to it, and
-  // `edit` has had `create` on `serviceaccounts/token` since Kubernetes 1.24. No template changes.
-  for (const app of ['lte.ts', 'apps.ts']) {
-    const text = read(app);
+  // A workspace's account in legacy apps.ts binds `edit`; in Phase 6 (S31), lte.ts dropped `ClusterRole/edit` and set `automountServiceAccountToken: false`.
+  const legacyText = read('apps.ts');
 
-    assert.match(text, /'kind: RoleBinding',[\s\S]{0,400}'  kind: ClusterRole',\n\s+'  name: edit',[\s\S]{0,200}'    name: dev-workspace',/, app);
-    assert.match(text, /'      serviceAccountName: dev-workspace',/, app);
-    assert.doesNotMatch(text, /automountServiceAccountToken: false',\n[\s\S]{0,40}serviceAccountName: dev-workspace/, `${ app }: its token is mounted`);
-  }
+  assert.match(legacyText, /'kind: RoleBinding',[\s\S]{0,400}'  kind: ClusterRole',\n\s+'  name: edit',[\s\S]{0,200}'    name: dev-workspace',/, 'apps.ts');
+  assert.match(legacyText, /'      serviceAccountName: dev-workspace',/, 'apps.ts');
+  assert.doesNotMatch(legacyText, /automountServiceAccountToken: false',\n[\s\S]{0,40}serviceAccountName: dev-workspace/, 'apps.ts: its token is mounted');
+
+  const lteText = read('lte.ts');
+
+  assert.doesNotMatch(lteText, /'kind: RoleBinding',[\s\S]{0,400}'  kind: ClusterRole',\n\s+'  name: edit',[\s\S]{0,200}'    name: dev-workspace',/, 'lte.ts: S31 dropped edit RoleBinding');
+  assert.match(lteText, /'      serviceAccountName: dev-workspace',/, 'lte.ts');
+  assert.match(lteText, /'      automountServiceAccountToken: false',/, 'lte.ts: S31 disables token automount');
 });
 
 test('the version: the service says 3 or later and serves the credentials from 3; GitHub, Jira and Confluence keep theirs; the routes are documented', () => {
@@ -1165,18 +1213,19 @@ test('the version: the service says 3 or later and serves the credentials from 3
   // credentials are still served from 3, and nothing before them moved.
   assert.ok(EXT_HTTP_VERSION >= 3);
   assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);
-  // B4b added the board status (4) and B4c the events shadow's read of the store (5): later steps'.
+  // B4b added the board status (4) and B4c the events shadow's read of the store (5), and multi-user phase 2 the
+  // per-person service (8): later steps'.
   assert.deepEqual({
-    ...EXT_SERVICES_SINCE, issueStatus: undefined, githubPeek: undefined, connections: undefined,
+    ...EXT_SERVICES_SINCE, issueStatus: undefined, githubPeek: undefined, connections: undefined, person: undefined,
   }, {
-    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: undefined, githubPeek: undefined, connections: undefined,
+    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: undefined, githubPeek: undefined, connections: undefined, person: undefined,
   });
   assert.equal(EXT_OPENAPI.info.version, String(EXT_HTTP_VERSION));
   for (const [p, verb] of [[CRED_GIT_PATH, 'post'], [CRED_GH_PATH, 'get'], [CRED_WHOAMI_PATH, 'get'], ['/system/credentials', 'get']]) {
     assert.ok(EXT_OPENAPI.paths[p]?.[verb], `${ verb } ${ p }`);
   }
   assert.ok(extHttpRoutes({}, {}, {}, {}, {}, {}).some(([m, re]) => m === 'GET' && re.test('/system/credentials')));
-  assert.match(slice('async function externalServicesStatus('), /credentials: await extServices\.call\('\/system\/credentials', \{ owner: '', what: 'credentials' \}\)/);
+  assert.match(slice('async function externalServicesStatus('), /credentials: await extServices\.call\('\/system\/credentials', \{ service: true, what: 'credentials' \}\)/);
 });
 
 test('both size budgets hold', () => {

@@ -3,6 +3,8 @@
 // Set off as a quote - a bar down its left edge - rather than boxed, so it sits in a card without
 // a box inside a box. Lit under the pointer so it reads as pressable, and says "Copied" after
 // itself for a moment once it has been.
+import { copyOrSelect } from '../copy.mjs';
+
 export default {
   name: 'UiCopyText',
 
@@ -37,23 +39,17 @@ export default {
   },
 
   methods: {
-    /** Copy the text; where the clipboard refuses, select it so Ctrl+C does. */
+    /** Copy the text; where the clipboard refuses, select it so Ctrl+C does (ui/copy.mjs, as every copy control). */
     async copy() {
-      try {
-        await navigator.clipboard.writeText(this.text);
-        this.copied = true;
-        clearTimeout(this.copiedTimer);
-        this.copiedTimer = setTimeout(() => {
-          this.copied = false;
-        }, 1500);
-        this.$emit('copied');
-      } catch {
-        const range = document.createRange();
-
-        range.selectNodeContents(this.$refs.text);
-        window.getSelection()?.removeAllRanges();
-        window.getSelection()?.addRange(range);
+      if (await copyOrSelect(this.text, { select: this.$refs.text }) !== 'copied') {
+        return;
       }
+      this.copied = true;
+      clearTimeout(this.copiedTimer);
+      this.copiedTimer = setTimeout(() => {
+        this.copied = false;
+      }, 1500);
+      this.$emit('copied');
     },
   },
 };

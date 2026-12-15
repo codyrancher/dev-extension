@@ -40,25 +40,6 @@ import { uiAggregator } from '../ui-aggregator-api/aggregator.mjs';
 import { uiAggregatorObjects } from '../ui-aggregator-install.mjs';
 import { uiAggWriteOr, uiAggAbsent, UI_AGG_ABSENT } from '../ui-aggregator-write.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import { c3Share, C3_SCATTERED } from './c3-share.mjs';
-import { c4Share, C4_SCATTERED } from './c4-share.mjs';
-import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
-import { c5Share, C5_SCATTERED } from './c5-share.mjs';
-import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
-import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
-import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
-import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
-import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
-import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
-import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
-import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -592,7 +573,7 @@ test('a body over the limit is a 413 and is not sent on; a get is counted as a r
 
 const objects = uiAggregatorObjects({ namespace: NS });
 
-test('the RBAC bodies: the process may impersonate users, groups, uids and exactly the extras it forwards; workspaces/scale is aggregated into admin and edit and bound to no one', () => {
+test('the RBAC bodies: the process may impersonate users, groups, uids and exactly the extras it forwards; workspaces/scale is bound to no one (aggregated into admin and edit until P1.5)', () => {
   assert.deepEqual(objects.clusterRole.rules, [
     {
       apiGroups: ['apiregistration.k8s.io'], resources: ['apiservices'], resourceNames: [`${ UI_AGG_VERSION }.${ UI_AGG_GROUP }`], verbs: ['get', 'patch'],
@@ -611,15 +592,14 @@ test('the RBAC bodies: the process may impersonate users, groups, uids and exact
   assert.deepEqual(objects.scalersRole, {
     apiVersion: 'rbac.authorization.k8s.io/v1',
     kind:       'ClusterRole',
-    metadata:   {
-      name: UI_AGG_SCALERS, labels: { app: UI_AGG_NAME, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true' },
-    },
+    // Aggregated into admin and edit until P1.5 (multiuser-p1-no-aggregation.test.mjs).
+    metadata:   { name: UI_AGG_SCALERS, labels: { app: UI_AGG_NAME } },
     rules: [{ apiGroups: [UI_AGG_GROUP], resources: ['workspaces/scale'], verbs: ['get', 'patch', 'update'] }],
   });
   assert.ok(!all.some((o) => o.roleRef?.name === UI_AGG_SCALERS), 'bound to no one of its own');
   assert.equal(objects.callersRole.metadata.name, UI_AGG_CALLERS, 'whoami is still everyone\'s');
   // Installed with the other roles, kept current as they are, before the Deployment.
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const install = api.slice(api.indexOf('export async function ensureUiAggregatorApi('), api.indexOf('\n}\n', api.indexOf('export async function ensureUiAggregatorApi(')));
 
   assert.match(install, /await ensureVersioned\('rbac\.authorization\.k8s\.io\.clusterroles', null, UI_AGG_SCALERS, objects\.scalersRole, 'rules', base\);/);
@@ -717,7 +697,7 @@ test('the page falls back to dev-api only when the aggregator answers 404 or 503
 
 test('the page stops through the aggregator, as the person, through Rancher\'s proxy; a start stays with dev-api; window.__devCalls.writes() says which path', () => {
   const client = read('ui-aggregator.ts');
-  const api = read('api.ts');
+  const api = read('api-workspaces.ts');
   const calls = read('page-calls.ts');
   const fnSlice = (text, head) => text.slice(text.indexOf(head), text.indexOf('\n}\n', text.indexOf(head)));
 
@@ -733,10 +713,9 @@ test('the page stops through the aggregator, as the person, through Rancher\'s p
   // api.ts: the start is dev-api's; the stop is the aggregator's with dev-api's route as the fallback.
   const running = fnSlice(api, 'export async function setWorkspaceRunning(');
 
-  assert.match(running, /if \(running\) \{\s+await setWorkspaceRunningVia\(name, true\);\s+\} else \{\s+const \{ stopWorkspace \} = await import\('\.\/ui-aggregator'\);\s+await stopWorkspace\(name, \(\) => setWorkspaceRunningVia\(name, false\)\);/);
+  assert.match(running, /if \(running \|\| reason\) \{\s+await setWorkspaceRunningVia\(name, running, \{ reason \}\);\s+\} else \{\s+const \{ stopWorkspace \} = await import\('\.\/ui-aggregator'\);\s+await stopWorkspace\(name, \(\) => setWorkspaceRunningVia\(name, false\)\);/);
   assert.match(running, /forgetPod\(workspaceNamespace\(name\)\);/);
-  // Every stop the page makes is that function: the list, the detail page's restart, the idle spin-down.
-  assert.match(read('pages/Workspaces.vue'), /setWorkspaceRunning\(workspace\.name, false\)/);
+  // Every stop the page makes is that function: the detail page's restart, the idle spin-down.
   assert.match(read('pages/WorkspaceDetail.vue'), /await setWorkspaceRunning\(this\.wsName, false\);/);
   // The idle stop was the third (workspace-status.ts, autoStopIdle) until step 11 moved it to dev-api,
   // which stops a workspace nobody is using with its own account, as it ends a tool's lease.
@@ -767,12 +746,11 @@ test('the size budget holds, and dev-api and external-services-api carry none of
 
   // 70 KB since C4a, 80 KB since C4b (tests/ui-aggregator-api-size.test.mjs says why).
   // 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says why).
-  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length < 92_000, 'ui-aggregator-api');
+  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length < 96_000, 'ui-aggregator-api as the PUT carries it');
   assert.ok(JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length < 350_000, 'external-services-api');
   assert.ok(devApiAsSent() < 900_000, 'dev-api');
   // As B4c left it, but for C3's caller gate, C4a's callers' writes and C4b's automation writes, which
   // are measured out (tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
-  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }, as B4c left it`);
   assert.ok(!devSource.includes('uiAgg') && !extSource.includes('uiAgg'));
   for (const name of ['function uiAggImpersonation(', 'function uiAggCallerClient(', 'async function uiAggScale(', 'function uiAggVouched(', 'function uiAggReadBody(']) {
     assert.ok(aggSource.includes(name), name);

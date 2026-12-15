@@ -39,15 +39,51 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /** Show a loading indicator while server-side search options are being fetched (G3). */
+    loading: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Empty-state text shown inside the list when open, not loading, and zero options match (G3). */
+    empty: {
+      type:    String,
+      default: '',
+    },
+
+    /** When true, options are filtered server-side and passed through directly without dropping matches on `detail` (G3). */
+    serverSearch: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Minimum characters before emitting debounced `update:query` (G3). */
+    minChars: {
+      type:    Number,
+      default: 2,
+    },
+
+    /** Debounce window in ms for `update:query` (G3). */
+    debounceMs: {
+      type:    Number,
+      default: 250,
+    },
   },
 
-  emits: ['update:modelValue', 'select'],
+  emits: ['update:modelValue', 'select', 'update:query'],
 
   data() {
     return {
-      open:   false,
-      active: -1,
+      open:       false,
+      active:     -1,
+      queryTimer: null,
+      lastQuery:  '',
     };
+  },
+
+  beforeUnmount() {
+    clearTimeout(this.queryTimer);
   },
 
   computed: {
@@ -60,18 +96,32 @@ export default {
     },
 
     filtered() {
+      if (this.serverSearch) {
+        return this.normalized;
+      }
       const q = String(this.modelValue || '').trim().toLowerCase();
 
       if (!q) {
         return this.normalized;
       }
 
-      return this.normalized.filter((o) => o.label.toLowerCase().includes(q) || o.value.toLowerCase().includes(q));
+      return this.normalized.filter((o) => o.label.toLowerCase().includes(q) || o.value.toLowerCase().includes(q) || o.detail.toLowerCase().includes(q));
+    },
+
+    showEmpty() {
+      const len = String(this.modelValue || '').trim().length;
+
+      return !this.loading && !this.filtered.length && Boolean(this.empty) && len >= (this.serverSearch ? this.minChars : 1);
+    },
+
+    listVisible() {
+      return this.open && (this.filtered.length > 0 || this.loading || this.showEmpty);
     },
   },
 
   methods: {
     pick(opt) {
+      clearTimeout(this.queryTimer);
       this.$emit('update:modelValue', opt.value);
       this.$emit('select', opt.value);
       this.open = false;
@@ -79,9 +129,23 @@ export default {
     },
 
     onInput(e) {
-      this.$emit('update:modelValue', e.target.value);
+      const value = e.target.value;
+
+      this.$emit('update:modelValue', value);
       this.open = true;
       this.active = -1;
+      clearTimeout(this.queryTimer);
+      const q = String(value || '').trim();
+
+      if (q.length >= this.minChars) {
+        this.queryTimer = setTimeout(() => {
+          this.lastQuery = q;
+          this.$emit('update:query', q);
+        }, this.debounceMs);
+      } else if (this.lastQuery) {
+        this.lastQuery = '';
+        this.$emit('update:query', '');
+      }
     },
 
     onBlur() {
@@ -127,7 +191,7 @@ export default {
       :placeholder="placeholder"
       autocomplete="off"
       role="combobox"
-      :aria-expanded="open && filtered.length > 0"
+      :aria-expanded="listVisible"
       aria-autocomplete="list"
       :aria-label="ariaLabel || placeholder || undefined"
       :data-testid="inputTestId || undefined"
@@ -138,26 +202,41 @@ export default {
       @keydown="onKeydown"
     >
     <ul
-      v-if="open && filtered.length"
+      v-if="listVisible"
       class="ui-combo__list"
       role="listbox"
       :data-testid="listTestId || undefined"
     >
       <li
-        v-for="(opt, idx) in filtered"
-        :key="opt.value"
-        role="option"
-        :aria-selected="opt.value === modelValue"
-        class="ui-combo__option"
-        :class="{ 'ui-combo__option--active': idx === active || opt.value === modelValue }"
-        @mousedown.prevent="pick(opt)"
+        v-if="loading"
+        class="ui-combo__state"
+        role="status"
       >
-        <span class="ui-combo__label">{{ opt.label }}</span>
-        <span
-          v-if="opt.detail"
-          class="ui-combo__detail"
-        >{{ opt.detail }}</span>
+        Searching…
       </li>
+      <li
+        v-else-if="showEmpty"
+        class="ui-combo__state"
+      >
+        {{ empty }}
+      </li>
+      <template v-else>
+        <li
+          v-for="(opt, idx) in filtered"
+          :key="opt.value"
+          role="option"
+          :aria-selected="opt.value === modelValue"
+          class="ui-combo__option"
+          :class="{ 'ui-combo__option--active': idx === active || opt.value === modelValue }"
+          @mousedown.prevent="pick(opt)"
+        >
+          <span class="ui-combo__label">{{ opt.label }}</span>
+          <span
+            v-if="opt.detail"
+            class="ui-combo__detail"
+          >{{ opt.detail }}</span>
+        </li>
+      </template>
     </ul>
   </div>
 </template>
@@ -227,5 +306,6 @@ export default {
 
   &__label  { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   &__detail { color: var(--muted); font-size: 11px; flex: 0 0 auto; }
+  &__state  { padding: 8px 10px; font-size: 12px; color: var(--muted); }
 }
 </style>

@@ -18,6 +18,7 @@ import {
   setupToStart, setupToConfirm, setupAdvance, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, deliveryOf, setupNoted,
 } from '../dev-api/workspace-setup.mjs';
 import { isDiscussion, pickConversation } from '../conversation-pick.mjs';
+import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
 import { identityOf, identityAsked } from '../workspace-identity.mjs';
 
 /** server.mjs's: what the skills are laid out for, from what a workspace is for. */
@@ -301,6 +302,7 @@ function conversationIn(existing = []) {
     isDiscussion,
     pickConversation,
     locationSlug,
+    CONV_ID_PATTERN,
     PANE_SEND_FAILURE: {},
   };
   const code = [line('const CONVERSATION_ID ='), slice('failure'), slice('conversationsIn'), slice('wsConversation')].join('\n');
@@ -404,6 +406,7 @@ function preparing(checkouts, { token = 'token-x:abc', context = null, handed = 
     baseScript:           () => 'BASE',
     seedMark:             () => 'v1',
     seedVersion:          async() => 'v1',
+    workspacePersonOf:    async() => null,
     seedCurrent:          () => false,
     seedCheckScript:      () => 'SEEDCHECK',
     seedScript:           (o) => `SEED ${ o.issue }/${ o.pr }`,
@@ -413,11 +416,15 @@ function preparing(checkouts, { token = 'token-x:abc', context = null, handed = 
     wsRancherToken:       async() => ({ token, host: '', handed }),
     // A workspace made before step B3, provisioned as it always was (refactor-stepB3.test.mjs has the other kind).
     wsCredentialHelper:   () => false,
+    // Multi-user P1.6a: the Rancher helper is laid out in every tree.
+    credentialScript:     () => 'CREDENTIAL',
+    EXT_SERVICES_URL:     'http://external-services-api',
     wsSetup:              { tokens: new Map(), prepared: new Map(), tokenFailed: new Map() },
     workspaceGithubToken: async() => 'gh-token',
     githubViewer:         async() => 'someone',
     environmentScript:    (o) => `ENV ${ o.browserCdp }`,
     cdpBase:              async() => 'http://cdp',
+    browserRelayUrl:      (base) => `${ base }/browser/cdp`,
     GITHUB_BROWSER_CDP:   'http://github-browser',
     DEV_API_FOR_PODS:     'http://dev-api',
     NeedsDashboard:       class NeedsDashboard extends Error {},
@@ -425,6 +432,8 @@ function preparing(checkouts, { token = 'token-x:abc', context = null, handed = 
     identityOf,
     identityContext,
     secretFromStores:     async() => '',
+    // Multi-user P2.4: who an unowned workspace's author is asked of, the person it is prepared for (here nobody).
+    people:               { now: () => null },
     k8s:                  async() => ({ spec: { values: { repo: 'rancher/security-ui-exts', rancherUrl: 'https://rancher.example' } } }),
     INSTANCES:            '/apis/appsplus.io/v1alpha1/appinstances',
     checkoutScript:       (o) => `CHECKOUT ${ o.repo } ${ o.pr }`,
@@ -442,7 +451,7 @@ function preparing(checkouts, { token = 'token-x:abc', context = null, handed = 
         return 'ENV-OK';
       }
 
-      return { BASE: 'BASE-OK' }[script] || '';
+      return { BASE: 'BASE-OK', CREDENTIAL: 'CREDENTIAL-OK' }[script] || '';
     },
   };
   const prepare = built(stubs, slice('wsPrepare'), 'wsPrepare');
@@ -481,7 +490,7 @@ test('the skills are laid out for the workspace\'s issue or pull request, and a 
 
   await issue.prepare('lte-issue-12');
   assert.ok(issue.asked.includes('SEED 12/'), issue.asked.join(' | '));
-  assert.ok(issue.asked.includes('ENV http://cdp'));
+  assert.ok(issue.asked.some((a) => a.startsWith('ENV ') && a.endsWith('/browser/cdp')), issue.asked.join(' | '));
 
   const own = preparing(['CHECKOUT-OK\n']);
 
@@ -584,6 +593,11 @@ test('a named message is written by dev-api, the person\'s edit of the feedback 
     // A docs repository's review and feedback are the docs skills' (start-doc.test.mjs); a/b is no docs repository.
     docsWorkPressPrompt,
     promptOverrides:          async() => ({ answerFeedback: 'Mine: {{ subject }} in {{ workspace }}' }),
+    // Multi-user P2.11: the person the action is for, here nobody's, who has the cluster's documents.
+    defaultsOf:               async(kind) => (kind === 'prompts' ? ({ answerFeedback: 'Mine: {{ subject }} in {{ workspace }}' }) : {}),
+    workspaceOwnerOf:         () => '',
+    workspacePersonOf:        async() => null,
+    defaultsPerson:           () => null,
     // The action buttons' document (action-registry.mjs): an edit of the review, none of the rest.
     actionsEditedBody:        async(id) => (id === 'full-review' ? 'Edited review of {{ pr }} in {{ repo }}, from {{ context }}' : ''),
     ANSWER_FEEDBACK_TEMPLATE: 'default {{ pr }}',
@@ -610,6 +624,11 @@ test('a fix is written for the issue it is about, in My Work\'s words, and is re
     reviewAgainPrompt:        () => assert.fail('a fix is not a review'),
     fixPrompt,
     promptOverrides:          async() => ({}),
+    // Multi-user P2.11: the person the action is for, here nobody's, who has the cluster's documents.
+    defaultsOf:               async(kind) => (kind === 'prompts' ? ({}) : {}),
+    workspaceOwnerOf:         () => '',
+    workspacePersonOf:        async() => null,
+    defaultsPerson:           () => null,
     actionsEditedBody:        async() => '',
     ANSWER_FEEDBACK_TEMPLATE: '',
     expandTemplate:           () => assert.fail('a fix has no template to fill'),
@@ -749,14 +768,14 @@ test('a first message read off the queue is taken; one a pane started without re
 /* ── The wiring ─────────────────────────────────────────────────────────────────────────────── */
 
 test('the page makes, deletes and starts workspaces only through dev-api, and stops them through ui-aggregator-api with dev-api as the fallback', () => {
-  const api = read('api.ts');
+  const api = read('api-workspaces.ts');
   const body = (name) => api.slice(api.indexOf(`export async function ${ name }(`), api.indexOf('\n}\n', api.indexOf(`export async function ${ name }(`)));
 
   assert.match(body('createWorkspace'), /requestWorkspace\(/);
   assert.doesNotMatch(body('createWorkspace'), /management\/create|createWorkspaceInstance/);
-  assert.match(body('deleteWorkspace'), /deleteWorkspaceVia\(name, true\)/);
-  // Step C2: a stop is made as the person (refactor-stepC2.test.mjs); dev-api's route is its fallback.
-  assert.match(body('setWorkspaceRunning'), /if \(running\) \{\s+await setWorkspaceRunningVia\(name, true\);/);
+  assert.match(body('deleteWorkspace'), /deleteWorkspaceVia\(name, true, reason\)/);
+  // Step C2 / Phase 5: a stop without an admin reason is made as the person (refactor-stepC2.test.mjs); dev-api's route is its fallback (and used when an admin reason is supplied).
+  assert.match(body('setWorkspaceRunning'), /if \(running \|\| reason\) \{\s+await setWorkspaceRunningVia\(name, running, \{ reason \}\);/);
   assert.match(body('setWorkspaceRunning'), /await stopWorkspace\(name, \(\) => setWorkspaceRunningVia\(name, false\)\);/);
   assert.match(body('setWorkspaceRole'), /setWorkspaceRoleVia\(/);
   for (const gone of ['ensureWorkspaceReady', 'ensureWorkspaceOnOpen', 'startPendingConversations', 'queuedNotStarted']) {
@@ -789,7 +808,7 @@ test('a stopped conversation sent something is resumed with it, not without it',
 
 test('the routes are there, and the setups are pushed and swept', () => {
   for (const route of [
-    "['POST', /^\\/workspaces$/, async(m, url, body, req) => workspaceRequest(body, req, { wait: Number(url.searchParams.get('wait')) || 0 })]",
+    "['POST', /^\\/workspaces$/, async(m, url, body, req) => workspaceRequest(body, req, { wait: Number(url.searchParams.get('wait')) || 0 }), 'p']",
     "['GET', /^\\/workspaces\\/setup$/",
     "['POST', /^\\/workspaces\\/([a-z0-9][a-z0-9-]{0,40})\\/setup\\/retry$/",
     "['POST', /^\\/workspaces\\/([a-z0-9][a-z0-9-]{0,40})\\/rancher-token$/",
@@ -859,6 +878,7 @@ test('a DELETE removes only a workspace: dev-system and dev-agents are named the
     wsTokensHeld:         () => [],
     tokenRevoke:          { revoke: async() => [] },
     wsKept:               () => {},
+    treeVolumesDelete:    async() => {},
   };
   const workspaceDelete = built(stubs, slice('workspaceDelete'), 'workspaceDelete');
 
@@ -997,7 +1017,7 @@ test('every GitHub write a page makes goes through dev-api, which puts it on the
   assert.match(github.slice(github.indexOf('export async function rerunFailed(')), /^[\s\S]{0,400}writeGithub\('POST'/);
   assert.match(github.slice(github.indexOf('export async function markReadyForReview(')), /^[\s\S]{0,300}markReady\(repo, number\)/);
   assert.doesNotMatch(gh + rest, /method: 'POST'|method: 'PUT'|method: 'PATCH'|method: 'DELETE'/);
-  assert.match(source, /\['POST', \/\^\\\/github\\\/write\$\/, async\(m, url, body\) => ghWrite\(body\)\]/);
+  assert.match(source, /\['POST', \/\^\\\/github\\\/write\$\/, async\(m, url, body\) => ghWrite\(body\), 'p'\]/);
   // Since step B1 dev-api passes the write to external-services-api, which owns the store and puts
   // the write on it there.
   assert.match(slice('ghWrite'), /githubCall\('\/github\/write', \{ method: 'POST', body/);

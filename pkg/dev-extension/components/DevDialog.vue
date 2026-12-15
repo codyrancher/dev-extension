@@ -8,11 +8,12 @@
 // own, as every other dialog's are.
 import { RcButton } from '@components/RcButton';
 import DevModal from './DevModal.vue';
+import UiField from '../ui/base/UiField.vue';
 
 export default {
   name: 'DevDialog',
 
-  components: { DevModal, RcButton },
+  components: { DevModal, RcButton, UiField },
 
   props: {
     title:        { type: String, required: true },
@@ -30,10 +31,11 @@ export default {
      * could not be got past at all.
      */
     optional:     { type: Boolean, default: false },
+    /** Optional label wrapping the text input in UiField (G4). */
+    inputLabel:   { type: String, default: '' },
     placeholder:  { type: String, default: '' },
     value:        { type: String, default: '' },
     confirmLabel: { type: String, default: 'OK' },
-    cancelLabel:  { type: String, default: 'Cancel' },
     /** A destructive confirmation: the confirm button is red. */
     danger:       { type: Boolean, default: false },
     /**
@@ -50,17 +52,22 @@ export default {
     return { text: this.value };
   },
 
+  computed: {
+    confirmDisabled() {
+      return this.busy || (this.input && !this.optional && !this.text.trim());
+    },
+  },
+
   mounted() {
     this.$nextTick(() => (this.$refs.box || this.$refs.ok)?.focus());
   },
 
   methods: {
     confirm() {
-      if (this.busy) {
-        return;
-      }
-      if (this.input && !this.optional && !this.text.trim()) {
-        this.$refs.box?.focus();
+      if (this.confirmDisabled) {
+        if (this.input && !this.optional && !this.text.trim()) {
+          this.$refs.box?.focus();
+        }
 
         return;
       }
@@ -81,15 +88,20 @@ export default {
     >
       {{ message }}
     </p>
-    <input
+    <UiField
       v-if="input"
-      ref="box"
-      v-model="text"
-      type="text"
-      class="dev-dialog__input"
-      :placeholder="placeholder"
-      @keydown.enter.prevent="confirm"
+      :label="inputLabel"
+      :required="Boolean(inputLabel) && !optional"
     >
+      <input
+        ref="box"
+        v-model="text"
+        type="text"
+        class="dev-dialog__input"
+        :placeholder="placeholder"
+        @keydown.enter.prevent="confirm"
+      >
+    </UiField>
     <template #footer>
       <RcButton
         ref="ok"
@@ -97,7 +109,7 @@ export default {
         type="button"
         class="dev-dialog__ok"
         :class="{ 'dev-dialog__ok--danger': danger }"
-        :disabled="busy"
+        :disabled="confirmDisabled"
         @click="confirm"
       >
         <i
@@ -105,14 +117,6 @@ export default {
           class="icon icon-spinner icon-spin"
         />
         {{ confirmLabel }}
-      </RcButton>
-      <RcButton
-        variant="secondary"
-        type="button"
-        :disabled="busy"
-        @click="$emit('cancel')"
-      >
-        {{ cancelLabel }}
       </RcButton>
     </template>
   </DevModal>
@@ -149,4 +153,11 @@ export default {
 }
 
 .dev-dialog__ok--danger.rc-button:hover { filter: brightness(1.08); }
+
+@media (max-width: 760px) {
+  .dev-dialog__ok.rc-button {
+    width:           100%;
+    justify-content: center;
+  }
+}
 </style>

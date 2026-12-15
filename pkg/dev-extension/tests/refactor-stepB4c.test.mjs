@@ -45,26 +45,6 @@ import {
   ME, SOMEONE, T0, T1, TC, B4C_CASES, b4cCase, pollNode, storeItem, world, b4cPollRounds,
 } from './b4c-fixtures.mjs';
 import { B4C_CORPUS, B4C_CORPUS_COUNTS } from './b4c-corpus.mjs';
-import { b4cShare, B4C_SCATTERED, B4B_DEV_API } from './b4c-share.mjs';
-import { c3Share, C3_SCATTERED } from './c3-share.mjs';
-import { c4Share, C4_SCATTERED } from './c4-share.mjs';
-import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
-import { c5Share, C5_SCATTERED } from './c5-share.mjs';
-import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
-import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
-import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
-import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
-import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
-import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
-import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
-import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -556,7 +536,8 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
     // And again that day: a search GitHub did not answer keeps its set (myWorkMembers), said in the log and the
     // status's `kept`, rather than emptying My Work until the next poll. And once more: each pull request's issue's board
     // status read after the shows (myWorkIssueBoards), a query of its own.
-    'async function pollGithubEvents(': '44f8573b0327d71607dba142a904e9599318fb9e55d2fa2a2473e344e425475f',
+    // Re-pinned 2026-12-10 (multi-user P2.4): its /github/mark is the loop's person's, with no `owner: ''`.
+    'async function pollGithubEvents(': '2338fb8462ccb5f67d979a3101d84780f926c58a2196d5ee4d763e916b58258b',
     // Re-pinned 2026-12-01: it says which searches GitHub did not answer (`failed`: a field null, a page cut off).
     // Re-pinned 2026-12-02: the four searches together past GitHub's ten seconds (a 5xx, every poll) are read each
     // alone, at once; the query and what a read answers are as they were.
@@ -657,13 +638,14 @@ function fakeGithub() {
 
 function madeService() {
   const gh = fakeGithub();
+  // Alice's GitHub store, as ext-api's server.mjs makes one per person since multi-user phase 2.
   const svc = githubService({
-    fetch:   gh.fetch,
-    secrets: async() => ({ items: [{ metadata: { name: 'dev-secrets-alice' }, data: { GH_TOKEN: Buffer.from('ghp_test_DO_NOT_PRINT_0001').toString('base64') } }] }),
-    asking:  () => ({}),
+    fetch:  gh.fetch,
+    store:  async(owner) => (owner === 'alice' ? { data: { GH_TOKEN: Buffer.from('ghp_test_DO_NOT_PRINT_0001').toString('base64') } } : null),
+    asking: () => ({ owner: 'alice' }),
     fs,
     path,
-    dir:     fs.mkdtempSync(path.join(os.tmpdir(), 'gh-b4c-')),
+    dir:    fs.mkdtempSync(path.join(os.tmpdir(), 'gh-b4c-')),
   });
 
   return { svc, gh };
@@ -765,18 +747,21 @@ test('the poll is woken by the feeds that woke it before B4c, not by the ones th
 
 test('the version: 5 for the shadow\'s read of the store, and only for that', async() => {
   // Onboarding P3 moved the service to 6 for a credential checked before it is saved (`connections`), and only for that.
-  assert.equal(EXT_HTTP_VERSION, 6);
+  // Multi-user P1.6a moved it to 7 for the command proof's redeem route, which only a workspace's broker calls.
+  // Multi-user phase 2 moved it to 8 for one named person per call and a GitHub store per person (`person`).
+  assert.equal(EXT_HTTP_VERSION, 8);
   assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);
-  assert.equal(EXT_OPENAPI.info.version, '6');
+  assert.equal(EXT_OPENAPI.info.version, '8');
   assert.deepEqual(EXT_SERVICES_SINCE, {
-    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: 5, connections: 6,
+    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: 5, connections: 6, person: 8,
   });
   assert.equal(GH_SERVICE_VERSION, 1, 'the stream\'s frames are as they were');
   const fake = async() => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'x-external-services-api': '4', 'content-type': 'application/json' } });
   const client = extServicesClient({ fetch: fake, mint: async() => ({ token: 'minted', expiresAt: Date.now() + 3_600_000 }) });
 
-  await assert.rejects(client.call('/github/items/o/r/5?peek=1', { what: 'githubPeek' }), (e) => e.status === 503 && e.unavailable && /it speaks version 4, and the GitHub store's held items for the events shadow is served from version 5/.test(e.message));
-  assert.deepEqual(await client.call('/github/items/o/r/5'), { ok: true }, 'GitHub\'s other calls still go to a B4b service');
+  // Each call someone's (multi-user P2.4: one that names nobody is refused before it is sent).
+  await assert.rejects(client.call('/github/items/o/r/5?peek=1', { what: 'githubPeek', owner: 'bob' }), (e) => e.status === 503 && e.unavailable && /it speaks version 4, and the GitHub store's held items for the events shadow is served from version 5/.test(e.message));
+  assert.deepEqual(await client.call('/github/items/o/r/5', { owner: 'bob' }), { ok: true }, 'GitHub\'s other calls still go to a B4b service');
   assert.match(EXT_OPENAPI.paths['/github/items/{owner}/{name}/{num}'].get.summary, /peek=1/);
   assert.ok(EXT_OPENAPI.paths['/github/items/{owner}/{name}/{num}'].get.parameters.some((p) => p.name === 'peek'));
 });
@@ -784,11 +769,12 @@ test('the version: 5 for the shadow\'s read of the store, and only for that', as
 // ── dev-api's route, its spec, who-wants-what ────────────────────────────────────────────────
 
 test('GET /automations/events/shadow is served before the event-id route and documented', () => {
-  const at = server.indexOf("['GET', /^\\/automations\\/events\\/shadow$/, async(m, url) => shadowAnswer(url)],");
+  const at = server.indexOf("['GET', /^\\/automations\\/events\\/shadow$/, async(m, url) => shadowAnswer(url), 'p'],");
   const byId = server.indexOf("['GET', /^\\/automations\\/events\\/([a-z]{2}-[0-9a-f]{12})$/");
 
   assert.ok(at > 0 && at < byId);
-  const spec = server.slice(server.indexOf("'/automations/events/shadow': {"), server.indexOf("'/automations/events/{eventId}': {"));
+  const openapi = read('dev-api/openapi.mjs');
+  const spec = openapi.slice(openapi.indexOf("'/automations/events/shadow': {"), openapi.indexOf("'/automations/events/{eventId}': {"));
 
   assert.match(spec, /operationId: 'automationEventsShadow'/);
   for (const word of ['hours', 'since', 'tolerance', 'events', 'matched', 'onlyPoll', 'onlyShadow', 'latency', 'facts', 'never put to an automation']) {
@@ -808,7 +794,9 @@ test('dev-api tells the store the kind of what the poll watches, so it need not 
     githubFollow:           { wantedAt: 0, wantedText: '' },
     GITHUB_WANTED_AGAIN_MS: 60_000,
     githubCall:             async(p, o) => sent.push(o.body),
-  }, slice('async function githubWanted('), ['githubWanted']).githubWanted;
+    // A service older than multi-user P2.5's: one store, the whole list.
+    extServices:            { speaks: () => false },
+  }, `${ slice('async function githubWanted(') }\n${ slice('async function githubWantedSay(') }`, ['githubWanted']).githubWanted;
 
   await githubWanted();
   assert.deepEqual(sent[0].watch, [{ repo: 'o/r', number: 9, kind: 'pr', roles: { requested: true } }, { repo: 'o/r', number: 3, roles: { assignee: true } }]);
@@ -821,7 +809,8 @@ test('agents-api and the agent pod\'s hashed files are as they were', () => {
 
   assert.match(read('seed/agent/state-api.mjs'), /^const VERSION = 3;$/m);
   assert.equal(file('seed/agent/boot.sh'), '0111b73f26c4b9c0f379ff25d907ca7594803dd1eacdb4763dfd2e6618eaa111');
-  assert.equal(file('seed/terminal-tools.sh'), 'd7e12f1e6f9922fe5679d25cf8acb43db9d63ace8363e40350d6df8755d56ae1');
+  // terminal-tools.sh rolls no pod since 2026-12-07 (agent.ts agentBootVersion); multi-user P3.2 added TOOLS_SHARED to it.
+  assert.equal(file('seed/terminal-tools.sh'), 'd3b6170bef3057f336f5b699886651e0be4d7c0544b746a63ab3c2fd0bda8e92');
   assert.equal(file('seed/tmux.conf'), '83dcb71db9ace93ae97854d30091623eb0c4de08c14509f7ad3013e350bc3d31');
 });
 
@@ -839,12 +828,8 @@ test('both size budgets hold, and B4c\'s pieces are what dev-api grew by', () =>
     assert.ok(devSource.includes(name), name);
   }
   assert.ok(extSource.includes('function ghStorePeek('));
-  const share = b4cShare(devSource);
 
-  assert.ok(share > 20_000 && share < 34_000, `B4c's pieces: ${ share } bytes`);
   // Step C3's caller gate, C4a's callers' writes and C4b's automation writes came after, measured out as
   // this measures B4c's (tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
-  const c3 = c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED + step12Share(devSource) + STEP12_SCATTERED + step13Share(devSource) + STEP13_SCATTERED + step14Share(devSource) + STEP14_SCATTERED + step17Share(devSource) + STEP17_SCATTERED + step21Share(devSource) + STEP21_SCATTERED + livedevP0bShare(devSource) + LIVEDEV_P0B_SCATTERED + livedevP1Share(devSource) + LIVEDEV_P1_SCATTERED + livedevP3Share(devSource) + LIVEDEV_P3_SCATTERED + livedevP5aShare(devSource) + LIVEDEV_P5A_SCATTERED + livedevP5bShare(devSource) + LIVEDEV_P5B_SCATTERED + livedevP5cShare(devSource) + LIVEDEV_P5C_SCATTERED + afterP5bShare(devSource) + AFTER_P5B_SCATTERED;
 
-  assert.ok(devSource.length - share - c3 < B4B_DEV_API + B4C_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it B4c's pieces and ${ c3 } C3's`);
 });

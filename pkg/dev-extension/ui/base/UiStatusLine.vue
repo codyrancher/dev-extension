@@ -6,28 +6,25 @@
 // A line that passed, waits or informs is quiet (muted); one that warns or failed is in body ink, so the eye finds
 // the line that needs something. The glyph column keeps its width in every state, so lines do not move as they
 // resolve, and the line keeps its height while running.
-const GLYPHS = {
-  ok:      'icon-checkmark',
-  warn:    'icon-warning',
-  error:   'icon-error',
-  info:    'icon-info-circle',
-  running: 'icon-spinner icon-spin',
-};
-
-/** What a screen reader hears before the sentence, since the glyph says it only by shape and color. */
-const SPOKEN = {
-  ok: 'Passed', warn: 'Warning', error: 'Failed', info: '', running: 'Checking', idle: 'Not started',
-};
+//
+// `trail` is what ticks, a row's time ("· 40 s"): muted, right after the sentence, in tabular figures so it does not
+// jiggle, and hidden from screen readers, so a live region around the lines speaks a line when its state or words
+// change and not every second (designs/workspace-start, 2.).
+//
+// `waiting` (multi-user phase 3, design review G6) is a state that resolves by itself and asks nothing of the person:
+// a still clock in --status-waiting, quiet unless `strong`, spoken "Waiting". Each state's glyph, color and spoken
+// word are ui/status-states.mjs's, which UiEmptyState's `state` draws from too.
+import { UI_STATUS_STATES, uiStatusState } from '../status-states.mjs';
 
 export default {
   name: 'UiStatusLine',
 
   props: {
-    /** `ok`, `warn`, `error`, `running`, `idle` (a hollow ring) or `info`. */
+    /** `ok`, `warn`, `error`, `running`, `waiting`, `idle` (a hollow ring) or `info`. */
     state: {
       type:      String,
       default:   'info',
-      validator: (v) => ['ok', 'warn', 'error', 'running', 'idle', 'info'].includes(v),
+      validator: (v) => Object.hasOwn(UI_STATUS_STATES, v),
     },
 
     /** Body ink even when the state is quiet: a line that is the point of its card ("7 of 7 services are running."). */
@@ -46,8 +43,12 @@ export default {
   // `this.$props.state`, never `this.state`: Rancher's shell gives every component a `state` of its own (the fetch
   // mixin's), which a component's `this` finds before its prop.
   computed: {
+    look() {
+      return uiStatusState(this.$props.state);
+    },
+
     glyph() {
-      return GLYPHS[this.$props.state] || '';
+      return this.look.glyph;
     },
 
     loud() {
@@ -55,7 +56,7 @@ export default {
     },
 
     said() {
-      return this.spoken ?? SPOKEN[this.$props.state] ?? '';
+      return this.spoken ?? this.look.spoken;
     },
   },
 };
@@ -69,6 +70,7 @@ export default {
   >
     <span
       class="ui-status-line__glyph"
+      :style="{ color: `var(${ look.token })` }"
       aria-hidden="true"
     >
       <i
@@ -81,11 +83,18 @@ export default {
       />
     </span>
     <span class="ui-status-line__body">
-      <span class="ui-status-line__text">
+      <span class="ui-status-line__head">
+        <span class="ui-status-line__text">
+          <span
+            v-if="said"
+            class="ui-status-line__sr"
+          >{{ said }}: </span><slot />
+        </span>
         <span
-          v-if="said"
-          class="ui-status-line__sr"
-        >{{ said }}: </span><slot />
+          v-if="$slots.trail"
+          class="ui-status-line__trail"
+          aria-hidden="true"
+        ><slot name="trail" /></span>
       </span>
       <span
         v-if="$slots.quote"
@@ -120,13 +129,6 @@ export default {
   width:           16px;
   height:          18px;
   font-size:       14px;
-
-  .ui-status-line--ok &      { color: var(--status-done); }
-  .ui-status-line--warn &    { color: var(--status-attention); }
-  .ui-status-line--error &   { color: var(--status-error); }
-  .ui-status-line--running & { color: var(--status-working); }
-  .ui-status-line--info &,
-  .ui-status-line--idle &    { color: var(--muted); }
 }
 
 .ui-status-line__ring {
@@ -143,7 +145,26 @@ export default {
   min-width:      0;
 }
 
-.ui-status-line__text { overflow-wrap: anywhere; }
+.ui-status-line__head {
+  display:     flex;
+  flex-wrap:   wrap;
+  align-items: baseline;
+  column-gap:  var(--dev-space-2);
+  min-width:   0;
+}
+
+.ui-status-line__text {
+  flex:          0 1 auto;
+  min-width:     0;
+  overflow-wrap: anywhere;
+}
+
+.ui-status-line__trail {
+  color:                var(--muted);
+  font-weight:          normal;
+  font-variant-numeric: tabular-nums;
+  white-space:          nowrap;
+}
 
 .ui-status-line__sr {
   position: absolute;

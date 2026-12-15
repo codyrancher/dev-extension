@@ -12,6 +12,7 @@
  */
 import {
   Box,
+  Card,
   Divider,
   Row,
   Section,
@@ -25,6 +26,7 @@ import {
   UiDot,
   UiIcon,
   UiLink,
+  UiLoading,
   UiMenu,
   UiModal,
   UiTable,
@@ -41,6 +43,7 @@ import {
 import { watch } from '../../events';
 import { STATUS_PATH, duration, stamp } from '../../automations';
 import { exitNote } from '../../dev-api/automation-rules.mjs';
+import { RUN_LIVE_STATES, runStateWord, runStateTone } from '../../automation-run-state.mjs';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, AGENT_EDIT_ROUTE, DEV_API_IN_CLUSTER, SETTINGS_ROUTE
 } from '../../config/constants';
@@ -98,6 +101,7 @@ export default {
 
   components: {
     Box,
+    Card,
     Divider,
     Row,
     Section,
@@ -111,6 +115,7 @@ export default {
     UiDot,
     UiIcon,
     UiLink,
+    UiLoading,
     UiMenu,
     UiModal,
     UiTable,
@@ -180,7 +185,7 @@ export default {
       return (this.open?.runs || []).map((run) => ({
         key:     run.id,
         run,
-        state:   run.state === 'requested' ? 'queued' : run.state,
+        state:   runStateWord(run.state),
         when:    stamp(run.startedAt),
         trigger: this.runTrigger(run),
         outcome: this.runOutcome(run),
@@ -198,7 +203,7 @@ export default {
     rows() {
       return this.agents.map((def) => {
         const runs = this.status.runs?.[def.name] || [];
-        const live = runs.filter((r) => ['requested', 'starting', 'running', 'waiting'].includes(r.state)).length;
+        const live = runs.filter((r) => RUN_LIVE_STATES.includes(r.state)).length;
         const last = runs[0] || null;
         const kind = def.action === 'script' ? 'script' : 'agent';
 
@@ -445,22 +450,10 @@ export default {
       return run ? (run.result || run.note || '') : '';
     },
 
-    runStateTone(state) {
-      if (state === 'done') {
-        return 'done';
-      }
-      if (state === 'failed') {
-        return 'error';
-      }
-      if (state === 'running' || state === 'starting') {
-        return 'accent';
-      }
-      if (state === 'waiting' || state === 'requested') {
-        return 'attention';
-      }
+    /** A run's state as a tone and a word (automation-run-state.mjs): a run that did not run is "didn't run", idle. */
+    runStateTone,
 
-      return 'muted';
-    },
+    runStateWord,
   },
 };
 </script>
@@ -496,8 +489,179 @@ export default {
       </UiLink>
     </UiText>
 
+    <Stack
+      v-if="!teamUnset && narrow"
+      gap="3"
+      data-testid="automations-mobile-list"
+    >
+      <UiLoading
+        v-if="!loaded"
+        label="Loading automations…"
+      />
+      <UiText
+        v-else-if="!rows.length"
+        size="sm"
+        tone="muted"
+      >
+        No automations yet. A review that starts when you are asked for one, a script that posts somewhere when a workspace reaches Merged, a check every morning: each is one automation.
+      </UiText>
+      <Card
+        v-for="row in rows"
+        v-else
+        :key="row.key"
+        tone="plain"
+      >
+        <Stack gap="3">
+          <Row
+            gap="2"
+            align="center"
+          >
+            <UiDot
+              :tone="row.stateWord === 'running' ? 'accent' : row.stateWord === 'on' ? 'done' : 'muted'"
+              :pulse="row.stateWord === 'running'"
+            />
+            <UiLink
+              href="#"
+              :data-testid="`agent-card-${ row.name }`"
+              @click.prevent="show(row)"
+            >
+              <UiText
+                mono
+                weight="semibold"
+              >
+                {{ row.name }}
+              </UiText>
+            </UiLink>
+            <UiBadge
+              :tone="row.kind === 'script' ? 'muted' : 'accent'"
+              size="xs"
+            >
+              {{ KIND_WORDS[row.kind] }}
+            </UiBadge>
+            <Spacer />
+            <UiMenu
+              :items="rowMenu(row)"
+              :aria-label="`Actions for ${ row.name }`"
+              :aria-describedby="ran[row.name] && ran[row.name].error ? `automation-run-error-${ row.name }` : undefined"
+              data-testid="automation-actions"
+              @select="onRowMenu(row, $event)"
+            >
+              <template #trigger>
+                <UiIcon
+                  name="icon-actions"
+                  size="sm"
+                />
+              </template>
+            </UiMenu>
+          </Row>
+
+          <Stack gap="1">
+            <UiText
+              v-if="row.def.description"
+              size="sm"
+            >
+              {{ row.def.description }}
+            </UiText>
+            <UiText
+              v-else
+              mono
+              size="xs"
+            >
+              {{ row.does }}
+            </UiText>
+            <UiText
+              v-for="w in row.triggers"
+              :key="w"
+              size="xs"
+              tone="muted"
+            >
+              {{ w }}
+            </UiText>
+          </Stack>
+
+          <UiText
+            v-if="starting === row.name"
+            size="xs"
+            tone="muted"
+            role="status"
+            data-testid="automation-run-state"
+          >
+            Starting…
+          </UiText>
+          <UiText
+            v-else-if="ran[row.name] && ran[row.name].started"
+            size="xs"
+            tone="done"
+            role="status"
+            data-testid="automation-run-state"
+          >
+            Started ✓
+          </UiText>
+          <UiText
+            v-else-if="ran[row.name] && ran[row.name].error"
+            :id="`automation-run-error-${ row.name }`"
+            size="xs"
+            tone="error"
+            role="alert"
+            data-testid="automation-run-error"
+          >
+            Not started: {{ ran[row.name].error }}
+          </UiText>
+
+          <Divider />
+
+          <UiLink
+            v-if="row.last"
+            href="#"
+            tone="default"
+            :title="lastNote(row.last)"
+            @click.prevent="runId = row.last.id"
+          >
+            <Row
+              gap="2"
+              align="center"
+              wrap
+            >
+              <UiText
+                size="xs"
+                tone="muted"
+              >
+                Last run
+              </UiText>
+              <UiText
+                size="xs"
+                weight="semibold"
+                :tone="runStateTone(row.last.state)"
+              >
+                {{ runStateWord(row.last.state) }}
+              </UiText>
+              <UiText
+                size="xs"
+                tone="muted"
+              >
+                {{ lastStamp(row.last) }}
+              </UiText>
+              <Spacer />
+              <UiIcon
+                name="icon-chevron-right"
+                size="xs"
+                tone="muted"
+              />
+            </Row>
+          </UiLink>
+          <UiText
+            v-else
+            size="xs"
+            tone="muted"
+          >
+            Never run
+          </UiText>
+        </Stack>
+      </Card>
+    </Stack>
+
     <UiTable
-      v-if="!teamUnset"
+      v-else-if="!teamUnset"
       :headers="headers"
       :rows="rows"
       :search="rows.length > 8"
@@ -582,33 +746,24 @@ export default {
           :title="lastNote(row.last)"
           @click.prevent="runId = row.last.id"
         >
-          <Stack gap="1">
-            <Row
-              gap="2"
-              align="baseline"
-            >
-              <UiText
-                size="xs"
-                weight="semibold"
-                :tone="runStateTone(row.last.state)"
-              >
-                {{ row.last.state === 'requested' ? 'queued' : row.last.state }}
-              </UiText>
-              <UiText
-                size="xs"
-                tone="muted"
-              >
-                {{ lastStamp(row.last) }}
-              </UiText>
-            </Row>
+          <Row
+            gap="2"
+            align="baseline"
+          >
             <UiText
-              v-if="lastNote(row.last)"
               size="xs"
-              truncate
+              weight="semibold"
+              :tone="runStateTone(row.last.state)"
             >
-              {{ lastNote(row.last) }}
+              {{ runStateWord(row.last.state) }}
             </UiText>
-          </Stack>
+            <UiText
+              size="xs"
+              tone="muted"
+            >
+              {{ lastStamp(row.last) }}
+            </UiText>
+          </Row>
         </UiLink>
         <UiText
           v-else

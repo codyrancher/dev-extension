@@ -318,7 +318,8 @@ test('a workspace\'s pod cannot change the connection or the key; the page, thro
   assert.equal((await api.claudeConnSave({ via: 'aws', key: KEY, workspace: WS, region: 'us-east-1' }, { devCaller: 'u-1' })).ok, true);
   const routes = read('dev-api/server.mjs');
 
-  assert.match(routes, /\['POST', \/\^\\\/claude\\\/connection\$\/, claudeConnSave\]/, 'the route hands the handler its request');
+  // Since multi-user's route guard every route has a class: this one is an administrator's (`a`), the key being one for everyone.
+  assert.match(routes, /\['POST', \/\^\\\/claude\\\/connection\$\/, claudeConnSave, 'a'\]/, 'the route hands the handler its request');
 });
 
 test('a Secret that cannot be read is not a key AWS refused, and is not kept as the key\'s state', async() => {
@@ -437,8 +438,25 @@ function meters(watched) {
 
     return () => {};
   };
-  const names = ['watch', ...Object.keys(ui), 'cliMark', 'claudeConnectionMeterName', 'DEV_PRODUCT', 'BLANK_CLUSTER', 'SETTINGS_ROUTE'];
-  const component = new Function(...names, script)(watch, ...Object.values(ui), (id) => id, shared.claudeConnectionMeterName, 'dev', '_', 'settings');
+  // Someone with an agent of their own, whom the shell has said is an administrator (multi-user: the plans are theirs,
+  // and the health that names the connection is an administrator's read).
+  const me = { owner: 'u-test', agent: true };
+  const deps = {
+    watch,
+    ...ui,
+    cliMark:                   (id) => id,
+    claudeConnectionMeterName: shared.claudeConnectionMeterName,
+    DEV_PRODUCT:               'dev',
+    BLANK_CLUSTER:             '_',
+    SETTINGS_ROUTE:            'settings',
+    whenAdminKnown:            async() => true,
+    meNow:                     { record: me, known: true },
+    readMe:                    async() => me,
+    devFetch:                  async() => null,
+    DEV_API:                   '/dev-api',
+    meRecordAgentOwn:          () => true,
+  };
+  const component = new Function(...Object.keys(deps), script)(...Object.values(deps));
   const { code, errors } = compileTemplate({ source: descriptor.template.content, filename: 'UsageMeters.vue', id: 'usage', compilerOptions: { mode: 'function' } });
 
   assert.deepEqual(errors, []);
@@ -457,7 +475,9 @@ async function mountMeters(layout, via) {
 
   app.directive('clean-tooltip', {});
   app.mount(host);
-  watched['/system/usage']({ claude: { week: { percent: 40, resetsAt: '' }, session: { percent: 10 }, plan: 'Max' }, agy: { week: { percent: 20 } } });
+  watched['/me/usage']({ claude: { week: { percent: 40, resetsAt: '' }, session: { percent: 10 }, plan: 'Max' }, agy: { week: { percent: 20 } } });
+  // The health watch starts once whenAdminKnown has answered.
+  await new Promise((r) => setImmediate(r));
   watched['/system/health']({ cli: { claude: { connection: { via } } } });
   await Vue.nextTick();
 
@@ -553,10 +573,11 @@ test('its Edit opens Settings → Agent CLI at how new conversations connect, on
   assert.match(settings, /highlightKey = hit\.highlight \|\| hit\.id;/);
   // Waited for, since the card is drawn only once Agent CLI opens (a fresh load from Setup scrolled to nothing).
   assert.match(settings, /for \(let i = 0; i < 30 && !el; i\+\+\) \{\n\s+await this\.\$nextTick\(\);\n\s+el = this\.\$el\?\.querySelector\?\.\(`\[id="\$\{ domId \}"\]`\);/);
-  assert.match(settings, /<ClaudeConnection id="claude-connection" \/>/);
+  // Drawn for an administrator only: the choice and its key are this Rancher's (GET and POST /claude/connection are `a`).
+  assert.match(settings, /<ClaudeConnection\n\s+v-if="isAdmin"\n\s+id="claude-connection"\n\s+\/>/);
   // Kept in view while the sections above fill in: watched on every box up to the page, not on the page alone.
   assert.match(settings, /for \(let node = el\.parentElement; node; node = node\.parentElement\) \{\n\s+observer\.observe\(node\);/);
-  assert.match(settings, /id="cli"[\s\S]*?:tone="highlighted === 'cli' \? 'accent' : 'plain'"[\s\S]*?<ClaudeConnection id="claude-connection" \/>/);
+  assert.match(settings, /id="cli"[\s\S]*?:tone="highlighted === 'cli' \? 'accent' : 'plain'"[\s\S]*?<ClaudeConnection\n\s+v-if="isAdmin"\n\s+id="claude-connection"/);
 });
 
 test('the Coding agent row is read again when the connection or its check moves, and a save in Agent CLI says so', async() => {

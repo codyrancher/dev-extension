@@ -49,11 +49,37 @@ export const DEV_SETTINGS_KEYS = {
   suseLab: {
     env: 'DEV_SUSE_LAB', about: 'on or off: Show SUSE lab connections. Unset: on when one is connected',
   },
+  devApiCallerProof: {
+    env: 'DEV_API_CALLER_PROOF', about: 'report or enforce: whether dev-api refuses a caller its route does not allow, or serves it and counts it on /system/calls. Unset: enforce where ui-aggregator-api serves this cluster\'s pages, report elsewhere',
+  },
+  devApiWorkspaceProof: {
+    env: 'DEV_API_WORKSPACE_PROOF', about: 'compat, report or enforce: whether a workspace command without a proof acts as the workspace\'s owner on a person\'s route (compat, counted; report, counted as a refusal too) or as nobody. Unset: enforce where ui-aggregator-api serves this cluster\'s pages, compat elsewhere',
+  },
+  hooksEnabled: {
+    env: 'DEV_HOOKS_ENABLED', about: 'true or false: whether Live Hooks run for everyone on this Rancher. Unset: true (on)',
+  },
+  hooksToolsEnabled: {
+    env: 'DEV_HOOKS_TOOLS_ENABLED', about: 'true or false: whether user-defined tool hooks can be started on this Rancher. Unset: true (on)',
+  },
+  hooksToolsUsers: {
+    env: 'DEV_HOOKS_TOOLS_USERS', about: 'JSON array of users granted permission to add and start user tools ([{id,login,name}] or user ids). Unset: []',
+  },
+  hooksToolsImages: {
+    env: 'DEV_HOOKS_TOOLS_IMAGES', about: 'JSON array or newline/comma list of allowed registry/image prefixes for user tools. Unset: quay.io, ghcr.io, docker.io/library',
+  },
+  hooksToolsLimits: {
+    env: 'DEV_HOOKS_TOOLS_LIMITS', about: 'JSON ceilings for user tools ({"cpu":2,"memory":"4Gi","maxRunning":2,"maxLeaseHours":8}). Unset: defaults',
+  },
   // No env: the agent pod reads the ConfigMap itself, so an env here would name another connection than it takes.
   claudeConnection: {
     about: 'JSON {"via":"aws"|"login","workspace","region"}: how new conversations connect. Unset: the login',
   },
 };
+
+export const DEV_SETTINGS_HOOKS_TOOLS_IMAGES_DEFAULT = Object.freeze(['quay.io', 'ghcr.io', 'docker.io/library']);
+export const DEV_SETTINGS_HOOKS_TOOLS_LIMITS_DEFAULT = Object.freeze({
+  cpu: 2, memory: '4Gi', maxRunning: 2, maxLeaseHours: 8,
+});
 
 const DEV_SETTINGS_REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 /** A Claude Platform on AWS workspace id, and an AWS region: the shapes claudeConnection accepts (claude-connection.mjs shares them). */
@@ -160,24 +186,117 @@ function devSettingsTriageOwner(value, label) {
   return /^[A-Za-z0-9._@-]{1,100}$/.test(login) ? { login, label: name || login } : null;
 }
 
+/** Granted user-tool authors (`[{ id, login, name }]`), deduplicated by id. */
+function devSettingsHooksToolsUsers(value) {
+  if (!value) {
+    return [];
+  }
+  let raw = null;
+
+  if (value.startsWith('[')) {
+    raw = devSettingsJson(value);
+  }
+  const items = Array.isArray(raw) ? raw : value.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean);
+  const out = [];
+  const seen = new Set();
+
+  for (const item of items) {
+    const id = String(typeof item === 'string' ? item : (item?.id || '')).trim();
+
+    if (!id || seen.has(id) || !/^[A-Za-z0-9._:@-]{1,120}$/.test(id)) {
+      continue;
+    }
+    seen.add(id);
+    out.push({
+      id,
+      login: typeof item === 'object' && item ? String(item.login || '').trim().slice(0, 120) : '',
+      name:  typeof item === 'object' && item ? String(item.name || '').trim().slice(0, 120) : '',
+    });
+  }
+
+  return out;
+}
+
+/** Allowed image registry/repo prefixes for user tools (`D4`); empty string falls back to stock defaults. */
+function devSettingsHooksToolsImages(value) {
+  if (!value) {
+    return [...DEV_SETTINGS_HOOKS_TOOLS_IMAGES_DEFAULT];
+  }
+  let list = null;
+
+  if (value.startsWith('[')) {
+    const parsed = devSettingsJson(value);
+
+    if (Array.isArray(parsed)) {
+      list = parsed;
+    }
+  }
+  if (!list) {
+    list = value.split(/[\r\n,]+/);
+  }
+  const out = [];
+  const seen = new Set();
+
+  for (const item of list) {
+    const clean = String(item || '').trim().replace(/\/+$/, '');
+
+    if (!clean || /\s/.test(clean) || clean.includes('..') || seen.has(clean)) {
+      continue;
+    }
+    seen.add(clean);
+    out.push(clean);
+  }
+
+  return out;
+}
+
+/** Ceilings for user tools (`D5`), clamped to positive sane bounds. */
+function devSettingsHooksToolsLimits(value) {
+  const def = DEV_SETTINGS_HOOKS_TOOLS_LIMITS_DEFAULT;
+  const doc = value ? devSettingsJson(value) : null;
+
+  if (!doc || Array.isArray(doc)) {
+    return { ...def };
+  }
+  const rawCpu = Number(doc.cpu);
+  const cpu = Number.isFinite(rawCpu) && rawCpu > 0 ? Math.min(Math.max(rawCpu, 0.1), 64) : def.cpu;
+  const rawMem = String(doc.memory || '').trim();
+  const memory = /^\d+(?:\.\d+)?(?:Ki|Mi|Gi|Ti|K|M|G|T)$/.test(rawMem) ? rawMem : def.memory;
+  const rawMax = Math.floor(Number(doc.maxRunning));
+  const maxRunning = Number.isFinite(rawMax) && rawMax >= 1 ? Math.min(rawMax, 20) : def.maxRunning;
+  const rawLease = Math.floor(Number(doc.maxLeaseHours));
+  const maxLeaseHours = Number.isFinite(rawLease) && rawLease >= 1 ? Math.min(rawLease, 24) : def.maxLeaseHours;
+
+  return {
+    cpu, memory, maxRunning, maxLeaseHours,
+  };
+}
+
 /**
  * The settings from the ConfigMap's data and an env, each key checked and anything that does not
  * fit its shape taken as unset: `{ extensionRepo, skillsRepo, jiraBase, confluenceBase, jiraQueue,
- * releasePlanning, jiraTriageOwner, instanceAdminOrgs, labPage, suseLab, claudeConnection }`.
+ * releasePlanning, jiraTriageOwner, instanceAdminOrgs, labPage, suseLab, devApiCallerProof, devApiWorkspaceProof, claudeConnection }`.
  */
 export function devSettingsFrom(data = {}, env = {}) {
   return {
-    extensionRepo:     devSettingsRepo(devSettingsText(data, env, 'extensionRepo')),
-    skillsRepo:        devSettingsRepo(devSettingsText(data, env, 'skillsRepo')),
-    jiraBase:          devSettingsBase(devSettingsText(data, env, 'jiraBase')) || DEV_SETTINGS_FIXED.jiraBase,
-    confluenceBase:    devSettingsBase(devSettingsText(data, env, 'confluenceBase')) || DEV_SETTINGS_FIXED.confluenceBase,
-    jiraQueue:         devSettingsQueue(devSettingsText(data, env, 'jiraQueue')),
-    releasePlanning:   devSettingsReleasePlanning(devSettingsText(data, env, 'releasePlanning')),
-    jiraTriageOwner:   devSettingsTriageOwner(devSettingsText(data, env, 'jiraTriageOwner'), env?.DEV_JIRA_TRIAGE_OWNER_LABEL),
-    instanceAdminOrgs: [...new Set(devSettingsText(data, env, 'instanceAdminOrgs').split(/[\s,]+/).filter((id) => /^\d{1,12}$/.test(id)))],
-    labPage:           /^\d{1,20}$/.test(devSettingsText(data, env, 'labPage')) ? devSettingsText(data, env, 'labPage') : '',
-    suseLab:           ['on', 'off'].includes(devSettingsText(data, env, 'suseLab')) ? devSettingsText(data, env, 'suseLab') : '',
-    claudeConnection:  devSettingsClaude(devSettingsText(data, {}, 'claudeConnection')),
+    extensionRepo:        devSettingsRepo(devSettingsText(data, env, 'extensionRepo')),
+    skillsRepo:           devSettingsRepo(devSettingsText(data, env, 'skillsRepo')),
+    jiraBase:             devSettingsBase(devSettingsText(data, env, 'jiraBase')) || DEV_SETTINGS_FIXED.jiraBase,
+    confluenceBase:       devSettingsBase(devSettingsText(data, env, 'confluenceBase')) || DEV_SETTINGS_FIXED.confluenceBase,
+    jiraQueue:            devSettingsQueue(devSettingsText(data, env, 'jiraQueue')),
+    releasePlanning:      devSettingsReleasePlanning(devSettingsText(data, env, 'releasePlanning')),
+    jiraTriageOwner:      devSettingsTriageOwner(devSettingsText(data, env, 'jiraTriageOwner'), env?.DEV_JIRA_TRIAGE_OWNER_LABEL),
+    instanceAdminOrgs:    [...new Set(devSettingsText(data, env, 'instanceAdminOrgs').split(/[\s,]+/).filter((id) => /^\d{1,12}$/.test(id)))],
+    labPage:              /^\d{1,20}$/.test(devSettingsText(data, env, 'labPage')) ? devSettingsText(data, env, 'labPage') : '',
+    suseLab:              ['on', 'off'].includes(devSettingsText(data, env, 'suseLab')) ? devSettingsText(data, env, 'suseLab') : '',
+    devApiCallerProof:    ['report', 'enforce'].includes(devSettingsText(data, env, 'devApiCallerProof')) ? devSettingsText(data, env, 'devApiCallerProof') : '',
+    devApiWorkspaceProof: ['compat', 'report', 'enforce'].includes(devSettingsText(data, env, 'devApiWorkspaceProof')) ? devSettingsText(data, env, 'devApiWorkspaceProof') : '',
+    hooksEnabled:         devSettingsText(data, env, 'hooksEnabled').toLowerCase() !== 'false',
+    hooksToolsEnabled:    devSettingsText(data, env, 'hooksToolsEnabled').toLowerCase() !== 'false',
+    hooksToolsUsers:      devSettingsHooksToolsUsers(devSettingsText(data, env, 'hooksToolsUsers')),
+    hooksToolsImages:     devSettingsHooksToolsImages(devSettingsText(data, env, 'hooksToolsImages')),
+    hooksToolsLimits:     devSettingsHooksToolsLimits(devSettingsText(data, env, 'hooksToolsLimits')),
+    claudeConnection:     devSettingsClaude(devSettingsText(data, {}, 'claudeConnection')),
   };
 }
 

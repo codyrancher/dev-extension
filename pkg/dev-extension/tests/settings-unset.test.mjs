@@ -26,10 +26,15 @@ const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(path.join(PKG, file))).digest('hex');
 
 test('the settings: one reader, the env\'s DEV_* names win, and a value that is not the key\'s shape is unset', () => {
-  assert.deepEqual(Object.keys(DEV_SETTINGS_KEYS), ['extensionRepo', 'skillsRepo', 'jiraBase', 'confluenceBase', 'jiraQueue', 'releasePlanning', 'jiraTriageOwner', 'instanceAdminOrgs', 'labPage', 'suseLab', 'claudeConnection']);
+  assert.deepEqual(Object.keys(DEV_SETTINGS_KEYS), [
+    'extensionRepo', 'skillsRepo', 'jiraBase', 'confluenceBase', 'jiraQueue', 'releasePlanning', 'jiraTriageOwner',
+    'instanceAdminOrgs', 'labPage', 'suseLab', 'devApiCallerProof', 'devApiWorkspaceProof', 'hooksEnabled',
+    'hooksToolsEnabled', 'hooksToolsUsers', 'hooksToolsImages', 'hooksToolsLimits', 'claudeConnection',
+  ]);
   // Jira and Confluence are the two keys with a value when unset: their servers are fixed, not configured (2026-11-30).
   assert.deepEqual(devSettingsFrom(), {
-    extensionRepo: '', skillsRepo: '', jiraBase: DEV_SETTINGS_FIXED.jiraBase, confluenceBase: DEV_SETTINGS_FIXED.confluenceBase, jiraQueue: null, releasePlanning: null, jiraTriageOwner: null, instanceAdminOrgs: [], labPage: '', suseLab: '', claudeConnection: null,
+    extensionRepo: '', skillsRepo: '', jiraBase: DEV_SETTINGS_FIXED.jiraBase, confluenceBase: DEV_SETTINGS_FIXED.confluenceBase, jiraQueue: null, releasePlanning: null, jiraTriageOwner: null, instanceAdminOrgs: [], labPage: '', suseLab: '', devApiCallerProof: '', devApiWorkspaceProof: '', hooksEnabled: true,
+    hooksToolsEnabled: true, hooksToolsUsers: [], hooksToolsImages: ['quay.io', 'ghcr.io', 'docker.io/library'], hooksToolsLimits: { cpu: 2, memory: '4Gi', maxRunning: 2, maxLeaseHours: 8 }, claudeConnection: null,
   });
   // How new conversations connect is the ConfigMap's alone: the agent pod reads it there, so no env may name another.
   const aws = JSON.stringify({ via: 'aws', workspace: 'wrkspc_0123456789', region: 'us-east-1' });
@@ -37,6 +42,11 @@ test('the settings: one reader, the env\'s DEV_* names win, and a value that is 
   assert.equal(DEV_SETTINGS_KEYS.claudeConnection.env, undefined);
   assert.equal(devSettingsFrom({}, { DEV_CLAUDE_CONNECTION: aws }).claudeConnection, null);
   assert.equal(devSettingsFrom({ claudeConnection: aws }, { DEV_CLAUDE_CONNECTION: '{"via":"login"}' }).claudeConnection.via, 'aws');
+  // Whether dev-api refuses what a caller's route does not allow (multi-user phase 1): report or enforce, else unset.
+  assert.equal(devSettingsFrom({ devApiCallerProof: 'enforce' }).devApiCallerProof, 'enforce');
+  assert.equal(devSettingsFrom({ devApiCallerProof: 'on' }).devApiCallerProof, '', 'only report or enforce');
+  assert.equal(devSettingsFrom({}, { DEV_API_WORKSPACE_PROOF: 'enforce' }).devApiWorkspaceProof, 'enforce');
+  assert.equal(devSettingsFrom({ devApiWorkspaceProof: 'on' }).devApiWorkspaceProof, '', 'only compat, report or enforce');
   // Settings' "Show SUSE lab connections" (the fresh-install test, C7): on, off, or unset (derived from what is connected).
   assert.equal(devSettingsFrom({ suseLab: 'on' }).suseLab, 'on');
   assert.equal(devSettingsFrom({ suseLab: 'yes' }).suseLab, '', 'only on or off');
@@ -118,10 +128,12 @@ test('with every key unset: no repository is Dev\'s own, live dev, Ship and the 
   assert.match(refused.message, /extensionRepo is not set/);
   // dev-api's routes say the same: the skills, a ship message, and the runner's reads.
   const server = read('dev-api/server.mjs');
+  const skills = read('dev-api/ai-skills-store.mjs');
 
-  assert.match(server, /throw failure\(409, `No skills repository is set: \$\{ devSettingsMissing\('skillsRepo'\) \}`\);/);
+  assert.match(skills, /throw failure\(409, `No skills repository is set: \$\{ devSettingsMissing\('skillsRepo'\) \}`\);/);
   assert.match(server, /throw failure\(409, `Nothing is shipped from here: \$\{ devSettingsMissing\('extensionRepo'\) \}`\);/);
   assert.doesNotMatch(server, /DEV_AI_SKILLS_REPO \|\| '|DEV_JIRA_BASE \|\| '|DEV_JIRA_TRIAGE_OWNER \|\| '|DEV_JIRA_TEAM_FIELD \|\| '/);
+  assert.doesNotMatch(skills, /DEV_AI_SKILLS_REPO \|\| '/);
 });
 
 test('with every key unset: the Jira queue is "not configured" naming jiraQueue, and Jira is never asked', async() => {
@@ -140,11 +152,12 @@ test('with every key unset: GET /lab says no lab page is set and never asks Conf
   const code = server.slice(start, server.indexOf('\n}\n', start) + 3);
   const asked = [];
   // eslint-disable-next-line no-new-func
-  const labStatus = new Function('labPageId', 'labPages', 'LAB_PAGE_TTL_MS', 'confluenceCall', 'vpnStatus', 'labInstancesFrom', 'labKnock', 'labTarget', 'devSettingsMissing', `${ code }\nreturn labStatus;`)(
-    () => devSettings().labPage, new Map(), 600_000, async(p) => {
-      asked.push(p);
+  // The page as the viewer reads it (multi-user P2.12: labPagesBy's `page(person, pageId)`), here straight from Confluence.
+  const labStatus = new Function('labPageId', 'labPage', 'vpnStatus', 'labInstancesFrom', 'labKnock', 'labTarget', 'devSettingsMissing', `${ code }\nreturn labStatus;`)(
+    () => devSettings().labPage, async(person, pageId) => {
+      asked.push(`/confluence/pages/${ pageId }`);
 
-      return { text: '', url: 'https://confluence.example.com/x' };
+      return { at: Date.now(), read: { text: '', url: 'https://confluence.example.com/x' } };
     }, async() => ({ phase: 'off', note: '' }), () => [], async() => null, () => null, devSettingsMissing,
   );
 
@@ -195,15 +208,16 @@ test('the checkout and the environment: no GitHub login is no credentials line, 
 test('the agent session\'s guides are templates: a person\'s values where theirs were, and nothing dangling without them', () => {
   const session = read('seed/agent/session-claude.md');
   const dev = read('agent-seed/CLAUDE.dev.md');
+  // The adopted pod with the live checkout mounted, which is where the guide names the repository (multi-user P3.9).
   const full = sessionTemplateValues({
-    gitName: 'Mona Lisa', gitEmail: 'octocat@example.com', githubLogin: 'octocat', extensionRepo: 'octo-org/dev-extension', attribution: 'none',
+    gitName: 'Mona Lisa', gitEmail: 'octocat@example.com', githubLogin: 'octocat', extensionRepo: 'octo-org/dev-extension', attribution: 'none', adoptedPod: true, liveBuild: true,
   });
   const filled = renderSessionTemplate(session, full);
 
   assert.match(filled, /a checkout of `octo-org\/dev-extension`\), on every save/);
   assert.match(filled, /## Attribution\n\nCommits and pull requests you make from here are octocat's own work/);
   assert.match(filled, /`Co-authored-by: Mona Lisa <octocat@example\.com>` is the person's own identity/);
-  for (const values of [sessionTemplateValues(), sessionTemplateValues({ githubLogin: 'octocat' })]) {
+  for (const values of [sessionTemplateValues({ liveBuild: true }), sessionTemplateValues({ githubLogin: 'octocat', liveBuild: true })]) {
     const bare = renderSessionTemplate(session, values);
 
     assert.ok(!bare.includes('{{') && !bare.includes('}}'), 'no placeholder left');
@@ -219,10 +233,12 @@ test('the agent session\'s guides are templates: a person\'s values where theirs
   }
   // The files the agent pod's template hashes are as they were (tests/refactor-stepB4a.test.mjs pins the same).
   assert.equal(sha('seed/agent/boot.sh'), '0111b73f26c4b9c0f379ff25d907ca7594803dd1eacdb4763dfd2e6618eaa111');
-  assert.equal(sha('seed/terminal-tools.sh'), 'd7e12f1e6f9922fe5679d25cf8acb43db9d63ace8363e40350d6df8755d56ae1');
+  // terminal-tools.sh rolls no pod since 2026-12-07 (agent.ts agentBootVersion); multi-user P3.2 added TOOLS_SHARED to it.
+  assert.equal(sha('seed/terminal-tools.sh'), 'd3b6170bef3057f336f5b699886651e0be4d7c0544b746a63ab3c2fd0bda8e92');
   assert.equal(sha('seed/tmux.conf'), '83dcb71db9ace93ae97854d30091623eb0c4de08c14509f7ad3013e350bc3d31');
   // A pane renders it after the credential is written, and without node takes the markers out.
-  assert.match(read('seed/shell.sh'), /node \/seed\/session-render\.mjs \/seed\/session-claude\.md > "\$WORKDIR\/CLAUDE\.md\.new"/);
+  // Into the pane's directory, or a private workspace's folder beside its tree (multi-user P3.10, GUIDE_DIR).
+  assert.match(read('seed/shell.sh'), /node \/seed\/session-render\.mjs \/seed\/session-claude\.md > "\$GUIDE_DIR\/CLAUDE\.md\.new"/);
 });
 
 test('a Rancher tool\'s admin password: made for each tool, at least 20 characters, never a literal, and read back from its Secret', () => {

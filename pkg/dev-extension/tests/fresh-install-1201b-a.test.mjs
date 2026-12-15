@@ -15,6 +15,10 @@ import {
   skillsRowAwaitingToken, skillsNoticeAfter, skillsRowOf, SKILLS_NOTICE_WAIT_MS, SKILLS_NOTICE_RETRY_MS,
 } from '../skills-row.mjs';
 import { githubService } from '../ext-api/github-service.mjs';
+import { extPersonStoresFor } from '../ext-api/person-store.mjs';
+import {
+  apiserver, seedRecord, sha, b64,
+} from './multiuser-p2-migrate-rig.mjs';
 import { inboxItems, INBOX_SETTLE_MS } from '../inbox-items.mjs';
 import {
   signinLinkAge, signinKeptOf, signinKeepable, signinResume, signinAlive, agentSigninRow, SIGNIN_STEPS, SIGNIN_COPY,
@@ -69,32 +73,49 @@ test('N1: My Work reads the skills again when GitHub is saved and on Refresh, an
   assert.match(read('skills-gate.ts'), /Date\.now\(\) - held\.at > \(held\.failure \? 5_000 : 60_000\)/, 'a press a moment later reads again');
 });
 
-test('N1 and N7: external-services-api looks for a token it did not find in a new LIST, not one held half a minute', async() => {
+test('N1 and N7: external-services-api looks for a token it did not find in a new read of the store, not one held a minute', async() => {
   const TOKEN = 'ghp_fresh_install_DO_NOT_PRINT_0001';
   const store = { metadata: { name: 'dev-secrets-alice' }, data: { GH_TOKEN: Buffer.from(TOKEN).toString('base64') } };
   const lists = [];
+  // Since multi-user phase 2 the person's store is read by name (ext-api/person-store.mjs), `fresh` passed through.
   const svc = githubService({
-    fetch:   async() => assert.fail('nothing is fetched'),
-    secrets: async(fresh = false) => {
+    fetch: async() => assert.fail('nothing is fetched'),
+    store: async(owner, fresh = false) => {
       lists.push(fresh);
 
-      return { items: lists.length === 1 ? [] : [store] };
+      return lists.length === 1 || owner !== 'alice' ? null : store;
     },
-    asking: () => ({}),
+    asking: () => ({ owner: 'alice' }),
     fs,
     path,
     dir:    fs.mkdtempSync(path.join(os.tmpdir(), 'n1-')),
   });
 
-  svc.heard({ secretOwner: 'alice' });
-  assert.equal(await svc.token(''), TOKEN, 'saved a moment ago, after the held LIST was made');
+  assert.equal(await svc.token(), TOKEN, 'saved a moment ago, after the held LIST was made');
   assert.deepEqual(lists, [false, true]);
-  assert.equal(await svc.token(''), TOKEN);
+  assert.equal(await svc.token(), TOKEN);
   assert.equal(lists.length, 2, 'a token found is held as before');
-  const server = read('ext-api/server.mjs');
+  assert.match(read('ext-api/server.mjs'), /store: +\(asked, fresh\) => people\.storeOf\(asked, fresh\),/, 'passed through to the person\'s store');
 
-  assert.match(server, /const SECRETS_MISS_MS = 2_000;/);
-  assert.match(server, /function secretStores\(fresh = false\) \{\n\s+if \(secretsHeld\.value && Date\.now\(\) - secretsHeld\.at < \(fresh \? SECRETS_MISS_MS : SECRETS_HOLD_MS\)\)/);
+  // Since R2 (P2.15) there is no LIST: the person's store is read by name, held a minute, and a miss reads one held
+  // more than two seconds again.
+  const api = apiserver();
+  const clock = { now: 1_000_000 };
+  const at = '/api/v1/namespaces/dev-u-u-early1/secrets/secrets';
+  const saved = (data) => api.seed(at, { metadata: { name: 'secrets', namespace: 'dev-u-u-early1' }, data });
+  const people = extPersonStoresFor({
+    k8s: (p, init) => api.k8s(p, init), personOf: async(owner) => (owner === 'local---u-early1' ? 'u-early1' : ''), hash: sha, dir: '/github-store/items', now: () => clock.now,
+  });
+
+  seedRecord(api, { userId: 'u-early1', moved: ['secrets'] });
+  saved({});
+  assert.equal((await people.storeOf('local---u-early1')).data.GH_TOKEN, undefined);
+  saved({ GH_TOKEN: b64(TOKEN) });
+  clock.now += 1_000;
+  assert.equal((await people.storeOf('local---u-early1', true)).data.GH_TOKEN, undefined, 'a store read a second ago is new enough');
+  clock.now += 1_500;
+  assert.equal((await people.storeOf('local---u-early1')).data.GH_TOKEN, undefined, 'held for a call that found what it wanted');
+  assert.equal((await people.storeOf('local---u-early1', true)).data.GH_TOKEN, b64(TOKEN), 'read again for one that did not');
 });
 
 // ── N2: the bell right after setup ─────────────────────────────────────────────────────────────
@@ -211,7 +232,8 @@ test('N4: an open sheet tells a sign-in that went away from one it could not loo
 test('N4: the button\'s menu always has Get a new link; Not now keeps the page; Get a new link starts over', () => {
   const sheet = read('components/AgentSignin.vue');
 
-  assert.match(sheet, /return this\.step === 'url' \? \[\{ id: 'over', label: this\.copy\.newLink \}\] : \[\];/);
+  // While the agent itself is not up (multi-user phase 3), the face is its Try again and there is no link to replace.
+  assert.match(sheet, /return this\.step === 'url' && !this\.agentLine \? \[\{ id: 'over', label: this\.copy\.newLink \}\] : \[\];/);
   assert.match(sheet, /:face-disabled="disabled && step !== 'checking'"/, 'only the face waits for a code; the caret stays live');
   assert.doesNotMatch(sheet, /:disabled="disabled && step !== 'checking'"/);
   assert.match(sheet, /return this\.step === 'url' \? signinLinkAge\(this\.ask\.at, this\.now\) : '';/);
@@ -272,7 +294,7 @@ test('N7: the loading line says what it waits on, how long it has taken and, onc
 
   assert.match(line, /aria-hidden="true"\n\s+data-testid="next-up-syncing"\n\s+>\n\s+\{\{ line \}\}/);
   assert.match(line, /role="status"\n\s+sr-only\n\s+>\n\s+\{\{ words \}\}/, 'a screen reader hears the line once, without the seconds');
-  assert.match(line, /this\.tick = setInterval\(\(\) => \{\n\s+this\.now = Date\.now\(\);\n\s+\}, 1000\);/);
+  assert.match(line, /this\.stopClock = subscribeNow\(1000, \(t\) => \{\n\s+this\.now = t;\n\s+\}\);/);
 });
 
 // ── N8: Claude Code's sign-in in Settings ──────────────────────────────────────────────────────
@@ -281,8 +303,9 @@ test('N8: the Agent CLI card says whether Claude Code is signed in, with Sign in
   const out = agentSigninRow({ cli: { claude: { state: 'signed-out' } } });
 
   assert.deepEqual([out.state, out.statusText, out.tone, out.face.label], ['signed-out', 'Not signed in', 'attention', 'Sign in']);
-  assert.match(out.note, /^No conversation, fix or review can start until Claude Code is signed in\.$/);
-  assert.equal(agentSigninRow({ cli: { claude: { state: 'signed-out' } } }, { cli: 'agy' }).note, 'Conversations held with Claude Code cannot start until it is signed in.', 'Antigravity\'s still start');
+  // Since multi-user phase 3 the person's own (design review of phase 3, 6.2).
+  assert.match(out.note, /^None of your conversations, fixes or reviews can start until you sign in to Claude Code\.$/);
+  assert.equal(agentSigninRow({ cli: { claude: { state: 'signed-out' } } }, { cli: 'agy' }).note, 'Your Claude Code conversations can\'t start until you sign in to it.', 'Antigravity\'s still start');
   const inside = agentSigninRow({ cli: { claude: { state: 'signed-in', account: 'someone@example.com', plan: 'Max' } } });
 
   assert.deepEqual([inside.statusText, inside.tone, inside.face.label], ['Signed in', 'done', 'Open the agent']);
@@ -314,11 +337,13 @@ test('N11: without user:email the sheet says what is really lost, since the comm
 // ── N13: the empty Workspaces page ──────────────────────────────────────────────────────────────
 
 test('N13: the Workspaces page with none says what a workspace is and how one is made, with My Work linked', () => {
-  const sidebar = read('components/DevSidebar.vue');
+  // The page of its own since 2026-12-05 (WorkspacesPage.vue), not the nav's list drawn wide.
+  const page = read('pages/WorkspacesPage.vue');
 
-  assert.match(sidebar, /return this\.mode === 'page' && !this\.search\.trim\(\) \? FIRST_RUN_EMPTY\.workspaces : '';/);
-  assert.match(sidebar, /#empty\n\s+>\n\s+\{\{ pageEmpty \}\} Start one from <UiLink\n\s+:to="myWorkLink"/);
-  assert.match(sidebar, /return \{ name: MY_WORK_ROUTE, params: \{ product: DEV_PRODUCT, cluster: BLANK_CLUSTER \} \};/);
+  assert.match(page, /emptySentence\(\) \{\n\s+return FIRST_RUN_EMPTY\.workspaces;/);
+  assert.match(page, /:title="scope === 'all' \? 'Nobody has a workspace yet' : 'No workspaces yet'"\n\s+:description="scope === 'all' \? '' : emptySentence"/);
+  assert.match(page, /Start one from <UiLink\n\s+:to="myWorkLink"\n\s+data-testid="dev-workspaces-empty-my-work"/);
+  assert.match(page, /return \{ name: MY_WORK_ROUTE, params: \{ product: DEV_PRODUCT, cluster: BLANK_CLUSTER \} \};/);
   assert.match(read('components/DevList.vue'), /<slot name="empty">\n\s+\{\{ empty \}\}\n\s+<\/slot>/, 'the column keeps "None yet"');
   assert.match(FIRST_RUN_EMPTY.workspaces, /Workbench makes one when you start a fix or a review\./);
 });

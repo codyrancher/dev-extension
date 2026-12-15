@@ -134,54 +134,43 @@ export default {
             {{ state.detail }}
           </UiText>
         </Row>
-        <UiLink
-          v-if="state.url && state.state === 'serving'"
-          :href="state.url"
-          external
-        >
-          <UiText
-            size="lg"
-            weight="semibold"
-            tone="accent"
-          >
-            {{ state.url }}
-          </UiText>
-        </UiLink>
+        <!--
+          Who the link opens for, in the Share tab's words: a public name opens for anyone, and a link through this
+          Rancher asks for a login here. It replaced a paragraph that said every link was on this Rancher, which is
+          false for a preview served on a public name (phase1-design.md, section 1).
+        -->
         <Row
-          v-if="state.direct && state.state === 'serving'"
-          gap="1"
+          v-if="state.url && state.state === 'serving'"
+          gap="2"
           align="center"
           wrap
         >
+          <UiLink
+            :href="state.url"
+            external
+            url
+          >
+            <UiText
+              size="lg"
+              weight="semibold"
+              tone="accent"
+            >
+              {{ state.url }}
+            </UiText>
+          </UiLink>
           <UiText
             size="sm"
             tone="muted"
+            data-testid="preview-link-reach"
           >
-            Direct, no login:
+            {{ state.host ? 'public' : 'needs a login here' }}
           </UiText>
-          <UiLink
-            :href="state.direct"
-            external
-          >
-            <UiText
-              size="sm"
-              tone="accent"
-            >
-              {{ state.direct }}
-            </UiText>
-          </UiLink>
         </Row>
         <UiFacts :rows="factRows">
           <template #value:builtAt="{ row }">
             <UiCode>{{ row.v }}</UiCode>
           </template>
         </UiFacts>
-        <UiText
-          as="p"
-          tone="muted"
-        >
-          {{ kind === 'storybook' ? 'Share either link. The first asks for a login on this Rancher; the direct one asks for nothing.' : 'Share the link. It is on this Rancher, so a reviewer signs in the way they always do - GitHub included - and nothing else is theirs to set up.' }}
-        </UiText>
         <Row
           gap="3"
           wrap

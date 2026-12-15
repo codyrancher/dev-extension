@@ -625,16 +625,34 @@ export function releasesPanel(c, facts, today) {
 // ── what could not be read ─────────────────────────────────────────────────────────────────────
 
 /**
+ * What a banner for a missing token offers (design S5): the connection the page asks for (`service`), the face of its
+ * one-option split button, and the line its sheet opens with.
+ */
+export const RELEASES_CONNECT = {
+  confluence: { service: 'confluence', face: 'Connect Confluence', why: 'The Releases page reads the release dates from the planning page.' },
+  github:     { service: 'github', face: 'Connect GitHub', why: 'The Releases page reads the tags and checks from GitHub with your GitHub token.' },
+};
+
+const RELEASES_NO_GITHUB_TOKEN = /no github token/i;
+
+/**
  * The banners above the page: each source that could not be read, said once, with what it costs the page. A missing
- * Confluence token offers to connect it (`connect`). `checked` is the releases the page shows, for which Docker Hub
- * lines matter.
+ * Confluence or GitHub token offers to connect it (`connect`, with RELEASES_CONNECT's `service`, `face` and `why`): since
+ * multi-user phase 2 GitHub is read with the reader's own token, so a reader without one is told so, once, and not
+ * again by the checks or images it costs. `checked` is the releases the page shows, for which Docker Hub lines matter.
  */
 export function releasesProblems(answer, checked = []) {
   const out = [];
   const confluence = answer?.confluence?.error;
+  const githubErrors = answer?.github?.errors || [];
+  const noGithubToken = githubErrors.some((e) => RELEASES_NO_GITHUB_TOKEN.test(releasesSaid(e)));
+  // With no GitHub token said once, a check or an image that failed for the same reason is not said again.
+  const besidesToken = (list) => (noGithubToken ? (list || []).filter((e) => !RELEASES_NO_GITHUB_TOKEN.test(releasesSaid(e))) : (list || []));
 
   if (confluence && /No Confluence token/i.test(confluence)) {
-    out.push({ key: 'confluence', text: 'No Confluence token is set, so the planning page could not be read. The dates shown are from earlier reads.', connect: true });
+    out.push({
+      key: 'confluence', text: 'No Confluence token is set, so the planning page could not be read. The dates shown are from earlier reads.', connect: true, ...RELEASES_CONNECT.confluence,
+    });
   } else if (confluence) {
     out.push({ key: 'confluence', text: `The planning page could not be read (${ releasesSaid(confluence) }). The dates shown are from earlier reads.` });
   }
@@ -647,10 +665,15 @@ export function releasesProblems(answer, checked = []) {
   if (answer?.seed?.error) {
     out.push({ key: 'seed', text: `The release console's record could not be read (${ releasesSaid(answer.seed.error) }), so the releases only it knows are missing.` });
   }
-  for (const e of (answer?.github?.errors || []).slice(0, 1)) {
+  if (noGithubToken) {
+    out.push({
+      key: 'github', text: 'No GitHub token is set, so tags, checks and images say Unknown.', connect: true, ...RELEASES_CONNECT.github,
+    });
+  }
+  for (const e of (noGithubToken ? [] : githubErrors).slice(0, 1)) {
     out.push({ key: 'github', text: `GitHub did not answer every question (${ releasesSaid(e) }). What depends on it says Unknown.` });
   }
-  for (const e of (answer?.testErrors || []).slice(0, 1)) {
+  for (const e of besidesToken(answer?.testErrors).slice(0, 1)) {
     out.push({ key: 'tests', text: `Some pull requests' checks could not be read (${ releasesSaid(e) }). Each shows its last finished run read before, or Unknown when there is none.` });
   }
   // A Docker Hub lookup that failed is a null in its line's place (a 404 is an answer: no such image). It is said only
@@ -658,11 +681,30 @@ export function releasesProblems(answer, checked = []) {
   const hubLines = new Set(checked.flatMap((c) => c.versions || []).filter((v) => v.hub?.state !== 'skipped').map((v) => v.line));
   const hubLost = Object.entries(answer?.images?.hub || {}).filter(([m, h]) => h === null && hubLines.has(m)).map(([m]) => `Docker Hub did not answer for v${ m }-head`);
 
-  for (const e of [...(answer?.images?.errors || []), ...hubLost].slice(0, 1)) {
+  for (const e of [...besidesToken(answer?.images?.errors), ...hubLost].slice(0, 1)) {
     out.push({ key: 'images', text: `Some images could not be checked (${ releasesSaid(e) }). They say Unknown.` });
   }
 
   return out;
+}
+
+/** The states `?releases-preview=<id>` draws, for captures: a reader with no GitHub token, and with neither token. */
+export const RELEASES_PREVIEWS = ['no-github-token', 'no-tokens'];
+
+/**
+ * The answer as a preview has it: the read's own, with the missing tokens' errors added, so only the banners change.
+ * Never written anywhere; any other `search` answers `answer` as it is.
+ */
+export function releasesPreview(answer, search = '') {
+  const id = new URLSearchParams(String(search || '')).get('releases-preview') || '';
+
+  if (!answer || typeof answer !== 'object' || !RELEASES_PREVIEWS.includes(id)) {
+    return answer;
+  }
+  const github = { ...(answer.github || {}), errors: ['No GitHub token is set for you.', ...(answer.github?.errors || [])] };
+  const confluence = id === 'no-tokens' ? { ...(answer.confluence || {}), error: 'No Confluence token. Connect Confluence when Workbench asks for it.' } : answer.confluence;
+
+  return { ...answer, github, confluence };
 }
 
 /** The milestone names, for the legend's last line: `FC feature complete · BC bug complete · …`. */

@@ -205,6 +205,18 @@ export function releaseInstallLoadDue(release, ours) {
 }
 
 /**
+ * Whether the page saying a rollback loaded was open before the rollback was installed (`pageLoadedAt`, epoch ms): the
+ * tab that upgrades back already runs the pinned release, so its installers ran before the pin, and run again before it
+ * says so. A page loaded after the install has just run them. A release is not judged: a tab running it before its
+ * record says installed is one Rancher's Extensions page loaded, which wrote the record after its installers ran.
+ */
+export function releaseInstallRerunDue(record, pageLoadedAt) {
+  const installedAt = Date.parse(String(record?.at || ''));
+
+  return record?.purpose === 'rollback' && Number.isFinite(installedAt) && Number(pageLoadedAt) > 0 && Number(pageLoadedAt) < installedAt;
+}
+
+/**
  * What every admin tab is told about the release, once each (`key`), from /live's `release`, or null: "0.3.816
  * installed: reload", the rollback starting and done. A tab already running the release it names is told nothing.
  */

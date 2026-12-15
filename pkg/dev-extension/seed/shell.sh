@@ -106,6 +106,53 @@ for f in /seed/skills"$SKILL_SEP"*; do
   cp "$f" "$dest"
 done
 
+# The skills of the person this agent pod is (multi-user phase 2, P2.7): the shipped ones with the cluster's
+# overrides and that person's own, as dev-api answers the agent pod for them (GET /agent-seed/skills, a map of
+# `skills/...` paths to their text). Written over the shipped copies above, so the drawer's conversations use the
+# skills the pod's person chose rather than whoever set them up first.
+#
+# Only in the agent pod, which alone has rancher-credential.sh (the credential step below keys on it too): a
+# workspace's pane is somebody else's, and dev-api answers a workspace 403 here anyway. The paths this wrote are
+# kept in .person-skills, so a skill the person dropped, or the last person's own after Finish names someone else,
+# is taken away again; a shipped one is not. Bounded and swallowed: dev-api rolling or down leaves the skills as
+# they were, and a pane starts at most five seconds later. dev-api is addressed by its Service, as chat-hook.mjs
+# says why, unless CLAUDE_HARNESS_API names another.
+if [ -f /seed/rancher-credential.sh ]; then
+  env "HOME=$HOME_DIR" node --input-type=module -e '
+    import fs from "node:fs";
+    import path from "node:path";
+
+    const [url, dir, seed, sep] = process.argv.slice(1);
+    const answer = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    const files = answer.ok ? await answer.json() : null;
+
+    if (!files || typeof files !== "object" || Array.isArray(files)) {
+      process.exit(0);
+    }
+    const ours = (rel) => /^skills(\/[\w.-]+)+$/.test(rel) && !rel.split("/").some((part) => part === "." || part === "..");
+    const now = Object.keys(files).filter((rel) => ours(rel) && typeof files[rel] === "string");
+    const shipped = new Set(fs.readdirSync(seed).filter((name) => name.startsWith(`skills${ sep }`)).map((name) => name.split(sep).join("/")));
+    const kept = path.join(dir, ".person-skills");
+    let before = [];
+
+    fs.mkdirSync(dir, { recursive: true });
+
+    try {
+      before = fs.readFileSync(kept, "utf8").split("\n").filter(ours);
+    } catch {}
+    for (const rel of now) {
+      const dest = path.join(dir, rel);
+
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, files[rel]);
+    }
+    for (const rel of before.filter((rel) => !now.includes(rel) && !shipped.has(rel))) {
+      fs.rmSync(path.join(dir, rel), { force: true });
+    }
+    fs.writeFileSync(kept, `${ now.join("\n") }\n`);
+  ' "${CLAUDE_HARNESS_API:-http://dev-api.dev-system.svc.cluster.local:8080}/agent-seed/skills" "$HOME_DIR/.claude" /seed "$SKILL_SEP" >/dev/null 2>&1 || true
+fi
+
 # Everything in the pane's home has to belong to the pane's user.
 #
 # The home outlives the pod, so one file written by something running as root - a root exec
@@ -128,7 +175,14 @@ if [ "$(id -u)" = 0 ]; then
   done
 fi
 
-HOME_DIR="$HOME_DIR" TRUST_DIRS="$WORKDIR" /bin/sh /seed/terminal-tools.sh
+# A pane started detached (`start`, agents-api's POST /conversations/start) is answered within 50 s, and a first boot's
+# install over a slow link takes minutes: that start waits for it 30 s at most, then exits 75 (still installing), which
+# agents-api answers as such and the sign-in waits out showing the install's progress (lap 6's T1). A tab waits it out.
+TOOLS_WAIT=0
+if [ "${4:-}" = start ]; then
+  TOOLS_WAIT=30
+fi
+HOME_DIR="$HOME_DIR" TRUST_DIRS="$WORKDIR" TOOLS_WAIT="$TOOLS_WAIT" /bin/sh /seed/terminal-tools.sh
 
 # A session directory has to exist before tmux is told to start in it, and it has
 # to belong to the node user, since everything in the pane is that user and
@@ -161,6 +215,17 @@ fi
 # hours after it had been given a credential that opens it. So there it is refreshed every time
 # a pane starts, because what it holds is the product's account of the pod rather than any one
 # conversation's notes.
+#
+# A private workspace's tree (`<root>/<name>/work`, multi-user P3.10) is the person's own, as a checkout is, so the
+# guide goes beside it, in the workspace's folder, where claude reads it from the tree all the same; and is refreshed
+# as the shared directory's is, since nobody writes that folder's copy but this.
+GUIDE_DIR=$WORKDIR
+PRIVATE_NAME=${WORKDIR#"$(dirname "$HOME_DIR")"/}
+PRIVATE_NAME=${PRIVATE_NAME%/work}
+case "$PRIVATE_NAME" in
+  ''|*[!a-z0-9-]*|-*|*-) ;;
+  *) if [ "$WORKDIR" = "$(dirname "$HOME_DIR")/$PRIVATE_NAME/work" ]; then GUIDE_DIR=$(dirname "$WORKDIR"); fi ;;
+esac
 if [ -f /seed/session-claude.md ]; then
   REFRESH_CLAUDE_MD=no
 
@@ -169,7 +234,7 @@ if [ -f /seed/session-claude.md ]; then
     # and a copy of this pod's would both mislead the conversation and show up as a change to
     # the checkout.
     REFRESH_CLAUDE_MD=no
-  elif [ ! -f "$WORKDIR/CLAUDE.md" ]; then
+  elif [ "$GUIDE_DIR" != "$WORKDIR" ] || [ ! -f "$WORKDIR/CLAUDE.md" ]; then
     REFRESH_CLAUDE_MD=yes
   else
     case "$WORKDIR" in
@@ -192,15 +257,15 @@ fi
 # panel (their git identity, GitHub login and attribution preference, and the cluster's settings), read with the
 # credential just written: session-render.mjs. Without node, the template's markers are taken out and nothing else.
 if [ "${REFRESH_CLAUDE_MD:-no}" = yes ]; then
-  if env "HOME=$HOME_DIR" node /seed/session-render.mjs /seed/session-claude.md > "$WORKDIR/CLAUDE.md.new" 2>/dev/null && [ -s "$WORKDIR/CLAUDE.md.new" ]; then
-    mv "$WORKDIR/CLAUDE.md.new" "$WORKDIR/CLAUDE.md"
+  if env "HOME=$HOME_DIR" node /seed/session-render.mjs /seed/session-claude.md > "$GUIDE_DIR/CLAUDE.md.new" 2>/dev/null && [ -s "$GUIDE_DIR/CLAUDE.md.new" ]; then
+    mv "$GUIDE_DIR/CLAUDE.md.new" "$GUIDE_DIR/CLAUDE.md"
   else
-    rm -f "$WORKDIR/CLAUDE.md.new"
-    sed -e 's/{{[^}]*}}//g' /seed/session-claude.md > "$WORKDIR/CLAUDE.md"
+    rm -f "$GUIDE_DIR/CLAUDE.md.new"
+    sed -e 's/{{[^}]*}}//g' /seed/session-claude.md > "$GUIDE_DIR/CLAUDE.md"
   fi
 
   if [ "$(id -u)" = 0 ]; then
-    chown node:node "$WORKDIR/CLAUDE.md"
+    chown node:node "$GUIDE_DIR/CLAUDE.md"
   fi
 fi
 
@@ -321,10 +386,20 @@ if [ "$(id -u)" = 0 ]; then
   chown node:node "$(dirname "$MC_RESTART_FLAG")" 2>/dev/null || true
 fi
 
+if [ -f /seed/hooks-cli.mjs ]; then
+  mkdir -p "$HOME_DIR/.local/bin" 2>/dev/null || true
+  printf '#!/bin/sh\nexec node /seed/hooks-cli.mjs "$@"\n' > "$HOME_DIR/.local/bin/hooks" 2>/dev/null || true
+  chmod 755 "$HOME_DIR/.local/bin/hooks" 2>/dev/null || true
+  if [ "$(id -u)" = 0 ]; then
+    chown node:node "$HOME_DIR/.local/bin" "$HOME_DIR/.local/bin/hooks" 2>/dev/null || true
+  fi
+fi
+
 PANE_PATH="$HOME_DIR/.local/bin:$PATH"
-# MC_SESSION names the pane to claude's hooks (chat-hook.mjs), which otherwise know only the
-# transcript's uuid; the chat view finds a pane's state file by this name.
-PANE_ENV="env HOME=$HOME_DIR PATH=$PANE_PATH TERM=xterm-256color MC_RESTART_FLAG=$MC_RESTART_FLAG MC_SESSION=$SESSION"
+
+# No pane reaches the pod's own account by falling back to the apiserver's address (multi-user
+# phase 3, I8 / R2 P3.13); a command that means the pod names /seed/pod-kubeconfig.
+PANE_ENV="env -u KUBERNETES_SERVICE_HOST -u KUBERNETES_SERVICE_PORT HOME=$HOME_DIR PATH=$PANE_PATH TERM=xterm-256color MC_RESTART_FLAG=$MC_RESTART_FLAG MC_SESSION=$SESSION"
 
 if [ -n "$SHELL_PREFIX" ]; then
   PANE_ENV="$PANE_ENV CLAUDE_CODE_SHELL_PREFIX=$SHELL_PREFIX"
@@ -405,6 +480,16 @@ if [ "$MODE" != shell ]; then
   fi
 fi
 
+# A tmux server already running still has the address for any window opened later; one the exec
+# below starts has none. Asked as the pane user, whose server it is.
+for name in KUBERNETES_SERVICE_HOST KUBERNETES_SERVICE_PORT; do
+  if [ "$(id -u)" = 0 ]; then
+    setpriv --reuid=1000 --regid=1000 --init-groups env "HOME=$HOME_DIR" tmux set-environment -g -u "$name" 2>/dev/null || true
+  else
+    tmux set-environment -g -u "$name" 2>/dev/null || true
+  fi
+done
+
 if [ "$MODE" = start ]; then
   # -d, not -A: there is no terminal on this call to attach to. Idempotent all
   # the same, because a session that already exists makes this a no-op.
@@ -434,11 +519,21 @@ fi
 # The pane's PATH has the home's own bin on the front of it, because that is where the claude
 # CLI now installs itself: natively, into whichever directory outlives this pod, so that it can
 # take an update and so that a restart does not reinstall it. See terminal-tools.sh.
-PANE_PATH="$HOME_DIR/.local/bin:$PATH"
-
-if [ "$(id -u)" = 0 ]; then
-  exec setpriv --reuid=1000 --regid=1000 --init-groups \
-    env "HOME=$HOME_DIR" "PATH=$PANE_PATH" TERM=xterm-256color "$@"
+if [ -f /seed/hooks-cli.mjs ]; then
+  mkdir -p "$HOME_DIR/.local/bin" 2>/dev/null || true
+  printf '#!/bin/sh\nexec node /seed/hooks-cli.mjs "$@"\n' > "$HOME_DIR/.local/bin/hooks" 2>/dev/null || true
+  chmod 755 "$HOME_DIR/.local/bin/hooks" 2>/dev/null || true
+  if [ "$(id -u)" = 0 ]; then
+    chown node:node "$HOME_DIR/.local/bin" "$HOME_DIR/.local/bin/hooks" 2>/dev/null || true
+  fi
 fi
 
-exec env "HOME=$HOME_DIR" "PATH=$PANE_PATH" TERM=xterm-256color "$@"
+PANE_PATH="$HOME_DIR/.local/bin:$PATH"
+
+# Without the address (I8): a tmux server this starts hands its environment to every pane.
+if [ "$(id -u)" = 0 ]; then
+  exec setpriv --reuid=1000 --regid=1000 --init-groups \
+    env -u KUBERNETES_SERVICE_HOST -u KUBERNETES_SERVICE_PORT "HOME=$HOME_DIR" "PATH=$PANE_PATH" TERM=xterm-256color "$@"
+fi
+
+exec env -u KUBERNETES_SERVICE_HOST -u KUBERNETES_SERVICE_PORT "HOME=$HOME_DIR" "PATH=$PANE_PATH" TERM=xterm-256color "$@"

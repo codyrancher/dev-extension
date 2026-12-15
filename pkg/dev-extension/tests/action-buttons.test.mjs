@@ -44,12 +44,15 @@ test('every place with automated actions draws its button from the table, with E
   assert.ok(!read('components/WorkspaceRail.vue').includes('PromptEditor'));
 });
 
-test('a Discuss button stays a plain button', () => {
-  assert.match(read('components/pr/ThreadCard.vue'), /<UiButton\n\s+size="small"\n\s+variant="secondary"\n\s+data-testid="dev-thread-discuss"/);
-  assert.match(read('components/JiraTriage.vue'), /<UiButton\n\s+v-if="workspace"\n\s+size="small"\n\s+variant="secondary"\n\s+data-testid="jira-conclusion-discuss"/);
-  assert.match(read('components/review/FindingsSection.vue'), /data-testid="finding-discuss"\n\s+@click="toggleDiscuss\(c\)"/);
+test('a Discuss button stays a plain button: DiscussButton, one UiButton that says what its discussion is doing', () => {
+  const button = read('components/DiscussButton.vue');
+
+  assert.match(button, /<UiButton\n\s+:size="size"\n\s+variant="secondary"/);
+  assert.match(read('components/pr/ThreadCard.vue'), /<DiscussButton\n\s+:session="sessions\[threadKey\] \|\| ''"\n\s+:open="!!discussing\[threadKey\] && !!discussShown\[threadKey\]"\n\s+data-testid="dev-thread-discuss"\n\s+@click="pressDiscuss\(threadKey\)"/);
+  assert.match(read('components/JiraTriage.vue'), /<DiscussButton\n\s+v-if="workspace"\n\s+:session="session"\n\s+:open="talking"\n\s+data-testid="jira-conclusion-discuss"/);
+  assert.match(read('components/review/FindingsSection.vue'), /data-testid="finding-discuss"\n\s+@click="pressDiscuss\(c\)"/);
   assert.match(read('components/WorkspacePr.vue'), /@click="discussComposer"\n\s+>\n\s+Discuss with AI\n\s+<\/UiButton>/);
-  for (const file of ['components/pr/ThreadCard.vue', 'components/JiraTriage.vue', 'components/review/FindingsSection.vue']) {
+  for (const file of ['components/pr/ThreadCard.vue', 'components/JiraTriage.vue', 'components/review/FindingsSection.vue', 'components/DiscussButton.vue']) {
     assert.doesNotMatch(read(file), /ActionButton/, file);
   }
 });
@@ -73,9 +76,9 @@ test('a press runs what it ran before; the person\'s words reach every place tha
   assert.match(rail, /prompts\(\) \{\n\s+return legacyPromptsOf\(actionsDoc\(\)\);/);
   assert.match(rail, /if \(item\.own\) \{\n\s+return this\.pickSplit\(this\.actionLayout\.lead, item\.host\);/);
   assert.match(rail, /await this\.say\('', sent\.text, true, '', sent\.title\);/);
-  // dev-api's own sends read the same document.
+  // dev-api's own sends read the same document: since multi-user P2.11 that of the person the action is for.
   const server = read('dev-api/server.mjs');
 
-  assert.match(server, /const edited = await actionsEditedBody\('address-feedback'\) \|\| \(await promptOverrides\(\)\.catch\(\(\) => \(\{\}\)\)\)\?\.answerFeedback \|\| ANSWER_FEEDBACK_TEMPLATE;/);
+  assert.match(server, /const edited = await actionsEditedBody\('address-feedback', person\) \|\| \(await defaultsOf\('prompts', person\)\)\?\.answerFeedback \|\| ANSWER_FEEDBACK_TEMPLATE;/);
   assert.match(server, /\['PUT', \/\^\\\/actions\$\/,/);
 });

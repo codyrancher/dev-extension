@@ -25,15 +25,13 @@
 // bounded rather than a new exposure. And a conversation outlives the panel, so a detached
 // agent loses its credential when the token expires - which is the intended end of it, not a
 // bug to work around.
-import { AGENT_NS, AGENT_BASE, AGENT_OBJECT } from './pod';
-import { devFetch } from './api';
-import { notePageWrite } from './page-calls';
-import { uiAggKubePath, uiAggKubeWriteOr } from './ui-aggregator-write.mjs';
-import { UI_AGG_AGENT_CREDENTIALS } from './ui-aggregator-api/names.mjs';
+import { AGENT_BASE } from './pod';
+import { DEV_API, devFetch, meNow, readMe } from './api';
+import { meRecordAgentOwn } from './me-record.mjs';
 import { readKept, writeKept } from './page-memory.mjs';
 import { pageVisit } from './visit-gate.mjs'; // ── workspace design ── no mint from an automated load
 
-/** The Secret the pod reads, in `dev-agents` beside it. One object, replaced, rather than one per person or per pane. */
+/** The Secret name each person's agent pod reads in its own namespace. */
 export const AGENT_CREDENTIAL_SECRET = 'agent-credential';
 
 /**
@@ -84,8 +82,12 @@ function lastMint(): { at: number; userId: string } | null {
   }
 }
 
-function secretPath(): string {
-  return `${ AGENT_BASE }/v1/secret/${ AGENT_NS }/${ AGENT_CREDENTIAL_SECRET }`;
+/** Where GET /me/agent places this person's credential Secret, as a Steve path, or null when unread. */
+async function credentialPlacePath(): Promise<string | null> {
+  const agent = await devFetch(`${ DEV_API }/me/agent`, { timeoutMs: 8_000 }).catch(() => null);
+  const at = agent?.places?.credential;
+
+  return at?.namespace && at?.name ? `${ AGENT_BASE }/v1/secret/${ at.namespace }/${ at.name }` : null;
 }
 
 /**
@@ -148,75 +150,16 @@ async function revokeOthers(minted: MintedToken): Promise<string[]> {
   return stale.map((token: any) => String(token.id));
 }
 
-function secretBody(minted: MintedToken): Record<string, unknown> {
-  return {
-    apiVersion: 'v1',
-    kind:       'Secret',
-    type:       'Opaque',
-    metadata:   {
-      namespace: AGENT_NS,
-      name:      AGENT_CREDENTIAL_SECRET,
-      labels:    { app: AGENT_OBJECT },
-    },
-    data: {
-      token:   btoa(minted.token),
-      user:    btoa(minted.userId),
-      tokenId: btoa(minted.id),
-    },
-  };
-}
-
 /**
  * Put the credential where the pod will find it, replacing whatever was there.
  *
- * Since C4b through ui-aggregator-api, as the person: `agentcredentials/agent-credential`, which the
- * aggregator writes whole into the one Secret the pod reads (made when it is not there), from the three
- * values and nothing else. Through Steve as before (writeSecretViaSteve) only while the aggregator is
- * not there to ask; a 403 is shown.
+ * Since multi-user phase 3 (P3.5, S23) dev-api's PUT /me/agent-credential is the sole writer: it writes
+ * the place GET /me/agent names for the proven caller only, refuses a `user` that is not theirs, and
+ * answers no token.
  */
 async function writeSecret(minted: MintedToken): Promise<void> {
-  await uiAggKubeWriteOr({
-    action:        `update ${ UI_AGG_AGENT_CREDENTIALS }`,
-    name:          AGENT_CREDENTIAL_SECRET,
-    viaAggregator: () => devFetch(`${ AGENT_BASE }${ uiAggKubePath(UI_AGG_AGENT_CREDENTIALS, { namespace: AGENT_NS, name: AGENT_CREDENTIAL_SECRET }) }`, {
-      method: 'PUT', body: JSON.stringify({ spec: { token: minted.token, user: minted.userId, tokenId: minted.id } }),
-    }),
-    viaSteve: () => writeSecretViaSteve(minted),
-    note:     notePageWrite,
-  });
-}
-
-/**
- * The same through Steve, as before C4b.
- *
- * Read first for the resourceVersion, because Steve refuses a replace without one. A create
- * that loses a race with another tab is retried as a replace rather than reported: both tabs
- * are the same person minting the same kind of token, and the later one winning is correct -
- * the one that lost is then swept by revokeOthers rather than stranded.
- */
-async function writeSecretViaSteve(minted: MintedToken): Promise<void> {
-  const existing = await devFetch(secretPath()).catch(() => null);
-
-  if (!existing) {
-    await devFetch(`${ AGENT_BASE }/v1/secret`, { method: 'POST', body: JSON.stringify(secretBody(minted)) })
-      .catch(async() => {
-        const now = await devFetch(secretPath());
-
-        await replaceSecret(minted, now.metadata.resourceVersion);
-      });
-
-    return;
-  }
-
-  await replaceSecret(minted, existing.metadata.resourceVersion);
-}
-
-function replaceSecret(minted: MintedToken, resourceVersion: string): Promise<unknown> {
-  const body = secretBody(minted);
-
-  return devFetch(secretPath(), {
-    method: 'PUT',
-    body:   JSON.stringify({ ...body, metadata: { ...(body.metadata as object), resourceVersion } }),
+  await devFetch(`${ DEV_API }/me/agent-credential`, {
+    method: 'PUT', body: JSON.stringify({ spec: { token: minted.token, user: minted.userId, tokenId: minted.id } }),
   });
 }
 
@@ -230,10 +173,33 @@ function replaceSecret(minted: MintedToken, resourceVersion: string): Promise<un
  * "there is a token here", which is not the question - the question is whether it still works,
  * and the cheapest honest answer to that is a fresh one.
  */
+/**
+ * Whether this person mints the agent's credential: GET /me names the agent pod as theirs, or there is no record (a
+ * dev-api older than phase 2). GET /me not answering (a 5xx, R2 before Finish) mints nothing: the agent is nobody's yet.
+ */
+export async function mintsForThisPerson(): Promise<boolean> {
+  if (!meNow.known) {
+    await readMe().catch(() => undefined);
+  }
+
+  return meRecordAgentOwn(meNow.record, meNow.known) === true;
+}
+
 /** The mint this page owes the person once they are here (see ensureAgentCredential), asked for once. */
 let mintOnVisit: (() => void) | null = null;
 
-export async function ensureAgentCredential({ force = false }: { force?: boolean } = {}): Promise<string> {
+/** Wait once before retrying a transient browser network failure (e.g. mobile wake or 5G handoff). */
+const TRANSIENT_RETRY_DELAY_MS = 800;
+
+function isTransientNetworkError(e: any): boolean {
+  return !!e && !e.status;
+}
+
+function pauseRetry(ms: number): Promise<void> {
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
+export async function ensureAgentCredential({ force = false, retryDelayMs = TRANSIENT_RETRY_DELAY_MS }: { force?: boolean; retryDelayMs?: number } = {}): Promise<string> {
   const last = lastMint();
 
   if (!force && last && Date.now() - last.at < REMINT_AFTER_MS) {
@@ -255,11 +221,40 @@ export async function ensureAgentCredential({ force = false }: { force?: boolean
 
     return last?.userId || '';
   }
+  // Only the person whose record names the agent pod gives it their identity (multi-user P2.7): anyone else would lend
+  // the agent their own token by accident. A guard, not a boundary: every person with access is an administrator.
+  if (!await mintsForThisPerson()) {
+    return '';
+  }
   // Said before the mint, so a second tab loading in the same moment sees it and leaves this one to it.
   writeKept(MINTED_KEY, JSON.stringify({ at: Date.now(), userId: last?.userId || '' }));
-  const minted = await mintToken();
+  let minted: MintedToken;
 
-  await writeSecret(minted);
+  try {
+    try {
+      minted = await mintToken();
+    } catch (e: any) {
+      if (!isTransientNetworkError(e)) {
+        throw e;
+      }
+      await pauseRetry(retryDelayMs);
+      minted = await mintToken();
+    }
+
+    try {
+      await writeSecret(minted);
+    } catch (e: any) {
+      if (!isTransientNetworkError(e)) {
+        throw e;
+      }
+      await pauseRetry(retryDelayMs);
+      await writeSecret(minted);
+    }
+  } catch (e) {
+    // Roll back the optimistic stamp so a failed mint does not suppress non-forced mints for REMINT_AFTER_MS.
+    writeKept(MINTED_KEY, last ? JSON.stringify(last) : '');
+    throw e;
+  }
 
   // After the new one is in place, so a failure here leaves the agent working with a spare
   // token rather than leaves it with none.
@@ -267,11 +262,14 @@ export async function ensureAgentCredential({ force = false }: { force?: boolean
 
   // An older tab may have written its token over ours after we wrote, and that token is one we
   // have just revoked: put ours back, so the pod is never left holding a dead one.
-  const held = await devFetch(secretPath()).catch(() => null);
-  const heldId = held?.data?.tokenId ? atob(held.data.tokenId) : '';
+  if (revoked.length) {
+    const place = await credentialPlacePath();
+    const held = place ? await devFetch(place).catch(() => null) : null;
+    const heldId = held?.data?.tokenId ? atob(held.data.tokenId) : '';
 
-  if (heldId && heldId !== minted.id && revoked.includes(heldId)) {
-    await writeSecret(minted);
+    if (heldId && heldId !== minted.id && revoked.includes(heldId)) {
+      await writeSecret(minted);
+    }
   }
   writeKept(MINTED_KEY, JSON.stringify({ at: Date.now(), userId: minted.userId }));
 
@@ -285,8 +283,8 @@ export async function ensureAgentCredential({ force = false }: { force?: boolean
  * `expiresAt` dates; null when the Secret cannot be read,
  * which for anybody but an administrator is always.
  */
-export async function readAgentCredential(): Promise<{ user: string; userName: string; expiresAt: string; missing: boolean; expired: boolean } | null> {
-  const held = await devFetch(secretPath()).catch(() => null);
+async function readAgentCredentialAt(path: string): Promise<{ user: string; userName: string; expiresAt: string; missing: boolean; expired: boolean } | null> {
+  const held = await devFetch(path).catch(() => null);
 
   if (!held) {
     return null;
@@ -314,18 +312,29 @@ export async function readAgentCredential(): Promise<{ user: string; userName: s
   };
 }
 
+export async function readAgentCredential(): Promise<{ user: string; userName: string; expiresAt: string; missing: boolean; expired: boolean } | null> {
+  const path = await credentialPlacePath();
+
+  return path ? readAgentCredentialAt(path) : null;
+}
+
 /**
  * Whether the drawer's agents have no token to act with (P3 sign-off F): its Secret is not there at all, or the
  * token in it was revoked or ran out. False when that cannot be told (the Secret could not be read for another
  * reason), since a read that failed is not evidence.
  */
 export async function agentCredentialGone(): Promise<boolean> {
-  const absent = await devFetch(secretPath()).then(() => false, (e: any) => Number(e?.status) === 404);
+  const path = await credentialPlacePath();
+
+  if (!path) {
+    return false;
+  }
+  const absent = await devFetch(path).then(() => false, (e: any) => Number(e?.status) === 404);
 
   if (absent) {
     return true;
   }
-  const held = await readAgentCredential().catch(() => null);
+  const held = await readAgentCredentialAt(path).catch(() => null);
 
   return !!held && (held.missing || held.expired);
 }

@@ -76,11 +76,14 @@ write('vue.mjs', `export { reactive } from '${ pathToFileURL(path.join(PKG, '..'
 export const createApp = () => ({ mount() {} });
 `);
 write('dashboard-app.mjs', 'export const dashboardApp = () => ({ config: { globalProperties: { $router: globalThis.tourRig.router } } });\nexport const adoptDashboardContext = () => {};\n');
-write('reviews.mjs', 'export const devApi = async() => [];\n');
+write('http.mjs', 'export const devApi = async() => [];\n');
+// Since multi-user phase 4 a person's played tours are in their preferences (tour-play.ts, P4.8): none read here.
+write('api.mjs', 'export const meNow = { record: null, known: true };\nexport const readMe = async() => null;\n');
+write('prefs.mjs', 'export const readPrefs = async() => ({});\nexport const patchPrefs = async() => ({});\n');
 write('channel.mjs', "export const CHANNEL = 'stable';\n");
 write('player.mjs', 'export default {};\n');
 write('tour-play.ts', pointed(read('tour-play.ts'), {
-  vue: './vue.mjs', './dashboard-app': './dashboard-app.mjs', './reviews': './reviews.mjs', './channel': './channel.mjs', './tour-guard': './tour-guard.ts', './components/tour/TourPlayer.vue': './player.mjs',
+  vue: './vue.mjs', './dashboard-app': './dashboard-app.mjs', './http': './http.mjs', './api': './api.mjs', './prefs': './prefs.mjs', './channel': './channel.mjs', './tour-guard': './tour-guard.ts', './components/tour/TourPlayer.vue': './player.mjs',
 }));
 globalThis.tourRig = { router };
 

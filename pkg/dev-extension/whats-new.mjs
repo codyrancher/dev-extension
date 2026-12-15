@@ -10,6 +10,8 @@
  * Pure, for tests/whats-new.test.mjs.
  */
 
+import { tourPlaysIn } from './tour-format.mjs';
+
 /** The id of a released version's tour: `release-` and the version with dashes ("0.3.87607" → `release-0-3-87607`). */
 export function releaseTourId(version) {
   const v = String(version || '').trim();
@@ -22,6 +24,15 @@ export function whatsNewTours(tours, { installed = '' } = {}) {
   const release = releaseTourId(installed);
 
   return (Array.isArray(tours) ? tours : []).filter((t) => release && t?.id === release);
+}
+
+/**
+ * Whether the Workbench menu offers What's new (lap 6 of the fresh-install test, T3): the installed version has a tour
+ * that plays in this tab (`channel`, channel.ts's). A fresh install has none, and the empty sheet it opened told a new
+ * person about a Live tab and a menu item they do not have.
+ */
+export function whatsNewShown(tours, { installed = '', channel = 'stable' } = {}) {
+  return whatsNewTours(tours, { installed }).some((t) => tourPlaysIn(t, channel));
 }
 
 /**

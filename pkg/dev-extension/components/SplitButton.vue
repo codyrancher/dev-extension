@@ -201,6 +201,17 @@ export default {
       type:    String,
       default: '',
     },
+    /** A small count after the face's label (G2); empty or 0 draws none. Include the count in `label` for assistive tech. */
+    badge: {
+      type:    [String, Number],
+      default: '',
+    },
+    /** The badge's tone: `neutral`, `accent`, `attention` (--status-input), or `danger` (--status-error). */
+    badgeTone: {
+      type:      String,
+      default:   'neutral',
+      validator: (v) => ['neutral', 'accent', 'attention', 'danger'].includes(v),
+    },
   },
 
   emits: ['pick', 'more', 'middle'],
@@ -257,6 +268,11 @@ export default {
     hasMore() {
       return this.extra.length > 0 || this.choices.length > 1;
     },
+
+    /** Whether a non-empty, non-zero count badge is drawn after the face's label (G2). */
+    hasBadge() {
+      return this.badge !== '' && this.badge !== null && this.badge !== undefined && this.badge !== 0;
+    },
   },
 
   methods: {
@@ -307,7 +323,7 @@ export default {
     <button
       type="button"
       class="split-btn__main"
-      :class="[mainClass, look, { 'split-btn__main--face-disabled': faceDisabled && !disabled }]"
+      :class="[mainClass, look, { 'split-btn__main--face-disabled': faceDisabled && !disabled, 'split-btn__done': done && !spinning }]"
       :style="!block && faceMin ? { minWidth: faceMin } : undefined"
       :disabled="disabled"
       :aria-disabled="busy || faceDisabled ? 'true' : undefined"
@@ -328,6 +344,13 @@ export default {
         <span v-if="done && !spinning && doneLabel">{{ doneLabel }}</span>
         <slot v-else>+</slot>
       </span>
+      <span
+        v-if="hasBadge && !spinning && !done"
+        class="split-btn__badge"
+        :class="`split-btn__badge--${ badgeTone }`"
+        aria-hidden="true"
+        data-testid="split-btn-badge"
+      >{{ badge }}</span>
       <i
         v-if="rightIcon && !spinning"
         :class="`icon ${ rightIcon } split-btn__right-icon`"
@@ -338,7 +361,7 @@ export default {
       v-if="moreSheet && hasMore"
       type="button"
       class="split-btn__more"
-      :class="[moreClass, look]"
+      :class="[moreClass, look, { 'split-btn__done': done && !spinning }]"
       :disabled="disabled"
       :aria-disabled="busy ? 'true' : undefined"
       :aria-label="moreLabel || `${ label || 'More' }: other options`"
@@ -361,7 +384,7 @@ export default {
         <button
           type="button"
           class="split-btn__more"
-          :class="[moreClass, look]"
+          :class="[moreClass, look, { 'split-btn__done': done && !spinning }]"
           :disabled="disabled"
           :aria-disabled="busy ? 'true' : undefined"
           :aria-label="moreLabel || `${ label || 'More' }: other options`"
@@ -462,6 +485,42 @@ export default {
 
 .split-btn__right-icon { flex: 0 0 auto; font-size: 12px; }
 
+/* Small count pill after the face's label (G2), on an opaque tint of its status token for 4.5:1 in both themes. */
+.split-btn__badge {
+  display:         inline-flex;
+  align-items:     center;
+  justify-content: center;
+  flex:            0 0 auto;
+  min-width:       18px;
+  height:          18px;
+  padding:         0 5px;
+  border-radius:   999px;
+  font-size:       var(--dev-font-xs, 11px);
+  font-weight:     600;
+  line-height:     1;
+  box-sizing:      border-box;
+
+  &--neutral {
+    background: var(--sortable-table-header-bg);
+    color:      var(--body-text);
+  }
+
+  &--accent {
+    background: color-mix(in srgb, var(--dev-accent) var(--dev-badge-fill, 10%), var(--body-bg));
+    color:      var(--dev-accent);
+  }
+
+  &--attention {
+    background: color-mix(in srgb, var(--status-input, var(--status-attention)) var(--dev-badge-fill, 10%), var(--body-bg));
+    color:      var(--status-input, var(--status-attention));
+  }
+
+  &--danger {
+    background: color-mix(in srgb, var(--status-error, var(--error)) var(--dev-badge-fill, 10%), var(--body-bg));
+    color:      var(--status-error, var(--error));
+  }
+}
+
 /* Only the face waits (`faceDisabled`): drawn as a disabled half, while the caret beside it stays live. */
 .split-btn__main.split-btn__main--face-disabled {
   opacity: .5;
@@ -501,6 +560,23 @@ export default {
 
   &:hover:not(:disabled) { background: color-mix(in srgb, var(--status-error, var(--error)) 10%, transparent); color: var(--status-error, var(--error)); }
   &:active:not(:disabled) { background: color-mix(in srgb, var(--status-error, var(--error)) 18%, transparent); }
+}
+
+/*
+ * Done ("Finished", "Undone"): the soft green on a tint of itself, as UiButton's `done` is (design/tokens.css: 4.5:1 or
+ * more in both themes), on both halves so the control still reads as one, whatever its look. After every look and the
+ * block divider, and one class above each, so none of them shows through.
+ */
+.split-btn .split-btn__done:not(.split-btn__plain) {
+  border-color: var(--status-done, var(--success));
+  background:   color-mix(in srgb, var(--status-done, var(--success)) 12%, transparent);
+  color:        var(--status-done, var(--success));
+
+  &:hover:not(:disabled),
+  &:active:not(:disabled) {
+    background: color-mix(in srgb, var(--status-done, var(--success)) 12%, transparent);
+    color:      var(--status-done, var(--success));
+  }
 }
 
 /*

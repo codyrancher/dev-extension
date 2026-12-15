@@ -26,6 +26,7 @@ import {
   WORKSPACE_PORT_ANNOTATION, WORKSPACE_SCHEME_ANNOTATION, DEV_API_IN_CLUSTER,
 } from './config/constants';
 import { WORKSPACE_VUE_CONFIG } from './workspace-config';
+import { WORKSPACE_IMAGE_RELEASED } from './workspace-image.mjs';
 // Before './api' on purpose: tests/livedev-phase0b.test.mjs runs this file's body from the line after that
 // import, with the names it uses given, so an import below it would be a statement it cannot run.
 import {
@@ -146,7 +147,305 @@ const LTE_SCRIPT = [
   ].join(' && ') }'`,
 ].join(' && ');
 
-export function lteWorkspaceApp(): Json {
+// ── The workspace as uid 1000, on its own tree (multi-user P1.9b and P1.12b) ────────────────
+//
+// Rendered once this release names a workspace image (WORKSPACE_IMAGE_RELEASED); until then the two above are. The
+// image has the toolbelt, tmux and kubectl in it, so nothing is left for root to do at boot but give the tree to uid
+// 1000, and that is an init container's: it runs before the workspace and nothing can exec into it. The workspace
+// container is uid 1000 with no capabilities, so a shell in it is not root (S20). Each pod mounts its own tree, the
+// caches at the paths they always had, and the git store's objects read-only, so it sees no other tree (S5) and no
+// ref of another workspace (S8). The node_modules templates are not mounted: dev-api links from them (P1.9a).
+
+/** The node's trees root, which every pod used to mount whole. */
+export const TREES_ROOT = '/var/lib/rancher/dev-workspaces';
+
+/** The package caches a tree's pods write, each mounted where the env and the scripts already look for it. */
+const TREE_CACHES = ['yarn', 'npm', 'cypress', 'playwright'];
+
+/** The node's git store (seed/agent/git-store.sh), at the path a tree's alternates name. */
+const TREE_STORE = '/workspaces/.store/git/dashboard.git';
+
+/** Pod Security `baseline` labels applied to every projected workspace and non-privileged tool namespace (P5.2, S15). */
+export const BASELINE_POD_SECURITY_LABELS: Record<string, string> = {
+  'pod-security.kubernetes.io/enforce':         'baseline',
+  'pod-security.kubernetes.io/enforce-version': 'latest',
+};
+
+/** Rancher project annotation on projected workspace and non-privileged tool namespaces (P5.2, F17.1). */
+export const PROJECT_ID_ANNOTATION = 'field.cattle.io/projectId';
+
+/** Tool kinds that stay outside any Rancher project and `baseline` Pod Security (S16: privileged Rancher, live build). */
+export const EXEMPT_PROJECT_TOOLS = new Set(['rancher', 'extension-live']);
+
+/** Deterministic PVC names for a workspace's static PV/PVC mounts (P5.2, S15; must match dev-api/tree-volumes.mjs). */
+export function treePvcNames(tree: string): {
+  tree: string;
+  caches: Record<string, string>;
+  storeObjects: string;
+  store: string;
+} {
+  return {
+    tree:         `ws-tree-${ tree }`,
+    caches:       Object.fromEntries(TREE_CACHES.map((c) => [c, `ws-cache-${ c }`])),
+    storeObjects: `ws-store-objects-${ tree }`,
+    store:        `ws-store-ro-${ tree }`,
+  };
+}
+
+/**
+ * The volumes a pod working on one tree has, and where its containers mount them. `tree` is the substitution that
+ * names it (`${install}` in the workspace, `${workspace}` in a tool). The store's objects are read-only and are what
+ * a tree's `.git/objects/info/alternates` names; `objects: false` leaves them out, for a pod that runs no git.
+ *
+ * Emits `persistentVolumeClaim` volumes by default (P5.2 / P5.12 R2, S15) matching the static PVCs created by
+ * `dev-api/tree-volumes.mjs` (`treeVolumesObjects`) so workspace pods pass `baseline` Pod Security with zero
+ * `hostPath` volumes while binding the exact same on-node paths through static PVs. Tool Apps (`TOOL_TREE`,
+ * `FIREFOX_TREE`) and the legacy all-in-one App pass `pvc: false` explicitly so their pinned templates stay unchanged.
+ */
+export function treeVolumes(tree: string, {
+  caches = true, objects = true, pvc = true, cacheClaim = '', storeClaim = '',
+} = {}): { volumes: Json[]; mounts: Json[] } {
+  if (pvc) {
+    const claims = treePvcNames(tree);
+    const volumes: Json[] = [{ name: 'tree', persistentVolumeClaim: { claimName: claims.tree } }];
+    const mounts: Json[] = [{ name: 'tree', mountPath: `/workspaces/${ tree }` }];
+
+    if (caches) {
+      if (cacheClaim) {
+        volumes.push({ name: 'cache', persistentVolumeClaim: { claimName: cacheClaim } });
+        for (const c of TREE_CACHES) {
+          mounts.push({ name: 'cache', mountPath: `/workspaces/.shared/${ c }`, subPath: c });
+        }
+      } else {
+        for (const c of TREE_CACHES) {
+          volumes.push({ name: `cache-${ c }`, persistentVolumeClaim: { claimName: claims.caches[c] } });
+          mounts.push({ name: `cache-${ c }`, mountPath: `/workspaces/.shared/${ c }` });
+        }
+      }
+    }
+    if (objects) {
+      if (storeClaim) {
+        volumes.push({ name: 'store-objects', persistentVolumeClaim: { claimName: storeClaim, readOnly: true } });
+        mounts.push({
+          name: 'store-objects', mountPath: `${ TREE_STORE }/objects`, subPath: 'objects', readOnly: true,
+        });
+      } else {
+        volumes.push({ name: 'store-objects', persistentVolumeClaim: { claimName: claims.storeObjects, readOnly: true } });
+        mounts.push({
+          name: 'store-objects', mountPath: `${ TREE_STORE }/objects`, readOnly: true,
+        });
+      }
+    }
+
+    return { volumes, mounts };
+  }
+
+  const host = (name: string, path: string) => ({ name, hostPath: { path: `${ TREES_ROOT }/${ path }`, type: 'DirectoryOrCreate' } });
+  const volumes = [host('tree', tree)];
+  const mounts: Json[] = [{ name: 'tree', mountPath: `/workspaces/${ tree }` }];
+
+  if (caches) {
+    for (const c of TREE_CACHES) {
+      volumes.push(host(`cache-${ c }`, `.shared/${ c }`));
+      mounts.push({ name: `cache-${ c }`, mountPath: `/workspaces/.shared/${ c }` });
+    }
+  }
+  if (objects) {
+    volumes.push(host('store-objects', `${ TREE_STORE.slice('/workspaces/'.length) }/objects`));
+    mounts.push({ name: 'store-objects', mountPath: `${ TREE_STORE }/objects`, readOnly: true });
+  }
+
+  return { volumes, mounts };
+}
+
+/**
+ * The init container's script, as root with CHOWN, DAC_OVERRIDE, SETUID and SETGID only. It gives the tree and the
+ * cache roots to uid 1000, once chowns what root execs wrote into an old tree, and makes the first checkout of a
+ * dashboard workspace out of the node's store as uid 1000. The store is mounted whole and read-only here and nowhere
+ * else, because it lists every workspace's refs (git-store.sh keeps them under refs/workspaces/), and only this
+ * container, which runs this script and nothing an exec can reach, may see them. The fetch copies the store's
+ * branches only.
+ */
+export function treeOwnerScript(dirs: string[] = []): string {
+  const own = ['.home', 'artifacts', ...dirs].map((d) => `$WS/${ d }`).join(' ');
+
+  return [
+    'set -e',
+    'WS=/workspaces/${install}',
+    // The kubelet makes a new tree as root. `dirs` are what another container of the pod mounts a subPath of, which the
+    // kubelet would otherwise make as root.
+    `mkdir -p ${ own }`,
+    `chown 1000:1000 $WS ${ own }`,
+    // Once per tree: everything an exec wrote as root while the pods were root (P1.12b). A tool can be writing to the
+    // tree meanwhile, so a file that went away is no reason to stop the pod: the marker waits for a clean pass.
+    '{ [ -f $WS/.owned-1000 ] || { find $WS -xdev ! -uid 1000 -exec chown -h 1000:1000 {} + && touch $WS/.owned-1000 && chown 1000:1000 $WS/.owned-1000; } || echo "[tree-owner] not every file could be given to uid 1000; tried again at the next start"; }',
+    // S20 (two people): keep the tree group-writable (gid 1000) with setgid on directories so owner (uid 1000) and
+    // collaborator exec pods (uid 10000+, gid 1000, umask 002) share the workspace PVC cleanly.
+    `setpriv --reuid=1000 --regid=1000 --clear-groups chmod g+rwXs $WS ${ own }`,
+    '{ [ -f $WS/.group-1000 ] || { setpriv --reuid=1000 --regid=1000 --clear-groups /bin/sh -c \'chmod -R g+rwX "$1" && find "$1" -xdev -type d -exec chmod g+s {} +\' -- $WS && touch $WS/.group-1000 && chown 1000:1000 $WS/.group-1000; } || echo "[tree-owner] not every file could be made group-writable; tried again at the next start"; }',
+    // One level, as dev-api makes them: what is in them is already uid 1000's, and on a node with no dev-api (another
+    // cluster's) the kubelet made them as root.
+    `chown 1000:1000 ${ TREE_CACHES.map((c) => `/workspaces/.shared/${ c }`).join(' ') }`,
+    // The toolbelt is the image's; `tools` reads this marker to say so.
+    '{ [ -f $WS/.toolbelt-done ] || { touch $WS/.toolbelt-done && chown 1000:1000 $WS/.toolbelt-done; }; }',
+    `STORE=${ TREE_STORE }`,
+    // git refuses a repository another user owns; this one file says every repository here is fine to read.
+    "printf '[safe]\\n\\tdirectory = *\\n' > /tmp/gitconfig",
+    'export GIT_CONFIG_GLOBAL=/tmp/gitconfig',
+    // The same rule the root boot has: the store is rancher/dashboard, so only a dashboard workspace checks out of it.
+    'case "${repo}" in */dashboard) SAME_REPO=yes ;; *) SAME_REPO=no ;; esac',
+    `{ [ -d $WS/dashboard/.git ] || [ "$SAME_REPO" = no ] || ! git --git-dir=$STORE rev-parse -q --verify HEAD >/dev/null 2>&1 || setpriv --reuid=1000 --regid=1000 --clear-groups env HOME=$WS/.home WS=$WS STORE=$STORE /bin/sh -c '${ [
+      'umask 002',
+      'mkdir -p $WS/dashboard/.git',
+      'cd $WS/dashboard',
+      'git init -q',
+      'mkdir -p .git/objects/info',
+      'echo $STORE/objects > .git/objects/info/alternates',
+      '{ git remote add origin https://github.com/${repo} 2>/dev/null || true; }',
+      'D=$(git --git-dir=$STORE symbolic-ref --short HEAD 2>/dev/null || echo master)',
+      'git fetch --no-tags -q $STORE "+refs/heads/*:refs/remotes/origin/*"',
+      'git checkout -f -B "$D" "refs/remotes/origin/$D"',
+    ].join(' && ') }' || echo "[tree-owner] the checkout from the node\'s store did not finish; the workspace fetches it from GitHub"; }`,
+    'echo "[tree-owner] $WS is uid 1000\'s"',
+  ].join(' && ');
+}
+
+const TREE_OWNER_SCRIPT = treeOwnerScript();
+
+/**
+ * The checkout when tree-owner could not make one out of the store: from GitHub, shallow, as the root boot's fallback
+ * did. A uid 1000 pod holds no credential, so a private repository cannot be fetched here: it says so and tries again,
+ * rather than ending the boot, until setup brings the checkout (P1.6b).
+ */
+export const TREE_GITHUB_CHECKOUT = 'until git -C $WS/dashboard rev-parse -q --verify HEAD >/dev/null 2>&1; do ( mkdir -p $WS/dashboard && cd $WS/dashboard && git init -q && { git remote add origin https://github.com/${repo} 2>/dev/null || true; } && D=$(git ls-remote --symref origin HEAD | sed -n "s@^ref: refs/heads/\\(.*\\)[[:space:]]HEAD@\\1@p") && [ -n "$D" ] && git fetch --depth 1 origin "$D" && git checkout -f -B "$D" FETCH_HEAD ) || { echo "[workspace] no checkout of ${repo} yet: nothing this pod can fetch without a credential, so it waits for setup and tries again in a minute" >&2; sleep 60; }; done';
+
+/**
+ * node_modules for the checkout in the current directory, as uid 1000 with $SHARED set: linked out of the owner's
+ * template of the same lockfile by dev-api, which mounts both (P1.9a), since this pod sees no template and a link
+ * cannot cross two mounts anyway; installed when dev-api answers anything but a link or a copy; and the owner's
+ * template made from that install when they have none of this lockfile yet. A failed install ends the boot, and the
+ * pod starts again to retry, as it always has.
+ */
+export const TREE_MODULES = [
+  'H=$(sha1sum yarn.lock 2>/dev/null | cut -c1-12)',
+  `( [ -z "$H" ] || [ -d node_modules ] || case "$(curl -fsS -m 900 -X POST "${ DEV_API_IN_CLUSTER }/workspaces/\${install}/node-modules?hash=$H" 2>/dev/null)" in *'"linked"'*|*'"copied"'*) touch .install-done ;; esac )`,
+  '( [ -f .install-done ] || { yarn install --mutex file:$SHARED/yarn/.mutex --network-timeout 600000 && touch .install-done; } || { echo "[workspace] yarn install failed (see above): the tree is not ready; the pod starts again to retry" >&2; exit 1; } )',
+  `( [ -z "$H" ] || [ ! -d node_modules ] || curl -fsS -m 900 -X POST "${ DEV_API_IN_CLUSTER }/workspaces/\${install}/node-modules/template?hash=$H" >/dev/null 2>&1 || true )`,
+];
+
+/**
+ * The workspace's boot as uid 1000: the uid 1000 half of LTE_SCRIPT, started with no setpriv (P1.12b). The root half
+ * is gone: apt's IPv4 pin and the toolbelt are the image's, `.shared` is dev-api's (P1.9a), the chowns are
+ * tree-owner's, and terminal-tools.sh finds tmux and kubectl already there.
+ */
+const LTE_SCRIPT_NONROOT = [
+  'set -e',
+  'umask 002',
+  'WS=/workspaces/${install}',
+  'SHARED=/workspaces/.shared',
+  'export HOME=$WS/.home',
+  'export YARN_CACHE_FOLDER=$SHARED/yarn npm_config_cache=$SHARED/npm PLAYWRIGHT_BROWSERS_PATH=$SHARED/playwright',
+  // tree-owner made the checkout out of the node's store when it could; otherwise it comes from GitHub.
+  TREE_GITHUB_CHECKOUT,
+  'cd $WS/dashboard',
+  ...TREE_MODULES,
+  'echo "[workspace] ready: the tree is at $WS, tools are started with \\`tools start <kind>\\`"',
+  'exec sleep infinity',
+].join(' && ');
+
+/** A list of plain objects (strings, numbers, booleans and objects of them) as block YAML, `indent` spaces in. */
+export function yamlItems(items: Json[], indent: number): string[] {
+  const lines: string[] = [];
+  const map = (object: Json, pad: string, lead: string) => {
+    Object.entries(object).forEach(([key, value], i) => {
+      const at = i === 0 ? lead : pad;
+
+      if (value && typeof value === 'object') {
+        lines.push(`${ at }${ key }:`);
+        map(value, `${ pad }  `, `${ pad }  `);
+      } else {
+        lines.push(`${ at }${ key }: ${ value }`);
+      }
+    });
+  };
+
+  for (const item of items) {
+    map(item, ' '.repeat(indent + 2), `${ ' '.repeat(indent) }- `);
+  }
+
+  return lines;
+}
+
+/** No capabilities, no escalation, and never root: what a container a person can exec into runs as (S20). */
+export const NONROOT_SECURITY = [
+  'securityContext:',
+  '  runAsUser: 1000',
+  '  runAsGroup: 1000',
+  '  runAsNonRoot: true',
+  '  allowPrivilegeEscalation: false',
+  '  capabilities:',
+  '    drop: [ALL]',
+  '  seccompProfile:',
+  '    type: RuntimeDefault',
+];
+
+/**
+ * tree-owner, the uid 1000 workspace's init container (TREE_OWNER_SCRIPT), `indent` spaces in. Root with four
+ * capabilities: CHOWN to give files to uid 1000, DAC_OVERRIDE to write into a tree uid 1000 already owns, SETUID and
+ * SETGID to make the checkout as uid 1000.
+ */
+export function treeOwnerContainer(tree: { mounts: Json[] }, indent: number, script = TREE_OWNER_SCRIPT): string[] {
+  return [
+    '- name: tree-owner',
+    '  image: ${image}',
+    '  command:',
+    '    - /bin/sh',
+    '    - -c',
+    `    - ${ JSON.stringify(script) }`,
+    '  securityContext:',
+    '    runAsUser: 0',
+    '    runAsNonRoot: false',
+    '    allowPrivilegeEscalation: false',
+    '    capabilities:',
+    '      drop: [ALL]',
+    '      add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID]',
+    '    seccompProfile:',
+    '      type: RuntimeDefault',
+    '  resources:',
+    '    requests:',
+    '      cpu: 50m',
+    '      memory: 64Mi',
+    '    limits:',
+    '      cpu: "1"',
+    '      memory: 1Gi',
+    '  volumeMounts:',
+    // The tree and the caches; the whole store, read-only, rather than its objects alone.
+    ...yamlItems([...tree.mounts.filter((m) => m.name !== 'store-objects'), { name: 'store', mountPath: TREE_STORE, readOnly: true }], 4),
+  ].map((line) => ' '.repeat(indent) + line);
+}
+
+/** The store's volume, which only tree-owner mounts. */
+export const TREE_STORE_VOLUME = { name: 'store', hostPath: { path: `${ TREES_ROOT }/${ TREE_STORE.slice('/workspaces/'.length) }`, type: 'DirectoryOrCreate' } };
+
+/** The store's volume in PVC mode by default (P5.12 R2, S15); `pvc: false` only for legacy callers. */
+export function treeStoreVolume(tree: string, { pvc = true, storeClaim = '' } = {}): Json {
+  if (pvc) {
+    return { name: 'store', persistentVolumeClaim: { claimName: storeClaim || treePvcNames(tree).store, readOnly: true } };
+  }
+
+  return TREE_STORE_VOLUME;
+}
+
+export function lteWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED, {
+  projectId = '', cacheClaim = '', storeClaim = '',
+} = {}): Json {
+  const nonroot = !!released;
+  const tree = treeVolumes('${install}', { pvc: true, cacheClaim, storeClaim });
+  const storeVolume = treeStoreVolume('${install}', { pvc: true, storeClaim });
+  const baselineLabels = projectId
+    ? Object.entries(BASELINE_POD_SECURITY_LABELS).map(([k, v]) => `    ${ k }: ${ v }`)
+    : [];
+  const projectAnnotations = projectId ? [`    ${ PROJECT_ID_ANNOTATION }: ${ projectId }`] : [];
   return {
     apiVersion: 'appsplus.io/v1alpha1',
     kind:       'App',
@@ -155,9 +454,11 @@ export function lteWorkspaceApp(): Json {
       description: 'A unit of work and the commands that act on it: a checkout of its repository with its dependencies installed, its artifacts and recordings, and a toolbelt (git, gh, jq, ImageMagick, ffmpeg, kubectl). Nothing runs in it - a dev server, a storybook, a Rancher or a browser is started as a tool when it is needed and released when it is not.',
       values:      {
         repo:        'rancher/dashboard',
-        image:       'node:24',
+        // The workspace image once this release names one, which is what the uid 1000 template needs; node:24 until.
+        image:       nonroot ? released : 'node:24',
         hostCluster: 'local',
         rancherUrl:  'https://$(NODE_IP)',
+        ...(projectId ? { projectId } : {}),
       },
       valueLabels: {
         repo:        'GitHub repository to clone',
@@ -175,12 +476,14 @@ export function lteWorkspaceApp(): Json {
             '  name: ${namespace}',
             '  labels:',
             WORKSPACE_LABELS,
+            ...baselineLabels,
             '  annotations:',
             // No server here, so no port of its own. The annotations are still written, because
             // every list in this product reads them, and they name where a dev server *would*
             // be - which is the tool's Service, in the tool's namespace.
             `    ${ WORKSPACE_PORT_ANNOTATION }: "8005"`,
             `    ${ WORKSPACE_SCHEME_ANNOTATION }: https`,
+            ...projectAnnotations,
             '',
           ].join('\n'),
         },
@@ -192,20 +495,7 @@ export function lteWorkspaceApp(): Json {
             'metadata:',
             '  namespace: ${namespace}',
             '  name: dev-workspace',
-            '---',
-            'apiVersion: rbac.authorization.k8s.io/v1',
-            'kind: RoleBinding',
-            'metadata:',
-            '  namespace: ${namespace}',
-            '  name: dev-workspace',
-            'roleRef:',
-            '  apiGroup: rbac.authorization.k8s.io',
-            '  kind: ClusterRole',
-            '  name: edit',
-            'subjects:',
-            '  - kind: ServiceAccount',
-            '    name: dev-workspace',
-            '    namespace: ${namespace}',
+            'automountServiceAccountToken: false',
             '',
           ].join('\n'),
         },
@@ -233,12 +523,18 @@ export function lteWorkspaceApp(): Json {
             '        app: ${namespace}',
             yamlBlock(WORKSPACE_LABELS, 4),
             '      annotations:',
-            `        dev.rancher.io/config: ${ fingerprint(LTE_SCRIPT) }`,
+            `        dev.rancher.io/config: ${ fingerprint(nonroot ? TREE_OWNER_SCRIPT + LTE_SCRIPT_NONROOT : LTE_SCRIPT) }`,
             '    spec:',
             '      serviceAccountName: dev-workspace',
+            '      automountServiceAccountToken: false',
+            '      securityContext:',
+            '        fsGroup: 1000',
+            '        fsGroupChangePolicy: OnRootMismatch',
+            ...(nonroot ? ['      initContainers:', ...treeOwnerContainer(tree, 8)] : []),
             '      containers:',
             '        - name: workspace',
             '          image: ${image}',
+            ...(nonroot ? NONROOT_SECURITY.map((line) => `          ${ line }`) : []),
             // Low request, high ceiling. Nothing runs here at rest, so the request is what an
             // idle container actually holds; the ceiling is for the two things that do get run
             // in it and are enormous - `yarn type-check`, which asks for 8 GB of heap in this
@@ -255,7 +551,7 @@ export function lteWorkspaceApp(): Json {
             '          command:',
             '            - /bin/sh',
             '            - -c',
-            `            - ${ JSON.stringify(LTE_SCRIPT) }`,
+            `            - ${ JSON.stringify(nonroot ? LTE_SCRIPT_NONROOT : LTE_SCRIPT) }`,
             '          env:',
             // Where a package manager keeps what it downloads: one store on the node, for
             // every workspace on it.
@@ -310,10 +606,13 @@ export function lteWorkspaceApp(): Json {
             '                name: dev-secrets',
             '                optional: true',
             '          volumeMounts:',
-            '            - name: work',
-            '              mountPath: /workspaces',
+            // Its own tree, the caches and the store's objects (P1.9b), or the whole root as before.
+            ...(nonroot ? yamlItems(tree.mounts, 12) : ['            - name: work', '              mountPath: /workspaces']),
             '            - name: terminal',
             '              mountPath: /seed',
+            '              readOnly: true',
+            '            - name: ext-api-token',
+            '              mountPath: /var/run/secrets/external-services-api',
             '              readOnly: true',
             // Ready when the dependencies are in, which is the first moment a command run in
             // here does what it says. Readiness only, never a startup probe: a startup probe
@@ -330,15 +629,24 @@ export function lteWorkspaceApp(): Json {
             '            timeoutSeconds: 5',
             '            failureThreshold: 720',
             '      volumes:',
-            '        - name: work',
-            '          hostPath:',
-            '            path: /var/lib/rancher/dev-workspaces',
-            '            type: DirectoryOrCreate',
+            ...(nonroot ? yamlItems([...tree.volumes, storeVolume], 8) : [
+              '        - name: work',
+              '          hostPath:',
+              '            path: /var/lib/rancher/dev-workspaces',
+              '            type: DirectoryOrCreate',
+            ]),
             '        - name: terminal',
             '          configMap:',
             '            name: dev-terminal',
             '            defaultMode: 365',
             '            optional: true',
+            '        - name: ext-api-token',
+            '          projected:',
+            '            sources:',
+            '              - serviceAccountToken:',
+            '                  audience: external-services-api',
+            '                  expirationSeconds: 3600',
+            '                  path: token',
             '',
           ].join('\n'),
         },
@@ -369,25 +677,33 @@ function template(name: string, object: Json): Json {
   return { name, content: `${ JSON.stringify(object, null, 2) }\n` };
 }
 
-/** A tool's namespace: labelled for the sweep, annotated with where it is served. */
-function toolNamespaceTemplate(kind: string, port: number, scheme: string): Json {
+/** A tool's namespace: labelled for the sweep, annotated with where it is served, and optionally placed in a project with `baseline` Pod Security (never for exempt tools like `rancher` or `extension-live`, S16). */
+export function toolNamespaceTemplate(kind: string, port: number, scheme: string, { projectId = '' } = {}): Json {
+  const projected = !!projectId && !EXEMPT_PROJECT_TOOLS.has(kind);
+
   return template('namespace.json', {
     apiVersion: 'v1',
     kind:       'Namespace',
     metadata:   {
       name:        '${namespace}',
-      labels:      toolLabels(kind),
-      annotations: { [WORKSPACE_PORT_ANNOTATION]: String(port), [WORKSPACE_SCHEME_ANNOTATION]: scheme },
+      labels:      { ...toolLabels(kind), ...(projected ? BASELINE_POD_SECURITY_LABELS : {}) },
+      annotations: {
+        [WORKSPACE_PORT_ANNOTATION]:   String(port),
+        [WORKSPACE_SCHEME_ANNOTATION]: scheme,
+        ...(projected ? { [PROJECT_ID_ANNOTATION]: projectId } : {}),
+      },
     },
   });
 }
 
 /**
- * A tool's Service: NodePort.
+ * A tool's Service: ClusterIP (multi-user P1.10, S12).
  *
- * NodePort rather than ClusterIP because a tool is reached two ways - through this Rancher's
- * service proxy, which is what the dashboard and anyone signed in here uses, and from the node
- * itself, which is what the shared browser uses when an agent points it at a dev server.
+ * A tool is reached two ways: through this Rancher's service proxy, which is what the dashboard and anyone signed in
+ * here uses, and by the Service's cluster address, which is what the shared browser uses when an agent points it at a
+ * dev server. It used to be a NodePort for the second, which put every tool on the node's address for anyone who could
+ * reach the node. dev-api's NetworkPolicy now says who reaches a tool's cluster address, and dev-api makes a tool
+ * ClusterIP whatever its template says (toolClusterIp), so a template still saying NodePort is only out of date.
  */
 function toolService(kind: string, port: number): Json {
   return template('service.json', {
@@ -395,9 +711,26 @@ function toolService(kind: string, port: number): Json {
     kind:       'Service',
     metadata:   { name: '${namespace}', namespace: '${namespace}', labels: toolLabels(kind) },
     spec:       {
-      type: 'NodePort', selector: { app: '${namespace}' }, ports: [{ name: 'http', port, targetPort: 'http' }],
+      type: 'ClusterIP', selector: { app: '${namespace}' }, ports: [{ name: 'http', port, targetPort: 'http' }],
     },
   });
+}
+
+/**
+ * The empty variable a container lists first in its env when it uses toolEnvValue. No renderer here substitutes
+ * Kubernetes' `$(...)` reference to it, and the kubelet expands that reference to nothing.
+ */
+const TOOL_ENV_EMPTY = { name: 'DEV_EMPTY', value: '' };
+
+/**
+ * An env value that is one of the App's numeric values, such as a port. dev-api renders a string that is only
+ * `${name}` as the value's own type (server.mjs, substitute), which a Service or container port needs and an env value
+ * must not have: the apiserver answers 400 to a number there. That is why no firefox tool started on 0.3.891 or
+ * before. So the placeholder follows `$(DEV_EMPTY)` (TOOL_ENV_EMPTY, which must come first in the same env list), the
+ * string reaches the apiserver as a string, and the process sees the number's digits alone.
+ */
+function toolEnvValue(name: string, value: string): Json {
+  return { name, value: `$(${ TOOL_ENV_EMPTY.name })\${${ value }}` };
 }
 
 /**
@@ -424,8 +757,12 @@ function toolDeployment(kind: string, spec: Json, annotations?: Record<string, s
  */
 const E2E_IMAGE = 'cypress/browsers:node-24.22.1-chrome-156.0.8078.47-1-ff-158.0.1-edge-155.0.4283.62-1';
 
-/** The node's workspaces root, which is how a tool sees the tree the agent is editing. */
-const WORK_VOLUME = { name: 'work', hostPath: { path: '/var/lib/rancher/dev-workspaces', type: 'DirectoryOrCreate' } };
+/**
+ * How a tool sees the tree the agent is editing: that workspace's tree, the caches and the store's objects, at the
+ * paths the whole root had them (P1.9b). It used to mount the whole root, so a tool of one workspace saw every other.
+ * `${workspace}` is dev-api's to fill, after the request's values, so a request cannot point it elsewhere.
+ */
+const TOOL_TREE = treeVolumes('${workspace}', { pvc: false });
 
 /**
  * The dev server, as a pod of its own.
@@ -544,14 +881,14 @@ function devServerToolApp(): Json {
               { name: 'RANCHER_URL', value: '${rancherUrl}' },
             ],
             volumeMounts:   [
-              { name: 'work', mountPath: '/workspaces' },
+              ...TOOL_TREE.mounts,
               { name: 'dev-config', mountPath: '/dev-config', readOnly: true },
             ],
             readinessProbe: {
               tcpSocket: { port: '${port}' }, initialDelaySeconds: 15, periodSeconds: 10, failureThreshold: 180,
             },
           }],
-          volumes: [WORK_VOLUME, { name: 'dev-config', configMap: { name: 'dev-config' } }],
+          volumes: [...TOOL_TREE.volumes, { name: 'dev-config', configMap: { name: 'dev-config' } }],
         }),
         toolService('dev-server', 8005),
       ],
@@ -669,6 +1006,9 @@ function firefoxSpec(): string {
  * desktop, for a person watching what the agent did, and 9223 is the protocol. The desktop is
  * what the namespace annotation points at, so the dashboard frames it like any other tool.
  */
+/** Firefox's view of the disk: its workspace's tree and nothing else. */
+const FIREFOX_TREE = treeVolumes('${workspace}', { caches: false, objects: false, pvc: false });
+
 function firefoxToolApp(): Json {
   return {
     apiVersion: 'appsplus.io/v1alpha1',
@@ -697,9 +1037,10 @@ function firefoxToolApp(): Json {
               image:     '${image}',
               resources: { requests: { cpu: '200m', memory: '1Gi' }, limits: { cpu: '2', memory: '4Gi' } },
               env:       [
+                TOOL_ENV_EMPTY,
                 { name: 'PUID', value: '1000' },
                 { name: 'PGID', value: '1000' },
-                { name: 'CUSTOM_PORT', value: '${port}' },
+                toolEnvValue('CUSTOM_PORT', 'port'),
                 { name: 'TITLE', value: 'Firefox' },
                 // The flags reach the process intact - checked by reading its argv in the
                 // running image. `--remote-debugging-port` serves WebDriver BiDi here; Firefox
@@ -709,7 +1050,8 @@ function firefoxToolApp(): Json {
               ports:        [{ name: 'http', containerPort: '${port}' }],
               // The desktop stack wants more than the default 64MB of shared memory, the same
               // way the shared Chromium does.
-              volumeMounts: [{ name: 'dshm', mountPath: '/dev/shm' }, { name: 'work', mountPath: '/workspaces' }],
+              // The workspace's tree only, for a file to open or upload: Firefox runs no git and installs nothing.
+              volumeMounts: [{ name: 'dshm', mountPath: '/dev/shm' }, ...FIREFOX_TREE.mounts],
               readinessProbe: {
                 tcpSocket: { port: '${port}' }, initialDelaySeconds: 10, periodSeconds: 10, failureThreshold: 60,
               },
@@ -720,7 +1062,7 @@ function firefoxToolApp(): Json {
               name:         'bidi',
               image:        '${proxyImage}',
               command:      ['node', '/proxy/proxy.js'],
-              env:          [{ name: 'BIDI_LISTEN', value: '${bidiPort}' }, { name: 'BIDI_TARGET', value: '9222' }],
+              env:          [TOOL_ENV_EMPTY, toolEnvValue('BIDI_LISTEN', 'bidiPort'), { name: 'BIDI_TARGET', value: '9222' }],
               ports:        [{ name: 'bidi', containerPort: '${bidiPort}' }],
               resources:    { requests: { cpu: '10m', memory: '32Mi' }, limits: { cpu: '200m', memory: '128Mi' } },
               volumeMounts: [{ name: 'proxy', mountPath: '/proxy', readOnly: true }],
@@ -729,7 +1071,7 @@ function firefoxToolApp(): Json {
           volumes: [
             { name: 'dshm', emptyDir: { medium: 'Memory', sizeLimit: '1Gi' } },
             { name: 'proxy', configMap: { name: '${namespace}-proxy' } },
-            WORK_VOLUME,
+            ...FIREFOX_TREE.volumes,
           ],
         }),
         template('service.json', {
@@ -737,7 +1079,8 @@ function firefoxToolApp(): Json {
           kind:       'Service',
           metadata:   { name: '${namespace}', namespace: '${namespace}', labels: toolLabels('firefox') },
           spec:       {
-            type:     'NodePort',
+            // ClusterIP, as every tool is (toolService, P1.10).
+            type:     'ClusterIP',
             selector: { app: '${namespace}' },
             ports:    [
               { name: 'http', port: '${port}', targetPort: 'http' },
@@ -827,7 +1170,7 @@ function e2eToolApp(): Json {
               'echo "[e2e] ready: Cypress $(node -p \"require(\\\"cypress/package.json\\\").version\") and Xvfb on :99; run commands with e2e-shell"',
               'exec Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp',
             ].join('; ') }'`],
-            volumeMounts:   [{ name: 'dshm', mountPath: '/dev/shm' }, { name: 'work', mountPath: '/workspaces' }],
+            volumeMounts:   [{ name: 'dshm', mountPath: '/dev/shm' }, ...TOOL_TREE.mounts],
             readinessProbe: {
               exec: { command: ['/bin/sh', '-c', 'test -f /tmp/e2e-cypress-ok && test -S /tmp/.X11-unix/X99'] }, initialDelaySeconds: 5, periodSeconds: 5, failureThreshold: 360,
             },
@@ -835,7 +1178,7 @@ function e2eToolApp(): Json {
           volumes: [
             // Chrome under Cypress wants more shared memory than the default 64MB, as the shared Chromium does.
             { name: 'dshm', emptyDir: { medium: 'Memory', sizeLimit: '2Gi' } },
-            WORK_VOLUME,
+            ...TOOL_TREE.volumes,
           ],
         }),
       ],
@@ -876,12 +1219,12 @@ function storybookToolApp(): Json {
             ].join(' && ') }'`],
             ports:      [{ name: 'http', containerPort: '${port}' }],
             env:        [{ name: 'NODE_OPTIONS', value: '--max_old_space_size=4096' }],
-            volumeMounts:   [{ name: 'work', mountPath: '/workspaces' }],
+            volumeMounts:   TOOL_TREE.mounts,
             readinessProbe: {
               tcpSocket: { port: '${port}' }, initialDelaySeconds: 15, periodSeconds: 10, failureThreshold: 180,
             },
           }],
-          volumes: [WORK_VOLUME],
+          volumes: TOOL_TREE.volumes,
         }),
         toolService('storybook', 6006),
       ],
@@ -1058,7 +1401,7 @@ function extensionLiveToolApp(): Json {
   // Both write to the tree's .live: the build its builds and status, the server only its hold (hold.json), which
   // the build's sweep reads so a held build keeps its files.
   const mounts = [
-    { name: 'work', mountPath: '/workspaces' },
+    ...TOOL_TREE.mounts,
     { name: 'live-config', mountPath: LIVE_CONFIG_PATH, readOnly: true },
   ];
   const asOwner = (command: string) => ['/bin/sh', '-c', `exec setpriv --reuid=1000 --regid=1000 --init-groups ${ command }`];
@@ -1113,7 +1456,7 @@ function extensionLiveToolApp(): Json {
               },
             },
           ],
-          volumes: [WORK_VOLUME, { name: 'live-config', configMap: { name: LIVE_CONFIG_MAP } }],
+          volumes: [...TOOL_TREE.volumes, { name: 'live-config', configMap: { name: LIVE_CONFIG_MAP } }],
         }, { 'dev.rancher.io/config': filesPrint }),
         template('service.json', {
           apiVersion: 'v1',

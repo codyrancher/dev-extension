@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { actionOf } from '../dev-api/automation-rules.mjs';
 import { seedRollout, seedRolloutStep } from '../dev-api/seed-rollout.mjs';
-import { terminalsToRepair } from '../dev-api/workspace-setup.mjs';
+import { terminalsToRepair, terminalRepairOutcome } from '../dev-api/workspace-setup.mjs';
 import { singleFlight } from '../dev-api/housekeeping.mjs';
 import { podMemo, POD_MEMO_MS } from '../pod-memo.mjs';
 
@@ -251,7 +251,7 @@ function repairer(list) {
   const finished = [];
   const start = server.indexOf('const TERMINAL_REPAIR_GAP_MS');
   const code = server.slice(start, server.indexOf('\n});\n', start) + 5);
-  const make = new Function('k8s', 'kubeList', 'terminalsToRepair', 'singleFlight', 'LABEL_WORKSPACE', 'wsDeletingNames', 'wsFinishNamespace', 'WS_TERMINAL_MAP', `${ code }\nreturn repairTerminals;`);
+  const make = new Function('k8s', 'kubeList', 'terminalsToRepair', 'terminalRepairOutcome', 'singleFlight', 'LABEL_WORKSPACE', 'wsDeletingNames', 'wsFinishNamespace', 'WS_TERMINAL_MAP', 'WS_TERMINAL_FILES', `${ code }\nreturn repairTerminals;`);
 
   return {
     calls,
@@ -268,11 +268,20 @@ function repairer(list) {
       // No informer copy to read (step 10's own test reads one): the LIST it falls back to.
       () => null,
       terminalsToRepair,
+      terminalRepairOutcome,
       singleFlight,
       LABEL,
       () => new Set(),
-      async(name, title) => finished.push([name, title]),
+      // As the real one, it answers the files the agent seed lacked: none.
+      async(name, title) => {
+        finished.push([name, title]);
+
+        return [];
+      },
       'dev-terminal',
+      // No file asked for, so only a missing map is repaired here; a map lacking a file is
+      // tests/multiuser-p1-terminal-repair.test.mjs's.
+      [],
     ),
   };
 }
@@ -370,13 +379,14 @@ test('every pod lookup goes through the one memo, and every exec or proxy failur
   const agent = source('agent.ts');
   const api = source('api.ts');
 
-  // The agent pod's name is one lookup, not a LIST per read. (Its start time went with step A3: it
-  // was for the browser's copy of the state rules.)
-  assert.equal((agent.match(/\/v1\/pods\/\$\{ AGENT_NS \}/g) || []).length, 1);
-  assert.match(fnOf(agent, 'export async function agentPod(): Promise<string | null> {'), /return \(await agentPodNow\(\)\)\?\.name \|\| null;/);
+  const apiWorkspaces = source('api-workspaces.ts');
+
+  // The agent pod's readiness comes from GET /me/agent (multi-user phase 3, N=46), never a Steve LIST
+  // of `dev-agents` (which non-administrators cannot read). Workspace pods still go through the memo.
+  assert.doesNotMatch(agent, /\/v1\/pods\/\$\{ AGENT_NS \}/);
+  assert.match(fnOf(agent, 'export async function agentPod(): Promise<string | null> {'), /return readAgentPod\(\);/);
   assert.doesNotMatch(agent, /agentPodStartedAt/);
-  assert.match(agent, /runningPods\.lookup\(`\$\{ AGENT_BASE \}\|\$\{ AGENT_NS \}`, AGENT_NS,/);
-  assert.match(fnOf(api, 'export async function workspacePod(name: string): Promise<string | null> {'), /runningPods\.lookup\(`\$\{ BASE \}\|\$\{ namespace \}`, namespace,/);
+  assert.match(fnOf(apiWorkspaces, 'export async function workspacePod(name: string): Promise<string | null> {'), /runningPods\.lookup\(`\$\{ activeBase\(\) \}\|\$\{ namespace \}`, namespace,/);
 
   // Forgotten: an exec that could not reach the pod (pod.ts and api.ts), and a workspace started or
   // stopped from this page. pod-state.ts reaches agents-api through dev-api since step A3 and names
@@ -384,7 +394,7 @@ test('every pod lookup goes through the one memo, and every exec or proxy failur
   assert.match(source('pod.ts'), /out\.transport = true;\n\s*out\.status = out\.status \|\| status;\n[^\n]*\n\s*forgetPod\(namespace, pod\);/);
   assert.equal((fnOf(api, 'export function podExecDetail(').match(/forgetPod\(namespace, pod\);/g) || []).length, 3);
   assert.doesNotMatch(source('pod-state.ts'), /forgetPod|podExec/);
-  assert.match(fnOf(api, 'export async function setWorkspaceRunning('), /forgetPod\(workspaceNamespace\(name\)\);/);
+  assert.match(fnOf(apiWorkspaces, 'export async function setWorkspaceRunning('), /forgetPod\(workspaceNamespace\(name\)\);/);
 });
 
 // ── 6. The sweep, trimmed ────────────────────────────────────────────────────────────────────
@@ -395,7 +405,7 @@ test('one /v3/clusters read serves the whole sweep, and a cluster\'s pods are re
 
   assert.match(api, /const clustersRead: \(key: string\) => Promise<Json> = sharedRead\(\(\) => devFetch\('\/v3\/clusters'\), 10_000\);/);
   assert.match(list, /await readClusters\(\)/);
-  assert.match(fnOf(api, 'export async function refreshWorkspaceApis('), /await readClusters\(\)/);
+  assert.match(fnOf(source('api-bootstrap.ts'), 'export async function refreshWorkspaceApis('), /await readClusters\(\)/);
   assert.match(source('ranchers.ts'), /readClusters\(\)\.then/);
   assert.doesNotMatch(source('ranchers.ts'), /devFetch\('\/v3\/clusters'/);
   // Only missingCluster, which a workspace page asks on its own, still reads it for itself.
@@ -445,6 +455,7 @@ export const DEV_SYSTEM_NAMESPACE = 'dev-system';
 export const clusterBase = () => '/k8s/clusters/local';
 export const DEV_API = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
 export const currentOwner = async() => 'me';
+export const personDocPlace = async() => ({ owner: 'me', namespace: 'dev-system', name: 'dev-prefs-me' });
 export async function devFetch(url, init = {}) {
   const it = globalThis.prefsRig;
   if (url === '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/prefs/me' && init.method === 'PATCH') {
@@ -514,16 +525,12 @@ test('prefs are read once in five minutes, kept current by this tab\'s saves, an
 
 // ── 7. Auto-stop, when there is nothing it could stop ────────────────────────────────────────
 
-// Since step 11 auto-stop is dev-api's, once, on the lease holder (dev-api/idle-stop.mjs, idleStopTick);
-// the page's autoStopIdle is gone. What this held it to holds there: with only leased workspaces
-// nothing is read, and a workspace from before leasing is still watched (tests/refactor-step11.test.mjs
-// runs both).
-test('auto-stop does nothing at all when every workspace is a leased one, and still looks at the others', () => {
+// Since step 11 auto-stop was dev-api's, once, on the lease holder; the page's autoStopIdle went then.
+// Since 2026-12-09 (designs/workspace-start) there is no automatic stop at all: dev-api's went too.
+test('nothing stops a workspace automatically: neither the page nor dev-api', () => {
   assert.doesNotMatch(source('workspace-status.ts'), /autoStopIdle/);
   const server = source('dev-api/server.mjs');
-  const tick = fnOf(server, 'async function idleStopTick() {');
 
-  // Since step 17 leased is what each row's identity says (its Installation's label), not its name's prefix.
-  assert.ok(tick.indexOf('if (!workspaces.some((w) => !identityOf(w).leased)) {') < tick.indexOf('await agentsByWorkspace()'), 'nothing read with only leased workspaces');
-  assert.match(source('dev-api/idle-stop.mjs'), /const candidate = name && !identityOf\(row\)\.leased/);
+  assert.doesNotMatch(server, /idleStopTick|idleStops|idle-stop\.mjs/);
+  assert.ok(!fs.existsSync(path.join(here, '..', 'dev-api', 'idle-stop.mjs')));
 });

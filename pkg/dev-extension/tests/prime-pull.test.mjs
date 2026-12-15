@@ -23,7 +23,7 @@ test('no login means an anonymous pull, and only half of one is refused', () => 
 test('nothing tells a person Prime needs a login any more', () => {
   // Not apps-rancher.ts: its old claim is inside the App's template, and changing a word there
   // re-renders every Rancher instance already running.
-  for (const file of ['ranchers.ts', 'seed/agent/rancher-ec2.mjs', 'components/DevSidebar.vue', 'secrets.ts']) {
+  for (const file of ['ranchers.ts', 'seed/agent/rancher-ec2.mjs', 'components/DevSidebar.vue']) {
     assert.doesNotMatch(read(file), /refuses? an anonymous pull|Needs SUSE registry credentials|Prime images are pulled as you/, file);
   }
 });

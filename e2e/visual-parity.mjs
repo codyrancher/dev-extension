@@ -89,6 +89,7 @@ function parseArgs(argv) {
     viewports: ['desktop', 'mobile'],
     waitMs:   2500,
     theme:    '',
+    hooks:    'off',
     out:      path.join(here, 'artifacts', 'visual-parity'),
   };
 
@@ -107,6 +108,7 @@ function parseArgs(argv) {
     else if (a === '--wait') { opts.waitMs = Number(argv[++i]) || 2500; }
     else if (a === '--out') { opts.out = path.resolve(argv[++i]); }
     else if (a === '--theme') { opts.theme = argv[++i]; }
+    else if (a === '--hooks') { opts.hooks = argv[++i] === 'on' ? 'on' : 'off'; }
     else if (a === '--help' || a === '-h') {
       console.log('Usage: node e2e/visual-parity.mjs [--route name|path,...] [--channels stable,live] [--desktop-only|--mobile-only] [--theme light|dark] [--out DIR]');
       process.exit(0);
@@ -177,6 +179,7 @@ async function auditDom(page, { isMobile }) {
     }
     return {
       channel: window.__devChannel || null,
+      hooks:   window.__devHooks || null,
       issues,
     };
   })()`);
@@ -240,7 +243,8 @@ async function main() {
         for (const ch of opts.channels) {
           page.pageErrors.length = 0;
           const sep = route.path.includes('?') ? '&' : '?';
-          const target = `${ opts.url.replace(/\/+$/, '') }${ route.path }${ sep }dev-channel=${ ch }`;
+          const hooksSuffix = /(?:^|[?&])dev-hooks=/.test(route.path) ? '' : `&dev-hooks=${ opts.hooks }`;
+          const target = `${ opts.url.replace(/\/+$/, '') }${ route.path }${ sep }dev-channel=${ ch }${ hooksSuffix }`;
 
           await page.goto(target, { waitMs: opts.waitMs });
           await page.waitFor('.dev-root', { timeoutMs: 15_000 }).catch(() => {});

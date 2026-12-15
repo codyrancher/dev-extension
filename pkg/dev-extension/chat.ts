@@ -110,6 +110,15 @@ function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+/**
+ * A block's source as an attribute (`data-copy`, read by UiRichText's copy controls). `[` is written as a reference too:
+ * linkPaths turns `[label](file://...)` into links across the whole HTML, attributes included, and inside a quoted
+ * attribute its markup would end the attribute.
+ */
+function copyAttr(text: string): string {
+  return ` data-copy="${ escapeHtml(text).replace(/\[/g, '&#91;') }"`;
+}
+
 function inline(text: string): string {
   let out = escapeHtml(text);
 
@@ -177,7 +186,7 @@ export function renderMarkdown(text: string): string {
         code.push(lines[i++]);
       }
       i++;
-      out.push(`<pre><code class="hljs${ fence[1] ? ` lang-${ escapeHtml(fence[1]) }` : '' }">${ highlight(code.join('\n'), fence[1] || '') }</code></pre>`);
+      out.push(`<pre${ copyAttr(code.join('\n')) }><code class="hljs${ fence[1] ? ` lang-${ escapeHtml(fence[1]) }` : '' }">${ highlight(code.join('\n'), fence[1] || '') }</code></pre>`);
       continue;
     }
 
@@ -242,7 +251,7 @@ export function renderMarkdown(text: string): string {
       while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
         quote.push(lines[i++].replace(/^\s*>\s?/, ''));
       }
-      out.push(`<blockquote>${ renderMarkdown(quote.join('\n')) }</blockquote>`);
+      out.push(`<blockquote${ copyAttr(quote.join('\n')) }>${ renderMarkdown(quote.join('\n')) }</blockquote>`);
       continue;
     }
 

@@ -24,8 +24,10 @@ import { builder, stageResource } from './builder/state';
 import { openBuilder, toggleBuilder, restoreBuilder } from './builder/overlay';
 import { initPageMarks } from './builder/page-marks';
 import { ADD_TO_APP_ACTION, PRODUCT_NAME as APPS_PLUS_PRODUCT } from './config/types';
-import { ensureAgent } from './agent';
-import { setInstallStep, verifyInstallNow, whenClusterChecked } from './install-state';
+import { ensureAgent, ensureAgentSource } from './agent';
+import {
+  setInstallStep, verifyInstallNow, whenClusterChecked, whenServicesInstalled, setupRunning,
+} from './install-state';
 import { whenInstallAllowed } from './install-gate';
 import { startInstallNotice } from './install-notice';
 import './install-remove';
@@ -37,15 +39,29 @@ import { installScrollbars } from './scrollbars';
 import { whenLoggedIn } from './dashboard-app';
 import { startLiveFeed } from './live-feed';
 import { startSessionGuard, stopSessionGuard } from './session-guard';
+import { stopLoginLanding } from './login-landing';
 import { startDevSettings } from './settings-source';
 import { CHANNEL } from './channel';
 import { hideLivePillEarly, tipLivePill } from './live-pill';
 import { resumeTour } from './tour-play';
+import { initHooksTabState } from './hooks/tab-state.mjs';
+import { holdUntilSetUp } from './setup-hold.mjs';
+
+/** The longest an update keeps the agent pod waiting for the services installer before rolling it anyway. */
+const AGENT_AFTER_SERVICES_MS = 3 * 60_000;
 
 // Init the package
-export default function(plugin: IPlugin): void {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export default function(plugin: IPlugin, internal?: any): void {
   // Counting what the page calls, before anything calls anything: see page-calls.ts.
   countPageCalls();
+
+  // Hold background dev-api pollers and hub sockets until install-gate.ts confirms Cluster Setup is complete.
+  holdUntilSetUp();
+
+  // Per-tab ?dev-hooks=on|off state (live-hooks Phase 1, LH1.2): reads & strips the query param
+  // once at startup (including the shell's pending initial route) and publishes frozen window.__devHooks.
+  initHooksTabState(window, internal);
 
   // ── onboarding: a live tab on a Dev page shows "Dev Live" in its switcher, so an earlier release's gate's floating
   // Live pill is taken out at once rather than once the Dev bar mounts (live-pill.ts). ──
@@ -77,6 +93,13 @@ export default function(plugin: IPlugin): void {
     // Not before the Cluster check says the cluster admits the agent pod (P2's R11).
     if (!(await whenClusterChecked())) {
       return;
+    }
+    // Its seed first, before the services' sources, so a tab that lived long enough to write dev-api's wrote it too.
+    await ensureAgentSource().catch(() => undefined);
+    // An update rolls the agent pod last, after the services (install-state.ts, whenServicesInstalled); a setup makes it
+    // at once, since its pod is the slowest row and there is nothing yet for it to take down.
+    if (!setupRunning()) {
+      await whenServicesInstalled(AGENT_AFTER_SERVICES_MS);
     }
     setInstallStep('agent', 'running');
     ensureAgent().then(
@@ -111,6 +134,12 @@ export default function(plugin: IPlugin): void {
   // stopped when the shell unloads the extension, which its logout does first.
   startSessionGuard();
   plugin.addUninstallHook(stopSessionGuard);
+
+  // A phone that comes in, by a sign-in, a new tab or a saved Rancher Home, goes to the Workbench page it was on, or
+  // Workbench's landing, rather than whichever Rancher page the account last visited anywhere (login-landing.mjs).
+  // Started by the product's init, which the shell runs inside the tab's first navigation (product.ts); taken off
+  // with the extension.
+  plugin.addUninstallHook(stopLoginLanding);
 
   // The cluster's settings (dev-system/dev-settings): which repository is Dev's own, where Jira is. After
   // sign-in, like the live feed; every key is unset until then, which each feature already treats as off.

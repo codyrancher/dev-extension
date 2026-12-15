@@ -100,3 +100,37 @@ export function releasePinShort(pin, ours, live = false) {
 
   return releasePinStops(pin, ours) ? `pinned to ${ pin.pin } · this tab installs nothing` : `pinned to ${ pin.pin }, this release`;
 }
+
+/** How long a 404 on dev-release suppresses repeated reads in the same tab (cleared on any write or explicit check). */
+export const RELEASE_RECORD_ABSENT_KEY = 'dev.release-record.absent';
+export const RELEASE_RECORD_ABSENT_TTL_MS = 5 * 60_000;
+
+/** Whether this tab recently saw a 404 for the release record ConfigMap (always false where sessionStorage is absent). */
+export function releaseRecordRecentlyAbsent(now = Date.now()) {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) {
+      return false;
+    }
+    const at = Number(window.sessionStorage.getItem(RELEASE_RECORD_ABSENT_KEY)) || 0;
+
+    return at > 0 && now - at < RELEASE_RECORD_ABSENT_TTL_MS;
+  } catch {
+    return false;
+  }
+}
+
+/** Remember or clear that the release record ConfigMap does not exist yet on this cluster. */
+export function noteReleaseRecordAbsent(absent, now = Date.now()) {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) {
+      return;
+    }
+    if (absent) {
+      window.sessionStorage.setItem(RELEASE_RECORD_ABSENT_KEY, String(now));
+    } else {
+      window.sessionStorage.removeItem(RELEASE_RECORD_ABSENT_KEY);
+    }
+  } catch {
+    // Private-mode or quota refusals simply fall back to reading normally.
+  }
+}

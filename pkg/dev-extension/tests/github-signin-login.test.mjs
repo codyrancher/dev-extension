@@ -253,9 +253,9 @@ test('what each page means', () => {
 test('the routes, the page\'s calls through the aggregator, and the prompt that drops the password once sent', () => {
   const server = read('dev-api/server.mjs');
 
-  assert.match(server, /\['POST', \/\^\\\/github\\\/signin\\\/login\$\/, async\(m, url, body\) => githubLogin\.start\(body \|\| \{\}\)\],/);
-  assert.match(server, /\['POST', \/\^\\\/github\\\/signin\\\/otp\$\/, async\(m, url, body\) => githubLogin\.otp\(body \|\| \{\}\)\],/);
-  assert.match(server, /onSignedIn: async\(\) => \{\n\s+await browserContextsGithubSync\(\)[\s\S]*?await githubSigninWrite\(\[\]\)/, 'signed in: every workspace\'s context, and the prompt closed everywhere');
+  assert.match(server, /\['POST', \/\^\\\/github\\\/signin\\\/login\$\/, async\(m, url, body, req\) => githubLoginFor\(await personHere\(req\)\)\.start\(body \|\| \{\}\), 'p:me'\],/);
+  assert.match(server, /\['POST', \/\^\\\/github\\\/signin\\\/otp\$\/, async\(m, url, body, req\) => githubLoginFor\(await personHere\(req\)\)\.otp\(body \|\| \{\}\), 'p:me'\],/);
+  assert.match(server, /onSignedIn: async\(\) => \{\n\s+await browserContextsGithubSync\(person\)[\s\S]*?await githubSigninWrite\(\[\], person\)/, 'signed in: every workspace\'s context, and the prompt closed everywhere');
   for (const route of ['login', 'otp', 'cancel', 'dismiss']) {
     assert.ok(uiAggDevApiAllowed('POST', `/github/signin/${ route }`), route);
   }

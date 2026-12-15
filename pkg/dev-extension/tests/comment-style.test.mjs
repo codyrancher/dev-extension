@@ -42,7 +42,8 @@ test('the profile: switches off what the person turned off, limits kept in range
 test('dev-api keeps it and checks a body; the panel notes unsent findings and replies', () => {
   const server = read('dev-api/server.mjs');
 
-  assert.match(server, /\['POST', \/\^\\\/comment-style\\\/check\$\/, async\(m, url, body\) => \(\{ problems: commentStyleProblems\(String\(body\?\.body \|\| ''\), await commentStyle\(\), \{ review: !!body\?\.review \}\) \}\)\],/);
+  // Since multi-user P2.11 the caller's own profile, else everyone's (tests/multiuser-p2-defaults-routes.test.mjs).
+  assert.match(server, /\['POST', \/\^\\\/comment-style\\\/check\$\/, async\(m, url, body\) => \(\{ problems: commentStyleProblems\(String\(body\?\.body \|\| ''\), await defaultsOf\('comment-style'\), \{ review: !!body\?\.review \}\) \}\), 'p'\],/);
   assert.ok(uiAggDevApiAllowed('PUT', '/comment-style'));
   assert.doesNotMatch(read('pages/Settings.vue'), /data-testid="settings-comment-style"/);
   // The thread card, which the rail and the pull request view both draw, notes them; the rail hands it the profile.
@@ -51,9 +52,10 @@ test('dev-api keeps it and checks a body; the panel notes unsent findings and re
   assert.match(card, /if \(t\.rd\) \{\n\s+return commentStyleProblems\(t\.rd\.body, props\.commentStyle\);/);
   assert.match(card, /if \(c\.value\.local && !c\.value\.answered && t\.id === c\.value\.thread\?\.\[0\]\?\.id\) \{\n\s+return commentStyleProblems\(t\.body, props\.commentStyle, \{ review: true \}\);/);
   assert.match(card, /data-testid="dev-comment-style"/);
-  // The rail hands the profile to its findings section (FindingsSection), which hands it to each card; a host
-  // without one has the section read it.
-  assert.match(read('components/WorkspaceRail.vue'), /<FindingsSection[\s\S]{0,800}:comment-style="commentStyle"/);
+  // The pull request view hands the profile to its walk (FindingsSection), which hands it to each card; a host
+  // without one has the section read it. The rail draws no findings since their sheet went (2026-12-06).
+  assert.match(read('components/WorkspacePr.vue'), /<FindingsSection[\s\S]{0,1600}:comment-style="commentStyle"/);
+  assert.doesNotMatch(read('components/WorkspaceRail.vue'), /FindingsSection|readCommentStyle/);
   const section = read('components/review/FindingsSection.vue');
 
   assert.match(section, /<ThreadCard[\s\S]{0,400}:comment-style="styleNow"/);

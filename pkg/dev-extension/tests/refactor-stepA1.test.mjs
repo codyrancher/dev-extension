@@ -698,7 +698,7 @@ test('the install step makes the Service, and nothing the pod template hashes ch
   assert.match(body, /type:\s+'ClusterIP'/);
   assert.match(body, /namespace:\s+AGENT_NS,\s+name:\s+AGENTS_API_SERVICE/);
   // The pod template: still hashed from the three boot files alone, and no port declared on it.
-  assert.match(agent, /const boot = \['boot\.sh', 'terminal-tools\.sh', 'tmux\.conf'\]/);
+  assert.match(agent, /const boot = \['boot\.sh', 'tmux\.conf'\]/);
   const spec = agent.slice(agent.indexOf('function deploymentSpec('), agent.indexOf('export function sharedSteps('));
 
   assert.doesNotMatch(spec, /containerPort|ports:/);
@@ -706,16 +706,18 @@ test('the install step makes the Service, and nothing the pod template hashes ch
 });
 
 test('dev-api exposes it, documents it, and only the lease holder supervises', () => {
-  const spec = server.slice(server.indexOf('const OPENAPI = {'), server.indexOf('\n};', server.indexOf('const OPENAPI = {')));
+  const openApiSrc = source('dev-api/openapi.mjs');
+  const spec = openApiSrc.slice(openApiSrc.indexOf('export const OPENAPI = {'), openApiSrc.indexOf('\n};', openApiSrc.indexOf('export const OPENAPI = {')));
 
   assert.match(server, /\['GET', \/\^\\\/agents\\\/conversations\$\/, async\(m, url\) => \{/);
-  assert.match(server, /\['GET', \/\^\\\/system\\\/agents-api\$\/, async\(\) => agentsApiStatus\(\)\]/);
+  assert.match(server, /\['GET', \/\^\\\/system\\\/agents-api\$\/, async\(\) => agentsApiStatus\(\), 'a'\]/);
   assert.match(spec, /'\/agents\/conversations': \{/);
   assert.match(spec, /'\/system\/agents-api': \{/);
   assert.match(server, /holder: \(\) => auto\.holder,/);
   assert.match(server, /\['\/bin\/sh', '\/seed\/state-api\.sh', verb\]/);
   // Since A2 the conversation listing's reads are what supervise it (refactor-stepA2.test.mjs).
-  assert.match(server, /agentsApi\(fresh \? '\/conversations\/now' : '\/conversations'\)/);
+  // The adopted pod's own client since multi-user P3.4 (each person's pod is read through its own).
+  assert.match(server, /agentsApiClient\.call\(fresh \? '\/conversations\/now' : '\/conversations'\)/);
   assert.match(server, /setInterval\(listingFloor, AGENTS_LISTING_FLOOR_MS \/ 4\);/);
 });
 

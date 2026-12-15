@@ -15,7 +15,9 @@
 // the person's preferences (`prefs.inbox`) and in this browser until dev-api keeps that field.
 import { reactive, watch as vueWatch } from 'vue';
 import { installState, retryClusterInstall } from './install-state';
-import { probeDevApiHealth, currentOwner, releasePin, OUR_VERSION } from './api';
+import {
+  probeDevApiHealth, currentOwner, releasePin, OUR_VERSION, meNow, readMe,
+} from './api';
 import { watchSetupStatus, setupHealth } from './setup-status';
 import { releaseNotice, watchReleaseNotice } from './release-notice';
 import { readAgentCredential, renewAgentCredential } from './credential';
@@ -23,9 +25,13 @@ import { openSetupPrompt } from './setup-prompt';
 import { ask as askConnect, readConnectionMeta } from './connect';
 import { promptForSecret } from './secret-prompt';
 import { onPrefs, readPrefs, patchPrefs, PrefsOp } from './prefs';
+import { devApi } from './http';
 import { watch as watchApi } from './events';
 import { readKept, writeKept } from './page-memory.mjs';
-import { inboxItems, inboxView as viewOf, inboxLater } from './inbox-items.mjs';
+import { subscribeNow } from './now';
+import {
+  inboxItems, inboxView as viewOf, inboxLater, inboxPreview,
+} from './inbox-items.mjs';
 import { inboxStateMerge, inboxStateMark, inboxStateCarryOver, inboxSeen } from './inbox-state.mjs';
 import { liveDiffers } from './live-differs.mjs';
 import { storeScopeRun } from './store-scope.mjs';
@@ -53,21 +59,25 @@ export const inboxState = reactive<{
   focusId: string;
   /** A prompt an item's button asked DevShell to open: 'vpn' or 'github-signin'. */
   forced: string;
+  /** Generic browser sign-in modal requested by a `session-ask` notification (`design.md` §2.2). */
+  sessionAskModal: { id: string; label: string; url: string } | null;
   view: Json;
 }>({
-  ready: false, open: false, focusId: '', forced: '', view: viewOf([], {}),
+  ready: false, open: false, focusId: '', forced: '', sessionAskModal: null, view: viewOf([], {}),
 });
 
 const src = reactive<{
-  setup: Json; credential: Json; live: Json; asks: Json[]; vpnStatus: Json; signinStatus: Json; pin: string; connections: Json;
+  setup: Json; credential: Json; live: Json; asks: Json[]; sessionAsks: Json[]; vpnStatus: Json; signinStatus: Json; pin: string; connections: Json;
   owner: string; local: Record<string, Mark>; prefs: Record<string, Mark> | null; asked: Record<string, { at: string; reason: string }>; now: number;
   releaseNews: Json[];
 }>({
-  setup: null, credential: null, live: null, asks: [], vpnStatus: null, signinStatus: null, pin: '', connections: null, owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [],
+  setup: null, credential: null, live: null, asks: [], sessionAsks: [], vpnStatus: null, signinStatus: null, pin: '', connections: null, owner: '', local: {}, prefs: null, asked: {}, now: Date.now(), releaseNews: [],
 });
 
 const listeners = new Set<(view: Json) => void>();
 let started = false;
+/** `?inbox-preview=` (inbox-items.mjs inboxPreview): one of phase 2's items from fixtures, for captures. Its press does nothing. */
+const PREVIEW = inboxPreview(typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('inbox-preview') || '');
 let carried = false;
 
 function localKey(): string {
@@ -143,14 +153,16 @@ function carriedMarks(items: Json[], marks: Record<string, Mark>): Record<string
 function recompute(): void {
   const vpnAsk = src.asked.vpn;
   const signinAsk = src.asked.signin;
+  const health = src.setup ? setupHealth() : null;
   const items = inboxItems({
     install:       installState,
     setup:         src.setup,
-    health:        src.setup ? setupHealth() : null,
+    health:        PREVIEW?.people ? { ...(health || {}), people: PREVIEW.people } : health,
     update:        { ours: OUR_VERSION, installed: releaseNotice.installed, release: releaseNotice.release },
     credential:    src.credential,
     connections:   src.connections,
     asks:          src.asks.filter((a: Json) => (src.setup?.steps || []).find((s: Json) => s.id === a.service)?.state !== 'done'),
+    sessionAsks:   src.sessionAsks,
     vpn:           vpnAsk && src.vpnStatus?.phase !== 'connected' ? vpnAsk : null,
     signin:        signinAsk && !src.signinStatus?.signedIn ? signinAsk : null,
     pin:           src.pin,
@@ -159,6 +171,9 @@ function recompute(): void {
     liveDiff:      liveDiffNow(),
     announcements: shippedAnnouncements(),
     version:       versionItem(),
+    me:            PREVIEW?.me || meNow.record,
+    agentOwn:      src.setup ? src.setup.agentOwn : null,
+    adopted:       src.setup ? src.setup.adopted : null,
     now:           src.now,
   });
 
@@ -300,8 +315,10 @@ function follow(): void {
   });
   // dev-api's documents are watched once it answers: for somebody it refuses they would only be a 403 a minute.
   let watching = false;
+  // The bell is an administrator's until phase 5 (decision 17): its documents answer only them, so nobody else's page
+  // asks.
   const whenUp = (up: boolean) => {
-    if (!up || watching) {
+    if (!up || watching || installState.admin !== true) {
       return;
     }
     watching = true;
@@ -325,7 +342,19 @@ function follow(): void {
     }).catch(() => undefined);
   };
 
-  vueWatch(() => installState.devApiReachable, whenUp, { immediate: true });
+  vueWatch(() => installState.devApiReachable && installState.admin === true, whenUp, { immediate: true });
+  // Generic per-person session-expired asks apply to any authenticated user (not admin-only).
+  let watchingSessionAsks = false;
+
+  vueWatch(() => installState.devApiReachable, (reachable) => {
+    if (!reachable || watchingSessionAsks) {
+      return;
+    }
+    watchingSessionAsks = true;
+    watchApi('/me/session-asks', (value: Json) => {
+      src.sessionAsks = Array.isArray(value?.asks) ? value.asks : [];
+    }, { every: 30_000 });
+  }, { immediate: true });
   const readCredential = () => {
     readAgentCredential().then((c) => {
       src.credential = c;
@@ -338,10 +367,11 @@ function follow(): void {
     }
   }, { immediate: true });
   setInterval(readCredential, 10 * 60_000);
-  setInterval(() => {
-    src.now = Date.now();
-  }, 60_000);
-  vueWatch([() => installState.phase, () => installState.devApiReachable, () => installState.steps.map((s) => `${ s.status }${ s.stuck }`).join(), () => releaseNotice.installed, () => releaseNotice.release, src], recompute, { deep: true });
+  subscribeNow(60_000, (t) => {
+    src.now = t;
+  });
+  readMe().catch(() => undefined);
+  vueWatch([() => meNow.known, () => meNow.record, () => installState.admin, () => installState.phase, () => installState.devApiReachable, () => installState.steps.map((s) => `${ s.status }${ s.stuck }`).join(), () => releaseNotice.installed, () => releaseNotice.release, src], recompute, { deep: true });
   // The version item moves with its own reads (release-updates.ts); only a change to what it says is a recompute.
   vueWatch(() => {
     void updates.now;
@@ -458,6 +488,15 @@ export function closeInbox(): Promise<void> {
 export function dismissInboxItem(item: Json): void {
   if (item?.dismissible) {
     mark(item, 'dismissed');
+    const id = String(item?.id || '');
+
+    if (id.startsWith('session-ask-')) {
+      const askId = String(item?.action?.askId || id.slice('session-ask-'.length)).trim();
+
+      if (askId) {
+        devApi(`/me/session-asks/${ encodeURIComponent(askId) }`, { method: 'DELETE' }).catch(() => undefined);
+      }
+    }
   }
 }
 
@@ -503,6 +542,10 @@ function router(): Json {
 export async function runInboxAction(item: Json): Promise<boolean> {
   const action = item?.action || {};
 
+  if (PREVIEW && /^(people-|finished-by$)/.test(String(item?.id || ''))) {
+    return true;
+  }
+
   switch (action.id) {
   case 'retry':
     await retryClusterInstall();
@@ -510,11 +553,8 @@ export async function runInboxAction(item: Json): Promise<boolean> {
 
     return true;
   case 'setup':
-  case 'setup-github':
     await closeInbox();
-    await router()?.push({
-      name: SETUP_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER }, ...(action.id === 'setup-github' ? { hash: '#queue' } : {}),
-    }).catch(() => undefined);
+    await router()?.push({ name: SETUP_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } }).catch(() => undefined);
 
     return false;
   case 'github':
@@ -575,6 +615,29 @@ export async function runInboxAction(item: Json): Promise<boolean> {
     await router()?.push({ name: action.route, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } }).catch(() => undefined);
 
     return false;
+  case 'session-ask': {
+    await closeInbox();
+    const targetUrl = String(action.url || '').trim();
+
+    if (action.mode === 'route') {
+      if (targetUrl.startsWith('/dashboard/') || targetUrl.startsWith(`/${ DEV_PRODUCT }/`)) {
+        await router()?.push(targetUrl).catch(() => undefined);
+      } else {
+        const clean = targetUrl.replace(/^\/+/, '');
+
+        await router()?.push(`/${ DEV_PRODUCT }/c/${ BLANK_CLUSTER }/${ clean }`).catch(() => undefined);
+      }
+
+      return false;
+    }
+    inboxState.sessionAskModal = {
+      id:    String(action.askId || item?.id || ''),
+      label: String(action.askLabel || item?.askLabel || ''),
+      url:   targetUrl,
+    };
+
+    return false;
+  }
   default:
     return false;
   }
@@ -585,11 +648,4 @@ export function inboxAsks(): Json[] {
   start();
 
   return src.asks;
-}
-
-/** The newest VPN and sign-in asks remembered, for DevShell's one-tab prompt of each. */
-export function inboxRemembered(): { vpn: Json; signin: Json } {
-  start();
-
-  return { vpn: src.asked.vpn || null, signin: src.asked.signin || null };
 }

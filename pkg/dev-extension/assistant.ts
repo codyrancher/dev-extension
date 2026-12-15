@@ -19,6 +19,8 @@ import {
   feedOf, markKey, feedModesOf, feedModeOps, feedSources, feedSaveSay,
 } from './assistant-feed.mjs';
 import { drawerLive } from './drawer';
+import { meNow } from './api';
+import { meRecordAgentOwn } from './me-record.mjs';
 
 /** The Workbench as the agent is given it: the text, and the view it is narrowed to (its name, for the ask's sentence). */
 export interface WorkbenchSnapshot {
@@ -243,13 +245,17 @@ export function cardsWaiting(): boolean {
   return assistantLive.cardReady ? !assistantLive.cardReady() : assistantLive.cardsExpected;
 }
 
-/** The feed as drawn: sections, every message shown, and the Assistant button's badge (assistant-feed.mjs). */
+/**
+ * The feed as drawn: sections, every message shown, and the badge of the header's Assistant button and the panel's
+ * Assistant tab (assistant-feed.mjs). Neither counts while the panel has no feed (design review W4): someone without an
+ * agent of their own, or GET /me not answered yet, as the panel draws its feed (design review R2-S1).
+ */
 export function assistantView(): Json {
   const card = assistantLive.card;
 
   // Needs you holds only what the board has on the person's turn (assistant-cards-brief spec v1, 5).
   return feedOf(assistantFeed.messages, assistantMarks(), assistantFeed.now, {
-    sectionOf: (ref: string) => card?.(ref)?.section || '', waiting: cardsWaiting(), modes: assistantFeed.modes,
+    sectionOf: (ref: string) => card?.(ref)?.section || '', waiting: cardsWaiting(), modes: assistantFeed.modes, feed: meRecordAgentOwn(meNow.record, meNow.known) === true,
   });
 }
 

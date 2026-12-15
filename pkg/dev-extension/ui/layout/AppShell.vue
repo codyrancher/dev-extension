@@ -21,6 +21,12 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /** Tighten header spacing on narrow phones (`<= 420px`) when multiple bar pills share the top bar. */
+    compactNarrow: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   emits: ['close-drawer'],
@@ -127,7 +133,7 @@ export default {
 <template>
   <div
     class="dashboard-root dev-root ui-shell"
-    :class="{ 'ui-shell--bare': bare, 'ui-shell--no-nav': !$slots.nav, 'ui-shell--footer': !bare && !!$slots.footer }"
+    :class="{ 'ui-shell--bare': bare, 'ui-shell--no-nav': !$slots.nav, 'ui-shell--footer': !bare && !!$slots.footer, 'ui-shell--compact-narrow': compactNarrow }"
   >
     <div
       class="dashboard-content ui-shell__content"
@@ -184,7 +190,11 @@ export default {
 
 <style lang="scss" scoped>
 .ui-shell {
+  // The visible height. On a phone `100vh` is the height with the address bar hidden, and this box is absolute
+  // (Rancher's `.dashboard-root`), so the page scrolled by the bar's height wherever mobile.css's phone-width cap does
+  // not reach: a phone on its side. `vh` stays for a browser without `dvh`; on a desktop the two are the same.
   height:     100vh;
+  height:     100dvh;
   min-height: 0;
   overflow:   hidden;
 
@@ -196,11 +206,28 @@ export default {
   // No navigation column at all (a host that draws its navigation in the header): the main area takes its width.
   &--no-nav {
     --nav-width: 0px;
+
+    .ui-shell__content:not(.ui-shell__content--bare) {
+      grid-template-areas:   'header' 'main';
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
+  // Declare the grid template directly rather than relying on Rancher's `.dashboard-content`, which on Rancher
+  // v2.12.3 ships `grid-template-areas: none` and otherwise stretches `.ui-shell__header` to fill the viewport.
   &__content {
-    height:     100%;
-    min-height: 0;
+    display:               grid;
+    grid-template-areas:   'header header' 'nav main';
+    grid-template-rows:    var(--header-height, 55px) minmax(0, 1fr);
+    grid-template-columns: var(--nav-width, 240px) minmax(0, 1fr);
+    height:                100%;
+    min-height:            0;
+
+    &--bare {
+      grid-template-areas:   'main';
+      grid-template-rows:    minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   &__header {
@@ -279,13 +306,19 @@ export default {
     --nav-width: 0px;
   }
 
+  .ui-shell__content:not(.ui-shell__content--bare) {
+    grid-template-areas:   'header' 'main';
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .ui-shell__header {
-    padding: 0 var(--dev-inset) 0 var(--dev-space-2);
+    padding: 0 var(--dev-inset);
     gap:     var(--dev-space-2);
   }
 
   .ui-shell__mobile-toggle {
-    display: inline-flex;
+    display:     inline-flex;
+    margin-left: calc(-1 * var(--dev-inset));
   }
 
   // Over the agent panel (DockPanel, --dev-z-panel), which a phone docks across most of the screen: the pages menu
@@ -309,6 +342,17 @@ export default {
     &--open {
       transform: translateX(0);
     }
+  }
+}
+
+@media (max-width: 420px) {
+  .ui-shell--compact-narrow .ui-shell__header {
+    gap:     var(--dev-space-1);
+    padding: 0 var(--dev-space-2) 0 var(--dev-space-1);
+  }
+
+  .ui-shell--compact-narrow .ui-shell__mobile-toggle {
+    margin-left: calc(-1 * var(--dev-space-1));
   }
 }
 </style>

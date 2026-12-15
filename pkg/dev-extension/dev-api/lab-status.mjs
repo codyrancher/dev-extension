@@ -3,7 +3,8 @@
  * whether each answers now. Agents went at the lab's Harvesters without knowing whether it was reachable,
  * and were pointed at the Confluence page that lists them by hand. GET /lab answers all three (server.mjs reads
  * the page and the VPN, and knocks on each instance); this is the reading of the page's table, which keeps the
- * product, where it is, its version, its address and its node - and never its credentials or passwords.
+ * product, where it is, its version, its address and its node - and never its credentials or passwords. Since
+ * multi-user P2.12 each viewer reads the page with their own Confluence token (labPagesBy).
  */
 
 import { devSettings } from '../dev-settings.mjs';
@@ -59,4 +60,37 @@ export function labTarget(url) {
   } catch {
     return null;
   }
+}
+
+/**
+ * The lab page as each viewer reads it (multi-user P2.12): Confluence with their own token, so one entry per (person,
+ * page), each kept LAB_PAGE_TTL_MS. `read(person, pageId)` answers the page or throws. A viewer with no Confluence
+ * token gets `needs: 'confluence'` beside the reason, and that is not kept, so the read after they connect it has the
+ * page. Answers `{ at, read }`, what GET /lab reads.
+ */
+export function labPagesBy({ read, now = () => Date.now() }) {
+  const held = new Map();
+
+  return async(person, pageId) => {
+    const key = JSON.stringify([String(person?.owner || ''), String(pageId)]);
+    const hit = held.get(key);
+
+    if (hit && now() - hit.at <= LAB_PAGE_TTL_MS) {
+      return hit;
+    }
+    const page = {
+      at:   now(),
+      read: await read(person, pageId).catch((e) => {
+        const error = e?.message || String(e);
+
+        return /No Confluence token/i.test(error) ? { error, needs: 'confluence' } : { error };
+      }),
+    };
+
+    if (!page.read?.needs) {
+      held.set(key, page);
+    }
+
+    return page;
+  };
 }

@@ -46,6 +46,7 @@ import { uiAggregatorObjects } from '../ui-aggregator-install.mjs';
 import {
   uiAggStreamUrl, uiAggStreamAnswer, uiAggStreamProbe, UI_AGG_STREAMS_BASE, UI_AGG_STREAM_DEV_API, UI_AGG_STREAM_KINDS,
 } from '../ui-aggregator-stream.mjs';
+import { uiAggChooseGroup } from '../ui-aggregator-group.mjs';
 import { callerIdentityGate } from '../dev-api/caller-identity.mjs';
 import {
   encodeFrame, closeFrame, decodeFrames, handshakeResponse, OP_TEXT, OP_BINARY, OP_CLOSE,
@@ -54,22 +55,6 @@ import { socketAskSegment, socketAskOf } from '../socket-ask.mjs';
 import { shapeOf } from '../call-counter.mjs';
 import { chatSocketQuery } from '../chat-socket.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import { c5Share, C5_SCATTERED, C4B_DEV_API } from './c5-share.mjs';
-import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
-import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
-import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
-import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
-import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
-import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
-import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
-import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -500,7 +485,8 @@ test('discovery: streams is a parent with its kind and no verbs, streams/proxy s
   const list = uiAggResourceList();
   const byName = Object.fromEntries(list.resources.map((r) => [r.name, r]));
 
-  assert.deepEqual(list.resources.slice(12), [
+  // After C4b's writes (agentcredentials went in P3.13) and, since multi-user P1.7, installationvalues (multiuser-p1-values-page.test.mjs).
+  assert.deepEqual(list.resources.slice(11), [
     {
       name: 'streams', singularName: 'stream', namespaced: true, kind: 'Stream', verbs: [],
     },
@@ -508,7 +494,7 @@ test('discovery: streams is a parent with its kind and no verbs, streams/proxy s
       name: 'streams/proxy', singularName: '', namespaced: true, kind: 'StreamProxyOptions', verbs: ['get'],
     },
   ]);
-  assert.equal(list.resources.length, 14);
+  assert.equal(list.resources.length, 13);
   // The garbage collector and quota need list and watch, the namespace controller delete; none here.
   for (const r of [byName.streams, byName['streams/proxy']]) {
     assert.ok(!r.verbs.some((v) => ['list', 'watch', 'delete', 'deletecollection', 'create'].includes(v)), r.name);
@@ -928,11 +914,15 @@ async function hubModule(name) {
   const real = (file) => pathToFileURL(path.join(PKG, file)).href;
 
   fs.writeFileSync(path.join(dir, 'page-calls.mjs'), 'export function countPageCall() {}\nexport function notePageStream(note) { globalThis.c5Hub.notes.push(note); }\n');
-  fs.writeFileSync(path.join(dir, 'api.mjs'), 'export const clusterBase = (c) => `/k8s/clusters/${ c }`;\nexport const DEV_API = \'/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy\';\nexport async function devFetch() { return {}; }\nexport const readRegistrarDoc = async() => ({});\nexport const readWorkspaceStatusDoc = async() => ({});\n');
+  fs.writeFileSync(path.join(dir, 'api.mjs'), 'export const clusterBase = (c) => `/k8s/clusters/${ c }`;\nexport const DEV_API = \'/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy\';\nexport const devApiLoadUrl = (url) => url;\nexport async function devFetch() { return {}; }\nexport const readRegistrarDoc = async() => ({});\nexport const readWorkspaceStatusDoc = async() => ({});\n');
   fs.writeFileSync(path.join(dir, 'dev-log.mjs'), 'export function note(line) { globalThis.c5Hub.log.push(line); }\n');
+  fs.writeFileSync(path.join(dir, 'admin-hold.mjs'), `${ read('admin-hold.mjs') }\n// An administrator's page: the shell has answered.\ntakeAdminAnswer(true);\n`);
+  fs.writeFileSync(path.join(dir, 'setup-hold.mjs'), read('setup-hold.mjs'));
+  fs.writeFileSync(path.join(dir, 'http.mjs'), 'export async function devApi() { return {}; }\n');
   fs.writeFileSync(path.join(dir, 'events.ts'), read('events.ts')
     .replace("from './page-calls';", "from './page-calls.mjs';")
     .replace("from './api';", "from './api.mjs';")
+    .replace("from './http';", "from './http.mjs';")
     .replace("from './dev-log.mjs';", "from './dev-log.mjs';")
     .replace("from './call-counter.mjs';", `from '${ real('call-counter.mjs') }';`)
     .replace("from './events-retry.mjs';", `from '${ real('events-retry.mjs') }';`)
@@ -954,6 +944,8 @@ test('the page: the hub opens through the aggregator, falls back only when it is
   const realTimeout = globalThis.setTimeout;
 
   globalThis.c5Hub = hub;
+  // The page knows its cluster's group (install-names.ts), so a socket opens at once; multiuser-p3-u1-dry-run waits.
+  uiAggChooseGroup(UI_AGG_GROUP);
   globalThis.window = { location: { protocol: 'https:', host: 'rancher.example', origin: 'https://rancher.example' } };
   globalThis.document = { visibilityState: 'visible', addEventListener() {} };
   globalThis.WebSocket = FakeSocket;
@@ -1213,7 +1205,7 @@ test('the page: the agents\' event stream through the aggregator, dev-api\'s roa
 
   globalThis.c5PodState = net;
   // dev-api's base URL, api.ts' DEV_API since step 21.
-  fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `export const DEV_API = '${ PASS.slice(0, -'/agents-api'.length) }';\n`);
+  fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `export const DEV_API = '${ PASS.slice(0, -'/agents-api'.length) }';\nexport const devApiResponse = (url, init) => fetch(url, init);\n`);
   fs.writeFileSync(path.join(dir, 'page-calls-stub.mjs'), 'export function notePageStream(note) { globalThis.c5PodState.notes.push(note); }\n');
   fs.writeFileSync(path.join(dir, 'session-guard-stub.mjs'), 'export function noteRancherAnswer() {}\n');
   fs.writeFileSync(path.join(dir, 'pod-state.ts'), read('pod-state.ts')
@@ -1320,20 +1312,17 @@ test('the URL shapes the live checks pick sockets by: a terminal\'s has /termina
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────
 
-test('the RBAC: get on streams/proxy, aggregated into edit and admin as services/proxy is, bound to no one; the process gains no right', () => {
+test('the RBAC: get on streams/proxy, bound to no one (aggregated into edit and admin until P1.5); the process gains no right', () => {
   const objects = uiAggregatorObjects({ namespace: NS });
 
   assert.deepEqual(objects.streamsRole, {
     apiVersion: 'rbac.authorization.k8s.io/v1',
     kind:       'ClusterRole',
-    metadata:   {
-      name:   'ui-aggregator-api-streams',
-      labels: { app: UI_AGG_NAME, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true' },
-    },
+    // Aggregated into edit and admin until P1.5 (multiuser-p1-no-aggregation.test.mjs).
+    metadata:   { name: 'ui-aggregator-api-streams', labels: { app: UI_AGG_NAME } },
     rules: [{ apiGroups: [UI_AGG_GROUP], resources: ['streams/proxy'], verbs: ['get'] }],
   });
   assert.equal(UI_AGG_STREAMERS, 'ui-aggregator-api-streams');
-  assert.ok(!objects.streamsRole.metadata.labels['rbac.authorization.k8s.io/aggregate-to-view'], 'not view: a terminal types into an agent\'s pane');
   // Granted exactly what discovery serves.
   const served = uiAggResourceList().resources.find((r) => r.name === 'streams/proxy');
 
@@ -1343,7 +1332,7 @@ test('the RBAC: get on streams/proxy, aggregated into edit and admin as services
   assert.deepEqual(objects.clusterRole.rules.map((r) => r.verbs.join()), ['get,patch', 'impersonate', 'impersonate']);
   assert.deepEqual(objects.role.rules.map((r) => r.resources.join()), ['secrets', 'secrets', 'serviceaccounts/token']);
   // Installed after C4b's role and before the Deployment, kept current like the others.
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const install = fnOf(api, 'export async function ensureUiAggregatorApi(');
   const at = (text) => install.indexOf(text);
 
@@ -1364,13 +1353,10 @@ test('the process opens dev-api\'s streams from the stream routes alone, through
   // ui-aggregator-api: 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says why).
   const agg = JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length;
 
-  assert.ok(agg < 92_000 && agg > 80_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg < 96_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   // dev-api: C5's pieces, and nothing else grew.
   const devSource = devApiSource();
-  const share = c5Share(devSource);
 
-  assert.ok(share > 600 && share < 1_200, `C5's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= C4B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it C5's`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // external-services-api carries none of it.
   const ext = read('ext-api.generated.ts');

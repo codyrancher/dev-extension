@@ -253,7 +253,7 @@ async function runner({
   const mod = await pageModule('home/next-up-run.ts', {
     '../row-actions.mjs':  { ACTIONS, needsOf },
     './next-up-press.mjs': { pressed: (e) => !!e, NOT_PRESSED: { ok: false, cancelled: true, error: 'Nothing runs without a press.' } },
-    './setup-gate':        { requireSetup: async(needs) => log.push(['setup', needs]) && gate },
+    '../setup-status':     { requireSetup: async(needs) => log.push(['setup', needs]) && gate },
     '../connect':          { requireAuthor: async() => log.push(['author']) > 0 },
     '../reviews':          {
       startPrReview:         start('startPrReview'),
@@ -273,7 +273,9 @@ async function runner({
 
         return `lte-${ args[0] }`;
       },
+      alertWorkspaceName: (group) => `alert-${ group.slug }`,
     },
+    '../jira-steps.mjs':      { jiraWorkspaceName: (k) => `bug-${ String(k).toLowerCase() }` },
     '../prefs':               { patchPrefs: () => {} },
     '../jira':                { actionForBug: () => '', TRIAGE_ACTIONS: {} },
     '../review-prompt.mjs':   { ANSWER_FEEDBACK_TEMPLATE },
@@ -552,7 +554,8 @@ test('the row that would make a workspace is first but not where the menu\'s foc
 
   assert.match(menu, /\(rows\.find\(\(row\) => !row\.hasAttribute\('data-no-first-focus'\)\) \|\| rows\[0\]\)\?\.focus\(\{ preventScroll: true \}\);/);
   assert.match(menu, /:data-no-first-focus="item\.noFirstFocus \? 'true' : null"/);
-  assert.match(sheet, /\(stops\.find\(\(stop\) => !stop\.hasAttribute\('data-no-first-focus'\)\) \|\| stops\[0\]\)\?\.focus\(\{ preventScroll: true \}\);/);
+  // The sheet's current row (a picker's) still comes first; past that, the first row not kept out of it.
+  assert.match(sheet, /const stops = all\.filter\(\(stop\) => !stop\.hasAttribute\('data-no-first-focus'\)\);\n\n\s+\(stops\.find\(\(b\) => b\.getAttribute\('aria-current'\) === 'true'\) \|\| stops\[0\] \|\| all\[0\]\)\?\.focus\(\{ preventScroll: true \}\);/);
   assert.match(sheet, /:data-no-first-focus="row\.noFirstFocus \? 'true' : null"/);
   // The action button hands its leading rows on whole, first, with a divider under them.
   const button = read('components/actions/ActionButton.vue');

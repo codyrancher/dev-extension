@@ -202,8 +202,9 @@ test('the sheet: what it is and what it is for, the CLI\'s page, a masked box, o
   assert.doesNotMatch(sheet, /<(div|span|button|a|input)\b|\bstyle=|\bclass=|<style/, 'ui primitives only');
   assert.doesNotMatch(sheet, /\stitle="/, 'no native tooltips');
   assert.doesNotMatch(JSON.stringify(SIGNIN_COPY), /\bDev\b/, 'the product is Workbench');
-  // `expired`: a sign-in that stopped waiting for its code while the sheet showed it (2026-12-01b, N4).
-  assert.deepEqual(SIGNIN_STEPS, ['starting', 'url', 'checking', 'done', 'already', 'refused', 'failed', 'expired']);
+  // `expired`: a sign-in that stopped waiting for its code while the sheet showed it (2026-12-01b, N4). `installing`: the
+  // agent pod still installing Claude Code, waited out with its progress (lap 6, T1).
+  assert.deepEqual(SIGNIN_STEPS, ['starting', 'installing', 'url', 'checking', 'done', 'already', 'refused', 'failed', 'expired']);
 
   const shell = read('pages/DevShell.vue');
 
@@ -211,7 +212,7 @@ test('the sheet: what it is and what it is for, the CLI\'s page, a masked box, o
   const page = read('agent-signin.ts');
 
   assert.match(page, /new URLSearchParams\(window\.location\.search\)\.get\('signin-preview'\)/, 'a preview of each step, for captures');
-  assert.match(page, /title: SIGNIN_TITLE, cli: 'claude', by: 'api', start: true,/, 'its own conversation, never listed in the drawer');
+  assert.match(page, /title: SIGNIN_TITLE, cli: 'claude', by: 'panel', start: false,/, 'its own conversation, its pane started on its own (lap 6, T1), listed in the drawer while it lives (U1\'s dry run)');
   assert.match(page, /if \(!askHosted\(\)\) \{\n\s+return Promise\.resolve\(false\);/, 'nobody to ask, nothing started');
   assert.equal(SIGNIN_TITLE, 'Claude Code sign-in');
 });
@@ -219,7 +220,7 @@ test('the sheet: what it is and what it is for, the CLI\'s page, a masked box, o
 test('every "Sign in" for Claude Code opens the sheet, and every action that starts an agent asks first', () => {
   const gate = read('setup-status.ts');
 
-  assert.match(gate, /if \(need === 'agent'\) \{\n\s+if \(!await requireAgentSignin\(sources\.health, sources\.prefs\?\.cli \|\| 'claude'\)\) \{\n\s+return false;/);
+  assert.match(gate, /if \(need === 'agent'\) \{[\s\S]{0,700}if \(!await requireAgentSignin\(sources\.health, cli \|\| 'claude'\)\) \{\n\s+return false;/);
   assert.match(gate, /agent: +\(\) => askAgentSignin\(\),/, 'the setup step\'s own start');
   assert.match(gate, /health: +signinHealth\(sources\.health, \{ signedInAt: agentSignedInAt\(\) \}\),/);
 
@@ -249,7 +250,8 @@ test('the chat says Claude Code is not signed in, in those words, with Sign in (
 
   assert.equal(chatSignedOut({ messages: said }), true, 'the CLI\'s own error, last');
   assert.equal(chatSignedOut({ messages: [...said, { role: 'assistant', text: 'On it.' }] }), false, 'answered since');
-  assert.deepEqual(SIGNIN_CHAT, { line: 'Claude Code isn\'t signed in', action: 'Sign in' });
+  // Since multi-user phase 3 the person's own (design review of phase 3, 6.2).
+  assert.deepEqual(SIGNIN_CHAT, { line: 'You\'re not signed in to Claude Code', action: 'Sign in' });
 
   const chat = read('chat-conversation.ts');
   const words = chat.slice(chat.indexOf('const SAY_FAILURE'), chat.indexOf('};', chat.indexOf('const SAY_FAILURE')));

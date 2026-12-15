@@ -7,8 +7,8 @@
 // `management.cattle.io.globalrole.test.ts` kept `.cattle.io.globalrole.te` and lost the name.
 // What gives way is whole words from the front, the directory's first (fitPath): never half a word,
 // and the name's last word and its extension last of all - `…io.globalrole.test.ts`,
-// `…DetailEdit.test.ts`, `…nav/Group.vue`. (pathParts' head and tail split is the name cut in two
-// at its last word, which pathWords splits further.)
+// `…DetailEdit.test.ts`, `…nav/Group.vue` - and a place's line number never. (pathParts' head and
+// tail split is the name cut in two at its last word, which pathWords splits further.)
 //
 // Pure and import-free, so node tests load it as it is (tests/path-parts.test.mjs).
 
@@ -110,42 +110,56 @@ export function nameWords(stem) {
   return words;
 }
 
+/** A place's line, or lines, after its path: `:169`, `:12-20`. */
+const LINE = /:\d+(?:[-–]\d+)?$/;
+
 /**
  * `path` as what can be left out and what cannot: `dir` (its segments, each with its slash) and
  * `head` (the name's words but the last) can go, from the front; `tail` (the last word) and `ext`
- * (pathParts' extension) are what a reader needs to tell the file from its neighbours.
+ * (pathParts' extension) are what a reader needs to tell the file from its neighbours, and `line`
+ * (a place's `:169`, '' for a plain path) what tells one place in it from another, kept last of all.
  */
 export function pathWords(path, { nameOnly = false } = {}) {
-  const { dir, ext } = pathParts(path, { nameOnly });
-  const text = String(path || '');
+  const whole = String(path || '');
+  const line = (whole.match(LINE) || [''])[0];
+  const text = whole.slice(0, whole.length - line.length);
+  const { dir, ext } = pathParts(text, { nameOnly });
   const name = text.slice(text.lastIndexOf('/') + 1);
   const words = nameWords(ext ? name.slice(0, name.length - ext.length) : name);
   const tail = words.pop() || '';
 
   return {
-    dir: dir ? dir.split('/').filter(Boolean).map((segment) => `${ segment }/`) : [], head: words, tail, ext,
+    dir: dir ? dir.split('/').filter(Boolean).map((segment) => `${ segment }/`) : [], head: words, tail, ext, line,
   };
 }
 
 /**
  * What of `words` is shown in `room`, by `measure` (text to width): whole words dropped from the
  * front - the directory first, then the name's leading words - behind one ellipsis, until the
- * rest fits. The last word and the extension are kept whole while they fit at all; `over` says
- * they do not either, for the drawing to cut them with an ellipsis of its own.
+ * rest fits. The last word and the extension are kept whole while they fit at all; past that they
+ * are cut from the front too, a character at a time (`over`), and the line never: `…test.ts:169`,
+ * and in the narrowest room `…:169`, which the drawing clips rather than lose the number.
  *
  * @returns {{ text: string, cut: boolean, over: boolean }}
  */
 export function fitPath(words, room, measure) {
   const lead = [...words.dir, ...words.head];
+  const line = words.line || '';
   const keep = `${ words.tail }${ words.ext }`;
 
   for (let k = 0; k <= lead.length; k++) {
-    const text = `${ k ? '…' : '' }${ lead.slice(k).join('') }${ keep }`;
+    const text = `${ k ? '…' : '' }${ lead.slice(k).join('') }${ keep }${ line }`;
 
     if (measure(text) <= room) {
       return { text, cut: k > 0, over: false };
     }
   }
+  // All of `keep` was the words' last try, so the characters start at one.
+  let k = 1;
 
-  return { text: lead.length ? `…${ keep }` : keep, cut: true, over: true };
+  while (k < keep.length && measure(`…${ keep.slice(k) }${ line }`) > room) {
+    k++;
+  }
+
+  return { text: `…${ keep.slice(k) }${ line }`, cut: true, over: true };
 }

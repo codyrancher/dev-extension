@@ -94,9 +94,11 @@ test('what a page may read through dev-api is named, read by read, and nothing e
 });
 
 test('the route is GET only, documented, and not under the automation agents\' `/agents/`', () => {
-  assert.match(server, /const agentsApiPath = \/\^\\\/agents-api\\\/\(\[a-z-\]\+\)\$\/\.exec\(url\.pathname\);\n\n\s+if \(agentsApiPath && req\.method === 'GET'\) \{\n\s+return serveAgentsApi\(res, url\);/);
-  assert.match(server, /'\/agents-api\/\{route\}': \{/);
-  assert.match(server, /operationId: 'readAgentsApiPassThrough'/);
+  assert.match(server, /const agentsApiPath = \/\^\\\/agents-api\\\/\(\[a-z-\]\+\)\$\/\.exec\(url\.pathname\);\n\n\s+if \(agentsApiPath && req\.method === 'GET'\) \{\n\s+return serveAgentsApi\(res, url, req\);/);
+  const openapi = read('dev-api/openapi.mjs');
+
+  assert.match(openapi, /'\/agents-api\/\{route\}': \{/);
+  assert.match(openapi, /operationId: 'readAgentsApiPassThrough'/);
   const serve = fnOf(server, 'async function serveAgentsApi(');
 
   // Said where it is served, because it is the step that widens who may read the pod: step C knows the caller.
@@ -150,14 +152,15 @@ function fakeAgentsApi() {
 function passThrough(client) {
   const code = [fnOf(server, 'function send(res, status, body) {'), fnOf(server, 'async function serveAgentsApi('), 'return { serveAgentsApi, send };'].join('\n');
   // eslint-disable-next-line no-new-func
-  const built = new Function('agentsApiPassRoute', 'agentsApiClient', 'Readable', code)(agentsApiPassRoute, client, Readable);
+  // Since multi-user P3.4 each caller's own pod answers (agentsApiOf); here there is one, `client`.
+  const built = new Function('agentsApiPassRoute', 'agentsApiOf', 'Readable', code)(agentsApiPassRoute, async() => client, Readable);
 
   // dev-api's own dispatch, as the handler spells it (pinned above): GET and that shape, or its 404.
   return (req, res) => {
     const url = new URL(req.url, 'http://dev-api');
 
     if (/^\/agents-api\/([a-z-]+)$/.exec(url.pathname) && req.method === 'GET') {
-      return built.serveAgentsApi(res, url);
+      return built.serveAgentsApi(res, url, req);
     }
 
     return built.send(res, 404, { error: 'No such path.' });
@@ -188,6 +191,9 @@ before(async() => {
 });
 
 after(() => {
+  if (!agents) {
+    return;
+  }
   for (const res of agents.it.streams) {
     res.destroy();
   }
@@ -319,7 +325,7 @@ test('the browser\'s client, through the pass-through: the version first, and a 
 
   try {
     // dev-api's base URL, api.ts' DEV_API since step 21, pointed at the front.
-    fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `export const DEV_API = 'http://127.0.0.1:${ portOf(front) }/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';\n`);
+    fs.writeFileSync(path.join(dir, 'api-stub.mjs'), `export const DEV_API = 'http://127.0.0.1:${ portOf(front) }/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';\nexport const devApiResponse = (url, init) => fetch(url, init);\n`);
     // Since C5 its stream tries ui-aggregator-api's road first (the real module), and notes the road it took (a stub).
     fs.writeFileSync(path.join(dir, 'page-calls-stub.mjs'), 'export function notePageStream() {}\n');
     fs.writeFileSync(path.join(dir, 'session-guard-stub.mjs'), 'export function noteRancherAnswer() {}\n');
@@ -691,14 +697,13 @@ test('the dot is the document\'s, the status\'s own agent stands only until ther
   assert.equal(mod.statusNote(mod.knownStatus('a')).error, 'dev-api is not answering');
 });
 
-test('the sidebar and the rail take the document, auto-stop is dev-api\'s, and nothing polls the pod for state', () => {
+test('the sidebar and the rail take the document, nothing stops a workspace automatically, and nothing polls the pod for state', () => {
   const statuses = read('workspace-status.ts');
 
   assert.match(fnOf(statuses, 'async function heardAgents('), /onConversations\(takeAgents\);[\s\S]*await heardConversations\(\);/);
   assert.match(fnOf(statuses, 'export async function workspaceStatuses('), /await heardAgents\(\);/);
-  // Since step 11 dev-api stops idle workspaces, and blind is still not idle: a listing not yet run,
-  // stopped or failing stops nothing (tests/refactor-step11.test.mjs runs it).
-  assert.match(fnOf(server, 'async function idleStopTick() {'), /if \(!fresh\.watchedAt \|\| fresh\.stale \|\| fresh\.ok === false\) \{\s+return;/);
+  // dev-api stopped idle workspaces from step 11 until 2026-12-09 (designs/workspace-start); nothing stops one now.
+  assert.doesNotMatch(server, /idleStopTick/);
   assert.match(fnOf(statuses, 'function fromServer('), /agent: {6}\(s\.agent \|\| 'none'\) as AgentState,/);
   // The drawer: what dev-api has not said is no state, which keeps the dot it had.
   const agent = read('agent.ts');
@@ -715,10 +720,11 @@ test('the sidebar and the rail take the document, auto-stop is dev-api\'s, and n
 test('the doorbell answers before the listing it starts, so a hook never waits out a read', () => {
   const route = server.slice(server.indexOf("['POST', /^\\/conversations\\/ring$/"), server.indexOf("['GET', /^\\/templates$/"));
 
-  assert.match(route, /listingTick\(CONVERSATION_ID\.test\(id\) \? \{ read: false, one: id \} : \{ fresh: true \}\)\s+\.catch\(/, 'started, its failure logged');
+  // Since multi-user P3.4 the listing is the ringing pod's (`pod`).
+  assert.match(route, /listingTick\(CONVERSATION_ID\.test\(id\) \? \{ read: false, one: id, pod \} : \{ fresh: true, pod \}\)\s+\.catch\(/, 'started, its failure logged');
   assert.doesNotMatch(route, /await listingTick/, 'not waited for');
   assert.match(route, /return \{ rung: true \};/);
-  assert.match(server, /'\/conversations\/ring': \{/, 'documented');
+  assert.match(read('dev-api/openapi.mjs'), /'\/conversations\/ring': \{/, 'documented');
 });
 
 test('the conversations document is served from memory between listings, which read it through and set it', () => {

@@ -40,23 +40,24 @@ import {
   execUrl, writeImageToPod, imagePathFor, kubectlPrefix, fitImage, IMAGE_MAX, AGENT_NS, AGENT_CONTAINER,
 } from '../pod';
 import { agentPod, sessionCommand } from '../agent';
-import { writeConversationImage, conversationTerminalUrl } from '../conversations';
+import {
+  writeConversationImage, conversationTerminalUrl, conversationLaunch, heardConversations
+} from '../conversations';
 import { isConversationId } from '../conversation-id.mjs';
 import { terminalRetry } from '../terminal-socket.mjs';
 import { uiAggStreamProbe } from '../ui-aggregator-stream.mjs';
 import { notePageStream } from '../page-calls';
-import { readPrefs } from '../prefs';
 // ── theme (2026-11-27): the terminal's colors follow Rancher's light and dark, live ──
 import { pageTerminalTheme, watchTerminalTheme, TERMINAL_MIN_CONTRAST } from '../terminal-theme.mjs';
 import ChatPane from './ChatPane.vue';
 import {
-  Box, Row, UiButton, UiChip, UiText,
+  Box, Row, UiButton, UiChip, UiSegmented, UiText,
 } from '../ui';
+import { CONVERSATION_HEAD } from '../conversation-head';
+import { CONVERSATION_VIEWS } from '../conversation-modal.mjs';
 
 /** Which face of a pane somebody last chose, per conversation. */
 const VIEW_KEY = (session) => `agents.view.${ session }`;
-/** The two faces, for the switch: drawn in two places (see the template), from one list. */
-const VIEWS = [{ view: 'terminal', title: 'Terminal', label: '>_' }, { view: 'chat', title: 'Chat', label: '☰ Chat' }];
 
 /**
  * Chat, unless this conversation was explicitly put in the terminal.
@@ -192,8 +193,15 @@ export default {
   name: 'PodTerminal',
 
   components: {
-    Box, ChatPane, PodFileViewer, Row, UiButton, UiChip, UiText,
+    Box, ChatPane, PodFileViewer, Row, UiButton, UiChip, UiSegmented, UiText,
   },
+
+  /**
+   * The header the view around this pane draws its Terminal/Chat switch in (conversation-head.ts): the conversation
+   * dialog's, a discussion's, a tab strip, the review agent's panel. None: the pane draws the switch itself, above
+   * the transcript.
+   */
+  inject: { conversationHead: { from: CONVERSATION_HEAD, default: null } },
 
   props: {
     /** Handed to the chat: a name for a different look. See ChatPane's `skin`. */
@@ -213,8 +221,8 @@ export default {
     /**
      * What the pane runs: the assistant, or a plain login shell.
      *
-     * Empty means "whatever this person holds conversations with", which is the preference
-     * (prefs.cli) and claude when they have not said. A caller that means a particular one -
+     * Empty means "the CLI this conversation was made with" (its launch), and claude when nothing
+     * recorded one. A caller that means a particular one -
      * the Terminal tab, which means a shell - says so and is not overridden.
      */
     mode: {
@@ -290,7 +298,7 @@ export default {
 
   data() {
     return {
-      VIEWS,
+      VIEWS: CONVERSATION_VIEWS,
       /** Which CLI this person holds conversations with, when the caller did not say. */
       prefCli: '',
       KEY_BAR,
@@ -333,8 +341,6 @@ export default {
       // Touch only: the keys a phone keyboard does not have, which are most of
       // what a TUI is driven with.
       showKeyBar:   false,
-      /** A touch screen: no hover, so the view switch takes a row instead of floating over the top line. */
-      coarse:       typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches,
       ctrlArmed:    false,
       dprTimer:     null,
       // The terminal, or the chat drawn over the same session. See ChatPane.
@@ -346,16 +352,25 @@ export default {
     /**
      * What this pane actually runs.
      *
-     * The prop when a caller meant a particular thing, the person's preference otherwise, and
+     * The prop when a caller meant a particular thing, the conversation's own launch otherwise, and
      * claude when neither says - which is every pane that existed before there was a choice.
      */
-    /** The CLI: the host's mode, else what the pane's own command names (shell.sh's fourth argument), else the preference. */
+    /** The CLI: the host's mode, else what the pane's own command names (shell.sh's fourth argument), else its launch. */
     runs() {
       const argv = this.command || [];
       const at = argv.indexOf('/seed/shell.sh');
       const named = at >= 0 && ['claude', 'agy'].includes(argv[at + 4]) ? argv[at + 4] : '';
 
       return this.mode || named || this.prefCli || 'claude';
+    },
+
+    /** Known CLI passed to ChatPane, left empty until mode, command, or launch identifies it. */
+    chatMode() {
+      const argv = this.command || [];
+      const at = argv.indexOf('/seed/shell.sh');
+      const named = at >= 0 && ['claude', 'agy'].includes(argv[at + 4]) ? argv[at + 4] : '';
+
+      return this.mode || named || this.prefCli || '';
     },
 
     statusText() {
@@ -368,10 +383,22 @@ export default {
   },
 
   async mounted() {
-    // Which CLI to open with, before anything is exec'd. A read that fails leaves it claude,
-    // which is what it has always been.
-    if (!this.mode) {
-      this.prefCli = await readPrefs().then((p) => (p.cli === 'agy' ? 'agy' : '')).catch(() => '');
+    // The switch goes in the view's header, which draws it from this claim; first, so it is there with the pane.
+    this.conversationHead?.claim({
+      uid:     this.$.uid,
+      session: () => this.session,
+      view:    () => this.view,
+      setView: (view) => this.setView(view),
+    });
+    // Which CLI to open with, before anything is exec'd: the one this conversation was made with, never
+    // Settings' default, which overrode the new-conversation menu's Claude Code with Antigravity
+    // (2026-12-09). Claude when nothing recorded one: shell.sh then takes the pane's own record or launch,
+    // where an explicit `agy` would force it.
+    if (!this.mode && this.session) {
+      const heard = await heardConversations().catch(() => null);
+      const record = (heard?.conversations || []).find((c) => c?.id === this.session);
+
+      this.prefCli = conversationLaunch(this.session, record)?.cli === 'agy' ? 'agy' : '';
     }
 
     // A handle for looking at what this pane believes: which images it has read, which it gave
@@ -428,6 +455,7 @@ export default {
 
   beforeUnmount() {
     this.unmounted = true;
+    this.conversationHead?.release(this.$.uid);
     this.stopFocus?.();
     clearTimeout(this.settleTimer);
     cancelAnimationFrame(this.fitFrame);
@@ -1493,33 +1521,26 @@ export default {
     tone="terminal"
   >
     <!--
-      Terminal or chat, on hover (or keyboard focus) at the top right, for both views: the person
-      preferred it there to a place in the row above the composer (2026-11-27). Both are the same tmux
-      session: the chat reads the transcript claude writes and the pane's own prompts, and types into
-      the pane. Its right edge is on the conversation's one inset, clear of the scrollbar. On a touch
-      screen there is no hover, so it is a row of its own rather than floating over the first line.
+      Terminal or chat: two faces of one tmux session (the chat reads the transcript claude writes and the pane's own
+      prompts, and types into the pane). The switch is in the header of the view this pane is in, which this pane
+      claimed (conversation-head.ts): it floated over the transcript's top right, where it covered the first message
+      and its Copy, and on a phone it took a row of its own under the dialog's header (the person, 2026-12-05). A view
+      with no header gets it here, at the top right, above the transcript rather than over it.
     -->
     <Box
-      :anchor="coarse ? '' : 'top-inset'"
-      :hover-reveal="!coarse"
-      :compact="coarse"
-      :pad="coarse ? 1 : 0"
-      :gutter="coarse ? 'transcript' : false"
+      v-if="!conversationHead"
+      pad="1"
+      gutter="transcript"
+      compact
     >
-      <Row
-        gap="1"
-        :justify="coarse ? 'end' : 'start'"
-      >
-        <UiChip
-          v-for="v in VIEWS"
-          :key="v.view"
-          size="xs"
-          :selected="view === v.view"
-          :title="v.title"
-          @click="setView(v.view)"
-        >
-          {{ v.label }}
-        </UiChip>
+      <Row justify="end">
+        <UiSegmented
+          :model-value="view"
+          :options="VIEWS"
+          label="Show the conversation as"
+          testid="conversation-view"
+          @update:model-value="setView"
+        />
       </Row>
     </Box>
     <ChatPane
@@ -1527,7 +1548,7 @@ export default {
       ref="chat"
       :skin="skin"
       :session="session"
-      :mode="runs"
+      :mode="chatMode"
       :command="command"
       :find-pod="findPod"
       :namespace="namespace"

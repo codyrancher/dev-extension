@@ -16,16 +16,18 @@
  */
 import { reactive } from 'vue';
 import {
-  devFetch, clusterBase, DEV_API, OUR_VERSION, currentOwner, forgetReleasePin, pinnedInstalls, stampedOnlySources,
+  devFetch, clusterBase, DEV_API, OUR_VERSION, currentOwner, forgetReleasePin, pinnedInstalls, stampedOnlySources, meNow, readMe,
 } from './api';
 import { installState, retryClusterInstall } from './install-state';
 import { whenAdminKnown } from './install-gate';
 import { releaseNotice, watchReleaseNotice } from './release-notice';
 import { settingsSource, startDevSettings } from './settings-source';
 import {
-  RELEASE_INSTALL_TAB, readReleaseRecord, installByPress, releaseCarryOn, useChartRepo, writeReleaseRecord, refreshChartRepo,
+  RELEASE_INSTALL_TAB, readReleaseRecord, installByPress, releaseCarryOn, useChartRepo, writeReleaseRecord, refreshChartRepo, releaseRecordRecentlyAbsent,
 } from './release-install';
+import { whenSetupReleased } from './setup-hold.mjs';
 import { findChartRepo } from './release-repo';
+import { subscribeNow } from './now';
 import { releaseInstallOf, RELEASE_INSTALL_NAMESPACE, RELEASE_INSTALL_CHART } from './release-install.mjs';
 import {
   releaseTrackOf, releaseTrackHistoryAdd, releaseTrackActive, RELEASE_TRACK_HISTORY,
@@ -34,6 +36,7 @@ import {
   releaseUpdatesView, releaseUpdatesFromIndex, releaseUpdatesNote, releaseUpdatesFailed, releaseUpdatesListed, RELEASE_UPDATES_INDEX_MS,
 } from './release-updates.mjs';
 import { releaseUpdatesPreviewFacts } from './release-updates-previews.mjs';
+import { releasePhase1Floor, releasePhase1Keep } from './release-floor.mjs';
 import { RELEASE_NOTES, RELEASE_AGENT_BOOT } from './release-notes.generated';
 import { ANNOUNCEMENTS } from './announcements.generated';
 import { readKept, writeKept } from './page-memory.mjs';
@@ -71,6 +74,8 @@ export const updates = reactive<{
   recordUnreadable: boolean;
   live: Json;
   conversations: number | null;
+  /** GET /system/agent-pods (multi-user phase 3, P3.12): every person's agent pod, for Go back's lines; null unread. */
+  agentPods: Json[] | null;
   refused: string;
   refusedVersion: string;
   lastRan: string;
@@ -95,6 +100,7 @@ export const updates = reactive<{
   recordUnreadable: false,
   live:             null,
   conversations:    null,
+  agentPods:        null,
   refused:          '',
   refusedVersion:   '',
   lastRan:          '',
@@ -166,16 +172,21 @@ async function readRepo({ withIndex = false } = {}): Promise<void> {
   }
 }
 
+/** Whether this load already saw a 404 for the release record, so background ticks do not repeat 404s. */
+let recordMissing = false;
+
 /**
  * The release record, as the person, through release-install.ts's own reader (the one place the page reads it): the
- * install record, its tracking keys and the pin. A member Rancher refuses stops asking.
+ * install record, its tracking keys and the pin. A member Rancher refuses stops asking; a missing record is not
+ * re-polled on background ticks until an update writes it or a forced check runs.
  */
-async function readRecord(): Promise<void> {
-  if (updates.recordUnreadable) {
+async function readRecord(force = false): Promise<void> {
+  if (updates.recordUnreadable || (!force && (recordMissing || releaseRecordRecentlyAbsent()))) {
     return;
   }
   try {
     updates.configMap = (await readReleaseRecord()).configMap;
+    recordMissing = !updates.configMap;
   } catch (e) {
     const status = Number((e as Json)?.status) || 0;
 
@@ -217,6 +228,18 @@ export async function countRunningConversations(): Promise<number | null> {
   updates.conversations = Array.isArray(answer?.conversations) ? answer.conversations.filter((c: Json) => c?.alive).length : null;
 
   return updates.conversations;
+}
+
+/**
+ * Every person's agent pod, for Go back's lines (go-back-agents.mjs): null when dev-api cannot say, as one from before
+ * multi-user phase 3, which answers 404 and has only the one agent.
+ */
+export async function readAgentPods(): Promise<Json[] | null> {
+  const answer = await devFetch(`${ DEV_API }/system/agent-pods`, { timeoutMs: 8_000 }).catch(() => null);
+
+  updates.agentPods = Array.isArray(answer) ? answer : Array.isArray(answer?.pods) ? answer.pods : null;
+
+  return updates.agentPods;
 }
 
 /** The facts release-updates.mjs draws from, as read now. */
@@ -273,6 +296,7 @@ function facts(): Json {
     visitStart:    VISIT_START,
     lastRan:       updates.lastRan,
     phase:         installState.phase,
+    meRecord:      meNow.record,
     stampedOnly:   stampedOnlySources(),
     origin:        typeof window !== 'undefined' ? window.location.origin : '',
     now:           updates.now,
@@ -310,7 +334,7 @@ async function adoptOutsideUpdate(): Promise<void> {
   }
   adopted = true;
   const at = new Date().toISOString();
-  const listed = releaseUpdatesListed((updates.index || []).map((e: Json) => e.version));
+  const listed = (updates.index || []).length ? listedNow(OUR_VERSION) : [];
 
   let cleared = false;
 
@@ -327,18 +351,29 @@ async function adoptOutsideUpdate(): Promise<void> {
       install: JSON.stringify({
         version: OUR_VERSION, purpose: 'release', state: 'installed', by: RELEASE_INSTALL_TAB, from: track.good || before, startedAt: at, at, attempt: 0, loadedAt: '', loadedBy: '', why: 'installed from Rancher\'s Extensions page', took: '',
       }),
-      ...(listed.length ? { listed: JSON.stringify(listed) } : {}),
+      ...((updates.index || []).length ? { listed: JSON.stringify(listed) } : {}),
       ...(cleared ? {
         pin: '', reason: `cleared: ${ OUR_VERSION } was installed from Rancher's Extensions page after the pin to ${ pin }`, at, hold: '', holdBy: '',
       } : {}),
     };
   });
-  await readRecord();
+  await readRecord(true);
   // This load's installers read the pin before it was cleared and wrote nothing: they run again, now with no pin.
   if (cleared && pinnedInstalls().length) {
     forgetReleasePin();
     await retryClusterInstall().catch(() => undefined);
   }
+}
+
+/**
+ * The versions a press writes into dev-release's `listed`, which is all the automatic rollback may go back to: once
+ * this Rancher runs, or is about to run, R1 or later, none older than R1 (release-floor.mjs), as Go back offers.
+ */
+function listedNow(target = ''): string[] {
+  const history = releaseTrackOf(updates.configMap).history || [];
+  const ran = [target, OUR_VERSION, releaseNotice.installed || '', ...history.flatMap((h: Json) => [h.version, h.from])];
+
+  return releasePhase1Keep(releaseUpdatesListed((updates.index || []).map((e: Json) => e.version)), releasePhase1Floor(ran));
 }
 
 /** Above zero when `a` is the later version. */
@@ -429,6 +464,9 @@ export function watchUpdates(): void {
     }
   }).catch(() => undefined);
   whenAdminKnown().then(async(admin) => {
+    await new Promise<void>((resolve) => {
+      whenSetupReleased(resolve);
+    });
     // Whether the owner's runner is on is the cluster's settings' word: read before anything acts on it.
     for (let i = 0; i < 50 && !settingsSource.read; i++) {
       await new Promise((resolve) => setTimeout(resolve, 200));
@@ -449,6 +487,7 @@ export function watchUpdates(): void {
       }
       // An update made on Rancher's own page is taken up on this first look, not a minute later.
       await adoptOutsideUpdate().catch(() => undefined);
+      await readMe().catch(() => undefined);
       if (runnerOn()) {
         watchApi('/live', (value: Json) => {
           updates.live = value?.release || null;
@@ -469,9 +508,9 @@ export function watchUpdates(): void {
   } catch {
     // No document: nothing to follow.
   }
-  setInterval(() => {
-    updates.now = Date.now();
-  }, 1000);
+  subscribeNow(1000, (t) => {
+    updates.now = t;
+  });
 }
 
 /** The person has seen what changed up to this version: the "is installed" item is gone for good (U37). */
@@ -499,7 +538,7 @@ async function pressing(id: string, work: () => Promise<void>): Promise<void> {
   // The claim and each step the press writes are read back while it runs, so this page draws "Installing…" as
   // every other administrator's page does.
   const following = setInterval(() => {
-    readRecord().catch(() => undefined);
+    readRecord(true).catch(() => undefined);
   }, 3000);
 
   try {
@@ -509,7 +548,7 @@ async function pressing(id: string, work: () => Promise<void>): Promise<void> {
   } finally {
     clearInterval(following);
     updates.busy = '';
-    await readRecord().catch(() => undefined);
+    await readRecord(true).catch(() => undefined);
     schedule();
   }
 }
@@ -519,7 +558,9 @@ export function pressUpdate(version: string): Promise<void> {
   return pressing('update', async() => {
     updates.refused = '';
     await readRepo().catch(() => undefined);
-    const listed = releaseUpdatesListed((updates.index || []).map((e: Json) => e.version));
+    const listed = listedNow(version);
+    // What the version's chart says it needs finished first (P2.13, P2.15) is release-install's to read and hold on
+    // (releaseHeld), as for every install.
     const out = await installByPress({ version, purpose: 'release' }, { listed: JSON.stringify(listed) });
 
     if (out.refused) {
@@ -560,7 +601,7 @@ export function checkForUpdates(): Promise<void> {
 /** Go back to `version` by choice (U29, U30): the hold and the install back, in one claim. */
 export function pressGoBack(version: string): Promise<void> {
   return pressing('go-back', async() => {
-    const listed = releaseUpdatesListed((updates.index || []).map((e: Json) => e.version));
+    const listed = listedNow(version);
     const name = await myName();
 
     await installByPress({ version, purpose: 'rollback' }, {
@@ -815,12 +856,15 @@ export async function runVersionAction(id: string, view: Json, row: Json = {}): 
   case 'finish-back':
   case 'bundle-back-sheet':
     countRunningConversations().catch(() => undefined);
+    readAgentPods().catch(() => undefined);
     versionSheet.open = 'go-back';
     versionSheet.props = {
       installed:    view?.installed,
       choices:      id === 'finish-back' ? [{ version: view?.problem?.version || view?.installed, ran: '', restarts: finishRestarts(view) }] : goBackChoices(view).filter((c: Json) => !row?.version || c.version === row.version).concat(goBackChoices(view).filter((c: Json) => row?.version && c.version !== row.version)),
       servicesOnly: id === 'finish-back',
       dropped:      view?.dropped || '',
+      // Finishing a go-back puts the services on the pages' own version: nothing was held back from that choice.
+      floored:      id === 'finish-back' ? '' : view?.floored || '',
     };
 
     return '';

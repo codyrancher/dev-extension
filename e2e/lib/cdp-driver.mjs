@@ -117,7 +117,10 @@ export class CdpPage {
     await this.send('Security.setIgnoreCertificateErrors', { ignore: true }).catch(() => {});
     // This tab is automation: a Dev page loaded here makes none of the writes a person's visit makes
     // (visit-gate.mjs), whatever it clicks. A spec that needs a visit deletes window.__devAutomation.
-    await this.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__devAutomation = true;' }).catch(() => {});
+    // Automated tabs also default to hooks-off (S-8) unless a spec explicitly sets dev.hooks or passes ?dev-hooks=on.
+    await this.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: "window.__devAutomation = true; try { if (!window.sessionStorage.getItem('dev.hooks')) window.sessionStorage.setItem('dev.hooks', 'off'); } catch {}",
+    }).catch(() => {});
     await this.setViewport(width, height, { isMobile });
 
     this.on('Runtime.exceptionThrown', (p) => {

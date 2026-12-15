@@ -337,10 +337,8 @@ test('33: the reader follows each file from its offset: a tick reads what was ap
 
   // Nothing appended: the next tick reads nothing of any subagent.
   reads.length = 0;
-  const t = Date.now();
-
   rows = await reader.rows(f.main, { now: T0 + 61_000 });
-  assert.ok(Date.now() - t < 50, 'a tick with nothing new is quick');
+  assert.equal(reads.length, 0, 'no file reads on an unchanged tick');
   assert.equal(reads.filter((r) => r.p.includes('/subagents/agent-') && r.p.endsWith('.jsonl')).length, 0);
 
   // Appended: only the new bytes.
@@ -415,13 +413,24 @@ test('4: what a backfill counted is kept, so a later first sight counts only wha
   const run = async(now) => {
     const { io, reads } = spyIo();
     const queued = [];
-    const reader = m.subagentReader({ ...io, load: async() => store, save: async(v) => { store = JSON.parse(JSON.stringify(v)); saved.push(1); } }, { later: (fn) => queued.push(fn), backfillChunk: 1 << 20 });
+    const pendingSaves = [];
+    const save = (v) => {
+      const p = (async() => {
+        store = JSON.parse(JSON.stringify(v));
+        saved.push(1);
+      })();
+
+      pendingSaves.push(p);
+
+      return p;
+    };
+    const reader = m.subagentReader({ ...io, load: async() => store, save }, { later: (fn) => queued.push(fn), backfillChunk: 1 << 20 });
 
     await reader.rows(f.main, { now });
     while (queued.length) {
       await queued.shift()();
     }
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await Promise.all(pendingSaves);
 
     return { rows: await reader.rows(f.main, { now }), reads };
   };

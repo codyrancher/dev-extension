@@ -13,8 +13,9 @@
  * ChatTurns draw the same one.
  */
 import {
-  computed, nextTick, onBeforeUnmount, onMounted, ref, watch,
+  computed, nextTick, ref, watch,
 } from 'vue';
+import { useNow } from '../../now';
 import {
   Box, Row, Stack, UiButton, UiDot, UiIcon, UiText,
 } from '../../ui';
@@ -60,11 +61,10 @@ const emit = defineEmits<{
 
 const own = ref(false);
 const open = computed(() => (props.lineless ? !!props.open : own.value));
-const now = ref(Date.now());
+const now = useNow(1000);
 const toggle = ref<any>(null);
 const ownId = `subagent-strip-list-${ Math.random().toString(36).slice(2, 9) }`;
 const listId = computed(() => props.listId || ownId);
-let tick: ReturnType<typeof setInterval> | null = null;
 
 /** Whether the agent or any subagent/background task is currently working. */
 const anyWorking = computed(() => !!(props.working || props.rows.some((r) => r && isLive(r))));
@@ -85,13 +85,6 @@ watch(hasWorkingSubagents, (now) => {
     own.value = false;
   }
 });
-
-onMounted(() => {
-  tick = setInterval(() => {
-    now.value = Date.now();
-  }, 1000);
-});
-onBeforeUnmount(() => tick && clearInterval(tick));
 
 function setOpen(now: boolean) {
   emit('toggle', now);

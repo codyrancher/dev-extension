@@ -2,11 +2,11 @@
 // One widget on My Work: a collapsible section with its count and the widget's own content, which is
 // loaded only when it is open (home/widgets.ts). Whether it starts collapsed is the layout's; opening and
 // closing it here lasts the visit, since the layout is the ConfigMap's to say (home-layout.mjs).
-import { isAdminUser } from '@shell/store/type-map';
 import {
   Box, Section, UiButton, UiIcon, UiText,
 } from '../../ui';
 import { openAssistant } from '../../overlay';
+import { meNow } from '../../api';
 import { WIDGETS } from '../../home/widgets';
 import { WIDGET_TYPES } from '../../home-layout.mjs';
 import { home, serviceState } from '../../home/home-data';
@@ -14,9 +14,28 @@ import { setupCardTitle } from '../../setup-status.mjs';
 import { firstStepsNow } from '../../home/first-steps';
 import { widgetDescription } from '../../first-run-copy.mjs';
 import { NarrowMixin } from '../../design/narrow';
+import { readKept, writeKept } from '../../page-memory.mjs';
+import {
+  HEIGHTS_KEPT, heightsFromKept, withHeight, keptHeights, reserveFor,
+} from '../../my-work-cache.mjs';
 
 /** The widgets whose content is GitHub's. */
 const GITHUB_WIDGETS = ['next-up', 'pr-list', 'issue-list', 'dependabot'];
+
+/** How long a body's size is left to settle before it is kept as the widget's height. */
+const MEASURE_MS = 800;
+
+/** The longest a body is held at its kept height: something left busy in it (a spinning button) never clips it for good. */
+const RESERVE_MAX_MS = 20_000;
+
+/** The widgets' heights as this browser last measured them (my-work-cache.mjs): read once a page load, kept as they settle. */
+let heights = null;
+
+function heightsNow() {
+  heights = heights || heightsFromKept(readKept(HEIGHTS_KEPT));
+
+  return heights;
+}
 
 export default {
   name: 'HomeFrame',
@@ -40,13 +59,28 @@ export default {
 
   emits: ['update:open', 'hide'],
 
+  data() {
+    return {
+      /**
+       * The body's last height on this screen while what is in it loads (its code, then its first read): the space it
+       * will fill, held (no more and no less) so the widgets under it do not move when it lands. 0 for none kept, or
+       * once it has landed.
+       */
+      reserve: 0,
+    };
+  },
+
+  created() {
+    this.reserve = this.open ? reserveFor(heightsNow(), this.narrow ? 'narrow' : 'wide', this.widget.id) : 0;
+  },
+
   computed: {
     /**
      * The Workbench's Suggested work (the Assistant, spec step 1): the dock open on the Assistant, for anyone the
-     * dock opens for (Rancher's administrators, as its gate says).
+     * dock opens for: whoever GET /me answers a record, as its gate says (AgentPanel.vue mayOpen, D's N=43).
      */
     suggests() {
-      return this.widget.type === 'next-up' && isAdminUser(this.$store.getters);
+      return this.widget.type === 'next-up' && !!meNow.record?.owner;
     },
 
     entry() {
@@ -120,7 +154,77 @@ export default {
     },
   },
 
+  mounted() {
+    this.followBody();
+  },
+
+  updated() {
+    // A body opened after the page drew: followed from now on, so its height is kept too.
+    this.followBody();
+  },
+
+  beforeUnmount() {
+    this.stopBody?.();
+  },
+
   methods: {
+    /**
+     * The body is loading while anything in it says so (`aria-busy`: a widget's skeleton, the skeleton its frame draws
+     * before its code is here). Until nothing does, it holds its reserve; once nothing does, its height is kept for the
+     * next visit, a moment after it last changed.
+     */
+    followBody() {
+      const el = this.$refs.body?.$el || this.$refs.body;
+
+      if (el === this.followed) {
+        return;
+      }
+      this.stopBody?.();
+      this.followed = el;
+      if (!el || typeof MutationObserver === 'undefined') {
+        this.reserve = 0;
+
+        return;
+      }
+      let timer = null;
+      const held = this.reserve ? setTimeout(() => {
+        this.reserve = 0;
+      }, RESERVE_MAX_MS) : null;
+      const busy = () => !el.firstElementChild || !!el.querySelector('[aria-busy="true"]');
+      const keep = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          const px = el.getBoundingClientRect().height;
+
+          if (this.open && !busy() && px > 0) {
+            heights = withHeight(heightsNow(), this.narrow ? 'narrow' : 'wide', this.widget.id, px);
+            writeKept(HEIGHTS_KEPT, keptHeights(heights));
+          }
+        }, MEASURE_MS);
+      };
+      const check = () => {
+        if (!busy()) {
+          this.reserve = 0;
+          keep();
+        }
+      };
+      const changes = new MutationObserver(check);
+      const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => !this.reserve && !busy() && keep());
+
+      changes.observe(el, {
+        subtree: true, childList: true, attributes: true, attributeFilter: ['aria-busy'],
+      });
+      sizes?.observe(el);
+      this.stopBody = () => {
+        clearTimeout(timer);
+        clearTimeout(held);
+        changes.disconnect();
+        sizes?.disconnect();
+        this.followed = null;
+      };
+      check();
+    },
+
     /** Suggested work: the dock on the Assistant, the person picking what they want. */
     suggest() {
       openAssistant('');
@@ -198,11 +302,22 @@ export default {
           {{ firstSteps.count }}
         </UiText>
       </template>
-      <component
-        :is="entry.component"
-        :widget="widget"
-        @remove="$emit('hide')"
-      />
+      <!--
+        While it loads, exactly its last height: the widgets under it neither drop when it lands nor rise while its
+        skeleton is shorter or taller than what it stands for. Let go the moment nothing in it is busy.
+      -->
+      <Box
+        ref="body"
+        :min-height="reserve ? `${ reserve }px` : undefined"
+        :max-height="reserve ? `${ reserve }px` : undefined"
+        :clip="!!reserve"
+      >
+        <component
+          :is="entry.component"
+          :widget="widget"
+          @remove="$emit('hide')"
+        />
+      </Box>
     </Section>
   </Box>
 </template>

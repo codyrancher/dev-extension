@@ -6,6 +6,7 @@
 //
 // Pure, for node tests; setup-status.ts reads the sources and adds each step's `start()`.
 import { GITHUB_SCOPE_NAMES, githubTokenNewUrl } from './github-scopes.mjs';
+import { meRecordFinished } from './me-record.mjs';
 
 /** Steps in the order they are drawn. */
 export const SETUP_STEP_IDS = ['cluster', 'github', 'agent', 'access', 'first-work', 'jira', 'figma', 'confluence', 'vpn', 'notes-backup'];
@@ -106,7 +107,7 @@ function setupAgentStep(prefs, health) {
     return { ...step, state: 'done', label: `Coding agent: ${ name } on Claude Platform on AWS` };
   }
   if (signin?.state === 'signed-out') {
-    return { ...step, state: 'todo', label: `Sign ${ name } in`, detail: `${ signin.detail } Conversations stop at a sign-in prompt until someone signs it in.` };
+    return { ...step, state: 'todo', label: `Sign ${ name } in`, detail: `${ signin.detail } Your conversations stop at a sign-in prompt until you sign in.` };
   }
 
   // Not done before anyone has signed in (P3, 3.2): only a sign-in the plan-usage read saw counts.
@@ -136,13 +137,17 @@ function setupIntegrationStep(id, keys, later) {
  *   install   installState: { checked, phase, devApiReachable, devApiStatus, admin, steps }
  *   keys      the person's secret keys, or null while unread
  *   github    what GitHub said about their token (github-token.mjs's verdict), or null
- *   queue     the My Work queue's `{ login, reason }`, or null
  *   health    dev-api's GET /system/health, or null
  *   prefs     the person's preferences (cli, setupLater, notesBackup)
  *   laterHere  integrations put off in this browser (answered.ts), until dev-api keeps `setupLater`
  *   workspaces  every workspace's `{ owner }`, or null while unread
  *   owner     this person's owner id (what a workspace's dev.rancher.io/owner label holds)
  *   read      the sources above have been read once: nothing is said about setup before
+ *   me        GET /me's answer (multi-user P2.2), or null: whether the person's record is finished
+ *   agentOwn  whether they have an agent of their own (me-record.mjs meRecordAgentOwn): true, false, or null while
+ *             GET /me has not answered. Left out, as before phase 2: true
+ *   adopted   whether that agent is the adopted one (me-record.mjs meRecordAdopted), the same way: what reaches the
+ *             shared browser and the VPN until phase 4 (decision 12). Left out: true
  */
 export function setupStatusOf(src) {
   const s = src || {};
@@ -152,17 +157,19 @@ export function setupStatusOf(src) {
   const later = [...new Set([...(Array.isArray(s.prefs?.setupLater) ? s.prefs.setupLater : []), ...(Array.isArray(s.laterHere) ? s.laterHere : [])])];
   const cluster = setupClusterStep(install);
   const github = setupGithubStep(s.keys, s.github);
-  const agent = setupAgentStep(s.prefs, s.health);
-  const steps = [cluster, github, agent];
-  // Who can use Dev is not a choice yet (the person's decision, 2026-11-27): administrators only, until
-  // per-person access ships. Said to administrators as a fact, never asked.
+  // Without an agent of their own the "Coding agent" step is absent (design B3), and while that is not known yet it is
+  // not drawn either, so it never flashes in and out (design review R2-S1).
+  const agentOwn = s.agentOwn === undefined ? true : s.agentOwn;
+  const steps = [cluster, github, ...(agentOwn === true ? [setupAgentStep(s.prefs, s.health)] : [])];
+  // Who can use Workbench is not a choice on this page (the person's decision, 2026-11-27): administrators, and anyone
+  // given access (Workbench's user role, phase 3 design review §11). Said to administrators as a fact, never asked.
   const access = 'admins';
 
   if (admin) {
     steps.push({
       id:       'access',
-      label:    'Only administrators can use Workbench',
-      why:      'For now Workbench is for Rancher administrators only; per-person access is coming.',
+      label:    'Who can use Workbench',
+      why:      'Administrators, and anyone given access to Workbench.',
       required: false,
       state:    'done',
     });
@@ -172,7 +179,7 @@ export function setupStatusOf(src) {
     label:    'Start your first piece of work',
     why:      'Pick a real issue or pull request: Workbench makes a workspace with a checkout and starts your agent on it.',
     required: false,
-    state:    setupMine(s, admin) > 0 ? 'done' : 'todo',
+    state:    setupMine(s) > 0 ? 'done' : 'todo',
   });
   for (const id of ['jira', 'figma', 'confluence', 'vpn']) {
     steps.push(setupIntegrationStep(id, s.keys, later));
@@ -191,7 +198,6 @@ export function setupStatusOf(src) {
   // Nothing setup-ish is said until the install was probed, whether the person is an admin is known, and
   // the person's own sources were read once: before that a set-up person would read as not set up.
   const checked = !!install.checked && install.admin !== null && install.admin !== undefined && !!s.read;
-  const healthGithub = s.health?.github || null;
 
   return {
     checked,
@@ -205,9 +211,12 @@ export function setupStatusOf(src) {
     // up, or broken in a way only they can fix. Who can use Dev is asked where it matters (the person's rule:
     // open things as they are needed), never by redirecting anybody.
     adminSetupNeeded:    admin && checked && (['needs-consent', 'bootstrapping'].includes(phase) || cluster.state === 'failed'),
-    queueLogin:          String(s.queue?.login || ''),
+    agentOwn,
+    adopted:             s.adopted === undefined ? true : s.adopted,
+    // The person's record is finished (multi-user P2.13). Since R2 every queue is its person's own, so nothing here says
+    // whose GitHub a list is read with.
+    finished:            meRecordFinished(s.me),
     viewerLogin:         String(s.github?.login || ''),
-    sharedStoreConflict: !!(healthGithub && (healthGithub.conflict || healthGithub.ownerMissing)),
   };
 }
 
@@ -249,35 +258,15 @@ export function setupCredentialMissing(service, {
 }
 
 /**
- * How many workspaces are this person's. A workspace made before the owner label existed, or listed by a
- * dev-api older than its `owner` field, is the cluster owner's: one person per cluster was the rule then.
- * The cluster owner is the person whose GitHub token runs the queue (the queue's login is theirs), or with
- * either login unknown, an admin.
+ * How many workspaces are this person's: those whose owner is theirs. Since multi-user phase 2 (P2.13) a workspace with
+ * no owner is nobody's, never the cluster owner's: the owners step gives every workspace one, so one without is
+ * nobody's to count, and two people would both count it.
  */
-export function setupMine(src, admin) {
+export function setupMine(src) {
   const list = Array.isArray(src?.workspaces) ? src.workspaces : [];
   const me = String(src?.owner || '');
-  const queueLogin = String(src?.queue?.login || '');
-  const viewerLogin = String(src?.github?.login || '');
-  const clusterOwner = queueLogin && viewerLogin ? queueLogin === viewerLogin : !!admin;
 
-  return list.filter((w) => (w?.owner ? !!me && w.owner === me : clusterOwner)).length;
-}
-
-/**
- * Whether saving a GitHub token now would make a second store hold one with nobody named to answer the
- * calls nobody can place (F38): the My Work queue and every automation would then stop for everyone.
- * `health` is GET /system/health; `holdsOwn` says this person's own store already holds one (replacing
- * your own token never adds a store).
- */
-export function setupGithubWouldConflict(health, holdsOwn) {
-  const g = health?.github;
-
-  if (!g) {
-    return false;
-  }
-
-  return !g.named && (Number(g.holding) || 0) >= 1 && !holdsOwn;
+  return me ? list.filter((w) => w?.owner === me).length : 0;
 }
 
 /**

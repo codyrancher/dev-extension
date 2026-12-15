@@ -115,7 +115,7 @@ test('the event is offered beside the pinned list without touching it, in dev-ap
   assert.equal(crypto.createHash('sha256').update(read('dev-api/automation-events.mjs')).digest('hex'), '659f55c43c462224935346f71c64037b769ec3c19ff30004863856d465108b0a', 'step B4c\'s pin holds');
   // Through automationEventNames since, which adds the names recorded beside these (automation-event-names.test.mjs).
   assert.match(server, /names: {3}automationEventNames\(\{ \.\.\.EVENT_NAMES, workspace: \[\.\.\.EVENT_NAMES\.workspace, WORKSPACE_COST_EVENT\] \}, auto\.events\),/);
-  assert.match(read('pages/AgentEdit.vue'), /const EVENT_NAMES = \{ \.\.\.PINNED_EVENT_NAMES, workspace: \[\.\.\.PINNED_EVENT_NAMES\.workspace, WORKSPACE_COST_EVENT\] \};/);
+  assert.match(read('pages/AutomationEdit.vue'), /const EVENT_NAMES = \{ \.\.\.PINNED_EVENT_NAMES, workspace: \[\.\.\.PINNED_EVENT_NAMES\.workspace, WORKSPACE_COST_EVENT\] \};/);
 });
 
 test('dev-api records them on the Lease holder, from a document it has folded a listing into, with the statuses in', () => {
@@ -123,7 +123,8 @@ test('dev-api records them on the Lease holder, from a document it has folded a 
 
   assert.match(tick, /if \(!auto\.holder \|\| !auto\.state \|\| !listingDocHeld \|\| !memo\.doc\?\.items \|\| !wsStatus\.loadedAt\) \{\n\s+return;/);
   assert.match(tick, /workspaceCostEvents\(auto\.state\.costs \|\| \{\}, rows, new Date\(\)\.toISOString\(\), \{ limit: AUTOMATION_BURST \}\)/);
-  assert.match(tick, /await recordAutoEvents\(events\);/);
+  // Each workspace's owner told of its own since multi-user P2.9 (tests/multiuser-p2-automations.test.mjs).
+  assert.match(tick, /await autoRecordEach\(events\);/);
   assert.match(server, /setInterval\(\(\) => workspaceCostTick\(\)\.catch\(/);
   // The job dev-api did itself before the event is gone: what follows from a cost is an automation's.
   assert.doesNotMatch(server, /strataCostsTick|strata-costs\.mjs/);
@@ -199,10 +200,10 @@ test('no table with those headings, or no key among the cells: nothing written',
 });
 
 test('dev-api serves the row as PUT /strata/notes/{id}/table-row, writing the note only when it changed', () => {
-  assert.match(server, /\['PUT', \/\^\\\/strata\\\/notes\\\/\(\[\\w-\]\+\)\\\/table-row\$\/, withStrata\(\(db, m, url, body\) => strataPutTableRow\(db, m\[1\], body\)\)\],/);
+  assert.match(server, /\['PUT', \/\^\\\/strata\\\/notes\\\/\(\[\\w-\]\+\)\\\/table-row\$\/, withStrata\(\(db, m, url, body\) => strataPutTableRow\(db, m\[1\], body\)\), 'p'\],/);
   const put = server.slice(server.indexOf('function strataPutTableRow('), server.indexOf('/** A note\'s lines as a label sees them'));
 
   assert.match(put, /return \{ row: out\.row, changed, note: changed \? strataUpdateNote\(db, id, \{ content: out\.html \}\) : note \};/);
   assert.match(put, /throw failure\(409, /);
-  assert.match(server, /'\/strata\/notes\/\{noteId\}\/table-row': \{\n\s+put: \{\n\s+operationId: 'strataPutTableRow',/);
+  assert.match(read('dev-api/openapi.mjs'), /'\/strata\/notes\/\{noteId\}\/table-row': \{\n\s+put: \{\n\s+operationId: 'strataPutTableRow',/);
 });

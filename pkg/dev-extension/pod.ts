@@ -212,11 +212,16 @@ export function shellQuote(value: string): string {
  * belongs to uid 1000 - claude refuses to run as root. A file written here as root is one the
  * pane cannot edit a minute later. `home` is the pane's, which is not the same directory in
  * every pod this is used on.
+ *
+ * Since multi-user P1.12a it drops to 1000 only when the exec is root: a workspace pod that runs as
+ * 1000 (P1.12b) has no right to setpriv, and is already the pane's user. An `id` that cannot answer
+ * counts as root, so nothing runs as root that did not before. The script is spelled once: an exec is
+ * URL arguments, and IMAGE_CHUNK's writes are long.
  */
 export function asPodUser(script: string, home = '/workspace/.home'): string[] {
   const withHome = `export HOME=${ shellQuote(home) }; ${ script }`;
 
-  return ['/bin/sh', '-c', `setpriv --reuid=1000 --regid=1000 --init-groups /bin/sh -c ${ shellQuote(withHome) }`];
+  return ['/bin/sh', '-c', `[ "$(id -u 2>/dev/null || echo 0)" != 0 ] || set -- setpriv --reuid=1000 --regid=1000 --init-groups; exec "$@" /bin/sh -c ${ shellQuote(withHome) }`];
 }
 
 /** Where to run a read or a write, when it is not the agent pod. */
@@ -456,6 +461,99 @@ export function clusterRoleBindingBody(): Record<string, unknown> {
     roleRef:    { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: 'cluster-admin' },
     subjects:   [{ kind: 'ServiceAccount', name: AGENT_ACCOUNT, namespace: AGENT_NS }],
   };
+}
+
+/** Q2 ValidatingAdmissionPolicy (multi-user phase 3 R2, spec.md §11): only dev-api writes agent-credential Secrets. */
+export const AGENT_CREDENTIAL_POLICY = 'dev-agent-credential-writer';
+export const AGENT_CREDENTIAL_WRITER_SA = 'system:serviceaccount:dev-system:dev-api';
+
+const ADMISSION_V1 = 'admissionregistration.k8s.io/v1';
+
+/**
+ * ValidatingAdmissionPolicy allowing only dev-api's service account to CREATE, UPDATE, or DELETE
+ * a Secret named `agent-credential` in `dev-agents` or any `dev-u-*` namespace.
+ */
+export function agentCredentialPolicyBody(): Record<string, unknown> {
+  return {
+    apiVersion: ADMISSION_V1,
+    kind:       'ValidatingAdmissionPolicy',
+    metadata:   { name: AGENT_CREDENTIAL_POLICY },
+    spec:       {
+      failurePolicy:    'Fail',
+      matchConstraints: {
+        resourceRules: [{
+          apiGroups:   [''],
+          apiVersions: ['v1'],
+          operations:  ['CREATE', 'UPDATE', 'DELETE'],
+          resources:   ['secrets'],
+        }],
+      },
+      matchConditions: [{
+        name:       'agent-credential-secret',
+        // Guard request.name and request.namespace with has() so DELETECOLLECTION requests from Kubernetes' namespace
+        // controller (which carry no request.name) evaluate cleanly to false instead of deadlocking namespace deletion.
+        expression: `has(request.name) && request.name == 'agent-credential' && has(request.namespace) && (request.namespace == '${ AGENT_NS }' || request.namespace.startsWith('dev-u-'))`,
+      }],
+      validations: [{
+        expression: `request.userInfo.username == '${ AGENT_CREDENTIAL_WRITER_SA }'`,
+        message:    `agent-credential Secrets in ${ AGENT_NS } and dev-u-* namespaces may only be written by Workbench (${ AGENT_CREDENTIAL_WRITER_SA }) through PUT /me/agent-credential.`,
+      }],
+    },
+  };
+}
+
+/** Binding that enforces `agentCredentialPolicyBody()` with Deny. */
+export function agentCredentialPolicyBindingBody(): Record<string, unknown> {
+  return {
+    apiVersion: ADMISSION_V1,
+    kind:       'ValidatingAdmissionPolicyBinding',
+    metadata:   { name: AGENT_CREDENTIAL_POLICY },
+    spec:       {
+      policyName:        AGENT_CREDENTIAL_POLICY,
+      validationActions: ['Deny'],
+    },
+  };
+}
+
+/**
+ * Install the Q2 ValidatingAdmissionPolicy and its Binding as the administrator, skipping cleanly
+ * when `admissionregistration.k8s.io/v1` ValidatingAdmissionPolicy is not available on this cluster.
+ */
+export async function ensureAgentCredentialPolicy(): Promise<'skipped' | 'unavailable' | 'present' | 'created'> {
+  if (CHANNEL === 'live') {
+    return 'skipped';
+  }
+  const base = `${ AGENT_BASE }/apis/${ ADMISSION_V1 }`;
+  const discovery = await devFetch(base).catch(() => null);
+  const resources: string[] = Array.isArray(discovery?.resources)
+    ? discovery.resources.map((r: any) => String(r?.name || ''))
+    : [];
+
+  if (!resources.includes('validatingadmissionpolicies') || !resources.includes('validatingadmissionpolicybindings')) {
+    return 'unavailable';
+  }
+  let created = false;
+
+  for (const [resource, body] of [
+    ['validatingadmissionpolicies', agentCredentialPolicyBody()],
+    ['validatingadmissionpolicybindings', agentCredentialPolicyBindingBody()],
+  ] as const) {
+    const exists = await devFetch(`${ base }/${ resource }/${ AGENT_CREDENTIAL_POLICY }`).catch(() => null);
+
+    if (exists) {
+      continue;
+    }
+    try {
+      await devFetch(`${ base }/${ resource }`, { method: 'POST', body: JSON.stringify(body) });
+      created = true;
+    } catch (e: any) {
+      if (!/409|already exists|alreadyexists/i.test(e?.message || '')) {
+        throw e;
+      }
+    }
+  }
+
+  return created ? 'created' : 'present';
 }
 
 /**

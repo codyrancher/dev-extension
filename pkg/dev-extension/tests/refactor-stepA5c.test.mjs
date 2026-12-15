@@ -25,6 +25,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { agentsApiSupervisor, agentsApiReason, agentsApiLacking, AGENTS_API_VERSION } from '../dev-api/agents-api.mjs';
+import { convRoute } from '../dev-api/conv-route.mjs';
 import {
   encodeFrame, closeFrame, handshakeResponse, decodeFrames, joinFrames, channelFrame, OP_TEXT,
 } from '../dev-api/ws-frame.mjs';
@@ -41,6 +42,7 @@ import {
   terminalProtocols, terminalAsk, terminalRefusal, TERMINAL_V4, TERMINAL_BASE64,
 } from '../terminal-socket.mjs';
 import { UI_AGG_GROUP } from '../ui-aggregator-api/names.mjs';
+import { serverPods } from './server-pods-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -684,12 +686,14 @@ async function devApiRig(t, { url, onExec = () => {} }) {
   });
 
   client.held.token = TOKEN;
+  // Since multi-user P3.4 a socket goes to its caller's own pod: nobody here has one, so the adopted pod's.
+  const pods = serverPods({ client });
   const code = [
-    lineOf(server, 'const chatsOpen ='), lineOf(server, 'const chatTally ='), lineOf(server, 'const terminalsOpen ='), lineOf(server, 'const terminalTally ='),
+    lineOf(server, 'const chatsOpen ='), lineOf(server, 'const chatTally ='), lineOf(server, 'const terminalsOpen ='), lineOf(server, 'const terminalTally ='), pods.code,
     ...['terminalAccept', 'serveChat', 'refuseChat', 'relayChat', 'serveTerminal', 'refuseTerminal', 'relayTerminal'].map(slice),
   ].join('\n');
   const made = built({
-    agentsApiClient: client,
+    ...pods.stubs,
     chatSocketAsk,
     chatSocketQuery,
     chatSocketRefusal,
@@ -707,8 +711,8 @@ async function devApiRig(t, { url, onExec = () => {} }) {
     agentsApiLacking,
     crypto,
   }, code, ['serveChat', 'serveTerminal', 'chatsOpen', 'chatTally']);
-  const chatRoute = new RegExp(/const wantsChat = \/(.+)\/\.exec\(url\.pathname\);/.exec(server)[1]);
-  const terminalRoute = new RegExp(/const wantsTerminal = \/(.+)\/\.exec\(url\.pathname\);/.exec(server)[1]);
+  const chatRoute = convRoute(/const wantsChat = convRoute\('([^']*)'\)\.exec\(url\.pathname\);/.exec(server)[1]);
+  const terminalRoute = convRoute(/const wantsTerminal = convRoute\('([^']*)'\)\.exec\(url\.pathname\);/.exec(server)[1]);
   const sockets = new Set();
   const rig = {
     ...made, execs, client, route: true, upgrades: 0, proxied: 0, aggregated: 0,
@@ -1201,16 +1205,18 @@ test('the page: the chat\'s lifecycle closes the push when it stops reading, and
 // ── dev-api's route and the rollout ─────────────────────────────────────────────────────────
 
 test('dev-api: the route, documented, a plain GET of it a 426, counted, and in /system/agents-api', () => {
-  assert.match(server, /const wantsChat = \/\^\\\/conversations\\\/\(agent\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\|p-\[a-z0-9-\]\+\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\)\\\/chat\(\?:\\\/\(\[A-Za-z0-9_-\]\+\)\)\?\$\/\.exec\(url\.pathname\);/);
+  assert.match(server, /const wantsChat = convRoute\('\/chat\(\?:\/\(\[A-Za-z0-9_-\]\+\)\)\?'\)\.exec\(url\.pathname\);/);
   assert.match(server, /\} else if \(wantsChat\) \{\n\s+serveChat\(req, socket, head, wantsChat\[1\], url, wantsChat\[2\]\)/);
   // Where the next socket would be added, the warning that its query will not arrive.
   assert.match(server, /But not its query: an upgrade's query string is dropped on that route, so a socket added here takes\n \* what it is asked for in its path \(socket-ask\.mjs\)/);
   for (const name of ['serveChat', 'serveTerminal']) {
     assert.match(slice(name), /const params = socketAskParams\(url, segment\);/, name);
   }
-  assert.match(server, /'\/conversations\/\{id\}\/chat': \{[\s\S]*?operationId: 'followConversationChat'/);
-  assert.match(server, /\['GET', \/\^\\\/conversations\\\/\(agent[^\n]*\\\/chat\(\?:\\\/\[A-Za-z0-9_-\]\+\)\?\$\/, async\(\) => \{\n\s+throw failure\(426, /);
-  assert.match(slice('serveChat'), /agentsApiClient\.upgrade\(`\/conversations\/chat\?id=\$\{ encodeURIComponent\(id\) \}&\$\{ chatSocketQuery\(ask\) \}`, \{ kind: 'chat' \}\)/);
+  assert.match(read('dev-api/openapi.mjs'), /'\/conversations\/\{id\}\/chat': \{[\s\S]*?operationId: 'followConversationChat'/);
+  assert.match(server, /\['GET', convRoute\('\/chat\(\?:\/\[A-Za-z0-9_-\]\+\)\?'\), async\(\) => \{\n\s+throw failure\(426, /);
+  // The caller's own pod's agents-api since multi-user P3.4, and counted open while it is, so that pod is not stopped under it.
+  assert.match(slice('serveChat'), /agentsApiFor\(person\)\.upgrade\(`\/conversations\/chat\?id=\$\{ encodeURIComponent\(id\) \}&\$\{ chatSocketQuery\(ask\) \}`, \{ kind: 'chat' \}\)/);
+  assert.match(slice('serveChat'), /socket\.on\('close', personPodStream\(person\)\);\n\s+relayChat\(id, socket, up\.socket\);/);
   assert.match(slice('relayChat'), /page\.pipe\(upstream\);\n\s+upstream\.pipe\(page\);/);
   for (const name of ['serveChat', 'refuseChat', 'relayChat']) {
     assert.doesNotMatch(slice(name), /podExec|decodeFrames/, name);
@@ -1235,7 +1241,7 @@ test('rollout: new paths, not a new version; the seed carries what the push need
   for (const [name, file] of [['state-api.mjs', 'seed/agent/state-api.mjs'], ['chat-socket.mjs', 'chat-socket.mjs'], ['chat-frames.mjs', 'chat-frames.mjs'], ['chat-read.mjs', 'chat-read.mjs']]) {
     assert.equal(files[name], read(file), `the seed carries this ${ name }`);
   }
-  assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'terminal-tools\.sh', 'tmux\.conf'\]/);
+  assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'tmux\.conf'\]/);
   assert.doesNotMatch(read('agent.ts'), /containerPort/);
   for (const hashed of ['seed/agent/boot.sh', 'seed/terminal-tools.sh', 'seed/tmux.conf']) {
     assert.doesNotMatch(read(hashed), /conversations\/chat|chat-socket/, hashed);

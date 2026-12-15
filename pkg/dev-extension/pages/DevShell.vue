@@ -22,10 +22,11 @@ import DevSidebar from '../components/DevSidebar.vue';
 import DevDestinations from '../components/DevDestinations.vue';
 import UsageMeters from '../components/UsageMeters.vue';
 import GlobalConversations from '../components/GlobalConversations.vue';
+import { closeConversationModal } from '../components/ConversationModal.vue';
 import { readKept, writeKept } from '../page-memory.mjs';
-import ClaudeLogo from '../components/ClaudeLogo.vue';
 import VpnLogin from '../components/VpnLogin.vue';
 import GithubSignin from '../components/GithubSignin.vue';
+import SessionSigninModal from '../components/SessionSigninModal.vue';
 import { GITHUB_SIGNIN_PATH, notifyGithubSigninDone } from '../github-signin';
 import CreateWorkspaceModal from '../components/CreateWorkspaceModal.vue';
 import ConnectSheet from '../components/connect/ConnectSheet.vue';
@@ -33,11 +34,11 @@ import AgentSignin from '../components/AgentSignin.vue';
 import { signinAsk } from '../agent-signin';
 import VersionSheets from '../components/version/VersionSheets.vue';
 import InboxBell from '../components/InboxBell.vue';
-import ChatMark from '../components/ChatMark.vue';
-import { toggleAgentPanel } from '../overlay';
+import { toggleAgentPanel, openAgentPanel } from '../overlay';
 import { followAssistant, assistantView } from '../assistant';
 import { drawerLive } from '../drawer';
 import ClusterSetup from '../components/setup/ClusterSetup.vue';
+import AccessGate from '../components/AccessGate.vue';
 import {
   askState, registerAskHost, ask as askFor, dailyCheck, suseLabShown,
 } from '../connect';
@@ -51,14 +52,15 @@ import {
 } from '../inbox';
 import { hideLivePillWhileMounted } from '../live-pill';
 import {
-  duty, watchInterruptDuty, setInterruptDuty, DUTY_LOCAL_NOTE, DUTY_WHAT,
+  duty, watchInterruptDuty, setInterruptDuty, DUTY_LOCAL_NOTE,
 } from '../home/interrupt-duty';
 import { isNarrow, onNarrowChange } from '../design/narrow';
 import { CHANNEL, LIVE_NOTE_EVENT, liveNoteNow } from '../channel'; // ── theme ── the live note on "Dev Live"
 import LiveMenu from '../components/LiveMenu.vue';
+import HookFailureBar from '../components/HookFailureBar.vue';
 import WhatsNewSheet from '../components/tour/WhatsNewSheet.vue';
-import { unplayedWhatsNew, workbenchMenuLabel } from '../whats-new.mjs';
-import { playedTours } from '../tour-play';
+import { unplayedWhatsNew, whatsNewShown, workbenchMenuLabel } from '../whats-new.mjs';
+import { playedTours, syncPlayedTours } from '../tour-play';
 import { releaseNotice } from '../release-notice';
 import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
 import LiveTourRow from '../components/LiveTourRow.vue';
@@ -66,32 +68,47 @@ import WorkbenchCards from '../components/assistant/WorkbenchCards.vue';
 import SharedBrowserStatus from '../components/SharedBrowserStatus.vue';
 import { switcherPulses, SWITCHER_SEEN_MS } from '../live-differs.mjs';
 import {
-  AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
+  AppShell, Box, ChatMark, ClaudeLogo, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
 } from '../ui';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { promptForSecret } from '../secret-prompt';
 import { probeDevApiHealth, currentOwner, OUR_VERSION } from '../api';
 import { installState } from '../install-state';
+import { setupHeld, whenSetupReleased } from '../setup-hold.mjs';
+import { whenAdminKnown } from '../install-gate';
 import { removalState } from '../install-remove';
+import { gateView } from '../gate-view.mjs';
+import { ME_RECORD_NO_ACCESS } from '../me-record.mjs';
 import { watch as watchApi } from '../events';
 import { VPN_PATH } from '../vpn';
 import { socketsWork, rancherOwnAddress } from '../sockets';
 import {
-  DEV_PRODUCT, BLANK_CLUSTER, HOME_ROUTE
+  DEV_PRODUCT, BLANK_CLUSTER, HOME_ROUTE, HOOKS_ROUTE,
 } from '../config/constants';
+import { resolveWorkbenchMenu } from '../hooks/nav-surface.mjs';
+import { resolvePageOverride } from '../hooks/page-lookup.mjs';
+import {
+  hooksState, startHooksLoader, resolveActivePageHook, markHookFailuresSeen, toggleHooksInTab,
+} from '../hooks/loader';
+import { hooksBarPillView } from '../hooks/ui-state.mjs';
 
 export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, WhatsNewSheet, LiveTourRow, WorkbenchCards, SharedBrowserStatus, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, SessionSigninModal, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, AccessGate, LiveMenu, HookFailureBar, WhatsNewSheet, LiveTourRow, WorkbenchCards, SharedBrowserStatus, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
   },
 
   data() {
     return {
       drawer: false, menu: false, socketsBlocked: false, ownAddress: '', drawerLive,
+      /** The no-access state's words, the panel's own (me-record.mjs), so the two cannot drift apart. */
+      noAccessWords:  ME_RECORD_NO_ACCESS,
+      drawerSheet:    false,
       /** What's new (components/tour/WhatsNewSheet.vue): the tours of this version and, for an admin, of Live. */
       toursOpen: false,
+      /** Status/error note emitted by the inlined LiveTourRow, shown beneath the Live switch. */
+      liveTourNote:  null,
       /** The Rancher's tours (GET /tours) and the ones this browser has played: What's new pulses for one not played yet. */
       tours:          [],
       playedTours,
@@ -125,7 +142,6 @@ export default {
       /** Interrupt duty, the person's Dev-wide state (home/interrupt-duty.ts): the menu sets it, the bar says it. */
       duty,
       dutyNote:       DUTY_LOCAL_NOTE,
-      dutyWhat:       DUTY_WHAT,
       /**
        * Whether the SUSE lab connections are shown (Settings' switch, else whether one is connected): interrupt duty
        * only brings SUSE's Jira bugs into Next up, so its switch and its pill are drawn only then (the fresh-install
@@ -151,6 +167,7 @@ export default {
        */
       // Open again after a reload of this tab, if it was open (page-memory.mjs).
       conversations: readKept('conversations-open', 'session') === '1',
+      conversationsResume: false,
       /** dev-api's /vpn, watched on every page: whether something is waiting for a VPN login. */
       vpn:           null,
       /** dev-api's /github/signin, watched on every page: whether something is waiting for the shared browser's GitHub sign-in. */
@@ -158,6 +175,13 @@ export default {
       stopVpn:       null,
       /** Create Workspace, opened from anywhere by openCreateWorkspace (create-workspace.ts). */
       createAsk:     createWorkspaceAsk,
+      /** Reactive Live Hooks runtime state (hooks/loader.ts). */
+      hooksState,
+      stopHooks:          null,
+      stopSetupHold:      null,
+      hookPreviousTitle:  '',
+      hookAppliedTitle:   '',
+      stopHookTitleGuard: null,
     };
   },
 
@@ -167,8 +191,11 @@ export default {
       return assistantView().badge;
     },
 
-    /** The newest thing waiting for a VPN login, if the tunnel is down. */
+    /** The newest thing waiting for a VPN login, if the tunnel is down (administrators only until F22.4). */
     vpnLatestAsk() {
+      if (this.install.admin !== true || this.vpn?.adminOnly) {
+        return '';
+      }
       const asks = this.vpn && this.vpn.phase !== 'connected' ? this.vpn.asks || [] : [];
 
       return asks.length ? asks[asks.length - 1].at : '';
@@ -217,11 +244,12 @@ export default {
     },
 
     /**
-     * The slow pulse (nextup-cards-v3.md §4.2): in a stable tab while live differs in a way the person has not seen in
-     * the Dev menu, and the menu is closed. It stops in live tabs, where you already are.
+     * The slow pulse (nextup-cards-v3.md §4.2): in an admin's stable tab while live differs in a way the person has not
+     * seen in the Dev menu, and the menu is closed. It stops in live tabs, where you already are, and never shows for
+     * non-admins (F43, design §7.1).
      */
     pulse() {
-      return this.switcherSeen !== null && switcherPulses(this.liveDiff, { liveTab: this.liveTab, seenFp: this.switcherSeen, menuOpen: this.menu });
+      return this.install.admin === true && this.switcherSeen !== null && switcherPulses(this.liveDiff, { liveTab: this.liveTab, seenFp: this.switcherSeen, menuOpen: this.menu });
     },
 
     /**
@@ -237,9 +265,14 @@ export default {
       return workbenchMenuLabel({ liveTab: this.liveTab, liveWhy: this.pulse ? this.liveDiff.why : '', whatsNew: this.whatsNewPulse });
     },
 
+    /** The installed version has a tour that plays in this tab (whats-new.mjs): What's new is in the menu only then (lap 6's T3). */
+    whatsNewShown() {
+      return whatsNewShown(this.tours, { installed: releaseNotice.installed || OUR_VERSION, channel: CHANNEL });
+    },
+
     /** The installed version has a tour this browser has not played (whats-new.mjs): What's new pulses until it is. */
     whatsNewPulse() {
-      return !!unplayedWhatsNew(this.tours, { installed: releaseNotice.installed || OUR_VERSION, played: this.playedTours.ids });
+      return this.whatsNewShown && !!unplayedWhatsNew(this.tours, { installed: releaseNotice.installed || OUR_VERSION, played: this.playedTours.ids });
     },
 
     /** What's new's accessible name while it pulses, which says why; otherwise its own words. */
@@ -275,11 +308,21 @@ export default {
       return at && this.visible && this.answered.ready && !this.answered.map[`ask:github-signin:${ at }`] ? at : '';
     },
 
+    /**
+     * What the gate draws in place of the pages, '' for none (gate-view.mjs, ClusterSetup's rule too). P2: while setup
+     * this page started (or follows) is under way, its "Dev is installed." card until Continue, and a removal and its end
+     * screen (install-remove.ts). Multi-user P2.13: while the person waits on Finish. R4-M1: no access, and a page that is
+     * not an administrator's until dev-api says whether it may open Workbench.
+     */
+    gate() {
+      return gateView({
+        preview: this.setupPreview, noAccess: this.install.noAccess, phase: this.install.phase, admin: this.install.admin, checked: this.install.checked, readyCard: this.install.readyCard, setupStartedAt: this.install.setupStartedAt, setupDoneAt: this.install.setupDoneAt, removalActive: this.removal.active, removalDone: this.removal.done,
+      });
+    },
+
+    /** The gate holds the page exactly when it has something to draw, so it is never blank (N=21). */
     blockingSetup() {
-      // P2: also while setup this page started (or follows) is under way, its "Dev is installed." card until Continue,
-      // and a removal and its end screen (install-remove.ts).
-      return !!this.setupPreview || ['bootstrapping', 'needs-admin', 'needs-consent'].includes(this.install.phase)
-        || this.install.readyCard || (!!this.install.setupStartedAt && !this.install.setupDoneAt) || this.removal.active || this.removal.done;
+      return this.gate !== '';
     },
 
     /** `?setup-gate=` draws the gate in one of its states for a visual check ('1' is the progress card), and changes nothing else. */
@@ -291,6 +334,82 @@ export default {
 
     host() {
       return window.location.host;
+    },
+
+    /** The Workbench menu entries for this person, resolved through the data-driven nav surface. */
+    workbenchMenuEntries() {
+      void this.hooksState.versionBump;
+
+      return resolveWorkbenchMenu({
+        admin:         this.install.admin === true,
+        whatsNewShown: this.whatsNewShown,
+        labShown:      this.labShown,
+        loginName:     this.principal?.loginName || '',
+      });
+    },
+
+    /** Whether the Live tour entry is enabled in the Workbench menu (inlined on the Live switch row). */
+    liveTourInMenu() {
+      return this.workbenchMenuEntries.some((entry) => entry.kind === 'tour');
+    },
+
+    /** The first footer-section menu entry id, so the Divider sits in the exact stock spot. */
+    firstFooterMenuId() {
+      const first = this.workbenchMenuEntries.find((entry) => entry.section === 'footer');
+
+      return first ? first.id : '';
+    },
+
+    /** Active page hook match and failure/original status for the current route. */
+    activePageHook() {
+      return resolveActivePageHook(this.$route?.path || '');
+    },
+
+    /** Bar UiBarPill model for Live Hooks (reviews/phase2-plan-design.md §3.1). */
+    hooksPill() {
+      return hooksBarPillView(this.hooksState, this.activePageHook.hook ? this.activePageHook : null);
+    },
+
+    /** Show the mobile drawer Hooks toggle whenever the person has hooks or hooks are off in this tab. */
+    showDrawerHooksSwitch() {
+      return (Array.isArray(this.hooksState.hooks) && this.hooksState.hooks.length > 0)
+        || this.hooksState.tabState === 'off'
+        || Boolean(this.hooksPill && this.hooksPill.tone !== 'error');
+    },
+
+    /** Effective on/off state of the mobile drawer Hooks toggle. */
+    drawerHooksOn() {
+      return this.hooksState.tabState === 'on'
+        && this.hooksState.clusterEnabled !== false
+        && !this.hooksState.adminOffBy
+        && !this.hooksState.cannotRun;
+    },
+
+    /** Disabled when hooks are turned off cluster-wide, by an admin, or blocked by CSP. */
+    drawerHooksDisabled() {
+      return this.hooksState.clusterEnabled === false
+        || Boolean(this.hooksState.adminOffBy)
+        || Boolean(this.hooksState.cannotRun);
+    },
+
+    /** Active page-hook override for the current route, or null for the stock `<RouterView>`. */
+    pageOverride() {
+      void this.hooksState.versionBump;
+      if (this.activePageHook.showingOriginal) {
+        return null;
+      }
+
+      return resolvePageOverride(this.$route?.path || '');
+    },
+
+    /** Document title for an active custom page hook (`P-10`), empty for stock pages or when showing original. */
+    activePageHookTitle() {
+      if (!this.pageOverride) {
+        return '';
+      }
+      const title = String(this.pageOverride.title || this.activePageHook?.hook?.title || '').trim();
+
+      return title ? `${ title } · Workbench` : '';
     },
   },
 
@@ -313,6 +432,24 @@ export default {
       }
     },
 
+    /** On mobile, Live lives in the nav drawer: open 800ms clears the nav-menu pulse just as the desktop menu does. */
+    drawer(open) {
+      if (open) {
+        this.readLab();
+      }
+      clearTimeout(this.switcherSeenTimer);
+      if (open && !this.liveTab) {
+        this.switcherSeenTimer = setTimeout(() => {
+          const fp = this.liveDiff.differs ? this.liveDiff.fp : '';
+
+          if (this.drawer && fp && fp !== this.switcherSeen) {
+            this.switcherSeen = fp;
+            writeKept(this.switcherSeenKey, fp);
+          }
+        }, SWITCHER_SEEN_MS);
+      }
+    },
+
     /** The cluster's settings read again with a change, which may be the SUSE lab switch. */
     'settings.version'() {
       this.readLab();
@@ -324,11 +461,19 @@ export default {
     },
 
     // A drawer that stayed open over the page it just opened would have to be closed by hand
-    // every time, which is the whole of what makes a phone nav annoying.
-    $route() {
-      this.drawer = false;
-      this.menu = false;
+    // every time, which is the whole of what makes a phone nav annoying. Ignore same-URL
+    // popstate ticks (e.g. closing a ConversationModal's history entry as the drawer opens).
+    $route(next, prev) {
+      if (!prev || next?.fullPath !== prev?.fullPath) {
+        this.drawer = false;
+        this.menu = false;
+      }
       this.checkQuickSetup();
+      this.syncHookDocumentTitle(this.activePageHookTitle);
+    },
+
+    activePageHookTitle(next, prev) {
+      this.syncHookDocumentTitle(next, prev);
     },
 
     /**
@@ -360,14 +505,32 @@ export default {
   },
 
   async mounted() {
-    // The Assistant's feed, for the header's badge on every Workbench page (spec step 2a).
-    followAssistant();
+    // Someone who is not an administrator may have no road to Workbench (design review R4-M1): their page waits for
+    // dev-api's answer (the gate's checking state) and, refused, starts nothing, so nothing is read after that answer.
+    // An administrator's starts at once, as before.
+    const admin = await whenAdminKnown().catch(() => true);
+
+    if (!admin && !this.install.checked) {
+      await probeDevApiHealth();
+    }
+    if (this.install.noAccess || this.unmounted) {
+      if (!this.unmounted) {
+        this.stopNarrow = onNarrowChange((narrow) => {
+          this.narrow = narrow;
+        });
+      }
+
+      return;
+    }
+    if (!admin) {
+      this.stopNarrow = onNarrowChange((narrow) => {
+        this.narrow = narrow;
+      });
+      this.startHooksForSession();
+
+      return;
+    }
     this.stopSetupHost = registerAskHost();
-    // The saved credentials checked once a day, on a person's visit (onboarding P3, section 7): never on an automated load.
-    this.stopDaily = pageVisit().onVisit(() => {
-      dailyCheck().catch(() => undefined);
-    });
-    loadAnswered();
     if (this.liveTab) {
       this.stopPill = hideLivePillWhileMounted();
       // ── theme ── the live note follows the badge's
@@ -376,15 +539,8 @@ export default {
       };
       window.addEventListener(LIVE_NOTE_EVENT, this.onLiveNote);
     }
-    this.stopDuty = watchInterruptDuty(() => undefined);
-    this.readLab();
     this.stopNarrow = onNarrowChange((narrow) => {
       this.narrow = narrow;
-    });
-    currentOwner().then((owner) => {
-      this.owner = owner;
-    }).catch(() => {}).finally(() => {
-      this.switcherSeen = readKept(this.switcherSeenKey);
     });
     // Seen in another tab of this browser is seen here too.
     this.onSwitcherSeen = (event) => {
@@ -394,31 +550,60 @@ export default {
     };
     window.addEventListener('storage', this.onSwitcherSeen);
     document.addEventListener('visibilitychange', this.onVisibility);
-    this.stopSetup = watchSetupStatus((s) => {
-      this.setup = s;
-    });
-    this.stopVpn = watchApi(VPN_PATH, (value) => {
-      this.vpn = value || null;
-    }, { every: 5000 });
-    this.stopTours = watchApi('/tours', (list) => {
-      this.tours = Array.isArray(list) ? list : [];
-    }, { every: LIVE_FEED_EVERY_MS });
-    this.stopGithubSignin = watchApi(GITHUB_SIGNIN_PATH, (value) => {
-      this.githubSignin = value || null;
-      if (value?.signedIn) {
-        notifyGithubSigninDone();
-      }
-    }, { every: 30000 });
     document.addEventListener('keydown', this.onKey);
-    // One probe, so a page whose websockets cannot connect says so once instead of leaving
-    // every terminal dead and the console full of the same line. See sockets.ts.
-    if (await socketsWork() === 'blocked') {
-      this.socketsBlocked = true;
-      this.ownAddress = await rancherOwnAddress(this.$store);
-    }
-    if (!this.install.checked) {
-      await probeDevApiHealth();
-    }
+    // Hold dev-api pollers, hub watches, and hooks loader until Cluster Setup is ready so pre-setup and setup screens
+    // do not fire 404/401/WS storms.
+    this.stopSetupHold = whenSetupReleased(async() => {
+      if (this.unmounted) {
+        return;
+      }
+      // The Assistant's feed, for the header's badge on every Workbench page (spec step 2a).
+      followAssistant();
+      // The saved credentials checked once a day, on a person's visit (onboarding P3, section 7): never on an automated load.
+      this.stopDaily = pageVisit().onVisit(() => {
+        dailyCheck().catch(() => undefined);
+      });
+      loadAnswered();
+      void syncPlayedTours();
+      this.stopDuty = watchInterruptDuty(() => undefined);
+      this.readLab();
+      currentOwner().then((owner) => {
+        this.owner = owner;
+        if (!this.unmounted && !this.stopHooks) {
+          this.stopHooks = startHooksLoader({ owner, admin: this.install.admin === true });
+        }
+      }).catch(() => {
+        if (!this.unmounted && !this.stopHooks) {
+          this.stopHooks = startHooksLoader({ owner: '', admin: this.install.admin === true });
+        }
+      }).finally(() => {
+        this.switcherSeen = readKept(this.switcherSeenKey);
+      });
+      this.stopSetup = watchSetupStatus((s) => {
+        this.setup = s;
+      });
+      this.stopVpn = watchApi(VPN_PATH, (value) => {
+        this.vpn = value || null;
+      }, { every: 5000 });
+      this.stopTours = watchApi('/tours', (list) => {
+        this.tours = Array.isArray(list) ? list : [];
+      }, { every: LIVE_FEED_EVERY_MS });
+      this.stopGithubSignin = watchApi(GITHUB_SIGNIN_PATH, (value) => {
+        this.githubSignin = value || null;
+        if (value?.signedIn) {
+          notifyGithubSigninDone();
+        }
+      }, { every: 30000 });
+      // One probe, so a page whose websockets cannot connect says so once instead of leaving
+      // every terminal dead and the console full of the same line. See sockets.ts.
+      if (await socketsWork() === 'blocked') {
+        this.socketsBlocked = true;
+        this.ownAddress = await rancherOwnAddress(this.$store);
+      }
+      if (!this.unmounted && !this.install.checked) {
+        await probeDevApiHealth();
+      }
+    });
     let ticks = 0;
 
     this.healthTimer = setInterval(() => {
@@ -427,14 +612,36 @@ export default {
       // when an administrator fixes the services, which takes longer than that.
       const waitingOnAdmin = this.install.phase === 'needs-admin';
 
-      if ((this.blockingSetup && (!waitingOnAdmin || ticks % 6 === 0)) || this.install.phase === 'upgrading' || this.install.phase === 'degraded') {
+      // No access is an end (R4-M1): nothing is asked again.
+      if (this.install.noAccess) {
+        return;
+      }
+
+      // Do not probe dev-api while waiting for Cluster Setup consent or before setup services are ready.
+      if (setupHeld() || this.install.phase === 'needs-consent') {
+        return;
+      }
+
+      // And while a set-up cluster's dev-api has not answered this load (a slow link): the page draws from what it has,
+      // and finds the service again within seconds of it answering.
+      const unanswered = this.install.setUp && this.install.checked && !this.install.devApiReachable;
+
+      if ((this.blockingSetup && (!waitingOnAdmin || ticks % 6 === 0)) || unanswered || this.install.phase === 'upgrading' || this.install.phase === 'degraded') {
         probeDevApiHealth();
       }
     }, 5000);
     this.checkQuickSetup();
+    this.syncHookDocumentTitle(this.activePageHookTitle);
+    if (typeof this.$router?.afterEach === 'function') {
+      this.stopHookTitleGuard = this.$router.afterEach(() => {
+        this.syncHookDocumentTitle(this.activePageHookTitle);
+      });
+    }
   },
 
   beforeUnmount() {
+    // A mount still waiting on the access answer starts nothing once the page is gone.
+    this.unmounted = true;
     clearTimeout(this.switcherSeenTimer);
     window.removeEventListener('storage', this.onSwitcherSeen);
     this.stopSetupHost?.();
@@ -449,12 +656,53 @@ export default {
     this.stopVpn?.();
     this.stopGithubSignin?.();
     this.stopTours?.();
+    this.stopSetupHold?.();
+    this.stopHooks?.();
+    this.stopHookTitleGuard?.();
+    this.stopHookTitleGuard = null;
+    if (typeof document !== 'undefined' && this.hookPreviousTitle && this.hookAppliedTitle && document.title === this.hookAppliedTitle) {
+      document.title = this.hookPreviousTitle;
+    }
+    this.hookPreviousTitle = '';
+    this.hookAppliedTitle = '';
     document.removeEventListener('keydown', this.onKey);
   },
 
   methods: {
-    /** Ask Dev: the agent panel opens (or closes), as the chord does. */
+    startHooksForSession() {
+      currentOwner().then((owner) => {
+        this.owner = owner;
+        if (!this.unmounted && !this.stopHooks) {
+          this.stopHooks = startHooksLoader({ owner, admin: this.install.admin === true });
+        }
+      }).catch(() => {
+        if (!this.unmounted && !this.stopHooks) {
+          this.stopHooks = startHooksLoader({ owner: '', admin: this.install.admin === true });
+        }
+      }).finally(() => {
+        this.switcherSeen = readKept(this.switcherSeenKey);
+      });
+      this.syncHookDocumentTitle(this.activePageHookTitle);
+      if (!this.stopHookTitleGuard && typeof this.$router?.afterEach === 'function') {
+        this.stopHookTitleGuard = this.$router.afterEach(() => {
+          this.syncHookDocumentTitle(this.activePageHookTitle);
+        });
+      }
+    },
+    /** Ask Dev: on desktop toggles the agent panel; on mobile toggles conversations (resuming the last chat). */
     askDev() {
+      if (this.narrow) {
+        this.drawer = false;
+        if (this.conversations) {
+          this.conversations = false;
+          this.conversationsResume = false;
+        } else {
+          this.conversationsResume = true;
+          this.conversations = true;
+        }
+
+        return;
+      }
       toggleAgentPanel();
     },
 
@@ -520,10 +768,50 @@ export default {
       }).catch(() => undefined);
     },
 
+    /** The bar's hooks pill: acknowledge failure pulse and open Tools → Hooks. */
+    openHooksMenu() {
+      markHookFailuresSeen();
+      this.$router?.push?.({ path: `/${ DEV_PRODUCT }/c/${ BLANK_CLUSTER }/tools`, hash: '#hooks' });
+    },
+
+    /** Keep `document.title` aligned with an active custom page hook (`P-10`), restoring when leaving. */
+    syncHookDocumentTitle(nextTitle = this.activePageHookTitle) {
+      if (typeof document === 'undefined' || this.unmounted) {
+        return;
+      }
+      if (nextTitle) {
+        if (!this.hookPreviousTitle) {
+          const current = String(document.title || '').trim();
+
+          this.hookPreviousTitle = current && current !== nextTitle && !current.endsWith(' · Workbench') ? current : 'Rancher';
+        }
+        this.hookAppliedTitle = nextTitle;
+        document.title = nextTitle;
+        this.$nextTick(() => {
+          if (!this.unmounted && this.activePageHookTitle === nextTitle && document.title !== nextTitle) {
+            document.title = nextTitle;
+          }
+        });
+      } else if (this.hookPreviousTitle || this.hookAppliedTitle) {
+        const restore = this.hookPreviousTitle || 'Rancher';
+        const applied = this.hookAppliedTitle;
+
+        this.hookPreviousTitle = '';
+        this.hookAppliedTitle = '';
+        if (applied && document.title === applied) {
+          document.title = restore;
+        }
+      }
+    },
+
     /** The bar's "On interrupt duty": open the menu with focus on its switch. */
     openDutyMenu() {
       this.menu = true;
-      setTimeout(() => this.$refs.dutySwitch?.focus?.(), 60);
+      setTimeout(() => {
+        const sw = Array.isArray(this.$refs.dutySwitch) ? this.$refs.dutySwitch[0] : this.$refs.dutySwitch;
+
+        sw?.focus?.();
+      }, 60);
     },
 
     onVisibility() {
@@ -533,7 +821,22 @@ export default {
     /** The drawer goes as the list comes: it is a nav entry, and a nav entry leaves the drawer. */
     openConversations() {
       this.drawer = false;
+      this.conversationsResume = false;
       this.conversations = true;
+    },
+
+    /** Toggle hooks on/off in this tab from the mobile nav drawer switch. */
+    toggleDrawerHooks(on) {
+      void toggleHooksInTab(Boolean(on)).catch(() => undefined);
+    },
+
+    /** Toggle the mobile nav drawer, closing any open conversation modal so the drawer is never hidden behind it. */
+    toggleDrawer() {
+      this.drawer = !this.drawer;
+      if (this.drawer) {
+        this.conversations = false;
+        closeConversationModal();
+      }
     },
 
     /** Escape shuts the phone's drawer. The wordmark menu is a DevPopover, which shuts itself. */
@@ -543,9 +846,28 @@ export default {
       }
     },
 
+    /** Access gate poll succeeded: lift the gate and re-probe dev-api. */
+    onAccessGranted() {
+      this.install.noAccess = false;
+      this.install.accessRemoved = false;
+      probeDevApiHealth();
+    },
+
     /** Back to Rancher: its home page, which is where its own nav starts. */
     toRancher() {
       window.location.href = '/dashboard/home';
+    },
+
+    /** The drawer state's split button (decision 17): its face opens the drawer, on a phone Conversations; the caret goes back. */
+    drawerPick(id) {
+      this.drawerSheet = false;
+      if (id === 'back') {
+        this.toRancher();
+      } else if (this.narrow) {
+        this.conversations = true;
+      } else {
+        openAgentPanel();
+      }
     },
   },
 };
@@ -555,15 +877,18 @@ export default {
   <AppShell
     :bare="blockingSetup"
     :drawer-open="drawer"
+    :compact-narrow="Boolean(duty.on && labShown && hooksPill)"
     @close-drawer="drawer = false"
   >
     <template #mobile-toggle>
       <UiIconButton
         :icon="drawer ? 'icon-close' : 'icon-menu'"
-        aria-label="Workbench's pages"
+        size="bar"
+        :pulse="brandPulse && !drawer"
+        :aria-label="brandPulse ? switcherLabel : 'Workbench\'s pages'"
         :aria-expanded="drawer ? 'true' : 'false'"
         data-testid="dev-drawer-toggle"
-        @click="drawer = !drawer"
+        @click="toggleDrawer"
       />
     </template>
 
@@ -594,11 +919,13 @@ export default {
             brand
             :live="liveTab"
             :live-note="liveNote"
-            :open="menu"
-            :pulse="brandPulse"
+            :open="!narrow && menu"
+            :show-chevron="!narrow"
+            :pulse="!narrow && brandPulse"
             :aria-label="switcherLabel"
             data-testid="dev-menu-toggle"
-            @click="menu = !menu"
+            :compact-narrow="Boolean(duty.on && labShown && hooksPill)"
+            @click="narrow ? $router.push(homeTo) : (menu = !menu)"
           >
             <template #icon>
               <UiImage
@@ -608,6 +935,7 @@ export default {
             </template>
           </UiBrandButton>
           <UiPopover
+            v-if="!narrow"
             align="start"
             data-testid="dev-menu"
             :open="menu"
@@ -616,115 +944,109 @@ export default {
           >
             <Box
               pad="2"
-              max-width="280px"
+              max-width="300px"
             >
               <Stack gap="1">
-                <UiMenuItem
-                  :to="homeTo"
-                  @click="menu = false"
+                <template
+                  v-for="entry in workbenchMenuEntries"
+                  :key="entry.id"
                 >
-                  <template #icon>
-                    <UiImage
-                      :src="workbenchMark"
-                      alt=""
-                      width="18px"
+                  <Divider v-if="entry.id === firstFooterMenuId" />
+                  <UiMenuItem
+                    v-if="entry.kind === 'home'"
+                    :to="homeTo"
+                    @click="menu = false"
+                  >
+                    <template #icon>
+                      <UiImage
+                        :src="workbenchMark"
+                        alt=""
+                        width="18px"
+                      />
+                    </template>
+                    {{ entry.label }}
+                  </UiMenuItem>
+                  <UiMenuItem
+                    v-else-if="entry.kind === 'whats-new'"
+                    data-testid="dev-menu-tours"
+                    :pulse="whatsNewPulse"
+                    :aria-label="whatsNewLabel"
+                    @click="menu = false; toursOpen = true"
+                  >
+                    <template #icon>
+                      <UiIcon
+                        :name="entry.icon || 'icon-star'"
+                        size="xs"
+                        tone="muted"
+                      />
+                    </template>
+                    {{ entry.label }}
+                  </UiMenuItem>
+                  <!--
+                    Interrupt duty: the person's Dev-wide state, set here and nowhere else (home/interrupt-duty.ts). Only
+                    while the SUSE lab connections are shown, since all it does is bring SUSE's Jira bugs into Next up.
+                  -->
+                  <template v-else-if="entry.kind === 'interrupt-duty'">
+                    <UiSwitch
+                      ref="dutySwitch"
+                      :label="entry.label"
+                      :model-value="duty.on"
+                      :busy="duty.saving"
+                      data-testid="dev-menu-duty"
+                      @update:model-value="toggleDuty"
                     />
-                  </template>
-                  Workbench
-                </UiMenuItem>
-                <UiMenuItem
-                  data-testid="dev-menu-tours"
-                  :pulse="whatsNewPulse"
-                  :aria-label="whatsNewLabel"
-                  @click="menu = false; toursOpen = true"
-                >
-                  <template #icon>
-                    <UiIcon
-                      name="icon-star"
-                      size="xs"
-                      tone="muted"
-                    />
-                  </template>
-                  What's new
-                </UiMenuItem>
-                <!-- In a Live tab only: the tour of what this Live build has that the installed version does not (live-tour.mjs). -->
-                <LiveTourRow
-                  :live-diff="liveDiff"
-                  @close="menu = false"
-                />
-                <!--
-                  Interrupt duty: the person's Dev-wide state, set here and nowhere else (home/interrupt-duty.ts). Only
-                  while the SUSE lab connections are shown, since all it does is bring SUSE's Jira bugs into Next up.
-                -->
-                <template v-if="labShown">
-                  <UiSwitch
-                    ref="dutySwitch"
-                    label="Interrupt duty"
-                    :model-value="duty.on"
-                    :busy="duty.saving"
-                    aria-describedby="dev-menu-duty-what"
-                    data-testid="dev-menu-duty"
-                    @update:model-value="toggleDuty"
-                  />
-                  <Box gutter>
                     <UiText
-                      id="dev-menu-duty-what"
+                      v-if="duty.local"
                       size="xs"
                       tone="muted"
                     >
-                      {{ dutyWhat }}
+                      {{ dutyNote }}
                     </UiText>
-                  </Box>
-                  <UiText
-                    v-if="duty.local"
-                    size="xs"
-                    tone="muted"
-                  >
-                    {{ dutyNote }}
-                  </UiText>
-                  <UiText
-                    v-if="duty.error"
-                    size="xs"
-                    tone="error"
-                    role="alert"
-                  >
-                    {{ duty.error }}
-                  </UiText>
-                </template>
-                <!--
-                  Live dev, for an admin (decision 5): where the always-on build on lte-live stands, and switching this
-                  tab to it. Nothing to start or stop. It draws nothing for anyone else; the Live badge is the way back.
-                -->
-                <LiveMenu
-                  :live-diff="liveDiff"
-                  @close="menu = false"
-                />
-                <Divider />
-                <Box
-                  v-if="principal && principal.loginName"
-                  gutter
-                  pad="1"
-                >
-                  <UiText
-                    size="xs"
-                    tone="muted"
-                  >
-                    {{ principal.loginName }}
-                  </UiText>
-                </Box>
-                <UiMenuItem
-                  data-testid="dev-back-to-rancher"
-                  @click="toRancher"
-                >
-                  <template #icon>
-                    <UiIcon
-                      name="icon-chevron-left"
+                    <UiText
+                      v-if="duty.error"
                       size="xs"
-                      tone="muted"
-                    />
+                      tone="error"
+                      role="alert"
+                    >
+                      {{ duty.error }}
+                    </UiText>
                   </template>
-                  Back to Rancher
-                </UiMenuItem>
+                  <!--
+                    Live toggle, for an admin: switches this tab between Stable and Live. Hidden for non-admins.
+                  -->
+                  <LiveMenu
+                    v-else-if="entry.kind === 'live'"
+                    :live-diff="liveDiff"
+                    :tour-note="liveTourNote"
+                    @close="menu = false"
+                  >
+                    <template
+                      v-if="liveTourInMenu"
+                      #tour
+                    >
+                      <LiveTourRow
+                        inline
+                        :live-diff="liveDiff"
+                        @note="liveTourNote = $event"
+                        @close="menu = false"
+                      />
+                    </template>
+                  </LiveMenu>
+                  <UiMenuItem
+                    v-else-if="entry.kind === 'back-to-rancher'"
+                    data-testid="dev-back-to-rancher"
+                    @click="toRancher"
+                  >
+                    <template #icon>
+                      <UiIcon
+                        :name="entry.icon || 'icon-longhorn'"
+                        size="md"
+                        tone="muted"
+                      />
+                    </template>
+                    {{ entry.label }}
+                  </UiMenuItem>
+                </template>
               </Stack>
             </Box>
           </UiPopover>
@@ -746,22 +1068,34 @@ export default {
           data-testid="dev-duty-indicator"
           @click="openDutyMenu"
         />
+        <!-- Live hooks status pill (desktop top bar only; shown inside the nav drawer on mobile to avoid crowding the wordmark). -->
+        <UiBarPill
+          v-if="!narrow && hooksPill"
+          :icon="hooksPill.icon"
+          :label="hooksPill.label"
+          :short-label="hooksPill.shortLabel"
+          :tone="hooksPill.tone"
+          :pulse="hooksPill.pulse"
+          :hint="hooksPill.hint"
+          data-testid="dev-hooks-indicator"
+          @click="openHooksMenu"
+        />
         <Spacer />
         <!--
-          Ask Dev (onboarding P4, R15): the agent panel, which was only the chord. Words and glyph on a desktop, hidden
-          on a phone; the chord to toggle it in its hover text. Immediately before the bell, which stays last.
+          Conversations / Assistant button next to the notifications bell on both desktop and mobile.
+          Desktop toggles the agent panel; mobile opens directly into the last-used conversation (1 tap in, 1 tap out).
         -->
         <UiIconButton
-          v-if="!narrow"
           size="bar"
-          :aria-label="assistantBadge.count ? `Assistant: ${ assistantBadge.count } for you` : 'Assistant'"
-          hint="Toggle the Assistant (Ctrl+Shift+`): ask what to work on, or talk to your agent"
-          :badge="assistantBadge.count || ''"
+          :aria-label="narrow ? (conversations ? 'Close conversations' : 'Conversations') : (assistantBadge.count ? `Assistant: ${ assistantBadge.count } for you` : 'Assistant')"
+          :tone="narrow && conversations ? 'accent' : 'muted'"
+          :hint="narrow ? (conversations ? 'Close conversations' : 'Open conversations') : 'Toggle the Assistant (Ctrl+Shift+`): ask what to work on, or talk to your agent'"
+          :badge="narrow ? '' : (assistantBadge.count || '')"
           :badge-tone="assistantBadge.tone"
-          :pulse="assistantBadge.pulse"
+          :pulse="!narrow && assistantBadge.pulse"
           aria-keyshortcuts="Control+Shift+Backquote"
-          :aria-expanded="drawerLive.open ? 'true' : 'false'"
-          :active="drawerLive.open"
+          :aria-expanded="(narrow ? conversations : drawerLive.open) ? 'true' : 'false'"
+          :active="narrow ? conversations : drawerLive.open"
           data-testid="dev-ask"
           @click="askDev"
         >
@@ -783,7 +1117,127 @@ export default {
       <DevSidebar
         mode="drawer"
         @conversations="openConversations"
-      />
+        @navigate="drawer = false"
+      >
+        <template #drawer-extra>
+          <Box
+            pad="2"
+            pad-inline="1"
+            :shrink="false"
+            data-testid="dev-drawer-modes"
+          >
+            <Stack gap="1">
+              <Divider />
+              <template
+                v-for="entry in workbenchMenuEntries"
+                :key="`drawer-${ entry.id }`"
+              >
+                <template v-if="entry.id === firstFooterMenuId">
+                  <UiMenuItem
+                    v-if="hooksPill && hooksPill.tone === 'error'"
+                    icon-tone="error"
+                    :pulse="hooksPill.pulse"
+                    data-testid="dev-drawer-hooks-status"
+                    @click="drawer = false; openHooksMenu()"
+                  >
+                    <template #icon>
+                      <UiIcon
+                        :name="hooksPill.icon || 'icon-code'"
+                        size="sm"
+                        tone="error"
+                      />
+                    </template>
+                    {{ hooksPill.label }}
+                  </UiMenuItem>
+                  <UiSwitch
+                    v-else-if="showDrawerHooksSwitch"
+                    label="Hooks"
+                    :model-value="drawerHooksOn"
+                    :busy="hooksState.switching"
+                    :disabled="drawerHooksDisabled"
+                    data-testid="dev-drawer-hooks-switch"
+                    @update:model-value="toggleDrawerHooks"
+                  />
+                  <Divider />
+                </template>
+                <UiMenuItem
+                  v-if="entry.kind === 'whats-new'"
+                  data-testid="dev-menu-tours"
+                  :pulse="whatsNewPulse"
+                  :aria-label="whatsNewLabel"
+                  @click="drawer = false; toursOpen = true"
+                >
+                  <template #icon>
+                    <UiIcon
+                      :name="entry.icon || 'icon-star'"
+                      size="xs"
+                      tone="muted"
+                    />
+                  </template>
+                  {{ entry.label }}
+                </UiMenuItem>
+                <template v-else-if="entry.kind === 'interrupt-duty'">
+                  <UiSwitch
+                    ref="dutySwitch"
+                    :label="entry.label"
+                    :model-value="duty.on"
+                    :busy="duty.saving"
+                    data-testid="dev-menu-duty"
+                    @update:model-value="toggleDuty"
+                  />
+                  <UiText
+                    v-if="duty.local"
+                    size="xs"
+                    tone="muted"
+                  >
+                    {{ dutyNote }}
+                  </UiText>
+                  <UiText
+                    v-if="duty.error"
+                    size="xs"
+                    tone="error"
+                    role="alert"
+                  >
+                    {{ duty.error }}
+                  </UiText>
+                </template>
+                <LiveMenu
+                  v-else-if="entry.kind === 'live'"
+                  :live-diff="liveDiff"
+                  :tour-note="liveTourNote"
+                  @close="drawer = false"
+                >
+                  <template
+                    v-if="liveTourInMenu"
+                    #tour
+                  >
+                    <LiveTourRow
+                      inline
+                      :live-diff="liveDiff"
+                      @note="liveTourNote = $event"
+                      @close="drawer = false"
+                    />
+                  </template>
+                </LiveMenu>
+                <UiMenuItem
+                  v-else-if="entry.kind === 'back-to-rancher'"
+                  data-testid="dev-back-to-rancher"
+                  @click="toRancher"
+                >
+                  <template #icon>
+                    <UiIcon
+                      :name="entry.icon || 'icon-longhorn'"
+                      size="md"
+                      tone="muted"
+                    />
+                  </template>
+                  {{ entry.label }}
+                </UiMenuItem>
+              </template>
+            </Stack>
+          </Box>
+        </template>
+      </DevSidebar>
     </template>
 
     <UiBanner
@@ -804,18 +1258,57 @@ export default {
       </UiText>
     </UiBanner>
 
+    <HookFailureBar
+      v-if="!blockingSetup && activePageHook.hook && (activePageHook.status || activePageHook.hook.adminDisabled || hooksState.adminOffBy)"
+      :hook="activePageHook.hook"
+      :status="activePageHook.status"
+      :admin-off-by="hooksState.adminOffBy"
+      :admin-off-reason="hooksState.adminOffReason"
+    />
+
     <Stack
       v-if="blockingSetup"
       fill
       align="center"
     >
+      <!-- Signed-in Rancher user without Workbench access or whose access was removed (design.md §6.5, F1.1, F1.3). -->
       <Box
+        v-if="gate === 'no-access' || gate === 'access-removed'"
+        pad="6"
+        max-width="640px"
+      >
+        <AccessGate
+          :removed="gate === 'access-removed' || Boolean(install.accessRemoved)"
+          :group-name="install.accessGroup || ''"
+          :no-poll="Boolean(setupPreview)"
+          @granted="onAccessGranted"
+        />
+      </Box>
+      <!-- Not an administrator, before dev-api has said whether they may open Workbench: the pages are not drawn on a guess. -->
+      <Box
+        v-else-if="gate === 'checking'"
+        pad="6"
+        max-width="640px"
+      >
+        <AccessGate
+          checking
+          no-poll
+          data-testid="dev-gate-checking"
+        />
+      </Box>
+      <Box
+        v-else
         pad="6"
         max-width="640px"
       >
         <ClusterSetup :preview="setupPreview" />
       </Box>
     </Stack>
+    <component
+      :is="pageOverride.component"
+      v-else-if="pageOverride && pageOverride.component"
+      v-bind="pageOverride.props || {}"
+    />
     <RouterView v-else />
 
     <!--
@@ -841,7 +1334,8 @@ export default {
       <GrowlManager />
       <GlobalConversations
         v-if="conversations"
-        @close="conversations = false"
+        :resume-last="conversationsResume"
+        @close="conversations = false; conversationsResume = false"
       />
       <CreateWorkspaceModal
         v-if="createAsk.open"
@@ -851,7 +1345,7 @@ export default {
         @close="closeCreate"
       />
       <VpnLogin
-        v-if="vpnPrompt"
+        v-if="install.admin === true && vpnPrompt"
         :status="vpn"
         @close="closeVpn"
       />
@@ -859,6 +1353,11 @@ export default {
         v-if="githubPrompt && !vpnPrompt"
         :status="githubSignin"
         @close="closeSignin"
+      />
+      <SessionSigninModal
+        v-if="inbox.sessionAskModal"
+        :ask="inbox.sessionAskModal"
+        @close="inbox.sessionAskModal = null"
       />
       <!-- The one ask (connect.ts): one credential, over the page the person is on, when something needs it. -->
       <ConnectSheet
@@ -878,6 +1377,15 @@ export default {
         v-if="toursOpen"
         @close="toursOpen = false"
       />
+      <UiToast
+        v-if="hooksState.toast"
+        :key="hooksState.toast.id"
+        placement="end"
+        data-testid="dev-hooks-toast"
+        @close="hooksState.toast = null"
+      >
+        {{ hooksState.toast.message }}
+      </UiToast>
       <!-- The Workbench's cards for the Assistant on every Dev page, drawing nothing (none while My Work draws its own). -->
       <WorkbenchCards />
     </template>

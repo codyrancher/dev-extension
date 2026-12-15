@@ -124,14 +124,16 @@ test('P4: one reading everywhere: a downloading browser is not stuck, does not m
   assert.match(bell(failed)[0].title, /^Setting up Workbench stopped at Shared browser/);
   // Tools reads the same row: it says what downloads and for how long, and gives way to nothing else about the browser.
   assert.equal(installBrowserComing(browser), true);
-  assert.equal(installBrowserToolsLine(browser, now), 'The shared browser is still downloading lscr.io/linuxserver/chromium (1.1 GB), 23 min so far. Workbench works without it; it is only needed to attach recordings to GitHub.');
+  assert.equal(installBrowserToolsLine(browser, now), 'The shared browser is still downloading lscr.io/linuxserver/chromium (1.1 GB), 23 min so far. Workbench works without it.');
   assert.equal(installBrowserComing({ ...browser, status: 'ready' }), false);
   const tools = read('pages/Tools.vue');
 
-  assert.match(tools, /v-if="browserContexts && !browserContexts\.reachable && !browserComing"/, 'no "not answering" beside "still downloading"');
-  assert.match(tools, /<Row\n\s+v-if="!browserComing"\n\s+gap="2"\n\s+>\n\s+<UiButton\n\s+v-if="sessionLine\.state === 'signed-out'"/, 'no sign-in or Open for a browser not there yet');
-  assert.match(tools, /<UiTable\n\s+v-if="!browserComing"\n\s+:headers="contextHeaders"/, 'no contexts of a browser not there yet');
-  assert.match(read('components/setup/SharedBrowserState.vue'), /installBrowserToolsLine\(row, now\)/);
+  assert.match(tools, /browserBadge\(\) \{\n\s+if \(sharedBrowserRow\(\)\?\.status === 'failed'\) \{\n\s+return \{ label: 'Failed', tone: 'attention' \};\n\s+\}\n\s+if \(this\.browserComing\) \{\n\s+return \{ label: 'Starting', tone: 'muted' \};\n\s+\}\n\s+if \(this\.browserDown\) \{\n\s+return \{ label: 'Not answering'/, 'no "not answering" beside "still downloading"');
+  assert.match(tools, /browserDown\(\) \{\n\s+return this\.contextsReading === 'down';/, 'down is never while the row is coming (lap5-fixes.test.mjs)');
+  assert.match(tools, /browserFace\(\) \{\n\s+if \(this\.browserComing \|\| this\.browserDown\) \{\n\s+return null;\n\s+\}/, 'no sign-in for a browser not there yet');
+  assert.match(tools, /<UiStatusLine\n\s+v-else-if="!browserComing && sessionLine\.text"/, 'nor its signed-out line');
+  // Its line is installBrowserToolsLine's, through the account Settings reads too (lap 4's N1, lap4-fixes.test.mjs).
+  assert.match(read('components/setup/SharedBrowserState.vue'), /return installBrowserAccount\(this\.row, this\.now, \{ starting: this\.starting \}\);/);
 });
 
 // ── P5: a download cut off ──────────────────────────────────────────────────────────────────────────────────────────
@@ -249,7 +251,7 @@ test('P2: a time left for the shared browser only within its usual time; past it
 
 /** api.ts's ensureUiAggregatorApiService and askUiAggregatorApiService with their state, cut out and run over a fake aggregator. */
 async function aggregatorAsk({ channel = 'stable' } = {}) {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const state = stripTypeScriptTypes(api.slice(api.indexOf('const UI_AGG_RETRY_S = ['), api.indexOf('let uiAggAsking = false;') + 'let uiAggAsking = false;'.length));
   const T = {
     serving: false, reads: 0, writes: [], timers: [], notes: [],
@@ -347,7 +349,7 @@ test('P1: the readiness reads ask whenever the pod is Ready and the APIService i
   assert.match(agg, /const since = Math\.max\(row\.startedAt \|\| 0, Date\.parse\(apiService\?\.metadata\?\.creationTimestamp \|\| ''\) \|\| 0\);/);
   assert.match(readiness, /\} else if \(moving && keepReading\(\)\) \{\n\s+loop = setTimeout\(again, VERIFY_SLOW_EVERY_MS\);/);
   assert.match(readiness, /function keepReading\(\): boolean \{\n\s+return \(!!installState\.setupStartedAt && !installState\.setupDoneAt\) \|\| installState\.steps\.some\(\(s\) => !!s\.downloading\);/);
-  assert.match(read('api.ts'), /export function askUiAggregatorApiService\(\): void \{\n\s+if \(CHANNEL === 'live' \|\| !uiAggPending\) \{\n\s+return;/);
+  assert.match(read('api-bootstrap.ts'), /export function askUiAggregatorApiService\(\): void \{\n\s+if \(CHANNEL === 'live' \|\| !uiAggPending\) \{\n\s+return;/);
 });
 
 // ── What setup creates, and the previews that draw all of this ──────────────────────────────────────────────────────

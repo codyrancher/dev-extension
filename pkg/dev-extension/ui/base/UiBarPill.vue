@@ -35,6 +35,19 @@ export default {
       type:    String,
       default: '',
     },
+
+    /** Semantic tone: '' (accent/on), 'error', 'attention', or 'idle'. */
+    tone: {
+      type:      String,
+      default:   '',
+      validator: (v) => ['', 'error', 'attention', 'idle'].includes(v),
+    },
+
+    /** Gently pulse until acknowledged; steady under prefers-reduced-motion. */
+    pulse: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   emits: ['click'],
@@ -56,7 +69,11 @@ export default {
     ref="button"
     type="button"
     class="ui-bar-pill"
-    :class="shortLabel ? 'ui-bar-pill--short' : 'ui-bar-pill--compact'"
+    :class="[
+      shortLabel ? 'ui-bar-pill--short' : 'ui-bar-pill--compact',
+      tone ? `ui-bar-pill--tone-${ tone }` : '',
+      { 'ui-bar-pill--pulse': pulse },
+    ]"
     v-bind="$attrs"
     v-clean-tooltip="hint || undefined"
     :aria-describedby="hint ? hintId : undefined"
@@ -118,6 +135,38 @@ export default {
   }
 
   &:hover &__pill { border-color: var(--dev-pill-on-ink); }
+
+  &--tone-error &__pill {
+    border-color: var(--status-error);
+    background:   color-mix(in srgb, var(--status-error) 12%, transparent);
+    color:        var(--status-error);
+  }
+
+  &--tone-error:hover &__pill { border-color: var(--status-error); }
+
+  &--tone-attention &__pill {
+    border-color: var(--status-warn, var(--warning));
+    background:   color-mix(in srgb, var(--status-warn, var(--warning)) 12%, transparent);
+    color:        var(--status-warn, var(--warning));
+  }
+
+  &--tone-attention:hover &__pill { border-color: var(--status-warn, var(--warning)); }
+
+  &--tone-idle &__pill {
+    border-color: var(--border);
+    background:   var(--box-bg);
+    color:        var(--muted);
+  }
+
+  &--tone-idle:hover &__pill { border-color: var(--muted); }
+
+  &--pulse &__pill {
+    animation: dev-unseen 2.4s ease-in-out var(--dev-unseen-cycles);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &--pulse &__pill { animation: none; }
+  }
 
   &:focus-visible {
     outline: none;

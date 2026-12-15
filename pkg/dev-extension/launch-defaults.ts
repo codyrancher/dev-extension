@@ -1,6 +1,6 @@
 // What a new conversation's CLI starts with, from the dashboard: Settings' defaults and what each CLI offers,
 // read from dev-api and kept; written from Settings. See launch-options.mjs.
-import { devApi } from './reviews';
+import { devApi } from './http';
 import { readPrefs } from './prefs';
 import { launchDefaultsOf } from './launch-options.mjs';
 
@@ -9,13 +9,15 @@ type Json = any;
 
 let held: Promise<Json> | null = null;
 let choices: Promise<Json> | null = null;
+/** No choices read: each CLI starts on its own model, effort and mode. */
+const NO_CHOICES = () => ({ claude: { models: [], efforts: [], modes: [] }, agy: { models: [], efforts: [], modes: [] } });
 
 /**
- * The defaults dev-api holds. The CLI was a person's preference before it was a default here, so a doc
- * with none takes the preference's; one that cannot be read is no defaults, asked again next time.
+ * The person's own CLI defaults (`GET /me/agent-defaults`, falling back to `prefs.cli` / empty defaults).
+ * Personal for both administrators and standard users; one that cannot be read is no defaults, asked again next time.
  */
 export function readAgentDefaults(): Promise<Json> {
-  held = held || devApi('/agent-defaults').then(launchDefaultsOf).catch(() => {
+  held = held || devApi('/me/agent-defaults').then(launchDefaultsOf).catch(() => {
     held = null;
 
     return launchDefaultsOf(null);
@@ -24,9 +26,9 @@ export function readAgentDefaults(): Promise<Json> {
   return held;
 }
 
-/** Change them: `{ cli?, claude?, agy? }`, merged by dev-api; what is kept is answered. */
+/** Change the person's own CLI defaults: `{ cli?, claude?, agy? }`, merged by dev-api; what is kept is answered. */
 export async function saveAgentDefaults(patch: Json): Promise<Json> {
-  const saved = launchDefaultsOf(await devApi('/agent-defaults', { method: 'PUT', body: JSON.stringify(patch) }));
+  const saved = launchDefaultsOf(await devApi('/me/agent-defaults', { method: 'PUT', body: JSON.stringify(patch) }));
 
   held = Promise.resolve(saved);
 
@@ -38,7 +40,7 @@ export function readAgentChoices(): Promise<Json> {
   choices = choices || devApi('/agent-defaults/choices').catch(() => {
     choices = null;
 
-    return { claude: { models: [], efforts: [], modes: [] }, agy: { models: [], efforts: [], modes: [] } };
+    return NO_CHOICES();
   });
 
   return choices;

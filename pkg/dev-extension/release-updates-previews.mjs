@@ -4,6 +4,7 @@
 //
 // Plain JavaScript; every top-level name starts with `releaseUpdatesPreview`.
 import { RELEASE_UPDATES_PREVIEWS } from './release-updates.mjs';
+import { RELEASE_PHASE1_R1 } from './release-floor.mjs';
 
 const N = '0.3.870';
 
@@ -277,6 +278,63 @@ export function releaseUpdatesPreviewFacts(id, base = {}) {
   case 'too-old-rancher':
     set({ rancher: 'v2.12.4', index: [{ ...index[1], version: '0.3.875', rancherRange: '>= 2.14.0' }, ...upTo(N)] });
     break;
+  case 'go-back-past-phase1':
+  case 'go-back-past-phase1-none': {
+    // Around R1 (release-floor.mjs): the release before it, R1, and the one after, each verified here in turn. On the
+    // one after, Go back offers R1 and holds back the one before; on R1 itself there is nothing left to offer.
+    const [major, minor, patch] = RELEASE_PHASE1_R1.split('.').map(Number);
+    const before = `${ major }.${ minor }.${ patch - 1 }`;
+    const after = `${ major }.${ minor }.${ patch + 1 }`;
+    const at = id === 'go-back-past-phase1' ? after : RELEASE_PHASE1_R1;
+    const around = [after, RELEASE_PHASE1_R1, before].map((version, k) => ({
+      ...index[0], version, summary: 'Fixes under the hood; nothing looks different.', created: iso((k + 1) * 86_400_000),
+    }));
+    const ran = [before, RELEASE_PHASE1_R1, after].filter((v) => v === before || v === RELEASE_PHASE1_R1 || at === after);
+
+    set({
+      ours: at, installed: at, pluginSpec: at, services: at, lastRan: at, index: around.filter((e) => ran.includes(e.version)),
+      track: {
+        ...f.track,
+        good: at,
+        listed: ran,
+        history: ran.map((version, k) => ({
+          version, outcome: 'verified', at: iso((3 - k) * 86_400_000), from: ran[k - 1] || '', why: '', by: '',
+        })),
+      },
+    });
+    break;
+  }
+  // Multi-user P2.13 part 3: GET /system/migrations with person-adopt and the steps after it not applied, the same with a
+  // newer version listed, a fresh install's (nothing to adopt), and every step applied after an update's Finish.
+  case 'finish':
+  case 'finish-available':
+  case 'finish-setup':
+  case 'finished-undo': {
+    const applied = id === 'finished-undo';
+    const migrations = ['grants', 'tokens', 'values', 'owners-p1', 'previews', 'credential-asks', 'person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs']
+      .map((name, k) => ({
+        name, applied: applied || k < 6, setup: name === 'person-adopt' && id === 'finish-setup', running: null, state: applied || k < 6 ? 'applied' : 'none',
+      }));
+
+    set({ migrations, meRecord: null, ...(id === 'finish-available' ? { index: upTo('0.3.871') } : {}) });
+    break;
+  }
+  // Multi-user phase 3: phase 2's steps applied and phase 3's two left, as the adopted person (Alex Chen) and as
+  // someone finishing for them.
+  case 'finish-agent':
+  case 'finish-agent-for': {
+    const migrations = [
+      ...['grants', 'tokens', 'values', 'owners-p1', 'previews', 'credential-asks'].map((name) => ({ name, phase: 1 })),
+      ...['person-adopt', 'owners', 'secret-store', 'person-docs', 'automation-defs'].map((name) => ({ name, phase: 2 })),
+    ].map((e) => ({
+      ...e, applied: true, running: null, state: 'applied',
+    })).concat(['agent-login', 'agent-credential'].map((name) => ({
+      name, phase: 3, applied: false, running: null, state: 'none',
+    })));
+
+    set({ migrations, meRecord: { owner: 'local---u-alex', userId: id === 'finish-agent' ? 'u-alex' : 'u-dana' }, adopted: { userId: 'u-alex', name: 'Alex Chen' } });
+    break;
+  }
   case 'bundle-missing': {
     const record = releaseUpdatesPreviewRecord({ state: 'installed', at: iso(5 * 60_000), startedAt: iso(6 * 60_000) }, now);
 

@@ -1,0 +1,48 @@
+{
+ "event": "Notification",
+ "notification": "permission_prompt",
+ "at": "2026-12-09T20:54:00.000Z",
+ "permission": {
+  "tool": "AskUserQuestion",
+  "input": {
+   "questions": [
+    {
+     "question": "P1.11 stops shared services on YOUR Rancher from reading your personal secret store, with two changes: (1) the Workbench catalog's GitHub credential moves into its own Secret, dev-extension-repo-token (same token, nothing else changes); (2) the shared figma-mcp server is stopped (scaled to 0). I checked: your agents run their own Figma server and no workspace points at the shared one. May I make these changes?",
+     "header": "P1.11",
+     "options": [
+      {
+       "label": "Do both (Recommended)",
+       "description": "Move the catalog credential and stop figma-mcp. Either can be undone: point the catalog back, or scale figma-mcp to 1."
+      },
+      {
+       "label": "Only the catalog credential",
+       "description": "Move the catalog credential; leave figma-mcp running. S24 then stays NOT MET."
+      },
+      {
+       "label": "Neither for now",
+       "description": "Change nothing on your Rancher. S24 stays NOT MET until you approve."
+      }
+     ],
+     "multiSelect": false
+    },
+    {
+     "question": "Some multi-user checks need real accounts on the test Rancher: three test GitHub accounts with classic tokens (S6 now; phase 2's pull request and queue checks), and later three Claude logins plus Jira and Confluence test tokens. Will you provide them?",
+     "header": "Test accts",
+     "options": [
+      {
+       "label": "I'll provide them",
+       "description": "Tell me where they are when ready. Checks that need them wait; everything else continues."
+      },
+      {
+       "label": "Finish without them",
+       "description": "Those checks are recorded as NOT CHECKED, with the reason, and the phases go on without them."
+      }
+     ],
+     "multiSelect": false
+    }
+   ]
+  },
+  "toolUseId": "",
+  "agent": ""
+ }
+}

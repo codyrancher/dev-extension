@@ -9,6 +9,7 @@
 import { instancePasswordValues, newInstanceRandomBytes } from './instance-password';
 import {
   devFetch, clusterBase, cloudCredentialsManifest, secretValue, readSecretStore, readClusters, DEV_SYSTEM_NAMESPACE, DEV_API,
+  instanceValuesAnnotation, writeInstanceValues, currentOwner,
 } from './api';
 import { CHANNEL } from './channel';
 import { APP_INSTANCE } from './config/constants';
@@ -82,27 +83,32 @@ export const RANCHER_STEPS = ['cluster asked for', 'node provisioning', 'Rancher
  * work with its own delivery path.
  */
 async function ec2Ranchers(): Promise<RancherTarget[]> {
-  const cm = await devFetch(`${ clusterBase('local') }/v1/configmaps/${ DEV_SYSTEM_NAMESPACE }/dev-rancher-ec2`).catch(() => null);
+  let doc: Json = await devFetch(`${ DEV_API }/me/ranchers/ec2`).catch(() => null);
 
-  try {
-    const doc = JSON.parse(cm?.data?.['instances.json'] || '{}');
-
-    return (doc.instances || []).map((i: Json): RancherTarget => ({
-      id:     `ec2:${ i.name }`,
-      name:   i.name,
-      url:    i.url || '',
-      kind:   'instance',
-      // `running` is the instance, not Rancher - the box can be up a few minutes before the
-      // container answers - so it reads as installing until there is an address to go to.
-      phase:  i.state === 'running' && i.url ? 'ready' : (i.state === 'running' ? 'installing' : 'created'),
-      step:   i.state === 'running' && i.url ? 3 : 1,
-      detail: i.state === 'running' ? '' : `EC2 instance ${ i.state }`,
-      since:  doc.at || '',
-      nodeIp: i.ip || '',
-    }));
-  } catch {
+  if (!doc) {
     return [];
   }
+  if (typeof doc === 'string') {
+    try {
+      doc = JSON.parse(doc);
+    } catch {
+      return [];
+    }
+  }
+
+  return (doc.instances || []).map((i: Json): RancherTarget => ({
+    id:     `ec2:${ i.name }`,
+    name:   i.name,
+    url:    i.url || '',
+    kind:   'instance',
+    // `running` is the instance, not Rancher - the box can be up a few minutes before the
+    // container answers - so it reads as installing until there is an address to go to.
+    phase:  i.state === 'running' && i.url ? 'ready' : (i.state === 'running' ? 'installing' : 'created'),
+    step:   i.state === 'running' && i.url ? 3 : 1,
+    detail: i.state === 'running' ? '' : `EC2 instance ${ i.state }`,
+    since:  doc.at || '',
+    nodeIp: i.ip || '',
+  }));
 }
 
 export async function listRanchers(store: Store): Promise<RancherTarget[]> {
@@ -110,42 +116,41 @@ export async function listRanchers(store: Store): Promise<RancherTarget[]> {
     // Its own address, not the page's: read through a share, the origin is the share's name.
     id: 'host', name: 'This Rancher', url: await ownRancherUrl(store), kind: 'host', phase: 'host', step: 3, detail: 'the Rancher this dashboard is on', since: '',
   }];
+  const owner = await currentOwner().catch(() => '');
   const instances: Json[] = await store.dispatch('management/findAll', { type: APP_INSTANCE }).catch(() => []);
-  const ranchers = instances.filter((instance) => [RANCHER_HA_APP, RANCHER_SINGLE_APP].includes(instance.spec?.app));
+  const ranchers = instances.filter((instance) => [RANCHER_HA_APP, RANCHER_SINGLE_APP].includes(instance.spec?.app) && !!owner && instance.metadata?.labels?.['dev.rancher.io/owner'] === owner);
 
-  if (!ranchers.length) {
-    return out;
-  }
+  if (ranchers.length) {
+    const [clusters, bundles, machines] = await Promise.all([
+      readClusters().then((r: Json) => r?.data || []).catch(() => []) as Promise<Json[]>,
+      store.dispatch('management/findAll', { type: 'fleet.cattle.io.bundle' }).catch(() => []) as Promise<Json[]>,
+      // The CAPI machines the parent owns for its provisioning-and-cleanup link. Read here rather
+      // than from each instance's downstream, because the parent's view of an instance's cluster
+      // cannot be relied on - so this is the one view of the node that is readable whatever the
+      // cluster agent is doing.
+      //
+      // It used to say the agent disconnecting was "expected, not a fault". It is a fault, it was
+      // always a fault, and saying otherwise here is most of why it went unfixed for weeks. See
+      // the Service note in apps-rancher.ts 30-service.yaml: with no `cattle-system/rancher`
+      // Service the parent's agent started a second Rancher inside itself and died doing it,
+      // every five minutes, on every instance ever built.
+      devFetch('/v1/cluster.x-k8s.io.machines').then((r: Json) => r?.data || []).catch(() => []) as Promise<Json[]>,
+    ]);
 
-  const [clusters, bundles, machines] = await Promise.all([
-    readClusters().then((r: Json) => r?.data || []).catch(() => []) as Promise<Json[]>,
-    store.dispatch('management/findAll', { type: 'fleet.cattle.io.bundle' }).catch(() => []) as Promise<Json[]>,
-    // The CAPI machines the parent owns for its provisioning-and-cleanup link. Read here rather
-    // than from each instance's downstream, because the parent's view of an instance's cluster
-    // cannot be relied on - so this is the one view of the node that is readable whatever the
-    // cluster agent is doing.
-    //
-    // It used to say the agent disconnecting was "expected, not a fault". It is a fault, it was
-    // always a fault, and saying otherwise here is most of why it went unfixed for weeks. See
-    // the Service note in apps-rancher.ts 30-service.yaml: with no `cattle-system/rancher`
-    // Service the parent's agent started a second Rancher inside itself and died doing it,
-    // every five minutes, on every instance ever built.
-    devFetch('/v1/cluster.x-k8s.io.machines').then((r: Json) => r?.data || []).catch(() => []) as Promise<Json[]>,
-  ]);
+    for (const instance of ranchers) {
+      const name = instance.metadata?.name;
+      const cluster = clusters.find((c) => c.name === name || c.id === name);
+      const bundle = bundles.find((b) => b.metadata?.name === `apps-plus-${ name }`);
+      const machine = machines.find((m) => m.metadata?.labels?.['cluster.x-k8s.io/cluster-name'] === name);
 
-  for (const instance of ranchers) {
-    const name = instance.metadata?.name;
-    const cluster = clusters.find((c) => c.name === name || c.id === name);
-    const bundle = bundles.find((b) => b.metadata?.name === `apps-plus-${ name }`);
-    const machine = machines.find((m) => m.metadata?.labels?.['cluster.x-k8s.io/cluster-name'] === name);
-
-    if (instance.metadata?.deletionTimestamp) {
-      out.push({
-        id: `instance:${ name }`, name, url: '', kind: 'instance', phase: 'removing', step: 0, detail: 'Removing, with its cluster and node', since: instance.metadata.deletionTimestamp,
-      });
-      continue;
+      if (instance.metadata?.deletionTimestamp) {
+        out.push({
+          id: `instance:${ name }`, name, url: '', kind: 'instance', phase: 'removing', step: 0, detail: 'Removing, with its cluster and node', since: instance.metadata.deletionTimestamp,
+        });
+        continue;
+      }
+      out.push(await instanceTargetKept(name, instance.metadata?.creationTimestamp || '', cluster, bundle, machine));
     }
-    out.push(await instanceTargetKept(name, instance.metadata?.creationTimestamp || '', cluster, bundle, machine));
   }
 
   // And the ones made directly on EC2, which have no Installation to be found by the loop
@@ -426,33 +431,6 @@ export async function ensureRancherHosts(store: Store, ranchers: RancherTarget[]
 }
 
 /**
- * Names for new Ranchers, handed out in order: short, pronounceable, DNS-safe, and easy to
- * tell apart in a callback list. Nobody types one; the next unused is taken.
- */
-export const CODE_NAMES = [
-  'otter', 'heron', 'lynx', 'falcon', 'marten', 'osprey', 'puffin', 'raven', 'sable', 'wren',
-  'badger', 'condor', 'egret', 'gannet', 'ibis', 'jackal', 'kestrel', 'lark', 'merlin', 'newt',
-];
-
-/** The first code name no instance has yet. */
-export async function nextRancherName(store: Store): Promise<string> {
-  const instances: Json[] = await store.dispatch('management/findAll', { type: APP_INSTANCE }).catch(() => []);
-  const taken = new Set(instances.map((i) => i.metadata?.name));
-  const free = CODE_NAMES.find((n) => !taken.has(n));
-
-  if (free) {
-    return free;
-  }
-  let n = 2;
-
-  while (taken.has(`${ CODE_NAMES[0] }-${ n }`)) {
-    n++;
-  }
-
-  return `${ CODE_NAMES[0] }-${ n }`;
-}
-
-/**
  * A new Rancher of your own: an Installation of the single-node App, which provisions its EC2
  * node through this Rancher and installs Rancher on it. The values are the App's defaults; the
  * address is `<name>.<node ip>.sslip.io` once the node is up, and listRanchers shows it.
@@ -486,8 +464,8 @@ export async function nextRancherName(store: Store): Promise<string> {
  * browser does not have to read anything back out of an instance that may not be reachable yet.
  * 54 characters from the CSPRNG, the length Rancher's own tokens use.
  *
- * It goes into the instance through spec.values (admin-only, like adminPassword and the cloud
- * credentials) and into the agent pod's namespace as a Secret, and nowhere else.
+ * It goes into the instance through its values Secret (multi-user P1.7, with the GitHub client secret
+ * and the cloud credentials) and into the agent pod's namespace as a Secret, and nowhere else.
  */
 function agentBearer(): string {
   const bytes = new Uint8Array(27);
@@ -718,6 +696,9 @@ export async function primeAuth(registry: string): Promise<string> {
   return btoa(JSON.stringify({ auths: { [host]: { auth: btoa(`${ user }:${ password }`) } } }));
 }
 
+/** A Rancher's values that are credentials, kept in its values Secret: the rest of S14's are a preview's. */
+const RANCHER_SECRET_VALUES = ['adminPassword', 'agentToken', 'githubClientSecret', 'cloudCredentials'];
+
 export async function createRancherInstance(store: Store, name: string, app = RANCHER_SINGLE_APP, options: { version?: string; registry?: string } = {}): Promise<void> {
   const clean = name.trim().toLowerCase();
 
@@ -741,8 +722,8 @@ export async function createRancherInstance(store: Store, name: string, app = RA
     await checkRancherTag(tag, registry);
   }
   const agentToken = agentBearer();
-  // Its own admin password (P2's design section 3): made here for this instance, bootstrapped from its values and
-  // kept in its own Secret rancher-admin by its bundle; never one literal shared by every instance.
+  // Its own admin password (P2's design section 3): made here for this instance, kept in its values Secret below,
+  // and bootstrapped from it into its own Secret rancher-admin by its bundle; never one literal shared by every instance.
   const values: Record<string, string> = instancePasswordValues({
     ...RANCHER_INSTANCE_VALUES,
     ...(await managedValues()),
@@ -769,19 +750,44 @@ export async function createRancherInstance(store: Store, name: string, app = RA
   }
   Object.assign(values, await instanceAdminValues(admins?.data, [], { creator, orgs: devSettings().instanceAdminOrgs }));
 
+  // The credentials go into the values Secret the Installation names (multi-user P1.7, spec S14): its spec.values are
+  // read by anybody who may read Installations.
+  const credentials: Record<string, string> = {};
+
+  for (const key of RANCHER_SECRET_VALUES) {
+    if (values[key] !== undefined) {
+      credentials[key] = values[key];
+      delete values[key];
+    }
+  }
+  const owner = await currentOwner().catch(() => '');
   const instance = await store.dispatch('management/create', {
     type:     APP_INSTANCE,
-    metadata: { name: clean, labels: { 'dev.rancher.io/kind': 'rancher' } },
+    metadata: {
+      name:        clean,
+      labels:      { 'dev.rancher.io/kind': 'rancher', ...(owner ? { 'dev.rancher.io/owner': owner } : {}) },
+      annotations: instanceValuesAnnotation(clean),
+    },
     spec:     {
       app, provisionCluster: { enabled: true }, targets: [], values,
     },
   });
 
+  // Its save renders nothing yet: the Secret it names is not there. It is written once the Installation exists, which
+  // the aggregator asks of it, and then the Installation is rendered.
   await instance.save();
+  try {
+    await writeInstanceValues(clean, credentials);
+  } catch (e) {
+    await removeInstallation(clean, () => instance.remove()).catch(() => null);
+    throw e;
+  }
+  await instance.reconcile();
 
   // After the instance exists, so a failure here cannot stop one being made.
   await storeAgentBearer(clean, agentToken);
 }
+
 
 /**
  * Delete a Rancher made here. The Installation owns the cluster Apps Plus provisioned for it

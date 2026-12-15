@@ -67,7 +67,11 @@ export function writeForwardWanted(method, pathname) {
 /** Connection-level headers, which belong to one hop, and the two this file sets itself. */
 const WRITE_FORWARD_DROP = new Set(['host', 'connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'expect', 'content-length', WRITE_FORWARD_HOP, WRITE_FORWARD_FROM]);
 
-/** The headers a write is passed on with: the caller's, less the connection's, with the hop, the first address and the body's length. */
+/**
+ * The headers a write is passed on with: the caller's, less the connection's, with the hop, the first address and the
+ * body's length. A workspace command's `x-dev-proof` goes too: the holder places the write's caller again, and the
+ * proof is part of who that is. It goes only to another dev-api.
+ */
 export function writeForwardHeaders(headers, { pod, from, length }) {
   const out = {};
 

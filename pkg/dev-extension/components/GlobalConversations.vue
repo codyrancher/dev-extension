@@ -10,15 +10,25 @@
 // at phone width (WorkspaceRail, the "Conversations" card): a list of full-width rows, one per
 // conversation, each a split button whose press opens it and whose caret renames, forks or ends
 // it, and a "New conversation" under them. The list is a dialog of the whole screen, and the
-// conversation opened from it is a second one over it, so back - the close button, Escape, or
-// the phone's own back gesture - goes back one layer at a time: conversation, list, page.
+// conversation opened from it is the conversation dialog over it (ConversationModal, the one every
+// conversation opens in), so back - the close button, Escape, or the phone's own back gesture - goes
+// back one layer at a time: conversation, list, page. The conversation's layer keeps its own entry.
 //
 // The conversations are the drawer's own (panelSessions), in the order the drawer last had them,
-// so the same three show up in the same order on both.
+// so the same three show up in the same order on both. Above them, the agent's start state as the drawer says it
+// (multi-user phase 3, design review 4.2), and a conversation opened while it is not up shows that in its body.
+import { installState } from '../install-state';
 import {
-  Box, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSpinner, UiSplitButton, UiText,
+  Box, Divider, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
 } from '../ui';
+import SetupAction from './setup/SetupAction.vue';
+import AgentStateBody from './agent/AgentStateBody.vue';
+import {
+  agentNow, agentPress, agentWake, readAgent, whenAgentUp,
+} from '../agent-now';
+import { agentStartView, agentStartBody } from '../agent-start.mjs';
 import PodTerminal from './PodTerminal';
+import ConversationModal from './ConversationModal.vue';
 import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
 import NewConversationModal from './NewConversationModal.vue';
 import { focusConversation } from '../chat-focus';
@@ -31,6 +41,7 @@ import { ensureAgentCredential } from '../credential';
 import { requireSetup } from '../setup-status';
 import { arrange, readDrawerState } from '../drawer';
 import { readKept, writeKept } from '../page-memory.mjs';
+import { historyEntryIs, historyEntryMark, historyEntryState } from '../history-entry.mjs';
 
 /** How often the dots re-read what each conversation is doing; the drawer's own beat. */
 const STATES_POLL_MS = 12_000;
@@ -42,15 +53,30 @@ export default {
   name: 'GlobalConversations',
 
   components: {
-    Box, NewConversationModal, PodTerminal, Row, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSpinner, UiSplitButton, UiText,
+    AgentStateBody, Box, ConversationModal, Divider, NewConversationModal, PodTerminal, Row, SetupAction, Spacer, Stack, UiButton, UiDot, UiIcon, UiInput, UiModal, UiSkeleton, UiSplitButton, UiStatusLine, UiText,
+  },
+
+  props: {
+    /** Opened from the title-bar button: jump straight into the last-used chat, and close straight back to the page. */
+    resumeLast: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   emits: ['close'],
 
   data() {
+    const kept = readKept('conversations-chat', 'session');
+    const last = this.resumeLast ? readKept('conversations-last-chat') : '';
+    const initialChat = kept || last || '';
+
     return {
+      agentNow,
       sessions:   [],
       loading:    true,
+      /** How many rows the list had last time (page-memory.mjs): the rows held while it is read, so New conversation stays put. */
+      lastCount:  Math.min(8, Number(readKept('conversations-count')) || 3),
       error:      '',
       /** Which CLI the plain press of "New conversation" uses; '' reads as claude. */
       defaultCli: '',
@@ -62,11 +88,19 @@ export default {
       /** The conversation being renamed in its row, and the text so far. */
       renaming:   '',
       draft:      '',
-      /** The conversation open over the list, by id, or '' for none. */
-      chat:       '',
-      /** How many of this component's layers have an entry in history: 0, 1 or 2. */
-      entries:    0,
-      timer:      null,
+      /** The conversation open over the list, by id, or '' for none. Pre-filled on frame 1 when resuming last chat. */
+      chat:             initialChat,
+      lastTitle:        readKept('conversations-last-title') || '',
+      lastCli:          readKept('conversations-last-cli') || '',
+      /** Whether resumeLast has already run for this mount. */
+      resumedOnce:      Boolean(initialChat),
+      /** Whether the list's layer has an entry in history: 0 or 1 (the conversation's is ConversationModal's). */
+      entries:          0,
+      /** The mark the list's entry was pushed with (history-entry.mjs): the key alone is also on the entries a reload left. */
+      entryMark:        '',
+      /** Quietly retrying the agent credential after a transient failure once session reads succeed. */
+      retryingIdentity: false,
+      timer:            null,
     };
   },
 
@@ -82,10 +116,82 @@ export default {
       { id: 'close', label: 'End', icon: 'icon-close', what: 'End this conversation' },
     ],
 
+    /**
+     * The drawer's start line (review 4.2): an administrator also reads the pod's own words, as the shell answered
+     * (installState), since isAdminUser throws until the shell's schemas load (N=45's page rig).
+     */
+    agentLine() {
+      return agentStartView(this.agentNow.agent, { now: this.agentNow.now, admin: installState.admin === true, pressed: this.agentNow.pressed });
+    },
+
+    agentBody() {
+      return agentStartBody(this.agentNow.agent, { now: this.agentNow.now, pressed: this.agentNow.pressed });
+    },
+
+    /** Own active conversations (excluding ended shared-workspace transcripts). */
+    activeSessions() {
+      return this.sessions.filter((s) => !s?.endedByShare);
+    },
+
+    /** Ended shared-workspace transcripts grouped under exact N2.8 Divider labels. */
+    endedShareGroups() {
+      const map = new Map();
+
+      for (const s of this.sessions) {
+        const info = s?.endedByShare;
+
+        if (!info) {
+          continue;
+        }
+        const kind = info.kind || 'removed';
+        const owner = String(info.ownerName || info.ownerDisplayName || 'The owner').trim() || 'The owner';
+        const key = `${ kind }::${ owner }`;
+        let label = `Ended when ${ owner } removed you`;
+
+        if (kind === 'downgraded') {
+          label = `Ended when ${ owner } made you a viewer`;
+        } else if (kind === 'owner-removed') {
+          label = `Ended when ${ owner } lost access`;
+        }
+        if (!map.has(key)) {
+          map.set(key, { key, kind, owner, label, sessions: [] });
+        }
+        map.get(key).sessions.push(s);
+      }
+
+      return [...map.values()];
+    },
+
     /** Looked up fresh, so a refresh that replaces the list cannot strand the open one. */
     chatSession() {
-      return this.sessions.find((s) => s.id === this.chat) || null;
+      if (!this.chat) {
+        return null;
+      }
+      const found = this.sessions.find((s) => s.id === this.chat);
+
+      if (found) {
+        return found;
+      }
+      if (this.loading) {
+        return {
+          id:    this.chat,
+          title: this.lastTitle || conversationLabel(this.chat),
+          state: 'none',
+          cli:   this.lastCli || '',
+        };
+      }
+
+      return null;
     },
+  },
+
+  created() {
+    // Only push the list's history entry when opening on the list; when resuming straight into a
+    // chat, ConversationModal pushes its own entry so closing via the header toggle or nav drawer
+    // never leaves an orphaned devConversations entry behind in window.history.
+    if (!this.chat) {
+      this.push();
+    }
   },
 
   mounted() {
@@ -93,7 +199,7 @@ export default {
       this.defaultCli = prefs.cli || '';
     }).catch(() => {});
     window.addEventListener('popstate', this.onPop);
-    this.push();
+    agentWake().catch(() => undefined);
     this.refresh();
     this.timer = setInterval(() => this.pollStates(), STATES_POLL_MS);
   },
@@ -101,9 +207,20 @@ export default {
   beforeUnmount() {
     window.removeEventListener('popstate', this.onPop);
     clearInterval(this.timer);
+    if (this.entries >= 1 && historyEntryIs(history.state, HISTORY_KEY, this.entryMark)) {
+      this.entries = 0;
+      history.back();
+    }
   },
 
   methods: {
+    /** "Try again", from the start line or a conversation's body. */
+    agentPick(row) {
+      if (row?.id === 'start') {
+        agentPress('start').then(() => readAgent(true)).catch(() => undefined);
+      }
+    },
+
     // -----------------------------------------------------------------------
     // Layers, and the back gesture
     //
@@ -115,37 +232,45 @@ export default {
 
     push() {
       try {
-        // Spread, because vue-router keeps its position in this object and reads it back.
-        history.pushState({ ...history.state, [HISTORY_KEY]: this.entries + 1 }, '');
+        // Over the state under it (vue-router keeps its position there and reads it back), marked as this entry alone.
+        const mark = historyEntryMark('conversations');
+
+        history.pushState(historyEntryState(history.state, HISTORY_KEY, mark), '');
+        this.entryMark = mark;
         this.entries += 1;
       } catch {
         // No entry: the layer still opens, and closes by its button and Escape alone.
       }
     },
 
+    /** A pop that went past the list's own entry closes the list; the conversation's entry going is ConversationModal's. */
     onPop() {
+      if (historyEntryIs(history.state, HISTORY_KEY, this.entryMark)) {
+        return;
+      }
       if (this.entries) {
         this.entries -= 1;
       }
-      if (this.chat) {
-        this.chat = '';
-        writeKept('conversations-chat', '', 'session');
+      this.$emit('close');
+    },
+
+    /** Close the list: back through its history entry if it has one, directly if not. */
+    back() {
+      if (this.entries >= 1) {
+        history.back();
 
         return;
       }
       this.$emit('close');
     },
 
-    /** Close the top layer: back through its history entry if it has one, directly if not. */
-    back() {
-      const layers = this.chat ? 2 : 1;
-
-      if (this.entries >= layers) {
-        history.back();
-
-        return;
+    /** The conversation's dialog went (back, list icon, Escape, or another conversation took its place): back to the list. */
+    closeChat() {
+      this.chat = '';
+      writeKept('conversations-chat', '', 'session');
+      if (!this.entries) {
+        this.push();
       }
-      this.onPop();
     },
 
     // -----------------------------------------------------------------------
@@ -162,11 +287,30 @@ export default {
           this.error = `The agent has no Rancher identity: ${ e?.message || e }`;
         });
         this.sessions = arrange(await panelSessions(), readDrawerState().order || []);
+        this.recoverIdentity();
+        writeKept('conversations-count', String(this.sessions.length));
         // The conversation open over the list before this tab was reloaded, opened again while it lasts.
         const kept = readKept('conversations-chat', 'session');
 
         if (kept && !this.chat && this.sessions.some((s) => s.id === kept)) {
           this.open({ id: kept });
+        } else if (this.chat && !this.sessions.some((s) => s.id === this.chat)) {
+          const fallback = this.activeSessions[0];
+
+          if (fallback) {
+            this.open(fallback);
+          } else {
+            this.chat = '';
+            writeKept('conversations-chat', '', 'session');
+          }
+        } else if (this.resumeLast && !this.resumedOnce && !this.chat) {
+          this.resumedOnce = true;
+          const last = readKept('conversations-last-chat');
+          const target = this.sessions.find((s) => s.id === last) || this.activeSessions[0];
+
+          if (target) {
+            this.open(target);
+          }
         }
       } catch (e) {
         this.error = e?.message || String(e);
@@ -194,15 +338,35 @@ export default {
         const at = now.get(s.id);
 
         // No state is dev-api not having said (agentSessions): the dot keeps what it had.
-        return at ? { ...s, title: this.renaming === s.id ? s.title : at.title, state: at.state ?? s.state } : { ...s, state: 'none' };
+        return at ? { ...s, title: this.renaming === s.id ? s.title : at.title, state: at.state ?? s.state, cli: at.cli || s.cli } : { ...s, state: 'none' };
+      });
+      this.recoverIdentity();
+    },
+
+    /** Retry the agent credential quietly once network reads succeed so a transient mobile error does not stick. */
+    recoverIdentity() {
+      if (this.retryingIdentity || !this.error.startsWith('The agent has no Rancher identity:')) {
+        return;
+      }
+      this.retryingIdentity = true;
+      ensureAgentCredential({ force: false }).then(() => {
+        if (this.error.startsWith('The agent has no Rancher identity:')) {
+          this.error = '';
+        }
+      }).catch(() => {}).finally(() => {
+        this.retryingIdentity = false;
       });
     },
 
     open(session) {
       this.renaming = '';
       this.chat = session.id;
+      this.lastTitle = session.title || '';
+      this.lastCli = session.cli || '';
+      writeKept('conversations-last-chat', session.id);
+      writeKept('conversations-last-title', this.lastTitle);
+      writeKept('conversations-last-cli', this.lastCli);
       writeKept('conversations-chat', session.id, 'session');
-      this.push();
       // Opened - new, forked or picked from the list - is somewhere to type: the cursor goes in its box.
       focusConversation(session.id);
     },
@@ -250,7 +414,8 @@ export default {
       this.starting = true;
       this.error = '';
       try {
-        const id = await startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' });
+        // Made once the agent's pod answers: while it starts, its start state is drawn above the list and the press waits.
+        const id = await whenAgentUp(() => startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' }));
         const session = {
           id, title: conversationLabel(id), state: 'none', cli: cli === 'claude' ? '' : cli
         };
@@ -332,12 +497,48 @@ export default {
 
 <template>
   <UiModal
+    v-if="!chatSession"
     size="large"
     :padded="true"
+    below-header
+    hide-close
     title="Conversations"
     @close="back"
   >
     <Stack gap="3">
+        <Stack
+          v-if="agentLine"
+          gap="3"
+          data-testid="conversations-start-state"
+          :data-state="agentLine.state"
+        >
+          <UiStatusLine
+            :state="agentLine.glyph"
+            :strong="agentLine.glyph === 'error'"
+          >
+            {{ agentLine.text }}
+            <template
+              v-if="agentLine.quote"
+              #quote
+            >
+              {{ agentLine.quote }}
+            </template>
+            <template
+              v-if="agentLine.fix"
+              #fix
+            >
+              {{ agentLine.fix }}
+            </template>
+          </UiStatusLine>
+          <SetupAction
+            v-if="agentLine.action"
+            :face="agentLine.action"
+            :about="agentLine.text"
+            :busy="!!agentNow.pressing"
+            testid="conversations-try-again"
+            @pick="agentPick({ id: $event })"
+          />
+        </Stack>
         <UiText
           v-if="error"
           as="p"
@@ -346,13 +547,22 @@ export default {
         >
           {{ error }}
         </UiText>
-        <UiSpinner
+        <!-- The rows' places while the agent pod is read, as many as last time, so the list lands where they stood. -->
+        <Stack
           v-if="loading && !sessions.length"
-          size="sm"
-          label="Reading the agent pod"
-        />
+          gap="3"
+          aria-busy="true"
+          data-testid="conversations-loading"
+        >
+          <UiSkeleton
+            v-for="n in lastCount"
+            :key="n"
+            size="control"
+            width="100%"
+          />
+        </Stack>
         <UiText
-          v-else-if="!sessions.length"
+          v-else-if="!activeSessions.length && !endedShareGroups.length"
           as="p"
           size="sm"
           tone="muted"
@@ -360,7 +570,7 @@ export default {
           No conversations yet. Start one below.
         </UiText>
         <Row
-          v-for="s in sessions"
+          v-for="s in activeSessions"
           :key="s.id"
           gap="2"
           align="center"
@@ -430,6 +640,49 @@ export default {
             <UiText>New conversation</UiText>
           </Row>
       </UiSplitButton>
+      <Stack
+        v-for="group in endedShareGroups"
+        :key="group.key"
+        gap="2"
+        :data-testid="`ended-share-group-${ group.kind }`"
+      >
+        <Divider :label="group.label" />
+        <Row
+          v-for="s in group.sessions"
+          :key="s.id"
+          gap="2"
+          align="center"
+        >
+          <UiSplitButton
+            variant="secondary"
+            block
+            :label="`Read ${ s.title || 'conversation' }`"
+            :options="[{ id: 'read', label: 'Read' }]"
+            :menu="[]"
+            value="read"
+            :data-testid="`ended-share-conv-${ s.id }`"
+            @run="open(s)"
+            @pick="open(s)"
+          >
+            <Row
+              gap="2"
+              align="center"
+              fill
+            >
+              <UiText truncate>
+                {{ s.title || 'Conversation' }}
+              </UiText>
+              <Spacer />
+              <UiText
+                size="sm"
+                tone="muted"
+              >
+                Read
+              </UiText>
+            </Row>
+          </UiSplitButton>
+        </Row>
+      </Stack>
     </Stack>
   </UiModal>
   <NewConversationModal
@@ -439,17 +692,25 @@ export default {
     @start="(asked) => startNew(asked.cli, asked)"
     @close="choosing = false"
   />
-  <UiModal
+  <ConversationModal
     v-if="chatSession"
-    size="large"
-    fill
     :title="chatSession.title || 'Conversation'"
-    @close="back"
+    close-icon="list"
+    close-label="Conversations"
+    @close="closeChat"
   >
+    <AgentStateBody
+      v-if="agentBody"
+      :body="agentBody"
+      :busy="!!agentNow.pressing"
+      @pick="agentPick"
+    />
     <PodTerminal
+      v-else
       :key="chatSession.id"
       :session="chatSession.id"
       :mode="chatSession.cli || ''"
+      :read-only="Boolean(chatSession.endedByShare)"
     />
-  </UiModal>
+  </ConversationModal>
 </template>

@@ -4,7 +4,7 @@
  *
  * A discussion is a conversation about one place: a finding, a drafted reply, a reply of the person's on GitHub, a
  * thread, a few lines, a file, the whole change or a Jira conclusion. A link to it lands on that place when the page
- * still draws it (the Findings sheet, the pull request view); when it does not (the stage moved on, the finding was
+ * still draws it (the pull request view's Conversation tab); when it does not (the stage moved on, the finding was
  * posted or deleted, the thread was resolved), the conversation opens on its own with a context block at its top, drawn
  * from the snapshot taken when the discussion started, or from the pull request as it is now.
  *
@@ -21,7 +21,7 @@ import { parseDiscussionTitle } from './branch-review.mjs';
 /** The preference key prefix a discussion's snapshot is kept under, in `discussions`. */
 export const ANCHOR_PREFIX = 'anchor:';
 
-/** Lines of code kept above and below the commented line, as the findings sheet draws a finding's hunk. */
+/** Lines of code kept above and below the commented line, as the Conversation tab draws a finding's hunk. */
 export const ANCHOR_CONTEXT = 3;
 
 /** Caps, so a snapshot stays a few kilobytes in a preferences document every tab reads. */

@@ -8,7 +8,8 @@
 // since step 9 this tab works no stage out and writes no stage store, it asks dev-api to hold a stage
 // by hand (A stage held by hand, below) and shows what dev-api says.
 import { reactive } from 'vue';
-import { DEFAULT_REPO, devApi } from './reviews';
+import { DEFAULT_REPO } from './reviews';
+import { devApi } from './http';
 import { jiraBase } from './jira';
 import { onConversations, heardConversations, conversationsHeard } from './conversations';
 import { installationRepos, readWorkspaceStatusDoc, workspaceIdentity } from './api';
@@ -27,7 +28,8 @@ import {
 } from './stage-derive.mjs';
 import { workspaceBackground } from './workspace-background.mjs';
 
-export type AgentState = 'working' | 'input' | 'idle' | 'finished' | 'none';
+/** `waiting`: a conversation dev-api holds until the person's agent restarts to reach its workspace (multi-user P3.11). */
+export type AgentState = 'working' | 'input' | 'idle' | 'finished' | 'waiting' | 'none';
 /**
  * `asking` is an agent stopped on a question; `attention` is everything else that wants a
  * person. Two tones rather than one because they are two different asks: a question blocks
@@ -242,6 +244,7 @@ const AGENT_LABEL: Record<AgentState, string> = {
   input:    'agent needs an answer',
   idle:     'agent idle',
   finished: 'agent finished',
+  waiting:  'agent waits for a restart',
   none:     '',
 };
 
@@ -275,7 +278,7 @@ export function displayTone(status: Pick<WorkspaceStatus, 'tone' | 'agent'>): To
  *     how a list of amber dots stops meaning anything.
  *   - nothing is running: the stage's own tone, EXCEPT that a stage nothing is moving is not
  *     quiet. `muted` is what a stage with no agent and no GitHub fact behind it comes out as -
- *     "not started", "no PR yet", "nothing left to go through" - and every one of those is a
+ *     "not started", "no PR yet", "nothing left to review" - and every one of those is a
  *     workspace that has stopped and wants a person. Waiting on a reviewer or on the developer
  *     stays its own waiting colour, because that is somebody else's turn, and merged stays
  *     green.

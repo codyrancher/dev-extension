@@ -6,6 +6,9 @@
 // (api.ts, ensureSourceConfigMap), which is where the lessons about writing one live - the version
 // label, the key-by-key comparison, never rolling onto a source whose write failed.
 
+import { PROOF_KEY_MOUNT, PROOF_KEY_SECRET } from './workspace-proof.mjs';
+import { NODE_USERS, NODE_USERS_MOUNT } from './node-folders.mjs';
+
 export const EXT_API_NAME = 'external-services-api';
 /**
  * The ClusterRole (and its binding) that lets the service read a workspace's Installation, which is
@@ -18,13 +21,29 @@ export const EXT_API_INSTALLATIONS = 'external-services-api-installations';
 export const EXT_API_PORT = 8080;
 /** Where the GitHub store's items are kept in the pod: the hostPath dev-api kept them on before B1. */
 export const EXT_API_STORE_MOUNT = '/github-store';
+/**
+ * Whether git and gh refuse a workspace command with no proof (multi-user P1.6b): `enforce` from the third release
+ * (R3, phase1-plan-rev1.md's release order), `report` before it. A page load writes it into the Deployment and moves
+ * an install's weaker mode up to it (api.ts, ensureTemplate), so with nothing set by hand an upgraded install enforces.
+ */
+export const EXT_API_GITHUB_PROOF = 'enforce';
+/**
+ * The pod template's annotation an administrator sets a mode by, either way, which wins over the release's. A page
+ * load keeps the live template's annotations, so it outlasts every rewrite:
+ * kubectl -n dev-system patch deploy/external-services-api --type merge \
+ *   -p '{"spec":{"template":{"metadata":{"annotations":{"dev.rancher.io/github-proof":"report"}}}}}'
+ * and the same with `null` for the value to go back to the release's. The pod restarts onto it.
+ */
+export const EXT_API_GITHUB_PROOF_SET = 'dev.rancher.io/github-proof';
 
 /**
- * @param {{ namespace: string, workspacesHostPath: string }} options
+ * @param {{ namespace: string, workspacesHostPath: string, usersHostPath?: string }} options
  *   `workspacesHostPath` is the node directory dev-api mounts as /dev-workspaces; the store's files
  *   are its `.github-store`, so the move from dev-api lost nothing and needed no copy.
+ *   `usersHostPath` is where each person's home is on the node (node-folders.mjs, NODE_USERS, read
+ *   when this is called, after the page has chosen its node folder).
  */
-export function extApiObjects({ namespace, workspacesHostPath }) {
+export function extApiObjects({ namespace, workspacesHostPath, usersHostPath = NODE_USERS }) {
   const name = EXT_API_NAME;
   const labels = { app: name };
   const roleRef = (kind) => ({ apiGroup: 'rbac.authorization.k8s.io', kind, name });
@@ -46,11 +65,18 @@ export function extApiObjects({ namespace, workspacesHostPath }) {
     },
     // Step B3: `get` on an Installation by name, which is what says whose a workspace is. Not `list`:
     // a request names its workspace (its account's namespace), and nothing here needs the others.
+    // Multi-user P1.6a: Rancher's users, listed only to find the private namespace of an owner who is not
+    // a local principal (../person-id.mjs); the token itself is read by a Role in that namespace alone.
+    // Multi-user phase 2: `get` on a namespace by name, to read a person record only where it may be one, in the
+    // user's own namespace in no project (ext-api/person-store.mjs). A namespace says nothing more than its labels.
     installationsRole: {
       apiVersion: 'rbac.authorization.k8s.io/v1',
       kind:       'ClusterRole',
       metadata:   { name: EXT_API_INSTALLATIONS, labels },
-      rules:      [{ apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get'] }],
+      rules:      [
+        { apiGroups: ['appsplus.io'], resources: ['appinstances'], verbs: ['get'] }, { apiGroups: ['management.cattle.io'], resources: ['users'], verbs: ['list'] },
+        { apiGroups: [''], resources: ['namespaces'], verbs: ['get'] },
+      ],
     },
     installationsBinding: {
       apiVersion: 'rbac.authorization.k8s.io/v1',
@@ -59,16 +85,15 @@ export function extApiObjects({ namespace, workspacesHostPath }) {
       roleRef:    { apiGroup: 'rbac.authorization.k8s.io', kind: 'ClusterRole', name: EXT_API_INSTALLATIONS },
       subjects,
     },
-    // The per-person secret stores, which are where the tokens are: one labelled LIST of them in
-    // dev-system, so a Role there and `list` alone. Reading a Secret by name is never needed. Jira's
-    // and Confluence's tokens (step B2) are keys of the same stores, so the same LIST carries them
-    // and nothing was added for them.
+    // The cluster's settings, one ConfigMap by name: where Jira and Confluence are. Nothing else in dev-system: since
+    // multi-user R2 (P2.15, S18) a person's tokens are read from their own namespace by name (dev-api's
+    // person-namespace.mjs grants that there), and this account cannot list the Secrets here, nor read one. ensureRules
+    // is version-ordered, so a tab from before R2 does not put the old `list` back.
     role: {
       apiVersion: 'rbac.authorization.k8s.io/v1',
       kind:       'Role',
       metadata:   { namespace, name, labels },
-      // And the cluster's settings, one ConfigMap by name: where Jira and Confluence are.
-      rules:      [{ apiGroups: [''], resources: ['secrets'], verbs: ['list'] }, {
+      rules:      [{
         apiGroups: [''], resourceNames: ['dev-settings'], resources: ['configmaps'], verbs: ['get'],
       }],
     },
@@ -100,16 +125,30 @@ export function extApiObjects({ namespace, workspacesHostPath }) {
                 // The apiserver's own CA, so node verifies it rather than being told not to.
                 { name: 'NODE_EXTRA_CA_CERTS', value: '/var/run/secrets/kubernetes.io/serviceaccount/ca.crt' },
                 { name: 'GITHUB_STORE_DIR', value: `${ EXT_API_STORE_MOUNT }/items` },
+                // Whether git and gh refuse a workspace command with no proof (multi-user P1.6b): `report` answers and
+                // counts it on /system/credentials, `enforce` refuses. The release's mode; a page load never puts a
+                // stronger one set here by hand back. Either way by hand: EXT_API_GITHUB_PROOF_SET's annotation,
+                // which reaches the pod as DEV_CRED_GITHUB_PROOF_SET ('' when it is not set) and wins.
+                { name: 'DEV_CRED_GITHUB_PROOF', value: EXT_API_GITHUB_PROOF },
+                { name: 'DEV_CRED_GITHUB_PROOF_SET', valueFrom: { fieldRef: { fieldPath: `metadata.annotations['${ EXT_API_GITHUB_PROOF_SET }']` } } },
               ],
               volumeMounts: [
                 { name: 'seed', mountPath: '/seed', readOnly: true },
                 { name: 'github-store', mountPath: EXT_API_STORE_MOUNT },
+                { name: 'proof-key', mountPath: PROOF_KEY_MOUNT, readOnly: true },
+                // Each person's home (multi-user phase 2, plan 0.3 item 4), at the path dev-api mounts it on too:
+                // a person who joined after the first one keeps their GitHub store there, as their record says.
+                { name: 'users', mountPath: NODE_USERS_MOUNT },
               ],
               readinessProbe: { httpGet: { path: '/', port: EXT_API_PORT }, periodSeconds: 5 },
             }],
             volumes: [
               { name: 'seed', configMap: { name } },
               { name: 'github-store', hostPath: { path: `${ workspacesHostPath }/.github-store`, type: 'DirectoryOrCreate' } },
+              // The command proof's key (multi-user P1.6a), which dev-api makes at its start. Optional, so this pod
+              // starts before it exists, and refuses every proof until the kubelet fills the mount (within a minute).
+              { name: 'proof-key', secret: { secretName: PROOF_KEY_SECRET, optional: true, defaultMode: 0o400 } },
+              { name: 'users', hostPath: { path: usersHostPath, type: 'DirectoryOrCreate' } },
             ],
           },
         },

@@ -128,7 +128,8 @@ test('what was open comes back: the phone\'s list and its conversation, a worksp
   assert.match(rail, /writeKept\(`conversation\.\$\{ this\.workspace\.name \}`, id\);/);
   assert.match(rail, /this\.currentConversation = this\.conversations\.some\(\(c\) => c\.id === kept\) \? kept : own\[own\.length - 1\]\?\.id \|\| '';/);
   assert.match(rail, /const open = sheet && this\.narrow && !this\.phoneChat && this\.railConversations\.find\(\(c\) => c\.id === sheet\);/);
-  assert.match(rail, /onSheetPop\(\) \{\n\s+this\.sheetInHistory = false;\n\s+this\.phoneChat = '';\n\s+writeKept\(`phone-chat\.\$\{ this\.workspace\.name \}`, '', 'session'\);/);
+  // Its dialog going (back, ×, Escape: ConversationModal's one way out) forgets it.
+  assert.match(rail, /closePhoneChat\(\) \{\n\s+this\.phoneChat = '';\n\s+writeKept\(`phone-chat\.\$\{ this\.workspace\.name \}`, '', 'session'\);/);
 });
 
 test('"Approved by" opens the approvals: each one\'s words or "No message", and a link to it on GitHub', () => {

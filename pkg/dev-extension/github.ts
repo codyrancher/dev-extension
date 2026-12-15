@@ -659,14 +659,23 @@ export async function markReadyForReview(repo: string, number: number): Promise<
  * resolves is not an error worth a banner - the issue is gone, and the row with it.
  */
 export async function issuesByNumber(repo: string, numbers: number[]): Promise<GithubIssue[]> {
+  return (await issuesByNumberRead(repo, numbers)).issues;
+}
+
+/**
+ * The same read, with how many of the numbers the person's own token cannot read: GET /github/issues answers
+ * `{ repo, issues, unreadable }` (multi-user P2.9, design 2.8), and only it says that count. 0 from a dev-api that
+ * does not say.
+ */
+export async function issuesByNumberRead(repo: string, numbers: number[]): Promise<{ issues: GithubIssue[]; unreadable: number }> {
   const wanted = [...new Set(numbers.filter((n) => Number.isInteger(n) && n > 0))];
 
   if (!wanted.length) {
-    return [];
+    return { issues: [], unreadable: 0 };
   }
   const answer = await devApi(`/github/issues?repo=${ encodeURIComponent(repo) }&numbers=${ wanted.join(',') }`);
 
-  return Array.isArray(answer?.issues) ? answer.issues : [];
+  return { issues: Array.isArray(answer?.issues) ? answer.issues : [], unreadable: Math.max(0, Number(answer?.unreadable) || 0) };
 }
 
 export async function issueBody(repo: string, number: number): Promise<{

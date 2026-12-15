@@ -10,12 +10,23 @@
  *
  * The page's link says when it was made, and the button's menu always offers Get a new link, whether or not a code
  * is typed (2026-12-01b, N4: the ▾ was disabled with Sign in, so a stale page had no way out but closing).
+ *
+ * On a new agent pod Claude Code may still be installing: the sheet says so and how far the download has got, and
+ * the sign-in carries on by itself when it is done (lap 6 of the fresh-install test, T1).
+ *
+ * Before any of that, the person's own agent may still be starting, waiting for room or failed (multi-user phase 3,
+ * design review 4.2): the sheet says so in the drawer's words, and offers Try again where a press helps.
  */
 import {
-  Row, Stack, UiField, UiIcon, UiLink, UiModal, UiResultLine, UiSecretInput, UiSpinner, UiSplitButton, UiText,
+  Row, Stack, UiField, UiIcon, UiLink, UiModal, UiProgressBar, UiResultLine, UiSecretInput, UiSpinner, UiSplitButton, UiStatusLine, UiText,
 } from '../ui';
+import { agentNow, agentPress, readAgent } from '../agent-now';
+import { agentStartView } from '../agent-start.mjs';
+import { subscribeNow } from '../now';
 import { NarrowMixin } from '../design/narrow';
-import { SIGNIN_COPY, signinLinkAge } from '../agent-signin.mjs';
+import {
+  SIGNIN_COPY, signinLinkAge, signinInstallLine, signinInstallShare,
+} from '../agent-signin.mjs';
 import {
   signinAsk, sendAgentSigninCode, restartAgentSignin, closeAgentSignin,
 } from '../agent-signin';
@@ -24,13 +35,14 @@ export default {
   name: 'AgentSignin',
 
   components: {
-    Row, Stack, UiField, UiIcon, UiLink, UiModal, UiResultLine, UiSecretInput, UiSpinner, UiSplitButton, UiText,
+    Row, Stack, UiField, UiIcon, UiLink, UiModal, UiProgressBar, UiResultLine, UiSecretInput, UiSpinner, UiSplitButton, UiStatusLine, UiText,
   },
 
   mixins: [NarrowMixin],
 
   data() {
     return {
+      agentNow,
       ask:  signinAsk,
       copy: SIGNIN_COPY,
       code: '',
@@ -41,6 +53,11 @@ export default {
   },
 
   computed: {
+    /** The agent's start state, until the sign-in has a page to open: nothing of the sign-in moves before the agent is up. */
+    agentLine() {
+      return this.paging ? null : agentStartView(this.agentNow.agent, { now: this.agentNow.now, pressed: this.agentNow.pressed });
+    },
+
     step() {
       return this.ask.step;
     },
@@ -55,6 +72,16 @@ export default {
       return this.step === 'url' ? signinLinkAge(this.ask.at, this.now) : '';
     },
 
+    /** The agent pod's install while the sheet waits for it: what it is doing, and how far the download has got. */
+    install() {
+      if (this.step !== 'installing') {
+        return null;
+      }
+      const share = signinInstallShare(this.ask.tools);
+
+      return { line: signinInstallLine(this.ask.tools), percent: share === null ? null : Math.round(share * 100) };
+    },
+
     host() {
       try {
         return new URL(this.ask.url).host;
@@ -66,6 +93,7 @@ export default {
     result() {
       switch (this.step) {
       case 'starting': return { tone: 'secondary', busy: true, text: this.copy.starting };
+      case 'installing': return { tone: 'secondary', busy: true, text: this.copy.installing };
       case 'checking': return { tone: 'secondary', busy: true, text: this.copy.checking };
       case 'done': return { tone: 'done', busy: false, text: this.copy.done };
       case 'already': return { tone: 'done', busy: false, text: this.copy.already };
@@ -78,6 +106,9 @@ export default {
 
     /** The one button: Sign in with the code, Start over after a refusal, Try again after a failure. */
     face() {
+      if (this.agentLine?.action) {
+        return { id: 'agent-start', label: this.agentLine.action.label };
+      }
       if (this.step === 'refused') {
         return { id: 'over', label: 'Start over' };
       }
@@ -92,11 +123,11 @@ export default {
     },
 
     caret() {
-      return this.step === 'url' ? [{ id: 'over', label: this.copy.newLink }] : [];
+      return this.step === 'url' && !this.agentLine ? [{ id: 'over', label: this.copy.newLink }] : [];
     },
 
     disabled() {
-      if (this.face.id === 'over') {
+      if (this.face.id === 'over' || this.face.id === 'agent-start') {
         return false;
       }
 
@@ -112,17 +143,23 @@ export default {
   },
 
   mounted() {
-    this.tick = setInterval(() => {
-      this.now = Date.now();
-    }, 30_000);
+    readAgent().catch(() => undefined);
+    this.stopClock = subscribeNow(30_000, (t) => {
+      this.now = t;
+    });
   },
 
   beforeUnmount() {
-    clearInterval(this.tick);
+    this.stopClock?.();
   },
 
   methods: {
     pick(id) {
+      if (id === 'agent-start') {
+        agentPress('start').catch(() => undefined);
+
+        return;
+      }
       if (id === 'over') {
         this.code = '';
         restartAgentSignin();
@@ -176,8 +213,49 @@ export default {
         </UiText>
       </Stack>
 
+      <!-- The agent first (review 4.2): starting or restarting, waiting for room, or failed. -->
       <Stack
-        v-if="paging"
+        v-if="agentLine"
+        gap="2"
+        data-testid="agent-signin-agent"
+        :data-state="agentLine.state"
+      >
+        <UiStatusLine
+          v-if="agentLine.glyph === 'waiting'"
+          state="waiting"
+        >
+          {{ agentLine.text }}
+          <template #fix>
+            {{ agentLine.fix }}
+          </template>
+        </UiStatusLine>
+        <UiResultLine
+          v-else-if="agentLine.glyph === 'error'"
+          tone="error"
+        >
+          {{ agentLine.text }}
+        </UiResultLine>
+        <template v-else>
+          <Row
+            gap="2"
+            align="center"
+          >
+            <UiSpinner
+              size="sm"
+              :label="agentLine.text"
+            />
+          </Row>
+          <UiText
+            as="p"
+            size="md"
+            tone="secondary"
+          >
+            {{ agentLine.fix }} The sign-in carries on by itself.
+          </UiText>
+        </template>
+      </Stack>
+      <Stack
+        v-else-if="paging"
         gap="3"
       >
         <UiLink
@@ -220,6 +298,24 @@ export default {
           />
         </UiField>
       </Stack>
+      <Stack
+        v-else-if="install"
+        gap="2"
+        data-testid="agent-signin-install"
+      >
+        <UiText
+          as="p"
+          size="md"
+          tone="secondary"
+        >
+          {{ install.line }}
+        </UiText>
+        <UiProgressBar
+          v-if="install.percent !== null"
+          :value="install.percent"
+          :value-text="`${ install.percent }%`"
+        />
+      </Stack>
       <Row
         v-else-if="step === 'starting'"
         gap="2"
@@ -232,7 +328,7 @@ export default {
       </Row>
 
       <UiResultLine
-        v-if="step !== 'starting'"
+        v-if="step !== 'starting' && !agentLine"
         :id="ids.result"
         :tone="result.tone"
         :busy="result.busy"
@@ -255,7 +351,7 @@ export default {
           :menu="caret"
           :label="face.label"
           :face-disabled="disabled && step !== 'checking'"
-          :busy="step === 'checking'"
+          :busy="step === 'checking' || (face.id === 'agent-start' && !!agentNow.pressing)"
           :done="step === 'done' || step === 'already'"
           :done-label="step === 'already' ? 'Already signed in' : 'Signed in'"
           :block="narrow"

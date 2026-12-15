@@ -17,13 +17,13 @@
 import { reactive, watch as vueWatch } from 'vue';
 import { storeScopeRun } from './store-scope.mjs';
 import { installState } from './install-state';
+import { whenAdminKnown } from './install-gate';
 import {
-  setSecretKeys, secretValue, currentOwner, devFetch, DEV_API,
+  setSecretKeys, secretValue, currentOwner, devFetch, DEV_API, meNow, readMe,
 } from './api';
+import { meRecordAgentOwn, meRecordAdopted } from './me-record.mjs';
 import { readPrefs, onPrefs, patchPrefs } from './prefs';
 import { watch as watchApi } from './events';
-import { watchMyWorkQueue, readMyWorkQueue } from './github';
-import { queueLoginOnce } from './queue-login.mjs';
 import { setupStatusOf, setupCredentialMissing } from './setup-status.mjs';
 import { checkSavedGithubToken, GithubTokenVerdict } from './github-token-check';
 import { answeredState, loadAnswered, markAnswered } from './answered';
@@ -77,33 +77,39 @@ export interface SetupStatus {
   access: AccessChoice;
   /** An admin's cluster waits on their "Set up now", is being set up, or is broken: the home route goes to the setup page. */
   adminSetupNeeded: boolean;
-  /** Whose token the My Work queue is polled with. */
-  queueLogin: string;
   /** This person's GitHub login, from their own token. */
   viewerLogin: string;
-  /** Two stores hold GH_TOKEN and nobody is named for calls nobody can place, or the one named holds none (F38). */
-  sharedStoreConflict: boolean;
+  /**
+   * The person has an agent of their own (design B3, multi-user P2.13): GET /me's `agentPod`, true with no record (a
+   * dev-api from before phase 2), null until GET /me answers. What exists only for an agent is drawn only when true.
+   */
+  agentOwn: boolean | null;
+  /**
+   * That agent is the adopted one, `dev-agents/agent` (multi-user phase 3, decision 12): the shared browser's GitHub
+   * session and the VPN are shown only when true, until phase 4. Null until GET /me answers.
+   */
+  adopted: boolean | null;
+  /** The person's record is finished: GET /me answered a record without `finish`. */
+  finished: boolean;
 }
 
 /** The sources, as last read. `null` is "not read yet". */
 const sources = reactive<{
   keys: string[] | null;
   github: GithubTokenVerdict | null;
-  queue: { login: string } | null;
   health: Json;
   prefs: Json;
   workspaces: { owner: string }[] | null;
   owner: string;
-  store: string;
   /** The sources were read once: setup says nothing before (`checked`). */
   read: boolean;
 }>({
-  keys: null, github: null, queue: null, health: null, prefs: null, workspaces: null, owner: '', store: '', read: false,
+  keys: null, github: null, health: null, prefs: null, workspaces: null, owner: '', read: false,
 });
 
 const listeners = new Set<(s: SetupStatus) => void>();
 let started = false;
-let current: SetupStatus = withStarts(setupStatusOf({ install: installState }));
+let current: SetupStatus = withStarts(setupStatusOf({ install: installState, agentOwn: null, adopted: null }));
 let lastRead = 0;
 let reading: Promise<void> | null = null;
 
@@ -142,7 +148,6 @@ function recompute(): void {
     install: installState,
     keys:    sources.keys,
     github:  sources.github,
-    queue:   sources.queue,
     // A sign-in made in this browser stands over a health read older than it (the CLI is read every five minutes).
     health:  signinHealth(sources.health, { signedInAt: agentSignedInAt() }),
     prefs:   sources.prefs,
@@ -150,6 +155,9 @@ function recompute(): void {
     workspaces: sources.workspaces,
     owner:      sources.owner,
     read:       sources.read,
+    me:         meNow.record,
+    agentOwn:   meRecordAgentOwn(meNow.record, meNow.known),
+    adopted:    meRecordAdopted(meNow.record, meNow.known),
   }));
   for (const listener of [...listeners]) {
     try {
@@ -160,34 +168,13 @@ function recompute(): void {
   }
 }
 
-let learning = false;
-
-/**
- * Whose token the My Work queue runs with, from the page's one watch of the queue rather than a read of its own
- * (queue-login.mjs says why). An empty answer (no token, no answer) is not kept, so the next read asks again.
- */
-function learnQueueLogin(): void {
-  if (learning || sources.queue) {
-    return;
-  }
-  learning = true;
-  queueLoginOnce({ watch: watchMyWorkQueue, read: readMyWorkQueue }).then((login: string) => {
-    if (login) {
-      sources.queue = { login };
-    }
-  }).finally(() => {
-    learning = false;
-  });
-}
-
-/** Read everything nothing pushes: the keys, GitHub's word on the token, the queue's login, access, workspaces. */
+/** Read everything nothing pushes: the keys, GitHub's word on the token, access, workspaces. */
 function readSources(): Promise<void> {
   if (!reading) {
     reading = (async() => {
       const owner = await currentOwner().catch(() => '');
 
       sources.owner = owner;
-      sources.store = owner ? `dev-secrets-${ owner }` : '';
       const keys = await setSecretKeys().catch(() => null);
 
       sources.keys = keys;
@@ -198,8 +185,8 @@ function readSources(): Promise<void> {
       } else {
         sources.github = null;
       }
-      if (installState.devApiReachable) {
-        learnQueueLogin();
+      // Every workspace is an administrator's list (decision 17): nobody else's page asks for it.
+      if (installState.devApiReachable && installState.admin === true) {
         const workspaces = await devFetch(`${ DEV_API }/workspaces`, { timeoutMs: 15_000 }).catch(() => null);
 
         if (Array.isArray(workspaces?.workspaces)) {
@@ -216,6 +203,26 @@ function readSources(): Promise<void> {
   return reading;
 }
 
+/**
+ * The health the setup reads, followed: /system/health on an administrator's page; on anyone else's their own agent's
+ * sign-ins, GET /me/usage's `cli` (decision 17), since the cluster's health answers an administrator only. Nothing is
+ * asked before Rancher says which.
+ */
+function watchHealth(): void {
+  whenAdminKnown().then((admin) => {
+    if (admin) {
+      watchApi('/system/health', (value: Json) => {
+        sources.health = value && typeof value === 'object' ? value : null;
+      }, { every: 60_000 });
+
+      return;
+    }
+    watchApi('/me/usage', (value: Json) => {
+      sources.health = value?.cli && typeof value.cli === 'object' ? { cli: value.cli } : null;
+    }, { every: 60_000, read: () => devFetch(`${ DEV_API }/me/usage`, { timeoutMs: 10_000 }) });
+  }).catch(() => undefined);
+}
+
 function start(): void {
   if (started) {
     return;
@@ -230,6 +237,7 @@ function follow(): void {
   vueWatch(() => [installState.phase, installState.checked, installState.admin, installState.devApiReachable, installState.steps.map((s) => s.status).join()], recompute);
   vueWatch(sources, recompute, { deep: true });
   vueWatch(() => answeredState.map, recompute);
+  vueWatch(() => [meNow.known, meNow.record], recompute);
   loadAnswered().then(recompute).catch(() => {});
   // dev-api's own documents are watched once it answers this person: for somebody it refuses they would
   // only be a 403 every minute.
@@ -239,11 +247,10 @@ function follow(): void {
       return;
     }
     readSources().catch(() => {});
+    readMe().catch(() => undefined);
     if (!healthWatched) {
       healthWatched = true;
-      watchApi('/system/health', (value: Json) => {
-        sources.health = value && typeof value === 'object' ? value : null;
-      }, { every: 60_000 });
+      watchHealth();
     }
   };
 
@@ -306,16 +313,6 @@ export function setupHealth(): Json {
   return signinPreviewHealth(signinHealth(sources.health, { signedInAt: agentSignedInAt() }), typeof window === 'undefined' ? '' : window.location.search);
 }
 
-/** The person's own store's name, `dev-secrets-<owner>`: the one an administrator names to make their own token the default. */
-export function setupStoreName(): string {
-  return sources.store;
-}
-
-/** Whether the person's own store holds a GitHub token: replacing it never adds a second store. */
-export function setupHoldsToken(): boolean {
-  return !!sources.keys?.includes('GH_TOKEN');
-}
-
 /** The integrations put off in this browser (answered.ts): `later:<id>`. */
 function laterHere(): string[] {
   return Object.keys(answeredState.map).filter((k) => k.startsWith('later:')).map((k) => k.slice('later:'.length));
@@ -343,6 +340,14 @@ export async function setupLater(id: SetupStepId): Promise<void> {
 export async function requireSetup(needs: SetupNeed[], why: string, ctx: { repo?: string } = {}): Promise<boolean> {
   try {
     start();
+    // Without an agent of their own, a press that needs the agent opens the panel to design B3's line and starts
+    // nothing, before anything else is asked: nobody connects GitHub for a press that can't run (design review R2-S2).
+    // While GET /me has not answered this waits for it (R2-S1), on any page, since the panel is on every page.
+    if (needs.includes('agent') && await agentOwnNow() === false) {
+      await import('./overlay').then(({ openAssistant }) => openAssistant(), () => undefined);
+
+      return false;
+    }
     if (!setupPromptHosted()) {
       return true;
     }
@@ -387,7 +392,20 @@ export async function requireSetup(needs: SetupNeed[], why: string, ctx: { repo?
       // The coding agent: Claude Code's sign-in, asked before the agent starts when dev-api reads it signed out (the
       // fresh-install test, B4: a fix started signed out stopped at once on "Not logged in"). Its choice is never asked.
       if (need === 'agent') {
-        if (!await requireAgentSignin(sources.health, sources.prefs?.cli || 'claude')) {
+        if (sources.prefs === null) {
+          sources.prefs = await readPrefs().catch(() => null);
+        }
+        let cli = sources.prefs?.cli || '';
+
+        if (!cli) {
+          const defaults = await devFetch(`${ DEV_API }/me/agent-defaults`, { timeoutMs: 5_000 }).catch(() => null);
+
+          cli = String(defaults?.cli || '');
+        }
+        if (!cli && sources.health?.cli?.agy?.state === 'signed-in') {
+          cli = 'agy';
+        }
+        if (!await requireAgentSignin(sources.health, cli || 'claude')) {
           return false;
         }
         continue;
@@ -418,6 +436,18 @@ export async function requireSetup(needs: SetupNeed[], why: string, ctx: { repo?
     // The gate must never be why an action fails: a fault here lets it run as it did before.
     return true;
   }
+}
+
+/**
+ * Whether the person has an agent of their own, once GET /me has answered (me-record.mjs meRecordAgentOwn): read now if
+ * it has not. null when it could not be read, which the gate takes as today's Workbench.
+ */
+export async function agentOwnNow(): Promise<boolean | null> {
+  if (!meNow.known) {
+    await readMe().catch(() => undefined);
+  }
+
+  return meRecordAgentOwn(meNow.record, meNow.known);
 }
 
 /** A check answered this recently is answered again as it was, so a conversation's many matches ask once. */
@@ -460,7 +490,8 @@ async function credentialMissingNow(service: string): Promise<boolean | null> {
   }
   if (service === 'github-signin') {
     // The shared browser's cookies as dev-api reads them, asked directly: reviews.ts's reader retries through a sign-in.
-    const session = await devFetch(`${ DEV_API }/github/session`, { timeoutMs: 15_000 }).catch(() => null);
+    // The shared browser is an administrator's until phase 4 (decision 17): anyone else's page does not ask.
+    const session = installState.admin === true ? await devFetch(`${ DEV_API }/github/session`, { timeoutMs: 15_000 }).catch(() => null) : null;
 
     return setupCredentialMissing(service, { session });
   }

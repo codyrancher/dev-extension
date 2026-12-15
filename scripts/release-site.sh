@@ -27,9 +27,16 @@
 #   CHART_README               an https site only: a README.md for the chart, which Rancher shows under DETAIL on the
 #                              Extensions page (L1). promote-release.mjs renders it from scripts/chart-readme.md.
 #   PLUGIN_URL                 an https site only, and required there: where the plugin bundles are served from, a site
-#                              of their own (the public repository's `plugin` branch beside `charts`). The bundles are
-#                              laid out in <work>/plugin rather than beside the charts, and committed there as the one
-#                              commit of a new `plugin` branch; the chart's endpoints name PLUGIN_URL, its icon REPO_URL.
+#                              of their own (the public repository's `plugin` branch, which GitHub Pages serves). The
+#                              bundles are laid out in <work>/plugin rather than beside the charts, with an empty
+#                              .nojekyll at its root, and committed there as the one commit of a new `plugin` branch; the
+#                              chart's endpoints name PLUGIN_URL, its icon REPO_URL.
+#   LEGACY_PLUGIN_URL          optional, with PLUGIN_URL: an older address of the same plugin tree, which the charts
+#                              already on the site may still name (the `plugin` branch's raw files, before Pages). The
+#                              site guard accepts their endpoints there; the new chart names PLUGIN_URL.
+#   NEEDS_MIGRATION            the migrations this version needs applied before it is installed, comma-separated, ''
+#                              for none: the chart's `dev.rancher.io/needs-migration`. Unset, it is read from
+#                              <root>/pkg/<pkg>/package.json's `rancher.annotations` when that file is this version's.
 #
 # An https REPO_URL is a public site (promote-release.mjs, B1): besides the guard over the tree, the build and the new
 # chart, the site is checked whole once its index is written (publish-guard.mjs --site), so a version laid out for the
@@ -52,6 +59,7 @@ HELM=${HELM:-helm}
 SITE=$WORK/site
 PLUGIN=$SITE
 PLUGIN_URL=${PLUGIN_URL:-}
+LEGACY_PLUGIN_URL=${LEGACY_PLUGIN_URL:-}
 case "$REPO_URL" in
   https://*)
     case "$PLUGIN_URL" in
@@ -116,6 +124,35 @@ if [ -n "$SUMMARY" ]; then
   } > "$CHART/Chart.yaml.notes"
   mv "$CHART/Chart.yaml.notes" "$CHART/Chart.yaml"
 fi
+# What the release needs applied before it is installed (multi-user phase 2, the plan's 2.8): package.json's
+# `dev.rancher.io/needs-migration` as a chart annotation, so Rancher's index carries it and release-install.ts's
+# releaseHeld holds the install until GET /system/migrations answers each one applied. The built package.json has lost
+# it (Rancher's build-pkg sets `rancher: true`), so it is the tree's, taken only when the tree is this version's, without
+# node (the release Job runs this in alpine/helm). A caller that knows the release's own list sets NEEDS_MIGRATION
+# (promote-release.mjs, from its chart). One the tree names in a form not read here, or a tree of another version that
+# names one, is refused rather than laid out without its hold. With none, the chart is as it always was.
+if [ -z "${NEEDS_MIGRATION+x}" ]; then
+  NEEDS_MIGRATION=""
+  PKG_JSON="$ROOT/pkg/$PKG/package.json"
+  if [ -f "$PKG_JSON" ] && grep -q '"dev\.rancher\.io/needs-migration"' "$PKG_JSON"; then
+    [ "$(sed -n 's/^  "version":[[:space:]]*"\([^"]*\)".*$/\1/p' "$PKG_JSON" | head -n 1)" = "$V" ] \
+      || { echo "refused: $PKG_JSON is not $V's, and it names dev.rancher.io/needs-migration: set NEEDS_MIGRATION to $V's ('' for none)" >&2; exit 1; }
+    NEEDS_MIGRATION=$(sed -n 's/^[[:space:]]*"dev\.rancher\.io\/needs-migration":[[:space:]]*"\([^"]*\)".*$/\1/p' "$PKG_JSON")
+    [ -n "$NEEDS_MIGRATION" ] || { echo "refused: $PKG_JSON names dev.rancher.io/needs-migration in a form this script cannot read" >&2; exit 1; }
+  fi
+fi
+if [ -n "$NEEDS_MIGRATION" ]; then
+  NEEDS_NAMES='^[a-z0-9-]+( *, *[a-z0-9-]+)*$'
+  [[ $NEEDS_MIGRATION =~ $NEEDS_NAMES ]] \
+    || { echo "refused: dev.rancher.io/needs-migration is not one line of migration names: $NEEDS_MIGRATION" >&2; exit 1; }
+  [ "$(head -n 1 "$CHART/Chart.yaml")" = "annotations:" ] || { echo "the chart template's first line is not annotations:" >&2; exit 1; }
+  {
+    echo "annotations:"
+    printf "  dev.rancher.io/needs-migration: '%s'\n" "$NEEDS_MIGRATION"
+    tail -n +2 "$CHART/Chart.yaml"
+  } > "$CHART/Chart.yaml.needs"
+  mv "$CHART/Chart.yaml.needs" "$CHART/Chart.yaml"
+fi
 case "$REPO_URL" in
   https://*) [ -z "${CHART_README:-}" ] || cp "$CHART_README" "$CHART/README.md" ;;
 esac
@@ -149,6 +186,9 @@ if [ "$PLUGIN" != "$SITE" ]; then
   for b in $(ls "$EXT" | sed 's/\.tgz$//' | sort -u); do
     case "$kept" in *" $b "*) ;; *) rm -rf "${EXT:?}/$b" "$EXT/$b.tgz" ;; esac
   done
+  # GitHub Pages serves the files as they are when the site has a .nojekyll; without it Pages runs Jekyll over every
+  # bundle, which drops any file whose name starts with `_` and slows each deploy.
+  : > "$PLUGIN/.nojekyll"
 fi
 
 # The index, from what is there, with relative URLs (the ClusterRepo's URL is their base).
@@ -159,7 +199,8 @@ grep -q "^    version: $V$" "$SITE/index.yaml" || { echo "index.yaml does not li
 case "$REPO_URL" in
   https://*)
     node "$ROOT/scripts/publish-guard.mjs" --site "$SITE" --base "$REPO_URL" --allow-site "$REPO_URL" \
-      --plugin-site "$PLUGIN" --plugin-base "$PLUGIN_URL" --allow-site "$PLUGIN_URL" ${DEFAULT_SKILLS_REPO:+--allow-value "$DEFAULT_SKILLS_REPO"} >&2 \
+      --plugin-site "$PLUGIN" --plugin-base "$PLUGIN_URL" --allow-site "$PLUGIN_URL" ${DEFAULT_SKILLS_REPO:+--allow-value "$DEFAULT_SKILLS_REPO"} \
+      ${LEGACY_PLUGIN_URL:+--legacy-plugin-base "$LEGACY_PLUGIN_URL" --allow-site "$LEGACY_PLUGIN_URL"} >&2 \
       || { echo "refused: the public site would serve what the publish guard refuses (a version laid out for another site? promote with --fresh); nothing is committed" >&2; exit 1; }
     ;;
 esac

@@ -9,7 +9,7 @@
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name here is in the server's
 // scope: they all start with `agentsListing`/`AGENTS_LISTING`.
-import { isConversationId, conversationProject } from '../conversation-id.mjs';
+import { isConversationId, conversationProject, conversationPrivate } from '../conversation-id.mjs';
 import { hookAsks } from '../agent-activity.mjs';
 
 /**
@@ -52,7 +52,8 @@ export function agentsListingRow(record) {
 
   return {
     id,
-    kind:         workspace ? 'workspace' : 'drawer',
+    // A private workspace's (multi-user phase 3) has no workspace and is not the drawer's.
+    kind:         workspace ? 'workspace' : conversationPrivate(id) ? 'private' : 'drawer',
     workspace,
     // Which conversation under this id: the generation `sessions.sh new` stamped, or the directory's
     // birth for one made before there were stamps. See agentsListingReborn.
@@ -78,6 +79,8 @@ export function agentsListingRow(record) {
     background:   record.background === true && record.state === 'working',
     // What its pane was started with (agent-conversations.mjs, launchOfFile), for the chat's model pill.
     ...(agentsListingLaunch(record.launch) ? { launch: agentsListingLaunch(record.launch) } : {}),
+    // Whose pod it is in (agentsListingMerge); a row of the adopted pod keeps the owner it was stamped with.
+    ...(record.owner ? { owner: String(record.owner) } : {}),
   };
 }
 
@@ -268,4 +271,46 @@ export function agentsListingRetry(previousMs, lastedMs) {
   }
 
   return Math.min(previousMs * 2, AGENTS_LISTING_RETRY_MAX_MS);
+}
+
+/**
+ * A conversation's key in the `dev-conversations` document (multi-user phase 3, P3.4): its id in the adopted pod,
+ * whose rows were keyed so before there were other pods, and `<id>@<owner>` in a person's own, so the `agent-1` of
+ * two pods are two rows.
+ */
+export function agentsListingKey(id, owner = '', adopted = false) {
+  return adopted || !owner ? String(id || '') : `${ id }@${ owner }`;
+}
+
+/**
+ * Every pod's held list as one, for the fold: each record with the document's `key` (agentsListingKey) and, in a
+ * person's own pod, `owner` set to its person. The adopted pod keeps the owner each row was stamped with: phase 2 ran
+ * everybody's conversations there. A stopped pod is not asked, so its records are what was last heard, each resting:
+ * a conversation in it lists as one closed for being idle, not as ended and not as still working.
+ *
+ * @param {{ owner: string, held: object, running?: boolean, adopted?: boolean }[]} pods
+ */
+export function agentsListingMerge(pods) {
+  return (pods || []).flatMap(({
+    owner = '', held, running = true, adopted = false,
+  }) => [...(held?.conversations?.values() || [])].map((record) => ({
+    ...record,
+    key: agentsListingKey(record.id, owner, adopted),
+    ...(adopted || !owner ? {} : { owner }),
+    // As agents-api lists a pane closed for being idle (activityBucket): `idle`, resumed by the next start or message.
+    ...(running ? {} : {
+      alive: false, resting: true, state: record.state === 'none' ? 'none' : 'idle', subagents: 0, background: false,
+    }),
+  })));
+}
+
+/**
+ * What runs in one pod now (rev 1, P3.4): every conversation it holds with a believable state, its title, its
+ * workspace and when its hook last fired, for GET /me/agent's `busy` (person-pod.mjs, personPodBusy, which keeps
+ * `working` and `input`, an agent asking its person something).
+ */
+export function agentsListingTurns(held) {
+  return [...(held?.conversations?.values() || [])].filter((record) => isConversationId(String(record?.id || '')) && agentsListingState(record)).map((record) => ({
+    id: record.id, state: agentsListingState(record), title: String(record.title || '').slice(0, 200), workspace: conversationProject(record.id), at: String(record.at || ''),
+  }));
 }

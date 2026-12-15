@@ -15,7 +15,10 @@
 //   - github-service.mjs      the token, the client, the store, CI, Dependabot, the change stream;
 //   - jira-service.mjs        Jira's token, one REST call, an attachment's bytes either way;
 //   - confluence-service.mjs  Confluence's token, its search, its pages, its REST API, read-only;
-//   - credential-service.mjs  a workspace's GitHub credentials, for its git and gh, as its owner;
+//   - credential-service.mjs  a workspace's GitHub credentials, for its git and gh, as its owner, and
+//                             (multi-user P1.6a, for a command that carries its proof) its owner's Rancher token;
+//   - person-store.mjs        whose store a call's token comes from, and where their GitHub store is kept
+//                             (multi-user phase 2: one named person per call, one GitHub store per person);
 //   - caller-auth.mjs         who may call (a TokenReview of the caller's ServiceAccount token);
 //   - ext-http.mjs            the routes, and the guard that no answer carries a token;
 //   - ext-openapi.mjs         the routes as an OpenAPI document.
@@ -30,8 +33,15 @@ import { confluenceService } from './confluence-service.mjs';
 import {
   devSettings, devSettingsFrom, devSettingsUse, devSettingsReader,
 } from '../dev-settings.mjs';
-import { credentialService } from './credential-service.mjs';
+import {
+  credentialService, credGithubProofMode, CRED_COLLABORATOR_ROLE, CRED_VIEWER_ROLE,
+} from './credential-service.mjs';
+import { proofKeyParse, PROOF_KEY_MOUNT } from '../workspace-proof.mjs';
+import {
+  personIdOf, personIdNamespace, PERSON_ID_TOKEN_SECRET,
+} from '../person-id.mjs';
 import { connectionCheckService } from './connection-check.mjs';
+import { extPersonStoresFor, extPersonGithub } from './person-store.mjs';
 import { callerAuth, CALLER_AUTH_ALLOWED } from './caller-auth.mjs';
 import { extHttpHandler } from './ext-http.mjs';
 import { EXT_OPENAPI } from './ext-openapi.mjs';
@@ -40,13 +50,8 @@ import { callCounter, k8sCall, shapeOf } from '../call-counter.mjs';
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = 'https://kubernetes.default.svc';
 const SA = '/var/run/secrets/kubernetes.io/serviceaccount';
-const NAMESPACE = process.env.DEV_SYSTEM_NAMESPACE || 'dev-system';
 /** Where the store's items are kept: the hostPath dev-api kept them on, so nothing was lost in the move. */
 const STORE_DIR = process.env.GITHUB_STORE_DIR || '/github-store/items';
-/** One LIST of the stores, shared by every key and caller for this long: a Settings save is seen within it. */
-const SECRETS_HOLD_MS = 30_000;
-/** A key missing from the held LIST is looked for in a new one held no longer than this: a token saved a moment ago. */
-const SECRETS_MISS_MS = 2_000;
 /**
  * Where Jira and Confluence are: the cluster's `jiraBase` and `confluenceBase` settings (dev-settings.mjs), with the
  * names dev-api read before step B2 (DEV_JIRA_BASE, DEV_CONFLUENCE_BASE) winning, so a Deployment that set them still
@@ -70,6 +75,20 @@ const hostOf = (base) => {
  */
 const outboundCalls = callCounter();
 const fetchUncounted = globalThis.fetch;
+/** Whose request is being served: ext-http.mjs runs each in it, and each person's GitHub store runs its loops in it. */
+const asking = new AsyncLocalStorage();
+
+/*
+ * The people (multi-user phase 2, P2.5, person-store.mjs): each call's token from the store of the one person it
+ * names, their GitHub store in their own folder, and each GitHub, Jira and Confluence call counted by person (I4).
+ * Made before anything here calls out, so the first count finds it.
+ */
+const people = extPersonStoresFor({
+  k8s,
+  personOf,
+  hash: (text) => crypto.createHash('sha256').update(text).digest('hex'),
+  dir:  STORE_DIR,
+});
 
 function keyOfCall(method, url) {
   let u;
@@ -103,6 +122,10 @@ async function countedFetch(input, init = {}) {
   const key = keyOfCall(method, url);
 
   outboundCalls.count(key);
+  // A person's service is counted by whose call it is: a store's loops run as its person (person-store.mjs).
+  if (/^(?:github|jira|confluence):/.test(key)) {
+    people.called(key.split(':')[0], String(asking.getStore()?.owner || '')).catch(() => {});
+  }
   const response = await fetchUncounted(input, init);
 
   // A conditional read the far end answered from its cache: still a call, but a cheap one.
@@ -142,55 +165,40 @@ const settingsRefresh = devSettingsReader({ get: (p) => k8s(p), env: process.env
 settingsRefresh().catch(() => {});
 setInterval(() => settingsRefresh().catch(() => {}), 30_000).unref?.();
 
-/**
- * The per-person secret stores, one LIST held for SECRETS_HOLD_MS; a failed LIST is not kept. `fresh` is a caller that
- * did not find its key in the held one: it gets a LIST at most SECRETS_MISS_MS old.
+/*
+ * One GitHub store per person (multi-user phase 2, P2.5, person-store.mjs's extPersonGithub): their items in their own
+ * folder, their own loops, `me`, pending reviews and concerns. Every call a person's store makes, its loops' included,
+ * runs as them, so it is made with their token and counted as theirs. `service` is what the routes call.
  */
-let secretsHeld = { at: 0, value: null, loading: null };
+const service = extPersonGithub({
+  people,
+  asking: () => asking.getStore() || {},
+  make:   (owner, dir) => {
+    const as = () => ({ ...(asking.getStore() || {}), owner });
 
-function secretStores(fresh = false) {
-  if (secretsHeld.value && Date.now() - secretsHeld.at < (fresh ? SECRETS_MISS_MS : SECRETS_HOLD_MS)) {
-    return Promise.resolve(secretsHeld.value);
-  }
-  secretsHeld.loading ||= k8s(`/api/v1/namespaces/${ NAMESPACE }/secrets?labelSelector=${ encodeURIComponent('dev.rancher.io/kind=secrets') }`)
-    .then((value) => {
-      secretsHeld = { at: Date.now(), value, loading: null };
-
-      return value;
-    })
-    .finally(() => {
-      secretsHeld.loading = null;
+    return githubService({
+      fetch:  (input, init) => asking.run(as(), () => countedFetch(input, init)),
+      store:  (asked, fresh) => people.storeOf(asked, fresh),
+      asking: as,
+      fs,
+      path,
+      dir,
     });
-
-  return secretsHeld.loading;
-}
-
-const asking = new AsyncLocalStorage();
-
-const service = githubService({
-  fetch:    countedFetch,
-  secrets:  secretStores,
-  envOwner: process.env.DEV_SECRET_OWNER || '',
-  asking:   () => asking.getStore() || {},
-  fs,
-  path,
-  dir:      STORE_DIR,
+  },
 });
 
-// Jira and Confluence read the same stores through the same held LIST, by the same per-caller rule.
+// Jira and Confluence read the person's store by the same rule, through the same reads.
 const jira = jiraService({
-  fetch:    countedFetch,
-  secrets:  secretStores,
-  envOwner: process.env.DEV_SECRET_OWNER || '',
-  asking:   () => asking.getStore() || {},
-  base:     () => devSettings().jiraBase,
+  fetch:  countedFetch,
+  store:  (owner) => people.storeOf(owner),
+  asking: () => asking.getStore() || {},
+  base:   () => devSettings().jiraBase,
 });
 const confluence = confluenceService({
-  fetch:    countedFetch,
-  secrets:  secretStores,
-  envOwner: process.env.DEV_SECRET_OWNER || '',
-  asking:   () => asking.getStore() || {},
-  base:     () => devSettings().confluenceBase,
+  fetch:  countedFetch,
+  store:  (owner) => people.storeOf(owner),
+  asking: () => asking.getStore() || {},
+  base:   () => devSettings().confluenceBase,
 });
 
 /*
@@ -199,10 +207,142 @@ const confluence = confluenceService({
  * is the GitHub service's, for that owner, from the same cache - so the same rule picks it and the
  * same guard keeps it out of every other answer.
  */
+/*
+ * Rancher's users, read only for an owner that is not a local principal (whose id is in its name), and
+ * held a minute. A refusal leaves such an owner unplaced: no token, said as none kept.
+ */
+let usersHeld = { at: 0, value: null };
+
+async function personOf(owner) {
+  const local = personIdOf(owner);
+
+  if (local || !owner) {
+    return local;
+  }
+  if (!usersHeld.value || Date.now() - usersHeld.at > 60_000) {
+    usersHeld = { at: Date.now(), value: await k8s('/apis/management.cattle.io/v3/users').catch(() => ({ items: [] })) };
+  }
+
+  return personIdOf(owner, usersHeld.value);
+}
+
+/*
+ * Multi-user P1.6: the owner's Rancher token from their private namespace, by name, which a Role there
+ * lets this account `get` and nothing else (dev-api/person-namespace.mjs). Read only for a request whose
+ * proof holds (credential-service.mjs).
+ */
+async function rancherTokenOf(owner) {
+  const namespace = personIdNamespace(await personOf(owner));
+
+  if (!namespace) {
+    return '';
+  }
+  const secret = await k8s(`/api/v1/namespaces/${ namespace }/secrets/${ PERSON_ID_TOKEN_SECRET }`).catch((e) => ([403, 404].includes(e.status) ? null : Promise.reject(e)));
+
+  return secret?.data?.token ? Buffer.from(secret.data.token, 'base64').toString('utf8').trim() : '';
+}
+
+/*
+ * The proof key (multi-user P1.6a): dev-system/dev-proof-key, which dev-api makes and this pod mounts read-only,
+ * optional, so a pod started before it exists comes up and refuses every proof until the kubelet fills the mount.
+ * Read again every 30 s, which is how a rotation arrives.
+ */
+let extProofKeys = null;
+
+function extProofKeysRead() {
+  const read = (name) => {
+    try {
+      return fs.readFileSync(path.join(PROOF_KEY_MOUNT, name));
+    } catch {
+      return null;
+    }
+  };
+
+  extProofKeys = proofKeyParse({ current: read('current'), previous: read('previous') });
+}
+
+extProofKeysRead();
+setInterval(extProofKeysRead, 30_000).unref?.();
+
+/** Whether git, gh and whoami refuse a command with no proof (P1.6b): the release's mode, or the one set by hand. */
+const GITHUB_PROOF = credGithubProofMode(process.env);
+const MEMBER_CHECK_MS = 5_000;
+const nsProjectHeld = new Map();
+const prtbHeld = new Map();
+const cachePut = (map, key, value) => {
+  if (map.size >= 512) {
+    map.delete(map.keys().next().value);
+  }
+  map.set(key, { at: Date.now(), value });
+
+  return value;
+};
+
+async function workspaceProject(workspace) {
+  const held = nsProjectHeld.get(workspace);
+
+  if (held && Date.now() - held.at < MEMBER_CHECK_MS) {
+    return held.value;
+  }
+  const ns = await k8s(`/api/v1/namespaces/dev-${ encodeURIComponent(workspace) }`).catch(() => null);
+  const kind = String(ns?.metadata?.labels?.['dev.rancher.io/kind'] || '');
+  const ann = kind === 'private-workspace' ? '' : String(ns?.metadata?.annotations?.['field.cattle.io/projectId'] || '').trim();
+
+  return cachePut(nsProjectHeld, workspace, /^([a-z0-9-]+):([a-z0-9-]+)$/.test(ann) ? ann : '');
+}
+
+async function projectBindings(projectKey) {
+  const held = prtbHeld.get(projectKey);
+
+  if (held && Date.now() - held.at < MEMBER_CHECK_MS) {
+    return held.value;
+  }
+  const [cluster, project] = projectKey.split(':');
+  const read = (ns) => k8s(`/apis/management.cattle.io/v3/namespaces/${ encodeURIComponent(ns) }/projectroletemplatebindings`);
+  const list = await read(`${ cluster }-${ project }`).catch((e) => (e.status === 404 ? read(project) : Promise.reject(e))).catch(() => null);
+
+  return cachePut(prtbHeld, projectKey, Array.isArray(list?.items) ? list.items : []);
+}
+
+async function memberRoleOf(where, person) {
+  if (!person || person === where.owner) {
+    return person === where.owner ? 'owner' : 'none';
+  }
+  const projectKey = await workspaceProject(where.workspace);
+
+  if (!projectKey) {
+    return 'none';
+  }
+  const [bindings, userId] = await Promise.all([projectBindings(projectKey), personOf(person)]);
+  let role = 'none';
+
+  for (const b of bindings) {
+    if (b?.metadata?.deletionTimestamp) {
+      continue;
+    }
+    if (!((userId && b.userName === userId) || b.userPrincipalName === person || b.userName === person)) {
+      continue;
+    }
+    if (b.roleTemplateName === CRED_COLLABORATOR_ROLE) {
+      return 'collaborator';
+    }
+    if (b.roleTemplateName === CRED_VIEWER_ROLE) {
+      role = 'viewer';
+    }
+  }
+
+  return role;
+}
+
 const credentials = credentialService({
   installation: (name) => k8s(`/apis/appsplus.io/v1alpha1/appinstances/${ encodeURIComponent(name) }`).catch((e) => (e.status === 404 ? null : Promise.reject(e))),
   token:        (owner) => service.token(owner),
   viewer:       (owner) => asking.run({ owner }, () => service.viewer()),
+  rancherToken: rancherTokenOf,
+  proofKeys:    () => extProofKeys,
+  crypto,
+  githubProof:  () => GITHUB_PROOF,
+  memberRole:   memberRoleOf,
 });
 
 /**
@@ -229,8 +369,10 @@ const server = http.createServer(extHttpHandler({
   confluence,
   connections,
   auth,
-  credentials,
-  calls:   outboundCalls,
+  // What R1 borrowed, each 0 since R2, where the verifier reads it (pm S7).
+  credentials: { ...credentials, report: () => ({ ...credentials.report(), borrowed: people.report() }) },
+  // Each person's service calls beside the minute counts (I4): `byPerson` and `personless`.
+  calls:       { report: (minutes) => ({ ...outboundCalls.report(minutes), ...people.calls() }) },
   asking,
   openapi: EXT_OPENAPI,
   log:     (line) => console.error(`[external-services-api] ${ line }`),

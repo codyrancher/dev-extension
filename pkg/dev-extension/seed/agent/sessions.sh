@@ -76,7 +76,12 @@ ID=$2
 # `list` and `new` take the project as their second argument, and `new` takes the location as
 # its third. `end`, `rename` and the other verbs about one conversation take its id, which already
 # says which it is.
+#
+# A private workspace's conversations (multi-user phase 3) are a third kind, `h-<name>-<n>`, asked
+# for as `private:<name>` where the project goes. The `:` cannot occur in a project name, so the two
+# never meet; conversation-id.mjs parses the same base.
 PROJECT=''
+PRIVATE=''
 LOCATION=''
 
 # Where a message waits for a pane to start, one file per conversation, beside the sessions so it
@@ -95,6 +100,18 @@ case "$VERB" in
 esac
 
 [ "$VERB" = new ] && LOCATION=$3
+
+case "$PROJECT" in
+  private:*) PRIVATE=${PROJECT#private:}; PROJECT='' ;;
+esac
+
+case "$PRIVATE" in
+  '') ;;
+  *[!a-z0-9-]*|-*|*-)
+    echo "not a private workspace name: $PRIVATE" >&2
+    exit 2
+    ;;
+esac
 
 case "$PROJECT" in
   '') ;;
@@ -121,7 +138,9 @@ case "$LOCATION" in
     ;;
 esac
 
-if [ -n "$PROJECT" ]; then
+if [ -n "$PRIVATE" ]; then
+  BASE="h-$PRIVATE"
+elif [ -n "$PROJECT" ]; then
   BASE="p-$PROJECT"
 else
   BASE="agent"
@@ -343,7 +362,7 @@ case "$VERB" in
       if [ "$VERB" = states-all ]; then
         case "$id" in
           agent-*|agent_*-*) case "${id##*-}" in ''|*[!0-9]*) continue ;; esac ;;
-          p-*-*)             case "${id##*-}" in ''|*[!0-9]*) continue ;; esac ;;
+          p-*-*|h-*-*)       case "${id##*-}" in ''|*[!0-9]*) continue ;; esac ;;
           *) continue ;;
         esac
       elif [ "$VERB" = state ]; then

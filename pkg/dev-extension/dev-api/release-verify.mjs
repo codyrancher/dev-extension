@@ -22,6 +22,7 @@
 // Inlined into server.mjs by scripts/gen-dev-api.mjs: every top-level name starts with `releaseVerify` or
 // `RELEASE_VERIFY_`, and nothing is imported but local modules.
 import { RELEASE_COPY_SERVICES, RELEASE_COPY_VERSION, releaseCopyCompare } from './release-copies.mjs';
+import { releasePhase1Floor, releasePhase1Keep } from '../release-floor.mjs';
 
 /** How long after the first page of a release loaded its checks may take before the release is called failed. */
 export const RELEASE_VERIFY_MS = 10 * 60_000;
@@ -30,6 +31,12 @@ export const RELEASE_VERIFY_LOOK_MS = 5_000;
 export const RELEASE_VERIFY_CHECK_MS = 15_000;
 /** The runner's words for a release between `ready` and settled: Ship and the next release wait for these to end. */
 export const RELEASE_VERIFY_SETTLING = ['ready', 'installing', 'verifying', 'rolling-back'];
+/**
+ * How often a rollback that failed its checks is checked again: it settles as rolled back once they pass, so a service
+ * that came right after the ten minutes (a page of the pinned release loaded late) stops being reported as broken.
+ * The 0.3.889 rollback said external-services-api was not healthy for an hour after it was (2026-12-07).
+ */
+export const RELEASE_VERIFY_RECHECK_MS = 60_000;
 /** The checks, in the order they are drawn. */
 export const RELEASE_VERIFY_CHECKS = ['labels', 'dev-api', 'aggregator', 'seed'];
 /**
@@ -43,9 +50,14 @@ export const RELEASE_VERIFY_RESTORE_MS = 60_000;
 
 const RELEASE_VERIFY_LATER = (a, b) => RELEASE_COPY_VERSION.test(String(a || '')) && releaseCopyCompare(a, b) > 0;
 
-/** What the runner checks the release against now: the release itself, or during a rollback the release pinned. */
+/** Whether a settled release is still looked at: a rollback that was installed and failed its checks (RELEASE_VERIFY_RECHECK_MS). */
+export function releaseVerifyRechecks(release) {
+  return release?.state === 'rollback-failed' && !!release?.rollback?.to && release?.install?.purpose === 'rollback' && release?.install?.state === 'installed';
+}
+
+/** What the runner checks the release against now: the release itself, or during (or after a failed) rollback the release pinned. */
 export function releaseVerifyTarget(release) {
-  return release?.state === 'rolling-back' && release?.rollback?.to
+  return (release?.state === 'rolling-back' || releaseVerifyRechecks(release)) && release?.rollback?.to
     ? { version: String(release.rollback.to), purpose: 'rollback' }
     : { version: String(release?.version || ''), purpose: 'release' };
 }
@@ -95,14 +107,19 @@ export function releaseVerifyChecks(version, facts) {
 
 /**
  * Where a failed release goes back to: the newest release the runner verified, else the one whose tab installed it
- * (`from`: it ran the hand-off, so it has Phase 5c's pin rule), as long as it is earlier and the charts index still
- * lists it. '' when there is none.
+ * (`from`: it ran the hand-off, so it has Phase 5c's pin rule), as long as it is earlier, the charts index still
+ * lists it, and it is not older than phase 1's first release once the failing one is that or later
+ * (release-floor.mjs). '' when there is none.
  */
 export function releaseVerifyRollbackTo({
   version, good = '', from = '', versions = [],
 }) {
+  // The failing release has run here, so its own version sets the floor: R1's page was pressed from 0.3.893's, which
+  // keeps no floor in `listed`, and the owner's runner reads the charts index, which keeps none either.
+  const offered = releasePhase1Keep(versions, releasePhase1Floor([version]));
+
   for (const candidate of [good, from]) {
-    if (RELEASE_COPY_VERSION.test(String(candidate || '')) && releaseCopyCompare(candidate, version) < 0 && versions.includes(candidate)) {
+    if (RELEASE_COPY_VERSION.test(String(candidate || '')) && releaseCopyCompare(candidate, version) < 0 && offered.includes(candidate)) {
       return String(candidate);
     }
   }
@@ -199,9 +216,11 @@ export function releaseVerifyNext({
   const reason = `${ target.version } failed its checks within ${ RELEASE_VERIFY_MS / 60_000 } minutes: ${ (verdict?.checks || []).filter((c) => !c.ok).map((c) => `${ c.name } (${ c.said })`).join('; ') || 'they could not be read' }`;
 
   if (target.purpose === 'rollback') {
+    const again = r.state === 'rollback-failed';
+
     return out({
-      ...base, state: 'rollback-failed', why: `The rollback did not take. ${ reason }. Install it from the workstation: scripts/install-local.sh ${ target.version }.`, finishedAt: at,
-    }, { said: `the rollback to ${ target.version } did not take` });
+      ...base, state: 'rollback-failed', why: `The rollback did not take. ${ reason }. Install it from the workstation: scripts/install-local.sh ${ target.version }.`, finishedAt: again ? String(r.finishedAt || at) : at,
+    }, { said: again ? '' : `the rollback to ${ target.version } did not take`, again: RELEASE_VERIFY_RECHECK_MS });
   }
   const to = releaseVerifyRollbackTo({
     version: target.version, good, from: ours.from, versions,

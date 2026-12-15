@@ -6,6 +6,11 @@
 //
 // Drawn by DevShell's full-page gate while Dev cannot be used yet, and at the top of the setup page. `?setup-gate=`
 // draws any state from install-previews.mjs and install-checks.mjs's previews, and changes nothing else.
+//
+// Multi-user phase 2 (P2.13 part 3, design review R2-B1, R3.1, R3-B1): the `finish` view, for anyone waiting on Finish
+// (GET /me's `finish`): an administrator's card opens the Finish sheet, with Go back in its caret when there is an
+// earlier version; anyone else's asks an administrator. With `setup` both say so in the setup form's words, and the
+// ready card's Continue opens the sheet in that form before it goes on.
 import {
   Card, Divider, Row, Stack, UiHeading, UiLink, UiProgressBar, UiStatusLine, UiText,
 } from '../../ui';
@@ -17,7 +22,7 @@ import { installState, retryClusterInstall } from '../../install-state';
 import { probeDevApiHealth, OUR_VERSION } from '../../api';
 import { releaseNotice, watchReleaseNotice } from '../../release-notice';
 import { releaseInstallCompare } from '../../release-install.mjs';
-import { consentToInstall, recheckBeforeConsent } from '../../install-gate';
+import { consentToInstall, recheckBeforeConsent, whenAdminKnown } from '../../install-gate';
 import { checksState, runInstallChecks, setAgentTlsModeSystemStore } from '../../install-checks';
 import { FLEET_TLS_SETTING_PAGE } from '../../fleet-tls.mjs';
 import {
@@ -25,7 +30,7 @@ import {
 } from '../../install-checks.mjs';
 import { installCreates, installObjectLine, installCreatesText } from '../../install-objects.mjs';
 import {
-  installRowIsSlow, installRowRetrying, installHeading, installCounter, installDuration, installBrowserLine,
+  installRowIsSlow, installRowRetrying, installRetryMain, installHeading, installCounter, installDuration, installBrowserLine,
 } from '../../install-messages.mjs';
 import { previewSetupRows, previewRemovalRows } from '../../install-previews.mjs';
 import { removalEnd, removalStays } from '../../install-removal.mjs';
@@ -34,6 +39,9 @@ import { DEV_PRODUCT, BLANK_CLUSTER, MY_WORK_ROUTE } from '../../config/constant
 import { refreshSetupStatus } from '../../setup-status';
 import { watch as watchApi } from '../../events';
 import { sharedBrowserRow } from '../../shared-browser-status.mjs';
+import { watchUpdates } from '../../release-updates';
+import { subscribeNow } from '../../now';
+import { gateView } from '../../gate-view.mjs';
 
 const ORIGIN = () => window.location.origin;
 
@@ -81,54 +89,11 @@ export default {
       return installCreates();
     },
 
-    /** Which card: blocked (dev-api not answering), consent, progress, ready, removing, removed. */
+    /** Which card: blocked (dev-api not answering), consent, progress, ready, removing, removed (gate-view.mjs, DevShell's rule too). */
     view() {
-      const p = this.preview;
-
-      if (p) {
-        if (p === 'notice' || p === 'remove-review') {
-          return p;
-        }
-        if (p === 'down') {
-          return 'blocked';
-        }
-        if (p === 'consent' || p.startsWith('checks-')) {
-          return 'consent';
-        }
-        if (p.startsWith('progress')) {
-          return 'progress';
-        }
-        if (p.startsWith('ready')) {
-          return 'ready';
-        }
-        if (p.startsWith('removing')) {
-          return 'removing';
-        }
-        if (p.startsWith('removed')) {
-          return 'removed';
-        }
-      }
-      if (this.removal.done) {
-        return 'removed';
-      }
-      if (this.removal.active) {
-        return 'removing';
-      }
-      if (this.install.readyCard) {
-        return 'ready';
-      }
-      if (this.blocked) {
-        return 'blocked';
-      }
-      if (this.install.phase === 'needs-consent') {
-        return 'consent';
-      }
-      // While setup this page started (or follows) is under way, the rows stay up even once dev-api answers.
-      if (this.install.phase === 'bootstrapping' || (this.install.setupStartedAt && !this.install.setupDoneAt) || (this.page && this.install.admin)) {
-        return 'progress';
-      }
-
-      return '';
+      return gateView({
+        preview: this.preview, noAccess: this.install.noAccess, phase: this.install.phase, admin: this.install.admin, checked: this.install.checked, readyCard: this.install.readyCard, setupStartedAt: this.install.setupStartedAt, setupDoneAt: this.install.setupDoneAt, removalActive: this.removal.active, removalDone: this.removal.done, page: this.page,
+      });
     },
 
     /** Rancher has installed a newer Dev than this page runs (P5, U8). */
@@ -151,6 +116,11 @@ export default {
       }
 
       return null;
+    },
+
+    /** The ready card's line before Continue. */
+    readyLine() {
+      return 'Next, connect GitHub so My Work can list your pull requests and issues.';
     },
 
     // ── Consent (1.2, 1.3, 1.7) ──────────────────────────────────────────────────────────────────────────
@@ -247,7 +217,7 @@ export default {
 
     rows() {
       if (this.preview.startsWith('progress') || this.preview.startsWith('ready')) {
-        const phase = this.preview === 'progress' || this.preview === 'progress-interrupted' ? 'progress' : this.preview.replace(/^progress-/, '');
+        const phase = this.preview === 'progress' || this.preview === 'progress-interrupted' ? 'progress' : this.preview.replace(/^progress-/, '').replace(/^ready-setup$/, 'ready');
 
         return previewSetupRows(phase, this.now);
       }
@@ -319,6 +289,11 @@ export default {
       const rows = this.rows.filter((r) => !r.optional);
 
       return rows.find((r) => r.status === 'failed') || rows.find((r) => installRowIsSlow(r, this.now)) || rows.find((r) => installRowRetrying(r));
+    },
+
+    /** Retry setup is the main button for a failure, or a row still going after a few minutes; until then, beside it (lap 6's T4). */
+    retryMain() {
+      return installRetryMain(this.trouble, this.now);
     },
 
     progressMenu() {
@@ -410,28 +385,38 @@ export default {
           recheckBeforeConsent().catch(() => undefined);
           this.check();
         }
+        // The card's Go back is the version section's: its reads start here, since the gate holds every other page.
+        if (view === 'finish' && !this.preview) {
+          watchUpdates();
+        }
       },
     },
 
   },
 
   mounted() {
-    this.timer = setInterval(() => {
-      this.now = Date.now();
-    }, 1000);
+    this.stopClock = subscribeNow(1000, (t) => {
+      this.now = t;
+    });
     // P5 (U8): a page a person cannot use Dev from still says when a newer Dev is installed, from what Rancher tells
     // every signed-in person (/v1/uiplugins), and offers the reload; it reads nothing else and writes nothing.
     watchReleaseNotice();
+    // The shared browser's row says whether its Chromium answers, from GET /system/health: an administrator's read.
     if (this.page) {
-      this.stopHealth = watchApi('/system/health', (seen) => {
-        this.health = seen || null;
-      }, { every: 30000 });
+      whenAdminKnown().then((admin) => {
+        if (admin && !this.gone) {
+          this.stopHealth = watchApi('/system/health', (seen) => {
+            this.health = seen || null;
+          }, { every: 30000 });
+        }
+      }).catch(() => undefined);
     }
   },
 
   beforeUnmount() {
+    this.gone = true;
     this.stopHealth?.();
-    clearInterval(this.timer);
+    this.stopClock?.();
   },
 
   methods: {
@@ -639,7 +624,7 @@ export default {
   >
     <!-- The gate hides Rancher's own header and side menu: the way back, which leaves Dev as it is (a cold reader did
          not know where they were or how to return). -->
-    <Row v-if="['consent', 'progress', 'ready', 'blocked'].includes(view)">
+    <Row v-if="['consent', 'progress', 'ready', 'blocked', 'finish'].includes(view)">
       <UiLink
         href="/dashboard/home"
         data-testid="dev-setup-back"
@@ -896,7 +881,7 @@ export default {
         v-if="trouble && install.admin !== false"
         :face="{ id: 'retry', label: 'Retry setup' }"
         :menu="progressMenu"
-        variant="primary"
+        :variant="retryMain ? 'primary' : 'secondary'"
         :busy="install.retrying"
         :done="copied === 'details'"
         done-label="Copied"
@@ -958,8 +943,11 @@ export default {
         :rows="rows"
         :now="now"
       />
-      <UiText as="p">
-        Next, connect GitHub so My Work can list your pull requests and issues.
+      <UiText
+        as="p"
+        data-testid="dev-setup-ready-next"
+      >
+        {{ readyLine }}
       </UiText>
       <SetupAction
         :face="{ id: 'continue', label: 'Continue' }"

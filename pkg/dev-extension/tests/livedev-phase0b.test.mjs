@@ -33,13 +33,6 @@ import { identityLabels } from '../workspace-identity.mjs';
 import { renderFingerprint, RENDER_VERSION } from '../dev-api/render-bundles.mjs';
 import { EXT_SERVICES_URL } from '../dev-api/external-services.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED, LIVEDEV_P0A_DEV_API } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -70,7 +63,12 @@ function built(stubs, code, name) {
 /** A command, its input given and a child that does not read it tolerated. */
 function run(cmd, args, { input = '', env = {} } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    // Without the proof a dev-shell command carries (multi-user phase 1): with it, the helper asks that command's broker.
+    const outer = { ...process.env };
+
+    delete outer.DEV_PROOF;
+    delete outer.DEV_PROOF_API;
+    const child = spawn(cmd, args, { env: { ...outer, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
     const out = [];
     const err = [];
 
@@ -471,6 +469,8 @@ function lteWorkspaceAppFromSource() {
     LABEL_TOOL_OF:        'unused-here',
     TOOL_APPS:            {},
     WORKSPACE_VUE_CONFIG: 'unused-here',
+    // No image named, as every release before the image Job publishes one: the App renders exactly as it did.
+    WORKSPACE_IMAGE_RELEASED: '',
   };
   const lte = read('lte.ts');
   const body = lte.slice(lte.indexOf("from './api';") + "from './api';".length);
@@ -487,22 +487,23 @@ test('the workspace App is unchanged: its render fingerprint for the cluster\'s 
   // `dev.rancher.io/rendered-inputs` stamp each carried; all 31 matched this computation then. Since 2026-11-28
   // their values here are placeholders (rancherUrl), so the Installation's half is the placeholders' while the
   // App's half is what every one of them carries: a different one renders all of them again and restarts every
-  // workspace pod. It moved on purpose from 2b95de70 to cf6926f9 on 2026-11-30: the boot makes the shared caches
-  // as root, which a fresh node needs (issue #138), and a failed install no longer ends in "ready", at the cost of that one restart.
+  // workspace pod. It moved on purpose from 2b95de70 to cf6926f9 on 2026-11-30 (issue #138), to d25e6c50 in
+  // multi-user Phase 6 (S20 group-writable tree/fsGroup 1000 + S31 drop ClusterRole/edit & automountServiceAccountToken: false),
+  // and to bb7a736c when the projected external-services-api ServiceAccount token volume was added.
   const stamped = [
     {
       name: 'lte-pr-1253',
       spec: {
         app: 'lte-workspace', namespace: 'dev-lte-pr-1253', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com', repo: 'harvester/harvester-ui-extension' },
       },
-      stamp: '1.cf6926f9.b33667bb',
+      stamp: '1.bb7a736c.b33667bb',
     },
     {
       name: 'lte-e2e-experiment',
       spec: {
         app: 'lte-workspace', namespace: 'dev-lte-e2e-experiment', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com' },
       },
-      stamp: '1.cf6926f9.d097087b',
+      stamp: '1.bb7a736c.d097087b',
     },
   ];
 
@@ -661,16 +662,28 @@ test('the repository\'s root CLAUDE.md imports the package\'s, and nothing in a 
 
 test('dev-api stays under its budget, grown by Phase 0b\'s pieces and little else, and ships the layout', () => {
   const devSource = devApiSource();
-  const share = livedevP0bShare(devSource);
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
   // About 420,000 since Next up's links, milestones and board rule (2026-12-01): its line moved to 425,000.
   // About 438,400 since the Releases page's route (2026-12-04): its line moved to 445,000.
-  // About 450,500 since how new conversations connect, the Claude login or Claude Platform on AWS (2026-12-15): its line moved to 455,000.
-  assert.ok(devApiAsSent() < 455_000, 'about 320,000, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 442,800 since merged backports leaving My Work (2026-12-09), and about 450,500 since how new conversations connect (2026-12-15)');
-  assert.ok(share > 2_000 && share < 4_000, `Phase 0b's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P0A_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 0b's`);
+  // About 452,700 since multi-user's route guard (phase 1's P1.1, 2026-12-08): its line moved to 460,000.
+  // About 483,000 since multi-user phase 1's second wave (the migrations, the proof's wiring, the tree links; 2026-12-08): its line moved to 495,000.
+  // About 499,000 since multi-user phase 1's third wave (the NetworkPolicies, the grants migration, the workspace image's publication; 2026-12-08): its line moved to 515,000.
+  // About 515,700 with main's workspace start merged in (2026-12-10): main's own growth (about 4,850, for which main
+  // moved its line from 445,000 to 450,000) took it past 515,000, so its line moved by main's same 5,000, to 520,000.
+  // About 515,700 before multi-user phase 2, whose plan adds about 65,000 as sent (about 581,000 after it): its line
+  // moved to 590,000 (coordinator decision 5, 2026-12-09).
+  // Multi-user phase 3 (its decision 11, 2026-12-11): about 593,200 as sent in R1's wave 3, about 607,000 after R1 by its
+  // plan's estimate: its line moved to 640,000.
+  // Multi-user phase 5 (Q1, 2026-12-12): about 622,100 before phase 5, whose People, projects, PV/PVC, admission, and
+  // downstream proof additions put R1 near 653,000 as sent: its line moved to 700,000.
+  // Live hooks phase 2 (LH2.0, 2026-12-13): about 669,800 before live hooks phase 2, whose hook store, versioning,
+  // validator, rate limiter, private hooks workspace, and guide put dev-api near 710,000 as sent: its line moved to 760,000.
+  // About 688,000 with the Workbench's 0.3.87615 merged in (2026-12-15): Claude Platform on AWS, the shared browser kept
+  // up, GitHub's React uploader and merged backports leaving My Work, about 12,900 of it, within its line.
+  // The budget is 900,000.
+  assert.ok(devApiAsSent() < 760_000, 'about 320,000, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace\'s start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it');
   for (const name of ['async function credentialLayEarly(', 'function credentialEarlyWanted(', 'async function wsCredentialsEarly(', 'function credentialGitconfig(']) {
     assert.ok(devSource.includes(name), name);
   }

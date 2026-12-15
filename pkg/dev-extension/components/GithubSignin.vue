@@ -20,7 +20,8 @@ import {
 import {
   githubSigninDismiss, githubSigninLogin, githubSigninOtp, githubSigninCancel, notifyGithubSigninDone, notifyGithubSigninCancelled
 } from '../github-signin';
-import { globalBrowserUrl } from '../api';
+import { globalBrowserUrl, devFetch, DEV_API, meNow } from '../api';
+import { meRecordAdopted } from '../me-record.mjs';
 import { stamp } from '../automations';
 import { CONNECTIONS } from '../connections.mjs';
 
@@ -65,6 +66,10 @@ export default {
       error:    '',
       /** Signed in, as whom: the button says so for a moment before the prompt closes. */
       signedInAs: '',
+      /** Non-adopted person's browser pod scaling 0→1 via POST /me/browser/start (F21, design review note #3). */
+      browserStarting:   false,
+      browserDesktopUrl: '',
+      browserPoll:       null,
       poll:     null,
       /** Closed: an approval asked after while it closed schedules nothing more. */
       gone:     false,
@@ -100,7 +105,7 @@ export default {
     },
 
     canSubmit() {
-      if (this.busy) {
+      if (this.busy || this.browserStarting) {
         return false;
       }
 
@@ -109,25 +114,98 @@ export default {
   },
 
   mounted() {
+    this.ensureBrowserReady();
     this.focusFirst();
   },
 
   beforeUnmount() {
     this.gone = true;
     clearTimeout(this.poll);
+    clearTimeout(this.browserPoll);
   },
 
   methods: {
     stamp,
+
+    /** For a non-adopted person whose dev-u-<id>/browser scales 0→1, start it and show the starting spinner until ready. */
+    async ensureBrowserReady() {
+      if (meRecordAdopted(meNow.record, meNow.known) === true) {
+        return;
+      }
+      try {
+        const current = await devFetch(`${ DEV_API }/me/browser`);
+
+        if (this.gone) {
+          return;
+        }
+        if (current?.desktopUrl) {
+          this.browserDesktopUrl = current.desktopUrl;
+        }
+        if (current?.adopted || current?.state === 'running' || current?.ready) {
+          this.browserStarting = false;
+
+          return;
+        }
+        this.browserStarting = true;
+        const started = await devFetch(`${ DEV_API }/me/browser/start`, { method: 'POST', body: '{}' });
+
+        if (this.gone) {
+          return;
+        }
+        if (started?.desktopUrl) {
+          this.browserDesktopUrl = started.desktopUrl;
+        }
+        if (started?.state === 'running' || started?.ready) {
+          this.browserStarting = false;
+          this.focusFirst();
+
+          return;
+        }
+        this.pollBrowserReady();
+      } catch (e) {
+        if (!this.gone) {
+          this.browserStarting = false;
+          this.error = e?.message || String(e);
+        }
+      }
+    },
+
+    pollBrowserReady() {
+      clearTimeout(this.browserPoll);
+      if (this.gone || !this.browserStarting) {
+        return;
+      }
+      this.browserPoll = setTimeout(async() => {
+        try {
+          const next = await devFetch(`${ DEV_API }/me/browser`);
+
+          if (this.gone) {
+            return;
+          }
+          if (next?.desktopUrl) {
+            this.browserDesktopUrl = next.desktopUrl;
+          }
+          if (next?.adopted || next?.state === 'running' || next?.ready) {
+            this.browserStarting = false;
+            this.focusFirst();
+
+            return;
+          }
+        } catch {
+          // Keep polling while the pod comes up.
+        }
+        this.pollBrowserReady();
+      }, MOBILE_POLL_MS);
+    },
 
     /** The form's first field. Through a ref: the modal is teleported, so this component's own element holds none of it. */
     focusFirst() {
       this.$nextTick(() => (this.$refs.form?.$el || this.$refs.form)?.querySelector?.('input:not([disabled])')?.focus?.());
     },
 
-    /** The shared browser, for a sign-in this cannot make (a security key); this stays up until it is signed in. */
+    /** The person's browser desktop, for a sign-in this cannot make (a security key); this stays up until it is signed in. */
     openBrowser() {
-      window.open(globalBrowserUrl(), '_blank', 'noopener');
+      window.open(this.browserDesktopUrl || globalBrowserUrl(), '_blank', 'noopener');
     },
 
     submit() {
@@ -254,7 +332,7 @@ export default {
       </Stack>
       <Stack gap="1">
         <UiText as="p">
-          The shared browser is signed out of GitHub.
+          Your agents' browser is signed out of GitHub.
         </UiText>
         <UiText
           as="p"
@@ -264,7 +342,26 @@ export default {
         </UiText>
       </Stack>
 
+      <Stack
+        v-if="browserStarting"
+        gap="2"
+        data-testid="github-signin-starting"
+      >
+        <UiSpinner
+          size="sm"
+          label="Starting your agents' browser…"
+        />
+        <UiText
+          as="p"
+          size="sm"
+          tone="muted"
+        >
+          This takes about a minute.
+        </UiText>
+      </Stack>
+
       <Box
+        v-else
         ref="form"
         as="form"
         name="github-signin"

@@ -17,12 +17,12 @@
 // Its terminal is PodTerminal, and its panes are shell.sh, tmux and a claude loop - the same
 // scripts Extension Studio's dev-server pods run, carried here in seed/ for this pod.
 import {
-  AGENT_NS, AGENT_ACCOUNT, AGENT_IMAGE, AGENT_BASE, AGENT_OBJECT, AGENT_CONTAINER,
-  namespaceBody, serviceAccountBody, clusterRoleBindingBody, AGENT_ROLE_BINDING,
+  AGENT_NS, AGENT_ACCOUNT, AGENT_IMAGE, AGENT_OBJECT, AGENT_CONTAINER,
+  namespaceBody, serviceAccountBody, clusterRoleBindingBody, AGENT_ROLE_BINDING, ensureAgentCredentialPolicy,
 } from './pod';
 import { CHANNEL } from './channel';
 import { podStateText } from './pod-state';
-import { runningPods } from './pod-memo.mjs';
+import { agentPodName, readAgentPod } from './agent-now';
 import { NODE_AGENT, NODE_ROOT, NODE_WORKSPACES } from './node-folders.mjs';
 // What each conversation is doing, as dev-api's document says. agents-api works it out with the
 // one copy of the rules (agent-activity.mjs); nothing in the browser runs them any more. And how a
@@ -43,7 +43,7 @@ import { AGENT_FILES } from './seed.generated';
 // agents-api's since step A4b; see pane-fork.mjs for the order its three steps have to happen in.
 import { forkTitle } from './pane-fork.mjs';
 import { MCP_GUIDANCE, mcpSeedFiles, withMcpBoot } from './agent-mcp';
-import { devFetch, OUR_VERSION, VERSION_LABEL } from './api';
+import { OUR_VERSION, VERSION_LABEL } from './api';
 // One name, from the module that owns the Secret; credential.ts imports nothing from here, so
 // this is not a cycle.
 
@@ -113,6 +113,10 @@ export function agentSourceFiles(): Record<string, string> {
   const files: Record<string, string> = { ...AGENT_FILES, ...mcpSeedFiles() };
 
   files['boot.sh'] = withMcpBoot(files['boot.sh'] || '');
+  // A person's own pod (multi-user phase 3) starts the same refresher, so its servers follow its own person's keys.
+  if (files['person-boot.sh']) {
+    files['person-boot.sh'] = withMcpBoot(files['person-boot.sh']);
+  }
   // Appended rather than replaced: the file is the agent's, and this is one more thing in it.
   if (files['session-claude.md'] && !files['session-claude.md'].includes('## Figma')) {
     files['session-claude.md'] += MCP_GUIDANCE;
@@ -141,10 +145,12 @@ export function agentSourceVersion(): string {
  * ConfigMap volume it is mounted from updates in place, so a changed script reaches the next
  * pane without a restart. Rolling the pod for those ended every conversation in it on every
  * publish. This goes on the pod template instead, so only a change to the boot itself rolls it.
+ * terminal-tools.sh is not part of it: boot.sh starts it, but shell.sh runs it again on every
+ * pane start, so a running pod takes a new one at its next pane (2026-12-07, lap 6's install fix).
  */
 export function agentBootVersion(): string {
   const files = agentSourceFiles();
-  const boot = ['boot.sh', 'terminal-tools.sh', 'tmux.conf'].filter((key) => key in files);
+  const boot = ['boot.sh', 'tmux.conf'].filter((key) => key in files);
 
   return contentVersion(boot.flatMap((key) => [key, files[key]]));
 }
@@ -411,6 +417,7 @@ export function ensureAgent(): Promise<void> {
   // The agent pod Extension Studio kept was retired here first while it existed; Studio and its
   // namespace were removed on 2026-11-12, so step 21 of the data-model refactor took that lookup out.
   ensureAgentInFlight = ensureCurrent([...sharedSteps(), ...agentSteps()])
+    .then(() => ensureAgentCredentialPolicy().catch(() => undefined))
     .finally(() => {
       ensureAgentInFlight = null;
     });
@@ -419,30 +426,34 @@ export function ensureAgent(): Promise<void> {
 }
 
 /**
- * The running agent pod - its name, and when it came up - or null while there isn't one.
- *
- * `Running` rather than `Ready` is not the distinction it is for an extension - this pod has no
- * probes - but the shape is the same as extensionPod's on purpose, because the terminal polls
- * this the same way and a first boot is still installing tmux and claude for a minute or two.
- *
- * Remembered for a minute and forgotten when something sent to it fails (pod-memo.mjs): this was a
- * LIST before every read of the pod, a chat's poll included.
+ * The agent's seed alone, which an update writes before the services (main.ts) while its Deployment still waits for them.
+ * Writing it rolls nothing: the pod template carries only agentBootVersion, and the ConfigMap volume takes the rest in
+ * place. Behind the services installer it was lost to a tab closed early, and nothing but a page writes it: on N=25
+ * the visit wrote all three services by 20:12:26 and closed at 20:12:28, leaving R2's seed under R1's dev-api until
+ * the next page.
  */
-function agentPodNow(): Promise<{ name: string; startedAt: number } | null> {
-  return runningPods.lookup(`${ AGENT_BASE }|${ AGENT_NS }`, AGENT_NS, async() => {
-    const pods = await devFetch(`${ AGENT_BASE }/v1/pods/${ AGENT_NS }`).catch(() => null);
-    const running = (pods?.data || []).find((pod: Json) => (
-      pod.metadata?.labels?.app === AGENT_OBJECT &&
-      pod.status?.phase === 'Running' &&
-      !pod.metadata?.deletionTimestamp
-    ));
+export function ensureAgentSource(): Promise<void> {
+  if (CHANNEL === 'live') {
+    return Promise.resolve();
+  }
 
-    return running ? { name: running.metadata.name, startedAt: Date.parse(running.status?.startTime || '') || 0 } : null;
-  });
+  const all = [...sharedSteps(), ...agentSteps()];
+
+  return ensureCurrent(all.filter((step) => step.id === 'agent-source'), all.map((step) => step.label).join(', '));
 }
 
+export { agentPodName };
+
+/**
+ * The caller's running agent pod name from GET /me/agent, or null while the agent is not running.
+ *
+ * Since multi-user phase 3 (N=46) every person's own agent pod lives in their namespace (or the
+ * adopted pod in `dev-agents`), and non-administrators cannot list pods in `dev-agents`. dev-api's
+ * `/me/agent` is the one authority for everyone, administrators included, and reports `running`
+ * only once agents-api answers.
+ */
 export async function agentPod(): Promise<string | null> {
-  return (await agentPodNow())?.name || null;
+  return readAgentPod();
 }
 
 /**

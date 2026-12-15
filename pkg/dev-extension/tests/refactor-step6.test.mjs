@@ -159,7 +159,7 @@ test('GET /workspaces/status answers {at, checkedAt, holder, error, statuses}', 
 
   assert.match(route, /freshWorkspaceStatuses\(\);\s+return workspaceStatusDoc\(\);/);
   // And `stages` since step 9: the stored stages of workspaces that have gone.
-  assert.match(server, /responses: {3}\{ 200: \{ description: '\{ at, checkedAt, holder, error, statuses, stages \}' \} \}/);
+  assert.match(source('dev-api/openapi.mjs'), /responses: {3}\{ 200: \{ description: '\{ at, checkedAt, holder, error, statuses, stages \}' \} \}/);
 });
 
 test('the document says it is behind when no pass has run for four ticks, and why a pass failed', () => {

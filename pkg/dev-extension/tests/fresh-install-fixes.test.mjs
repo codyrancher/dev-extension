@@ -95,7 +95,9 @@ test('L4, W4: the dev-server line is in the body\'s inset and waits for setup; t
   const detail = read('pages/WorkspaceDetail.vue');
   const rail = read('components/WorkspaceRail.vue');
 
-  assert.match(detail, /<Box\n\s+v-if="serverComing"\n\s+inset\n\s+flush-bottom\n\s+>/);
+  // The line is WorkspaceStart's E now (designs/workspace-start), drawn only while serverComing says so.
+  assert.match(detail, /<Box\n\s+v-if="serverInput"\n\s+inset\n\s+flush-bottom\n\s+>/);
+  assert.match(detail, /if \(!this\.serverComing\) \{\n\s+return null;/);
   assert.match(detail, /!this\.devPaused && !setupActive\(workspaceSetups\.byName\[this\.wsName\]\);/);
   assert.match(rail, /v-else-if="shownConversation && shownConversation\.id === c\.id && !c\.alive && !!setupBanner && setup\.state !== 'failed'"\n\s+description="Your agent starts here once the workspace is set up\."/);
 });
@@ -242,24 +244,46 @@ test('B3: no skills repository is said on My Work\'s setup card with the sheet t
 
   assert.match(widget, /<SkillsNotice v-if="status && status\.checked && ready" \/>/);
   // A fresh install with the chart's metadata follows the default with nobody typing it: env > skillsRepo > chart > none.
-  assert.match(read('dev-api/server.mjs'), /aiSkillsDefaultRepo = devSettingsSkillsDefault\(plugin\);/);
+  assert.match(read('dev-api/ai-skills-store.mjs'), /aiSkillsDefaultRepo = devSettingsSkillsDefault\(plugin\);/);
 });
 
 // ── W5: the browser's GitHub session ─────────────────────────────────────────────────────────
 
 test('W5: Tools\' Browser card and Settings read the session from one answer, and Tools offers Sign in when it is signed out', () => {
   assert.equal(BROWSER_SESSION_PATH, '/github/signin');
-  assert.deepEqual(browserSessionLine(null), { state: 'unread', text: '' }, 'nothing said before it is read');
-  assert.equal(browserSessionLine({ signedIn: false }).state, 'signed-out');
-  assert.match(browserSessionLine({ signedIn: false }).text, /^Signed out of GitHub/);
-  assert.match(browserSessionLine({ signedIn: true, login: 'octocat' }).text, /^Signed in to GitHub as @octocat:/);
+  assert.deepEqual(browserSessionLine(null), { state: 'unread', label: '', title: '', text: '' }, 'nothing said before it is read');
+  assert.deepEqual(browserSessionLine({ signedIn: false }), { state: 'signed-out', label: 'Signed out of GitHub', title: '', text: 'Sign in so your agents can upload evidence to GitHub.' });
+  assert.deepEqual(browserSessionLine({ signedIn: true, login: 'octocat' }), { state: 'signed-in', label: 'Signed in', title: 'Signed in to GitHub as @octocat', text: '' }, 'nothing to do, so no line; the account on hover, so the badge and Open browser share a phone\'s row');
   const tools = read('pages/Tools.vue');
 
   assert.doesNotMatch(tools, /Signed in to GitHub as you/, 'never said without asking');
   assert.match(tools, /watchApi\(BROWSER_SESSION_PATH, \(value\) => \{\n\s+this\.browserSession = browserSessionPreview\(window\.location\.search, value \|\| null\);/);
-  assert.match(tools, /v-if="sessionLine\.state === 'signed-out'"[\s\S]{0,200}@click="signInBrowser"/);
+  assert.match(tools, /return this\.sessionLine\.state === 'signed-out' \? \{ id: 'sign-in', label: 'Sign in' \} : \{ id: 'open', label: 'Open browser' \};/, 'Sign in is the face when signed out');
+  assert.match(tools, /browserMenu\(\) \{\n\s+return this\.browserFace\?\.id === 'sign-in' \? \[\{ id: 'open', label: 'Open browser' \}\] : \[\];/, 'and Open browser is behind its caret');
+  assert.match(tools, /if \(id === 'sign-in'\) \{\n\s+this\.signInBrowser\(\);\n\s+\} else \{\n\s+this\.openBrowser\(\);/);
+  assert.match(tools, /openBrowser\(\) \{\n\s+window\.open\(globalBrowserUrl\(\), '_blank', 'noopener'\);/, 'the shared Chromium in a tab of its own, as before (the person, 2026-12-05)');
+  // Only for a person with their own agent (phase 4: every person with an agent gets their own browser).
+  assert.match(tools, /<UiSplitButton\n\s+v-if="tool\.kind === 'browser' && agentOwn && browserFace"/);
   assert.match(tools, /if \(await askConnect\('browser'\)\) \{/);
   assert.match(read('components/connect/ConnectionsSection.vue'), /devFetch\(`\$\{ DEV_API \}\$\{ BROWSER_SESSION_PATH \}`\)/);
+});
+
+test('Tools\' VPN card has the browser\'s kind of control: one split button, Log out while connected, Log in otherwise (the person, 2026-12-05)', () => {
+  const tools = read('pages/Tools.vue');
+
+  assert.match(tools, /vpnFace\(\) \{\n\s+return this\.vpn\?\.phase === 'connected' \? \{ id: 'logout', label: 'Log out' \} : \{ id: 'login', label: 'Log in' \};/);
+  assert.match(tools, /<UiSplitButton\n\s+variant="secondary"\n\s+small\n\s+:options="\[vpnFace\]"/);
+  assert.match(tools, /vpnPick\(id\) \{\n\s+if \(id === 'logout'\) \{\n\s+this\.logoutVpn\(\);\n\s+\} else \{\n\s+this\.vpnLoginOpen = true;/, 'the login it opens is VpnLogin, as before');
+  assert.doesNotMatch(tools, /variant="link"\n\s+size="small"\n\s+(data-testid="tools-vpn-login"\n\s+)?@click="(logoutVpn|vpnLoginOpen = true)"/, 'not a text link');
+});
+
+test('every button on a Tools card has one look, the outline, in every state (the person, 2026-12-05)', () => {
+  const tools = read('pages/Tools.vue');
+  const cards = tools.slice(tools.indexOf('data-testid="tools-vpn"'));
+
+  assert.doesNotMatch(tools, /:variant=|variant="primary"/, 'never filled, whatever the state: the status and the line carry the urgency');
+  assert.doesNotMatch(cards, /variant="link"/, 'and no text links among them (the page\'s own Refresh is above the cards)');
+  assert.match(read('components/setup/SharedBrowserState.vue'), /<UiButton\n\s+variant="secondary"\n\s+size="small"[\s\S]{0,120}data-testid="tools-retry-shared-browser"/, 'Retry too');
 });
 
 // ── W3: the notes backup ─────────────────────────────────────────────────────────────────────
@@ -283,9 +307,10 @@ test('W3: a new Rancher has no backup target until one is chosen, keeping notes 
   const server = read('dev-api/server.mjs');
 
   assert.doesNotMatch(server, /login \? `\$\{ login \}\/strata` : ''/, 'no <login>/strata default');
-  assert.match(server, /return state\.local \? '' : \(state\.repo \|\| ''\)\.trim\(\) \|\| \(process\.env\.STRATA_BACKUP_REPO \|\| ''\)\.trim\(\);/);
-  assert.match(server, /if \(body\?\.local === true\) \{\n\s+strataBackupLocal\(\);/);
-  assert.match(server, /if \(state\.local \|\| !strataBackupRepo\(''\)\) \{\n\s+return;/, 'nothing is due');
+  // Per person since multi-user P2.8: the env stands for a choice only for the adopted person.
+  assert.match(server, /return state\.local \? '' : \(state\.repo \|\| ''\)\.trim\(\) \|\| \(strataBackupEnvFor\(person\) \? \(process\.env\.STRATA_BACKUP_REPO \|\| ''\)\.trim\(\) : ''\);/);
+  assert.match(server, /if \(body\?\.local === true\) \{\n\s+strataBackupLocal\(place\.dir\);/);
+  assert.match(server, /if \(state\.local \|\| !strataBackupRepo\(\{ dir, person \}, ''\)\) \{\n\s+return;/, 'nothing is due');
 });
 
 test('W3: another Rancher\'s notes are told by strata.json\'s `rancher`, and a repository holding them is refused before anything is written', async() => {
@@ -332,7 +357,7 @@ test('C7: the SUSE lab connections are a group of their own, behind "Show SUSE l
 
   assert.ok(![...off.yours, ...off.fold, ...off.lab].some((r) => CONNECTION_SUSE_LAB.includes(r.id)), 'nowhere while off');
   assert.ok(!off.services.some((g) => g.id === 'suse-lab'));
-  const on = connectionGroups({ jira: { set: true, meta: { checkedAt: '2026-12-01T00:00:00Z' } } }, { lab: true });
+  const on = connectionGroups({ jira: { set: true, meta: { checkedAt: '2026-12-01T00:00:00Z' } } }, { lab: true, admin: true });
 
   assert.deepEqual(on.services.find((g) => g.id === 'suse-lab').rows.map((r) => r.id), CONNECTION_SUSE_LAB);
   assert.equal(on.services.find((g) => g.id === 'suse-lab').label, 'SUSE lab');

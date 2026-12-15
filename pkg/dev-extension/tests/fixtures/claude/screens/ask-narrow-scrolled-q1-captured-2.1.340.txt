@@ -1,0 +1,24 @@
+  │ catalog's GitHub credential moves into
+  │ its own Secret, dev-extension-repo-token
+  │ (same token, nothing else changes); (2)
+  │ the shared figma-mcp server is stopped
+  │ (scaled to 0). I checked: your agents run
+  │ their own Figma server and no workspace
+  │ points at the shared one. May I make these
+  │ changes?
+  ❯ 1. Do both (Recommended)
+       Move the catalog credential and stop
+       figma-mcp. Either can be undone: point
+       the catalog back, or scale figma-mcp to
+       1.
+    2. Only the catalog credential
+       Move the catalog credential; leave
+       figma-mcp running. S24 then stays NOT
+       MET.
+    3. Neither for now
+       Change nothing on your Rancher. S24
+       stays NOT MET until you approve.
+    4. Type something else
+
+  enter to select · esc to cancel
+ ↑ 6 more lines

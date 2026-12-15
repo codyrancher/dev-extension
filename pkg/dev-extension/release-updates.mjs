@@ -11,6 +11,8 @@
 import { releaseInstallCompare, RELEASE_INSTALL_STALE_MS } from './release-install.mjs';
 import { releaseNotesForbiddenIn, RELEASE_NOTES_PERSON_FORBIDDEN } from './release-notes.mjs';
 import { RELEASE_TRACK_ROWS as RELEASE_UPDATES_TRACKED } from './release-track.mjs';
+import { releasePhase1Floor, releasePhase1Keep } from './release-floor.mjs';
+import { formatSpacedDuration, agoFullUnits } from './time-format.mjs';
 
 /** The four rows a person reads (the design's 2.3): the services release-track.mjs checks, named and linked. */
 export const RELEASE_TRACK_ROWS = RELEASE_UPDATES_TRACKED.map((row) => ({
@@ -72,11 +74,20 @@ export const RELEASE_UPDATES_FAILURES = [
 ];
 export const RELEASE_UPDATES_PREVIEWS = [
   'current', 'available', 'available-agent', 'available-skip', 'installing', 'continuing', 'installed', 'rolling', 'rolling-slow', 'running',
-  'going-back', 'went-back', 'paused', 'history', 'member-available', 'member-first', 'member-paused', ...RELEASE_UPDATES_FAILURES,
+  'going-back', 'went-back', 'paused', 'history', 'member-available', 'member-first', 'member-paused', 'go-back-past-phase1', 'go-back-past-phase1-none',
+  // Multi-user phase 2's Finish (P2.13 part 3): the step left, with a newer version waiting, in its setup form, and
+  // Settings after Finish with Undo in its caret.
+  'finish', 'finish-available', 'finish-setup', 'finished-undo',
+  // Multi-user phase 3's form (its design review 6.4): the adopted person's line, and someone else's finishing for them.
+  'finish-agent', 'finish-agent-for',
+  ...RELEASE_UPDATES_FAILURES,
 ];
 
-/** Failures that need a press and count toward the bell (U38, A2). */
-export const RELEASE_UPDATES_NEEDS = ['install-timeout', 'rollback-install-failed', 'rollback-checks-failed', 'no-earlier-version', 'downgraded-outside', 'bundle-missing'];
+/**
+ * States that need a press and count toward the bell (U38, A2): six failures, and since multi-user P2.13 the step left
+ * to Finish an update, an administrator's Needs you item.
+ */
+export const RELEASE_UPDATES_NEEDS = ['install-timeout', 'rollback-install-failed', 'rollback-checks-failed', 'no-earlier-version', 'downgraded-outside', 'bundle-missing', 'finish'];
 
 const RELEASE_UPDATES_VERSION = /^\d+\.\d+\.\d+$/;
 const later = (a, b) => RELEASE_UPDATES_VERSION.test(String(a || '')) && RELEASE_UPDATES_VERSION.test(String(b || '')) && releaseInstallCompare(a, b) > 0;
@@ -85,15 +96,7 @@ const later = (a, b) => RELEASE_UPDATES_VERSION.test(String(a || '')) && RELEASE
 
 /** "38 s", "1 min 48 s", "2 min". */
 export function releaseUpdatesDuration(ms) {
-  const s = Math.max(0, Math.round((Number(ms) || 0) / 1000));
-
-  if (s < 60) {
-    return `${ s } s`;
-  }
-  const m = Math.floor(s / 60);
-  const rest = s % 60;
-
-  return rest && m < 10 ? `${ m } min ${ rest } s` : `${ m } min`;
+  return formatSpacedDuration(ms);
 }
 
 /** "about 40 s", "about a minute", "about 2 min": a measured time as a promise. */
@@ -112,26 +115,7 @@ export function releaseUpdatesAbout(ms) {
 
 /** "just now", "6 minutes ago", "2 hours ago", or "on Nov 28" after a day. */
 export function releaseUpdatesAgo(iso, now = Date.now()) {
-  const at = Date.parse(iso || '');
-
-  if (!at) {
-    return '';
-  }
-  const minutes = Math.round((now - at) / 60_000);
-
-  if (minutes < 1) {
-    return 'just now';
-  }
-  if (minutes < 90) {
-    return `${ minutes } minute${ minutes === 1 ? '' : 's' } ago`;
-  }
-  const hours = Math.round(minutes / 60);
-
-  if (hours < 24) {
-    return `${ hours } hour${ hours === 1 ? '' : 's' } ago`;
-  }
-
-  return `on ${ releaseUpdatesDate(iso) }`;
+  return agoFullUnits(iso, now, { hourThresholdMin: 90, afterDay: () => `on ${ releaseUpdatesDate(iso) }` });
 }
 
 /** "Nov 28". */
@@ -290,6 +274,7 @@ export function releaseUpdatesFromIndex(index, chart = 'dev-extension') {
       summary:      String(a['dev.rancher.io/summary'] || '').trim(),
       boot:         String(a['dev.rancher.io/agent-boot'] || '').trim(),
       rancherRange: String(a['catalog.cattle.io/rancher-version'] || ''),
+      needs:        String(a['dev.rancher.io/needs-migration'] || '').split(',').map((s) => s.trim()).filter(Boolean),
       created:      String(e.created || ''),
     });
   }
@@ -312,6 +297,19 @@ export function releaseUpdatesFailed(history) {
   }
 
   return out;
+}
+
+/**
+ * Go back from Finish's card or its Failed sheet (design review R4-S2): `view` with only the versions that run without
+ * Finish, those whose chart names no migration it needs (`needs`, dev.rancher.io/needs-migration). An earlier version
+ * that also needs it would restart the services into the same card. A version the chart site does not list cannot say,
+ * so it is not offered from there.
+ */
+export function releaseUpdatesBackWithoutFinish(view, index) {
+  const needs = new Map((Array.isArray(index) ? index : []).map((e) => [e?.version, Array.isArray(e?.needs) ? e.needs : []]));
+  const ranHere = (view?.ranHere || []).filter((v) => needs.has(v) && !needs.get(v).length);
+
+  return { ...view, ranHere, backTo: ranHere[0] || '' };
 }
 
 /** Versions this Rancher ran, newest first: what Go back can offer (U29). */
@@ -444,6 +442,11 @@ function caretOf(...groups) {
   return out;
 }
 
+/** Under Go back's versions when release-floor.mjs held some back (phase1-design.md, section 7). */
+export function releaseUpdatesFloorLine(floor) {
+  return `Versions older than ${ floor } aren't offered. Some of your workspaces, Ranchers and previews would stop working on them.`;
+}
+
 /**
  * Everything Settings → Dev version and the inbox say, from the facts (release-updates.ts):
  *   role          'admin' or 'member'
@@ -459,6 +462,9 @@ function caretOf(...groups) {
  *   tab           this tab's claim id; lastRan: the version this person last ran in this browser
  *   refused       Rancher's answer to this person's press when it said no (F3), or ''
  *   phase         installState.phase; now; origin
+ *   migrations    GET /system/migrations' entries (multi-user P2.13), null unread; meRecord: GET /me's answer, null unread
+ *   adopted       whose person-adopt's record is, `{ userId, name }`, read once only phase 3's steps are left; null unread
+ *   finishSeen    the Finish sheet has been opened once in this browser, so its face stops pulsing
  * Answers `{ state, name, statusText, tone, second, face, caret, blocks, inbox, target, ... }`.
  */
 export function releaseUpdatesView(facts) {
@@ -495,7 +501,11 @@ export function releaseUpdatesView(facts) {
   const leftFrom = !f.owner && record && record.purpose === 'release' && record.version === installed && RELEASE_UPDATES_VERSION.test(String(record.from || '')) ? String(record.from) : '';
   const ranAll = [...new Set([...releaseUpdatesRanHere(history, installed), ...(leftFrom && later(installed, leftFrom) && !failed.has(leftFrom) ? [leftFrom] : [])])]
     .sort((a, b) => releaseInstallCompare(b, a));
-  const ranHere = ranAll.filter((v) => !index || index.some((e) => e.version === v));
+  const ranListed = ranAll.filter((v) => !index || index.some((e) => e.version === v));
+  // Past phase 1 (release-floor.mjs): once a version this Rancher ran is R1 or later, nothing older than R1 is offered.
+  const phase1 = releasePhase1Floor([installed, ...(record?.state === 'installed' ? [record.version] : []), ...history.flatMap((h) => [h.version, h.from])]);
+  const ranHere = releasePhase1Keep(ranListed, phase1);
+  const floored = ranHere.length < ranListed.length ? releaseUpdatesFloorLine(phase1) : '';
   const oldestListed = index && index.length ? index[index.length - 1].version : '';
   const dropped = index && ranAll.some((v) => !index.some((e) => e.version === v)) && oldestListed ? `Versions older than ${ oldestListed } are no longer on the chart site.` : '';
   const droppedBelow = index && index.length ? index[index.length - 1].version : '';
@@ -520,6 +530,7 @@ export function releaseUpdatesView(facts) {
     ranHere,
     droppedBelow,
     dropped,
+    floored,
     restarts:   newest ? restarts(newest.version) : null,
   };
   const checked = f.repo?.checkedAt ? `Rancher last checked ${ releaseUpdatesAgo(f.repo.checkedAt, now) }` : '';
@@ -620,6 +631,7 @@ export function releaseUpdatesView(facts) {
   };
 
   view.second = [checked].filter(Boolean);
+
   switch (state) {
   case 'current': {
     view.statusText = tooNew.length && !fitting.length ? 'Up to date for this Rancher' : 'Up to date';

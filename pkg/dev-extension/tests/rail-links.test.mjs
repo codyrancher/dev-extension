@@ -13,7 +13,7 @@ test('a plain title is all label', () => {
 });
 
 test('a short count is the badge as it is', () => {
-  assert.deepEqual(linkLabelOf('Findings (1 to go through)'), { label: 'Findings', badge: '1 to go through', tone: 'default' });
+  assert.deepEqual(linkLabelOf('Findings (1 to review)'), { label: 'Findings', badge: '1 to review', tone: 'default' });
   assert.deepEqual(linkLabelOf('Since you last spoke (6 commits)').badge, '6 commits');
   assert.deepEqual(linkLabelOf('Artifacts (12+)').badge, '12+');
 });

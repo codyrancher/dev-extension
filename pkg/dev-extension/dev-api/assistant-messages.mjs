@@ -11,7 +11,8 @@
  * Each message has a `key` - what it is about, one message per key, a repeat updating it in place - and a `fp`, which
  * says when it is news again (a new request, a run that moved). Levels: `asking` (an agent is stopped on the person),
  * `needs` (someone waits on them), `fyi`, `idea`. Pure, for tests/assistant-messages.test.mjs: server.mjs keeps the
- * document (`<store>/.assistant/messages.json`) and calls these.
+ * document (`<store>/.assistant/messages.json`; one per person since multi-user P2.9, in their artifacts folder) and
+ * calls these.
  */
 
 export const ASSISTANT_LEVELS = ['asking', 'needs', 'fyi', 'idea'];
@@ -44,7 +45,8 @@ export function messageId(key) {
   return `m${ h.toString(36) }`;
 }
 
-const FIELDS = ['fp', 'kind', 'level', 'title', 'text', 'why', 'url', 'subject', 'source', 'conversation', 'workspace', 'state', 'result', 'picks', 'followups'];
+// `owner` since multi-user P2.9: each person has a feed of their own, and every message in it names them.
+const FIELDS = ['fp', 'kind', 'level', 'title', 'text', 'why', 'url', 'subject', 'source', 'conversation', 'workspace', 'state', 'result', 'picks', 'followups', 'owner'];
 
 /**
  * The document with one message put in by its key: new, or the one there changed (a new `fp` makes it news again and

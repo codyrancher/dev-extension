@@ -211,7 +211,7 @@ test('the rail\'s facts read feedback, reviewers and findings as the stage does'
   const findings = { kind: 'review', stage: 'findings', pr: 5, label: 'read the agent\'s findings' };
 
   assert.equal(stageFacts({ status: findings }).findings, 1);
-  assert.equal(stageFacts({ status: { ...findings, label: 'nothing left to go through' } }).findings, 0);
+  assert.equal(stageFacts({ status: { ...findings, label: 'nothing left to review' } }).findings, 0);
   assert.equal(stageFacts({ status: findings, findings: 4 }).findings, 4);
   // A pass under way.
   assert.equal(stageFacts({ status: { ...findings, stage: 'agent', agent: 'working' } }).running, true);
@@ -220,7 +220,7 @@ test('the rail\'s facts read feedback, reviewers and findings as the stage does'
 test('the rail asks the rule for its stage actions and its skills, and draws no split button with none', () => {
   const rail = read('components/WorkspaceRail.vue');
 
-  assert.match(rail, /return applicableAction\(stageAction\(s, stage, this\.issue, docsWorkIssueOf\(this\.workspace\), this\.actionFacts\.docsPr\), this\.actionFacts\);/);
+  assert.match(rail, /return withDelete\(applicableAction\(stageAction\(s, stage, this\.issue, docsWorkIssueOf\(this\.workspace\), this\.actionFacts\.docsPr\), this\.actionFacts\)\);/);
   assert.match(rail, /skillsFor\(this\.status\.kind, this\.shown\)\.filter\(\(b\) => actionApplies\(b\.skill, this\.actionFacts\)\)/);
   assert.match(rail, /return stageFacts\(\{\n\s+status: this\.status, detail: this\.prDetail, viewer: this\.ghLogin, findings: this\.findingCount, repo: this\.repo,\n\s+\}\);/);
   // An empty row has no lead; the button is the registry's (action-registry.mjs), and one with nothing that can run now

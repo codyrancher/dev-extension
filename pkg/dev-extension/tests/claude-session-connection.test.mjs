@@ -31,7 +31,7 @@ function write(file, text, mode = 0o755) {
 
 /** A pane's world: its home, its sessions directory, its working directory, and the stand-ins on PATH. */
 function rig({
-  settings, key, recorded, started = true, kubectlFails = false, title = '',
+  settings, key, recorded, started = true, kubectlFails = false, kubectlRefuses = false, title = '',
 }) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'session-conn-'));
   const bin = path.join(root, 'bin');
@@ -56,6 +56,9 @@ function rig({
   if (kubectlFails) {
     write(path.join(kube, 'fail'), '1', 0o600);
   }
+  if (kubectlRefuses) {
+    write(path.join(kube, 'refuse'), '1', 0o600);
+  }
   if (started) {
     write(idFile, '11111111-2222-3333-4444-555555555555\n', 0o644);
   }
@@ -72,6 +75,7 @@ function rig({
 printf '%s\\n' "$(node -e 'console.log(JSON.stringify(["kubectl", "KUBECONFIG=" + (process.env.KUBECONFIG || ""), ...process.argv.slice(1)]))' -- "$@")" >> "${ logs }/argv"
 D="${ kube }"
 [ -f "$D/fail" ] && { echo 'Unable to connect to the server: dial tcp: i/o timeout' >&2; exit 1; }
+[ -f "$D/refuse" ] && { echo 'Error from server (Forbidden): configmaps "dev-settings" is forbidden: User "system:serviceaccount:dev-u-test:agent" cannot get resource "configmaps" in API group "" in the namespace "dev-system"' >&2; exit 1; }
 case "$*" in
   *"get configmap dev-settings"*) [ -f "$D/settings.json" ] && { cat "$D/settings.json"; exit 0; } ;;
   *"get secret claude-platform"*) [ -f "$D/key.b64" ] && { cat "$D/key.b64"; exit 0; } ;;
@@ -223,6 +227,22 @@ test('so does one whose workspace or region is gone, or whose cluster cannot be 
   assert.deepEqual(fresh.claude, [], 'a new conversation whose choice cannot be read does not guess the login');
   assert.match(fresh.pane, /\[claude cannot connect: how new conversations connect could not be read \(/);
   clean(fresh);
+});
+
+test('a person\'s own agent pod, which may not read dev-system, starts a new conversation on its own login and records nothing', () => {
+  // Multi-user phase 3: the choice and its key reach only the adopted pod; anyone else's pod is refused, and is the login.
+  const r = rig({ settings: AWS_SETTINGS, key: KEY, started: false, kubectlRefuses: true }).run();
+
+  assert.equal(r.record, null);
+  assert.deepEqual(r.claude[0], {});
+  assert.ok(!r.argv.some((a) => a[0] === 'kubectl' && a.includes('secret')), 'the key is never asked for');
+  clean(r);
+  // One recorded on AWS still stops, rather than resume on the login: a refusal is no answer about its key.
+  const recorded = rig({ settings: AWS_SETTINGS, key: KEY, recorded: 'aws', kubectlRefuses: true }).run();
+
+  assert.deepEqual(recorded.claude, []);
+  assert.match(recorded.pane, /\[claude cannot connect: it started on Claude Platform on AWS, and its workspace ID or region is no longer set/);
+  clean(recorded);
 });
 
 test('the helper reads the setting as dev-settings.mjs does, and builds the URL and header as claude-connection.mjs does', () => {

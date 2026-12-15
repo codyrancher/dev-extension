@@ -22,7 +22,9 @@ test('a page load reuses a mint from the last half hour; opening the panel mints
 
   assert.match(panel, /ensureAgentCredential\(\{ force: remint \}\)/);
   assert.match(panel, /this\.setOpen\(true, \{ restored: true \}\);/, 'a panel that comes back open with the page does not force a mint');
-  assert.match(panel, /this\.refresh\(\{ remint: !restored \}\);/);
+  // Since multi-user P2.7 the panel starts its agent half once it is the person's own (startAgent), with the same rule.
+  assert.match(panel, /this\.remintOnStart = !restored;/);
+  assert.match(panel, /this\.refresh\(\{ remint: this\.remintOnStart \}\);/);
 });
 
 test('only older tokens are revoked, and a revoked token left in the Secret is replaced', () => {

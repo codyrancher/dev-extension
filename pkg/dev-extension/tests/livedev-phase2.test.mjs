@@ -989,7 +989,7 @@ function bodyOf(file, name) {
  * table, so a new installer is held the moment C4 classifies it.
  */
 const ENTRY_POINTS = [
-  'api.ts:installDevResources', 'api.ts:refreshWorkspaceApis', 'agent.ts:ensureAgent', 'certs.ts:ensureCertControllers',
+  'api-bootstrap.ts:installDevResources', 'api-bootstrap.ts:refreshWorkspaceApis', 'agent.ts:ensureAgent', 'certs.ts:ensureCertControllers',
   'apps.ts:reconcileUnrendered', 'apps.ts:rerenderIfStale', 'apps.ts:releaseTerminating', 'models/appsplus.io.appinstance.js:reconcile',
 ];
 
@@ -997,14 +997,22 @@ test('every install and reconciler site of step C4\'s table, and every entry poi
   const silent = Object.entries(SITES).filter(([, where]) => where.includes('install') || where.includes('reconciler')).map(([key]) => key);
 
   assert.deepEqual(silent.sort(), [
-    'api.ts:ensure', 'api.ts:ensureGithubBrowser', 'api.ts:ensureGithubBrowserCurrent', 'api.ts:ensureRules', 'api.ts:ensureSourceConfigMap', 'api.ts:ensureVersioned',
-    'api.ts:reconcileApiMounts', 'api.ts:rollDeployment', 'apps-plus.ts:ensureAppsPlusCrds', 'apps.ts:ensureDefaultApp', 'apps.ts:stampRendered',
+    // Multi-user R2 (P2.15, pm B4): DEV_SECRET_OWNER taken off dev-api's Deployment.
+    'api-bootstrap.ts:dropSecretOwnerEnv',
+    'api-bootstrap.ts:ensure', 'api-bootstrap.ts:ensureGithubBrowser', 'api-bootstrap.ts:ensureGithubBrowserCurrent', 'api-bootstrap.ts:ensureRules', 'api-bootstrap.ts:ensureSourceConfigMap',
+    // Multi-user P1's verification: external-services-api's pod template kept this release's.
+    'api-bootstrap.ts:ensureTemplate', 'api-bootstrap.ts:ensureVersioned',
+    'api-bootstrap.ts:reconcileApiMounts', 'api-bootstrap.ts:rollDeployment', 'apps-plus.ts:ensureAppsPlusCrds', 'apps.ts:ensureDefaultApp', 'apps.ts:stampRendered',
     'certs.ts:ensureCertController', 'certs.ts:ensureOn', 'ensure.ts:replaceIfStale',
     // P2: the Cluster check and setup's marker on dev-system.
     'install-readiness.ts:kickWaitingPods', 'install-setup.ts:ensureNamespace', 'install-setup.ts:markSetupDone', 'install-setup.ts:patchMarker', 'install-setup.ts:runClusterCheck',
     'live-feed.ts:createLivePlugin', 'models/appsplus.io.appinstance.js:applyClusterDocument',
     'models/appsplus.io.appinstance.js:pruneBundles', 'models/appsplus.io.appinstance.js:writeBundle', 'pod.ts:createIfAbsent',
-    'ranchers.ts:ensureRancherHosts', 'release-install.ts:askUpgrade', 'release-install.ts:refreshChartRepo', 'release-install.ts:writeReleaseRecord',
+    // Multi-user P3.13 (Q2): ValidatingAdmissionPolicy guarding agent-credential Secrets.
+    'pod.ts:ensureAgentCredentialPolicy',
+    'ranchers.ts:ensureRancherHosts', 'release-install.ts:askUpgrade', 'release-install.ts:refreshChartRepo',
+    // Multi-user P3.12: Go back's stop of the agents the release gone back to does not know.
+    'release-install.ts:stopAgentsBefore', 'release-install.ts:writeReleaseRecord',
   ], 'C4\'s install and reconciler sites, as Phase 2 found them, Phase 3 added (the live UIPlugin) and Phase 5c (the install hand-off): a new one is held below like these');
   for (const key of [...silent, ...ENTRY_POINTS]) {
     const [file, name] = key.split(':');
@@ -1014,7 +1022,7 @@ test('every install and reconciler site of step C4\'s table, and every entry poi
     assert.match(read(file), new RegExp(`^import \\{ (?:[\\w, ]+, )?CHANNEL(?:, [\\w, ]+)? \\} from '${ file.includes('/') ? '\\.\\./' : '\\./' }channel';$`, 'm'), `${ file } has CHANNEL from channel.ts`);
   }
   // The neutral answers: what a caller of each would make of "nothing was done".
-  assert.match(bodyOf('api.ts', 'ensureSourceConfigMap'), /^[^]*?return false;/, 'no source written, so nothing to roll');
+  assert.match(bodyOf('api-bootstrap.ts', 'ensureSourceConfigMap'), /^[^]*?return false;/, 'no source written, so nothing to roll');
   assert.match(bodyOf('pod.ts', 'createIfAbsent'), /^[^]*?return 'present';/);
   assert.match(bodyOf('apps-plus.ts', 'ensureAppsPlusCrds'), /^[^]*?return false;/);
   assert.match(bodyOf('agent.ts', 'ensureAgent'), /^[^]*?return Promise\.resolve\(\);/);
@@ -1110,7 +1118,7 @@ test('index.ts evaluates only channel.ts (and the constants it names); the produ
 
   assert.deepEqual(imports, ['type @shell/core/types', './channel'], 'a type import is erased: nothing of the shell is evaluated');
   assert.doesNotMatch(index, /^import '|\.css'/m, 'no stylesheet');
-  assert.equal((index.match(/require\('\.\/main'\)\.default\(plugin\)/g) || []).length, 2, 'one start for each build');
+  assert.equal((index.match(/require\('\.\/main'\)\.default\(plugin(?:,\s*internal)?\)/g) || []).length, 2, 'one start for each build');
   assert.doesNotMatch(index, /require\((?!'\.\/main'\))/);
   assert.deepEqual([...read('channel.ts').matchAll(/^import [^;]*? from '([^']+)';$/gm)].map((m) => m[1]), ['./live-tool.mjs']);
   assert.doesNotMatch(read('live-tool.mjs'), /^import /m, 'live-tool.mjs imports nothing');
@@ -1121,7 +1129,7 @@ test('index.ts evaluates only channel.ts (and the constants it names); the produ
   for (const sheet of ['./design/tokens.css', './design/mobile.css', './design/login.css']) {
     assert.ok(main.includes(`import '${ sheet }';`), sheet);
   }
-  assert.match(main, /export default function\(plugin: IPlugin\): void \{\n\s*\/\/ [^\n]*\n\s*countPageCalls\(\);/);
+  assert.match(main, /export default function\(plugin: IPlugin(?:,\s*internal\?: any)?\): void \{\n\s*\/\/ [^\n]*\n\s*countPageCalls\(\);/);
 });
 
 /*
@@ -1167,7 +1175,6 @@ test('the Chrome rig\'s loader is the shell\'s own text, where shell 3.0.11 has 
   const manager = path.join(REPO, 'node_modules', '@rancher', 'shell', 'core', 'extension-manager-impl.js');
 
   assert.ok(fs.existsSync(path.join(here, 'livedev-p2-rig.mjs')));
-  assert.ok(fs.existsSync(path.join(REPO, 'scripts', 'livedev-p2-rig.sh')));
   if (!fs.existsSync(manager)) {
     t.skip('no node_modules here');
 

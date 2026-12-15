@@ -4,7 +4,7 @@
 # ── Why this is not started from boot.sh ────────────────────────────────────────────────────
 #
 # Because boot.sh is the one file in this seed that cannot change for free. `agentBootVersion`
-# in agent.ts hashes boot.sh, terminal-tools.sh and tmux.conf into the pod template, so editing
+# in agent.ts hashes boot.sh and tmux.conf into the pod template, so editing
 # any of them rolls the pod - and rolling this pod ends every conversation in it. Everything
 # else in /seed is a ConfigMap mount that the kubelet updates in place, which is why a new
 # script reaches a running pod without a restart.
@@ -23,7 +23,7 @@
 set -e
 
 SEED=${SEED:-/seed}
-[ "$SEED" = /seed ] && [ -f /workspaces/lte-live/.live/backend/seed/state-api.mjs ] && grep -q '"state": *"ok"' /workspaces/lte-live/.live/backend/seed/status.json 2>/dev/null && ! grep -q '"channel": *"stable"' /workspaces/lte-live/.live/backend/mode.json 2>/dev/null && SEED=/workspaces/lte-live/.live/backend/seed || true
+[ -n "${STATE_API_LIVE_SEED:-}" ] && [ "$SEED" = /seed ] && [ -f /workspaces/lte-live/.live/backend/seed/state-api.mjs ] && grep -q '"state": *"ok"' /workspaces/lte-live/.live/backend/seed/status.json 2>/dev/null && ! grep -q '"channel": *"stable"' /workspaces/lte-live/.live/backend/mode.json 2>/dev/null && SEED=/workspaces/lte-live/.live/backend/seed || true
 RUN=${STATE_API_RUN:-/tmp/.state-api}
 LOG="$RUN/log"
 LOCK="$RUN/lock"

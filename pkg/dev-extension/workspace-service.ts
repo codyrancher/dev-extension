@@ -11,7 +11,9 @@
  * here as it moves. See dev-api/workspace-setup.mjs.
  */
 import { reactive } from 'vue';
-import { DEV_API, devFetch } from './api';
+import { devFetch } from './api';
+import { devApi } from './http';
+import type { DevApiInit } from './http';
 import { watch } from './events';
 import type { ConversationOrigin } from './agent';
 import { versionedStore } from './versioned-store.mjs';
@@ -113,8 +115,8 @@ export const workspaceSetups = reactive({ byName: {} as Record<string, Workspace
  */
 const setups = versionedStore((setup: WorkspaceSetup) => setup.name, { values: workspaceSetups.byName });
 
-function call(path: string, init?: RequestInit & { timeoutMs?: number }): Promise<Json> {
-  return devFetch(`${ DEV_API }${ path }`, init);
+function call(path: string, init?: DevApiInit): Promise<Json> {
+  return devApi(path, init);
 }
 
 /**
@@ -192,9 +194,76 @@ export async function prepareWorkspaceNow(name: string, force = false): Promise<
   await call(`/workspaces/${ encodeURIComponent(name) }/prepare${ force ? '?force=1' : '' }`, { method: 'POST', body: '{}', timeoutMs: 600_000 });
 }
 
-/** Start or stop a workspace's pod. */
-export async function setWorkspaceRunningVia(name: string, running: boolean): Promise<void> {
-  await call(`/workspaces/${ encodeURIComponent(name) }/running`, { method: 'POST', body: JSON.stringify({ running }) });
+/**
+ * The Review tab's deepening: more of the checkout's default branch until it meets the branch's history
+ * (review-deepen.mjs), run by dev-api under a setup proof, so a private repository's fetch is answered under GitHub
+ * proof enforce. The page never holds a proof. Answers `found`, `failed` or `none`.
+ */
+export async function deepenReviewVia(name: string): Promise<string> {
+  const answer = await call(`/workspaces/${ encodeURIComponent(name) }/review/deepen`, { method: 'POST', body: '{}', timeoutMs: 240_000 });
+
+  return String(answer?.outcome || '');
+}
+
+/**
+ * Start or stop a workspace's pod. `manual` marks a start as a person's Restart, which dev-api then never restarts on
+ * its own (workspace-start.mjs startVerdict's record); a dev-api from before that ignores the field.
+ */
+export async function setWorkspaceRunningVia(name: string, running: boolean, { manual = false, reason = '' }: { manual?: boolean; reason?: string } = {}): Promise<void> {
+  const payload: Record<string, Json> = { running };
+
+  if (manual) {
+    payload.manual = true;
+  }
+  if (reason) {
+    payload.reason = reason;
+  }
+  await call(`/workspaces/${ encodeURIComponent(name) }/running`, {
+    method:  'POST',
+    headers: reason ? { 'x-dev-admin-reason': reason } : undefined,
+    body:    JSON.stringify(payload),
+  });
+}
+
+/** dev-api's reading of a start (GET /workspaces/<name>/start; workspace-start.mjs startVerdict, with its record). */
+export interface WorkspaceStartAnswer {
+  name: string;
+  /** 'unknown' for a workspace dev-api does not start (a downstream one). */
+  state: 'stopped' | 'running' | 'starting' | 'slow' | 'cannot' | 'unknown';
+  step?: 'pod' | 'schedule' | 'images' | 'containers';
+  since?: number | string;
+  images?: { pulled: number; total: number; pulling: boolean } | null;
+  cause?: 'no-room' | 'image' | 'crash' | 'stuck-twice';
+  quote?: string;
+  restarted?: { at: number | string; step: string } | null;
+  runningSince?: number | string;
+  startedAt?: number | string;
+}
+
+/** Until when this tab takes dev-api to have no start route: it answered "No such path." (a release from before it). */
+let startRouteMissingUntil = 0;
+
+/**
+ * A workspace's start as dev-api reads it, or null when this dev-api has no such route, which is every dev-api until
+ * the release that adds it ships: then the page reads the pod and its events itself (workspace-start-view.mjs
+ * startRead). A missing route is asked about again after ten minutes, so a live tab finds it once it ships.
+ */
+export async function workspaceStart(name: string): Promise<WorkspaceStartAnswer | null> {
+  if (Date.now() < startRouteMissingUntil) {
+    return null;
+  }
+  try {
+    return await call(`/workspaces/${ encodeURIComponent(name) }/start`, { timeoutMs: 5000 });
+  } catch (e) {
+    if ((e as Json)?.status === 404) {
+      if (/no such path/i.test(String((e as Json)?.message || ''))) {
+        startRouteMissingUntil = Date.now() + 10 * 60_000;
+      }
+
+      return null;
+    }
+    throw e;
+  }
 }
 
 /** Which nav group a workspace is in. */
@@ -203,8 +272,13 @@ export async function setWorkspaceRoleVia(name: string, role: string): Promise<v
 }
 
 /** Remove a workspace: everything it holds, and with `tree` its tree on the node (artifacts kept). */
-export async function deleteWorkspaceVia(name: string, tree = true): Promise<Json> {
-  return call(`/workspaces/${ encodeURIComponent(name) }${ tree ? '?tree=1' : '' }`, { method: 'DELETE', timeoutMs: 300_000 });
+export async function deleteWorkspaceVia(name: string, tree = true, reason = ''): Promise<Json> {
+  return call(`/workspaces/${ encodeURIComponent(name) }${ tree ? '?tree=1' : '' }`, {
+    method:    'DELETE',
+    timeoutMs: 300_000,
+    headers:   reason ? { 'x-dev-admin-reason': reason } : undefined,
+    ...(reason ? { body: JSON.stringify({ reason }) } : {}),
+  });
 }
 
 /** This page's name for itself when it claims a token's mint, so dev-api can tell one tab from another. */
@@ -245,9 +319,13 @@ export async function handRancherToken(name: string): Promise<boolean> {
     return false;
   }
   tokenAskAt.set(name, Date.now() + HANDED_KEEP_MS);
+  // One token per person since multi-user P1.6, kept by dev-api for all their workspaces and never deleted
+  // with one (dev-api/token-revoke.mjs): the claim names whose it is. A dev-api from before names nobody,
+  // and then the token is the workspace's own, as it was.
+  const owner = typeof claim?.owner === 'string' && /^[a-z0-9][a-z0-9.-]{0,250}$/.test(claim.owner) ? claim.owner : '';
   const minted = await devFetch('/v3/tokens', {
     method: 'POST',
-    body:   JSON.stringify({ type: 'token', description: `dev workspace ${ name }`, ttl: 0 }),
+    body:   JSON.stringify({ type: 'token', description: owner ? `dev workspaces ${ owner }` : `dev workspace ${ name }`, ttl: 0 }),
   }).catch(() => null);
 
   if (!minted?.token) {
@@ -260,14 +338,4 @@ export async function handRancherToken(name: string): Promise<boolean> {
   await call(path, { method: 'POST', body: JSON.stringify({ token: minted.token, rancher }) });
 
   return true;
-}
-
-/**
- * Say this page is showing a workspace, so dev-api does not stop it for idleness meanwhile (step 11:
- * dev-api's idle stop, which replaced each sidebar's autoStopIdle). Only a workspace from before
- * leasing is ever stopped, so only one of those is said; the workspace page says it every five
- * minutes while it is shown, and dev-api believes it for twelve.
- */
-export async function sayShowing(name: string): Promise<void> {
-  await call(`/workspaces/${ encodeURIComponent(name) }/presence`, { method: 'POST', body: '{}' });
 }

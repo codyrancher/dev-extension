@@ -1,9 +1,10 @@
 <script>
 // A widget's list: the first few rows, "Show all N" to open it in place, and pages of 25 past that.
-// While nothing has been read it draws skeleton rows in the rows' own shape; read and empty, it draws
-// the widget's own empty state, never a blank.
+// While nothing has been read it draws skeleton rows in the rows' own shape - as many cards as the row will
+// show, each a two-line title over its button, and the "Show all" line under them - so nothing moves when the
+// rows land; read and empty, it draws the widget's own empty state, never a blank.
 import {
-  Stack, Row, UiList, UiItemCard, UiSkeleton, UiButton, UiPager,
+  Box, Stack, Row, UiList, UiItemCard, UiSkeleton, UiButton, UiPager,
 } from '../../ui';
 
 const PAGE = 25;
@@ -12,7 +13,7 @@ export default {
   name: 'HomeWorkList',
 
   components: {
-    Stack, Row, UiList, UiItemCard, UiSkeleton, UiButton, UiPager,
+    Box, Stack, Row, UiList, UiItemCard, UiSkeleton, UiButton, UiPager,
   },
 
   props: {
@@ -42,14 +43,17 @@ export default {
   },
 
   data() {
-    return { all: false, page: 1, perRow: 0 };
+    return {
+      all: false, page: 1, perRow: 0, phone: false,
+    };
   },
 
   mounted() {
     this.measure = () => {
-      const phone = window.matchMedia?.('(max-width: 760px)').matches;
+      const phone = !!window.matchMedia?.('(max-width: 760px)').matches;
       const width = this.$el?.getBoundingClientRect?.().width || 0;
 
+      this.phone = phone;
       this.perRow = phone ? 3 : Math.min(3, Math.max(1, Math.floor((width + 10) / (280 + 10))));
     };
     this.measure();
@@ -107,30 +111,46 @@ export default {
 <template>
   <Stack gap="2">
     <!-- Every work list is the same wrapping grid of the same card (the person, 2026-11-27). -->
-    <UiList
-      v-if="loading && !rows.length"
-      grid
-      min-card="280px"
-      :max-cols="3"
-      :label="label"
-      aria-busy="true"
-    >
-      <UiItemCard
-        v-for="n in 3"
-        :key="n"
-        tone="muted"
+    <template v-if="loading && !rows.length">
+      <UiList
+        grid
+        min-card="280px"
+        :max-cols="3"
+        :label="label"
+        aria-busy="true"
       >
-        <template #title>
-          <UiSkeleton :width="`${ 70 - n * 10 }%`" />
-        </template>
-        <template #footer>
-          <UiSkeleton
-            size="control"
-            width="100%"
-          />
-        </template>
-      </UiItemCard>
-    </UiList>
+        <!-- The cards the row will show (rowLimit), each a two-line title over its button. -->
+        <UiItemCard
+          v-for="n in rowLimit"
+          :key="n"
+          tone="muted"
+          data-testid="work-list-skeleton"
+        >
+          <template #title>
+            <UiSkeleton width="90%" />
+            <UiSkeleton :width="`${ 70 - n * 10 }%`" />
+          </template>
+          <!-- In a Row, so the bar is the button's height and not a line of text's around it. -->
+          <template #footer>
+            <Row>
+              <UiSkeleton
+                size="control"
+                width="100%"
+              />
+            </Row>
+          </template>
+        </UiItemCard>
+      </UiList>
+      <!-- The "Show all" line's place: a small button's height, a phone's 44. -->
+      <Box
+        :min-height="phone ? '44px' : '24px'"
+      >
+        <UiSkeleton
+          size="meta"
+          width="96px"
+        />
+      </Box>
+    </template>
     <slot
       v-else-if="!rows.length"
       name="empty"

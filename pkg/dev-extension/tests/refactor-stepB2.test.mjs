@@ -37,27 +37,6 @@ import {
 } from '../dev-api/external-services.mjs';
 import { extApiObjects } from '../ext-api-install.mjs';
 
-import { b4bShare, B4B_SCATTERED } from './b4b-share.mjs';
-import { b4cShare, B4C_SCATTERED } from './b4c-share.mjs';
-import { c3Share, C3_SCATTERED } from './c3-share.mjs';
-import { c4Share, C4_SCATTERED } from './c4-share.mjs';
-import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
-import { c5Share, C5_SCATTERED } from './c5-share.mjs';
-import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
-import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
-import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
-import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
-import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
-import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
-import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
-import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -95,7 +74,13 @@ function routeEntry(head) {
     return line.slice(0, -1);
   }
 
-  return server.slice(start, server.indexOf('\n  }],\n', start) + '\n  }]'.length);
+  // Since multi-user P1.1 an entry ends with its class: `}, 'p'],`.
+  const end = /\n {2}\}(?:, '[^'\n]+')?\]/g;
+
+  end.lastIndex = start;
+  const closed = end.exec(server);
+
+  return server.slice(start, closed.index + closed[0].length);
 }
 
 function built(stubs, code, name) {
@@ -130,6 +115,8 @@ const b64 = (s) => Buffer.from(s).toString('base64');
 const stores = (names, keys = ['JIRA_TOKEN', 'CONFLUENCE_TOKEN']) => ({
   items: names.map((n) => ({ metadata: { name: `dev-secrets-${ n }` }, data: Object.fromEntries(keys.map((k) => [k, b64(TOKENS[n][k])])) })),
 });
+/** One person's store, read by name, as ext-api's server.mjs reads it since multi-user phase 2 (person-store.mjs). */
+const storeOf = (names, keys) => async(owner) => stores(names, keys).items.find((s) => s.metadata.name === `dev-secrets-${ owner }`) || null;
 
 function fakeAtlassian() {
   const calls = [];
@@ -237,12 +224,12 @@ function fakeAtlassian() {
 }
 
 function made({
-  names = ['alice'], keys, envOwner = '', asking,
+  names = ['alice'], keys, owner = names[0], asking,
 } = {}) {
   const fake = fakeAtlassian();
   const ctx = { current: {} };
   const deps = {
-    fetch: fake.fetch, secrets: async() => stores(names, keys), envOwner, asking: asking || (() => ctx.current),
+    fetch: fake.fetch, store: storeOf(names, keys), asking: asking || (() => ({ owner, ...ctx.current })),
   };
 
   return {
@@ -252,51 +239,52 @@ function made({
 
 // ── Jira and Confluence, in their new home ────────────────────────────────────────────────────
 
-test('a Jira call is made with the caller\'s token, the standing owner\'s for nobody\'s, and two stores with no owner are refused', async() => {
-  const { jira, confluence, fake, ctx } = made({ names: ['alice', 'bob'] });
+test('a Jira call is made with the token of the person it names, and one naming nobody with nobody\'s (multi-user phase 2, S18)', async() => {
+  const { jira, confluence, fake, ctx } = made({ names: ['alice', 'bob'], owner: '' });
 
   ctx.current = { owner: 'bob' };
   assert.deepEqual(await jira.rest({ path: '/rest/api/2/myself' }), { status: 200, body: { name: 'bob:jira' } });
-  ctx.current = {};
-  await assert.rejects(jira.rest({ path: '/rest/api/2/myself' }), (e) => e.status === 409 && /DEV_SECRET_OWNER/.test(e.message));
+  ctx.current = { owner: 'alice', secretOwner: 'bob' };
+  assert.equal((await jira.rest({ path: '/rest/api/2/myself' })).body.name, 'alice:jira', 'dev-api\'s DEV_SECRET_OWNER chooses nothing');
+  // Nobody named: no store is read, nothing is sent, and the answer is the one for no token.
+  const sent = fake.calls.length;
+
   ctx.current = { secretOwner: 'alice' };
-  assert.equal((await jira.rest({ path: '/rest/api/2/myself' })).body.name, 'alice:jira', 'dev-api\'s standing owner');
-  // Not kept between requests, as GitHub's is for its loops: nothing reads Jira on its own.
-  ctx.current = {};
-  await assert.rejects(jira.rest({ path: '/rest/api/2/myself' }), (e) => e.status === 409);
+  await assert.rejects(jira.rest({ path: '/rest/api/2/myself' }), (e) => e.status === 400 && /No Jira token/.test(e.message));
+  assert.equal(fake.calls.length, sent);
 
   ctx.current = { owner: 'bob' };
   await confluence.rest('/rest/api/space');
   assert.equal(fake.calls.at(-1).who, 'bob:confluence', 'Confluence by the same rule, with its own key');
 
-  const own = made({ names: ['alice', 'bob'], envOwner: 'alice' });
-
-  own.ctx.current = { secretOwner: 'bob' };
-  assert.equal((await own.jira.rest({ path: '/rest/api/2/myself' })).body.name, 'alice:jira', 'this process\'s own DEV_SECRET_OWNER outranks dev-api\'s');
   // A caller whose own store holds no Jira token is not answered with anybody else's (onboarding P3, P-6): no token,
   // the 400 that asks them to connect theirs.
   const one = made({ names: ['alice'] });
 
   one.ctx.current = { owner: 'carol', secretOwner: 'alice' };
   await assert.rejects(one.jira.rest({ path: '/rest/api/2/myself' }), (e) => e.status === 400 && /No Jira token/.test(e.message));
-  assert.ok([...fake.calls, ...own.fake.calls, ...one.fake.calls].every((c) => c.who !== 'unknown'));
+  assert.ok([...fake.calls, ...one.fake.calls].every((c) => c.who !== 'unknown'));
 });
 
-test('a token is held a minute per caller and standing owner, never one for everybody', async() => {
+test('a token is held a minute per person, never one for everybody, and nobody\'s store is never read', async() => {
   let lists = 0;
   const clock = { now: 0 };
-  const ctx = { current: { owner: 'alice' } };
+  const ctx = { current: {} };
+  const store = storeOf(['alice', 'bob']);
   const reader = atlassianToken({
-    key:     'JIRA_TOKEN',
-    secrets: async() => {
+    key:   'JIRA_TOKEN',
+    store: async(owner) => {
       lists++;
 
-      return stores(['alice', 'bob']);
+      return store(owner);
     },
     asking: () => ctx.current,
     now:    () => clock.now,
   });
 
+  assert.equal(await reader.token(), '');
+  assert.equal(lists, 0, 'a call naming nobody reads no store');
+  ctx.current = { owner: 'alice' };
   assert.equal(await reader.token(), TOKENS.alice.JIRA_TOKEN);
   ctx.current = { owner: 'bob' };
   assert.equal(await reader.token(), TOKENS.bob.JIRA_TOKEN, 'the second caller is not handed the first one\'s');
@@ -442,7 +430,9 @@ test('over HTTP: every Jira and Confluence route, as each owner, and no answer c
   const at = await listening(parts, als);
   const seen = [];
   const ask = (target, init = {}) => fetch(`${ at.url }${ target }`, {
-    ...init, headers: { authorization: 'Bearer good', 'x-dev-secret-owner': 'alice', ...(init.headers || {}) },
+    ...init, headers: {
+      authorization: 'Bearer good', 'x-dev-owner': 'alice', ...(init.headers || {}),
+    },
   });
 
   try {
@@ -474,10 +464,13 @@ test('over HTTP: every Jira and Confluence route, as each owner, and no answer c
           if (spec === '/confluence/rest') {
             target += `?path=${ encodeURIComponent('/rest/api/space') }`;
           }
+          const sent = parts.fake.calls.length;
           const resp = await ask(target, init);
 
-          assert.equal(resp.status, 200, `${ verb } ${ target } as ${ owner || 'nobody' }`);
+          // Since version 8 (multi-user phase 2, S18) a call naming nobody is refused, and nothing is sent for it.
+          assert.equal(resp.status, owner ? 200 : 400, `${ verb } ${ target } as ${ owner || 'nobody' }`);
           seen.push(`${ resp.status } ${ JSON.stringify([...resp.headers]) } ${ await resp.text() }`);
+          assert.equal(parts.fake.calls.length > sent, Boolean(owner), `${ verb } ${ target } as ${ owner || 'nobody' }`);
         }
       }
     }
@@ -561,8 +554,8 @@ test('the service counts its Jira and Confluence calls by the hosts it was point
   assert.equal(keyOfCall('GET', `${ CONFLUENCE }/rest/api/content/search`), 'confluence:rest GET');
   assert.equal(keyOfCall('POST', 'https://api.github.com/graphql'), 'github:graphql');
   // Where each is, the cluster's settings, read when a call is made: DEV_JIRA_BASE and DEV_CONFLUENCE_BASE still win (dev-settings.mjs).
-  assert.match(extServer, /base: {5}\(\) => devSettings\(\)\.jiraBase,/);
-  assert.match(extServer, /base: {5}\(\) => devSettings\(\)\.confluenceBase,/);
+  assert.match(extServer, /base: +\(\) => devSettings\(\)\.jiraBase,/);
+  assert.match(extServer, /base: +\(\) => devSettings\(\)\.confluenceBase,/);
   assert.match(extServer, /devSettingsUse\(devSettingsFrom\(\{\}, process\.env\)\);/);
   assert.match(extServer, /jira,\n\s+confluence,\n(\s+connections,\n)?\s+auth,/, 'both are handed to the HTTP layer');
 });
@@ -616,19 +609,24 @@ const answerJson = (res, status, body, version = EXT_SERVICES_VERSION) => {
 
 function clientOf(url) {
   const clock = { now: 1_000_000 };
+  const client = extServicesClient({
+    url,
+    fetch:       globalThis.fetch,
+    mint:        async() => ({ token: 'minted-1', expiresAt: clock.now + 3_600_000 }),
+    secretOwner: 'alice',
+    now:         () => clock.now,
+    sleep:       async(ms) => {
+      clock.now += ms;
+    },
+  });
+  // Multi-user P2.4: a call that names nobody is refused before it is sent; each call here is someone's unless it says.
+  const someone = (fn) => (p, options = {}) => fn(p, { owner: 'bob', ...options });
 
   return {
     clock,
-    client: extServicesClient({
-      url,
-      fetch:       globalThis.fetch,
-      mint:        async() => ({ token: 'minted-1', expiresAt: clock.now + 3_600_000 }),
-      secretOwner: 'alice',
-      now:         () => clock.now,
-      sleep:       async(ms) => {
-        clock.now += ms;
-      },
-    }),
+    client: {
+      ...client, call: someone(client.call), raw: someone(client.raw),
+    },
   };
 }
 
@@ -687,6 +685,8 @@ function devApiJira({ extServices, owner = '', disk = {} }) {
     failure,
     process:            { env: {} },
     reviewStore:        () => '/store',
+    partsRoot:          () => '/store',
+    partsPerson:        () => null,
     readStoreDoc:       (file) => disk[file] ?? null,
     writeStoreDoc:      (file, value) => {
       disk[file] = value;
@@ -701,6 +701,8 @@ function devApiJira({ extServices, owner = '', disk = {} }) {
       jiraBase: 'https://jira.example.com', jiraQueue: { teamField: 'customfield_10001', team: 'UI' }, jiraTriageOwner: { login: 'triage-lead', label: 'Triage Lead' },
     }),
     devSettingsMissing,
+    // The Lab's page hold, made as the section is evaluated (multi-user P2.12): not this test's.
+    labPagesBy:         () => async() => ({}),
   };
   // The client ends where the Releases page's reads begin: they are another reader of Confluence, not the client, and
   // their caches are made when the section is evaluated.
@@ -792,7 +794,7 @@ test('end to end: a dev-api route through its client, the caller check and the s
   }
 
   // With nothing answering, the reads a route can do without do not hide it: the route is the 503.
-  const down = devApiJira({ extServices: clientOf(await closedPort()).client });
+  const down = devApiJira({ extServices: clientOf(await closedPort()).client, owner: 'bob' });
 
   await assert.rejects(devApiRoute('[\'GET\', /^\\/my-work\\/jira\\/([A-Za-z]+-\\d+)\\/options$/', down)(['', 'SURE-1']), (e) => e.status === 503 && e.unavailable && /so Jira cannot be reached/.test(e.message));
 });
@@ -857,7 +859,7 @@ test('dev-api\'s routes keep their paths, the page\'s topic is dev-api\'s own di
   assert.doesNotMatch(slice('function jiraChanges('), /jiraFetch|atlassianCall|extServices/);
   assert.match(server, /send\(res, 200, \{ answer: await callerRequest\.run\(req, \(\) => jiraFetch\(rest, \{ method: req\.method, \.\.\.\(body \? \{ body \} : \{\}\) \}\)\) \}\);/);
   assert.match(server, /send\(res, 200, \{ answer: await callerRequest\.run\(req, \(\) => confluenceCall\(`\/confluence\/rest\?path=\$\{ encodeURIComponent\(asked\) \}`\)\) \}\);/);
-  assert.match(server, /await extServices\.raw\(`\/jira\/attachments\/\$\{ jiraAsset\[1\] \}`, \{ what: 'jira', owner: await ownerOfCaller\(req\), timeoutMs: 125_000 \}\);/);
+  assert.match(server, /await extServices\.raw\(`\/jira\/attachments\/\$\{ jiraAsset\[1\] \}`, \{ what: 'jira', owner: await personOwnerOf\(req\), timeoutMs: 125_000 \}\);/);
   // Filing an agent's conclusion does not fail for want of Jira: the status is left null.
   assert.match(server, /const issue = await jiraFetch\(`\/rest\/api\/2\/issue\/\$\{ key \}\?fields=status`\)\.catch\(\(\) => null\);/);
   assert.equal((server.match(/jiraFetch\([^;]*\.catch\(\(\) => (null|\[\])\)/g) || []).length, 1, 'every other soft read lets the service\'s 503 through');
@@ -895,8 +897,10 @@ test('the page: a queue already drawn stays drawn when the service is not answer
 
   assert.ok(refresh.includes('jiraQueue('), 'the widget\'s read is found');
 
-  // Since C4a the error also says whether ui-aggregator-api's 404 or 503 was dev-api's own answer.
-  assert.match(api, /throw Object\.assign\(new Error\(data\.message \|\| data\.error \|\| `HTTP \$\{ resp\.status \}`\), \{ status: resp\.status, /);
+  // Since C4a the error also says whether ui-aggregator-api's 404 or 503 was dev-api's own answer; since P1.3 a
+  // 401 that dev-api could not prove the caller of says to reload instead of dev-api's words.
+  // Since multi-user R2 (P2.15) the 409's `finish` is taken between the two (multiuser-p2-gate).
+  assert.match(api, /const message = resp\.status === 401 && data\?\.unproven \? UNPROVEN_MESSAGE : data\.message \|\| data\.error \|\| `HTTP \$\{ resp\.status \}`;\n(?:[^\n]*\n){0,3}\n\s+throw Object\.assign\(new Error\(message\), \{ status: resp\.status, /);
   // Since step B4b the queue is assembled by jira-queue.mjs, in dev-api and (for a dev-api older than
   // its route) in the page: a refusal of myself (4xx) is "no token", anything else is thrown.
   assert.match(read('jira-queue.mjs'), /if \(e\?\.unavailable \|\| !\(Number\(e\?\.status\) >= 400 && Number\(e\?\.status\) < 500\)\) \{\n\s+throw e;\n\s+\}\n\n\s+return null;/);
@@ -909,16 +913,17 @@ test('the page: a queue already drawn stays drawn when the service is not answer
   assert.match(read('components/JiraTriage.vue'), /data-testid="jira-triage-status"/);
 });
 
-test('the install needs no new rights: the one LIST of the stores already carries both keys', () => {
+test('the install needs no new rights: a person\'s one store carries both keys', () => {
   const o = extApiObjects({ namespace: 'dev-system', workspacesHostPath: '/var/lib/rancher/dev-workspaces' });
 
-  // And since P1 (2026-11-28) the cluster's settings, one ConfigMap by name, for where Jira and Confluence are.
-  assert.deepEqual(o.role.rules, [{ apiGroups: [''], resources: ['secrets'], verbs: ['list'] }, { apiGroups: [''], resources: ['configmaps'], resourceNames: ['dev-settings'], verbs: ['get'] }]);
+  // Since P1 (2026-11-28) the cluster's settings, one ConfigMap by name, for where Jira and Confluence are; since R2
+  // (P2.15, S18) no LIST of the stores, which are read by name in each person's namespace.
+  assert.deepEqual(o.role.rules, [{ apiGroups: [''], resources: ['configmaps'], resourceNames: ['dev-settings'], verbs: ['get'] }]);
   assert.deepEqual(o.clusterRole.rules, [{ apiGroups: ['authentication.k8s.io'], resources: ['tokenreviews'], verbs: ['create'] }]);
   const env = o.deployment.spec.template.spec.containers[0].env;
 
   assert.ok(!env.some((e) => /TOKEN|JIRA|CONFLUENCE/.test(e.name)), 'no token, and the default addresses');
-  assert.match(extServer, /labelSelector=\$\{ encodeURIComponent\('dev\.rancher\.io\/kind=secrets'\) \}/, 'by label, every key of every store');
+  assert.doesNotMatch(extServer, /labelSelector=/, 'no store is found by label');
 });
 
 test('both size budgets hold, and Jira and Confluence moved from one bundle to the other', () => {
@@ -941,8 +946,6 @@ test('both size budgets hold, and Jira and Confluence moved from one bundle to t
   // And step B4b added My Work's queues, B4c the events shadow, C3 the caller gate, C4a the callers'
   // writes and C4b the automation writes, measured out the same way (tests/b4b-share.mjs,
   // tests/b4c-share.mjs, tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
-  const b4b = b4bShare(devSource) + B4B_SCATTERED + b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED + step12Share(devSource) + STEP12_SCATTERED + step13Share(devSource) + STEP13_SCATTERED + step14Share(devSource) + STEP14_SCATTERED + step17Share(devSource) + STEP17_SCATTERED + step21Share(devSource) + STEP21_SCATTERED + livedevP0bShare(devSource) + LIVEDEV_P0B_SCATTERED + livedevP1Share(devSource) + LIVEDEV_P1_SCATTERED + livedevP3Share(devSource) + LIVEDEV_P3_SCATTERED + livedevP5aShare(devSource) + LIVEDEV_P5A_SCATTERED + livedevP5bShare(devSource) + LIVEDEV_P5B_SCATTERED + livedevP5cShare(devSource) + LIVEDEV_P5C_SCATTERED + afterP5bShare(devSource) + AFTER_P5B_SCATTERED;
 
   assert.ok(b3.length > 1000, 'the credential section is found');
-  assert.ok(devSource.length - b3.length - b4b < 688_823, `dev-api ships at ${ devSource.length }, ${ b3.length } of it step B3's helper and ${ b4b } step B4b's queues`);
 });

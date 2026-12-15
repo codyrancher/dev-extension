@@ -251,11 +251,21 @@ export function countdownFrom(text, now = Date.now()) {
 /* ── What the screen says besides dialogs ────────────────────────────────────────────────────── */
 
 /**
+ * The CLI's own update line, beside or under its composer: "✔ Update installed · /restart to apply", or "· Restart to
+ * update" where its /restart is off, npm's "via npm · restart to apply", or a flag's own words after the dot.
+ */
+const UPDATE_INSTALLED = /\bUpdate installed\b[^\n]*·/;
+/** Its failures: "Auto-update failed · Run claude doctor", "Auto-update failed: no write permission…", "Couldn't update or restore". */
+const UPDATE_FAILED = /\bAuto-update failed\b|\bCouldn't update or restore\b/;
+
+/**
  * Things the conversation is doing that only its screen says, under a composer that is still
  * listening: an API retry, a compaction, an automatic resume after a usage limit, an update.
  *
+ * `update` is `installed` (a newer CLI is on disk and this one has to restart to run it), `failed`, or ''.
+ *
  * @param {string} paneText
- * @returns {{ retry: { error: string, inSeconds: number, attempt: number, of: number } | null, compacting: boolean, resume: { at: string, cancel: boolean } | null, update: string, context: string }}
+ * @returns {{ retry: { error: string, inSeconds: number, attempt: number, of: number } | null, compacting: boolean, resume: { at: string, cancel: boolean } | null, update: ''|'installed'|'failed', context: string }}
  */
 export function paneNotices(paneText) {
   const lines = screenLines(paneText).slice(-40);
@@ -270,6 +280,13 @@ export function paneNotices(paneText) {
   const status = (composer >= 0 ? lines.slice(Math.max(0, composer - 9), composer) : lines.slice(-8)).join('\n');
   const retry = /^\s*(?:⎿\s*)?API Error(?: \(([^)]*)\))?[^\n]*?will retry in (\d+)s(?:\s*·\s*attempt (\d+)\/(\d+))?[^\n]*(?:attempt|esc to interrupt)/im.exec(status);
   const resume = /(?:Usage limit reached[^\n]*?·\s*)?continuing automatically (?:at )?([^·\n]+?)\s*·\s*esc to cancel/i.exec(status);
+  /*
+   * The update line is drawn on the hint row just over the composer's rule, or in the footer under it, so it is read
+   * from there down and nowhere above: a reply that quotes "Update installed · /restart to apply" is text, and read
+   * anywhere in the last forty lines it would put a Restart button under a conversation with nothing to restart for.
+   */
+  const bottom = (composer >= 0 ? lines.slice(Math.max(0, composer - 4)) : lines.slice(-8)).join('\n');
+  const update = UPDATE_INSTALLED.test(bottom) ? 'installed' : (UPDATE_FAILED.test(bottom) ? 'failed' : '');
 
   return {
     retry:      retry ? {
@@ -277,7 +294,7 @@ export function paneNotices(paneText) {
     } : null,
     compacting: /^\s*[✻✽✶✳✢·∗*]\s*Compacting conversation…/m.test(status),
     resume:     resume ? { at: resume[1].trim(), cancel: true } : null,
-    update:     /Update installed · \/restart to apply/.test(flat) ? 'An update is installed; it applies when Claude restarts' : (/Auto-update failed/.test(flat) ? 'Claude could not update itself' : ''),
+    update,
     context:    /Context low \((\d+)% remaining\)/.exec(flat)?.[0] || '',
   };
 }
@@ -618,6 +635,36 @@ const squash = (s) => String(s || '').replace(/[│┃╭╮╰╯─]/g, ' ').r
  */
 const REVIEW = /review your answers/i;
 
+/*
+ * 2.1.339 redrew the question dialog, and none of the words above are in it:
+ *
+ *   - one question is titled "Ask · <header>"; several get a strip of their headers, "Ask  Color ✔
+ *     Shape   Submit", the one on screen in reverse video, which pane text does not keep;
+ *   - the question sits under a "│" bar, wrapped to the pane's width;
+ *   - the free-text row is "Type something else", and a multi-select ends in an unnumbered "Next"
+ *     or "Submit" row that the Right arrow moves to (Enter there goes on);
+ *   - there is no "Chat about this": Escape declines the question and stops the turn;
+ *   - the review is "<header>:  <answer>" lines ("Not answered" for one skipped) over
+ *     "1. Submit answers" and "2. Cancel".
+ *
+ * Captured in tests/fixtures/claude/screens/*-2.1.340.txt (2026-12-09).
+ */
+const ASK_TITLE = /^\s*Ask · (\S.*)$/;
+const ASK_TABS = /^\s*Ask\s{2,}(\S.*?)\s{2,}Submit\s*$/;
+const SUBMIT_ANSWERS = /^\s*(?:❯|›|>)?\s*1\.\s+Submit answers\s*$/;
+const LAST_ROW = /^\s*(?:❯|›|>)?\s*(Next|Submit)\s*$/;
+
+/** Whether the screen draws the question dialog as 2.1.332 and earlier did, with its "Chat about this" row. */
+export function chatRowOnScreen(paneText) {
+  return /^\s*(?:❯|›|>)?\s*\d{1,2}\.\s+Chat about this\s*$/m.test(String(paneText || '').replace(/[│┃]/g, ' '));
+}
+
+/** Whether the highlight is on a multi-select's unnumbered Submit (or Next) row: Enter there goes on. */
+export function onLastRow(paneText) {
+  return String(paneText || '').replace(/\r/g, '').split('\n').slice(-14)
+    .some((l) => /^\s*(?:❯|›)\s+(?:Next|Submit)\s*$/.test(l.replace(/[│┃]/g, ' ')));
+}
+
 /**
  * Which question of a pending AskUserQuestion the pane is showing, or its review screen.
  *
@@ -635,7 +682,7 @@ export function questionStep(question, paneText) {
   // review screen.
   const reviewed = questions.length > 1 || questions.some((q) => q?.multiSelect);
 
-  if (reviewed && REVIEW.test(bottom)) {
+  if (reviewed && (REVIEW.test(bottom) || lines.slice(-30).some((l) => SUBMIT_ANSWERS.test(l.replace(/[│┃]/g, ' '))))) {
     return { index: questions.length, review: true, seen: true };
   }
   /*
@@ -648,7 +695,7 @@ export function questionStep(question, paneText) {
   let top = -1;
 
   for (let i = (firstRow >= 0 ? firstRow : lines.length) - 1; i >= 0 && top < 0; i--) {
-    if (/✔\s*Submit|←.*→/.test(lines[i]) || RULE.test(lines[i])) {
+    if (/✔\s*Submit|←.*→/.test(lines[i]) || ASK_TABS.test(lines[i]) || ASK_TITLE.test(lines[i]) || RULE.test(lines[i])) {
       top = i;
     }
   }
@@ -693,12 +740,14 @@ export function questionStep(question, paneText) {
  * review screen. So the pane's own shape is read, and it is a recognisable one:
  *
  *   - the list ends in "Type something." (the free-text row, with or without the period, and in a
- *     multi-select with a box) and "Chat about this";
+ *     multi-select with a box) and "Chat about this"; since 2.1.339 in "Type something else" alone
+ *     (see ASK_TITLE);
  *   - a multi-select's rows carry a box, ☐ or ☒ ([ ] and [×] on a plain terminal);
  *   - after the last of several questions comes "Review your answers" over "Submit answers".
  *
  * @param {string} paneText
- * @returns {null | { review: boolean, unanswered: boolean, answers: { question: string, answer: string }[], prompt: string, options: { key: string, label: string, selected: boolean }[], multi: boolean, chatKey: string, otherKey: string, of: number, at: number, countdown: object|null }}
+ * @returns {null | { review: boolean, unanswered: boolean, answers: { question: string, answer: string }[], prompt: string, header: string, options: { key: string, label: string, description?: string, selected: boolean }[], multi: boolean, chatKey: string, otherKey: string, next: string, of: number, at: number, countdown: object|null }}
+ *   `at` is 0 when the screen does not say which of several questions it is on (2.1.339's strip).
  */
 export function paneAsk(paneText, now = Date.now()) {
   const lines = String(paneText || '').replace(/\r/g, '').split('\n').map((l) => l.replace(/[│┃]/g, ' ').replace(/\s+$/, '')).slice(-40);
@@ -721,67 +770,131 @@ export function paneAsk(paneText, now = Date.now()) {
       rows = [];
       first = i;
     }
-    rows.push({ key: m[1], text: m[2].replace(/\s{2,}.*$/, '').trim() });
+    rows.push({
+      key: m[1], text: m[2].replace(/\s{2,}.*$/, '').trim(), at: i, indent: lines[i].length - lines[i].replace(/^\s*(?:❯|›|>)?\s*\d{1,2}\.\s+/, '').length,
+    });
   }
   if (rows.length < 2) {
     return null;
   }
   const bottom = lines.slice(-30).join('\n');
+  const submitting = rows.some((r) => /^Submit answers$/i.test(r.text));
 
-  if (REVIEW.test(bottom) && rows.some((r) => /^Submit answers$/i.test(r.text))) {
+  if (submitting && (REVIEW.test(bottom) || rows.some((r) => /^Cancel$/i.test(r.text)))) {
     const answers = [];
     // Only the review's own rows: a `●` above it is claude's transcript ("Entered plan mode"), not
-    // a question that was answered.
-    const from = lines.findIndex((l) => REVIEW.test(l));
+    // a question that was answered. 2.1.339 has no "Review your answers" and starts at its strip.
+    let from = lines.findIndex((l) => REVIEW.test(l));
+
+    if (from < 0) {
+      for (let i = rows[0].at - 1; i >= 0 && from < 0; i--) {
+        from = ASK_TABS.test(lines[i]) || ASK_TITLE.test(lines[i]) ? i : from;
+      }
+    }
     const to = lines.findIndex((l, i) => i > from && /^\s*(?:❯|›|>)?\s*\d+\.\s+Submit answers/i.test(l));
+    let unanswered = /Some questions are unanswered/i.test(bottom);
 
     for (let i = Math.max(0, from); i < (to > from ? to : lines.length); i++) {
       const q = /^\s*●\s+(\S.*)$/.exec(lines[i]);
       const a = q ? /^\s*→\s+(\S.*)$/.exec(lines[i + 1] || '') : null;
+      const pair = !q && from >= 0 && i > from ? /^\s*(\S[^:]{0,60}):\s{2,}(\S.*)$/.exec(lines[i]) : null;
 
       if (q) {
         answers.push({ question: q[1].trim(), answer: a ? a[1].trim() : '' });
+      } else if (pair) {
+        const skipped = /^Not answered$/i.test(pair[2].trim());
+
+        unanswered = unanswered || skipped;
+        answers.push({ question: pair[1].trim(), answer: skipped ? '' : pair[2].trim() });
       }
     }
 
     return {
-      review: true, unanswered: /Some questions are unanswered/i.test(bottom), answers, prompt: '', options: [], multi: false, chatKey: '', otherKey: '', of: 0, at: 0, countdown: null,
+      review: true, unanswered, answers, prompt: '', header: '', options: [], multi: false, chatKey: '', otherKey: '', next: '', of: 0, at: 0, countdown: null,
     };
   }
   const chat = rows.find((r) => /^Chat about this$/i.test(r.text));
-  const other = rows.find((r) => /^Type something\.?$/i.test(r.text.replace(BOX, '')));
+  const other = rows.find((r) => /^Type something(?: else)?\.?$/i.test(r.text.replace(BOX, '')));
 
   if (!chat && !other) {
     return null;
   }
   const answers = rows.filter((r) => r !== chat && r !== other);
   const multi = answers.some((r) => BOX.test(r.text));
-  // The question: what sits between the tab strip (when there is one) and the list.
-  const above = lines.slice(Math.max(0, first - 12), first);
-  const tabsAt = above.findIndex((l) => /✔\s*Submit|←.*→/.test(l));
-  const tabs = tabsAt >= 0 ? above[tabsAt] : '';
-  const prompt = above.slice(tabsAt >= 0 ? tabsAt + 1 : Math.max(0, above.length - 3))
-    .filter((l) => l.trim() && !FURNITURE.test(l) && !/^\s*[☐☒]\s+\S+\s*$/.test(l))
-    .map((l) => l.trim())
-    .join('\n');
-  const of = (tabs.match(/[☐☒]|\[[ x×X✔✓]\]/g) || []).length;
-  const done = (tabs.match(/☒|\[[x×X✔✓]\]/g) || []).length;
+  // The question: what sits between the title or the tab strip (when there is one) and the list.
+  const near = lines.slice(Math.max(0, first - 30), first);
+  let titled = -1;
+
+  for (let i = near.length - 1; i >= 0 && titled < 0; i--) {
+    titled = ASK_TITLE.test(near[i]) || ASK_TABS.test(near[i]) ? i : titled;
+  }
+  let prompt;
+  let header = '';
+  let of;
+  let done;
+
+  if (titled >= 0) {
+    // 2.1.339: the question is wrapped to the pane, so its lines are one sentence again.
+    const title = ASK_TITLE.exec(near[titled]);
+    const tabs = title ? [] : ASK_TABS.exec(near[titled])[1].split(/\s{2,}/);
+
+    header = title ? title[1].trim() : '';
+    prompt = near.slice(titled + 1).filter((l) => l.trim() && !FURNITURE.test(l)).map((l) => l.trim()).join(' ');
+    of = tabs.length;
+    done = tabs.filter((t) => /\s✔$/.test(t)).length;
+  } else {
+    const above = lines.slice(Math.max(0, first - 12), first);
+    const tabsAt = above.findIndex((l) => /✔\s*Submit|←.*→/.test(l));
+    const tabs = tabsAt >= 0 ? above[tabsAt] : '';
+
+    prompt = above.slice(tabsAt >= 0 ? tabsAt + 1 : Math.max(0, above.length - 3))
+      .filter((l) => l.trim() && !FURNITURE.test(l) && !/^\s*[☐☒]\s+\S+\s*$/.test(l))
+      .map((l) => l.trim())
+      .join('\n');
+    of = (tabs.match(/[☐☒]|\[[ x×X✔✓]\]/g) || []).length;
+    done = (tabs.match(/☒|\[[x×X✔✓]\]/g) || []).length;
+  }
+  // Each answer's description: the lines under its row, indented at least as far as its words,
+  // until the next row. A narrow pane wraps one into several.
+  const described = (row) => {
+    const next = rows.find((r) => r.at > row.at);
+    const out = [];
+
+    for (let i = row.at + 1; i < (next ? next.at : lines.length); i++) {
+      const l = lines[i];
+      const indent = l.length - l.trimStart().length;
+
+      if (!l.trim() || FURNITURE.test(l) || RULE.test(l) || LAST_ROW.test(l) || HINT.test(l) || indent < row.indent) {
+        break;
+      }
+      out.push(l.trim());
+    }
+
+    return out.join(' ');
+  };
+  // A multi-select's own last row says what it does: Next, or Submit on the last question.
+  const last = other ? lines.slice(other.at + 1, other.at + 3).map((l) => LAST_ROW.exec(l)).find(Boolean) : null;
 
   return {
     review:     false,
     unanswered: false,
     answers:    [],
     prompt,
+    header,
     options:    answers.map((r) => {
       const box = BOX.exec(r.text);
+      const description = described(r);
 
-      return { key: r.key, label: r.text.replace(BOX, ''), selected: !!box && box[1] !== '☐' && box[1] !== '[ ]' };
+      return {
+        key: r.key, label: r.text.replace(BOX, ''), ...(description ? { description } : {}), selected: !!box && box[1] !== '☐' && box[1] !== '[ ]',
+      };
     }),
     multi,
     chatKey:    chat ? chat.key : '',
     otherKey:   other ? other.key : '',
+    next:       last ? last[1] : '',
     of,
-    at:         of ? Math.min(of, done + 1) : 0,
+    at:         of && titled < 0 ? Math.min(of, done + 1) : 0,
     countdown:  countdownFrom(bottom, now),
   };
 }
@@ -957,7 +1070,8 @@ export function questionDialog(q, paneText, picks = {}, now = Date.now()) {
       // terminal, or in another tab, is on the screen and in no tab's picks).
       answers:    questions.map((one, i) => ({
         question: String(one?.question || ''),
-        answer:   (picks[pickKey(q.id, i)]?.labels || []).join(', ') || (seen?.answers || []).find((a) => squash(a.question) === squash(one?.question))?.answer || '',
+        // 2.1.339's review names each question by its header.
+        answer:   (picks[pickKey(q.id, i)]?.labels || []).join(', ') || (seen?.answers || []).find((a) => squash(a.question) === squash(one?.question) || (one?.header && squash(a.question) === squash(one.header)))?.answer || '',
       })),
       unanswered: !!seen?.unanswered,
       reply:      'clarify',
@@ -1018,7 +1132,7 @@ function askDialog(ask) {
     kind:      'options',
     type:      'question',
     cli:       'claude',
-    header:    '',
+    header:    ask.header || '',
     prompt:    ask.prompt,
     options:   [
       ...ask.options,
@@ -1028,10 +1142,11 @@ function askDialog(ask) {
     ],
     url:       '',
     press:     ask.multi ? 'toggle' : 'pick',
-    step:      ask.of > 1 ? { at: ask.at, of: ask.of } : undefined,
-    // The last (or only) question's button submits; the rest go on to the next.
-    next:      ask.multi ? (ask.of <= 1 || ask.at >= ask.of ? 'Submit' : 'Next') : undefined,
-    reply:     ask.chatKey ? 'clarify' : undefined,
+    step:      ask.of > 1 && ask.at ? { at: ask.at, of: ask.of } : undefined,
+    // The last (or only) question's button submits; the rest go on to the next. 2.1.339 says which.
+    next:      ask.multi ? (ask.next || (ask.of <= 1 || ask.at >= ask.of ? 'Submit' : 'Next')) : undefined,
+    // Typing below talks the question over: "Chat about this" where there is one, else Escape.
+    reply:     'clarify',
     chatKey:   ask.chatKey,
     otherKey:  ask.otherKey,
     countdown: ask.countdown,
@@ -1110,6 +1225,34 @@ export function dialogFromState(state, paneText = '', picks = {}, more = {}) {
 /** Whether the screen still shows a composer: the conversation is listening. */
 export function paneHasComposer(paneText) {
   return composerAt(screenLines(paneText).slice(-60)) >= 0;
+}
+
+/** What the CLI draws in an empty composer: a suggestion on a new conversation's first prompt, and the queue's hint. */
+const COMPOSER_HINT = /^(?:Try "[^"\n]*"?|Press up to edit queued messages)$/;
+
+/**
+ * What is typed in the pane's own composer and not entered: its rows from the `❯` down to the rule under it, without
+ * the mark. '' for an empty box, a box showing only the CLI's hint, or no composer on screen. Anything else is words
+ * somebody typed at the terminal, or a paste the chat made that never went in, and a restart of the CLI drops them.
+ *
+ * @param {string} paneText
+ * @returns {string}
+ */
+export function composerDraft(paneText) {
+  const lines = screenLines(paneText).slice(-60);
+  const at = composerAt(lines);
+
+  if (at < 0) {
+    return '';
+  }
+  const rows = [lines[at].replace(/^\s*(?:❯|›|>)\s?/, '')];
+
+  for (let i = at + 1; i < lines.length && !/^\s*[─━]{3,}/.test(lines[i]); i++) {
+    rows.push(lines[i]);
+  }
+  const typed = rows.join('\n').trim();
+
+  return COMPOSER_HINT.test(typed) ? '' : typed;
 }
 
 /* ── Saying something while one is open ──────────────────────────────────────────────────────── */

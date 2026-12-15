@@ -76,6 +76,12 @@ export default {
       default: false,
     },
 
+    /** A filter that is on or off (the Workspaces page's Running): `selected` is said as `aria-pressed`, not only drawn. */
+    toggle: {
+      type:    Boolean,
+      default: false,
+    },
+
     /** Optional URL: renders an <a> link chip instead of a <button>. */
     href: {
       type:    String,
@@ -135,6 +141,7 @@ export default {
     ]"
     :style="color || hue ? { '--ui-chip-tint': color || `var(--dev-hue-${ hue })` } : undefined"
     :disabled="disabled"
+    :aria-pressed="toggle ? String(selected) : undefined"
     v-clean-tooltip="title || undefined"
   >
     <slot />

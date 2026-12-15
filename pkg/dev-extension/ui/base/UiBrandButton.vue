@@ -73,6 +73,12 @@ export default {
       type:    String,
       default: '',
     },
+
+    /** Hide the wordmark text on narrow phones (`<= 420px`) when multiple bar pills share the top bar. */
+    compactNarrow: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   computed: {
@@ -92,7 +98,8 @@ export default {
   <button
     type="button"
     class="ui-brand-button"
-    :class="{ 'ui-brand-button--open': open, 'ui-brand-button--pulse': pulse, 'ui-brand-button--live': live, 'ui-brand-button--brand': brand, 'ui-brand-button--worded': !!sub, 'ui-brand-button--waiting': liveState === 'waiting', 'ui-brand-button--failed': liveState === 'failed' }"
+    :class="{ 'ui-brand-button--open': open, 'ui-brand-button--pulse': pulse, 'ui-brand-button--live': live, 'ui-brand-button--brand': brand, 'ui-brand-button--worded': !!sub, 'ui-brand-button--waiting': liveState === 'waiting', 'ui-brand-button--failed': liveState === 'failed', 'ui-brand-button--compact-narrow': compactNarrow }"
+    :aria-label="$attrs['aria-label'] || (compactNarrow ? (parts.length ? parts.join('') : label) || undefined : undefined)"
     v-clean-tooltip="liveState ? liveNote : undefined"
     :aria-expanded="showChevron ? (open ? 'true' : 'false') : undefined"
     :aria-haspopup="showChevron ? 'true' : undefined"
@@ -335,6 +342,18 @@ export default {
   .ui-brand-button {
     min-height: 44px;
     height:     44px;
+  }
+}
+
+@media (max-width: 420px) {
+  .ui-brand-button--compact-narrow {
+    gap:     var(--dev-space-1);
+    padding: 0 var(--dev-space-1);
+
+    .ui-brand-button__words,
+    .ui-brand-button__label {
+      display: none;
+    }
   }
 }
 </style>

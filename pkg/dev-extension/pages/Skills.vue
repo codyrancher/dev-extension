@@ -26,6 +26,8 @@ import ask from '../components/ask';
 import {
   listSkills, readSkill, saveSkill, resetSkill, seedRolledOut
 } from '../skills';
+import { installState } from '../install-state';
+import { meNow, readMe } from '../api';
 
 /** The prose, which every skill has and which is what the page opens on. */
 const PROSE = 'SKILL.md';
@@ -72,6 +74,8 @@ export default {
       /** Which button just finished (`save`, `commit`, `reset`): it says so on itself for two seconds. */
       doneWhat:      '',
       commitMessage: '',
+      install:       installState,
+      me:            meNow,
     };
   },
 
@@ -105,6 +109,11 @@ export default {
       return !!this.file && this.draft !== this.file.content;
     },
 
+    /** Cluster skill editing is for administrators and workbench-defaults-editor (F30.1, F40.4). */
+    canEdit() {
+      return this.install.admin === true || this.me.record?.canEditDefaults === true || this.me.record?.defaultsEditor === true;
+    },
+
     /** How many are edited here, counting a skill once however many of its files differ. */
     edited() {
       return this.skills.filter((s) => s.overridden).length;
@@ -125,7 +134,7 @@ export default {
   methods: {
     async load() {
       try {
-        const { skills, version, repo, source } = await listSkills();
+        const [{ skills, version, repo, source }] = await Promise.all([listSkills(), readMe().catch(() => null)]);
 
         this.skills = skills;
         this.version = version;
@@ -398,7 +407,7 @@ export default {
                   {{ file && file.overridden ? 'Edited here - every workspace has this version.' : 'As shipped.' }}
                 </UiText>
                 <UiBadge
-                  v-if="dirty"
+                  v-if="canEdit && dirty"
                   tone="attention"
                   size="xs"
                 >
@@ -406,7 +415,10 @@ export default {
                 </UiBadge>
               </Row>
             </template>
-            <template #actions>
+            <template
+              v-if="canEdit"
+              #actions
+            >
               <UiButton
                 v-if="file && file.overridden"
                 variant="tertiary"
@@ -458,7 +470,10 @@ export default {
             </UiChip>
           </Row>
 
-          <UiField label="Commit message">
+          <UiField
+            v-if="canEdit"
+            label="Commit message"
+          >
             <UiInput v-model="commitMessage" />
           </UiField>
 
@@ -466,6 +481,7 @@ export default {
             v-model="draft"
             mono
             fill
+            :readonly="!canEdit"
             :spellcheck="false"
             aria-label="Skill content"
           />

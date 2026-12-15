@@ -45,10 +45,10 @@ export default {
       default: '',
     },
 
-    /** claude, or a plain shell. Only read when `command` is not given. */
+    /** claude, agy, or a plain shell; left empty when `command` carries the CLI so it is not overridden. */
     mode: {
       type:    String,
-      default: 'claude',
+      default: '',
     },
   },
 
@@ -70,7 +70,7 @@ export default {
         return this.command;
       }
 
-      return this.studio && this.session ? this.studio.agent.command(this.session, this.mode) : null;
+      return this.studio && this.session ? this.studio.agent.command(this.session, this.mode || 'claude') : null;
     },
 
     missing() {

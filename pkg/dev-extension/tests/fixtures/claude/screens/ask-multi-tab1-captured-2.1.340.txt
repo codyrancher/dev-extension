@@ -1,0 +1,24 @@
+  1: multiSelect true, header Git
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────
+  Ask  Git   Style   Submit
+
+  │ Which git features do you want to test in this
+  │ chat UI? (test only, nothing real)
+  ❯ 1. [ ] Branch
+           Create or switch branches
+    2. [ ] Commit
+           Stage and commit changes
+    3. [ ] Push
+           Push commits to a remote
+    4. [ ] Type something else
+       Next
+
+  ←/→ to switch · Space to toggle · Esc to cancel

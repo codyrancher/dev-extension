@@ -87,6 +87,23 @@ export function customizePrompts(widgets = []) {
 
 export const FIRST_RUN_CUSTOMIZE = {
   heading: 'Customize My Work',
-  text:    'Change the order, the size, which lists are shown and which columns they have by asking your agent. One layout for everyone on this Rancher.',
+  text:    'Change the order, the size, which lists are shown and which columns they have by asking your agent. The layout is yours. Until you change it, you get this Rancher\'s default.',
   face:    'Ask the agent',
 };
+
+/**
+ * The issue list's line for followed issues the person's GitHub token cannot read (multi-user phase 2, design 2.8), from
+ * the queue's `unreadable` count: '' for none. Not an error and nothing to press: the issue is someone else's to share.
+ */
+export function followedUnreadableLine(count) {
+  const n = Math.floor(Number(count)) || 0;
+
+  return n > 0 ? `${ n } followed issue${ n === 1 ? '' : 's' } can't be read with your GitHub token.` : '';
+}
+
+/** `?issues-preview=unreadable-<n>` draws the issue list's line for n followed issues, for captures; null for none. */
+export function followedUnreadablePreview(search = '') {
+  const found = /^unreadable-(\d{1,3})$/.exec(new URLSearchParams(String(search || '')).get('issues-preview') || '');
+
+  return found ? Number(found[1]) : null;
+}

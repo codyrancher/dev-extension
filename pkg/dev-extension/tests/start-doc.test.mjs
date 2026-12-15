@@ -19,7 +19,7 @@ import {
 import {
   actionButton, actionPrompt, placeActionId, defaultSelection, fillTemplate, editedTemplate, LEGACY_PROMPT_KEYS, railActionId, railContextId, ACTION_CONTEXTS,
 } from '../action-registry.mjs';
-import { actionApplies, applicableAction } from '../action-applies.mjs';
+import { actionApplies, applicableAction, withDelete } from '../action-applies.mjs';
 import { ACTIONS, needsOf, rowActions } from '../row-actions.mjs';
 import {
   SKILLS_GATE_NEEDS, SKILLS_GATE_ALL, skillsGateRefusal, skillsGateNeed,
@@ -306,6 +306,11 @@ test('dev-api writes a `doc` message for an issue of the repository whose docs t
     docsWorkSkillFor,
     docMessageCheck,
     promptOverrides:          async() => ({}),
+    // Multi-user P2.11: the person the action is for, here nobody's, who has the cluster's documents.
+    defaultsOf:               async(kind) => (kind === 'prompts' ? ({}) : {}),
+    workspaceOwnerOf:         () => '',
+    workspacePersonOf:        async() => null,
+    defaultsPerson:           () => null,
     actionsEditedBody:        async() => '',
     ANSWER_FEEDBACK_TEMPLATE: '',
     expandTemplate:           (t, v) => t.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) => v[k] ?? ''),
@@ -432,6 +437,11 @@ test('dev-api sends the docs review skill\'s words for a docs pull request\'s re
     docsWorkSkillFor,
     docMessageCheck,
     promptOverrides:          async() => ({}),
+    // Multi-user P2.11: the person the action is for, here nobody's, who has the cluster's documents.
+    defaultsOf:               async(kind) => (kind === 'prompts' ? ({}) : {}),
+    workspaceOwnerOf:         () => '',
+    workspacePersonOf:        async() => null,
+    defaultsPerson:           () => null,
     actionsEditedBody:        async() => '',
     ANSWER_FEEDBACK_TEMPLATE,
     expandTemplate:           (t, v) => t.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) => v[k] ?? ''),
@@ -503,7 +513,8 @@ test('dev-api refuses a `doc` message it cannot write before it makes a workspac
     k8s:                () => Promise.reject(Object.assign(new Error('not found'), { status: 404 })),
     wsDeletingNames:    () => new Set(),
     identityOf:         () => ({ kind: 'other', issue: 0, pr: 0 }),
-    secretOwnerOf:      async() => '',
+    // A person's page (multi-user P2.4 refuses to make a workspace for nobody).
+    secretOwnerOf:      async() => 'local---u-a',
     wsMakeInstallation: async(name) => {
       made.push(name);
       throw new Error('made');
@@ -528,13 +539,14 @@ test('Start doc asks the skills gate before the author and the fork, and makes n
   const { startNextUp } = await pageModule('home/next-up-run.ts', {
     '../row-actions.mjs':   { ACTIONS, needsOf },
     './next-up-press.mjs':  { pressed: () => true, NOT_PRESSED: { ok: false, error: 'not pressed' } },
-    './setup-gate':         { requireSetup: async() => log.push('setup') > 0 },
+    '../setup-status':      { requireSetup: async() => log.push('setup') > 0 },
     '../connect':           { requireAuthor: async(repo) => log.push(`author ${ repo }`) > 0 },
     '../reviews':           {
       startIssueDocs:  async(store, i, repo, docsRepo) => log.push(`start ${ docsRepo }`) && { workspace: 'lte-doc-9513' },
       startPrReview:   async(store, pr, repo) => log.push(`review ${ repo }`) && { workspace: 'lte-pr-1200' },
       startDiscussion: async(workspace, title, x, origin, prompt) => log.push(`${ workspace }: ${ prompt }`) && { id: 'c1' },
     },
+    '../jira-steps.mjs':      { jiraWorkspaceName: (k) => `bug-${ String(k).toLowerCase() }` },
     '../prefs':               { patchPrefs: () => {} },
     '../jira':                { actionForBug: () => '', TRIAGE_ACTIONS: {} },
     '../review-prompt.mjs':   { ANSWER_FEEDBACK_TEMPLATE },
@@ -580,6 +592,7 @@ test('Start doc asks the skills gate before the author and the fork, and makes n
 test('the docs workspace\'s Feedback button, pressed the way the rail presses it, sends the docs review skill\'s mode C', async() => {
   const rail = await pageModule('workspace-rail.ts', {
     './reviews':                   { DEFAULT_REPO: 'rancher/dashboard' },
+    './http':                      { devApiUrl: (p) => p },
     './review-findings':           { FINDINGS_SECTIONS: ['findings', 'findings-so-far'] },
     './components/pr/pr-view.mjs': {},
     './github':                    {},
@@ -653,7 +666,7 @@ test('the Feedback stage says the agent drafts the replies wherever the button s
 
   assert.ok(start >= 0 && end > start, 'WorkspaceRail.vue has its action computed');
   const methods = built({
-    stageAction, applicableAction, docsWorkIssueOf,
+    stageAction, applicableAction, withDelete, docsWorkIssueOf,
   }, `const methods = { ${ vue.slice(start, end + 6) } };`, 'methods');
   const stageOf = (name, repo) => {
     // A red CI, so Re-run failed checks applies.
@@ -677,7 +690,7 @@ test('the Feedback stage says the agent drafts the replies wherever the button s
 
     assert.match(feedback.detail, DOCS, name);
     assert.equal(feedback.headline, 'Reviewers left comments after your last push');
-    assert.deepEqual(feedback.tools.map((t) => t.run), ['rerunCi'], 'Re-run failed checks stays');
+    assert.deepEqual(feedback.tools.map((t) => t.run), ['rerunCi', 'remove'], 'Re-run failed checks stays, and Delete the workspace is last');
     assert.match(docsWorkPressPrompt('address-feedback', { repo, pr: 1200 }), /in mode C .* draft the replies for me to send/, 'the button sends mode C there');
   }
   assert.equal(stageOf('lte-issue-12', 'rancher/dashboard').detail, CODE, 'a fix is as it was');
@@ -898,13 +911,14 @@ test('Start doc on a Longhorn card asks the gate for the Longhorn skill, then th
   const { startNextUp } = await pageModule('home/next-up-run.ts', {
     '../row-actions.mjs':   { ACTIONS, needsOf },
     './next-up-press.mjs':  { pressed: () => true, NOT_PRESSED: { ok: false, error: 'not pressed' } },
-    './setup-gate':         { requireSetup: async() => log.push('setup') > 0 },
+    '../setup-status':      { requireSetup: async() => log.push('setup') > 0 },
     '../connect':           { requireAuthor: async(repo) => log.push(`author ${ repo }`) > 0 },
     '../reviews':           {
       startIssueDocs:  async(store, i, repo, docsRepo) => log.push(`start ${ repo }#${ i.number } in ${ docsRepo }`) && { workspace: LONGHORN_WS.name },
       startPrReview:   async(store, pr, repo) => log.push(`review ${ repo }`) && { workspace: 'lte-pr-1490' },
       startDiscussion: async(workspace, title, x, origin, prompt) => log.push(`${ workspace }: ${ prompt }`) && { id: 'c1' },
     },
+    '../jira-steps.mjs':      { jiraWorkspaceName: (k) => `bug-${ String(k).toLowerCase() }` },
     '../prefs':               { patchPrefs: () => {} },
     '../jira':                { actionForBug: () => '', TRIAGE_ACTIONS: {} },
     '../review-prompt.mjs':   { ANSWER_FEEDBACK_TEMPLATE },
@@ -966,6 +980,11 @@ test('a review, its new commits, the feedback and the draft on longhorn/website 
     docsWorkSkillFor,
     docMessageCheck,
     promptOverrides:          async() => ({}),
+    // Multi-user P2.11: the person the action is for, here nobody's, who has the cluster's documents.
+    defaultsOf:               async(kind) => (kind === 'prompts' ? ({}) : {}),
+    workspaceOwnerOf:         () => '',
+    workspacePersonOf:        async() => null,
+    defaultsPerson:           () => null,
     actionsEditedBody:        async() => '',
     ANSWER_FEEDBACK_TEMPLATE,
     expandTemplate:           (t, v) => t.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) => v[k] ?? ''),
@@ -1005,7 +1024,8 @@ test('dev-api makes a Longhorn `doc` message\'s workspace under Longhorn\'s name
     k8s:                () => Promise.reject(Object.assign(new Error('not found'), { status: 404 })),
     wsDeletingNames:    () => new Set(),
     identityOf:         () => ({ kind: 'other', issue: 0, pr: 0 }),
-    secretOwnerOf:      async() => '',
+    // A person's page (multi-user P2.4 refuses to make a workspace for nobody).
+    secretOwnerOf:      async() => 'local---u-a',
     wsMakeInstallation: async(name) => {
       made.push(name);
       throw new Error('made');

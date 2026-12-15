@@ -9,6 +9,7 @@ import WorkList from '../WorkList.vue';
 import { home } from '../../../home/home-data';
 import { workspaceRoute } from '../../../home/run-action';
 import { knownStatus, statusLine } from '../../../workspace-status';
+import { listSharedWorkspaces, markWorkspaceSeen } from '../../../api';
 import { ago } from '../../../chat-state.mjs';
 
 export default {
@@ -25,25 +26,52 @@ export default {
     },
   },
 
+  data() {
+    return {
+      sharedWorkspaces: [],
+      sharedLoaded:     false,
+    };
+  },
+
   computed: {
     config() {
       return this.widget.config;
     },
 
-    /** Most recently opened first (the person's own `seen` marks), then newest. */
+    /** Most recently opened first (own + shared workspaces mixed by last seen, then newest). */
     rows() {
       const seen = home.prefs?.seen || {};
+      const ownNames = new Set((home.workspaces || []).map((w) => w.name));
+      const own = (home.workspaces || []).map((w) => ({
+        ...w,
+        key:          w.name,
+        openedAt:     seen[w.name] || 0,
+        label:        workspaceItemName(w),
+        shared:       false,
+        ownerContext: '',
+      }));
+      const shared = (this.sharedWorkspaces || [])
+        .filter((w) => w && !ownNames.has(w.name))
+        .map((w) => {
+          const ownerDisplay = String(w.ownerDisplayName || w.owner || '').trim();
 
-      return home.workspaces
+          return {
+            ...w,
+            key:          w.name,
+            openedAt:     seen[w.name] || 0,
+            label:        workspaceItemName(w),
+            shared:       true,
+            ownerContext: ownerDisplay ? `${ ownerDisplay }'s` : '',
+          };
+        });
+
+      return [...own, ...shared]
         .filter((w) => this.config.includeStopped || w.state !== 'stopped')
-        .map((w) => ({
-          ...w, key: w.name, openedAt: seen[w.name] || 0, label: workspaceItemName(w),
-        }))
         .sort((a, b) => b.openedAt - a.openedAt || String(b.createdAt).localeCompare(String(a.createdAt)));
     },
 
     loading() {
-      return !home.workspacesLoaded;
+      return !home.workspacesLoaded && !this.sharedLoaded;
     },
 
     /** What a workspace is and what makes one, when there is none (onboarding P4, R10). */
@@ -52,9 +80,43 @@ export default {
     },
   },
 
+  watch: {
+    rows: {
+      immediate: true,
+      handler(list) {
+        if (home.workspacesLoaded || this.sharedLoaded) {
+          home.counts = { ...home.counts, [this.widget.id]: list.length };
+        }
+      },
+    },
+    sharedLoaded(loaded) {
+      if (loaded) {
+        home.counts = { ...home.counts, [this.widget.id]: this.rows.length };
+      }
+    },
+  },
+
+  mounted() {
+    listSharedWorkspaces().then((list) => {
+      this.sharedWorkspaces = Array.isArray(list) ? list : [];
+    }).catch(() => {
+      this.sharedWorkspaces = [];
+    }).finally(() => {
+      this.sharedLoaded = true;
+    });
+  },
+
   methods: {
     route(name) {
       return workspaceRoute(name);
+    },
+
+    openRow(row) {
+      if (row.shared && row.seen === false) {
+        row.seen = true;
+        markWorkspaceSeen(row.name).catch(() => {});
+      }
+      this.$router.push(this.route(row.name));
     },
 
     stage(name) {
@@ -99,6 +161,18 @@ export default {
             {{ [row.title ? row.name : '', config.showStage ? stage(row.name) : '', row.state && row.state !== 'running' ? row.state : '', opened(row)].filter(Boolean).join(' · ') }}
           </UiText>
         </template>
+        <template
+          v-if="row.ownerContext"
+          #context
+        >
+          <UiText
+            size="xs"
+            tone="muted"
+            :data-testid="`home-workspace-owner-${ row.name }`"
+          >
+            {{ row.ownerContext }}
+          </UiText>
+        </template>
         <template #footer>
           <UiSplitButton
             block
@@ -106,7 +180,7 @@ export default {
             :options="[{ id: 'open', label: 'Open' }]"
             value="open"
             :label="`Open ${ row.label }`"
-            @pick="$router.push(route(row.name))"
+            @pick="openRow(row)"
           >
             Open
           </UiSplitButton>

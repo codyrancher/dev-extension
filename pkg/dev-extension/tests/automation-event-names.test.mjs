@@ -36,7 +36,7 @@ test('dev-api answers with them, and the editor offers them whatever From says',
   assert.match(read('dev-api/server.mjs'), /names: {3}automationEventNames\(\{ \.\.\.EVENT_NAMES, workspace: \[\.\.\.EVENT_NAMES\.workspace, WORKSPACE_COST_EVENT\] \}, auto\.events\),/);
   assert.match(read('automations.ts'), /export function readEventNames\(\)/);
 
-  const edit = read('pages/AgentEdit.vue');
+  const edit = read('pages/AutomationEdit.vue');
 
   assert.match(edit, /readEventNames\(\)\.then\(\(names\) => \{\n\s+this\.liveNames = names;/);
   assert.match(edit, /knownNames\(\) \{\n\s+return Object\.values\(this\.namesBySource\)\.flat\(\);/, 'every source, not just From\'s');

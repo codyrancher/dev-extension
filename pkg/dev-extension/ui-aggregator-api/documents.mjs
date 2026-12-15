@@ -28,8 +28,8 @@
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_GROUP_VERSION, UI_AGG_WHOAMI, UI_AGG_WHOAMI_KIND, UI_AGG_WORKSPACES, UI_AGG_WORKSPACE_KIND, UI_AGG_SCALE, UI_AGG_STATUSES, UI_AGG_STATUS_KIND,
   UI_AGG_DEVAPIS, UI_AGG_DEVAPI_KIND, UI_AGG_PROXY,
-  UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_AGENT_CREDENTIALS, UI_AGG_RANCHER_CREDENTIALS, UI_AGG_INSTALLATIONS,
-  UI_AGG_STREAMS, UI_AGG_STREAM_KIND,
+  UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_RANCHER_CREDENTIALS, UI_AGG_INSTALLATIONS,
+  UI_AGG_INSTALLATION_VALUES, UI_AGG_STREAMS, UI_AGG_STREAM_KIND,
 } from './names.mjs';
 import { uiAggRefusalMessage } from './front-proxy.mjs';
 
@@ -69,7 +69,7 @@ export function uiAggGroupDocument() {
  * and with it namespace deletion, never depends on dev-api.
  *
  * Since C4a, `devapis` and its `proxy` subresource (dev-api-writes.mjs), listed as the apiserver lists
- * `services/proxy` (create, delete, patch, update; not get, since only writes are forwarded). The
+ * `services/proxy` (create, delete, patch, update; and since P1.3 get, when reads are passed too). The
  * parent has its kind and no verbs, as `workspaces` had in C2, for the same reason: listed so the
  * subresource has a parent, and asking nothing of the sweeping controllers. The subresource asks
  * nothing of them either, even read as a resource: the garbage collector and quota need `list` and
@@ -77,12 +77,14 @@ export function uiAggGroupDocument() {
  * `deletecollection` or `list` on it, and it says neither (namespaced_resources_deleter.go, as
  * remembered: an operation the discovery verbs lack is marked unsupported and not tried).
  *
- * Since C4b, the five writes made as the caller (kube-writes.mjs), each with its one verb: `secretstores`
- * and `cloudcredentials/propagate` patch (the latter under a verbless parent, as `workspaces/scale` is),
- * `agentcredentials` update, `ranchercredentials` create, and `installations` delete. None says `list`
+ * Since C4b, the writes made as the caller (kube-writes.mjs), each with its one verb:
+ * `cloudcredentials/propagate` patch (under a verbless parent, as `workspaces/scale` is),
+ * `ranchercredentials` create, and `installations` delete. None says `list`
  * or `watch`, so none is anything the sweeping controllers ask for: the garbage collector and quota
  * need both, and the namespace controller, which picks what says `delete`, picks only namespaced
- * resources, and `installations` is cluster-scoped, as an Apps Plus Installation is.
+ * resources, and `installations` is cluster-scoped, as an Apps Plus Installation is. Since multi-user P1.7
+ * `installationvalues` update, namespaced and with neither verb either. Multi-user P3.5 took
+ * `secretstores` (patch) away and P3.13 (R2) took `agentcredentials` (update) away: dev-api writes both.
  *
  * Since C5, `streams` and its `proxy` subresource (streams.mjs), listed as `devapis` and its proxy are:
  * the parent with its kind and no verbs, the subresource with `get` alone, since a stream is opened
@@ -111,10 +113,7 @@ export function uiAggResourceList() {
         name: UI_AGG_DEVAPIS, singularName: 'devapi', namespaced: true, kind: UI_AGG_DEVAPI_KIND, verbs: [],
       },
       {
-        name: `${ UI_AGG_DEVAPIS }/${ UI_AGG_PROXY }`, singularName: '', namespaced: true, kind: `${ UI_AGG_DEVAPI_KIND }ProxyOptions`, verbs: ['create', 'delete', 'patch', 'update'],
-      },
-      {
-        name: UI_AGG_SECRET_STORES, singularName: 'secretstore', namespaced: true, kind: 'SecretStore', verbs: ['patch'],
+        name: `${ UI_AGG_DEVAPIS }/${ UI_AGG_PROXY }`, singularName: '', namespaced: true, kind: `${ UI_AGG_DEVAPI_KIND }ProxyOptions`, verbs: ['create', 'delete', 'get', 'patch', 'update'],
       },
       {
         name: UI_AGG_CLOUD_CREDENTIALS, singularName: 'cloudcredential', namespaced: true, kind: 'CloudCredential', verbs: [],
@@ -123,13 +122,13 @@ export function uiAggResourceList() {
         name: `${ UI_AGG_CLOUD_CREDENTIALS }/${ UI_AGG_PROPAGATE }`, singularName: '', namespaced: true, kind: 'CloudCredentialPropagation', verbs: ['patch'],
       },
       {
-        name: UI_AGG_AGENT_CREDENTIALS, singularName: 'agentcredential', namespaced: true, kind: 'AgentCredential', verbs: ['update'],
-      },
-      {
         name: UI_AGG_RANCHER_CREDENTIALS, singularName: 'ranchercredential', namespaced: true, kind: 'RancherCredential', verbs: ['create'],
       },
       {
         name: UI_AGG_INSTALLATIONS, singularName: 'installation', namespaced: false, kind: 'Installation', verbs: ['delete'],
+      },
+      {
+        name: UI_AGG_INSTALLATION_VALUES, singularName: 'installationvalue', namespaced: true, kind: 'InstallationValues', verbs: ['update'],
       },
       {
         name: UI_AGG_STREAMS, singularName: 'stream', namespaced: true, kind: UI_AGG_STREAM_KIND, verbs: [],

@@ -8,10 +8,9 @@
 import AsyncButton from '@shell/components/AsyncButton';
 import {
   setSecretKeys,
-  listCloudCredentials, setCloudCredentialPropagate, OUR_VERSION, releasePin, pinnedInstalls,
+  listCloudCredentials, setCloudCredentialPropagate, OUR_VERSION, meNow, readMe,
 } from '../api';
-import { releasePinLine, releasePinStops } from '../release-pin.mjs';
-import { whoami as askWhoami } from '../ui-aggregator';
+import { installState } from '../install-state';
 import ConnectionsSection from '../components/connect/ConnectionsSection.vue';
 import ConnectionRow from '../components/connect/ConnectionRow.vue';
 import ClaudeConnection from '../components/connect/ClaudeConnection.vue';
@@ -22,12 +21,15 @@ import { openAgentPanel } from '../overlay';
 import SkillsRow from '../components/connect/SkillsRow.vue';
 import RemoveDevSection from '../components/setup/RemoveDevSection.vue';
 import DevVersionSection from '../components/version/DevVersionSection.vue';
-import { versionSheet, runnerOn } from '../release-updates';
+import PeopleSection from '../components/settings/PeopleSection.vue';
+import HooksSettingsSection from '../components/settings/HooksSettingsSection.vue';
+import { versionSheet } from '../release-updates';
 import { readPrefs, patchPrefs } from '../prefs';
 import { CLI_CHOICES } from '../agent-clis.mjs';
 import { readTeam, setTeam } from '../automations';
 import { readAgentDefaults, saveAgentDefaults, readAgentChoices } from '../launch-defaults';
 import { devSettings } from '../dev-settings.mjs';
+import { settingsSource } from '../settings-source';
 import { saveClusterSetting } from '../connect';
 import LaunchFields from '../components/LaunchFields.vue';
 import ArrayList from '@shell/components/form/ArrayList';
@@ -37,16 +39,16 @@ import { DEV_PRODUCT, BLANK_CLUSTER, SKILLS_ROUTE } from '../config/constants';
 import FileExplorer from '../components/FileExplorer';
 import {
   Page, Section, Stack, Row, Grid, Box, Divider,
-  UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCode, UiCheckbox, UiRadioGroup, UiModal, UiList,
+  UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCheckbox, UiRadioGroup, UiModal, UiList,
 } from '../ui';
 
 export default {
   name: 'DevSettings',
 
   components: {
-    AsyncButton, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields, ConnectionsSection, ConnectionRow, ClaudeConnection, SkillsRow, RemoveDevSection, DevVersionSection,
+    AsyncButton, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields, ConnectionsSection, ConnectionRow, ClaudeConnection, SkillsRow, RemoveDevSection, DevVersionSection, PeopleSection, HooksSettingsSection,
     Page, Section, Stack, Row, Grid, Box, Divider,
-    UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCode, UiCheckbox, UiRadioGroup, UiModal, UiList,
+    UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCheckbox, UiRadioGroup, UiModal, UiList,
   },
 
   async fetch() {
@@ -62,10 +64,16 @@ export default {
       launchChoices: null,
       launchSaving:  '',
       /** The cards that fold, shut until opened: what is in them is changed rarely. */
-      showCreds:    false,
-      showCli:      false,
+      showCreds:     false,
+      showCli:       false,
+      showAdminOrgs: false,
+      showHooks:     false,
+      install:      installState,
+      me:           meNow,
       /** dev-api's health as setup-status last heard it: Claude Code's sign-in, which the Agent CLI card says (2026-12-01b, N8). */
       agentHealth:  null,
+      /** Whether the person has an agent of their own (setup-status.ts `agentOwn`): the Agent CLI section is drawn only when true. */
+      agentOwn:     null,
       /** The team, one login a row as edited, and as dev-api has it. */
       teamRows:     [],
       teamSaved:    [],
@@ -91,21 +99,6 @@ export default {
       error:    '',
       /** Which Save the error is from (a section's id, `creds`, `team`), so it shows under that button; '' for none. */
       errorAt:  '',
-      /**
-       * Who the cluster says this person is, from ui-aggregator-api's whoami (step C1), or why it
-       * could not be read. Read once when the page opens, after it has drawn: nothing else on the
-       * page waits for it.
-       */
-      whoami:      null,
-      whoamiError: '',
-      /**
-       * The release pin as this page load read it (api.ts releasePin, one read a load), and the installers it kept from
-       * writing. Asked when the page opens; the install asked first, on load, so this is its answer, not a second read.
-       * Drawn only on the owner's cluster, where the release runner's pin is the owner's own vocabulary: everyone else
-       * reads Dev version's plain words (onboarding P5, U4).
-       */
-      pin:         null,
-      pinSkipped:  [],
       highlighted: '',
       highlightTimer: null,
     };
@@ -136,36 +129,18 @@ export default {
     /** This release, as the ConfigMaps it writes are stamped. */
     version: () => OUR_VERSION,
 
-    /** What the pin means for this tab, in a sentence (release-pin.mjs). */
-    pinLine() {
-      return releasePinLine(this.pin, OUR_VERSION);
+    /** Whether the viewer is a Rancher administrator (installState.admin). */
+    isAdmin() {
+      return this.install.admin === true;
     },
 
-    /** Whether the pin names another release, so this tab's installers wrote nothing. */
-    pinStops() {
-      return releasePinStops(this.pin, OUR_VERSION);
-    },
-
-    /** The owner's cluster, with the release runner on: the pin's line is theirs to read in About. */
-    ownerCluster: () => runnerOn(),
-
-    /** `loading`, `ok` or `error`: what the About card's whoami line is showing, for a check to read. */
-    whoamiState() {
-      if (this.whoami) {
-        return 'ok';
+    /** Summary line on the collapsed Instance admin organizations section. */
+    adminOrgsMeta() {
+      if (!this.adminOrgsSaved.length) {
+        return 'None set: creator only';
       }
 
-      return this.whoamiError ? 'error' : 'loading';
-    },
-
-    whoamiText() {
-      if (this.whoami) {
-        const groups = this.whoami.groups.length ? ` (${ this.whoami.groups.join(', ') })` : '';
-
-        return `The cluster knows you as ${ this.whoami.username }${ groups }.`;
-      }
-
-      return this.whoamiError ? `ui-aggregator-api could not say who you are: ${ this.whoamiError }` : 'Asking the cluster who you are...';
+      return `${ this.adminOrgsSaved.length } organization${ this.adminOrgsSaved.length === 1 ? '' : 's' }`;
     },
 
     /** The CLIs to choose between; a module constant is not visible to the template. */
@@ -208,10 +183,9 @@ export default {
   },
 
   mounted() {
-    this.readWhoami();
-    this.readPin();
-    this.stopAgentHealth = watchSetupStatus(() => {
+    this.stopAgentHealth = watchSetupStatus((status) => {
       this.agentHealth = setupHealth();
+      this.agentOwn = status.agentOwn;
     });
   },
 
@@ -222,23 +196,6 @@ export default {
         await askAgentSignin();
       } else if (id === 'open') {
         openAgentPanel();
-      }
-    },
-
-    /** The release pin this load read; it never fails, an unreadable pin is a state of its own. */
-    async readPin() {
-      this.pin = await releasePin();
-      this.pinSkipped = pinnedInstalls();
-    },
-
-    /** Ask ui-aggregator-api who the cluster says this is; a failure is said, never thrown. */
-    async readWhoami() {
-      try {
-        this.whoami = await askWhoami();
-        this.whoamiError = '';
-      } catch (e) {
-        this.whoami = null;
-        this.whoamiError = e.message || String(e);
       }
     },
 
@@ -350,7 +307,9 @@ export default {
           creds:               { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
           credentials:         { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
           'cloud-credentials': { id: 'cloud-credentials', open: () => { this.showCreds = true; } },
-          'instance-admins':   { id: 'instance-admins', open: () => { this.showCreds = true; } },
+          defaults:            { id: 'instance-admins', open: () => { this.showAdminOrgs = true; } },
+          hooks:               { id: 'hooks', open: () => { this.showHooks = true; } },
+          'instance-admins':   { id: 'instance-admins', open: () => { this.showAdminOrgs = true; } },
           cli:                 { id: 'cli', open: () => { this.showCli = true; } },
           'agent-cli':         { id: 'cli', open: () => { this.showCli = true; } },
           // How new conversations connect, inside Agent CLI: the Coding agent row's Edit (connections.mjs).
@@ -438,10 +397,14 @@ export default {
         readPrefs().catch(() => ({})),
         listCloudCredentials().catch(() => []),
         readTeam().catch(() => null),
+        readMe().catch(() => null),
       ]);
 
       readAgentDefaults().then((d) => {
         this.launch = { claude: d.claude, agy: d.agy };
+        if (d.cli && !this.cli) {
+          this.cli = d.cli;
+        }
       });
       readAgentChoices().then((c) => {
         this.launchChoices = c;
@@ -536,7 +499,7 @@ export default {
   <Page
     v-else
     title="Settings"
-    lede="Integrations, credentials, team members, and workspace defaults."
+    lede="Your connections and defaults."
   >
     <Stack gap="5">
       <!--
@@ -568,7 +531,7 @@ export default {
         :tone="highlighted === 'rancher' ? 'accent' : 'plain'"
         title="Rancher"
         icon="icon-globe"
-        :meta="`${ credsSaved.filter((c) => c.propagate).length } of ${ credentials.length } cloud credentials copied by default`"
+        :meta="`${ credsSaved.filter((c) => c.propagate).length } of ${ credentials.length } of your cloud credentials go into your new Ranchers`"
         head-testid="settings-creds-toggle"
       >
         <Section
@@ -576,7 +539,7 @@ export default {
           variant="label"
           level="4"
           title="Cloud credentials"
-          meta="Choose which cloud credentials are copied into newly provisioned Rancher instances by default. A new one is asked for when you first create a Rancher on it."
+          meta="Choose which of your cloud credentials are copied into the Ranchers you create."
         >
           <template #actions>
             <UiLink href="/dashboard/c/_/manager/cloudCredential">
@@ -590,7 +553,7 @@ export default {
             size="sm"
             tone="muted"
           >
-            No cloud credentials on this Rancher yet. Workbench asks for one the first time you create a Rancher.
+            You have no cloud credentials on this Rancher yet. Workbench asks for one the first time you create a Rancher.
           </UiText>
           <template v-else>
             <ArrayList
@@ -631,50 +594,15 @@ export default {
             </Stack>
           </template>
         </Section>
-
-        <Section
-          id="instance-admins"
-          variant="label"
-          level="4"
-          title="Instance admin organizations"
-          meta="GitHub organization numeric IDs whose members can sign in as administrators on every newly provisioned Rancher instance and share host. When unset, only the creator can sign in."
-        >
-          <ArrayList
-            v-model:value="adminOrgRows"
-            :protip="false"
-            add-label="Add organization ID"
-            remove-label="Remove"
-            value-placeholder="Numeric GitHub organization ID"
-            data-testid="settings-admin-orgs-list"
-          />
-          <Stack gap="1">
-            <Row>
-              <AsyncButton
-                mode="apply"
-                action-label="Save organizations"
-                :disabled="!adminOrgsChanged()"
-                :aria-describedby="errorAt === 'admin-orgs' ? 'settings-error-admin-orgs' : undefined"
-                @click="saveAdminOrgs"
-              />
-            </Row>
-            <UiText
-              v-if="error && errorAt === 'admin-orgs'"
-              id="settings-error-admin-orgs"
-              size="sm"
-              tone="error"
-              role="alert"
-            >
-              {{ error }}
-            </UiText>
-          </Stack>
-        </Section>
       </Section>
 
       <!--
         Which CLI a conversation is held with. A preference rather than a per-conversation choice:
         a pane is its CLI for as long as it lives, so this decides what the next one opens with.
       -->
+      <!-- Absent without an agent of one's own (design B3, multi-user P2.13), and until that is known (R2-S1). -->
       <Section
+        v-if="agentOwn === true"
         id="cli"
         v-model:open="showCli"
         boxed
@@ -692,8 +620,14 @@ export default {
             @pick="pickAgent"
           />
         </UiList>
-        <!-- How new conversations connect: the Claude login or Claude Platform on AWS (claude-connection.mjs). -->
-        <ClaudeConnection id="claude-connection" />
+        <!--
+          How new conversations connect: the Claude login or Claude Platform on AWS (claude-connection.mjs). This
+          Rancher's, with one key for everyone, so an administrator's to set (GET and POST /claude/connection are `a`).
+        -->
+        <ClaudeConnection
+          v-if="isAdmin"
+          id="claude-connection"
+        />
         <UiRadioGroup
           :model-value="cli || 'claude'"
           :options="CLI_CHOICES.map((c) => ({ value: c.id, label: c.label }))"
@@ -803,17 +737,75 @@ export default {
       </Section>
 
       <!--
-        The disk itself.
-
-        Everything else on this page is a setting; this is a window onto what those settings
-        produced. It is here because the questions it answers are this page's questions - where
-        did the space go, is that tool one install or seven, did the artifacts survive the
-        workspace - and because there was nowhere in the product to simply look.
-
-        A dialog, not a card: a directory listing wants the width of the window, and this is
-        something you open, read and shut rather than something the page should always be showing.
+        For everyone on this Rancher: administrator-only cluster-wide settings (People, Hooks, Instance admin
+        organizations, Filesystem). Omitted with its divider for everyone else.
       -->
+      <Divider
+        v-if="isAdmin"
+        label="For everyone on this Rancher"
+        data-testid="settings-everyone-divider"
+      />
+
+      <PeopleSection v-if="isAdmin" />
+
+      <HooksSettingsSection
+        v-if="isAdmin"
+        v-model:open="showHooks"
+        :tone="highlighted === 'hooks' ? 'accent' : 'plain'"
+      />
+
       <Section
+        v-if="isAdmin"
+        id="instance-admins"
+        v-model:open="showAdminOrgs"
+        boxed
+        collapsible
+        :tone="highlighted === 'instance-admins' ? 'accent' : 'plain'"
+        title="Instance admin organizations"
+        icon="icon-gear"
+        :meta="adminOrgsMeta"
+        data-testid="settings-instance-admins"
+        head-testid="settings-instance-admins-toggle"
+      >
+        <UiText
+          as="p"
+          size="sm"
+          tone="muted"
+        >
+          GitHub organization numeric IDs whose members can sign in as administrators on every newly provisioned Rancher instance and share host. When unset, only the creator can sign in.
+        </UiText>
+        <ArrayList
+          v-model:value="adminOrgRows"
+          :protip="false"
+          add-label="Add organization ID"
+          remove-label="Remove"
+          value-placeholder="Numeric GitHub organization ID"
+          data-testid="settings-admin-orgs-list"
+        />
+        <Stack gap="1">
+          <Row>
+            <AsyncButton
+              mode="apply"
+              action-label="Save organizations"
+              :disabled="!adminOrgsChanged()"
+              :aria-describedby="errorAt === 'admin-orgs' ? 'settings-error-admin-orgs' : undefined"
+              @click="saveAdminOrgs"
+            />
+          </Row>
+          <UiText
+            v-if="error && errorAt === 'admin-orgs'"
+            id="settings-error-admin-orgs"
+            size="sm"
+            tone="error"
+            role="alert"
+          >
+            {{ error }}
+          </UiText>
+        </Stack>
+      </Section>
+
+      <Section
+        v-if="isAdmin"
         boxed
         go
         title="Filesystem"
@@ -824,12 +816,6 @@ export default {
         @go="showFiles = true"
       />
 
-      <!--
-        Who the cluster says you are: ui-aggregator-api's whoami (step C1), read through Rancher's proxy and the
-        apiserver's aggregation layer, so it names the identity the aggregator acts as when it makes changes for you.
-        Something to check, not to set. Dev's own version, and anything about updating it, is Dev version below; the
-        owner's cluster also keeps the release pin's line here, as the release runner says it.
-      -->
       <Section
         id="about"
         boxed
@@ -839,45 +825,6 @@ export default {
         data-testid="settings-about"
       >
         <Stack gap="4">
-          <template v-if="false">
-            <!-- The owner's cluster only: the release runner's pin, in the Live section's own words. -->
-            <template v-if="ownerCluster">
-              <UiText
-                as="p"
-                size="sm"
-                tone="muted"
-                data-testid="settings-pin"
-                :data-state="pin ? pin.state : 'loading'"
-                :data-pin="pin ? pin.pin : ''"
-              >
-                {{ pinLine }}
-              </UiText>
-              <!-- While the pin keeps this tab from installing, what it held back: the inbox says so, this names them. -->
-              <Stack
-                v-if="pinStops && pinSkipped.length"
-                gap="1"
-              >
-                <Row
-                  v-for="what in pinSkipped"
-                  :key="what"
-                  gap="2"
-                >
-                  <UiCode>{{ what }}</UiCode>
-                </Row>
-              </Stack>
-            </template>
-            <UiText
-              as="p"
-              size="sm"
-              tone="muted"
-              data-testid="settings-whoami"
-              :data-state="whoamiState"
-              :data-username="whoami ? whoami.username : ''"
-            >
-              {{ whoamiText }}
-            </UiText>
-          </template>
-
           <!-- P5: Dev's version and its updates, for everyone; only administrators get its actions. -->
           <DevVersionSection />
 
@@ -889,7 +836,7 @@ export default {
 
 
     <UiModal
-      v-if="showFiles"
+      v-if="isAdmin && showFiles"
       size="large"
       title="Filesystem"
       @close="showFiles = false"

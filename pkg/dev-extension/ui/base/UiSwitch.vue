@@ -39,14 +39,53 @@ export default {
     },
 
     focus() {
-      this.$el?.focus?.();
+      (this.$refs.btn || this.$el)?.focus?.();
     },
   },
 };
 </script>
 
 <template>
+  <div
+    v-if="$slots.action"
+    class="ui-switch-row"
+    :class="{ 'ui-switch--on': modelValue, 'ui-switch--busy': busy }"
+  >
+    <button
+      ref="btn"
+      type="button"
+      role="switch"
+      class="ui-switch ui-switch--split"
+      :aria-checked="modelValue ? 'true' : 'false'"
+      :aria-busy="busy ? 'true' : undefined"
+      :disabled="disabled"
+      @click="toggle"
+    >
+      <span class="ui-switch__label">
+        {{ label }}
+        <slot name="indicator" />
+      </span>
+    </button>
+    <span class="ui-switch__action">
+      <slot name="action" />
+    </span>
+    <button
+      type="button"
+      class="ui-switch__control"
+      aria-hidden="true"
+      tabindex="-1"
+      :disabled="disabled"
+      @click="toggle"
+    >
+      <span class="ui-switch__track">
+        <span class="ui-switch__thumb" />
+      </span>
+      <span class="ui-switch__state">{{ busy ? 'Saving…' : (modelValue ? 'On' : 'Off') }}</span>
+    </button>
+  </div>
   <button
+    v-else
+    ref="btn"
     type="button"
     role="switch"
     class="ui-switch"
@@ -56,7 +95,10 @@ export default {
     :disabled="disabled"
     @click="toggle"
   >
-    <span class="ui-switch__label">{{ label }}</span>
+    <span class="ui-switch__label">
+      {{ label }}
+      <slot name="indicator" />
+    </span>
     <span
       class="ui-switch__track"
       aria-hidden="true"
@@ -68,6 +110,24 @@ export default {
 </template>
 
 <style lang="scss" scoped>
+.ui-switch-row {
+  display:       flex;
+  align-items:   center;
+  gap:           8px;
+  width:         100%;
+  min-height:    30px;
+  border-radius: var(--dev-r-xs);
+  color:         var(--body-text);
+  font:          inherit;
+  font-size:     13px;
+
+  @media (hover: hover) {
+    &:has(.ui-switch--split:hover, .ui-switch__control:hover) {
+      background: var(--nav-hover, var(--accent-btn));
+    }
+  }
+}
+
 .ui-switch {
   display:       flex;
   align-items:   center;
@@ -84,6 +144,44 @@ export default {
   text-align:    left;
   cursor:        pointer;
 
+  &--split {
+    flex:          0 0 auto;
+    width:         auto;
+    min-width:     0;
+    padding-right: 0;
+
+    &:hover:not(:disabled) {
+      background: transparent;
+    }
+  }
+
+  &__action {
+    flex:        0 0 auto;
+    display:     inline-flex;
+    align-items: center;
+    white-space: nowrap;
+  }
+
+  &__control {
+    margin-left: auto;
+    flex:        0 0 auto;
+    display:     inline-flex;
+    align-items: center;
+    gap:         8px;
+    min-height:  30px;
+    padding:     5px var(--dev-space-4) 5px 0;
+    border:      0;
+    background:  transparent;
+    color:       inherit;
+    font:        inherit;
+    cursor:      pointer;
+
+    &:disabled {
+      opacity: 0.5;
+      cursor:  default;
+    }
+  }
+
   &:hover:not(:disabled) {
     background: var(--nav-hover, var(--accent-btn));
   }
@@ -99,7 +197,11 @@ export default {
   }
 
   &__label {
-    flex: 1 1 auto;
+    flex:        1 1 auto;
+    display:     inline-flex;
+    align-items: center;
+    gap:         var(--dev-space-3);
+    min-width:   0;
   }
 
   &__track {

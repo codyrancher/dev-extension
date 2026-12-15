@@ -12,9 +12,12 @@
  * above the drawer, any dialog and any popover already open.
  */
 import { depthOf, openLayer, pressBegan } from '../../components/layers';
+import UiBadge from './UiBadge.vue';
 
 export default {
   name: 'UiActionSheet',
+
+  components: { UiBadge },
 
   props: {
     /** What the actions are for: the card's title. Names the dialog. */
@@ -28,15 +31,32 @@ export default {
       default: '',
     },
     /**
-     * The actions: `{ id, label, icon?, description?, children?, noFirstFocus? }` (`description` a second line under
-     * the label; `noFirstFocus` keeps a row that makes something out of where focus starts as the sheet opens, the
-     * next row taking it); a row with children opens them in place. `{ id, divider: true }`
+     * The actions: `{ id, label, icon?, description?, disabled?, children?, pulse?, noFirstFocus? }` (`description` a
+     * second line under the label; `noFirstFocus` keeps a row that makes something out of where focus starts as the sheet
+     * opens, the next row taking it); a row with children opens them in place. A `disabled` row is drawn and can be
+     * reached, so its description (what it waits on) is read out, but a press does nothing. `{ id, divider: true }`
      * is a rule between two groups, as a split button's menu draws one; a row's `caption` names the group it starts,
-     * in small muted words over it, not a control (Snooze's "Until it changes" and "For a while", 2026-12-02).
+     * in small muted words over it, not a control (Snooze's "Until it changes" and "For a while", 2026-12-02). A row's
+     * `count` is a badge after its label, in its `countTone`.
      */
     items: {
       type:    Array,
       default: () => [],
+    },
+    /** The row that is the current choice (a section switcher's section shown): marked, and where focus starts. */
+    current: {
+      type:    String,
+      default: '',
+    },
+    /** The rows are a list of places to go rather than a group of actions: a list, each row an item of it. */
+    list: {
+      type:    Boolean,
+      default: false,
+    },
+    /** What the rows are, for assistive technology ('Actions' when unset). */
+    rowsLabel: {
+      type:    String,
+      default: '',
     },
   },
 
@@ -110,10 +130,13 @@ export default {
       return [...(this.$refs.panel?.querySelectorAll('button:not([disabled])') || [])];
     },
 
+    /** The current row when there is one, else the first not kept out of first focus. */
     focusFirst() {
-      const stops = this.stops();
+      const all = this.stops();
+      // A row kept out of where focus starts (`noFirstFocus`: one that makes something) is passed over, the next taking it.
+      const stops = all.filter((stop) => !stop.hasAttribute('data-no-first-focus'));
 
-      (stops.find((stop) => !stop.hasAttribute('data-no-first-focus')) || stops[0])?.focus({ preventScroll: true });
+      (stops.find((b) => b.getAttribute('aria-current') === 'true') || stops[0] || all[0])?.focus({ preventScroll: true });
     },
 
     /** Arrow keys walk the rows, wrapping, as a menu's do. */
@@ -149,6 +172,9 @@ export default {
     },
 
     choose(row) {
+      if (row.disabled) {
+        return;
+      }
       if (row.children?.length) {
         this.opened = row;
         this.$nextTick(() => this.focusFirst());
@@ -210,8 +236,8 @@ export default {
         </div>
         <div
           class="ui-action-sheet__rows"
-          role="group"
-          :aria-label="opened ? opened.label : 'Actions'"
+          :role="list && !opened ? 'list' : 'group'"
+          :aria-label="opened ? opened.label : (rowsLabel || 'Actions')"
         >
           <button
             v-if="opened"
@@ -242,32 +268,53 @@ export default {
               role="separator"
               class="ui-action-sheet__divider"
             />
-            <button
+            <div
               v-else
-              type="button"
-              class="ui-action-sheet__row"
-              :data-testid="`ui-action-sheet-${ row.id }`"
-              :data-no-first-focus="row.noFirstFocus ? 'true' : null"
-              :aria-haspopup="row.children && row.children.length ? 'true' : undefined"
-              :aria-label="row.ariaLabel || undefined"
-              @click="choose(row)"
+              class="ui-action-sheet__item"
+              :role="list && !opened ? 'listitem' : undefined"
             >
-              <i
-                v-if="row.icon"
-                class="icon ui-action-sheet__icon"
-                :class="row.icon"
-                aria-hidden="true"
-              />
-              <span class="ui-action-sheet__label">{{ row.label }}<span
-                v-if="row.description"
-                class="ui-action-sheet__description"
-              >{{ row.description }}</span></span>
-              <i
-                v-if="row.children && row.children.length"
-                class="icon icon-chevron-right ui-action-sheet__icon"
-                aria-hidden="true"
-              />
-            </button>
+              <button
+                type="button"
+                class="ui-action-sheet__row"
+                :class="{ 'ui-action-sheet__row--current': !!current && row.id === current, 'ui-action-sheet__row--pulse': !!row.pulse && row.id !== current }"
+                :data-testid="`ui-action-sheet-${ row.id }`"
+                :data-no-first-focus="row.noFirstFocus ? 'true' : null"
+                :aria-haspopup="row.children && row.children.length ? 'true' : undefined"
+                :aria-label="row.ariaLabel || undefined"
+                :aria-disabled="row.disabled ? 'true' : undefined"
+                :aria-current="current && row.id === current ? 'true' : undefined"
+                @click="choose(row)"
+              >
+                <i
+                  v-if="row.icon"
+                  class="icon ui-action-sheet__icon"
+                  :class="row.icon"
+                  aria-hidden="true"
+                />
+                <span class="ui-action-sheet__label">{{ row.label }}<span
+                  v-if="row.description"
+                  class="ui-action-sheet__description"
+                >{{ row.description }}</span></span>
+                <UiBadge
+                  v-if="row.count"
+                  size="sm"
+                  :tone="row.countTone || 'default'"
+                >
+                  {{ row.count }}
+                </UiBadge>
+                <i
+                  v-if="current"
+                  class="icon icon-checkmark ui-action-sheet__icon ui-action-sheet__check"
+                  :class="{ 'ui-action-sheet__check--off': row.id !== current }"
+                  aria-hidden="true"
+                />
+                <i
+                  v-if="row.children && row.children.length"
+                  class="icon icon-chevron-right ui-action-sheet__icon"
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
           </template>
         </div>
         <button
@@ -384,6 +431,8 @@ export default {
   color:       var(--body-text);
   font:        inherit;
   text-align:  start;
+  // Rancher's buttons do not wrap, which cut a row's second line off at the sheet's edge on a phone.
+  white-space: normal;
   cursor:      pointer;
 
   &:hover { background: var(--dev-hover-bg, var(--box-bg)); }
@@ -392,6 +441,15 @@ export default {
     outline:        2px solid var(--dev-accent);
     outline-offset: -2px;
   }
+
+  // Waiting on something its second line names: the label muted, no hover, the line itself as legible as ever.
+  &[aria-disabled="true"] {
+    cursor: not-allowed;
+
+    &:hover { background: none; }
+
+    .ui-action-sheet__label { color: var(--muted); }
+  }
 }
 
 .ui-action-sheet__icon {
@@ -399,6 +457,43 @@ export default {
   color:     var(--muted);
   font-size: 16px;
 }
+
+// The current choice (`current`): its label bold and a tick in the accent; the other rows keep the tick's room,
+// so every label and badge lines up.
+.ui-action-sheet__row--current .ui-action-sheet__label { font-weight: 600; }
+
+// Unseen row (G1): breathes in the accent with a still tint + 1px accent edge under reduced motion.
+.ui-action-sheet__row--pulse {
+  background-color: color-mix(in srgb, var(--dev-accent) 8%, transparent);
+  color:            var(--dev-accent);
+  animation:        dev-unseen 2.4s ease-in-out var(--dev-unseen-cycles);
+
+  .ui-action-sheet__label {
+    color:       var(--dev-accent);
+    font-weight: 600;
+  }
+
+  .ui-action-sheet__icon {
+    color: var(--dev-accent);
+  }
+
+  &:hover,
+  &:focus-visible {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-action-sheet__row--pulse {
+    animation:        none;
+    background-color: color-mix(in srgb, var(--dev-accent) 14%, transparent);
+    box-shadow:       inset 0 0 0 1px var(--dev-accent);
+  }
+}
+
+.ui-action-sheet__check { color: var(--dev-accent); }
+
+.ui-action-sheet__check--off { visibility: hidden; }
 
 .ui-action-sheet__label {
   flex:          1 1 auto;

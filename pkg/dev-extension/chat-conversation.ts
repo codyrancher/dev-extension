@@ -42,10 +42,14 @@ import {
 import {
   ago, deriveState, foldModel, noModelEvidence, parseEntries, reconcilePending, unwrapPasted,
   questionStep, isPreviewQuestion, chatAboutKey, paneAsk, isCliText, promptKey, matchesPromptKey, sentSeen,
+  sentVerdict, storedPending, sentCheckWait, resendPlan, SENT_SLACK_MS,
 } from './chat-state.mjs';
 import {
-  dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen,
+  dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen, composerDraft, paneHasComposer, chatRowOnScreen, onLastRow,
 } from './chat-dialog.mjs';
+import {
+  RESTART_NONE, inTurn, restartDrops, restartFailure, restartLook, updateLine,
+} from './chat-restart.mjs';
 import { agyState, agyDialog, agyDialogKeys } from './agy-state.mjs';
 import {
   modelInfo as describeModel, pickedChoice, settlePicked,
@@ -59,7 +63,7 @@ import {
 import {
   frameNonce, isFramed, readFrames, readSpan, spliceEarlier,
 } from './chat-frames.mjs';
-import { chatReadScript } from './chat-read.mjs';
+import { chatReadScript, CHAT_READ_CAP } from './chat-read.mjs';
 import {
   chatTroubleNone, chatTroubleFailed, chatTroubleDue, chatTroubleLine,
 } from './chat-quiet.mjs';
@@ -80,9 +84,13 @@ import {
 } from './agent-reads.mjs';
 import { podStateText, PodStateUnavailable } from './pod-state';
 import {
-  startConversationPane, typeIntoConversation, pressConversationKeys, readConversationPlace, conversationReady, setConversationThinking, writeConversationImage,
-  conversationChatUrl, onConversations, conversationLaunch,
+  startConversationPane, typeIntoConversation, pressConversationKeys, readConversationPlace, conversationReady, setConversationThinking, writeConversationImage, writeConversationAttachment,
+  conversationChatUrl, conversationsHeard, onConversations, conversationLaunch, restConversation,
 } from './conversations';
+import { conversationProject } from './conversation-id.mjs';
+import { createHookConversationContext } from './chat-blocks.mjs';
+import { pageVisit } from './visit-gate.mjs';
+import type { HookConversationContext, HookConversationModalOptions } from './hooks/surface';
 import { conversationCostIn, chatCost } from './conversation-cost.mjs';
 import { freeImageChar, expandImages, markImages } from './draft-images.mjs';
 import { readDraft, writeDraft, draftSaver } from './page-memory.mjs';
@@ -93,8 +101,9 @@ import {
 import {
   podExecOnce, statPodPath, readPodFileBase64, listPodDir, imagePathFor, kubectlPrefix, fitImage, type PodTarget,
 } from './pod';
-import { agentPod, sessionCommand } from './agent';
-import { currentOwner } from './api';
+import { sessionCommand } from './agent';
+import { resolveAgentPodName } from './agent-now';
+import { currentOwner, DEV_API, devFetch } from './api';
 import { taskDone } from './task-done';
 import { connectionLooksSecret } from './connections.mjs';
 import { chatSignedOut } from './agent-signin.mjs';
@@ -144,6 +153,8 @@ export interface ConversationTurn extends ChatMessage {
   queued: boolean;
   inQueue: boolean;
   failed: boolean;
+  /** Older than the wait and nothing read so far records it, but no complete read has said it is not there. */
+  unconfirmed?: boolean;
   toolRows: (ChatToolCall & { summary: string; summaryHtml: string })[];
 }
 
@@ -335,11 +346,19 @@ const PENDING_KEY = 'mc-chat.pending';
 /** How many pages back seekModel will read for a reply: a megabyte, on top of the first read's. */
 const MODEL_SEEK_PAGES = 4;
 
+/** Forward reads one check of a sent message may make (a megabyte each) before it says it cannot tell. */
+const SENT_CHECK_READS = 8;
+/** Earlier pages one check reads back, for a copy whose send is not in the transcript's tail. */
+const SENT_CHECK_PAGES = 4;
+/** How long the word on why Send again sent nothing stays under the box. */
+const NOTICE_MS = 10_000;
+
 function readPending(paneId: string): any[] {
   try {
     const all = JSON.parse(localStorage.getItem(PENDING_KEY) || '{}');
 
-    return Array.isArray(all[paneId]) ? all[paneId] : [];
+    // Not one of them `failed` from where it was kept: only this view's own check says that (storedPending).
+    return storedPending(all[paneId]);
   } catch {
     return [];
   }
@@ -474,6 +493,8 @@ function b64(text: string): string {
   return btoa(binary);
 }
 
+export { createHookConversationContext };
+
 export type Conversation = ReturnType<typeof useConversation>;
 
 /**
@@ -503,7 +524,7 @@ export function useConversation(source: () => ConversationSource) {
   const shellAt = computed(() => argv.value.indexOf('/seed/shell.sh'));
   const paneId = computed(() => (shellAt.value >= 0 ? argv.value[shellAt.value + 1] : from.value.session));
   /** dev-api's conversations document, as last heard (onConversations, below): each pane's cost and CLI. */
-  const heardList = ref<any>(null);
+  const heardList = ref<any>(conversationsHeard.answer || null);
   /*
    * The pane's CLI. First what the pane itself runs, from its own record as dev-api's document carries it
    * (agents-api reads it off the pane); then what its command names (shell.sh's fourth argument); then what
@@ -520,6 +541,26 @@ export function useConversation(source: () => ConversationSource) {
     const named = shellAt.value >= 0 ? argv.value[shellAt.value + 4] : '';
 
     return named === 'agy' || (named !== 'claude' && from.value.mode === 'agy') ? 'agy' : 'claude';
+  });
+  /** Whether the pane's CLI is known from dev-api's list, an explicit caller mode/command, or a completed poll. */
+  const cliKnown = computed<boolean>(() => {
+    const listed = (heardList.value?.conversations || []).find((c: any) => c?.id === paneId.value)?.cli;
+
+    if (listed === 'agy' || listed === 'claude') {
+      return true;
+    }
+    if (from.value.mode === 'agy' || from.value.mode === 'claude') {
+      return true;
+    }
+    if (from.value.command?.length && shellAt.value >= 0) {
+      const named = argv.value[shellAt.value + 4];
+
+      if (named === 'agy' || named === 'claude') {
+        return true;
+      }
+    }
+
+    return !!polledAt.value;
   });
   const workdir = computed(() => (shellAt.value >= 0 && argv.value[shellAt.value + 2]) || '/workspace/conversations');
   const paneHome = computed(() => (shellAt.value >= 0 && argv.value[shellAt.value + 3]) || from.value.home || '/workspace/.home');
@@ -608,6 +649,13 @@ export function useConversation(source: () => ConversationSource) {
    * good read takes away. `error` is for what a press of the person's did not do.
    */
   const stale = ref('');
+  /**
+   * Why a press of Send again sent nothing (resendPlan): not an error, and kept past the reads that clear `error`,
+   * since the read that follows the check is usually the one that draws the message as recorded. Gone after
+   * NOTICE_MS, or at the next send.
+   */
+  const notice = ref('');
+  let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   /** The run of failed reads this line is about; reset by any read that lands. */
   let trouble = chatTroubleNone();
   /** What is drawn is this browser's kept copy (chat-cache.mjs), and no read has joined it yet. */
@@ -980,6 +1028,7 @@ export function useConversation(source: () => ConversationSource) {
     queued:   !!m.queued,
     inQueue:  !!m.inQueue,
     failed:   !!m.failed,
+    unconfirmed: !!(m as any).unconfirmed && !m.failed,
     // Through the canonical layer on the way to the view: a tool call arrives here in whatever
     // vocabulary its CLI writes, and leaves with the badge and the one-line summary the view
     // draws, keyed on what the call DID. See chat-format.mjs - this is the one place a message
@@ -1088,7 +1137,7 @@ export function useConversation(source: () => ConversationSource) {
    * Claude Code says it is not signed in, in its footer or as the last thing the conversation said (C8): the chat
    * says so in those words, with Sign in, rather than whatever a send then failed with. `?signin-preview=chat` draws it.
    */
-  const signedOut = computed(() => (SIGNIN_PREVIEW === 'chat' && cli.value !== 'agy') || chatSignedOut({ cli: cli.value, screen: paneText.value, messages: messages.value }));
+  const signedOut = computed(() => (SIGNIN_PREVIEW === 'chat' && cli.value !== 'agy') || chatSignedOut({ cli: cliKnown.value ? cli.value : '', screen: paneText.value, messages: messages.value }));
 
   /**
    * When a subagent last wrote, said the way a turn's own stamp says it.
@@ -1111,7 +1160,7 @@ export function useConversation(source: () => ConversationSource) {
     try {
       const find = from.value.findPod;
 
-      return find ? await find() : await agentPod();
+      return find ? await find() : await resolveAgentPodName();
     } catch {
       return null;
     }
@@ -1752,6 +1801,190 @@ export function useConversation(source: () => ConversationSource) {
       busy:        state.value.phase === 'working',
       queuedCount: Math.max(Number((state.value as any).agyQueued) || 0, (state.value.queue || []).length),
     } as any) as any[];
+    checkUnconfirmed();
+  }
+
+  /* ── Whether a sent message arrived, asked of the conversation itself ─────────────────────── */
+
+  /** The copy being checked now ('' for none): one check at a time, whatever the tick does meanwhile. */
+  let checkingNow = '';
+  /** When each copy may be checked again after a check that could not answer, and how many it has had. */
+  const checkAgain = new Map<string, { at: number; tries: number }>();
+
+  /**
+   * A read made for one question: does the conversation have this copy (sentVerdict)?
+   *
+   * The full transcript records, never what the view holds - which may be this browser's lean kept copy that no
+   * read has joined, or reads that have been failing - from the byte the view held when the copy was sent, to the
+   * end of the file; or, for a copy with no such byte or a transcript that is not the one it was sent into, the
+   * file's tail read back to before the send. With the hook and the screen as they are now, for the queue and
+   * whether claude is busy. Throws when it cannot read: nothing is said then.
+   */
+  async function readSent(copy: any): Promise<any> {
+    const base = {
+      id: paneId.value, sub: '', soff: 0, projKey: projectKey(workdir.value), cli: cli.value, home: paneHome.value,
+    };
+    const held = Number(copy.sentOffset);
+    let off = copy.sentFile && Number.isFinite(held) && held > 0 ? held : 0;
+    // Whether this read begins at the byte held at the send: then nothing before the send is in it.
+    let fromSend = off > 0;
+    let lines: string[] = [];
+    let rest = '';
+    let from: number | null = null;
+    let readFile = '';
+    let complete = false;
+    let last: any = null;
+
+    for (let n = 0; n < SENT_CHECK_READS && !complete; n++) {
+      const nonce = frameNonce();
+      const frame = readFrames(await readChat({ ...base, off, nonce }, nonce), nonce);
+
+      last = frame;
+      if (!frame.file) {
+        // No transcript at all: nothing in it, and that is the whole of it.
+        from = 0;
+        complete = true;
+        break;
+      }
+      if (from === null && off && (frame.file !== copy.sentFile || (frame.size !== null && Number(frame.size) < off))) {
+        // Not the transcript it was sent into (a /clear, a resume), or shorter than it was: its tail, dated.
+        off = 0;
+        fromSend = false;
+        continue;
+      }
+      if (from === null) {
+        from = frame.from ?? off;
+        readFile = frame.file;
+      }
+      const parts = (rest + (frame.data || '')).split('\n');
+
+      rest = parts.pop() || '';
+      lines.push(...parts.filter((l) => l.trim()));
+      const size = Number(frame.size) || 0;
+
+      // A tail read ends at the end of the file by design; one from a byte ends there once it stops short of CAP.
+      complete = !off || size - (frame.from ?? off) < CHAT_READ_CAP;
+      off = size;
+    }
+    const all = () => lines.concat(rest.trim() ? [rest] : []);
+    let entries = parseEntries(all());
+    const oldest = () => entries.reduce((min: number, e: any) => Math.min(min, Date.parse(e?.timestamp || e?.created_at || '') || Infinity), Infinity);
+
+    // The tail of a long transcript may begin after the send: read back past it, a page at a time.
+    for (let page = 0; complete && !fromSend && readFile && from && page < SENT_CHECK_PAGES && oldest() > copy.sentAt - SENT_SLACK_MS; page++) {
+      const nonce = frameNonce();
+      const out = await runRead(
+        `/earlier?${ new URLSearchParams({
+          file: readFile, start: String(from), n: nonce, home: paneHome.value,
+        }) }`,
+        earlierScript({ file: readFile, start: from, nonce }),
+        (text) => text.includes(`@@FROM-${ nonce }`),
+      );
+      const back = readFrames(out, nonce);
+
+      if (back.back === null || back.from === null) {
+        break;
+      }
+      lines = spliceEarlier(lines, back.back, back.from);
+      from = back.from;
+      entries = parseEntries(all());
+    }
+    const now = Date.now();
+    const hookNow = last?.hook ?? null;
+    let derived: any = deriveState({
+      entries, hook: hookNow, attached: !!last?.attached, alive: !!last?.alive, paneText: last?.pane || '', now, cli: cli.value,
+    } as any);
+
+    if (cli.value === 'agy') {
+      derived = agyState(derived, {
+        entries, hook: hookNow, status: last?.agy ?? null, paneText: last?.pane || '', now,
+      });
+    }
+
+    return {
+      entries,
+      hook:        hookNow,
+      queue:       derived.queue || [],
+      busy:        derived.phase === 'working',
+      queuedCount: Math.max(Number(derived.agyQueued) || 0, (derived.queue || []).length),
+      file:        readFile,
+      from,
+      complete,
+      now,
+    };
+  }
+
+  /** Ask about one copy: its verdict, or `unknown` when the conversation could not be read. */
+  async function askSent(copy: any): Promise<'recorded' | 'queued' | 'unrecorded' | 'unknown'> {
+    try {
+      const read = await readSent(copy);
+      const others = pending.value.filter((x: any) => x.key !== copy.key).map((x: any) => String(x.text || ''));
+
+      return sentVerdict(copy, read, others) as any;
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  /** A copy as the conversation's answer leaves it: gone, waiting in the queue, not recorded, or asked again later. */
+  function settleCopy(key: string, verdict: string): void {
+    const tries = (checkAgain.get(key)?.tries || 0) + 1;
+
+    if (verdict === 'recorded') {
+      checkAgain.delete(key);
+      pending.value = pending.value.filter((x: any) => x.key !== key);
+      // The line itself is the transcript's to draw: read on to it.
+      poll();
+
+      return;
+    }
+    if (verdict === 'unrecorded') {
+      checkAgain.delete(key);
+      pending.value = pending.value.map((x: any) => (x.key === key ? {
+        ...x, failed: true, unconfirmed: false, inQueue: false,
+      } : x));
+
+      return;
+    }
+    checkAgain.set(key, { at: Date.now() + sentCheckWait(tries), tries });
+    pending.value = pending.value.map((x: any) => {
+      if (x.key !== key) {
+        return x;
+      }
+
+      return verdict === 'queued' ? {
+        ...x, inQueue: true, unconfirmed: false, failed: false,
+      } : {
+        ...x, unconfirmed: true, failed: false, inQueue: false,
+      };
+    });
+  }
+
+  /**
+   * Check a copy the view has not seen recorded past the wait, one at a time: "no record" is said only once the
+   * conversation, read for the purpose, has none (sentVerdict); until then it is not confirmed. A check that could
+   * not read is tried again after a wait that grows (sentCheckWait).
+   */
+  function checkUnconfirmed(): void {
+    if (checkingNow || !enabled.value || !inView()) {
+      return;
+    }
+    const now = Date.now();
+    const copy = pending.value.find((p: any) => p.unconfirmed && !p.failed && (checkAgain.get(p.key)?.at || 0) <= now);
+
+    if (!copy) {
+      return;
+    }
+    const pane = paneId.value;
+
+    checkingNow = copy.key;
+    askSent(copy).then((verdict) => {
+      if (pane === paneId.value) {
+        settleCopy(copy.key, verdict);
+      }
+    }).finally(() => {
+      checkingNow = '';
+    });
   }
 
   /**
@@ -1795,6 +2028,7 @@ export function useConversation(source: () => ConversationSource) {
     if (!canSend.value) {
       return;
     }
+    sayNotice('');
     // A message that looks like a credential is held, with the warning above the box (onboarding P3, S-8): a
     // token goes where Dev asks for it, masked, never into a transcript. Send anyway lets one that only looks
     // like it through.
@@ -1845,6 +2079,10 @@ export function useConversation(source: () => ConversationSource) {
         at:       new Date().toISOString(),
         queued:   true,
         sentAt:   Date.now(),
+        // Where the transcript held here ended at the send: everything claude records for this message comes
+        // after it, so the check of whether it arrived reads from here and needs no clock (sentVerdict).
+        sentFile:   file.value,
+        sentOffset: file.value ? offset.value : null,
       };
 
       draft.value = '';
@@ -1973,10 +2211,47 @@ export function useConversation(source: () => ConversationSource) {
     }
   }
 
-  /** Send a message the pane never recorded, again. */
+  /**
+   * Send a message the pane never recorded, again - once the conversation, asked again now, still has no record of
+   * it. Otherwise nothing is typed, and the chat says why: claude already has it, it is waiting in claude's queue,
+   * or the conversation could not be read to tell (resendPlan). Pressing this is what put a message in twice.
+   */
+  function sayNotice(text: string): void {
+    notice.value = text;
+    if (noticeTimer) {
+      clearTimeout(noticeTimer);
+    }
+    noticeTimer = text ? setTimeout(() => {
+      notice.value = '';
+    }, NOTICE_MS) : null;
+  }
+
   async function resend(p: any): Promise<void> {
-    pending.value = pending.value.filter((x) => x.key !== p.key);
-    draft.value = p.text;
+    const copy = pending.value.find((x: any) => x.key === p.key) || p;
+
+    if (checkingNow === copy.key || sending.value) {
+      return;
+    }
+    checkingNow = copy.key;
+    pasting.value = 'Checking whether it arrived…';
+    let verdict: string;
+
+    try {
+      verdict = await askSent(copy);
+    } finally {
+      checkingNow = '';
+      pasting.value = '';
+    }
+    const plan = resendPlan(verdict as any, cli.value === 'agy' ? 'Antigravity' : 'Claude');
+
+    if (!plan.send) {
+      settleCopy(copy.key, verdict);
+      sayNotice(plan.note);
+
+      return;
+    }
+    pending.value = pending.value.filter((x) => x.key !== copy.key);
+    draft.value = copy.text;
     await send();
   }
 
@@ -2382,6 +2657,12 @@ export function useConversation(source: () => ConversationSource) {
         return;
       }
       await keys('Right');
+      // 2.1.339's one multi-select question takes Right as a move to its Submit row, and Enter there
+      // submits; with several questions, Right is already the next one.
+      await wait(400);
+      if (onLastRow(await screenNow())) {
+        await keys('Enter');
+      }
     } catch (e: any) {
       error.value = e.message || String(e);
     } finally {
@@ -2419,6 +2700,18 @@ export function useConversation(source: () => ConversationSource) {
     const dialog = pane.value.dialog;
     const question = state.value.question;
 
+    // 2.1.339 has no "Chat about this": Escape declines the question and stops the turn, and the
+    // message follows as the next prompt, which is the same conversation by another door.
+    if (dialog && dialog.reply === 'clarify' && dialog.cli !== 'agy' && !chatRowOnScreen(paneText.value) && !/review your answers/i.test(paneText.value)) {
+      if (!await questionOnScreen()) {
+        throw new Error('the question is not on the terminal\'s screen yet; send again in a moment');
+      }
+      await keys('Escape');
+      if (await waitUntil(() => !pane.value.dialog && state.value.phase !== 'question')) {
+        return 'clarify';
+      }
+      throw new Error('the question did not close; answer it above, or in the terminal');
+    }
     // Before the transcript has the question: the dialog's own "Chat about this" row, by its key.
     if (dialog?.fromPane && dialog.reply === 'clarify') {
       if (dialog.kind === 'review') {
@@ -2560,6 +2853,123 @@ export function useConversation(source: () => ConversationSource) {
     }
     setTimeout(() => poll(), 400);
   }
+
+  /* ── Restarting onto an installed update (chat-restart.mjs) ──────────────────────────────── */
+
+  /** The update the CLI last said it has, kept while a dialog covers the line (latchUpdate). */
+  const updateSeen = ref<'' | 'installed' | 'failed'>('');
+  /** A restart asked for here: queued for the end of the work, running, or failed, with when. */
+  const restart = ref<{ step: '' | 'queued' | 'restarting' | 'failed'; at: number; readyAt: number; error: string }>({ ...RESTART_NONE });
+  /** Since when nothing a queued restart waits on has been true, or 0 while something is. */
+  let restartQuietSince = 0;
+  let restartRecheck: ReturnType<typeof setTimeout> | null = null;
+
+  /** Rest and start are dev-api's, so only a claude pane in the agent pod restarts from here. */
+  const canRestart = computed(() => inAgentPod.value && cli.value === 'claude');
+  /** What restarting now would drop (restartDrops): unrecorded messages, running background work, a typed box. */
+  const restartWouldDrop = computed<string[]>(() => restartDrops({
+    queued:  (state.value.queue || []).length,
+    pending: pending.value.filter((p: any) => p && !p.failed).length,
+    tasks:   subagents.value.filter((r: any) => r && isLive(r)).length,
+    draft:   composerDraft(paneText.value),
+  }));
+  /** The line ChatPane draws: null for none (claude's line only; agy has no such line). */
+  const updateNotice = computed(() => (cli.value === 'claude' ? updateLine({
+    update: updateSeen.value, step: restart.value.step, error: restart.value.error, phase: state.value.phase, canRestart: canRestart.value,
+  }) : null));
+
+  /**
+   * Restart the CLI and come back to this conversation: rest it, start it, and wait for it to take a message. The
+   * pane's loop resumes the conversation it recorded, with the `claude` installed now. Never in the middle of a turn: a
+   * press that lands in one is a restart for when it is done. Asking first about what it would drop is the caller's.
+   */
+  async function restartNow(): Promise<void> {
+    if (!canRestart.value || restart.value.step === 'restarting') {
+      return;
+    }
+    if (inTurn(state.value.phase)) {
+      restart.value = { ...RESTART_NONE, step: 'queued' };
+
+      return;
+    }
+    const id = paneId.value;
+
+    restart.value = {
+      ...RESTART_NONE, step: 'restarting', at: Date.now(),
+    };
+    try {
+      await restConversation(id);
+      await startConversationPane(id);
+      await conversationReady(id);
+      if (paneId.value === id && restart.value.step === 'restarting') {
+        restart.value = { ...restart.value, readyAt: Date.now() };
+      }
+    } catch (e: any) {
+      if (paneId.value === id) {
+        restart.value = {
+          ...RESTART_NONE, step: 'failed', at: Date.now(), error: restartFailure(e?.message || String(e)),
+        };
+      }
+    }
+    setTimeout(() => poll(), 400);
+  }
+
+  /** Restart once the turn, its background work and anything queued are done (restartMayRun). */
+  function restartWhenDone(): void {
+    if (canRestart.value && restart.value.step !== 'restarting') {
+      restartQuietSince = 0;
+      restart.value = { ...RESTART_NONE, step: 'queued' };
+      restartTick();
+    }
+  }
+
+  function cancelRestart(): void {
+    if (restart.value.step === 'queued') {
+      restart.value = { ...RESTART_NONE };
+    }
+  }
+
+  /** On every read and tick: the update seen, the restart's step, and a queued restart run once the work is done (restartLook). */
+  function restartTick(): void {
+    if (restartRecheck) {
+      clearTimeout(restartRecheck);
+      restartRecheck = null;
+    }
+    const look = restartLook({ updateSeen: updateSeen.value, restart: restart.value, quietSince: restartQuietSince }, {
+      update:   state.value.update || '',
+      composer: paneHasComposer(paneText.value),
+      phase:    state.value.phase,
+      dialog:   !!pane.value.dialog,
+      drops:    restartWouldDrop.value,
+      readAt:   Date.parse(polledAt.value) || 0,
+      now:      Date.now(),
+    });
+
+    updateSeen.value = look.updateSeen as typeof updateSeen.value;
+    if (look.restart !== restart.value) {
+      restart.value = look.restart as typeof restart.value;
+    }
+    restartQuietSince = look.quietSince;
+    if (look.run) {
+      restartNow();
+    } else if (look.recheckIn) {
+      // Quiet, but not yet for long enough: look again then, whether or not a read lands meanwhile.
+      restartRecheck = setTimeout(restartTick, look.recheckIn);
+    }
+  }
+
+  watch([state, polledAt], restartTick);
+  // Another conversation: its own line and nothing asked for this one.
+  watch(paneId, () => {
+    updateSeen.value = '';
+    restart.value = { ...RESTART_NONE };
+    restartQuietSince = 0;
+  });
+  onBeforeUnmount(() => {
+    if (restartRecheck) {
+      clearTimeout(restartRecheck);
+    }
+  });
 
   /**
    * Read back what the terminal printed for a command that prints only there, and show it.
@@ -2966,24 +3376,51 @@ export function useConversation(source: () => ConversationSource) {
   async function thumbFor(path: string): Promise<string> {
     const cached = thumbs.value[path];
 
-    if (cached) {
+    if (cached && cached !== 'missing') {
       return cached;
     }
     let data = 'missing';
+    let confirmed = false;
+
+    if (inAgentPod.value) {
+      try {
+        const got = await devFetch(`${ DEV_API }/system/fs/file?path=${ encodeURIComponent(path) }`, { timeoutMs: 10_000 });
+
+        if (got?.kind === 'file' && got?.base64) {
+          const ext = (path.split('.').pop() || '').toLowerCase();
+
+          data = `data:${ MIME[ext] || 'image/png' };base64,${ got.base64 }`;
+          thumbs.value = { ...thumbs.value, [path]: data };
+
+          return data;
+        }
+        if (got?.kind === 'none' || got?.kind === 'dir') {
+          thumbs.value = { ...thumbs.value, [path]: 'missing' };
+
+          return 'missing';
+        }
+      } catch { /* fall through to pod exec fallback */ }
+    }
 
     try {
       const target = await mediaTarget();
-      const stat = target ? await statPodPath(target, path) : { kind: 'none', size: 0 };
 
-      if (stat.kind === 'file' && (stat as any).size > 0 && (stat as any).size <= THUMB_MAX) {
-        const ext = (path.split('.').pop() || '').toLowerCase();
+      if (target) {
+        const stat = await statPodPath(target, path);
 
-        data = `data:${ MIME[ext] || 'image/png' };base64,${ await readPodFileBase64(target as PodTarget, path) }`;
-      } else if (stat.kind === 'file') {
-        data = 'large';
+        confirmed = true;
+        if (stat.kind === 'file' && (stat as any).size > 0 && (stat as any).size <= THUMB_MAX) {
+          const ext = (path.split('.').pop() || '').toLowerCase();
+
+          data = `data:${ MIME[ext] || 'image/png' };base64,${ await readPodFileBase64(target as PodTarget, path) }`;
+        } else if (stat.kind === 'file') {
+          data = 'large';
+        }
       }
-    } catch { /* missing it is */ }
-    thumbs.value = { ...thumbs.value, [path]: data };
+    } catch { /* transient pod lookup / exec error: do not poison cache */ }
+    if (data !== 'missing' || confirmed) {
+      thumbs.value = { ...thumbs.value, [path]: data };
+    }
 
     return data;
   }
@@ -3012,18 +3449,24 @@ export function useConversation(source: () => ConversationSource) {
    * wait happens once, at the point it actually matters, and only if the upload has not finished
    * by then. It usually has, because typing the rest of the message takes longer.
    */
-  function attachImage(blob: File | null): Promise<void> {
+  function attachImage(
+    blob: File | Blob | null,
+    opts?: { filename?: string; raw?: boolean; insertInDraft?: boolean; onUploaded?: (path: string) => void },
+  ): Promise<void> {
     if (!blob) {
       return Promise.resolve();
     }
 
+    const insertInDraft = opts?.insertInDraft !== false;
+    const rawMode = Boolean(opts?.raw);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const original = (blob.type.split('/')[1] || 'png').replace(/[^a-z0-9]/g, '');
     // Naming the file before the bytes have been read means predicting what fitImage will do with
     // them, so the decision moves here and fitImage is told rather than asked. Only the rare
     // failure below can make this wrong, and it repairs itself.
-    const converting = blob.size >= 150_000 && typeof createImageBitmap === 'function';
-    let path = imagePathFor(from.value.imageDir || '/workspace/.images', from.value.session, `${ stamp }.${ converting ? 'jpg' : original }`);
+    const converting = !rawMode && blob.size >= 150_000 && typeof createImageBitmap === 'function';
+    const fileName = opts?.filename || `${ stamp }.${ converting ? 'jpg' : original }`;
+    let path = imagePathFor(from.value.imageDir || '/workspace/.images', from.value.session, fileName);
     /*
      * In the box before a byte has moved, as one character that the box draws as the picture and
      * send() writes out as its path (draft-images.mjs), so it reads as what it is and one Backspace
@@ -3032,39 +3475,53 @@ export function useConversation(source: () => ConversationSource) {
     const mark = freeImageChar(draft.value, draftImages.value);
     // The path moving after it was put in: the character's entry, or the text when there was none.
     const rename = (to: string) => {
-      if (mark) {
-        draftImages.value = { ...draftImages.value, [mark]: { url: draftImages.value[mark]?.url || '', path: to } };
-      } else {
-        draft.value = draft.value.split(path).join(to);
+      if (insertInDraft) {
+        if (mark) {
+          draftImages.value = { ...draftImages.value, [mark]: { url: draftImages.value[mark]?.url || '', path: to } };
+        } else {
+          draft.value = draft.value.split(path).join(to);
+        }
       }
       path = to;
     };
 
-    if (mark) {
-      draftImages.value = { ...draftImages.value, [mark]: { path, url: typeof URL !== 'undefined' && URL.createObjectURL ? URL.createObjectURL(blob) : '' } };
+    if (insertInDraft) {
+      if (mark) {
+        draftImages.value = { ...draftImages.value, [mark]: { path, url: typeof URL !== 'undefined' && URL.createObjectURL ? URL.createObjectURL(blob) : '' } };
+      }
+      draft.value = `${ draft.value }${ draft.value && !draft.value.endsWith(' ') ? ' ' : '' }${ mark || path } `;
     }
-    draft.value = `${ draft.value }${ draft.value && !draft.value.endsWith(' ') ? ' ' : '' }${ mark || path } `;
 
     const upload: Promise<void> = (async() => {
       try {
-        const { bytes, extension } = await fitImage(blob, converting);
+        let bytes: Uint8Array;
 
-        // The conversion was meant to happen and could not - a decoder that threw, or a JPEG
-        // that came out bigger than the PNG. The name is already in somebody's message, so the
-        // name is what moves: the file is written under its true extension and the text is
-        // corrected in place.
-        if (extension !== path.split('.').pop()) {
-          rename(path.replace(/\.[^.]+$/, `.${ extension }`));
+        if (rawMode) {
+          bytes = new Uint8Array(await blob.arrayBuffer());
+        } else {
+          const { bytes: fittedBytes, extension } = await fitImage(blob, converting);
+
+          bytes = fittedBytes;
+          // The conversion was meant to happen and could not - a decoder that threw, or a JPEG
+          // that came out bigger than the PNG. The name is already in somebody's message, so the
+          // name is what moves: the file is written under its true extension and the text is
+          // corrected in place.
+          if (extension !== path.split('.').pop()) {
+            rename(path.replace(/\.[^.]+$/, `.${ extension }`));
+          }
         }
         if (inAgentPod.value) {
-          pasting.value = 'Attaching the image';
-          const written = await writeConversationImage(paneId.value, path.split('/').pop() || '', bytes);
+          pasting.value = rawMode ? 'Attaching the file' : 'Attaching the image';
+          const written = rawMode
+            ? await writeConversationAttachment(paneId.value, path.split('/').pop() || '', bytes)
+            : await writeConversationImage(paneId.value, path.split('/').pop() || '', bytes);
 
           // Where agents-api put it is the conversation's own image directory, which is where the
           // path in the box already says unless this pane was told of another: the box follows.
           if (written !== path) {
             rename(written);
           }
+          opts?.onUploaded?.(path);
 
           return;
         }
@@ -3077,18 +3534,22 @@ export function useConversation(source: () => ConversationSource) {
 
         await run(`mkdir -p "$(dirname '${ path }')" && : > '${ path }.b64'`);
         for (let i = 0; i < encoded.length; i += CHUNK) {
-          pasting.value = `Attaching the image (${ Math.round((i / encoded.length) * 100) }%)`;
+          pasting.value = `Attaching the ${ rawMode ? 'file' : 'image' } (${ Math.round((i / encoded.length) * 100) }%)`;
           await run(`printf %s '${ encoded.slice(i, i + CHUNK) }' >> '${ path }.b64'`);
         }
         const out = await run(`base64 -d '${ path }.b64' > '${ path }' && rm -f '${ path }.b64' && wc -c < '${ path }'`);
 
         if (!parseInt(out.trim(), 10)) {
-          throw new Error(`the image did not land in ${ from.value.label || 'the agent' }`);
+          throw new Error(`the ${ rawMode ? 'file' : 'image' } did not land in ${ from.value.label || 'the agent' }`);
         }
+        opts?.onUploaded?.(path);
       } catch (e: any) {
         // Said, and not silently: the path is already in the message, so a failure here is a
         // message about to be sent that names a file which is not there.
         error.value = `${ path } could not be attached: ${ e.message || e }`;
+        if (!insertInDraft) {
+          throw e;
+        }
       } finally {
         uploads.value = uploads.value.filter((u) => u !== upload);
         if (!uploads.value.length) {
@@ -3100,6 +3561,84 @@ export function useConversation(source: () => ConversationSource) {
     uploads.value = [...uploads.value, upload];
 
     return upload;
+  }
+
+  /** Upload a hook attachment (image or text/JSON/SVG up to 5 MiB) without inserting it into the draft. */
+  async function uploadAttachment(
+    blob: Blob,
+    safeName: string,
+    meta?: { isImage?: boolean },
+  ): Promise<{ path: string; url: string }> {
+    let uploadedPath = '';
+
+    await attachImage(blob, {
+      filename:      safeName,
+      raw:           meta ? !meta.isImage : false,
+      insertInDraft: false,
+      onUploaded:    (p: string) => {
+        uploadedPath = p;
+      },
+    });
+    const url = typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+      ? URL.createObjectURL(blob)
+      : '';
+
+    return { path: uploadedPath, url };
+  }
+
+  /** Read a workspace/pod file path as a displayable data URL for conversation hooks. */
+  async function readHookFileUrl(filePath: string): Promise<string> {
+    if (filePath.startsWith('data:') || filePath.startsWith('blob:')) {
+      return filePath;
+    }
+    const thumb = await thumbFor(filePath);
+
+    if (thumb && thumb.startsWith('data:')) {
+      return thumb;
+    }
+    if (thumb === 'large') {
+      try {
+        const target = await mediaTarget();
+        const stat = target ? await statPodPath(target, filePath) : { kind: 'none', size: 0 };
+
+        if (stat.kind === 'file' && (stat as any).size > 0 && (stat as any).size <= 5_000_000) {
+          const ext = (filePath.split('.').pop() || '').toLowerCase();
+
+          return `data:${ MIME[ext] || 'image/png' };base64,${ await readPodFileBase64(target as PodTarget, filePath) }`;
+        }
+      } catch {
+        return '';
+      }
+    }
+
+    return '';
+  }
+
+  /** Construct the frozen `HookConversationContext` handle for chat hooks in this conversation. */
+  function hookContext(openModal?: (opts: HookConversationModalOptions) => Promise<unknown>): HookConversationContext {
+    return createHookConversationContext({
+      getId:        () => paneId.value,
+      getWorkspace: () => conversationProject(paneId.value) || '',
+      getCli:       () => cli.value,
+      isBusy:       () => working.value,
+      visitGate:    pageVisit(),
+      uploadAttachment,
+      readFileUrl:  readHookFileUrl,
+      openModal,
+      sendMessage:  async(text: string, opts?: { draftOnly?: boolean }) => {
+        if (opts?.draftOnly) {
+          draft.value = draft.value ? `${ draft.value.trimEnd() }\n${ text }` : text;
+
+          return true;
+        }
+        const prev = draft.value;
+
+        draft.value = prev ? `${ prev.trimEnd() }\n${ text }` : text;
+        await send();
+
+        return !secretWarning.value && !error.value;
+      },
+    }) as HookConversationContext;
   }
 
   /* ── What it has cost ─────────────────────────────────────────────────────────────────────── */
@@ -3580,7 +4119,6 @@ export function useConversation(source: () => ConversationSource) {
     restoring = looking;
     readCommands();
     readOptions();
-    readThinking();
   }
 
   /** Keep what is held a moment from now, at most once every KEPT_SAVE_MS while the transcript grows. */
@@ -3711,6 +4249,8 @@ export function useConversation(source: () => ConversationSource) {
       offset: 0, lines: [], remainder: '', messages: [],
     };
     pending.value = readPending(now);
+    checkAgain.clear();
+    checkingNow = '';
     options.value = noOptions();
     seekingModelIn = '';
     // Or the last conversation's model is what this one says until the first poll lands.
@@ -3780,6 +4320,7 @@ export function useConversation(source: () => ConversationSource) {
     if (timer) {
       clearInterval(timer);
     }
+    sayNotice('');
     flushDraft();
     if (typeof window !== 'undefined') {
       window.removeEventListener('pagehide', flushDraft);
@@ -3816,6 +4357,7 @@ export function useConversation(source: () => ConversationSource) {
     paneText,
     paneTail,
     signedOut,
+    cliKnown,
     attached,
     alive,
     polledAt,
@@ -3823,6 +4365,7 @@ export function useConversation(source: () => ConversationSource) {
     clock,
     error,
     stale,
+    notice,
     fromCache,
     turns,
     view,
@@ -3891,6 +4434,12 @@ export function useConversation(source: () => ConversationSource) {
     login,
     escapePane,
     cancelResume,
+    updateNotice,
+    restart,
+    restartWouldDrop,
+    restartNow,
+    restartWhenDone,
+    cancelRestart,
     applyOption,
     openManager,
     readOptions,
@@ -3904,6 +4453,8 @@ export function useConversation(source: () => ConversationSource) {
     thumbFor,
     pathExists,
     attachImage,
+    uploadAttachment,
+    hookContext,
     when,
     firstLine,
   };

@@ -16,7 +16,57 @@ import { runVersionAction, updatesView, updates } from '../release-updates';
 import {
   inboxState, dismissInboxItem, restoreInboxItem, runInboxAction,
 } from '../inbox';
-import { inboxRelative, INBOX_GROUP_LABEL } from '../inbox-items.mjs';
+import { inboxRelative, INBOX_GROUPS, INBOX_GROUP_LABEL } from '../inbox-items.mjs';
+import { listMembers, OUR_VERSION } from '../api';
+import { DEV_PRODUCT, BLANK_CLUSTER, HOOKS_ROUTE, TOOLS_ROUTE } from '../config/constants';
+import { hooksState, openHooksWorkspaceFor } from '../hooks/loader';
+import { hookUpgradeInboxItems, hookAdminInboxItems } from '../hooks/ui-state.mjs';
+import { subscribeNow } from '../now';
+
+const HOOK_UPGRADE_DISMISSED_KEY = 'dev.hooks.upgradeDismissed';
+const HOOK_ADMIN_DISMISSED_KEY = 'dev.hooks.adminNoticeDismissed';
+
+function readDismissedList(storageKey) {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage?.getItem(storageKey) : '';
+    const parsed = raw ? JSON.parse(raw) : [];
+
+    return Array.isArray(parsed) ? parsed.filter((s) => typeof s === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeDismissedList(storageKey, list) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(storageKey, JSON.stringify([...new Set(list)]));
+    }
+  } catch {
+    // Ignore storage quota / privacy-mode errors.
+  }
+}
+
+function readDismissedHookUpgrades() {
+  return readDismissedList(HOOK_UPGRADE_DISMISSED_KEY);
+}
+
+function writeDismissedHookUpgrades(list) {
+  writeDismissedList(HOOK_UPGRADE_DISMISSED_KEY, list);
+}
+
+function stockBellText(member, stock) {
+  const name = member.displayName || member.login || member.userId || 'Someone';
+
+  if (stock?.kind === 'stock-owner') {
+    return `${ name } has Rancher's Owner role on your workspaces: no Workbench access, but full control of their pods.`;
+  }
+  if (stock?.kind === 'stock-readonly') {
+    return `${ name } has Rancher's Read-only role on your workspaces: no Workbench access, but read access to their pods.`;
+  }
+
+  return `${ name } has Rancher's Member role on your workspaces: no Workbench access, but a shell in their pods.`;
+}
 
 /** Severity, as the 16px leading icon and the words a screen reader hears before the sentence. */
 const SEVERITY = {
@@ -52,6 +102,10 @@ export default {
   data() {
     return {
       inbox: inboxState, showDismissed: false, busy: '', done: {}, errors: {}, now: Date.now(), timer: null, expanded: {}, severity: SEVERITY, updates,
+      stockMemberItems:      [],
+      hooksState,
+      dismissedHookUpgrades: readDismissedHookUpgrades(),
+      dismissedHookAdmin:    readDismissedList(HOOK_ADMIN_DISMISSED_KEY),
     };
   },
 
@@ -60,12 +114,41 @@ export default {
       return this.inbox.view;
     },
 
+    hookUpgradeItems() {
+      void this.hooksState.versionBump;
+
+      return hookUpgradeInboxItems(this.hooksState, OUR_VERSION, new Set(this.dismissedHookUpgrades));
+    },
+
+    hookAdminItems() {
+      void this.hooksState.versionBump;
+
+      return hookAdminInboxItems(this.hooksState.adminNotices, new Set(this.dismissedHookAdmin));
+    },
+
+    shownItems() {
+      const base = this.view.shown || [];
+      const ids = new Set(base.map((i) => i.id));
+      const extra = [
+        ...this.stockMemberItems.filter((i) => !ids.has(i.id)),
+        ...this.hookUpgradeItems.filter((i) => !ids.has(i.id)),
+        ...this.hookAdminItems.filter((i) => !ids.has(i.id)),
+      ];
+
+      if (!extra.length) {
+        return base;
+      }
+
+      return [...base, ...extra].sort((a, b) => INBOX_GROUPS.indexOf(a.group) - INBOX_GROUPS.indexOf(b.group));
+    },
+
   },
 
   mounted() {
-    this.timer = setInterval(() => {
-      this.now = Date.now();
-    }, 30_000);
+    this.loadStockMemberItems();
+    this.stopClock = subscribeNow(30_000, (t) => {
+      this.now = t;
+    });
     this.$nextTick(() => {
       this.focusHeading(10);
       if (this.inbox.focusId) {
@@ -75,7 +158,7 @@ export default {
   },
 
   beforeUnmount() {
-    clearInterval(this.timer);
+    this.stopClock?.();
   },
 
   methods: {
@@ -105,7 +188,65 @@ export default {
       return at > this.now ? `Ends ${ inboxRelative(item.at, this.now) }` : `Since ${ inboxRelative(item.at, this.now) }`;
     },
 
+    async loadStockMemberItems() {
+      try {
+        const res = await listMembers();
+        const items = [];
+
+        for (const m of res?.members || []) {
+          for (const s of m.stockRoles || []) {
+            items.push({
+              id:          `member-stock-${ m.userId }-${ s.bindingName || s.kind }`,
+              group:       'needs',
+              title:       stockBellText(m, s),
+              dismissible: false,
+              action:      { id: 'open-members', label: 'Open Members' },
+            });
+          }
+        }
+        this.stockMemberItems = items;
+      } catch {
+        this.stockMemberItems = [];
+      }
+    },
+
     async act(item) {
+      if (item.action?.id === 'open-members') {
+        this.$emit('close');
+        this.$router?.push?.({ path: '/dashboard/dev/c/_/workspaces', query: { open: 'members' } }).catch?.(() => {});
+
+        return;
+      }
+      if (item.action?.id === 'open-shared') {
+        this.$emit('close');
+        this.$router?.push?.({ path: '/dashboard/dev/c/_/workspaces', query: { tab: 'shared' } }).catch?.(() => {});
+
+        return;
+      }
+      if (item.action?.id === 'open-hook' || item.action?.id === 'open-hooks') {
+        this.$emit('close');
+        this.$router?.push?.({
+          name:   HOOKS_ROUTE,
+          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
+        }).catch?.(() => {});
+
+        return;
+      }
+      if (item.action?.id === 'open-tools') {
+        this.$emit('close');
+        this.$router?.push?.({
+          name:   TOOLS_ROUTE,
+          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
+        }).catch?.(() => {});
+
+        return;
+      }
+      if (item.action?.id === 'read-transcripts') {
+        this.$emit('close');
+        window.dispatchEvent(new CustomEvent('dev:open-conversations'));
+
+        return;
+      }
       if (item.action?.id === 'notes') {
         this.expanded = { ...this.expanded, [item.id]: !this.expanded[item.id] };
 
@@ -130,6 +271,13 @@ export default {
     },
 
     dismiss(item) {
+      if (item?.hookAdminNotice && item.noticeId) {
+        this.dismissedHookAdmin = [...new Set([...this.dismissedHookAdmin, item.noticeId])];
+        writeDismissedList(HOOK_ADMIN_DISMISSED_KEY, this.dismissedHookAdmin);
+        this.hooksState.versionBump++;
+
+        return;
+      }
       dismissInboxItem(item);
     },
 
@@ -177,6 +325,31 @@ export default {
       }
     },
 
+    async pickHookUpgrade(item, id) {
+      if (id === 'dismiss') {
+        const keys = item.grouped && Array.isArray(item.dismissKeys)
+          ? [item.dismissKey, ...item.dismissKeys]
+          : [item.dismissKey];
+
+        this.dismissedHookUpgrades = [...new Set([...this.dismissedHookUpgrades, ...keys.filter(Boolean)])];
+        writeDismissedHookUpgrades(this.dismissedHookUpgrades);
+
+        return;
+      }
+      this.$emit('close');
+      if (id === 'fix-agent') {
+        await openHooksWorkspaceFor(item.hookId || '').catch(() => undefined);
+
+        return;
+      }
+      if (id === 'open-hook' || id === 'open-hooks') {
+        this.$router?.push?.({
+          name:   HOOKS_ROUTE,
+          params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER },
+        }).catch?.(() => {});
+      }
+    },
+
     restore(item) {
       restoreInboxItem(item);
     },
@@ -190,12 +363,14 @@ export default {
     data-testid="dev-inbox-panel"
   >
     <!-- A phone's sheet: its title and its one close. -->
-    <Row
+    <Box
       v-if="sheet"
-      gap="2"
-      align="center"
+      gutter="wide"
     >
-      <Box gutter="wide">
+      <Row
+        gap="2"
+        align="center"
+      >
         <UiHeading
           ref="heading"
           :level="3"
@@ -204,16 +379,16 @@ export default {
         >
           Notifications
         </UiHeading>
-      </Box>
-      <Spacer />
-      <UiIconButton
-        icon="icon-close"
-        size="bar"
-        aria-label="Close notifications"
-        data-testid="dev-inbox-close"
-        @click="$emit('close')"
-      />
-    </Row>
+        <Spacer />
+        <UiIconButton
+          icon="icon-close"
+          size="bar"
+          aria-label="Close notifications"
+          data-testid="dev-inbox-close"
+          @click="$emit('close')"
+        />
+      </Row>
+    </Box>
     <!-- A desktop popover has no visible header or close: Escape, a press outside and the bell close it. The heading
          stays, unseen, as where focus goes on open. -->
     <UiText
@@ -232,7 +407,7 @@ export default {
     </UiText>
 
     <UiNoticeRow
-      v-if="!view.shown.length"
+      v-if="!shownItems.length"
       as="div"
       icon="icon-checkmark"
       tone="done"
@@ -245,7 +420,7 @@ export default {
       label="Notifications"
     >
       <template
-        v-for="item in view.shown"
+        v-for="item in shownItems"
         :key="item.id"
       >
         <UiNoticeRow
@@ -289,6 +464,26 @@ export default {
           >
             {{ errors[item.id] }}
           </UiText>
+        </UiNoticeRow>
+        <UiNoticeRow
+          v-else-if="item.hookUpgrade"
+          :icon="severity[item.group].icon"
+          :tone="severity[item.group].tone"
+          :label="severity[item.group].label"
+          :message="item.title"
+          wrap
+          :data-inbox-item="item.id"
+          :data-testid="`dev-inbox-item-${ item.id }`"
+        >
+          <SetupAction
+            v-if="item.action"
+            :face="item.action"
+            :menu="item.menu || []"
+            variant="primary"
+            about="Broken hook"
+            :testid="`dev-inbox-action-${ item.id }`"
+            @pick="(id) => pickHookUpgrade(item, id)"
+          />
         </UiNoticeRow>
         <UiNoticeRow
           v-else

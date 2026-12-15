@@ -14,17 +14,23 @@
  *          &focus=first:draft | first:finding | first:needs-you | post   the first drafted reply, the first
  *                                 finding, the first thread waiting on the person, the face's Post
  *          &focus=check:<name>      that check's failure on the Checks tab
+ *          &tab=<tab>               a tab, when there is no `focus` (`findings` and `replies`, the tabs the
+ *                                 Conversation tab's walk took in on 2026-12-05, land on its first to go)
+ *   ?tab=findings | replies | conversation | overview | commits | checks | files   the same, `open=pr` implied
  *   ?open=review                  The change
  *   ?open=browser | share         the browser, a share
  *   ?open=reviewers               the pull request view on its reviewers strip (the Add reviewers dialog it
  *                                 was is gone: pr-modal design §4.4)
- *   ?open=section:<id>            one of the column's sections, once the column has it (`findings`,
- *                                 `your-threads`, `since-review`, ...: workspace-rail.ts's ids), its sheet open;
- *                                 `focus` is where in it (sectionFocus): `first-to-go`, `finding:<id>`,
- *                                 `discussion:<key>` (a finding's or a thread's discussion, open and switched
- *                                 to), `post` (the sheet's Post), `first-unsent`, `first-unresolved`, `first-new`
- *                                 (the first thread with a reply since the person's review). A section
- *                                 this stage does not have opens the pull request view instead (sectionFallback)
+ *   ?open=section:<id>            one of the column's sections, once the column has it (`since-review`,
+ *                                 `artifacts`, ...: workspace-rail.ts's ids), its sheet open. A section this
+ *                                 stage does not have opens the pull request view instead (sectionFallback).
+ *                                 The findings and the threads (`findings`, `findings-so-far`, `your-threads`,
+ *                                 `since-push`, `earlier-rounds`, `reviewers`) have no sheet since 2026-12-06:
+ *                                 the pull request view's Conversation tab holds them, and a link to one lands
+ *                                 there (conversationFocus), `focus` (sectionFocus) saying where: `first-to-go`,
+ *                                 `finding:<id>`, `discussion:<key>` (a finding's or a thread's discussion, open
+ *                                 and switched to), `post` (the face's Post), `first-unsent`, `first-unresolved`,
+ *                                 `first-new` (the first thread with a reply since the person's review)
  *   ?open=conversation            the conversation window; `focus` is a conversation's id, `asking` for
  *                                 the one waiting on an answer, or `stopped` for the last one that stopped.
  *                                 A discussion's conversation goes to its finding or thread instead.
@@ -39,13 +45,20 @@ export const LINK_MODALS = ['pr', 'review', 'browser', 'share'];
 /** How long a link waits for what it names (a section, a conversation) to arrive before it settles. */
 export const LINK_WAIT_MS = 15000;
 
+/** The pull request view's tabs a `tab` query can name, the two it no longer has included (pr-view.mjs tabName). */
+const PR_VIEW_TABS = ['findings', 'replies', 'overview', 'conversation', 'commits', 'checks', 'files'];
+
 /** What an address asks to open, or null for nothing (every address from before these links). */
 export function linkOf(query) {
   const open = String(query?.open || '');
-  const focus = String(query?.focus || '').slice(0, 200);
+  const tab = PR_VIEW_TABS.includes(String(query?.tab || '')) ? String(query.tab) : '';
+  const focus = String(query?.focus || '').slice(0, 200) || (tab && (!open || open === 'pr') ? `tab:${ tab }` : '');
 
   if (LINK_MODALS.includes(open)) {
     return { modal: open, prFocus: open === 'pr' ? focus : '' };
+  }
+  if (!open && tab) {
+    return { modal: 'pr', prFocus: focus };
   }
   if (open === 'reviewers') {
     return { modal: 'pr', prFocus: 'reviewers' };
@@ -53,7 +66,10 @@ export function linkOf(query) {
   const section = /^section:([a-z0-9-]{1,60})$/.exec(open);
 
   if (section) {
-    return { section: section[1], focus: sectionFocus(focus) ? focus : '' };
+    // The findings and the threads are the Conversation tab's, whatever the stage: a link sent before their sheet went lands there too.
+    const prFocus = conversationFocus(section[1], focus);
+
+    return prFocus ? { modal: 'pr', prFocus } : { section: section[1], focus: sectionFocus(focus) ? focus : '' };
   }
   if (open === 'conversation') {
     return { conversation: focus || 'newest' };
@@ -83,15 +99,45 @@ const THREAD_SECTIONS = ['since-push', 'earlier-rounds', 'your-threads', 'review
 /** The column's sections whose items are the pull request view's findings. */
 const FINDING_SECTIONS = ['findings', 'findings-so-far'];
 
+/** The column's sections the pull request view's Conversation tab holds: its findings, and the threads and drafted replies. */
+export const CONVERSATION_SECTIONS = [...FINDING_SECTIONS, ...THREAD_SECTIONS];
+
 /** What a section link that falls back to the pull request view says, politely. */
 export const SECTION_FALLBACK_SAID = 'That section isn\'t at this stage; showing it in the pull request.';
 
 /**
+ * Where in the pull request view's Conversation tab a link to one of its sections lands (the person, 2026-12-06: "We
+ * shouldn't need the findings modal any longer"), as WorkspacePr's `focus`: a finding (`l:<id>`), the face's Post, a
+ * discussion open and switched to, the first finding still to go for anything else about the findings; the first
+ * drafted reply, else the first thread waiting on the person, for the threads. Every one of these lands inside the
+ * Conversation tab, never on Overview. '' for a section the tab does not hold.
+ */
+export function conversationFocus(section, focus) {
+  const id = String(section || '');
+  const want = sectionFocus(focus);
+
+  if (!CONVERSATION_SECTIONS.includes(id)) {
+    return '';
+  }
+  if (want?.kind === 'discussion') {
+    return `discussion:${ want.id }`;
+  }
+  if (FINDING_SECTIONS.includes(id)) {
+    if (want?.kind === 'finding') {
+      return `l:${ want.id }`;
+    }
+
+    return want?.kind === 'post' ? 'post' : 'first:finding';
+  }
+
+  return want?.kind === 'first-unsent' ? 'first:draft' : 'first:needs-you';
+}
+
+/**
  * Where in the pull request view a section link lands when its section is not in the column at this stage
- * (pr-modal design §10.1): a drafted reply, a thread waiting on the person, a finding, the face's Post, a
- * discussion or the commits since the review, as WorkspacePr's `focus`; '' for the view's own landing.
- * The sections are the ones those links name since Feedback and the findings stages draw them, and the
- * view holds the same things at every stage.
+ * (pr-modal design §10.1), as WorkspacePr's `focus`; '' for the view's own landing. What came since the review is
+ * the Commits tab's first new commit; a discussion is itself, open; the findings and threads are the Conversation
+ * tab's (conversationFocus).
  */
 export function sectionFallback(section, focus) {
   const id = String(section || '');
@@ -100,24 +146,11 @@ export function sectionFallback(section, focus) {
   if (id === 'since-review') {
     return 'commits:since-review';
   }
-  if (!want) {
-    return '';
-  }
-  if (want.kind === 'discussion') {
+  if (want?.kind === 'discussion') {
     return `discussion:${ want.id }`;
   }
-  if (THREAD_SECTIONS.includes(id)) {
-    return ({ 'first-unsent': 'first:draft', 'first-unresolved': 'first:needs-you', 'first-new': 'first:needs-you' })[want.kind] || '';
-  }
-  if (FINDING_SECTIONS.includes(id)) {
-    if (want.kind === 'finding') {
-      return `l:${ want.id }`;
-    }
 
-    return ({ 'first-to-go': 'first:finding', post: 'post' })[want.kind] || '';
-  }
-
-  return '';
+  return conversationFocus(id, focus);
 }
 
 /**

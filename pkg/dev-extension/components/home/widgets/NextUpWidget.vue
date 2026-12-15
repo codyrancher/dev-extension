@@ -12,6 +12,7 @@
 // caret's last item, "Go to the workspace page", leaves My Work. Nothing writes, starts or marks without a press
 // (home/next-up-run.ts): opening, refreshing and reading only read.
 import { defineAsyncComponent, reactive } from 'vue';
+import { meNow } from '../../../api';
 import {
   Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiQuote, UiSkeleton, UiSplitButton,
   UiText,
@@ -19,6 +20,7 @@ import {
 import ActionButton from '../../actions/ActionButton.vue';
 import NextUpFilterBar from '../NextUpFilterBar.vue';
 import QueueSyncLine from '../QueueSyncLine.vue';
+import NextUpSkeleton from '../NextUpSkeleton.vue';
 import {
   actionButton, actionOf, actionPrompt, placeActionId, SHIPPED_ACTIONS,
 } from '../../../action-registry.mjs';
@@ -49,7 +51,8 @@ import {
   provideWorkbenchSnapshot, provideWorkbenchCard, assistantLive, assistantRefs,
 } from '../../../assistant';
 import { snapshotText } from '../../../assistant-prompts.mjs';
-import { devApi } from '../../../reviews';
+import { devApi } from '../../../http';
+import { agoSpaced } from '../../../time-format.mjs';
 import { issueTracks, openPrsByIssue, isDocsRepo } from '../../../link-rules.mjs';
 import {
   attentionTone, attentionReason, agentBackgroundOf, attentionRank,
@@ -107,7 +110,8 @@ import { identityFromName } from '../../../workspace-identity.mjs';
 import { docsWorkspaceOf, docsWorkSkillFor } from '../../../docs-work.mjs';
 
 // Loaded on the first press that opens a workspace: nothing of the workspace page is fetched while nobody asks.
-const WorkspaceModal = defineAsyncComponent(() => import('../../WorkspaceModal.vue'));
+const loadWorkspaceModal = () => import('../../WorkspaceModal.vue');
+const WorkspaceModal = defineAsyncComponent(loadWorkspaceModal);
 
 /** How long an outcome row stays before the space it keeps collapses, and how long the collapse takes (resolve-in-card.md §2). */
 const OUTCOME_MS = 6000;
@@ -188,20 +192,7 @@ const REVIEWERS_SHOWN = 4;
 /** How long the list holds still while focus is in it, before an update moves it anyway. */
 const HOLD_MS = 10_000;
 
-const ago = (when) => {
-  const ms = Date.now() - (Date.parse(when || '') || Date.now());
-  const min = Math.round(ms / 60_000);
-
-  if (min < 1) {
-    return 'just now';
-  }
-  if (min < 60) {
-    return `${ min } min`;
-  }
-  const h = Math.round(min / 60);
-
-  return h < 48 ? `${ h } h` : `${ Math.round(h / 24) } d`;
-};
+const ago = (when) => agoSpaced(when, Date.now(), { suffix: '', dayThresholdHours: 48, dayUnit: 'd' });
 
 export default {
   name: 'HomeNextUpWidget',
@@ -211,7 +202,7 @@ export default {
   components: {
     Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiQuote, UiSkeleton, ActionButton, UiSplitButton,
     UiText, WorkspaceModal,
-    NextUpFilterBar, QueueSyncLine, WorkbenchViews, WorkbenchFilterField, SnoozeReasonsModal, SnoozedSection,
+    NextUpFilterBar, NextUpSkeleton, QueueSyncLine, WorkbenchViews, WorkbenchFilterField, SnoozeReasonsModal, SnoozedSection,
   },
 
   props: {
@@ -231,7 +222,7 @@ export default {
 
   data() {
     return {
-      data: nextUpData, duty, home,
+      data: nextUpData, duty, home, meNow,
       /** What was done this visit, by key: done rows leave at once. */
       cleared: {},
       /** Cards just resolved, each its outcome row a few seconds: `{ label, undo, open, gone }` by key. */
@@ -318,7 +309,7 @@ export default {
     window.addEventListener('scroll', this.onScrolled, { capture: true, passive: true });
     // The Assistant's asks take the Workbench as the person sees it while it is drawn (assistant.ts).
     this.stops = [watchNextUp(), watchDuty(), provideWorkbenchSnapshot((scope) => this.assistantSnapshot(scope)), provideWorkbenchCard((ref) => this.assistantCard(ref), { ready: () => this.drawn })];
-    if (!dependabotOf(homeRepo()).loaded) {
+    if (serviceState('github') === 'done' && !dependabotOf(homeRepo()).loaded) {
       readDependabot(homeRepo());
     }
   },
@@ -390,8 +381,10 @@ export default {
         && String(this.workspaceRows[ws]?.repo || 'rancher/dashboard').toLowerCase() === String(pr.repo || '').toLowerCase()) || '';
 
       const discussions = home.prefs?.discussions || {};
+      // The viewer's own conversations only, once their record is finished (multi-user P2.13 part 2, F9.1).
+      const viewer = this.meNow.record;
       const agents = agentItems(this.data.conversations, {
-        statuses, workspaces: home.workspaces, discussions, workspacesLoaded: home.workspacesLoaded,
+        statuses, workspaces: home.workspaces, discussions, workspacesLoaded: home.workspacesLoaded, viewer,
       });
       const workspaceCards = workspaceItems({
         statuses,
@@ -405,13 +398,14 @@ export default {
         agentStarted: (name) => this.agentStartedIn(name) === true,
         // A running fix is its issue's card: the queue's row of that issue, for its labels, milestone and board.
         issueOf:      (w) => this.issueRowFor(w),
+        viewer,
       });
 
       return [
         ...agents,
         // The rest of what needs the person in a workspace's conversations, one card per workspace (conversation-unread.md).
         ...discussionItems(this.data.conversations, {
-          discussions, seenSince: home.prefs?.seenSince || 0, statuses, workspaces: home.workspaces, covered: new Set(agents.map((i) => i.conversation)),
+          discussions, seenSince: home.prefs?.seenSince || 0, statuses, workspaces: home.workspaces, covered: new Set(agents.map((i) => i.conversation)), viewer,
         }),
         ...workspaceCards,
         ...mineItems(this.work.mine, { workspaceOf: workspaceOfPr, context }),
@@ -946,6 +940,10 @@ export default {
     },
 
     /** "GitHub as of 2 min ago". */
+    githubState() {
+      return serviceState('github');
+    },
+
     githubAge() {
       const at = home.queue.checkedAt || home.queue.standing?.checkedAt;
 
@@ -954,6 +952,27 @@ export default {
   },
 
   watch: {
+    /**
+     * Once the list is drawn, the code a card's press opens (the workspace modal and the page in it) is fetched, so a
+     * press opens the modal at once rather than after a download (the person, 2026-12-06).
+     */
+    loading: {
+      immediate: true,
+      handler(now) {
+        if (!now) {
+          loadWorkspaceModal();
+          workspaceEmbeds();
+        }
+      },
+    },
+
+    /** Read Dependabot once GitHub is connected, avoiding unnecessary fetches on a fresh install. */
+    githubState(state) {
+      if (state === 'done' && !dependabotOf(homeRepo()).loaded) {
+        readDependabot(homeRepo());
+      }
+    },
+
     /** The saved view in use, by name, for the Assistant's "This view · Fleet". */
     assistantViewName: {
       handler(name) {
@@ -2738,6 +2757,11 @@ export default {
             />
           </template>
         </NextUpFilterBar>
+        <!-- Loading: the filter bar's lines where the bar will be, so the list under them does not move when it lands. -->
+        <NextUpSkeleton
+          v-else-if="loading && !syncing"
+          part="filters"
+        />
         <!--
           While a filter is in use: how much of the work it keeps, the view it is and whether it was changed (Save,
           Revert), or Save as a view for a filter of the person's own; and what in it is not read.
@@ -2891,40 +2915,17 @@ export default {
           </UiText>
 
           <!--
-            Loading: three decision cards in the tier's own shape (nextup-cards-v3.md §2.5), a title bar, a prep bar and
-            the action's bar, so nothing moves when the list lands.
+            Loading: the layout's `rows` decision cards in the card's own shape (NextUpSkeleton), under the filter bar's
+            lines drawn above, the same picture the frame drew before this widget's code had loaded, so nothing moves
+            when the list lands.
           -->
           <!-- The first read after Connect GitHub, with its seconds so far (2026-12-01b, N7). -->
           <QueueSyncLine v-if="syncing" />
-          <UiList
+          <NextUpSkeleton
             v-if="loading || (syncing && !flat.length)"
-            grid
-            :max-cols="1"
-            label="Workbench, loading"
-          >
-            <UiItemCard
-              v-for="n in 3"
-              :key="n"
-              layout="decision"
-              tone="muted"
-              data-testid="next-up-skeleton"
-            >
-              <template #title>
-                <UiSkeleton width="60%" />
-              </template>
-              <template #excerpt>
-                <UiSkeleton width="40%" />
-              </template>
-              <template #footer>
-                <UiDecisionStack>
-                  <UiSkeleton
-                    size="control"
-                    width="100%"
-                  />
-                </UiDecisionStack>
-              </template>
-            </UiItemCard>
-          </UiList>
+            part="list"
+            :rows="config.rows"
+          />
 
             <!-- GitHub could not be read: said over what was there (the designer's §10), agents still listed. -->
             <UiItemCard
@@ -2943,13 +2944,13 @@ export default {
                 <UiSplitButton
                   block
                   variant="secondary"
-                  :options="[{ id: 'retry', label: 'Retry' }]"
+                  :options="[{ id: 'retry', label: 'Try again' }]"
                   value="retry"
-                  label="Retry reading GitHub"
+                  label="Try reading GitHub again"
                   :busy="busy === 'retry'"
                   @pick="retry"
                 >
-                  Retry
+                  Try again
                 </UiSplitButton>
               </template>
             </UiItemCard>
@@ -3605,7 +3606,7 @@ export default {
                         @extra="pick(item, $event)"
                       >
                         <template #default="{ face }">
-                          <!-- A count not read yet is a placeholder, never a label without it ("Go through findings"). -->
+                          <!-- A count not read yet is a placeholder, never a label without it ("Review findings"). -->
                           <UiSkeleton
                             v-if="face && !face.label"
                             width="120px"

@@ -9,13 +9,12 @@
 // stage can be looked at again after it has passed: the evidence is composed per stage, from
 // what that stage left behind, so a past step on the rail is a way back to its artifacts.
 import {
-  prDetail, prReviews, commitsDiff, ciFailures, ghAssetUrl, ghAssetKind, artifactUrl, devApiUrl, DEFAULT_REPO
+  prDetail, prReviews, commitsDiff, ciFailures, ghAssetUrl, ghAssetKind, artifactUrl, DEFAULT_REPO
 } from './reviews';
+import { devApiUrl } from './http';
 import type { LocalAttachment } from './reviews';
 import { FINDINGS_SECTIONS, repliesTally, itemTally } from './review-findings';
-import {
-  draftsBeyondThreads, feedEntries, isOutside, sinceReviewOf
-} from './components/pr/pr-view.mjs';
+import { draftsBeyondThreads } from './components/pr/pr-view.mjs';
 import { issueBody } from './github';
 import { readInWorkspace } from './workspace-tools';
 import { sharedRead } from './read-pacing.mjs';
@@ -87,11 +86,8 @@ export type EvidenceItem =
   | { kind: 'kv'; rows: { k: string; v: string; tone?: string }[] }
   /** The workspace's artifacts directory: every top-level directory in it, and the loose files. */
   | { kind: 'artifacts'; groups: ArtifactGroup[]; total: number; truncated: boolean; lead: string[] }
-  /**
-   * `skipped`: findings set aside by "Ship it without comments", drawn folded under the rest, never paged through.
-   * `links`: a findings section's Your threads and Comments (findingsLinks).
-   */
-  | { kind: 'comments'; items: Comment[]; paged?: boolean; skipped?: Comment[]; links?: FindingsLinks; uploading?: { n: number; of: number; name: string } | null }
+  /** `skipped`: findings set aside by "Ship it without comments", drawn folded under the rest, never to go. `uploading`: the file a submission in flight is uploading. */
+  | { kind: 'comments'; items: Comment[]; skipped?: Comment[]; uploading?: { n: number; of: number; name: string } | null }
   | { kind: 'commits'; pr: number; items: { sha: string; message: string; who: string; at: string }[]; since?: string }
   /**
    * What was SAID since your review, beside what was pushed: one row per thread somebody else
@@ -327,40 +323,6 @@ export function fileRows(path: string, patch: string, limit = 400): CodeRow[] {
   }
 
   return rows;
-}
-
-export function hunkAround(patch: string, line: number, side = 'RIGHT'): string {
-  if (!patch || !line) {
-    return '';
-  }
-  const rows: { no: number; text: string }[] = [];
-  let oldNo = 0;
-  let newNo = 0;
-
-  for (const l of patch.split('\n')) {
-    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(l);
-
-    if (h) {
-      oldNo = Number(h[1]);
-      newNo = Number(h[2]);
-      rows.push({ no: -1, text: l });
-      continue;
-    }
-    if (l.startsWith('+')) {
-      rows.push({ no: side === 'LEFT' ? -1 : newNo, text: l });
-      newNo++;
-    } else if (l.startsWith('-')) {
-      rows.push({ no: side === 'LEFT' ? oldNo : -1, text: l });
-      oldNo++;
-    } else {
-      rows.push({ no: side === 'LEFT' ? oldNo : newNo, text: l });
-      oldNo++;
-      newNo++;
-    }
-  }
-  const at = rows.findIndex((r) => r.no === line);
-
-  return at < 0 ? '' : rows.slice(Math.max(0, at - 8), at + 6).map((r) => r.text).join('\n');
 }
 
 interface Branch {
@@ -841,10 +803,7 @@ export async function gatherEvidence(workspace: string, status: WorkspaceStatus,
     // The description as well as the comments. It was only the comments, so a recording in the
     // pull request's own body - which is where the demo of the change usually is - stayed a bare
     // link while the same recording in a comment under it played.
-    const urls = [...new Set([
-      ...assetUrls(String(d.meta?.body || '')),
-      ...[...(d.reviewComments || []), ...(d.discussion || [])].flatMap((c: Json) => assetUrls(String(c.body || ''))),
-    ])].slice(0, 40);
+    const urls = bodyAssetUrls(d).slice(0, 40);
 
     if (!urls.length) {
       return;
@@ -898,10 +857,7 @@ export async function recomposeEvidence(workspace: string, status: WorkspaceStat
   }
   const before = held.have.d;
   const have: Sources = { ...held.have, d, failed: { ...held.have.failed, pr: false } };
-  const urls = [...new Set([
-    ...assetUrls(String(d.meta?.body || '')),
-    ...[...(d.reviewComments || []), ...(d.discussion || [])].flatMap((c: Json) => assetUrls(String(c.body || ''))),
-  ])].slice(0, 40).filter((u) => !(u in (have.kinds || {})));
+  const urls = bodyAssetUrls(d).slice(0, 40).filter((u) => !(u in (have.kinds || {})));
 
   if (urls.length) {
     const kinds = await Promise.all(urls.map((u) => ghAssetKind(u)));
@@ -949,52 +905,6 @@ interface Sources {
   kinds?: Record<string, string>;
   /** GitHub's reviews with their ids, read only while a drafted reply answers no thread (reviewsFor). */
   reviews?: { key: string; list: Json[] | null } | null;
-}
-
-/**
- * Who has been asked to look at it, who already has, and who to ask next.
- *
- * The state a pull request of yours gets stuck in most quietly is open, green, and nobody
- * asked - and the column showed none of it: the facts strip said "draft", and finding a
- * reviewer meant opening GitHub and picking from a list that does not know who has touched
- * these files. The candidates are whoever has commented on the diff, then on the pull request,
- * then reviewed it before - in that order, because that is how well each of them knows the change.
- *
- * Anyone already asked or already approving is left out of the suggestions rather than listed
- * twice, and the asking is a press on the row.
- */
-export function reviewersItem(d: Json): EvidenceItem {
-  const asked: string[] = (d.meta?.reviewers || []).map(String);
-  const approved: string[] = (d.meta?.approvedBy || []).map(String);
-  // The author rather than the viewer: GitHub refuses a review request to the author, and on
-  // these pull requests the author is usually the person reading this anyway.
-  const author = String(d.meta?.author || '');
-  const seen = new Set([...asked, ...approved, author].filter(Boolean));
-  const named = (rows: Json[], why: string) => (rows || [])
-    .map((row: Json) => ({ who: String(row?.author || ''), why }));
-
-  const suggested = [
-    ...named(d.reviewComments, 'already commented on the diff'),
-    ...named(d.discussion, 'already commented on it'),
-    ...named(d.reviews, 'has reviewed it before'),
-  ]
-    .filter((row) => row.who && !seen.has(row.who) && !isBot(row.who))
-    // First reason wins: the sources are in order of how well each knows the change, and one
-    // person appearing twice would read as two candidates.
-    .filter((row, n, all) => all.findIndex((other) => other.who === row.who) === n)
-    .slice(0, 5);
-
-  return {
-    kind:  'reviewers',
-    asked,
-    approved,
-    suggested,
-    // The picker leaves the author out of its list rather than offering a name GitHub refuses.
-    author,
-    draft: !!d.meta?.draft,
-    pr:    Number(d.meta?.number) || 0,
-    repo:  String(d.meta?.repo || DEFAULT_REPO),
-  };
 }
 
 /**
@@ -1060,13 +970,14 @@ export function reviewerSuggestions(detail: Json, peers: Json[] = []): { who: st
 }
 
 /**
- * The review's unsent findings as one paged comments item: every local comment of the pull request's
- * detail `d` that is not submitted yet, in file order and then by line, each drawn with its hunk.
+ * The review's unsent findings as one comments item: every local comment of the pull request's detail `d` that is
+ * not submitted yet, in file order and then by line, each drawn with its hunk.
  *
- * The rail's Findings sheet and the pull request view's tracker both draw these, so they are built in
- * one place. The findings skipped by "Ship it without comments" are `skipped`, apart from the ones paged through,
- * so every page number, marker and "to go" counts only the findings still in play. `pr` is the number the attachments are placed by, `repo` renders the references, and
- * `kinds` is attachment URL to content type. `uploading` is the file a submission in flight is uploading, for the post button.
+ * The pull request view's Conversation tab draws these, and the rail counts them, so they are built in one place. The
+ * findings skipped by "Ship it without comments" are `skipped`, apart from the rest, so every box and "to go" counts
+ * only the findings still in play. `pr` is the number the attachments are placed by, `repo` renders the references,
+ * and `kinds` is attachment URL to content type. `uploading` is the file a submission in flight is uploading, for the
+ * post button.
  */
 export function findingsItem(d: Json, { pr, repo = DEFAULT_REPO, kinds = {} }: { pr: number; repo?: string; kinds?: Record<string, string> }): Extract<EvidenceItem, { kind: 'comments' }> {
   const files: Json[] = d?.files || [];
@@ -1092,7 +1003,6 @@ export function findingsItem(d: Json, { pr, repo = DEFAULT_REPO, kinds = {} }: {
 
   return {
     kind:    'comments',
-    paged:   true,
     items:     cards.filter((c) => c.status !== 'skipped'),
     skipped:   cards.filter((c) => c.status === 'skipped'),
     uploading: d?.uploading || null,
@@ -1115,68 +1025,10 @@ export function yourThreads(d: Json, submittedAt = 0, kinds: Record<string, stri
 }
 
 /**
- * The moment of the person's last review: their last submission here, or on GitHub itself (only theirs; without a
- * viewer, anyone's but the author's and bots'), the same rule the column and the stage use.
- */
-export function reviewMoment(d: Json): number {
-  const viewer = d?.viewer || '';
-  const submitted = (d?.localComments || []).filter((c: Json) => c.submitted_at);
-  const ghReviews: Json[] = (d?.reviews || []).filter((r: Json) => r.submittedAt && (viewer ? r.author === viewer : r.author && r.author !== d?.meta?.author && !isBot(r.author)));
-
-  return Math.max(0, ...submitted.map((c: Json) => Date.parse(c.submitted_at) || 0), ...ghReviews.map((r: Json) => Date.parse(r.submittedAt) || 0));
-}
-
-/**
- * The Your threads section's counts (rail-titles.mjs threadsTitle), from its threads: `fresh` replied since the
- * review, `answered` earlier by the author, `waiting` on the author; the three add up to `all`.
- */
-export function yourThreadsCounts(mine: Comment[]): { all: number; fresh: number; answered: number; waiting: number } {
-  const marked = mine.map((c) => ({ fresh: !!c.fresh, answered: !!c.lastByAuthor }));
-
-  return {
-    all:      marked.length,
-    fresh:    marked.filter((c) => c.fresh).length,
-    answered: marked.filter((c) => c.answered && !c.fresh).length,
-    waiting:  marked.filter((c) => !c.answered && !c.fresh).length,
-  };
-}
-
-/** A findings section's two links: Your threads (null with none) and comments outside them (null before a review). */
-export interface FindingsLinks {
-  threads: { all: number; fresh: number; answered: number; waiting: number } | null;
-  outside: number | null;
-}
-
-/**
- * What a findings section links to beside the findings (the person, 2026-11-28): the threads they are in, with what
- * came back in them, and whether anyone said anything since their review outside those threads. The outside count is
- * the pull request view's own (pr-view.mjs `isOutside` over its feed's entries), so the link and the filter agree.
- */
-export function findingsLinks(d: Json, kinds: Record<string, string> = {}): FindingsLinks {
-  if (!d) {
-    return { threads: null, outside: null };
-  }
-  const mine = yourThreads(d, reviewMoment(d), kinds);
-  const viewer = String(d.viewer || '');
-  const own = !!viewer && String(d.meta?.author || '').toLowerCase() === viewer.toLowerCase();
-  const since = own ? null : sinceReviewOf({ reviews: d.reviews || [], commits: d.commits || [], viewer });
-  const cards = threads(d, 0, kinds, true).filter((c) => !c.reviewReply);
-  // pr-view.mjs is plain JavaScript, whose defaults (`items = []`, `since = null`) are all TypeScript reads of its types.
-  const entries: Json[] = since && viewer ? feedEntries({
-    items: cards.map((thread) => ({ kind: 'thread', thread })), viewer, own, since,
-  } as Json) : [];
-
-  return {
-    threads: mine.length ? yourThreadsCounts(mine) : null,
-    outside: since && viewer ? entries.filter(isOutside).length : null,
-  };
-}
-
-/**
- * A findings section's title, counted the way its sheet's count line counts (review-findings.ts `findingsTally`,
- * over the items FindingsSection draws): `Findings (8 to go through)`, "to go" being the findings not marked good,
- * or `Findings (all 9 marked good)` once none is; `Findings so far (9)` while the agent is still filing them. It
- * counted every unsent finding, so one review's title, count line and link said 9, 8 and 9.
+ * A findings section's title, counted the way the pull request view's Conversation tab counts them (review-findings.ts
+ * `findingsTally`): `Findings (8 to go through)`, "to go" being the findings not marked good, or `Findings (all 9
+ * marked good)` once none is; `Findings so far (9)` while the agent is still filing them. It counted every unsent
+ * finding, so one review's title, count line and link said 9, 8 and 9.
  */
 export function findingsTitle(id: string, tally: { all: number; good: number; skipped?: number } | null): string {
   if (id === 'findings-so-far') {
@@ -1189,13 +1041,13 @@ export function findingsTitle(id: string, tally: { all: number; good: number; sk
     return `Findings (all ${ tally.all } marked good)`;
   }
 
-  return `Findings (${ tally ? tally.all - tally.good : 0 } to go through)`;
+  return `Findings (${ tally ? tally.all - tally.good : 0 } to review)`;
 }
 
 /**
- * A section's title as it reads now. FindingsSection marks a finding good in place, a moment before the pushed
- * pull request composes the column again, so a findings section's title is counted again from its items here
- * and its header and link never trail its count line. Every other section keeps the title it was composed with.
+ * A section's title as it reads now. A finding is marked good in place, a moment before the pushed pull request
+ * composes the column again, so a findings section's title is counted again from its items here and its link never
+ * trails the Conversation tab's count. Every other section keeps the title it was composed with.
  */
 export function sectionTitle(section: EvidenceSection | null): string {
   if (!section) {
@@ -1245,9 +1097,10 @@ export function prToGo(d: Json, { reviews = null, findings = true, comments = 0 
 }
 
 /**
- * The sections the pull request view shows itself - its Conversation, Commits and Findings tabs - which the
- * workspace's links leave out once there is a pull request to open (the person, 2026-12-01: "All the ones that
- * are covered in the pr can be removed from the workspace"). They stay in the evidence, for a link into one.
+ * The sections the pull request view shows itself - its Conversation and Commits tabs - which the workspace's links
+ * leave out once there is a pull request to open (the person, 2026-12-01: "All the ones that are covered in the pr can
+ * be removed from the workspace"). They stay in the evidence, as what the Actions row counts and a link names; the
+ * findings and the threads open the Conversation tab, never a sheet of their own (2026-12-06).
  */
 export const PR_VIEW_SECTIONS = ['your-threads', 'since-push', 'round-commits', 'earlier-rounds', 'since-review', ...FINDINGS_SECTIONS];
 
@@ -1524,7 +1377,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
         const fresh = all.filter((c) => (Date.parse(c.at) || 0) > pushedAt(d));
         const older = all.filter((c) => !fresh.includes(c));
 
-        sections.push({ id: 'since-push', title: 'Since your last push', items: fresh.length ? [{ kind: 'comments', items: fresh, paged: true }] : [{ kind: 'empty', text: 'Nothing new since the last push.' }] });
+        sections.push({ id: 'since-push', title: 'Since your last push', items: fresh.length ? [{ kind: 'comments', items: fresh }] : [{ kind: 'empty', text: 'Nothing new since the last push.' }] });
         // And the commits of this round, so the change the feedback is about can be read as one.
         const roundCommits = (d.commits || []).filter((c: Json) => (Date.parse(c.date || '') || 0) > Math.min(...all.map((x) => Date.parse(x.thread[0]?.at || '') || Date.now()))).map((c: Json) => ({
           sha: String(c.sha || ''), message: c.message, who: c.author, at: c.date,
@@ -1534,7 +1387,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
           sections.push({ id: 'round-commits', title: 'Your commits this round', items: [{ kind: 'commits', pr: status.pr, items: roundCommits, since: 'the first comment of this round' }] });
         }
         if (older.length) {
-          sections.push({ id: 'earlier-rounds', title: 'Earlier rounds', items: [{ kind: 'comments', items: older, paged: true }] });
+          sections.push({ id: 'earlier-rounds', title: 'Earlier rounds', items: [{ kind: 'comments', items: older }] });
         }
       }
       prSection();
@@ -1584,7 +1437,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       if (pending.length) {
         const item = findings();
 
-        sections.push({ id: 'findings-so-far', title: findingsTitle('findings-so-far', itemTally(item)), items: [{ ...item, links: findingsLinks(d, kinds) }] });
+        sections.push({ id: 'findings-so-far', title: findingsTitle('findings-so-far', itemTally(item)), items: [item] });
       }
       reportSection(status.agent === 'working' ? 'Where the agent is' : 'Agent\'s report');
       artifactsSection('review');
@@ -1595,7 +1448,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       // Titled from the tally of the very items the sheet draws, so its header, its count line and its link agree.
       const item = pending.length ? findings() : null;
 
-      sections.push({ id: 'findings', title: findingsTitle('findings', itemTally(item)), items: item ? [{ ...item, links: findingsLinks(d, kinds) }] : [{ kind: 'empty', text: submitted.length ? 'All submitted.' : 'None yet.' }] });
+      sections.push({ id: 'findings', title: findingsTitle('findings', itemTally(item)), items: item ? [item] : [{ kind: 'empty', text: submitted.length ? 'All submitted.' : 'None yet.' }] });
       // The report under the findings: it is the agent saying what it looked at and why it
       // filed what it filed, which is half of judging any of them.
       reportSection(status.reviewed && (Date.parse(report?.at || '') || 0) > submittedAt ? 'What the agent found in the developer\'s changes' : 'Agent\'s report');
@@ -1613,7 +1466,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
 
         sections.push({ id: 'since-review', title: sinceTitle(since.length, said), items: [...(since.length ? [{ kind: 'commits' as const, pr: status.pr, items: since, since: 'you last spoke' }] : [{ kind: 'empty' as const, text: 'No new commits since you last spoke on it.' }]), ...(said ? [said] : [])] });
         if (mine.length) {
-          sections.push({ id: 'your-threads', ...threadsTitle(mine.filter((c) => c.answered && !c.fresh).length, mine.filter((c) => !c.answered && !c.fresh).length, mine.filter((c) => c.fresh).length), items: [{ kind: 'comments', items: mine, paged: true }] });
+          sections.push({ id: 'your-threads', ...threadsTitle(mine.filter((c) => c.answered && !c.fresh).length, mine.filter((c) => !c.answered && !c.fresh).length, mine.filter((c) => c.fresh).length), items: [{ kind: 'comments', items: mine }] });
         }
       }
       artifactsSection('review');
@@ -1660,7 +1513,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
         const said = saidSince(d, spoke, mine);
 
         sections.push({ id: 'since-review', title: sinceTitle(newCommits.length, said), items: [...(newCommits.length ? [{ kind: 'commits' as const, pr: status.pr, items: newCommits, since: 'you last spoke' }] : []), ...(!newCommits.length ? [{ kind: 'empty' as const, text: 'No new commits since you last spoke on it.' }] : []), ...(said ? [said] : [])] });
-        sections.push({ id: 'your-threads', ...threadsTitle(mine.filter((c) => c.answered && !c.fresh).length, mine.filter((c) => !c.answered && !c.fresh).length, mine.filter((c) => c.fresh).length), items: mine.length ? [{ kind: 'comments', items: mine, paged: true }] : [{ kind: 'empty', text: 'You have no threads on this PR.' }] });
+        sections.push({ id: 'your-threads', ...threadsTitle(mine.filter((c) => c.answered && !c.fresh).length, mine.filter((c) => !c.answered && !c.fresh).length, mine.filter((c) => c.fresh).length), items: mine.length ? [{ kind: 'comments', items: mine }] : [{ kind: 'empty', text: 'You have no threads on this PR.' }] });
       }
       if (report) {
         reportSection((Date.parse(report.at) || 0) > submittedAt ? 'What the agent found in the new commits' : 'Agent\'s review report (before the developer responded)');
@@ -1674,7 +1527,7 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
       if (pending.some((c) => c.status === 'skipped')) {
         const item = findings();
 
-        sections.push({ id: 'findings', title: findingsTitle('findings', itemTally(item)), items: [{ ...item, links: findingsLinks(d, kinds) }] });
+        sections.push({ id: 'findings', title: findingsTitle('findings', itemTally(item)), items: [item] });
       }
       artifactsSection('review');
       prSection();
@@ -1716,11 +1569,6 @@ function compose(status: WorkspaceStatus, stage: Stage, have: Sources): Evidence
   return sections;
 }
 
-/** GitHub's `#123` references as links into `repo`, in rendered markdown (outside tags and code). */
-export function linkRefs(html: string, repo = DEFAULT_REPO): string {
-  return html.split(/(<[^>]+>)/).map((part, i) => (i % 2 ? part : part.replace(/(^|[\s(])#(\d{2,7})\b/g, `$1<a href="https://github.com/${ repo }/issues/$2" target="_blank" rel="noopener noreferrer">#$2</a>`))).join('');
-}
-
 // One source, two uses: `ASSET_SOURCE` builds a fresh regex each time it is needed. A shared
 // /g/ regex carries `lastIndex` between calls, so `test()` answered true and false in turn -
 // which is why half the images in a comment kept pointing at github.com and stayed broken.
@@ -1728,9 +1576,27 @@ const ASSET_SOURCE = 'https:\\/\\/(?:github\\.com\\/user-attachments\\/(?:assets
 
 const isAsset = (url: string) => new RegExp(`^${ ASSET_SOURCE }$`).test(url) || /githubusercontent\.com\//.test(url);
 
-/** The attachment URLs a body carries, for asking what they are before drawing them. */
+/**
+ * The attachment URLs a body carries, for asking what they are before drawing them. Without the punctuation after
+ * one ("…/assets/<id>."), which GitHub's autolink leaves out of the link too, so the two agree on the address.
+ */
 export function assetUrls(text: string): string[] {
-  return [...new Set((text || '').match(new RegExp(ASSET_SOURCE, 'g')) || [])];
+  return [...new Set(((text || '').match(new RegExp(ASSET_SOURCE, 'g')) || []).map((u) => u.replace(/[?!.,:;*_~]+$/, '')))];
+}
+
+/**
+ * Every attachment URL in the bodies a pull request is drawn with: the description, the reviews' summaries, the threads
+ * and the comments under it, and what is not on GitHub yet, the replies an agent drafted and the findings. The drafts
+ * and findings were left out, so a recording in a drafted reply stayed a bare address on the Replies tab while the
+ * same recording, once posted, played (2026-12-04).
+ */
+export function bodyAssetUrls(d: Json, reviews: Json[] | null = null): string[] {
+  const bodies = [
+    d?.meta?.body,
+    ...[...(reviews || d?.reviews || []), ...(d?.reviewComments || []), ...(d?.discussion || []), ...(d?.replyDrafts || []), ...(d?.localComments || [])].map((c: Json) => c?.body),
+  ];
+
+  return [...new Set(bodies.flatMap((body) => assetUrls(String(body || ''))))];
 }
 
 /**
@@ -1738,7 +1604,7 @@ export function assetUrls(text: string): string[] {
  * drawn - an image as an image, a recording as a player, through the API with the token,
  * since the browser cannot load them from GitHub itself. A bare attachment URL on a line of
  * its own is what GitHub turns into a player, and it is turned into one here too, when the
- * API said it is a video; an unknown one stays a link.
+ * API said it is a video; one that cannot be shown here is a link to it on GitHub, named.
  */
 /** The marker an agent writes to place its own evidence in a comment: `[[attach:name.png]]`. */
 const ATTACHED = /\[\[attach:([^\]]+)\]\]/g;
@@ -1802,31 +1668,120 @@ const VIDEO_EXT: Record<string, string> = {
  * `playInline`): it plays where it is, so a finding's before and after can play at once. Fill
  * screen opens every recording in the same body side by side, filling the window. `#t=2`, because
  * the first frames of a recording of a page are usually the page before it has painted.
+ *
+ * A GitHub attachment has a second address, `data-alt`: GitHub's own. dev-api's copy is tried first, because it also
+ * reads a private repository's attachment and a reply's that is not posted yet; GitHub's own plays in any browser when
+ * the repository is public (a redirect to a signed file, no sign-in), so a recording that fails to load through
+ * Rancher's proxy, as both of rancher/dashboard#20052's did on a phone, is tried there before it becomes a link.
  */
-export function videoFrame(src: string, name: string, caption: string): string {
-  return `<span class="md-video" role="button" tabindex="0" data-video="${ escapeHtml(src) }" data-name="${ escapeHtml(name) }" data-caption="${ escapeHtml(caption) }" title="Play the recording"><video src="${ escapeHtml(src) }#t=2" preload="metadata" muted playsinline></video><span class="md-video__play" aria-hidden="true"></span><button type="button" class="md-video__fill" data-fill title="Fill the screen with the recordings in this comment, side by side">&#x2922; Fill screen</button></span>`;
+export function videoFrame(src: string, name: string, caption: string, github = '', type = ''): string {
+  const ext = (/\.(\w+)$/.exec(name)?.[1] || '').toLowerCase();
+  const playable = VIDEO_EXT[type] ? type : Object.keys(VIDEO_EXT).find((t) => VIDEO_EXT[t] === ext) || '';
+  const alt = github && github !== src ? ` data-alt="${ attrText(github) }"` : '';
+
+  // `data-type` and the hidden way out are for UiRichText, which puts the way out in the frame's place when this
+  // browser cannot play the type (WebM on an iPhone) or the recording fails to load from every address it has.
+  return `<span class="md-video" role="button" tabindex="0" data-video="${ attrText(src) }" data-name="${ attrText(name) }" data-caption="${ attrText(caption) }" data-type="${ playable }"${ alt } title="Play the recording"><video src="${ attrText(src) }#t=2" preload="metadata" muted playsinline></video><span class="md-video__play" aria-hidden="true"></span><button type="button" class="md-video__fill" data-fill title="Fill the screen with the recordings in this comment, side by side">&#x2922; Fill screen</button><span class="md-video__fallback" hidden>${ mediaFallback(github || src, github ? 'Open the video on GitHub' : 'Open the recording', name) }</span></span>`;
 }
 
+/** Text for an attribute value: escapeHtml leaves quotes alone, and a name or a caption can hold one. */
+function attrText(text: string): string {
+  return escapeHtml(String(text || '')).replace(/"/g, '&quot;');
+}
+
+/** Text as marked wrote it, entities and all, back to the text, so it can be escaped once for where it goes. */
+function markedText(html: string): string {
+  return String(html || '').replace(/&quot;/g, '"').replace(/&#39;/g, '\'').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * An attachment that cannot be shown here, as a way to it: what to press and the file's name, in place of the picture or
+ * the player. Never the bare address, and never an empty frame, which is what a recording too large to send, one dev-api
+ * could not read, or WebM on an iPhone used to leave.
+ */
+export function mediaFallback(href: string, label: string, name: string): string {
+  return `<a class="md-media-fallback" target="_blank" rel="noopener" href="${ attrText(href) }"><span class="md-media-fallback__label">${ escapeHtml(label) }</span><span class="md-media-fallback__name">${ escapeHtml(name) }</span></a>`;
+}
+
+/**
+ * An attachment's file name: the last part of its address, with the extension its type gives when it has none. `kind` is
+ * a type or what ghAssetKind answered (`too-large video/webm`).
+ */
+export function assetName(url: string, kind = ''): string {
+  const last = decodeURIComponent(url.replace(/[?#].*$/, '').split('/').pop() || '') || 'attachment';
+  const ext = VIDEO_EXT[String(kind).split(' ').pop() || ''] || '';
+
+  return ext && !/\.\w{2,5}$/.test(last) ? `${ last }.${ ext }` : last;
+}
+
+/**
+ * A GitHub attachment that is a recording, as what draws it: the player, or the way to it on GitHub when dev-api will
+ * not send it. Null for anything else, which its caller draws.
+ */
+function recordingOf(href: string, kind: string, name: string): string | null {
+  const [, large, type] = /^(too-large )?(.*)$/.exec(kind) || [];
+
+  if (!/^video\//.test(type || '')) {
+    return null;
+  }
+
+  return large ? mediaFallback(href, 'Open the video on GitHub', name) : videoFrame(ghAssetUrl(href), name, '', href, type);
+}
+
+/** Whether an address is one of GitHub's attachments, as assetUrls finds them: what dev-api is asked about. */
+const isAttachment = (url: string) => new RegExp(`^${ ASSET_SOURCE }$`).test(url);
+
+/**
+ * `kinds` is what ghAssetKind answered for each attachment: a picture is drawn as one and a recording as a player,
+ * anywhere in the body - a bare address, a link with a name, or image syntax around a recording. One too large to send,
+ * one dev-api could not read (`failed`), or one not asked about yet is a link to it on GitHub with its name, where a
+ * bare address used to be left.
+ */
 export function renderBody(text: string, kinds: Record<string, string> = {}, evidence?: { pr: number; attachments: LocalAttachment[] }, repo = DEFAULT_REPO): string {
-  let html = linkRefs(renderMd(text || ''), repo);
+  let html = renderMd(text || '', repo);
 
   if (evidence && evidence.pr) {
     html = placeAttached(html, evidence.pr, evidence.attachments || []);
   }
 
-  html = html.replace(/<img([^>]*?)\ssrc="(https:\/\/[^"]+)"/g, (m, attrs, src) => (isAsset(src) ? `<img${ attrs } src="${ ghAssetUrl(src) }" loading="lazy"` : m));
-  // A bare attachment URL on its own - what GitHub itself turns into a player or a picture.
-  html = html.replace(/<a target="_blank" rel="noopener" href="(https:\/\/[^"]+)">([^<]*)<\/a>/g, (m, href, label) => {
-    if (label !== href || !isAsset(href)) {
+  html = html.replace(/<img([^>]*?)\ssrc="(https:\/\/[^"]+)"([^>]*)>/g, (m, before, escaped, after) => {
+    const src = markedText(escaped);
+
+    if (!isAsset(src)) {
       return m;
     }
-    const kind = kinds[href] || '';
+    const kind = kinds[src] || '';
+    const name = markedText(/\salt="([^"]*)"/.exec(`${ before }${ after }`)?.[1] || '') || assetName(src, kind);
 
-    if (/^video\//.test(kind)) {
-      return videoFrame(ghAssetUrl(href), `recording.${ VIDEO_EXT[kind] || 'mp4' }`, '');
+    if (kind.startsWith('too-large image/')) {
+      return mediaFallback(src, 'Open the image on GitHub', name);
+    }
+
+    return recordingOf(src, kind, name) ?? `<img${ before } src="${ ghAssetUrl(src) }" loading="lazy"${ after }>`;
+  });
+  // An attachment's address - what GitHub itself turns into a player or a picture when it is bare.
+  html = html.replace(/<a target="_blank" rel="noopener" href="(https:\/\/[^"]+)">([^<]*)<\/a>/g, (m, escaped, label) => {
+    const href = markedText(escaped);
+
+    if (!isAsset(href)) {
+      return m;
+    }
+    const bare = label === escaped;
+    const kind = kinds[href] || '';
+    const recording = recordingOf(href, kind, bare ? assetName(href, kind) : markedText(label));
+
+    if (recording) {
+      return recording;
+    }
+    if (!bare) {
+      return m;
     }
     if (/^image\//.test(kind)) {
-      return `<a target="_blank" rel="noopener" href="${ href }"><img src="${ ghAssetUrl(href) }" alt="attachment" loading="lazy"></a>`;
+      return `<a target="_blank" rel="noopener" href="${ escaped }"><img src="${ ghAssetUrl(href) }" alt="attachment" loading="lazy"></a>`;
+    }
+    if (isAttachment(href) && (!kind || kind === 'failed' || kind.startsWith('too-large '))) {
+      return mediaFallback(href, `Open the ${ kind.startsWith('too-large image/') ? 'image' : 'attachment' } on GitHub`, assetName(href, kind));
     }
 
     return m;

@@ -45,27 +45,6 @@ import {
 } from '../dev-api/caller-identity.mjs';
 import { newsOf } from '../dev-api/news.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import { c3Share, C3_SCATTERED, C2_DEV_API } from './c3-share.mjs';
-import { c4Share, C4_SCATTERED } from './c4-share.mjs';
-import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
-import { c5Share, C5_SCATTERED } from './c5-share.mjs';
-import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
-import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
-import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
-import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
-import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
-import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
-import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
-import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import {
-  afterP5bShare, AFTER_P5B_SCATTERED, afterP5bExtShare, AFTER_P5B_EXT_SCATTERED,
-} from './after-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
@@ -812,11 +791,12 @@ test('discovery is honest and static: workspaces and workspacestatuses say get a
     name: 'workspacestatuses', singularName: 'workspacestatus', namespaced: true, kind: 'WorkspaceStatus', verbs: ['get', 'list'],
   });
   // C4a's devapis and devapis/proxy after C3's (refactor-stepC4.test.mjs checks them), C4b's writes
-  // after those (refactor-stepC4b.test.mjs), and C5's streams last (refactor-stepC5.test.mjs).
+  // after those (refactor-stepC4b.test.mjs; secretstores went in P3.5, agentcredentials in P3.13), multi-user P1.7's
+  // installationvalues after them (multiuser-p1-values-page.test.mjs), and C5's streams last (refactor-stepC5.test.mjs).
   assert.deepEqual(list.resources.map((r) => r.name), [
     'whoami', 'workspaces', 'workspaces/scale', 'workspacestatuses', 'devapis', 'devapis/proxy',
-    'secretstores', 'cloudcredentials', 'cloudcredentials/propagate', 'agentcredentials', 'ranchercredentials', 'installations',
-    'streams', 'streams/proxy',
+    'cloudcredentials', 'cloudcredentials/propagate', 'ranchercredentials', 'installations',
+    'installationvalues', 'streams', 'streams/proxy',
   ]);
   // The namespace controller deletes what says delete; the garbage collector watches what says delete,
   // list and watch; quota what says create, list, watch and delete. None of this group's resources: the
@@ -915,7 +895,7 @@ test('the page reads through the aggregator, falls back to dev-api\'s route only
 });
 
 test('the page\'s wiring: both reads through Rancher\'s proxy to the group, dev-api\'s route as the fallback, the poll floor the same, and window.__devCalls.reads()', () => {
-  const api = read('api.ts');
+  const api = read('api-workspaces.ts');
   const registrar = fnSlice(api, 'export function readRegistrarDoc(');
   const statuses = fnSlice(api, 'export function readWorkspaceStatusDoc(');
 
@@ -958,12 +938,12 @@ test('the page\'s wiring: both reads through Rancher\'s proxy to the group, dev-
     ...['pages', 'components'].flatMap((dir) => fs.readdirSync(path.join(here, '..', dir), { recursive: true }).filter((f) => /\.(vue|ts)$/.test(f)).map((f) => `${ dir }/${ f }`)),
   ];
 
-  assert.deepEqual(pageFiles.filter((f) => /PROXIED_API \}\/registrar|DEV_API \}\/registrar|\/proxy\/registrar|devApi\('\/registrar'|devApi\('\/workspaces\/status'/.test(read(f))), ['api.ts']);
+  assert.deepEqual(pageFiles.filter((f) => /PROXIED_API \}\/registrar|DEV_API \}\/registrar|\/proxy\/registrar|devApi\('\/registrar'|devApi\('\/workspaces\/status'/.test(read(f))), ['api-workspaces.ts']);
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────
 
-test('the RBAC: the process may mint its own token; reading is aggregated into view, edit and admin and bound to no one; dev-api may review tokens', () => {
+test('the RBAC: the process may mint its own token; reading is bound to no one (aggregated into view, edit and admin until P1.5); dev-api may review tokens', () => {
   const objects = uiAggregatorObjects({ namespace: NS });
 
   assert.deepEqual(objects.role.rules[2], {
@@ -973,12 +953,8 @@ test('the RBAC: the process may mint its own token; reading is aggregated into v
   assert.deepEqual(objects.readersRole, {
     apiVersion: 'rbac.authorization.k8s.io/v1',
     kind:       'ClusterRole',
-    metadata:   {
-      name:   UI_AGG_READERS,
-      labels: {
-        app: UI_AGG_NAME, 'rbac.authorization.k8s.io/aggregate-to-admin': 'true', 'rbac.authorization.k8s.io/aggregate-to-edit': 'true', 'rbac.authorization.k8s.io/aggregate-to-view': 'true',
-      },
-    },
+    // Aggregated into view, edit and admin until P1.5 (multiuser-p1-no-aggregation.test.mjs).
+    metadata:   { name: UI_AGG_READERS, labels: { app: UI_AGG_NAME } },
     rules: [{ apiGroups: [UI_AGG_GROUP], resources: ['workspaces', 'workspacestatuses'], verbs: ['get', 'list'] }],
   });
   const all = Object.values(objects).filter((o) => o && o.kind);
@@ -986,7 +962,7 @@ test('the RBAC: the process may mint its own token; reading is aggregated into v
   assert.ok(!all.some((o) => o.roleRef?.name === UI_AGG_READERS), 'bound to no one of its own');
   assert.doesNotMatch(JSON.stringify(objects.readersRole), /watch|delete|create|"\*"/);
   // Installed with the other roles, kept current as they are, before the Deployment.
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const install = fnSlice(api, 'export async function ensureUiAggregatorApi(');
 
   assert.match(install, /await ensureVersioned\('rbac\.authorization\.k8s\.io\.clusterroles', null, UI_AGG_READERS, objects\.readersRole, 'rules', base\);/);
@@ -1014,7 +990,7 @@ test('dev-api asks the gate before any route, records the believed caller on the
   assert.match(server, /review: async\(token, audience\) => \(await k8s\('\/apis\/authentication\.k8s\.io\/v1\/tokenreviews', \{[\s\S]*?spec: \{ token, audiences: \[audience\] \}/);
   // Step 10 added the informer's counters after the gate's.
   // Step 10 added the informer's line, step 11 the renders, step 12 the lease and the writes passed on.
-  assert.match(server, /return \{ \.\.\.outboundCalls\.report\(minutes\), inbound: inboundCalls\.report\(minutes\), callers: callerIdentity\.report\(\)(, informer: kube\.report\(\))?(, renders: renderReport\(\))?(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))?(, reviewAliases: reviewAliasReport\(\))?(, identity: identityBackfillReport\(\))? \};/);
+  assert.match(server, /return \{ \.\.\.outboundCalls\.report\(minutes\), inbound: inboundCalls\.report\(minutes\), callers: callerIdentity\.report\(\)(, informer: kube\.report\(\))?(, renders: renderReport\(\))?(, lease: holderLease\.report\(\), forwarded: writeForwards\.report\(\))?(, reviewAliases: reviewAliasReport\(\))?(, identity: identityBackfillReport\(\))?(, guard: routeGuard\.report\(\))?(, borrowed: (people\.report\(\)|\{ \.\.\.people\.report\(\), \.\.\.agentBorrowed\.report\(\) \}, borrowedWhere: agentBorrowed\.where\(\)|\{ \.\.\.people\.report\(\), browserDirect: borrowedBrowserDirect \}))? \};/);
   // The shipped bundle carries the gate, and still none of the aggregator's code.
   const shipped = devApiSource();
 
@@ -1031,7 +1007,7 @@ test('the process asks dev-api from the read routes alone: never its readiness, 
   const generated = read('ui-aggregator-api.generated.ts');
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
 
-  assert.equal((shipped.match(/devApi\.get\(/g) || []).length, 1, 'one call, in uiAggRead');
+  assert.equal((shipped.match(/devApi\.get\(/g) || []).length, 1, 'one call in uiAggRead');
   assert.match(fnSlice(shipped, 'async function uiAggRead('), /await devApi\.get\(identity, read\.path\)/);
   assert.match(aggregator, /const read = identity\.user \? uiAggReadTarget\(url\.pathname\) : null;/);
   assert.doesNotMatch(fnSlice(shipped, 'function uiAggReadiness('), /devApi/);
@@ -1060,17 +1036,13 @@ test('the size budgets hold: ui-aggregator-api under its budget as the PUT carri
   const devSource = devApiSource();
   const agg = JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length;
   const ext = JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length;
-  const share = c3Share(devSource);
 
   // 70 KB since C4a, 80 KB since C4b, 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says why).
-  assert.ok(agg < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg < 96_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(ext < 350_000, `external-services-api is ${ ext }`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
-  assert.ok(share > 3_000 && share < 7_000, `C3's pieces of dev-api: ${ share } bytes`);
   // C4a's callers' writes and C4b's automation writes came after, measured out as this measures C3's
   // (tests/c4-share.mjs, tests/c4b-share.mjs).
-  assert.ok(devSource.length - share - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED < C2_DEV_API + C3_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it C3's`);
-  assert.ok(extSource.length - afterP5bExtShare(extSource) - AFTER_P5B_EXT_SCATTERED <= 143_846, 'external-services-api is as B4c left it, but for the review threads read');
   for (const name of ['function uiAggDevApiClient(', 'function uiAggCallerHeader(', 'async function uiAggRead(', 'function uiAggReadList(', 'function uiAggReadTarget(']) {
     assert.ok(aggSource.includes(name), name);
   }

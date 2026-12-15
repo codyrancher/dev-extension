@@ -29,6 +29,56 @@ const INBOX_SERVICE_NAMES = {
   confluence: 'Confluence', figma: 'Figma', jira: 'Jira', vpn: 'the VPN', author: 'its commit author',
 };
 
+/**
+ * The items only an administrator can act on (multi-user P2.13 part 2, P4.3, P4.8): the services, setting Workbench up,
+ * its version, the VPN (until per-person VPNs in F22.4), live-differs, and unreadable person stores.
+ */
+export const INBOX_ADMIN_ONLY = /^(service-|setup-|apiservice$|dev-version$|cli$|people-|vpn$|ask-vpn$|live-differs$)/;
+
+/** The items that exist only for an agent of one's own (design B3, P4.9): Claude Code and the person's agents' browser. */
+export const INBOX_AGENT_ONLY = ['cli', 'github-signin', 'ask-github-signin'];
+
+/**
+ * Legacy export kept empty in phase 4: the GitHub browser is now per person with an agent (INBOX_AGENT_ONLY) and the
+ * VPN is administrator-only (INBOX_ADMIN_ONLY).
+ */
+export const INBOX_ADOPTED_ONLY = [];
+
+/**
+ * The FYI for the person an administrator finished Workbench's update for (design S9, design review R3-B1): GET /me's
+ * `finishedBy`, `{ owner, name, setup }`, or '' when there is none or it is the person themself.
+ */
+export function inboxFinishedByTitle(me) {
+  const by = me && typeof me === 'object' ? me.finishedBy : null;
+
+  if (!by || typeof by !== 'object' || !by.name || (by.owner && by.owner === me.owner)) {
+    return '';
+  }
+
+  const name = String(by.name || '').trim() || 'An administrator';
+
+  return by.setup ? `${ name } finished setting up Workbench. The agent here acts as you.` : `${ name } finished Workbench's update. The work that was here is yours.`;
+}
+
+/** `?inbox-preview=` values (multi-user P2.13 part 2's captures): the bell with one of phase 2's items, from fixtures. */
+export const INBOX_PREVIEWS = ['finished-by', 'finished-by-setup', 'people'];
+
+/**
+ * What `?inbox-preview=` puts in front of the bell's sources: GET /me with `finishedBy`, or health's `people` with one
+ * store that cannot be read. Fixture names only; the page reads and writes nothing for them. null for anything else.
+ */
+export function inboxPreview(preview) {
+  if (preview === 'finished-by' || preview === 'finished-by-setup') {
+    return {
+      me: {
+        owner: 'local---u-preview', userId: 'u-preview', name: 'You', agentPod: 'dev-agents/agent', moved: [], finishedBy: { owner: 'local---u-alex', name: 'Alex Chen', setup: preview === 'finished-by-setup' },
+      },
+    };
+  }
+
+  return preview === 'people' ? { people: [{ owner: 'local---u-casey', name: 'Casey Lee', storeReadable: false }] } : null;
+}
+
 /** "in 20 minutes", "20 minutes ago": the spec's relative times, the exact one goes on hover. */
 export function inboxRelative(iso, now) {
   const at = Date.parse(iso || '');
@@ -88,7 +138,14 @@ export function inboxShort(text, max) {
  *   live          this tab runs the live build
  *   liveDiff      live-differs.mjs's `{ differs, why }`
  *   announcements announcements.generated.ts's list: `[{ id, title, body, since, until, action }]`
+ *   me            GET /me's answer, or null: its `finishedBy` is the FYI that someone else finished the update (S9)
+ *   agentOwn      whether the person has an agent of their own (setup-status `agentOwn`): anything but true leaves
+ *                 INBOX_AGENT_ONLY out, null (not known yet) included. Left out, as before phase 2: true
+ *   adopted       whether that agent is the adopted one (setup-status `adopted`): anything but true leaves
+ *                 INBOX_ADOPTED_ONLY out, the same way. Left out: true
  *   now           the time
+ *
+ * `install.admin === false` leaves INBOX_ADMIN_ONLY out.
  *
  * Each item: `{ id, group, title, why, at, fp, action, dismissible, details, notes }`. `title` is the whole of what it
  * says, one sentence of at most 120 characters: what is wrong or new, and what it affects (the designer's
@@ -180,11 +237,6 @@ export function inboxItems(src) {
       });
     }
   }
-  if (s.setup?.sharedStoreConflict) {
-    add({
-      id: 'github-default', group: 'needs', title: 'Two GitHub tokens are saved and neither is the default, so the queue and automations are stopped.', action: { id: 'setup-github', label: 'Choose the default' }, fp: 'conflict',
-    });
-  }
   const agent = step('agent');
 
   if (agent?.state === 'todo' && /signed out|expired/i.test(agent.detail || '')) {
@@ -209,16 +261,63 @@ export function inboxItems(src) {
   }
   if (s.vpn) {
     add({
-      id: 'vpn', group: 'needs', title: 'A workspace needs the VPN and can\'t reach internal networks until you log in.', details: s.vpn.reason ? String(s.vpn.reason).slice(0, 200) : '', at: s.vpn.at, action: { id: 'vpn', label: 'Log in to the VPN' }, fp: s.vpn.at,
+      id: 'vpn', group: 'needs', title: 'One of your workspaces needs the VPN and can\'t reach internal networks until you log in.', details: s.vpn.reason ? String(s.vpn.reason).slice(0, 200) : '', at: s.vpn.at, action: { id: 'vpn', label: 'Log in to the VPN' }, fp: s.vpn.at,
     });
   }
   if (s.signin) {
     add({
-      id: 'github-signin', group: 'needs', title: 'The shared browser needs a GitHub sign-in before screenshots and recordings can go to GitHub.', at: s.signin.at, action: { id: 'github-signin', label: 'Sign in to GitHub' }, fp: s.signin.at,
+      id: 'github-signin', group: 'needs', title: 'Your agents\' browser needs a GitHub sign-in before screenshots and recordings can go to GitHub.', at: s.signin.at, action: { id: 'github-signin', label: 'Sign in to GitHub' }, fp: s.signin.at,
+    });
+  }
+  for (const ask of s.sessionAsks || []) {
+    if (!ask || !ask.id) {
+      continue;
+    }
+    const label = String(ask.label || ask.source || ask.id).trim();
+    const reason = String(ask.reason || '').trim();
+    const mode = ask.mode === 'route' ? 'route' : 'browser';
+    const at = String(ask.at || ask.createdAt || '');
+
+    add({
+      id:      `session-ask-${ ask.id }`,
+      group:   'needs',
+      icon:    'icon-warning',
+      tone:    'attention',
+      title:   inboxShort(`${ label } needs you to sign in.${ reason ? ` ${ reason }` : '' }`, 120),
+      details: reason.slice(0, 200),
+      at,
+      action:  {
+        id:    'session-ask',
+        label: mode === 'route' ? `Open ${ inboxShort(label, 24) }` : 'Sign in',
+        askId: String(ask.id),
+        mode,
+        url:   String(ask.url || ''),
+        name:  label,
+      },
+      fp:      String(ask.fingerprint || `${ ask.id }:${ at }`),
     });
   }
 
+  // A person whose secret store Workbench's API that reads stores can't read: their calls fail (design S10). Only an
+  // administrator can fix the grant, so only they are told (INBOX_ADMIN_ONLY).
+  for (const person of Array.isArray(s.health?.people) ? s.health.people : []) {
+    if (person && person.storeReadable === false) {
+      const name = inboxShort(person.name || person.owner, 40);
+
+      add({
+        id: `people-${ person.owner }`, group: 'blocking', title: `Workbench can't read ${ name }'s connections, so their GitHub, Jira and Confluence calls fail.`, action: { id: 'retry', label: 'Try again' }, details: `external-services-api cannot read dev-secrets-${ person.owner }`, fp: 'unreadable',
+      });
+    }
+  }
+
   // ── For your information ────────────────────────────────────────────────────────────────────
+  const finishedBy = inboxFinishedByTitle(s.me);
+
+  if (finishedBy) {
+    add({
+      id: 'finished-by', group: 'fyi', title: finishedBy, fp: `${ s.me.finishedBy.owner || s.me.finishedBy.name }:${ s.me.finishedBy.setup ? 'setup' : 'update' }`,
+    });
+  }
   // Onboarding P5 (U36, A1): one item about Dev's version at a time, `dev-version`, whatever state it is in: available,
   // installing, installed (reload), the services rolling, What changed, going back, paused, or a failure that needs a
   // press. It replaces the release, release-next, release-failed, release-rollback, pin and upgrading items. The
@@ -235,7 +334,12 @@ export function inboxItems(src) {
       id: 'live-differs', group: 'fyi', title: 'Live has changes stable doesn\'t, so a stable tab runs older code than live.', details: String(s.liveDiff.why || ''), action: { id: 'open-live', label: 'Open Workbench Live' }, fp: s.liveDiff.why,
     });
   }
+  const nonAdmin = s.isAdmin === false || install.admin === false;
+
   for (const a of s.announcements || []) {
+    if (a.audience === 'admins' && nonAdmin) {
+      continue;
+    }
     if (a.until && Date.parse(a.until) < now) {
       continue;
     }
@@ -248,7 +352,12 @@ export function inboxItems(src) {
     });
   }
 
-  return items.sort((a, b) => INBOX_GROUPS.indexOf(a.group) - INBOX_GROUPS.indexOf(b.group));
+  const agentOwn = s.agentOwn === undefined ? true : s.agentOwn;
+  const adopted = s.adopted === undefined ? true : s.adopted;
+  const shown = items.filter((item) => !(nonAdmin && INBOX_ADMIN_ONLY.test(item.id))
+    && !(agentOwn !== true && INBOX_AGENT_ONLY.includes(item.id)) && !(adopted !== true && INBOX_ADOPTED_ONLY.includes(item.id)));
+
+  return shown.sort((a, b) => INBOX_GROUPS.indexOf(a.group) - INBOX_GROUPS.indexOf(b.group));
 }
 
 /**

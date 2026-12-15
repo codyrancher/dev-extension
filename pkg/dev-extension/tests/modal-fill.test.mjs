@@ -30,13 +30,13 @@ test('UiModal `fill`: the body is a clipped flex column, never a scroller, and a
   const modal = source('components/DevModal.vue');
 
   assert.match(modal, /fill: \{\n\s+type: {4}Boolean,\n\s+default: false,\n\s+\},/, 'off by default: every other dialog is as it was');
-  assert.match(modal, /'dev-modal--fill': fill \}"/);
+  assert.match(modal, /'dev-modal--fill': fill,/);
   // Every dialog's body: a flex column that scrolls what does not fit.
   assert.match(modal, /&__body \{\n\s+flex: {11}1 1 auto;\n\s+min-height: {5}0;\n\s+display: {8}flex;\n\s+flex-direction: column;\n\s+overflow: {7}auto;/);
   // A filling one clips instead: `clip`, so a focus or a landing inside cannot scroll it the way it can a hidden box.
   assert.match(modal, /&--fill &__body \{\n\s+overflow: hidden;\n\s+overflow: clip;\n\s+\}/);
   // Two classes, so the phone's one-class `overflow-x: hidden` cannot turn the clip back into a hidden scroller.
-  assert.match(modal, /&__body \{ padding: 16px; overflow-x: hidden; min-width: 0; \}/);
+  assert.match(modal, /&__body \{ padding: (?:16px|var\(--dev-inset\)); overflow-x: hidden; min-width: 0; \}/);
 });
 
 test('UiModal `fill` on a phone keeps to the visible viewport, so the keyboard covers nothing of its foot', () => {
@@ -67,17 +67,21 @@ test('visibleInsets: the keyboard is the bottom inset, a pan the top one, and a 
   assert.deepEqual(visibleInsets(844, { offsetTop: 0, scale: 1 }), { top: 0, bottom: 0 }, 'a height it did not say');
 });
 
-test('every conversation that opens in a dialog or a sheet opens in a filling one', () => {
+test('every conversation that opens in a dialog or a sheet opens in a filling one: the conversation dialog', () => {
+  // The one dialog every conversation opens in (ConversationModal) is a filling UiModal at its largest.
+  assert.match(source('components/ConversationModal.vue'), /<UiModal\n\s+size="large"\n\s+fill\n\s+:padded="false"\n\s+head-controls\n/);
   const hosts = {
-    'components/GlobalConversations.vue': /<UiModal\n\s+v-if="chatSession"\n\s+size="large"\n\s+fill\n/,
-    'components/WorkspaceRail.vue':       /<DevModal\n\s+v-if="popped"\n\s+size="large"\n\s+fill\n/,
-    'components/code/CodeDiscussion.vue': /<UiModal\n\s+v-if="narrow && sheet"\n\s+size="large"\n\s+:padded="false"\n\s+fill\n/,
+    'components/GlobalConversations.vue': /<ConversationModal\n\s+v-if="chatSession"/,
+    'components/WorkspaceRail.vue':       /<ConversationModal\n\s+v-if="popped"/,
+    'components/code/CodeDiscussion.vue': /<ConversationModal\n\s+v-if="narrow && sheet"/,
+    'components/AgentPanel.vue':          /<ConversationModal\n\s+v-if="narrow && phoneChatSession"/,
+    'components/WorkspacePr.vue':         /<ConversationModal\n\s+v-if="sheetNarrow && reviewSheet && reviewSession"/,
   };
 
   for (const [file, opening] of Object.entries(hosts)) {
     assert.match(source(file), opening, file);
   }
-  assert.match(source('components/WorkspaceRail.vue'), /<DevModal\n\s+v-if="narrow && phoneChat"\n\s+size="large"\n\s+fill\n\s+sheet-header\n/, 'the phone\'s sheet too');
+  assert.match(source('components/WorkspaceRail.vue'), /<ConversationModal\n\s+v-if="narrow && phoneChat"/, 'the phone\'s workspace conversation too');
 
   // And the sweep: any dialog in components/ or pages/ that holds a terminal or a chat directly is a filling one.
   const files = [];
@@ -118,9 +122,8 @@ test('every conversation that opens in a dialog or a sheet opens in a filling on
 
       if (/<(StudioTerminal|PodTerminal|ChatPane)\b/.test(own)) {
         found.push(file);
-        assert.match(open.attrs, /\n\s+fill\n/, `${ file }: a dialog that holds a conversation passes \`fill\``);
       }
     }
   }
-  assert.deepEqual([...new Set(found)].sort(), ['components/GlobalConversations.vue', 'components/WorkspaceRail.vue', 'components/code/CodeDiscussion.vue'].sort());
+  assert.deepEqual([...new Set(found)], [], 'no dialog holds a conversation but ConversationModal');
 });

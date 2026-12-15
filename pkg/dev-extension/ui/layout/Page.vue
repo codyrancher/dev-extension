@@ -1,11 +1,14 @@
 <script>
 // Standard page frame with header, inset padding, and optional full-height flex fill.
-import PageHeader from '../../design/PageHeader.vue';
+import PageHeader from './PageHeader.vue';
+import { NarrowMixin } from '../../design/narrow';
 
 export default {
   name: 'UiPage',
 
   components: { PageHeader },
+
+  mixins: [NarrowMixin],
 
   props: {
     title: {
@@ -46,6 +49,18 @@ export default {
       type:    Boolean,
       default: false,
     },
+    /** Where the `#actions` slot sits on phone (`<= 760px`): `'head'` (default) or `'foot'` (full-width at bottom, G5). */
+    phoneActions: {
+      type:      String,
+      default:   'head',
+      validator: (v) => ['head', 'foot'].includes(v),
+    },
+  },
+
+  computed: {
+    actionsAtFoot() {
+      return this.phoneActions === 'foot' && this.narrow;
+    },
   },
 };
 </script>
@@ -53,7 +68,12 @@ export default {
 <template>
   <div
     class="dev-page ui-page"
-    :class="{ 'ui-page--fill': fill, 'ui-page--content': width === 'content', 'ui-page--cards': cards }"
+    :class="{
+      'ui-page--fill': fill,
+      'ui-page--content': width === 'content',
+      'ui-page--cards': cards,
+      'ui-page--phone-actions-foot': phoneActions === 'foot',
+    }"
   >
     <PageHeader
       :title="title"
@@ -61,13 +81,19 @@ export default {
       :eyebrow="eyebrow"
     >
       <template
+        v-if="$slots.eyebrow"
+        #eyebrow
+      >
+        <slot name="eyebrow" />
+      </template>
+      <template
         v-if="$slots.lede"
         #lede
       >
         <slot name="lede" />
       </template>
       <template
-        v-if="$slots.actions"
+        v-if="$slots.actions && !actionsAtFoot"
         #actions
       >
         <slot name="actions" />
@@ -75,6 +101,13 @@ export default {
     </PageHeader>
 
     <slot />
+
+    <div
+      v-if="$slots.actions && actionsAtFoot"
+      class="ui-page__foot-actions"
+    >
+      <slot name="actions" />
+    </div>
   </div>
 </template>
 
@@ -154,6 +187,18 @@ export default {
     justify-content: center;
     height:          44px;
     margin-left:     calc(-1 * var(--dev-space-3));
+  }
+
+  .ui-page--phone-actions-foot .ui-page__foot-actions {
+    display:        flex;
+    flex-direction: column;
+    gap:            var(--dev-space-2);
+    width:          100%;
+    margin-top:     var(--dev-space-4);
+
+    > * {
+      width: 100%;
+    }
   }
 }
 </style>

@@ -87,6 +87,9 @@ async function assistantPage(stored = {}) {
     './inbox-state.mjs':     inboxState,
     './assistant-feed.mjs':  feedLib,
     './drawer':              { drawerLive: { open: false } },
+    // Someone with an agent of their own, for whom the feed and its badge count (design review W4).
+    './api':                 { meNow: { record: {}, known: true } },
+    './me-record.mjs':       { meRecordAgentOwn: () => true },
   });
 
   return { mod, prefs, watched };

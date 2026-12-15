@@ -30,10 +30,10 @@ function vueFiles(dir) {
   });
 }
 
-const ALL = ['components', 'pages', 'detail', 'list', 'edit', 'design'].filter((dir) => exists(dir)).flatMap(vueFiles);
+const ALL = ['components', 'pages', 'detail', 'list', 'edit', 'design', 'ui/layout'].filter((dir) => exists(dir)).flatMap(vueFiles);
 
-test('the box, the heading and the page header live in design/, and the old ones are gone', () => {
-  for (const file of ['design/Card.vue', 'design/Section.vue', 'design/PageHeader.vue', 'ui/layout/Page.vue']) {
+test('the box, the heading and the page header live in ui/layout/, and the old ones are gone', () => {
+  for (const file of ['ui/layout/Card.vue', 'ui/layout/Section.vue', 'ui/layout/PageHeader.vue', 'ui/layout/Page.vue']) {
     assert.ok(exists(file), file);
   }
   assert.equal(exists('components/DevPage.vue'), false, 'the page frame is ui/layout/Page.vue');
@@ -47,7 +47,7 @@ test('the box, the heading and the page header live in design/, and the old ones
   }
 
   // Rancher draws every bare HEADER as a 48px grid, so none of the three may be one.
-  for (const file of ['design/Card.vue', 'design/Section.vue', 'design/PageHeader.vue', 'ui/layout/Page.vue']) {
+  for (const file of ['ui/layout/Card.vue', 'ui/layout/Section.vue', 'ui/layout/PageHeader.vue', 'ui/layout/Page.vue']) {
     assert.doesNotMatch(template(file), /<header\b/, file);
   }
 });
@@ -55,11 +55,11 @@ test('the box, the heading and the page header live in design/, and the old ones
 test('no page draws its own title and lede: the one h1 is PageHeader\'s', () => {
   const h1 = ALL.filter((file) => /<h1\b/.test(source(file)));
 
-  assert.deepEqual(h1, [path.join('design', 'PageHeader.vue')]);
+  assert.deepEqual(h1, [path.join('ui', 'layout', 'PageHeader.vue')]);
   for (const file of ALL) {
     assert.doesNotMatch(source(file), /class="subheader\b/, `${ file } writes a page's lede by hand`);
   }
-  for (const file of ['pages/MyWork.vue', 'pages/Workspaces.vue', 'pages/Settings.vue', 'pages/Tools.vue', 'pages/Agents.vue', 'pages/AgentEdit.vue', 'pages/Strata.vue']) {
+  for (const file of ['pages/MyWork.vue', 'pages/WorkspacesPage.vue', 'pages/Settings.vue', 'pages/Tools.vue', 'pages/Automations.vue', 'pages/AutomationEdit.vue', 'pages/Strata.vue']) {
     assert.match(source(file), /import\s+(?:Page\s+from\s+'\.\.\/design\/Page\.vue'|\{[^}]*\bPage\b[^}]*\}\s+from\s+'\.\.\/ui')/, file);
     assert.match(template(file), /<Page\b/, file);
   }
@@ -72,14 +72,14 @@ test('Settings is Sections: the head that folds is written once, in Section, and
   assert.match(settings, /<Section[^>]*\bboxed\b[^>]*\bcollapsible\b/);
   // Onboarding P4: Skills is one row saying where they come from (SkillsRow), and its Open skills is the page.
   assert.match(settings, /<Section\n\s*boxed\n\s*title="Skills"\n\s*icon="icon-file"[\s\S]{0,200}>\n\s*<SkillsRow \/>/, 'Skills is its row');
-  assert.match(settings, /<Section\n\s*boxed\n\s*go\n\s*title="Filesystem"[\s\S]*?@go="showFiles = true"/, 'Filesystem opens its dialog');
+  assert.match(settings, /<Section\n\s*(?:v-if="isAdmin"\n\s*)?boxed\n\s*go\n\s*title="Filesystem"[\s\S]*?@go="showFiles = true"/, 'Filesystem opens its dialog');
   assert.match(settings, /variant="label"/, 'a group of fields is headed by a caption');
   assert.doesNotMatch(settings, /role="button"|@keydown\.space|dev-settings__card|dev-settings__group-title/);
   for (const id of ['settings-creds-toggle', 'settings-cli-toggle', 'settings-team-toggle', 'settings-team', 'settings-team-list', 'settings-skills', 'settings-files']) {
     assert.match(settings, new RegExp(`(data-testid|head-testid)="${ id }"`), id);
   }
 
-  const section = source('design/Section.vue');
+  const section = source('ui/layout/Section.vue');
 
   assert.match(section, /:role="pressable \? 'button' : undefined"/);
   assert.match(section, /:aria-expanded="collapsible \? String\(shown\) : undefined"/);
@@ -90,9 +90,8 @@ test('the titled panels are boxed Sections, not boxes of their own', () => {
   const panels = {
     'pages/Tools.vue':                        /dev-tools__tool\b|dev-tools__head\b/,
     'components/automations/SourcesTab.vue':  /source__head|class="source\b/,
-    'pages/AgentEdit.vue':                    /agent-edit__section|<h3>/,
+    'pages/AutomationEdit.vue':               /agent-edit__section|<h3>/,
     'components/WorkspaceShare.vue':          /workspace-share__card|workspace-share__head\b/,
-    'components/WorkspaceTools.vue':          /workspace-tools__site[" ]|workspace-tools__site-(head|name)/,
     'detail/appsplus.io.appinstance.vue':     /cluster-panel/,
   };
 
@@ -100,15 +99,17 @@ test('the titled panels are boxed Sections, not boxes of their own', () => {
     assert.match(template(file), /<Section[^>]*\bboxed\b/, file);
     assert.doesNotMatch(source(file), gone, file);
   }
-  // The tests that pin the static sites' list still find it: one Section per site.
-  assert.match(template('components/WorkspaceTools.vue'), /<Section\n\s*v-for="site in shareRows"/);
+  // The static sites were a boxed Section each until 2026-12-05; a share is now one row of a boxed list (its icon, its
+  // name and its link: static-share-sheet.test.mjs), and still no box of its own.
+  assert.match(template('components/WorkspaceTools.vue'), /<UiListRow\n\s*v-for="site in sites"/);
+  assert.doesNotMatch(source('components/WorkspaceTools.vue'), /workspace-tools__site[" ]|workspace-tools__site-(head|name)/);
 });
 
 test('an option card is a Card that is interactive and selected', () => {
   const options = {
     'components/RancherPicker.vue':  /rancher-picker__row\b/,
     'components/WorkspaceTools.vue': /workspace-tools__choice"|workspace-tools__choices/,
-    'pages/AgentEdit.vue':           /agent-edit__kind--on/,
+    'pages/AutomationEdit.vue':      /agent-edit__kind--on/,
   };
 
   for (const [file, gone] of Object.entries(options)) {
@@ -116,7 +117,7 @@ test('an option card is a Card that is interactive and selected', () => {
     assert.doesNotMatch(source(file), gone, file);
   }
   assert.match(template('components/RancherPicker.vue'), /:selected="row\.ready && row\.value === selected"/);
-  assert.match(template('pages/AgentEdit.vue'), /:selected="def\.action === 'agent'"/);
+  assert.match(template('pages/AutomationEdit.vue'), /:selected="def\.action === 'agent'"/);
 
   const note = template('components/strata/NoteCard.vue');
 
@@ -134,11 +135,12 @@ test('the workspace page has one actions row, not captioned strips, and the phon
   assert.match(rail, /<Stack\n\s*v-if="narrow"\n\s*gap="3"\n\s*role="list"\n\s*aria-label="Conversations"/);
   assert.doesNotMatch(rail, /title="Actions"/);
   assert.doesNotMatch(rail, /'For review' : 'Reading…'/);
-  // On a phone, with nothing that makes sense to press (action-applies.mjs), there is no row at all.
-  assert.match(rail, /:is="narrow \? 'Stack' : 'Row'"\n\s*v-if="!narrow \|\| \(railShown && steps\.length\)"\n\s*:gap="narrow \? 4 : 5"[\s\S]{0,200}data-testid="dev-stage-row"/, 'the row lays out in a Row (a Stack on a phone)');
-  // No Tools strip (2026-11-26): the static site share is one of the review links, and nothing else of it is drawn.
-  assert.doesNotMatch(template('components/WorkspaceTools.vue'), /title="Tools"/);
-  assert.match(template('components/WorkspaceTools.vue'), /^<template>\n(?:\s*<!--[\s\S]*?-->\n)?\s*<UiLinkAction\n\s*:title="sharesEntry\.what"/);
+  // Desktop lays out in a Row; on a phone the action sits in a bottom StickyBar (F18.8) when steps apply.
+  assert.match(rail, /<Row\n\s*v-if="!narrow"\n\s*:gap="5"[\s\S]{0,160}data-testid="dev-stage-row"/, 'the desktop row lays out in a Row');
+  assert.match(rail, /<StickyBar\n\s*v-if="narrow && railShown && steps\.length"\n\s*edge="bottom"[\s\S]{0,160}data-testid="dev-stage-phone-bar"/, 'the phone action sits in a bottom StickyBar');
+  // No Tools strip (2026-11-26): the static site share is one of the review links (Phase 6 adds a stacked Tools sheet modal, not a strip).
+  assert.doesNotMatch(template('components/WorkspaceTools.vue'), /<Section[^>]*title="Tools"/);
+  assert.match(template('components/WorkspaceTools.vue'), /^<template>\n(?:\s*<!--[\s\S]*?-->\n)?\s*<UiLinkAction\n(?:\s*v-if="[^"]*"\n)?\s*:title="sharesEntry\.what"/);
 
   for (const file of ['components/WorkspaceRail.vue', 'components/WorkspaceTools.vue', 'design/mobile.css']) {
     assert.doesNotMatch(source(file), /group-label|came-back-label|workspace-tools__label|workspace-tools--inline/, file);

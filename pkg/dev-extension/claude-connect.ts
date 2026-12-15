@@ -1,6 +1,6 @@
 // How new conversations connect, from Settings → Agent CLI: dev-api's view of the choice and the saved AWS values,
 // and the one write that checks them with AWS before keeping anything (claude-connection.mjs has the words).
-import { devApi } from './reviews';
+import { devApi } from './http';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;

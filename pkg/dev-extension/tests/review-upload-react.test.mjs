@@ -5,7 +5,7 @@
 //   - github-upload.mjs's two in-page functions against a fake page: which box (the bottom one, once React
 //     has it), the URL read (only one the box did not hold), the box put back, a failure said at once;
 //   - the filter on the tab's requests: every write to GitHub held back but the upload's own;
-//   - server.mjs's uploadToGithub run over a fake browser session: the filter is on before the page loads,
+//   - browser-upload.mjs's uploadToGithub run over a fake browser session: the filter is on before the page loads,
 //     each uploader is used where it is, a page with neither stops in seconds, and the tab is closed;
 //   - review-submit.mjs's progress: which upload of how many, in the pending record, and gone once posted.
 import { test } from 'node:test';
@@ -16,13 +16,14 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
-  GITHUB_UPLOAD_PROBE, GITHUB_UPLOAD_REACT, githubUploadHeld, githubUploadGuard,
+  GITHUB_UPLOAD_PROBE, GITHUB_UPLOAD_REACT, githubUploadHeld,
 } from '../dev-api/github-upload.mjs';
 import { reviewDocsFor } from '../dev-api/review-docs.mjs';
+import { browserUploadFor } from '../dev-api/browser-upload.mjs';
 import { reviewSubmitFor } from '../dev-api/review-submit.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const server = fs.readFileSync(path.join(here, '..', 'dev-api', 'server.mjs'), 'utf8');
+
 const REPO = 'rancher/dashboard';
 const ASSET = (id) => `https://github.com/user-attachments/assets/${ id }`;
 
@@ -232,17 +233,8 @@ test('the tab holds back every write to GitHub but the upload\'s own, and lets r
 
 // ── uploadToGithub, over a fake browser ───────────────────────────────────────────────────────
 
-/** A top-level function of a source, from its head to the brace that closes it at the start of a line. */
-function fnOf(text, head) {
-  const start = text.indexOf(head);
-
-  assert.ok(start >= 0, `${ head } is there`);
-
-  return text.slice(start, text.indexOf('\n}\n', start) + 2);
-}
-
 /**
- * server.mjs's uploadToGithub with the browser faked: `probes` are what the page answers, one a poll (the
+ * browser-upload.mjs's uploadToGithub with the browser faked: `probes` are what the page answers, one a poll (the
  * last repeats), and the uploaders answer their own names. Everything sent to the tab is in `sent`.
  */
 function uploadRig(probes) {
@@ -255,14 +247,12 @@ function uploadRig(probes) {
   let polls = 0;
 
   fs.writeFileSync(file, 'a png');
-  const stubs = {
-    fs,
-    path,
-    uploadCache:   new Map(),
-    UPLOAD_TYPES:  { '.png': 'image/png' },
-    extOf:         (f) => path.extname(f),
-    cdpBase:       async() => 'http://browser',
-    fetch:         async(url, opts) => {
+  const { uploadToGithub } = browserUploadFor({
+    cdpBase:     async() => 'http://browser',
+    uploadTypes: { '.png': 'image/png' },
+    extOf:       (f) => path.extname(f),
+    failure:     (status, message) => Object.assign(new Error(message), { status }),
+    fetch:       async(url, opts) => {
       if (/\/json\/new/.test(url)) {
         sent.push(['open', url.split('?')[1], opts?.method]);
 
@@ -272,7 +262,7 @@ function uploadRig(probes) {
 
       return { ok: true };
     },
-    cdpSession: () => ({
+    connect: () => ({
       on:    (method, fn) => {
         listeners[method] = fn;
       },
@@ -283,27 +273,24 @@ function uploadRig(probes) {
       },
       close: () => sent.push(['close']),
     }),
-    githubUploadGuard,
-    GITHUB_UPLOAD_PROBE,
-    UPLOAD_IN_PAGE:      'classic-uploader',
-    GITHUB_UPLOAD_REACT: 'react-uploader',
-    evaluate:            async(session, fn, arg) => {
+    evalInPage: async(session, fn, arg) => {
       if (fn === GITHUB_UPLOAD_PROBE) {
         return probes[Math.min(polls++, probes.length - 1)];
       }
-      if (typeof fn === 'string') {
-        used.push([fn, arg.name, arg.ct, Buffer.from(arg.b64, 'base64').toString()]);
+      if (arg?.b64) {
+        const which = fn === GITHUB_UPLOAD_REACT ? 'react-uploader' : 'classic-uploader';
 
-        return ASSET(fn);
+        used.push([which, arg.name, arg.ct, Buffer.from(arg.b64, 'base64').toString()]);
+
+        return ASSET(which);
       }
 
       return { title: 'Some pull request', url: 'https://github.com/rancher/dashboard/pull/19786', login: false, notFound: false };
     },
     githubSigninAsk: async(...args) => asked.push(args),
     githubSigninWho: () => 'who',
-    setTimeout:      (fn) => setImmediate(fn),
-  };
-  const { uploadToGithub } = new Function(...Object.keys(stubs), `${ fnOf(server, 'async function uploadToGithub(') }\nreturn { uploadToGithub };`)(...Object.values(stubs));
+    pollMs:          0,
+  });
 
   return {
     run: () => uploadToGithub(file, 'https://github.com/rancher/dashboard/pull/19786'), sent, listeners, closed, used, asked, polls: () => polls,
@@ -434,8 +421,8 @@ test('the page: the composite carries the upload in flight from the review docum
   assert.equal(postingLabel({ uploading: { n: 2, of: 4, name: 'x.png' } }), 'Uploading 2 of 4…');
   assert.equal(postingLabel({ uploading: null }), 'Posting…');
   assert.equal(postingLabel(null), 'Posting…');
-  assert.match(section, /\{\{ posting \? postingLabel : shipping \? 'Approving…' : decideFace\.label \}\}/);
+  // Since upstream's 0.3.888 the findings' post button is the PR view's face, which asks the walk (walkRef) what to say.
   const pr = fs.readFileSync(path.join(here, '..', 'components', 'WorkspacePr.vue'), 'utf8');
 
-  assert.match(pr, /if \(findingsRef\.value\?\.posting\) \{\n\s+return findingsRef\.value\.postingLabel \|\| 'Posting…';/);
+  assert.match(pr, /if \(walkRef\.value\?\.posting && walkRef\.value\.postingLabel\) \{\n\s+return walkRef\.value\.postingLabel;/);
 });

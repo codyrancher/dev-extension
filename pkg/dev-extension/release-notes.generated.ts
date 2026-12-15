@@ -84,81 +84,81 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "summary": "The same as 0.3.876, built from our own copy of Dev; nothing looks different."
   },
   {
-    "version": "0.3.884",
-    "date": "2026-12-03",
-    "summary": "A conversation opens at once from what this browser last read, and a brief network drop no longer shows an error in the chat."
+    "version": "0.3.985",
+    "date": "2026-12-15",
+    "summary": "Fixed mobile chat scrolling the page behind the keyboard by locking AppShell scroll and overscroll chaining, and ensured mobile nav clicks always close the drawer."
   },
   {
-    "version": "0.3.883",
-    "date": "2026-12-03",
-    "summary": "Notifications can be dismissed again, an outage no longer reads as a refused token, and on a slow connection setup finishes by itself and says what it is downloading."
+    "version": "0.3.984",
+    "date": "2026-12-15",
+    "summary": "Unified mobile conversation modals so workspace and global conversations share the same below-header geometry and dismiss cleanly when opening the nav drawer."
   },
   {
-    "version": "0.3.882",
-    "date": "2026-12-03",
-    "summary": "Workbench signs you out when your Rancher session ends, the chat asks for a credential only when one is really missing, and a review that finishes with nothing to post no longer stays on Agent review."
+    "version": "0.3.983",
+    "date": "2026-12-15",
+    "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs."
   },
   {
-    "version": "0.3.881",
-    "date": "2026-12-03",
-    "summary": "Installing from GitHub works on Rancher v2.16, with the repository added as a Helm index, and idle Antigravity conversations are rested like Claude ones."
+    "version": "0.3.982",
+    "date": "2026-12-15",
+    "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs."
   },
   {
-    "version": "0.3.879",
-    "date": "2026-12-01",
-    "summary": "The agent drawer closes on a phone, Next up describes each button truthfully, and the menu and Tools explain themselves."
+    "version": "0.3.981",
+    "date": "2026-12-15",
+    "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences finish loading."
   },
   {
-    "version": "0.3.878",
-    "date": "2026-12-01",
-    "summary": "A smoother first run: My Work fills in sooner, sign-in links stay put, notes and the app builder explain themselves, and the setup screens are clearer."
+    "version": "0.3.980",
+    "date": "2026-12-15",
+    "summary": "Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates."
   },
   {
-    "version": "0.3.877",
-    "date": "2026-12-01",
-    "summary": "Install straight from GitHub, sign in to Claude Code from a sheet, the Workbench name everywhere, and the fixes from a fresh-install test."
+    "version": "0.3.979",
+    "date": "2026-12-15",
+    "summary": "Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates."
   },
   {
-    "version": "0.3.876",
-    "date": "2026-12-01",
-    "summary": "Dev is now Workbench, with a status footer, one split button for every action that you can edit, calmer tooltips, and simpler setup and connection screens."
+    "version": "0.3.978",
+    "date": "2026-12-15",
+    "summary": "Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs."
   },
   {
-    "version": "0.3.875",
-    "date": "2026-11-30",
-    "summary": "Pull request sections and review threads are clearer and easier to scan."
+    "version": "0.3.977",
+    "date": "2026-12-15",
+    "summary": "Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs."
   },
   {
-    "version": "0.3.874",
-    "date": "2026-11-30",
-    "summary": "Queued messages with images or long lines stay in the queue without returning to the message box."
+    "version": "0.3.976",
+    "date": "2026-12-15",
+    "summary": "Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs."
   },
   {
-    "version": "0.3.873",
-    "date": "2026-11-30",
-    "summary": "Queued messages with images or long lines stay in the queue without returning to the message box."
+    "version": "0.3.975",
+    "date": "2026-12-15",
+    "summary": "Fixed multiuser workspace provisioning so image-baked gh/jq skip unwritable /workspaces/.shared/tools and recreated workspaces automatically rebind Released PVs."
   },
   {
-    "version": "0.3.872",
-    "date": "2026-11-30",
-    "summary": "Documentation and walkthrough videos are updated; nothing in Dev looks different."
+    "version": "0.3.974",
+    "date": "2026-12-15",
+    "summary": "Fixed hooks repository push reading full hook records from hooksStore.list()."
   },
   {
-    "version": "0.3.871",
-    "date": "2026-11-30",
-    "summary": "Documentation and walkthrough videos are updated; nothing in Dev looks different."
+    "version": "0.3.973",
+    "date": "2026-12-15",
+    "summary": "Fixed caller context resolution when pushing or pulling hooks to a private GitHub repository."
   },
   {
-    "version": "0.3.870",
-    "date": "2026-11-30",
-    "summary": "Sample prompts open in their own chat tab, setup progress omits time estimates, and the Focus deck is removed."
+    "version": "0.3.972",
+    "date": "2026-12-15",
+    "summary": "Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks."
   },
   {
-    "version": "0.3.869",
-    "date": "2026-11-30",
-    "summary": "Sample prompts open in their own chat tab, setup progress omits time estimates, and the Focus deck is removed."
+    "version": "0.3.971",
+    "date": "2026-12-15",
+    "summary": "Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks."
   }
 ];
 
 /** What this bundle's agent pod boots, as the chart's `dev.rancher.io/agent-boot` annotation says it. */
-export const RELEASE_AGENT_BOOT = "784e4c497b803d4d";
+export const RELEASE_AGENT_BOOT = "19c4e946b44b0aed";

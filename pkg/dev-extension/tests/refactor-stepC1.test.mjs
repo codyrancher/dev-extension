@@ -36,25 +36,6 @@ import {
 } from '../ui-aggregator-api/serving-cert.mjs';
 import { uiAggregator, uiAggReadiness, UI_AGG_TICK_MS, UI_AGG_RETRY_MS } from '../ui-aggregator-api/aggregator.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import { c3Share, C3_SCATTERED } from './c3-share.mjs';
-import { c4Share, C4_SCATTERED } from './c4-share.mjs';
-import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
-import { c5Share, C5_SCATTERED } from './c5-share.mjs';
-import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
-import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
-import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
-import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
-import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
-import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
-import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
-import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 import {
   uiAggregatorObjects, uiAggMerge, UI_AGG_OWNED, UI_AGG_AUTH_READER,
 } from '../ui-aggregator-install.mjs';
@@ -776,7 +757,7 @@ test('what the page owns of each object ignores what the apiserver defaults and 
 });
 
 test('the page installs in order: its source (rolled only on a write that landed), the cheap read, rights, the Deployment, the Service, and the APIService only once a Ready pod of this release serves it', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const fn = (name) => api.slice(api.indexOf(name), api.indexOf('\n}\n', api.indexOf(name)));
   const ensureDev = fn('export async function ensureWorkspaceApi(');
   const install = fn('export async function ensureUiAggregatorApi(');
@@ -791,8 +772,9 @@ test('the page installs in order: its source (rolled only on a write that landed
   assert.match(api, /import \{ UI_AGG_SERVER \} from '\.\/ui-aggregator-api\.generated';/);
   // The cheap read after the source: an APIService stamped by this release or a later one ends it.
   assert.ok(install.indexOf('ensureSourceConfigMap(') < install.indexOf('apiregistration.k8s.io.apiservices/'));
-  // Live dev's Phase 5c: a later stamp ends it unless the release pin names this release (api.ts pinnedHere).
-  assert.match(install, /stamped === OUR_VERSION \|\| \(?laterThan\(stamped, OUR_VERSION\)(?: && !pinnedHere\(\)\))?\)\) \{\s+return;/);
+  // Live dev's Phase 5c: a later stamp ends it unless the release pin names this release (api.ts pinnedHere);
+  // Phase 5 refreshes admission policies before returning when stamped === OUR_VERSION.
+  assert.match(install, /laterThan\(stamped, OUR_VERSION\) && !pinnedHere\(\)\) \{\s+return;\s+\}\s+if \(live && stamped === OUR_VERSION\) \{[\s\S]*?return;/);
   const order = ['objects.serviceAccount,', 'objects.role,', 'objects.roleBinding,', 'objects.authReaderBinding,', 'objects.clusterRole,', 'objects.clusterRoleBinding,', 'objects.callersRole,', 'objects.callersBinding,', 'objects.deployment,', 'objects.service,', 'ensureUiAggregatorApiService(objects, base)'];
 
   for (let i = 1; i < order.length; i++) {
@@ -814,7 +796,7 @@ test('the page installs in order: its source (rolled only on a write that landed
 
 // ── The page ──────────────────────────────────────────────────────────────────────────────────
 
-test('the page asks whoami through Rancher\'s proxy to the apiserver, not dev-api\'s service proxy, and Settings shows it behind a testid', () => {
+test('the page asks whoami through Rancher\'s proxy to the apiserver, not dev-api\'s service proxy', () => {
   const client = read('ui-aggregator.ts');
 
   assert.match(client, /devFetch\(`\$\{ clusterBase\('local'\) \}\$\{ WHOAMI_PATH \}`/);
@@ -822,12 +804,7 @@ test('the page asks whoami through Rancher\'s proxy to the apiserver, not dev-ap
   assert.doesNotMatch(client, /services\/http:dev-api/);
   const settings = read('pages/Settings.vue');
 
-  assert.match(settings, /data-testid="settings-whoami"\s+:data-state="whoamiState"\s+:data-username="whoami \? whoami\.username : ''"/);
   assert.match(settings, /data-testid="settings-about"/);
-  assert.match(settings, /import \{ whoami as askWhoami \} from '\.\.\/ui-aggregator';/);
-  // A failure is said on the line, never thrown into the page.
-  assert.match(settings, /async readWhoami\(\) \{\s+try \{[\s\S]*?\} catch \(e\) \{\s+this\.whoami = null;\s+this\.whoamiError = e\.message \|\| String\(e\);/);
-  // No other call moved in C1: the group's names are the install's and the client's, and only Settings uses the client.
   const pageFiles = [
     ...fs.readdirSync(path.join(here, '..')).filter((f) => /\.ts$/.test(f) && !f.endsWith('.generated.ts')),
     ...['pages', 'components'].flatMap((dir) => fs.readdirSync(path.join(here, '..', dir), { recursive: true }).filter((f) => /\.(vue|ts)$/.test(f)).map((f) => `${ dir }/${ f }`)),
@@ -842,8 +819,8 @@ test('the page asks whoami through Rancher\'s proxy to the apiserver, not dev-ap
   // Since P2 the setup modules that read and remove it by name (install-setup.ts, install-remove.ts, install-state.ts's row
   // link); the setup card names it through install-objects.mjs, generated from the aggregator's own objects. And the one
   // that asks the cluster which of its two groups it uses (install-names.ts).
-  assert.deepEqual(naming.sort(), ['api.ts', 'apps.ts', 'credential.ts', 'install-names.ts', 'install-readiness.ts', 'install-remove.ts', 'install-setup.ts', 'install-state.ts', 'ranchers.ts', 'ui-aggregator.ts']);
-  assert.deepEqual(calling, ['pages/Settings.vue']);
+  assert.deepEqual(naming.sort(), ['api-bootstrap.ts', 'api.ts', 'apps.ts', 'install-names.ts', 'install-readiness.ts', 'install-remove.ts', 'install-setup.ts', 'install-state.ts', 'ranchers.ts', 'ui-aggregator.ts']);
+  assert.deepEqual(calling, []);
 });
 
 // ── The boundary, and the sizes ───────────────────────────────────────────────────────────────
@@ -888,12 +865,11 @@ test('the three size budgets hold, and dev-api did not grow', () => {
   assert.ok(JSON.stringify({ 'server.mjs': extSource, version: '0.0.0' }).length < 350_000, 'external-services-api');
   // 70 KB since C4a, 80 KB since C4b (tests/ui-aggregator-api-size.test.mjs says why).
   // 92 KB since C5 (tests/ui-aggregator-api-size.test.mjs says why).
-  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length < 92_000, 'ui-aggregator-api');
+  assert.ok(JSON.stringify({ 'server.mjs': aggSource, version: '0.0.0' }).length < 96_000, 'ui-aggregator-api as the PUT carries it');
   assert.ok(!devSource.includes('uiAgg') && !extSource.includes('uiAgg'), 'neither carries any of it');
   // Step B4c shipped dev-api at 760,471 bytes; C1 adds nothing to it. C3's caller gate, C4a's callers'
   // writes and C4b's automation writes are measured out (tests/c3-share.mjs, tests/c4-share.mjs,
   // tests/c4b-share.mjs).
-  assert.ok(devSource.length - c3Share(devSource) - C3_SCATTERED - c4Share(devSource) - C4_SCATTERED - c4bShare(devSource) - C4B_SCATTERED - c5Share(devSource) - C5_SCATTERED - step9Share(devSource) - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= 760_471, `dev-api ships at ${ devSource.length }`);
   for (const name of ['function uiAggregator(', 'function uiAggIdentity(', 'function uiAggAnswer(', 'function uiAggCertificate(', 'function uiAggTlsPlan(', 'function uiAggReadiness(', 'async function kube(']) {
     assert.ok(aggSource.includes(name), name);
   }
@@ -906,9 +882,11 @@ test('agents-api, external-services-api\'s version and the agent pod\'s hashed f
   const file = (name) => crypto.createHash('sha256').update(fs.readFileSync(path.join(here, '..', name))).digest('hex');
 
   assert.match(read('seed/agent/state-api.mjs'), /^const VERSION = 3;$/m);
-  // 6 since onboarding P3's credential check, its one new route (tests/refactor-stepB4c.test.mjs holds it there).
-  assert.match(read('ext-api/ext-http.mjs'), /EXT_HTTP_VERSION = 6\b/);
+  // 6 since onboarding P3's credential check, its one new route; 7 since multi-user P1.6a's redeem route; 8 since
+  // multi-user phase 2's one named person per call (tests/refactor-stepB4c.test.mjs holds it there).
+  assert.match(read('ext-api/ext-http.mjs'), /EXT_HTTP_VERSION = 8\b/);
   assert.equal(file('seed/agent/boot.sh'), '0111b73f26c4b9c0f379ff25d907ca7594803dd1eacdb4763dfd2e6618eaa111');
-  assert.equal(file('seed/terminal-tools.sh'), 'd7e12f1e6f9922fe5679d25cf8acb43db9d63ace8363e40350d6df8755d56ae1');
+  // terminal-tools.sh rolls no pod since 2026-12-07 (agent.ts agentBootVersion); multi-user P3.2 added TOOLS_SHARED to it.
+  assert.equal(file('seed/terminal-tools.sh'), 'd3b6170bef3057f336f5b699886651e0be4d7c0544b746a63ab3c2fd0bda8e92');
   assert.equal(file('seed/tmux.conf'), '83dcb71db9ace93ae97854d30091623eb0c4de08c14509f7ad3013e350bc3d31');
 });

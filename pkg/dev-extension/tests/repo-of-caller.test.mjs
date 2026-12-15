@@ -9,6 +9,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
+import { callerClassFor } from '../dev-api/caller-class.mjs';
+
 const source = fs.readFileSync(new URL('../dev-api/server.mjs', import.meta.url), 'utf8');
 
 function slice(name) {
@@ -41,9 +43,15 @@ function load({ pods = {}, instances = {}, ip = '' } = {}) {
     return instances[name];
   };
   const callerRequest = { getStore: () => ({ socket: { remoteAddress: ip } }) };
-  const make = new Function('k8s', 'INSTANCES', 'callerRequest', 'REPO_NAME', 'DEFAULT_REPO', 'callerByIp',
+  const INSTANCES = '/apis/dev.rancher.io/v1/installations';
+  // Since multi-user phase 1 callerOf places an address through the route guard's classifier, over the same cluster.
+  const callerClass = callerClassFor({
+    pods:     async(at) => (await k8s(`/api/v1/pods?fieldSelector=status.podIP%3D${ encodeURIComponent(at) }&limit=2`)).items || [],
+    instance: (name) => k8s(`${ INSTANCES }/${ encodeURIComponent(name) }`).catch(() => null),
+  });
+  const make = new Function('k8s', 'INSTANCES', 'callerRequest', 'REPO_NAME', 'DEFAULT_REPO', 'callerClass',
     `${ slice('callerOf') }\n${ slice('repoOf') }\nreturn repoOf;`);
-  const repoOf = make(k8s, '/apis/dev.rancher.io/v1/installations', callerRequest, /^[\w.-]+\/[\w.-]+$/, 'rancher/dashboard', new Map());
+  const repoOf = make(k8s, INSTANCES, callerRequest, /^[\w.-]+\/[\w.-]+$/, 'rancher/dashboard', callerClass);
 
   return { repoOf, reads };
 }

@@ -53,14 +53,17 @@ export function contentVersion(parts: string[]): string {
  *
  * A step whose body records no fingerprint is only ever created, which is how every step that
  * predates this keeps its old behaviour.
+ *
+ * `what` names the steps to the pin's list: the agent's seed, written alone ahead of the rest (agent.ts,
+ * ensureAgentSource), passes the agent's whole list, so a pin holds the agent back under one name.
  */
-export async function ensureCurrent(steps: InstallStep[]): Promise<void> {
+export async function ensureCurrent(steps: InstallStep[], what = steps.map((step) => step.label).join(', ')): Promise<void> {
   /*
    * The release pin (release-pin.mjs): one naming another release leaves every object here as the pinned release
    * made it, and makes none that is missing either, since what this tab would make is another release's, set down
    * beside the pinned one's objects.
    */
-  if (await installPinned(steps.map((step) => step.label).join(', '))) {
+  if (await installPinned(what)) {
     return;
   }
   for (const step of steps) {

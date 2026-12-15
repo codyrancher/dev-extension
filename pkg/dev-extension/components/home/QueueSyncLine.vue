@@ -5,6 +5,7 @@
 import { UiText } from '../../ui';
 import { home } from '../../home/home-data';
 import { queueSyncLine } from '../../my-work-standing.mjs';
+import { subscribeNow } from '../../now';
 
 export default {
   name: 'HomeQueueSyncLine',
@@ -28,13 +29,13 @@ export default {
   },
 
   mounted() {
-    this.tick = setInterval(() => {
-      this.now = Date.now();
-    }, 1000);
+    this.stopClock = subscribeNow(1000, (t) => {
+      this.now = t;
+    });
   },
 
   beforeUnmount() {
-    clearInterval(this.tick);
+    this.stopClock?.();
   },
 };
 </script>

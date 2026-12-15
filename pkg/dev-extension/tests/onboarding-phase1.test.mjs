@@ -22,7 +22,7 @@ import {
 } from '../dev-api/system-health.mjs';
 import { secretFromList } from '../secret-stores.mjs';
 import {
-  setupStatusOf, setupGithubWouldConflict, setupMine, SETUP_STEP_IDS, SETUP_GITHUB_TOKEN_URL,
+  setupStatusOf, setupMine, SETUP_STEP_IDS, SETUP_GITHUB_TOKEN_URL,
 } from '../setup-status.mjs';
 import { githubTokenVerdict, githubTokenScopes, GITHUB_TOKEN_NEW_URL } from '../github-token.mjs';
 import { askToPrompt, askId } from '../ask-prompt.mjs';
@@ -193,7 +193,7 @@ test('a Deployment is ready only when Available; a pull that will not clear is d
 });
 
 test('the readiness reads settle the rows: api.ts no longer marks a service ready because its installer returned', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const install = api.slice(api.indexOf('export async function installDevResources('), api.indexOf('\n}\n', api.indexOf('export async function installDevResources(')));
 
   assert.doesNotMatch(install, /setInstallStep\('(extApi|devApi|uiAgg|apps)', 'ready'\)/);
@@ -210,21 +210,17 @@ test('the readiness reads settle the rows: api.ts no longer marks a service read
 
 const store = (name, keys = ['GH_TOKEN']) => ({ metadata: { name }, data: Object.fromEntries(keys.map((k) => [k, Buffer.from('v').toString('base64')])) });
 
-test('the stores: counts and flags only, two with nobody named is the conflict the 409 is, and agrees with secretFromList', () => {
+test('the stores: a count only; since multi-user R2 several stores are no conflict, as secretFromList reads only the caller\'s', () => {
   const one = [store('dev-secrets-a')];
   const two = [store('dev-secrets-a'), store('dev-secrets-b'), store('dev-secrets-c', ['JIRA_TOKEN'])];
 
-  assert.deepEqual(systemHealthStores(one, 'GH_TOKEN', ''), {
-    holding: 1, named: false, conflict: false, ownerMissing: false,
-  });
-  assert.equal(systemHealthStores(two, 'GH_TOKEN', '').conflict, true);
-  assert.throws(() => secretFromList(two, 'GH_TOKEN', '', ''), (e) => e.status === 409, 'the same rule as the stores\' read');
-  assert.deepEqual(systemHealthStores(two, 'GH_TOKEN', 'b'), {
-    holding: 2, named: true, conflict: false, ownerMissing: false,
-  });
-  assert.equal(systemHealthStores(two, 'GH_TOKEN', 'dev-secrets-c').ownerMissing, true, 'a default with no token answers nothing');
-  assert.equal(secretFromList(two, 'GH_TOKEN', '', 'dev-secrets-c'), '');
-  assert.doesNotMatch(JSON.stringify(systemHealthStores(two, 'GH_TOKEN', 'b')), /dev-secrets/, 'no store\'s name, which is a person\'s id');
+  // R2 (P2.15, I5) deleted the standing owner the conflict and ownerMissing flags were about: every read names its person.
+  assert.deepEqual(systemHealthStores(one, 'GH_TOKEN'), { holding: 1 });
+  assert.deepEqual(systemHealthStores(two, 'GH_TOKEN'), { holding: 2 });
+  assert.equal(secretFromList(two, 'GH_TOKEN'), '', 'a read naming nobody gets nothing, however many stores there are');
+  assert.equal(secretFromList(two, 'GH_TOKEN', 'b'), 'v');
+  assert.equal(secretFromList(two, 'GH_TOKEN', 'c'), '');
+  assert.doesNotMatch(JSON.stringify(systemHealthStores(two, 'GH_TOKEN')), /dev-secrets/, 'no store\'s name, which is a person\'s id');
 });
 
 test('the document: each service\'s state, unknown when it could not be read, the APIService by its discovery, the CLIs by the usage read', () => {
@@ -235,7 +231,6 @@ test('the document: each service\'s state, unknown when it could not be read, th
     apiServiceStatus: 503,
     agentDeployment:  undefined,
     stores:           [store('dev-secrets-a'), store('dev-secrets-b')],
-    owner:            '',
     usage:            { claude: { error: 'not signed in' }, agy: { week: { percent: 3 } } },
   });
   const by = Object.fromEntries(doc.services.map((s) => [s.id, s]));
@@ -248,8 +243,8 @@ test('the document: each service\'s state, unknown when it could not be read, th
   assert.equal(by.agent.state, 'unknown', 'a failed read is not evidence');
   assert.equal(doc.cli.claude.state, 'signed-out');
   assert.equal(doc.cli.agy.state, 'signed-in');
-  assert.equal(doc.github.conflict, true);
-  assert.equal(doc.attention, 4, 'two services, the conflict and Claude');
+  assert.deepEqual(doc.github, { holding: 2 });
+  assert.equal(doc.attention, 3, 'two services and Claude: two stores are no conflict since multi-user R2');
   assert.equal(systemHealthApiService(200).state, 'ready');
   assert.equal(systemHealthApiService(404).state, 'missing');
   assert.equal(systemHealthCli({ claude: { error: 'the login has expired; it is renewed when a conversation next runs' } }).claude.state, 'signed-out');
@@ -260,9 +255,11 @@ test('the document: each service\'s state, unknown when it could not be read, th
 test('the route is served, read for everyone at most every 15 s, watched on the hub, and never a value from a store', () => {
   const server = read('dev-api/server.mjs');
 
-  assert.match(server, /\['GET', \/\^\\\/system\\\/health\$\/, async\(\) => systemHealth\.get\(\)\],/);
+  // An administrator's since multi-user R2 (P2.15), which it was in effect before: read before Finish too.
+  // With `cli` the caller's own pod's since multi-user P3.7, from their reading as held, never a fresh exec.
+  assert.match(server, /\['GET', \/\^\\\/system\\\/health\$\/, async\(m, url, body, req\) => systemHealthForCaller\(await systemHealth\.get\(\), \(await planUsageFor\(await personOf\(req\)\.catch\(\(\) => null\), \{ read: false \}\)\)\.value\), 'a'\],/);
   assert.match(server, /\[\/\^\\\/system\\\/health\$\/, 30_000\],/);
-  assert.match(server, /'\/system\/health': \{/);
+  assert.match(read('dev-api/openapi.mjs'), /'\/system\/health': \{/);
   assert.match(server, /const systemHealth = heldFor\(SYSTEM_HEALTH_HOLD_MS, readSystemHealth\);/);
   assert.doesNotMatch(read('dev-api/system-health.mjs'), /Buffer\.from|base64|atob/, 'stores are only tested for holding a key');
   assert.doesNotMatch(read('dev-api/system-health.mjs').replace(/^\s*\/\/.*$/gm, ''), /holders[,:]|standing/, 'the document carries no store names');
@@ -320,7 +317,7 @@ test('GitHub: todo with no token, failed when GitHub refused it, done with the l
 
 test('access is a fact for administrators, never a choice; integrations are done by their keys, and Later is kept from either store', () => {
   assert.equal(stepOf(setupStatusOf(base({ install: install('ready', { admin: false }) })), 'access'), undefined);
-  assert.deepEqual([stepOf(setupStatusOf(base()), 'access').state, stepOf(setupStatusOf(base()), 'access').label], ['done', 'Only administrators can use Workbench']);
+  assert.deepEqual([stepOf(setupStatusOf(base()), 'access').state, stepOf(setupStatusOf(base()), 'access').label], ['done', 'Who can use Workbench']);
   assert.equal(stepOf(setupStatusOf(base({ laterHere: ['jira'] })), 'jira').later, true, 'put off in this browser while dev-api does not keep setupLater');
   const s = setupStatusOf(base({ keys: ['GH_TOKEN', 'JIRA_TOKEN', 'VPN_USERNAME'], prefs: { cli: 'claude', setupLater: ['figma'], notesBackup: 'disabled' } }));
 
@@ -331,24 +328,23 @@ test('access is a fact for administrators, never a choice; integrations are done
   assert.deepEqual(s.steps.map((st) => st.id), SETUP_STEP_IDS);
 });
 
-test('first work: this person\'s workspaces, and the ones made before the owner label are the cluster owner\'s', () => {
-  const ws = [{ owner: '' }, { owner: '' }, { owner: 'other' }];
+// Since multi-user phase 2 (P2.13 part 2) a workspace with no owner is nobody's, not the cluster owner's
+// (tests/multiuser-p2-page.test.mjs holds F3.3's fixture).
+test('first work: this person\'s workspaces, and the ones with no owner are nobody\'s', () => {
+  const ws = [{ owner: '' }, { owner: '' }, { owner: 'other' }, { owner: 'me' }];
 
-  assert.equal(setupMine({ workspaces: ws, owner: 'me' }, true), 2, 'an admin, with the logins unknown, is the cluster owner');
-  assert.equal(setupMine({ workspaces: ws, owner: 'me' }, false), 0);
-  assert.equal(setupMine({ workspaces: ws, owner: 'me', queue: { login: 'boss' }, github: { login: 'me-gh' } }, true), 0, 'the queue runs on somebody else\'s token');
-  assert.equal(setupMine({ workspaces: ws, owner: 'other', queue: { login: 'boss' }, github: { login: 'boss' } }, false), 3);
-  assert.equal(stepOf(setupStatusOf(base({ workspaces: ws })), 'first-work').state, 'done');
+  assert.equal(setupMine({ workspaces: ws, owner: 'me' }), 1);
+  assert.equal(setupMine({ workspaces: ws, owner: 'other', queue: { login: 'boss' }, github: { login: 'boss' } }), 1, 'the queue\'s owner counts only their own');
+  assert.equal(setupMine({ workspaces: ws, owner: '' }), 0, 'nobody known counts none');
+  assert.equal(stepOf(setupStatusOf(base({ workspaces: ws, owner: 'me' })), 'first-work').state, 'done');
+  assert.equal(stepOf(setupStatusOf(base({ workspaces: ws.slice(0, 3), owner: 'me' })), 'first-work').state, 'todo');
 });
 
-test('a second token: saving would conflict only with one holder, nobody named, and not already this person\'s', () => {
-  const health = (holding, named = false) => ({ github: { holding, named } });
+test('a second token is no conflict: since multi-user R2 every person\'s token is their own (P2.15)', () => {
+  const status = setupStatusOf(base({ health: { github: { conflict: true, holding: 2, named: false } } }));
 
-  assert.equal(setupGithubWouldConflict(health(1), false), true);
-  assert.equal(setupGithubWouldConflict(health(1), true), false, 'replacing your own');
-  assert.equal(setupGithubWouldConflict(health(0), false), false, 'the first token');
-  assert.equal(setupGithubWouldConflict(health(1, true), false), false, 'a default is named');
-  assert.equal(setupStatusOf(base({ health: { github: { conflict: true } } })).sharedStoreConflict, true);
+  assert.ok(!('sharedStoreConflict' in status) && !('queueLogin' in status));
+  assert.doesNotMatch(read('setup-status.mjs'), /WouldConflict|sharedStoreConflict|queueLogin/);
 });
 
 test('requireSetup: never throws, never navigates, lets the action run where nobody can be asked, asks GitHub and the agent their own prompt', () => {
@@ -357,7 +353,7 @@ test('requireSetup: never throws, never navigates, lets the action run where nob
 
   assert.match(fn, /if \(!setupPromptHosted\(\)\) \{\n\s+return true;/);
   assert.match(fn, /openSetupPrompt\('github', why\)/);
-  assert.match(fn, /if \(need === 'agent'\) \{\n\s+if \(!await requireAgentSignin\(sources\.health, sources\.prefs\?\.cli \|\| 'claude'\)\) \{\n\s+return false;\n\s+\}\n\s+continue;/, 'the agent\'s choice is never asked; Claude Code\'s sign-in is, when it is read signed out (fresh install B4)');
+  assert.match(fn, /if \(need === 'agent'\) \{[\s\S]{0,700}if \(!await requireAgentSignin\(sources\.health, cli \|\| 'claude'\)\) \{\n\s+return false;\n\s+\}\n\s+continue;/, 'the agent\'s choice is never asked; Claude Code\'s sign-in is, when it is read signed out (fresh install B4)');
   assert.match(fn, /if \(!step \|\| step\.state === 'done'\) \{\n\s+continue;/);
   assert.match(fn, /promptForSecret\(need, why\)/);
   assert.match(fn, /\} catch \{[\s\S]*return true;/);
@@ -400,12 +396,12 @@ test('GitHub\'s answer as a verdict: refused, no repo, a missing scope, fine-gra
   const one = 'scopes=repo,workflow,read:org,user:email,project';
 
   assert.ok(GITHUB_TOKEN_NEW_URL.endsWith(one) && SETUP_GITHUB_TOKEN_URL.endsWith(one), 'the links tick every scope');
-  for (const file of ['connections.mjs', 'github-token.mjs', 'setup-status.mjs', 'secrets.ts']) {
+  for (const file of ['connections.mjs', 'github-token.mjs', 'setup-status.mjs']) {
     assert.match(read(file), /from '\.\/github-scopes\.mjs'/, `${ file } reads the one list`);
     assert.doesNotMatch(read(file), /scopes=repo|'read:user'|read:project/, `${ file } spells no scope list of its own`);
   }
   assert.doesNotMatch(read('inbox-items.mjs'), /github-scope|Replace token/, 'no later ask to replace the token for a scope');
-  assert.doesNotMatch(read('connections.mjs') + read('secrets.ts') + read('secret-prompt.ts'), /read:project/);
+  assert.doesNotMatch(read('connections.mjs') + read('secret-prompt.ts'), /read:project/);
 });
 
 // Onboarding P3 replaced the GitHub step with the connect sheet: a save follows an accepted check, and nothing else.
@@ -413,23 +409,24 @@ test('the GitHub ask saves nothing GitHub has not answered for', () => {
   const sheet = read('components/connect/ConnectSheet.vue');
 
   assert.match(sheet, /if \(outcome\.state === 'ok' && \(outcome\.canSave \|\| outcome\.signedIn\)\) \{\n\s+await this\.save\(outcome\);/);
-  assert.match(read('secret-owner.ts'), /application\/strategic-merge-patch\+json/);
 });
 
 // ── 8. Who can use Dev: held until phase 2 (the person's decision, 2026-11-27) ───────────────
 
 test('nothing in the page can make or bind a role that grants Dev, and no card is about who may use it', () => {
   const page = fs.readdirSync(PKG, { recursive: true })
-    .filter((f) => /\.(ts|vue|mjs)$/.test(f) && !/node_modules|\.generated\.ts$|^tests\/|^dev-api\/|^ext-api\/|^ui-aggregator-api\/|^seed\/|^agent-seed\//.test(f));
+    .filter((f) => /\.(ts|vue|mjs)$/.test(f) && !/node_modules|^\.shell\/|\.generated\.ts$|^tests\/|^dev-api\/|^ext-api\/|^ui-aggregator-api\/|^seed\/|^agent-seed\//.test(f));
   const making = page.filter((f) => /management\.cattle\.io\.globalroles(?!binding)|dev-extension-user|applyAccessChoice/.test(read(f)));
 
   assert.deepEqual(making, [], 'no page code names the Dev user role or a GlobalRole write');
   assert.equal(fs.existsSync(path.join(PKG, 'access-role.mjs')), false);
   assert.equal(fs.existsSync(path.join(PKG, 'access.ts')), false);
-  // Dev is for a single-user Rancher whose one user is an administrator (the person, 2026-11-30): no card says who
-  // may use it, nothing tells "no access" from "not set up", and the README says it once, where an installer reads.
+  // Dev is for a single-user Rancher whose one user is an administrator (the person, 2026-11-30): no setup card says who
+  // may use it, nothing tells "not set up" apart, and the README says it once, where an installer reads. Since multi-user
+  // phase 2 someone Rancher refuses outright gets one can't-open state (design review R4-M1), drawn by DevShell and
+  // tested in tests/multiuser-p2-no-access.test.mjs; it is not a setup card and grants nothing.
   for (const file of ['pages/Setup.vue', 'components/setup/ClusterSetup.vue', 'setup-status.mjs', 'install-previews.mjs', 'product.ts', 'install-state.ts']) {
-    assert.doesNotMatch(read(file), /for administrators for now|Only Rancher administrators can use|no-access|not-set-up|devRegistered/, file);
+    assert.doesNotMatch(read(file), /for administrators for now|Only Rancher administrators can use|not-set-up|devRegistered/, file);
   }
   assert.match(fs.readFileSync(path.join(PKG, '..', '..', 'README.md'), 'utf8'), /Workbench is meant for a Rancher that one person uses, and that person must be a Rancher administrator\./);
   assert.match(read('product.ts'), /if \(!ok && \(installState\.devApiStatus >= 500 \|\| installState\.devApiStatus === 0\)\) \{\n\s+markNeedsAdmin\(\);/, 'only a dev-api that is not answering holds a page that is not an administrator\'s');
@@ -469,61 +466,20 @@ test('admin is asked once management has loaded, never assumed; only an admin\'s
   assert.match(gate, /\} catch \{\n\s+admin = false;/);
   assert.match(product, /whenInstallAllowed\(\(\) => \{\n\s+installDevResources\(store\)/);
   // P2's R11: the agent waits for the Cluster check (the dry run of its pod) before it is created.
-  assert.match(read('main.ts'), /whenInstallAllowed\(async\(\) => \{\n[\s\S]*?if \(!\(await whenClusterChecked\(\)\)\) \{\n\s+return;\n\s+\}\n\s+setInstallStep\('agent', 'running'\);\n\s+ensureAgent\(\)/);
+  // Outside a setup it waits for the services first, so an update rolls the agent pod last (release-agent-last.test.mjs).
+  assert.match(read('main.ts'), /whenInstallAllowed\(async\(\) => \{\n[\s\S]*?if \(!\(await whenClusterChecked\(\)\)\) \{\n\s+return;\n\s+\}\n[\s\S]*?if \(!setupRunning\(\)\) \{\n\s+await whenServicesInstalled\(AGENT_AFTER_SERVICES_MS\);\n\s+\}\n\s+setInstallStep\('agent', 'running'\);\n\s+ensureAgent\(\)/);
   assert.doesNotMatch(read('main.ts'), /whenLoggedIn\(\(\) => \{\n\s+setInstallStep\('agent'/);
   assert.match(gate, /return Number\(e\?\.status\) !== 404;/, 'only a missing dev-api Deployment asks for consent');
-  // P2: the consent card's items come from install-objects.mjs, which the installers' own builders feed.
-  assert.match(read('install-objects.mjs'), /An agent pod with full control of this cluster/);
-  assert.match(read('install-objects.mjs'), /privileged and bound to cluster-admin/);
+  // P2 / Phase 5 F2.2: the consent card's items come from install-objects.mjs, which the installers' own builders feed.
+  assert.match(read('install-objects.mjs'), /An agent pod for each person, while they use it/);
+  assert.match(read('install-objects.mjs'), /full control of this cluster/);
 });
 
-// ── 11. The queue's login without a second read of the queue ─────────────────────────────────
+// ── 11. The queue's login: gone in R2 (P2.15), with the line that named whose queue it was ────────────
 
-test('the queue login comes from the shared watch\'s frame, and the queue is read only when no frame comes', async() => {
-  const { queueLoginOnce } = await import('../queue-login.mjs');
-  const timers = [];
-  const later = (fn) => {
-    timers.push(fn);
-
-    return timers.length;
-  };
-  const cancel = (id) => {
-    timers[id - 1] = null;
-  };
-  let reads = 0;
-  let stops = 0;
-  let deliver = null;
-  const watch = (cb) => {
-    deliver = cb;
-
-    return () => {
-      stops++;
-    };
-  };
-  const readQueue = () => {
-    reads++;
-
-    return Promise.resolve({ work: { login: 'from-read' } });
-  };
-
-  // A page with My Work open: the watch hands the held frame, and nothing reads the queue.
-  const first = queueLoginOnce({ watch, read: readQueue, later, cancel });
-
-  deliver({ work: null, standing: { state: 'setup' } });
-  deliver({ work: { login: 'octo' } });
-  assert.equal(await first, 'octo');
-  assert.equal(reads, 0, 'no read of its own');
-  assert.equal(stops, 1, 'the watch is let go');
-  assert.equal(timers[0], null, 'the fallback is cancelled');
-
-  // A page without it and no frame: one read when the wait runs out.
-  const second = queueLoginOnce({ watch, read: readQueue, later, cancel });
-
-  timers[1]();
-  assert.equal(await second, 'from-read');
-  assert.equal(reads, 1);
-  assert.equal(stops, 2);
-  assert.doesNotMatch(read('setup-status.ts'), /my-work\/queue/, 'setup-status never fetches the queue by its path');
+test('setup-status never reads the queue: nothing on the page says whose queue it is any more', () => {
+  assert.ok(!fs.existsSync(new URL('../queue-login.mjs', import.meta.url)));
+  assert.doesNotMatch(read('setup-status.ts'), /my-work\/queue|watchMyWorkQueue|readMyWorkQueue|queueLogin/, 'setup-status never fetches the queue');
 });
 
 // ── 12. Integration asks: once, to their own person, in one tab, never after Later or a refresh (M2) ──
@@ -604,7 +560,8 @@ test('live differs when its checkout has uncommitted changes or its commit is no
 test('every agent-starting entry point asks for setup first, and forks say why they do not', () => {
   for (const [file, re] of [
     ['components/WorkspaceRail.vue', /async focusAsk\(\) \{\n\s+if \(!this\.conversations\.length\) \{\n[^\n]*\n\s+if \(!await requireSetup\(\['agent'\]/],
-    ['components/code/CodeDiscussion.vue', /requireSetup\(\['agent'\]/], ['components/DevSidebar.vue', /requireSetup\(\['agent'\]/],
+    ['components/code/CodeDiscussion.vue', /requireSetup\(\['agent'\]/], ['components/DevSidebar.vue', /promptAgentWith\(/],
+    ['overlay.ts', /export async function promptAgentWith\([\s\S]*?requireSetup\(\['agent'\]/],
   ]) {
     assert.match(read(file), re, file);
   }
@@ -636,9 +593,8 @@ test('live differing from stable pulses the switcher and the Live entries slowly
   for (const name of ['UiBrandButton', 'UiIconButton', 'UiMenuItem']) {
     assert.ok(entries.some(([key, entry]) => key === name && entry.props?.includes('pulse')), `${ name } catalogs pulse`);
   }
-  assert.match(read('pages/DevShell.vue'), /:pulse="brandPulse"\n\s+:aria-label="switcherLabel"/);
+  assert.match(read('pages/DevShell.vue'), /:pulse="!narrow && brandPulse"\n\s+:aria-label="switcherLabel"/);
   const menu = read('components/LiveMenu.vue');
 
-  assert.match(menu, /data-testid="dev-menu-live-switch"[\s\S]{0,200}:pulse="!!\(liveDiff && liveDiff\.differs\)"\n\s+:aria-label="liveDiff && liveDiff\.differs \? `Switch this tab to Workbench Live\. \$\{ liveDiff\.why \}` : undefined"/);
-  assert.match(menu, /data-testid="dev-menu-live-open"\n\s+:pulse="!!\(liveDiff && liveDiff\.differs\)"\n\s+:aria-label="liveDiff && liveDiff\.differs \? `Open Workbench Live in a new tab\. \$\{ liveDiff\.why \}` : undefined"/);
+  assert.match(menu, /<UiSwitch[\s\S]*?label="Live"[\s\S]*?data-testid="dev-menu-live-switch"/);
 });

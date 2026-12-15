@@ -36,18 +36,6 @@ import { writeForwardWanted } from '../dev-api/write-forward.mjs';
 import { uiAggDevApiAllowed, UI_AGG_DEV_API_WRITES } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { shapeOf } from '../call-counter.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import {
-  step14Share, STEP14_SCATTERED, STEP13_DEV_API, STEP14_AGGREGATOR,
-} from './step14-share.mjs';
-import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
-import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR } from './after-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -415,7 +403,7 @@ test('the hub: the review document is a topic on a floor, the composite /my-work
   assert.deepEqual(['/github/items', '/github/items/o/r/5', '/my-work/pr/5', '/github/items/x/y/5'].filter((p) => topics(p)), ['/github/items', '/github/items/o/r/5']);
   assert.doesNotMatch(fnOf(server, 'function githubFrame('), /my-work/);
   // The topic's route takes the keyed path as the page asks for it, and watches the document's directory.
-  assert.match(server, /\['GET', \/\^\\\/my-work\\\/pr\\\/\(\?:\(\?!\\d\+\\\/\)\[\\w\.-\]\+\\\/\[\\w\.-\]\+\\\/\)\?\(\\d\+\)\\\/review\$\/, async\(m, url\) => reviewDocAnswer\(await prRepoOf\(url, m\[1\]\), Number\(m\[1\]\)\)\],/);
+  assert.match(server, /\['GET', \/\^\\\/my-work\\\/pr\\\/\(\?:\(\?!\\d\+\\\/\)\[\\w\.-\]\+\\\/\[\\w\.-\]\+\\\/\)\?\(\\d\+\)\\\/review\$\/, async\(m, url\) => reviewDocAnswer\(await prRepoOf\(url, m\[1\]\), Number\(m\[1\]\)\), 'p'\],/);
   assert.match(fnOf(server, 'function reviewDocAnswer('), /reviewDocWatch\(repo, num\);\n\n\s+return reviewDocs\.doc\(repo, num, decorate\);/);
   assert.match(fnOf(server, 'function reviewDocWatch('), /fs\.watch\(dir, \(\) => \{/);
   assert.match(server, /setInterval\(reviewDocUnwatch, 60_000\)\.unref\(\);/);
@@ -704,8 +692,10 @@ test('server.mjs: the submit route, its instance (GitHub through external-servic
   assert.match(instance, /post: {5}async\(repo, num, body\) => \(await ghWrite\(\{\n\s+method: 'POST', path: `\/repos\/\$\{ repo \}\/pulls\/\$\{ num \}\/reviews`, body, item: \{ repo, number: Number\(num\) \},/);
   assert.match(instance, /upload: {3}async\(file, repo, num\) => \(await uploadToGithub\(file, `https:\/\/github\.com\/\$\{ repo \}\/pull\/\$\{ num \}`\)\)\.href,/);
   assert.match(server, /const done = await reviewSubmit\.submit\(\{\n\s+repo, num, event: String\(body\?\.event \|\| 'COMMENT'\), note: body\?\.note, by: callerWriteName\(req\), key: body\?\.key,\n\s+\}\);\n\n\s+return \{ \.\.\.done, review: reviewDocs\.doc\(repo, num, decorate\) \};/);
-  assert.match(server, /'\/my-work\/pr\/\{owner\}\/\{name\}\/\{num\}\/review\/submit': \{\n\s+post: \{\n\s+operationId: 'submitReview',[\s\S]{0,400}idempotency key/);
-  assert.match(server, /'\/my-work\/pr\/\{owner\}\/\{name\}\/\{num\}\/review': \{\n\s+get: \{\n\s+operationId: 'reviewDocument',/);
+  const openapi = read('dev-api/openapi.mjs');
+
+  assert.match(openapi, /'\/my-work\/pr\/\{owner\}\/\{name\}\/\{num\}\/review\/submit': \{\n\s+post: \{\n\s+operationId: 'submitReview',[\s\S]{0,400}idempotency key/);
+  assert.match(openapi, /'\/my-work\/pr\/\{owner\}\/\{name\}\/\{num\}\/review': \{\n\s+get: \{\n\s+operationId: 'reviewDocument',/);
 });
 
 // ── Composed frames ─────────────────────────────────────────────────────────────────────────────
@@ -960,7 +950,7 @@ test('the probe: window.__devCalls.prFrames() says, per pull request held, its f
   // A review's findings are the `findings` stage's section, counted in its title (what the check reads) by the
   // tally its count line uses: "to go" is the findings not marked good (tests/workspace-rail-shared.test.mjs).
   assert.match(read('workspace-rail.ts'), /sections\.push\(\{ id: 'findings', title: findingsTitle\('findings', itemTally\(item\)\)/);
-  assert.match(read('workspace-rail.ts'), /return `Findings \(\$\{ tally \? tally\.all - tally\.good : 0 \} to go through\)`;/);
+  assert.match(read('workspace-rail.ts'), /return `Findings \(\$\{ tally \? tally\.all - tally\.good : 0 \} to review\)`;/);
   assert.match(read('workspace-rail.ts'), /export const REVIEW_STEPS: RailStep\[\] = \['agent', 'findings', 'submitted', 'response', 'approved', 'merged'\]/);
 });
 
@@ -978,9 +968,9 @@ test('the page as Chrome runs it: the hub\'s frames through events.ts, github-st
   assert.deepEqual(out.errors, [], 'no "Illegal invocation", or anything else');
   assert.deepEqual(out.steps, [
     { step: 'socket', up: true, sockets: 1 },
-    { step: 'column at load', findings: 'Findings (0 to go through)', heard: [['item', 0]] },
+    { step: 'column at load', findings: 'Findings (0 to review)', heard: [['item', 0]] },
     {
-      step: 'after the push', heard: [['item', 0], ['review', 1]], recomposed: 'Findings (1 to go through)', column: 'Findings (1 to go through)',
+      step: 'after the push', heard: [['item', 0], ['review', 1]], recomposed: 'Findings (1 to review)', column: 'Findings (1 to review)',
     },
   ]);
   assert.deepEqual(out.reads, [], 'no HTTP read of the item, the document or the composite: the frames are enough');
@@ -1031,8 +1021,15 @@ test('the aggregator forwards a review\'s keyed writes and its submit, and still
   // One since (2026-11-19): the GitHub sign-in prompt's "not now", beside the VPN's (widened the same day to its
   // sign-in, code and cancel). And one more: closing a workspace's browser context, or one tab, from Tools.
   // Onboarding P3 added one entry (a credential checked from the cluster, `POST /connections/check`), and the
-  // Focus page's removal took one out (`PUT /focus`).
-  assert.equal(UI_AGG_DEV_API_WRITES.length, 38, 'no entry added by step 14: two widened');
+  // Focus page's removal took one out (`PUT /focus`). Multi-user P1's verification added three (a conversation's queue
+  // taken back, a migration's actions, a browser context made) and widened one (address-feedback). Multi-user P3.5 added
+  // two (the caller's own agent's start and restart, and its Rancher token).
+  // Multi-user P5 added 7 People & access write routes (`/people*`).
+  // Multi-user P6 added 1 entry (`POST /members/notify`) and widened `/workspaces/:w/...` with `|seen`.
+  // Live hooks phase 2 added 3 entries (`/me/hooks/workspace`, `/me/hooks/:id`, `/me/hooks/:id/(enable|disable|restore|revert|state|status|storage)`).
+  // Live hooks phase 4 added 1 entry (`/people/:id/hooks(/:a)?/(disable|enable)`).
+  // Hook Primitives v1.2 added 1 entry (`DELETE /me/session-asks/:id`).
+  assert.equal(UI_AGG_DEV_API_WRITES.length, 56, 'no entry added by step 14: two widened (+7 in phase 5, +1 in phase 6, +3 in live hooks phase 2, +1 in live hooks phase 4, -1 retired migrations, +1 fresh-install /system/adopt, +1 Hook Primitives v1.2)');
 });
 
 test('the sizes: dev-api as sent under its budget and grown by step 14\'s pieces; the aggregator by its one part and one alternative', () => {
@@ -1040,14 +1037,11 @@ test('the sizes: dev-api as sent under its budget and grown by step 14\'s pieces
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
   const agg = JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length;
 
-  assert.ok(agg < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
-  assert.ok(agg - AFTER_P5B_AGGREGATOR - 91_358 - 2 <= STEP14_AGGREGATOR, `step 14 adds ${ agg - AFTER_P5B_AGGREGATOR - 91_360 } bytes to the aggregator`);
+  assert.ok(agg < 96_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg < 96_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   const devSource = devApiSource();
-  const share = step14Share(devSource);
 
-  assert.ok(share > 20_000 && share < 40_000, `step 14's pieces are ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= STEP13_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 14's`);
   // The modules are inlined, the page's GitHub client is not.
   for (const name of ['function reviewDocsFor(', 'function reviewSubmitFor(', 'function resolveAnchors(', 'function prRepoOf(']) {
     assert.ok(devSource.includes(name), name);

@@ -20,7 +20,7 @@ test('Settings has no Apps or Activity section, and nothing hides apps any more'
 
 test('the global terminal account is only asked for where a dev pod serves the page', () => {
   const constants = source('config/constants.ts');
-  const api = source('api.ts');
+  const api = source('api-bootstrap.ts');
   const rbac = api.slice(api.indexOf('export async function ensureDevRbac('), api.indexOf('\n}\n', api.indexOf('export async function ensureDevRbac(')));
 
   assert.match(constants, /export const DEV_POD_SERVED = SERVED_FROM\.pod;/);
@@ -35,12 +35,12 @@ test('Automations: no Start from or Team rows; a line in place of the list until
   assert.doesNotMatch(tab, /Start from|automation-template|autos__templates/);
   // A line rather than an info banner since the notification work (no info banners).
   assert.match(tab, /<UiText\n\s*v-if="teamUnset"/);
-  assert.match(tab, /<UiTable\n\s*v-if="!teamUnset"/);
+  assert.match(tab, /<UiTable\n\s*v-(?:else-)?if="!teamUnset"/);
   assert.match(tab, /teamUnset\(\) \{\n\s*return Array\.isArray\(this\.status\?\.team\) && !this\.status\.team\.length;/, 'not before dev-api has answered');
 });
 
 test('the templates are a Start from choice in the new-automation editor', () => {
-  const edit = source('pages/AgentEdit.vue');
+  const edit = source('pages/AutomationEdit.vue');
 
   assert.match(edit, /<LabeledSelect\n\s*v-if="!editing"\n\s*:value="startedFrom"\n\s*label="Start from"/);
   for (const id of ['review-requests', 'review-new-commits', 'address-feedback', 'fix-when-assigned', 'stage-script']) {

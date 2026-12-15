@@ -42,15 +42,19 @@ test('the registry\'s page half and its tested half name the same types, and eac
 test('the layout is read from its ConfigMap through Steve, followed every few seconds while seen, and never blank', () => {
   assert.match(source, /const PATH = `\$\{ clusterBase\('local'\) \}\/v1\/configmaps\/\$\{ MY_WORK_LAYOUT\.namespace \}\/\$\{ MY_WORK_LAYOUT\.name \}`;/);
   assert.match(source, /export const LAYOUT_READ_MS = 4000;/);
-  assert.match(source, /return everyWhileShown\(\(\) => \{\n\s+readLayout\(\);\n\s+\}, LAYOUT_READ_MS\);/);
-  assert.match(source, /if \(status === 404 \|\| status === 403\) \{\n\s+return '';/, 'no ConfigMap, or none this person may read, is the default');
+  // Since multi-user P2.13 only for a dev-api with no layout topic (a 404 or 405); the topic is pushed.
+  assert.match(source, /stop = everyWhileShown\(\(\) => \{\n\s+readLayout\(\);\n\s+\}, LAYOUT_READ_MS\);/);
+  assert.match(source, /stop = watch\(topic, take, \{ every: LAYOUT_TOPIC_MS \}\);/);
+  assert.match(source, /if \(status === 404 \|\| status === 403\) \{\n\s+return \{ status \};/, 'no ConfigMap, or none this person may read, is the default');
   assert.match(source, /return \{ doc: jsyaml\.load\(text, \{ schema: jsyaml\.CORE_SCHEMA \}\), error: '' \};/, 'no tag turns into code');
   assert.match(source, /is not valid YAML\$\{ where \}/);
   assert.match(page, /this\.stopLayout = watchLayout\(\);/);
   assert.match(page, /this\.stopLayout\?\.\(\);/);
   assert.match(page, /return layoutOf\(layoutSource\.doc, \{/);
-  // One quiet line for every problem: the first, and how many more.
-  assert.match(page, /return first \? `My Work's layout \(ConfigMap \$\{ MY_WORK_LAYOUT\.namespace \}\/\$\{ MY_WORK_LAYOUT\.name \}\): \$\{ first \}\$\{ rest\.length \? ` \(and \$\{ rest\.length \} more\)` : '' \}\.` : '';/);
+  // One quiet line for every problem: the first, and how many more, in whose layout (multi-user phase 2, design review
+  // B6; the words are home-layout.mjs layoutLines', run in multiuser-p2-lines.test.mjs).
+  assert.match(page, /return layoutLines\(said\);/);
+  assert.match(page, /problemLine\(\) \{\n\s+return this\.layoutLines\.problem;/);
   assert.match(page, /size="sm"\n\s+tone="muted"\n\s+:title="problems\.join\('\\n'\)"\n\s+data-testid="my-work-layout-problem"/);
 });
 
@@ -69,17 +73,17 @@ test('nothing on the page edits the layout: no edit mode, no prefs writes, no dr
 test('Customize is one card at the end of the column, naming widgets on the page, opening the agent with it unsent (onboarding P4, R14)', () => {
   assert.ok(!exists('components/home/LayoutPrompts.vue'), 'the copy rows are gone');
   assert.doesNotMatch(page, /HoverCard|customizeOpen|@mouseenter="showCustomize"/, 'no hover card and no phone dialog');
-  assert.match(page, /<Card\n\s+v-if="layoutSource\.read && widgets\.length"\n\s+data-testid="my-work-customize-card"/);
+  // Only for someone with an agent of their own (multi-user phase 2, design B3): null, not known yet, draws nothing.
+  assert.match(page, /<Card\n\s+v-if="drawable && widgets\.length && agentOwn === true"\n\s+data-testid="my-work-customize-card"/);
   assert.match(page, /:options="\[\{ id: 'face', label: customize\.face \}\]"\n\s+:menu="customizeCaret"/);
-  assert.match(page, /if \(!await requireSetup\(\['agent'\], 'An agent changes My Work\\'s layout for you\.'\)\) \{\n\s+return;\n\s+\}/);
-  assert.match(page, /await startAgentConversationWith\(prompt, 'my-work-layout'\);/);
+  assert.match(page, /await promptAgentWith\(prompt, 'my-work-layout', 'An agent changes My Work\\'s layout for you\.'\);/);
   assert.doesNotMatch(page, /label: 'Customize'/, 'not in the phone\'s page menu either');
 });
 
 test('the widgets wait for the first read of the layout, so the page never draws the default first and an anchor finds the layout\'s own ids', () => {
-  assert.match(page, /<Stack\n\s+v-if="!layoutSource\.read"[\s\S]{0,120}data-testid="my-work-layout-reading"/);
-  assert.match(page, /'layoutSource\.read'\(read\) \{\n\s+if \(read\) \{\n\s+this\.\$nextTick\(\(\) => this\.focusHash\(\)\);/);
-  assert.match(page, /if \(layoutSource\.read\) \{\n\s+this\.focusHash\(\);/, 'on mount only when a read is already in hand');
+  assert.match(page, /<UiLoading\n\s+v-if="!drawable"[\s\S]{0,120}data-testid="my-work-layout-reading"/);
+  assert.match(page, /drawable\(now\) \{\n\s+if \(now\) \{\n\s+this\.\$nextTick\(\(\) => this\.focusHash\(\)\);/);
+  assert.match(page, /if \(this\.drawable\) \{\n\s+this\.focusHash\(\);/, 'on mount only when the layout is already known');
   assert.match(page, /v-else-if="!widgets\.length"[\s\S]{0,80}title="This layout has no widgets"/);
   // A connected person never sees "Connect GitHub" while their token is still being checked.
   assert.match(store, /if \(home\.setup && !home\.setup\.checked && !home\.setup\.untracked\) \{\n\s+return 'unknown';/);
@@ -151,12 +155,12 @@ test('every widget teaches when it is empty, and connects a credential in place 
   for (const name of ['PrListWidget', 'IssueListWidget', 'DependabotWidget']) {
     const text = read(`components/home/widgets/${ name }.vue`);
 
-    assert.match(text, /connect\('github', /, `${ name } connects GitHub in place`);
+    assert.match(text, /requireSetup\(\['github'\], /, `${ name } connects GitHub in place`);
     // Onboarding P3 (section 7, the design's 2.2): one quiet line in place of the list, no error tone; Get set up holds
     // the one button, and a token that stopped working offers Replace token as the line's action.
     assert.match(text, /<UiNoticeRow\n[\s\S]*?quiet-message[\s\S]*?'Connect GitHub to see this\.'[\s\S]*?data-testid="home-connect-github"/, `${ name }'s is one quiet line`);
   }
-  assert.match(read('components/home/widgets/JiraWidget.vue'), /connect\('jira', /);
+  assert.match(read('components/home/widgets/JiraWidget.vue'), /requireSetup\(\['jira'\], /);
   const row = read('components/home/WorkRow.vue');
 
   assert.match(row, /v-if="failed\.credential"/);
@@ -175,10 +179,8 @@ test('Get set up: each step is started by the setup work\'s own start(), and the
   assert.doesNotMatch(setup, /Start your first piece of work/, 'the old first-work box is gone');
 });
 
-test('the header says whose GitHub work this is when it is not the viewer\'s; two tokens and no default is the inbox\'s', () => {
-  assert.match(page, /Showing @\{\{ whose \}\}'s GitHub work\. This cluster reads one person's GitHub\./);
-  assert.match(page, /return queue && viewer && queue\.toLowerCase\(\) !== viewer\.toLowerCase\(\) \? queue : '';/);
-  // The notifications rules (2026-11-27): one fact in one place. The bell carries it as `github-default`.
+test('the header never says whose GitHub work this is: since multi-user R2 the queue is the viewer\'s own (P2.15)', () => {
+  assert.doesNotMatch(page, /Showing @|my-work-whose|reads one person's GitHub|sharedStoreConflict|queueLogin/);
   assert.doesNotMatch(page, /two people's tokens are saved/);
   assert.doesNotMatch(page, /<UiToast|<UiBanner/, 'no toast and no banner on My Work: results on their buttons, errors where they happened');
 });

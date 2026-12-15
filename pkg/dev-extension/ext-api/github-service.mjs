@@ -4,16 +4,18 @@
 // dev-api, which since then reaches GitHub only through this service: the GitHub store with its
 // feeds, clock, ETags, revalidation and detail reads (github-store.mjs beside this says what keeps
 // it current); the writes a page makes, put on the store at once; CI and Dependabot, which are
-// GitHub and nothing else; and the token, read from the per-person secret stores with the same
-// per-caller rule dev-api had (../secret-stores.mjs). dev-api's own reads that mix GitHub with what
+// GitHub and nothing else; and the token, read from the store of the one person each call names (multi-user
+// phase 2, S18: `store`, which server.mjs reads by name). dev-api's own reads that mix GitHub with what
 // is on its disk - a pull request's detail beside its review files, the events poll, the skills
 // tarball - go through the narrow calls at the end of the client: one REST call, one GraphQL query,
 // one raw body. None of them, and nothing else here, ever answers with a token.
 //
 // A factory rather than a module of loose functions so the tests can run it whole against a fake
-// GitHub: everything it touches outside itself - fetch, the secret stores, the disk, whose request
-// this is - is handed in. Inlined into server.mjs by scripts/gen-ext-api.mjs, so its top-level names
-// are the server's and a Node module cannot be imported here; `fs` and `path` come in the same way.
+// GitHub: everything it touches outside itself - fetch, the person's store, the disk, whose request
+// this is - is handed in. Since multi-user phase 2 there is one per person, each in that person's
+// folder (person-store.mjs, extPersonGithub). Inlined into server.mjs by scripts/gen-ext-api.mjs, so
+// its top-level names are the server's and a Node module cannot be imported here; `fs` and `path`
+// come in the same way.
 // Jira and Confluence, which step B2 moved here, are their own factories beside this one
 // (jira-service.mjs, confluence-service.mjs) and borrow its `failure`.
 import {
@@ -25,7 +27,6 @@ import {
   CI_BAD_CONCLUSIONS, ciJobId, ciFromParts, GH_THREADS_QUERY, threadsFrom,
 } from './github-store.mjs';
 import { latestRuns, ciFromRest } from '../ci-runs.mjs';
-import { secretFromList } from '../secret-stores.mjs';
 
 /**
  * The shape of the GitHub half of what this service answers and streams, as every stream frame
@@ -155,58 +156,56 @@ export function ghApiPath(asked) {
   return p;
 }
 
+/** One key of a person's store (a Secret's `{ data }`, base64), '' when it holds none. */
+export function ghSecretValue(store, key) {
+  const value = store?.data?.[key];
+
+  return value ? Buffer.from(value, 'base64').toString('utf8').trim() : '';
+}
+
 /**
  * @param {object} deps
  * @param {Function} deps.fetch the outbound fetch, counted by the server
- * @param {(fresh?: boolean) => Promise<{items: object[]}>} deps.secrets the secret stores, one held LIST (`fresh`: one only seconds old)
- * @param {string} [deps.envOwner] this process's own DEV_SECRET_OWNER, which outranks dev-api's
- * @param {() => {owner?: string, secretOwner?: string}} deps.asking whose request is being served
+ * @param {(owner: string, fresh?: boolean) => Promise<object|null>} deps.store the person's secret store, read by
+ *   name (`fresh`: not one held more than seconds)
+ * @param {() => {owner?: string}} deps.asking whose request is being served
  * @param {object} deps.fs node:fs
  * @param {object} deps.path node:path
  * @param {string} deps.dir where the store's items are kept on disk
  */
 export function githubService({
-  fetch, secrets, envOwner = '', asking = () => ({}), fs, path, dir,
+  fetch, store, asking = () => ({}), fs, path, dir,
 }) {
   // ── The token ─────────────────────────────────────────────────────────────────────────────
 
-  /** One entry per caller and standing owner: '' is the calls nobody can place. */
+  /** One entry per person: a call names its person (multi-user phase 2), and a call that names nobody reads none. */
   const ghTokens = new Map();
 
   /**
-   * Whose store answers a call nobody can place: this process's own DEV_SECRET_OWNER, else the one
-   * dev-api last named. dev-api is where an owner sets it (the stores' refusal says so), and it
-   * sends it on every call, so the loops here use what it last said.
-   */
-  function ghStandingOwner() {
-    return String(envOwner || asking().secretOwner || ghStore.secretOwner || '').trim();
-  }
-
-  /**
-   * The GitHub token, cached for a minute, per caller.
+   * The GitHub token of `asked`, else of the person being served (`x-dev-owner`; the store's own person for its
+   * loops, which server.mjs runs as them), cached for a minute per person.
    *
-   * Per caller because there is more than one answer: an agent calling from its own workspace gets
-   * the token of whoever made that workspace, which dev-api works out from where the call came from
-   * and names (`x-dev-owner`). A single cache would hand the first caller's token to the second,
-   * which is the one failure here that is worse than refusing - it would act on GitHub as the
-   * wrong person. `asked` '' is the store's own reads, which are nobody's in particular.
+   * Per person because a cache for everybody would hand the first caller's token to the second, which is the one
+   * failure here worse than refusing: it would act on GitHub as the wrong person. Nobody gets '' without any store
+   * being read (S18); the HTTP layer refuses a call naming nobody before it gets here.
    */
   async function githubToken(asked) {
-    const caller = asked ?? String(asking().owner || '');
-    const standing = ghStandingOwner();
-    const key = `${ caller }\u0000${ standing }`;
-    const held = ghTokens.get(key);
+    const caller = String(asked || asking().owner || '');
+
+    if (!caller) {
+      return '';
+    }
+    const held = ghTokens.get(caller);
 
     if (held && Date.now() - held.at < 60_000 && held.token) {
       return held.token;
     }
 
-    // Not in the held LIST: a token saved a moment ago (Connect GitHub) is looked for in a new one, so the first reads
-    // after it are made with it rather than answered "No GitHub token" for half a minute (2026-12-01b, N1 and N7).
-    const token = secretFromList((await secrets()).items, 'GH_TOKEN', caller, standing) ||
-      secretFromList((await secrets(true)).items, 'GH_TOKEN', caller, standing);
+    // Not in the held store: a token saved a moment ago (Connect GitHub) is looked for in a fresh read, so the first
+    // reads after it are made with it rather than answered "No GitHub token" for half a minute (2026-12-01b, N1, N7).
+    const token = ghSecretValue(await store(caller), 'GH_TOKEN') || ghSecretValue(await store(caller, true), 'GH_TOKEN');
 
-    ghTokens.set(key, { at: Date.now(), token });
+    ghTokens.set(caller, { at: Date.now(), token });
 
     return token;
   }
@@ -216,11 +215,11 @@ export function githubService({
     return [...ghTokens.values()].map((held) => held.token).filter((token) => token && token.length >= 8);
   }
 
-  /** Whose token this is - so a page can tell the person's own threads from everyone else's. Per owner. */
+  /** Whose token this is - so a page can tell the person's own threads from everyone else's. Per person. */
   const ghViewers = new Map();
 
   async function githubViewer() {
-    const key = `${ String(asking().owner || '') }\u0000${ ghStandingOwner() }`;
+    const key = String(asking().owner || '');
     const held = ghViewers.get(key);
 
     if (held && Date.now() - held.at < 10 * 60_000 && held.login) {
@@ -348,7 +347,7 @@ export function githubService({
    * anything else, with GitHub's own words.
    */
   async function ghConditional(apiPath, held) {
-    const token = await githubToken('');
+    const token = await githubToken();
 
     if (!token) {
       throw failure(503, 'No GitHub token is set. Add one in Workbench\'s Settings.');
@@ -410,7 +409,7 @@ export function githubService({
    * `accept` asks for a preview's fields (the clock's, CLOCK_ACCEPT).
    */
   async function graphqlPartial(query, variables, accept = '') {
-    const token = await githubToken('');
+    const token = await githubToken();
 
     if (!token) {
       throw new Error('No GitHub token is set. Add one in Workbench\'s Settings.');
@@ -908,8 +907,6 @@ export function githubService({
     gen:          new Date().toISOString(),
     /** What dev-api last said is wanted (PUT /github/wanted): { at, items, watch }, null until it has. */
     wanted:       null,
-    /** The standing owner dev-api last named (its DEV_SECRET_OWNER), for the loops' own reads. */
-    secretOwner:  '',
     /** The GraphQL rate as the response headers say it, from every query made here. */
     headerRate:   null,
     items:        new Map(),
@@ -2107,18 +2104,10 @@ export function githubService({
     ghTimers.splice(0).forEach((timer) => clearTimeout(timer));
   }
 
-  /** What dev-api sent with a request: its standing owner, kept for the loops' own reads. */
-  function heard({ secretOwner } = {}) {
-    if (typeof secretOwner === 'string') {
-      ghStore.secretOwner = secretOwner;
-    }
-  }
-
   return {
     state:      ghStore,
     start,
     stop,
-    heard,
     tick:       ghStoreTick,
     tokens:     ghTokenValues,
     // The token itself, for the one route that hands it out: a workspace's credential helper (step

@@ -5,8 +5,8 @@
 // minted for another and act in Rancher as them. Now the only tokens tried are those of the workspaces the same
 // person made (the Installation's `dev.rancher.io/owner`), and a token a dashboard mints and hands over, or the
 // claim to mint one, is taken only from that person's own page. A workspace with no owner recorded borrows from
-// nobody: its setup waits for a dashboard to mint one, which is the safe answer for a workspace nobody is known
-// to own.
+// nobody, and since multi-user phase 2 is handed nothing by any page either: its setup waits until the owners
+// migration names its owner.
 //
 // Inlined into server.mjs by gen-dev-api.mjs: every top-level name starts with `wsTokenOwner`.
 
@@ -26,13 +26,14 @@ export function wsTokenOwnerSources(workspace, dirs, owners) {
 
 /**
  * Whether a page's person may hand a token to `workspace`, or claim the mint of one: only its own person, by the
- * owner the person's principals name (secretOwnerOf). A workspace with no owner recorded takes one from any
- * dashboard, as before, since nothing says whose it is; a caller who cannot be placed is refused for an owned one.
+ * owner the person's principals name (secretOwnerOf). Since multi-user phase 2 a workspace with no owner recorded
+ * takes one from nobody: any dashboard's would make it act in Rancher as whoever opened a page first. The owners
+ * migration names an owner for each, so after it there are none; a caller who cannot be placed is refused too.
  */
 export function wsTokenOwnerMayHand(workspaceOwner, callerOwner) {
   const owner = String(workspaceOwner || '');
 
-  return !owner || owner === String(callerOwner || '');
+  return !!owner && owner === String(callerOwner || '');
 }
 
 /** The owner of each workspace, from the Installations' list: `{ <name>: <owner> }`. */

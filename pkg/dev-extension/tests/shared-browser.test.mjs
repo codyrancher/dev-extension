@@ -287,7 +287,7 @@ test('dev-api: every process looks, only the lease holder starts and never past 
   assert.match(server, /starting its Chromium again: \$\{ answer\.said \}/);
   assert.match(server, /if \(!answers && sharedBrowserMayAsk\(sharedBrowserHeld\.seen, Date\.now\(\)\)\) \{/);
   assert.match(server, /^ {2}sharedBrowserClock\(\);$/m);
-  assert.match(server, /browser: sharedBrowserHeld\.seen,/);
+  assert.match(server, /browser: +sharedBrowserHeld\.seen,/);
   assert.doesNotMatch(server, /BROWSER_RELAUNCH|browserRelaunch/);
 });
 
@@ -340,7 +340,7 @@ test('the footer, the setup page\'s row and the bell say it', () => {
 
 // ── The Deployment ────────────────────────────────────────────────────────────────────────────
 
-const CLI = /const GITHUB_BROWSER_CHROME_CLI = '([^']+)'/.exec(read('api.ts'))[1];
+const CLI = /const GITHUB_BROWSER_CHROME_CLI = '([^']+)'/.exec(read('api-bootstrap.ts'))[1];
 const want = { name: 'github-browser', chromeCli: CLI };
 const old = () => ({
   metadata: { name: 'github-browser', resourceVersion: '7', labels: { app: 'github-browser' } },
@@ -365,7 +365,7 @@ test('the Deployment the installer writes has the probes and keeps Chromium aliv
   assert.deepEqual([livenessProbe.periodSeconds, livenessProbe.failureThreshold], [30, 4]);
   assert.ok(livenessProbe.timeoutSeconds > 5, 'curl gives up before the probe does');
   assert.equal(startupProbe.periodSeconds * startupProbe.failureThreshold, 120, 'two minutes to start in');
-  assert.match(read('api.ts'), /image: GITHUB_BROWSER_IMAGE,[\s\S]{0,1200}\.\.\.SHARED_BROWSER_PROBES,\n\s+ports: \[/);
+  assert.match(read('api-bootstrap.ts'), /image: GITHUB_BROWSER_IMAGE,[\s\S]{0,1200}\.\.\.SHARED_BROWSER_PROBES,\n\s+ports: \[/);
 });
 
 test('an existing Deployment gets the probes and the flags once, and keeps everything else', () => {
@@ -428,7 +428,7 @@ test('review 4: two reads in a row, a minute apart, both have to find it idle', 
   assert.equal(sharedBrowserTurn({ using: '', quietAt: busy.quietAt, now: NOW + 6 * MIN }).replace, false, 'begun again after a busy one');
   assert.equal(sharedBrowserTurn({ using: '', quietAt: NOW, now: NOW + 30 * MIN }).replace, false, 'and by a tab that slept');
 
-  const body = read('api.ts').split('async function ensureGithubBrowserCurrent(')[1].split('\n}\n')[0];
+  const body = read('api-bootstrap.ts').split('async function ensureGithubBrowserCurrent(')[1].split('\n}\n')[0];
 
   assert.match(body, /laterThan\(stamped, OUR_VERSION\) && !pinnedHere\(\)/, 'a later release\'s is left alone');
   assert.match(body, /githubBrowserQuietAt = turn\.quietAt;\n\s+if \(!turn\.replace\) \{[\s\S]*?return;\n {2}\}\n {2}try \{\n\s+await devFetch\(path, \{ method: 'PUT'/, 'nothing between the second read and the write');

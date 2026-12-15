@@ -27,6 +27,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LIVE_LIBRARY, LIVE_TOOL_KIND } from '../live-tool.mjs';
 import { liveMenuView, liveTabOf } from '../live-menu.mjs';
 import { livePluginBody } from '../live-plugin.mjs';
+import { buildStockMenuEntries } from '../hooks/nav-surface.mjs';
 import { shellStore, ADMIN_SCHEMAS } from './shell-store.mjs';
 import { page, chromeTimers } from './live-page.mjs';
 import { pageFiles } from './page-write-sites.mjs';
@@ -65,7 +66,7 @@ const STUBS = {
   // and the Live section's pin line and Clear (always on: the Ship view's, until the Live tab went).
   'stub-release-install.mjs': 'export function releaseHandOff() {} export async function readReleaseRecord() { return { configMap: null, record: null, pin: \'\', reason: \'\', at: \'\' }; } export async function clearReleasePin() { return \'\'; }',
   'stub-constants.mjs': 'export const DEFAULT_LEASE_MINUTES = 90; export const DEV_PRODUCT = \'dev\'; export const BLANK_CLUSTER = \'_\'; export const WORKSPACE_ROUTE = \'dev-c-cluster-workspaces-workspace\';',
-  'stub-ui.mjs':        'export const Box = {}; export const Divider = {}; export const Row = {}; export const Stack = {}; export const UiButton = {}; export const UiDot = {}; export const UiIcon = {}; export const UiLink = {}; export const UiMenuItem = {}; export const UiText = {};',
+  'stub-ui.mjs':        'export const Box = {}; export const Divider = {}; export const Row = {}; export const Stack = {}; export const UiButton = {}; export const UiDot = {}; export const UiIcon = {}; export const UiLink = {}; export const UiMenuItem = {}; export const UiSwitch = {}; export const UiText = {};',
   // Phase 5a: the release pin as api.ts's one read a load answers it, null (nothing drawn) unless a test sets one.
   // The cluster's settings as a page holds them before the first read: every key unset, the menu shown as before.
   'stub-settings.mjs':  'export const settingsSource = { read: false, version: 0, settings: {} };',
@@ -361,8 +362,7 @@ test('the section follows /live, and the feed alone makes the UIPlugin, once, wh
     const [menuWatch] = tab.stubs.watches;
 
     assert.equal(menuWatch.path, '/live', 'the section follows /live');
-    // Phase 5c's pin read and the owner's Clear (the Ship view's until the Live tab went) are the only others.
-    assert.deepEqual(Object.keys(options.methods).sort(), ['has', 'liveDotTone', 'openTab', 'readPin', 'reload', 'switchHere', 'toStable', 'unpin'], 'nothing to start, stop or make');
+    assert.deepEqual(Object.keys(options.methods).sort(), ['toggleLive'], 'nothing to start, stop or make');
     menuWatch.fn(OFF);
     assert.equal(vm.view.kind, 'starting');
     // The feed follows the build in an admin's stable tab (live-feed.ts's followSlot): the UIPlugin is its to create.
@@ -393,7 +393,7 @@ test('the section follows /live, and the feed alone makes the UIPlugin, once, wh
   }
 });
 
-test('the menu moves a tab through channel.ts: Switch is one reload into live with no parameter, Open live tab a new tab, Back to stable and Reload one reload each', async() => {
+test('the menu moves a tab through channel.ts: toggleLive(true) reloads into live with no parameter, toggleLive(false) goes back to stable', async() => {
   const p = page({ url: '/dashboard/dev/c/_/my-work?a=1' });
   const shell = shellStore({ admin: true });
   const tab = onPage(p, shell.store);
@@ -406,11 +406,9 @@ test('the menu moves a tab through channel.ts: Switch is one reload into live wi
 
     tab.stubs.watches[0].fn(record({ serving: 2 }));
     assert.deepEqual(vm.view.actions, ['switch', 'open', 'workspace']);
-    assert.deepEqual(vm.workspaceTo, { name: 'dev-c-cluster-workspaces-workspace', params: { product: 'dev', cluster: '_', workspace: WS } });
-    vm.openTab();
-    assert.deepEqual(p.log.opened, [{ to: '/dashboard/dev/c/_/my-work?a=1&dev-channel=live', target: '_blank', features: 'noopener' }]);
-    assert.equal(p.stored.get('dev.channel'), undefined, 'this tab stays as it was');
-    vm.switchHere();
+    assert.equal(vm.liveTab, false);
+    assert.equal(vm.switchDisabled, false);
+    vm.toggleLive(true);
     assert.equal(p.stored.get('dev.channel'), 'live');
     assert.equal(p.log.reloads, 1, 'one reload');
     assert.deepEqual(p.log.navigations, [], 'and no address with the parameter');
@@ -432,14 +430,14 @@ test('the menu moves a tab through channel.ts: Switch is one reload into live wi
     const vm = mountMenu(live.menu, shell2.store);
 
     assert.deepEqual(vm.tab, { active: 'live', build: 7 });
+    assert.equal(vm.liveTab, true);
+    assert.equal(vm.switchDisabled, false);
     tab2.stubs.watches[0].fn(record({ serving: 9 }));
     assert.deepEqual([vm.view.title, vm.view.detail, vm.view.actions], ['Live #7', '#9 ready', ['reload', 'stable']]);
     assert.equal(q.log.reloads, 0, 'decision 6: nothing reloads by itself');
-    vm.reload();
-    assert.equal(q.log.reloads, 1);
-    vm.toStable();
+    vm.toggleLive(false);
     assert.equal(q.stored.get('dev.channel'), 'stable');
-    assert.equal(q.log.reloads, 2, 'Back to stable: one reload');
+    assert.equal(q.log.reloads, 1, 'Back to stable: one reload');
     assert.equal(tab2.stubs.fetched.length, 0, 'a live tab\'s menu writes nothing');
   } finally {
     tab2.done();
@@ -481,9 +479,9 @@ test('no browser host function is kept as a property or called off its object in
       assert.equal(m[1], 'window.', `${ file }: ${ m[2] } on the window`);
     }
   }
-  // The tab's moves are channel.ts's, called bare from the menu's own methods.
-  assert.match(files['components/LiveMenu.vue'], /switchHere\(\) \{\n\s+switchToLive\(\);/);
-  assert.match(files['components/LiveMenu.vue'], /openTab\(\) \{\n\s+openLiveTab\(\);/);
+  // The tab's moves are channel.ts's, called bare from the menu's toggleLive method.
+  assert.match(files['components/LiveMenu.vue'], /toggleLive\(on\) \{\n\s+if \(on\) \{\n\s+switchToLive\(\);/);
+  assert.match(files['components/LiveMenu.vue'], /backToStable\(\);/);
 });
 
 test('window[id] named access: the menu reads the tab from __devChannel, and the gate takes the live global only with a default function', () => {
@@ -504,11 +502,21 @@ test('window[id] named access: the menu reads the tab from __devChannel, and the
 
 test('the section is in the Dev dropdown, drawn by LiveMenu for an admin; no page code starts or stops the build', () => {
   const shellVue = read('pages/DevShell.vue');
+  const navSurface = read('hooks/nav-surface.mjs');
   const popover = shellVue.slice(shellVue.indexOf('<UiPopover'), shellVue.indexOf('</UiPopover>'));
 
-  // Since the onboarding work it is also told whether live differs from stable, which DevShell follows (live-differs.mjs).
-  assert.match(popover, /<LiveMenu\s+:live-diff="liveDiff"\s+@close="menu = false"\s+\/>/);
-  assert.ok(popover.indexOf('<LiveMenu') > popover.indexOf('label="Interrupt duty"') && popover.indexOf('<LiveMenu') < popover.indexOf('Back to Rancher'), 'after Interrupt duty, before the way back to Rancher');
+  // Since the onboarding work it is also told whether live differs from stable, which DevShell follows (live-differs.mjs); P4.8 gates it on install.admin === true via nav-surface.mjs.
+  assert.match(shellVue, /resolveWorkbenchMenu\(\{[\s\S]*?admin:\s+this\.install\.admin === true,/);
+  assert.match(navSurface, /const admin = ctx\.admin === true;/);
+  assert.match(navSurface, /id:\s+'live',[\s\S]*?kind:\s+'live',[\s\S]*?visible:\s+admin,/);
+  assert.match(popover, /v-for="entry in workbenchMenuEntries"/);
+  assert.match(popover, /<LiveMenu\s+v-else-if="entry\.kind === 'live'"\s+:live-diff="liveDiff"\s+:tour-note="liveTourNote"\s+@close="menu = false"/);
+  for (const hooksShown of [false, true]) {
+    const ids = buildStockMenuEntries({ admin: true, labShown: true, hooksShown }).map((e) => e.id);
+
+    assert.ok(ids.indexOf('live') > ids.indexOf('interrupt-duty') && ids.indexOf('live') < ids.indexOf('back-to-rancher'), 'after Interrupt duty, before the way back to Rancher');
+  }
+  assert.ok(popover.indexOf('<LiveMenu') > popover.indexOf("entry.kind === 'interrupt-duty'") && popover.indexOf('<LiveMenu') < popover.indexOf("entry.kind === 'back-to-rancher'"), 'rendered after Interrupt duty, before the way back to Rancher');
   const menuScript = scriptOf(read('components/LiveMenu.vue'));
 
   assert.match(menuScript, /if \(!this\.\$store\.state\?\.managementReady\) \{\n\s+return false;/, 'admin only once the store is ready');

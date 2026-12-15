@@ -21,7 +21,7 @@ import { ago } from '../workspace-rail';
 import {
   prDetail, prReviews, prThreads, prReviewIds, ghAssetKind, DEFAULT_REPO
 } from '../reviews';
-import { threads as railThreads, renderBody, assetUrls } from '../workspace-rail';
+import { threads as railThreads, renderBody, bodyAssetUrls } from '../workspace-rail';
 import { reviewWords, threadStates, reviewThreadRoots } from './pr/pr-view.mjs';
 import { requireSetup } from '../setup-status';
 import {
@@ -183,10 +183,7 @@ export default {
 
     /** What each attachment in the bodies is, so a recording is drawn as one. */
     readKinds() {
-      const urls = [...new Set([
-        ...(this.reviews || []).flatMap((r) => assetUrls(String(r.body || ''))),
-        ...(this.detail?.reviewComments || []).flatMap((c) => assetUrls(String(c.body || ''))),
-      ])].slice(0, 40);
+      const urls = bodyAssetUrls(this.detail, this.reviews).slice(0, 40);
 
       Promise.all(urls.map((u) => ghAssetKind(u))).then((got) => {
         this.kinds = Object.fromEntries(urls.map((u, i) => [u, got[i]]));

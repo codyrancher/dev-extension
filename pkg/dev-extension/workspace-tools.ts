@@ -12,6 +12,7 @@ import {
 } from './api';
 import { nodeScript, nodeCommand } from './workspace-provision.mjs';
 import { UNREWRITE_B64 } from './apps';
+import { treeVolumes } from './lte';
 import { workspaceRoot } from './config/constants';
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -321,6 +322,7 @@ async function builderJob(workspace: string, kind: ShareKind): Promise<Json | nu
 async function startBuilder(workspace: string, kind: ShareKind, base: string, ref: string): Promise<'started' | 'already-building'> {
   const namespace = workspaceNamespace(workspace);
   const root = workspaceRoot(workspace);
+  const { volumes, mounts } = treeVolumes(workspace);
   const existing = await builderJob(workspace, kind);
 
   if (existing?.status?.active) {
@@ -346,9 +348,10 @@ async function startBuilder(workspace: string, kind: ShareKind, base: string, re
         template:                {
           metadata: { labels: { 'dev.rancher.io/workspace': workspace, 'dev.rancher.io/share': kind } },
           spec:     {
-            restartPolicy:   'Never',
-            securityContext: { runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000 },
-            containers:      [{
+            automountServiceAccountToken: false,
+            restartPolicy:                'Never',
+            securityContext:              { runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000 },
+            containers:                   [{
               name:       'build',
               image:      'node:24',
               command:    ['/bin/bash', `${ root }/.share/build.sh`, kind, base, ref],
@@ -367,9 +370,9 @@ async function startBuilder(workspace: string, kind: ShareKind, base: string, re
                 { name: 'PLAYWRIGHT_BROWSERS_PATH', value: '/workspaces/.shared/playwright' },
               ],
               resources:    { requests: { cpu: '500m', memory: '1Gi' }, limits: { cpu: BUILDER_CPU, memory: BUILDER_MEMORY } },
-              volumeMounts: [{ name: 'work', mountPath: '/workspaces' }],
+              volumeMounts: mounts,
             }],
-            volumes: [{ name: 'work', hostPath: { path: '/var/lib/rancher/dev-workspaces', type: 'DirectoryOrCreate' } }],
+            volumes,
           },
         },
       },

@@ -158,7 +158,8 @@ export default {
     }
   }
 
-  // `row`: 32px at least (44 on a phone), the body text's color and size, the chevron centered on the first line.
+  // `row`: 32px at least (44 on a phone), the body text's color and size, the chevron centered on the first line. Its
+  // words wrap, left-aligned, rather than run under the edge: a folded row's "· Show" on a phone was off the screen.
   &--row &__head {
     align-items: flex-start;
     min-height:  32px;
@@ -166,6 +167,8 @@ export default {
     color:       var(--body-text);
     font-size:   var(--dev-font-md);
     line-height: var(--dev-font-md-lh);
+    white-space: normal;
+    text-align:  left;
   }
 
   &--row &__summary {

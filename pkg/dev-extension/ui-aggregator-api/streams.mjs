@@ -35,14 +35,20 @@
 // side closing ends the other. A plain GET of a WebSocket's path is answered 426 without asking dev-api:
 // it is how the page learns, after a socket that did not open, that this road is here (the browser shows
 // a page nothing of a refused handshake), as against a 404 or a 503 that says it is absent.
+//
+// Since P1.3 the event stream's pass-through also carries every read the page makes through
+// `devapis/<area>/proxy` (dev-api-writes.mjs): the same GET, opened the same way, and passed on as it
+// arrives, so a hub's event stream, a picture, a video's ranges and a share's tarball each come as dev-api
+// sent them, and nothing waits for a whole answer. The apiserver does not cut it off either: `proxy` is a
+// long-running subresource, as above.
 
 import {
-  UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_NAMESPACE, UI_AGG_STREAMS, UI_AGG_PROXY,
+  UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_NAMESPACE, UI_AGG_STREAMS, UI_AGG_PROXY, UI_AGG_ANSWERED_BY, UI_AGG_ANSWERED_HEADER,
 } from './names.mjs';
 import { uiAggStatus } from './documents.mjs';
 
 /** A conversation's id as dev-api's routes take it, and an ask in the path as dev-api reads one. */
-const UI_AGG_STREAM_ID = '(?:agent(?:_[a-z0-9-]+)?-\\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\\d+)';
+const UI_AGG_STREAM_ID = '(?:agent(?:_[a-z0-9-]+)?-\\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\\d+)';
 const UI_AGG_STREAM_ASK = '(?:/[A-Za-z0-9_-]{1,2048})?';
 
 /** Each kind of stream: the one dev-api route it opens, and whether that is a WebSocket. */
@@ -101,6 +107,69 @@ export function uiAggStreamRefusal({
   }
 
   return devApi ? null : uiAggStreamRefused(503, 'ServiceUnavailable', 'this process has no client for dev-api');
+}
+
+/** Whether dev-api's 101 upgrade headers mark this stream read-only (F26.3: viewer / non-owner). */
+export function uiAggStreamReadOnly(headers) {
+  const v = headers?.['x-dev-stream-readonly'] ?? headers?.['x-stream-readonly'] ?? headers?.['x-readonly'];
+
+  return v === '1' || v === 'true' || v === true;
+}
+
+/**
+ * Forward only WebSocket control frames (Close 0x8, Ping 0x9, Pong 0xA) from a read-only client to
+ * upstream, dropping all data frames (text/binary/continuation) so a viewer or non-owner can never
+ * inject input into another person's terminal or chat stream (F26.3).
+ */
+export function uiAggPipeReadOnly(socket, up, head) {
+  let buf = Buffer.alloc(0);
+  const feed = (chunk) => {
+    if (!chunk?.length) {
+      return;
+    }
+    buf = buf.length ? Buffer.concat([buf, chunk]) : Buffer.from(chunk);
+    while (buf.length >= 2) {
+      const op = buf[0] & 0x0f;
+      const masked = (buf[1] & 0x80) !== 0;
+      let len = buf[1] & 0x7f;
+      let off = 2;
+
+      if (len === 126) {
+        if (buf.length < 4) {
+          return;
+        }
+        len = buf.readUInt16BE(2);
+        off = 4;
+      } else if (len === 127) {
+        if (buf.length < 10) {
+          return;
+        }
+        len = Number(buf.readBigUInt64BE(2));
+        off = 10;
+      }
+      if (len > 16 * 1024 * 1024) {
+        socket.destroy();
+
+        return;
+      }
+      const total = off + (masked ? 4 : 0) + len;
+
+      if (buf.length < total) {
+        return;
+      }
+      const frame = buf.subarray(0, total);
+
+      buf = buf.subarray(total);
+      if (op === 0x8 || op === 0x9 || op === 0xa) {
+        up.write(frame);
+      }
+    }
+  };
+
+  if (head?.length) {
+    feed(head);
+  }
+  socket.on('data', feed);
 }
 
 /** An answer written on a connection handed over for an upgrade, which then closes. */
@@ -165,10 +234,14 @@ export async function uiAggStreamUpgrade({
   if (opened.head?.length) {
     socket.write(opened.head);
   }
-  if (head?.length) {
-    up.write(head);
+  if (uiAggStreamReadOnly(response.headers)) {
+    uiAggPipeReadOnly(socket, up, head);
+  } else {
+    if (head?.length) {
+      up.write(head);
+    }
+    socket.pipe(up);
   }
-  socket.pipe(up);
   up.pipe(socket);
   onOpen(new Promise((resolve) => {
     const over = (other) => () => {
@@ -185,18 +258,32 @@ export async function uiAggStreamUpgrade({
 }
 
 /**
- * Open one event stream and pass it on as it arrives: dev-api's answer's status, its type and its
- * `x-state-api` (the version the page checks), then its body, until either side goes. `search` is the
- * query as it came. Resolves the status answered. Never rejects.
+ * The request headers a GET passes on to dev-api, and the answer's headers it passes back: a reader's,
+ * and the two that keep a person's picture from running as a page on the dashboard's own origin.
+ */
+const UI_AGG_GET_ASKS = ['accept', 'range', 'if-none-match'];
+const UI_AGG_GET_SAYS = [
+  'content-type', 'content-length', 'content-range', 'etag', 'accept-ranges', 'cache-control', 'content-security-policy', 'x-content-type-options', 'x-state-api',
+];
+
+/** The headers of `from` named in `names`, those it has. */
+const uiAggStreamPick = (from, names) => Object.fromEntries(names.filter((name) => from[name]).map((name) => [name, from[name]]));
+
+/**
+ * Open one GET on dev-api and pass it on as it arrives: an event stream (C5), and since P1.3 any of
+ * dev-api's reads. dev-api is asked with the request's `accept`, `range` and `if-none-match`, and its
+ * status and the headers a reader needs (a range's, an etag) come back; nothing is added that dev-api
+ * did not say, since a 304's headers update what the browser has kept. A failure dev-api answered says
+ * so in UI_AGG_ANSWERED_HEADER. `refusal` is the answer instead of asking dev-api (a stream's own checks
+ * by default), `search` the query as it came. Resolves the status answered. Never rejects.
  */
 export async function uiAggStreamGet({
-  req, res, target, search = '', identity, devApi,
-}) {
-  const refusal = uiAggStreamRefusal({
+  req, res, target, search = '', identity, devApi, refusal = uiAggStreamRefusal({
     target, method: req.method, upgrade: req.headers.upgrade || '', devApi,
-  });
+  }),
+}) {
   const reply = (status, body) => {
-    res.writeHead(status, { 'content-type': 'application/json' });
+    res.writeHead(status, { 'content-type': 'application/json', ...(body?.[UI_AGG_ANSWERED_BY] === 'dev-api' ? { [UI_AGG_ANSWERED_HEADER]: 'dev-api' } : {}) });
     res.end(JSON.stringify(body));
 
     return status;
@@ -205,22 +292,17 @@ export async function uiAggStreamGet({
   if (refusal) {
     return reply(refusal.status, refusal.body);
   }
-  const opened = await devApi.open(identity, { path: `${ target.path }${ search }`, headers: { accept: 'text/event-stream' } });
+  const opened = await devApi.open(identity, { path: `${ target.path }${ search }`, headers: uiAggStreamPick(req.headers, UI_AGG_GET_ASKS) });
 
   if (!opened.response || opened.status === 101) {
     opened.socket?.destroy();
 
-    return reply(opened.body ? opened.status : 502, opened.body || uiAggStatus(502, 'InternalError', 'dev-api upgraded an event stream'));
+    return reply(opened.body ? opened.status : 502, opened.body || uiAggStatus(502, 'InternalError', 'dev-api upgraded a GET'));
   }
   const up = opened.response;
-  const version = up.headers['x-state-api'];
 
-  res.writeHead(opened.status, {
-    'content-type':      up.headers['content-type'] || 'text/event-stream',
-    'cache-control':     'no-store',
-    'x-accel-buffering': 'no',
-    ...(version ? { 'x-state-api': version } : {}),
-  });
+  // Unbuffered all the way to the browser: nginx in front of Rancher holds a response back unless told not to.
+  res.writeHead(opened.status, { ...uiAggStreamPick(up.headers, UI_AGG_GET_SAYS), 'x-accel-buffering': 'no' });
   res.flushHeaders();
   res.socket?.setNoDelay(true);
   up.on('error', () => res.destroy());

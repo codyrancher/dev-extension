@@ -136,7 +136,7 @@ const ACTION_LIST = [
 
   // ── Built in: My Work's rows ──
   builtin('open-workspace', 'Open workspace', 'Opens the workspace.'),
-  builtin('go-findings', 'Go through findings', 'Opens the workspace at the agent\'s findings.'),
+  builtin('go-findings', 'Review findings', 'Opens the pull request at the agent\'s first finding still to go.'),
   builtin('open-review', 'Open review', 'Opens the workspace at its pull request.'),
   builtin('see-checks', 'See the failing checks', 'Opens the pull request at its failing checks.'),
   builtin('start-workspace', 'Start a workspace without an agent', 'Makes a workspace for it, with no agent started.'),
@@ -157,9 +157,9 @@ const ACTION_LIST = [
   builtin('open-issue', 'Open the issue', 'Opens the issue on GitHub in a new tab.'),
 
   // ── Built in: the pull request view ──
-  builtin('go-replies', 'Go through replies', 'Goes to the next drafted reply to mark good.'),
-  builtin('send-replies', 'Send replies', 'Sends your drafted replies to GitHub.'),
-  builtin('send-rerequest', 'Send and re-request review', 'Sends your drafted replies and asks the reviewers to look again.'),
+  builtin('go-replies', 'Review replies', 'Goes to the next drafted reply to mark good.'),
+  builtin('send-replies', 'Send replies', 'Sends your drafted replies to GitHub as comments, with no verdict.'),
+  builtin('send-rerequest', 'Send and re-request review', 'Sends your drafted replies as comments, with no verdict, and asks the reviewers to look again.'),
   builtin('rerequest-only', 'Re-request review only…', 'Asks the reviewers to look again, without sending your replies.'),
   builtin('conflicts-github', 'Resolve conflicts on GitHub', 'Opens the pull request\'s conflicts on GitHub in a new tab.'),
   builtin('read-feedback', 'Read the feedback', 'Goes to the first comment that needs you.'),
@@ -172,10 +172,11 @@ const ACTION_LIST = [
   builtin('stop-agent', 'Stop the agent', 'Stops the review agent; what it filed stays.'),
   builtin('look-new-commits', 'See the new commits', 'Goes to the commits since your review.'),
   builtin('post-findings', 'Post findings', 'Posts your findings with the verdict you chose.'),
-  builtin('mark-all', 'Mark all good', 'Marks every finding still to go through as good.'),
+  builtin('mark-all', 'Mark all good', 'Marks every finding still to review as good.'),
   builtin('post-request-changes', 'Post and ask for changes', 'Posts your findings as a review that asks for changes.'),
   builtin('post-approve', 'Post and approve', 'Posts your findings with an approval.'),
   builtin('post-comments-only', 'Post as comments only', 'Posts your findings as comments, with no verdict.'),
+  builtin('post-all-comments', 'Post findings and replies as comments only', 'Posts your findings and your drafted replies as comments, with no verdict.'),
   builtin('add-summary', 'Add a summary…', 'Opens a box for a summary to post with the findings.'),
   builtin('ship-without', 'Ship it without comments', 'Approves with nothing posted; the findings are kept and marked skipped.'),
 ];
@@ -198,22 +199,26 @@ const context = (id, host, name, scope, vars, offers, extra = {}) => ({
   id, host, name, scope, vars, offers, ...extra,
 });
 
-/** A workspace's stage row: what stage-actions.ts and the rail offer at each stage, its primary first. */
+/**
+ * A workspace's stage row: what stage-actions.ts and the rail offer at each stage, its primary first. Delete the
+ * workspace is last at every stage, so it is always in the menu and never the face until the work is done (the person,
+ * 2026-12-07: "Workspaces always need a delete action").
+ */
 const RAIL_OFFERS = {
   fix: {
-    assess:   ['fix-issue', 'reply'],
-    code:     ['create-pr', 'reply'],
-    draft:    ['mark-ready', 'add-reviewer', 'rerun-ci'],
-    review:   ['rerun-ci'],
-    feedback: ['address-feedback', 'rerun-ci'],
-    approved: ['merge', 'rerun-ci'],
+    assess:   ['fix-issue', 'reply', 'delete-workspace'],
+    code:     ['create-pr', 'reply', 'delete-workspace'],
+    draft:    ['mark-ready', 'add-reviewer', 'rerun-ci', 'delete-workspace'],
+    review:   ['rerun-ci', 'delete-workspace'],
+    feedback: ['address-feedback', 'rerun-ci', 'delete-workspace'],
+    approved: ['merge', 'rerun-ci', 'delete-workspace'],
     merged:   ['delete-workspace'],
   },
   review: {
-    agent:     ['full-review'],
-    findings:  ['request-changes', 'ship-with-comments', 'approve', 'post-comments', 'review-new-commits', 'full-review'],
-    submitted: ['approve', 'review-new-commits'],
-    response:  ['review-new-commits', 'approve'],
+    agent:     ['full-review', 'delete-workspace'],
+    findings:  ['request-changes', 'ship-with-comments', 'approve', 'post-comments', 'review-new-commits', 'full-review', 'delete-workspace'],
+    submitted: ['approve', 'review-new-commits', 'delete-workspace'],
+    response:  ['review-new-commits', 'approve', 'delete-workspace'],
     approved:  ['delete-workspace'],
     merged:    ['delete-workspace'],
   },
@@ -263,9 +268,9 @@ const CONTEXT_LIST = [
   ...Object.keys(TASKS).map(nextContext),
 
   context('pr-view', 'pr', 'Pull request view', 'every pull request view', [...PR_VARS, 'workspace'], [
-    'go-replies', 'send-replies', 'mark-ready', 'conflicts-github', 'see-checks', 'read-feedback', 'rerequest', 'request-reviewers', 'merge', 'update-branch',
-    'show-agent', 'review-new-commits', 'look-new-commits', 'go-findings', 'post-findings', 'read-replies', 'full-review', 'finish-github',
-    'send-rerequest', 'rerequest-only', 'mark-all', 'post-request-changes', 'post-approve', 'post-comments-only', 'add-summary', 'ship-without', 'rerun-ci',
+    'go-replies', 'send-replies', 'send-rerequest', 'rerequest-only', 'mark-ready', 'conflicts-github', 'see-checks', 'read-feedback', 'rerequest', 'request-reviewers', 'merge',
+    'update-branch', 'show-agent', 'review-new-commits', 'look-new-commits', 'go-findings', 'post-findings', 'read-replies', 'full-review', 'finish-github',
+    'mark-all', 'post-request-changes', 'post-approve', 'post-comments-only', 'post-all-comments', 'add-summary', 'ship-without', 'rerun-ci',
     'address-feedback', 'fix-ci', 'stop-agent', 'open-github',
   ]),
   context('pr-checks', 'pr', 'Pull request view · Checks', 'every pull request\'s checks', [...PR_VARS, 'workspace'], ['fix-ci', 'rerun-ci']),
@@ -568,10 +573,12 @@ export function offeredNow(action, { vars = {}, facts = {} } = {}) {
 
 /**
  * The button for one place now: `{ context, face, items, empty }`. `offered` is what the place's own rules offer at
- * this moment, `[{ id, label?, host?, description? }]` by action id (`host` its own id for the press, `label` its own
- * words for it, `description` a second line it draws under them, what a verdict records on GitHub);
+ * this moment, `[{ id, label?, host?, description?, disabled? }]` by action id (`host` its own id for the press, `label`
+ * its own words for it, `description` a second line it draws under them, what a verdict records on GitHub, `disabled`
+ * a row shown but waiting, its description saying on what);
  * `face` the id its rule picks. Items are the button's actions offered now, in the person's order, each `{ id, label,
- * kind, own, host, isFace }`; `own` when the place's own press runs it. `empty` when nothing is on the button at all.
+ * kind, own, host, isFace, description?, disabled? }`; `own` when the place's own press runs it. `empty` when nothing is on
+ * the button at all.
  */
 export function actionButton(contextId, {
   vars = {}, facts = {}, offered = [], face = '', doc = null,
@@ -597,11 +604,11 @@ export function actionButton(contextId, {
 
     if (now) {
       items.push({
-        id, label: actionLabel(action, vars, own && typeof place.label === 'string' ? place.label : undefined), kind: action.kind, own, host: own ? place.host || base || id : '', isFace: false, ...(own && place.description ? { description: place.description } : {}),
+        id, label: actionLabel(action, vars, own && typeof place.label === 'string' ? place.label : undefined), kind: action.kind, own, host: own ? place.host || base || id : '', isFace: false, ...(own && place.description ? { description: place.description } : {}), ...(own && place.disabled ? { disabled: true } : {}),
       });
     }
   }
-  const faceItem = items.find((item) => item.id === face) || items[0] || null;
+  const faceItem = items.find((item) => item.id === face) || items.find((item) => !item.disabled) || null;
 
   if (faceItem) {
     faceItem.isFace = true;

@@ -52,12 +52,14 @@ test('dev-api: the person\'s review comes from their reviews when latestReviews 
   assert.ok(MY_WORK_SHOW_VERSION >= 3 && myWorkShowStale({ show: { v: 2 } }), 'shows built before are read again');
 });
 
-test('re-requested after the person\'s approval, with a push: the new commits, not a start', () => {
+test('re-requested after the person\'s approval, with a push: starts review-again and creates a workspace if none exists', () => {
   assert.deepEqual(cards([{ ...PR, reviewedAt: APPROVED_AT, myReviewState: 'APPROVED' }]), [['review-response', 'See the new commits']]);
   const [card] = reviewingItems([{ ...PR, reviewedAt: APPROVED_AT, myReviewState: 'APPROVED' }]);
+  const { primary } = nextUpRowActions(card);
 
   assert.equal(card.needs, 'Asked again: new commits since your review', 'clear it is a re-look');
-  assert.equal(nextUpRowActions(card).primary.rule, 'pr', 'the PR view, never an agent review');
+  assert.equal(primary.rule, 'start', 'creates a workspace and starts the new-commits review when no workspace exists');
+  assert.equal(primary.id, 'review-again', 'runs review-again, not a fresh review');
 });
 
 test('approved by the person with nothing new: no start; asked again with nothing pushed: a light Look again', () => {
@@ -195,7 +197,7 @@ test('a review workspace not started is no start on a PR the person already revi
 
 // ── The person's own PRs (the PR view PM at 2776: "I can't even quickly see my pending/draft comments") ──
 
-test('unsent drafted replies on an own PR at "In review": "Go through 3 replies", the PR view\'s count, landing on the first to go; Send once all are good', async () => {
+test('unsent drafted replies on an own PR at "In review": "Review 3 replies", the PR view\'s count, landing on the first to go; Send once all are good', async () => {
   const { mineItems, nextUp, draftsToGo } = await import('../next-up.mjs');
   // rancher/dashboard#19955 at 2776: four drafts, one marked good, reviewer-one asked for changes and is asked again.
   const pr = {
@@ -211,7 +213,7 @@ test('unsent drafted replies on an own PR at "In review": "Go through 3 replies"
   assert.equal(card.task, 'reply-drafts', 'its one card, ahead of the changes asked for and the red checks');
   const actions = nextUpRowActions(card);
 
-  assert.deepEqual([actions.primary.label, actions.primary.rule, actions.primary.link], ['Go through 3 replies', 'workspace', { open: 'pr', focus: 'first:draft' }]);
+  assert.deepEqual([actions.primary.label, actions.primary.rule, actions.primary.link], ['Review 3 replies', 'workspace', { open: 'pr', focus: 'first:draft' }]);
   const good = drafts.map((d) => ({ ...d, status: 'approved' }));
   const [ready] = nextUp(mineItems([pr], { workspaceOf: () => 'lte-issue-11631', context: { [subject]: { drafts: good } } })).items;
 

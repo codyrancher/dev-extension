@@ -17,27 +17,28 @@
  * cluster-admin, so it can read the Secret itself at the moment the server starts; nothing is
  * stored, and revoking the key in Settings is enough to stop it working.
  *
- * The store is found by label, not by name: it is named for the person who owns it
- * (`dev-secrets-<principal>`), and this pod is shared.
+ * The store is the pod's own person's, by name (seed/agent/person-store.mjs): GET $API/me says whose
+ * this pod is, and their store is `dev-u-<id>/secrets` once Finish has moved it. Before that there is
+ * no key, never the old store in dev-system. Not the first store a label finds: the pod is shared,
+ * and that was whoever's store sorted first.
  */
 export const FIGMA_MCP_WRAPPER = `#!/bin/sh
 # Started by claude as an MCP server; speaks stdio, so nothing may be printed on stdout.
 set -e
 
 # Assume nothing about the environment. An MCP client may hand a server a bare one, and this
-# script needs three things that are normally inherited: a PATH that has kubectl and npx on it,
-# a HOME for npx to work in, and the two variables kubectl reads to find the apiserver from
-# inside a pod. Without them the key lookup below fails and the server exits before it speaks,
-# which the client reports as the connection closing rather than as anything diagnosable.
+# script needs three things that are normally inherited: a PATH that has kubectl, node and npx on it,
+# a HOME for npx to work in, and a kubeconfig for the key lookup. Without them the lookup below fails
+# and the server exits before it speaks, which the client reports as the connection closing rather
+# than as anything diagnosable. The kubeconfig is the pod's own account by name (multi-user phase 3,
+# I8): the store is read as the pod, and a pane has no apiserver address for kubectl to fall back on.
 PATH="\${PATH:-}:/workspace/.home/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export PATH
 : "\${HOME:=/workspace/.home}"
-: "\${KUBERNETES_SERVICE_HOST:=kubernetes.default.svc}"
-: "\${KUBERNETES_SERVICE_PORT:=443}"
-export HOME KUBERNETES_SERVICE_HOST KUBERNETES_SERVICE_PORT
+KUBECONFIG=/seed/pod-kubeconfig
+export HOME KUBECONFIG
 
-KEY=$(kubectl get secrets -n dev-system -l dev.rancher.io/kind=secrets \\
-  -o jsonpath='{.items[0].data.FIGMA_API_KEY}' 2>/dev/null | base64 -d 2>/dev/null || true)
+KEY=$(node /seed/person-store.mjs FIGMA_API_KEY 2>/dev/null || true)
 
 if [ -z "$KEY" ]; then
   echo "No Figma key is set; add one in Workbench's Settings." >&2
@@ -78,7 +79,7 @@ FIGMA_API_KEY="$KEY" DO_NOT_TRACK=1 FRAMELINK_TELEMETRY=off \
 export const MCP_REFRESH = `// Keep ~/.claude.json's mcpServers in step with the secret store. See agent-mcp.ts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { personStoreValue } from './person-store.mjs';
 
 // Not \`process.env.HOME\`. boot.sh runs as root, so a process it starts inherits \`/root\`,
 // while the panes - and therefore claude, and therefore the config this has to edit - run as
@@ -96,20 +97,9 @@ const SERVERS = {
   figma: { command: '/bin/sh', args: ['/seed/figma-mcp.sh'] },
 };
 
-/** Which servers have the secret they need. Nothing is read but the presence of a key. */
+/** Which servers have the secret they need, in the pod's own person's store (person-store.mjs). */
 function available() {
-  let data = '';
-
-  try {
-    data = execFileSync('kubectl', [
-      'get', 'secrets', '-n', 'dev-system', '-l', 'dev.rancher.io/kind=secrets',
-      '-o', 'jsonpath={.items[0].data.FIGMA_API_KEY}',
-    ], { encoding: 'utf8', timeout: 15000 });
-  } catch {
-    return {};
-  }
-
-  return data.trim() ? { figma: SERVERS.figma } : {};
+  return personStoreValue('FIGMA_API_KEY') ? { figma: SERVERS.figma } : {};
 }
 
 function tick() {

@@ -18,9 +18,8 @@
 // ("marked good"), then posted to GitHub as one review. That is the harness's flow exactly, and
 // the local store is the in-cluster API's ConfigMaps rather than the harness's sqlite.
 
-import {
-  devFetch, DEV_API, listAllWorkspaces
-} from './api';
+import { listAllWorkspaces } from './api';
+import { devApi as api, devApiUrl } from './http';
 import {
   listConversations, endConversation, conversationHandle, Attachment, ProjectConversation
 } from './conversations';
@@ -33,7 +32,6 @@ import {
   rerunFailed, setIssueStatus, githubReadNow, githubLogin
 } from './github';
 import type { GithubBoardStatus } from './github';
-import { readGithubItem } from './github-store';
 import { ownPrPlaceOf } from './own-pr-workspace.mjs';
 import { DEV_API_IN_CLUSTER } from './config/constants';
 import {
@@ -53,7 +51,6 @@ import {
 import { watch, socketUp } from './events';
 import { prFramesFor } from './pr-frames.mjs';
 import { setPrFramesProbe } from './page-calls';
-import { runWithGithubSigninRetry } from './github-signin';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -64,32 +61,27 @@ export { DEV_API_IN_CLUSTER };
 
 export const DEFAULT_REPO = 'rancher/dashboard';
 
-async function api(path: string, init?: RequestInit): Promise<Json> {
-  // Never wrap the sign-in endpoints themselves; every other dev-api action (e.g. submitReview /
-  // Ask for changes) waits for the GitHub sign-in modal to finish and retries once automatically.
-  if (path.startsWith('/github/signin')) {
-    return devFetch(`${ DEV_API }${ path }`, init);
-  }
-
-  return runWithGithubSigninRetry(() => devFetch(`${ DEV_API }${ path }`, init));
-}
-
-/** The in-cluster API, for the modules that keep their own routes on it (skills.ts). */
-export const devApi = api;
-
 /** A GitHub comment attachment, through the API with the token: what an <img> or <video> can load. */
 export function ghAssetUrl(url: string): string {
-  return `${ DEV_API }/my-work/gh-asset?url=${ encodeURIComponent(url) }`;
+  return devApiUrl(`/my-work/gh-asset?url=${ encodeURIComponent(url) }`);
 }
 
 const assetKinds = new Map<string, Promise<string>>();
 
-/** What an attachment is - `image/png`, `video/mp4` - asked once per URL. '' when unknown. */
+/**
+ * What an attachment is, asked once per URL: the type GitHub sent (`image/png`, `video/webm`), `too-large <type>` when
+ * dev-api will not send its bytes (it answers them 413), or `failed` when dev-api could not read it. renderBody draws
+ * each: a picture, a player, or a link to it on GitHub.
+ */
 export function ghAssetKind(url: string): Promise<string> {
   let kind = assetKinds.get(url);
 
   if (!kind) {
-    kind = api(`/my-work/gh-asset?meta=1&url=${ encodeURIComponent(url) }`).then((r: Json) => String(r?.type || '')).catch(() => '');
+    kind = api(`/my-work/gh-asset?meta=1&url=${ encodeURIComponent(url) }`).then((r: Json) => {
+      const type = String(r?.type || '');
+
+      return r?.tooBig ? `too-large ${ type }` : type || 'failed';
+    }).catch(() => 'failed');
     assetKinds.set(url, kind);
   }
 
@@ -264,20 +256,7 @@ export async function commitsDiff(num: number, shas: string[], repo = DEFAULT_RE
 
 /** Where one attached piece of evidence can be looked at: a file in the agent's workspace, through the API. */
 export function artifactUrl(num: number, path: string): string {
-  return `${ DEV_API }/my-work/pr/${ num }/artifact?path=${ encodeURIComponent(path) }`;
-}
-
-/**
- * A path on dev-api, as the browser can reach it.
- *
- * `DEV_API_IN_CLUSTER` is the address an agent uses and is no use in a page: dev-api is a
- * Service in `dev-system` with no route out of the cluster, and the browser gets at it through
- * the apiserver's service proxy, which is what `DEV_API` is. Every link the column makes to a
- * Jira attachment or a reproduction's evidence goes through here, so the one place that knows
- * the difference is this one.
- */
-export function devApiUrl(path: string): string {
-  return `${ DEV_API }${ path.startsWith('/') ? path : `/${ path }` }`;
+  return devApiUrl(`/my-work/pr/${ num }/artifact?path=${ encodeURIComponent(path) }`);
 }
 
 /** Comments as the API keeps them, with everything a reader needs about their evidence. */
@@ -354,7 +333,7 @@ export async function submitReview(num: number, repo = DEFAULT_REPO, event: 'COM
 }
 
 /**
- * Approve with nothing said.
+ * Approve with no finding posted: the verdict, and `body` at the top when the person wrote one.
  *
  * Separate from `submitReview` because that one refuses an empty review - rightly: posting a
  * review with no comments and no verdict is a no-op that looks like a success. Here the verdict
@@ -365,9 +344,10 @@ export async function submitReview(num: number, repo = DEFAULT_REPO, event: 'COM
  * says they were not sent. The old prompt told an agent they were "discarded", which an agent
  * could have read as `rm`.
  */
-export async function approveWithNothing(num: number, repo = DEFAULT_REPO): Promise<{ url: string | null; unsent: number }> {
+export async function approveWithNothing(num: number, repo = DEFAULT_REPO, body = ''): Promise<{ url: string | null; unsent: number }> {
   const unsent = (await listComments(num, repo).catch(() => [] as LocalComment[])).filter((c) => !c.submitted_at).length;
-  const review = await gh('POST', `/repos/${ repo }/pulls/${ num }/reviews`, { event: 'APPROVE' });
+  const note = String(body || '').trim();
+  const review = await gh('POST', `/repos/${ repo }/pulls/${ num }/reviews`, note ? { event: 'APPROVE', body: note } : { event: 'APPROVE' });
 
   return { url: review?.html_url || null, unsent };
 }
@@ -1204,20 +1184,6 @@ export function conclusionPrompt(key: string, rec: { action?: string; reason?: s
   ].join('');
 
   return quiet ? quietContext(said) : said;
-}
-
-/**
- * A discussion about one bug's pending conclusion, in that bug's own workspace.
- *
- * Titled `Discuss <KEY>` because that is the shape the rail's strip filters on: a discussion
- * belongs under the thing it is about, not as another tab across the top. See railConversations.
- */
-export async function startConclusionDiscussion(
-  workspace: string, key: string, rec: { action?: string; reason?: string; comment?: string } | null, message = '',
-): Promise<ProjectConversation> {
-  const bug = key.toUpperCase();
-
-  return startDiscussion(workspace, `Discuss ${ bug }`, conclusionPrompt(bug, rec, '', true), { label: `${ bug.toLowerCase() }-conclusion` }, message);
 }
 
 /**

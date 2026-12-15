@@ -25,6 +25,7 @@
 import {
   identityAsked, identityIs, identityLeasedName, identitySameRepo, identityHash,
 } from '../workspace-identity.mjs';
+import { privateWorkspaceAsked } from './private-workspaces.mjs';
 
 /** The steps of a setup, in order. A record is on the first one it has not finished. */
 export const SETUP_STEPS = ['bundle', 'namespace', 'pod', 'prepare', 'conversation', 'delivered'];
@@ -140,6 +141,11 @@ export function setupRequest(body) {
   }
   if (name.length > 40 || !WORKSPACE_NAME.test(name)) {
     throw setupBad(`"${ name.slice(0, 60) }" is not a workspace name: lowercase letters, digits and dashes, 40 at most, starting and ending with a letter or digit.`);
+  }
+  // A workspace's namespace is `dev-<name>`, and each person's own is `dev-u-<id>` (multi-user phase 3, decision 10):
+  // a workspace `u-<id>` would be put in theirs.
+  if (name.startsWith('u-')) {
+    throw setupBad(`"${ name }" starts with "u-", which is kept for people's own namespaces. Choose another name.`);
   }
   const repo = String(b.repo || '').trim();
 
@@ -313,6 +319,7 @@ function launchAsked(b) {
  * page's buttons give one - a title, where it was started, context the agent is given quietly, a
  * first message - and, when asked, starts its pane (`start`), the workspace prepared first
  * (`prepare`). `by` is who started a drawer conversation, which decides whether the drawer lists it.
+ * `private` is one of the caller's private workspaces (multi-user phase 3), only when one is named.
  */
 export function conversationRequest(body) {
   const b = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -332,8 +339,11 @@ export function conversationRequest(body) {
     throw setupBad('"by" is "panel" or "api".');
   }
 
+  const own = privateWorkspaceAsked(b);
+
   return {
     workspace,
+    ...(own ? { private: own } : {}),
     title:   conversationText(b, 'title', CONVERSATION_TITLE_MAX).replace(/\s+/g, ' ').trim(),
     from:    b.from && (typeof b.from === 'string' || typeof b.from === 'object') ? b.from : '',
     context: conversationText(b, 'context'),
@@ -766,7 +776,10 @@ export function deliveryOf(out) {
 
 /**
  * The workspaces whose namespace has lost its terminal scripts: a namespace labelled for a workspace
- * (`dev-<name>`, as wsFinishNamespace writes into) with no `dev-terminal` ConfigMap in it.
+ * (`dev-<name>`, as wsFinishNamespace writes into) with no `dev-terminal` ConfigMap in it, or with one
+ * that lacks a file of `files` (WS_TERMINAL_FILES). The second is an upgrade that added a file, such as
+ * multi-user's `dev-proof`: the running pod gets it in its /seed from the kubelet once the map has it,
+ * without a restart, where it used to wait for the workspace's next start.
  *
  * A re-render onto a changed App recreates the namespace and takes the ConfigMap, the ServiceAccount
  * and its bindings with it, and the pod then boots with an empty /seed. Left out: a namespace on its
@@ -778,11 +791,15 @@ export function deliveryOf(out) {
  * @param opts.label    The label naming a namespace's workspace.
  * @param opts.removing Names of workspaces being removed.
  * @param opts.tried    namespace -> when it was last repaired.
+ * @param opts.files    The files a map should hold; a map lacking one is repaired too. A map with more is
+ *                      left alone, since the repair's merge patch would not take a file away.
  */
 export function terminalsToRepair(namespaces, terminals, {
-  label, removing = new Set(), tried = new Map(), now = Date.now(), gapMs = 10 * 60_000,
+  label, removing = new Set(), tried = new Map(), now = Date.now(), gapMs = 10 * 60_000, files = [], expected = null,
 } = {}) {
-  const held = new Set((terminals || []).map((cm) => cm?.metadata?.namespace).filter(Boolean));
+  const held = new Set((terminals || []).filter((cm) => files.every((f) => (
+    typeof cm?.data?.[f] === 'string' && (!expected || !expected[f] || cm.data[f] === expected[f])
+  ))).map((cm) => cm?.metadata?.namespace).filter(Boolean));
   const out = [];
 
   for (const ns of namespaces || []) {
@@ -802,4 +819,32 @@ export function terminalsToRepair(namespaces, terminals, {
   }
 
   return out;
+}
+
+/**
+ * What one repair of a namespace's terminal map came to, for its log line: `waits` names the files it lacked that
+ * the agent pod's seed lacks too (`seedLacks`, as wsFinishNamespace answers it), which no write can give it.
+ *
+ * A release that adds a file starts dev-api before the page writes the new seed into the agent pod's ConfigMap
+ * (main.ts installs the services first), and the first sweep can reach a namespace in those seconds. It used to say
+ * "written again" having written nothing new, and the namespace waited out the whole gap: issue-18062 and lte-3d-print,
+ * first by name, went without dev-proof for ten minutes after 0.3.896 while the other 19 got it. The hold now ends
+ * when the seed changes (server.mjs, the `agentSeed` watch), and the line says what it waits for.
+ *
+ * @param namespace The workspace's namespace.
+ * @param opts.map       The map's name (WS_TERMINAL_MAP).
+ * @param opts.had       Whether the namespace had a map at all.
+ * @param opts.lacked    The files it lacked: every one of them when it had no map.
+ * @param opts.seedLacks The files the agent pod's seed did not hold.
+ */
+export function terminalRepairOutcome(namespace, {
+  map, had, lacked = [], seedLacks = [],
+}) {
+  const waits = lacked.filter((f) => seedLacks.includes(f));
+
+  if (waits.length) {
+    return { waits, line: `${ namespace }'s ${ map } lacks ${ waits.join(', ') }, which the agent pod's seed does not hold yet: it is written again when the seed changes` };
+  }
+
+  return { waits, line: `${ namespace } ${ had ? `had a ${ map } without ${ lacked.join(', ') }` : `had no ${ map }` }: its terminal scripts and ServiceAccount are written again` };
 }

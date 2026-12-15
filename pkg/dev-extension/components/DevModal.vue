@@ -15,6 +15,7 @@ import { RcButton } from '@components/RcButton';
 import { markRaw } from 'vue';
 import { depthOf, openLayer, pressBegan } from './layers';
 import { modalStack } from './modal-stack';
+import { isNarrow } from '../design/narrow';
 import { visibleInsets } from '../viewport-insets.mjs';
 import SMenu from './ui/SMenu.vue';
 
@@ -127,6 +128,12 @@ export default {
       default: true,
     },
 
+    /** Hide the header's close/back button while still allowing Escape and programmatic close. */
+    hideClose: {
+      type:    Boolean,
+      default: false,
+    },
+
     // ── A sheet's header on a phone (Next up's decision sources, 2026-11-27) ──
     /**
      * At 760px and below, draw the header as a sheet's: ‹ back at the left (it closes, as the system
@@ -154,6 +161,15 @@ export default {
     },
     // ── end of the sheet header ──
 
+    /**
+     * The head slot holds controls that keep their size (a conversation's Terminal/Chat switch, ConversationModal):
+     * the title gives way to them, rather than the controls being squeezed into a sideways scroll on a phone.
+     */
+    headControls: {
+      type:    Boolean,
+      default: false,
+    },
+
     // ── Next up's decision sheets (decision-sources.md §1) ──
     /**
      * A sheet's width, by what the decision reads: `sm` 560 (a yes or no with a few facts), `md` 720 (prose
@@ -169,6 +185,35 @@ export default {
 
     /** A test id for the dialog, and `<id>-close` for its close button. */
     testid: {
+      type:    String,
+      default: '',
+    },
+
+    /**
+     * In place from its first frame, with no enter animation: a dialog an address opened (a deep link, a reload) is
+     * where the page is, not something that arrives over it, and its fade showed the page behind it for a moment
+     * (the person, 2026-12-06). Also a dialog opened over a phone's full-screen sheet, which covers it whole anyway.
+     */
+    instant: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** On mobile, open below the app header so the header's toggle button stays visible in the same spot. */
+    belowHeader: {
+      type:    Boolean,
+      default: false,
+    },
+
+    /** Icon for the header close button: `close` (×), `back` (‹), or `list` (conversations list). */
+    closeIcon: {
+      type:      String,
+      default:   'close',
+      validator: (v) => ['close', 'back', 'list'].includes(v),
+    },
+
+    /** Accessible label and tooltip for the header close/back button (defaults to "Close"). */
+    closeLabel: {
       type:    String,
       default: '',
     },
@@ -193,6 +238,10 @@ export default {
       entered: false,
       /** `fill`: the visible viewport's insets from the window's top and bottom, in px (followViewport). */
       viewport: null,
+      vpRaf:    0,
+      vpTimers: [],
+      /** Opened over another dialog on a phone, whose sheet already covers the screen: in place at once (`instant`). */
+      overSheet: false,
     };
   },
 
@@ -234,7 +283,16 @@ export default {
 
     /** `fill`: where the visible viewport is, which a phone's dialog keeps to (the rule is in the 760px block). */
     viewportStyle() {
-      return this.fill && this.viewport ? { '--dm-vv-top': `${ this.viewport.top }px`, '--dm-vv-bottom': `${ this.viewport.bottom }px` } : null;
+      if (!this.fill || !this.viewport) {
+        return null;
+      }
+      const style = { '--dm-vv-top': `${ this.viewport.top }px`, '--dm-vv-bottom': `${ this.viewport.bottom }px` };
+
+      if (this.viewport.height) {
+        style['--dm-vv-height'] = `${ this.viewport.height }px`;
+      }
+
+      return style;
     },
   },
 
@@ -284,6 +342,8 @@ export default {
     this.closeLayer = openLayer(this.layer);
     // Its place in the pile, for the z-index: see `layerStyle`.
     this.depth = depthOf(this.layer);
+    // Another dialog is already open (counted before this one is): on a phone its sheet is the whole screen.
+    this.overSheet = modalStack.dialogs > 0 && isNarrow();
     modalStack.dialogs += 1;
     if (this.size === 'page') {
       modalStack.pages += 1;
@@ -306,6 +366,9 @@ export default {
       this.onViewport = () => this.followViewport();
       window.visualViewport.addEventListener('resize', this.onViewport);
       window.visualViewport.addEventListener('scroll', this.onViewport);
+      window.addEventListener('resize', this.onViewport);
+      document.addEventListener('focusin', this.onViewport, true);
+      document.addEventListener('focusout', this.onViewport, true);
       this.followViewport();
     }
     this.returnTo = document.activeElement;
@@ -327,9 +390,13 @@ export default {
 
   beforeUnmount() {
     clearTimeout(this.enterTimer);
+    this.clearViewportTimers();
     if (this.onViewport) {
       window.visualViewport?.removeEventListener('resize', this.onViewport);
       window.visualViewport?.removeEventListener('scroll', this.onViewport);
+      window.removeEventListener('resize', this.onViewport);
+      document.removeEventListener('focusin', this.onViewport, true);
+      document.removeEventListener('focusout', this.onViewport, true);
     }
     this.closeLayer?.();
     modalStack.dialogs = Math.max(0, modalStack.dialogs - 1);
@@ -354,11 +421,39 @@ export default {
      * `fill`: how far the visible viewport is from the window's top and bottom (viewport-insets.mjs). A keyboard
      * covers the bottom, and a phone may pan the top away to show the caret.
      */
-    followViewport() {
-      const { top, bottom } = visibleInsets(window.innerHeight, window.visualViewport);
+    clearViewportTimers() {
+      if (this.vpRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(this.vpRaf);
+        this.vpRaf = 0;
+      }
+      for (const id of this.vpTimers) {
+        clearTimeout(id);
+      }
+      this.vpTimers = [];
+    },
 
-      if (this.viewport?.top !== top || this.viewport?.bottom !== bottom) {
-        this.viewport = { top, bottom };
+    followViewport(recheck = true) {
+      const { top, bottom } = visibleInsets(window.innerHeight, window.visualViewport);
+      const vv = window.visualViewport;
+      const unzoomed = vv && Math.abs((Number(vv.scale) || 1) - 1) <= 0.01;
+      const height = bottom > 1 && unzoomed && Number.isFinite(Number(vv.height)) && Number(vv.height) > 0 ? Math.round(Number(vv.height)) : 0;
+
+      if (this.viewport?.top !== top || this.viewport?.bottom !== bottom || this.viewport?.height !== height) {
+        this.viewport = { top, bottom, height };
+      }
+      // Mobile keyboards animate open/closed over ~200-450ms and Android Chrome can omit a final
+      // visualViewport resize after tapping Send; re-measure on rAF and after the animation settles.
+      if (recheck) {
+        this.clearViewportTimers();
+        if (typeof requestAnimationFrame === 'function') {
+          this.vpRaf = requestAnimationFrame(() => {
+            this.vpRaf = 0;
+            this.followViewport(false);
+          });
+        }
+        this.vpTimers = [150, 350, 650].map((ms) => setTimeout(() => {
+          this.followViewport(false);
+        }, ms));
       }
     },
 
@@ -436,7 +531,7 @@ export default {
   <Teleport to="body">
     <div
       class="dev-modal"
-      :class="{ [`dev-modal--${ size }`]: true, 'dev-modal--in-page': size === 'large' && inPage, 'dev-modal--wsheet': !!width, [`dev-modal--w-${ width }`]: !!width, 'dev-modal--entered': !!width && entered, 'dev-modal--fill': fill }"
+      :class="{ [`dev-modal--${ size }`]: true, 'dev-modal--in-page': size === 'large' && inPage, 'dev-modal--wsheet': !!width, [`dev-modal--w-${ width }`]: !!width, 'dev-modal--entered': !!width && entered, 'dev-modal--fill': fill, 'dev-modal--instant': instant || overSheet, 'dev-modal--below-header': belowHeader }"
       :style="[layerStyle, viewportStyle]"
       :data-testid="testid || null"
       @pointerdown="onVeilPress"
@@ -461,7 +556,7 @@ export default {
         -->
         <div
           class="dev-modal__head"
-          :class="{ 'dev-modal__head--sheet': sheetHeader, 'dev-modal__head--menu': sheetHeader && menuAlways, 'dev-modal__head--owned': !!owners.title && flush, 'dev-modal__head--compact': !!owners.compact }"
+          :class="{ 'dev-modal__head--sheet': sheetHeader, 'dev-modal__head--menu': sheetHeader && menuAlways, 'dev-modal__head--owned': !!owners.title && flush, 'dev-modal__head--compact': !!owners.compact, 'dev-modal__head--controls': headControls }"
         >
           <RcButton
             v-if="sheetHeader"
@@ -563,12 +658,12 @@ export default {
             </template>
           </SMenu>
           <RcButton
-            v-if="closable"
+            v-if="closable && !hideClose"
             variant="secondary"
             type="button"
             class="dev-modal__close"
-            aria-label="Close"
-            v-clean-tooltip="'Close (Esc)'"
+            :aria-label="closeLabel || (closeIcon === 'back' ? 'Back' : 'Close')"
+            v-clean-tooltip="closeLabel || (closeIcon === 'back' ? 'Back (Esc)' : 'Close (Esc)')"
             :data-testid="testid ? `${ testid }-close` : null"
             @click="$emit('close', 'button')"
           >
@@ -578,6 +673,39 @@ export default {
               height="16"
               aria-hidden="true"
             ><path
+              v-if="closeIcon === 'back'"
+              d="M10 3L5 8l5 5"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              fill="none"
+            /><g
+              v-else-if="closeIcon === 'list'"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              fill="none"
+            ><path d="M5.5 4h8M5.5 8h8M5.5 12h8" /><circle
+              cx="2.75"
+              cy="4"
+              r="0.9"
+              fill="currentColor"
+              stroke="none"
+            /><circle
+              cx="2.75"
+              cy="8"
+              r="0.9"
+              fill="currentColor"
+              stroke="none"
+            /><circle
+              cx="2.75"
+              cy="12"
+              r="0.9"
+              fill="currentColor"
+              stroke="none"
+            /></g><path
+              v-else
               d="M4 4l8 8M12 4l-8 8"
               stroke="currentColor"
               stroke-width="1.6"
@@ -645,8 +773,9 @@ export default {
   --dm-blur:    none;
   --dm-full-bg: var(--dev-veil-full);
 
-  position:        fixed;
-  inset:           0;
+  position:            fixed;
+  inset:               0;
+  overscroll-behavior: contain;
   // The modal band (design/tokens.css): over the docked agent panel, under the menus a dialog's
   // own controls open. A dialog opened over another is one higher (`layer`).
   z-index:         var(--dev-z-modal);
@@ -836,6 +965,10 @@ export default {
   /* ── workspace design ── a toolbar dialog's close is its controls' height, 28 (after the 32 above). */
   &__head--compact &__close.btn-medium { width: var(--dev-control-sm); height: var(--dev-control-sm); }
 
+  /* `headControls`: the head slot's controls keep their width, and the title takes what is left (and truncates). */
+  &__head--controls &__title { flex: 1 1 0; }
+  &__head--controls &__extra { flex: 0 0 auto; overflow: visible; }
+
   &__body {
     flex:           1 1 auto;
     min-height:     0;
@@ -844,6 +977,7 @@ export default {
     overflow:       auto;
     padding:        20px;
     gap:            16px;
+    overscroll-behavior: contain;
   }
 
   /*
@@ -969,9 +1103,11 @@ export default {
       animation:     dev-modal-up .22s cubic-bezier(.2, .8, .2, 1);
     }
 
-    &__head {
-      padding:     calc(8px + env(safe-area-inset-top, 0px)) 16px 8px 8px;
-      min-height:  52px;
+    &__head,
+    &--page &__head {
+      padding:    calc(var(--dev-space-2) + env(safe-area-inset-top, 0px)) var(--dev-inset) var(--dev-space-2);
+      min-height: var(--header-height, 55px);
+      gap:        var(--dev-space-2);
     }
 
     /*
@@ -981,8 +1117,8 @@ export default {
      */
     &__head--sheet {
       flex-wrap: wrap;
-      padding:   calc(6px + env(safe-area-inset-top, 0px)) 4px 6px 4px;
-      gap:       0 4px;
+      padding:   calc(var(--dev-space-2) + env(safe-area-inset-top, 0px)) var(--dev-inset) var(--dev-space-2);
+      gap:       0 var(--dev-space-2);
 
       .dev-modal__back,
       .dev-modal__menu { display: inline-flex; }
@@ -993,35 +1129,54 @@ export default {
       .dev-modal__title { flex: 1 1 0; min-width: 0; }
 
       .dev-modal__extra {
-        order:      5;
-        flex:       1 1 100%;
-        padding:    0 48px;
-        min-width:  0;
+        order:     5;
+        flex:      1 1 100%;
+        padding:   0 calc(44px - var(--dev-inset) + var(--dev-space-2));
+        min-width: 0;
       }
     }
 
-    // Top-left on phones so every full-screen modal has its close button in the same leading
-    // corner, clear of the top-right Live badge.
+    // Matches AppShell's mobile toggle: borderless 44px bar button pulled to left: 0 so × / ‹
+    // sits in the exact same top-left corner (cx = 22px) as the navigation drawer's close button.
     &__head &__close.btn-medium {
-      order:  -1;
-      width:  44px;
-      height: 44px;
+      order:       -1;
+      width:       44px;
+      height:      44px;
+      min-width:   44px;
+      margin-left: calc(-1 * var(--dev-inset));
+      border:      0;
+      background:  transparent;
+      color:       var(--body-text);
+
+      svg {
+        width:  18px;
+        height: 18px;
+      }
+    }
+
+    &__head &__back.btn-medium {
+      margin-left: calc(-1 * var(--dev-inset));
+      color:       var(--body-text);
+    }
+
+    &__head &__menu-toggle.btn-medium {
+      margin-right: calc(-1 * var(--dev-inset));
     }
 
     // A row of controls scrolls sideways rather than pushing the close button off the screen.
     &__extra { overflow-x: auto; scrollbar-width: none; }
 
-    &__body { padding: 16px; overflow-x: hidden; min-width: 0; }
+    &__body { padding: var(--dev-inset); overflow-x: hidden; min-width: 0; }
     &__panel--flush &__body { padding: 0; }
 
-    &__foot { padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); }
+    &__foot { padding: var(--dev-inset) var(--dev-inset) calc(var(--dev-inset) + env(safe-area-inset-bottom, 0px)); }
 
     // ── workspace design ── a sheet's pinned decision is 48 tall, the sheet's own primary (nextup-mobile §7).
     // Important only to meet design/mobile.css's 44px touch backstop for every dialog control, which is.
     &__head--sheet ~ &__foot :deep(.ui-button.ui-button--large.btn-large:not(.btn-sm)) { min-height: 48px !important; }
 
     // With no footer the body is the last thing on the screen, so it keeps clear of the home bar.
-    &__body:last-child { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+    &__body:last-child { padding-bottom: calc(var(--dev-inset) + env(safe-area-inset-bottom, 0px)); }
     &__panel--flush &__body:last-child { padding-bottom: env(safe-area-inset-bottom, 0px); }
 
     // ── Next up's decision sheets: the whole screen, a phone's header (‹ 44, the title at 15/20, ⋯ 44) ──
@@ -1042,8 +1197,8 @@ export default {
     }
 
     &--wsheet &__head {
-      min-height: 56px;
-      padding:    calc(6px + env(safe-area-inset-top, 0px)) 4px 6px 4px;
+      min-height: var(--header-height, 55px);
+      padding:    calc(var(--dev-space-2) + env(safe-area-inset-top, 0px)) var(--dev-inset) var(--dev-space-2);
     }
 
     &--wsheet &__head &__menu-toggle.btn-medium {
@@ -1056,9 +1211,9 @@ export default {
       line-height: var(--dev-font-lg-lh, 20px);
     }
 
-    &--wsheet &__panel:not(.dev-modal__panel--flush) &__body { padding: 16px; }
+    &--wsheet &__panel:not(.dev-modal__panel--flush) &__body { padding: var(--dev-inset); }
 
-    &--wsheet &__foot { padding: 8px 16px calc(8px + env(safe-area-inset-bottom, 0px)); }
+    &--wsheet &__foot { padding: var(--dev-inset) var(--dev-inset) calc(var(--dev-inset) + env(safe-area-inset-bottom, 0px)); }
     // ── end of the decision sheets ──
 
     // `fill`: the visible viewport (followViewport), so the keyboard covers nothing of the dialog's foot.
@@ -1067,8 +1222,25 @@ export default {
       bottom: var(--dm-vv-bottom, 0px);
       height: auto;
     }
+
+    // `belowHeader`: opens beneath the app's top bar so the title-bar toggle stays in the exact same position.
+    &--below-header {
+      top:    var(--header-height, 55px);
+      height: calc(100vh - var(--header-height, 55px));
+      height: calc(100dvh - var(--header-height, 55px));
+    }
+
+    &--below-header.dev-modal--fill {
+      top:    max(var(--header-height, 55px), var(--dm-vv-top, 0px));
+      bottom: auto;
+      height: calc(var(--dm-vv-top, 0px) + var(--dm-vv-height, 100dvh) - max(var(--header-height, 55px), var(--dm-vv-top, 0px)));
+    }
   }
 }
+
+// An address's dialog (`instant`): no enter animation on any screen, so neither it nor its veil lets the page through.
+.dev-modal.dev-modal--instant,
+.dev-modal.dev-modal--instant .dev-modal__panel { animation: none; }
 
 @keyframes dev-modal-veil { from { opacity: 0; } }
 @keyframes dev-modal-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }

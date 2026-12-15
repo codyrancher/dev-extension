@@ -8,24 +8,33 @@ import {
   STRATA_LABEL_PAGE, STRATA_LABEL_ROUTE, RELEASES_PAGE, RELEASES_ROUTE
 } from '../config/constants';
 import Skills from '../pages/Skills.vue';
-import AgentEdit from '../pages/AgentEdit.vue';
+import AutomationEdit from '../pages/AutomationEdit.vue';
 import DevShell from '../pages/DevShell.vue';
 import WorkspacesPage from '../pages/WorkspacesPage.vue';
 import WorkspaceDetail from '../pages/WorkspaceDetail.vue';
 import MyWork from '../pages/MyWork.vue';
 import Tools from '../pages/Tools.vue';
 import Settings from '../pages/Settings.vue';
-import Agents from '../pages/Agents.vue';
+import Automations from '../pages/Automations.vue';
 // ── My Work: the landing route ──
 import { HOME_PAGE, HOME_ROUTE } from '../config/constants';
 import Home from '../pages/Home.vue';
 // ── end My Work landing route ──
 // ── onboarding: the setup page ──
-import { SETUP_PAGE, SETUP_ROUTE } from '../config/constants';
+import {
+  SETUP_PAGE, SETUP_ROUTE, HOOKS_PAGE, HOOKS_ROUTE, HOOK_CATCHALL_ROUTE,
+} from '../config/constants';
 import Setup from '../pages/Setup.vue';
 // ── end onboarding ──
+import HooksPage from '../pages/HooksPage.vue';
+import HookPageHost from '../components/HookPageHost.vue';
 
 const devMeta = { product: DEV_PRODUCT, cluster: BLANK_CLUSTER };
+
+/** /hooks manager page route, placed in children before the :hookPath(.*)* catch-all. */
+const hooksPageRoute = {
+  name: HOOKS_ROUTE, path: HOOKS_PAGE, component: HooksPage, meta: devMeta,
+};
 
 /*
  * Strata's pages load on first visit, as one chunk: the editor is Tiptap, ProseMirror and a code
@@ -70,7 +79,7 @@ const devRoutes: PluginRouteRecordRaw[] = [
       meta:      devMeta,
       children:  [
         {
-          // The sidebar's list as a page while the workspaces are out of the navigation (WorkspacesPage.vue).
+          // Every workspace, as a page of its own while the workspaces are out of the navigation (WorkspacesPage.vue).
           name: WORKSPACES_ROUTE, path: WORKSPACES_PAGE, component: WorkspacesPage, meta: devMeta
         },
         {
@@ -92,15 +101,14 @@ const devRoutes: PluginRouteRecordRaw[] = [
         {
           name: SETTINGS_ROUTE, path: SETTINGS_PAGE, component: Settings, meta: devMeta
         },
-        // Automations, which was Agents: the old address still opens it.
         {
-          name: AGENTS_ROUTE, path: AGENTS_PAGE, alias: 'agents', component: Agents, meta: devMeta
+          name: AGENTS_ROUTE, path: AGENTS_PAGE, component: Automations, meta: devMeta
         },
         {
           name: SKILLS_ROUTE, path: SKILLS_PAGE, component: Skills, meta: devMeta
         },
         {
-          name: AGENT_EDIT_ROUTE, path: `${ AGENT_EDIT_PAGE }/:name?`, alias: 'agents/edit/:name?', component: AgentEdit, meta: devMeta
+          name: AGENT_EDIT_ROUTE, path: `${ AGENT_EDIT_PAGE }/:name?`, component: AutomationEdit, meta: devMeta
         },
         // Strata: the notes list, one note, one label.
         {
@@ -128,6 +136,11 @@ const devRoutes: PluginRouteRecordRaw[] = [
           name: SETUP_ROUTE, path: SETUP_PAGE, component: Setup, meta: devMeta
         },
         // ── end onboarding ──
+        // ── live hooks: /hooks route before catch-all child route (catch-all registered last) ──
+        hooksPageRoute,
+        {
+          name: HOOK_CATCHALL_ROUTE, path: ':hookPath(.*)*', component: HookPageHost, meta: devMeta
+        },
       ],
     }
   }

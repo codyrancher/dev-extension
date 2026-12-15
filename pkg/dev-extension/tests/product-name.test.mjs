@@ -68,7 +68,7 @@ const ALLOWED = [
     reason: 'The git author of a release commit when the owner\'s identity is unset: an identity, pinned by livedev-phase5c.',
   },
   {
-    file:   'pkg/dev-extension/dev-api/server.mjs',
+    file:   'pkg/dev-extension/dev-api/openapi.mjs',
     text:   'Dev extension API',
     reason: 'dev-api\'s OpenAPI title, named for the dev-extension package it is part of; an API document, not a page.',
   },

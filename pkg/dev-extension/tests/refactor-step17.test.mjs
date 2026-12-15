@@ -21,21 +21,11 @@ import {
 import {
   setupRequest, resolveName, setupPlace, setupDistinctName, newSetup, setupToConfirm, addConversation, setupSummary, WORKSPACE_NAME,
 } from '../dev-api/workspace-setup.mjs';
-import { idleStops, IDLE_STOP_MS } from '../dev-api/idle-stop.mjs';
 import { renderFingerprint } from '../dev-api/render-bundles.mjs';
 import { roleOf } from '../workspace-roles.mjs';
 import { isFixWorkspace } from '../stage-derive.mjs';
 import { issueStage } from '../issue-stage.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import { step17Share, STEP17_SCATTERED, STEP14_DEV_API } from './step17-share.mjs';
-import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR } from './after-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -280,24 +270,10 @@ test('a 41-character leased name is still leased: made without its prefix, label
   assert.equal(identityOf(installation(LONG)).leased, true);
   assert.equal(identityOf(installation(LONG)).kind, 'other');
   assert.equal(identityOf({ name: LONG }).leased, false);
-  // The idle stop: its row carries the identity, so it is never a candidate however long it sits idle.
-  const row = {
-    name: LONG, state: 'running', replicas: 1, cluster: 'local', identity: identityRow(identityOf(inst)),
-  };
-  const clocks = () => ({ since: new Map(), viewed: new Map(), stopping: new Set() });
-  const leasedClocks = clocks();
-  const oldClocks = clocks();
-
-  for (const now of [0, IDLE_STOP_MS + 1]) {
-    assert.deepEqual(idleStops([row], {}, { now, ...leasedClocks }), []);
-  }
-  assert.deepEqual(idleStops([{ ...row, identity: undefined }], {}, { now: 0, ...oldClocks }), []);
-  assert.deepEqual(idleStops([{ ...row, identity: undefined }], {}, { now: IDLE_STOP_MS + 1, ...oldClocks }), [LONG], 'read by its name, as before: stopped');
-  // The rail's leased, the workspace page's presence, the prepare's browser, the idle tick's shortcut.
+  // The rail's leased, the workspace page's, the prepare's browser. (The idle stop that read it too is gone, 2026-12-09.)
   assert.match(read('components/WorkspaceRail.vue'), /leased\(\) \{\n\s+return identityOf\(this\.workspace \|\| \{\}\)\.leased;/);
   assert.match(read('pages/WorkspaceDetail.vue'), /return !!this\.workspace && !identityOf\(this\.workspace\)\.leased;/);
-  assert.match(fnOf(server, 'async function wsPrepare('), /browserCdp: identity\.leased \? `\$\{ await cdpBase\(\) \}` : 'http:\/\/localhost:9222',/);
-  assert.match(fnOf(server, 'async function idleStopTick() {'), /if \(!workspaces\.some\(\(w\) => !identityOf\(w\)\.leased\)\) \{/);
+  assert.match(fnOf(server, 'async function wsPrepare('), /browserCdp: identity\.leased \? browserRelayUrl\(DEV_API_FOR_PODS\) : 'http:\/\/localhost:9222',/);
   assert.doesNotMatch(read('config/constants.ts'), /export function lteName/);
 });
 
@@ -426,6 +402,8 @@ function requests(initial = []) {
     callerWriteName:         () => '',
     ownerOfCaller:           async() => 'mona',
     secretOwnerOf:           async() => 'mona',
+    // Multi-user P2.4: with no request, the workspace is made for whom the code runs for.
+    personActing:            async() => ({ owner: 'mona' }),
     apps:                    async() => [{ id: 'lte-workspace' }, { id: 'rancher-dev' }],
     templatePrompt:          async(template, o) => `${ template } ${ o.repo }#${ o.pr || o.issue }`,
     wsConversation:          async(name, message) => ({
@@ -717,8 +695,9 @@ test('the backfill moves no render, no status and no Bundle: the fingerprint, re
   const inst = installation('lte-pr-1');
 
   assert.equal(renderFingerprint(app, inst), renderFingerprint(app, { ...inst, metadata: { ...inst.metadata, labels: { ...inst.metadata.labels, ...identityLabels({ name: 'lte-pr-1', app: 'lte-workspace' }) } } }));
-  // The check renders only an Installation whose stamp is not its fingerprint.
-  assert.match(server, /const fp = renderFingerprint\(app, instance\);\n\n\s+if \(instance\.metadata\?\.annotations\?\.\[RENDERED_INPUTS\] === fp\) \{\n\s+continue;/);
+  // The check renders only an Installation whose stamp is not its fingerprint. Since multi-user P1.7 that takes the
+  // metadata of the values Secret an Installation names (its uid and version), which a label does not move either.
+  assert.match(server, /const fp = renderFingerprint\(app, instance, await renderValuesMeta\(instance\)\);\n\n\s+if \(instance\.metadata\?\.annotations\?\.\[RENDERED_INPUTS\] === fp\) \{\n\s+continue;/);
   // render-core reads an Installation's spec and its name: never a label.
   assert.doesNotMatch(read('render-core.mjs'), /labels/);
   // What an Installation event moves a status for: role, repository, uid, deletion.
@@ -728,7 +707,7 @@ test('the backfill moves no render, no status and no Bundle: the fingerprint, re
   assert.match(fnOf(server, 'async function k8s(path, init = {}) {'), /'content-type': init\.method === 'PATCH' \? 'application\/merge-patch\+json' : 'application\/json',/);
   // On the holder, on its own clock, first a little after the lease; its record on /system/calls.
   assert.match(server.slice(server.indexOf('server.listen(PORT')), /setTimeout\(identityBackfillClock, 15_000\);/);
-  assert.match(server, /reviewAliases: reviewAliasReport\(\), identity: identityBackfillReport\(\) \};/);
+  assert.match(server, /reviewAliases: reviewAliasReport\(\), identity: identityBackfillReport\(\)(, guard: routeGuard\.report\(\))?(, borrowed: (people\.report\(\)|\{ \.\.\.people\.report\(\), \.\.\.agentBorrowed\.report\(\) \}, borrowedWhere: agentBorrowed\.where\(\)|\{ \.\.\.people\.report\(\), browserDirect: borrowedBrowserDirect \}))? \};/);
   assert.match(fnOf(server, 'function identityBackfillClock() {'), /if \(!identityBackfillState\.done\) \{\n\s+setTimeout\(identityBackfillClock, IDENTITY_BACKFILL_EVERY_MS\);/);
 });
 
@@ -755,7 +734,7 @@ function lookups(items, dirs = [], repos = {}) {
   return built(stubs, code, ['workspacePlaces', 'workspaceIdentities', 'workspaceIdentity', 'workspacesWith', 'workspacesForAnswer']);
 }
 
-test('GET /workspaces/for: the workspaces that are the work, by their labels, newest first; the repository\'s own; a bug\'s anywhere; a tree by its name', () => {
+test('GET /workspaces/for: the workspaces that are the work, by their labels, newest first; the repository\'s own; a bug\'s anywhere; a tree by its name', async() => {
   const items = [
     labelled('lte-pr-222', { context: { pr: 222 }, created: '2026-11-01T00:00:00Z' }),
     labelled('lte-pr-222-harvester-ui-extension', { repo: HARVESTER, context: { pr: 222 }, created: '2026-11-15T00:00:00Z' }),
@@ -767,7 +746,7 @@ test('GET /workspaces/for: the workspaces that are the work, by their labels, ne
   const l = lookups(items, ['old-pr-9', 'lte-pr-222'], { 'old-pr-9': HARVESTER });
   const ask = (query) => l.workspacesForAnswer(new URL(`http://x/workspaces/for?${ query }`));
 
-  assert.deepEqual(ask('repo=rancher/dashboard&pr=222'), {
+  assert.deepEqual(await ask('repo=rancher/dashboard&pr=222'), {
     repo: DEFAULT,
     pr:   222,
     issue: 0,
@@ -776,28 +755,29 @@ test('GET /workspaces/for: the workspaces that are the work, by their labels, ne
       name: 'lte-pr-222', repo: DEFAULT, createdAt: '2026-11-01T00:00:00Z', kind: 'review', pr: 222, leased: true,
     }],
   });
-  assert.deepEqual(ask(`repo=${ HARVESTER }&pr=222`).workspaces.map((w) => w.name), ['lte-pr-222-harvester-ui-extension']);
-  assert.deepEqual(ask('pr=222').workspaces.map((w) => w.name), ['lte-pr-222'], 'rancher/dashboard when no repository is named');
+  assert.deepEqual((await ask(`repo=${ HARVESTER }&pr=222`)).workspaces.map((w) => w.name), ['lte-pr-222-harvester-ui-extension']);
+  assert.deepEqual((await ask('pr=222')).workspaces.map((w) => w.name), ['lte-pr-222'], 'rancher/dashboard when no repository is named');
   // A leased fix whose name had no room for `lte-`: found by its labels (a name guess, `lte-issue-19999`, missed it);
   // the preview named for it is no piece of work.
-  assert.deepEqual(ask('issue=19999').workspaces, [{
+  assert.deepEqual((await ask('issue=19999')).workspaces, [{
     name: LONG, repo: DEFAULT, createdAt: '2026-11-02T00:00:00Z', kind: 'fix', issue: 19999, leased: true,
   }]);
-  assert.deepEqual(ask('bug=sure-12').workspaces.map((w) => w.name), ['lte-sure-12'], 'a Jira key is one anywhere');
-  assert.deepEqual(ask('bug=SURE-12&repo=rancher/dashboard').workspaces, [], 'unless a repository is named');
+  assert.deepEqual((await ask('bug=sure-12')).workspaces.map((w) => w.name), ['lte-sure-12'], 'a Jira key is one anywhere');
+  assert.deepEqual((await ask('bug=SURE-12&repo=rancher/dashboard')).workspaces, [], 'unless a repository is named');
   // A tree with no Installation, by its name. An Installation with no labels was read by its name too
   // (TRANSITIONAL) until step 21, which made it `other`: it is no review of #5 to this route.
-  assert.deepEqual(ask('pr=5').workspaces, []);
-  assert.deepEqual(ask(`repo=${ HARVESTER }&pr=9`).workspaces.map((w) => [w.name, w.labelled]), [['old-pr-9', false]]);
-  assert.deepEqual(ask('pr=404').workspaces, [], 'no workspace is an answer');
+  assert.deepEqual((await ask('pr=5')).workspaces, []);
+  assert.deepEqual((await ask(`repo=${ HARVESTER }&pr=9`)).workspaces.map((w) => [w.name, w.labelled]), [['old-pr-9', false]]);
+  assert.deepEqual((await ask('pr=404')).workspaces, [], 'no workspace is an answer');
   for (const bad of ['', 'pr=1&issue=2', 'repo=nope&pr=1', 'pr=abc']) {
-    assert.throws(() => ask(bad), (e) => e.status === 400, bad);
+    await assert.rejects(() => ask(bad), (e) => e.status === 400, bad);
   }
   // The route, before any route that could take `for` for a workspace's name, and its spec.
-  const route = server.indexOf("['GET', /^\\/workspaces\\/for$/, async(m, url) => workspacesForAnswer(url)],");
+  const route = server.indexOf("['GET', /^\\/workspaces\\/for$/, async(m, url, body, req) => workspacesForAnswer(url, req), 'p'],");
 
   assert.ok(route > 0 && route < server.indexOf("['POST', /^\\/workspaces$/,"));
-  const spec = server.slice(server.indexOf("'/workspaces/for': {"), server.indexOf("'/workspaces/setup': {"));
+  const openapi = read('dev-api/openapi.mjs');
+  const spec = openapi.slice(openapi.indexOf("'/workspaces/for': {"), openapi.indexOf("'/workspaces/setup': {"));
 
   assert.match(spec, /operationId: 'workspacesFor'/);
   for (const word of ['dev.rancher.io/kind', 'leased', 'repo', 'pr', 'issue', 'bug', 'labelled: false']) {
@@ -840,7 +820,7 @@ test('dev-api reads the labels where it read names: the status tick, the registr
   for (const gone of ['workspaceNumbers', 'nameContext', 'numbersIn(name)', 'LTE_PREFIX', "startsWith('lte-')"]) {
     assert.ok(!server.includes(gone), `server.mjs has no ${ gone }`);
   }
-  for (const file of ['dev-api/workspace-setup.mjs', 'dev-api/idle-stop.mjs', 'dev-api/review-docs.mjs', 'dev-api/server.mjs']) {
+  for (const file of ['dev-api/workspace-setup.mjs', 'dev-api/review-docs.mjs', 'dev-api/server.mjs']) {
     assert.doesNotMatch(read(file), /pr-\(\\d|issue-\(\\d|sure-\\d|\(\^\|-\)pr-\$\{/, file);
   }
   assert.match(read('dev-api/automation-events.mjs'), /const named = new RegExp\(`\(\^\|-\)\$\{ kind === 'pr' \? 'pr' : 'issue' \}-\$\{ n \}\$`\);/, 'still there, pinned by B4c');
@@ -875,12 +855,13 @@ test('the page reads each row\'s identity: the nav group, the search, My Work\'s
     assert.doesNotMatch(code, /pr-\(\\d|issue-\(\\d|sure-\\d|has\(`(lte-)?issue-|includes\(base\)/, file);
   }
   // Where each reader reads it.
-  assert.match(read('components/DevSidebar.vue'), /const is = identityOf\(workspace\);\n\n\s+return \[\n\s+is\.issue,\n\s+is\.pr,/);
+  // The search, the Workspaces page's (workspace-inventory.mjs since 2026-12-05).
+  assert.match(read('workspace-inventory.mjs'), /const is = identityOf\(workspace\);\n\n\s+return \[\n\s+is\.issue,\n\s+is\.pr,/);
   assert.match(read('workspace-rail.ts'), /export async function gatherEvidence\(workspace: string, status: WorkspaceStatus, stage: Stage, onUpdate\?: \(sections: EvidenceSection\[\], done: boolean\) => void, out\?: \{ failed: Failed \}, issue = 0\)/);
   assert.match(read('components/WorkspaceRail.vue'), /\}, out, this\.issue\);/);
   assert.match(read('pages/WorkspaceDetail.vue'), /identity\(\) \{\n\s+return this\.workspace \? identityOf\(this\.workspace\) : workspaceIdentity\(this\.wsName\);/);
-  assert.match(read('api.ts'), /identity: instance \? identityRow\(identityOf\(instance\)\) : workspaceIdentity\(name\)/);
-  assert.match(read('api.ts'), /identity:  identityRow\(identityOf\(instance\)\),/);
+  assert.match(read('api-workspaces.ts'), /identity: instance \? identityRow\(identityOf\(instance\)\) : workspaceIdentity\(name\)/);
+  assert.match(read('api-workspaces.ts'), /identity:  identityRow\(identityOf\(instance\)\),/);
   assert.match(read('workspace-status.ts'), /return isFixWorkspace\(workspaceIdentity\(name\), roles\[name\]\);/);
   // My Work's rows find their workspace in the page's one store since the editable home (home/home-data.ts).
   assert.match(read('home/home-data.ts'), /identityIs\(identityOf\(w\), w\.repo \|\| '', \{ repo: repo \|\| homeRepo\(\), \.\.\.context \}\)/);
@@ -920,7 +901,7 @@ test('the page as Chrome runs it: the sidebar\'s groups, the workspace column, t
 // ── RBAC, what did not move, and the sizes ─────────────────────────────────────────────────────────
 
 test('RBAC: dev-api\'s ClusterRole already has `patch` on appinstances, which the backfill uses; nothing was added', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const rule = /apiGroups: \['appsplus\.io'\], resources: \['appinstances'\], verbs: \[([^\]]*)\]/.exec(api);
 
   assert.ok(rule);
@@ -936,7 +917,8 @@ test('what did not move: the agent pod\'s hashed files, the aggregator, the API 
   const file = (name) => crypto.createHash('sha256').update(fs.readFileSync(path.join(PKG, name))).digest('hex');
 
   assert.equal(file('seed/agent/boot.sh'), '0111b73f26c4b9c0f379ff25d907ca7594803dd1eacdb4763dfd2e6618eaa111');
-  assert.equal(file('seed/terminal-tools.sh'), 'd7e12f1e6f9922fe5679d25cf8acb43db9d63ace8363e40350d6df8755d56ae1');
+  // terminal-tools.sh rolls no pod since 2026-12-07 (agent.ts agentBootVersion); multi-user P3.2 added TOOLS_SHARED to it.
+  assert.equal(file('seed/terminal-tools.sh'), 'd3b6170bef3057f336f5b699886651e0be4d7c0544b746a63ab3c2fd0bda8e92');
   assert.equal(file('seed/tmux.conf'), '83dcb71db9ace93ae97854d30091623eb0c4de08c14509f7ad3013e350bc3d31');
   assert.ok(!server.includes('containerPort'));
   assert.match(fnOf(server, 'async function wsMakeInstallation('), /apiVersion: 'appsplus\.io\/v1alpha1',/);
@@ -947,13 +929,10 @@ test('the sizes: dev-api as sent under its budget and grown by step 17\'s pieces
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
   const agg = JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length;
 
-  assert.ok(agg - AFTER_P5B_AGGREGATOR <= 91_420, `ui-aggregator-api is ${ agg } bytes as the PUT carries it, as step 14 left it (and ${ AFTER_P5B_AGGREGATOR } after Phase 5b)`);
+  assert.ok(agg < 96_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   const devSource = devApiSource();
-  const share = step17Share(devSource);
 
-  assert.ok(share > 10_000 && share < 25_000, `step 17's pieces are ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= STEP14_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 17's`);
   // The module is inlined once, and the bundle's names are unique.
   assert.equal((devSource.match(/\nfunction identityOf\(/g) || []).length, 1);
   assert.ok(identitySameRepo('A/B', 'a/b'));

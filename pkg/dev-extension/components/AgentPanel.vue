@@ -32,6 +32,11 @@
 // sideways when there are more tabs than fit, and the new-conversation button rides at its end.
 // Dragging one along the row reorders it, and that order is this browser's - see drawer.ts.
 // ---------------------------------------------------------------------------
+// Whose the agent is (multi-user P2.7, design B3, design review R2-B2): the panel is today's only for the person whose
+// record names the agent pod (GET /me's `agentPod`). Anyone else gets the Assistant tab with one line, the options
+// menu and ×, and mints nothing; with no record naming the agent, a waiting line with Finish the update.
+// `?drawer-preview=waiting` and `waiting-setup` draw the waiting line's two forms and read nothing.
+// ---------------------------------------------------------------------------
 import { isAdminUser } from '@shell/store/type-map';
 // The Studio's design tokens, which SMenu and SIcon are drawn in. Imported here, the way every
 // Studio page imports them, because this panel is the one part of the Studio that opens over
@@ -41,6 +46,9 @@ import { isAdminUser } from '@shell/store/type-map';
 // else, so carrying it on every page changes the look of none of them.
 import '../design/studio';
 import PodTerminal from './PodTerminal';
+import ConversationModal from './ConversationModal.vue';
+import ConversationViewSwitch from './ConversationViewSwitch.vue';
+import { CONVERSATION_HEAD, createConversationHead } from '../conversation-head';
 import { UiSplitButton as SplitButton } from '../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 import { CLI_CHOICES, NEW_CONVERSATION_CHOICES } from '../agent-clis.mjs';
 import NewConversationModal from './NewConversationModal.vue';
@@ -51,12 +59,15 @@ import { readTabOrder, writeTabOrder, orderedBy } from '../tab-order.mjs';
 import Tab from '@shell/components/Tabbed/Tab';
 import ConversationTabbed from './tabbed/ConversationTabbed.vue';
 import ConversationTab from './tabbed/ConversationTab.vue';
-import { readPrefs } from '../prefs';
+import { readPrefs, onPrefs } from '../prefs';
 import SIcon from './ui/SIcon.vue';
-import SMenu from './ui/SMenu.vue';
 import {
-  Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiText
+  Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText
 } from '../ui';
+import SetupAction from './setup/SetupAction.vue';
+import { meNow, readMe } from '../api';
+import { installState } from '../install-state';
+import { meRecordPanel, meRecordPanelCopy, ME_RECORD_PANEL_PREVIEWS } from '../me-record.mjs';
 import { writeDraft } from '../page-memory.mjs';
 import AssistantComposer from './assistant/AssistantComposer.vue';
 import AssistantFeed from './assistant/AssistantFeed.vue';
@@ -89,6 +100,11 @@ import { ensureAgentCredential } from '../credential';
 import { requireSetup, watchSetupStatus, setupHealth } from '../setup-status';
 import { askAgentSignin, agentSignedInAt } from '../agent-signin';
 import { signinNeeded, SIGNIN_DRAWER } from '../agent-signin.mjs';
+import {
+  agentNow, readAgent, agentPress, agentWake, whenAgentUp,
+} from '../agent-now';
+import { agentStartView, agentStartBody, AGENT_START_COMPOSER } from '../agent-start.mjs';
+import AgentStateBody from './agent/AgentStateBody.vue';
 import { dashboardApp } from '../dashboard-app';
 import {
   DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE, AGENTS_ROUTE,
@@ -145,28 +161,18 @@ function reservationSheet() {
   return sheet;
 }
 
-/**
- * The placement row, in the order a browser's devtools draws the same choice.
- *
- * Three of its four. A separate window was built and taken out again: a real popup means the
- * terminal, its WebSocket and a Vue app in a second document with no access to the dashboard's
- * store, and the floating panel that stood in for it was a fourth thing to position, drag,
- * clamp and persist for no use anybody had. What remains of it is the fallback in
- * agent-drawer.ts, which turns a stored `window` back into `bottom`.
- */
-const PLACEMENT_CHOICES = [
-  { id: 'left', icon: 'dockLeft', label: 'Dock left' },
-  { id: 'bottom', icon: 'dockBottom', label: 'Dock bottom' },
-  { id: 'right', icon: 'dockRight', label: 'Dock right' },
-];
-
 export default {
   name: 'AgentPanel',
 
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, AssistantFeedSources, WorkbenchCards,
+    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText, SetupAction, AgentStateBody, PodTerminal, SIcon, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, AssistantFeedSources, WorkbenchCards, ConversationModal, ConversationViewSwitch,
+  },
+
+  /** The tab strip is the header its conversation's Terminal/Chat switch goes in (conversation-head.ts). */
+  provide() {
+    return { [CONVERSATION_HEAD]: this.tabHead };
   },
 
   data() {
@@ -174,13 +180,20 @@ export default {
 
     return {
       connectAsk: askState,
+      /** The person's own agent (multi-user phase 3): starting, restarting, waiting for room or failed. */
+      agentNow,
+      AGENT_START_COMPOSER,
       /** Which CLI the plain press makes, from the preference; '' reads as claude. */
       defaultCli: '',
+      /** Whether readPrefs() has settled, so signedOut() does not default to claude before prefs load. */
+      prefsLoaded: false,
+      /** Quietly retrying the agent credential after a transient failure once session reads succeed. */
+      retryingIdentity: false,
       /** The drawer's Rancher token ran out while it was open (sign-off F): said here once, never in the inbox. */
       tokenEnded: false,
       /** The new-conversation dialog, open (NewConversationModal). */
       choosing:   false,
-      /** The Feed list, open from this panel's menu (AssistantFeedSources). */
+      /** The Feed list, open from the button on the Assistant's tab (AssistantFeedSources). */
       feedSourcesOpen: false,
       /** The tabs in the order they were dragged into, in this browser (tab-order.mjs). */
       tabOrder:   readTabOrder('agent-panel'),
@@ -191,8 +204,26 @@ export default {
       prompts:  [],
       /** dev-api's health as setup-status last heard it, for whether Claude Code is signed in (2026-12-01b, N5). */
       cliHealth:  null,
+      /** GET /me, as every page reads it (api.ts), and whether this panel's ask of it has settled (meRecordPanel). */
+      meNow,
+      meTried:    false,
+      /** Whether this person may open Workbench at all (install-state.ts `noAccess`, design review R4-M1). */
+      install:    installState,
+      /** The conversations are being read and polled: only once the panel is the person's own (`whose.state`). */
+      agentStarted: false,
+      /** Whether the next start mints again: the panel opened by hand rather than coming back with the page. */
+      remintOnStart: false,
       signinCopy: SIGNIN_DRAWER,
       active:   '',
+      /** The header the tab strip's conversation claims for its Terminal/Chat switch (conversation-head.ts). */
+      tabHead:  createConversationHead(),
+      /**
+       * On a phone, the conversation open in the conversation dialog (ConversationModal), which every conversation opens
+       * in there: a tab of this drawer, a new one, one a page asked for. The drawer under it stays on the Assistant.
+       */
+      phoneChat:      '',
+      /** The drawer was opened for that conversation alone (overlay.ts openAgentPanel): it goes again with the dialog. */
+      phoneChatAlone: false,
       /** The interval re-reading the conversations' states while the panel is open, or null. */
       statesTimer: null,
       // Whether the tab remembered from the last visit has been restored yet. Until it has, it
@@ -245,14 +276,23 @@ export default {
     NEW_CONVERSATION_CHOICES: () => NEW_CONVERSATION_CHOICES,
 
     /**
-     * Whether to show any of this at all.
-     *
-     * Rancher's own definition, read from what the user's schemas say they may PUT rather than
-     * from a global role name we would have to keep in step with Rancher's. See the note in
-     * agent-overlay.ts for why the gate is here as well as on the key handler.
+     * Whether to show any of this at all: GET /me answered a record, as overlay.ts asks before it builds the panel
+     * (multi-user phase 3, design review 5.1). Everyone with a record has an agent of their own, in their own pod and
+     * acting as their own account, Workbench's user role included; until phase 3 this was administrators only, which
+     * left that person's drawer empty and their agent never started (D's N=43). Here as well as on the chord, because
+     * Ask, the bell and the pages open the panel without asking.
+     */
+    mayOpen() {
+      return !!this.meNow.record?.owner;
+    },
+
+    /**
+     * A Rancher administrator, as the shell answered (installState, from install-gate.ts's whenAdminKnown): only for the
+     * start line's quote of the pod's own words. Not isAdminUser here: the drawer comes back open before the shell's
+     * schemas load, and asked then it throws, which left a restored panel's render blank (N=45's page rig).
      */
     admin() {
-      return isAdminUser(this.$store.getters);
+      return this.install.admin === true;
     },
 
     /**
@@ -315,14 +355,67 @@ export default {
       return !askHosted();
     },
 
+    /** Whose the agent is, for what this panel draws (me-record.mjs meRecordPanel): `own`, `other`, `waiting` or `unknown`. */
+    whose() {
+      return meRecordPanel({
+        me: this.meNow.record, known: this.meNow.known, tried: this.meTried, finish: String(this.cliHealth?.update?.finish || this.meNow.finish || ''), preview: DRAWER_PREVIEW,
+        noAccess: this.install.noAccess,
+      });
+    },
+
+    /** Today's panel: the person's own agent. Until GET /me has settled nothing agent-only is drawn (design review R2-S1). */
+    agentOwn() {
+      return this.whose.state === 'own';
+    },
+
+    /**
+     * The agent's start state at the top of the Assistant (design review of phase 3, 4.1 and 4.2), or null while it runs
+     * or is unread: the pod's own words are an administrator's quote. Not for anyone else's panel.
+     */
+    agentLine() {
+      return this.agentOwn ? agentStartView(this.agentNow.agent, { now: this.agentNow.now, admin: this.admin, pressed: this.agentNow.pressed }) : null;
+    },
+
+    /** A conversation tab's body while the agent is not up (4.2, 3.4): drawer conversations are in no workspace. */
+    agentBody() {
+      return this.agentOwn ? agentStartBody(this.agentNow.agent, { now: this.agentNow.now, pressed: this.agentNow.pressed }) : null;
+    },
+
+    /** Design B3's line or R2-B2's waiting line, or null for today's panel. */
+    whoseCopy() {
+      return meRecordPanelCopy(this.whose);
+    },
+
+    /**
+     * Someone with no road to Workbench (design review R4-M1, the panel's tab): the tab is "Workbench", with no count and
+     * no options menu, and holds the gate's two lines. Only × is offered, since they are already on Rancher.
+     */
+    noAccess() {
+      return this.whose.state === 'no-access';
+    },
+
+    /** The first tab's label: the Assistant's, or "Workbench" for someone with no access. */
+    firstTabLabel() {
+      return this.noAccess ? 'Workbench' : 'Assistant';
+    },
+
     /** Claude Code is read signed out, and it is what this person's conversations run: the empty panel asks for the sign-in first. */
     signedOut() {
+      if (!this.prefsLoaded && DRAWER_PREVIEW !== 'empty') {
+        return false;
+      }
+
       return signinNeeded(this.cliHealth, { cli: this.defaultCli || 'claude', signedInAt: agentSignedInAt() });
     },
 
     /** The Assistant's feed as drawn (assistant.ts, assistant-feed.mjs): its sections and the messages shown. */
     feedView() {
       return assistantView();
+    },
+
+    /** The conversation in the phone's dialog, as its tab has it. */
+    phoneChatSession() {
+      return this.phoneChat && this.agentOwn ? this.byId(this.phoneChat) : null;
     },
 
     /** The Assistant's tab on top of an open panel. */
@@ -349,14 +442,6 @@ export default {
       return (this.prompts || []).filter((prompt) => !/^What should I work on/i.test(prompt));
     },
 
-    menuItems() {
-      return [{
-        id: 'placement', label: 'Placement', choices: PLACEMENT_CHOICES, value: this.placement,
-      }, { divider: true }, {
-        id: 'feed-sources', label: 'Feed', description: 'How each source shows in the Assistant', testid: 'agent-panel-feed',
-      }];
-    },
-
     /** The Feed list's sources, each with its mode (assistant.ts assistantSources). */
     feedSources() {
       return assistantSources();
@@ -371,6 +456,18 @@ export default {
    * read that it was open, so this runs once and does not have to guard against being early.
    */
   watch: {
+    /** GET /me answering after the panel opened: the agent's half starts once it is the person's own, and stops if not. */
+    agentOwn(own) {
+      if (own) {
+        this.startAgent();
+      } else {
+        // No conversation tab for anyone else: the list is only ever read for the agent's own person (startAgent).
+        this.stopPolling();
+        this.agentStarted = false;
+        this.sessions = [];
+      }
+    },
+
     /** The feed in front of the person for a moment (as the inbox's 800ms): seen, so the badge stops pulsing for it. */
     feedSeen(now) {
       clearTimeout(this.seenTimer);
@@ -400,10 +497,18 @@ export default {
   },
 
   mounted() {
-    // Which CLI this person holds conversations with, for the split button's plain press.
-    readPrefs().then((prefs) => {
-      this.defaultCli = DRAWER_PREVIEW === 'empty' ? '' : prefs.cli || '';
-    }).catch(() => undefined);
+    // Which CLI this person holds conversations with, and where the agent panel opens (Settings -> Agent CLI, F25.4).
+    const applyPrefs = (prefs) => {
+      this.defaultCli = DRAWER_PREVIEW === 'empty' ? '' : prefs?.cli || '';
+      if (prefs?.drawerPlacement && PLACEMENTS.includes(prefs.drawerPlacement) && prefs.drawerPlacement !== this.placement) {
+        this.movePanel(prefs.drawerPlacement);
+      }
+    };
+
+    readPrefs().then(applyPrefs).catch(() => undefined).finally(() => {
+      this.prefsLoaded = true;
+    });
+    this.stopPrefs = onPrefs(applyPrefs);
     // The viewport this was stored against is not necessarily this one.
     this.clamp();
     window.addEventListener('resize', this.clamp);
@@ -427,6 +532,7 @@ export default {
     this.stopPendingWatch?.();
     this.endGrab();
     this.stopSignin?.();
+    this.stopPrefs?.();
     window.removeEventListener('resize', this.clamp);
   },
 
@@ -476,18 +582,44 @@ export default {
       this.tokenTimer = setInterval(look, 5 * 60_000);
     },
 
+    /** Opened before this page read GET /me (Ask, a page's link): asked now, and opened if it answers a record. */
+    openOnRecord(open, { restored = false } = {}) {
+      if (open && !this.meNow.known) {
+        readMe().catch(() => undefined).then(() => {
+          if (this.mayOpen) {
+            this.setOpen(open, { restored });
+          }
+        });
+      }
+    },
+
     setOpen(open, { restored = false } = {}) {
-      if (!this.admin) {
+      if (!this.mayOpen) {
+        this.openOnRecord(open, { restored });
+
         return;
       }
       const wasOpen = this.open;
 
       this.open = open;
       drawerLive.open = open;
+      // A phone opens the drawer on the Assistant: a conversation comes up in its dialog only when one is asked for.
+      if (open && !wasOpen && this.narrow) {
+        this.active = ASSISTANT_TAB;
+      }
+      if (!open) {
+        this.phoneChat = '';
+        this.phoneChatAlone = false;
+      }
       this.remember();
 
       if (open) {
         if (wasOpen) {
+          return;
+        }
+        // The waiting line's previews draw from the URL alone: nothing is read or followed (design review R4-B1). Nor for
+        // someone with no road to Workbench, who gets the gate's words (design review R4-M1).
+        if (ME_RECORD_PANEL_PREVIEWS.includes(DRAWER_PREVIEW) || this.whose.state === 'no-access') {
           return;
         }
         followAssistant();
@@ -495,15 +627,46 @@ export default {
           this.prompts = prompts;
         });
         this.followSignin();
+        readMe().catch(() => undefined).finally(() => {
+          this.meTried = true;
+        });
         if (DRAWER_PREVIEW === 'empty') {
           return;
         }
         this.tokenEnded = false;
-        this.refresh({ remint: !restored });
-        this.startPolling();
-        this.watchToken();
+        this.remintOnStart = !restored;
+        this.startAgent();
       } else {
         this.stopPolling();
+        this.agentStarted = false;
+      }
+    },
+
+    /**
+     * Read the conversations, mint the agent's credential and poll, once the agent is the person's own (P2.7): for
+     * anyone else the panel mints nothing and reads no conversation. Called on opening and when GET /me answers.
+     */
+    startAgent() {
+      if (!this.open || this.agentStarted || !this.agentOwn || DRAWER_PREVIEW === 'empty') {
+        return;
+      }
+      // Its start state, and a stopped agent started (review 5.2); an agent preview reads nothing else.
+      agentWake().catch(() => undefined);
+      if (this.agentNow.preview) {
+        return;
+      }
+      this.agentStarted = true;
+      // Opened by hand mints again; a panel that came back open with the page leaves it to the half-hour rule.
+      this.refresh({ remint: this.remintOnStart });
+      this.remintOnStart = false;
+      this.startPolling();
+      this.watchToken();
+    },
+
+    /** "Try again" on the agent's start line or a conversation's body; "Restart now" and its caret are the rail's. */
+    agentPick(row) {
+      if (row?.id === 'start' || row?.id === 'restart') {
+        agentPress(row.id).then(() => readAgent(true)).catch(() => undefined);
       }
     },
 
@@ -526,14 +689,6 @@ export default {
         geometry:  this.geometry,
         order:     this.order,
       });
-    },
-
-    onMenu(id) {
-      if (PLACEMENTS.includes(id)) {
-        this.movePanel(id);
-      } else if (id === 'feed-sources') {
-        this.feedSourcesOpen = true;
-      }
     },
 
     /** A source's mode chosen on a row's menu (`row`, its key) or in the Feed list ('' for its default), saved as the person's. */
@@ -673,6 +828,7 @@ export default {
         const kept = this.sessions.filter((s) => this.optimisticIds.includes(s.id) && !have.has(s.id));
 
         this.sessions = [...arrange(fetched, this.order), ...kept];
+        this.recoverIdentity();
       } catch (e) {
         // A list that could not be read is not a pod with no conversations: the tabs stay as they
         // were, and the panel says why they may not be current.
@@ -704,6 +860,14 @@ export default {
         this.restoredTab = true;
       }
 
+      // A phone: the drawer stays on the Assistant, rather than putting a remembered conversation's dialog up by itself.
+      if (this.narrow) {
+        if (!this.phoneChat) {
+          this.select(ASSISTANT_TAB);
+        }
+
+        return;
+      }
       this.select(wanted || this.sessions[0].id);
     },
 
@@ -751,7 +915,24 @@ export default {
         // A conversation the pod no longer reports has ended elsewhere; its dot goes quiet until
         // the next full refresh drops the tab. No state at all is dev-api not having said, and the
         // dot keeps what it had rather than going quiet over an agent that may be working.
-        return now ? { ...session, title: now.title, state: now.state ?? session.state } : { ...session, state: 'none' };
+        return now ? { ...session, title: now.title, state: now.state ?? session.state, cli: now.cli || session.cli } : { ...session, state: 'none' };
+      });
+      this.recoverIdentity();
+    },
+
+    /** Retry the agent credential quietly once session reads succeed so a transient mobile error does not stick. */
+    recoverIdentity() {
+      if (this.retryingIdentity || !this.error.startsWith('The agent has no Rancher identity:')) {
+        return;
+      }
+      this.retryingIdentity = true;
+      ensureAgentCredential({ force: false }).then((id) => {
+        this.identity = id;
+        if (this.error.startsWith('The agent has no Rancher identity:')) {
+          this.error = '';
+        }
+      }).catch(() => {}).finally(() => {
+        this.retryingIdentity = false;
       });
     },
 
@@ -785,8 +966,42 @@ export default {
       if (!this.seen.includes(id)) {
         this.seen = [...this.seen, id];
       }
+      // A phone: in the conversation dialog, over the drawer.
+      if (this.narrow) {
+        this.phoneChat = id;
+      }
 
       this.remember();
+    },
+
+    /**
+     * A conversation a page asked for (overlay.ts openAgentPanel, startAgentConversationWith): `wasOpen` whether the
+     * drawer was open before, so on a phone the drawer goes again with the dialog when it was opened for this alone.
+     */
+    openAsked(id, { wasOpen = true, focus = false } = {}) {
+      if (this.narrow) {
+        this.phoneChatAlone = !wasOpen;
+      }
+      if (focus) {
+        this.show(id);
+      } else {
+        this.select(id);
+      }
+    },
+
+    /** The phone's conversation dialog went (back, ×, Escape, or another conversation took its place). */
+    closePhoneChat() {
+      const alone = this.phoneChatAlone;
+
+      this.phoneChat = '';
+      this.phoneChatAlone = false;
+      if (alone) {
+        this.setOpen(false);
+
+        return;
+      }
+      this.select(ASSISTANT_TAB);
+      this.$nextTick(() => this.$refs.tabs?.select?.(ASSISTANT_TAB));
     },
 
     /** Start another conversation. The pod picks the name; see startAgentSession for why. */
@@ -812,7 +1027,8 @@ export default {
 
       try {
         // The CLI goes in when it is made, so Settings' model, effort and mode for that CLI are this one's.
-        const id = await startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' });
+        // Made once the agent's pod answers: while it starts, its start state is drawn here and the press waits (agent-now.ts).
+        const id = await whenAgentUp(() => startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' }));
 
         if (!this.optimisticIds.includes(id)) {
           this.optimisticIds = [...this.optimisticIds, id];
@@ -864,7 +1080,7 @@ export default {
         return;
       }
       try {
-        const id = await startAgentSession('panel', 'first-prompt');
+        const id = await whenAgentUp(() => startAgentSession('panel', 'first-prompt'));
 
         writeDraft(id, prompt);
         if (!this.optimisticIds.includes(id)) {
@@ -905,9 +1121,9 @@ export default {
       this.assistantBusy = true;
       try {
         const snapshot = workbenchSnapshot(ask.scope);
-        const made = await createConversation({
+        const made = await whenAgentUp(() => createConversation({
           by: 'panel', from: 'assistant', cli: 'claude', ...depthLaunch(ask.depth), title: askTitle(ask), context: askContext({ snapshot: snapshot?.text || '' }), prompt: ask.text, start: true,
-        });
+        }));
 
         rememberAsk(ask);
         this.$refs.assistant?.reload?.();
@@ -1080,7 +1296,8 @@ export default {
         // Not gated on setup: a fork continues a conversation whose CLI already ran (see WorkspaceRail's fork).
         const forked = await forkAgentSession(source);
 
-        await this.refresh();
+        // Keep the half-hour credential rule: forking inside an already-open panel must not force a fresh token mint.
+        await this.refresh({ remint: false });
         this.show(forked);
       } catch (e) {
         this.error = e?.message || String(e);
@@ -1200,12 +1417,11 @@ export default {
 
 <template>
   <!--
-    The admin check again, and not only on the key handler. A non-admin who reached this some
-    other way gets nothing rendered rather than a terminal that would open into a cluster-admin
-    ServiceAccount. See agent-overlay.ts for what this gate is and is not.
+    The record check again, and not only on the chord (mayOpen): someone GET /me answers no record who
+    reached this some other way gets nothing rendered. See overlay.ts for what this gate is.
   -->
   <DockPanel
-    v-if="open && admin"
+    v-if="open && mayOpen"
     :placement="placement"
     :size="placement === 'bottom' ? geometry.height : geometry.width"
     :dragging="!!drag"
@@ -1230,10 +1446,10 @@ export default {
             weight="semibold"
             data-testid="assistant-tab"
           >
-            Assistant
+            {{ firstTabLabel }}
           </UiText>
           <UiBadge
-            v-if="feedView.badge.count"
+            v-if="feedView.badge.count && !noAccess"
             size="xs"
             :tone="feedView.badge.tone === 'neutral' ? 'default' : feedView.badge.tone"
             data-testid="assistant-tab-count"
@@ -1255,7 +1471,8 @@ export default {
         />
       </template>
       <template #tab-row-extras>
-        <Box>
+        <!-- New conversation and the Terminal/Chat switch are the agent's own: absent for anyone else (design B3) and on mobile where global conversations live in their own overlay. -->
+        <Box v-if="agentOwn && !narrow">
           <SplitButton
             label="New conversation"
             :value="defaultCli"
@@ -1274,20 +1491,28 @@ export default {
           align="center"
         >
           <UiText
-            v-if="loading"
+            v-if="loading && agentOwn"
             size="sm"
             tone="muted"
           >
-            Reading the pod
+            Reading your conversations…
           </UiText>
-
-          <SMenu
-            :items="menuItems"
-            icon="more"
-            :icon-size="12"
-            aria-label="Agent panel options"
-            @select="onMenu"
+          <!-- The open conversation's Terminal/Chat switch (its pane claimed tabHead); none on the Assistant's tab. -->
+          <ConversationViewSwitch
+            :head="tabHead"
+            :session="active"
           />
+          <!-- The Feed list, how each source shows in the Assistant: on its tab, since the header has no menu any more. -->
+          <UiIconButton
+            v-if="assistantInFront"
+            icon="icon-gear"
+            size="bar"
+            aria-label="Feed: how each source shows in the Assistant"
+            hint="Feed: how each source shows in the Assistant"
+            data-testid="agent-panel-feed"
+            @click="feedSourcesOpen = true"
+          />
+
           <UiIconButton
             icon="icon-close"
             size="bar"
@@ -1301,19 +1526,81 @@ export default {
       <!-- The Assistant, pinned first: where the person asks what to work on (spec step 1). -->
       <Tab
         :name="ASSISTANT_TAB"
-        label="Assistant"
+        :label="firstTabLabel"
         :weight="orderedSessions.length + 1"
       >
         <!--
           One scroller for the whole tab: the tab panel is a flex column that hides its overflow (for a terminal), so the
           feed and the ask, taller together than the dock, overlapped rather than scrolled.
         -->
+        <!--
+          Someone else's agent, or none named yet (design B3, design review R2-B2): one line, and for the waiting line
+          its one press, Finish the update. Nothing else of the Assistant is drawn.
+        -->
         <Box
+          v-if="whoseCopy"
+          pad="4"
+          data-testid="agent-panel-whose"
+          :data-state="whose.state"
+        >
+          <Stack gap="3">
+            <UiStatusLine
+              :state="whoseCopy.tone"
+              strong
+            >
+              {{ whoseCopy.line }}
+              <template #fix>
+                {{ whoseCopy.fix }}
+              </template>
+            </UiStatusLine>
+          </Stack>
+        </Box>
+        <Box
+          v-else-if="agentOwn"
           fill
           scroll="y"
           data-testid="assistant-scroller"
         >
           <Box :shrink="false">
+            <!--
+              The agent starting, restarting, waiting for room or failed (design review of phase 3, 4.2): the line, and
+              Try again where a press helps; an administrator also reads the pod's own words.
+            -->
+            <Box
+              v-if="agentLine"
+              pad="4"
+              data-testid="agent-panel-start-state"
+              :data-state="agentLine.state"
+            >
+              <Stack gap="3">
+                <UiStatusLine
+                  :state="agentLine.glyph"
+                  :strong="agentLine.glyph === 'error'"
+                >
+                  {{ agentLine.text }}
+                  <template
+                    v-if="agentLine.quote"
+                    #quote
+                  >
+                    {{ agentLine.quote }}
+                  </template>
+                  <template
+                    v-if="agentLine.fix"
+                    #fix
+                  >
+                    {{ agentLine.fix }}
+                  </template>
+                </UiStatusLine>
+                <SetupAction
+                  v-if="agentLine.action"
+                  :face="agentLine.action"
+                  :about="agentLine.text"
+                  :busy="!!agentNow.pressing"
+                  testid="agent-panel-try-again"
+                  @pick="agentPick({ id: $event })"
+                />
+              </Stack>
+            </Box>
             <!-- Signed out, nothing here can start: said first, with the one press that fixes it (2026-12-01b, N5). -->
             <Box pad-inline="4">
               <Row
@@ -1336,7 +1623,9 @@ export default {
                 </UiButton>
               </Row>
             </Box>
+            <!-- No composer while the agent failed: nothing sent could go anywhere (4.2). -->
             <AssistantComposer
+              v-if="!agentLine || agentLine.composer"
               ref="assistant"
               :view="assistantLive.view"
               :with-workbench="!!assistantLive.snapshot"
@@ -1351,6 +1640,19 @@ export default {
               @ask="askAssistant"
               @open-pending="openPending"
             />
+            <Box
+              v-if="agentLine && agentLine.composer"
+              pad-inline="4"
+            >
+              <UiText
+                as="p"
+                size="sm"
+                tone="muted"
+                data-testid="agent-panel-composer-note"
+              >
+                {{ AGENT_START_COMPOSER }}
+              </UiText>
+            </Box>
             <!--
               What dev-api says to the person (spec step 2a), under the ask (design round 1, 2026-12-02: the ask was
               1,200px down a full feed, under Suggested work's own press): the most pressing first.
@@ -1412,47 +1714,94 @@ export default {
           </Box>
         </Box>
       </Tab>
-      <Tab
-        v-for="(session, i) in orderedSessions"
-        :key="session.id"
-        :name="session.id"
-        :label="session.title || 'Conversation'"
-        :weight="orderedSessions.length - i"
-      >
-        <!--
-          What went wrong, at the top of the conversation and closable: it was a red sentence wrapping
-          over two lines in the tab bar, which holds tabs only (design consult, section 6, D4).
-        -->
-        <Box
-          v-if="(error || tokenEnded) && session.id === active"
-          gutter
-          pad="1"
-          compact
+      <template v-if="!narrow">
+        <Tab
+          v-for="(session, i) in orderedSessions"
+          :key="session.id"
+          :name="session.id"
+          :label="session.title || 'Conversation'"
+          :weight="orderedSessions.length - i"
         >
-          <!-- The drawer's token is gone (sign-off F): said once, at the top of what the person is looking at. -->
-          <UiNoticeRow
-            v-if="tokenEnded"
-            as="div"
-            tone="muted"
-            message="Reopen this panel to continue."
-            data-testid="agent-panel-token-ended"
+          <!--
+            What went wrong, at the top of the conversation and closable: it was a red sentence wrapping
+            over two lines in the tab bar, which holds tabs only (design consult, section 6, D4).
+          -->
+          <Box
+            v-if="(error || tokenEnded) && session.id === active"
+            gutter
+            pad="1"
+            compact
+          >
+            <!-- The drawer's token is gone (sign-off F): said once, at the top of what the person is looking at. -->
+            <UiNoticeRow
+              v-if="tokenEnded"
+              as="div"
+              tone="muted"
+              message="Reopen this panel to continue."
+              data-testid="agent-panel-token-ended"
+            />
+            <UiBanner
+              v-if="error"
+              color="error"
+              :label="error"
+              closable
+              data-testid="agent-panel-error"
+              @close="error = ''"
+            />
+          </Box>
+          <AgentStateBody
+            v-if="agentBody"
+            :body="agentBody"
+            :busy="!!agentNow.pressing"
+            @pick="agentPick"
           />
-          <UiBanner
-            v-if="error"
-            color="error"
-            :label="error"
-            closable
-            data-testid="agent-panel-error"
-            @close="error = ''"
+          <PodTerminal
+            v-else-if="seen.includes(session.id) && !narrow"
+            :session="session.id"
+            :mode="session.cli || ''"
           />
-        </Box>
-        <PodTerminal
-          v-if="seen.includes(session.id)"
-          :session="session.id"
-          :mode="session.cli || ''"
-        />
-      </Tab>
+        </Tab>
+      </template>
     </ConversationTabbed>
+    <!-- A phone: the conversation in the conversation dialog every conversation opens in, over the drawer. -->
+    <ConversationModal
+      v-if="narrow && phoneChatSession"
+      :title="phoneChatSession.title || 'Conversation'"
+      @close="closePhoneChat"
+    >
+      <Box
+        v-if="error || tokenEnded"
+        gutter
+        pad="1"
+        compact
+      >
+        <UiNoticeRow
+          v-if="tokenEnded"
+          as="div"
+          tone="muted"
+          message="Reopen this panel to continue."
+        />
+        <UiBanner
+          v-if="error"
+          color="error"
+          :label="error"
+          closable
+          @close="error = ''"
+        />
+      </Box>
+      <AgentStateBody
+        v-if="agentBody"
+        :body="agentBody"
+        :busy="!!agentNow.pressing"
+        @pick="agentPick"
+      />
+      <PodTerminal
+        v-else
+        :key="phoneChatSession.id"
+        :session="phoneChatSession.id"
+        :mode="phoneChatSession.cli || ''"
+      />
+    </ConversationModal>
     <UiNoticeRow
       v-if="tokenEnded && !orderedSessions.length"
       as="div"

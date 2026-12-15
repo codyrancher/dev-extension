@@ -195,6 +195,9 @@ export default {
   &--sm &__control { height: var(--dev-control, 32px); }
   &--with-icon &__control { padding-left: 34px; }
   &--clearable &__control { padding-right: 32px; }
+
+  // A search field's own ×, which drew beside the Clear above it: one clear control, on every variant.
+  &--clearable &__control::-webkit-search-cancel-button { appearance: none; }
   &--hidden { display: none; }
 
   &--variant-flush {

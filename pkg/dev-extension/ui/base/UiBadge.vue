@@ -74,6 +74,15 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /**
+     * A 1px ring in the badge's own text color: a label that says whose, not a state (the walk's "Yours"), so ownership
+     * is a different channel from the tones, which say what happened.
+     */
+    edge: {
+      type:    Boolean,
+      default: false,
+    },
   },
 };
 </script>
@@ -94,7 +103,7 @@ export default {
     v-else
     v-clean-tooltip="title || undefined"
     class="ui-badge"
-    :class="[color ? 'ui-badge--colored' : `ui-badge--tone-${ tone }`, `ui-badge--size-${ size }`, { 'ui-badge--dot': dot, 'ui-badge--scoped': !!scope, 'ui-badge--outline': outline, 'ui-badge--unknown': unknown }]"
+    :class="[color ? 'ui-badge--colored' : `ui-badge--tone-${ tone }`, `ui-badge--size-${ size }`, { 'ui-badge--dot': dot, 'ui-badge--scoped': !!scope, 'ui-badge--outline': outline, 'ui-badge--unknown': unknown, 'ui-badge--edge': edge }]"
     :style="color || dotColor ? { ...(color ? { '--ui-badge-color': color } : {}), ...(dotColor ? { '--ui-badge-dot': dotColor } : {}) } : undefined"
   >
     <template v-if="scope">
@@ -130,7 +139,9 @@ export default {
   &--tone-attention,
   &--tone-asking,
   &--tone-waiting,
-  &--tone-error {
+  &--tone-error,
+  &--tone-info,
+  &--tone-idle {
     color:      var(--ui-badge-tint);
     background: color-mix(in srgb, var(--ui-badge-tint) var(--dev-badge-fill), var(--body-bg));
   }
@@ -142,6 +153,8 @@ export default {
   &--tone-asking    { --ui-badge-tint: var(--status-asking); }
   &--tone-waiting   { --ui-badge-tint: var(--status-waiting); }
   &--tone-error     { --ui-badge-tint: var(--status-error); }
+  &--tone-info      { --ui-badge-tint: var(--status-info); }
+  &--tone-idle      { --ui-badge-tint: var(--status-idle); }
 
   // A color of the caller's: one opaque fill of it, as the tones have, and its words mixed toward the body text by the
   // theme's ink share (`--dev-tint-ink-mix`), so a pale label (#ededed) and a dark one (#0e8a16) both read 4.5:1.
@@ -180,6 +193,10 @@ export default {
     color:      var(--muted);
     background: color-mix(in srgb, var(--muted) 10%, transparent);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--muted) 55%, transparent);
+  }
+
+  &--edge {
+    box-shadow: inset 0 0 0 1px currentColor;
   }
 
   // A scoped label: the scope on a stronger fill of the color, the value on the badge's own, as one pill.

@@ -55,10 +55,8 @@ test('a long page is cut, and says it was', () => {
 test('the wiring: read-only, behind the stored token, and told to agents', () => {
   const server = fs.readFileSync(new URL('../dev-api/server.mjs', import.meta.url), 'utf8');
   const service = fs.readFileSync(new URL('../ext-api/confluence-service.mjs', import.meta.url), 'utf8');
-  const secrets = fs.readFileSync(new URL('../secrets.ts', import.meta.url), 'utf8');
   const doc = fs.readFileSync(new URL('../agent-seed/CLAUDE.dev.md', import.meta.url), 'utf8');
 
-  assert.match(secrets, /key: +'CONFLUENCE_TOKEN'/);
   // The token is external-services-api's since step B2; dev-api passes the routes on.
   assert.match(service, /key: 'CONFLUENCE_TOKEN'/);
   assert.doesNotMatch(server, /CONFLUENCE_TOKEN'\)/);

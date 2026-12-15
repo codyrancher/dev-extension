@@ -5,9 +5,11 @@
 // (ext-api/), and dev-api reaches it over the pod network through the `dev-system/external-services-api`
 // Service the page installs beside dev-api's own. Every call carries a token dev-api mints for that
 // service's audience (the TokenRequest API, on its own ServiceAccount), whose owner the service checks
-// with a TokenReview; and the two headers that say whose token - GitHub's, Jira's, Confluence's - the
-// call is made with: `x-dev-owner`, the person dev-api placed its caller as, and
-// `x-dev-secret-owner`, dev-api's DEV_SECRET_OWNER.
+// with a TokenReview; and `x-dev-owner`, the person dev-api placed its caller as, which says whose token -
+// GitHub's, Jira's, Confluence's - the call is made with. Since multi-user R2 it is the only such header.
+// A call that names no person is refused here, before anything is sent (I4): R1's service would have
+// answered it with the standing owner's token. A call that carries nobody's data (the service's own
+// counts, its change stream) says so with `service`, and goes with no person.
 //
 // The service is installed by the same page load that rolls dev-api onto this code, so there is a
 // window - seconds, usually - in which dev-api is up and it is not, or is and still runs the release
@@ -26,23 +28,24 @@ export const EXT_SERVICES_URL = 'http://external-services-api.dev-system.svc:808
  * The service this dev-api was built beside, as its `x-external-services-api` header says it: the
  * same number as EXT_HTTP_VERSION in ext-api/ext-http.mjs, and a test keeps it so.
  */
-export const EXT_SERVICES_VERSION = 6;
+export const EXT_SERVICES_VERSION = 8;
 /**
  * The oldest service that serves each outside source: GitHub since step B1 (1), Jira and Confluence
  * since B2 (2), the workspaces' credentials since B3 (3), of which dev-api only reads the counts, and
  * an issue's board status since B4b (4), the one GraphQL write a page makes (`/github/write`'s
  * `set-issue-status`), and the store's held items read for the events shadow since B4c (5, `?peek=1`,
- * which an older service would take for a page's read and answer by reading GitHub). A call says
+ * which an older service would take for a page's read and answer by reading GitHub), and one GitHub
+ * store per person, each with its own wanted list and change stream, since multi-user P2.5 (8). A call says
  * which it is for (`what`, GitHub's when it does not), and a service older than that is unavailable
  * for that call alone - so a B1 service a rollout has not replaced yet still answers dev-api's GitHub
  * calls, and only Jira and Confluence wait for the new one.
  */
 export const EXT_SERVICES_SINCE = {
-  github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: 5, connections: 6,
+  github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: 5, connections: 6, person: 8,
 };
 /** How each is named in a 503, so the page says which outside service could not be reached. */
 const EXT_SERVICES_NAMES = {
-  github: 'GitHub', jira: 'Jira', confluence: 'Confluence', credentials: 'the workspaces\' GitHub credentials', issueStatus: 'an issue\'s board status', githubPeek: 'the GitHub store\'s held items for the events shadow', connections: 'a credential\'s check',
+  github: 'GitHub', jira: 'Jira', confluence: 'Confluence', credentials: 'the workspaces\' GitHub credentials', issueStatus: 'an issue\'s board status', githubPeek: 'the GitHub store\'s held items for the events shadow', connections: 'a credential\'s check', person: 'each person\'s own GitHub store',
 };
 /** The audience dev-api mints its token for, and the service reviews it against. */
 export const EXT_SERVICES_AUDIENCE = 'external-services-api';
@@ -78,6 +81,16 @@ export function extServicesRetry(previousMs, lastedMs) {
   }
 
   return Math.min(previousMs * 2, EXT_SERVICES_RETRY_MAX_MS);
+}
+
+/**
+ * The refusal of a call that names no person (multi-user I4), made before any token is minted or any
+ * request sent: `noPerson` on it, a 409, since the call is one a person has to be named for.
+ */
+export function extServicesNoPerson(what = 'github') {
+  return Object.assign(new Error(`No person: ${ EXT_SERVICES_NAMES[what] || what } runs only for someone, and this call names nobody.`), {
+    status: 409, noPerson: true,
+  });
 }
 
 /**
@@ -124,11 +137,11 @@ export function extServicesFrames(buffer) {
  * `options.bytes` sends a body that is not JSON - a file for a Jira ticket - as it is.
  *
  * @param {{ url?: string, fetch: Function, mint: () => Promise<{ token: string, expiresAt: number }>,
- *   secretOwner?: string, now?: () => number, sleep?: (ms: number) => Promise<void>, log?: (line: string) => void }} deps
- *   `mint` asks the apiserver for a token for EXT_SERVICES_AUDIENCE; `secretOwner` is DEV_SECRET_OWNER.
+ *   now?: () => number, sleep?: (ms: number) => Promise<void>, log?: (line: string) => void }} deps
+ *   `mint` asks the apiserver for a token for EXT_SERVICES_AUDIENCE.
  */
 export function extServicesClient({
-  url = EXT_SERVICES_URL, fetch: fetchFn, mint, secretOwner = '', now = () => Date.now(),
+  url = EXT_SERVICES_URL, fetch: fetchFn, mint, now = () => Date.now(),
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log = () => {},
 }) {
   const held = {
@@ -142,9 +155,12 @@ export function extServicesClient({
     lastError:  '',
     errorAt:    0,
     calls:      0,
+    refused:    0,
     stream:     {
       open: false, since: 0, frames: 0, frameAt: 0, ended: '', endedAt: 0,
     },
+    // Streams open now: one per person since P2.5, so one ending does not mark the others closed.
+    streams:    0,
   };
 
   function down(reason, what) {
@@ -191,10 +207,19 @@ export function extServicesClient({
     }
   }
 
-  /** One request, as a Response the service answered; anything else is `extServicesUnavailable`. */
+  /**
+   * One request, as a Response the service answered; anything else is `extServicesUnavailable`. `owner` is the
+   * person it is for, and one with none is refused unless it is the `service`'s own.
+   */
   async function request(path, {
-    method = 'GET', body, bytes, owner = '', timeoutMs = 60_000, accept = 'application/json', signal, what = 'github',
+    method = 'GET', body, bytes, owner, timeoutMs = 60_000, accept = 'application/json', signal, what = 'github', service = false,
   } = {}) {
+    const person = String(owner || '');
+
+    if (!service && !person) {
+      held.refused++;
+      throw extServicesNoPerson(what);
+    }
     const token = await bearer(what);
     let resp;
 
@@ -203,10 +228,9 @@ export function extServicesClient({
       resp = await fetchFn(`${ url }${ path }`, {
         method,
         headers: {
-          authorization:        `Bearer ${ token }`,
+          authorization: `Bearer ${ token }`,
           accept,
-          'x-dev-owner':        String(owner || ''),
-          'x-dev-secret-owner': String(secretOwner || ''),
+          ...(service ? {} : { 'x-dev-owner': person }),
           ...(bytes !== undefined ? { 'content-type': 'application/octet-stream' } : body !== undefined ? { 'content-type': 'application/json' } : {}),
         },
         body:   bytes !== undefined ? bytes : body !== undefined ? JSON.stringify(body) : undefined,
@@ -304,12 +328,14 @@ export function extServicesClient({
 
   /**
    * Follow the change stream: `onFrame` with each frame until the service closes it, nothing
-   * arrives for `silentMs`, or `signal` aborts. Resolves with why it ended and never throws.
+   * arrives for `silentMs`, or `signal` aborts. Resolves with why it ended and never throws. With
+   * `owner`, that person's store's stream (P2.5); without, the service's own, as before.
    */
-  async function follow(path, onFrame, { signal, silentMs = EXT_SERVICES_SILENT_MS } = {}) {
+  async function follow(path, onFrame, { signal, silentMs = EXT_SERVICES_SILENT_MS, owner = '' } = {}) {
     const stop = new AbortController();
     const halt = () => stop.abort();
     const stream = held.stream;
+    let opened = false;
     let silent = false;
     let timer = null;
     const quiet = () => {
@@ -323,13 +349,17 @@ export function extServicesClient({
     const run = async() => {
       try {
         quiet();
-        const resp = await request(path, { accept: 'text/event-stream', signal: stop.signal });
+        const resp = await request(path, {
+          accept: 'text/event-stream', signal: stop.signal, ...(owner ? { owner, what: 'person' } : { service: true }),
+        });
 
         if (!resp.ok || !resp.body) {
           await resp.body?.cancel().catch(() => {});
 
           return `it answered ${ resp.status }`;
         }
+        opened = true;
+        held.streams++;
         Object.assign(stream, { open: true, since: now(), frames: 0 });
         const decoder = new TextDecoder();
         let buffer = '';
@@ -378,8 +408,14 @@ export function extServicesClient({
       clearTimeout(timer);
       signal?.removeEventListener('abort', halt);
       stop.abort();
-      Object.assign(stream, { open: false, endedAt: now() });
+      held.streams -= opened ? 1 : 0;
+      Object.assign(stream, { open: held.streams > 0, endedAt: now() });
     }
+  }
+
+  /** Whether the service last heard from serves `what` (EXT_SERVICES_SINCE); false until it has answered once. */
+  function speaks(what) {
+    return held.version >= (EXT_SERVICES_SINCE[what] || EXT_SERVICES_VERSION);
   }
 
   /**
@@ -407,6 +443,7 @@ export function extServicesClient({
       lastError:      held.lastError,
       errorAt:        iso(held.errorAt),
       calls:          held.calls,
+      noPerson:       held.refused,
       stream:         {
         open: held.stream.open, since: iso(held.stream.open && held.stream.since), frames: held.stream.frames, frameAt: iso(held.stream.frameAt), ended: held.stream.ended, endedAt: iso(held.stream.endedAt),
       },
@@ -414,6 +451,6 @@ export function extServicesClient({
   }
 
   return {
-    call, raw, follow, waiting, report, held,
+    call, raw, follow, waiting, report, held, speaks,
   };
 }

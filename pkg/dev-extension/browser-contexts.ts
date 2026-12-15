@@ -1,7 +1,7 @@
 // The shared browser's contexts, from the Tools page: one per workspace that drives the browser, each with
 // its tabs and when it closes by itself, and the default context's tabs nobody owns. See dev-api's
 // browser-contexts.mjs for why there is a context per workspace.
-import { devApi } from './reviews';
+import { devApi } from './http';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;

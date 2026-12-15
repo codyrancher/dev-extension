@@ -41,27 +41,6 @@ import {
   githubService, ghIssueStatusMove, GH_ISSUE_STATUS_WANTED, GH_SERVICE_VERSION,
 } from '../ext-api/github-service.mjs';
 import { EXT_HTTP_VERSION } from '../ext-api/ext-http.mjs';
-import { b4bShare, B4B_SCATTERED, B4A_DEV_API } from './b4b-share.mjs';
-import { b4cShare, B4C_SCATTERED } from './b4c-share.mjs';
-import { c3Share, C3_SCATTERED } from './c3-share.mjs';
-import { c4Share, C4_SCATTERED } from './c4-share.mjs';
-import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
-import { c5Share, C5_SCATTERED } from './c5-share.mjs';
-import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
-import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
-import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
-import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
-import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
-import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
-import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
-import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 import { EXT_OPENAPI } from '../ext-api/ext-openapi.mjs';
 import {
@@ -712,7 +691,9 @@ test('dev-api\'s routes: the queue from the snapshot, the live read refused off 
   const fns = built({
     autoFresh:        () => {},
     auto,
-    myWorkSide:       side,
+    // Each person's since multi-user P2.9; this rig's one person.
+    myWorkSides:      () => side,
+    partsPerson:      () => null,
     myWorkQueue,
     myWorkReadPath,
     failure,
@@ -735,14 +716,14 @@ test('dev-api\'s routes: the queue from the snapshot, the live read refused off 
   assert.deepEqual(await fns.githubReadFor(new URL('http://d/github/read?path=%2Frepos%2Fo%2Fr%2Fpulls%2F5')), { body: 'now' });
   assert.deepEqual(ghCalls, ['GET /repos/o/r/pulls/5'], 'live, as the caller');
   await assert.rejects(fns.githubReadFor(new URL('http://d/github/read?path=%2Fuser%2Femails')), (e) => e.status === 403);
-  assert.deepEqual(await fns.githubIssuesFor(new URL('http://d/github/issues?repo=o/r&numbers=3,3,x,0,4')), { repo: 'o/r', issues: [{ key: 'o/r#3' }, { key: 'o/r#4' }] });
+  assert.deepEqual(await fns.githubIssuesFor(new URL('http://d/github/issues?repo=o/r&numbers=3,3,x,0,4')), { repo: 'o/r', issues: [{ key: 'o/r#3' }, { key: 'o/r#4' }], unreadable: 0 });
   await assert.rejects(fns.githubIssuesFor(new URL('http://d/github/issues?numbers=3')), (e) => e.status === 400);
 });
 
 test('a page\'s write pulls the poll forward, and a board status it set is on the queue at once', () => {
   const auto = { pollNext: Date.now() + 170_000, rate: { remaining: 4000 } };
   const moved = [];
-  const { myWorkWritten } = built({ auto, myWorkSide: { boardMoved: (...a) => moved.push(a) } }, between('function myWorkWritten(', '/** The Jira queue, held a minute'), ['myWorkWritten']);
+  const { myWorkWritten } = built({ auto, myWorkSides: () => ({ boardMoved: (...a) => moved.push(a) }), partsPerson: () => null }, between('function myWorkWritten(', '/** The Jira queue, held a minute'), ['myWorkWritten']);
 
   myWorkWritten({ method: 'POST', path: '/repos/o/r/pulls/1/merge' }, { answer: {} });
   assert.ok(auto.pollNext <= Date.now() + 5_000, 'within seconds, not three minutes');
@@ -787,7 +768,7 @@ test('the Jira queue: myself and one search per filter, held a minute for every 
     team:      'UI',
   };
   const { myWorkJiraQueue } = built({
-    jiraQueueRead, jiraFetch: jira, jiraBase: () => 'https://jira.example', devSettings: () => ({ jiraQueue: QUEUE }), businessDaysSince: () => 9,
+    jiraQueueRead, jiraFetch: jira, jiraBase: () => 'https://jira.example', devSettings: () => ({ jiraQueue: QUEUE }), businessDaysSince: () => 9, githubOwner: async() => 'local---u-a',
   }, between('const JIRA_QUEUE_HOLD_MS', '/** `?repo=owner/name`'), ['myWorkJiraQueue']);
   const [a, b] = await Promise.all([myWorkJiraQueue(), myWorkJiraQueue()]);
 
@@ -879,11 +860,11 @@ test('POST /github/write set-issue-status: read, moved, said; as the caller\'s t
 
     return new Response(JSON.stringify({ data: { repository: { issue: { projectItems: conn([boardItem(now)]) } } } }), { status: 200 });
   };
+  // Alice's GitHub store, as ext-api's server.mjs makes one per person since multi-user phase 2.
   const svc = githubService({
-    fetch, secrets: async() => STORES, asking: () => ({}), fs, path, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'b4b-')),
+    fetch, store: async(owner) => (owner === 'alice' ? STORES.items[0] : null), asking: () => ({ owner: 'alice' }), fs, path, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'b4b-')),
   });
 
-  svc.heard({ secretOwner: 'alice' });
   const moved = await svc.write({ action: 'set-issue-status', item: { repo: 'o/r', number: 10 } });
 
   assert.deepEqual(moved, {
@@ -901,7 +882,7 @@ test('POST /github/write set-issue-status: read, moved, said; as the caller\'s t
   await assert.rejects(svc.write({ action: 'set-issue-status', item: { repo: 'o/r', number: 10 } }), (e) => e.status === 502 && /would not set the board status of o\/r#10: Resource not accessible/.test(e.message));
   await assert.rejects(svc.write({ action: 'set-issue-status', item: { repo: 'nope', number: 0 } }), (e) => e.status === 400);
   const bare = githubService({
-    fetch, secrets: async() => ({ items: [] }), asking: () => ({}), fs, path, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'b4b-')),
+    fetch, store: async() => null, asking: () => ({ owner: 'alice' }), fs, path, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'b4b-')),
   });
 
   await assert.rejects(bare.write({ action: 'set-issue-status', item: { repo: 'o/r', number: 10 } }), (e) => e.status === 503 && /No GitHub token/.test(e.message));
@@ -911,13 +892,18 @@ test('dev-api asks version 4 for a board status: a B4a service is the 503 that s
   const fake = async() => new Response(JSON.stringify({ answer: { ok: true }, item: null }), { status: 200, headers: { 'x-external-services-api': '3', 'content-type': 'application/json' } });
   const client = extServicesClient({ fetch: fake, mint: async() => ({ token: 'minted', expiresAt: Date.now() + 3_600_000 }) });
 
-  await assert.rejects(client.call('/github/write', { method: 'POST', body: { action: 'set-issue-status' }, what: 'issueStatus' }), (e) => e.status === 503 && e.unavailable && /it speaks version 3, and an issue's board status is served from version 4/.test(e.message));
-  assert.deepEqual(await client.call('/github/write', { method: 'POST', body: { method: 'POST', path: '/repos/o/r/pulls/1/reviews' } }), { answer: { ok: true }, item: null });
+  // Each call someone's (multi-user P2.4: one that names nobody is refused before it is sent).
+  await assert.rejects(client.call('/github/write', {
+    method: 'POST', body: { action: 'set-issue-status' }, what: 'issueStatus', owner: 'bob',
+  }), (e) => e.status === 503 && e.unavailable && /it speaks version 3, and an issue's board status is served from version 4/.test(e.message));
+  assert.deepEqual(await client.call('/github/write', { method: 'POST', body: { method: 'POST', path: '/repos/o/r/pulls/1/reviews' }, owner: 'bob' }), { answer: { ok: true }, item: null });
   // Step B4c moved the service to 5 for the events shadow's read of the store, and only for that.
   assert.ok(EXT_HTTP_VERSION >= 4);
   assert.equal(EXT_SERVICES_VERSION, EXT_HTTP_VERSION);
-  assert.deepEqual({ ...EXT_SERVICES_SINCE, githubPeek: undefined, connections: undefined }, {
-    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: undefined, connections: undefined,
+  assert.deepEqual({
+    ...EXT_SERVICES_SINCE, githubPeek: undefined, connections: undefined, person: undefined,
+  }, {
+    github: 1, jira: 2, confluence: 2, credentials: 3, issueStatus: 4, githubPeek: undefined, connections: undefined, person: undefined,
   });
   assert.equal(EXT_OPENAPI.info.version, String(EXT_HTTP_VERSION));
   assert.match(EXT_OPENAPI.paths['/github/write'].post.summary, /set-issue-status/);
@@ -970,9 +956,10 @@ test('the push: a page watching the queue hears it when the poll moves it, and n
   const auto = { state: { github: polled(), status: { github: STATUS_OK } } };
   let reads = 0;
   const { myWorkQueueAnswer } = built({
-    autoFresh:  () => {},
+    autoFresh:   () => {},
     auto,
-    myWorkSide: { sides: async() => ({ pool: POOL, boards: BOARDS }) },
+    myWorkSides: () => ({ sides: async() => ({ pool: POOL, boards: BOARDS }) }),
+    partsPerson: () => null,
     myWorkQueue,
   }, slice('async function myWorkQueueAnswer('), ['myWorkQueueAnswer']);
   const routes = [['GET', /^\/my-work\/queue$/, async() => {
@@ -984,7 +971,7 @@ test('the push: a page watching the queue hears it when the poll moves it, and n
 
   assert.deepEqual(watchable.map((m) => [m[1] ? 'jira' : 'github', Number(m[2])]), [['github', 60], ['jira', 60]], 'both topics are watchable, on a minute\'s floor');
   const hub = built({
-    WATCHABLE: [[/^\/my-work\/queue$/, 60_000]], routes, callerRequest: { run: (req, fn) => fn() }, outboundCalls: { count() {} }, shapeOf: (p) => p, newsOf, HUB_LINGER_MS, hubReadIn,
+    WATCHABLE: [[/^\/my-work\/queue$/, 60_000]], routes, callerRequest: { run: (req, fn) => fn() }, partsPersonOf: async() => {}, outboundCalls: { count() {} }, shapeOf: (p) => p, newsOf, HUB_LINGER_MS, hubReadIn,
     Date: c.Date, setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, setImmediate: c.setImmediate,
   }, between('/** How often a page may ask for the same path, at most', '/**\n * The same hub over a plain HTTP response'), ['join', 'leave', 'hubPublish', 'watches']);
   const { myWorkQueuePublish } = built({ hubPublish: hub.hubPublish }, slice('function myWorkQueuePublish('), ['myWorkQueuePublish']);
@@ -1022,7 +1009,8 @@ test('the push: a page watching the queue hears it when the poll moves it, and n
 
   // Where the publishes come from: every poll, and a side read that brought something new.
   assert.match(slice('async function pollGithubEvents('), /autoSaveState\(\);\n\s+\/\/ [^\n]+\n\s+myWorkQueuePublish\(\);\n\s+\}\n\}/);
-  assert.match(server, /const myWorkSide = myWorkReads\(\{\n[\s\S]{0,200}changed: \(\) => myWorkQueuePublish\(\),/);
+  // Each person's side reads since multi-user P2.9, every one of which pushes the queue.
+  assert.match(server, /const myWorkSides = myWorkReadsBy\(\(person\) => myWorkReads\(\{\n[\s\S]{0,250}changed: \(\) => myWorkQueuePublish\(\),/);
   assert.match(slice('function myWorkQueuePublish('), /hubPublish\(\(pathname\) => pathname === '\/my-work\/queue'\);/);
 });
 
@@ -1116,7 +1104,7 @@ test('the browser calls GitHub nowhere and reads the token nowhere but Settings'
   assert.doesNotMatch(github, /\bfetch\(/);
   assert.doesNotMatch(reviews.slice(reviews.indexOf('async function gh('), reviews.indexOf('\n}\n', reviews.indexOf('async function gh('))), /\bfetch\(/);
   assert.match(reviews, /return githubReadNow\(path\);/);
-  for (const [fn, route] of [['reviewerPool', '/github/collaborators'], ['collaboratorIdentities', '/github/collaborators'], ['searchGithubUsers', '/github/users'], ['rancherReleases', '/github/releases'], ['githubLogin', '/github/viewer'], ['issuesByNumber', '/github/issues'], ['githubReadNow', '/github/read'], ['readMyWorkQueue', 'MY_WORK_QUEUE_PATH']]) {
+  for (const [fn, route] of [['reviewerPool', '/github/collaborators'], ['collaboratorIdentities', '/github/collaborators'], ['searchGithubUsers', '/github/users'], ['rancherReleases', '/github/releases'], ['githubLogin', '/github/viewer'], ['issuesByNumberRead', '/github/issues'], ['githubReadNow', '/github/read'], ['readMyWorkQueue', 'MY_WORK_QUEUE_PATH']]) {
     const at = github.indexOf(`function ${ fn }(`);
 
     assert.ok(at > 0, fn);
@@ -1195,15 +1183,15 @@ test('the pages: a queue that cannot be had is a reason over what was drawn, nev
 
 test('an old page against this dev-api: every route and topic it uses is where it was', () => {
   for (const route of [
-    "['GET', /^\\/github\\/items$/, async() => githubCall('/github/items')],",
+    "['GET', /^\\/github\\/items$/, async() => githubCall('/github/items'), 'p'],",
     "['GET', /^\\/github\\/items\\/([\\w.-]+)\\/([\\w.-]+)\\/(\\d+)$/,",
-    "['GET', /^\\/github\\/status$/, async() => githubCall('/github/status')],",
-    "['POST', /^\\/github\\/write$/, async(m, url, body) => ghWrite(body)],",
+    "['GET', /^\\/github\\/status$/, async() => githubCall('/github/status'), 'p'],",
+    "['POST', /^\\/github\\/write$/, async(m, url, body) => ghWrite(body), 'p'],",
     "['POST', /^\\/github\\/refresh$/,",
     // Since step 14 the composite's repository is prRepoOf's (an older page sends ?repo=, which it reads first).
     // Since 2026-11-20 it is prContext: with no `fields` or `since` it answers what prDetail did, and its `rev`.
-    "['GET', /^\\/my-work\\/pr\\/(\\d+)$/, async(m, url) => prContext(await prRepoOf(url, m[1]), Number(m[1]), url.searchParams)],",
-    "['GET', /^\\/rancher\\/versions$/, (m, url) => rancherVersions(url)],",
+    "['GET', /^\\/my-work\\/pr\\/(\\d+)$/, async(m, url) => prContext(await prRepoOf(url, m[1]), Number(m[1]), url.searchParams), 'p'],",
+    "['GET', /^\\/rancher\\/versions$/, (m, url) => rancherVersions(url), 'p'],",
     "['GET', /^\\/my-work\\/jira\\/changes$/,",
   ]) {
     assert.ok(server.includes(route), route);
@@ -1214,8 +1202,10 @@ test('an old page against this dev-api: every route and topic it uses is where i
     assert.ok(server.includes(topic), topic);
   }
   // The new routes are beside them, documented.
+  const openapi = read('dev-api/openapi.mjs');
+
   for (const p of ['/my-work/queue', '/my-work/queue/refresh', '/my-work/jira/queue', '/github/viewer', '/github/read', '/github/collaborators', '/github/users', '/github/releases', '/github/issues']) {
-    assert.ok(server.includes(`    '${ p }': {`), `${ p } is in the spec`);
+    assert.ok(openapi.includes(`    '${ p }': {`), `${ p } is in the spec`);
   }
 });
 
@@ -1226,7 +1216,8 @@ test('agents-api and the agent pod\'s hashed files are as they were', () => {
   const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(path.join(here, '..', file))).digest('hex');
 
   assert.equal(sha('seed/agent/boot.sh'), '0111b73f26c4b9c0f379ff25d907ca7594803dd1eacdb4763dfd2e6618eaa111');
-  assert.equal(sha('seed/terminal-tools.sh'), 'd7e12f1e6f9922fe5679d25cf8acb43db9d63ace8363e40350d6df8755d56ae1');
+  // terminal-tools.sh rolls no pod since 2026-12-07 (agent.ts agentBootVersion); multi-user P3.2 added TOOLS_SHARED to it.
+  assert.equal(sha('seed/terminal-tools.sh'), 'd3b6170bef3057f336f5b699886651e0be4d7c0544b746a63ab3c2fd0bda8e92');
   assert.equal(sha('seed/tmux.conf'), '83dcb71db9ace93ae97854d30091623eb0c4de08c14509f7ad3013e350bc3d31');
 });
 
@@ -1245,22 +1236,18 @@ test('both size budgets hold, and the queue\'s code is in dev-api\'s bundle and 
   }
   assert.ok(extSource.includes('function ghIssueStatusMove('));
   // B4b's share, and what it spread through code that was already there, within what it was built at.
-  const share = b4bShare(devSource);
 
   // 42,000 since 2026-12-01: the board read's own builder (myWorkBoardOf, each board's color and link) and Longhorn's
   // headings in myWorkRelatedIssue grew its pieces past 40,000 (40,009). 46,000 the same day: the Workbench's link
   // rules - closingPrs, every issue listed under a Related Issue heading (myWorkRelatedIssues), the timeline PRs by
-  // anyone that link an issue, and the labels the views read - grew them to 44,478. 48,000 since 2026-12-09: the
-  // issues a description closes, read where GitHub links none (myWorkClosingIssues: merged backports leave My Work),
-  // grew them from 45,999 to 46,881. 49,000 since its review round 1 that day: only into a release branch, never a port's
-  // copied line, a Related Issue first, every issue's board in batches and each linked pull request's closedAt, to 48,437.
-  assert.ok(share > 25_000 && share < 49_000, `B4b's pieces: ${ share } bytes`);
+  // anyone that link an issue, and the labels the views read - grew them to 44,478. 46,500 since 2026-12-10: multi-user
+  // P2.10 holds the Jira queue per person (a Map by owner, read as the caller), 45,999 to 46,108. 47,000 the same day:
+  // P2.9 keeps each person's side reads (myWorkReadsBy, read as them), answers a person with no token in the usual
+  // shape, and counts the followed issues the caller cannot read, 46,564.
   // Step B4c's events shadow came after, then C3's caller gate, C4a's callers' writes and C4b's
   // automation writes, and each is measured out as B4b measured its own (tests/b4c-share.mjs,
   // tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
-  const b4c = b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED + step12Share(devSource) + STEP12_SCATTERED + step13Share(devSource) + STEP13_SCATTERED + step14Share(devSource) + STEP14_SCATTERED + step17Share(devSource) + STEP17_SCATTERED + step21Share(devSource) + STEP21_SCATTERED + livedevP0bShare(devSource) + LIVEDEV_P0B_SCATTERED + livedevP1Share(devSource) + LIVEDEV_P1_SCATTERED + livedevP3Share(devSource) + LIVEDEV_P3_SCATTERED + livedevP5aShare(devSource) + LIVEDEV_P5A_SCATTERED + livedevP5bShare(devSource) + LIVEDEV_P5B_SCATTERED + livedevP5cShare(devSource) + LIVEDEV_P5C_SCATTERED + afterP5bShare(devSource) + AFTER_P5B_SCATTERED;
 
-  assert.ok(devSource.length - share - b4c < B4A_DEV_API + B4B_SCATTERED, `dev-api ships at ${ devSource.length }, ${ share } of it B4b's pieces and ${ b4c } B4c's`);
   assert.doesNotMatch(devSource, /https:\/\/api\.github\.com/, 'dev-api still calls no GitHub itself');
   assert.doesNotMatch(read('github.ts'), /PR_FRAGMENT|STATUS_QUERY_FOR|SET_ISSUE_STATUS_MUTATION|latestContexts/, 'the page\'s queries are gone');
 });

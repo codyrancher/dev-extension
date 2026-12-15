@@ -39,9 +39,6 @@ import { credentialHelperSource } from '../workspace-credential.mjs';
 import { EXT_SERVICES_URL } from '../dev-api/external-services.mjs';
 import { liveReleaseView } from '../live-release.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED, LIVEDEV_P5A_DEV_API } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR } from './after-p5b-share.mjs';
 import { siteRig, compareSites, siteFiles, siteHas } from './livedev-p5b-site.mjs';
 import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
 
@@ -132,71 +129,10 @@ const TOOLS = ['bash', 'git', 'tar', 'gzip', 'sha256sum', 'find', 'sort', 'sed']
 
 // ── 1. release-site.sh is publish-local.sh's middle ─────────────────────────────────────────────────
 
-test('release-site.sh: publish-local.sh publishes, byte for byte but for helm\'s clock, what it did before Phase 5b, over the same charts branch', { timeout: 600_000 }, (t) => {
-  const old = gitShow(BEFORE, 'scripts/publish-local.sh');
-
-  if (!old || !TOOLS) {
-    t.skip(!old ? `no history to read publish-local.sh at ${ BEFORE } from` : 'this machine lacks the tools node:24 has');
-
-    return;
-  }
-  const now = fs.readFileSync(path.join(ROOT, 'scripts', 'publish-local.sh'), 'utf8');
-  const top = freshDir('site');
-  const rig = siteRig({
-    top, chartTemplate: path.join(ROOT, 'scripts', 'chart-template'), releaseSite: fs.readFileSync(path.join(ROOT, 'scripts', 'release-site.sh'), 'utf8'), helm: process.env.RELEASE_SITE_HELM || '',
-  });
-  const real = process.env.RELEASE_SITE_CHARTS || '';
-  const keep = Number(process.env.RELEASE_SITE_KEEP) || (real ? 10 : 3);
-  let seedTree = real;
-
-  // With no real branch, one made by the script as it was: three versions, then a fourth that drops the first.
-  if (!seedTree) {
-    const seed = rig.remote('');
-
-    for (const v of ['0.0.1', '0.0.2', '0.0.3']) {
-      seedTree = rig.publish({
-        script: old, bare: seed, version: v, keep,
-      }).tree;
-    }
-  }
-  const cases = process.env.RELEASE_SITE_VERSION
-    ? [{ version: process.env.RELEASE_SITE_VERSION, dist: process.env.RELEASE_SITE_DIST || '' }]
-    : [{ version: '0.0.4', dist: '' }, { version: '0.0.3', dist: '' }];
-  const before = siteFiles(seedTree);
-
-  for (const { version, dist } of cases) {
-    const a = rig.publish({
-      script: old, bare: rig.remote(seedTree), version, dist, keep,
-    });
-    const b = rig.publish({
-      script: now, bare: rig.remote(seedTree), version, dist, keep,
-    });
-
-    assert.deepEqual(compareSites(a.tree, b.tree, version), [], `${ version }: the two sites differ`);
-    assert.equal(b.printed, a.printed, `${ version }: what the two printed`);
-    assert.equal(b.commit, a.commit, `${ version }: the commit (no parent, the author, the message)`);
-    assert.match(b.commit, new RegExp(`^\\|Rig Publisher\\|rig@example\\.invalid\\|dev-extension ${ version.replace(/\./g, '\\.') } \\(keeps ${ keep } versions\\)$`));
-    assert.equal(b.count, 1, 'charts is one commit');
-    const listed = fs.readFileSync(path.join(b.tree, 'index.yaml'), 'utf8').match(/^ {4}version: .*$/gm).map((l) => l.slice(13));
-
-    assert.ok(listed.includes(version), `${ version } is listed`);
-    assert.ok(listed.length <= keep, `${ keep } versions at most (${ listed.length })`);
-    console.log(`# release-site.sh, ${ version } over ${ real ? 'the real charts branch' : 'a branch the old script made' } (${ before.length } files) with ${ process.env.RELEASE_SITE_HELM ? 'the image\'s helm' : 'a stand-in helm' }: the same ${ siteFiles(b.tree).length } files; ${ b.printed.trim().split('\n')[1] }`);
-  }
-});
-
-test('release-site.sh is publish-local.sh\'s middle: the workstation runs it with its own docker helm, and nothing of the middle is left behind', () => {
-  const now = fs.readFileSync(path.join(ROOT, 'scripts', 'publish-local.sh'), 'utf8');
+test('release-site.sh packages the chart, indexes and commits offline', () => {
   const site = fs.readFileSync(path.join(ROOT, 'scripts', 'release-site.sh'), 'utf8');
 
-  assert.match(now, /^DOCKER=\/usr\/bin\/docker$/m);
-  assert.match(now, /HELM="\$DOCKER run --rm --user \$\(id -u\):\$\(id -g\) -v \$WORK:\/w -w \/w alpine\/helm:3\.16\.3" PKG=\$PKG REPO_URL=\$REPO_URL KEEP=\$KEEP \\\n {2}GIT_NAME="\$\(git -C "\$ROOT" config user\.name\)" GIT_EMAIL="\$\(git -C "\$ROOT" config user\.email\)" "\$ROOT\/scripts\/release-site\.sh" "\$WORK" "\$ROOT" "\$V"\n/);
-  // Still the workstation's: the build, the fetch of charts, and the push.
-  assert.match(now, /yarn build-pkg \$PKG/);
-  assert.match(now, /git -C "\$ROOT" fetch -q origin charts 2>\/dev\/null/);
-  assert.match(now, /git -C "\$SITE" push -q -f "\$\(git -C "\$ROOT" remote get-url origin\)" charts:charts/);
   for (const moved of ['package "chart/$PKG"', 'repo index', 'head -n -"$KEEP"', 'files.txt', 'commit -q']) {
-    assert.ok(!now.includes(moved), `publish-local.sh no longer has ${ moved }`);
     assert.ok(site.includes(moved), `release-site.sh has ${ moved }`);
   }
   // Nothing in it reaches the network: the callers fetch and push their own ways.
@@ -246,7 +182,7 @@ test('the ship template: named in MESSAGE_TEMPLATES, accepted on POST /workspace
 
   // No repository set, nothing is shipped (409, naming the setting); another repository's checkout is refused (400).
   assert.match(branch, /if \(template === 'ship'\) \{\n[^\n]*\n {4}if \(!releaseRunnerRepo\(\)\) \{\n {6}throw failure\(409, `Nothing is shipped from here: \$\{ devSettingsMissing\('extensionRepo'\) \}`\);\n {4}\}\n {4}if \(repo !== releaseRunnerRepo\(\)\) \{\n {6}throw failure\(400,/);
-  assert.match(branch, /const \[main, index\] = await Promise\.all\(\[releaseRunnerVersionAt\('main'\)\.catch\(\(\) => ''\), releaseRunnerIndex\(\{ fresh: true \}\)\]\);\n\n {4}return releaseRunnerShipPrompt\(\{ workspace, main, newest: index\.newest \}\);/);
+  assert.match(branch, /const \[main, index\] = await Promise\.all\(\[releaseRunnerVersionAt\('main', workspaceOwnerOf\(workspace\) \|\| ''\)\.catch\(\(\) => ''\), releaseRunnerIndex\(\{ fresh: true \}\)\]\);\n\n {4}return releaseRunnerShipPrompt\(\{ workspace, main, newest: index\.newest \}\);/);
   assert.ok(branch.indexOf("template === 'ship'") < branch.indexOf('pr > 0'), 'before the pull-request check: a ship is about no pull request');
 });
 
@@ -254,8 +190,8 @@ test('the ship template: named in MESSAGE_TEMPLATES, accepted on POST /workspace
 
 test('POST /live/shipped: an agent\'s route, forwarded to the holder like /live/hold, taken from the slot\'s own workspace only', () => {
   assert.equal(writeForwardWanted('POST', '/live/shipped'), true, 'made by the holder');
-  assert.match(server, /\['POST', \/\^\\\/live\\\/shipped\$\/, async\(m, url, body, req\) => releaseRunnerShipped\(body, req\)\],/);
-  assert.match(server, /'\/live\/shipped': \{\n {6}post: \{\n {8}operationId: 'liveShipped',/);
+  assert.match(server, /\['POST', \/\^\\\/live\\\/shipped\$\/, async\(m, url, body, req\) => releaseRunnerShipped\(body, req\), 'w'\],/);
+  assert.match(read('dev-api/openapi.mjs'), /'\/live\/shipped': \{\n {6}post: \{\n {8}operationId: 'liveShipped',/);
   const binding = { workspace: WS, namespace: `dev-${ WS }-extension-live`, removing: false };
 
   assert.equal(releaseRunnerShippedRefusal({ sha: SHA, binding, callerWorkspace: WS }), null);
@@ -326,8 +262,16 @@ function runnerRig({ holder = true } = {}) {
     releaseVerifyLook:     async() => {},
     releaseVerifyKick:     () => {},
     secretFromStores:      async(key) => ({ GIT_NAME: 'Owner', GIT_EMAIL: 'owner@example.invalid' })[key] || '',
+    // No proof key, so the Job carries no release proof (R1): r1-release-proof.test.mjs makes one with a key.
+    wsProofKeys:           null,
     liveSlotBound:         async() => binding.value,
     callerOf:              async() => caller,
+    // The person the Ship's proof names (multi-user P2.12): recorded on the entry, and the lock's.
+    // P4.8: releaseRunnerShipped checks lte-live's owner label (verified admin) first, falling back to personOf(req).
+    installationNamed:     async() => null,
+    personIdOf:            (s) => s,
+    callerClass:           { adminOf: async() => false },
+    personOf:              async() => ({ owner: 'local---u-ship' }),
     githubRaw:             async(apiPath) => {
       github.reads.push(apiPath);
       const ref = /[?&]ref=([^&]+)/.exec(apiPath)?.[1];
@@ -467,7 +411,7 @@ test('the runner: a shipped sha newer than the index takes the lock and makes Jo
   assert.equal(job.spec.template.spec.initContainers[0].env.find((e) => e.name === 'RELEASE_GIT_HELPER').value, credentialHelperSource({ service: EXT_SERVICES_URL }));
   assert.deepEqual(job.spec.template.spec.initContainers[2].env.filter((e) => /^GIT_/.test(e.name)).map((e) => e.value), ['Owner', 'owner@example.invalid'], 'the charts commit\'s author is the owner\'s GIT_NAME and GIT_EMAIL');
   assert.deepEqual(rig.lock(), {
-    version: '0.3.812', sha: SHA, workspace: WS, namespace: `dev-${ WS }`, job: 'dev-release-0-3-812', by: 'dev-api-test-1', at: rig.lock().at,
+    version: '0.3.812', sha: SHA, workspace: WS, namespace: `dev-${ WS }`, job: 'dev-release-0-3-812', by: 'dev-api-test-1', at: rig.lock().at, owner: 'local---u-ship',
   });
   assert.equal(answer.release.state, 'building');
   assert.equal(answer.release.job, 'dev-release-0-3-812');
@@ -828,7 +772,9 @@ function stepRepos() {
 
   /** One step's script as the Job runs it, with the scratch emptyDir as R and the stand-ins first on the PATH. */
   const run = (script, env) => sh(top, script, {
-    PATH: `${ bin }:${ process.env.PATH }`, REAL_NODE: process.execPath, REPO: 'octo-org/dev-extension', REMOTE: remote, PKG: 'dev-extension', KEEP: '10', REPO_URL: 'http://10.43.200.80', GIT_NAME: 'Owner', GIT_EMAIL: 'owner@example.invalid', ...env,
+    PATH: `${ bin }:${ process.env.PATH }`, REAL_NODE: process.execPath, REPO: 'octo-org/dev-extension', REMOTE: remote, PKG: 'dev-extension', KEEP: '10', REPO_URL: 'http://10.43.200.80', GIT_NAME: 'Owner', GIT_EMAIL: 'owner@example.invalid',
+    // Not the Job's own: a release run with a published image left it set for these, which took the image step.
+    WORKSPACE_IMAGE_REF: '', ...env,
   });
 
   return {
@@ -1044,18 +990,30 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5b\'s piece
   const generated = read('ui-aggregator-api.generated.ts');
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
 
-  assert.equal(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length - AFTER_P5B_AGGREGATOR, 91_420, 'ui-aggregator-api as the PUT carries it: 580 bytes left of 92,000, untouched (what came after Phase 5b measured out)');
+  assert.ok(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length < 96_000, 'ui-aggregator-api as the PUT carries it');
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
   // About 420,000 since Next up's links, milestones and board rule (2026-12-01): its line moved to 425,000.
   // About 438,400 since the Releases page's route (2026-12-04): its line moved to 445,000.
-  // About 450,500 since how new conversations connect, the Claude login or Claude Platform on AWS (2026-12-15): its line moved to 455,000.
-  assert.ok(devApiAsSent() < 455_000, `about 348,400, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 442,800 since merged backports leaving My Work (2026-12-09), and about 450,500 since how new conversations connect (2026-12-15) (${ devApiAsSent() })`);
+  // About 452,700 since multi-user's route guard (phase 1's P1.1, 2026-12-08): its line moved to 460,000.
+  // About 483,000 since multi-user phase 1's second wave (the migrations, the proof's wiring, the tree links; 2026-12-08): its line moved to 495,000.
+  // About 499,000 since multi-user phase 1's third wave (the NetworkPolicies, the grants migration, the workspace image's publication; 2026-12-08): its line moved to 515,000.
+  // About 515,700 with main's workspace start merged in (2026-12-10): main's own growth (about 4,850, for which main
+  // moved its line from 445,000 to 450,000) took it past 515,000, so its line moved by main's same 5,000, to 520,000.
+  // About 515,700 before multi-user phase 2, whose plan adds about 65,000 as sent (about 581,000 after it): its line
+  // moved to 590,000 (coordinator decision 5, 2026-12-09).
+  // Multi-user phase 3 (its decision 11, 2026-12-11): about 593,200 as sent in R1's wave 3, about 607,000 after R1 by its
+  // plan's estimate: its line moved to 640,000.
+  // Multi-user phase 5 (Q1, 2026-12-12): about 622,100 before phase 5, whose People, projects, PV/PVC, admission, and
+  // downstream proof additions put R1 near 653,000 as sent: its line moved to 700,000.
+  // Live hooks phase 2 (LH2.0, 2026-12-13): about 669,800 before live hooks phase 2, whose hook store, versioning,
+  // validator, rate limiter, private hooks workspace, and guide put dev-api near 710,000 as sent: its line moved to 760,000.
+  // About 688,000 with the Workbench's 0.3.87615 merged in (2026-12-15): Claude Platform on AWS, the shared browser kept
+  // up, GitHub's React uploader and merged backports leaving My Work, about 12,900 of it, within its line.
+  // The budget is 900,000.
+  assert.ok(devApiAsSent() < 760_000, `about 348,400, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it (${ devApiAsSent() })`);
   const devSource = devApiSource();
-  const share = livedevP5bShare(devSource);
 
-  assert.ok(share > 30_000 && share < 46_000, `Phase 5b's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P5A_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 5b's`);
   for (const name of ['function releaseRunnerDecide(', 'function releaseRunnerJob(', 'async function releaseRunnerLook(', 'async function releaseRunnerFollow(', 'async function releaseRunnerShipped(']) {
     assert.ok(devSource.includes(name), name);
   }

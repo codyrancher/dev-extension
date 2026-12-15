@@ -20,6 +20,12 @@ export default {
       default:   2,
       validator: (v) => SPACE.includes(Number(v)),
     },
+
+    /** Stack controls full-width underneath the status on phone (<= 760px). */
+    stackNarrow: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   computed: {
@@ -33,6 +39,7 @@ export default {
 <template>
   <div
     class="ui-status-bar"
+    :class="{ 'ui-status-bar--stack-narrow': stackNarrow }"
     :style="gapStyle"
   >
     <div class="ui-status-bar__row">
@@ -86,6 +93,18 @@ export default {
   &__note {
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 760px) {
+    &--stack-narrow &__row {
+      flex-direction: column;
+      align-items:    stretch;
+    }
+
+    &--stack-narrow &__controls {
+      width:           100%;
+      justify-content: stretch;
+    }
   }
 }
 </style>

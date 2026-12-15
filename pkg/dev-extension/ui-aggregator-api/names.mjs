@@ -106,7 +106,8 @@ export const UI_AGG_READERS = 'ui-aggregator-api-workspace-readers';
  * `conversations`, `my-work`, ...), so a role can grant one area's writes by name; the subresource is
  * called `proxy` because the apiserver treats a `proxy` subresource as long-running, so a write that
  * takes minutes (a workspace's prepare, its delete) is not cut off at the apiserver's 60 s, exactly as
- * dev-api's service proxy is not.
+ * dev-api's service proxy is not. Since P1.3 a GET there is any of dev-api's reads, passed through, so the
+ * page's reads reach dev-api with the person too.
  */
 export const UI_AGG_DEVAPIS = 'devapis';
 export const UI_AGG_DEVAPI_KIND = 'DevAPI';
@@ -115,7 +116,8 @@ export const UI_AGG_PROXY = 'proxy';
 /**
  * The ClusterRole granting the writes, aggregated into Kubernetes' `edit` and `admin`, which already
  * grant `services/proxy`: whoever could reach dev-api's service proxy in dev-system may ask this API to
- * forward the same writes, and no one else.
+ * forward the same writes, and no one else. Since P1.3 it grants the reads (`get`) as well, for the same
+ * reason; it keeps its name, since a renamed ClusterRole is a new one and the old one would linger.
  */
 export const UI_AGG_WRITERS = 'ui-aggregator-api-devapis-writers';
 
@@ -123,28 +125,36 @@ export const UI_AGG_WRITERS = 'ui-aggregator-api-devapis-writers';
  * Step C4b's resources (kube-writes.mjs): the page's remaining Kubernetes writes, each made as the caller
  * on one kind of object with a body this process builds from a few named fields. Each lives where the
  * object behind it lives, so a role in that namespace grants it, as one grants the object itself:
- *   - `secretstores/<owner>` in dev-system (patch): a person's secret store, `dev-secrets-<owner>`;
  *   - `cloudcredentials/<id>/propagate` in cattle-global-data (patch): whether a cloud credential is
  *     copied into the Rancher instances made from now on, one annotation on Rancher's own Secret;
- *   - `agentcredentials/agent-credential` in dev-agents (update): the Rancher token the agent pod's panes
- *     act with;
  *   - `ranchercredentials` in dev-agents (create): a Rancher instance's agent credential, `rancher-<name>`;
  *   - `installations/<name>`, cluster-scoped as an Apps Plus Installation is (delete): removing one this
  *     product made.
  */
-export const UI_AGG_SECRET_STORES = 'secretstores';
 export const UI_AGG_CLOUD_CREDENTIALS = 'cloudcredentials';
 export const UI_AGG_PROPAGATE = 'propagate';
-export const UI_AGG_AGENT_CREDENTIALS = 'agentcredentials';
 export const UI_AGG_RANCHER_CREDENTIALS = 'ranchercredentials';
 export const UI_AGG_INSTALLATIONS = 'installations';
+
+/**
+ * Multi-user P1.7's resource (spec S14): `installationvalues/<name>` in dev-system (update), the values of an
+ * Installation that hold a credential, written whole into the Secret `dev-values-<name>` there. The
+ * Installation names that Secret by UI_AGG_VALUES_ANNOTATION, and what renders it (render-core.mjs) takes
+ * those values from it, so its spec.values, which anyone who may read Installations reads, holds none of them.
+ * Only the keys below: the ones S14 names, and a Rancher's `adminPassword`, its bootstrap admin's password
+ * (the coordinator's decision, 2026-12-09: it is a credential too).
+ */
+export const UI_AGG_INSTALLATION_VALUES = 'installationvalues';
+export const UI_AGG_VALUES_ANNOTATION = 'dev.rancher.io/values-secret';
+export const UI_AGG_VALUES_PREFIX = 'dev-values-';
+export const UI_AGG_VALUES_KEYS = ['adminPassword', 'agentToken', 'cloudCredentials', 'githubClientSecret', 'sourceToken'];
 
 /** The namespaces those objects are in, beside dev-system: the agent pod's, and Rancher's cloud credentials'. */
 export const UI_AGG_AGENTS_NAMESPACE = 'dev-agents';
 export const UI_AGG_CLOUD_NAMESPACE = 'cattle-global-data';
 
 /**
- * The one ClusterRole granting the five, each with the one verb it serves, aggregated into Kubernetes'
+ * The one ClusterRole granting the five (six since P1.7's installationvalues), each with the one verb it serves, aggregated into Kubernetes'
  * `edit` and `admin`, which already grant that verb on the Secrets behind four of them: whoever may
  * change those Secrets in a namespace may ask this API to, and passes the second check as themselves.
  */
@@ -182,3 +192,10 @@ export const UI_AGG_FORWARDED_EXTRAS = ['principalid', 'requesthost', 'requestto
  * a 404 there is the object being gone, not the aggregator being absent, so the page shows it.
  */
 export const UI_AGG_ANSWERED_BY = 'answeredBy';
+
+/**
+ * The header on a read's failure that dev-api itself answered (P1.3), as UI_AGG_ANSWERED_BY marks the
+ * body: a read passed through is the page's to tell apart before it parses anything, and a 404 or a 503
+ * without it is this API not being here, which the page reads by dev-api's service proxy instead.
+ */
+export const UI_AGG_ANSWERED_HEADER = 'x-ui-agg-answered-by';

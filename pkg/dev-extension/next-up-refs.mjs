@@ -19,6 +19,9 @@
  * (home.workspaces by name), and `prRows` / `issueRows`, the queue's rows by `owner/name#n`, for a workspace's work.
  */
 import { identityOf } from './workspace-identity.mjs';
+import { agoWords } from './time-format.mjs';
+
+export { agoWords };
 
 const lower = (v) => String(v || '').toLowerCase();
 
@@ -175,37 +178,6 @@ export function nextUpRefList(item, context = {}) {
 }
 
 // ── When ───────────────────────────────────────────────────────────────────────────────────────────
-
-/** How long ago, in words: "just now", "5 minutes ago", "3 hours ago", "42 days ago", "2 months ago", "a year ago". */
-export function agoWords(when, now = Date.now()) {
-  const at = Date.parse(when || '');
-
-  if (Number.isNaN(at)) {
-    return '';
-  }
-  const minutes = Math.max(0, Math.round((now - at) / 60_000));
-  const say = (n, unit) => (n === 1 ? `${ unit === 'hour' ? 'an' : 'a' } ${ unit } ago` : `${ n } ${ unit }s ago`);
-
-  if (minutes < 1) {
-    return 'just now';
-  }
-  if (minutes < 60) {
-    return say(minutes, 'minute');
-  }
-  const hours = Math.round(minutes / 60);
-
-  if (hours < 24) {
-    return say(hours, 'hour');
-  }
-  const days = Math.round(hours / 24);
-
-  if (days < 45) {
-    return say(days, 'day');
-  }
-  const months = Math.round(days / 30.44);
-
-  return months < 12 ? say(months, 'month') : say(Math.round(days / 365.25), 'year');
-}
 
 /**
  * A card's last change in words, `{ text, title }` or null: its pull request's ("Updated 42 days ago", under the PR in

@@ -288,7 +288,7 @@ test('R22: the consent card\'s object names come from the installers\' own build
     assert.ok(keys.some((k) => k.startsWith(`${ b.kind } `) && k.endsWith(`/${ b.metadata.name }`) || k === `${ b.kind } ${ b.metadata.name }`), `${ b.kind } ${ b.metadata.name } is listed`);
   }
   // Each literal name the page's installers create in dev-system, dev-agents and cluster-wide is listed (api.ts, agent.ts).
-  const sources = read('api.ts') + read('agent.ts') + read('pod.ts');
+  const sources = read('api.ts') + read('api-bootstrap.ts') + read('agent.ts') + read('pod.ts');
 
   for (const name of ['claude-credentials', 'dev-api-edit', 'github-browser', 'github-browser-services', 'agents-api', 'dev-agents-cluster-admin', 'dev-api-holder', 'dev-workspaces']) {
     assert.ok(keys.some((k) => k.endsWith(`/${ name }`) || k.endsWith(` ${ name }`)), `${ name } is on the card`);
@@ -317,7 +317,8 @@ test('R22: the objects on the card equal what a read-only listing of a fresh Ran
   const observed = JSON.parse(read('tests/p2-fresh-objects.json'));
 
   observed.objects = observed.objects.map((k) => k.replace('<UI_AGG_APISERVICE>', UI_AGG_APISERVICE));
-  const listed = new Set(installObjectKeys().map((k) => k.replace('dev-prefs-<each person>', 'dev-prefs-*')));
+  // Phase 5 per-person agent namespaces/deployments (`dev-u-<each person>`) are created on demand per person, not by initial single-user setup.
+  const listed = new Set(installObjectKeys().filter((k) => !k.includes('dev-u-<each person>')).map((k) => k.replace('dev-prefs-<each person>', 'dev-prefs-*')));
   const seen = new Set(observed.objects.map((k) => k.replace(/dev-prefs-[\w-]+$/, 'dev-prefs-*')));
 
   assert.deepEqual([...seen].filter((k) => !listed.has(k)).sort(), [], 'made by setup but not on the card');
@@ -325,11 +326,11 @@ test('R22: the objects on the card equal what a read-only listing of a fresh Ran
 });
 
 test('R4, R18: no Service setup creates sets a clusterIP, the page names no fixed address, and the shared browser image is pinned', () => {
-  const api = read('api.ts');
+  const api = `${ read('api.ts') }\n${ read('api-bootstrap.ts') }`;
 
   assert.doesNotMatch(api, /clusterIP:\s*['"`]\d/);
   assert.doesNotMatch(read('agent.ts'), /clusterIP:\s*['"`]\d/);
-  for (const file of ['api.ts', 'agent.ts', 'install-setup.ts', 'install-objects.mjs', 'apps.ts', 'pod.ts']) {
+  for (const file of ['api.ts', 'api-bootstrap.ts', 'agent.ts', 'install-setup.ts', 'install-objects.mjs', 'apps.ts', 'pod.ts']) {
     assert.doesNotMatch(read(file), /10\.43\.200\.80/, file);
   }
   assert.match(api, /export const GITHUB_BROWSER_IMAGE = 'lscr\.io\/linuxserver\/chromium@sha256:[0-9a-f]{64}';/);
@@ -558,7 +559,7 @@ test('Grading 2: a new installation gets the neutral API group and node folders 
     assert.equal(objects.apiService('').spec.group, UI_AGG_GROUP_NEUTRAL);
     assert.deepEqual(objects.deployment.spec.template.spec.containers[0].env.at(-1), { name: 'UI_AGG_GROUP', value: UI_AGG_GROUP_NEUTRAL });
     // What the person is shown and what the removal deletes name neither the owner's domain nor the old product.
-    assert.deepEqual(nodeFolders(), ['/var/lib/rancher/dev-extension/agent', '/var/lib/rancher/dev-extension/browser-config', '/var/lib/rancher/dev-workspaces']);
+    assert.deepEqual(nodeFolders(), ['/var/lib/rancher/dev-extension/agent', '/var/lib/rancher/dev-extension/browser-config', '/var/lib/rancher/dev-extension/users', '/var/lib/rancher/dev-workspaces']);
     assert.doesNotMatch(installCreatesText(), old);
     assert.ok(installObjectKeys().includes('APIService v1alpha1.ui.dev-extension.internal'));
     assert.deepEqual([...removalCleanupScript().matchAll(/rm -rf (\S+)/g)].map((m) => m[1]), ['/host/var/lib/rancher/dev-extension/', '/host/var/lib/rancher/dev-workspaces/']);
@@ -574,7 +575,7 @@ test('Grading 2: a new installation gets the neutral API group and node folders 
   assert.equal(groupOf({ UI_AGG_GROUP: '' }), `v1alpha1.${ UI_AGG_GROUP_FIRST }`);
   // The page chooses before it reads anything or installs anything, and never installs with the names unknown.
   assert.match(read('install-setup.ts'), /export async function readSetupFacts\(\): Promise<Json> \{\n[^\n]*\n\s+if \(!\(await whenInstallNamesKnown\(\)\)\) \{/);
-  assert.match(read('install-gate.ts'), /return installNames\.known && setUpBefore\(\);/);
+  assert.match(read('install-gate.ts'), /const before = installNames\.known && await setUpBefore\(\);/);
   assert.match(read('install-names.ts'), /return Number\(e\?\.status\) === 404 \? false : null;/);
 });
 

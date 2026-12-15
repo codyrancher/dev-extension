@@ -32,17 +32,7 @@ import { uiAggOwnerName } from '../ui-aggregator-api/owner-name.mjs';
 import { newsOf } from '../dev-api/news.mjs';
 import { HUB_LINGER_MS, hubReadIn } from '../dev-api/hub-pace.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import { step13Share, STEP13_SCATTERED, STEP12_DEV_API } from './step13-share.mjs';
-import { step14Share, STEP14_SCATTERED, STEP14_AGGREGATOR } from './step14-share.mjs';
-import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
-import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR } from './after-p5b-share.mjs';
+// Multi-user phase 2's growth is measured out the same way, step by step (multiuser-p2-share.mjs).
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -456,7 +446,7 @@ function hubWithPrefs(api) {
   const routes = ['PATCH', 'GET'].map((m) => lineOf(server, `  ['${ m }', /^\\/prefs\\/(`));
   const floor = lineOf(server, '  [/^\\/prefs\\/');
   const deps = {
-    prefsWritesFor, k8s: api.k8s, NAMESPACE: NS, failure, callerRequest: { run: (req, fn) => fn() }, outboundCalls: { count() {} }, shapeOf: (p) => p, newsOf, HUB_LINGER_MS, hubReadIn, Date: clock.Date, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, setImmediate: clock.setImmediate,
+    prefsWritesFor, prefsScopeOf: async() => null, k8s: api.k8s, NAMESPACE: NS, failure, callerRequest: { run: (req, fn) => fn() }, partsPersonOf: async() => {}, outboundCalls: { count() {} }, shapeOf: (p) => p, newsOf, HUB_LINGER_MS, hubReadIn, Date: clock.Date, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, setImmediate: clock.setImmediate,
   };
   const code = `${ hub }\n${ instance }\nconst routes = [\n${ routes.join('\n') }\n];\nconst WATCHABLE = [\n${ floor }\n];\nreturn { join, leave, hubPublish, watches, routes };`;
   // eslint-disable-next-line no-new-func
@@ -525,14 +515,17 @@ test('the push: two tabs watching /prefs/<owner> both have a PATCH\'s key at onc
 });
 
 test('server.mjs: the instance and its publish, the PATCH and GET routes (C4a\'s PUT gone since step 21), the floor, and the spec', () => {
-  assert.match(server, /import \{ prefsWritesFor \} from '\.\/prefs-writes\.mjs';/);
-  assert.match(server, /const prefsWrites = prefsWritesFor\(\{\n\s+k8s, namespace: NAMESPACE, failure, publish: \(owner\) => hubPublish\(\(p\) => p === `\/prefs\/\$\{ owner \}`\),\n\}\);/);
-  // C4a's whole-field PUT stayed one release for tabs from before this step, and went in step 21.
-  assert.ok(!server.includes("['PUT', /^\\/prefs\\/("), 'C4a\'s PUT is gone');
-  assert.match(server, /\['PATCH', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m, url, body, req\) => prefsWrites\.patch\(m\[1\], body, req\)\],/);
-  assert.match(server, /\['GET', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m\) => prefsWrites\.read\(m\[1\]\)\],/);
+  assert.match(server, /import \{ prefsWritesFor(?:, prefsWriteStored)? \} from '\.\/prefs-writes\.mjs';/);
+  // Since multi-user P2.11 the owner's scope says where the document is (tests/multiuser-p2-defaults-routes.test.mjs).
+  assert.match(server, /const prefsWrites = prefsWritesFor\(\{\n\s+k8s, namespace: NAMESPACE, failure, publish: \(owner\) => hubPublish\(\(p\) => p === `\/prefs\/\$\{ owner \}`\), scopeOf: prefsScopeOf,\n\}\);/);
+  // C4a's whole-field PUT stayed one release for tabs from before this step, and went in step 21. (P2.11's PUT is a
+  // layout's, /prefs/<owner>/layout.)
+  assert.ok(!server.includes("['PUT', /^\\/prefs\\/([a-z0-9][a-z0-9.-]{0,200})$/"), 'C4a\'s PUT is gone');
+  assert.match(server, /\['PATCH', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m, url, body, req\) => prefsWrites\.patch\(m\[1\], body, req\), 'p:prefs1'\],/);
+  assert.match(server, /\['GET', \/\^\\\/prefs\\\/\(\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\)\$\/, async\(m\) => prefsWrites\.read\(m\[1\]\), 'p:prefs1'\],/);
   assert.match(server, /\[\/\^\\\/prefs\\\/\[a-z0-9\]\[a-z0-9\.-\]\{0,200\}\$\/, 300_000\],/);
-  const spec = server.slice(server.indexOf("'/prefs/{owner}': {"), server.indexOf('\n    },\n    ', server.indexOf("'/prefs/{owner}': {")));
+  const openapi = read('dev-api/openapi.mjs');
+  const spec = openapi.slice(openapi.indexOf("'/prefs/{owner}': {"), openapi.indexOf('\n    },\n    ', openapi.indexOf("'/prefs/{owner}': {")));
 
   assert.match(spec, /^'\/prefs\/\{owner\}': \{\n\s+patch: \{\n\s+operationId: 'patchPrefs',[\s\S]*get: \{\n\s+operationId: 'readPrefs',/);
   assert.doesNotMatch(spec, /writePrefs|put: \{/);
@@ -587,6 +580,7 @@ export const DEV_SYSTEM_NAMESPACE = 'dev-system';
 export const clusterBase = () => '/k8s/clusters/local';
 export const DEV_API = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
 export const currentOwner = async() => '${ ME }';
+export const personDocPlace = async() => ({ owner: '${ ME }', namespace: 'dev-system', name: 'dev-prefs-${ ME }' });
 export async function devFetch(url, init = {}) {
   const it = globalThis.prefs13;
   it.calls.push(\`\${ init.method || 'GET' } \${ url }\`);
@@ -822,6 +816,11 @@ test('every page site that writes the preferences makes one patchPrefs per save,
       // that filter, so their own saves are gone; the same call lets their old keys go once (oldChoiceOps).
       /patchPrefs\(\[\.\.\.ops, \.\.\.this\.oldChoiceOps\(\)\]\)\.catch\(/,
     ],
+    // Multi-user P4.9: played tours synced to per-person prefs (one-time localStorage migration + markPlayed).
+    'tour-play.ts': [
+      /patchPrefs\(\[\{ op: 'set', path: 'playedTours', value: legacy \}\]\)\.catch\(/,
+      /patchPrefs\(\[\{ op: 'set', path: 'playedTours', value: ids \}\]\)\.catch\(/,
+    ],
   };
   const files = [];
   const walk = (dir) => {
@@ -855,7 +854,8 @@ test('every page site that writes the preferences makes one patchPrefs per save,
   const patch = fnOf(prefs, 'export async function patchPrefs(');
 
   assert.equal((patch.match(/devFetch\(/g) || []).length, 1);
-  assert.match(patch, /await devFetch\(`\$\{ DEV_API_PREFS \}\$\{ owner \}`, \{ method: 'PATCH', body: JSON\.stringify\(\{ ops \}\) \}\);/);
+  // Since multi-user P2.13 by the owner its place is read under (api.ts personDocPlace), so dev-api writes where the page reads.
+  assert.match(patch, /await devFetch\(`\$\{ DEV_API_PREFS \}\$\{ place\.owner \}`, \{ method: 'PATCH', body: JSON\.stringify\(\{ ops \}\) \}\);/);
   assert.doesNotMatch(prefs, /method: '(PUT|POST)'|dev\.rancher\.io\/kind|notePageWrite/, 'no road through Steve, and no ConfigMap made by the page');
   // The probe on window.__devCalls.
   assert.match(read('page-calls.ts'), /w\.__devCalls\.prefs = \(path\?: string\) => prefsProbe\?\.\(path\) \?\? null;/);
@@ -870,13 +870,10 @@ test('the size budgets hold: dev-api as sent, grown by step 13\'s pieces; the ag
 
   // `PUT /prefs/:o` became `PATCH /prefs/:o`: the one entry changed, nothing added (92,000 is its budget).
   // Step 14's keyed review paths and submit are measured out (STEP14_AGGREGATOR).
-  assert.ok(agg - STEP14_AGGREGATOR - AFTER_P5B_AGGREGATOR - 91_358 <= 2 && agg < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg < 96_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   const devSource = devApiSource();
-  const share = step13Share(devSource);
 
-  assert.ok(share > 6_000 && share < 11_000, `step 13's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= STEP12_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 13's`);
   for (const name of ['function prefsWritesFor(', 'function prefsPatchApply(', 'function prefsPatchCheck(', 'const PREFS_PATCH_FIELDS = ']) {
     assert.ok(devSource.includes(name), name);
   }

@@ -71,6 +71,7 @@ export const STAGE_LABELS = {};
 `);
 const pointTo = {
   './reviews':              './reviews.mjs',
+  './http':                 './reviews.mjs',
   './github':               './stubs.mjs',
   './workspace-tools':      './stubs.mjs',
   './components/pr/diff':   './diff.mjs',
@@ -89,18 +90,16 @@ const source = fs.readFileSync(path.join(PKG, 'workspace-rail.ts'), 'utf8');
 const pointed = (text, map) => Object.entries(map).reduce((t, [from, to]) => t.replaceAll(`from '${ from }'`, `from '${ to }'`), text);
 
 // The real tallies (review-findings.ts), which the rail counts with as the pull request view does.
-write('review-findings.ts', pointed(fs.readFileSync(path.join(PKG, 'review-findings.ts'), 'utf8'), { './reviews': './reviews.mjs', './review-anchors.mjs': real('review-anchors.mjs') }));
+write('review-findings.ts', pointed(fs.readFileSync(path.join(PKG, 'review-findings.ts'), 'utf8'), { './reviews': './reviews.mjs', './review-anchors.mjs': real('review-anchors.mjs'), './review-post.mjs': real('review-post.mjs') }));
 pointTo['./review-findings'] = './review-findings.ts';
 pointTo['./components/pr/pr-view.mjs'] = real('components/pr/pr-view.mjs');
 write('workspace-rail.ts', pointed(source, pointTo));
 const {
-  findingsItem, reviewerSuggestions, findingsTitle, sectionTitle, prToGo, gatherEvidence, recomposeEvidence, findingsLinks,
+  findingsItem, reviewerSuggestions, findingsTitle, sectionTitle, prToGo, gatherEvidence, recomposeEvidence,
 } = await import(pathToFileURL(path.join(dir, 'workspace-rail.ts')).href);
 const {
-  countLine, findingsTally, itemTally, markState, markersOf, nextToGo, isSkipped, shipWithoutQuestion, shippedLine, shipWithoutComments,
+  countLine, findingsTally, itemTally, markState, isSkipped, shipWithoutQuestion, shippedLine, shipWithoutComments,
 } = await import(pathToFileURL(path.join(dir, 'review-findings.ts')).href);
-const { findingsLinkRows, linkLabelOf } = await import(real('rail-links.mjs'));
-const { threadsTitle } = await import(real('rail-titles.mjs'));
 
 globalThis.railReviewReads = [];
 
@@ -130,7 +129,7 @@ test('findingsItem: every unsent finding of the detail, in file order then by li
   const item = findingsItem(d, { pr: 7, repo: 'rancher/dashboard', kinds: {} });
 
   assert.equal(item.kind, 'comments');
-  assert.equal(item.paged, true);
+  assert.equal('paged' in item, false, 'nothing pages through them since the findings sheet went (2026-12-06)');
   assert.deepEqual(item.items.map((c) => c.id), [5, 2, 1, 4], 'b.ts (file 0) by line, then a.ts, then the PR-level one; the submitted one left out');
   const [long, added, later, whole] = item.items;
 
@@ -222,23 +221,23 @@ test('findingsTitle: "to go" is the findings not marked good, as the sheet\'s co
   assert.deepEqual(tally, {
     all: 9, good: 1, ready: false, skipped: 0,
   });
-  assert.equal(findingsTitle('findings', tally), 'Findings (8 to go through)');
+  assert.equal(findingsTitle('findings', tally), 'Findings (8 to review)');
   assert.equal(countLine(tally), '1 marked good · 8 to go', 'the count line beside it says the same 8');
   assert.equal(findingsTitle('findings', { all: 2, good: 2 }), 'Findings (all 2 marked good)', 'nothing to go: said as the count line says it');
-  assert.equal(findingsTitle('findings', null), 'Findings (0 to go through)', 'none unsent');
+  assert.equal(findingsTitle('findings', null), 'Findings (0 to review)', 'none unsent');
   assert.equal(findingsTitle('findings-so-far', tally), 'Findings so far (9)', 'while the agent files them, every one found');
   assert.equal(findingsTitle('findings-so-far', null), 'Findings so far (0)');
 });
 
 test('sectionTitle: a findings section is counted again from its items, so a finding marked good in place moves it at once', () => {
   const item = findingsItem(detail({ localComments: nineFindings() }), { pr: 7 });
-  const section = { id: 'findings', title: 'Findings (8 to go through)', items: [item] };
+  const section = { id: 'findings', title: 'Findings (8 to review)', items: [item] };
 
-  assert.equal(sectionTitle(section), 'Findings (8 to go through)');
+  assert.equal(sectionTitle(section), 'Findings (8 to review)');
   item.items.find((c) => c.status !== 'approved').status = 'approved';
-  assert.equal(sectionTitle(section), 'Findings (7 to go through)', 'FindingsSection marks good in place, before the push recomposes');
+  assert.equal(sectionTitle(section), 'Findings (7 to review)', 'FindingsSection marks good in place, before the push recomposes');
   assert.equal(sectionTitle({ ...section, id: 'findings-so-far' }), 'Findings so far (9)');
-  assert.equal(sectionTitle({ id: 'findings', title: 'Findings (0 to go through)', items: [{ kind: 'empty', text: 'None yet.' }] }), 'Findings (0 to go through)');
+  assert.equal(sectionTitle({ id: 'findings', title: 'Findings (0 to review)', items: [{ kind: 'empty', text: 'None yet.' }] }), 'Findings (0 to review)');
   assert.equal(sectionTitle({ id: 'pull-request', title: 'Pull request', items: [] }), 'Pull request', 'every other section keeps its title');
   assert.equal(sectionTitle(null), '');
 });
@@ -290,7 +289,7 @@ test('the column: the Findings title and link count "to go"; the Pull request li
   const review = await gatherEvidence('lte-pr-19961', { kind: 'review', pr: 19961, links: [], agent: 'none' }, 'findings');
   const findings = review.find((s) => s.id === 'findings');
 
-  assert.equal(findings.title, 'Findings (8 to go through)');
+  assert.equal(findings.title, 'Findings (8 to review)');
   assert.equal(sectionTitle(findings), findings.title);
   assert.deepEqual(review.find((s) => s.id === 'pull-request').attention, { count: 3, said: '3 drafted replies to go' }, 'the findings are the Findings link\'s');
   assert.deepEqual(globalThis.railReviewReads, [], 'every draft is in a thread: no read of the reviews');
@@ -340,10 +339,10 @@ test('the review links: a section\'s attention is its badge, and its accessible 
 // "Ship it without comments" (the person, 2026-11-28): the findings stay, marked skipped, and are no longer to go.
 const skipping = (ids) => nineFindings().map((c) => (ids.includes(c.id) ? { ...c, status: 'skipped' } : c));
 
-test('a skipped finding is kept apart: never paged through, never to go, counted as skipped wherever findings are', () => {
+test('a skipped finding is kept apart: never a box of the walk, never to go, counted as skipped wherever findings are', () => {
   const item = findingsItem(detail({ localComments: skipping([2, 3, 4]) }), { pr: 7 });
 
-  assert.deepEqual(item.items.map((c) => c.id), [1, 5, 6, 7, 8, 9], 'the pager has only the findings in play');
+  assert.deepEqual(item.items.map((c) => c.id), [1, 5, 6, 7, 8, 9], 'the walk has only the findings in play');
   assert.deepEqual(item.skipped.map((c) => c.id), [2, 3, 4]);
   assert.ok(item.skipped.every(isSkipped));
   assert.deepEqual(itemTally(item), {
@@ -352,18 +351,15 @@ test('a skipped finding is kept apart: never paged through, never to go, counted
   assert.deepEqual(findingsTally([...item.items, ...item.skipped]), itemTally(item), 'one tally, however it is handed the findings');
   assert.equal(countLine(itemTally(item)), '1 marked good · 5 to go · 3 skipped');
   assert.equal(countLine(itemTally(item), true), '1 good · 5 to go · 3 skipped');
-  assert.equal(findingsTitle('findings', itemTally(item)), 'Findings (5 to go through)', 'the link badge counts what is to go, as the count line does');
-  assert.equal(sectionTitle({ id: 'findings', title: '', items: [item] }), 'Findings (5 to go through)');
+  assert.equal(findingsTitle('findings', itemTally(item)), 'Findings (5 to review)', 'the link badge counts what is to go, as the count line does');
+  assert.equal(sectionTitle({ id: 'findings', title: '', items: [item] }), 'Findings (5 to review)');
   assert.deepEqual(prToGo(detail({ localComments: skipping([2, 3, 4]) })), {
     replies: 0, findings: 5, comments: 0, count: 5, said: '5 findings to go',
   }, 'the Pull request link agrees');
-  // markState, the markers and N leave a skipped one alone, should one be handed to them.
+  // markState leaves a skipped one alone, should one be handed to it.
   const mixed = [{ local: true, status: 'skipped' }, { local: true, status: 'pending' }, { local: true, status: 'approved' }];
 
-  assert.equal(markState(mixed[0]), '');
-  assert.deepEqual(markersOf(mixed).map((m) => m.state), ['', 'todo', 'good']);
-  assert.equal(nextToGo(mixed, 1), 1, 'N goes round past the skipped one to the one still to go');
-  assert.equal(nextToGo([mixed[0], mixed[2]], -1), -1, 'nothing to go');
+  assert.deepEqual(mixed.map(markState), ['', 'todo', 'good']);
 });
 
 test('every finding skipped: nothing to go, no count line, the title and the shipped line say so', () => {
@@ -384,13 +380,20 @@ test('every finding skipped: nothing to go, no count line, the title and the shi
   assert.equal(shippedLine(0), 'Approved on GitHub.');
 });
 
-test('"Ship it without comments" asks first, naming the pull request and how many findings stay unposted', () => {
+test('"Ship it without comments" asks first, naming the pull request and how many findings stay unposted, with the box', () => {
+  const box = { input: true, optional: true, placeholder: 'Optional' };
+
   assert.deepEqual(shipWithoutQuestion(19961, 9), {
-    title: 'Approve #19961 without posting the 9 findings?', message: 'They stay here, marked skipped, and nothing else is sent.', confirmLabel: 'Approve',
+    title:        'Approve #19961 without posting the 9 findings?',
+    message:      'They stay here, marked skipped. Anything you write here goes at the top of the review.',
+    confirmLabel: 'Approve',
+    ...box,
   });
   assert.equal(shipWithoutQuestion(19961, 1).title, 'Approve #19961 without posting the 1 finding?');
-  assert.equal(shipWithoutQuestion(19961, 1).message, 'It stays here, marked skipped, and nothing else is sent.');
-  assert.deepEqual(shipWithoutQuestion(19961, 0), { title: 'Approve #19961 without comments?', message: 'Nothing else is sent.', confirmLabel: 'Approve' });
+  assert.equal(shipWithoutQuestion(19961, 1).message, 'It stays here, marked skipped. Anything you write here goes at the top of the review.');
+  assert.deepEqual(shipWithoutQuestion(19961, 0), {
+    title: 'Approve #19961?', message: 'Anything you write here goes at the top of the review.', confirmLabel: 'Approve', ...box,
+  });
 });
 
 test('the column: an approval leaves the skipped findings one press away, titled by what was skipped', async() => {
@@ -425,42 +428,14 @@ const conversation = () => detail({
   discussion: [{ id: 8, author: 'other', body: 'looks fine', createdAt: T(7) }, { id: 9, author: 'dev', body: 'old', createdAt: T(1) }],
 });
 
-test('findingsLinks: the threads counted as Your threads counts them, and what was said outside them since the review', () => {
-  const d = { ...conversation(), viewer: 'me' };
-
-  assert.deepEqual(findingsLinks(d), { threads: { all: 3, fresh: 1, answered: 1, waiting: 1 }, outside: 2 }, 'a bot, an old comment and the person\'s own threads are not outside');
-  assert.deepEqual(findingsLinks({ ...d, reviews: [] }).outside, null, 'before a review there is no "since"');
-  assert.deepEqual(findingsLinks({ ...d, viewer: 'dev', meta: { ...d.meta, author: 'dev' } }).outside, null, 'never on the person\'s own pull request');
-  assert.equal(findingsLinks({ ...d, reviewComments: [] }).threads, null, 'no threads of theirs: no Your threads link');
-  // Said as the workspace's own Your threads link says it: its title's pill (threadsTitle through linkLabelOf).
-  assert.deepEqual(findingsLinkRows(findingsLinks(d)), [
-    {
-      id: 'threads', label: 'Your threads', badge: '1 replied', tone: 'attention', name: 'Your threads (1 replied since your review, 1 answered earlier, 1 waiting on the developer)', target: { section: 'your-threads', focus: 'first-new', pr: 'first:needs-you' },
-    },
-    {
-      id: 'comments', label: 'Comments', badge: '2 new', tone: 'attention', name: 'Comments (2 new outside your threads since your review)', target: { pr: 'filter:outside' },
-    },
-  ]);
-  const quiet = findingsLinkRows({ threads: { all: 2, fresh: 0, answered: 2, waiting: 0 }, outside: 0 });
-
-  assert.deepEqual(quiet.map((r) => [r.label, r.badge, r.tone, r.target.focus || r.target.pr]), [
-    ['Your threads', '2 answered, 0 waiting', 'done', 'first-unresolved'],
-    ['Comments', '', 'default', 'tab:conversation'],
-  ]);
-  const workspace = threadsTitle(2, 0, 0);
-
-  assert.deepEqual(linkLabelOf(workspace.title, workspace.parts), { label: quiet[0].label, badge: quiet[0].badge, tone: quiet[0].tone }, 'the workspace\'s Your threads link, pill for pill');
-  assert.equal(quiet[0].name, workspace.title, 'its whole title the accessible name and tooltip, as there');
-  assert.deepEqual(findingsLinkRows(null), []);
-  assert.deepEqual(findingsLinkRows({ threads: null, outside: null }), [], 'neither: no links line');
-});
-
-test('the column hands a findings section its links', async() => {
+test('the column hands a findings section no links: the walk it opens draws every thread (2026-12-06)', async() => {
   globalThis.railReviews = [];
   globalThis.railDetail = { ...conversation(), viewer: 'me', localComments: nineFindings() };
   const review = await gatherEvidence('lte-pr-19799', { kind: 'review', pr: 19799, links: [], agent: 'none' }, 'findings');
+  const findings = review.find((s) => s.id === 'findings');
 
-  assert.deepEqual(review.find((s) => s.id === 'findings').items[0].links, { threads: { all: 3, fresh: 1, answered: 1, waiting: 1 }, outside: 2 });
+  assert.equal(findings.title, 'Findings (8 to review)');
+  assert.equal('links' in findings.items[0], false);
 });
 
 test('shipWithoutComments: approves first, then marks each finding skipped through the caller\'s write, stopping at a failure', async() => {
@@ -476,6 +451,13 @@ test('shipWithoutComments: approves first, then marks each finding skipped throu
   assert.equal(part.notice, 'Approved on GitHub. 1 finding skipped. 2 could not be marked skipped and are still to go. https://github.com/r/d/pull/7#review');
   await assert.rejects(shipWithoutComments(7, 'r/d', live, { approve: async() => { throw new Error('422'); }, mark: async() => assert.fail('nothing marked before an approval') }), /422/);
   assert.deepEqual(await shipWithoutComments(7, 'r/d', [], { approve: async() => ({ url: null }), mark: async() => true }), { notice: 'Approved on GitHub.', marked: 0 });
+  // The box's words reach the approval; none written is ''.
+  const notes = [];
+  const keep = async(pr, repo, note) => { notes.push(note); return { url: null }; };
+
+  await shipWithoutComments(7, 'r/d', [], { approve: keep, mark: async() => true, note: 'Looks good, thanks.' });
+  await shipWithoutComments(7, 'r/d', [], { approve: keep, mark: async() => true });
+  assert.deepEqual(notes, ['Looks good, thanks.', '']);
 });
 
 test('the pull request view covers its sections: the workspace links leave them out and the Pull request link counts them', async() => {

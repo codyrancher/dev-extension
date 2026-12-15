@@ -56,7 +56,7 @@ test('the pull request view: the agent and GitHub for a review and for CI, the a
   assert.ok(review.indexOf('if (reviewLive.value)') < review.indexOf('requireSetup('));
 });
 
-test('the cards: GitHub for a reply, an edit or a delete there, and for asking a reviewer; the agent for a discussion opened in the reviews dialog or the rail', () => {
+test('the cards: GitHub for a reply, an edit or a delete there, and for asking a reviewer; the agent for a discussion opened in the reviews dialog or the pull request view', () => {
   const card = read('components/pr/ThreadCard.vue');
 
   gated(fnOf(card, 'async function sendReply()'), ['github']);
@@ -66,7 +66,9 @@ test('the cards: GitHub for a reply, an edit or a delete there, and for asking a
   assert.doesNotMatch(fnOf(card, 'async function markDraft('), /requireSetup/);
   assert.match(read('components/pr/Reviewers.vue'), /if \(!await requireSetup\(\['github'\], `Asking for a review on #\$\{ this\.pr \} is done on GitHub as you\.`\)\) \{\n\s+return;/);
   assert.match(read('components/ApprovalDetails.vue'), /if \(open && !this\.sessions\[key\] && !await requireSetup\(\['agent'\]/);
-  assert.match(read('components/WorkspaceRail.vue'), /async setDiscussing\(key, open\) \{\n(\s+\/\/[^\n]*\n)*\s+if \(open && !this\.discussSession\[key\] && !await requireSetup\(\['agent'\]/);
+  // The pull request view's own gate (above) is the one a finding's or a thread's discussion passes since the rail's
+  // findings sheet went (2026-12-06).
+  assert.doesNotMatch(read('components/WorkspaceRail.vue'), /setDiscussing/);
 });
 
 test('the rail holds a reply drafted to a review summary in a card of its own, drawn bare, and the view keeps it under its review in the feed and in its tracker', () => {
@@ -74,7 +76,8 @@ test('the rail holds a reply drafted to a review summary in a card of its own, d
 
   assert.match(rail, /if \(!held\.has\(Number\(r\.id\)\)\) \{\n\s+loose\.set\(Number\(r\.in_reply_to\)/);
   assert.match(rail, /reviewReply: true, label: "Drafted in answer to a review's summary"/);
-  assert.match(read('components/review/FindingsSection.vue'), /<ThreadCard[\s\S]{0,200}:bare="!!c\.reviewReply"/);
+  // A review's own words are a thread of the walk, not bare (2026-12-05); its drafts alone are.
+  assert.match(read('components/review/FindingsSection.vue'), /<ThreadCard[\s\S]{0,200}:bare="!!c\.reviewReply && !c\.review"/);
   // The tracker takes every card with drafts, a review summary's included (allCards); the feed, all but those.
   assert.match(read('components/WorkspacePr.vue'), /const allCards = computed<Json\[\]>\(\(\) => \(detail\.value \? railThreads\(detail\.value, 0, kinds\.value, true\) : \[\]\)\);/);
   assert.match(read('components/WorkspacePr.vue'), /const threadCards = computed<Json\[\]>\(\(\) => allCards\.value\.filter\(\(c: Json\) => !c\.reviewReply\)\);/);

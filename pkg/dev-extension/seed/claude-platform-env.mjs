@@ -34,7 +34,10 @@ const CPE_WHERE = 'Settings → Agent CLI';
 // the cluster's choice, since a claude started on AWS would never say it is signed out and the sign-in could not start.
 const CPE_SIGNIN_TITLE = 'Claude Code sign-in';
 
-/** kubectl as this pod: the trimmed output, '' for a resource that is not there, or a throw for anything else. */
+/**
+ * kubectl as this pod: the trimmed output, '' for a resource that is not there, or a throw for anything else; a throw
+ * marked `refused` when the cluster said this pod may not read it.
+ */
 function cpeKubectl(args) {
   try {
     return execFileSync('kubectl', args, {
@@ -44,16 +47,32 @@ function cpeKubectl(args) {
       timeout:  20_000,
     }).trim();
   } catch (e) {
-    if (/NotFound|not found/.test(String(e.stderr || ''))) {
+    const said = String(e.stderr || '');
+
+    if (/NotFound|not found/.test(said)) {
       return '';
     }
-    throw new Error(String(e.stderr || e.message || e).split('\n')[0].slice(0, 160));
+    throw Object.assign(new Error(String(e.stderr || e.message || e).split('\n')[0].slice(0, 160)), { refused: /\((Forbidden|Unauthorized)\)/.test(said) });
   }
 }
 
-/** The cluster's `claudeConnection`: `{ via, workspace, region }`, with each value '' when it is not a valid one. */
+/**
+ * The cluster's `claudeConnection`: `{ via, workspace, region }`, with each value '' when it is not a valid one. A pod
+ * the cluster will not let read it is the login: since multi-user phase 3 a person's own agent pod (`dev-u-<id>`) has
+ * no right in dev-system, so the choice and its key reach only the adopted pod, and a person's own conversations start
+ * on their own login rather than not at all.
+ */
 function cpeSettings() {
-  const text = cpeKubectl(['-n', CPE_NAMESPACE, 'get', 'configmap', CPE_SETTINGS, '-o', 'jsonpath={.data.claudeConnection}']);
+  let text = '';
+
+  try {
+    text = cpeKubectl(['-n', CPE_NAMESPACE, 'get', 'configmap', CPE_SETTINGS, '-o', 'jsonpath={.data.claudeConnection}']);
+  } catch (e) {
+    if (e.refused) {
+      return { via: 'login', workspace: '', region: '' };
+    }
+    throw e;
+  }
   let value = {};
 
   try {

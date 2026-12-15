@@ -3,6 +3,8 @@
 // dev-api's setup record (dev-api/workspace-setup.mjs: `step`, `state`, `done` step -> ISO, `requestedAt`,
 // `finishedAt`, `error`). Pure, for node tests; components/WorkspaceSetupStage.vue draws it.
 
+import { formatSpacedDuration } from './time-format.mjs';
+
 /** dev-api's steps, grouped into the four a person is shown. */
 export const SETUP_STAGE_ROWS = [
   { id: 'make', steps: ['bundle', 'namespace'] },
@@ -47,9 +49,7 @@ export function setupStageEstimate(seconds) {
 
 /** "1 min 40 s", "35 s". */
 export function setupStageDuration(seconds) {
-  const s = Math.max(0, Math.round(Number(seconds) || 0));
-
-  return s < 60 ? `${ s } s` : `${ Math.floor(s / 60) } min${ s % 60 ? ` ${ s % 60 } s` : '' }`;
+  return formatSpacedDuration((Number(seconds) || 0) * 1000, { capMinutes: Infinity });
 }
 
 /** When each row ended in a finished setup, in seconds from its start, or null for a row it has no time for. */
@@ -134,6 +134,8 @@ export function setupStageView(record, {
   const current = SETUP_STAGE_ROWS.findIndex((row) => row.steps.includes(record.step));
   const failed = record.state === 'failed';
   const waiting = record.state === 'waiting';
+  // A stopped setup's clock freezes where it stopped rather than ticking up for hours after it failed.
+  const endAt = failed ? (Date.parse(record.finishedAt || record.updatedAt || '') || Number(now)) : Number(now);
   let from = t0;
   let slow = false;
   const rows = SETUP_STAGE_ROWS.map((row, i) => {
@@ -150,7 +152,7 @@ export function setupStageView(record, {
       };
     }
     if (i === current) {
-      const elapsed = (Number(now) - from) / 1000;
+      const elapsed = Math.max(0, (endAt - from) / 1000);
 
       slow = !failed && !waiting && elapsed > 2 * usual.rows[row.id];
 
@@ -182,7 +184,7 @@ export function setupStageView(record, {
     problem,
     retry:    failed || waiting || slow,
     measured: usual.measured,
-    elapsed:  Math.max(0, Math.round((Number(now) - t0) / 1000)),
+    elapsed:  Math.max(0, Math.round((endAt - t0) / 1000)),
     all:      SETUP_STAGE_ALL,
   };
 }

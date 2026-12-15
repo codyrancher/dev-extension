@@ -43,11 +43,11 @@ import RangePanel from './review/RangePanel.vue';
 import DiscussionDock from './review/DiscussionDock.vue';
 import type { DiscussionItem, DiscussionPlace, OpenDiscussion } from './review/types';
 import { openLayer } from './layers';
-import { isNarrow, onNarrowChange } from '../design/narrow';
+import { useNarrow } from '../design/narrow';
 import { listConversations } from '../conversations';
 import type { ProjectConversation } from '../conversations';
 import { readInWorkspace } from '../workspace-tools';
-import { requestWorkspace } from '../workspace-service';
+import { requestWorkspace, deepenReviewVia } from '../workspace-service';
 import { everyWhileShown } from '../read-pacing.mjs';
 import { workspaceRepo } from '../workspace-status';
 import { workspaceWorkdir } from '../config/constants';
@@ -57,7 +57,7 @@ import { readKept, writeKept, draftSaver } from '../page-memory.mjs';
 import {
   changeScript, parseChange, fileScript, parseFile, rangeOptions, rangeLabel, discussionTitle, parseDiscussionTitle,
   discussionOnPath, pickedLines, branchContext, linesLabel, stepTarget, shortSha, readReviewView, SHA_RE, BRANCH_START, WORKING_TREE,
-  UNTRACKED_MAX, deepenScript, parseDeepen,
+  UNTRACKED_MAX,
 } from '../branch-review.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -210,8 +210,9 @@ async function readChanges() {
 }
 
 /**
- * Fetch more of the default branch's history until it meets the branch's (branch-review.mjs,
- * deepenScript, which moves no branch), then read the change again against what it found.
+ * Fetch more of the default branch's history until it meets the branch's (review-deepen.mjs,
+ * deepenScript, which moves no branch), then read the change again against what it found. dev-api
+ * runs it under a setup proof, so a private repository's fetch is answered (deepenReviewVia).
  */
 async function fetchHistory() {
   if (deepening.value) {
@@ -220,7 +221,7 @@ async function fetchHistory() {
   deepenedHere = true;
   deepening.value = true;
   try {
-    const outcome = parseDeepen(await readInWorkspace(props.workspace.name, deepenScript({ dir: dir.value })));
+    const outcome = await deepenReviewVia(props.workspace.name);
 
     if (outcome === 'found') {
       lastRead = '';
@@ -543,10 +544,7 @@ const navOpen = ref(false);
  * line of code, so they say less, and drop what a phone has no use for - the keyboard's list, a
  * refresh the view does by itself, and folding every file at once.
  */
-const narrow = ref(isNarrow());
-const stopNarrow = onNarrowChange((now) => {
-  narrow.value = now;
-});
+const narrow = useNarrow();
 
 async function goToFile(path: string) {
   navOpen.value = false;
@@ -1265,7 +1263,6 @@ onMounted(async() => {
 
 onBeforeUnmount(() => {
   stopBeat?.();
-  stopNarrow();
   closeLayer();
   window.removeEventListener('pagehide', saveView);
   viewSaver.cancel();

@@ -23,6 +23,8 @@
 //      rate-limit menu, a survey: chat-dialog.mjs reads them), and what the screen alone says is
 //      happening - a compaction, an API retry, an automatic resume after a usage limit.
 
+import { agoCompact, formatDuration } from './time-format.mjs';
+
 /** @typedef {{ phase: 'absent'|'gone'|'idle'|'working'|'question'|'waiting'|'login', since: string, status: string, verb: string, queue: string[], question: object|null, login: object|null, model: string, modelName: string, modelFrom: string, effort: string, effortSeen: boolean, pendingModel: string, pendingEffort: string, fallbackFrom: string, modelMark: string, effortMark: string, promptMark: string, answeredMark: string, mode: string, permissionMode: string, title: string, cost: object|null, outputTokens: number, lastEnd: string, interrupted: boolean, screen: string, notice: { message: string, type: string, at: string }|null, limit: { message: string, resetsAt: string, resumeAt: string, auto: boolean }|null, retry: { error: string, inSeconds: number, attempt: number, of: number }|null, compacting: boolean, update: string }} ChatState */
 import { agyUserText, agyStepCostUsd } from './agent-clis.mjs';
 import {
@@ -682,6 +684,64 @@ export function pendingQuestion(entries) {
   return null;
 }
 
+/**
+ * The question claude has up, from its PermissionRequest hook rather than the transcript.
+ *
+ * Since 2.1.339 the transcript gets an AskUserQuestion or ExitPlanMode call only together with its
+ * answer, so while the dialog waits nothing is pending there, and the card was drawn off the screen:
+ * the question wrapped to the pane's width and, of several, no way to tell which one is up. The hook
+ * carries the call whole (chat-hook.mjs keeps it on the Notification that says the dialog is up), so
+ * it is the record, for as long as the call has no result in the transcript and the screen shows its
+ * dialog. A subagent's call is not what the conversation waits on.
+ *
+ * @param {object|null} hook     the hook's state file
+ * @param {object[]} entries     the transcript
+ * @param {string} paneText
+ * @param {number} [now]
+ */
+export function hookQuestion(hook, entries, paneText, now = Date.now()) {
+  const asked = hook?.permission;
+  const up = hook?.event === 'PermissionRequest' || (hook?.event === 'Notification' && hook?.notification === 'permission_prompt');
+
+  if (!up || !asked || !QUESTION_TOOLS.has(asked.tool) || asked.agent) {
+    return null;
+  }
+  const questions = asked.tool === 'AskUserQuestion' && Array.isArray(asked.input?.questions) ? asked.input.questions : [];
+  const plan = asked.tool === 'ExitPlanMode' ? String(asked.input?.plan || '') : '';
+  // 2.1.340 sends no tool_use_id with a question's PermissionRequest, so the call is known by what it
+  // asks: answered once the transcript holds the same call with a result.
+  const said = (input) => (asked.tool === 'ExitPlanMode' ? String(input?.plan || '') : String(input?.questions?.[0]?.question || ''));
+  const key = said(asked.input);
+  const results = new Set();
+
+  for (const entry of entries || []) {
+    if (entry?.type === 'user') {
+      blocksOf(entry).filter((b) => b.type === 'tool_result').forEach((b) => results.add(b.tool_use_id));
+    }
+  }
+  for (const entry of entries || []) {
+    if (entry?.type === 'assistant' && blocksOf(entry).some((b) => b.type === 'tool_use' && b.name === asked.tool && results.has(b.id) && (b.id === asked.toolUseId || said(b.input) === key))) {
+      return null;
+    }
+  }
+  if (asked.toolUseId && results.has(asked.toolUseId)) {
+    return null;
+  }
+  const shown = asked.tool === 'ExitPlanMode' ? screenDialog(paneText, now)?.type === 'plan' : !!askOnPane(paneText, now);
+
+  if (!shown || !key) {
+    return null;
+  }
+
+  return {
+    id:   String(asked.toolUseId || `asked:${ key.replace(/\s+/g, ' ').slice(0, 80) }`),
+    tool: asked.tool,
+    at:   hook.at || '',
+    questions,
+    plan,
+  };
+}
+
 // The question tool's dialog read off the pane (questionStep, paneAsk and the keys it takes) lives
 // in chat-dialog.mjs now, with every other dialog of the CLI's; these names are kept here for the
 // callers and tests that have always imported them from this file.
@@ -720,21 +780,7 @@ export function verbFrom(paneText) {
 }
 
 export function duration(ms) {
-  if (!(ms > 0)) {
-    return '0s';
-  }
-  const s = Math.floor(ms / 1000);
-
-  if (s < 60) {
-    return `${ s }s`;
-  }
-  const m = Math.floor(s / 60);
-
-  if (m < 60) {
-    return `${ m }m ${ s % 60 }s`;
-  }
-
-  return `${ Math.floor(m / 60) }h ${ m % 60 }m`;
+  return formatDuration(ms);
 }
 
 export function tokens(n) {
@@ -891,7 +937,7 @@ export function deriveState(input) {
     return state;
   }
 
-  state.question = pendingQuestion(entries);
+  state.question = pendingQuestion(entries) || hookQuestion(hook, entries, paneText, now);
   if (state.question) {
     state.phase = 'question';
     state.since = state.question.at;
@@ -1301,8 +1347,14 @@ export function promptRecords(entries, hook, queue = [], now = Date.now()) {
 
 /** Clock slack between the moment Enter was pressed here and the timestamp claude writes. */
 const GRACE = 2000;
-/** How long a message with no record of it anywhere may go before the view says so. */
-const UNRECORDED_AFTER = 20000;
+/** How long a message with no record of it in what the view holds may go before it is checked. */
+export const UNRECORDED_AFTER = 20000;
+/**
+ * How far before the moment Enter was pressed a record may be dated and still be the one this send
+ * made, when a fresh read has no byte offset to start from (sentVerdict): the browser's clock and
+ * the pod's are not the same clock, and a few seconds apart is ordinary.
+ */
+export const SENT_SLACK_MS = 60_000;
 
 /**
  * Reconcile the copies this view is holding against claude's own record of them.
@@ -1354,12 +1406,6 @@ export function reconcilePending(pending, {
   if (!pending.length) {
     return pending;
   }
-  if (gone) {
-    // No claude to have taken it yet. A resting conversation reads as gone until the send wakes
-    // it a second or two later, so a message only says it was not recorded once it is older than
-    // any wake takes; before that it is still on its way, and saying otherwise is a false alarm.
-    return same(pending, pending.map((p) => (p.failed || now - p.sentAt <= UNRECORDED_AFTER ? p : { ...p, failed: true })));
-  }
   const turnRecords = promptRecords(entries, hook, [], now);
   const queueRecords = promptRecords([], null, queue, now);
   const records = [
@@ -1382,14 +1428,36 @@ export function reconcilePending(pending, {
   const left = waiting.filter((w) => !claim(w.p.sentAt, w.key)).map((w) => w.p);
   // While the agent is busy in a turn or reports items in its input queue (`queuedCount > 0`), a
   // sent message that is not yet in the transcript is waiting in the CLI's queue rather than lost.
-  const holdInQueue = busy || queuedCount > 0;
+  // Not while the pane is gone: there is no claude to have queued anything.
+  const holdInQueue = !gone && (busy || queuedCount > 0);
   const still = left.filter((p) => !claim(p.sentAt, null))
     .map((p) => {
+      // Said by the check over a complete read (sentVerdict), which answers `queued` rather than this
+      // while claude is busy: a turn starting later does not make a message nobody recorded a queued one.
+      if (p.failed) {
+        return p;
+      }
       if (holdInQueue) {
-        return p.inQueue && !p.failed ? p : { ...p, inQueue: true, failed: false };
+        return p.inQueue && !p.unconfirmed ? p : {
+          ...p, inQueue: true, failed: false, unconfirmed: false,
+        };
+      }
+      /*
+       * Past the wait with nothing here mentioning it, it is NOT CONFIRMED, never "no record": what
+       * this view holds is not a complete account of the transcript. It may be this browser's kept
+       * copy that no read has joined yet (0.3.884's chat-cache), reads that are failing quietly
+       * (chat-quiet), or a view that stopped reading before the line arrived. On 2026-12-03 a copy
+       * persisted by a drawer closed a second after Enter was reopened fourteen minutes later
+       * against its kept copy, which ended before the line, was called "no record" before anything
+       * was read, and was sent again. `failed` is now set only by the conversation's own check
+       * (sentVerdict, over a fresh read of the full transcript), and kept here until a record
+       * retires the copy.
+       */
+      if (now - p.sentAt <= UNRECORDED_AFTER) {
+        return p;
       }
 
-      return now - p.sentAt > UNRECORDED_AFTER && !p.failed ? { ...p, failed: true } : p;
+      return p.unconfirmed && !p.inQueue ? p : { ...p, unconfirmed: true, inQueue: false };
     });
 
   return same(pending, still);
@@ -1417,6 +1485,109 @@ export function sentSeen(text, sentAt, entries, hook, queue) {
 }
 
 /**
+ * What a fresh read of the conversation says about one sent copy: the check that has to pass
+ * before the chat says "no record" and offers to send it again (2026-12-03).
+ *
+ * `read` is a read made for this question, not what the view holds: the full transcript records
+ * (never the lean kept copy) from `from`, the byte the read began at, to the end of the file as it
+ * was when read (`complete`); the hook's state; the queue and whether claude is busy, derived from
+ * the same read. `others` are the keys of the other copies still waiting, whose records are not
+ * this one's.
+ *
+ * - `recorded`: some channel has it - a user line, an `enqueue`, the attachment of a message
+ *   absorbed mid-turn, the hook, the live queue - or, as in reconcilePending's second pass, a
+ *   prompt nobody else is waiting on was recorded after it was sent.
+ * - `queued`: nothing records it, but claude is busy or has a queue, where a message can wait
+ *   without a record (agy writes none).
+ * - `unrecorded`: nothing records it, and the read covers everything from before the send to now:
+ *   from the byte the view held when it was sent (`copy.sentOffset` in `copy.sentFile`), from the
+ *   start of the file, or from a record older than the send by SENT_SLACK_MS.
+ * - `unknown`: the read does not cover that, so nothing may be said yet.
+ *
+ * @param {{ text: string, sentAt: number, sentOffset?: number|null, sentFile?: string }} copy
+ * @param {{ entries: any[], hook?: any, queue?: string[], busy?: boolean, queuedCount?: number, file?: string, from: number|null, complete: boolean, now?: number }} read
+ * @param {string[]} [others]
+ * @returns {'recorded'|'queued'|'unrecorded'|'unknown'}
+ */
+export function sentVerdict(copy, read, others = []) {
+  const key = promptKey(copy?.text || '');
+
+  if (!key) {
+    return 'recorded';
+  }
+  const now = read.now || Date.now();
+  const entries = read.entries || [];
+  const sameFile = !!copy.sentFile && copy.sentFile === read.file && Number.isFinite(copy.sentOffset);
+  // From the byte held at the send, everything read is after it; otherwise only what is dated after it.
+  const fromSend = sameFile && read.from !== null && read.from >= copy.sentOffset;
+  const since = fromSend ? -Infinity : copy.sentAt - SENT_SLACK_MS;
+  const records = [
+    ...promptRecords(entries, null, [], now).filter((r) => r.at >= since).map((r) => ({ ...r, fromQueue: false })),
+    ...promptRecords([], read.hook, [], now).filter((r) => r.at >= copy.sentAt - SENT_SLACK_MS).map((r) => ({ ...r, fromQueue: false })),
+    ...promptRecords([], null, read.queue || [], now).map((r) => ({ ...r, fromQueue: true })),
+  ];
+  const otherKeys = others.map(promptKey).filter(Boolean);
+
+  if (records.some((r) => matchesPromptKey(r.key, key))) {
+    return 'recorded';
+  }
+  if (records.some((r) => !r.fromQueue && !otherKeys.some((k) => matchesPromptKey(r.key, k)))) {
+    return 'recorded';
+  }
+  if (read.busy || (read.queuedCount || 0) > 0) {
+    return 'queued';
+  }
+  const oldest = entries.reduce((min, e) => {
+    const at = Date.parse(e?.timestamp || e?.created_at || '') || 0;
+
+    return at && at < min ? at : min;
+  }, Infinity);
+  const covers = read.complete && read.from !== null && (
+    (sameFile && read.from <= copy.sentOffset) || read.from === 0 || oldest <= copy.sentAt - SENT_SLACK_MS
+  );
+
+  return covers ? 'unrecorded' : 'unknown';
+}
+
+/**
+ * The copies a browser kept, as a view starts with them: none of them `failed`.
+ *
+ * "No record" is said only by this view's own check of the transcript (sentVerdict), and a copy
+ * kept from before - another view, a reload, a version before the check - may carry a `failed`
+ * that no complete read ever made. So it starts again as not confirmed, and is checked.
+ */
+export function storedPending(list) {
+  return (Array.isArray(list) ? list : []).filter((p) => p && typeof p.text === 'string')
+    .map((p) => (p.failed ? { ...p, failed: false, unconfirmed: true } : p));
+}
+
+/** How long to wait before checking an unconfirmed copy again after a check that could not answer. */
+export function sentCheckWait(attempts) {
+  return Math.min(30_000, 5_000 * 2 ** Math.max(0, (Number(attempts) || 1) - 1));
+}
+
+/**
+ * What "send again" does once the conversation has been asked about the copy (sentVerdict): send it
+ * only when nothing records it. Otherwise the copy's new state and the sentence that says why it was
+ * not sent, so a message claude already has is never typed in twice.
+ *
+ * @param {'recorded'|'queued'|'unrecorded'|'unknown'} verdict
+ * @param {string} agent
+ */
+export function resendPlan(verdict, agent = 'the agent') {
+  switch (verdict) {
+  case 'unrecorded':
+    return { send: true, copy: null, note: '' };
+  case 'recorded':
+    return { send: false, copy: 'retire', note: `${ agent } already has that message, so it was not sent again.` };
+  case 'queued':
+    return { send: false, copy: 'queued', note: `That message is waiting in ${ agent }'s queue, so it was not sent again.` };
+  default:
+    return { send: false, copy: 'unconfirmed', note: `Couldn't check whether ${ agent } has that message, so it was not sent again. Try again in a moment.` };
+  }
+}
+
+/**
  * How long ago, in the one unit worth reading at a glance.
  *
  * `5m ago`, `3h ago`, `48d ago`, `2mo ago`: a message from four minutes back and one from
@@ -1433,29 +1604,7 @@ export function sentSeen(text, sentAt, entries, hook, queue) {
  * @returns {string}
  */
 export function ago(iso) {
-  const at = Date.parse(iso || '');
-
-  if (!at) {
-    return '';
-  }
-  const seconds = Math.max(0, Math.round((Date.now() - at) / 1000));
-
-  // Decided in seconds, not in rounded minutes: half a minute rounds UP to one, so a message
-  // thirty seconds old read "1m ago" while the words for it were sitting right there.
-  if (seconds < 45) {
-    return 'just now';
-  }
-  const minutes = Math.round(seconds / 60);
-
-  if (minutes < 60) {
-    return `${ minutes }m ago`;
-  }
-  if (minutes < 60 * 24) {
-    return `${ Math.round(minutes / 60) }h ago`;
-  }
-  const days = Math.round(minutes / (60 * 24));
-
-  return days < 60 ? `${ days }d ago` : `${ Math.round(days / 30) }mo ago`;
+  return agoCompact(iso);
 }
 
 /** The same moment in full, for the title attribute beside it. */

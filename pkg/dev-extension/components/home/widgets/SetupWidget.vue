@@ -13,7 +13,7 @@ import {
 } from '../../../ui';
 import { NarrowMixin } from '../../../design/narrow';
 import { home, serviceState, noteGithubConnected } from '../../../home/home-data';
-import { connect } from '../../../home/setup-gate';
+import { requireSetup } from '../../../setup-status';
 import { DEV_PRODUCT, BLANK_CLUSTER, TOOLS_ROUTE, STRATA_ROUTE } from '../../../config/constants';
 import { ask as askConnect, onConnectionSaved } from '../../../connect';
 import { firstStepsShown, startFirstStepsIfNew } from '../../../home/first-steps';
@@ -122,7 +122,7 @@ export default {
         } else if (one.start) {
           await one.start();
         } else {
-          await connect('github', one.why);
+          await requireSetup(['github'], one.why);
         }
       } finally {
         this.busy = '';
@@ -139,6 +139,7 @@ export default {
     <Stack
       v-if="!status || !status.checked"
       gap="2"
+      aria-busy="true"
     >
       <UiSkeleton width="40%" />
       <UiSkeleton

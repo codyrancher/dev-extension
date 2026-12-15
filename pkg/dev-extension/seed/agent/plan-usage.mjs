@@ -1,9 +1,10 @@
 /**
  * How much of the plan's allowance is gone this week, for the sidebar's usage bar.
  *
- * Run in the agent pod by dev-api (`/system/usage`), because the login it needs is here and nowhere
- * else: the shared Claude login the panes use, in the pane home's `.claude/.credentials.json`. The
- * token is read, used for the one request the CLI's own `/usage` makes, and never printed - what
+ * Run in an agent pod by dev-api, because the login it needs is there and nowhere else: the Claude
+ * login that pod's panes use, in the pane home's `.claude/.credentials.json`. Since multi-user phase
+ * 3 each person's pod has its own (plan 2.6), so a reading is the person's whose pod dev-api ran it in.
+ * The token is read, used for the one request the CLI's own `/usage` makes, and never printed - what
  * comes out is the numbers alone, one JSON line on stdout.
  *
  * It does not renew an expired login. That is the CLI's job and the credentials sync's (see
@@ -158,8 +159,8 @@ async function agy(home) {
 }
 
 /**
- * Whose Claude account the shared login is, as the CLI recorded it at sign-in (`oauthAccount` in
- * ~/.claude.json), so the setup page can say whose login everybody's conversations run on; '' unknown.
+ * Whose Claude account this pod's login is, as the CLI recorded it at sign-in (`oauthAccount` in
+ * ~/.claude.json), so the setup page can say whose login the pod's conversations run on; '' unknown.
  */
 function claudeAccount(home) {
   try {

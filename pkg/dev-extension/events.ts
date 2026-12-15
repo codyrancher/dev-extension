@@ -34,18 +34,26 @@
  * dev-api's service proxy only for an open that learned the aggregator is absent: a socket cannot say
  * why its handshake was refused, so one through the aggregator that closes without opening is followed
  * by one GET of its path (ui-aggregator-stream.mjs), and only a 404 or a 503 nobody marked sends that
- * open the other way. The event stream, the transport for a chain that carries no socket at all, stays
- * on the service proxy: it is reached only when no socket opened on either road.
+ * open the other way. The event stream, the transport for a chain that carries no socket at all, is
+ * reached only when no socket opened on either road. Since P1.3 it opens through the aggregator's
+ * devapis/events/proxy/stream once this page's reads have found the aggregator there (devApiLoadUrl), so
+ * dev-api knows who subscribes; an EventSource cannot say why it failed, so one through the aggregator
+ * that fails before it opens sends the next open by the service proxy.
  */
 import { countPageCall, notePageStream } from './page-calls';
 import { shapeOf } from './call-counter.mjs';
 import {
-  DEV_API, devFetch, readRegistrarDoc, readWorkspaceStatusDoc,
+  DEV_API, devApiLoadUrl, readRegistrarDoc, readWorkspaceStatusDoc,
 } from './api';
+import { devApi } from './http';
 import { backoffMs, wasStable, subscription } from './events-retry.mjs';
-import { uiAggStreamUrl, uiAggStreamProbe } from './ui-aggregator-stream.mjs';
+import {
+  uiAggStreamUrl, uiAggStreamProbe, uiAggStreamGroupKnown, uiAggStreamGroupReady,
+} from './ui-aggregator-stream.mjs';
 import { newsOf } from './dev-api/news.mjs';
 import { note } from './dev-log.mjs';
+import { hubMayWatch, onAdminHold } from './admin-hold.mjs';
+import { setupHeld, onSetupReleased } from './setup-hold.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -86,7 +94,7 @@ const watches = new Map<string, Watch>();
 
 /** One of dev-api's paths, fetched - the same call the socket's frames are made of. */
 export function readPath(path: string): Promise<Json> {
-  return devFetch(`${ DEV_API }${ path }`);
+  return devApi(path);
 }
 
 let socket: WebSocket | null = null;
@@ -109,6 +117,11 @@ let road: 'ui-aggregator-api' | 'dev-api' = 'ui-aggregator-api';
 let roadWhy = '';
 /** Asking why a socket through the aggregator did not open: nothing else is opened meanwhile. */
 let probing = false;
+/** Waiting to learn the aggregator's group before a socket on its road (connect), and the address the last socket was opened at. */
+let waitingGroup = false;
+let socketUrl = '';
+/** The next event stream opens by dev-api's service proxy: the one before it, through the aggregator, failed before it opened. */
+let streamAround = false;
 
 /** Whether the page is in front of someone. A hidden tab polls nothing; the socket stays. */
 function visible(): boolean {
@@ -160,7 +173,7 @@ function deliver(watch: Watch, value: Json) {
 
 /** The fallback: ask for the path the way the page used to, on the cadence it used to. */
 function startPolling(watch: Watch) {
-  if (watch.timer) {
+  if (watch.timer || setupHeld()) {
     return;
   }
 
@@ -189,6 +202,33 @@ function pollAll() {
 }
 
 /**
+ * What the hub is asked for: every watched path on an administrator's page, and only the person's own until the page
+ * knows it is one, or until the wait for that answer lapses (admin-hold.mjs, N=45). A watch of anything else polls
+ * meanwhile, and devFetch holds its read.
+ */
+function hubPaths(): string[] {
+  return [...watches.keys()].filter(hubMayWatch);
+}
+
+// Once the shell has answered, or the wait for it lapsed, the subscription follows: the rest on an administrator's
+// page, or after a lapse; the person's own again after a no.
+onAdminHold(() => sendSubscription());
+
+// Once Cluster Setup finishes, start polling and connect fresh through ui-aggregator-api for any held watches.
+onSetupReleased(() => {
+  if (!watches.size) {
+    return;
+  }
+  road = 'ui-aggregator-api';
+  roadWhy = '';
+  streamAround = false;
+  if (!up) {
+    pollAll();
+    connect();
+  }
+});
+
+/**
  * Tell the server what this page wants, once per turn of the event loop.
  *
  * A page that mounts six components registers six watches in one tick; sending six frames that
@@ -206,7 +246,7 @@ function sendSubscription() {
       return;
     }
 
-    const next = subscription(watches.keys(), sent);
+    const next = subscription(hubPaths(), sent);
 
     if (!next.changed) {
       return;
@@ -295,7 +335,7 @@ function scheduleReconnect() {
 function dropped() {
   const everOpened = openedAt > 0;
   const tried = road;
-  const triedUrl = transport === 'ws' ? endpoint() : '';
+  const triedUrl = transport === 'ws' ? socketUrl : '';
 
   up = false;
   socket = null;
@@ -372,9 +412,10 @@ function notOpened(why: { absent: boolean, status: number, why: string }) {
 /** Where dev-api is listening for each transport, and for the socket, on which road (C5). */
 function endpoint(): string {
   if (transport === 'sse') {
-    const paths = [...watches.keys()].map((path) => `sub=${ encodeURIComponent(path) }`).join('&');
+    const paths = hubPaths().map((path) => `sub=${ encodeURIComponent(path) }`).join('&');
+    const url = `${ DEV_API }/events/stream${ paths ? `?${ paths }` : '' }`;
 
-    return `${ DEV_API }/events/stream${ paths ? `?${ paths }` : '' }`;
+    return streamAround ? url : devApiLoadUrl(url);
   }
 
   const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
@@ -429,16 +470,27 @@ function closed() {
  * means closing this and opening another, which `sendSubscription` does.
  */
 function connectStream() {
+  const url = endpoint();
+  const on = url.startsWith(DEV_API) ? 'dev-api' : 'ui-aggregator-api';
+  let open = false;
+
   try {
-    stream = new EventSource(endpoint());
+    stream = new EventSource(url);
   } catch {
     stream = null;
     scheduleReconnect();
 
     return;
   }
-  sent = subscription(watches.keys(), '').sent;
-  stream.onopen = opened;
+  sent = subscription(hubPaths(), '').sent;
+  stream.onopen = () => {
+    open = true;
+    streamAround = false;
+    notePageStream({
+      stream: 'hub', path: on, status: 200, why: '', at: new Date().toISOString(),
+    });
+    opened();
+  };
   stream.onmessage = (event: MessageEvent) => {
     heardAt = Date.now();
     if (typeof event.data === 'string') {
@@ -456,12 +508,13 @@ function connectStream() {
     } catch {
       // Already closed.
     }
+    streamAround = !open && on === 'ui-aggregator-api';
     closed();
   };
 }
 
 function connect() {
-  if (socket || stream || probing || !watches.size || typeof window === 'undefined') {
+  if (socket || stream || probing || waitingGroup || !watches.size || setupHeld() || typeof window === 'undefined') {
     return;
   }
   if (transport === 'ws' && typeof WebSocket === 'undefined') {
@@ -474,9 +527,30 @@ function connect() {
 
     return connectStream();
   }
+  /*
+   * The aggregator's address names the group the cluster serves it as, which the page learns from the cluster
+   * (install-names.ts). A socket opened before that went to the first group, refused unseen by a cluster that
+   * serves the neutral one; the GET after it, by then at the right group, was answered 426, and the page took
+   * the event stream: a 426 on every load (phase3-checks.md, U1's dry run). So the socket waits for the group
+   * as a read does, a few seconds at most, and takes dev-api's road for this open, as a read does, without it.
+   */
+  if (road === 'ui-aggregator-api' && !uiAggStreamGroupKnown()) {
+    waitingGroup = true;
+    uiAggStreamGroupReady().then((known: boolean) => {
+      waitingGroup = false;
+      if (!known) {
+        road = 'dev-api';
+        roadWhy = 'the page does not know yet which group ui-aggregator-api is served as';
+      }
+      connect();
+    });
 
+    return;
+  }
+
+  socketUrl = endpoint();
   try {
-    socket = new WebSocket(endpoint());
+    socket = new WebSocket(socketUrl);
   } catch {
     socket = null;
     transport = 'sse';
@@ -545,7 +619,7 @@ if (typeof document !== 'undefined') {
         }
       }
     }
-    if (visible() && !up) {
+    if (visible() && !up && !setupHeld()) {
       // Back in front of someone with no socket: fetch now rather than at the end of an
       // interval that has been running against a hidden tab.
       for (const watch of watches.values()) {
@@ -594,7 +668,9 @@ export function watch(path: string, onValue: Listener, opts: { every?: number; r
     });
   }
 
-  if (up) {
+  if (setupHeld()) {
+    // Registered and waiting: onSetupReleased starts polling and connects once Cluster Setup finishes.
+  } else if (up) {
     sendSubscription();
   } else {
     startPolling(entry);
@@ -641,7 +717,7 @@ export function socketUp(): boolean {
 export function nudge(path: string, opts: { force?: boolean } = {}): void {
   const held = watches.get(path);
 
-  if (!held) {
+  if (!held || setupHeld()) {
     return;
   }
   /*

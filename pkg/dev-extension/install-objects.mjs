@@ -7,11 +7,12 @@
 // the pods and ReplicaSets of each Deployment, and the APIService Kubernetes registers for a CRD's group.
 //
 // Plain JavaScript; imports only other plain modules.
-import { uiAggregatorObjects, UI_AGG_AUTH_READER } from './ui-aggregator-install.mjs';
+import { uiAggregatorObjects, workbenchAccessObjects, UI_AGG_AUTH_READER } from './ui-aggregator-install.mjs';
 import { extApiObjects, EXT_API_NAME } from './ext-api-install.mjs';
 import { UI_AGG_NAME, UI_AGG_TLS_SECRET } from './ui-aggregator-api/names.mjs';
 import { nodeFolders, NODE_WORKSPACES } from './node-folders.mjs';
 import { INSTALL_IMAGE_SIZES } from './install-messages.mjs';
+import { SHARED_BROWSER_USE } from './browser-session.mjs';
 
 export const INSTALL_NS = 'dev-system';
 export const INSTALL_AGENT_NS = 'dev-agents';
@@ -24,12 +25,13 @@ export const INSTALL_APPS = [
 /** The hostPath folders on the node (agent.ts, api.ts's github-browser, lte.ts's workspaces), under the names this cluster uses. */
 export const installFolders = () => nodeFolders();
 
+const CLUSTER_SCOPED_KINDS = new Set(['APIService', 'RoleTemplate', 'ValidatingAdmissionPolicy', 'ValidatingAdmissionPolicyBinding']);
 const obj = (kind, name, namespace = '') => ({ kind, name, namespace });
 const fromBuilder = (objects, ns) => Object.entries(objects)
   .filter(([key, v]) => key !== 'labels' && v)
   .map(([, v]) => (typeof v === 'function' ? v('') : v))
   .filter((b) => b?.kind && b?.metadata?.name)
-  .map((b) => obj(b.kind, b.metadata.name, b.kind.startsWith('Cluster') || b.kind === 'APIService' ? '' : (b.metadata.namespace || ns)));
+  .map((b) => obj(b.kind, b.metadata.name, b.kind.startsWith('Cluster') || CLUSTER_SCOPED_KINDS.has(b.kind) ? '' : (b.metadata.namespace || ns)));
 
 /** The six items of the consent card, in its order, with their objects. */
 export function installCreates() {
@@ -39,11 +41,12 @@ export function installCreates() {
   return [
     {
       id:      'agent',
-      title:   'An agent pod with full control of this cluster',
-      text:    'Where coding agents run. It is privileged and bound to cluster-admin, so anyone who can open a shell in it can do anything on this cluster.',
+      title:   'An agent pod for each person, while they use it',
+      text:    'Where each person\'s coding agents run, with that person\'s own access. Each person also gets a Rancher project named Workbench: <their name>. An administrator\'s agent pod also has full control of this cluster, so anyone who can open a shell in it can do anything here.',
       objects: [
         obj('Namespace', INSTALL_AGENT_NS), obj('Deployment', 'agent', INSTALL_AGENT_NS), obj('ServiceAccount', 'agent', INSTALL_AGENT_NS), obj('ConfigMap', 'agent', INSTALL_AGENT_NS),
         obj('Service', 'agents-api', INSTALL_AGENT_NS), obj('ClusterRoleBinding', 'dev-agents-cluster-admin'),
+        obj('Namespace', 'dev-u-<each person>'), obj('Deployment', 'agent', 'dev-u-<each person>'),
       ],
     },
     {
@@ -79,7 +82,7 @@ export function installCreates() {
     {
       id:      'browser',
       title:   'A shared browser',
-      text:    `Attaches screenshots and recordings to GitHub comments. A ${ INSTALL_IMAGE_SIZES['lscr.io/linuxserver/chromium'] } download.`,
+      text:    `Agents drive it to ${ SHARED_BROWSER_USE }. A ${ INSTALL_IMAGE_SIZES['lscr.io/linuxserver/chromium'] } download.`,
       objects: [obj('Deployment', 'github-browser', INSTALL_NS), obj('Service', 'github-browser', INSTALL_NS), obj('ConfigMap', 'github-browser-services', INSTALL_NS)],
     },
     {
@@ -118,6 +121,11 @@ export function installCreatesText(items = installCreates()) {
 export const INSTALL_ROW_COVERS = {
   cluster: [], rbac: [], extApi: ['services'], devApi: ['services'], uiAgg: ['api'], apps: ['types'], agent: ['agent', 'folders'], browser: ['browser'],
 };
+
+/** The Phase 5 (P5.1) multi-user access objects (ClusterRole, RoleTemplates, S28/S29 admission policies). */
+export function installAccessObjects(ns = INSTALL_NS) {
+  return fromBuilder(workbenchAccessObjects({ namespace: ns }), ns);
+}
 
 /** The auth-reader binding's name, re-exported for the readiness reads. */
 export const INSTALL_AUTH_READER = UI_AGG_AUTH_READER;

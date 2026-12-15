@@ -23,6 +23,93 @@
 0.3.87603 2026-12-02 The Workbench has one filter with Repository and Milestone in it, and an Assistant that suggests what to work on and says what needs you; My Work keeps updating when GitHub is slow.
 0.3.87602 2026-12-01 Next up is now the Workbench: what blocks someone first, a column for where each item stands, saved views like GitHub project views, and issues linked only by Fixes or Related Issue.
 0.3.87601 2026-12-01 The same as 0.3.876, built from our own copy of Dev; nothing looks different.
+0.3.985 2026-12-15 Fixed mobile chat scrolling the page behind the keyboard by locking AppShell scroll and overscroll chaining, and ensured mobile nav clicks always close the drawer.
+0.3.984 2026-12-15 Unified mobile conversation modals so workspace and global conversations share the same below-header geometry and dismiss cleanly when opening the nav drawer.
+0.3.983 2026-12-15 Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs.
+0.3.982 2026-12-15 Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs.
+0.3.981 2026-12-15 Fixed Claude Code sign-in popping up for Antigravity users before preferences finish loading.
+0.3.980 2026-12-15 Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates.
+0.3.979 2026-12-15 Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates.
+0.3.978 2026-12-15 Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs.
+0.3.977 2026-12-15 Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs.
+0.3.976 2026-12-15 Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs.
+0.3.975 2026-12-15 Fixed multiuser workspace provisioning so image-baked gh/jq skip unwritable /workspaces/.shared/tools and recreated workspaces automatically rebind Released PVs.
+0.3.974 2026-12-15 Fixed hooks repository push reading full hook records from hooksStore.list().
+0.3.973 2026-12-15 Fixed caller context resolution when pushing or pulling hooks to a private GitHub repository.
+0.3.972 2026-12-15 Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks.
+0.3.971 2026-12-15 Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks.
+0.3.970 2026-12-15 Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks.
+0.3.969 2026-12-15 Fixed personal user tool namespace creation by qualifying bare Rancher project IDs with the local cluster prefix.
+0.3.968 2026-12-15 Fixed personal user tool namespace creation by qualifying bare Rancher project IDs with the local cluster prefix.
+0.3.965 2026-12-15 Added standing personal tool hooks, custom hook events and session sign-in prompts, custom My Work widget hooks, and fixed agent workspace creation and mobile nav polish.
+0.3.964 2026-12-15 Added standing personal tool hooks, custom hook events and session sign-in prompts, custom My Work widget hooks, and fixed agent workspace creation and mobile nav polish.
+0.3.963 2026-12-14 Added standing personal tool hooks, custom hook events and session sign-in prompts, custom My Work widget hooks, and fixed agent workspace creation and mobile nav polish.
+0.3.962 2026-12-14 Fixed fresh Rancher installs and clean removal, added user-turn chat hooks and per-kind Hooks sections, and refined the mobile Hooks toggle and keyboard sizing.
+0.3.961 2026-12-14 Fixed fresh Rancher installs and clean removal, added user-turn chat hooks and per-kind Hooks sections, and refined the mobile Hooks toggle and keyboard sizing.
+0.3.960 2026-12-14 Fixed fresh Rancher installs and clean removal, added user-turn chat hooks and per-kind Hooks sections, and refined the mobile Hooks toggle and keyboard sizing.
+0.3.959 2026-12-14 Unified mobile navigation, Tools tabs for Workspace tools and Hooks, instant mobile chat toggle, and mobile Hooks status in the nav drawer.
+0.3.958 2026-12-14 Moved the mobile Hooks status pill out of the top bar into the navigation drawer so it never overlaps the Workbench wordmark.
+0.3.957 2026-12-14 Unified mobile navigation, Tools tabs for Workspace tools and Hooks, instant mobile chat resume, and cleaned up mobile Automation cards.
+0.3.956 2026-12-14 Fixed the mobile chat list button so it returns to the conversations list instead of closing back to the page.
+0.3.955 2026-12-14 Moved personal Hooks into Tools as Workspace tools and Hooks tabs, removing the duplicate Hooks card from Settings.
+0.3.954 2026-12-14 Anchored mobile nav mode options at the bottom of the navigation drawer right above the usage meters.
+0.3.953 2026-12-14 Moved mobile mode toggles and Rancher link directly into the navigation drawer so mobile has a single unified menu.
+0.3.952 2026-12-14 Mobile conversations open directly into your last chat without flashing the list, use a list icon to switch back to the list, and no longer duplicate Conversations in navigation.
+0.3.951 2026-12-14 Mobile conversations now open below the title bar so the Conversations button stays in place to toggle open and closed, with a back button in chat to return to the list.
+0.3.950 2026-12-14 Restored the Conversations button next to Notifications on mobile with one-tap resume of your last chat, one-tap close, and an in-chat switcher.
+0.3.949 2026-12-14 Unified mobile modal headers and spacing with the navigation bar and redesigned Automation cards on mobile.
+0.3.948 2026-12-13 Aligned mobile close buttons, dropdown and section padding, and navigation icons, moved the Live ready indicator inline, and added a lightning-bolt icon for Automations.
+0.3.942 2026-12-13 Placed Notes after Conversations in navigation and added a Changes ready indicator under Live in the Workbench menu.
+0.3.941 2026-12-13 Simplified the Workbench menu footer to show the Rancher logo beside Rancher without the username or chevron.
+0.3.940 2026-12-13 Hooks can now carry agent prompts and skills across all hook kinds, the Hooks page opens agent prompts directly, and the Workbench menu uses a compact Live toggle.
+0.3.939 2026-12-13 Hooks can now carry agent prompts and skills across all hook kinds, the Hooks page opens agent prompts directly, and the Workbench menu uses a compact Live toggle.
+0.3.938 2026-12-13 Reordered navigation to put My Work, Workspaces, Conversations, and Automations first, and reorganized Workbench's UI code under the hood.
+0.3.937 2026-12-13 Refreshes cluster credentials automatically and tidies Workbench's backend under the hood; nothing looks different.
+0.3.936 2026-12-13 Unified frontend API calls, shared relative-time and clock utilities, agent prompt helpers, and error retry copy across Workbench.
+0.3.935 2026-12-13 Added conversation chat-block hooks: agents can emit custom workbench:<sigil> blocks with automatic context injection, modal annotation, and attachment replies.
+0.3.934 2026-12-13 Added conversation chat-block hooks: agents can emit custom workbench:<sigil> blocks with automatic context injection, modal annotation, and attachment replies.
+0.3.933 2026-12-13 Removed legacy route aliases, unused exports, and 120 historical size-accounting files, and hardened timing-sensitive tests.
+0.3.932 2026-12-13 Removed retired multi-user migration scaffolding, unused pages and components, dead Settings and sidebar code, and legacy scripts to trim bundle size.
+0.3.931 2026-12-13 Removed retired multi-user migration scaffolding, unused pages and components, dead Settings and sidebar code, and legacy scripts to trim bundle size.
+0.3.930 2026-12-13 Agent CLI settings are now strictly per-person for both administrators and standard users, removing the duplicate global defaults section in Settings.
+0.3.929 2026-12-13 Agent CLI settings are now strictly per-person for both administrators and standard users, removing the duplicate global defaults section in Settings.
+0.3.928 2026-12-13 Live Hooks now supports user-defined tools: define a container tool in Hooks, start it for a workspace from Tools or your agent, and manage access, allowed images, limits, and stops in Settings.
+0.3.927 2026-12-13 Live Hooks is now open to all Workbench users, with a cluster switch in Settings → Hooks, per-person admin disable controls with reasons in Settings → People, and editor/modal visual polish.
+0.3.926 2026-12-13 Administrators can now create, edit, preview, and restore hooks in the browser on the Hooks page, edit the bar and menu as a list, and see broken-hook notices in Inbox.
+0.3.925 2026-12-13 Administrators can now customize their own Workbench bar, menu, and pages with hooks from the Workbench menu, with changes appearing live. Live dev is now Live extension.
+0.3.924 2026-12-13 Fixes under the hood; nothing looks different.
+0.3.923 2026-12-13 Share your workspaces under Members on the Workspaces page. Collaborators work in them as themselves with their own conversations; viewers read only.
+0.3.922 2026-12-13 Fixes under the hood; nothing looks different.
+0.3.921 2026-12-12 Administrators can now give other people access to Workbench under Settings → People. Each person gets their own Rancher project and workspaces. Finish the update in Settings → About.
+0.3.920 2026-12-12 Fixes under the hood; nothing looks different.
+0.3.919 2026-12-12 Everyone now gets their own GitHub browser, Ranchers and tool limits, and Settings separates your own from this Rancher's. Finish the update in Settings → About.
+0.3.916 2026-12-12 Removes the old shared-agent fallbacks now that each person's sign-in and credential live in their own space, and guards agent credentials against direct edits.
+0.3.914 2026-12-11 Each person gets their own agent and sign-in after one step in Settings → About; Conversation now shows stage actions at the bottom, and mobile sign-in and timer glitches are fixed.
+0.3.913 2026-12-11 Removes the old shared-storage fallbacks now that each person's work is in their own space; going back to an earlier version is no longer offered.
+0.3.911 2026-12-11 A workspace that is already running no longer waits for its new image before a review or fix starts in it; it moves to the new image later, once that image is on its node.
+0.3.910 2026-12-11 Releases publish again: the release Job carries its own short proof for git, and a new workspace on a private repository gets its first checkout.
+0.3.909 2026-12-11 Finishing the update no longer warns that counts differ when it carries on after stopping partway, and still warns when a copy is really missing.
+0.3.908 2026-12-11 After one step in Settings → About, each person here sees only their own work. If you go back to an earlier version, enter again any token you changed after that step.
+0.3.907 2026-12-11 A pull request's Conversation has Needs you, Yours and All views; each thread says whose it is, and Yours shows only your threads with something new since your review.
+0.3.903 2026-12-10 Fixes keeping a person's Rancher token in their own namespace, which Workbench's API was not allowed to do.
+0.3.902 2026-12-10 A migration can be applied to some of its items first, so one can be checked before the rest.
+0.3.901 2026-12-10 Fixes a restart that, when refused, could delete every Workbench pod instead of its own; a refused restart now waits for the next page.
+0.3.900 2026-12-10 Fixes an update that could leave Workbench's services on old code when the page installing it was closed partway; the next page now finishes it.
+0.3.899 2026-12-10 Fixes the health check showing Workbench's own API as unknown on older installs.
+0.3.898 2026-12-10 Fixes starting a conversation from a workspace, which 0.3.896 broke. 0.3.897 carried the same fix but could not be installed.
+0.3.897 2026-12-10 Fixes starting a conversation from a workspace, which the last update broke.
+0.3.896 2026-12-10 A Storybook share no longer has a second, direct link that needed no login, and direct links already sent stop working.
+0.3.895 2026-12-10 A starting workspace shows each step as it goes, starts itself again once if a step stalls, and says why when it can't start. Workspaces are no longer stopped for being idle.
+0.3.894 2026-12-10 Approving, asking for changes, posting findings and sending replies each offer a box again for a comment at the top of the review.
+0.3.893 2026-12-09 Claude's questions can be read and answered on a phone again, New conversation starts the CLI you pick, recordings in pull requests play inline, and the Firefox tool starts.
+0.3.892 2026-12-09 Workspaces no longer lose parts of their git history when the shared copy of the repository is tidied up.
+0.3.891 2026-12-07 Every workspace's stage menu offers Delete the workspace, a phone's menu shows the 5 hr meters at its foot, and a slow link no longer shows the setup page on reload.
+0.3.890 2026-12-07 An update rolls the agent pod after the services, a rollback reruns its page's installers, and a failed rollback clears itself once its checks pass.
+0.3.889 2026-12-07 A phone opens on Workbench after logging in, pages hold their shape while loading, and a new install's first fix waits for Claude Code to download instead of failing.
+0.3.888 2026-12-06 Findings links open the pull request's Conversation tab, its description shows in full and renders like GitHub, and pages load without jumping.
+0.3.887 2026-12-05 My Work becomes a board with an Assistant and tours, conversations open in one dialog on a phone, and the Workspaces and Tools pages are simpler.
+0.3.886 2026-12-05 A pull request's conversation shows every thread in full with what needs you boxed, replies can go out as comments, and videos in comments play.
+0.3.885 2026-12-04 Messages, quotes and code in a conversation can be copied in one tap, and the chat no longer says a delivered message has no record.
 0.3.884 2026-12-03 A conversation opens at once from what this browser last read, and a brief network drop no longer shows an error in the chat.
 0.3.883 2026-12-03 Notifications can be dismissed again, an outage no longer reads as a refused token, and on a slow connection setup finishes by itself and says what it is downloading.
 0.3.882 2026-12-03 Workbench signs you out when your Rancher session ends, the chat asks for a credential only when one is really missing, and a review that finishes with nothing to post no longer stays on Agent review.

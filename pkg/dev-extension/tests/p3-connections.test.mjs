@@ -45,14 +45,14 @@ test('every ask says its title, what it is, what it is for, field label and succ
   const settings = { jiraBase: 'https://jira.example.com', confluenceBase: 'https://wiki.example.com' };
   const want = {
     github: ['Connect GitHub', 'A personal access token for your GitHub account.', 'My Work lists your pull requests and issues with it, and your agents push fixes and post reviews as you.', ['Paste the token (starts with ghp_)'], 'Signed in as @octocat.'],
-    agent:  ['Sign in to Claude Code', 'The Claude account your coding agents run on.', 'Every conversation, fix and review on this Rancher runs on it, including other people\'s.', ['Paste the code'], 'Signed in to Claude Code as mona.'],
+    agent:  ['Sign in to Claude Code', 'The Claude account your coding agents run on.', 'Your conversations, fixes and reviews run on it.', ['Paste the code'], 'Signed in to Claude Code as mona.'],
     jira:   ['Connect Jira', 'A personal access token for Jira on jira.example.com.', 'During interrupt duty your agents read and update the bugs in your team\'s Jira queue with it, to triage, reproduce and fix them. My Work\'s Jira list uses it too.', ['Paste the token'], 'Connected as mona.'],
     confluence: ['Connect Confluence', 'A personal access token for Confluence on wiki.example.com.', 'Your agents read the interrupt duty notes and the lab page for reaching Harvester and the shared lab instances with it. It also lets them search Confluence for you.', ['Paste the token'], 'Connected as mona.'],
     figma:  ['Connect Figma', 'A personal access token for your Figma account.', 'Your agents view the designs UX provides in the Figma frames linked from issues and pull requests, build to them, and check a change against them in review.', ['Paste the token (starts with figd_)'], 'Connected as mona.'],
-    browser: ['Sign in to the GitHub browser session', 'A github.com sign-in for the shared browser.', 'It gives your agents a browser signed in to GitHub, for what only works in a browser, such as uploading recordings to reviews and pull requests on their own.', ['Username', 'Password', 'Two-factor code'], 'Signed in to github.com as @mona.'],
+    browser: ['Sign in to the GitHub browser session', 'A github.com sign-in for your agents\' browser.', 'Your agents drive it to record repros and upload evidence to GitHub as you, and uploading needs this sign-in.', ['Username', 'Password', 'Two-factor code'], 'Signed in to github.com as @mona.'],
     registry: ['Sign in to the SUSE registry', 'Your login for the SUSE registry.', 'It is used to provision Rancher Prime instances and to get access to Prime apps.', ['Username', 'Password'], 'Signed in to registry.rancher.com as mona.'],
     aws:    ['Connect AWS', 'An access key for your AWS account.', 'It is used to provision clusters and Rancher instances to develop and verify against.', ['Access key ID', 'Secret access key', 'Network'], ''],
-    vpn:    ['Connect a VPN', 'The profile and login for your VPN.', 'It gives your workspaces and the shared browser access to the shared Harvester instances in the lab, to develop or review against.', ['Profile file', 'Username', 'Password'], 'Connected to vpn.example.com as mona.'],
+    vpn:    ['Connect a VPN', 'The profile and login for your VPN.', 'Your agents reach the shared Harvester instances in the lab through it, to develop or review against.', ['Profile file', 'Username', 'Password'], 'Connected to vpn.example.com as mona.'],
   };
 
   for (const [id, [title, what, why, labels, success]] of Object.entries(want)) {
@@ -74,7 +74,7 @@ test('every ask says its title, what it is, what it is for, field label and succ
   assert.equal(CONNECTIONS.github.what, 'A personal access token for your GitHub account.');
   assert.equal(CONNECTIONS.github.why, 'My Work lists your pull requests and issues with it, and your agents push fixes and post reviews as you.');
   assert.deepEqual(CONNECTION_VPN_CODE, {
-    title: 'Enter your VPN code', what: 'The one-time code for your VPN, which ends its session every day.', why: 'It reconnects your workspaces and the shared browser to the shared Harvester instances in the lab, to develop or review against.',
+    title: 'Enter your VPN code', what: 'The one-time code for your VPN, which ends its session every day.', why: 'It reconnects agents to the shared Harvester instances in the lab, to develop or review against.',
   });
   for (const [id, def] of Object.entries(CONNECTIONS)) {
     assert.ok(def.what && /\.$/.test(def.what), `${ id }: one plain line on what it is`);
@@ -227,7 +227,7 @@ test('Connections\' rows: status in words, the second line in its order, one spl
 });
 
 test('the groups: in use first in section 3\'s order, the rest folded, GitHub alone outside the fold when nothing is connected', () => {
-  const empty = connectionGroups({}, { now: NOW });
+  const empty = connectionGroups({}, { now: NOW, admin: true });
 
   // Claude Code is never folded either: no agent starts without it (2026-12-01b, N8).
   assert.deepEqual(empty.yours.map((r) => r.id), ['github', 'agent']);
@@ -255,7 +255,7 @@ test('Remove says what stops and where to revoke, and that Dev cannot (criterion
   assert.deepEqual(connectionRemoveText('github'), {
     title: 'Remove your GitHub token?', stops: 'My Work lists, pushes from your workspaces and Notes backup will stop.', revoke: { url: 'https://github.com/settings/tokens', label: 'github.com/settings/tokens' }, face: 'Remove', done: 'Removed. Revoke it at GitHub to finish.',
   });
-  assert.equal(connectionRemoveText('browser').title, 'Sign out of github.com for everyone on this Rancher?');
+  assert.equal(connectionRemoveText('browser').title, 'Sign out of github.com in your agents\' browser?');
   assert.equal(connectionRemoveText('made-token', { token: { name: 'Workspace lte-issue-12345' } }).stops, 'The workspace lte-issue-12345 loses its access to this Rancher until you open it again.');
   assert.equal(connectionRemoveText('jira', { settings: { jiraBase: 'https://jira.example.com' } }).revoke.url, 'https://jira.example.com/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens');
 });
@@ -364,7 +364,8 @@ test('a placed caller is answered from their own store or not at all, never from
 
   assert.equal(secretFromList(items, 'GH_TOKEN', 'local---user-aaaaa'), 'token-of-a');
   assert.equal(secretFromList(items, 'GH_TOKEN', 'local---user-bbbbb'), '', 'B has no GitHub token and is not given A\'s');
-  assert.equal(secretFromList([items[0]], 'GH_TOKEN', ''), 'token-of-a', 'a call nobody can place still has the one store (the owner\'s cluster, unchanged)');
+  // Multi-user R2 (P2.15, I5): a call nobody can place is not given the only store either.
+  assert.equal(secretFromList([items[0]], 'GH_TOKEN', ''), '', 'a call nobody can place has no store, not even the only one');
   for (const principal of ['local://user-aaaaa', 'github_user://12345678', `activedirectory_user://CN=${ 'x'.repeat(60) },OU=People`, '', 'UPPER_case://x']) {
     assert.equal(secretStoreOwnerName(principal), uiAggOwnerName(principal), principal);
   }
@@ -553,7 +554,8 @@ test('a workspace runs on its own person\'s Rancher token only: never one minted
   assert.equal(wsTokenOwnerMayHand('local---user-aaaaa', 'local---user-bbbbb'), false, 'B\'s page cannot hand A\'s workspace a token');
   assert.equal(wsTokenOwnerMayHand('local---user-aaaaa', ''), false, 'nor a caller who cannot be placed');
   assert.equal(wsTokenOwnerMayHand('local---user-aaaaa', 'local---user-aaaaa'), true);
-  assert.equal(wsTokenOwnerMayHand('', 'local---user-bbbbb'), true, 'an unowned workspace as before');
+  // Multi-user phase 2 (P2.4): nobody's workspace is handed a token by anybody's page; the owners migration names its owner.
+  assert.equal(wsTokenOwnerMayHand('', 'local---user-bbbbb'), false, 'an unowned workspace from nobody');
   const server = read('dev-api/server.mjs');
 
   assert.match(server, /for \(const dir of wsTokenOwnerSources\(workspace, workspaceDirs\(\) \|\| \[\], owners\)\) \{/);
@@ -611,7 +613,8 @@ test('the agent\'s sign-in opens by itself at its first start, once per prompt, 
   assert.match(q, /if \(\(props\.dialog\.kind === 'login' \|\| props\.dialog\.kind === 'code'\) && !askedByItself\.has\(key\) && !askState\.open && !signinAsk\.open\) \{\n\s+askedByItself\.add\(key\);\n\s+signIn\(\);/);
   assert.match(q, /await askAgentSignin\(\{\n\s+url: +props\.dialog\.url \|\| '',/, 'in the one sign-in sheet, with this pane\'s page');
   assert.doesNotMatch(q, /isAdmin|installState|\.admin\b/, 'nothing here asks whether the person is an administrator');
-  assert.match(CONNECTIONS.agent.why, /including other people's\.$/, 'the shared sign-in is said to be shared');
+  // Since multi-user R1 only the agent's own person sees the row, and only their work runs on it (multiuser-p2-agent-own).
+  assert.equal(CONNECTIONS.agent.why, 'Your conversations, fixes and reviews run on it.');
 });
 
 test('a conversation GitHub refused asks one question and carries on once the token is replaced (#20)', () => {
@@ -654,7 +657,7 @@ test('the drawer says its token ended there, once, and the inbox does not (sign-
   const cred = read('credential.ts');
   const gone = cred.slice(cred.indexOf('export async function agentCredentialGone('), cred.indexOf('\n}\n', cred.indexOf('export async function agentCredentialGone(')));
 
-  assert.match(gone, /devFetch\(secretPath\(\)\)\.then\(\(\) => false, \(e: any\) => Number\(e\?\.status\) === 404\);\n\n\s+if \(absent\) \{\n\s+return true;/);
+  assert.match(gone, /devFetch\(path\)\.then\(\(\) => false, \(e: any\) => Number\(e\?\.status\) === 404\);\n\n\s+if \(absent\) \{\n\s+return true;/);
   assert.match(gone, /return !!held && \(held\.missing \|\| held\.expired\);/);
   const items = inboxItems({
     install: { phase: 'ready', checked: true }, credential: { expired: true, expiresAt: '2026-11-28T11:00:00Z' }, now: NOW,

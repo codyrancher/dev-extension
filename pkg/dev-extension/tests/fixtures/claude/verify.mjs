@@ -41,6 +41,19 @@ export const SCREENS = {
   'ask-single-captured-2.1.332.txt':      { type: null, ask: ['Red', 'Green', 'Blue'] },
   'ask-two-second-captured-2.1.332.txt':  { type: null, ask: ['Circle', 'Square'] },
   'ask-review-captured-2.1.332.txt':      { type: null, ask: 'review' },
+  // 2.1.339's redrawn question dialog (chat-dialog.mjs ASK_TITLE), captured from 2.1.340 at a phone's 52 columns and at 110.
+  'ask-single-multi-captured-2.1.340.txt':            { type: null, composer: false, ask: ['Fix and ship', 'Repair', 'Refetch'], ticked: [] },
+  'ask-single-multi-ticked-captured-2.1.340.txt':     { type: null, composer: false, ask: ['Fix and ship', 'Repair', 'Refetch'], ticked: ['Fix and ship', 'Refetch'] },
+  'ask-single-multi-submit-row-captured-2.1.340.txt': { type: null, composer: false, ask: ['Fix and ship', 'Repair', 'Refetch'], ticked: ['Fix and ship', 'Refetch'] },
+  'ask-multi-tab1-captured-2.1.340.txt':              { type: null, composer: false, ask: ['Branch', 'Commit', 'Push'], ticked: [] },
+  'ask-two-second-captured-2.1.340.txt':              { type: null, composer: false, ask: ['Short', 'Detailed'] },
+  'ask-single-captured-2.1.340.txt':                  { type: null, composer: false, ask: ['Small', 'Large'] },
+  // A phone-width pane (48x24): the question's first lines and the tab strip scrolled off; the hook record makes it whole.
+  'ask-narrow-scrolled-q1-captured-2.1.340.txt':      { type: null, composer: false, ask: ['Do both (Recommended)', 'Only the catalog credential', 'Neither for now'] },
+  'ask-narrow-q2-captured-2.1.340.txt':               { type: null, composer: false, ask: ['I\'ll provide them', 'Finish without them'] },
+  'ask-narrow-review-captured-2.1.340.txt':           { type: null, composer: false, ask: 'review', answers: [{ question: 'P1.11', answer: 'Do both (Recommended)' }, { question: 'Test accts', answer: 'Finish without them' }] },
+  'ask-review-captured-2.1.340.txt':                  { type: null, composer: false, ask: 'review', answers: [{ question: 'Git', answer: 'Commit' }, { question: 'Style', answer: 'Detailed' }] },
+  'ask-review-unanswered-captured-2.1.340.txt':       { type: null, composer: false, ask: 'review', answers: [{ question: 'Color', answer: '' }, { question: 'Shape', answer: '' }] },
   'ask-review-under-transcript.txt':      { type: null, ask: 'review', answers: [{ question: 'Pick a size', answer: 'Large' }, { question: 'Pick a shape', answer: 'Square' }] },
   'ask-single-fullscreen.txt':             { type: null, ask: ['Patch the parser (Recommended)', 'Rewrite the reader', 'Leave it'] },
   'auto-mode-footer-idle.txt':             { type: null },
@@ -54,7 +67,9 @@ export const SCREENS = {
   'idle-titled-rule-captured-2.1.332.txt': { type: null, composer: true },
   'plan-long-captured-2.1.332.txt':        { type: 'plan', blocking: true, reply: 'feedback', scrolledPlan: true },
   'plan-approval-captured-2.1.332.txt':    { type: 'plan', blocking: true, options: ['Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session', 'Yes, manually approve edits', 'Tell Claude what to change'], reply: 'feedback', plan: 'Dummy plan (chat UI test)\n\nThere is no real work.\n\n1. After approval, reply plan test done.' },
-  'idle-classic-captured.txt':             { type: null, notices: { update: true } },
+  'idle-classic-captured.txt':             { type: null, notices: { update: 'installed' } },
+  // idle-classic-captured with its update line as 2.1.337 draws a failed one.
+  'auto-update-failed.txt':                { type: null, notices: { update: 'failed' } },
   'login-method-captured.txt':             { type: 'login-method', blocking: true, press: 'keys', options: ['Claude account with subscription', 'Anthropic Console account', '3rd-party platform'] },
   'login-method-fullscreen-2.1.332.txt':   { type: 'login-method', blocking: true, press: 'keys', options: ['Claude account with subscription', 'Anthropic Console account', '3rd-party platform'] },
   'login-oauth-url-captured.txt':          { type: 'picker', blocking: true, login: true },
@@ -128,14 +143,16 @@ export const TRANSCRIPTS = {
  */
 export const CLI_STRINGS = [
   // The question dialog (chat-dialog.mjs: paneAsk, questionStep, countdownFrom).
-  'Review your answers', 'Submit answers', 'Type something', 'Chat about this', 'Some questions are unanswered', 'auto-continue in', 'any key to stay',
+  // 'Review your answers', 'Chat about this' and 'Some questions are unanswered' went in 2.1.339; the readers
+  // still know them for an older claude, and these are what the current one draws.
+  'Submit answers', 'Type something', 'Type something else', 'Not answered', 'Space to toggle', 'auto-continue in', 'any key to stay',
   // Permission prompts and the safety check (screenDialog, permission).
   'Do you want to proceed?', 'make this edit to', 'will automatically block this request in', 'can\'t be sure it read this command', 'No, and tell Claude what to do differently',
   // Dialogs that send no Notification.
   'Quick safety check', 'Yes, I trust this folder', 'Select login method:', 'Paste code here', 'What do you want to do?', 'New MCP server found in', 'requests your input',
   'Restore code and conversation', 'Choose the text style', 'How is Claude doing this session?', 'Would you like to proceed?', 'Ready to code?',
   // What only the screen says (paneNotices).
-  'Usage limit reached', 'ontinuing automatically', 'Compacting conversation', 'will retry in',
+  'Usage limit reached', 'ontinuing automatically', 'Compacting conversation', 'will retry in', 'Update installed', 'Auto-update failed',
   // Transcript records (chat-transcript.mjs, chat-state.mjs).
   'local_command', 'isApiErrorMessage', 'away_summary', 'compact_boundary', 'task-notification', 'queued_command', 'hook_system_message', 'hook_non_blocking_error',
   'hook_cancelled', 'auto-continuation', 'cross-session-message', 'cutUuid', 'continued-in', 'turn_duration', 'stop_hook_summary', 'queue-operation', 'Monitor event',
@@ -230,7 +247,7 @@ export function verifyScreens(dir = path.join(FIXTURES, 'screens')) {
       const n = paneNotices(text);
 
       for (const [k, v] of Object.entries(want.notices)) {
-        const ok = k === 'retry' ? JSON.stringify(n.retry) === JSON.stringify(v) : k === 'resume' ? n.resume?.at === v : !!n[k] === !!v;
+        const ok = k === 'retry' ? JSON.stringify(n.retry) === JSON.stringify(v) : k === 'resume' ? n.resume?.at === v : k === 'update' ? n.update === v : !!n[k] === !!v;
 
         if (!ok) {
           fail(`notice ${ k } read as ${ JSON.stringify(n[k]) }, expected ${ JSON.stringify(v) }`);

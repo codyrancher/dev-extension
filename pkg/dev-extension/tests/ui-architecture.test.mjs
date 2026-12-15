@@ -46,8 +46,8 @@ test('migrated and new Vue files outside ui/ have zero raw HTML elements, zero <
   ];
   const checked = appFiles.filter((rel) => !allowlist.has(rel));
 
-  assert.ok(checked.includes('pages/Agents.vue'), 'pilot page pages/Agents.vue is strictly enforced');
-  assert.ok(checked.includes('pages/Workspaces.vue'), 'pilot page pages/Workspaces.vue is strictly enforced');
+  assert.ok(checked.includes('pages/Automations.vue'), 'pilot page pages/Automations.vue is strictly enforced');
+  assert.ok(checked.includes('pages/WorkspacesPage.vue'), 'pilot page pages/WorkspacesPage.vue is strictly enforced');
 
   const violations = [];
 
@@ -112,8 +112,8 @@ test('legacy-allowlist.json contains only existing files and no migrated pilot p
   for (const rel of allowlist) {
     assert.ok(fs.existsSync(path.join(PKG, rel)), `stale entry in ui/legacy-allowlist.json: ${ rel }`);
   }
-  assert.ok(!allowlist.has('pages/Agents.vue'));
-  assert.ok(!allowlist.has('pages/Workspaces.vue'));
+  assert.ok(!allowlist.has('pages/Automations.vue'));
+  assert.ok(!allowlist.has('pages/WorkspacesPage.vue'));
 });
 
 test('rule engine catches raw HTML, <style>, inline style/class, domain imports, and hardcoded colors', () => {

@@ -108,7 +108,7 @@ test('the card is the board\'s own, the same whether My Work draws the board or 
   assert.deepEqual(refs.map((r) => strip(assistantCard.call(headless.self, r))), refs.map((r) => strip(assistantCard.call(drawn.self, r))));
   const faces = refs.map((r) => assistantCard.call(headless.self, r)?.label ?? null);
 
-  assert.deepEqual(faces, ['Start the review', 'Go through 5 findings', 'Open it', null], 'a card the board does not have keeps the message\'s own button');
+  assert.deepEqual(faces, ['Start the review', 'Review 5 findings', 'Open it', null], 'a card the board does not have keeps the message\'s own button');
   assistantCard.call(headless.self, refs[1]).press();
   assert.deepEqual(headless.presses, [['rancher/dashboard#20012', '__primary']], 'its press is the card\'s face, through pick');
   // Until the board would draw (what ranks it has landed), it lends nothing: no faces from a half-read board.
@@ -560,7 +560,8 @@ test('the Assistant\'s view waits for the board\'s answer before it places a mes
   const live = { card: null, cardReady: null, cardsExpected: true };
   const feed = { messages: [], now: NOW };
   // eslint-disable-next-line no-new-func
-  const { assistantView, cardsWaiting } = new Function('assistantLive', 'assistantFeed', 'assistantMarks', 'feedOf', `${ stripTypeScriptTypes(block).replace(/export function/g, 'function') }\nreturn { assistantView, cardsWaiting };`)(live, feed, () => ({}), feedOf);
+  // Someone with an agent of their own (meRecordAgentOwn), for whom the badge counts (design review W4).
+  const { assistantView, cardsWaiting } = new Function('assistantLive', 'assistantFeed', 'assistantMarks', 'feedOf', 'meRecordAgentOwn', 'meNow', `${ stripTypeScriptTypes(block).replace(/export function/g, 'function') }\nreturn { assistantView, cardsWaiting };`)(live, feed, () => ({}), feedOf, () => true, { record: {}, known: true });
   const asked = {
     key: 'rr1', fp: 'rr', kind: 'review-requested', level: 'needs', title: 'Review requested', subject: { ref: `${ REPO }#1` }, updatedAt: iso(60_000),
   };
@@ -617,7 +618,7 @@ test('a face whose count is not read yet lends the board\'s placeholder, with th
   assert.ok(card.openWorkspace, 'Open workspace comes with it');
   const counted = assistantCard.call(board([at({ [`${ REPO }#20055`]: { findingsPending: 4 } })]).self, `${ REPO }#20055`);
 
-  assert.deepEqual([counted.label, counted.counting], ['Go through 4 findings', false], 'read: its face');
+  assert.deepEqual([counted.label, counted.counting], ['Review 4 findings', false], 'read: its face');
 });
 
 // ── Cost (review round 1, 6 and 18) ──

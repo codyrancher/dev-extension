@@ -58,6 +58,10 @@ export const HOME_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ HOME_PAGE }`;
 export const SETUP_PAGE = 'setup';
 export const SETUP_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ SETUP_PAGE }`;
 // ── end onboarding ──
+// ── live hooks: /hooks manager & catch-all child route (components/HookPageHost.vue) ──
+export const HOOKS_PAGE = 'hooks';
+export const HOOKS_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ HOOKS_PAGE }`;
+export const HOOK_CATCHALL_ROUTE = `${ DEV_PRODUCT }-c-cluster-hook-page`;
 
 /**
  * The pod this dashboard is served from, which is what the global terminal attaches to.
@@ -93,8 +97,6 @@ export const DEV_POD_NAMESPACE = SERVED_FROM.namespace;
  * there is no pod for a global terminal to run in, and `barn` above is a name, not a namespace.
  */
 export const DEV_POD_SERVED = SERVED_FROM.pod;
-/** The Deployment, the Service and the seed ConfigMap all carry this name. */
-export const DEV_POD_SERVICE = SERVED_FROM.service;
 
 // ── Apps Plus, where templates live ─────────────────────────────────────────────────────────
 //
@@ -131,12 +133,13 @@ export const LABEL_CLUSTER = 'dev.rancher.io/cluster';
 /** On an Installation: `developer`, `reviewer` or `other`, overriding the role its name implies. */
 export const LABEL_ROLE = 'dev.rancher.io/role';
 /**
- * On an Installation: whose workspace it is, as the per-person secret store names them.
+ * On an Installation: whose workspace it is, as dev-api names a person: canonical, `local---<id>`
+ * (api.ts currentOwner; multi-user P2.3's `owners` rewrote older labels).
  *
  * Written when the workspace is made, because that is the only moment anything knows: the
  * browser making it is signed in, and nothing afterwards can tell. It is what lets the
- * in-cluster API answer an agent's call with that person's own GitHub token instead of
- * refusing because two stores hold one - see `whoami` and `ownerOfCaller` in dev-api.
+ * in-cluster API answer an agent's call as that person, with the tokens in their own store
+ * (`dev-u-<id>/secrets`) - see `whoami` and `ownerOfCaller` in dev-api.
  */
 export const LABEL_OWNER = 'dev.rancher.io/owner';
 

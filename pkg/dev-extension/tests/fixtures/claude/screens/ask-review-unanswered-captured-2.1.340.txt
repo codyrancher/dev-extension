@@ -1,0 +1,16 @@
+  ⎿  · Pick a color (Red / Blue)
+
+❯ Test again, nothing real: call AskUserQuestion with TWO single-select questions: header "Color" question
+  "Pick a color" options "Red" and "Blue"; header "Shape" question "Pick a shape" options "Circle" and
+  "Square". Then reply with my answers in one line and stop.
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Color   Shape   Submit
+
+  Color:  Not answered
+  Shape:  Not answered
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel

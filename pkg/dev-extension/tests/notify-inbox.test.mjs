@@ -71,12 +71,13 @@ test('items come Blocking, then Needs you, then For your information, each with 
   assert.match(panel, /blocking: \{ icon: 'icon-error', tone: 'error', label: INBOX_GROUP_LABEL\.blocking \}/);
   assert.match(panel, /needs: {4}\{ icon: 'icon-warning', tone: 'attention', label: INBOX_GROUP_LABEL\.needs \}/);
   assert.match(panel, /fyi: {6}\{ icon: 'icon-info', tone: 'muted', label: INBOX_GROUP_LABEL\.fyi \}/);
-  assert.match(panel, /<template\n\s+v-for="item in view\.shown"/, 'one list, in the view\'s order');
+  assert.match(panel, /<template\n\s+v-for="item in shownItems"/, 'one list, in the view\'s order');
+  assert.match(panel, /INBOX_GROUPS\.indexOf\(a\.group\) - INBOX_GROUPS\.indexOf\(b\.group\)/, 'extra items keep Blocking -> Needs you -> FYI order');
   // The version item (onboarding P5) is the same row with its split button in place of the action and Dismiss words.
   assert.match(panel, /<UiNoticeRow\n\s+v-if="item\.id === 'dev-version'"/);
   assert.match(panel, /<UiNoticeRow\n\s+v-else\n\s+:icon="severity\[item\.group\]\.icon"/);
   // Empty: one line, "Nothing new.", with a check (v2 check 10); the bell has no badge then (criterion 8).
-  assert.match(panel, /<UiNoticeRow\n\s+v-if="!view\.shown\.length"\n\s+as="div"\n\s+icon="icon-checkmark"\n\s+tone="done"\n\s+message="Nothing new\."/);
+  assert.match(panel, /<UiNoticeRow\n\s+v-if="!shownItems\.length"\n\s+as="div"\n\s+icon="icon-checkmark"\n\s+tone="done"\n\s+message="Nothing new\."/);
   assert.doesNotMatch(panel, /group\.label|view\.heading|dev-inbox-summary|<UiBadge/);
   assert.match(read('ui/base/UiNoticeRow.vue'), /class="ui-notice-row__unseen"\n\s+>\{\{ \[unread \? 'New' : '', label\]\.filter\(Boolean\)\.join\(', '\) \}\}: <\/span>/, 'the severity is said, not drawn');
 });
@@ -159,7 +160,7 @@ test('the panel closes by Escape, a press outside, the bell, the sheet\'s close,
 
   // The one ✕ is the sheet's, 44px on a phone; a desktop popover has no visible header or close (notifications-v2.md).
   assert.equal((panel.match(/icon="icon-close"/g) || []).length, 1);
-  assert.match(panel, /<Row\n\s+v-if="sheet"[\s\S]*?<UiIconButton\n\s+icon="icon-close"\n\s+size="bar"\n\s+aria-label="Close notifications"/);
+  assert.match(panel, /<(?:Box|Row)\n\s+v-if="sheet"[\s\S]*?<UiIconButton\n\s+icon="icon-close"\n\s+size="bar"\n\s+aria-label="Close notifications"/);
   assert.match(panel, /<UiText\n\s+v-else\n\s+sr-only\n\s+as="div"\n\s+>\n\s+<UiHeading\n\s+ref="heading"\n\s+:level="2"\n\s+focus-target/, 'a hidden heading as the focus target');
   assert.match(panel, /requestAnimationFrame\(\(\) => this\.focusHeading\(tries - 1\)\);/, 'focus in, once the popover has shown its panel');
   const store = readFile('inbox.ts');
@@ -399,7 +400,7 @@ test('a live tab reads "workbench" over "rancher dev · live" in its own colour,
   const shell = read('pages/DevShell.vue');
 
   assert.match(shell, /label="workbench"\n\s+:parts="\['work', 'bench'\]"\n\s+sub="rancher dev"\n\s+brand\n\s+:live="liveTab"/);
-  assert.match(shell, /pulse\(\) \{\n\s+return this\.switcherSeen !== null && switcherPulses\(this\.liveDiff, \{ liveTab: this\.liveTab, seenFp: this\.switcherSeen, menuOpen: this\.menu \}\);/);
+  assert.match(shell, /pulse\(\) \{\n\s+return this\.install\.admin === true && this\.switcherSeen !== null && switcherPulses\(this\.liveDiff, \{ liveTab: this\.liveTab, seenFp: this\.switcherSeen, menuOpen: this\.menu \}\);/);
   assert.match(shell, /switcherLabel\(\) \{\n\s+return workbenchMenuLabel\(\{ liveTab: this\.liveTab,/);
   assert.match(read('whats-new.mjs'), /const name = liveTab \? 'Workbench menu, Live build' : 'Workbench menu';/);
   const brand = read('ui/base/UiBrandButton.vue');
@@ -410,7 +411,7 @@ test('a live tab reads "workbench" over "rancher dev · live" in its own colour,
 
   assert.match(tokens, /--dev-live: #f0abfc;/);
   assert.match(tokens, /body\.theme-light \{[\s\S]*?--dev-live: #a21caf;/);
-  assert.match(read('components/LiveMenu.vue'), /data-testid="dev-menu-live-why"/, 'the menu says why it pulses, in text');
+  assert.match(read('components/LiveMenu.vue'), /data-testid="dev-menu-live-switch"/, 'the menu exposes the compact Live toggle');
 });
 
 test('the pill is never drawn on a Dev page, from the first draw and on every route change, and is drawn elsewhere left of Rancher\'s controls', async() => {
@@ -437,35 +438,37 @@ test('the bell is the last control on the right of the Dev bar', () => {
 
   // Ask Dev (onboarding P4, R15; the Assistant since 2026-12-02) sits immediately before it; the bell stays last. The usage meters (UsageMeters, from the
   // sidebar's foot since 2026-11-30) come between the spacer and Ask Dev.
-  assert.match(shell, /<Spacer \/>\n[\s\S]{0,700}<UiIconButton\n\s+v-if="!narrow"\n\s+size="bar"\n\s+(?:label="(?:Ask Workbench|Assistant)"\n\s+)?:?aria-label="(?:Ask Workbench|Assistant|assistantBadge[^"]*)"[\s\S]{0,500}<\/UiIconButton>\n\s+<!-- The inbox, the last control on the right \(the notifications spec, B2\)\. -->\n\s+<InboxBell \/>\n\s+<\/Row>/);
+  assert.match(shell, /<Spacer \/>\n[\s\S]{0,700}<UiIconButton\n\s+(?:v-if="!narrow"\n\s+)?size="bar"\n\s+(?:label="(?:Ask Workbench|Assistant)"\n\s+)?:?aria-label="[^"]*(?:Ask Workbench|Assistant|Conversations)[^"]*"[\s\S]{0,900}<\/UiIconButton>\n\s+<!-- The inbox, the last control on the right \(the notifications spec, B2\)\. -->\n\s+<InboxBell \/>\n\s+<\/Row>/);
   assert.equal(fs.existsSync(path.join(PKG, 'components', 'StatusChip.vue')), false, 'the chip it replaces is gone');
 });
 
 test('interrupt duty: a switch in the Dev menu, an indicator between the switcher and the bell while on, and nobody else sets it', () => {
   const shell = read('pages/DevShell.vue');
+  const navSurface = read('hooks/nav-surface.mjs');
   const sw = read('ui/base/UiSwitch.vue');
 
   assert.match(sw, /role="switch"/);
   assert.match(sw, /:aria-checked="modelValue \? 'true' : 'false'"/);
   assert.match(sw, /\{\{ busy \? 'Saving…' : \(modelValue \? 'On' : 'Off'\) \}\}/, 'On or Off in words');
-  assert.match(shell, /<UiSwitch\n\s+ref="dutySwitch"\n\s+label="Interrupt duty"\n\s+:model-value="duty\.on"/);
+  assert.match(navSurface, /id:\s+'interrupt-duty',\n\s+label:\s+'Interrupt duty',\n\s+kind:\s+'interrupt-duty',/);
+  assert.match(shell, /<template v-else-if="entry\.kind === 'interrupt-duty'">\n\s+<UiSwitch\n\s+ref="dutySwitch"\n\s+:label="entry\.label"\n\s+:model-value="duty\.on"/);
   // One pill at every width, user-check (the designer's section 9); on a phone the icon alone, 44px, named exactly
   // "On interrupt duty" (criterion 49).
-  assert.match(shell, /<UiBarPill\n\s+v-if="duty\.on && labShown"\n\s+icon="icon-user-check"\n\s+label="On interrupt duty"\n\s+hint="Interrupt duty is on\. Opens the Workbench menu to turn it off\."\n\s+data-testid="dev-duty-indicator"\n\s+@click="openDutyMenu"\n\s+\/>\n\s+<Spacer \/>/, 'between the switcher and the bell');
+  assert.match(shell, /<UiBarPill\n\s+v-if="duty\.on && labShown"\n\s+icon="icon-user-check"\n\s+label="On interrupt duty"\n\s+hint="Interrupt duty is on\. Opens the Workbench menu to turn it off\."\n\s+data-testid="dev-duty-indicator"\n\s+@click="openDutyMenu"\n\s+\/>[\s\S]{0,600}<Spacer \/>/, 'between the switcher and the bell');
   assert.doesNotMatch(shell, /icon-alert/);
   const pill = read('ui/base/UiBarPill.vue');
 
   assert.match(pill, /height:\s+28px;/);
   assert.match(pill, /height:\s+44px;/, 'a 44px target');
   assert.match(pill, /@media \(max-width: 760px\) \{\n\s+&--compact \{ @include icon-only; \}/);
-  assert.match(pill, /:class="shortLabel \? 'ui-bar-pill--short' : 'ui-bar-pill--compact'"/);
+  assert.match(pill, /shortLabel \? 'ui-bar-pill--short' : 'ui-bar-pill--compact'/);
   const tokens = read('design/tokens.css');
 
   for (const [name, light, dark] of [['bg', '#ebeef6', '#363d4c'], ['border', '#aebcdc', '#5a6c8c'], ['ink', '#3458a8', '#9bbffd']]) {
     assert.match(tokens, new RegExp(`body\\.theme-light \\{[\\s\\S]*?--dev-pill-on-${ name }: +${ light };`));
     assert.match(tokens, new RegExp(`\\nbody \\{[\\s\\S]*?--dev-pill-on-${ name }: +${ dark };`));
   }
-  assert.match(shell, /openDutyMenu\(\) \{\n\s+this\.menu = true;\n\s+setTimeout\(\(\) => this\.\$refs\.dutySwitch\?\.focus\?\.\(\), 60\);/);
+  assert.match(shell, /openDutyMenu\(\) \{\n\s+this\.menu = true;\n\s+setTimeout\(\(\) => \{\n\s+const sw = Array\.isArray\(this\.\$refs\.dutySwitch\) \? this\.\$refs\.dutySwitch\[0\] : this\.\$refs\.dutySwitch;\n\n\s+sw\?\.focus\?\.\(\);\n\s+\}, 60\);/);
   const writers = ['components', 'pages'].flatMap((dir) => fs.readdirSync(path.join(PKG, dir), { recursive: true }).filter((f) => /\.(vue|ts)$/.test(f)).map((f) => `${ dir }/${ f }`))
     .filter((f) => /setInterruptDuty\(|setDuty\(/.test(read(f)));
 
@@ -485,7 +488,7 @@ test('a phone sheet has a scrim that closes it on a tap, a grabber that closes i
   assert.match(read('design/tokens.css'), /--r-lg: {3}18px;/);
   // The sheet's title at 15/20 semibold: UiHeading level 3 on the type tokens.
   assert.match(read('ui/base/UiHeading.vue'), /&--h3 \{ font-size: var\(--dev-h3\); line-height: var\(--dev-h3-lh\); \}/);
-  assert.match(read('components/InboxPanel.vue'), /<Row\n\s+v-if="sheet"[\s\S]*?<UiHeading\n\s+ref="heading"\n\s+:level="3"/);
+  assert.match(read('components/InboxPanel.vue'), /<(?:Box|Row)\n\s+v-if="sheet"[\s\S]*?<UiHeading\n\s+ref="heading"\n\s+:level="3"/);
 });
 
 test('the desktop panel hangs 8px under the bar the bell sits in, not into it', () => {

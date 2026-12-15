@@ -67,7 +67,8 @@ export default {
         return 'Try again in a moment.';
       }
 
-      return this.admin ? 'In a Live tab, Current Live changes in the Workbench menu asks the Live workspace\'s agent for a tour of the Live build. When that build is released, its tour becomes this one, for everyone.' : 'The tour of what each new version changed shows here once it is made.';
+      // How a tour is made, only where it is made: a Live tab, which a new person and a fresh install do not have (lap 6's T3).
+      return this.admin && CHANNEL === 'live' ? 'Current Live changes, in the Workbench menu, asks the Live workspace\'s agent for a tour of the Live build. When that build is released, its tour becomes this one, for everyone.' : 'The tour of what each new version changed shows here once it is made.';
     },
   },
 

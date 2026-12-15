@@ -26,7 +26,7 @@
 import {
   UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_NAMESPACE, UI_AGG_STREAMS, UI_AGG_PROXY,
 } from './ui-aggregator-api/names.mjs';
-import { uiAggOnGroup } from './ui-aggregator-group.mjs';
+import { uiAggOnGroup, uiAggGroupChosen, uiAggGroupReady } from './ui-aggregator-group.mjs';
 import { uiAggKubeAbsent } from './ui-aggregator-write.mjs';
 
 /** The two roads' bases, under Rancher's proxy to the local cluster, where the agent pod and dev-api are. */
@@ -37,6 +37,14 @@ uiAggOnGroup(() => {
 });
 
 export const UI_AGG_STREAM_DEV_API = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
+
+/**
+ * Whether the page knows which group its cluster serves the aggregator as (`Known`, now; `Ready`, waiting a few
+ * seconds at most). Until then a stream's address names the first group, whose path a cluster that serves the
+ * neutral one refuses with the apiserver's 404, which a socket's handshake never shows the page.
+ */
+export const uiAggStreamGroupKnown = uiAggGroupChosen;
+export const uiAggStreamGroupReady = uiAggGroupReady;
 
 /** The page's four streams, as the aggregator names them (ui-aggregator-api/streams.mjs). */
 export const UI_AGG_STREAM_KINDS = ['hub', 'chat', 'terminal', 'agents'];

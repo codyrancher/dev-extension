@@ -5,8 +5,8 @@
  * reached through the apiserver's proxy on the dashboard's own session, so there is no token to
  * carry and no 401 to retry.
  */
-import { devFetch, clusterBase } from '../api';
-import { devApiUrl } from '../reviews';
+import { devFetch, clusterBase, DEV_API } from '../api';
+import { devApiUrl } from '../http';
 import { strataBackupWarning } from './backup-view.mjs';
 
 export interface Note {
@@ -138,14 +138,16 @@ const PAUSES_MS = [1000, 2000, 4000, 8000, 15000];
  *
  * The first page load of a new release is what rolls dev-api, so for its first few seconds the
  * old pod answers - and it has no /strata paths at all. Half a minute of patience covers the
- * roll; an answer `final` recognises (a note that really is not there) is not retried.
+ * roll; an answer `final` recognises (a note that really is not there) is not retried, and nor
+ * is a refusal (403): someone dev-api will not let read notes is told so at once, not in half a
+ * minute (phase1-design.md 5.2).
  */
 async function read<T>(get: () => Promise<T>, final: (e: Error) => boolean = () => false): Promise<T> {
   for (let k = 0; ; k++) {
     try {
       return await get();
     } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
-      if (k >= PAUSES_MS.length || final(e)) {
+      if (k >= PAUSES_MS.length || e?.status === 403 || final(e)) {
         throw e;
       }
       await new Promise((resolve) => setTimeout(resolve, PAUSES_MS[k]));
@@ -231,7 +233,9 @@ export function imageSrc(src: string): string {
  * into Strata's own path, so the stored note does not depend on where dev-api is reached.
  */
 export function storedHtml(html: string): string {
-  const kept = html.split(devApiUrl('/strata/images/')).join(IMAGE_PATH);
+  // Both forms a picture may have been drawn with: devApiUrl's moves from the service proxy's to ui-aggregator-api's
+  // once this page's reads find the aggregator (P1.3), and one drawn before that may be saved after it.
+  const kept = [devApiUrl('/strata/images/'), `${ DEV_API }/strata/images/`].reduce((text, drawn) => text.split(drawn).join(IMAGE_PATH), html);
 
   return STRATA_STORE ? kept.replace(new RegExp(`(${ IMAGE_PATH }[^"?]+)\\?store=${ STRATA_STORE }`, 'g'), '$1') : kept;
 }

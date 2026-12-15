@@ -6,18 +6,21 @@
 // says its thing runs (install-readiness.ts), not when the function that created it returned; a row
 // running past twice its typical time is stuck and carries the pod's own reason; and "Updating
 // cluster services" shows only while a Deployment is really rolling.
-import { reactive } from 'vue';
+import { reactive, ref } from 'vue';
 import { UI_AGG_APISERVICE } from './ui-aggregator-api/names.mjs';
 import { uiAggOnGroup } from './ui-aggregator-group.mjs';
 import {
-  INSTALL_TYPICAL_MS, INSTALL_DEGRADED_GRACE_MS, installPhaseNext, installStepStuck, installPersistentProblems,
+  INSTALL_TYPICAL_MS, INSTALL_DEGRADED_GRACE_MS, installPhaseNext, installStepStuck, installHealthFinish,
 } from './install-phase.mjs';
+import { previewBrowserRow, previewArrivingRow } from './install-previews.mjs';
+import { SHARED_BROWSER_USE } from './browser-session.mjs';
+import { markSetupPending, releaseSetupHold } from './setup-hold.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
 
 export type InstallStepStatus = 'pending' | 'running' | 'ready' | 'failed';
-export type InstallPhase = 'idle' | 'needs-consent' | 'bootstrapping' | 'upgrading' | 'ready' | 'degraded' | 'needs-admin';
+export type InstallPhase = 'idle' | 'needs-consent' | 'bootstrapping' | 'upgrading' | 'ready' | 'degraded' | 'needs-admin' | 'needs-finish';
 
 export interface InstallStep {
   id: string;
@@ -47,6 +50,8 @@ export interface InstallStep {
   doing: string;
   /** What its pod is downloading (install-messages.mjs installDownloadOf), null when nothing is: not slow, not stuck. */
   downloading: InstallDownload | null;
+  /** While it is ready, when its newest container started running (ms, the cluster's clock), 0 otherwise. */
+  runningSince: number;
 }
 
 export interface InstallDownload {
@@ -63,7 +68,7 @@ export interface InstallDownload {
 
 function step(id: string, label: string, detail: string, href: string, resourceLabel: string, optional = false): InstallStep {
   return {
-    id, label, status: 'pending', detail, href, resourceLabel, startedAt: 0, typicalMs: (INSTALL_TYPICAL_MS as Record<string, number>)[id] || 60_000, stuck: false, reason: '', failure: null, firstStartedAt: 0, tookMs: 0, optional, doing: '', downloading: null,
+    id, label, status: 'pending', detail, href, resourceLabel, startedAt: 0, typicalMs: (INSTALL_TYPICAL_MS as Record<string, number>)[id] || 60_000, stuck: false, reason: '', failure: null, firstStartedAt: 0, tookMs: 0, optional, doing: '', downloading: null, runningSince: 0,
   };
 }
 
@@ -97,6 +102,23 @@ export const installState = reactive<{
   following: boolean;
   /** What an earlier Dev left here (install-checks.mjs's installLeftover): `none`, `services`, `newer`, `terminating`, `folders`. */
   leftover: { kind: string; line: Json | null };
+  /**
+   * The gate found Workbench set up here before this load (install-gate.ts): a dev-api that has not answered yet is
+   * the link's or the moment's, not setup's, and never holds the page (the person, 2026-12-07, on a phone in London
+   * with the cluster in Phoenix: "I now sometimes see this page when I reload").
+   */
+  setUp: boolean;
+  /**
+   * The person waits on Finish (multi-user P2.13 part 3): GET /me's `finish`, `needed` or `setup`, '' when they do not.
+   * Reached dev-api with it set is the phase `needs-finish`, the setup gate's `finish` view.
+   */
+  finish: '' | 'needed' | 'setup';
+  /**
+   * GET /me was refused (403) as well as dev-api's /live: someone with no road to Workbench, refused by Rancher before
+   * dev-api sees the call. The gate draws its no-access state on every page, and nothing is read after it (design review
+   * R4-M1). It is an end: the page does not ask again.
+   */
+  noAccess: boolean;
 }>({
   phase:           'idle',
   devApiReachable: false,
@@ -113,6 +135,9 @@ export const installState = reactive<{
   interrupted:     false,
   following:       false,
   leftover:        { kind: 'none', line: null },
+  setUp:           false,
+  finish:          '',
+  noAccess:        false,
   // The rows of P2's design 1.4, in order: each thing on the consent card has one (install-objects.mjs maps them).
   steps:           [
     step('cluster', 'Cluster check', 'Creates the two namespaces, then asks the cluster whether it admits the agent pod', '/dashboard/c/local/explorer/namespace/dev-system', 'namespace/dev-system'),
@@ -122,7 +147,7 @@ export const installState = reactive<{
     step('uiAgg', 'API that Rancher serves for Workbench', 'Carries your writes as you, and the page\'s streams', `/dashboard/c/local/explorer/apiregistration.k8s.io.apiservice/${ UI_AGG_APISERVICE }`, `apiservice/${ UI_AGG_APISERVICE }`),
     step('apps', 'Workspace types and templates', 'Provides workspace templates and installations', '/dashboard/c/local/explorer/apiextensions.k8s.io.customresourcedefinition/appinstances.appsplus.io', 'crd/appinstances.appsplus.io'),
     step('agent', 'Agent pod and its folders on the node', 'Runs conversations and terminal panes', '/dashboard/c/local/explorer/apps.deployment/dev-agents/agent', 'deployment/agent'),
-    step('browser', 'Shared browser', 'Attaches screenshots and recordings to GitHub comments', '/dashboard/c/local/explorer/apps.deployment/dev-system/github-browser', 'deployment/github-browser', true),
+    step('browser', 'Shared browser', `Agents drive it to ${ SHARED_BROWSER_USE }`, '/dashboard/c/local/explorer/apps.deployment/dev-system/github-browser', 'deployment/github-browser', true),
   ],
 });
 
@@ -159,9 +184,32 @@ export async function verifyInstallNow(): Promise<void> {
   await verifyHandler?.().catch(() => undefined);
 }
 
-/** Problems that are faults, not a rollout's normal words. */
-export function persistentInstallProblems(): { what: string; why: string }[] {
-  return installPersistentProblems(installState.problems).map(([what, why]: [string, string]) => ({ what, why }));
+/** When this page first drew `?browser-preview=arriving`, and its clock, which ticks only for that preview. */
+let arrivingFrom = 0;
+const arrivingClock = ref(0);
+
+/** `?browser-preview=arriving`'s row: downloading, then up, as its clock moves (install-previews.mjs). */
+function arrivingRow(search: string): InstallStep | null {
+  if (!arrivingFrom) {
+    if (!previewArrivingRow(search, 0, 0)) {
+      return null;
+    }
+    arrivingFrom = Date.now();
+    setInterval(() => {
+      arrivingClock.value = Date.now();
+    }, 1000);
+  }
+
+  return previewArrivingRow(search, Math.max(arrivingClock.value, arrivingFrom), arrivingFrom) as InstallStep | null;
+}
+
+/**
+ * The shared browser's setup row: the one reading Tools and Settings say it from (lap 4's N1), so the two never
+ * disagree about whether it is downloading, failed or up. `?browser-preview=` draws a state instead, for a capture
+ * (install-previews.mjs), and changes nothing else.
+ */
+export function sharedBrowserRow(): InstallStep | null {
+  return (previewBrowserRow(window.location.search) as InstallStep | null) || arrivingRow(window.location.search) || installState.steps.find((s) => s.id === 'browser') || null;
 }
 
 export function setInstallStep(id: string, status: InstallStepStatus, detail?: string, reason?: string) {
@@ -215,7 +263,35 @@ export function markDevApiReachable(reachable: boolean, status = 0) {
   installState.devApiReachable = reachable;
   installState.devApiStatus = reachable ? 0 : status;
   installState.checked = true;
+  if (reachable) {
+    installState.noAccess = false;
+    releaseSetupHold();
+  }
   syncPhase();
+}
+
+/** /live and GET /me both refused with 403: the gate's no-access state (design review R4-M1). */
+export function markNoAccess() {
+  installState.noAccess = true;
+  markDevApiReachable(false, 403);
+}
+
+/**
+ * Which form of Finish `/system/health` says the cluster waits on (install-phase.mjs installHealthFinish). Since
+ * multi-user R2 GET /me answers 409 until Finish is done, so this is how a page learns it then (P2.15).
+ */
+export function finishOfHealth(health: Json): string {
+  return installHealthFinish(health);
+}
+
+/** Whether the person waits on Finish, and in which form (GET /me's `finish`, me-record.mjs): `needs-finish` while they do. */
+export function markFinish(form: string) {
+  const next = form === 'needed' || form === 'setup' ? form : '';
+
+  if (installState.finish !== next) {
+    installState.finish = next;
+    syncPhase();
+  }
 }
 
 /** The person is not an admin, and dev-api is not answering at all (5xx or no answer): the gate's "not answering" card. */
@@ -230,6 +306,7 @@ export function markNeedsAdmin() {
 export function markNeedsConsent() {
   installState.checked = true;
   installState.phase = 'needs-consent';
+  markSetupPending();
 }
 
 export function markAdmin(admin: boolean) {
@@ -242,7 +319,7 @@ export function markAdmin(admin: boolean) {
  * answering shows the bootstrap card.
  */
 export function markInstallStarted() {
-  if (!installState.devApiReachable && installState.phase !== 'needs-consent') {
+  if (!installState.devApiReachable && installState.phase !== 'needs-consent' && !installState.setUp) {
     installState.phase = 'bootstrapping';
   }
   syncPhase();
@@ -294,6 +371,8 @@ export function syncPhase() {
     problems:     installState.problems,
     writing:      Object.keys(installState.writing).length > 0,
     failingSince: installState.failingSince,
+    finish:       installState.finish,
+    setUp:        installState.setUp,
   }, now);
 
   installState.phase = next.phase as InstallPhase;
@@ -316,6 +395,14 @@ export function syncPhase() {
     clearInterval(stuckTicker);
     stuckTicker = null;
   }
+}
+
+/**
+ * The installers once more on this load, without Retry setup's extras (no back-off kick, no early agent): a tab that
+ * just installed the release it already runs, whose own installers ran before that release was there (release-install.ts).
+ */
+export async function rerunInstall(): Promise<void> {
+  await retryHandler?.();
 }
 
 export async function retryClusterInstall(): Promise<void> {
@@ -351,4 +438,30 @@ export function resolveClusterChecked(ok: boolean): void {
 
 export function whenClusterChecked(): Promise<boolean> {
   return clusterChecked;
+}
+
+/**
+ * Whether this page's services installer (api.ts, ensureWorkspaceApi: external-services-api, dev-api, ui-aggregator-api)
+ * has finished, either way. Outside a setup the agent's installer (main.ts) waits for it: a release that changes the
+ * agent pod's template rolls that pod, and a page driven from inside it goes with it. Rolled first, it took such a page
+ * down after external-services-api and before dev-api, and 0.3.889 failed its checks half installed (2026-12-07).
+ */
+let servicesInstalledResolve: (() => void) | null = null;
+const servicesInstalled: Promise<void> = new Promise((resolve) => {
+  servicesInstalledResolve = resolve;
+});
+
+export function resolveServicesInstalled(): void {
+  servicesInstalledResolve?.();
+  servicesInstalledResolve = null;
+}
+
+/** That, or `ms` gone by, whichever is first: a services install that hangs never keeps the agent from being made. */
+export function whenServicesInstalled(ms: number): Promise<void> {
+  return Promise.race([servicesInstalled, new Promise<void>((resolve) => setTimeout(resolve, ms))]);
+}
+
+/** Whether a setup is running on this cluster: then the agent pod is made at once, since it is the slowest row. */
+export function setupRunning(): boolean {
+  return !!installState.setupStartedAt && !installState.setupDoneAt;
 }

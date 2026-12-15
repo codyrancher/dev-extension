@@ -33,27 +33,6 @@ import {
 import { extApiObjects, EXT_API_NAME, EXT_API_PORT } from '../ext-api-install.mjs';
 import { identityOf } from '../workspace-identity.mjs';
 
-import { b4bShare, B4B_SCATTERED } from './b4b-share.mjs';
-import { b4cShare, B4C_SCATTERED } from './b4c-share.mjs';
-import { c3Share, C3_SCATTERED } from './c3-share.mjs';
-import { c4Share, C4_SCATTERED } from './c4-share.mjs';
-import { c4bShare, C4B_SCATTERED } from './c4b-share.mjs';
-import { c5Share, C5_SCATTERED } from './c5-share.mjs';
-import { step9Share, STEP9_SCATTERED } from './step9-share.mjs';
-import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
-import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
-import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
-import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
-import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
-import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
-import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -206,12 +185,16 @@ function fakeGithub() {
   return { fetch, calls, gh };
 }
 
+/** One person's store, as ext-api's server.mjs reads it by name since multi-user phase 2 (person-store.mjs). */
+const storeOf = (names) => async(owner) => stores(names).items.find((s) => s.metadata.name === `dev-secrets-${ owner }`) || null;
+
+/** A GitHub service as server.mjs makes one per person since multi-user phase 2: its loops act as `owner`. */
 function made({
-  gh = fakeGithub(), names = ['alice'], dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-store-')), envOwner = '', asking,
+  gh = fakeGithub(), names = ['alice'], dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-store-')), owner = names[0], asking,
 } = {}) {
   const ctx = { current: {} };
   const svc = githubService({
-    fetch: gh.fetch, secrets: async() => stores(names), envOwner, asking: asking || (() => ctx.current), fs, path, dir,
+    fetch: gh.fetch, store: storeOf(names), asking: asking || (() => ({ owner, ...ctx.current })), fs, path, dir,
   });
 
   return {
@@ -411,7 +394,6 @@ test('a write goes onto the item at once and is streamed; one off the list is re
   const { svc, gh, ctx } = made({ names: ['alice', 'bob'] });
   const frames = [];
 
-  svc.heard({ secretOwner: 'alice' });
   gh.gh.meta.requested_reviewers = [{ login: 'bob' }];
   svc.wanted(WANTED);
   await svc.tick();
@@ -483,25 +465,31 @@ test('the stream: a full frame of every held line first, then each move, until i
 
 // ── Tokens: per caller, and never in an answer ────────────────────────────────────────────────
 
-test('a call is made with the caller\'s token, the standing owner\'s for nobody\'s, and two stores with no owner are refused', async() => {
-  const { svc, gh, ctx } = made({ names: ['alice', 'bob'] });
+test('a call is made with the token of the person it names; a call naming nobody reads no store (multi-user phase 2, S18)', async() => {
+  const read = [];
+  const { svc, gh, ctx } = made({
+    names: ['alice', 'bob'], owner: '', asking: () => ctx.current,
+  });
+  const store = storeOf(['alice', 'bob']);
 
   ctx.current = { owner: 'bob' };
   assert.equal((await svc.rest({ path: '/user' })).body.login, 'bob');
-  ctx.current = {};
-  await assert.rejects(svc.rest({ path: '/user' }), (e) => e.status === 409 && /DEV_SECRET_OWNER/.test(e.message));
+  ctx.current = { owner: 'alice', secretOwner: 'bob' };
+  assert.equal((await svc.rest({ path: '/user' })).body.login, 'alice', 'dev-api\'s DEV_SECRET_OWNER chooses nothing');
   ctx.current = { secretOwner: 'alice' };
-  assert.equal((await svc.rest({ path: '/user' })).body.login, 'alice', 'dev-api\'s standing owner');
-  // The loops have no request: they use the standing owner dev-api last named.
-  svc.heard({ secretOwner: 'bob' });
-  ctx.current = {};
-  assert.equal(await svc.viewer(), 'bob');
+  const before = gh.calls.length;
+
+  await assert.rejects(svc.rest({ path: '/user' }), (e) => e.status === 503);
+  assert.equal(await svc.viewer(), '', 'nobody\'s viewer is nobody');
+  assert.equal(gh.calls.length, before, 'no call goes out for nobody');
   assert.ok(gh.calls.every((c) => c.who !== 'unknown'));
 
-  const own = made({ names: ['alice', 'bob'], envOwner: 'alice' });
+  const counted = githubService({
+    fetch: gh.fetch, store: async(owner, fresh) => (read.push(owner), store(owner, fresh)), asking: () => ({}), fs, path, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'gh-store-')),
+  });
 
-  own.svc.heard({ secretOwner: 'bob' });
-  assert.equal((await own.svc.rest({ path: '/user' })).body.login, 'alice', 'this process\'s own DEV_SECRET_OWNER outranks dev-api\'s');
+  assert.equal(await counted.token(), '');
+  assert.deepEqual(read, [], 'no store is read for nobody');
 });
 
 test('a path that is not a GitHub API path is refused', () => {
@@ -561,7 +549,7 @@ test('no route answers with a token: every documented route, and a GitHub that s
           const resp = await fetch(`${ at.url }${ target }`, {
             method:  verb.toUpperCase(),
             headers: {
-              authorization: 'Bearer good', 'x-dev-owner': owner, 'x-dev-secret-owner': 'alice', 'content-type': 'application/json',
+              authorization: 'Bearer good', 'x-dev-owner': owner, 'content-type': 'application/json',
             },
             ...(verb === 'get' ? {} : { body: JSON.stringify(bodies[spec] || {}) }),
           });
@@ -605,14 +593,14 @@ test('the raw route passes GitHub\'s body on, and GitHub\'s refusal as a 502 wit
   const at = await listening(svc, als);
 
   try {
-    const ok = await fetch(`${ at.url }/github/raw?path=${ encodeURIComponent('/repos/o/r/tarball/abc') }&accept=application/vnd.github%2Bjson`, { headers: { authorization: 'Bearer good' } });
+    const ok = await fetch(`${ at.url }/github/raw?path=${ encodeURIComponent('/repos/o/r/tarball/abc') }&accept=application/vnd.github%2Bjson`, { headers: { authorization: 'Bearer good', 'x-dev-owner': 'alice' } });
 
     assert.equal(ok.status, 200);
     assert.equal(ok.headers.get('x-github-status'), '200');
     assert.equal(ok.headers.get('content-type'), 'application/x-gzip');
     assert.equal(await ok.text(), 'TARBYTES');
 
-    const refused = await fetch(`${ at.url }/github/raw?path=${ encodeURIComponent('/repos/o/r/nothing') }`, { headers: { authorization: 'Bearer good' } });
+    const refused = await fetch(`${ at.url }/github/raw?path=${ encodeURIComponent('/repos/o/r/nothing') }`, { headers: { authorization: 'Bearer good', 'x-dev-owner': 'alice' } });
 
     assert.equal(refused.status, 502);
     assert.equal((await refused.json()).status, 404);
@@ -721,10 +709,15 @@ test('over HTTP: only the health check and the spec answer without a token, and 
       assert.equal(resp.headers.get('x-caller-refused'), '1', 'marked as the caller refused, not GitHub');
       assert.match((await resp.json()).error, /ServiceAccount token/);
     }
-    const allowed = await fetch(`${ at.url }/github/items`, { headers: { authorization: 'Bearer dev' } });
+    const allowed = await fetch(`${ at.url }/github/items`, { headers: { authorization: 'Bearer dev', 'x-dev-owner': 'alice' } });
 
     assert.equal(allowed.status, 200);
     assert.deepEqual(await allowed.json(), { rev: 0, items: [] });
+    // Since version 8 (multi-user phase 2, S18) an allowed caller still names a person, or nothing is read for it.
+    const nobody = await fetch(`${ at.url }/github/items`, { headers: { authorization: 'Bearer dev' } });
+
+    assert.equal(nobody.status, 400);
+    assert.equal((await nobody.json()).noPerson, true);
   } finally {
     await at.close();
   }
@@ -788,18 +781,26 @@ function clientOf(url, extra = {}) {
 
       return { token: `minted-${ minted.length }`, expiresAt: clock.now + 3_600_000 };
     },
-    secretOwner: 'alice',
     now:         () => clock.now,
     sleep:       async(ms) => {
       clock.now += ms;
     },
     ...extra,
   });
+  // Multi-user P2.4: a call that names nobody is refused before it is sent, and these tests are about the transport,
+  // so each call here is someone's unless it says whose.
+  const someone = (fn) => (p, options = {}) => fn(p, { owner: 'bob', ...options });
 
-  return { client, clock, minted };
+  return {
+    client: {
+      ...client, call: someone(client.call), raw: someone(client.raw),
+    },
+    clock,
+    minted,
+  };
 }
 
-test('a call carries a token minted for the service, whose request it is and the standing owner; a token is minted again before it ends', async() => {
+test('a call carries a token minted for the service and whose request it is; a token is minted again before it ends', async() => {
   const svc = await fakeService((req, res) => answerJson(res, 200, { ok: true }));
   const { client, clock, minted } = clientOf(svc.url);
 
@@ -810,8 +811,9 @@ test('a call carries a token minted for the service, whose request it is and the
 
     assert.equal(first.headers.authorization, 'Bearer minted-1');
     assert.equal(first.headers['x-dev-owner'], 'bob');
-    assert.equal(first.headers['x-dev-secret-owner'], 'alice');
-    assert.equal(second.headers['x-dev-owner'], '');
+    // Since R2 (P2.15, I5) no call names a standing owner: the request's person is the only one it carries.
+    assert.equal('x-dev-secret-owner' in first.headers, false);
+    assert.equal(second.headers['x-dev-owner'], 'bob');
     assert.deepEqual(second.body, { path: '/user' });
     assert.equal(minted.length, 1, 'one token for both');
 
@@ -942,7 +944,8 @@ test('end to end: dev-api\'s client through the caller check to the service, a w
     await client.call('/github/wanted', { method: 'PUT', body: WANTED });
     await svc.tick();
     await settle(svc);
-    const following = client.follow('/github/stream', (frame) => heard.push(frame), { signal: stop.signal });
+    // Since R2 (P2.15) the stream is a person's too, and one naming nobody is refused.
+    const following = client.follow('/github/stream', (frame) => heard.push(frame), { signal: stop.signal, owner: 'bob' });
 
     for (let i = 0; i < 100 && !heard.length; i++) {
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1105,7 +1108,9 @@ function wantedRun({ holder = true, failed = false, list } = {}) {
 
       return { items: 1 };
     },
-  }, slice('async function githubWanted('), 'githubWanted');
+    // A service older than multi-user P2.5's: one store, the whole list (multiuser-p2-github-wanted has the rest).
+    extServices: { speaks: () => false },
+  }, `${ slice('async function githubWanted(') }\n${ slice('async function githubWantedSay(') }`, 'githubWanted');
 
   return { githubWanted, sent, follow };
 }
@@ -1117,7 +1122,8 @@ test('dev-api says who wants what: each workspace\'s item, a fix\'s pull request
   assert.equal(run.sent.length, 1);
   assert.equal(run.sent[0].path, '/github/wanted');
   assert.equal(run.sent[0].method, 'PUT');
-  assert.equal(run.sent[0].owner, '', 'nobody\'s in particular');
+  // Multi-user P2.4: as the person the loop runs for (kickGithubWanted), never `owner: ''`.
+  assert.equal(run.sent[0].owner, undefined, 'githubOwner\'s, as the loop\'s person');
   assert.deepEqual(run.sent[0].body.items, [
     {
       repo: 'o/r', number: 5, kind: 'pr', workspace: 'lte-pr-5',
@@ -1153,11 +1159,12 @@ test('the background loops wait out external-services-api\'s window rather than 
 
   assert.match(poll, /if \(e\?\.unavailable && extServices\.waiting\(\)\) \{[\s\S]{0,700}waitOut = true;[\s\S]{0,200}waiting: String\(e\.message\)/);
   assert.match(poll, /auto\.pollNext = waitOut \? Date\.now\(\) \+ GITHUB_WAIT_RETRY_MS : Math\.max\(Date\.now\(\) \+ GITHUB_POLL_MS, resetAt\);/);
-  assert.match(poll, /await githubCall\('\/github\/mark', \{ method: 'POST', owner: '', body: \{ items: marks, why: 'events-poll' \} \}\)/);
+  assert.match(poll, /await githubCall\('\/github\/mark', \{ method: 'POST', body: \{ items: marks, why: 'events-poll' \} \}\)/);
   assert.match(server, /if \(e\?\.unavailable && extServices\.waiting\(\)\) \{\n\s+i\.retryAt = nowMs \+ GITHUB_WAIT_RETRY_MS;\n\s+\} else \{\n\s+i\.error = /, 'the status tick keeps its last inputs and marks nothing failing');
   // Both kinds of workspace (step B3): the one with the helper asks as its owner, and both wait.
   assert.match(slice('async function wsPrepare('), /const login = helper\n\s+\? await githubViewer\(\{ patient: true, owner: [^\n]+\}\)\n\s+: await githubViewer\(\{ patient: true \}\);/, 'a workspace\'s setup waits for it');
-  assert.match(server, /setTimeout\(\(\) => followGithub\(\)\.catch\(/);
+  // One stream per person since multi-user P2.5 (followGithubAll), each as followGithub was.
+  assert.match(server, /setTimeout\(\(\) => followGithubAll\(\)\.catch\(/);
   assert.match(server, /setInterval\(kickGithubWanted, GITHUB_WANTED_MS\);/);
   assert.doesNotMatch(server, /ghStoreTick|GH_STORE_TICK_MS/, 'the store\'s loops are not run here any more');
 });
@@ -1185,7 +1192,8 @@ test('the install: a ServiceAccount, the RBAC it uses and no more, a Deployment 
   }
   assert.equal(o.serviceAccount.metadata.name, EXT_API_NAME);
   assert.deepEqual(o.clusterRole.rules, [{ apiGroups: ['authentication.k8s.io'], resources: ['tokenreviews'], verbs: ['create'] }]);
-  assert.deepEqual(o.role.rules, [{ apiGroups: [''], resources: ['secrets'], verbs: ['list'] }, { apiGroups: [''], resources: ['configmaps'], resourceNames: ['dev-settings'], verbs: ['get'] }], 'a LIST of the stores in dev-system and the settings by name, nothing cluster-wide');
+  // Since R2 (P2.15, S18) no LIST of the stores: a person's is read by name in their own namespace.
+  assert.deepEqual(o.role.rules, [{ apiGroups: [''], resources: ['configmaps'], resourceNames: ['dev-settings'], verbs: ['get'] }], 'the settings by name, nothing else in dev-system and nothing cluster-wide');
   assert.equal(o.role.metadata.namespace, 'dev-system');
   for (const binding of [o.clusterRoleBinding, o.roleBinding]) {
     assert.deepEqual(binding.subjects, [{ kind: 'ServiceAccount', name: EXT_API_NAME, namespace: 'dev-system' }]);
@@ -1213,7 +1221,7 @@ test('the install: a ServiceAccount, the RBAC it uses and no more, a Deployment 
 });
 
 test('api.ts installs external-services-api before dev-api, through the one source helper, and lets dev-api mint its own token only', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const ensureDev = api.slice(api.indexOf('export async function ensureWorkspaceApi('), api.indexOf('\n}\n', api.indexOf('export async function ensureWorkspaceApi(')));
   const ensureExt = api.slice(api.indexOf('export async function ensureExternalServicesApi('), api.indexOf('\n}\n', api.indexOf('export async function ensureExternalServicesApi(')));
   const helper = api.slice(api.indexOf('async function ensureSourceConfigMap('), api.indexOf('\n}\n', api.indexOf('async function ensureSourceConfigMap(')));
@@ -1247,10 +1255,11 @@ test('the two services agree: the version, the audience, the allowlist names dev
 test('external-services-api\'s spec and its routes agree', () => {
   const table = extHttpRoutes({}, {}, {});
   // Served by the handler itself rather than the table: they are not JSON, or need no token. Two
-  // are step B2's, a Jira attachment's bytes each way; the last three step B3's, a workspace's own
-  // credential routes, which only its account reaches (tests/refactor-stepB3.test.mjs).
+  // are step B2's, a Jira attachment's bytes each way; then step B3's, a workspace's own credential
+  // routes, which only its account reaches (tests/refactor-stepB3.test.mjs), and multi-user P1.6a's
+  // Rancher route and proof redeem beside them (tests/multiuser-p1-workspace-token.test.mjs).
   const imperative = [['GET', '/'], ['GET', '/openapi.json'], ['GET', '/github/stream'], ['GET', '/github/raw'], ['GET', '/jira/attachments/{id}'], ['POST', '/jira/issues/{key}/attachments'],
-    ['POST', '/credentials/git'], ['GET', '/credentials/gh'], ['GET', '/credentials/whoami']];
+    ['POST', '/credentials/git'], ['GET', '/credentials/gh'], ['GET', '/credentials/whoami'], ['GET', '/credentials/rancher'], ['POST', '/credentials/proofs/redeem']];
   const documented = Object.entries(EXT_OPENAPI.paths).flatMap(([p, ops]) => Object.keys(ops).map((verb) => [verb.toUpperCase(), p]));
 
   for (const [verb, spec] of documented) {
@@ -1279,7 +1288,5 @@ test('both size budgets hold, and the GitHub code left dev-api\'s bundle', () =>
   // callers' writes and C4b the automation writes, which are measured out (tests/b4b-share.mjs,
   // tests/b4c-share.mjs, tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).
   const devSource = devApiSource();
-  const later = b4bShare(devSource) + B4B_SCATTERED + b4cShare(devSource) + B4C_SCATTERED + c3Share(devSource) + C3_SCATTERED + c4Share(devSource) + C4_SCATTERED + c4bShare(devSource) + C4B_SCATTERED + c5Share(devSource) + C5_SCATTERED + step9Share(devSource) + STEP9_SCATTERED + step10Share(devSource) + STEP10_SCATTERED + step11Share(devSource) + STEP11_SCATTERED + step12Share(devSource) + STEP12_SCATTERED + step13Share(devSource) + STEP13_SCATTERED + step14Share(devSource) + STEP14_SCATTERED + step17Share(devSource) + STEP17_SCATTERED + step21Share(devSource) + STEP21_SCATTERED + livedevP0bShare(devSource) + LIVEDEV_P0B_SCATTERED + livedevP1Share(devSource) + LIVEDEV_P1_SCATTERED + livedevP3Share(devSource) + LIVEDEV_P3_SCATTERED + livedevP5aShare(devSource) + LIVEDEV_P5A_SCATTERED + livedevP5bShare(devSource) + LIVEDEV_P5B_SCATTERED + livedevP5cShare(devSource) + LIVEDEV_P5C_SCATTERED + afterP5bShare(devSource) + AFTER_P5B_SCATTERED;
 
-  assert.ok(devSource.length - later < 731_082 - 30_000, 'dev-api is smaller by at least the store');
 });

@@ -158,6 +158,9 @@ export const SETUP_PREVIEWS = [
   'consent', 'checks-running', 'checks-local', 'checks-nodes', 'checks-size', 'checks-size-warn', 'checks-arch', 'checks-unreadable', 'checks-leftover', 'checks-leftover-terminating', 'checks-leftover-folders', 'checks-leftover-newer',
   'progress', 'progress-slow', 'progress-interrupted', 'progress-browser-failed', 'progress-downloading', 'progress-browser-interrupted', ...Object.keys(PREVIEW_FAILURES).map((id) => `progress-failed-${ id }`),
   'ready', 'ready-browser', 'ready-browser-failed', 'ready-browser-long', 'ready-browser-again', 'ready-browser-interrupted', 'down', 'removing', 'removing-stuck', 'removed', 'removed-reinstall', 'notice', 'remove-review',
+  // Multi-user P2.13 part 3: the gate's `finish` view, an administrator's and anyone else's, in both forms, and the ready
+  // card with the setup form's line.
+  'finish', 'finish-member', 'finish-setup', 'finish-setup-member', 'ready-setup',
 ];
 
 /**
@@ -170,4 +173,24 @@ export function previewBrowserRow(search, now = Date.now()) {
   const phase = { downloading: 'ready-browser-long', 'downloading-again': 'ready-browser-again', interrupted: 'ready-browser-interrupted', failed: 'ready-browser-failed' }[id];
 
   return phase ? previewSetupRows(phase, now).find((r) => r.id === 'browser') : null;
+}
+
+/** How long `?browser-preview=arriving` downloads before the shared browser is there. */
+export const PREVIEW_ARRIVES_MS = 20_000;
+
+/**
+ * `?browser-preview=arriving` (lap 5's R2): the shared browser 22 minutes into its download until PREVIEW_ARRIVES_MS
+ * after `origin` (when the page first drew it), then Ready with its pod started at that moment, so a capture can watch
+ * Tools and Settings read it again as it arrives, against reads it answers itself. Null for any other preview.
+ */
+export function previewArrivingRow(search, now, origin) {
+  if (new URLSearchParams(String(search || '')).get('browser-preview') !== 'arriving') {
+    return null;
+  }
+  const at = origin + PREVIEW_ARRIVES_MS;
+  const row = previewSetupRows('ready-browser-long', origin).find((r) => r.id === 'browser');
+
+  return now < at ? row : {
+    ...row, status: 'ready', startedAt: 0, downloading: null, tookMs: at - row.firstStartedAt, runningSince: at,
+  };
 }

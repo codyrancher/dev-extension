@@ -3,6 +3,7 @@
 // is called, what it can be configured with and what it starts as are home-layout.mjs's WIDGET_TYPES,
 // which node tests read; tests/home-widgets.test.mjs holds the two halves to the same list of types.
 import { defineAsyncComponent } from 'vue';
+import WidgetSkeleton from '../components/home/WidgetSkeleton.vue';
 import { prRows, issueRows, alertRows } from '../row-actions.mjs';
 import {
   home, homeRepo, dependabotOf, readDependabot, readJira, queueDrawn,
@@ -20,7 +21,11 @@ export interface WidgetEntry {
   prime?(widget: Json): void;
 }
 
-const lazy = (load: () => Promise<Json>) => defineAsyncComponent({ loader: load, delay: 0 });
+/**
+ * A widget's code, loaded when one is drawn: until it is, the frame draws the widget's own skeleton (WidgetSkeleton,
+ * handed the widget), at once, so a frame is never an empty box that grows when its code lands.
+ */
+const lazy = (load: () => Promise<Json>) => defineAsyncComponent({ loader: load, loadingComponent: WidgetSkeleton, delay: 0 });
 
 export const WIDGETS: Record<string, WidgetEntry> = {
   setup: {
@@ -46,7 +51,7 @@ export const WIDGETS: Record<string, WidgetEntry> = {
   workspaces: {
     component: lazy(() => import(/* webpackChunkName: "my-work-lists" */ '../components/home/widgets/WorkspacesWidget.vue')),
     sources:   ['workspaces', 'prefs'],
-    count:     (widget) => (home.workspacesLoaded ? home.workspaces.filter((w) => widget.config.includeStopped || w.state !== 'stopped').length : null),
+    count:     (widget) => (home.counts[widget.id] ?? (home.workspacesLoaded ? home.workspaces.filter((w) => widget.config.includeStopped || w.state !== 'stopped').length : null)),
   },
   dependabot: {
     component: lazy(() => import(/* webpackChunkName: "my-work-rota" */ '../components/home/widgets/DependabotWidget.vue')),
@@ -79,5 +84,10 @@ export const WIDGETS: Record<string, WidgetEntry> = {
         readJira();
       }
     },
+  },
+  'hook-widget': {
+    component: lazy(() => import(/* webpackChunkName: "my-work-hook-widget" */ '../components/home/widgets/HookWidget.vue')),
+    sources:   [],
+    count:     (widget) => home.counts[widget.id] ?? null,
   },
 };

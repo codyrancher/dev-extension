@@ -10,7 +10,8 @@
  *
  * `edge="bottom"` is the other use: a card's action bar on a phone, kept in view at the bottom of the screen
  * while the card above it is taller than the screen (P2's setup card). Its sentinel sits just below it, its rule
- * is above it while stuck, and it holds its content at full width.
+ * is above it while stuck, and it holds its content at full width. The sentinel takes back its parent's row gap,
+ * so a card's foot under the bar is the card's own padding and not a gap after an element nobody sees.
  */
 export default {
   name: 'StickyBar',
@@ -51,7 +52,7 @@ export default {
 
   emits: ['stuck'],
   data() {
-    return { stuck: false, inset: 0 };
+    return { stuck: false, inset: 0, pull: 0 };
   },
 
   watch: {
@@ -87,11 +88,15 @@ export default {
       return at ? parseFloat(getComputedStyle(at)[this.edge === 'bottom' ? 'paddingBottom' : 'paddingTop']) || 0 : 0;
     },
 
-    /** The element that scrolls it, or null for the page itself. */
+    /**
+     * The element that scrolls it, or null for the page itself: as for `position: sticky`, the nearest ancestor whose
+     * overflow is anything but visible or clip. `hidden` counts: the workspace page's main is `overflow: hidden`, and
+     * passing over it reached Rancher's own main, zero pixels tall, so every bar on the page read as pinned.
+     */
     scroller() {
       let at = this.$refs.sentinel?.parentElement;
 
-      while (at && at !== document.body && !/(auto|scroll|overlay)/.test(getComputedStyle(at).overflowY)) {
+      while (at && at !== document.body && /^(visible|clip)$/.test(getComputedStyle(at).overflowY)) {
         at = at.parentElement;
       }
 
@@ -103,6 +108,8 @@ export default {
       this.observer = null;
       this.stuck = false;
       this.inset = this.sticky ? this.scrollerPad() : 0;
+      // A bottom sentinel is one more item in its parent's column, so the parent's gap would open under the bar.
+      this.pull = this.edge === 'bottom' && this.$refs.sentinel ? parseFloat(getComputedStyle(this.$refs.sentinel.parentElement).rowGap) || 0 : 0;
       if (!this.sticky || typeof IntersectionObserver === 'undefined' || !this.$refs.sentinel) {
         return;
       }
@@ -140,6 +147,7 @@ export default {
     v-if="edge === 'bottom'"
     ref="sentinel"
     class="sticky-bar__sentinel"
+    :style="pull ? { marginTop: `${ -pull }px` } : undefined"
     aria-hidden="true"
   />
 </template>

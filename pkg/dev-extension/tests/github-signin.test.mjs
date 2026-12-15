@@ -17,22 +17,24 @@ const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const server = read('dev-api/server.mjs');
 
 test('dev-api keeps who asked, one ask per asker, and forgets them once the browser is signed in', () => {
-  assert.match(server, /await githubSigninWrite\(\[\.\.\.asks\.filter\(\(a\) => a\.who !== who\), \{ who, reason: String\(reason \|\| ''\)\.slice\(0, 200\), at: new Date\(\)\.toISOString\(\) \}\]\);/);
-  assert.match(server, /if \(session\.signedIn && asks\.length\) \{\n\s+await githubSigninWrite\(\[\]\)\.catch\(\(\) => \{\}\);/);
+  assert.match(server, /await githubSigninWrite\(\[\.\.\.asks\.filter\(\(a\) => a\.who !== who\), \{ who, reason: String\(reason \|\| ''\)\.slice\(0, 200\), at: new Date\(\)\.toISOString\(\) \}\], person\);/);
+  assert.match(server, /if \(session\.signedIn && asks\.length\) \{\n\s+await githubSigninWrite\(\[\], person\)\.catch\(\(\) => \{\}\);/);
   assert.match(server, /hubPublish\(\(p\) => p === '\/github\/signin'\);/);
   assert.match(server, /\[\/\^\\\/github\\\/signin\$\/, \(status\) => \(status\?\.asks\?\.length \? 10_000 : 60_000\)\],/, 'read often while somebody waits');
 });
 
 test('the routes: the state, an agent\'s ask that can wait, and the page\'s not now', () => {
-  assert.match(server, /\['GET', \/\^\\\/github\\\/signin\$\/, async\(\) => githubSigninStatus\(\)\],/);
-  assert.match(server, /\['POST', \/\^\\\/github\\\/signin\\\/request\$\/, async\(m, url, body, req\) => githubSigninRequest\(req, body \|\| \{\}, url\.searchParams\.get\('wait'\)\)\],/);
-  assert.match(server, /\['POST', \/\^\\\/github\\\/signin\\\/dismiss\$\/, async\(\) => \{/);
+  assert.match(server, /\['GET', \/\^\\\/github\\\/signin\$\/, async\(m, url, body, req\) => githubSigninStatus\(await personHere\(req\)\), 'p:me'\],/);
+  assert.match(server, /\['POST', \/\^\\\/github\\\/signin\\\/request\$\/, async\(m, url, body, req\) => githubSigninRequest\(req, body \|\| \{\}, url\.searchParams\.get\('wait'\)\), 'p:me'\],/);
+  assert.match(server, /\['POST', \/\^\\\/github\\\/signin\\\/dismiss\$\/, async\(m, url, body, req\) => \{/);
   assert.ok(uiAggDevApiAllowed('POST', '/github/signin/dismiss'), 'the page\'s not now is a write the aggregator forwards');
   assert.ok(!uiAggDevApiAllowed('POST', '/github/signin/request'), 'asking is an agent\'s, not the page\'s');
 });
 
 test('an upload that finds the browser signed out asks, in both places it can find out', () => {
-  assert.equal((server.match(/await githubSigninAsk\(githubSigninWho\(file\), `uploading \$\{ name \}`\)\.catch\(\(\) => \{\}\);/g) || []).length, 2);
+  const uploadSrc = read('dev-api/browser-upload.mjs');
+
+  assert.equal((uploadSrc.match(/await githubSigninAsk\(githubSigninWho\(file\), `uploading \$\{ name \}`\)\.catch\(\(\) => \{\}\);/g) || []).length, 2);
   assert.match(server, /function githubSigninWho\(file\) \{\n\s+return \(\/\\\/workspaces\\\/\(\[a-z0-9\]\[a-z0-9-\]\*\)\\\/\/\.exec/);
 });
 
@@ -46,7 +48,7 @@ test('every Dev page shows the prompt for a new ask, the VPN\'s first, and it op
   assert.match(shell, /<GithubSignin\n\s+v-if="githubPrompt && !vpnPrompt"/);
   const prompt = read('components/GithubSignin.vue');
 
-  assert.match(prompt, /window\.open\(globalBrowserUrl\(\), '_blank', 'noopener'\);/);
+  assert.match(prompt, /window\.open\(this\.browserDesktopUrl \|\| globalBrowserUrl\(\), '_blank', 'noopener'\);/);
   assert.match(prompt, /await githubSigninDismiss\(\)\.catch\(\(\) => \{\}\);/);
   assert.match(prompt, /notifyGithubSigninDone\(\);/);
   assert.match(prompt, /notifyGithubSigninCancelled\(\);/);

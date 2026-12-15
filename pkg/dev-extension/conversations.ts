@@ -639,21 +639,68 @@ export async function setConversationThinking(id: string, on: boolean): Promise<
   await conversationApi(conversationPath(id, '/thinking'), { method: 'POST', body: JSON.stringify({ on }), timeoutMs: PANE_CALL_MS });
 }
 
+export const CONVERSATION_ATTACHMENT_MAX = 5_000_000;
+export const CONVERSATION_ATTACHMENT_CHUNK_MAX = 700_000;
+
 /**
  * An image written where a conversation's pane can attach it, as `<name>` in the conversation's own
  * image directory: the path to put in the message, as the pane names it. Its bytes are the body, up
- * to IMAGE_MAX (pod.ts); see POST /conversations/{id}/image.
+ * to IMAGE_MAX (pod.ts); see POST /conversations/{id}/image. Optional `chunk` carries `offset` and
+ * `final` for multi-chunk attachments up to CONVERSATION_ATTACHMENT_MAX.
  */
-export async function writeConversationImage(id: string, name: string, bytes: Uint8Array): Promise<string> {
-  const written = await conversationApi(conversationPath(id, `/image?${ new URLSearchParams({ name }) }`), {
+export async function writeConversationImage(
+  id: string,
+  name: string,
+  bytes: Uint8Array,
+  chunk?: { offset: number; final: boolean },
+): Promise<string> {
+  const params = chunk
+    ? new URLSearchParams({ name, offset: String(chunk.offset), final: chunk.final ? '1' : '0' })
+    : new URLSearchParams({ name });
+  const written = await conversationApi(conversationPath(id, `/image?${ params }`), {
     method: 'POST', body: bytes, headers: { 'Content-Type': 'application/octet-stream' }, timeoutMs: PANE_CALL_MS,
   });
 
+  if (chunk && !chunk.final) {
+    return '';
+  }
   if (!String(written?.path || '').startsWith('/')) {
     throw new Error('dev-api did not say where the image was written.');
   }
 
   return written.path;
+}
+
+/**
+ * Write a conversation attachment (image or text/JSON/SVG up to 5 MiB) into the conversation's
+ * image directory. Uses single-shot `POST /conversations/{id}/image` up to 700 KiB and chunks
+ * larger files with `offset`/`final` query params so no request crosses Rancher's 1 MiB proxy limit.
+ */
+export async function writeConversationAttachment(id: string, name: string, bytes: Uint8Array): Promise<string> {
+  if (!bytes?.length) {
+    throw new Error('Attachment is empty.');
+  }
+  if (bytes.length > CONVERSATION_ATTACHMENT_MAX) {
+    throw new Error(`Attachment exceeds ${ CONVERSATION_ATTACHMENT_MAX } bytes.`);
+  }
+  if (bytes.length <= CONVERSATION_ATTACHMENT_CHUNK_MAX) {
+    return writeConversationImage(id, name, bytes);
+  }
+
+  let finalPath = '';
+
+  for (let offset = 0; offset < bytes.length; offset += CONVERSATION_ATTACHMENT_CHUNK_MAX) {
+    const end = Math.min(bytes.length, offset + CONVERSATION_ATTACHMENT_CHUNK_MAX);
+    const slice = bytes.subarray(offset, end);
+    const final = end >= bytes.length;
+    const path = await writeConversationImage(id, name, slice, { offset, final });
+
+    if (final) {
+      finalPath = path;
+    }
+  }
+
+  return finalPath;
 }
 
 export async function renameConversation(workspace: string, id: string, title: string): Promise<void> {

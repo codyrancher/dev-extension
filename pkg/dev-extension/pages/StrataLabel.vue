@@ -19,25 +19,38 @@ const listTo = { name: STRATA_ROUTE, params: { product: DEV_PRODUCT, cluster: BL
     max-width="1000px"
     center
   >
-    <Stack gap="4">
-      <UiLink
-        :to="listTo"
-        data-testid="strata-back"
+    <!--
+      As tall as the page at least, so "You can't open this label" fills it as a note's does (design review W6), and as
+      tall as a long label, so the page still scrolls with its inset below the last section: the filling Stack alone
+      shrank to the page, and what overflowed it scrolled with no inset at the end.
+    -->
+    <Box
+      fill
+      min-height="auto"
+    >
+      <Stack
+        gap="4"
+        fill
       >
-        <Row gap="2">
-          <UiIcon
-            name="icon-chevron-left"
-            size="sm"
-          />
-          <UiText tone="accent">
-            Notes
-          </UiText>
-        </Row>
-      </UiLink>
-      <LabelView
-        :key="labelId"
-        :label-id="labelId"
-      />
-    </Stack>
+        <UiLink
+          :to="listTo"
+          data-testid="strata-back"
+        >
+          <Row gap="2">
+            <UiIcon
+              name="icon-chevron-left"
+              size="sm"
+            />
+            <UiText tone="accent">
+              Notes
+            </UiText>
+          </Row>
+        </UiLink>
+        <LabelView
+          :key="labelId"
+          :label-id="labelId"
+        />
+      </Stack>
+    </Box>
   </Box>
 </template>

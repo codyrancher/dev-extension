@@ -30,6 +30,7 @@ import hlCss from 'highlight.js/lib/languages/css';
 import hlScss from 'highlight.js/lib/languages/scss';
 // @ts-ignore
 import hlMarkdown from 'highlight.js/lib/languages/markdown';
+import { allowHtml, finishMd } from './md-html.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -147,20 +148,21 @@ export function hl(row: DiffRow): string {
 }
 
 // ── Markdown rendering (comments + conversation) ──
-// Raw HTML in bodies is escaped, not rendered - comment authors are arbitrary GitHub users.
 export function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-marked.use({ renderer: { html(token: Json) { return escapeHtml(token?.raw ?? ''); } } as Json });
+// Comment authors are arbitrary GitHub users, so the HTML they write is kept only as GitHub keeps it (md-html.mjs
+// allowHtml). marked 4 hands this the raw text, where it used to be read as a token's `raw`, which it does not have:
+// every tag was dropped, and with it every `<img>` screenshot and every `<details>` summary.
+marked.use({ renderer: { html(raw: Json) { return allowHtml(typeof raw === 'string' ? raw : raw?.raw ?? raw?.text ?? ''); } } as Json });
 
-export function renderMd(text: string): string {
+/** Markdown as GitHub draws it; with `repo`, its references (`#12`, `@login`) are links into it (md-html.mjs). */
+export function renderMd(text: string, repo = ''): string {
   const cleaned = (text || '').replace(/<!--[\s\S]*?-->/g, '');
 
   try {
-    const html = marked.parse(cleaned, { async: false, breaks: true, gfm: true }) as string;
-
-    return html.replace(/<a href/g, '<a target="_blank" rel="noopener" href');
+    return finishMd(marked.parse(cleaned, { async: false, breaks: true, gfm: true }) as string, repo);
   } catch {
     return escapeHtml(cleaned);
   }

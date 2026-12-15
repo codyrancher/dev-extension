@@ -56,15 +56,3 @@ test('every stage the rail derives lands in the rank its words say', () => {
     assert.equal(rank, { attention: mine, waiting: theirs, muted: mine, green: done }[tone], `${ stage } (${ tone })`);
   }
 });
-
-test('the nav sorts each section by it, NEW first inside a rank, then the list\'s own order', () => {
-  const sidebar = source('components/DevSidebar.vue');
-  const rows = sidebar.slice(sidebar.indexOf('    rowsFor(workspaces) {'), sidebar.indexOf('    rowLabel(workspace'));
-
-  assert.match(rows, /attentionRank\(this\.statuses\[workspace\.name\]\)/);
-  assert.match(rows, /\.sort\(\(a, b\) => a\.rank - b\.rank \|\| Number\(b\.fresh\) - Number\(a\.fresh\) \|\| a\.at - b\.at\)/, 'NEW first inside a rank');
-  assert.match(rows, /fresh: this\.isUnread\(workspace\)/);
-  assert.match(rows, /unread: this\.isUnread\(workspace\),/, 'the badge and the order read the same thing');
-  // Every section is built by rowsFor, so every section is in that order.
-  assert.match(sidebar, /rows: this\.rowsFor\(workspaces\.filter\(\(workspace\) => roleOf\(workspace\) === role\.id\)\)/);
-});

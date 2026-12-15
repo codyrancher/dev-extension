@@ -3,16 +3,22 @@
 //
 // They were the foot of the sidebar, and moved here when the sidebar left the desktop (the person, 2026-11-30: the
 // workspaces became a page of their own and these needed "a new place ... perhaps in the headers"). One component so
-// the footer and the phone's drawer draw the same numbers from the same reads: `layout="footer"` is one row of four
-// meters along the foot of the page, `layout="stack"` the sidebar's column of four.
+// the footer and the phone's drawer draw the same numbers from the same reads: `layout="footer"` is one row of groups
+// along the foot of the page, `layout="stack"` the same groups one under another (each plan's five-hour session over
+// its week, the node's memory over its disk).
 //
 // Both reads are on dev-api's hub (events.ts `watch`), so a second copy of this costs nothing extra: one read in dev-api
 // shared by every tab, pushed only when a number moved. Each is seeded from localStorage so the bars never pop in.
+//
+// The plans are the agent's (design B3, multi-user P2.13): without an agent of one's own they are another person's
+// usage, so only the node's memory and disk are drawn, and until GET /me has said, neither plan is.
+import { whenAdminKnown } from '../install-gate';
 import { watch } from '../events';
+import { meNow, readMe, devFetch, DEV_API } from '../api';
+import { meRecordAgentOwn } from '../me-record.mjs';
 import {
-  Box, Row, Stack, UiIcon, UiLink, UiProgressBar, UiText
+  Box, CliMark, Row, Stack, UiIcon, UiLink, UiProgressBar, UiText
 } from '../ui';
-import CliMark from './CliMark.vue';
 import { cliMark } from '../agent-clis.mjs';
 import { claudeConnectionMeterName } from '../claude-connection.mjs';
 import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../config/constants';
@@ -24,6 +30,14 @@ function kept(key) {
   } catch {
     return null;
   }
+}
+
+/**
+ * A plan read that says its CLI is not signed in, or its login expired: the read's own words, as /system/health reads
+ * them (dev-api/system-health.mjs).
+ */
+function usageSignedOut(block) {
+  return /not signed in|has expired|login has expired/i.test(String(block?.error || ''));
 }
 
 /** Kept for the next load; a full or disabled storage only means the bars start empty next time. */
@@ -53,8 +67,11 @@ export default {
     return {
       /** `{ memTotal, memUsed, diskTotal, diskUsed, ok }` from dev-api's `/system/stats`. */
       stats: kept('dev.systemStats'),
-      /** dev-api's `/system/usage`: the Claude and agy plan windows. */
-      usage: kept('dev.planUsage'),
+      /**
+       * dev-api's GET /me/usage (multi-user phase 3, P3.7): the person's own Claude and agy plan windows, and
+       * `staleSince` while their agent is stopped. Kept per person, so one browser never shows another's numbers.
+       */
+      usage: null,
       /**
        * How new conversations connect, from dev-api's health: `aws` (Claude Platform on AWS, which keeps the spend, so
        * the plan's limit is not shown at all) or `login`.
@@ -64,6 +81,16 @@ export default {
   },
 
   computed: {
+    /** The person has an agent of their own: the plans' bars are theirs to see (true only once GET /me has said). */
+    agentOwn() {
+      return meRecordAgentOwn(meNow.record, meNow.known) === true;
+    },
+
+    /** New conversations on Claude Platform on AWS, for someone with an agent of their own: no Claude limit to show. */
+    onAws() {
+      return this.via === 'aws' && this.agentOwn;
+    },
+
     /** What the bottom names the connection: the AWS line, or the login limit's label (claude-connection.mjs). */
     claudeName() {
       return claudeConnectionMeterName(this.via);
@@ -83,46 +110,63 @@ export default {
      */
     usageBars() {
       const out = [];
-      const at = (iso, how) => {
+
+      if (!this.agentOwn) {
+        return out;
+      }
+      const clock = (iso) => {
         const when = iso ? new Date(iso) : null;
 
-        return when && !Number.isNaN(when.getTime()) ? when.toLocaleString([], how) : '';
+        return when && !Number.isNaN(when.getTime()) ? when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+      };
+      // How old the numbers are (design review of phase 3, 6.3): never the read's own error, which is not the person's.
+      const old = (block) => {
+        if (this.usage?.staleSince) {
+          return `, as of ${ clock(this.usage.staleSince) }, while your agent is stopped`;
+        }
+
+        return block.staleSince ? `, as of ${ clock(block.staleSince) }; newer numbers couldn't be read` : '';
+      };
+      const at = (iso) => {
+        const when = iso ? new Date(iso) : null;
+
+        return when && !Number.isNaN(when.getTime()) ? when.toLocaleString([], {
+          weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'
+        }) : '';
       };
       const claude = this.via === 'aws' ? null : this.usage?.claude;
 
-      if (claude?.week) {
+      if (claude?.week && !usageSignedOut(claude)) {
         const week = claude.week;
-        const resets = at(week.resetsAt, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+        const resets = at(week.resetsAt);
         const beside = [
           claude.session && `five-hour session ${ claude.session.percent }%`,
           claude.opus && `Opus week ${ claude.opus.percent }%`,
           claude.sonnet && `Sonnet week ${ claude.sonnet.percent }%`,
         ].filter(Boolean);
-        const old = claude.staleSince ? ` · as of ${ at(claude.staleSince, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) }, since ${ claude.error || 'it could not be read' }` : '';
 
         out.push({
           label:   'CLD',
           percent: week.percent,
           value:   `${ week.percent }% wk`,
-          title:   `${ this.claudeName }${ claude.plan ? ` (${ claude.plan })` : '' }: ${ week.percent }% of this week's limit used${ resets ? `, resets ${ resets }` : '' }${ beside.length ? ` · ${ beside.join(' · ') }` : '' }${ old }`,
+          title:   `Your Claude plan${ claude.plan ? ` (${ claude.plan })` : '' }: ${ week.percent }% of this week's limit used${ resets ? `, resets ${ resets }` : '' }${ beside.length ? ` · ${ beside.join(' · ') }` : '' }${ old(claude) }`,
         });
       }
       const agy = this.usage?.agy;
 
-      if (agy?.week) {
+      if (agy?.week && !usageSignedOut(agy)) {
         const week = agy.week;
-        const resets = at(week.resetsAt, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+        const resets = at(week.resetsAt);
         const beside = [
           agy.session && `five-hour session ${ agy.session.percent }%`,
           agy.claudeWeek && `Claude/GPT week ${ agy.claudeWeek.percent }%`,
         ].filter(Boolean);
-        const old = agy.staleSince ? ` · as of ${ at(agy.staleSince, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) }, since ${ agy.error || 'it could not be read' }` : '';
 
         out.push({
           label:   'AGY',
           percent: week.percent,
           value:   `${ week.percent }% wk`,
-          title:   `Antigravity: ${ week.percent }% of this week's limit used (${ 100 - week.percent }% left)${ resets ? `, resets ${ resets }` : '' }${ beside.length ? ` · ${ beside.join(' · ') }` : '' }${ old }`,
+          title:   `Your Antigravity plan: ${ week.percent }% of this week's limit used (${ 100 - week.percent }% left)${ resets ? `, resets ${ resets }` : '' }${ beside.length ? ` · ${ beside.join(' · ') }` : '' }${ old(agy) }`,
         });
       }
 
@@ -161,7 +205,14 @@ export default {
       };
       const tone = (p) => (p > 80 ? 'error' : 'accent');
       const plan = (id, name, u, weekTitle) => {
-        if (!u?.week) {
+        // Signed out, or never signed in to Claude: "Signed out" in the bar's place. Antigravity never signed in is
+        // absent; one whose login expired says so as Claude's does (design review of phase 3, 6.3).
+        if (usageSignedOut(u) && (id === 'claude' || /expired/i.test(u.error))) {
+          return {
+            id, name, mark: cliMark(id), signedOut: true, title: `${ name }: you're not signed in`, rows: [],
+          };
+        }
+        if (!u?.week || usageSignedOut(u)) {
           return null;
         }
         const s = u.session;
@@ -194,67 +245,73 @@ export default {
       } : null;
 
       const claude = this.via === 'aws' ? null : plan('claude', this.claudeName, this.usage?.claude, weekTitle('CLD'));
+      const plans = this.agentOwn ? [claude, plan('agy', 'Antigravity', this.usage?.agy, weekTitle('AGY'))] : [];
 
-      return [claude, plan('agy', 'Antigravity', this.usage?.agy, weekTitle('AGY')), node].filter(Boolean);
-    },
-
-    /** Every meter in one shape, the plans first: what both layouts draw. */
-    meters() {
-      return [
-        ...this.usageBars.map((bar) => ({
-          label:     bar.label,
-          percent:   Math.min(100, bar.percent),
-          value:     bar.value,
-          title:     bar.title,
-          ariaLabel: `${ bar.label } weekly usage`,
-          ariaText:  bar.title,
-        })),
-        ...this.bars.map((bar) => ({
-          label:     bar.label,
-          percent:   bar.percent,
-          value:     this.bytes(bar.used),
-          title:     `${ bar.label }: ${ this.bytes(bar.used) } of ${ this.bytes(bar.total) } used (${ bar.percent }%)`,
-          ariaLabel: `${ bar.label } used`,
-          ariaText:  `${ this.bytes(bar.used) } of ${ this.bytes(bar.total) }, ${ bar.percent }%`,
-        })),
-      ].map((meter) => ({ ...meter, tone: meter.percent > 80 ? 'error' : 'accent' }));
+      return [...plans, node].filter(Boolean);
     },
   },
 
   mounted() {
-    // Ten seconds is the floor dev-api reads the node at; it is pushed only when a number has actually moved.
-    this.stopStats = watch('/system/stats', (seen) => {
-      if (seen?.ok) {
-        this.stats = seen;
-        keep('dev.systemStats', seen);
+    // Ten seconds is the floor dev-api reads the node at; it is pushed only when a number has actually moved. The node is
+    // the cluster's, an administrator's to read (decision 17), once the shell has said so: asked before its schemas
+    // load, isAdminUser throws, and this hook stopped there (N=45's page rig).
+    whenAdminKnown().then((admin) => {
+      if (!admin || this.gone) {
+        return;
       }
-    }, { every: 10000 });
+      this.stopStats = watch('/system/stats', (seen) => {
+        if (seen?.ok) {
+          this.stats = seen;
+          keep('dev.systemStats', seen);
+        }
+      }, { every: 10000 });
+    }).catch(() => undefined);
     // dev-api asks the plans at most every five minutes whatever this asks, so the minute is only how soon a new
     // number is seen.
-    this.stopUsage = watch('/system/usage', (seen) => {
-      if (seen?.claude?.week || seen?.agy?.week) {
-        const merged = {
-          ...(this.usage || {}),
-          ...(seen.claude?.week ? { claude: seen.claude } : {}),
-          ...(seen.agy?.week ? { agy: seen.agy } : {}),
-        };
-
-        this.usage = merged;
-        keep('dev.planUsage', merged);
+    readMe().then((me) => {
+      this.usage ||= me?.owner ? kept(`dev.planUsage.${ me.owner }`) : null;
+    }).catch(() => undefined);
+    this.stopUsage = watch('/me/usage', (seen) => {
+      // GET /me not answered yet (dev-api was down when this mounted): asked again with each read.
+      if (!meNow.known) {
+        readMe().catch(() => undefined);
       }
-    }, { every: 60000 });
-    // The health every page already watches says how new conversations connect; one read in dev-api for every tab.
-    this.stopHealth = watch('/system/health', (seen) => {
-      const via = seen?.cli?.claude?.connection?.via;
+      const owner = meNow.record?.owner;
 
-      if (via === 'aws' || via === 'login') {
-        this.via = via;
-        keep('dev.claudeVia', via);
+      if (!owner || !seen || typeof seen !== 'object') {
+        return;
       }
-    }, { every: 30000 });
+      // A read that says signed out is kept too: it is what the bar's place says. One that says nothing keeps the last.
+      const has = (b) => !!b && (!!b.week || usageSignedOut(b));
+      const merged = {
+        ...(this.usage || {}),
+        ...(has(seen.claude) ? { claude: seen.claude } : {}),
+        ...(has(seen.agy) ? { agy: seen.agy } : {}),
+        staleSince: String(seen.staleSince || ''),
+      };
+
+      this.usage = merged;
+      keep(`dev.planUsage.${ owner }`, merged);
+    }, { every: 60000, read: () => devFetch(`${ DEV_API }/me/usage`, { timeoutMs: 10_000 }) });
+    // How new conversations connect is this Rancher's, in the health an administrator's page already watches (one read
+    // in dev-api for every tab). Anyone else's conversations start on their own login, so theirs stays `login`.
+    whenAdminKnown().then((admin) => {
+      if (!admin || this.gone) {
+        return;
+      }
+      this.stopHealth = watch('/system/health', (seen) => {
+        const via = seen?.cli?.claude?.connection?.via;
+
+        if (via === 'aws' || via === 'login') {
+          this.via = via;
+          keep('dev.claudeVia', via);
+        }
+      }, { every: 30000 });
+    }).catch(() => undefined);
   },
 
   beforeUnmount() {
+    this.gone = true;
     this.stopStats?.();
     this.stopUsage?.();
     this.stopHealth?.();
@@ -282,7 +339,7 @@ export default {
     "maybe stack some"): each plan's five-hour session over its week, and the node's memory over its disk.
   -->
   <Row
-    v-if="(groups.length || via === 'aws') && layout === 'footer'"
+    v-if="(groups.length || onAws) && layout === 'footer'"
     gap="6"
     align="center"
     wrap
@@ -290,7 +347,7 @@ export default {
   >
     <!-- Claude Platform on AWS: no limit to show, only which connection new conversations use. -->
     <UiLink
-      v-if="via === 'aws'"
+      v-if="onAws"
       :to="cliTo"
       tone="muted"
       data-testid="dev-usage-claude-connection"
@@ -370,7 +427,20 @@ export default {
         max-width="200px"
         :shrink="false"
       >
-        <Stack gap="1">
+        <UiText
+          v-if="group.signedOut"
+          v-clean-tooltip="{ content: group.title, placement: 'top' }"
+          size="sm"
+          tone="muted"
+          :aria-label="group.title"
+          data-testid="dev-usage-signed-out"
+        >
+          Signed out
+        </UiText>
+        <Stack
+          v-else
+          gap="1"
+        >
           <UiProgressBar
             v-for="row in group.rows"
             :key="row.label"
@@ -389,13 +459,18 @@ export default {
       </Box>
     </Row>
   </Row>
+  <!--
+    The phone's drawer (and a desktop column): the same groups as the footer, one under another at the drawer's width,
+    so a phone sees each plan's five-hour session too (the person, 2026-12-07: "Mobile needs the 5 hr").
+  -->
   <Stack
-    v-else-if="meters.length || via === 'aws'"
-    gap="2"
+    v-else-if="groups.length || onAws"
+    gap="3"
     data-testid="dev-usage-meters"
   >
+    <!-- Which connection new conversations use, named in words: the AWS line, or over the login's limit. -->
     <UiLink
-      v-if="via === 'aws' || usageBars.some((bar) => bar.label === 'CLD')"
+      v-if="onAws || groups.some((group) => group.id === 'claude')"
       :to="cliTo"
       tone="muted"
       data-testid="dev-usage-claude-connection"
@@ -404,18 +479,62 @@ export default {
         {{ claudeName }}
       </UiText>
     </UiLink>
-    <UiProgressBar
-      v-for="meter in meters"
-      :key="meter.label"
-      compact
-      :label="meter.label"
-      :value-text="meter.value"
-      :value="meter.percent"
-      :max="100"
-      :tone="meter.tone"
-      :title="meter.title"
-      :aria-label="meter.ariaLabel"
-      :aria-valuetext="meter.ariaText"
-    />
+    <Row
+      v-for="group in groups"
+      :key="group.id"
+      gap="3"
+      align="center"
+      :data-meter-group="group.id"
+    >
+      <!-- One width for every mark, so the three groups' bars start in one column. -->
+      <Box
+        role="img"
+        :aria-label="group.name"
+        min-width="16px"
+        :shrink="false"
+      >
+        <CliMark
+          v-if="group.mark"
+          :mark="group.mark"
+          :size="16"
+          untitled
+        />
+        <UiIcon
+          v-else
+          name="icon-cluster"
+          size="sm"
+          tone="muted"
+        />
+      </Box>
+      <Box fill>
+        <UiText
+          v-if="group.signedOut"
+          size="sm"
+          tone="muted"
+          :title="group.title"
+          data-testid="dev-usage-signed-out"
+        >
+          Signed out
+        </UiText>
+        <Stack
+          v-else
+          gap="1"
+        >
+          <UiProgressBar
+            v-for="row in group.rows"
+            :key="row.label"
+            compact
+            :label="row.label"
+            :value-text="row.value"
+            :value="row.percent"
+            :max="100"
+            :title="row.title"
+            :tone="row.tone"
+            :aria-label="`${ group.name } ${ row.label }`"
+            :aria-valuetext="row.title"
+          />
+        </Stack>
+      </Box>
+    </Row>
   </Stack>
 </template>

@@ -92,7 +92,10 @@ process.env.DEV_API_SOURCE_DIR = MOUNT;
 // above, and the server copies and names a release only while the mount's payload is still this one.
 process.env.DEV_API_SOURCE_SHA256 = sha;
 
-const lr = process.env.DEV_API_LIVE_DIR || (fs.existsSync('/dev-workspaces') ? '/dev-workspaces/lte-live/.live/backend' : '');
+// A live backend only where the Deployment names one. It used to default to lte-live's tree, which any workspace
+// pod can write, and this process runs what it finds there as root with the cluster's rights (multi-user phase 1,
+// P1.1); nothing had ever written one.
+const lr = process.env.DEV_API_LIVE_DIR || '';
 
 if (!lr || process.env.DEV_API_WORKER) {
   try {

@@ -27,6 +27,7 @@
   "ClusterRole ui-aggregator-api-whoami",
   "ClusterRole ui-aggregator-api-workspace-readers",
   "ClusterRole ui-aggregator-api-workspace-scale",
+  "ClusterRole workbench-defaults-editor",
   "ClusterRoleBinding dev-agents-cluster-admin",
   "ClusterRoleBinding dev-api",
   "ClusterRoleBinding dev-api-edit",

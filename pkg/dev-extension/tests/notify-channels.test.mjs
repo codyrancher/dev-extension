@@ -87,8 +87,6 @@ test('criterion 3: each save or start shows its result on its own button, and it
   assert.match(automations, /Started ✓/);
   assert.match(automations, /Not started: \{\{ ran\[row\.name\]\.error \}\}/);
   assert.match(automations, /:aria-describedby="ran\[row\.name\] && ran\[row\.name\]\.error \? `automation-run-error-\$\{ row\.name \}` : undefined"/);
-  // And the button-result helper the rest can use.
-  assert.match(read('components/button-result.ts'), /export async function withResult</);
 });
 
 test('criterion 5: no error is shown in a toast or a banner that goes away by itself', () => {

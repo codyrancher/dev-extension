@@ -9,7 +9,8 @@
 // is found from the PR number and the path (`artifactUrl`); a Jira proposal's arrives with the
 // URL already on it, because the recommendation route resolves it against that bug's workspace.
 // So an attachment may carry its own `url`, and `pr` is only needed by the half that does not.
-import { artifactUrl, devApiUrl } from '../../reviews';
+import { artifactUrl } from '../../reviews';
+import { devApiUrl } from '../../http';
 import ArtifactViewer from './ArtifactViewer.vue';
 import {
   Box,

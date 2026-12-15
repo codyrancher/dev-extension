@@ -7,7 +7,7 @@
  * Page code that Chrome runs: browser functions are called bare.
  */
 import {
-  devFetch, clusterBase, DEV_SYSTEM_NAMESPACE, OUR_VERSION,
+  devFetch, clusterBase, DEV_SYSTEM_NAMESPACE, DEV_API, OUR_VERSION,
 } from './api';
 import { CHANNEL } from './channel';
 import { AGENT_NS } from './pod';
@@ -80,26 +80,51 @@ export function startSetupBeat(): void {
   }, BEAT_MS);
 }
 
-/** Rows 1 to 7 are ready: the marker says so, with the UIPlugin it was set up under (R31 compares it on the next load). */
+let markingDone: Promise<void> | null = null;
+
+/** Rows 1 to 7 are ready: adopt the installing admin on a fresh cluster, then record doneAt on the marker (R31). */
 export async function markSetupDone(): Promise<void> {
   if (CHANNEL === 'live') {
     return;
   }
-  const plugin = await devFetch(PLUGIN_PATH, { timeoutMs: 8_000 }).catch(() => null);
-
-  await patchMarker({ doneAt: Date.now(), pluginUid: plugin?.metadata?.uid || '', version: OUR_VERSION }).catch(() => undefined);
-  // The folders an earlier removal kept are in use again: the next consent card should not offer them back (R34).
-  const nodes = await readOne('/v1/nodes').catch(() => null);
-
-  for (const node of nodes?.data || []) {
-    if (removalFoldersOf(node)) {
-      await devFetch(`${ LOCAL }/v1/nodes/${ node.metadata.name }`, {
-        method:  'PATCH',
-        headers: { 'Content-Type': 'application/merge-patch+json' },
-        body:    JSON.stringify({ metadata: { annotations: { 'dev.rancher.io/folders-kept': null } } }),
-      }).catch(() => undefined);
-    }
+  if (markingDone) {
+    return markingDone;
   }
+  markingDone = (async() => {
+    // Adopt the installing administrator on a brand-new cluster so dev-api's person routes open immediately (no 409 lock).
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await devFetch(`${ DEV_API }/system/adopt`, { method: 'POST', timeoutMs: 15_000 });
+        break;
+      } catch (e: Json) {
+        const status = Number(e?.status);
+
+        if (status === 409 || status === 400 || status === 403 || attempt === 2) {
+          break;
+        }
+        await sleep(1_000);
+      }
+    }
+    const plugin = await devFetch(PLUGIN_PATH, { timeoutMs: 8_000 }).catch(() => null);
+
+    await patchMarker({ doneAt: Date.now(), pluginUid: plugin?.metadata?.uid || '', version: OUR_VERSION }).catch(() => undefined);
+    // The folders an earlier removal kept are in use again: the next consent card should not offer them back (R34).
+    const nodes = await readOne('/v1/nodes').catch(() => null);
+
+    for (const node of nodes?.data || []) {
+      if (removalFoldersOf(node)) {
+        await devFetch(`${ LOCAL }/v1/nodes/${ node.metadata.name }`, {
+          method:  'PATCH',
+          headers: { 'Content-Type': 'application/merge-patch+json' },
+          body:    JSON.stringify({ metadata: { annotations: { 'dev.rancher.io/folders-kept': null } } }),
+        }).catch(() => undefined);
+      }
+    }
+  })().finally(() => {
+    markingDone = null;
+  });
+
+  return markingDone;
 }
 
 /** "Use what's here": the services stay, and the marker takes this UIPlugin as its own (R31). */

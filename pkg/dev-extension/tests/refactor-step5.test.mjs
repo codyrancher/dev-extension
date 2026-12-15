@@ -15,7 +15,10 @@ import {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = (file) => fs.readFileSync(path.join(here, '..', file), 'utf8');
+import { sharedVpnFor } from '../dev-api/shared-vpn.mjs';
+
 const server = source('dev-api/server.mjs');
+const sharedVpnSrc = source('dev-api/shared-vpn.mjs');
 
 /** Server source from the line starting `from` up to (not including) the line starting `to`. */
 function between(from, to) {
@@ -199,14 +202,19 @@ function secretReader(items) {
   // Up to the reader of GH_TOKEN for a workspace's environment, which is all dev-api reads it for
   // since step B1; the rule itself is secret-stores.mjs's, shared with external-services-api.
   const code = between('const secretStores = heldFor(', '/**\n * GH_TOKEN, for a workspace\'s environment');
-  const make = new Function('heldFor', 'SECRET_STORES_HOLD_MS', 'k8s', 'NAMESPACE', 'SECRET_KIND_LABEL', 'failure', 'secretFromList',
+  // Multi-user P2.4: a named owner's store is theirs (a person with no record here, nothing moved), and a read with no
+  // person at all is phase 1's rule, counted.
+  const people = {
+    byOwner: async(owner) => ({ owner, names: [], record: false }), scope: () => ({ moved: () => false }), count: () => {},
+  };
+  const make = new Function('heldFor', 'SECRET_STORES_HOLD_MS', 'k8s', 'NAMESPACE', 'SECRET_KIND_LABEL', 'failure', 'secretFromList', 'people', 'personActing', 'PERSON_ID_STORE_SECRET',
     `${ code }\nreturn { secretFromStores, secretStores };`);
   let t = 0;
   const reader = make((ms, load) => heldFor(ms, load, () => t), SECRET_STORES_HOLD_MS, async(p) => {
     lists.push(p);
 
     return { items };
-  }, 'dev-system', 'dev.rancher.io/kind', (status, message) => Object.assign(new Error(message), { status }), secretFromList);
+  }, 'dev-system', 'dev.rancher.io/kind', (status, message) => Object.assign(new Error(message), { status }), secretFromList, people, async() => null, 'secrets');
 
   return {
     lists, ...reader, at: (ms) => {
@@ -220,61 +228,71 @@ test('every key and every caller is answered from one LIST of the stores, held f
   const r = secretReader([{ metadata: { name: 'dev-secrets-alice' }, data: { GH_TOKEN: b64('gh'), JIRA_TOKEN: b64('jira'), VPN_USERNAME: b64('al') } }]);
 
   for (const key of ['GH_TOKEN', 'JIRA_TOKEN', 'CONFLUENCE_TOKEN', 'VPN_USERNAME', 'VPN_PASSWORD', 'VPN_CA', 'VPN_TLS_AUTH', 'GIT_NAME']) {
-    await r.secretFromStores(key);
+    await r.secretFromStores(key, 'alice');
   }
   assert.equal(await r.secretFromStores('GH_TOKEN', 'alice'), 'gh');
-  assert.equal(await r.secretFromStores('JIRA_TOKEN'), 'jira');
+  // Multi-user R2 (P2.15, I5): a read naming nobody is not given the only store, and reads no store at all.
+  assert.equal(await r.secretFromStores('JIRA_TOKEN'), '');
   assert.equal(r.lists.length, 1, 'one LIST for all of them');
   assert.match(r.lists[0], /\/api\/v1\/namespaces\/dev-system\/secrets\?labelSelector=dev\.rancher\.io\/kind%3Dsecrets/);
 
   r.at(SECRET_STORES_HOLD_MS);
-  await r.secretFromStores('GH_TOKEN');
+  await r.secretFromStores('GH_TOKEN', 'alice');
   assert.equal(r.lists.length, 2, 'and again once the hold is up');
 
   r.secretStores.forget();
-  await r.secretFromStores('VPN_CA');
+  await r.secretFromStores('VPN_CA', 'alice');
   assert.equal(r.lists.length, 3, 'a forget reads the stores again');
 });
 
 test('the wiring: the readers share secretStores, and the VPN login forgets it first', () => {
   assert.doesNotMatch(fnOf('async function secretFromStores('), /k8s\(/, 'no LIST of its own');
-  assert.ok(!server.includes('vpnSecretsHeld'), 'the per-caller VPN hold went with it');
-  assert.match(fnOf('async function vpnSecrets('), /if \(fresh\) \{\n\s*secretStores\.forget\(\);/);
-  assert.match(fnOf('async function vpnLogin('), /await vpnSecrets\(await secretOwnerOf\(req\), true\)/);
+  assert.ok(!server.includes('vpnSecretsHeld') && !sharedVpnSrc.includes('vpnSecretsHeld'), 'the per-caller VPN hold went with it');
+  assert.match(sharedVpnSrc, /async function vpnSecrets\([\s\S]*?if \(fresh\) \{\n\s*forgetSecretStores\(\);/);
+  assert.match(server, /forgetSecretStores:\s*\(\) => secretStores\.forget\(\)/);
+  assert.match(sharedVpnSrc, /async function vpnLogin\([\s\S]*?await vpnSecrets\(await secretOwnerOf\(req\), true\)/);
 });
 
 // ── /vpn ─────────────────────────────────────────────────────────────────────────────────────
 
-/** vpnDoc, vpnWriteDoc and vpnChanged from server.mjs, over a fake ConfigMap and hub. */
+/** vpnDoc, vpnWriteDoc and vpnChanged from shared-vpn.mjs, over a fake ConfigMap and hub. */
 function vpnDocs(stored) {
   const reads = [];
   const writes = [];
   const pushes = [];
   let cm = stored;
-  const code = between('const VPN_DOC_HOLD_MS', '/**\n * Where the VPN is:');
-  const make = new Function('heldFor', 'readDoc', 'writeDoc', 'hubPublish', 'VPN_DOC', 'VPN_DOC_KEY', 'VPN_ASK_MS',
-    `${ code }\nreturn { vpnDoc, vpnWriteDoc, loggingIn: () => vpnLoggingIn };`);
+  const vpn = sharedVpnFor({
+    k8s:                async() => {
+      throw Object.assign(new Error('404'), { status: 404 });
+    },
+    namespace:          'dev-system',
+    applyObject:        async() => {},
+    readDoc:            async(name, key) => {
+      reads.push(`${ name }/${ key }`);
+
+      return cm;
+    },
+    writeDoc:           async(name, key, doc) => {
+      cm = doc;
+      writes.push(doc);
+    },
+    heldFor,
+    failure:            (status, message) => Object.assign(new Error(message), { status }),
+    hubPublish:         (t) => pushes.push(['/vpn', '/tools/w', '/registrar'].filter((p) => t(p, p))),
+    secretFromStores:   async() => '',
+    forgetSecretStores: () => {},
+    callerOf:           async() => ({}),
+    personOf:           async() => null,
+    secretOwnerOf:      async() => '',
+  });
 
   return {
     reads,
     writes,
     pushes,
-    ...make(
-      heldFor,
-      async(name, key) => {
-        reads.push(`${ name }/${ key }`);
-
-        return cm;
-      },
-      async(name, key, doc) => {
-        cm = doc;
-        writes.push(doc);
-      },
-      (t) => pushes.push(['/vpn', '/tools/w', '/registrar'].filter((p) => t(p, p))),
-      'dev-vpn-state',
-      'vpn.json',
-      60 * 60_000,
-    ),
+    vpnDoc:      vpn.vpnDoc,
+    vpnWriteDoc: vpn.vpnWriteDoc,
+    loggingIn:   () => (vpn.isLoggingIn() ? 1 : 0),
   };
 }
 
@@ -297,38 +315,52 @@ test('vpn.json is read once and then held; a write keeps what it wrote and publi
 });
 
 test('the wiring: every write of vpn.json goes through vpnWriteDoc, and logins and logouts publish', () => {
-  assert.equal(server.split('writeDoc(VPN_DOC, VPN_DOC_KEY').length - 1, 1, 'only inside vpnWriteDoc');
-  assert.match(fnOf('async function vpnRequest('), /await vpnWriteDoc\(\{ \.\.\.doc, asks: /);
+  assert.equal((server + sharedVpnSrc).split('writeDoc(VPN_DOC, VPN_DOC_KEY').length - 1, 1, 'only inside vpnWriteDoc');
+  assert.match(sharedVpnSrc, /async function vpnRequest\([\s\S]*?await vpnWriteDoc\(\{ \.\.\.doc, asks: /);
   assert.match(server, /\['POST', \/\^\\\/vpn\\\/dismiss\$\/, async\(\) => \{\n\s*const doc = await vpnDoc\(\);\n\n\s*await vpnWriteDoc\(/);
   assert.match(server, /\['POST', \/\^\\\/vpn\\\/logout\$\/, async\(\) => \{\n\s*try \{\n\s*return await vpnControl\('POST', '\/logout'\);\n\s*\} finally \{\n\s*vpnChanged\(\);/);
 
-  const login = fnOf('async function vpnLogin(');
-
-  assert.match(login, /vpnLoggingIn\+\+;\n\s*vpnChanged\(\);\n\s*try \{/, 'said as it starts');
-  assert.match(login, /\} finally \{\n\s*vpnLoggingIn--;\n\s*vpnChanged\(\);/, 'and as it ends, however it ends');
-  assert.match(login, /await vpnWriteDoc\(\{\n\s*\.\.\.doc, asks: \[\], dismissedAt: '', lastLogin:/);
-  assert.match(server, /\[\/\^\\\/vpn\$\/, \(status\) => vpnWatchEvery\(status, vpnLoggingIn > 0\)\],/, 'its floor is adaptive');
+  assert.match(sharedVpnSrc, /vpnLoggingIn\+\+;\n\s*vpnChanged\(\);\n\s*try \{/, 'said as it starts');
+  assert.match(sharedVpnSrc, /\} finally \{\n\s*vpnLoggingIn--;\n\s*vpnChanged\(\);/, 'and as it ends, however it ends');
+  assert.match(sharedVpnSrc, /await vpnWriteDoc\(\{\n\s*\.\.\.doc, asks: \[\], dismissedAt: '', lastLogin:/);
+  assert.match(server, /\[\/\^\\\/vpn\$\/, \(status\) => vpnWatchEvery\(status, sharedVpn\.isLoggingIn\(\)\)\],/, 'its floor is adaptive');
 });
 
 test('/vpn: a secret store that could not be read is not known rather than four keys missing; the pod\'s own note while it answers', async() => {
-  const status = ({ secrets, live }) => new Function('vpnDoc', 'vpnSecrets', 'vpnControl', 'k8s', 'VPN_SECRETS', 'NAMESPACE', 'VPN_NAME',
-    `${ fnOf('function vpnMissing(') }\n${ between('/**\n * Where the VPN is:', '/** Something wants the lab') }\nreturn vpnStatus();`)(
-    async() => ({ asks: [{ who: 'w', at: '2026-11-17T00:00:00.000Z' }], dismissedAt: '' }),
-    secrets,
-    async() => {
-      if (!live) {
-        throw new Error('no pod');
-      }
+  const status = ({ secrets, live }) => {
+    const vpn = sharedVpnFor({
+      k8s:                async(p) => (p.includes('/deployments/') ? { kind: 'Deployment' } : null),
+      namespace:          'dev-system',
+      applyObject:        async() => {},
+      readDoc:            async() => ({ asks: [{ who: 'w', at: '2026-11-17T00:00:00.000Z' }], dismissedAt: '' }),
+      writeDoc:           async() => {},
+      heldFor,
+      now:                () => Date.parse('2026-11-17T00:01:00.000Z'),
+      failure:            (code, message) => Object.assign(new Error(message), { status: code }),
+      hubPublish:         () => {},
+      secretFromStores:   async(key) => {
+        const got = await secrets();
+        const map = {
+          VPN_REMOTE: got.remote ?? 'vpn.example.com 1194', VPN_USERNAME: got.username, VPN_PASSWORD: got.password, VPN_CA: got.ca, VPN_TLS_AUTH: got.ta,
+        };
 
-      return live;
-    },
-    async() => ({ kind: 'Deployment' }),
-    {
-      username: 'VPN_USERNAME', password: 'VPN_PASSWORD', ca: 'VPN_CA', ta: 'VPN_TLS_AUTH',
-    },
-    'dev-system',
-    'dev-vpn',
-  );
+        return map[key] || '';
+      },
+      forgetSecretStores: () => {},
+      callerOf:           async() => ({}),
+      personOf:           async() => null,
+      secretOwnerOf:      async() => '',
+      fetch:              async() => {
+        if (!live) {
+          throw new Error('no pod');
+        }
+
+        return { ok: true, status: 200, json: async() => live };
+      },
+    });
+
+    return vpn.vpnStatus();
+  };
   const all = async() => ({
     username: 'u', password: 'p', ca: 'c', ta: 't',
   });
@@ -354,10 +386,11 @@ test('/vpn: a secret store that could not be read is not known rather than four 
   assert.equal((await status({ secrets: all, live: null })).note, 'The VPN pod is starting.', 'no pod answering, a Deployment there');
 
   // The login reads the store fresh, and a store it cannot read is said as that - never "set them in Settings".
-  const login = fnOf('async function vpnLogin(');
+  const login = sharedVpnSrc.slice(sharedVpnSrc.indexOf('async function vpnLogin('));
+  const secretsFn = sharedVpnSrc.slice(sharedVpnSrc.indexOf('async function vpnSecrets('), sharedVpnSrc.indexOf('async function vpnDoc('));
 
   assert.match(login, /await vpnSecrets\(await secretOwnerOf\(req\), true\)\.catch\(\(e\) => \{\n\s*throw failure\(Number\(e\?\.status\) === 409 \? 409 : 503, `Your secret store could not be read/);
-  assert.doesNotMatch(fnOf('async function vpnSecrets('), /\.catch\(/, 'a failed read is not an empty key');
+  assert.doesNotMatch(secretsFn, /\.catch\(/, 'a failed read is not an empty key');
 });
 
 // ── /tools/<ws> and rancher-master ───────────────────────────────────────────────────────────
@@ -375,7 +408,7 @@ test('the wiring: start, renew, stop and the reaper publish the workspace\'s /to
 test('rancher-master is held for 30 s for the /tools reads, and forgotten when the Tools page moves it', () => {
   assert.match(server, /const rancherMasterHeld = heldFor\(RANCHER_MASTER_HOLD_MS, \(\) => rancherMasterNow\(\)\);/);
   assert.match(fnOf('function rancherMaster('), /return rancherMasterHeld\.get\(\);/);
-  assert.match(server, /\['GET', \/\^\\\/rancher-master\$\/, async\(\) => rancherMasterHeld\.get\(true\)\],/,
+  assert.match(server, /\['GET', \/\^\\\/rancher-master\$\/, async\(\) => rancherMasterHeld\.get\(true\), 'p'\],/,
     'but the Tools page reads it fresh: pause and pin change on the master\'s own cluster, out of dev-api\'s sight');
   for (const verb of ['PUT', 'DELETE']) {
     const at = server.indexOf(`['${ verb }', /^\\/rancher-master$/`);
@@ -402,12 +435,12 @@ function hub(answers) {
     [/^\/fixed$/, 3_000],
   ];
   const make = new Function(
-    'WATCHABLE', 'routes', 'callerRequest', 'outboundCalls', 'shapeOf', 'newsOf', 'HUB_LINGER_MS', 'hubReadIn',
+    'WATCHABLE', 'routes', 'callerRequest', 'partsPersonOf', 'outboundCalls', 'shapeOf', 'newsOf', 'HUB_LINGER_MS', 'hubReadIn',
     'Date', 'setTimeout', 'clearTimeout', 'setImmediate',
     `${ code }\nreturn { join, leave, hubPublish, watches };`,
   );
   const api = make(
-    WATCHABLE, routes, { run: (req, fn) => fn() }, { count() {} }, (p) => p, newsOf, HUB_LINGER_MS, hubReadIn,
+    WATCHABLE, routes, { run: (req, fn) => fn() }, async() => {}, { count() {} }, (p) => p, newsOf, HUB_LINGER_MS, hubReadIn,
     clock.Date, clock.setTimeout, clock.clearTimeout, clock.setImmediate,
   );
   const page = (owner = '') => {

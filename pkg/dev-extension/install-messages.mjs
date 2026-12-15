@@ -5,7 +5,8 @@
 // A message is `{ id, what, quote, fix }`: what failed in plain words, the cluster's reason quoted as it came (never
 // shortened past a line), and what to do. `what` may be '' for `stuck`, whose row's own words say it.
 //
-// Plain JavaScript with no imports, so the page and the tests load the same file.
+// Plain JavaScript, importing only plain modules, so the page and the tests load the same file.
+import { formatSpacedDuration } from './time-format.mjs';
 
 /** The registries setup pulls from, for the unreachable message. */
 export const INSTALL_REGISTRIES = 'Docker Hub and lscr.io';
@@ -89,15 +90,7 @@ export function installRegistryName(registry) {
 
 /** `48 s`, `1 min 12 s`, `4 min`: an elapsed time as the rows say it. */
 export function installDuration(ms) {
-  const s = Math.max(0, Math.round(Number(ms || 0) / 1000));
-
-  if (s < 60) {
-    return `${ s } s`;
-  }
-  const m = Math.floor(s / 60);
-  const rest = s % 60;
-
-  return m >= 10 || !rest ? `${ m } min` : `${ m } min ${ rest } s`;
+  return formatSpacedDuration(ms);
 }
 
 /** `90 s`, `3 min`: a typical time, rounder than an elapsed one. */
@@ -421,6 +414,21 @@ export function installRowIsSlow(row, now) {
   }, now);
 }
 
+/**
+ * How long a slow row, or one whose download was cut off, runs before Retry setup is the page's main button (lap 6's
+ * T4). Until then it is offered beside the rows rather than urged: a row slow on a busy link usually finishes by itself.
+ */
+export const INSTALL_RETRY_MAIN_MS = 3 * 60_000;
+
+/** Whether Retry setup is the main button for the row it is offered for: a failure, or a row running INSTALL_RETRY_MAIN_MS. */
+export function installRetryMain(row, now) {
+  if (!row) {
+    return false;
+  }
+
+  return row.status === 'failed' || (row.startedAt > 0 && now - row.startedAt >= INSTALL_RETRY_MAIN_MS);
+}
+
 /** A download cut off partway whose next try has not begun: the one download Retry can hurry. */
 export function installRowRetrying(row) {
   return row?.status === 'running' && !!row.downloading?.interrupted && !row.downloading.pulling;
@@ -450,20 +458,131 @@ export function installBrowserComing(row) {
 }
 
 /**
- * Tools' line for a shared browser still on its way (lap 3b's P4), from the same reading as setup's row: what it
- * downloads and for how long, or that it is starting. A failure or a download cut off is installRowMessage's.
+ * How long the shared browser's Chromium is given to answer once its pod runs, before a read it does not answer is
+ * a fault. Its row is Ready as soon as the container starts, and on a new Rancher (lap 5) Chromium first answered
+ * 30 to 60 s after that, while the desktop and a new profile were made.
  */
-export function installBrowserToolsLine(row, now) {
+export const INSTALL_BROWSER_ANSWER_MS = 2 * 60_000;
+/**
+ * How long after a page opens a read the shared browser does not answer says nothing while setup's row is still unread
+ * (`pending`). A fresh load sets the row some seconds in, once setup's pass reaches it (16 to 18 s in lap 6, T2), and
+ * until then a browser still downloading read as one that should be redeployed. A tab that never runs setup (a live
+ * one, or not an admin's) keeps the row unread, so this is bounded.
+ */
+export const INSTALL_BROWSER_ROW_WAIT_MS = 60_000;
+
+/** How often a page reads the shared browser again while it is starting. */
+export const INSTALL_BROWSER_ASK_EVERY_MS = 5_000;
+
+/** When the newest container of `pods` started running (ms, the cluster's clock), 0 when none runs. */
+export function installPodsRunningSince(pods) {
+  let since = 0;
+
+  for (const pod of pods || []) {
+    for (const container of pod?.status?.containerStatuses || []) {
+      since = Math.max(since, Date.parse(container?.state?.running?.startedAt || '') || 0);
+    }
+  }
+
+  return since;
+}
+
+/** Where setup's row has the shared browser, to notice it arriving: `downloading`, `coming` (starting or failed) or `there`. */
+export function installBrowserPhase(row) {
+  if (!installBrowserComing(row)) {
+    return 'there';
+  }
+
+  return row.downloading ? 'downloading' : 'coming';
+}
+
+/** The row stopped downloading, or the browser is there: what was read of it before says nothing about it now. */
+export function installBrowserArrived(prev, next) {
+  return !!prev && prev !== next && (prev === 'downloading' || next === 'there');
+}
+
+/**
+ * What a page may say from a read of the shared browser itself, its contexts or its github.com session (an answer
+ * with `reachable`), beside setup's row (lap 5's R2). Tools was open as the browser arrived and showed the read it
+ * took while the image downloaded, "not answering", beside Sign in: the hub sends a path only when its answer changes,
+ * and every read until Chromium answered said the same.
+ *   `coming`   the row is downloading, starting or failed: its words say so, and nothing of the read;
+ *   `reading`  nothing read since this page saw the row arrive (`upAt`), or nothing read at all: say nothing yet;
+ *   `checking` read, not answering, and setup's row not read yet (`pending`, or none) within INSTALL_BROWSER_ROW_WAIT_MS
+ *              of `openedAt`: it may be downloading, so nothing is said of it until the row says (lap 6's T2);
+ *   `starting` read since, not answering, within INSTALL_BROWSER_ANSWER_MS of its pod starting (`runningSince`, or
+ *              `upAt` for a row without one);
+ *   `up`       it answered;
+ *   `down`     it did not answer, and has had its time: the read's words are a fault.
+ * `read` is `{ value, at }`, the answer and when it was asked for or arrived; `upAt` is 0 when the page never saw the
+ * row arrive; `openedAt` is when the page opened, 0 for no wait.
+ */
+export function installBrowserReading(row, read, { upAt = 0, openedAt = 0, now }) {
+  if (installBrowserComing(row)) {
+    return 'coming';
+  }
+  if (!read?.value || read.at < upAt) {
+    return 'reading';
+  }
+  if (read.value.reachable !== false) {
+    return 'up';
+  }
+  const since = row?.runningSince || upAt;
+
+  if (since && now - since < INSTALL_BROWSER_ANSWER_MS) {
+    return 'starting';
+  }
+
+  return (!row || row.status === 'pending') && openedAt && now - openedAt < INSTALL_BROWSER_ROW_WAIT_MS ? 'checking' : 'down';
+}
+
+/** What Tools says after the shared browser's state. What it is for is the card's own line, just above it. */
+export const INSTALL_BROWSER_TAIL = 'Workbench works without it.';
+
+/**
+ * Tools' line for a shared browser still on its way (lap 3b's P4), from the same reading as setup's row: what it
+ * downloads and for how long, or that it is starting, then `tail`. A failure or a download cut off is installRowMessage's.
+ */
+export function installBrowserToolsLine(row, now, tail = INSTALL_BROWSER_TAIL) {
   const download = row?.downloading;
-  const tail = 'Workbench works without it; it is only needed to attach recordings to GitHub.';
+  const end = tail ? ` ${ tail }` : '';
 
   if (!download?.pulling) {
-    return `The shared browser is starting. ${ tail }`;
+    return `Your agents' browser is starting.${ end }`;
   }
   const what = `${ download.image }${ download.size ? ` (${ download.size })` : '' }`;
   const elapsed = download.since ? `, ${ installDuration(now - download.since) } so far` : '';
 
-  return download.interrupted ? `The shared browser is downloading ${ what } again${ elapsed }; its last try was interrupted. ${ tail }` : `The shared browser is still downloading ${ what }${ elapsed }. ${ tail }`;
+  return download.interrupted ? `The shared browser is downloading ${ what } again${ elapsed }; its last try was interrupted.${ end }` : `The shared browser is still downloading ${ what }${ elapsed }.${ end }`;
+}
+
+/**
+ * The shared browser as setup's own row reads it, for each page that says it (lap 4's N1): Tools under the browser,
+ * and Settings' GitHub browser session row, which offers no sign-in until the browser is up. `state` is '' once it is
+ * up (or before the row is read), `coming` (downloading or starting), `retrying` (a download cut off, waiting to try
+ * again) or `failed`; `words` are its row's own ("Downloading", "Starting", "Download interrupted", "Failed");
+ * `sentence` says what it downloads and for how long, or what happened, then `tail`; `message` is the failure under
+ * its row (installRowMessage), null while it is only coming. `starting`: the row is Ready and the browser has not
+ * answered yet (installBrowserReading), which is said as a browser still starting (lap 5's R2).
+ */
+export function installBrowserAccount(row, now, { tail = INSTALL_BROWSER_TAIL, starting = false } = {}) {
+  if (!installBrowserComing(row)) {
+    return starting ? {
+      state: 'coming', words: installRowWords({ state: 'running' }), sentence: installBrowserToolsLine(null, now, tail), message: null,
+    } : {
+      state: '', words: '', sentence: '', message: null,
+    };
+  }
+  const state = row.status === 'failed' ? 'failed' : (installRowRetrying(row) ? 'retrying' : 'coming');
+  const words = state !== 'failed' && row.downloading ? installDownloadWords(row.downloading) : installRowWords({ state: state === 'failed' ? 'failed' : 'running' });
+  const head = { failed: 'The shared browser did not start.', retrying: 'The shared browser\'s download was interrupted, and is being retried.' }[state];
+
+  return {
+    state,
+    words,
+    sentence: head ? `${ head }${ tail ? ` ${ tail }` : '' }` : installBrowserToolsLine(row, now, tail),
+    message:  state === 'coming' ? null : installRowMessage(row, now),
+  };
 }
 
 /**

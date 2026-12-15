@@ -68,13 +68,14 @@ const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 /** A page module with its imports pointed at the copies and stubs here. */
 const pointed = (text, map) => Object.entries(map).reduce((t, [from, to]) => t.replace(new RegExp(`from '${ from.replace(/[./]/g, '\\$&') }'`, 'g'), `from '${ to }'`), text);
 
-for (const file of ['call-counter.mjs', 'events-retry.mjs', 'versioned-store.mjs', 'pr-frames.mjs', 'dev-api/news.mjs', 'read-pacing.mjs', 'pr-body.mjs', 'chat-state.mjs', 'chat-dialog.mjs', 'agent-clis.mjs', 'agy-state.mjs', 'agy-listing.mjs', 'rail-titles.mjs', 'review-prompt.mjs', 'jira-steps.mjs']) {
+for (const file of ['call-counter.mjs', 'events-retry.mjs', 'versioned-store.mjs', 'pr-frames.mjs', 'dev-api/news.mjs', 'read-pacing.mjs', 'pr-body.mjs', 'time-format.mjs', 'chat-state.mjs', 'chat-dialog.mjs', 'agent-clis.mjs', 'agy-state.mjs', 'agy-listing.mjs', 'rail-titles.mjs', 'review-prompt.mjs', 'jira-steps.mjs']) {
   copy(file);
 }
 // Every HTTP read the page would make is recorded and refused: the frames must be enough.
 write('api.mjs', `
 export const clusterBase = () => '/k8s/clusters/local';
 export const DEV_API = '/k8s/clusters/local/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy';
+export const devApiLoadUrl = (url) => url;
 export async function devFetch(url) { globalThis.rig.reads.push(String(url)); throw Object.assign(new Error('no HTTP in this rig'), { status: 599 }); }
 export const readRegistrarDoc = async() => ({ rev: 1, workspaces: [] });
 export const readWorkspaceStatusDoc = async() => ({});
@@ -82,11 +83,17 @@ export const workspaceMediaListUrl = (w) => '/media/' + w;
 export const workspaceMediaFileUrl = (w, f) => '/media/' + w + '/' + f;
 `);
 write('page-calls.mjs', 'export const countPageCall = () => {}; export const notePageStream = () => {}; export const setPrFramesProbe = () => {};\n');
-write('ui-aggregator-stream.mjs', "export const uiAggStreamUrl = () => 'wss://dashboard.test/events'; export const uiAggStreamProbe = async() => ({ absent: false, status: 426, why: '' });\n");
+write('ui-aggregator-stream.mjs', "export const uiAggStreamUrl = () => 'wss://dashboard.test/events'; export const uiAggStreamProbe = async() => ({ absent: false, status: 426, why: '' }); export const uiAggStreamGroupKnown = () => true; export const uiAggStreamGroupReady = async() => true;\n");
 write('dev-log.mjs', 'export const note = () => {};\n');
+write('admin-hold.mjs', `${ read('admin-hold.mjs') }\n// An administrator's page: the shell has answered.\ntakeAdminAnswer(true);\n`);
+write('setup-hold.mjs', read('setup-hold.mjs'));
 write('vue.mjs', `export { reactive } from '${ pathToFileURL(path.join(PKG, '..', '..', 'node_modules', '@vue', 'reactivity', 'index.js')).href }';\n`);
-write('events.ts', pointed(read('events.ts'), { './page-calls': './page-calls.mjs', './api': './api.mjs' }));
-write('github-store.ts', pointed(read('github-store.ts'), { vue: './vue.mjs', './api': './api.mjs', './events': './events.ts' }));
+write('http.mjs', `
+export async function devApi(path) { globalThis.rig.reads.push(String(path)); throw Object.assign(new Error('no HTTP in this rig'), { status: 599 }); }
+export const devApiUrl = (p) => p;
+`);
+write('events.ts', pointed(read('events.ts'), { './page-calls': './page-calls.mjs', './api': './api.mjs', './http': './http.mjs' }));
+write('github-store.ts', pointed(read('github-store.ts'), { vue: './vue.mjs', './http': './http.mjs', './events': './events.ts' }));
 
 // reviews.ts' prFrames wiring, as it is written there: the deps it passes and prDetail and holdPr.
 const reviews = read('reviews.ts');
@@ -129,11 +136,11 @@ write('workspace-status.mjs', "export const isBot = (who) => /\\[bot\\]$/.test(S
 write('artifact-kind.mjs', "export const artifactKind = () => 'file';\n");
 write('jira.mjs', "export const jiraDetail = async() => null; export const jiraProposal = async() => null; export function jiraBase() { return 'https://jira.test'; }\n");
 // The tallies the rail counts its titles and its Pull request link with, as the pull request view does.
-write('review-findings.ts', pointed(read('review-findings.ts'), { './reviews': './reviews.ts', './review-anchors.mjs': pathToFileURL(path.join(PKG, 'review-anchors.mjs')).href }));
+write('review-findings.ts', pointed(read('review-findings.ts'), { './reviews': './reviews.ts', './review-anchors.mjs': pathToFileURL(path.join(PKG, 'review-anchors.mjs')).href, './review-post.mjs': pathToFileURL(path.join(PKG, 'review-post.mjs')).href }));
 write('workspace-rail.ts', pointed(read('workspace-rail.ts'), {
   './review-findings': './review-findings.ts',
   './components/pr/pr-view.mjs': pathToFileURL(path.join(PKG, 'components', 'pr', 'pr-view.mjs')).href,
-  './reviews': './reviews.ts', './github': './github.mjs', './workspace-tools': './workspace-tools.mjs', './components/pr/diff': './diff.mjs', './conversations': './conversations.mjs',
+  './reviews': './reviews.ts', './http': './reviews.ts', './github': './github.mjs', './workspace-tools': './workspace-tools.mjs', './components/pr/diff': './diff.mjs', './conversations': './conversations.mjs',
   './api': './api.mjs', './workspace-status': './workspace-status.mjs', './artifact-kind': './artifact-kind.mjs', './jira': './jira.mjs',
 }));
 

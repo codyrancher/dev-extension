@@ -25,10 +25,12 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { agentsApiSupervisor, AGENTS_API_VERSION } from '../dev-api/agents-api.mjs';
+import { CONV_ID_PATTERN, convRoute } from '../dev-api/conv-route.mjs';
 import { conversationText } from '../dev-api/workspace-setup.mjs';
 import { conversationProject } from '../conversation-id.mjs';
 import { paneSendScript, paneReadyScript, PANE_SEND_RESULTS } from '../pane-send.mjs';
 import { expandImages } from '../draft-images.mjs';
+import { serverPods } from './server-pods-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -594,7 +596,7 @@ test('every pane route is behind the token, and an unknown path is still the 404
 // ── dev-api: the page's routes and its own pane calls, through that agents-api ─────────────
 
 /** What dev-api's pane calls are made of, as they ship. */
-const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'paneWrite', 'typeIntoPane', 'wsStartPane', 'conversationPaneStart', 'conversationType', 'conversationKeys',
+const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'paneWrite', 'paneStartStatus', 'typeIntoPane', 'wsStartPane', 'conversationPaneStart', 'conversationType', 'conversationKeys',
   'conversationRead', 'conversationThinking', 'conversationImage', 'readBytes', 'conversationCli', 'conversationStart'];
 
 /** The A5a block of the route table, as it ships, and the page's start beside it. */
@@ -604,7 +606,7 @@ function routeTable() {
 
   assert.ok(start > 0 && end > start, 'the routes are where they were put');
 
-  return `${ lineOf(server, "  ['POST', /^\\/conversations\\/(agent(?:_[a-z0-9-]+)?-\\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\\d+)\\/start$/") }\n${ server.slice(start, end) }`;
+  return `${ lineOf(server, "  ['POST', convRoute('/start')") }\n${ server.slice(start, end) }`;
 }
 
 /** The imperative route an image takes, as the handler spells its pattern. */
@@ -659,8 +661,10 @@ async function devApiRig(t, { agentsFetch = null, clock = null } = {}) {
       }
     },
   });
+  // Since multi-user P3.4 a route goes to its caller's own pod: nobody here has one, so every route is the adopted pod's.
+  const pods = serverPods({ client });
   const stubs = {
-    agentsApiClient: client,
+    ...pods.stubs,
     podExec:         async(ns, pod, container, argv) => {
       execs.push(argv);
 
@@ -671,11 +675,13 @@ async function devApiRig(t, { agentsFetch = null, clock = null } = {}) {
     conversationProject,
     conversationsRing: () => {},
     AGENT_CONTAINER: 'agent',
+    CONV_ID_PATTERN,
+    convRoute,
     console:         { error: () => {}, log: () => {} },
   };
   const code = [
     lineOf(server, 'const CONVERSATION_ID ='), lineOf(server, 'const PANE_START_WAIT_MS ='), lineOf(server, 'const CONVERSATION_READS ='),
-    lineOf(server, 'const CONVERSATION_READ_MS ='), lineOf(server, 'const CONVERSATION_IMAGE_MAX ='),
+    lineOf(server, 'const CONVERSATION_READ_MS ='), lineOf(server, 'const CONVERSATION_IMAGE_MAX ='), pods.code,
     ...HELPERS.map(slice),
     `const routes = [\n${ routeTable() }];`,
     `const imageRoute = ${ IMAGE_ROUTE };`,
@@ -800,7 +806,7 @@ test('POST /conversations/{id}/image: bytes in, bytes on, the path back; over th
   assert.deepEqual(await rig.ask('POST', '/conversations/p-ws-24/image?name=..%2Fx.png', undefined, { bytes: Buffer.from('x') }), { status: 400, answer: { error: 'Bad name.' } });
   assert.deepEqual(await rig.ask('POST', '/conversations/p-ws-24/image?name=a.png', undefined, { bytes: Buffer.alloc(0) }), { status: 400, answer: { error: 'There is no image: send its bytes as the body.' } });
   // The handler reads it as bytes, in front of the JSON routes, and says so in its own words.
-  assert.match(server, /return send\(res, 200, await conversationImage\(conversationImageTo\[1\], url\.searchParams\.get\('name'\), await readBytes\(req, CONVERSATION_IMAGE_MAX\)\)\);/);
+  assert.match(server, /return send\(res, 200, await conversationImage\(\s*conversationImageTo\[1\],\s*url\.searchParams\.get\('name'\),\s*await readBytes\(req, CONVERSATION_IMAGE_MAX\)(?:,\s*\{[\s\S]*?\},?)?\s*\)\);/);
   assert.ok(server.indexOf('const conversationImageTo = ') < server.lastIndexOf('for (const [method, pattern, handler] of routes) {'));
   assert.equal(Number(/^const IMAGE_MAX = ([\d_]+);$/m.exec(service)[1].replace(/_/g, '')), 1_000_000, 'agents-api\'s limit is dev-api\'s');
   assert.match(server, /^const CONVERSATION_IMAGE_MAX = 1_000_000;$/m);
@@ -967,6 +973,7 @@ test('a message for an open conversation that cannot be typed into yet is queued
     isDiscussion:      () => false,
     pickConversation:  (own) => own[0],
     locationSlug:      (s) => s,
+    CONV_ID_PATTERN,
     PANE_SEND_FAILURE: {},
   }, [lineOf(server, 'const CONVERSATION_ID ='), slice('wsConversation')].join('\n'), ['wsConversation']).wsConversation;
   const message = {
@@ -992,7 +999,7 @@ test('dev-api execs none of it: its pane calls, the page\'s routes and the autom
   assert.match(slice('conversationKeys'), /await agentsApiWrite\('\/conversations\/keys', body\.literal === true \? \{ id, keys: body\.keys, literal: true \} : \{ id, keys: body\.keys \}\);/);
   assert.match(slice('conversationThinking'), /await agentsApiWrite\('\/conversations\/thinking', \{ id, on: body\.on \}\);/);
   assert.match(slice('conversationRead'), /await agentsApi\(`\/conversations\/read\?\$\{ query \}`, \{ timeoutMs: CONVERSATION_READ_MS \}\);/);
-  assert.match(slice('conversationImage'), /agentsApiWrite\(`\/conversations\/image\?\$\{ new URLSearchParams\(\{ id, name: String\(name \|\| ''\) \}\) \}`, \{\}, \{ bytes \}\)/);
+  assert.match(slice('conversationImage'), /agentsApiWrite\(`\/conversations\/image\?\$\{ (?:params|new URLSearchParams\(\{ id, name: String\(name \|\| ''\) \}\)) \}`, \{\}, \{ bytes \}\)/);
   // Typing reads nothing first: not the document, not the pane.
   assert.doesNotMatch(slice('typeIntoPane') + slice('conversationType'), /agentsApi\(|conversationDoc|paneOf|paneAlive/);
   assert.doesNotMatch(server, /function agentInPane\(|function runningAgentPod\(|from '\.\.\/pane-send\.mjs'/, 'gone with the execs they served');
@@ -1008,8 +1015,9 @@ test('dev-api execs none of it: its pane calls, the page\'s routes and the autom
 });
 
 test('the page\'s pane routes are documented, each with an operation of its own', () => {
-  const start = server.indexOf('const OPENAPI = {');
-  const spec = server.slice(start, server.indexOf('\n};', start));
+  const openApiSrc = read('dev-api/openapi.mjs');
+  const start = openApiSrc.indexOf('export const OPENAPI = {');
+  const spec = openApiSrc.slice(start, openApiSrc.indexOf('\n};', start));
 
   for (const [p, verb, op] of [['/conversations/{id}/type', 'post', 'typeIntoConversation'], ['/conversations/{id}/keys', 'post', 'pressConversationKeys'],
     ['/conversations/{id}/image', 'post', 'attachConversationImage'], ['/conversations/{id}/read', 'get', 'readConversationPlace'], ['/conversations/{id}/thinking', 'post', 'setConversationThinking']]) {
@@ -1261,11 +1269,11 @@ test('a terminal pasted into on an agent-pod pane sends the image through dev-ap
 
 // ── The live check's controls ───────────────────────────────────────────────────────────────
 
-test('the chat\'s send, stop, escape, thinking and attach controls carry stable test ids', () => {
+test('the chat\'s send, stop, escape and attach controls carry stable test ids', () => {
   const chat = read('components/ChatPane.vue');
 
   for (const [id, does] of [['chat-input', 'v-model="draft"'], ['chat-send', '@click="send"'], ['chat-stop', '@click="stop"'], ['chat-escape', '@click="escapePane"'],
-    ['chat-thinking', '@click="toggleThinking"'], ['chat-actions', "@click=\"toggleMenu('actions')\""], ['chat-attach', "@click=\"$refs.filePick?.click(); menu = ''\""],
+    ['chat-attach', '@click="$refs.filePick?.click()"'],
     ['chat-attach-input', '@change="attachPicked"'], ['chat-commands', '@click="openCommandMenu"']]) {
     const at = chat.indexOf(`data-testid="${ id }"`);
 
@@ -1275,10 +1283,8 @@ test('the chat\'s send, stop, escape, thinking and attach controls carry stable 
   const bar = read('components/chat/ChatComposer.vue');
 
   assert.ok(bar.includes('data-testid="chat-bar-input"') && bar.includes('data-testid="chat-bar-send"'));
-  // The "+" menu holds what the person uses, Attach file and Thinking, and nothing else (2026-11-27).
-  const menu = chat.slice(chat.indexOf('v-if="menu === \'actions\'"'), chat.indexOf('</Box>', chat.indexOf('v-if="menu === \'actions\'"')));
-
-  assert.equal((menu.match(/<UiMenuItem/g) || []).length, 2);
+  // "+" attaches at once: no menu and no Thinking option (2026-12-05).
+  assert.doesNotMatch(chat, /menu === 'actions'|chat-thinking|toggleThinking/);
   assert.doesNotMatch(chat, /chat-mention|openFiles|clearConversation|lookToggles|setLook|runCommand\('\/(compact|usage|status)'\)|openManager\('rewind'\)|Switch model/);
 });
 
@@ -1299,7 +1305,7 @@ test('new routes, not a new version, the seed carries pane-send.mjs, and nothing
   }
   assert.match(service, /function seedModule\(name\) \{\s+return seedImport\(name, /, 'loaded when wanted, through the mount, not at the top');
   assert.doesNotMatch(service, /^import .*pane-send/m);
-  assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'terminal-tools\.sh', 'tmux\.conf'\]/);
+  assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'tmux\.conf'\]/);
   assert.doesNotMatch(read('agent.ts'), /containerPort/);
   // The terminal itself moved in A5b (refactor-stepA5b.test.mjs), and the chat's poll is A5c's.
   assert.doesNotMatch(read('agent.ts'), /agentShellUrl|execUrl/);

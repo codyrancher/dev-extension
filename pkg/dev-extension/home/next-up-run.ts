@@ -5,12 +5,13 @@
 // decision on a PR (merge, mark ready, send, request) is made in the workspace, by its own control.
 import { ACTIONS, needsOf } from '../row-actions.mjs';
 import { pressed, NOT_PRESSED } from './next-up-press.mjs';
-import { requireSetup } from './setup-gate';
+import { requireSetup } from '../setup-status';
 import { requireAuthor } from '../connect';
 import {
   startPrReview, startIssueFix, startIssueDocs, startAlertFix, startDependabotReview, startCiTriage, startJiraTriage, startDiscussion, ownPrRequest,
-  ensureWorkspace,
+  ensureWorkspace, alertWorkspaceName,
 } from '../reviews';
+import { jiraWorkspaceName } from '../jira-steps.mjs';
 import { patchPrefs } from '../prefs';
 import { actionForBug, TRIAGE_ACTIONS } from '../jira';
 import { ANSWER_FEEDBACK_TEMPLATE } from '../review-prompt.mjs';
@@ -63,9 +64,10 @@ function whyOf(id: string, item: Json): string {
 /**
  * The workspace a card's start makes when it has none, under the name its own start takes, so Open workspace and a
  * later start land in the same one: an issue's fix workspace (Start fix), an issue's docs workspace on its docs
- * repository (Start doc), a review's `pr-<n>`, or for the person's own pull request the workspace their work on it
- * lives in (own-pr-workspace.mjs). `ownUnread` when that last one could not be read: a start then keeps the review
- * workspace, as it always did.
+ * repository (Start doc), a Jira bug's and an advisory group's own, a review's `pr-<n>`, or for the person's own pull
+ * request the workspace their work on it lives in (own-pr-workspace.mjs). `ownUnread` when that last one could not be
+ * read: a start then keeps the review workspace, as it always did. `noted` is the title the card's row says while it
+ * is made, when it is not the card's own.
  */
 interface WorkspacePlan {
   name: string;
@@ -75,33 +77,55 @@ interface WorkspacePlan {
   more: Json;
   identity: Json;
   ownUnread?: boolean;
+  noted?: string;
 }
 
 async function workspacePlanOf(item: Json): Promise<WorkspacePlan> {
   const docsRepo = String(item.data?.docsRepo || '');
-  const issueTitle = item.data?.issue?.title || item.title || '';
+  const repo = repoOf(item);
+  const subj = String(item.subject || '');
 
   if (item.task === 'docs-not-started' && docsRepo) {
+    const title = item.data?.issue?.title || item.title || '';
+
     return {
-      name: docsWorkName(item.number, docsRepo), title: issueTitle, repo: docsRepo, more: { role: 'developer' }, identity: { kind: 'other' },
+      name: docsWorkName(item.number, docsRepo), title, repo: docsRepo, more: { role: 'developer' }, identity: { kind: 'other' },
     };
   }
-  if (/^issue:/.test(String(item.subject || ''))) {
+  if (subj.startsWith('issue:') || item.origin === 'issue') {
+    const title = item.data?.issue?.title || item.title || '';
+
     return {
-      name: `issue-${ item.number }`, title: issueTitle, repo: repoOf(item), context: { issue: item.number }, more: {}, identity: { kind: 'fix', issue: item.number },
+      name: `issue-${ item.number }`, title, repo, context: { issue: item.number }, more: {}, identity: { kind: 'fix', issue: item.number }, noted: title,
+    };
+  }
+  if (subj.startsWith('bug:') || item.origin === 'bug' || item.data?.bug?.key) {
+    const key = String(item.data?.bug?.key || subj.slice('bug:'.length) || '').toUpperCase();
+    const title = item.data?.bug?.summary || item.title || key;
+
+    return {
+      name: jiraWorkspaceName(key), title, repo, context: { bug: key }, more: {}, identity: { kind: 'other', bug: key }, noted: title,
+    };
+  }
+  if (subj.startsWith('alert:') || item.origin === 'alert' || item.data?.group) {
+    const group = item.data?.group || { slug: subj.slice('alert:'.length), title: item.title || '' };
+    const title = group.title || item.title || '';
+
+    return {
+      name: alertWorkspaceName(group), title, repo, more: {}, identity: { kind: 'other' }, noted: title,
     };
   }
   // The person's own pull request (a card that is not a review): their work on it goes where it lives, its fix
   // workspace or a developer workspace on its branch (own-pr-workspace.mjs), not a review of it.
   const review = String(item.task || '').startsWith('review-');
-  const own = review ? null : await ownPrRequest({ number: item.number }, repoOf(item));
+  const own = review ? null : await ownPrRequest({ number: item.number }, repo);
   const title = item.data?.pr?.title || item.title || '';
 
   if (own) {
     return {
       name:     own.name,
       title,
-      repo:     repoOf(item),
+      repo,
       context:  own.context,
       more:     { ...(own.role ? { role: own.role } : {}), branch: own.branch, branchRepo: own.branchRepo },
       identity: own.context?.issue ? { kind: 'fix', issue: own.context.issue } : { kind: 'other' },
@@ -109,7 +133,7 @@ async function workspacePlanOf(item: Json): Promise<WorkspacePlan> {
   }
 
   return {
-    name: `pr-${ item.number }`, title, repo: repoOf(item), context: { pr: item.number }, more: {}, identity: { kind: 'review', pr: item.number }, ownUnread: !review,
+    name: `pr-${ item.number }`, title, repo, context: { pr: item.number }, more: {}, identity: { kind: 'review', pr: item.number }, ownUnread: !review,
   };
 }
 
@@ -118,7 +142,7 @@ async function makeWorkspace(item: Json, plan: WorkspacePlan): Promise<string> {
   const name = await ensureWorkspace(homeStore(), plan.name, plan.title, plan.repo, true, plan.context, plan.more);
 
   noteWorkspace({
-    name, repo: plan.repo, identity: plan.identity, createdAt: new Date().toISOString(), state: 'creating', title: item.title || '',
+    name, repo: plan.repo, identity: plan.identity, createdAt: new Date().toISOString(), state: 'creating', title: plan.noted ?? (item.title || ''),
   });
 
   return name;
@@ -230,11 +254,6 @@ export async function startNextUp(id: string, item: Json, press: Event | null, v
       started = await startPrReview(store, pr, repo, item.task === 'review-unstarted' ? item.workspace : '', editedPrompt('full-review', vars));
       break;
     case 'review-again':
-      if (!item.workspace) {
-        started = await startPrReview(store, pr, repo, '', editedPrompt('full-review', vars));
-        break;
-      }
-
       return await startSkill(item, 'Review the new commits', docsWorkPressPrompt('review-new-commits', { repo, pr: item.number }) || editedPrompt('review-new-commits', vars) || `Use the my-pr-review-new-commits skill on ${ repo } PR ${ item.number }.`);
     case 'fix':
       started = await startIssueFix(store, { number: item.number, title: item.data?.issue?.title || item.title || '' }, repo, editedPrompt('fix-issue', vars));
@@ -293,7 +312,7 @@ export async function startNextUpPrompt(item: Json, sent: { title: string; text:
   if (!(await requireSetup(['github', 'agent'], `${ sent.title } starts your coding agent in the workspace for it.`))) {
     return { ok: false, cancelled: true };
   }
-  if (!item.workspace && !item.number) {
+  if (!item.workspace && !item.number && !item.data?.bug?.key && !item.data?.group && !/^(bug|alert):/.test(String(item.subject || ''))) {
     return { ok: false, error: `${ sent.title } needs a workspace, and this card has none.` };
   }
   try {

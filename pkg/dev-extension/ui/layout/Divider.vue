@@ -24,6 +24,15 @@ export default {
       default:   'default',
       validator: (v) => ['default', 'accent'].includes(v),
     },
+
+    /**
+     * Words on the rule, between two lines ("New since your review"): a separator a screen reader names. Horizontal
+     * only.
+     */
+    label: {
+      type:    String,
+      default: '',
+    },
   },
 
   computed: {
@@ -42,7 +51,18 @@ export default {
 </script>
 
 <template>
+  <div
+    v-if="label && orientation === 'horizontal'"
+    class="ui-divider-labeled"
+    :class="`ui-divider-labeled--tone-${ tone }`"
+    role="separator"
+    :aria-label="label"
+    :style="dividerStyle"
+  >
+    <span aria-hidden="true">{{ label }}</span>
+  </div>
   <hr
+    v-else
     class="ui-divider"
     :class="[`ui-divider--${ orientation }`, `ui-divider--tone-${ tone }`]"
     :style="dividerStyle"
@@ -69,6 +89,33 @@ export default {
 
   &--tone-accent {
     background: var(--dev-accent);
+  }
+}
+
+/* A rule with words on it: a line, the words, a line, the words in the rule's color. */
+.ui-divider-labeled {
+  display:     flex;
+  align-items: center;
+  gap:         var(--dev-space-2);
+  width:       100%;
+  color:       var(--muted);
+  font-size:   var(--dev-font-xs, 12px);
+  font-weight: 600;
+  white-space: nowrap;
+
+  &::before,
+  &::after {
+    content:    '';
+    flex:       1 1 0;
+    height:     1px;
+    background: var(--dev-card-border);
+  }
+
+  &--tone-accent {
+    color: var(--dev-accent);
+
+    &::before,
+    &::after { background: var(--dev-accent); }
   }
 }
 </style>

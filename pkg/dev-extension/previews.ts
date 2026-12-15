@@ -2,12 +2,12 @@
 //
 // One Installation of the dashboard-preview App per workspace (see apps.ts for what that App
 // is). It is labelled as a workspace so the sidebar lists it, and named after the workspace it
-// previews so the two are found from each other. What a reviewer gets is the node's address
-// and the Service's NodePort; what they need beyond that is an account on the Rancher the
-// preview was built for.
+// previews so the two are found from each other. What a reviewer gets is a link through this
+// Rancher's service proxy, or a public name; what they need beyond that is an account on the
+// Rancher the preview was built for. Since multi-user P1.10 there is no link to the node's port.
 
 import {
-  devFetch, clusterBase, nodeAddress, workspaceNamespace, deleteWorkspace, missingCluster, DEV_API,
+  devFetch, clusterBase, workspaceNamespace, deleteWorkspace, missingCluster, DEV_API, devApiLoadUrl, instanceValuesAnnotation, writeInstanceValues,
 } from './api';
 import { LABEL_CLUSTER } from './config/constants';
 
@@ -18,7 +18,7 @@ import { APP_INSTANCE } from './config/constants';
 import {
   buildShare, workspaceBranch
 } from './workspace-tools';
-import { defaultRancher, ownRancherUrl, listRanchers } from './ranchers';
+import { ownRancherUrl } from './ranchers';
 import {
   acmeConfig, acmeRefusal, certState, EMPTY_ACME, CertState
 } from './acme';
@@ -42,12 +42,6 @@ export interface PreviewState {
    * is what a build of an unreviewed branch should ask for.
    */
   url: string;
-  /**
-   * The NodePort, on a name rather than a number: sslip.io answers `172-17-0-2.sslip.io` with
-   * 172.17.0.2. Only offered where it works - a Storybook is a static site and serves from
-   * anywhere; a dashboard build is routed for the proxied address and only serves there.
-   */
-  direct: string;
   ref: string;
   rancherUrl: string;
   kind: ShareKind;
@@ -76,26 +70,13 @@ export interface ShareHost {
 export const LOCAL_HOST: ShareHost = { id: 'local', fleet: 'local', ip: '' };
 
 /**
- * Where a share should be served from, when nobody says otherwise: a Rancher of the sidebar's.
+ * Where a share is served from, over a list of the sidebar's Ranchers somebody already has: the
+ * starred one when it is up, else any that is up, and this cluster only when none is. A Rancher
+ * instance has a public node and an ingress, so its share gets an sslip address a reviewer opens
+ * without an account here; this cluster serves only through its own login.
  *
- * That is the whole point of a share - a reviewer opens it without an account here. On this
- * cluster the only way in is this Rancher's service proxy, which asks for a login and is not a
- * link anyone outside can use; a Rancher instance has a public node and an ingress, so its
- * share gets an `<name>.dev-extension.<ip>.sslip.io` address that simply opens.
- *
- * The starred Rancher wins when it is up, since that is the one everything else here is
- * pointed at; otherwise any Rancher that is up will do. Only when there is none at all does a
- * share fall back to this cluster.
- */
-export async function preferredShareHost(store: Store): Promise<ShareHost> {
-  return pickShareHost(await listRanchers(store).catch(() => []), await defaultRancher().catch(() => ''));
-}
-
-/**
- * The same decision over a list somebody already has.
- *
- * Worth having separately because listing the Ranchers asks each cluster for its nodes, and two
- * callers listing it twice can disagree: the Share tab decided to host on a Rancher from one
+ * It takes the list rather than reading one because listing the Ranchers asks each cluster for its
+ * nodes, and two callers listing it twice can disagree: the Share tab decided to host on a Rancher from one
  * list and then looked its address up in another, where a slow cluster had answered nothing -
  * so the build was routed for this Rancher's proxy while everything on screen said otherwise.
  */
@@ -168,6 +149,10 @@ async function mintShareToken(workspace: string): Promise<string> {
  * Where a preview on another cluster fetches the workspace's build: dev-api, through this
  * Rancher. Its own address rather than the page's origin - a pod on another cluster fetches
  * this later, and the origin might be a share, or the apiserver's proxy path.
+ *
+ * Since P1.3 through ui-aggregator-api's devapis/share/proxy, where the token minted above reaches
+ * dev-api as the person; by the service proxy only on a cluster whose aggregator does not serve reads
+ * yet, since the pod has nothing to fall back to (dev-api/migrate-p1-previews.mjs moves those later).
  */
 export function shareTarballUrl(workspace: string, kind: ShareKind, base: string, routedFor = ''): string {
   // `?base=` is which build it wants, and dev-api refuses to answer with one routed for
@@ -177,7 +162,7 @@ export function shareTarballUrl(workspace: string, kind: ShareKind, base: string
   // endpoint for the whole of it.
   const query = routedFor ? `?base=${ encodeURIComponent(routedFor) }` : '';
 
-  return `${ base.replace(/\/$/, '') }${ DEV_API }/share/${ workspace }/${ kind }.tar.gz${ query }`;
+  return `${ base.replace(/\/$/, '') }${ devApiLoadUrl(`${ DEV_API }/share/${ workspace }/${ kind }.tar.gz${ query }`) }`;
 }
 
 export type ShareKind = 'dashboard' | 'storybook';
@@ -212,16 +197,28 @@ export async function deployPreview(store: Store, workspace: string, values: { r
   // Rancher's proxy it routes and fetches its assets under the proxied address, so the link on
   // this Rancher is the one that works. The port is the App's default, which the Service listens on.
   const base = values.host ? '/dashboard/' : `${ proxyBase(workspaceNamespace(name), cluster, 8080) }dashboard/`;
+  // The token the pod fetches the build with is no value of the Installation's, which anyone who may read
+  // Installations reads, but one in the Secret it names (multi-user P1.7, spec S14), written once it exists.
+  // Without one the App's own `none` stands, as it always did.
+  const { sourceToken = '', ...plain } = values;
 
   await createWorkspaceInstance(store, name, PREVIEW_APP, cluster, {
-    ...values,
+    ...plain,
     kind,
     base,
     sourceDir:     values.sourceDir || 'none',
     sourceUrl:     values.sourceUrl || 'none',
-    sourceToken:   values.sourceToken || 'none',
     host:          values.host || 'none',
-  }, target);
+  }, target, sourceToken ? instanceValuesAnnotation(name) : {});
+  if (sourceToken) {
+    try {
+      await writeInstanceValues(name, { sourceToken });
+    } catch (e) {
+      // An Installation naming values that never came is never rendered: take it away, and say why.
+      await deleteWorkspaceInstance(store, name, true).catch(() => {});
+      throw e;
+    }
+  }
 
   return name;
 }
@@ -299,10 +296,6 @@ export function proxyBase(namespace: string, cluster: string, port: number): str
   return `${ clusterBase(cluster) }/api/v1/namespaces/${ namespace }/services/http:${ namespace }:${ port }/proxy/`;
 }
 
-/** An address as a name sslip.io resolves: 172.17.0.2 becomes 172-17-0-2.sslip.io. */
-export function sslipName(address: string): string {
-  return /^\d+\.\d+\.\d+\.\d+$/.test(address) ? `${ address.replace(/\./g, '-') }.sslip.io` : address;
-}
 
 export async function removePreview(store: Store, workspace: string, kind: ShareKind = 'dashboard'): Promise<void> {
   // A share that is already gone is not an error here: Remove is also how a half-made one is
@@ -390,7 +383,6 @@ export async function previewState(store: Store, workspace: string, cluster = 'l
     state:       'absent',
     detail:      '',
     url:         '',
-    direct:      '',
     ref:         '',
     rancherUrl:  '',
     kind,
@@ -411,10 +403,9 @@ export async function previewState(store: Store, workspace: string, cluster = 'l
   const host = String(instance.spec?.values?.host || '') === 'none' ? '' : String(instance.spec?.values?.host || '');
   const namespace = workspaceNamespace(name);
   const base = clusterBase(hostedOn);
-  const [pods, services, address, acme, cert] = await Promise.all([
+  const [pods, services, acme, cert] = await Promise.all([
     devFetch(`${ base }/v1/pods/${ namespace }`).catch(() => null),
     devFetch(`${ base }/v1/services/${ namespace }`).catch(() => null),
-    nodeAddress(),
     acmeConfig().catch(() => EMPTY_ACME),
     certState(hostedOn, namespace, host, namespace).catch(() => ({ state: 'none', expires: '', host: '' } as CertState)),
   ]);
@@ -435,7 +426,6 @@ export async function previewState(store: Store, workspace: string, cluster = 'l
 
   const pod: Json = (pods?.data || []).find((candidate: Json) => !candidate.metadata?.deletionTimestamp) || null;
   const service: Json = (services?.data || []).find((svc: Json) => svc.metadata?.name === namespace) || null;
-  const nodePort = service?.spec?.ports?.[0]?.nodePort || 0;
   const port = service?.spec?.ports?.[0]?.port || 8080;
   const init: Json = pod?.status?.initContainerStatuses?.[0] || null;
   const main: Json = (pod?.status?.containerStatuses || []).find((status: Json) => status.name === 'workspace') || null;
@@ -466,7 +456,6 @@ export async function previewState(store: Store, workspace: string, cluster = 'l
     state,
     detail,
     url:        host ? `https://${ host }/${ kind === 'storybook' ? '' : 'dashboard/' }` : service ? `${ await ownRancherUrl(store) }${ proxyBase(namespace, hostedOn, port) }${ kind === 'storybook' ? '' : 'dashboard/' }` : '',
-    direct:     !host && nodePort && kind === 'storybook' ? `http://${ sslipName(address) }:${ nodePort }/` : '',
     ref:        String(instance.spec?.values?.ref || ''),
     rancherUrl: String(instance.spec?.values?.rancherUrl || ''),
     sourceDir:  String(instance.spec?.values?.sourceDir || '') === 'none' ? '' : String(instance.spec?.values?.sourceDir || ''),

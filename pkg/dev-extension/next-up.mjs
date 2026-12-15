@@ -22,6 +22,9 @@ import { workspaceItemName } from './first-run-copy.mjs';
 import { wokeBy, reasonSnoozable } from './snooze-reasons.mjs';
 import { docsWorkRepoFor, docsWorkCodeRepoOf } from './docs-work.mjs';
 import { STAGE_LABELS } from './stage-derive.mjs';
+import { meRecordKeeps } from './me-record.mjs';
+import { conversationPrivate } from './conversation-id.mjs';
+import { plural } from './format.mjs';
 
 export { workClassOf, workspaceClass, devRepos, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
 
@@ -42,7 +45,7 @@ export const TASKS = {
   'discussion-done':   { label: 'A discussion finished', primary: { id: 'open-source', label: 'Read the discussion', opens: true } },
   'discussion-question': { label: 'An agent in a discussion asks you', primary: { id: 'open-source', label: 'Answer the agent\'s question', opens: true } },
   'review-post':       { label: 'Every finding is marked good', primary: { id: 'open-source', label: 'Post the review', opens: true } },
-  'review-findings':   { label: 'Findings waiting for your pass', primary: { id: 'open-source', label: 'Go through findings', opens: true } },
+  'review-findings':   { label: 'Findings waiting for your pass', primary: { id: 'open-source', label: 'Review findings', opens: true } },
   'review-response':   { label: 'New commits since your review', primary: { id: 'review-again', label: 'See the new commits', starts: true } },
   'review-look-again': { label: 'Asked to look again', primary: { id: 'open-source', label: 'Look again', opens: true } },
   'review-asked':      { label: 'Review requested', primary: { id: 'review', label: 'Start the review', starts: true } },
@@ -110,10 +113,12 @@ export function workspaceLinkOf(item, started = null) {
     return discussion.link || { open: 'conversation', focus: String(discussion.conversation || '') };
   }
   switch (item?.task) {
+  // The findings are the pull request view's Conversation tab since 2026-12-06 (their sheet is gone): the first still to
+  // go, and the face's Post once every one is marked good.
   case 'review-findings':
-    return { open: 'section:findings', focus: 'first-to-go' };
+    return { open: 'pr', focus: 'first:finding' };
   case 'review-post':
-    return { open: 'section:findings', focus: 'post' };
+    return { open: 'pr', focus: 'post' };
   case 'review-response':
     // With no workspace, the pull request's own view filtered to what came since the person's review.
     return item.workspace ? { open: 'section:since-review' } : { open: 'pr', focus: 'commits:since-review' };
@@ -324,6 +329,15 @@ export function rank(items, order = NEXT_UP_ORDER) {
 const rowsByName = (workspaces) => new Map((workspaces || []).map((w) => [w.name, w]));
 
 /**
+ * Whether a workspace or a conversation is the viewer's, so Next up builds only from their own (multi-user P2.13 part
+ * 2): `viewer` is their GET /me record (api.ts meNow.record), and the rule is meRecordKeeps, every row until that record
+ * is finished. A conversation's owner is its own, else its workspace's, as dev-api's conversationOwner reads it.
+ */
+function viewersOwn(viewer, row, rows = null) {
+  return meRecordKeeps(viewer, row?.owner || (rows && row?.workspace ? rows.get(row.workspace)?.owner : '') || '');
+}
+
+/**
  * Where an item is, in a person's words (onboarding P4, R24): its workspace named by its item ("Fix #1 · <title>"),
  * never the workspace object's name.
  */
@@ -390,7 +404,7 @@ function lastTurnOf(c) {
 const HANDS_OVER = /\b(left (for|to) you|over to you|up to you|for you to|your (review|call|turn|decision)|ready for (your )?review|you can (now )?(review|merge|mark|send|test))\b/i;
 
 export function agentItems(conversations = [], {
-  statuses = {}, workspaces = [], now = Date.now(), discussions = {}, workspacesLoaded = false,
+  statuses = {}, workspaces = [], now = Date.now(), discussions = {}, workspacesLoaded = false, viewer = null,
 } = {}) {
   const out = [];
   const rows = rowsByName(workspaces);
@@ -399,7 +413,7 @@ export function agentItems(conversations = [], {
   const discussing = new Set(Object.entries(discussions || {}).filter(([key]) => /#\d+:/.test(key)).map(([, d]) => String(d?.session || '')).filter(Boolean));
 
   for (const c of conversations || []) {
-    if (!c?.id || c.resting || ['working', 'none'].includes(c.state) || discussing.has(c.id)) {
+    if (!c?.id || c.resting || ['working', 'none'].includes(c.state) || discussing.has(c.id) || !viewersOwn(viewer, c, rows)) {
       continue;
     }
     // An ask of the Assistant's (its id says where it began: `agent_assistant-<n>`) is answered in the Assistant, as
@@ -440,7 +454,11 @@ export function agentItems(conversations = [], {
     if (!task) {
       continue;
     }
-    const drawer = c.kind === 'drawer' || !c.workspace;
+    // A private workspace's conversation (multi-user phase 3, `h-<name>-<n>`) has no workspace and is not the drawer's:
+    // its own origin, in its private workspace.
+    const privateName = conversationPrivate(c.id) || String(c.private || '');
+    const own = c.kind === 'private' || privateName ? privateName || 'a private workspace' : '';
+    const drawer = !own && (c.kind === 'drawer' || !c.workspace);
 
     out.push({
       key:          `conv:${ c.id }`,
@@ -449,11 +467,11 @@ export function agentItems(conversations = [], {
       cls:          workClassOf({ conversation: c.id, kind: c.kind, workspace: c.workspace, row: rows.get(c.workspace) }),
       conversation: c.id,
       workspace:    c.workspace || '',
-      origin:       drawer ? 'drawer' : 'workspace',
+      origin:       drawer ? 'drawer' : own ? 'private' : 'workspace',
       // The work's subject, never the workspace's name (agentTitle).
       title:        agentTitle(c, { status: statuses[c.workspace], row: rows.get(c.workspace), drawer }),
-      where:        drawer ? 'drawer' : `in ${ placeOf(c.workspace, rows.get(c.workspace), statuses[c.workspace]) }`,
-      place:        drawer ? '' : placeOf(c.workspace, rows.get(c.workspace), statuses[c.workspace]),
+      where:        drawer ? 'drawer' : `in ${ own || placeOf(c.workspace, rows.get(c.workspace), statuses[c.workspace]) }`,
+      place:        drawer ? '' : own || placeOf(c.workspace, rows.get(c.workspace), statuses[c.workspace]),
       needs:        TASKS[task].label,
       why:          c.said ? String(c.said).slice(0, 300) : '',
       // A report's time is its agent's last turn: what Done holds it to, and what a newer turn moves.
@@ -499,17 +517,17 @@ const askedIn = (c) => String(c?.question?.questions?.[0]?.question || c?.questi
  * whatever its stage (workspace-link.mjs). Its second line is the agent's words.
  */
 export function discussionItems(conversations = [], {
-  discussions = {}, seenSince = 0, statuses = {}, workspaces = [], covered = new Set(),
+  discussions = {}, seenSince = 0, statuses = {}, workspaces = [], covered = new Set(), viewer = null,
 } = {}) {
   // Discussions only (the person's `<repo>#<pr>:<comment>` entries): a workspace's own tabs are agentItems' reports and
   // questions, which age by the agent's turn rather than by changedAt.
   const discussionSessions = new Set(Object.entries(discussions || {}).filter(([key]) => /#\d+:/.test(key)).map(([, d]) => String(d?.session || '')));
-  const rows = (conversations || []).filter((c) => c?.id && c.workspace && !c.resting && c.state !== 'gone' && !covered.has(c.id) && discussionSessions.has(String(c.id)));
+  const byName = rowsByName(workspaces);
+  const rows = (conversations || []).filter((c) => c?.id && c.workspace && !c.resting && c.state !== 'gone' && !covered.has(c.id) && discussionSessions.has(String(c.id)) && viewersOwn(viewer, c, byName));
   const byId = new Map(rows.map((c) => [String(c.id), c]));
   const prOfSession = new Map(Object.entries(discussions || {})
     .map(([key, d]) => [String(d?.session || ''), /^(.+)#(\d+):(.+)$/.exec(key)])
     .filter(([session, at]) => session && at));
-  const byName = rowsByName(workspaces);
   const out = [];
 
   for (const [workspace, state] of Object.entries(unreadByWorkspace(rows, discussions, seenSince))) {
@@ -596,7 +614,7 @@ export function foldDiscussions(items = []) {
  * for the rows on show: `{ findingsPending, findingsGood, drafts }` by subject.
  */
 export function workspaceItems({
-  statuses = {}, workspaces = [], conversations = [], context = {}, reviewed = new Set(), issueDone = () => false, agentStarted = () => true, issueOf = () => null,
+  statuses = {}, workspaces = [], conversations = [], context = {}, reviewed = new Set(), issueDone = () => false, agentStarted = () => true, issueOf = () => null, viewer = null,
 } = {}) {
   const out = [];
   const busy = new Set((conversations || []).filter((c) => c.workspace && ['working', 'input'].includes(c.state)).map((c) => c.workspace));
@@ -606,7 +624,7 @@ export function workspaceItems({
   for (const w of workspaces || []) {
     const s = statuses[w.name];
 
-    if (!s) {
+    if (!s || !viewersOwn(viewer, w)) {
       continue;
     }
     const repo = w.repo || 'rancher/dashboard';
@@ -1561,7 +1579,7 @@ export function isAgentCard(item) {
 
 /** What a start starts, by task, when its work has no workspace yet (nextup-workspace-modal.md §2.1 rule 2). */
 const STARTS = {
-  'review-asked': 'review', 'review-unstarted': 'review', 'issue-not-started': 'fix', 'issue-in-progress': 'fix', 'jira-bug': 'jira-triage', 'jira-urgent': 'jira-triage', 'changes-requested': 'address-feedback', 'fix-feedback': 'address-feedback', 'pr-red': 'fix-ci',
+  'review-asked': 'review', 'review-unstarted': 'review', 'review-response': 'review-again', 'issue-not-started': 'fix', 'issue-in-progress': 'fix', 'jira-bug': 'jira-triage', 'jira-urgent': 'jira-triage', 'changes-requested': 'address-feedback', 'fix-feedback': 'address-feedback', 'pr-red': 'fix-ci', conflicts: 'resolve-conflicts', thin: 'describe',
   'docs-not-started': 'doc',
 };
 
@@ -1590,6 +1608,9 @@ export function faceRuleOf(item) {
     // A docs pull request's checks are never the agent's to fix (action-applies.mjs fix-ci): they open, to run again.
     return item.workspace ? 'workspace' : 'pr';
   }
+  if (String(item?.conversation || '').startsWith('h-') || String(item?.workspace || '').startsWith('h-')) {
+    return 'hooks-workspace';
+  }
   if (isAgentCard(item) && !item.workspace) {
     return 'drawer';
   }
@@ -1613,8 +1634,6 @@ export function faceRuleOf(item) {
   return item.number ? 'pr' : 'workspace';
 }
 
-const plural = (count, one, many) => `${ count } ${ count === 1 ? one : many }`;
-
 /** The face's words (§2.2): what the person does on arrival, ending in "…" where the press does not make the write it names. */
 function faceLabel(item, rule) {
   const task = item?.task;
@@ -1630,7 +1649,7 @@ function faceLabel(item, rule) {
     }
 
     // No count yet: no words (the card draws its face as a placeholder until the count is read).
-    return Number(item.data?.pending) > 0 ? `Go through ${ plural(Number(item.data.pending), 'finding', 'findings') }` : '';
+    return Number(item.data?.pending) > 0 ? `Review ${ plural(Number(item.data.pending), 'finding', 'findings') }` : '';
   case 'review-post':
     return 'Finish the review';
   case 'review-response':
@@ -1644,17 +1663,17 @@ function faceLabel(item, rule) {
   case 'reply-drafts':
     // The pull request view's count: its drafts not marked good ("3 to go"), then Send once every one is.
     if (!drafts.length) {
-      return 'Go through replies';
+      return 'Review replies';
     }
 
-    return draftsToGo(drafts) ? `Go through ${ plural(draftsToGo(drafts), 'reply', 'replies') }` : `Send ${ plural(drafts.length, 'reply', 'replies') }…`;
+    return draftsToGo(drafts) ? `Review ${ plural(draftsToGo(drafts), 'reply', 'replies') }` : `Send ${ plural(drafts.length, 'reply', 'replies') }…`;
   case 'changes-requested':
   case 'fix-feedback':
     return rule === 'start' ? 'Address feedback' : 'Read the feedback';
   case 'pr-red':
     return rule === 'start' ? 'Fix checks' : 'See the failing checks';
   case 'conflicts':
-    return 'See the conflicts';
+    return rule === 'start' ? 'Resolve conflicts' : 'See the conflicts';
   case 'behind':
     return 'Update branch…';
   case 'merge':
@@ -1666,7 +1685,7 @@ function faceLabel(item, rule) {
   case 'needs-reviewers':
     return 'Request reviewers…';
   case 'thin':
-    return 'See the description';
+    return rule === 'start' ? 'Describe it' : 'See the description';
   case 'draft-to-read':
     return 'Read the draft';
   case 'no-pr':
@@ -1765,7 +1784,7 @@ export function nextUpRowActions(item, now = new Date()) {
   const pr = item?.number && item?.repo && !/^(issue|docs):/.test(String(item.subject || '')) ? { repo: item.repo, number: Number(item.number) } : null;
   const primary = {
     // A docs card that cannot start opens its issue (action-registry.mjs open-issue), not the pool's "Pick one".
-    id: item?.task === 'docs-not-started' && rule === 'place' ? 'open-issue' : { workspace: 'open', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url' }[rule],
+    id: item?.task === 'docs-not-started' && rule === 'place' ? 'open-issue' : { workspace: 'open', 'hooks-workspace': 'open-hooks-workspace', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url' }[rule],
     label: faceLabel(item, rule),
     rule,
     link,
@@ -1819,10 +1838,15 @@ const FACE_PR_AT = {
 /** Where a workspace opens, by the face's link (`open`), likewise. */
 const FACE_WORKSPACE_AT = {
   conversation:           'at the conversation',
-  'section:findings':     'at the findings',
   'section:since-review': 'at the new commits',
   pr:                     'at the pull request',
   review:                 'at the change',
+};
+
+/** Where a workspace opens when its face's link is the pull request view at its findings (`focus`), likewise. */
+const FACE_WORKSPACE_PR_AT = {
+  'first:finding': 'at the first finding to go',
+  post:            'at the post button',
 };
 
 /**
@@ -1847,7 +1871,7 @@ export function faceDoes(item, primary = nextUpRowActions(item).primary) {
   case 'pr':
     return `opens the pull request${ at(FACE_PR_AT, primary.link?.focus) }`;
   case 'workspace':
-    return `opens its workspace${ at(FACE_WORKSPACE_AT, primary.link?.open) }`;
+    return `opens its workspace${ primary.link?.open === 'pr' && FACE_WORKSPACE_PR_AT[primary.link.focus] ? ` ${ FACE_WORKSPACE_PR_AT[primary.link.focus] }` : at(FACE_WORKSPACE_AT, primary.link?.open) }`;
   case 'drawer':
     return 'opens its conversation in the agent drawer';
   case 'place':

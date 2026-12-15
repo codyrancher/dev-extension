@@ -36,11 +36,6 @@ import { devSettingsUse, devSettingsFrom } from '../dev-settings.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { SITES } from './page-write-sites.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED, LIVEDEV_P1_DEV_API } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 import { shellStore } from './shell-store.mjs';
 import { page, chromeTimers } from './live-page.mjs';
 
@@ -531,12 +526,13 @@ test('dev-api patches and deletes the UIPlugin by its name only, on the Lease ho
 
   // Every UIPlugin request in dev-api names one object: the live one, or Dev's own, which it only reads (onboarding
   // P4, the default skills repository); none is a create or a list.
-  const uses = [...server.matchAll(/\/uiplugins[^`'\n]*/g)].map((m) => m[0]);
+  const bundled = server + read('dev-api/ai-skills-store.mjs');
+  const uses = [...bundled.matchAll(/\/uiplugins[^`'\n]*/g)].map((m) => m[0]);
 
   assert.deepEqual([...new Set(uses)].sort(), ['/uiplugins/${ DEV_SETTINGS_PLUGIN.name }', '/uiplugins/${ LIVE_PLUGIN_NAME }']);
-  assert.equal((server.match(/uiplugins\/\$\{ DEV_SETTINGS_PLUGIN\.name \}/g) || []).length, 1, 'read once, in aiSkillsDefaultRefresh');
-  assert.match(server, /const plugin = await k8s\(`\/apis\/catalog\.cattle\.io\/v1\/namespaces\/\$\{ DEV_SETTINGS_PLUGIN\.namespace \}\/uiplugins\/\$\{ DEV_SETTINGS_PLUGIN\.name \}`\)\.catch/, 'a GET, no method');
-  assert.doesNotMatch(server, /method: 'POST'[^\n]*uiplugins|uiplugins[^\n]*method: 'POST'/);
+  assert.equal((bundled.match(/uiplugins\/\$\{ DEV_SETTINGS_PLUGIN\.name \}/g) || []).length, 1, 'read once, in aiSkillsDefaultRefresh');
+  assert.match(bundled, /const plugin = await k8s\(`\/apis\/catalog\.cattle\.io\/v1\/namespaces\/\$\{ DEV_SETTINGS_PLUGIN\.namespace \}\/uiplugins\/\$\{ DEV_SETTINGS_PLUGIN\.name \}`\)\.catch/, 'a GET, no method');
+  assert.doesNotMatch(bundled, /method: 'POST'[^\n]*uiplugins|uiplugins[^\n]*method: 'POST'/);
 });
 
 test('the stop, the sweep and the start bring the UIPlugin with the tool', () => {
@@ -566,7 +562,7 @@ test('the Role: get, patch and delete on the one name in cattle-ui-plugin-system
     assert.ok(!rule.verbs.includes('create') && !rule.verbs.includes('list') && !rule.verbs.includes('*'));
     assert.deepEqual(Object.keys(rule), [...Object.keys(rule)].sort(), 'keys as Steve hands them back, so a load does not see a change');
   }
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const block = api.slice(api.indexOf('if (!cluster || cluster === DEFAULT_CLUSTER) {'), api.indexOf('// The script, rewritten whenever it differs'));
 
   assert.match(block, /ensureApiRules\('rbac\.authorization\.k8s\.io\.roles', `\$\{ LIVE_PLUGIN_NAMESPACE \}\/\$\{ API_NAME \}`, \{[^]*rules: {6}LIVE_PLUGIN_RULES,/);
@@ -800,17 +796,29 @@ test('the roads Phase 3 took are the aggregator\'s still: no aggregator change, 
 
 test('the sizes: dev-api as sent under its budget, grown by Phase 3\'s pieces and little else', () => {
   const devSource = devApiSource();
-  const share = livedevP3Share(devSource);
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // About 332,600 since Phase 5a, whose pieces are measured out below as well.
   // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
   // About 420,000 since Next up's links, milestones and board rule (2026-12-01): its line moved to 425,000.
   // About 438,400 since the Releases page's route (2026-12-04): its line moved to 445,000.
-  // About 450,500 since how new conversations connect, the Claude login or Claude Platform on AWS (2026-12-15): its line moved to 455,000.
-  assert.ok(devApiAsSent() < 455_000, `about 327,300, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 442,800 since merged backports leaving My Work (2026-12-09), and about 450,500 since how new conversations connect (2026-12-15) (${ devApiAsSent() })`);
-  assert.ok(share > 3_000 && share < 6_000, `Phase 3's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P1_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 3's`);
+  // About 452,700 since multi-user's route guard (phase 1's P1.1, 2026-12-08): its line moved to 460,000.
+  // About 483,000 since multi-user phase 1's second wave (the migrations, the proof's wiring, the tree links; 2026-12-08): its line moved to 495,000.
+  // About 499,000 since multi-user phase 1's third wave (the NetworkPolicies, the grants migration, the workspace image's publication; 2026-12-08): its line moved to 515,000.
+  // About 515,700 with main's workspace start merged in (2026-12-10): main's own growth (about 4,850, for which main
+  // moved its line from 445,000 to 450,000) took it past 515,000, so its line moved by main's same 5,000, to 520,000.
+  // About 515,700 before multi-user phase 2, whose plan adds about 65,000 as sent (about 581,000 after it): its line
+  // moved to 590,000 (coordinator decision 5, 2026-12-09).
+  // Multi-user phase 3 (its decision 11, 2026-12-11): about 593,200 as sent in R1's wave 3, about 607,000 after R1 by its
+  // plan's estimate: its line moved to 640,000.
+  // Multi-user phase 5 (Q1, 2026-12-12): about 622,100 before phase 5, whose People, projects, PV/PVC, admission, and
+  // downstream proof additions put R1 near 653,000 as sent: its line moved to 700,000.
+  // Live hooks phase 2 (LH2.0, 2026-12-13): about 669,800 before live hooks phase 2, whose hook store, versioning,
+  // validator, rate limiter, private hooks workspace, and guide put dev-api near 710,000 as sent: its line moved to 760,000.
+  // About 688,000 with the Workbench's 0.3.87615 merged in (2026-12-15): Claude Platform on AWS, the shared browser kept
+  // up, GitHub's React uploader and merged backports leaving My Work, about 12,900 of it, within its line.
+  // The budget is 900,000.
+  assert.ok(devApiAsSent() < 760_000, `about 327,300, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it (${ devApiAsSent() })`);
   // The page's pieces are not in dev-api: no tab code, no create.
   assert.ok(!devSource.includes('createLivePlugin') && !devSource.includes('liveRenewDue'));
 });

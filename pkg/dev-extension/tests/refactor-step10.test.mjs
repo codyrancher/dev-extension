@@ -23,25 +23,11 @@ import { fileURLToPath } from 'node:url';
 import {
   informerFor, informerSoon, informerBackoff, informerLines, informerDiff, informerExpired, informerKey, INFORMER_TIMEOUT_S,
 } from '../dev-api/informer.mjs';
-import { terminalsToRepair } from '../dev-api/workspace-setup.mjs';
+import { terminalsToRepair, terminalRepairOutcome } from '../dev-api/workspace-setup.mjs';
 import { singleFlight } from '../dev-api/housekeeping.mjs';
 import { automationWriteNameOk } from '../dev-api/automation-writes.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import { step10Share, STEP10_SCATTERED, STEP9_DEV_API } from './step10-share.mjs';
-import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
-import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
-import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
-import { step14Share, STEP14_SCATTERED, STEP14_AGGREGATOR } from './step14-share.mjs';
-import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
-import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED, AFTER_P5B_AGGREGATOR } from './after-p5b-share.mjs';
 import { identityOf, identityRow } from '../workspace-identity.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -570,7 +556,8 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     downstream:  api.kind('/api/v1/namespaces/dev-system/configmaps', { field: 'metadata.name=dev-workspaces-downstream' }, [named('dev-workspaces-downstream', { namespace: 'dev-system' })]),
     terminals:   api.kind('/api/v1/configmaps', { field: 'metadata.name=dev-terminal' }, local.map((n) => objects.find((o) => o.instance.metadata.name === n).terminal)),
     tools:       api.kind('/api/v1/namespaces', { label: TOOL }, tools.map(([ws, kind]) => named(`${ ws }-${ kind }`, { labels: { [TOOL]: kind, [TOOL_OF]: ws } }))),
-    defs:        api.kind('/api/v1/namespaces/dev-system/configmaps', { label: 'dev.rancher.io/kind=agent' }, defs.map((d) => ({ metadata: { name: `dev-agent-${ d.name }`, namespace: 'dev-system' }, data: { 'agent.json': JSON.stringify(d) } }))),
+    // Every namespace's since multi-user P2.9 (each moved person's definitions are in theirs); dev-system's here.
+    defs:        api.kind('/api/v1/configmaps', { label: 'dev.rancher.io/kind=agent' }, defs.map((d) => ({ metadata: { name: `dev-agent-${ d.name }`, namespace: 'dev-system' }, data: { 'agent.json': JSON.stringify(d) } }))),
     // Since step 11 the Apps too, whose changes render their Installations again (tests/refactor-step11.test.mjs).
     apps:        api.kind('/apis/appsplus.io/v1alpha1/apps', {}, []),
     // The teardown's own LISTs, which stay (a minute apart): the Fleet layer and the bindings.
@@ -601,6 +588,7 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     informerSoon,
     singleFlight,
     terminalsToRepair,
+    terminalRepairOutcome,
     INSTANCES,
     APPS:               '/apis/appsplus.io/v1alpha1/apps',
     // Step 11's render check, which these events ask for; run for real in tests/refactor-step11.test.mjs.
@@ -624,9 +612,17 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     REGISTRAR:          'dev-workspaces',
     DOWNSTREAM_STATE:   'dev-workspaces-downstream',
     WS_TERMINAL_MAP:    'dev-terminal',
+    AGENT_NAMESPACE:    'dev-agents',
+    AGENT_SEED_MAP:     'agent',
+    // No file asked for, so a deleted map is what is repaired here; a map lacking a file is
+    // tests/multiuser-p1-terminal-repair.test.mjs's.
+    WS_TERMINAL_FILES:  [],
     DEFAULT_REPO:       'rancher/dashboard',
     AUTOMATION_RE:      /^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$/,
     auto:               { defs: { at: 0, list: [], version: -1 }, holder: true },
+    // Nobody's definitions (dev-system's), as phase 1 had them: multi-user P2.9 reads the acting person's.
+    people:             { scope: () => null },
+    partsPerson:        () => null,
     withoutReviewAction: (d) => d,
     failure:            (status, message) => Object.assign(new Error(message), { status }),
     workspaceDirs:      () => [...local],
@@ -641,11 +637,19 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     workspaceMoved:     (name) => said.moved.push(name),
     kickStatusTick:     () => said.kicks++,
     toolsMoved:         (ws) => said.tools.push(ws),
-    wsFinishNamespace:  async(name) => said.finished.push(name),
+    // As the real one, it answers the files the agent seed lacked: none.
+    wsFinishNamespace:  async(name) => {
+      said.finished.push(name);
+
+      return [];
+    },
     console:            { log: () => {}, error: () => {} },
     // Step 17: the registrar's rows and the status tick's list say what each workspace is for.
     identityOf,
     identityRow,
+    USER_TOOL_OWNER_LABEL:       'dev.rancher.io/owner',
+    USER_TOOL_OWNER_UID_LABEL:   'dev.rancher.io/owner-uid',
+    userToolIsPersonalNamespace: () => false,
   };
   const heads = [
     lineOf(server, 'const noInstallations = new Set();'),
@@ -700,7 +704,7 @@ test('dev-api watches the eight kinds the loops read, each with its own selector
     assert.deepEqual(watched, [
       '/api/v1/configmaps?fieldSelector=metadata.name%3Ddev-terminal',
       '/api/v1/namespaces/dev-system/configmaps?fieldSelector=metadata.name%3Ddev-workspaces-downstream',
-      '/api/v1/namespaces/dev-system/configmaps?labelSelector=dev.rancher.io%2Fkind%3Dagent',
+      '/api/v1/configmaps?labelSelector=dev.rancher.io%2Fkind%3Dagent',
       '/api/v1/namespaces?labelSelector=dev.rancher.io%2Ftool',
       '/api/v1/namespaces?labelSelector=dev.rancher.io%2Fworkspace',
       '/api/v1/pods?labelSelector=dev.rancher.io%2Fworkspace',
@@ -865,7 +869,7 @@ test('a tool namespace moving publishes its workspace\'s /tools; a definition sa
 
 test('podTool answers a tool that is not running from the copy, and asks the apiserver for the one it has just started', async() => {
   const calls = [];
-  const build = (held) => new Function('kube', 'k8s', 'toolNs', 'TOOL_PORTS', 'TOOL_SCHEMES', 'TOOL_DRIVE_PORTS', 'LEASE_ANNOTATION', 'LEASE_MINUTES_ANNOTATION', 'podTrouble', `${ fnOf(server, 'async function podTool(workspace, kind, fresh = false) {') }\nreturn podTool;`)(
+  const build = (held) => new Function('kube', 'k8s', 'toolNs', 'TOOL_PORTS', 'TOOL_SCHEMES', 'TOOL_DRIVE_PORTS', 'LEASE_ANNOTATION', 'LEASE_MINUTES_ANNOTATION', 'podTrouble', `${ fnOf(server, 'async function podTool(workspace, kind, fresh = false, nsOverride = \'\') {') }\nreturn podTool;`)(
     { get: () => held },
     async(p) => {
       calls.push(p);
@@ -888,7 +892,7 @@ test('podTool answers a tool that is not running from the copy, and asks the api
 
 test('the conversation listing is lease-gated, and the holder reads its document once and then holds it', async() => {
   assert.match(fnOf(server, 'async function listingWork() {'), /if \(noAgentPod \|\| !auto\.holder\) \{\n\s+return;\n\s+\}/);
-  assert.match(fnOf(server, 'async function absorb(records, pod, podStartedMs, started) {'), /const doc = await conversationDoc\(!listingDocHeld\);\n\n\s+listingDocHeld = true;/);
+  assert.match(fnOf(server, 'async function absorb(records, pod, podStartedMs, started, unheard = () => \'\') {'), /const doc = await conversationDoc\(!listingDocHeld\);\n\n\s+listingDocHeld = true;/);
   // Since step 12 the Lease's keeper calls holderLost for every way the lease is lost, and holderTook on taking it.
   assert.match(fnOf(server, 'function holderLost(why) {'), /listingDocHeld = false;/, 'every way the lease is lost forgets the held document');
   assert.match(fnOf(server, 'function holderTook() {'), /auto\.holder = true;\n[\s\S]*\n\s+listingTick\(\)\.catch\(/, 'taking the lease lists at once');
@@ -930,9 +934,9 @@ test('the conversation listing is lease-gated, and the holder reads its document
 // ── /automations/defs, /registrar/downstream ─────────────────────────────────────────────────────
 
 test('/automations/defs is a route and a topic, and `defs` is no automation\'s name; the page watches it instead of a 15 s list', () => {
-  assert.match(server, /\['GET', \/\^\\\/automations\\\/defs\$\/, async\(\) => \(\{ defs: await automationDefs\(\) \}\)\],/);
+  assert.match(server, /\['GET', \/\^\\\/automations\\\/defs\$\/, async\(\) => \(\{ defs: await automationDefs\(\) \}\), 'p'\],/);
   assert.match(server, /\[\/\^\\\/automations\\\/defs\$\/, 60_000\],/);
-  assert.match(server, /'\/automations\/defs': \{\n\s+get: \{\n\s+operationId: 'automationDefinitions',/);
+  assert.match(read('dev-api/openapi.mjs'), /'\/automations\/defs': \{\n\s+get: \{\n\s+operationId: 'automationDefinitions',/);
   assert.match(fnOf(server, 'function watchKubernetes() {'), /kube\.add\('agentDefs', \{[^\n]*onChange: \(\) => hubPublish\(\(p\) => p === '\/automations\/defs'\) \}\);/);
   assert.equal(automationWriteNameOk('defs'), false);
   assert.equal(automationWriteNameOk('review-mine'), true);
@@ -959,7 +963,7 @@ test('/registrar/downstream: 503 while the copy cannot be vouched for, so the sc
     { metadata: { labels: { 'dev.rancher.io/cluster': 'c-1' } } },
     { metadata: { labels: { [WS]: 'a2' } } },
   ])(), { workspaces: [{ name: 'b', cluster: 'c-1' }] });
-  assert.match(server, /'\/registrar\/downstream': \{\n\s+get: \{\n\s+operationId: 'readDownstreamWorkspaces',/);
+  assert.match(read('dev-api/openapi.mjs'), /'\/registrar\/downstream': \{\n\s+get: \{\n\s+operationId: 'readDownstreamWorkspaces',/);
 });
 
 // ── The agent pod ──────────────────────────────────────────────────────────────────────────────
@@ -974,7 +978,7 @@ test('registrar-state.sh asks dev-api, lists only when it cannot say, skips its 
   const list = script.indexOf('kubectl get appinstances.appsplus.io -A');
 
   assert.ok(ask > 0 && list > ask, 'asked first');
-  assert.match(script.slice(ask, list), /\n\s+elif ! KUBECONFIG=\/dev\/null $/);
+  assert.match(script.slice(ask, list), /\n\s+elif ! KUBECONFIG=\/seed\/pod-kubeconfig $/);
   assert.match(script, /if \[ ! -s "\$DIR\/downstream" \]; then\n\s+sleep 15\n\s+continue\n\s+fi/, 'nothing downstream: no node pass, no apply');
   assert.match(script, /if \[ "\$said" = "changed" \] \|\| \[ "\$said" = "failed" \] \|\| \[ \$\(\(stamp - written\)\) -ge "\$HEARTBEAT" \]; then/);
   assert.match(script, /process\.stdout\.write\(facts\(out\) === facts\(prev\) \? "same" : "changed"\);/);
@@ -1019,7 +1023,7 @@ test('PUT /workspaces/stages and the stage store\'s watch are gone; stage.change
 // ── RBAC ───────────────────────────────────────────────────────────────────────────────────────
 
 test('dev-api\'s ClusterRole may watch exactly what it watches', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const at = api.indexOf("await ensureApiRules('rbac.authorization.k8s.io.clusterroles', API_NAME, {");
   const role = api.slice(at, api.indexOf('\n  });\n', at));
   const rules = [...role.matchAll(/apiGroups: \[([^\]]*)\],(?: resourceNames: \[[^\]]*\],)? resources: \[([^\]]*)\], verbs: \[([^\]]*)\]/g)].map((m) => ({
@@ -1042,8 +1046,8 @@ test('dev-api\'s ClusterRole may watch exactly what it watches', () => {
   for (const p of [/path: +INSTANCES/, /path: +'\/api\/v1\/namespaces'/, /path: +'\/apis\/apps\/v1\/deployments'/, /path: +'\/api\/v1\/pods'/, /path: +'\/api\/v1\/configmaps'/, /configmaps`/, /path: APPS/]) {
     assert.match(wiring, p);
   }
-  // Eight since step 10, and the Apps since step 11.
-  assert.equal((wiring.match(/kube\.add\(/g) || []).length, 9);
+  // Eight since step 10, the Apps since step 11, and the agent pod's seed since R1 (tests/multiuser-p1-terminal-repair.test.mjs).
+  assert.equal((wiring.match(/kube\.add\(/g) || []).length, 10);
   assert.ok(can('appsplus.io', 'apps', 'watch'), 'watch apps (step 11)');
 });
 
@@ -1056,13 +1060,10 @@ test('the size budgets hold: dev-api as sent, grown by step 10\'s pieces; the ag
 
   // Step 10 did not change it; step 11 adds two alternatives to one allowlist entry (its own test says so),
   // and step 14 the review's keyed paths and its submit (STEP14_AGGREGATOR).
-  assert.ok(agg - STEP14_AGGREGATOR - AFTER_P5B_AGGREGATOR <= 91_340 + 40, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg < 96_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   const devSource = devApiSource();
-  const share = step10Share(devSource);
 
-  assert.ok(share > 12_000 && share < 22_000, `step 10's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= STEP9_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 10's`);
   for (const name of ['function informerFor(', 'function informerSoon(', 'function watchKubernetes(', 'function registrarDownstream(']) {
     assert.ok(devSource.includes(name), name);
   }

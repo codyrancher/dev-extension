@@ -2,7 +2,7 @@
 // Standalone CLI linter for the Dev Extension UI component library architecture.
 // Usage:
 //   node scripts/lint-ui.mjs                           # lint all ui/ files + all non-allowlisted .vue files
-//   node scripts/lint-ui.mjs pkg/dev-extension/pages/Workspaces.vue
+//   node scripts/lint-ui.mjs pkg/dev-extension/pages/WorkspacesPage.vue
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';

@@ -16,7 +16,7 @@ import { queueFacts } from './stage-facts.mjs';
  */
 export const ACTIONS = {
   review:            { label: 'Start the review', icon: 'icon-show', starts: true, needs: ['github', 'agent'] },
-  'go-findings':     { label: 'Go through findings', icon: 'icon-comment' },
+  'go-findings':     { label: 'Review findings', icon: 'icon-comment' },
   'open-review':     { label: 'Open review', icon: 'icon-folder' },
   'open-workspace':  { label: 'Open workspace', icon: 'icon-folder' },
   'open-checks':     { label: 'See the failing checks', icon: 'icon-error' },
@@ -85,7 +85,8 @@ export function rowActions(kind, row, ctx = {}, shown = null) {
 
   if (kind === 'review') {
     chain = [
-      ws && ctx.findings && act('go-findings', { view: { open: 'section:findings' } }),
+      // The findings are the pull request view's Conversation tab: its first finding still to go.
+      ws && ctx.findings && act('go-findings', { view: { open: 'pr', focus: 'first:finding' } }),
       ws && act('open-review', { view: { open: 'pr' } }),
       offer('review') && can('review') && act('review'),
     ];

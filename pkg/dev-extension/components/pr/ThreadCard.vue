@@ -21,10 +21,10 @@
 // badge, whether it is still to go ("draft · to go", "finding · good"). A card whose drafted reply
 // answers a comment that is no longer on the pull request (`gone`) can only be discarded.
 import {
-  computed, nextTick, onBeforeUnmount, ref
+  computed, nextTick, reactive, ref
 } from 'vue';
 import {
-  Box, Card, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiIcon, UiIconButton, UiLink, UiMenu, UiRichText, UiText, UiTextarea
+  Box, Card, Divider, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiIcon, UiIconButton, UiLink, UiMenu, UiRichText, UiText, UiTextarea
 } from '../../ui';
 import { UiPath } from '../../ui/code';
 import CodeView from '../code/CodeView.vue';
@@ -32,6 +32,8 @@ import { fromRailRows } from '../code/rows';
 import { UiDialog as DevDialog } from '../../ui'; // ── workspace design ── from the library, not by file
 import { useAsk } from '../ask';
 import CommentDiscussion from './CommentDiscussion.vue';
+import DiscussButton from '../DiscussButton.vue';
+import { discussPress } from '../../discussion-button.mjs';
 import CommentAttachments from './CommentAttachments.vue';
 import { ago, contextRows } from '../../workspace-rail';
 import {
@@ -39,7 +41,7 @@ import {
 } from '../../reviews';
 import { commentStyleProblems } from '../../comment-style.mjs';
 import { requireSetup } from '../../setup-status';
-import { isNarrow, onNarrowChange } from '../../design/narrow';
+import { useNarrow } from '../../design/narrow';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -72,15 +74,36 @@ const props = withDefaults(defineProps<{
    * drafted replies and their actions alone; the feed draws the thread's own.
    */
   threadActions?: boolean;
-  /** Only the last message, with a press for the ones before it: the conversation's "Earlier replies" off. */
-  latest?: boolean;
+  /**
+   * Only the last message, with a press for the ones before it: the conversation's "Earlier replies" off. `'new'` (the
+   * walk's Yours): from the first message new since the person's review, else from their own last word, else the last.
+   */
+  latest?: boolean | 'new';
+  /** Start with the code shut, one place row to open it from (the walk's Yours, which opens on what is new). */
+  codeShut?: boolean;
   /**
    * Only the messages: replies drafted to what has no thread - a review's own summary - drawn under it
    * with the same Mark good, Edit, Discuss and Discard, and without a place, code or a Reply of its own.
    */
   bare?: boolean;
+  /**
+   * The conversation's walk (FindingsSection `walk`): each unsent finding or drafted reply in a dashed box in its
+   * state's color, labelled as staged and not on GitHub yet ("reply · staged · to go"), and `data-walk` on it for the
+   * walk's boxes to land on.
+   */
+  staged?: boolean;
+  /** Threaded: each reply under the one before it on a left rule, and a "New since your review" rule before the first new one. */
+  threaded?: boolean;
+  /**
+   * The head row (the walk, 2026-12-11: "which are my comments vs Phil's"): whose thread it is and what happened to it
+   * since the person's review, as walk.mjs headBadges says them, `{ id, text, tone, title }` each. A state the head row
+   * says ('resolved', 'changed') is not said again on the place line.
+   */
+  head?: { id: string; text: string; tone: string; title: string; edge?: boolean }[];
+  /** The person's GitHub login: their messages say "You" with an accent initial, everyone else's a muted one. */
+  viewer?: string;
 }>(), {
-  commentStyle: null, discussing: () => ({}), sessions: () => ({}), selected: false, state: null, code: true, inDiff: false, raised: null, collapsed: () => ({}), threadActions: true, bare: false, latest: false,
+  commentStyle: null, discussing: () => ({}), sessions: () => ({}), selected: false, state: null, code: true, inDiff: false, raised: null, collapsed: () => ({}), threadActions: true, bare: false, latest: false, codeShut: false, staged: false, threaded: false, head: () => [], viewer: '',
 });
 
 const emit = defineEmits<{
@@ -100,14 +123,19 @@ const { asking, ask } = useAsk();
 const root = ref<Json>(null);
 
 /** A phone: Mark good the card's width at 44, the rest of a draft's actions sharing a 44 row. */
-const narrow = ref(isNarrow());
-const stopNarrow = onNarrowChange((now) => {
-  narrow.value = now;
-});
-
-onBeforeUnmount(stopNarrow);
+const narrow = useNarrow();
 
 const c = computed(() => props.thread || {});
+
+/** Whether the head row says a state, which the place line then leaves out: each state said once per card. */
+function headSays(id: string): boolean {
+  return (props.head || []).some((b) => b.id === id);
+}
+
+/** A message the person posted (not a draft an agent wrote for them): it says "You". */
+function isViewer(t: Json): boolean {
+  return !!props.viewer && !t.rd && String(t.who || '').toLowerCase() === props.viewer.toLowerCase();
+}
 /**
  * A card of drafts answering a comment that is no longer on the pull request: nothing to place it, reply to
  * or send it into, so it shows why and offers only Discard.
@@ -115,7 +143,7 @@ const c = computed(() => props.thread || {});
 const gone = computed(() => c.value.gone === true);
 const placeShown = computed(() => !props.bare && !gone.value && !(c.value.local && !c.value.path));
 /** Whether a reply can be written here: a thread on GitHub, on a pull request this page knows. */
-const replyable = computed(() => !c.value.local && !!props.pr && !props.bare && !gone.value && props.threadActions);
+const replyable = computed(() => !c.value.local && !c.value.review && !!props.pr && !props.bare && !gone.value && props.threadActions);
 
 /** The finding's own message: the first of a local (unsent) finding's thread. */
 function isFinding(t: Json): boolean {
@@ -136,6 +164,12 @@ function byAgent(t: Json): boolean {
  * A gone draft is always to go: it can only be discarded. Null for anything already on GitHub.
  */
 function unsentBadge(t: Json): { label: string; tone: string } | null {
+  if (props.staged && (t.rd || isFinding(t))) {
+    const what = t.rd ? 'reply' : 'finding';
+    const state = stagedState(t);
+
+    return { label: `${ what } · staged · ${ state === 'good' ? 'marked good' : state === 'skipped' ? 'skipped' : 'to go' }`, tone: state === 'good' ? 'done' : state === 'skipped' ? 'muted' : 'attention' };
+  }
   if (t.rd) {
     return t.rd.status === 'approved' && !gone.value ? { label: 'draft · good', tone: 'done' } : { label: 'draft · to go', tone: 'attention' };
   }
@@ -144,6 +178,30 @@ function unsentBadge(t: Json): { label: string; tone: string } | null {
   }
 
   return null;
+}
+
+/** A staged item's state: a drafted reply or a finding to go, marked good, or (a finding) skipped. */
+function stagedState(t: Json): 'todo' | 'good' | 'skipped' {
+  if (t.rd) {
+    return t.rd.status === 'approved' && !gone.value ? 'good' : 'todo';
+  }
+
+  return c.value.status === 'approved' ? 'good' : c.value.status === 'skipped' ? 'skipped' : 'todo';
+}
+
+/** The edge a staged item's dashed box is drawn in: its state's --status-* color. */
+function stagedEdge(t: Json): '' | 'attention' | 'done' | 'idle' {
+  if (!props.staged || !(t.rd || isFinding(t))) {
+    return '';
+  }
+  const state = stagedState(t);
+
+  return state === 'good' ? 'done' : state === 'skipped' ? 'idle' : 'attention';
+}
+
+/** Where the walk's box for a drafted reply lands: `rd:<id>`. A finding's lands on its whole card, with its actions. */
+function walkKey(t: Json): string | null {
+  return props.staged && t.rd ? `rd:${ t.rd.id }` : null;
 }
 
 /**
@@ -163,9 +221,25 @@ const messages = computed<Json[]>(() => {
 
 /** The earlier messages shown after all, by a press, while `latest` hides them. */
 const earlierShown = ref(false);
-/** The messages drawn: under `latest`, the last of them until the person asks for the rest. */
-const shownMessages = computed<Json[]>(() => (props.latest && !earlierShown.value ? messages.value.slice(-1) : messages.value));
+/** Where `latest` starts the messages: the last one, or under `'new'` the first new one, else the person's last word. */
+const latestFrom = computed(() => {
+  const all = messages.value;
+  const last = Math.max(0, all.length - 1);
+
+  if (props.latest !== 'new') {
+    return last;
+  }
+  const fresh = all.findIndex((t: Json) => t.isNew && !t.pending);
+  const me = String(props.viewer || '').toLowerCase();
+  const mine = me ? all.map((t: Json) => !t.rd && String(t.who || '').toLowerCase() === me).lastIndexOf(true) : -1;
+
+  return fresh >= 0 ? fresh : mine >= 0 ? mine : last;
+});
+/** The messages drawn: under `latest`, from where it starts until the person asks for the rest. */
+const shownMessages = computed<Json[]>(() => (props.latest && !earlierShown.value ? messages.value.slice(latestFrom.value) : messages.value));
 const earlierHidden = computed(() => messages.value.length - shownMessages.value.length);
+/** Threaded: the first message drawn that is new since the person's review, which the "New since your review" rule goes before. */
+const firstNew = computed(() => (props.threaded ? shownMessages.value.findIndex((t: Json) => t.isNew && !t.pending) : -1));
 
 /** A discussion key that cannot collide with a finding's: GitHub's ids are not dev-api's. */
 function msgKey(t: Json): string {
@@ -187,12 +261,38 @@ function setDiscussing(key: string, open: boolean) {
   emit('discuss', key, open);
 }
 
+/*
+ * The Discuss buttons (DiscussButton): a discussion on screen is hidden, one there but folded (or with its phone dialog
+ * down) is shown, and otherwise it is opened, on the conversation it had when it had one (`sessions`). Which are on
+ * screen is each discussion's to say (CommentDiscussion `shown`).
+ */
+const discussShown = reactive<Record<string, boolean>>({});
+const discussionHeld: Record<string, any> = {};
+
+function pressDiscuss(key: string) {
+  const act = discussPress({ discussing: !!props.discussing[key], shown: !!discussShown[key] });
+
+  if (act === 'show') {
+    discussionHeld[key]?.show();
+  } else {
+    setDiscussing(key, act === 'open');
+  }
+}
+
+function holdDiscussion(key: string, el: any) {
+  if (el) {
+    discussionHeld[key] = el;
+  } else {
+    delete discussionHeld[key];
+  }
+}
+
 // ── The code the thread is on ──
-// Shut once it is answered or resolved: what is left to read there is the conversation.
+// Shut once it is answered or resolved, or from the start under `codeShut`: what is left to read there is the conversation.
 const codeOpened = ref<boolean | null>(null);
 /** A comment under the pull request is on no line: there is no code to show or hide. */
 const hasCode = computed(() => props.code && c.value.where !== 'discussion');
-const codeOpen = computed(() => codeOpened.value ?? !(c.value.answered || props.state?.resolved));
+const codeOpen = computed(() => codeOpened.value ?? !(props.codeShut || c.value.answered || props.state?.resolved));
 const moreAbove = ref<Json[]>([]);
 const moreBelow = ref<Json[]>([]);
 const rows = computed(() => [...moreAbove.value, ...(c.value.rows || []), ...moreBelow.value]);
@@ -502,6 +602,26 @@ defineExpose({ quoteReply });
     :selected="selected"
   >
     <Stack gap="3">
+      <!-- Whose thread it is, then what happened to it since the person's review: the first thing on the card. -->
+      <Row
+        v-if="head.length"
+        gap="2"
+        align="center"
+        wrap
+        data-testid="dev-thread-head"
+      >
+        <UiBadge
+          v-for="b in head"
+          :key="b.id"
+          size="xs"
+          :tone="b.tone"
+          :edge="!!b.edge"
+          :title="b.title"
+          :data-head="b.id"
+        >
+          {{ b.text }}
+        </UiBadge>
+      </Row>
       <UiBanner
         v-if="gone"
         color="warning"
@@ -545,22 +665,31 @@ defineExpose({ quoteReply });
               />
               <Box>
                 <UiPath
-                  :path="c.where === 'discussion' ? 'Conversation' : c.where"
+                  :path="c.review ? 'Review' : c.where === 'discussion' ? 'Conversation' : c.where"
                   mono
                   size="xs"
                   weight="semibold"
                 />
               </Box>
             </Row>
+            <!-- A review's own words, drawn as a thread: its verdict beside it. -->
             <UiBadge
-              v-if="(c.thread || []).length > 1"
+              v-if="c.review && c.review.label"
+              size="xs"
+              :tone="c.review.tone || 'muted'"
+            >
+              {{ c.review.label }}
+            </UiBadge>
+            <!-- Not on a phone, where the row is the path's room: the messages are on screen, or counted by "Show N earlier". -->
+            <UiBadge
+              v-if="!narrow && (c.thread || []).length > 1"
               size="xs"
               tone="muted"
             >
               {{ c.thread.length }} messages
             </UiBadge>
             <UiBadge
-              v-if="state?.resolved"
+              v-if="state?.resolved && !headSays('resolved')"
               size="xs"
               tone="done"
               title="Resolved on GitHub"
@@ -568,7 +697,7 @@ defineExpose({ quoteReply });
               resolved
             </UiBadge>
             <UiBadge
-              v-if="state?.outdated"
+              v-if="state?.outdated && !headSays('changed')"
               size="xs"
               tone="muted"
               title="The lines it is on have changed since it was written"
@@ -674,298 +803,316 @@ defineExpose({ quoteReply });
         >
           Show {{ earlierHidden }} earlier {{ earlierHidden === 1 ? 'message' : 'messages' }}
         </UiButton>
-        <Box
+        <template
           v-for="(t, k) in shownMessages"
           :key="t.id || `at${ k }`"
-          pad="3"
-          :tone="t.pending || t.rd ? 'sunk' : 'surface'"
-          bordered
-          radius="ctl"
-          :data-gh-comment="t.rd ? null : t.id"
         >
-          <Stack gap="2">
-            <Row
-              gap="2"
-              align="center"
-              wrap
+          <Divider
+            v-if="k === firstNew"
+            label="New since your review"
+            tone="accent"
+            data-testid="dev-new-divider"
+          />
+          <Box
+            :rule="threaded && k > 0 ? 'left' : ''"
+            :data-walk="walkKey(t)"
+          >
+            <Box
+              pad="3"
+              :tone="stagedEdge(t) ? 'surface' : t.pending || t.rd ? 'sunk' : 'surface'"
+              bordered
+              :border-style="stagedEdge(t) ? 'dashed' : 'solid'"
+              :edge-tone="stagedEdge(t)"
+              radius="ctl"
+              :data-gh-comment="t.rd ? null : t.id"
             >
-              <!-- An agent's: its mark and "agent", whatever name it was written under; nothing it wrote says "yours". -->
-              <template v-if="byAgent(t)">
-                <UiIcon
-                  name="dev-agent"
-                  size="md"
-                />
-                <UiText
-                  size="xs"
-                  weight="semibold"
+              <Stack gap="2">
+                <Row
+                  gap="2"
+                  align="center"
+                  wrap
                 >
-                  agent
-                </UiText>
-              </template>
-              <template v-else>
-                <UiBadge
-                  size="xs"
-                  tone="accent"
-                >
-                  {{ (t.who || '?').slice(0, 1).toUpperCase() }}
-                </UiBadge>
-                <UiText
-                  size="xs"
-                  weight="semibold"
-                >
-                  {{ t.who }}
-                </UiText>
-              </template>
-              <UiBadge
-                v-if="t.author"
-                size="xs"
-                tone="muted"
-              >
-                author
-              </UiBadge>
-              <UiText
-                size="xs"
-                tone="muted"
-              >
-                {{ ago(t.at) }}
-              </UiText>
-              <UiBadge
-                v-if="t.isNew && !t.pending"
-                size="xs"
-                tone="attention"
-              >
-                new
-              </UiBadge>
-              <UiBadge
-                v-if="t.pending"
-                size="xs"
-                tone="attention"
-                title="Drafted in a review you have not submitted. Only you can see it."
-              >
-                pending
-              </UiBadge>
-              <UiBadge
-                v-if="unsentBadge(t)"
-                size="xs"
-                :tone="unsentBadge(t)?.tone"
-                :title="t.rd ? 'Drafted for you to send. Nothing is on GitHub until every reply is marked good and they are sent together.' : 'Not posted yet. It goes to GitHub with the other findings once every one is marked good.'"
-                data-testid="dev-unsent-badge"
-              >
-                {{ unsentBadge(t)?.label }}
-              </UiBadge>
-              <Spacer />
-              <UiButton
-                v-if="!c.local && !t.pending && !t.rd && pr && threadActions"
-                variant="tertiary"
-                size="small"
-                :title="`Quote ${ t.who } in a reply`"
-                :aria-label="`Quote ${ t.who } in a reply`"
-                @click="quoteReply(t)"
-              >
-                <UiIcon
-                  name="icon-chat"
-                  size="xs"
-                />
-                Quote
-              </UiButton>
-            </Row>
-            <Stack
-              v-if="editingMsg === t.id"
-              gap="2"
-            >
-              <UiTextarea
-                v-model="editMsgDraft"
-                :rows="6"
-                :aria-label="`Edit ${ t.rd ? 'the drafted reply' : 'your pending reply' }`"
-                @keydown.esc.prevent="cancelMsgEdit"
-              />
-              <Row gap="2">
-                <UiButton
-                  size="small"
-                  variant="primary"
-                  :disabled="!editMsgDraft.trim() || msgBusy === t.id"
-                  @click="t.rd ? saveDraftEdit(t) : saveMsgEdit(t)"
-                >
-                  Save
-                </UiButton>
-                <UiButton
-                  size="small"
-                  :disabled="msgBusy === t.id"
-                  @click="cancelMsgEdit"
-                >
-                  Cancel
-                </UiButton>
-              </Row>
-            </Stack>
-            <UiRichText
-              v-else
-              :html="t.html"
-              @click="emit('shot', $event)"
-              @keydown.enter="emit('shot', $event)"
-            />
-            <Row
-              v-if="!narrow && editingMsg !== t.id && styleNotes(t).length"
-              gap="1"
-              align="center"
-              data-testid="dev-comment-style"
-            >
-              <UiIcon
-                name="icon-info"
-                size="xs"
-                tone="muted"
-              />
-              <UiText
-                size="xs"
-                tone="muted"
-              >
-                {{ styleNotes(t).join(' · ') }}
-              </UiText>
-            </Row>
-            <!--
-              A drafted reply's actions, a finding's set: Mark good the one filled button while it is to go (green and
-              pressed once marked, pressed again to unmark), Edit, Discuss, and Discard behind ⋯, which asks first.
-            -->
-            <Stack
-              v-if="t.rd && editingMsg !== t.id && !gone"
-              gap="3"
-              data-testid="dev-draft-actions"
-            >
-              <UiButton
-                v-if="narrow"
-                size="large"
-                min-width="100%"
-                :variant="t.rd.status === 'approved' ? 'success' : 'primary'"
-                left-icon="checkmark"
-                :aria-pressed="t.rd.status === 'approved' ? 'true' : 'false'"
-                data-testid="dev-draft-good"
-                :disabled="msgBusy === t.id"
-                @click="markDraft(t)"
-              >
-                {{ t.rd.status === 'approved' ? 'Marked good' : 'Mark good' }}
-              </UiButton>
-              <Row
-                gap="3"
-                align="center"
-                wrap
-              >
-                <UiButton
-                  v-if="!narrow"
-                  size="small"
-                  :variant="t.rd.status === 'approved' ? 'success' : 'primary'"
-                  left-icon="checkmark"
-                  :aria-pressed="t.rd.status === 'approved' ? 'true' : 'false'"
-                  data-testid="dev-draft-good"
-                  :disabled="msgBusy === t.id"
-                  @click="markDraft(t)"
-                >
-                  {{ t.rd.status === 'approved' ? 'Marked good' : 'Mark good' }}
-                </UiButton>
-                <UiButton
-                  :size="narrow ? 'large' : 'small'"
-                  variant="secondary"
-                  :disabled="msgBusy === t.id"
-                  data-testid="dev-draft-edit"
-                  @click="startMsgEdit(t)"
-                >
-                  Edit
-                </UiButton>
-                <UiButton
-                  :size="narrow ? 'large' : 'small'"
-                  variant="secondary"
-                  :aria-expanded="discussing[msgKey(t)] ? 'true' : 'false'"
-                  data-testid="dev-draft-discuss"
-                  @click="setDiscussing(msgKey(t), !discussing[msgKey(t)])"
-                >
-                  Discuss
-                </UiButton>
-                <UiMenu
-                  :items="[{ id: 'discard', label: 'Discard draft', icon: 'icon-delete', danger: true, testid: 'dev-draft-discard' }]"
-                  align="left"
-                  @select="(id) => id === 'discard' && dropDraft(t)"
-                >
-                  <template #toggle="{ open: menuOpen, toggle }">
-                    <UiIconButton
-                      icon="icon-actions"
-                      :size="narrow ? 'bar' : 'md'"
-                      tone="default"
-                      aria-label="More for this draft"
-                      :aria-expanded="menuOpen ? 'true' : 'false'"
-                      aria-haspopup="menu"
-                      :disabled="msgBusy === t.id"
-                      data-testid="dev-draft-more"
-                      @click="toggle"
+                  <!-- An agent's: its mark and "agent", whatever name it was written under; nothing it wrote says "yours". -->
+                  <template v-if="byAgent(t)">
+                    <UiIcon
+                      name="dev-agent"
+                      size="md"
                     />
+                    <UiText
+                      size="xs"
+                      weight="semibold"
+                    >
+                      agent
+                    </UiText>
                   </template>
-                </UiMenu>
-              </Row>
-            </Stack>
-            <!-- A gone draft: nothing to mark or send it into, so Discard is its one action, and it asks first. -->
-            <Row
-              v-if="t.rd && editingMsg !== t.id && gone"
-              gap="3"
-            >
-              <UiButton
-                :size="narrow ? 'large' : 'small'"
-                variant="primary"
-                :min-width="narrow ? '100%' : ''"
-                :disabled="msgBusy === t.id"
-                data-testid="dev-draft-discard"
-                @click="dropDraft(t)"
-              >
-                Discard draft
-              </UiButton>
-            </Row>
-            <UiBanner
-              v-if="t.rd && draftErrors[t.id]"
-              color="error"
-              data-testid="dev-draft-error"
-              :label="draftErrors[t.id]"
-              :closable="true"
-              @close="draftError(t, '')"
-            />
-            <Row
-              v-if="t.pending && editingMsg !== t.id"
-              gap="2"
-              wrap
-            >
-              <UiButton
-                size="small"
-                :disabled="msgBusy === t.id"
-                @click="startMsgEdit(t)"
-              >
-                Edit
-              </UiButton>
-              <UiButton
-                size="small"
-                variant="secondary"
-                @click="setDiscussing(msgKey(t), !discussing[msgKey(t)])"
-              >
-                {{ discussing[msgKey(t)] ? 'Discussing' : 'Discuss' }}
-              </UiButton>
-              <UiButton
-                size="small"
-                variant="danger"
-                :disabled="msgBusy === t.id"
-                @click="dropMsg(t)"
-              >
-                Delete
-              </UiButton>
-            </Row>
-            <CommentDiscussion
-              v-if="(t.pending || t.rd) && discussing[msgKey(t)]"
-              :pr="pr"
-              :repo="repo"
-              :workspace="workspace"
-              :comment="{ id: t.rd ? t.rd.id : t.id, body: t.body, path: c.path, line: c.line }"
-              :lives="t.rd ? 'draft' : 'github'"
-              :session="sessions[msgKey(t)] || ''"
-              :raise="raised ? !!raised[msgKey(t)] : null"
-              :collapsed="!!collapsed[msgKey(t)]"
-              @session="emit('session', msgKey(t), $event)"
-              @close="setDiscussing(msgKey(t), false)"
-            />
-          </Stack>
-        </Box>
+                  <!-- The person's own say "You" over an accent initial; everyone else keeps their login over a muted one. -->
+                  <template v-else>
+                    <UiBadge
+                      size="xs"
+                      :tone="isViewer(t) || !viewer ? 'accent' : 'muted'"
+                    >
+                      {{ (t.who || '?').slice(0, 1).toUpperCase() }}
+                    </UiBadge>
+                    <UiText
+                      size="xs"
+                      weight="semibold"
+                      :title="isViewer(t) ? t.who : undefined"
+                    >
+                      {{ isViewer(t) ? 'You' : t.who }}
+                    </UiText>
+                  </template>
+                  <UiBadge
+                    v-if="t.author"
+                    size="xs"
+                    tone="muted"
+                  >
+                    author
+                  </UiBadge>
+                  <UiText
+                    size="xs"
+                    tone="muted"
+                  >
+                    {{ ago(t.at) }}
+                  </UiText>
+                  <UiBadge
+                    v-if="t.isNew && !t.pending"
+                    size="xs"
+                    :tone="threaded ? 'accent' : 'attention'"
+                    data-testid="dev-new-pill"
+                  >
+                    new
+                  </UiBadge>
+                  <UiBadge
+                    v-if="t.pending"
+                    size="xs"
+                    tone="attention"
+                    title="Drafted in a review you have not submitted. Only you can see it."
+                  >
+                    pending
+                  </UiBadge>
+                  <UiBadge
+                    v-if="unsentBadge(t)"
+                    size="xs"
+                    :tone="unsentBadge(t)?.tone"
+                    :title="t.rd ? 'Drafted for you to send. Nothing is on GitHub until every reply is marked good and they are sent together.' : 'Not posted yet. It goes to GitHub with the other findings once every one is marked good.'"
+                    data-testid="dev-unsent-badge"
+                  >
+                    {{ unsentBadge(t)?.label }}
+                  </UiBadge>
+                  <Spacer />
+                  <UiButton
+                    v-if="!c.local && !t.pending && !t.rd && pr && threadActions"
+                    variant="tertiary"
+                    size="small"
+                    :title="`Quote ${ t.who } in a reply`"
+                    :aria-label="`Quote ${ t.who } in a reply`"
+                    @click="quoteReply(t)"
+                  >
+                    <UiIcon
+                      name="icon-chat"
+                      size="xs"
+                    />
+                    Quote
+                  </UiButton>
+                </Row>
+                <Stack
+                  v-if="editingMsg === t.id"
+                  gap="2"
+                >
+                  <UiTextarea
+                    v-model="editMsgDraft"
+                    :rows="6"
+                    :aria-label="`Edit ${ t.rd ? 'the drafted reply' : 'your pending reply' }`"
+                    @keydown.esc.prevent="cancelMsgEdit"
+                  />
+                  <Row gap="2">
+                    <UiButton
+                      size="small"
+                      variant="primary"
+                      :disabled="!editMsgDraft.trim() || msgBusy === t.id"
+                      @click="t.rd ? saveDraftEdit(t) : saveMsgEdit(t)"
+                    >
+                      Save
+                    </UiButton>
+                    <UiButton
+                      size="small"
+                      :disabled="msgBusy === t.id"
+                      @click="cancelMsgEdit"
+                    >
+                      Cancel
+                    </UiButton>
+                  </Row>
+                </Stack>
+                <UiRichText
+                  v-else
+                  :html="t.html"
+                  @click="emit('shot', $event)"
+                  @keydown.enter="emit('shot', $event)"
+                />
+                <Row
+                  v-if="!narrow && editingMsg !== t.id && styleNotes(t).length"
+                  gap="1"
+                  align="center"
+                  data-testid="dev-comment-style"
+                >
+                  <UiIcon
+                    name="icon-info"
+                    size="xs"
+                    tone="muted"
+                  />
+                  <UiText
+                    size="xs"
+                    tone="muted"
+                  >
+                    {{ styleNotes(t).join(' · ') }}
+                  </UiText>
+                </Row>
+                <!--
+                  A drafted reply's actions, a finding's set: Mark good the one filled button while it is to go (green and
+                  pressed once marked, pressed again to unmark), Edit, Discuss, and Discard behind ⋯, which asks first.
+                -->
+                <Stack
+                  v-if="t.rd && editingMsg !== t.id && !gone"
+                  gap="3"
+                  data-testid="dev-draft-actions"
+                >
+                  <UiButton
+                    v-if="narrow"
+                    size="large"
+                    min-width="100%"
+                    :variant="t.rd.status === 'approved' ? 'success' : 'primary'"
+                    left-icon="checkmark"
+                    :aria-pressed="t.rd.status === 'approved' ? 'true' : 'false'"
+                    data-testid="dev-draft-good"
+                    :disabled="msgBusy === t.id"
+                    @click="markDraft(t)"
+                  >
+                    {{ t.rd.status === 'approved' ? 'Marked good' : 'Mark good' }}
+                  </UiButton>
+                  <Row
+                    gap="3"
+                    align="center"
+                    wrap
+                  >
+                    <UiButton
+                      v-if="!narrow"
+                      size="small"
+                      :variant="t.rd.status === 'approved' ? 'success' : 'primary'"
+                      left-icon="checkmark"
+                      :aria-pressed="t.rd.status === 'approved' ? 'true' : 'false'"
+                      data-testid="dev-draft-good"
+                      :disabled="msgBusy === t.id"
+                      @click="markDraft(t)"
+                    >
+                      {{ t.rd.status === 'approved' ? 'Marked good' : 'Mark good' }}
+                    </UiButton>
+                    <UiButton
+                      :size="narrow ? 'large' : 'small'"
+                      variant="secondary"
+                      :disabled="msgBusy === t.id"
+                      data-testid="dev-draft-edit"
+                      @click="startMsgEdit(t)"
+                    >
+                      Edit
+                    </UiButton>
+                    <DiscussButton
+                      :size="narrow ? 'large' : 'small'"
+                      :session="sessions[msgKey(t)] || ''"
+                      :open="!!discussing[msgKey(t)] && !!discussShown[msgKey(t)]"
+                      data-testid="dev-draft-discuss"
+                      @click="pressDiscuss(msgKey(t))"
+                    />
+                    <UiMenu
+                      :items="[{ id: 'discard', label: 'Discard draft', icon: 'icon-delete', danger: true, testid: 'dev-draft-discard' }]"
+                      align="left"
+                      @select="(id) => id === 'discard' && dropDraft(t)"
+                    >
+                      <template #toggle="{ open: menuOpen, toggle }">
+                        <UiIconButton
+                          icon="icon-actions"
+                          :size="narrow ? 'bar' : 'md'"
+                          tone="default"
+                          aria-label="More for this draft"
+                          :aria-expanded="menuOpen ? 'true' : 'false'"
+                          aria-haspopup="menu"
+                          :disabled="msgBusy === t.id"
+                          data-testid="dev-draft-more"
+                          @click="toggle"
+                        />
+                      </template>
+                    </UiMenu>
+                  </Row>
+                </Stack>
+                <!-- A gone draft: nothing to mark or send it into, so Discard is its one action, and it asks first. -->
+                <Row
+                  v-if="t.rd && editingMsg !== t.id && gone"
+                  gap="3"
+                >
+                  <UiButton
+                    :size="narrow ? 'large' : 'small'"
+                    variant="primary"
+                    :min-width="narrow ? '100%' : ''"
+                    :disabled="msgBusy === t.id"
+                    data-testid="dev-draft-discard"
+                    @click="dropDraft(t)"
+                  >
+                    Discard draft
+                  </UiButton>
+                </Row>
+                <UiBanner
+                  v-if="t.rd && draftErrors[t.id]"
+                  color="error"
+                  data-testid="dev-draft-error"
+                  :label="draftErrors[t.id]"
+                  :closable="true"
+                  @close="draftError(t, '')"
+                />
+                <Row
+                  v-if="t.pending && editingMsg !== t.id"
+                  gap="2"
+                  wrap
+                >
+                  <UiButton
+                    size="small"
+                    :disabled="msgBusy === t.id"
+                    @click="startMsgEdit(t)"
+                  >
+                    Edit
+                  </UiButton>
+                  <DiscussButton
+                    :session="sessions[msgKey(t)] || ''"
+                    :open="!!discussing[msgKey(t)] && !!discussShown[msgKey(t)]"
+                    data-testid="dev-pending-discuss"
+                    @click="pressDiscuss(msgKey(t))"
+                  />
+                  <UiButton
+                    size="small"
+                    variant="danger"
+                    :disabled="msgBusy === t.id"
+                    @click="dropMsg(t)"
+                  >
+                    Delete
+                  </UiButton>
+                </Row>
+                <CommentDiscussion
+                  v-if="(t.pending || t.rd) && discussing[msgKey(t)]"
+                  :ref="(el) => holdDiscussion(msgKey(t), el)"
+                  :pr="pr"
+                  :repo="repo"
+                  :workspace="workspace"
+                  :comment="{ id: t.rd ? t.rd.id : t.id, body: t.body, path: c.path, line: c.line }"
+                  :lives="t.rd ? 'draft' : 'github'"
+                  :session="sessions[msgKey(t)] || ''"
+                  :raise="raised ? !!raised[msgKey(t)] : null"
+                  :collapsed="!!collapsed[msgKey(t)]"
+                  @session="emit('session', msgKey(t), $event)"
+                  @shown="(on) => (discussShown[msgKey(t)] = on)"
+                  @close="setDiscussing(msgKey(t), false)"
+                />
+              </Stack>
+            </Box>
+          </Box>
+        </template>
       </Stack>
 
       <CommentAttachments
@@ -986,14 +1133,12 @@ defineExpose({ quoteReply });
           >
             {{ c.where === 'discussion' ? 'Comment' : 'Reply' }}
           </UiButton>
-          <UiButton
-            size="small"
-            variant="secondary"
+          <DiscussButton
+            :session="sessions[threadKey] || ''"
+            :open="!!discussing[threadKey] && !!discussShown[threadKey]"
             data-testid="dev-thread-discuss"
-            @click="setDiscussing(threadKey, !discussing[threadKey])"
-          >
-            {{ discussing[threadKey] ? 'Discussing' : 'Discuss' }}
-          </UiButton>
+            @click="pressDiscuss(threadKey)"
+          />
         </Row>
         <Stack
           v-else
@@ -1028,6 +1173,7 @@ defineExpose({ quoteReply });
       </template>
       <CommentDiscussion
         v-if="replyable && discussing[threadKey]"
+        :ref="(el) => holdDiscussion(threadKey, el)"
         :pr="pr"
         :repo="repo"
         :workspace="workspace"
@@ -1037,6 +1183,7 @@ defineExpose({ quoteReply });
         :raise="raised ? !!raised[threadKey] : null"
         :collapsed="!!collapsed[threadKey]"
         @session="emit('session', threadKey, $event)"
+        @shown="(on) => (discussShown[threadKey] = on)"
         @close="setDiscussing(threadKey, false)"
       />
 

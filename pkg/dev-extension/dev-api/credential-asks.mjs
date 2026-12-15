@@ -50,7 +50,10 @@ export function credentialAskAdd(asks, ask, now) {
   return [...kept, added].slice(-CREDENTIAL_ASK_KEEP);
 }
 
-/** What GET /secrets/asks answers: the asks still current, oldest first. */
-export function credentialAskList(asks, now) {
-  return { asks: (asks || []).filter((a) => now - Date.parse(a.at) < CREDENTIAL_ASK_TTL_MS) };
+/**
+ * What GET /secrets/asks answers: the asks still current, oldest first; with `owners` (a person's names, multi-user
+ * phase 2), only theirs.
+ */
+export function credentialAskList(asks, now, owners) {
+  return { asks: (asks || []).filter((a) => now - Date.parse(a.at) < CREDENTIAL_ASK_TTL_MS && (!owners || owners.includes(a.owner))) };
 }

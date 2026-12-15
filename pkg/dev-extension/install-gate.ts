@@ -18,6 +18,8 @@ import {
 } from './install-state';
 import { readSetupFacts, setupSituation, adoptHere } from './install-setup';
 import { installNames } from './install-names';
+import { takeAdminAnswer } from './admin-hold.mjs';
+import { markSetupPending, releaseSetupHold } from './setup-hold.mjs';
 // Registers the readiness reads with install-state, for the installers to ask for.
 import './install-readiness';
 
@@ -46,6 +48,8 @@ export function whenAdminKnown(): Promise<boolean> {
           admin = false;
         }
         markAdmin(admin);
+        // What devFetch and the hub hold until now (admin-hold.mjs) goes, or is refused unsent.
+        takeAdminAnswer(admin);
         resolve(admin);
       })));
     });
@@ -93,6 +97,8 @@ export function whenInstallAllowed(then: () => void): void {
   if (!allowed) {
     allowed = whenAdminKnown().then(async(admin) => {
       if (!admin) {
+        releaseSetupHold();
+
         return false;
       }
       let facts: Json = null;
@@ -102,20 +108,34 @@ export function whenInstallAllowed(then: () => void): void {
       } catch {
         // A read that fails is doubt, and doubt keeps the behavior from before: install only where Dev was set up.
         // Not before the names are known, though: a cluster set up with the neutral ones must never be given the first.
-        return installNames.known && setUpBefore();
+        const before = installNames.known && await setUpBefore();
+
+        installState.setUp = before;
+        if (before) {
+          releaseSetupHold();
+        } else {
+          markSetupPending();
+        }
+
+        return before;
       }
       const found = setupSituation(facts);
 
       setupFound.kind = found.kind;
       if (found.kind === 'removing') {
+        markSetupPending();
         onRemoving?.();
 
         return false;
       }
       if (found.kind === 'set-up') {
+        releaseSetupHold();
+        installState.setUp = true;
+
         return true;
       }
       if (found.kind === 'following') {
+        markSetupPending();
         installState.phase = 'bootstrapping';
         installState.following = true;
         // Every row is read from the cluster here: none is this tab's to create.
@@ -134,6 +154,7 @@ export function whenInstallAllowed(then: () => void): void {
         return true;
       }
       if (found.kind === 'resume') {
+        markSetupPending();
         installState.phase = 'bootstrapping';
         installState.interrupted = true;
         installState.setupStartedAt = Number(facts.marker?.startedAt) || Date.now();
@@ -163,7 +184,9 @@ export function whenInstallAllowed(then: () => void): void {
         return true;
       }
       if (choice === 'set-up-elsewhere') {
+        installState.setUp = true;
         installState.phase = 'idle';
+        releaseSetupHold();
 
         return true;
       }
@@ -234,11 +257,6 @@ export async function recheckBeforeConsent(): Promise<boolean> {
   }
 
   return true;
-}
-
-/** Whether this page is waiting on an administrator's "Set up Dev". */
-export function awaitingConsent(): boolean {
-  return !!consent && installState.phase === 'needs-consent';
 }
 
 /**

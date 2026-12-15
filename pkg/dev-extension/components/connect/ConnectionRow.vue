@@ -19,7 +19,10 @@ export default {
   mixins: [NarrowMixin],
 
   props: {
-    /** connections.mjs's connectionRow(): `{ id, name, statusText, tone, line, face, caret, fields }`, and `note`, a sentence under them. */
+    /**
+     * connections.mjs's connectionRow(): `{ id, name, statusText, tone, line, face, caret, fields }`, and `note`, a sentence
+     * under them. A null `face` draws no button: nothing can be done to it yet (the shared browser still downloading).
+     */
     row: { type: Object, required: true },
     busy: { type: Boolean, default: false },
     done: { type: Boolean, default: false },
@@ -230,7 +233,7 @@ export default {
     </template>
     <!-- One split button: right-aligned beside the row on a desktop, full width under it on a phone (the design's 3.3). -->
     <template
-      v-if="!narrow"
+      v-if="activeFace && !narrow"
       #actions
     >
       <UiSplitButton
@@ -254,7 +257,7 @@ export default {
       </UiSplitButton>
     </template>
     <template
-      v-else
+      v-else-if="activeFace"
       #detail
     >
       <UiSplitButton

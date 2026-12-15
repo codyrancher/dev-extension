@@ -1681,6 +1681,17 @@ const ROUTES = [
     version: VERSION, ok: true, loaded: SEED_LOADED, mounted: seedNow(), stale: seedHeader().startsWith('stale '),
   })],
   ['/sessions', async() => body(await settled('list', ['/bin/sh', `${ SEED }/sessions.sh`, 'list']))],
+  // Whether a pane could run Claude Code now, and how far the pod's install of it has got (agent-tools.mjs): what the
+  // sign-in shows while it waits for a first boot's install (lap 6's T1).
+  ['/tools', async() => {
+    const lib = await seedModule('agent-tools.mjs');
+
+    if (!lib) {
+      return { version: VERSION, ok: false, error: 'This pod cannot say how its tools are: agent-tools.mjs is not in its seed.' };
+    }
+
+    return { version: VERSION, ok: true, error: '', ...lib.readAgentTools({ home: PANE_HOME, path: process.env.PATH || '' }) };
+  }],
   ['/chat', async(url) => {
     const chatReadScript = await chatReader();
 
@@ -2063,7 +2074,8 @@ const ROUTES = [
  */
 
 /** A conversation's id, as conversation-id.mjs and dev-api spell it; the only id a write takes. */
-const CONVERSATION = /^(agent(?:_[a-z0-9-]+)?-\d+|p-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/;
+// `h-` is a private workspace's (multi-user phase 3, conversation-id.mjs).
+const CONVERSATION = /^(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/;
 /** A workspace's name and where a conversation was started from, as sessions.sh checks them. */
 const PROJECT = /^[a-z0-9]([a-z0-9-]{0,118}[a-z0-9])?$/;
 const LOCATION = /^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$/;
@@ -2118,6 +2130,12 @@ async function runMapped(argv, { label, timeoutMs = WRITE_TIMEOUT_MS, input } = 
   }
   if (run.code === 0) {
     return { status: 200, out: run.out };
+  }
+
+  // 75, a pane's tools still being installed (terminal-tools.sh, given a time limit): a 503 to wait out, not a failure,
+  // and its line is the last one, after whatever the script said on the way.
+  if (run.code === 75) {
+    return { status: 503, error: run.err.trim().split('\n').pop().slice(0, 300) || `${ label }: the pane's tools are still being installed` };
   }
 
   return {
@@ -2197,6 +2215,8 @@ const PANE_START_MS = 50_000;
  * so this is what fits under it; the page makes a screenshot smaller than this before sending it.
  */
 const IMAGE_MAX = 1_000_000;
+/** Maximum total size of a chunked attachment uploaded via `POST /conversations/image?offset=&final=`. */
+const ATTACHMENT_MAX = 5_000_000;
 
 const WRITES = [
   /*
@@ -2208,6 +2228,8 @@ const WRITES = [
   ['/conversations/new', async(input) => {
     const { out, refusal } = fields(input, {
       workspace: { pattern: PROJECT, max: 120, required: false },
+      // A private workspace's (multi-user phase 3): its id is `h-<name>-<n>`, asked of sessions.sh as `private:<name>`.
+      private:   { pattern: PROJECT, max: 40, required: false },
       location:  { pattern: LOCATION, max: 48, required: false },
       title:     { required: false },
     });
@@ -2215,7 +2237,10 @@ const WRITES = [
     if (refusal) {
       return refusal;
     }
-    const made = await runWrite(['new', out.workspace, out.location]);
+    if (out.workspace && out.private) {
+      return { status: 400, error: 'A conversation is a workspace\'s or a private workspace\'s, not both.' };
+    }
+    const made = await runWrite(['new', out.private ? `private:${ out.private }` : out.workspace, out.location]);
 
     if (made.status !== 200) {
       return made;
@@ -2313,13 +2338,14 @@ const WRITES = [
       return { status: 500, error: 'This pod cannot fork a conversation: pane-fork.mjs is not in its seed.' };
     }
     const project = lib.conversationProject(out.source);
+    const own = privateWorkdir(lib, out.source);
 
-    if (out.id === out.source || lib.conversationProject(out.id) !== project) {
+    if (out.id === out.source || lib.conversationProject(out.id) !== project || privateWorkdir(lib, out.id) !== own) {
       return { status: 400, error: 'A fork is another conversation in the same place as the one it forks.' };
     }
     // The directory claude keeps a conversation's transcripts in is named for the pane's working
     // directory as the pane sees it, which is these paths whatever this process is pointed at.
-    const workdir = project ? `/workspaces/${ project }/dashboard` : '/workspace/conversations';
+    const workdir = project ? `/workspaces/${ project }/dashboard` : own || '/workspace/conversations';
     const agy = (out.cli || conversationFold.list?.conversations.find((c) => c.id === out.source)?.cli) === 'agy';
     const script = lib.forkScript({
       sessions:   SESSIONS_DIR,
@@ -2375,7 +2401,41 @@ const WRITES = [
 async function paneForks() {
   const [fork, ids] = await Promise.all([seedImport('pane-fork.mjs', '/conversations/fork is not served'), seedImport('conversation-id.mjs')]);
 
-  return fork && ids ? { forkScript: fork.forkScript, paneForkConnection: fork.paneForkConnection, conversationProject: ids.conversationProject } : null;
+  return fork && ids ? { forkScript: fork.forkScript, paneForkConnection: fork.paneForkConnection, conversationProject: ids.conversationProject, conversationPrivate: ids.conversationPrivate } : null;
+}
+
+/**
+ * A private workspace's conversation's directory as its pane sees it, `/workspace/<name>/work`, or '' for any other id
+ * (multi-user phase 3, plan 2.9). Its tree is in this pod's home and has no pod of its own, so its pane has no tunnel.
+ */
+function privateWorkdir(ids, id) {
+  const name = ids?.conversationPrivate?.(id) || '';
+
+  return name ? `/workspace/${ name }/work` : '';
+}
+
+/**
+ * Private workspace `name`'s tree, `<name>/work` in this pod's home, made as the panes' user before a pane starts in it
+ * (N=41). dev-api reads the adopted pod's home read-only, so the pod makes it; and this process runs as root, where
+ * shell.sh's `mkdir -p` would leave `<name>` root's, which the pane cannot write beside its tree. A folder that a root
+ * mkdir already made is handed back. Nothing for '' (any other conversation).
+ */
+function privateTreeMade(name) {
+  if (!name) {
+    return;
+  }
+  for (const dir of [`${ AGENT_ROOT }/${ name }`, `${ AGENT_ROOT }/${ name }/work`]) {
+    try {
+      fs.mkdirSync(dir, { mode: 0o700 });
+    } catch (e) {
+      if (e?.code !== 'EEXIST') {
+        throw e;
+      }
+    }
+    if (process.getuid?.() === 0) {
+      fs.chownSync(dir, PANE_UID, PANE_UID);
+    }
+  }
 }
 
 /* ── A conversation's pane ──────────────────────────────────────────────────────────────────
@@ -2431,9 +2491,11 @@ function seedModule(name) {
 
 /** A conversation's working directory as this process reaches it: its workspace's checkout, or the drawer's shared one. */
 async function paneWorkdir(id) {
-  const project = (await seedModule('conversation-id.mjs'))?.conversationProject(id) ?? null;
+  const ids = await seedModule('conversation-id.mjs');
+  const project = ids?.conversationProject(id) ?? null;
+  const own = ids?.conversationPrivate?.(id) || '';
 
-  return project === null ? '' : project ? `${ WORKSPACES }/${ project }/dashboard` : `${ AGENT_ROOT }/conversations`;
+  return project === null ? '' : project ? `${ WORKSPACES }/${ project }/dashboard` : `${ AGENT_ROOT }/${ own ? `${ own }/work` : 'conversations' }`;
 }
 
 /**
@@ -2508,20 +2570,27 @@ async function paneStart(input) {
       return { status: 500, error: 'This pod cannot start a pane: conversation-id.mjs is not in its seed.' };
     }
     const project = ids.conversationProject(id);
+    const own = ids.conversationPrivate?.(id) || '';
+
+    try {
+      privateTreeMade(own);
+    } catch (e) {
+      return { status: 500, error: `The tree of private workspace ${ own } could not be made: ${ e?.message || e }` };
+    }
     // The pane's own places, which is what shell.sh is given and records, whatever this process is pointed at.
     const where = project
       ? [`/workspaces/${ project }/dashboard`, '/workspace/.home', 'start', `/workspaces/${ project }/bin/dev-shell`]
-      : ['/workspace/conversations', '/workspace/.home', 'start', ...(cli ? [''] : [])];
+      : [privateWorkdir(ids, id) || '/workspace/conversations', '/workspace/.home', 'start', ...(cli ? [''] : [])];
 
     return runMapped(['/bin/sh', `${ SEED }/shell.sh`, id, ...where, ...(cli ? [cli] : [])], { label: 'shell.sh start', timeoutMs: PANE_START_MS });
   }, () => ({ started: true }))(input);
 }
 
 /**
- * `POST /conversations/image?id=&name=` with the image's bytes as the body, up to IMAGE_MAX: written
- * as `.images/<id>/<name>` by the pane's user, where `sessions.sh end` and `sweep-images` find it,
- * and `path` is that file as the pane names it, for the message. A conversation that is not there
- * has nowhere to put one (409).
+ * `POST /conversations/image?id=&name=[&offset=&final=]` with the file's bytes as the body, up to
+ * IMAGE_MAX per request (and up to ATTACHMENT_MAX across chunks): written as `.images/<id>/<name>`
+ * by the pane's user, where `sessions.sh end` and `sweep-images` find it, and `path` is that file
+ * as the pane names it, for the message. A conversation that is not there has nowhere to put one (409).
  */
 async function paneImage(input) {
   return aboutOne({ name: { pattern: IMAGE_NAME, max: 120 } }, async({ id, name }, asked) => {
@@ -2533,17 +2602,67 @@ async function paneImage(input) {
     if (!fs.existsSync(`${ SESSIONS_DIR }/${ id }`)) {
       return { status: 409, error: `there is no conversation called ${ id }` };
     }
-    // Written beside itself and moved into place, so a half-written file is never what a message names.
-    const done = await runMapped(asPaneUser(['/bin/sh', '-c', 'mkdir -p "$1" && cat > "$1/.$2.part" && mv -f "$1/.$2.part" "$1/$2" && wc -c < "$1/$2"', 'image', `${ IMAGES_DIR }/${ id }`, name]), {
-      label: 'The image write', input: bytes,
-    });
+    const dir = `${ IMAGES_DIR }/${ id }`;
+    const hasOffset = asked.offset !== undefined && asked.offset !== '';
 
-    if (done.status === 200 && Number(done.out.trim()) !== bytes.length) {
-      return { status: 500, error: `The image landed as ${ done.out.trim() || 'nothing' } bytes of ${ bytes.length }.` };
+    if (!hasOffset) {
+      // Written beside itself and moved into place, so a half-written file is never what a message names.
+      const done = await runMapped(asPaneUser(['/bin/sh', '-c', 'mkdir -p "$1" && cat > "$1/.$2.part" && mv -f "$1/.$2.part" "$1/$2" && wc -c < "$1/$2"', 'image', dir, name]), {
+        label: 'The image write', input: bytes,
+      });
+
+      if (done.status === 200 && Number(done.out.trim()) !== bytes.length) {
+        return { status: 500, error: `The image landed as ${ done.out.trim() || 'nothing' } bytes of ${ bytes.length }.` };
+      }
+
+      return done.status === 200 ? { ...done, writtenBytes: bytes.length } : done;
     }
 
-    return done;
-  }, ({ id, name }) => ({ path: `${ PANE_IMAGES }/${ id }/${ name }`, bytes: input.bytes.length }))(input);
+    if (!/^\d+$/.test(String(asked.offset))) {
+      return { status: 400, error: 'offset must be a non-negative integer.' };
+    }
+    const offset = Number(asked.offset);
+    const rawFinal = asked.final === undefined || asked.final === '' ? '0' : String(asked.final);
+
+    if (rawFinal !== '0' && rawFinal !== '1') {
+      return { status: 400, error: 'final must be 0 or 1.' };
+    }
+    const isFinal = rawFinal === '1';
+
+    if (offset > ATTACHMENT_MAX || offset + bytes.length > ATTACHMENT_MAX) {
+      return { status: 413, error: `The attachment exceeds ${ ATTACHMENT_MAX } bytes.` };
+    }
+    const expectedTotal = offset + bytes.length;
+    const script = offset === 0
+      ? (isFinal
+        ? 'mkdir -p "$1" && cat > "$1/.$2.part" && mv -f "$1/.$2.part" "$1/$2" && wc -c < "$1/$2"'
+        : 'mkdir -p "$1" && cat > "$1/.$2.part" && wc -c < "$1/.$2.part"')
+      : (isFinal
+        ? 'p="$1/.$2.part"; [ -f "$p" ] || { echo "OFFSET_MISMATCH:missing" >&2; exit 22; }; cur=$(wc -c < "$p" | tr -d " "); [ "$cur" = "$3" ] || { echo "OFFSET_MISMATCH:$cur" >&2; exit 22; }; cat >> "$p" && mv -f "$p" "$1/$2" && wc -c < "$1/$2"'
+        : 'p="$1/.$2.part"; [ -f "$p" ] || { echo "OFFSET_MISMATCH:missing" >&2; exit 22; }; cur=$(wc -c < "$p" | tr -d " "); [ "$cur" = "$3" ] || { echo "OFFSET_MISMATCH:$cur" >&2; exit 22; }; cat >> "$p" && wc -c < "$p"');
+    const done = await runMapped(asPaneUser(['/bin/sh', '-c', script, 'image', dir, name, String(offset)]), {
+      label: 'The attachment chunk write', input: bytes,
+    });
+
+    if (done.status !== 200) {
+      const m = /OFFSET_MISMATCH:([^\s]+)/.exec(String(done.error || ''));
+
+      if (m) {
+        return { status: 409, error: `Chunk offset mismatch: expected ${ offset }, part is ${ m[1] }.` };
+      }
+
+      return done;
+    }
+    if (Number(done.out.trim()) !== expectedTotal) {
+      return { status: 500, error: `The attachment landed as ${ done.out.trim() || 'nothing' } bytes of ${ expectedTotal }.` };
+    }
+
+    return { ...done, writtenBytes: expectedTotal, finalized: isFinal };
+  }, ({ id, name }, done) => ({
+    path:  `${ PANE_IMAGES }/${ id }/${ name }`,
+    bytes: Number(done?.writtenBytes ?? input.bytes.length),
+    ...(done?.finalized === false ? { finalized: false } : {}),
+  }))(input);
 }
 
 /** What changes the thinking setting, as the chat's exec ran it, now with a file that is not there yet taken as empty. */
@@ -3115,6 +3234,11 @@ async function terminalUpgrade(req, socket, head) {
   if (socket.destroyed) {
     return;
   }
+  try {
+    privateTreeMade(ids.conversationPrivate?.(id) || '');
+  } catch (e) {
+    return refuseUpgrade(socket, 500, `The tree of this private workspace could not be made: ${ e?.message || e }`);
+  }
   const protocol = shared.terminalProtocols(req.headers['sec-websocket-protocol'])[0] || '';
 
   socket.write(frames.handshakeResponse(key, (input) => crypto.createHash('sha1').update(input).digest('base64'), {
@@ -3122,7 +3246,7 @@ async function terminalUpgrade(req, socket, head) {
   }));
   answered = Date.now();
   openTerminal(socket, head, {
-    id, project: ids.conversationProject(id), ...ask, binary: protocol === shared.TERMINAL_V4, frames, shared,
+    id, project: ids.conversationProject(id), own: privateWorkdir(ids, id), ...ask, binary: protocol === shared.TERMINAL_V4, frames, shared,
   });
 }
 
@@ -3146,12 +3270,12 @@ function resizeLine(data) {
  * relay prints goes out in the chunk it was read in, so typing costs one hop more than the exec did.
  */
 function openTerminal(socket, head, {
-  id, project, mode, cols, rows, binary, frames, shared,
+  id, project, own = '', mode, cols, rows, binary, frames, shared,
 }) {
   // The pane's own places, as a pane start gives them (paneStart): what shell.sh is given and records.
   const places = project
     ? [`/workspaces/${ project }/dashboard`, '/workspace/.home', mode, `/workspaces/${ project }/bin/dev-shell`]
-    : ['/workspace/conversations', '/workspace/.home', mode];
+    : [own || '/workspace/conversations', '/workspace/.home', mode];
   // The exec ran with the container's environment; this process's own settings are none of the pane's business.
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('STATE_API_')));
   const term = {

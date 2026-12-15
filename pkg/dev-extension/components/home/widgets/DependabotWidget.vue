@@ -12,9 +12,9 @@ import { alertRows, rowActions } from '../../../row-actions.mjs';
 import {
   home, homeRepo, dependabotOf, readDependabot, liveDependabot, serviceState,
 } from '../../../home/home-data';
-import { connect } from '../../../home/setup-gate';
+import { requireSetup } from '../../../setup-status';
 import { workspaceRoute } from '../../../home/run-action';
-import { ago } from '../../../chat-state.mjs';
+import { agoCompact as ago } from '../../../time-format.mjs';
 
 const SEVERITY_TONES = {
   critical: 'error', high: 'error', medium: 'attention', low: 'muted',
@@ -130,7 +130,7 @@ export default {
     },
 
     connectGithub() {
-      connect('github', 'Dependabot\'s advisories and pull requests are read from GitHub with your token.');
+      requireSetup(['github'], 'Dependabot\'s advisories and pull requests are read from GitHub with your token.');
     },
   },
 };

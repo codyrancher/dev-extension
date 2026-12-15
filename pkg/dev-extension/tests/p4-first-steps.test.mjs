@@ -103,7 +103,7 @@ test('the primary goes first to a row waiting on the person', () => {
   });
 
   assert.equal(view.rows[1].words, '4 findings are ready for you');
-  assert.equal(view.rows[1].face.label, 'Go through 4 findings', 'Next up\'s words for the same press');
+  assert.equal(view.rows[1].face.label, 'Review 4 findings', 'Next up\'s words for the same press');
   assert.deepEqual(view.rows.map((r) => r.face.variant), ['secondary', 'primary', 'secondary']);
   assert.equal(firstStepsView({
     record: record(), workspaces: [ws('lte-pr-3', 'review')], statuses: { 'lte-pr-3': { kind: 'review', stage: 'findings', agent: 'finished' } }, findings: 0,
@@ -298,10 +298,14 @@ test('9: the setup stage lists its steps, marks the current one, shows the measu
   assert.equal(slow.rows[1].state, 'warn');
   assert.match(slow.line, /^This is taking longer than usual\. You can close this\./);
   assert.equal(slow.retry, true);
-  const failed = setupStageView({ ...record, state: 'failed', error: 'ImagePullBackOff' }, { now: t0 + 20_000 });
+  const failed = setupStageView({
+    ...record, state: 'failed', error: 'ImagePullBackOff', finishedAt: iso(20),
+  }, { now: t0 + 9 * 3600_000 });
 
   assert.equal(failed.problem.sentence, 'Workbench could not check out octocat/reading-list and install its dependencies.');
   assert.equal(failed.problem.quote, 'ImagePullBackOff');
+  assert.equal(failed.rows[1].time, '17 s', 'a failed setup freezes its clock at finishedAt instead of ticking up for hours');
+  assert.equal(failed.elapsed, 20);
   assert.equal(setupStageView({ ...record, state: 'done' }), null);
   assert.match(setupStageView(record, { kind: 'review', now: t0 }).line, /when the findings are ready\.$/);
   // This Rancher's own history wins once it has finished setups of the same repository.
@@ -316,7 +320,7 @@ test('9: the setup stage lists its steps, marks the current one, shows the measu
 });
 
 test('19: every way to post says what GitHub records; on the person\'s own PR only comments; zero findings is an outcome', async () => {
-  const { postEffect, postEffectLine, OWN_PR_REASON } = await import('../review-post.mjs');
+  const { postEffect, postEffectLine } = await import('../review-post.mjs');
   const fs = await import('node:fs');
   const read = (f) => fs.readFileSync(new URL(`../${ f }`, import.meta.url), 'utf8');
 
@@ -326,13 +330,15 @@ test('19: every way to post says what GitHub records; on the person\'s own PR on
   assert.equal(postEffect('ship', 4), 'Approves on GitHub. Your 4 findings are not posted');
   assert.equal(postEffect('ship', 0), 'Approves on GitHub');
   assert.equal(postEffectLine('requestChanges', 3, 12), 'Requests changes on #12 on GitHub with 3 comments.');
-  assert.match(OWN_PR_REASON, /^This is your own pull request\. GitHub does not let you approve it or ask for changes on it/);
+  // The pull request view's caret, where the findings go out since their sheet went (2026-12-06): each way to post with
+  // its second line, and on the person's own pull request only comments.
+  const view = read('components/pr/pr-view.mjs');
+
+  assert.match(view, /const rows = state\.own \? POST_ROWS\.filter\(\(r\) => r\.verdict === 'postComments'\) : POST_ROWS;/, 'own: comments only');
+  assert.match(view, /description: postEffect\(r\.verdict, findings\.all\),/, 'each option\'s second line');
   const findings = read('components/review/FindingsSection.vue');
 
-  assert.match(findings, /return this\.ownPr \? FINDING_VERDICTS\.filter\(\(v\) => v\.id === 'postComments'\) : FINDING_VERDICTS;/, 'own: comments only');
-  assert.match(findings, /description: postEffect\(v\.id, t\.all\)/, 'each option\'s second line');
-  assert.match(findings, /data-testid="findings-effect"/, 'the face\'s effect line before the press');
-  assert.match(findings, /message: {6}`\$\{ postEffectLine\(verdict, n, this\.prNumber\) \} There's no unposting\.`/, 'the confirmation says it too');
+  assert.match(findings, /message: {6}`\$\{ postEffectLine\(verdict, n, this\.prNumber\) \} There's no unposting\. \$\{ REVIEW_NOTE_LINE \}`/, 'the confirmation says it too, then where the box\'s words go');
   assert.match(read('components/WorkspaceRail.vue'), /description: verdictEffect\(a\.run, this\.findingCount\)/, 'the Actions row\'s verdicts too');
   assert.match(read('components/ui/SMenu.vue'), /class="s-menu__item-description"/);
   assert.match(read('ui/base/UiActionSheet.vue'), /class="ui-action-sheet__description"/);

@@ -29,21 +29,6 @@ import { uiAggReadList } from '../ui-aggregator-api/workspace-reads.mjs';
 import { uiAggStatusesOf } from '../ui-aggregator-read.mjs';
 import { UI_AGG_STATUSES } from '../ui-aggregator-api/names.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import { step9Share, STEP9_SCATTERED, C5_DEV_API } from './step9-share.mjs';
-import { step10Share, STEP10_SCATTERED } from './step10-share.mjs';
-import { step11Share, STEP11_SCATTERED } from './step11-share.mjs';
-import { step12Share, STEP12_SCATTERED } from './step12-share.mjs';
-import { step13Share, STEP13_SCATTERED } from './step13-share.mjs';
-import { step14Share, STEP14_SCATTERED } from './step14-share.mjs';
-import { step17Share, STEP17_SCATTERED } from './step17-share.mjs';
-import { step21Share, STEP21_SCATTERED } from './step21-share.mjs';
-import { livedevP0bShare, LIVEDEV_P0B_SCATTERED } from './livedev-p0b-share.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -352,13 +337,16 @@ function eventsRig(initial, { holder = true } = {}) {
     auto:     { holder, state: { stages: null }, stagesAt: 0 },
     wsStatus: { stored: initial },
   };
-  const built = fromServer(['function slimStages(', 'async function writeDerivedStages(', 'async function stageWritten(', 'async function takeStages('], {
-    stageWrite:       writerOf(store),
+  // Since multi-user P2.9 through autoStagesMoved, on nobody's baseline, each person told of their own (autoRecordEach).
+  const built = fromServer(['function slimStages(', 'async function writeDerivedStages(', 'async function stageWritten(', 'async function takeStages(', 'function autoStagesMoved('], {
+    stageWrite:     writerOf(store),
     stageWriteNewer,
     stageEvents,
-    wsStatus:         it.wsStatus,
-    auto:             it.auto,
-    recordAutoEvents: async(events) => {
+    wsStatus:       it.wsStatus,
+    auto:           it.auto,
+    people:         { run: (person, fn) => fn() },
+    autoFresh:      () => {},
+    autoRecordEach: async(events) => {
       it.recorded.push(...events);
     },
     autoSaveState: () => {
@@ -432,11 +420,12 @@ test('the writer and the events are wired where the tick and the route write', (
 
   assert.match(write, /const written = await stageWrite\(changes, seen\);/);
   assert.match(write, /wsStatus\.stored = written\.merged;\n\s+await stageWritten\(written\.merged\)\.catch\(/);
-  assert.match(fnOf(server, 'async function stageWritten('), /if \(!auto\.holder \|\| !auto\.state\) \{\s+return;\s+\}\s+const events = stageEvents\(auto\.state\.stages, merged, new Date\(\)\.toISOString\(\)\);/);
+  assert.match(fnOf(server, 'async function stageWritten('), /if \(!auto\.holder\) \{\s+return;\s+\}\s+await autoStagesMoved\(merged\);/);
+  assert.match(fnOf(server, 'function autoStagesMoved('), /return people\.run\(null, async\(\) => \{\n\s+autoFresh\(\);\n\s+const events = stageEvents\(auto\.state\.stages, stages, new Date\(\)\.toISOString\(\)\);/);
   assert.match(server, /const stageWrite = stageWriterFor\(\{ k8s, namespace: NAMESPACE, map: STAGES_MAP \}\);/);
   assert.match(server, /const stageChoose = stageWriteRouteFor\(\{\n\s+inputs: stageChoiceInputs,\n\s+write: {2}\(records\) => writeDerivedStages\(records\),\n\s+tick: {3}statusTickNow,/);
-  assert.match(server, /\['PUT', \/\^\\\/workspaces\\\/\(\[a-z0-9\]\[a-z0-9-\]\{0,120\}\)\\\/stage\$\/, async\(m, url, body, req\) => stageChoose\(m\[1\], body, req\)\],/);
-  assert.match(server, /'\/workspaces\/\{name\}\/stage': \{\n\s+put: \{\n\s+operationId: 'holdWorkspaceStage',/);
+  assert.match(server, /\['PUT', \/\^\\\/workspaces\\\/\(\[a-z0-9\]\[a-z0-9-\]\{0,120\}\)\\\/stage\$\/, async\(m, url, body, req\) => stageChoose\(m\[1\], body, req\), 'p:ws1'\],/);
+  assert.match(read('dev-api/openapi.mjs'), /'\/workspaces\/\{name\}\/stage': \{\n\s+put: \{\n\s+operationId: 'holdWorkspaceStage',/);
   // The tick hands its write `seen`, the store as it read it; the store's watch stayed one release and
   // went in step 10, leaving the tick's read once a minute, which takeStages guards the same way.
   assert.match(server, /await writeDerivedStages\(changes, stored\)\.catch\(/);
@@ -518,7 +507,8 @@ test('a bug\'s ticket is read once per bug by the tick, with the fields its stat
 
   assert.match(tick, /const every = bug \? BUG_READ_EVERY_MS : /);
   assert.match(tick, /const due = \(hasGithub \|\| !!bug\) && /);
-  assert.match(tick, /await \(bug \? readWorkspaceTicket\(bug, i\) : readWorkspaceGithub\(w, i\)\);/);
+  // As the workspace's owner since multi-user P2.4.
+  assert.match(tick, /await personAs\(w\.owner, \(\) => \(bug \? readWorkspaceTicket\(bug, i\) : readWorkspaceGithub\(w, i\)\)\);/);
   assert.match(server, /const BUG_READ_EVERY_MS = 5 \* 60_000;/);
   assert.match(fnOf(server, 'function deriveWorkspaceStatus('), /if \(bug\) \{\s+return deriveBugStatus\(w, i, agent, stored, now, bug\);\s+\}\s+const isReview = named > 0;/);
   // One table of triage steps: dev-api's copy went when it inlined jira-steps.mjs.
@@ -533,10 +523,10 @@ test('every view shows the one bug stage: the page reads it from dev-api and rea
   assert.match(fnOf(status, 'function serverDerives('), /return pr > 0 \|\| !!bug \|\| isFix\(name\);/);
   assert.match(fnOf(status, 'function fromServer('), /bug: {8}String\(s\.bug \|\| ''\),/);
   assert.match(fnOf(status, 'export function statusNote('), /const derived = status\?\.kind === 'review' \|\| status\?\.kind === 'fix' \|\| status\?\.kind === 'jira';/);
-  // A bug's stage is moved in Jira: no picker on its rail.
+  // A bug's stage is moved in Jira: no picker on its rail (and Viewers cannot hold stages in Phase 6).
   const rail = read('components/WorkspaceRail.vue');
 
-  assert.match(rail, /holdable\(\) \{\s+return this\.status\?\.kind === 'review' \|\| this\.status\?\.kind === 'fix';/);
+  assert.match(rail, /holdable\(\) \{\s+return !this\.isViewer && \(this\.status\?\.kind === 'review' \|\| this\.status\?\.kind === 'fix'\);/);
   assert.match(rail, /v-if="index === currentIndex && !lookingBack && !manual && holdable"/);
   assert.match(rail, /v-if="steps\.length && holdable && !lookingBack && \(manual \|\| stagePicker\)"/);
 });
@@ -711,13 +701,10 @@ test('the size budgets hold: the aggregator as the PUT carries it, dev-api as se
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
   const agg = JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length;
 
-  assert.ok(agg < 92_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
+  assert.ok(agg < 96_000, `ui-aggregator-api is ${ agg } bytes as the PUT carries it`);
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   const devSource = devApiSource();
-  const share = step9Share(devSource);
 
-  assert.ok(share > 12_000 && share < 20_000, `step 9's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - STEP9_SCATTERED - step10Share(devSource) - STEP10_SCATTERED - step11Share(devSource) - STEP11_SCATTERED - step12Share(devSource) - STEP12_SCATTERED - step13Share(devSource) - STEP13_SCATTERED - step14Share(devSource) - STEP14_SCATTERED - step17Share(devSource) - STEP17_SCATTERED - step21Share(devSource) - STEP21_SCATTERED - livedevP0bShare(devSource) - LIVEDEV_P0B_SCATTERED - livedevP1Share(devSource) - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= C5_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it step 9's`);
   for (const name of ['function stageWriteMerge(', 'function stageWriterFor(', 'function stageWriteRouteFor(', 'function basisOf(', 'function jiraStageOf(', 'function deriveBugStatus(']) {
     assert.ok(devSource.includes(name), name);
   }

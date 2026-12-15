@@ -5,7 +5,7 @@
 import {
   Stack, Row, Box, UiBadge, UiText, UiLink, UiEmptyState, UiButton, UiNoticeRow, UiInput, UiDisclosure, UiModal,
 } from '../../../ui';
-import { emptySentence } from '../../../first-run-copy.mjs';
+import { emptySentence, followedUnreadableLine, followedUnreadablePreview } from '../../../first-run-copy.mjs';
 import WorkList from '../WorkList.vue';
 import WorkRow from '../WorkRow.vue';
 import StageSteps from '../../StageSteps.vue';
@@ -13,7 +13,7 @@ import { issueRows, rowActions, parseIssueKey } from '../../../row-actions.mjs';
 import {
   home, homeRepo, workspaceOf, serviceState, readFollowed, queueSyncingNow,
 } from '../../../home/home-data';
-import { connect } from '../../../home/setup-gate';
+import { requireSetup } from '../../../setup-status';
 import { workspaceRoute } from '../../../home/run-action';
 import { issuesByNumber } from '../../../github';
 import { patchPrefs } from '../../../prefs';
@@ -21,10 +21,13 @@ import { issueStage } from '../../../issue-stage.mjs';
 import { stepsFor } from '../../../workspace-rail';
 import { knownStatus, storedStages } from '../../../workspace-status';
 import { statusHue } from '../../../issue-table';
-import { ago } from '../../../chat-state.mjs';
+import { agoCompact as ago } from '../../../time-format.mjs';
 
 /** The stored stages, read once a visit for every issue widget on the page. */
 let stagesRead = null;
+
+/** `?issues-preview=unreadable-<n>` (first-run-copy.mjs): the unreadable line for n followed issues, for captures. */
+const UNREADABLE_PREVIEW = followedUnreadablePreview(typeof window === 'undefined' ? '' : window.location.search);
 
 const HUE_TONES = {
   success: 'done', warning: 'attention', info: 'accent', error: 'error', muted: 'muted', accent: 'accent',
@@ -88,6 +91,19 @@ export default {
       return home.queue.work?.projectStatusError || '';
     },
 
+    /**
+     * Followed issues the person's GitHub token cannot read (multi-user phase 2, design 2.8): GET /github/issues'
+     * `unreadable`, summed over the followed repositories as home-data reads them, 0 from a dev-api that does not say.
+     * Only a list that shows followed issues says it, so Browse's pool never does.
+     */
+    unreadableLine() {
+      if (this.config.source === 'assigned' || this.config.source === 'unassigned') {
+        return '';
+      }
+
+      return followedUnreadableLine(UNREADABLE_PREVIEW ?? home.followedUnreadable);
+    },
+
     poolUrl() {
       return `https://github.com/${ homeRepo() }/issues?q=${ encodeURIComponent('is:open is:issue no:assignee') }`;
     },
@@ -147,7 +163,7 @@ export default {
     },
 
     connectGithub() {
-      connect('github', 'My Work reads the issues assigned to you from GitHub with your token.');
+      requireSetup(['github'], 'My Work reads the issues assigned to you from GitHub with your token.');
     },
 
     async follow() {
@@ -200,6 +216,14 @@ export default {
         href="https://github.com/settings/tokens"
         external
       >Edit the token</UiLink>
+    </UiText>
+    <UiText
+      v-if="unreadableLine"
+      size="sm"
+      tone="muted"
+      data-testid="home-issue-list-unreadable"
+    >
+      {{ unreadableLine }}
     </UiText>
     <WorkList
       :rows="github === 'failed' ? [] : rows"

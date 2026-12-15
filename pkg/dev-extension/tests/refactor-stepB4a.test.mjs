@@ -464,12 +464,11 @@ function fakeGithub({ refuseMerge = false } = {}) {
   return { fetch, calls, gh };
 }
 
+/** Alice's GitHub store, as ext-api's server.mjs makes one per person since multi-user phase 2: its loops act as her. */
 function made({ gh = fakeGithub(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-b4a-')) } = {}) {
   const svc = githubService({
-    fetch: gh.fetch, secrets: async() => stores, asking: () => ({}), fs, path, dir,
+    fetch: gh.fetch, store: async(owner) => (owner === 'alice' ? stores.items[0] : null), asking: () => ({ owner: 'alice' }), fs, path, dir,
   });
-
-  svc.heard({ secretOwner: 'alice' });
 
   return { svc, gh, dir };
 }
@@ -1047,7 +1046,7 @@ test('dev-api is still the one that links a fix to its pull request, and /ci pas
   assert.match(server, /async function linkedPullRequestOf\(repo, issue\)/);
   assert.match(server, /async function branchPullRequestOf\(repo, branch\)/);
   // Since step 14 the repository is prRepoOf's: the keyed path's, or the number-only alias's.
-  assert.match(server, /\['GET', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/ci\$\/, async\(m, url\) => ciFailures\(await prRepoOf\(url, m\[1\]\), Number\(m\[1\]\)\)\]/);
+  assert.match(server, /\['GET', \/\^\\\/my-work\\\/pr\\\/\(\\d\+\)\\\/ci\$\/, async\(m, url\) => ciFailures\(await prRepoOf\(url, m\[1\]\), Number\(m\[1\]\)\), 'p'\]/);
   assert.match(server, /return githubCall\(`\/github\/ci\/\$\{ repo \}\/\$\{ num \}`\);/);
 });
 
@@ -1067,6 +1066,7 @@ test('no version moved: no answer changed shape; agents-api and the agent pod\'s
 
   // As at 2152ac42: a change to these rolls the agent pod, which ends every conversation.
   assert.equal(sha('seed/agent/boot.sh'), '0111b73f26c4b9c0f379ff25d907ca7594803dd1eacdb4763dfd2e6618eaa111');
-  assert.equal(sha('seed/terminal-tools.sh'), 'd7e12f1e6f9922fe5679d25cf8acb43db9d63ace8363e40350d6df8755d56ae1');
+  // terminal-tools.sh rolls no pod since 2026-12-07 (agent.ts agentBootVersion); multi-user P3.2 added TOOLS_SHARED to it.
+  assert.equal(sha('seed/terminal-tools.sh'), 'd3b6170bef3057f336f5b699886651e0be4d7c0544b746a63ab3c2fd0bda8e92');
   assert.equal(sha('seed/tmux.conf'), '83dcb71db9ace93ae97854d30091623eb0c4de08c14509f7ad3013e350bc3d31');
 });

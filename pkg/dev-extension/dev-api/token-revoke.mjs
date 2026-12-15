@@ -24,13 +24,21 @@
 //     that is gone, whose token this workspace inherited and was the last to hold. A token described any
 //     other way - one a person put in a `.env` by hand - is never deleted.
 //
+// Since multi-user P1.6 a person has one token for all their workspaces, kept in their private namespace
+// (person-namespace.mjs) and minted as `dev workspaces <owner>`. That token is never deleted with a
+// workspace: `kept(token)` says it is a person's, and it is answered `kept` before Rancher is asked; its
+// description alone would keep it too. So only a token a tree held from before, minted for that workspace,
+// is ever deleted.
+//
 // A failure is said and answered, never thrown: a workspace's delete goes on whatever Rancher says.
 //
 // Inlined into server.mjs by scripts/gen-dev-api.mjs, so every top-level name starts with `tokenRevoke`
 // or `TOKEN_REVOKE_`. The disk, the cluster and `fetch` are handed in.
 
-/** How the page's mint describes a workspace's token (workspace-service.ts, handRancherToken). */
+/** How the page's mint described a workspace's token before multi-user P1.6 (workspace-service.ts, handRancherToken). */
 export const TOKEN_REVOKE_PREFIX = 'dev workspace ';
+/** How it describes a person's one workspace token since (`dev workspaces <owner>`): never deleted here. */
+export const TOKEN_REVOKE_PERSON_PREFIX = 'dev workspaces ';
 
 /** The longest one call to Rancher may take: a delete waits for this at most twice. */
 export const TOKEN_REVOKE_CALL_MS = 10_000;
@@ -65,6 +73,9 @@ export function tokenRevokeName(token) {
 export function tokenRevokeWhyKept(description, name, gone) {
   const said = String(description || '');
 
+  if (said.startsWith(TOKEN_REVOKE_PERSON_PREFIX)) {
+    return 'it is its person\'s workspace token, kept for all their workspaces';
+  }
   if (!said.startsWith(TOKEN_REVOKE_PREFIX)) {
     return 'it was not minted for a workspace';
   }
@@ -89,6 +100,8 @@ export function tokenRevokeWhyKept(description, name, gone) {
  * @param {(name: string, token: string) => string[]} deps.holders The other workspaces holding a token.
  * @param {(name: string) => boolean} deps.gone Whether a workspace is gone: no Installation, no tree. False
  *   when that cannot be said.
+ * @param {(token: string) => boolean|Promise<boolean>} [deps.kept] Whether a token is a person's kept workspace
+ *   token (multi-user P1.6): never deleted, and Rancher is not asked about it. A failure to say counts as kept.
  * @param {typeof fetch} deps.fetch
  * @param {(line: string) => void} [deps.log]
  * @param {number} [deps.callMs]
@@ -97,7 +110,7 @@ export function tokenRevokeWhyKept(description, name, gone) {
  *   `gone` (it no longer authenticates), `shared`, `kept` or `failed`.
  */
 export function tokenRevokeFor({
-  held, holders, gone, fetch, log = () => {}, callMs = TOKEN_REVOKE_CALL_MS,
+  held, holders, gone, fetch, kept = () => false, log = () => {}, callMs = TOKEN_REVOKE_CALL_MS,
 }) {
   const deleted = new Set();
   const flights = new Map();
@@ -116,6 +129,9 @@ export function tokenRevokeFor({
     // A tree taken after its DELETE asks again: what this process deleted is not asked of Rancher twice.
     if (deleted.has(id)) {
       return { token: id, result: 'gone', why: 'deleted already' };
+    }
+    if (await Promise.resolve().then(() => kept(token)).catch(() => true)) {
+      return { token: id, result: 'kept', why: 'it is its person\'s workspace token, kept for all their workspaces' };
     }
     const others = holders(name, token);
 

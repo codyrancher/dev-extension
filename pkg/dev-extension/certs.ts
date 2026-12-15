@@ -272,13 +272,34 @@ export async function ensureCertController(cluster: string): Promise<void> {
   }, () => false);
 
   if (rolled) {
-    // node read the script at start, so the pod is replaced rather than asked to notice.
-    const pods = await devFetch(`${ base }/v1/pods/${ CERTS_NAMESPACE }?labelSelector=app%3D${ CERTS_NAME }`).catch(() => null);
+    // node read the script at start, so the pod is replaced rather than asked to notice. Listed through the Kubernetes
+    // API, which honors labelSelector: Steve's `/v1/pods` answers with every pod in the namespace (multi-user phase 2,
+    // N=16). Checked here as well, and an answer with any other pod in it deletes nothing.
+    const list = await devFetch(`${ base }/api/v1/namespaces/${ CERTS_NAMESPACE }/pods?labelSelector=${ encodeURIComponent(selectorOf(labels)) }`).catch(() => null);
+    const pods: Json[] = list?.items || [];
+    const others = podsOutside(pods, labels);
 
-    for (const pod of pods?.data || []) {
+    if (others.length) {
+      note('certs', `${ CERTS_NAMESPACE }: the pod list held ${ others.length } pod(s) without ${ selectorOf(labels) }, so none was deleted`);
+
+      return;
+    }
+    for (const pod of pods) {
       await devFetch(`${ base }/v1/pods/${ CERTS_NAMESPACE }/${ pod.metadata.name }`, { method: 'DELETE' }).catch(() => null);
     }
   }
+}
+
+/** A Deployment's `matchLabels` as a labelSelector: every label, each with its value. */
+function selectorOf(matchLabels: Record<string, string>): string {
+  return Object.entries(matchLabels).map(([key, value]) => `${ key }=${ value }`).join(',');
+}
+
+/** The pods in a list that the selector does not pick: any label of it missing or another value. None selects nothing. */
+function podsOutside(pods: Json[], matchLabels: Record<string, string>): Json[] {
+  const wanted = Object.entries(matchLabels);
+
+  return pods.filter((pod) => !wanted.length || !wanted.every(([key, value]) => pod?.metadata?.labels?.[key] === value));
 }
 
 /** The clusters this page load has already put the controller on, so a poll does not re-check. */

@@ -10,9 +10,9 @@
 // The calls go through dev-api rather than straight from the page, and have to: Jira Server
 // sends no CORS headers, so a browser fetch fails before it leaves. The harness made the same
 // choice for the same reason, and put it better - "the token never leaves this container".
-import { devApi } from './reviews';
+import { devApi } from './http';
 import { watch } from './events';
-import { JIRA_QUEUE_CATEGORIES, jiraQueueRead } from './jira-queue.mjs';
+import { jiraQueueRead } from './jira-queue.mjs';
 import { devSettings } from './dev-settings.mjs';
 
 export {
@@ -34,13 +34,6 @@ export interface JiraCategory {
   action: string | null;
   needsProject: boolean;
 }
-
-/**
- * The queues the team owns, in the order the process walks them: jira-queue.mjs's, which dev-api
- * builds the queue from too. Review and triage deadlines are business days, because the process
- * document is explicit that weekends do not count; `Waiting for Reporter` has none of its own.
- */
-export const CATEGORIES: JiraCategory[] = JIRA_QUEUE_CATEGORIES;
 
 export interface JiraBug {
   key: string;

@@ -209,8 +209,9 @@ test('landing: beside the anchor where the page draws it, in the pull request vi
   assert.match(rail, /keptAnchor\(id\)\.catch\(\(\) => null\),/);
   // A drafted reply is found in its thread's card, as a pending reply is.
   assert.match(rail, /item\.items\.findIndex\(\(c\) => \(c\.drafts \|\| \[\]\)\.some\(\(r\) => String\(r\.id\) === draft\[1\]\)\)/);
-  // Beside the anchor: its card's code and comment kept in view above the "New" divider.
-  assert.match(rail, /anchor: raise \? null : this\.anchorOfDiscussion\(box\),/);
+  // Beside the anchor: its card's code and comment kept in view above the "New" divider, in the pull request view's
+  // Conversation tab, where a finding's or a thread's discussion is drawn since the findings sheet went (2026-12-06).
+  assert.match(read('components/WorkspacePr.vue'), /anchor: raise \? null : discussionAround\(box\),/);
   const attention = read('design/attention.ts');
 
   assert.match(attention, /const outer = contexts\.length && !\(box && contexts\.every\(\(c\) => box\.contains\(c\)\)\) \? scrollerHolding\(box \|\| el, contexts\) : null;/);
@@ -247,7 +248,7 @@ test('the context block: the snapshot over the pull request now, what happened s
   assert.equal(anchorWhere(anchorSnapshot({ kind: 'change', title: 'Add it' })), 'Add it');
 
   // Drawn with the library: a fold open as it lands, at most 40% of the view with its own scroll, the code as the
-  // findings sheet draws it, and nothing styled outside ui/.
+  // Conversation tab draws it, and nothing styled outside ui/.
   const block = read('components/code/DiscussionContext.vue');
 
   assert.match(block, /const open = ref\(true\);/);
@@ -258,7 +259,8 @@ test('the context block: the snapshot over the pull request now, what happened s
   // In the window: the block over the conversation in one filling column, the conversation's Box taking the rest.
   const rail = read('components/WorkspaceRail.vue');
 
-  assert.match(rail, /<DevModal\n\s+v-if="popped"\n\s+size="large"\n\s+fill\n[\s\S]{0,400}<Stack\n\s+gap="0"\n\s+fill\n\s+>\n\s+<DiscussionContext\n\s+v-if="windowAnchor && windowAnchor\.id === currentConversation"[\s\S]{0,400}<Box\n\s+fill\n\s+:data-conversation="currentConversation \|\| null"/);
+  // Not on a phone, where the header names the place and the conversation keeps the screen (the person, 2026-12-05).
+  assert.match(rail, /<ConversationModal\n\s+v-if="popped"\n\s+:title="poppedHeading\.title"\n\s+:about="poppedHeading\.about"[\s\S]{0,600}<Stack\n\s+gap="0"\n\s+fill\n\s+>\n\s+<DiscussionContext\n\s+v-if="!narrow && windowAnchor && windowAnchor\.id === currentConversation"[\s\S]{0,500}<Box\n\s+fill\n\s+:data-conversation="currentConversation \|\| null"/);
 });
 
 test('the snapshot is taken as the discussion starts, once, and only on a person\'s visit', () => {
@@ -274,19 +276,22 @@ test('the snapshot is taken as the discussion starts, once, and only on a person
   assert.match(comment, /rows: {6}rowsOfRail\(c\.rows \|\| \[\]\),/, 'a finding\'s card gives the hunk it drew');
 });
 
-test('on a phone an unread discussion a landing reaches comes up as its sheet, what it is about at the top; one put back stays a row', () => {
-  const rail = read('components/WorkspaceRail.vue');
-  const disc = rail.slice(rail.indexOf('    landOnDiscussion('), rail.indexOf('    landOnConversation('));
+test('a landing brings a discussion up: its dialog on a phone, drawn whole when folded on a desktop; the phone\'s dialog draws no code', () => {
+  // The pull request view lands a discussion a link named (the workspace's findings sheet did, until it went).
+  const pr = read('components/WorkspacePr.vue');
+  const disc = pr.slice(pr.indexOf('function landTurn('), pr.indexOf('function readTurn('));
 
-  assert.match(disc, /const raise = raised \|\| \(this\.narrow && !!box && \['results', 'question'\]\.includes\(this\.unread\[id\] \|\| ''\)\);/, 'unread, on a phone');
-  assert.match(disc, /box\.dispatchEvent\(new CustomEvent\('dev-discussion-open'\)\);/);
-  assert.match(disc, /const scope = raise \? sheet \|\| \(tries >= 20 \? box : null\) : box;/, 'landed in the sheet');
-  assert.match(disc, /anchor: raise \? null : this\.anchorOfDiscussion\(box\),/);
+  assert.match(disc, /const raise = raised \|\| sheetNarrow\.value;/, 'on a phone, read or unread: nothing is drawn under the item until it is up');
+  assert.match(disc, /if \(\(raise && !raised\) \|\| \(!raise && !tries && box\.getAttribute\('data-shown'\) !== 'true'\)\) \{\n\s+box\.dispatchEvent\(new CustomEvent\('dev-discussion-open'\)\);/);
+  assert.match(disc, /const scope = raise \? sheet \|\| \(tries >= 20 \? box : null\) : box;/, 'landed in the dialog');
+  assert.match(disc, /anchor: raise \? null : discussionAround\(box\),/);
   const code = read('components/code/CodeDiscussion.vue');
 
   assert.match(code, /addEventListener\?\.\('dev-discussion-open', raise\)/);
-  assert.match(code, /function raise\(\) \{\n\s+if \(!narrow\.value\) \{\n\s+return;\n\s+\}\n\s+openSheet\(\);\n\s+if \(asRow\.value\) \{\n\s+asRow\.value = false;\n\s+wake\(false\);/, 'the cursor is the landing\'s');
-  assert.match(code, /<Stack\n\s+gap="0"\n\s+fill\n\s+data-testid="discussion-sheet"\n\s+:data-conversation="current \|\| null"\n\s+>\n\s+<template v-if="sheetAnchor">\n\s+<DiscussionContext/);
-  // Put back without a landing (a reload): nothing raises it, so it is the row it was.
+  assert.match(code, /function raise\(\) \{\n\s+show\(false\);/, 'the cursor is the landing\'s');
+  assert.match(code, /:data-shown="shown \? 'true' : null"/);
+  assert.match(code, /<Stack\n\s+gap="0"\n\s+fill\n\s+data-testid="discussion-sheet"\n\s+:data-conversation="current \|\| null"\n\s+>\n\s+<UiBanner/, 'the conversation alone in the phone\'s dialog');
+  assert.doesNotMatch(code, /DiscussionContext/);
+  // Put back without a landing (a reload): nothing raises it.
   assert.match(read('components/pr/CommentDiscussion.vue'), /:sheet-on-mount="pressed && !collapsed"/);
 });

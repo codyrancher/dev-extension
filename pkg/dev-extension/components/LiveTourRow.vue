@@ -18,7 +18,7 @@ import { requestWorkspace } from '../workspace-service';
 import { releaseNotice } from '../release-notice';
 import { playTourById } from '../tour-play';
 import {
-  Box, Stack, UiIcon, UiMenuItem, UiText
+  Box, Row, Stack, UiButton, UiIcon, UiMenuItem, UiSpinner, UiText
 } from '../ui';
 
 /** This browser's ask for a tour of a Live build: `{ id, at }`, so the row says it is being made. */
@@ -36,16 +36,18 @@ export default {
   name: 'LiveTourRow',
 
   components: {
-    Box, Stack, UiIcon, UiMenuItem, UiText,
+    Box, Row, Stack, UiButton, UiIcon, UiMenuItem, UiSpinner, UiText,
   },
 
   props: {
     /** live-differs.mjs's `{ differs, why, fp }`, from DevShell. */
     liveDiff: { type: Object, default: null },
+    /** Render as a compact inline action beside the Live switch instead of a standalone menu row. */
+    inline:   { type: Boolean, default: false },
   },
 
-  /** `close`: playing the tour, so the menu goes. */
-  emits: ['close'],
+  /** `close`: playing the tour, so the menu goes. `note`: inline status/error note rendered below the Live switch. */
+  emits: ['close', 'note'],
 
   data() {
     return {
@@ -88,9 +90,53 @@ export default {
       // Nobody to ask while the Live slot has no workspace; a saved tour still plays
       return row.state === 'make' && !this.workspace ? { ...row, state: '' } : row;
     },
+
+    inlineNote() {
+      if (!this.inline || !this.admin || this.tab.active !== 'live') {
+        return null;
+      }
+      if (this.error) {
+        return { tone: 'error', text: this.error, testid: 'dev-menu-live-tour-error' };
+      }
+      if (this.row.state === 'asked') {
+        return { tone: 'muted', text: 'Agent is building a tour of Live changes — ready here when saved.', testid: 'dev-menu-live-tour-note' };
+      }
+
+      return null;
+    },
+
+    inlineAriaLabel() {
+      if (this.asking) {
+        return 'Asking the Live workspace to make a tour';
+      }
+      if (this.row.state === 'play') {
+        return this.row.detail ? `Play guided tour of current Live changes (${ this.row.detail })` : 'Play guided tour of current Live changes';
+      }
+
+      return 'Make a guided tour of current Live changes';
+    },
+
+    inlineTitle() {
+      if (this.asking) {
+        return 'Sending tour request to the Live workspace…';
+      }
+      if (this.row.state === 'play') {
+        return this.row.detail ? `Play guided tour of unshipped Live changes vs. stable (${ this.row.detail })` : 'Play guided tour of unshipped Live changes vs. stable';
+      }
+
+      return 'Ask the Live workspace agent to build a guided tour of unshipped Live changes vs. stable';
+    },
   },
 
   watch: {
+    inlineNote: {
+      immediate: true,
+      handler(note) {
+        if (this.inline) {
+          this.$emit('note', note);
+        }
+      },
+    },
     admin: {
       immediate: true,
       handler(admin) {
@@ -154,53 +200,97 @@ export default {
 
 <template>
   <template v-if="admin && tab.active === 'live' && row.state">
-    <UiMenuItem
-      v-if="row.state === 'make' || row.state === 'play'"
-      :data-testid="`dev-menu-live-tour-${ row.state }`"
-      :title="row.detail"
-      :disabled="asking"
-      @click="row.state === 'play' ? play() : make()"
-    >
-      <template #icon>
-        <UiIcon
-          :name="row.state === 'play' ? 'icon-play' : 'icon-compass'"
-          size="xs"
-          tone="muted"
-        />
-      </template>
-      {{ asking ? 'Asking the Live workspace…' : row.label }}
-    </UiMenuItem>
-    <Box
-      v-else
-      gutter
-      pad="1"
-      data-testid="dev-menu-live-tour-asked"
-    >
-      <Stack gap="1">
-        <UiText size="sm">
-          {{ row.label }}
-        </UiText>
+    <template v-if="inline">
+      <UiButton
+        v-if="row.state === 'make' || row.state === 'play'"
+        :variant="row.state === 'play' ? 'primary' : 'secondary'"
+        size="xs"
+        reach
+        :busy="asking"
+        :disabled="asking"
+        :title="inlineTitle"
+        :aria-label="inlineAriaLabel"
+        :data-testid="`dev-menu-live-tour-${ row.state }`"
+        @click="row.state === 'play' ? play() : make()"
+      >
+        <Row
+          gap="1"
+          align="center"
+        >
+          <UiIcon
+            v-if="!asking"
+            :name="row.state === 'play' ? 'icon-play' : 'icon-compass'"
+            size="xs"
+          />
+          {{ asking ? 'Asking…' : (row.state === 'play' ? 'Play tour' : 'Make tour') }}
+        </Row>
+      </UiButton>
+      <Row
+        v-else
+        v-clean-tooltip="row.detail || 'The Live workspace agent is building this tour. It will switch to Play here once saved.'"
+        gap="1"
+        align="center"
+        role="status"
+        data-testid="dev-menu-live-tour-asked"
+      >
+        <UiSpinner size="sm" />
         <UiText
           size="xs"
           tone="muted"
         >
-          {{ row.detail }}
+          Making tour…
         </UiText>
-      </Stack>
-    </Box>
-    <Box
-      v-if="error"
-      gutter
-      pad="1"
-    >
-      <UiText
-        size="xs"
-        tone="attention"
-        role="alert"
-        data-testid="dev-menu-live-tour-error"
+      </Row>
+    </template>
+    <template v-else>
+      <UiMenuItem
+        v-if="row.state === 'make' || row.state === 'play'"
+        :data-testid="`dev-menu-live-tour-${ row.state }`"
+        :title="row.detail"
+        :disabled="asking"
+        @click="row.state === 'play' ? play() : make()"
       >
-        {{ error }}
-      </UiText>
-    </Box>
+        <template #icon>
+          <UiIcon
+            :name="row.state === 'play' ? 'icon-play' : 'icon-compass'"
+            size="xs"
+            tone="muted"
+          />
+        </template>
+        {{ asking ? 'Asking the Live workspace…' : row.label }}
+      </UiMenuItem>
+      <Box
+        v-else
+        gutter
+        pad="1"
+        data-testid="dev-menu-live-tour-asked"
+      >
+        <Stack gap="1">
+          <UiText size="sm">
+            {{ row.label }}
+          </UiText>
+          <UiText
+            size="xs"
+            tone="muted"
+          >
+            {{ row.detail }}
+          </UiText>
+        </Stack>
+      </Box>
+      <Box
+        v-if="error"
+        gutter
+        pad="1"
+      >
+        <UiText
+          size="xs"
+          tone="attention"
+          role="alert"
+          data-testid="dev-menu-live-tour-error"
+        >
+          {{ error }}
+        </UiText>
+      </Box>
+    </template>
   </template>
 </template>

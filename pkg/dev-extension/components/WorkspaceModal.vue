@@ -6,16 +6,22 @@
 // workspace page's PR view, WorkspacePr, on that PR instead.
 //
 // The URL never changes: the modal keeps one history entry at the same address, and one more for each dialog opened
-// inside it (a workspace's Findings, its pull request), whoever opened that, so Back closes one layer at a time, as
+// inside it (its pull request, a conversation), whoever opened that, so Back closes one layer at a time, as
 // Escape does (components/layers.ts); a layer closed by Escape or × takes its entry away again, so none are left. A
 // route change (Open the full page, a link inside that navigates) closes it.
-import { defineAsyncComponent } from 'vue';
+import { defineAsyncComponent, h } from 'vue';
 import { UiButton, UiModal, UiText } from '../ui';
 import { workspaceRoute } from '../home/run-action';
 import { modalStack } from './modal-stack';
+import PrViewLoading from './pr/PrViewLoading.vue';
+import { prTabs, focusTab } from './pr/pr-view.mjs';
 
 const WorkspaceDetail = defineAsyncComponent(() => import('../pages/WorkspaceDetail.vue'));
-const WorkspacePr = defineAsyncComponent(() => import('./WorkspacePr.vue'));
+/** Until its code is here, the pull request view's own loading picture, on the tab the link names (PrViewLoading). */
+const PrStandIn = (props, { attrs }) => h(PrViewLoading, {
+  part: 'all', tabs: prTabs(), tab: focusTab(attrs.focus), number: Number(attrs.pr) || 0, inset: true,
+});
+const WorkspacePr = defineAsyncComponent({ loader: () => import('./WorkspacePr.vue'), loadingComponent: PrStandIn, delay: 0 });
 
 export default {
   name: 'WorkspaceModal',
@@ -126,9 +132,10 @@ export default {
   },
 
   mounted() {
-    // One history entry, the same URL: Back (a phone's back gesture) closes this and stays on the page.
+    // One history entry, the same URL: Back (a phone's back gesture) closes this and stays on the page. Its layer is 0
+    // whatever the entry under it says: a reload with a dialog up stays on that dialog's entry, `workspaceLayer: 1`.
     try {
-      window.history.pushState({ ...(window.history.state || {}), workspaceModal: this.token }, '');
+      window.history.pushState({ ...(window.history.state || {}), workspaceModal: this.token, workspaceLayer: 0 }, '');
     } catch (e) {
       // A browser that will not take the entry still has × and Escape.
     }

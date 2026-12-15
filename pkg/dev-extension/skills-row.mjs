@@ -1,7 +1,8 @@
 // Settings → Skills (onboarding P4, design 7.1 and 7.2, the administrator's column): one row that says where the
 // agents' skills come from and whether they can be used, in ConnectionRow's shape, and the change sheet's words.
-// From dev-api's GET /skills: `{ skills, repo, source, default, failure }` (source `chosen` or `default`), or the
-// error it answered. Pure, for node tests; components/connect/SkillsRow.vue draws it.
+// From dev-api's GET /skills: `{ skills, repo, source, default, failure }` (source `chosen` or `default`, or since
+// multi-user phase 2 `built-in`), or the error it answered. Pure, for node tests; components/connect/SkillsRow.vue
+// draws it.
 
 export const SKILLS_ROW_COPY = {
   name:      'Skills',
@@ -62,6 +63,24 @@ export function skillsRowReason({ status = 0, message = '' } = {}, repo = '') {
 export function skillsRowOf({ answer = null, failure = null } = {}) {
   const base = { id: 'skills', name: SKILLS_ROW_COPY.name };
   const useDefault = (def) => (def ? [{ id: 'use-default', label: `Use the default (${ def })` }] : []);
+
+  // Multi-user phase 2 (design S11): each person's agents read the repository with that person's GitHub token, and one
+  // that cannot read it gets the skills Workbench ships. They start, so it is not an error; it is said, with the repository.
+  if (answer?.source === 'built-in') {
+    const repo = answer.repo || '';
+    const count = Array.isArray(answer.skills) ? answer.skills.length : 0;
+
+    return {
+      ...base,
+      repo,
+      statusText: 'Built-in skills',
+      tone:       'attention',
+      line:       [repo, count ? `${ count } built-in skill${ count === 1 ? '' : 's' }` : ''].filter(Boolean),
+      note:       `Your GitHub token can't read ${ repo || 'the skills repository' }, so your agents use Workbench's built-in skills.`,
+      face:       { id: 'check', label: 'Check now' },
+      caret:      [{ id: 'change', label: 'Change the skills repository…' }, { id: 'open', label: 'Open skills' }],
+    };
+  }
 
   // A dev-api from before this release answers the skills with no repository: they are there, so they are ready.
   if (answer && (answer.repo || Array.isArray(answer.skills))) {
@@ -165,8 +184,11 @@ export function skillsNoticeAfter(state, { kept = false, since = 0, now = Date.n
   return { shown: kept || skillsRowOnMyWork(skillsRowOf(state || {})), retry: false };
 }
 
-/** The states `?skills-preview=<id>` draws, for captures: none (`none`), a repository GitHub would not show (`unreadable`). */
-export const SKILLS_ROW_PREVIEWS = ['none', 'unreadable'];
+/**
+ * The states `?skills-preview=<id>` draws, for captures: none (`none`), a repository GitHub would not show (`unreadable`),
+ * and one the person's token cannot read, so their agents use the built-in skills (`built-in`).
+ */
+export const SKILLS_ROW_PREVIEWS = ['none', 'unreadable', 'built-in'];
 
 /** What a preview reads as, `{ answer, failure }` as SkillsRow holds them, or null for none. Never written anywhere. */
 export function skillsRowPreview(search = '') {
@@ -177,6 +199,9 @@ export function skillsRowPreview(search = '') {
   }
   if (id === 'unreadable') {
     return { answer: null, failure: { status: 502, message: 'GitHub could not resolve octocat/skills@main: Not Found' } };
+  }
+  if (id === 'built-in') {
+    return { answer: { repo: 'octocat/skills', source: 'built-in', default: 'octocat/skills', skills: [{ name: 'my-issue-fix' }, { name: 'my-pr-review' }] }, failure: null };
   }
 
   return null;

@@ -40,6 +40,8 @@ export interface AskQuestion {
   input?: boolean;
   /** Whether an empty box is an answer. Off by default; see DevDialog. */
   optional?: boolean;
+  /** Label wrapping the input in UiField (G4). */
+  inputLabel?: string;
   placeholder?: string;
   value?: string;
   /**

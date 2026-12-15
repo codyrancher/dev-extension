@@ -19,6 +19,9 @@
 // while a release rolls its Deployments. No row that holds the gate says more than the header's "about 35 s" give or
 // take five seconds (a cold reader read 60 s, 90 s and 3 min beside "usually about 35 s" and did not know which to
 // trust); the APIService is retried every 5 s now, so it follows its pod.
+// The templates row (`apps`) waits on its CRDs being established while the other rows' images pull: lap 6 of the
+// fresh-install test (2026-12-05, a link throttled to 8 Mbit/s) had it Ready by itself at 51 s, called slow at 33 s, and
+// Retry setup offered for a row that needed nothing (T4). A minute, so slow is two.
 export const INSTALL_TYPICAL_MS = {
   cluster: 5_000,
   rbac:    5_000,
@@ -26,7 +29,7 @@ export const INSTALL_TYPICAL_MS = {
   devApi:  35_000,
   uiAgg:   40_000,
   agent:   35_000,
-  apps:    15_000,
+  apps:    60_000,
   browser: 90_000,
 };
 
@@ -68,8 +71,21 @@ export function installFailing(steps, problems, now) {
 }
 
 /**
+ * The form of Finish `/system/health` says the cluster waits on: its `update.finish`, 'needed' or 'setup', '' for none
+ * or for anything else (multi-user R2, P2.15: GET /me answers 409 until Finish, so the page reads this instead).
+ */
+export function installHealthFinish(health) {
+  const form = health && typeof health === 'object' ? health.update?.finish : '';
+
+  return form === 'needed' || form === 'setup' ? form : '';
+}
+
+/**
  * The next phase, and since when the install has been failing (0 when it is not), from `state`:
- * `{ phase, reachable, checked, steps, problems, writing, failingSince }` at time `now`.
+ * `{ phase, reachable, checked, steps, problems, writing, failingSince, setUp, finish }` at time `now`.
+ *
+ * `finish` (multi-user P2.13 part 3) is GET /me's: the person waits on Finish, so a dev-api that answers them is the
+ * gate's `finish` view, `needs-finish`, until it is done. A dev-api that does not answer keeps today's phases.
  */
 export function installPhaseNext(state, now) {
   const s = state || {};
@@ -86,9 +102,17 @@ export function installPhaseNext(state, now) {
     if (INSTALL_WAITING.includes(s.phase)) {
       return { phase: s.phase, failingSince: 0 };
     }
+    // Set up before this load (`setUp`): an unanswered check is a slow link or a moment's restart, and the page draws
+    // from what it has. A row that fails says so in the bell (inbox-items.mjs), with Open setup.
+    if (s.setUp) {
+      return { phase: s.phase === 'bootstrapping' ? 'idle' : s.phase, failingSince: 0 };
+    }
     const bootstrapping = s.phase === 'bootstrapping' || (s.checked && (running || failing));
 
     return { phase: bootstrapping ? 'bootstrapping' : s.phase, failingSince: 0 };
+  }
+  if (s.finish === 'needed' || s.finish === 'setup') {
+    return { phase: 'needs-finish', failingSince: 0 };
   }
   if (s.writing) {
     return { phase: 'upgrading', failingSince: 0 };

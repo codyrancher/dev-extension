@@ -1,8 +1,9 @@
-// One claude login, shared by every pod, through a Kubernetes Secret.
+// One person's claude login, kept in step between their pod and a Kubernetes Secret of theirs.
 //
 //   node /seed/claude-credentials.mjs pull    before claude starts
 //   node /seed/claude-credentials.mjs push    after it has run
 //   node /seed/claude-credentials.mjs sync    the daemon that keeps both in step
+//   node /seed/claude-credentials.mjs place credential    where the agent credential is (rancher-credential.sh)
 //
 // The reason both halves exist is the same reason the harness mirrors its credential file
 // between the global session and the project containers: OAuth tokens refresh, and whoever
@@ -27,6 +28,9 @@
 // Only the `claudeAiOauth` block moves. Everything else in the local file belongs to the pod
 // it is in, and the Secret is not a backup of it.
 //
+// Which Secret is dev-api's to say (multi-user phase 3, plan 2.6): GET /me/agent's `places.login`.
+// Newest wins both ways, so its moving (the `agent-login` migration, and its Undo) loses neither copy.
+//
 // It never fails loudly. A pod with no kubectl, no rights, or no Secret yet is a pod that is
 // not sharing a login, which is a thing to say on the way past rather than a reason to stop a
 // terminal from opening.
@@ -34,13 +38,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const MODE = process.argv[2] || 'pull';
-const NAMESPACE = 'dev-system';
-const SECRET = 'claude-credentials';
 const KEY = 'credentials.json';
 const HOME = process.env.HOME || os.homedir();
 const LOCAL = path.join(HOME, '.claude', '.credentials.json');
+/** GET /me/agent's last answer, `{ at, pod, places }`, for when dev-api does not answer; rancher-credential.sh reads it too. */
+const PLACES = path.join(path.dirname(HOME), '.agent-places');
+const PLACE_MS = 60_000;
+const API = process.env.CLAUDE_HARNESS_API || 'http://dev-api.dev-system.svc.cluster.local:8080';
+/** The pod's own account by name (plan 2.4): a pane has no KUBERNETES_SERVICE_HOST to find it by. */
+const POD_KUBECONFIG = '/seed/pod-kubeconfig';
 
 // Where the pane's loop and this daemon meet. shell.sh gives each pane an `MC_RESTART_FLAG`
 // under here (named for its tmux session); touching it tells that pane's loop to reconnect the
@@ -52,6 +61,7 @@ const RESTART_DIR = path.join(path.dirname(HOME), '.restart');
 // One daemon per pod. shell.sh fires `sync` on every pane attach; the lock is what makes the
 // second and every one after it a no-op rather than a second daemon pushing against the first.
 const LOCK = path.join(path.dirname(HOME), '.login-sync.lock');
+const LOCK_VERSION = 3;
 
 // How often the daemon looks. Fifteen seconds is far below a token's lifetime and far above the
 // cost of two reads, so a login is adopted within a breath of arriving and nothing is busy.
@@ -64,18 +74,71 @@ function say(message) {
 /**
  * kubectl as this pod, never as whoever is watching it.
  *
- * `KUBECONFIG` naming nothing sends kubectl to the in-cluster config, which is the pod's own
- * ServiceAccount. That is normally what it would pick anyway, and in the agent pod it is not:
- * a pane there has a kubeconfig holding the Rancher credential of the person who opened the
- * panel, and this Secret is in `dev-system`, where that person may have no rights at all. The
- * shared claude login is a property of the pods, so it is read and written by the pods.
+ * A pane has a kubeconfig holding the Rancher credential of the person who opened the panel,
+ * and the old place is in `dev-system`, where that person may have no rights at all. The pod's
+ * ServiceAccount is named by /seed/pod-kubeconfig, or by the in-cluster config before that file.
  */
 function kubectl(args) {
   return execFileSync('kubectl', args, {
     encoding: 'utf8',
     stdio:    ['ignore', 'pipe', 'pipe'],
-    env:      { ...process.env, KUBECONFIG: '/dev/null' },
+    env:      { ...process.env, KUBECONFIG: fs.existsSync(POD_KUBECONFIG) ? POD_KUBECONFIG : '/dev/null' },
   });
+}
+
+/** A place as GET /me/agent words one, `{ namespace, name }`; null for anything else. */
+export function placeOf(value) {
+  const name = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+  return name.test(String(value?.namespace || '')) && name.test(String(value?.name || '')) ? { namespace: value.namespace, name: value.name } : null;
+}
+
+/**
+ * With no answer ever (plan 2.3 / R2 P3.13): a person's own pod's namespace; no old-place fallback for any other pod.
+ */
+export function placeFallback(namespace, kind = 'login') {
+  return /^dev-u-[a-z0-9-]+$/.test(String(namespace || '')) ? { namespace, name: kind === 'credential' ? 'agent-credential' : 'claude-login' } : null;
+}
+
+/** GET /me/agent as this pod, or null. */
+function askAgent() {
+  try {
+    return JSON.parse(execFileSync('curl', ['-s', '-f', '-m', '3', `${ API }/me/agent`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Where `kind` (`login` or `credential`) is: the cache under a minute old, else dev-api's answer, cached; else the cache
+ * however old; else placeFallback.
+ */
+export function agentPlace(kind, {
+  ask = askAgent, file = PLACES, namespace = quiet('cat', ['/var/run/secrets/kubernetes.io/serviceaccount/namespace']).trim(), now = Date.now(),
+} = {}) {
+  let cached = null;
+
+  try {
+    cached = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {}
+  if (!placeOf(cached?.places?.[kind]) || !(now - (Date.parse(cached.at) || 0) < PLACE_MS)) {
+    const answer = ask();
+
+    if (placeOf(answer?.places?.[kind])) {
+      cached = { at: new Date(now).toISOString(), pod: String(answer.pod || ''), places: answer.places };
+      try {
+        fs.writeFileSync(`${ file }.${ process.pid }`, JSON.stringify(cached));
+        fs.renameSync(`${ file }.${ process.pid }`, file);
+      } catch {}
+    }
+  }
+
+  return placeOf(cached?.places?.[kind]) || placeFallback(namespace, kind);
+}
+
+/** Where the login is (agentPlace). */
+export function loginPlace(options) {
+  return agentPlace('login', options);
 }
 
 /** A command whose absence or failure is not worth stopping for; the output, or '' either way. */
@@ -95,9 +158,9 @@ function readLocal() {
   }
 }
 
-function readRemote() {
+function readRemote(place) {
   try {
-    const encoded = kubectl(['-n', NAMESPACE, 'get', 'secret', SECRET, '-o', `jsonpath={.data.${ KEY.replace('.', '\\.') }}`]).trim();
+    const encoded = kubectl(['-n', place.namespace, 'get', 'secret', place.name, '-o', `jsonpath={.data.${ KEY.replace('.', '\\.') }}`]).trim();
 
     return encoded ? JSON.parse(Buffer.from(encoded, 'base64').toString('utf8')) : {};
   } catch {
@@ -132,7 +195,7 @@ function writeLocal(blob) {
 }
 
 /** Send this pod's token up, when it is the newer one. Returns whether it did. */
-function pushUp(local, remote) {
+function pushUp(local, remote, place) {
   if (expiresAt(local) <= expiresAt(remote)) {
     return false;
   }
@@ -142,7 +205,7 @@ function pushUp(local, remote) {
 
   try {
     kubectl([
-      '-n', NAMESPACE, 'patch', 'secret', SECRET, '--type=merge',
+      '-n', place.namespace, 'patch', 'secret', place.name, '--type=merge',
       '-p', JSON.stringify({ data: { [KEY]: encoded } }),
     ]);
 
@@ -232,17 +295,20 @@ function reconnectAll() {
  * refresh token has actually changed, not merely when `expiresAt` has - a pod that has just
  * adopted a token would otherwise reconnect its panes a second time on the next turn.
  */
-function syncOnce() {
+export function syncOnce(place = loginPlace()) {
+  if (!place) {
+    return;
+  }
   const local = readLocal();
-  const remote = readRemote();
+  const remote = readRemote(place);
 
   if (remote === null) {
     return;
   }
 
   if (expiresAt(local) > expiresAt(remote)) {
-    if (pushUp(local, remote)) {
-      say('shared this pod\'s newer login with the others');
+    if (pushUp(local, remote, place)) {
+      say(`shared this pod's newer login with ${ place.namespace }/${ place.name }`);
     }
 
     return;
@@ -258,46 +324,46 @@ function syncOnce() {
     // refreshed - a normal hour of a working day - every pane in the pod was killed and
     // started again, repeatedly, whatever it was doing. Whoever is using them decides when
     // that is worth it: Settings has a button for the shared browser, and it runs `reconnect` below.
-    say('a newer shared login arrived; panes keep the token they started with until they are restarted');
+    say('a newer login arrived; panes keep the token they started with until they are restarted');
   }
 }
 
-/** Take the pod's single daemon slot, or bow out because another already holds it. */
-function takeLock() {
-  try {
-    const fd = fs.openSync(LOCK, 'wx');
+/**
+ * Take the pod's single daemon slot, or bow out because another live daemon already holds it.
+ */
+export async function takeLock({
+  file = LOCK, pid = process.pid, isAlive = alive,
+} = {}) {
+  const mine = `${ pid } ${ LOCK_VERSION }`;
 
-    fs.writeSync(fd, String(process.pid));
-    fs.closeSync(fd);
+  try {
+    fs.writeFileSync(file, mine, { flag: 'wx' });
+
+    return true;
+  } catch {}
+  let held = 0;
+
+  try {
+    held = Number(fs.readFileSync(file, 'utf8').trim().split(/\s+/)[0]) || 0;
+  } catch {}
+
+  if (held && held !== pid && isAlive(held)) {
+    return false;
+  }
+
+  // A dead holder's lock is stale; take it over.
+  try {
+    fs.writeFileSync(file, mine);
 
     return true;
   } catch {
-    let holder = 0;
-
-    try {
-      holder = Number(fs.readFileSync(LOCK, 'utf8').trim());
-    } catch {
-      holder = 0;
-    }
-
-    if (holder && alive(holder)) {
-      return false;
-    }
-
-    // A dead holder's lock is stale; take it over.
-    try {
-      fs.writeFileSync(LOCK, String(process.pid));
-
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }
 }
 
 function releaseLock() {
   try {
-    if (Number(fs.readFileSync(LOCK, 'utf8').trim()) === process.pid) {
+    if (Number(fs.readFileSync(LOCK, 'utf8').trim().split(/\s+/)[0]) === process.pid) {
       fs.unlinkSync(LOCK);
     }
   } catch {
@@ -307,13 +373,22 @@ function releaseLock() {
 
 // ── Dispatch ────────────────────────────────────────────────────────────────────────────────
 
+// Run, not imported (by tests): by real path, as /seed is a ConfigMap of symlinks.
+const invoked = (() => {
+  try {
+    return fs.realpathSync(process.argv[1] || '') === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+
 /**
  * `reconnect [id]` - what the button asks for: this pod's conversations, or one of them, put
  * back onto the token on disk. The same mechanism the daemon used to run by itself, now only
  * when somebody says so. The conversation is kept: the pane is not killed, claude inside it is,
  * and the loop that owns the pane starts it again on the same conversation.
  */
-if (MODE === 'reconnect') {
+if (invoked && MODE === 'reconnect') {
   const only = process.argv[3];
 
   if (only) {
@@ -327,8 +402,8 @@ if (MODE === 'reconnect') {
   process.exit(0);
 }
 
-if (MODE === 'sync') {
-  if (!takeLock()) {
+if (invoked && MODE === 'sync') {
+  if (!await takeLock()) {
     process.exit(0);
   }
 
@@ -336,19 +411,31 @@ if (MODE === 'sync') {
   ['SIGTERM', 'SIGINT', 'SIGHUP'].forEach((sig) => process.on(sig, () => process.exit(0)));
 
   syncOnce();
-  setInterval(syncOnce, INTERVAL_MS);
-} else {
+  setInterval(() => syncOnce(), INTERVAL_MS);
+} else if (invoked && MODE === 'place') {
+  // For rancher-credential.sh (plan 2.7): `<namespace> <name>`, by the same answer and cache as the login's.
+  const place = agentPlace(process.argv[3] === 'credential' ? 'credential' : 'login');
+
+  if (place) {
+    process.stdout.write(`${ place.namespace } ${ place.name }\n`);
+  }
+} else if (invoked) {
+  const place = loginPlace();
+
+  if (!place) {
+    process.exit(0);
+  }
   const local = readLocal();
-  const remote = readRemote();
+  const remote = readRemote(place);
 
   if (remote === null) {
-    say('the shared secret is not readable from this pod, so this terminal keeps its own login');
+    say(`the login's Secret ${ place.namespace }/${ place.name } is not readable from this pod, so this terminal keeps its own login`);
     process.exit(0);
   }
 
   if (MODE === 'push') {
-    if (pushUp(local, remote)) {
-      say('pushed a newer token to the shared secret');
+    if (pushUp(local, remote, place)) {
+      say(`pushed a newer token to ${ place.namespace }/${ place.name }`);
     }
 
     process.exit(0);
@@ -360,5 +447,5 @@ if (MODE === 'sync') {
   }
 
   writeLocal({ ...local, claudeAiOauth: remote.claudeAiOauth });
-  say('pulled the shared login');
+  say(`pulled the login from ${ place.namespace }/${ place.name }`);
 }

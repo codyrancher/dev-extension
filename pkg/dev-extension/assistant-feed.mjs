@@ -10,6 +10,8 @@
  * tests/assistant-feed.test.mjs.
  */
 
+import { agoSpaced } from './time-format.mjs';
+
 const DAY = 86_400_000;
 const PRESSING = ['asking', 'needs'];
 /** The board's sections that are not the person's to move now: someone else's, an agent's at work, snoozed. */
@@ -291,10 +293,11 @@ function markOf(message, marks) {
  * out of Needs you carries the board's section it waits in (`held`). While the board's answer is on its way
  * (`waiting`), a message whose place or button is its card's is not placed yet: `waiting` counts them. `modes` are the
  * person's by source (FEED_MODES_PREF): what a source's mode does not show is not in `shown` either, and a folded row
- * (`group`) counts once in the badge.
+ * (`group`) counts once in the badge. With `feed` false the panel has no feed to read them in (someone without an agent
+ * of their own), so the badge counts nothing and does not pulse (design review W4).
  */
 export function feedOf(messages = [], marks = {}, now = Date.now(), {
-  sectionOf = () => '', waiting = false, modes = {},
+  sectionOf = () => '', waiting = false, modes = {}, feed = true,
 } = {}) {
   // A message about a card: its button and its place are the board's (assistant-cards-brief spec v1, 1 and 5); an ask's
   // picks take their cards' buttons too.
@@ -395,7 +398,7 @@ export function feedOf(messages = [], marks = {}, now = Date.now(), {
   return {
     sections,
     shown:   visible,
-    badge:   { count, tone, pulse: visible.some((m) => m.unseen && !m.resolvedAt) },
+    badge:   feed ? { count, tone, pulse: visible.some((m) => m.unseen && !m.resolvedAt) } : { count: 0, tone: 'neutral', pulse: false },
     waiting: marked.length - shown.length,
   };
 }
@@ -555,20 +558,5 @@ export function rowStateOf(m = {}) {
 
 /** "3 min ago", "2 h ago", "yesterday", for a message's time. */
 export function agoOf(at, now = Date.now()) {
-  const ms = now - (Date.parse(at || '') || now);
-  const min = Math.round(ms / 60_000);
-
-  if (min < 1) {
-    return 'just now';
-  }
-  if (min < 60) {
-    return `${ min } min ago`;
-  }
-  const h = Math.round(min / 60);
-
-  if (h < 24) {
-    return `${ h } h ago`;
-  }
-
-  return h < 48 ? 'yesterday' : `${ Math.round(h / 24) } days ago`;
+  return agoSpaced(at, now, { yesterday: true });
 }

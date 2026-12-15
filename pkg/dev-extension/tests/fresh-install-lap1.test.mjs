@@ -74,18 +74,26 @@ test('P2: for every task kind and every shape, the spoken text is the face\'s ow
   assert.equal(checked, Object.keys(TASKS).length * 4);
 });
 
-test('P2: "See the new commits" opens the pull request at its new commits, and its card says so, not that it makes a workspace', () => {
+test('P2: "See the new commits" starts a workspace when none exists and opens it when one does, and a PR-rule card says it opens the pull request', () => {
   const item = {
     task: 'review-response', key: 'k', repo: 'o/r', number: 12, url: 'https://github.com/o/r/pull/12', subject: 'o/r#12', data: {},
   };
   const { primary } = nextUpRowActions(item);
 
   assert.equal(primary.label, 'See the new commits');
-  assert.equal(primary.rule, 'pr');
-  assert.equal(faceDoes(item, primary), 'opens the pull request at its new commits');
-  assert.equal(srSentences([TASKS['review-response'].label, faceDoes(item, primary), 'waiting 3 d']), 'New commits since your review. Opens the pull request at its new commits. Waiting 3 d.');
+  assert.equal(primary.rule, 'start');
+  assert.equal(faceDoes(item, primary), 'makes a workspace and starts your agent on it');
+  assert.equal(srSentences([TASKS['review-response'].label, faceDoes(item, primary), 'waiting 3 d']), 'New commits since your review. Makes a workspace and starts your agent on it. Waiting 3 d.');
   // With its workspace, the same card opens the workspace at the new commits.
   assert.equal(faceDoes({ ...item, workspace: 'lte-pr-12' }), 'opens its workspace at the new commits');
+  // A PR-rule card with no workspace (e.g. behind) still says it opens the pull request, not that it makes a workspace.
+  const behind = {
+    task: 'behind', key: 'k2', repo: 'o/r', number: 12, url: 'https://github.com/o/r/pull/12', subject: 'o/r#12', data: {},
+  };
+  const behindPrimary = nextUpRowActions(behind).primary;
+
+  assert.equal(behindPrimary.rule, 'pr');
+  assert.equal(faceDoes(behind, behindPrimary), 'opens the pull request at its merge box');
 });
 
 test('P2: a face that starts nothing yet says nothing, and "Open it" after a start opens what it started', () => {
@@ -171,7 +179,8 @@ test('P3: no template tells a person to look in a sidebar, which Workbench no lo
 test('P3: Rancher (master) says which Ranchers it can go in front of and where one is made', () => {
   const tools = read('pages/Tools.vue');
 
-  assert.match(tools, /Not installed\. It runs in front of a Rancher that Apps Plus made, one with a public node, so its link opens from anywhere\./);
+  assert.match(tools, /It runs in front of a Rancher that Apps Plus made, one with a public node, so its link opens from anywhere\./);
+  assert.match(tools, /return \{ label: 'Not installed', tone: 'muted' \};/, 'said once, as its status');
   assert.match(tools, /None is up yet\. Make one in Apps Plus from its rancher-single App, then pick it here\./);
   assert.match(tools, /No other Rancher that Apps Plus made is up with a public node\./);
   // An EC2 Rancher has no cluster here, which is why the agent's "Create a Rancher" is not offered for it.
@@ -182,13 +191,15 @@ test('P3: Rancher (master) says which Ranchers it can go in front of and where o
 
 // ── P4: interrupt duty only where it does something ─────────────────────────────────────────
 
-test('P4: the switch and its pill are drawn only while the SUSE lab connections are shown, with one line on what it does', () => {
+test('P4: the switch and its pill are drawn only while the SUSE lab connections are shown', () => {
   const shell = read('pages/DevShell.vue');
+  const navSurface = read('hooks/nav-surface.mjs');
 
   assert.match(read('home/interrupt-duty.ts'), /export const DUTY_WHAT = 'Adds your team\\'s Jira bugs to Next up\.';/);
-  assert.match(shell, /dutyWhat:\s+DUTY_WHAT,/);
-  assert.match(shell, /<template v-if="labShown">\n\s+<UiSwitch\n\s+ref="dutySwitch"\n\s+label="Interrupt duty"\n\s+:model-value="duty\.on"\n\s+:busy="duty\.saving"\n\s+aria-describedby="dev-menu-duty-what"/);
-  assert.match(shell, /<UiText\n\s+id="dev-menu-duty-what"\n\s+size="xs"\n\s+tone="muted"\n\s+>\n\s+\{\{ dutyWhat \}\}/);
+  assert.match(shell, /resolveWorkbenchMenu\(\{[\s\S]*?labShown:\s+this\.labShown,/);
+  assert.match(navSurface, /id:\s+'interrupt-duty',\n\s+label:\s+'Interrupt duty',\n\s+kind:\s+'interrupt-duty',[\s\S]*?visible:\s+labShown,/);
+  assert.match(shell, /<template v-else-if="entry\.kind === 'interrupt-duty'">\n\s+<UiSwitch\n\s+ref="dutySwitch"\n\s+:label="entry\.label"\n\s+:model-value="duty\.on"\n\s+:busy="duty\.saving"/);
+  assert.doesNotMatch(shell, /dev-menu-duty-what/, 'helper line under Interrupt duty is trimmed');
   assert.match(shell, /<UiBarPill\n\s+v-if="duty\.on && labShown"/);
   // Read, never written: on load, each time the menu opens, and when the cluster's settings change.
   assert.match(shell, /readLab\(\) \{\n\s+suseLabShown\(\)\.then\(\(on\) => \{\n\s+this\.labShown = on;/);

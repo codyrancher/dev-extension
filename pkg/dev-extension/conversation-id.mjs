@@ -25,7 +25,7 @@
  * THE SHAPE
  *
  *   <base>[_<location>]-<ordinal>
- *   base     = `agent` | `p-<workspace>`
+ *   base     = `agent` | `p-<workspace>` | `h-<private workspace>`
  *   location = [a-z0-9]([a-z0-9-]*[a-z0-9])?, at most LOCATION_MAX characters
  *   ordinal  = digits
  *
@@ -62,6 +62,12 @@
  * four that have to be kept in step. The fifth is sessions.sh, which cannot import JavaScript -
  * it mirrors this in shell, and says so.
  *
+ * A PRIVATE WORKSPACE'S
+ *
+ * Multi-user phase 3 (plan 2.9) adds a third base: `h-<name>` for a private workspace's conversation, `h-hooks-1`.
+ * It is a folder in its person's home, not a workspace with a pod, so its id must never read as `p-<workspace>`: a
+ * caller that asks which workspace an id is in gets '' for it, as for the drawer's, and `kind` says which it is.
+ *
  * Plain JavaScript and no imports, so `node --test` loads it directly - see
  * tests/conversation-id.test.mjs.
  */
@@ -78,6 +84,11 @@ export const LOCATION_MAX = 48;
 
 /** The drawer's base. A project's is `p-<project>`; see `conversationBase`. */
 export const DRAWER_BASE = 'agent';
+
+/** A private workspace's base is `h-<name>` (multi-user phase 3); sessions.sh makes it from `new private:<name>`. */
+export function privateConversationBase(name) {
+  return `h-${ name }`;
+}
 
 /** A location, as the id may carry it: lowercase, dashes, no run of them and no edge. */
 const LOCATION_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
@@ -225,15 +236,21 @@ export function parseConversationId(id) {
   }
 
   let project = '';
+  let privateWorkspace = '';
 
   if (base !== DRAWER_BASE) {
-    if (!base.startsWith('p-')) {
+    if (!base.startsWith('p-') && !base.startsWith('h-')) {
       return null;
     }
-    project = base.slice(2);
+    const name = base.slice(2);
 
-    if (!PROJECT_RE.test(project)) {
+    if (!PROJECT_RE.test(name)) {
       return null;
+    }
+    if (base.startsWith('p-')) {
+      project = name;
+    } else {
+      privateWorkspace = name;
     }
   }
 
@@ -243,9 +260,11 @@ export function parseConversationId(id) {
 
   return {
     id:   text,
-    kind: project ? 'project' : 'drawer',
+    kind: project ? 'project' : privateWorkspace ? 'private' : 'drawer',
     base,
     project,
+    // Only on a private workspace's: the shape every other id has parsed to stays as it was.
+    ...(privateWorkspace ? { privateWorkspace } : {}),
     location,
     line,
     ordinal: Number(ordinal),
@@ -275,6 +294,11 @@ export function isDrawerConversationId(id) {
 /** The workspace an id belongs to, or '' for the drawer's and for anything unparseable. */
 export function conversationProject(id) {
   return parseConversationId(id)?.project || '';
+}
+
+/** The private workspace an id belongs to, or '' for every other kind (multi-user phase 3). */
+export function conversationPrivate(id) {
+  return parseConversationId(id)?.privateWorkspace || '';
 }
 
 /** The ordinal, for sorting a list into the order the conversations were made. 0 when unknown. */

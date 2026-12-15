@@ -1,14 +1,13 @@
 <script>
 import ResourceTabs from '@shell/components/form/ResourceTabs';
 import Tab from '@shell/components/Tabbed/Tab';
-import { UiBanner as Banner } from '../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
+import { Section, UiBanner as Banner } from '../ui'; // ── workspace design ── the library's components from its index, never by file or from Rancher.
 import {
   FLEET_BUNDLE, FLEET_BUNDLE_DEPLOYMENT, APP, PROVISIONING_CLUSTER, REGISTRATION_TOKEN, steveType
 } from '../config/types';
 import { undeclaredWarnings } from '../render';
 import DevTable from '../components/ui/DevTable.vue';
 import ValuesTable from '../components/ValuesTable.vue';
-import Section from '../design/Section.vue';
 
 /**
  * What one instance actually deployed, and what Fleet says about it.

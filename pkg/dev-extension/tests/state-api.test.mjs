@@ -36,6 +36,18 @@ async function ask(url, token = TOKEN) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * agent-reads.mjs's scripts read the agent pod's `/workspace` (its sessions' `*.by` markers, its queue), which on a
+ * machine that is an agent pod has real ones in it. So the tests point them at a folder of their own (`root`): what a
+ * script answers then depends on the test alone (phase2-verify, P3.0).
+ */
+const AGENT_WORKSPACE_LINE = "const AGENT_WORKSPACE = '/workspace';";
+const atRoot = (text, root) => {
+  assert.ok(text.includes(AGENT_WORKSPACE_LINE) || text.includes('/workspace/sessions'), 'agent-reads.mjs still names the pod\'s /workspace');
+
+  return text.split(AGENT_WORKSPACE_LINE).join(`const AGENT_WORKSPACE = ${ JSON.stringify(root) };`).split('/workspace/sessions').join(`${ root }/sessions`);
+};
+
 before(async() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'state-api-'));
   fs.chmodSync(dir, 0o755);
@@ -44,7 +56,8 @@ before(async() => {
   fs.mkdirSync(seed);
   // Laid out the way /seed is: flat, with the shared modules beside the service.
   fs.copyFileSync(path.join(PKG, 'seed/agent/state-api.mjs'), path.join(seed, 'state-api.mjs'));
-  fs.copyFileSync(path.join(PKG, 'agent-reads.mjs'), path.join(seed, 'agent-reads.mjs'));
+  // The service's copy reads the test's own agent folder, which has no sessions in it.
+  fs.writeFileSync(path.join(seed, 'agent-reads.mjs'), atRoot(fs.readFileSync(path.join(PKG, 'agent-reads.mjs'), 'utf8'), path.join(dir, 'agent')));
   fs.copyFileSync(path.join(PKG, 'chat-read.mjs'), path.join(seed, 'chat-read.mjs'));
   // A list that records each run, says nothing for `empty`, fails for `broken`, hangs for `slow`.
   write(path.join(seed, 'sessions.sh'), [
@@ -304,9 +317,16 @@ test('/earlier returns the page before the offset, framed as the exec read frame
 });
 
 test('the origins script answers nothing rather than failing when there are no markers', () => {
-  // /workspace/sessions does not exist under test, and an empty directory has no *.by to glob.
-  assert.equal(bash(originsScript()), '');
+  const root = path.join(dir, 'origins');
+
   assert.match(originsScript(), /\/workspace\/sessions/);
+  // No sessions folder at all, then one with no *.by to glob.
+  assert.equal(bash(atRoot(originsScript(), root)), '');
+  fs.mkdirSync(path.join(root, 'sessions'), { recursive: true });
+  assert.equal(bash(atRoot(originsScript(), root)), '');
+  // And a marker is listed, so the two above are the script answering nothing rather than reading somewhere else.
+  write(path.join(root, 'sessions', 'agent-1.by'), 'local---u-fake1', 0o644);
+  assert.equal(bash(atRoot(originsScript(), root)), 'agent-1\tlocal---u-fake1\n');
 });
 
 test('/origins succeeds on a pod with no markers: an empty listing is an answer', async() => {

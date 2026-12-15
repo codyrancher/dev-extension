@@ -139,25 +139,25 @@ test('names and ids are checked before they reach the browser', () => {
 test('dev-api: a workspace asks for its own context only, one ask at a time, its GitHub session kept current; idle ones swept', () => {
   const server = read('dev-api/server.mjs');
 
-  assert.match(server, /\['POST', \/\^\\\/browser\\\/contexts\\\/\(\[a-z0-9-\]\+\)\(\?:\\\/\(\[a-z0-9-\]\+\)\)\?\$\/, async\(m, url, body, req\) => browserContextFor\(req, m\[1\], m\[2\] \|\| ''\)\],/);
+  assert.match(server, /\['POST', \/\^\\\/browser\\\/contexts\\\/\(\[a-z0-9-\]\+\)\(\?:\\\/\(\[a-z0-9-\]\+\)\)\?\$\/, async\(m, url, body, req\) => browserContextFor\(req, m\[1\], m\[2\] \|\| ''\), 'p:ws1'\],/);
   assert.match(server, /if \(caller\.workspace && caller\.workspace !== workspace\) \{\n\s+throw Object\.assign\(new Error\(`A workspace uses its own browser context/);
-  assert.match(server, /const ask = before\.catch\(\(\) => \{\}\)\.then\(\(\) => browserContextEnsure\(key, agent \? workspace : ''\)\);/);
+  assert.match(server, /const ask = before\.catch\(\(\) => \{\}\)\.then\(\(\) => browserContextEnsure\(key, agent \? workspace : '', person\)\);/);
   assert.match(server, /if \(githubSessionValue\(cookies\) === want\) \{\n\s+return false;/, 'the session is copied only when it is not already the same one');
   assert.match(server, /setInterval\(\(\) => browserContextsSweep\(\)\.catch/);
   assert.match(server, /async function browserContextsSweep\(\) \{\n\s+if \(!auto\.holder\) \{/);
   assert.ok(uiAggDevApiAllowed('DELETE', '/browser/contexts/lte-pr-1'));
   assert.ok(uiAggDevApiAllowed('DELETE', '/browser/tabs/0A1B2C3D4E5F60718293A4B5C6D7E8F9'));
-  assert.ok(!uiAggDevApiAllowed('POST', '/browser/contexts/lte-pr-1'), 'making a context is a workspace\'s, not the page\'s');
+  // Making one is forwarded since multi-user P1's verification (at enforce the aggregator is the only road); dev-api's
+  // class `p:ws1` still decides whose workspace it is, and a workspace asks for its own alone (above).
+  assert.ok(uiAggDevApiAllowed('POST', '/browser/contexts/lte-pr-1'));
 });
 
-test('the Tools page lists each workspace\'s context and tabs, and closes one or a tab; the default context keeps its last tab', () => {
+test('the Tools page lists no contexts or tabs (the person, 2026-12-05), and still reads them to know whether the browser answers', () => {
   const tools = read('pages/Tools.vue');
 
   assert.match(tools, /this\.stopBrowserContexts = watchApi\(BROWSER_CONTEXTS_PATH, \(value\) => \{/);
-  assert.match(tools, /data-testid="tools-browser-contexts"/);
-  assert.match(tools, /await browserContextClose\(row\.contextKey\);/, 'by its key: an agent\'s is workspace\/agent');
-  assert.match(tools, /await browserTabClose\(tab\.id\);/);
-  assert.match(tools, /v-if="!row\.keepOne \|\| row\.tabs\.length > 1"/);
+  assert.doesNotMatch(tools, /tools-browser-contexts|contextRows|browserContextClose|browserTabClose|No workspace is using the browser/);
+  assert.match(tools, /browserDown\(\) \{\n\s+return this\.contextsReading === 'down';/, 'its answer is the card\'s "not answering"');
   assert.doesNotMatch(read('tools.ts'), /in each other\\'s tabs/);
 });
 
@@ -165,8 +165,8 @@ test('an agent\'s ask is checked with GitHub itself, since a workspace\'s page l
   const server = read('dev-api/server.mjs');
   const request = server.slice(server.indexOf('async function githubSigninRequest('), server.indexOf('\n}\n', server.indexOf('async function githubSigninRequest(')));
 
-  assert.match(request, /const user = await githubSessionVerify\(\)\.catch\(\(\) => null\);/);
-  assert.match(request, /if \(user \|\| \(user === null && \(await githubBrowserSession\(\)\)\.signedIn\)\) \{\n\s+await browserContextsGithubSync\(\)\.catch/, 'signed in after all: the contexts get the session that stands');
+  assert.match(request, /const user = await githubSessionVerify\(person\)\.catch\(\(\) => null\);/);
+  assert.match(request, /if \(user \|\| \(user === null && \(await githubBrowserSession\(person\)\)\.signedIn\)\) \{\n\s+await browserContextsGithubSync\(person\)\.catch/, 'signed in after all: the contexts get the session that stands');
   assert.match(server, /const loggedIn = mine\.find\(\(c\) => c\.name === 'logged_in'\);\n\s+const signedIn = loggedIn \? loggedIn\.value === 'yes' : named\.has\('user_session'\);/, 'GitHub\'s logged_in first');
 });
 

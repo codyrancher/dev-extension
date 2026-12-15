@@ -87,7 +87,7 @@ test('the server does not look for itself, which would find the loader\'s copy a
 });
 
 test('the page writes the loader and the payload together, under the names the loader reads', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   const files = read('workspace-api.ts');
 
   assert.match(api, /const data = \{ \.\.\.WORKSPACE_API_FILES, 'seed\.json\.gz\.b64': await gzipBase64\(JSON\.stringify\(AGENT_SEED\)\), version: OUR_VERSION \};/);
@@ -97,7 +97,7 @@ test('the page writes the loader and the payload together, under the names the l
 });
 
 test('a page whose write of the source fails does not roll dev-api onto the old one', () => {
-  const api = read('api.ts');
+  const api = read('api-bootstrap.ts');
   // Since step B1 the write is one helper for every service the page installs (dev-api's and
   // external-services-api's), which answers whether the PUT landed; each caller rolls only on that.
   const helper = api.slice(api.indexOf('async function ensureSourceConfigMap('), api.indexOf('\n}\n', api.indexOf('async function ensureSourceConfigMap(')));
@@ -108,5 +108,7 @@ test('a page whose write of the source fails does not roll dev-api onto the old 
   assert.match(helper.slice(at, at + 1400), /\.then\(\(\) => true\)\.catch\([\s\S]*?return false;\s+\}\);\s+(?:\/\/[^\n]*\n\s+)?return written(?: && changed)?;/);
   assert.equal((helper.match(/return true/g) || []).length, 0, 'nothing but the PUT answers true');
   assert.match(api, /if \(await ensureSourceConfigMap\(base, namespace, API_NAME, labels, data\)\) \{\s+await rollWorkspaceApi\(namespace, base\);/);
-  assert.match(api, /if \(await ensureSourceConfigMap\(base, namespace, EXT_API_NAME, [^)]*\)\) \{\s+await rollDeployment\(namespace, EXT_API_NAME, base\);/);
+  // external-services-api's since multi-user P1's verification: rolled when the write landed, unless its template's rewrite
+  // already rolled it (tests/multiuser-p1-ext-api-template.test.mjs).
+  assert.match(api, /const sourced = await ensureSourceConfigMap\(base, namespace, EXT_API_NAME, [^)]*\);\s+if \(!await ensureTemplate\(namespace, EXT_API_NAME, objects\.deployment, base\) && sourced\) \{\s+await rollDeployment\(namespace, EXT_API_NAME, base\);/);
 });

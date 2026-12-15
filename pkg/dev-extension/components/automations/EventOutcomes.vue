@@ -13,7 +13,7 @@
 import {
   Row, UiCode, UiTable, UiText
 } from '../../ui';
-import { OUTCOME_WORDS, stamp } from '../../automations';
+import { OUTCOME_WORDS, outcomeTone, stamp } from '../../automations';
 
 const HEADERS = [
   {
@@ -48,20 +48,7 @@ export default {
 
   methods: {
     stamp,
-
-    outcomeTone(outcome) {
-      if (outcome === 'run') {
-        return 'done';
-      }
-      if (outcome === 'blocked' || outcome === 'throttled') {
-        return 'attention';
-      }
-      if (outcome === 'error') {
-        return 'error';
-      }
-
-      return 'muted';
-    },
+    outcomeTone,
   },
 };
 </script>

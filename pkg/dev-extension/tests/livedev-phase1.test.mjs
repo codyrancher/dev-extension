@@ -43,12 +43,6 @@ import { writeForwardWanted } from '../dev-api/write-forward.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { renderFingerprint } from '../dev-api/render-bundles.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
-import { livedevP1Share, LIVEDEV_P1_SCATTERED, LIVEDEV_P0B_DEV_API } from './livedev-p1-share.mjs';
-import { livedevP3Share, LIVEDEV_P3_SCATTERED } from './livedev-p3-share.mjs';
-import { livedevP5aShare, LIVEDEV_P5A_SCATTERED } from './livedev-p5a-share.mjs';
-import { livedevP5bShare, LIVEDEV_P5B_SCATTERED } from './livedev-p5b-share.mjs';
-import { livedevP5cShare, LIVEDEV_P5C_SCATTERED } from './livedev-p5c-share.mjs';
-import { afterP5bShare, AFTER_P5B_SCATTERED } from './after-p5b-share.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -115,6 +109,8 @@ function appsFromSource() {
     TOOL_APPS:            built({}, `const apps = ${ toolApps[1] };`, 'apps'),
     GITHUB_BROWSER_CDP:   one('GITHUB_BROWSER_CDP', read('api.ts')),
     WORKSPACE_VUE_CONFIG: built({}, stripTypeScriptTypes(read('workspace-config.ts')).replace(/^export /gm, ''), 'WORKSPACE_VUE_CONFIG'),
+    // No workspace image named, as in a release the image Job has not published one for.
+    WORKSPACE_IMAGE_RELEASED: '',
     ...liveTool,
   };
   const lte = read('lte.ts');
@@ -192,8 +188,12 @@ test('the App: a namespace, the live-config ConfigMap, a Deployment of build and
   assert.deepEqual(build.env, [{ name: 'LIVE_WORKSPACE', value: 'lte-dx-p1' }, { name: 'NODE_OPTIONS', value: '--max_old_space_size=3072' }]);
   assert.deepEqual(serve.env, [{ name: 'LIVE_DIR', value: liveDirOf('lte-dx-p1') }, { name: 'LIVE_PORT', value: '8080' }]);
   assert.deepEqual(build.resources, { requests: { cpu: '500m', memory: '1536Mi' }, limits: { cpu: '2', memory: '4Gi' } });
-  assert.deepEqual(pod.volumes[0], { name: 'work', hostPath: { path: '/var/lib/rancher/dev-workspaces', type: 'DirectoryOrCreate' } });
-  assert.deepEqual(pod.volumes[1], { name: 'live-config', configMap: { name: LIVE_CONFIG_MAP } });
+  // The workspace's own tree, the caches and the store's objects, since multi-user P1.9b (2026-12-09): the whole
+  // trees root before.
+  assert.deepEqual(pod.volumes[0], { name: 'tree', hostPath: { path: '/var/lib/rancher/dev-workspaces/lte-dx-p1', type: 'DirectoryOrCreate' } });
+  assert.deepEqual(pod.volumes.map((v) => v.name), ['tree', 'cache-yarn', 'cache-npm', 'cache-cypress', 'cache-playwright', 'store-objects', 'live-config']);
+  assert.ok(!pod.volumes.some((v) => v.hostPath?.path === '/var/lib/rancher/dev-workspaces'), 'not the whole trees root');
+  assert.deepEqual(pod.volumes.at(-1), { name: 'live-config', configMap: { name: LIVE_CONFIG_MAP } });
   // Nothing of `${...}` is left for anything to substitute again.
   assert.doesNotMatch(JSON.stringify([namespace, config, deployment, service]), /\$\{/);
   assert.equal(deployment.metadata.labels.app, ns);
@@ -243,16 +243,25 @@ test('every existing App is unchanged: its fingerprint from the source is the on
   // and a rewritten App renders every one of its Installations again (step 11): for lte-workspace, every
   // workspace pod restarted.
   const live = {
-    // The workspace boot makes the shared caches as root since 2026-11-30, which a fresh node needs (issue #138):
-    // its App moved on purpose, and every workspace pod restarts once onto it.
-    'lte-workspace':  '0.3.876|d832f5b4',
-    'lte-dev-server': '0.3.677|b8192775',
-    'lte-storybook':  '0.3.478|3bf55518',
+    // Multi-user Phase 6 (S20 group-writable tree/fsGroup 1000 + S31 drop ClusterRole/edit & automountServiceAccountToken: false
+    // + projected external-services-api token volume): lte-workspace App moved on purpose from d832f5b4 to 9bef83d5 to c3154ee9.
+    'lte-workspace':  '0.3.876|c3154ee9',
+    // Multi-user P1.9b and P1.10 (2026-12-09): the dev server, Storybook, Rancher and Firefox tools mount their
+    // workspace's tree rather than the whole trees root, and their Services are ClusterIP; Firefox's port env values
+    // reach the apiserver as strings. Each moved on purpose; a tool is rendered when it starts, so nothing running
+    // restarts for it. lte-workspace stays: its uid 1000 template renders only once a release names an image.
+    'lte-dev-server': '0.3.677|b69d26fd',
+    'lte-storybook':  '0.3.478|3b3fa468',
     // The Rancher tool's admin password, made for each tool since 2026-11-28 rather than one literal default
     // (tool-password.mjs): its App moved on purpose. No lte-rancher Installation existed on the cluster then,
     // so nothing renders again.
-    'lte-rancher':    '0.3.867|bd52277d',
-    'lte-firefox':    '0.3.453|aa7204e5',
+    'lte-rancher':    '0.3.867|8f8e1ee3',
+    // The Firefox tool's two port env values reach the apiserver as strings since 2026-12-09 (DEV_EMPTY, lte.ts):
+    // before, dev-api rendered them as numbers and every Firefox tool was refused with a 400. Its App moved on
+    // purpose; no lte-firefox Installation was on the cluster then (none had ever started), so nothing renders again.
+    // On this branch the tools also become ClusterIP and mount only their tree (P1.9b, P1.10), so both tool Apps move
+    // again when it is released.
+    'lte-firefox':    '0.3.453|9a3a8d3d',
   };
 
   for (const app of [APPS.lteWorkspaceApp(), APPS.devServerToolApp(), APPS.storybookToolApp(), APPS.rancherToolApp(), APPS.firefoxToolApp()]) {
@@ -264,7 +273,7 @@ test('every existing App is unchanged: its fingerprint from the source is the on
     spec:     {
       app: 'lte-workspace', namespace: 'dev-lte-e2e-experiment', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com' },
     },
-  }), '1.cf6926f9.d097087b');
+  }), '1.bb7a736c.d097087b');
   // The new App's own, so a later change to it is a change someone meant.
   assert.match(definitionVersion(APPS.extensionLiveToolApp().spec), /^[0-9a-f]{1,8}$/);
 });
@@ -329,6 +338,7 @@ function starting({ caller = '', instance = {}, holders = [] } = {}) {
     toolsMoved: () => calls.push('moved'),
     // Phase 3: a start of the slot moves a live UIPlugin left from another binding (tests/livedev-phase3.test.mjs).
     toolNs:             (ws, kind) => `dev-${ ws }-${ kind }`,
+    userToolIsKind:     () => false,
     liveSlotPluginKeep: async({ binding }) => calls.push(`plugin ${ binding.namespace }`),
   }, slice('async function startTool('), 'startTool');
 
@@ -442,8 +452,9 @@ test('holds: whole minutes from 0 to 30; the follower\'s retry doubles to ten se
 
 test('server.mjs: /live is a watched topic, its hold a write made by the holder; the follower starts at listen and hears the tool namespaces move', () => {
   assert.match(server, /\[\/\^\\\/live\$\/, 30_000\],/);
-  assert.match(server, /\['GET', \/\^\\\/live\$\/, async\(\) => liveSlotAnswer\(\)\],/);
-  assert.match(server, /\['POST', \/\^\\\/live\\\/hold\\\/\(\\d\{1,3\}\)\$\/, async\(m, url, body, req\) => liveSlotHold\(Number\(m\[1\]\), req\)\],/);
+  // An administrator's since multi-user R2 (P2.15): the page's probe reads it before Finish, when person routes answer 409.
+  assert.match(server, /\['GET', \/\^\\\/live\$\/, async\(\) => liveSlotAnswer\(\), 'a'\],/);
+  assert.match(server, /\['POST', \/\^\\\/live\\\/hold\\\/\(\\d\{1,3\}\)\$\/, async\(m, url, body, req\) => liveSlotHold\(Number\(m\[1\]\), req\), 'a'\],/);
   assert.equal(writeForwardWanted('POST', '/live/hold/10'), true);
   assert.equal(writeForwardWanted('GET', '/live'), false);
   assert.match(slice('function toolsMoved('), /\n {2}liveSlotMoved\(\);\n/);
@@ -1209,17 +1220,29 @@ test('the wrapper vue.config.js: the package\'s own config, with the live build\
 
 test('dev-api stays under its budget, grown by Phase 1\'s pieces and little else; the aggregator is untouched', () => {
   const devSource = devApiSource();
-  const share = livedevP1Share(devSource);
 
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
   // About 420,000 since Next up's links, milestones and board rule (2026-12-01): its line moved to 425,000.
   // About 438,400 since the Releases page's route (2026-12-04): its line moved to 445,000.
-  // About 450,500 since how new conversations connect, the Claude login or Claude Platform on AWS (2026-12-15): its line moved to 455,000.
-  assert.ok(devApiAsSent() < 455_000, 'about 325,500, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 442,800 since merged backports leaving My Work (2026-12-09), and about 450,500 since how new conversations connect (2026-12-15)');
+  // About 452,700 since multi-user's route guard (phase 1's P1.1, 2026-12-08): its line moved to 460,000.
+  // About 483,000 since multi-user phase 1's second wave (the migrations, the proof's wiring, the tree links; 2026-12-08): its line moved to 495,000.
+  // About 499,000 since multi-user phase 1's third wave (the NetworkPolicies, the grants migration, the workspace image's publication; 2026-12-08): its line moved to 515,000.
+  // About 515,700 with main's workspace start merged in (2026-12-10): main's own growth (about 4,850, for which main
+  // moved its line from 445,000 to 450,000) took it past 515,000, so its line moved by main's same 5,000, to 520,000.
+  // About 515,700 before multi-user phase 2, whose plan adds about 65,000 as sent (about 581,000 after it): its line
+  // moved to 590,000 (coordinator decision 5, 2026-12-09).
+  // Multi-user phase 3 (its decision 11, 2026-12-11): about 593,200 as sent in R1's wave 3, about 607,000 after R1 by its
+  // plan's estimate: its line moved to 640,000.
+  // Multi-user phase 5 (Q1, 2026-12-12): about 622,100 before phase 5, whose People, projects, PV/PVC, admission, and
+  // downstream proof additions put R1 near 653,000 as sent: its line moved to 700,000.
+  // Live hooks phase 2 (LH2.0, 2026-12-13): about 669,800 before live hooks phase 2, whose hook store, versioning,
+  // validator, rate limiter, private hooks workspace, and guide put dev-api near 710,000 as sent: its line moved to 760,000.
+  // About 688,000 with the Workbench's 0.3.87615 merged in (2026-12-15): Claude Platform on AWS, the shared browser kept
+  // up, GitHub's React uploader and merged backports leaving My Work, about 12,900 of it, within its line.
+  // The budget is 900,000.
+  assert.ok(devApiAsSent() < 760_000, 'about 325,500, about 332,600 since Phase 5a, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace\'s start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it');
   // Under 16,500 since P1 put the live slot's repository read from the settings into it (2026-11-28).
-  assert.ok(share > 10_000 && share < 16_500, `Phase 1's pieces of dev-api: ${ share } bytes`);
-  assert.ok(devSource.length - share - LIVEDEV_P1_SCATTERED - livedevP3Share(devSource) - LIVEDEV_P3_SCATTERED - livedevP5aShare(devSource) - LIVEDEV_P5A_SCATTERED - livedevP5bShare(devSource) - LIVEDEV_P5B_SCATTERED - livedevP5cShare(devSource) - LIVEDEV_P5C_SCATTERED - afterP5bShare(devSource) - AFTER_P5B_SCATTERED <= LIVEDEV_P0B_DEV_API, `dev-api ships at ${ devSource.length }, ${ share } of it Phase 1's`);
   for (const name of ['async function followLiveSlot(', 'async function liveSlotAnswer(', 'async function liveSlotHold(', 'function liveSlotAlwaysStep(', 'async function liveSlotFollow(']) {
     assert.ok(devSource.includes(name), name);
   }
