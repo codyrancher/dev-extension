@@ -175,7 +175,8 @@ export function userToolNamespace({
   scope = '',
 }) {
   const effectiveScope = (scope || spec?.scope) === 'personal' ? 'personal' : 'workspace';
-  const fullProjectId = String(projectId || '').trim();
+  const rawProjectId = String(projectId || '').trim();
+  const fullProjectId = rawProjectId ? (rawProjectId.includes(':') ? rawProjectId : `local:${ rawProjectId }`) : '';
   const shortProjectId = userToolShortProjectId(fullProjectId);
 
   if (effectiveScope === 'personal') {
