@@ -1,1 +1,1 @@
-0.3.981	19c4e946b44b0aed	Fixed Claude Code sign-in popping up for Antigravity users before preferences finish loading.
+0.3.982	19c4e946b44b0aed	Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs.

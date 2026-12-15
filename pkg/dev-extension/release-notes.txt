@@ -1,4 +1,4 @@
-0.3.982 2026-12-15 Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected external-services-api tokens into release Jobs.
+0.3.982 2026-12-15 Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs.
 0.3.981 2026-12-15 Fixed Claude Code sign-in popping up for Antigravity users before preferences finish loading.
 0.3.980 2026-12-15 Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates.
 0.3.979 2026-12-15 Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates.

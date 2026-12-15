@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.982",
+    "date": "2026-12-15",
+    "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs."
+  },
+  {
     "version": "0.3.981",
     "date": "2026-12-15",
     "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences finish loading."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.951",
     "date": "2026-12-14",
     "summary": "Mobile conversations now open below the title bar so the Conversations button stays in place to toggle open and closed, with a back button in chat to return to the list."
-  },
-  {
-    "version": "0.3.950",
-    "date": "2026-12-14",
-    "summary": "Restored the Conversations button next to Notifications on mobile with one-tap resume of your last chat, one-tap close, and an in-chat switcher."
   }
 ];
 
