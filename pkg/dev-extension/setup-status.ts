@@ -392,7 +392,20 @@ export async function requireSetup(needs: SetupNeed[], why: string, ctx: { repo?
       // The coding agent: Claude Code's sign-in, asked before the agent starts when dev-api reads it signed out (the
       // fresh-install test, B4: a fix started signed out stopped at once on "Not logged in"). Its choice is never asked.
       if (need === 'agent') {
-        if (!await requireAgentSignin(sources.health, sources.prefs?.cli || 'claude')) {
+        if (sources.prefs === null) {
+          sources.prefs = await readPrefs().catch(() => null);
+        }
+        let cli = sources.prefs?.cli || '';
+
+        if (!cli) {
+          const defaults = await devFetch(`${ DEV_API }/me/agent-defaults`, { timeoutMs: 5_000 }).catch(() => null);
+
+          cli = String(defaults?.cli || '');
+        }
+        if (!cli && sources.health?.cli?.agy?.state === 'signed-in') {
+          cli = 'agy';
+        }
+        if (!await requireAgentSignin(sources.health, cli || 'claude')) {
           return false;
         }
         continue;

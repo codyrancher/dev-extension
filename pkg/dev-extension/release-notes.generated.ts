@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.981",
+    "date": "2026-12-15",
+    "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences finish loading."
+  },
+  {
     "version": "0.3.980",
     "date": "2026-12-15",
     "summary": "Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.950",
     "date": "2026-12-14",
     "summary": "Restored the Conversations button next to Notifications on mobile with one-tap resume of your last chat, one-tap close, and an in-chat switcher."
-  },
-  {
-    "version": "0.3.949",
-    "date": "2026-12-14",
-    "summary": "Unified mobile modal headers and spacing with the navigation bar and redesigned Automation cards on mobile."
   }
 ];
 

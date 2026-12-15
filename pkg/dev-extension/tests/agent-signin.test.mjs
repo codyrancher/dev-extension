@@ -220,7 +220,7 @@ test('the sheet: what it is and what it is for, the CLI\'s page, a masked box, o
 test('every "Sign in" for Claude Code opens the sheet, and every action that starts an agent asks first', () => {
   const gate = read('setup-status.ts');
 
-  assert.match(gate, /if \(need === 'agent'\) \{\n\s+if \(!await requireAgentSignin\(sources\.health, sources\.prefs\?\.cli \|\| 'claude'\)\) \{\n\s+return false;/);
+  assert.match(gate, /if \(need === 'agent'\) \{[\s\S]{0,700}if \(!await requireAgentSignin\(sources\.health, cli \|\| 'claude'\)\) \{\n\s+return false;/);
   assert.match(gate, /agent: +\(\) => askAgentSignin\(\),/, 'the setup step\'s own start');
   assert.match(gate, /health: +signinHealth\(sources\.health, \{ signedInAt: agentSignedInAt\(\) \}\),/);
 
