@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.98502",
+    "date": "2026-12-15",
+    "summary": "Workbench can now finish its multi-user update on a Rancher that ran a version from before it: an administrator presses Finish the update, and the existing work stays its owner's."
+  },
+  {
     "version": "0.3.98501",
     "date": "2026-12-15",
     "summary": "Dev 0.3.885 to 0.3.985 merged in: Workbench is multi-user, with People in Settings, shared workspaces, Hooks under Tools and a new phone layout. Finish the update in Settings → About."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.973",
     "date": "2026-12-15",
     "summary": "Fixed caller context resolution when pushing or pulling hooks to a private GitHub repository."
-  },
-  {
-    "version": "0.3.972",
-    "date": "2026-12-15",
-    "summary": "Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks."
   }
 ];
 
