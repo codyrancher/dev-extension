@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.965",
+    "date": "2026-12-15",
+    "summary": "Added standing personal tool hooks, custom hook events and session sign-in prompts, custom My Work widget hooks, and fixed agent workspace creation and mobile nav polish."
+  },
+  {
     "version": "0.3.964",
     "date": "2026-12-15",
     "summary": "Added standing personal tool hooks, custom hook events and session sign-in prompts, custom My Work widget hooks, and fixed agent workspace creation and mobile nav polish."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.931",
     "date": "2026-12-13",
     "summary": "Removed retired multi-user migration scaffolding, unused pages and components, dead Settings and sidebar code, and legacy scripts to trim bundle size."
-  },
-  {
-    "version": "0.3.930",
-    "date": "2026-12-13",
-    "summary": "Agent CLI settings are now strictly per-person for both administrators and standard users, removing the duplicate global defaults section in Settings."
   }
 ];
 

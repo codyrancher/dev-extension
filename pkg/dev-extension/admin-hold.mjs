@@ -20,7 +20,7 @@
  * `{x}` is one segment. tests/mu-p3-user-routes.mjs marks these `own` (held equal by the test).
  */
 export const PERSON_ROUTES = [
-  'DELETE /browser/contexts/{x}', 'DELETE /browser/tabs/{x}', 'DELETE /conversations/{x}', 'DELETE /me/hooks/{x}',
+  'DELETE /browser/contexts/{x}', 'DELETE /browser/tabs/{x}', 'DELETE /conversations/{x}', 'DELETE /me/hooks/{x}', 'DELETE /me/session-asks/{x}',
   'DELETE /my-work/dependabot/reviews/{x}', 'DELETE /my-work/pr/{x}/{x}/{x}/comments/{x}',
   'DELETE /my-work/pr/{x}/{x}/{x}/reply-drafts/{x}', 'DELETE /prefs/{x}/layout', 'DELETE /strata/images/{x}',
   'DELETE /strata/labels/{x}', 'DELETE /strata/line-labels/{x}', 'DELETE /strata/notes/{x}',
@@ -36,7 +36,7 @@ export const PERSON_ROUTES = [
   'GET /events/stream', 'GET /github/collaborators', 'GET /github/issues', 'GET /github/items',
   'GET /github/project-view', 'GET /github/read', 'GET /github/releases', 'GET /github/session',
   'GET /github/signin', 'GET /github/users', 'GET /github/viewer', 'GET /hooks/guide', 'GET /hooks/stock/{x}', 'GET /jira/rest/{x}', 'GET /me',
-  'GET /me/agent', 'GET /me/agent-defaults', 'GET /me/browser', 'GET /me/hooks', 'GET /me/hooks/context', 'GET /me/hooks/status', 'GET /me/hooks/{x}', 'GET /me/hooks/{x}/versions', 'GET /me/ranchers/ec2', 'GET /me/usage', 'GET /members', 'GET /members/search', 'GET /my-work/dependabot',
+  'GET /me/agent', 'GET /me/agent-defaults', 'GET /me/browser', 'GET /me/hooks', 'GET /me/hooks/context', 'GET /me/hooks/status', 'GET /me/hooks/{x}', 'GET /me/hooks/{x}/versions', 'GET /me/ranchers/ec2', 'GET /me/session-asks', 'GET /me/usage', 'GET /members', 'GET /members/search', 'GET /my-work/dependabot',
   'GET /my-work/dependabot/reviews', 'GET /my-work/gh-asset', 'GET /my-work/jira/changes',
   'GET /my-work/jira/queue', 'GET /my-work/jira/{x}/detail', 'GET /my-work/jira/{x}/options',
   'GET /my-work/jira/{x}/recommendation', 'GET /my-work/jira/{x}/run/{x}', 'GET /my-work/pr/{x}/artifact',
@@ -58,7 +58,7 @@ export const PERSON_ROUTES = [
   'POST /conversations/{x}/rest', 'POST /conversations/{x}/start', 'POST /conversations/{x}/thinking',
   'POST /conversations/{x}/type', 'POST /github/refresh', 'POST /github/signin/cancel',
   'POST /github/signin/dismiss', 'POST /github/signin/login', 'POST /github/signin/otp',
-  'POST /github/signin/signout', 'POST /github/write', 'POST /me/agent/{x}', 'POST /me/browser/start', 'POST /me/hooks/workspace', 'POST /me/hooks/{x}/disable', 'POST /me/hooks/{x}/enable', 'POST /me/hooks/{x}/restore', 'POST /me/hooks/{x}/revert', 'POST /me/hooks/{x}/state', 'POST /me/hooks/{x}/status', 'POST /me/hooks/{x}/storage', 'POST /members/notify',
+  'POST /github/signin/signout', 'POST /github/write', 'POST /me/agent/{x}', 'POST /me/browser/start', 'POST /me/hook-events', 'POST /me/hooks/workspace', 'POST /me/hooks/{x}/disable', 'POST /me/hooks/{x}/enable', 'POST /me/hooks/{x}/restore', 'POST /me/hooks/{x}/revert', 'POST /me/hooks/{x}/state', 'POST /me/hooks/{x}/status', 'POST /me/hooks/{x}/storage', 'POST /me/session-asks', 'POST /members/notify',
   'POST /my-work/jira/{x}/apply', 'POST /my-work/jira/{x}/attach',
   'POST /my-work/jira/{x}/recommendation/dismiss', 'POST /my-work/pr/{x}/{x}/{x}/ci/rerun',
   'POST /my-work/pr/{x}/{x}/{x}/comments', 'POST /my-work/pr/{x}/{x}/{x}/reply-drafts/send',
