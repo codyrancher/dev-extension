@@ -351,7 +351,7 @@ test('requireSetup: never throws, never navigates, lets the action run where nob
 
   assert.match(fn, /if \(!setupPromptHosted\(\)\) \{\n\s+return true;/);
   assert.match(fn, /openSetupPrompt\('github', why\)/);
-  assert.match(fn, /if \(need === 'agent'\) \{\n\s+if \(!await requireAgentSignin\(sources\.health, sources\.prefs\?\.cli \|\| 'claude'\)\) \{\n\s+return false;\n\s+\}\n\s+continue;/, 'the agent\'s choice is never asked; Claude Code\'s sign-in is, when it is read signed out (fresh install B4)');
+  assert.match(fn, /if \(need === 'agent'\) \{[\s\S]{0,700}if \(!await requireAgentSignin\(sources\.health, cli \|\| 'claude'\)\) \{\n\s+return false;\n\s+\}\n\s+continue;/, 'the agent\'s choice is never asked; Claude Code\'s sign-in is, when it is read signed out (fresh install B4)');
   assert.match(fn, /if \(!step \|\| step\.state === 'done'\) \{\n\s+continue;/);
   assert.match(fn, /promptForSecret\(need, why\)/);
   assert.match(fn, /\} catch \{[\s\S]*return true;/);
