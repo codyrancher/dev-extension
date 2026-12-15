@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.980",
+    "date": "2026-12-15",
+    "summary": "Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates."
+  },
+  {
     "version": "0.3.979",
     "date": "2026-12-15",
     "summary": "Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.949",
     "date": "2026-12-14",
     "summary": "Unified mobile modal headers and spacing with the navigation bar and redesigned Automation cards on mobile."
-  },
-  {
-    "version": "0.3.948",
-    "date": "2026-12-13",
-    "summary": "Aligned mobile close buttons, dropdown and section padding, and navigation icons, moved the Live ready indicator inline, and added a lightning-bolt icon for Automations."
   }
 ];
 

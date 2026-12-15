@@ -13900,7 +13900,7 @@ const repairTerminals = singleFlight(async(namespaces) => {
   if (!terminals) {
     return;
   }
-  const expected = (await k8s(`/api/v1/namespaces/${ AGENT_NAMESPACE }/configmaps/${ AGENT_SEED_MAP }`).catch(() => null))?.data || null;
+  const expected = kubeList('agentSeed')?.items?.[0]?.data || null;
   const names = terminalsToRepair(namespaces, terminals.items, {
     label: LABEL_WORKSPACE, removing: wsDeletingNames(), tried: terminalRepairs, gapMs: TERMINAL_REPAIR_GAP_MS, files: WS_TERMINAL_FILES, expected,
   });
