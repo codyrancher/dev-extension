@@ -3,6 +3,8 @@
 // 1's runner (migrate-p1.mjs) keeping its reports in memory. Not a test file itself.
 import crypto from 'node:crypto';
 
+import { migrateP1For } from '../dev-api/migrate-p1.mjs';
+import { MIGRATE_P2_REGISTRY } from '../dev-api/migrate-p2.mjs';
 import { personRecordBody } from '../dev-api/person-record.mjs';
 import { personNamespaceObjects } from '../dev-api/person-namespace.mjs';
 import { personIdCanonical } from '../person-id.mjs';
@@ -206,5 +208,46 @@ export function reviews(admins) {
 
       return { allowed: admins.includes(spec.user) && spec.resourceAttributes?.verb === '*' && spec.resourceAttributes?.resource === '*' };
     },
+  };
+}
+
+/** Phase 1's runner with `migrations`, its reports kept in memory. `finish(name, more)` plans, applies and waits. */
+export function runner(migrations) {
+  const kept = {};
+  const runs = migrateP1For({
+    migrations,
+    extra: MIGRATE_P2_REGISTRY,
+    read:  async() => ({ ...kept }),
+    write: async(name, value) => {
+      kept[name] = JSON.stringify(value);
+    },
+    hash: sha,
+  });
+
+  async function finish(name, more = {}) {
+    const planned = await runs.plan(name);
+
+    if (planned.status !== 200) {
+      throw new Error(JSON.stringify(planned.body));
+    }
+    const applied = await runs.apply(name, { hash: planned.body.hash, ...more });
+
+    await runs.idle();
+
+    return { planned: planned.body, applied, entry: (await runs.get(name)).body };
+  }
+
+  async function undo(name) {
+    const entry = (await runs.get(name)).body;
+    const ids = Object.entries(entry.report?.results || {}).filter(([, r]) => r.state === 'applied').map(([id]) => id);
+    const answered = await runs.restore(name, { ids });
+
+    await runs.idle();
+
+    return { answered, entry: (await runs.get(name)).body };
+  }
+
+  return {
+    runs, kept, finish, undo,
   };
 }

@@ -12,6 +12,11 @@ import { UI_AGG_GROUP, UI_AGG_VERSION, UI_AGG_APISERVICE } from '../ui-aggregato
 import { uiAggReadTarget, uiAggRead } from '../ui-aggregator-api/workspace-reads.mjs';
 import { meRecordKeeps } from '../me-record.mjs';
 import { admissionConfigS28Policy, admissionConfigS29Policy } from '../dev-api/admission-config.mjs';
+import {
+  FINISH_UPDATE_PROJECT_LABEL, FINISH_UPDATE_PROJECT_STATES, FINISH_UPDATE_PREVIEW_VARIANTS,
+  finishUpdateFormFrom, finishUpdateUndoSteps, finishUpdateOwnSteps, finishUpdateSheet,
+  finishUpdateVersion, finishUpdatePreview, finishUpdateCountsDiffer,
+} from '../finish-update.mjs';
 import { goBackAccessLine } from '../go-back-agents.mjs';
 import { gateView } from '../gate-view.mjs';
 import { installCreates } from '../install-objects.mjs';
@@ -73,6 +78,76 @@ test('aggregator allows Phase 5 /access and /people write routes and passes x-de
   assert.ok(asSent < 96_000, `ui-aggregator-api asSent=${ asSent } must stay under 96000`);
 });
 
+test('P5.11 project-adopt Finish form, copy, counts and Go-back non-admin access line match design spec', () => {
+  const migs = [
+    { name: 'person-adopt', phase: 2, applied: true },
+    { name: 'browser-adopt', phase: 4, applied: true },
+    { name: 'project-adopt', phase: 5, applied: false },
+  ];
+
+  assert.equal(finishUpdateFormFrom(migs), 'project');
+  assert.deepEqual(finishUpdateOwnSteps(migs, 'project'), ['project-adopt']);
+  assert.deepEqual(finishUpdateUndoSteps(migs), ['project-adopt']);
+  assert.equal(FINISH_UPDATE_PROJECT_LABEL, 'Move existing workspaces into their person\'s Rancher project');
+  assert.ok(FINISH_UPDATE_PROJECT_STATES.includes('planned'));
+  assert.ok(Object.prototype.hasOwnProperty.call(FINISH_UPDATE_PREVIEW_VARIANTS, 'project-planned-for'));
+
+  // About line for viewer=A, viewer=D, unread
+  const verA = finishUpdateVersion('project', '0.3.921', { person: { userId: 'u-alex', name: 'Alex Chen' }, mine: true });
+  const verD = finishUpdateVersion('project', '0.3.921', { person: { userId: 'u-alex', name: 'Alex Chen' }, mine: false });
+  const verU = finishUpdateVersion('project', '0.3.921', { person: null, mine: false });
+
+  assert.equal(verA.text, 'One more step moves your workspaces into your own Rancher project.');
+  assert.equal(verD.text, 'One more step moves Alex Chen\'s workspaces into their own Rancher project.');
+  assert.equal(verU.text, 'One more step moves Workbench\'s first workspaces into their owner\'s own Rancher project.');
+  assert.equal(verA.fix, 'Until then Workbench works as it does now.');
+  assert.equal(verA.bell, 'Workbench 0.3.921 needs one more step to finish its update.');
+
+  // Sheet planned copy for A, D, unread, plus changed and done
+  const sheetA = finishUpdateSheet(finishUpdatePreview('project-planned'));
+  const sheetD = finishUpdateSheet(finishUpdatePreview('project-planned-for'));
+  const sheetU = finishUpdateSheet({ ...finishUpdatePreview('project-planned'), choice: { adopt: null, candidates: [], picked: '', hint: '', others: 0 }, me: '' });
+
+  assert.equal(sheetA.title, 'Finish the update');
+  assert.equal(sheetA.blocks[0].text, 'This step moves your workspaces into your own Rancher project.');
+  assert.equal(sheetD.blocks[0].text, 'This step moves Alex Chen\'s workspaces into their own Rancher project.');
+  assert.equal(sheetU.blocks[0].text, 'This step moves Workbench\'s first workspaces into their owner\'s own Rancher project.');
+  assert.equal(sheetA.blocks[1].text, 'From now on each person\'s workspaces live in their own Rancher project. Running workspaces restart once; open conversations keep running, and your files stay where they are.');
+
+  const sheetChanged = finishUpdateSheet(finishUpdatePreview('project-changed'));
+
+  assert.equal(sheetChanged.blocks[2].text, 'Something changed while this was open. Workbench checked again.');
+
+  const sheetDone = finishUpdateSheet(finishUpdatePreview('project-done'));
+
+  assert.equal(sheetDone.blocks[0].text, 'The update is finished.');
+  assert.equal(sheetDone.blocks[0].fix, 'Everything is where it was.');
+
+  // Count words for projectedWorkspaces
+  assert.deepEqual(
+    finishUpdateCountsDiffer({ counts: { projectedWorkspaces: 3 } }, { counts: { projectedWorkspaces: 2 } }),
+    { kind: 'projectedWorkspaces', before: 3, after: 2 },
+  );
+
+  // Go-back non-admin access line
+  assert.equal(goBackAccessLine({ target: '0.3.920', people: [{ name: 'Dana', admin: true }], phase5Version: '0.3.921' }), null);
+  assert.equal(goBackAccessLine({ target: '0.3.921', people: [{ name: 'Alex Chen', admin: false }], phase5Version: '0.3.921' }), null);
+
+  const one = goBackAccessLine({ target: '0.3.920', people: [{ name: 'Alex Chen', admin: false }], phase5Version: '0.3.921' });
+
+  assert.equal(one.state, 'warn');
+  assert.equal(one.text, 'Alex Chen loses access to Workbench until it is updated again.');
+  assert.equal(one.fix, 'Their agent and browser stop, and everything they have is kept.');
+
+  const five = goBackAccessLine({
+    target:        '0.3.920',
+    phase5Version: '0.3.921',
+    people:        ['Alex Chen', 'Bo Park', 'Cam Ruiz', 'Eli Tan', 'Fay Wu'].map((name) => ({ name, admin: false })),
+  });
+
+  assert.equal(five.text, 'Alex Chen, Bo Park, Cam Ruiz and 2 others lose access to Workbench until it is updated again.');
+  assert.equal(five.fix, 'Their agents and browsers stop, and everything they have is kept.');
+});
 
 test('AccessGate, gateView, and DevShell implement design.md §6.5 without Phase 3 drawerOnly stand-in', () => {
   assert.equal(gateView({ noAccess: true }), 'no-access');

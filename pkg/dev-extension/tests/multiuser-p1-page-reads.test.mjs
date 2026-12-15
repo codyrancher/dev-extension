@@ -29,6 +29,7 @@ import {
 import {
   UI_AGG_ANSWERED_BY, UI_AGG_ANSWERED_HEADER, UI_AGG_GROUP, UI_AGG_GROUP_FIRST, UI_AGG_GROUP_NEUTRAL, UI_AGG_VERSION, uiAggUseGroup,
 } from '../ui-aggregator-api/names.mjs';
+import { migrateP1PreviewsTo, MIGRATE_P1_PREVIEWS } from '../dev-api/migrate-p1-previews.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -657,4 +658,112 @@ test('the event stream: through devapis/events/proxy/stream once reads found the
   assert.equal(streams[5].url, devapis('events', '/stream?sub=%2Ftools&sub=%2Flive'));
   unwatchLive();
   unwatch();
+});
+
+// ── The preview migration ───────────────────────────────────────────────────────────────────────
+
+const GV = `${ UI_AGG_GROUP_NEUTRAL }/${ UI_AGG_VERSION }`;
+const OLD = `https://rancher.example${ DEV_API }/share/lte-pr-1/dashboard.tar.gz?base=%2Fpreview%2F`;
+const NEW = `https://rancher.example/k8s/clusters/local/apis/${ GV }/namespaces/dev-system/devapis/share/proxy/lte-pr-1/dashboard.tar.gz?base=%2Fpreview%2F`;
+
+/** AppInstances in memory, served as the apiserver would at `/apis/appsplus.io/v1alpha1/appinstances/<name>`, with merge patches. */
+function cluster(items) {
+  const byName = new Map(items.map((i) => [i.metadata.name, structuredClone(i)]));
+  const patches = [];
+
+  return {
+    patches,
+    deps: {
+      groupVersion: GV,
+      instances:    async() => ({ items: [...byName.values()].map((i) => structuredClone(i)) }),
+      k8s:          async(at, init = {}) => {
+        const name = decodeURIComponent(at.split('/').pop());
+        const object = byName.get(name);
+
+        if (!object) {
+          throw Object.assign(new Error('not found'), { status: 404 });
+        }
+        if (init.method === 'PATCH') {
+          const body = JSON.parse(init.body);
+
+          patches.push([name, body]);
+          if (body.metadata?.uid && body.metadata.uid !== object.metadata.uid) {
+            throw Object.assign(new Error('Precondition failed: UID'), { status: 409 });
+          }
+          object.spec.values.sourceUrl = body.spec.values.sourceUrl;
+        }
+
+        return structuredClone(object);
+      },
+    },
+    byName,
+  };
+}
+
+const preview = (name, sourceUrl, uid = `uid-${ name }`, app = 'dashboard-preview') => ({ metadata: { name, uid }, spec: { app, values: { sourceUrl } } });
+
+test('migrate-p1-previews: the URL moves to the aggregator\'s devapis/share/proxy and keeps the Rancher, the route and the query', () => {
+  assert.equal(migrateP1PreviewsTo(OLD, GV), NEW);
+  assert.equal(migrateP1PreviewsTo(NEW, GV), '', 'already moved');
+  assert.equal(migrateP1PreviewsTo('none', GV), '');
+  assert.equal(migrateP1PreviewsTo('https://r/k8s/clusters/c-m-x/api/v1/namespaces/dev-system/services/http:dev-api:8080/proxy/share/w/d.tar.gz', GV), '');
+  assert.equal(migrateP1PreviewsTo(OLD, ''), '', 'no group, no move');
+  // What previews.ts builds now for the same preview, once the page found the aggregator, is what the migration writes.
+  assert.equal(`https://rancher.example${ devapis('share', '/lte-pr-1/dashboard.tar.gz?base=%2Fpreview%2F', GV.split('/')[0]) }`, NEW);
+  // The bundler's rules for a module inlined into server.mjs.
+  const source = read('dev-api/migrate-p1-previews.mjs');
+
+  assert.doesNotMatch(source, /import\.meta|^import /m);
+  for (const [, name] of source.matchAll(/^(?:export )?(?:async )?(?:function|const|let) ([A-Za-z_]\w*)/gm)) {
+    assert.match(name, /^(migrateP1Previews|MIGRATE_P1_PREVIEWS)/, name);
+  }
+});
+
+test('migrate-p1-previews: plan lists each preview to move by name, uid and field, and writes nothing; apply, a second apply, restore', async() => {
+  const { deps, patches, byName } = cluster([
+    preview('lte-pr-1-dashboard', OLD),
+    preview('lte-pr-2-dashboard', 'none'),
+    preview('lte-pr-3-dashboard', NEW),
+    preview('lte-pr-4', OLD, 'uid-4', 'dashboard'),
+  ]);
+  const plan = await MIGRATE_P1_PREVIEWS.plan(deps);
+
+  assert.equal(MIGRATE_P1_PREVIEWS.name, 'preview-sources');
+  assert.deepEqual(plan.items.map(({ will, ...item }) => item), [{
+    id: 'preview:lte-pr-1-dashboard', kind: 'preview', name: 'lte-pr-1-dashboard', uid: 'uid-lte-pr-1-dashboard', path: 'spec.values.sourceUrl', from: OLD, to: NEW,
+  }]);
+  assert.deepEqual(plan.counts, { previews: 3, moved: 1, left: 0 });
+  assert.equal(patches.length, 0, 'the plan writes nothing');
+  const [item] = plan.items;
+
+  assert.deepEqual(await MIGRATE_P1_PREVIEWS.apply(item, deps), { id: item.id, state: 'applied' });
+  assert.equal(byName.get('lte-pr-1-dashboard').spec.values.sourceUrl, NEW);
+  assert.deepEqual(patches[0], ['lte-pr-1-dashboard', { metadata: { uid: 'uid-lte-pr-1-dashboard' }, spec: { values: { sourceUrl: NEW } } }]);
+  assert.deepEqual(await MIGRATE_P1_PREVIEWS.apply(item, deps), { id: item.id, state: 'already' });
+  assert.equal(patches.length, 1, 'a second apply writes nothing');
+  assert.deepEqual(await MIGRATE_P1_PREVIEWS.restore(item, deps), { id: item.id, state: 'restored' });
+  assert.equal(byName.get('lte-pr-1-dashboard').spec.values.sourceUrl, OLD);
+  assert.equal((await MIGRATE_P1_PREVIEWS.restore(item, deps)).state, 'nothing');
+});
+
+test('migrate-p1-previews: apply touches nothing that is not what the plan saw', async() => {
+  const { deps, patches, byName } = cluster([preview('p', OLD)]);
+  const [item] = (await MIGRATE_P1_PREVIEWS.plan(deps)).items;
+
+  // Changed since the plan.
+  byName.get('p').spec.values.sourceUrl = `${ OLD }&x=1`;
+  assert.deepEqual(await MIGRATE_P1_PREVIEWS.apply(item, deps), { id: item.id, state: 'skipped', why: 'the field changed since the plan' });
+  // Made again under the same name.
+  byName.get('p').spec.values.sourceUrl = OLD;
+  byName.get('p').metadata.uid = 'uid-new';
+  assert.equal((await MIGRATE_P1_PREVIEWS.apply(item, deps)).state, 'skipped');
+  // Gone.
+  byName.delete('p');
+  assert.equal((await MIGRATE_P1_PREVIEWS.apply(item, deps)).state, 'skipped');
+  assert.equal(patches.length, 0);
+  // A group dev-api was not told: listed as left, not planned.
+  const unset = cluster([preview('q', OLD)]);
+  const plan = await MIGRATE_P1_PREVIEWS.plan({ ...unset.deps, groupVersion: '' });
+
+  assert.deepEqual([plan.items.length, plan.notes.left.map((l) => l.name)], [0, ['q']]);
 });

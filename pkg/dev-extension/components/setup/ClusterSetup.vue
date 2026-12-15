@@ -39,7 +39,9 @@ import { DEV_PRODUCT, BLANK_CLUSTER, MY_WORK_ROUTE } from '../../config/constant
 import { refreshSetupStatus } from '../../setup-status';
 import { watch as watchApi } from '../../events';
 import { sharedBrowserRow } from '../../shared-browser-status.mjs';
-import { watchUpdates } from '../../release-updates';
+import { finishUpdateCard, finishUpdateReadyLine, finishUpdatePreview } from '../../finish-update.mjs';
+import { openFinish, previewFinish } from '../../finish-update';
+import { updatesViewBeforeFinish, watchUpdates, runVersionAction } from '../../release-updates';
 import { subscribeNow } from '../../now';
 import { gateView } from '../../gate-view.mjs';
 
@@ -118,9 +120,42 @@ export default {
       return null;
     },
 
-    /** The ready card's line before Continue. */
+    // ── Finish (multi-user P2.13 part 3) ─────────────────────────────────────────────────────────────────
+
+    /** Which Finish this person waits on: `needed` or `setup`, the preview's when there is one. */
+    finishForm() {
+      if (this.preview) {
+        return /setup/.test(this.preview) ? 'setup' : 'needed';
+      }
+
+      return this.install.finish === 'setup' ? 'setup' : 'needed';
+    },
+
+    finishAdmin() {
+      return this.preview ? !this.preview.endsWith('-member') : this.install.admin === true;
+    },
+
+    /**
+     * The version Go back offers from the card: the version section's, a preview's, or '' for none (a fresh install). Only
+     * one that runs without Finish (design review R4-S2), so going back never lands on the same card.
+     */
+    finishBackTo() {
+      if (!this.finishAdmin) {
+        return '';
+      }
+
+      return this.preview ? (this.finishForm === 'setup' ? '' : updatesViewBeforeFinish('finish').backTo) : updatesViewBeforeFinish().backTo || '';
+    },
+
+    finishCard() {
+      return finishUpdateCard({
+        form: this.finishForm, admin: this.finishAdmin, backTo: this.finishBackTo, link: `${ ORIGIN() }/dashboard/dev/c/_/my-work`,
+      });
+    },
+
+    /** The ready card's line before Continue: with `setup` it names the step Continue opens (design review R3-B1). */
     readyLine() {
-      return 'Next, connect GitHub so My Work can list your pull requests and issues.';
+      return finishUpdateReadyLine(this.preview ? (this.preview === 'ready-setup' ? 'setup' : '') : this.install.finish);
     },
 
     // ── Consent (1.2, 1.3, 1.7) ──────────────────────────────────────────────────────────────────────────
@@ -495,6 +530,26 @@ export default {
       }
     },
 
+    pickFinish(id) {
+      if (id === 'copy') {
+        this.copy(this.finishCard.note, 'finish-note');
+      } else if (id === 'back') {
+        this.back();
+      } else if (this.preview) {
+        // A preview changes nothing: Finish draws the sheet from its fixtures, where a press does nothing, and Go back,
+        // whose sheet would go back for real, is not opened (as the version section's preview does).
+        if (id === 'finish') {
+          previewFinish(finishUpdatePreview(this.finishForm === 'setup' ? 'setup-planned' : 'planned'));
+        }
+      } else if (id === 'finish') {
+        openFinish({ form: this.finishForm, backTo: this.finishBackTo });
+      } else if (id === 'go-back') {
+        runVersionAction('go-back', updatesViewBeforeFinish(), this.finishCard.menu.find((row) => row.id === 'go-back'));
+      } else if (id === 'retry') {
+        probeDevApiHealth();
+      }
+    },
+
     pickConsent(id) {
       if (this.preview) {
         if (id === 'names') {
@@ -560,6 +615,16 @@ export default {
 
     async pickReady(id) {
       if (this.preview) {
+        if (id === 'continue' && this.preview === 'ready-setup') {
+          previewFinish(finishUpdatePreview('setup-planned'));
+        }
+
+        return;
+      }
+      // A fresh install waits on Finish's setup form (design review R3-B1): Continue opens it, and goes on once it is done.
+      if (id === 'continue' && this.install.finish === 'setup') {
+        openFinish({ form: 'setup', after: () => this.pickReady('continue') });
+
         return;
       }
       if (id === 'continue') {
@@ -667,6 +732,36 @@ export default {
         about="Workbench on this Rancher"
         testid="dev-setup-blocked-face"
         @pick="pickBlocked"
+      />
+    </Card>
+
+    <!-- Waiting on Finish (multi-user P2.13 part 3): an administrator finishes it here; anyone else asks one. -->
+    <Card
+      v-else-if="view === 'finish'"
+      pad="5"
+      gap="3"
+      tone="raised"
+      data-testid="dev-setup-finish"
+      :data-form="finishForm"
+    >
+      <UiHeading :level="2">
+        {{ finishCard.heading }}
+      </UiHeading>
+      <UiText
+        as="p"
+        tone="muted"
+      >
+        {{ finishCard.text }}
+      </UiText>
+      <SetupAction
+        :face="finishCard.face"
+        :menu="finishCard.menu"
+        :variant="finishAdmin ? 'primary' : 'secondary'"
+        :done="copied === 'finish-note'"
+        done-label="Copied"
+        about="Workbench on this Rancher"
+        testid="dev-setup-finish-face"
+        @pick="pickFinish"
       />
     </Card>
 

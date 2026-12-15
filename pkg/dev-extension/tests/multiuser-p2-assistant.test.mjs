@@ -178,4 +178,5 @@ test('server.mjs: every message the Assistant keeps names its person, and the ow
     assert.match(slice(head.slice(9, -1)), /upsertMessage\(doc, \{ \.\.\.(reviewRequestMessage\(e\)|runMessage\(run\)), owner: partsOwner\(\) \}\)/);
   }
   assert.match(server, /assistantChange\(\(doc\) => upsertMessage\(doc, \{ \.\.\.message, owner: partsOwner\(\) \}\)\);/);
+  assert.match(server, /ownersEntryKind\('assistant', \(\) => assistantDoc\(readStoreDoc\(assistantFile\(reviewStore\(\)\)\)\)/);
 });

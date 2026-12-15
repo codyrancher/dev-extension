@@ -38,6 +38,7 @@ const at = (route) => {
 };
 
 const NEW_WRITES = [
+  ['POST', '/system/migrations/grants/plan'], ['POST', '/system/migrations/grants/apply'], ['POST', '/system/migrations/rancher-tokens/restore'],
   ['DELETE', '/conversations/agent-3/queue'], ['DELETE', '/conversations/p-lte-mu-a-ws1_review-2/queue'],
   ['POST', '/browser/contexts/lte-mu-a-ws1'], ['POST', '/browser/contexts/lte-mu-a-ws1/reviewer-2'],
   ['POST', '/workspaces/lte-mu-a-ws1/address-feedback'],
@@ -57,10 +58,14 @@ test('the five writes D found unreachable at enforce are forwarded to dev-api as
   }
 });
 
-test('nothing under /system is forwarded through the aggregator', () => {
+test('the migrations stay an administrator\'s: dev-api\'s own class `a` decides, and the aggregator adds no road around it', () => {
+  for (const action of ['plan', 'apply', 'restore']) {
+    assert.equal(served('POST', `/system/migrations/grants/${ action }`).cls, 'a', action);
+  }
+  // Nothing else under /system is forwarded: only the three actions on a migration's name.
   for (const [method, route] of [
-    ['POST', '/system/migrations/grants'], ['POST', '/system/migrations/grants/plan'], ['DELETE', '/system/migrations/grants/plan'],
-    ['POST', '/system/proof-key/rotate'], ['POST', '/system/calls'],
+    ['POST', '/system/migrations/grants'], ['DELETE', '/system/migrations/grants/plan'], ['POST', '/system/migrations/grants/plan/x'], ['POST', '/system/migrations/Grants/plan'],
+    ['POST', '/system/migrations/grants/forget'], ['POST', '/system/proof-key/rotate'], ['POST', '/system/calls'],
   ]) {
     assert.ok(!uiAggDevApiAllowed(method, route), `${ method } ${ route } is not forwarded`);
   }

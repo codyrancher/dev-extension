@@ -21,6 +21,18 @@ import {
   INBOX_AGENT_ONLY,
   INBOX_ADOPTED_ONLY,
 } from '../inbox-items.mjs';
+import {
+  FINISH_UPDATE_UNDO,
+  FINISH_UPDATE_BROWSER_STATES,
+  FINISH_UPDATE_BROWSER_LABEL,
+  finishUpdateFormFrom,
+  finishUpdateUndoSteps,
+  finishUpdateOwnSteps,
+  finishUpdateCountsDiffer,
+  finishUpdateVersion,
+  finishUpdateSheet,
+  finishUpdatePreview,
+} from '../finish-update.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.resolve(HERE, '..');
@@ -223,4 +235,84 @@ test('P4.9 DevShell.vue gates LiveMenu, LiveTourRow, switcher pulse, and VpnLogi
 
 // ── P4.10: browser-adopt Finish form and GoBackSheet browser lines ───────────────────────────────────
 
+test('P4.10 finish-update.mjs supports browser-adopt form with exact Designer §2.2 copy', () => {
+  assert.equal(FINISH_UPDATE_UNDO, false);
+  assert.equal(FINISH_UPDATE_BROWSER_LABEL, 'Keep the GitHub browser session with its person');
+  assert.ok(FINISH_UPDATE_BROWSER_STATES.includes('planned'));
+  assert.ok(!FINISH_UPDATE_BROWSER_STATES.includes('choose'));
 
+  const migrations = [
+    { name: 'person-adopt', phase: 2, applied: true },
+    { name: 'agent-login', phase: 3, applied: true },
+    { name: 'browser-adopt', phase: 4, applied: false },
+  ];
+
+  assert.equal(finishUpdateFormFrom(migrations, null), 'browser');
+  assert.deepEqual(finishUpdateOwnSteps(migrations, 'browser'), ['browser-adopt']);
+  assert.deepEqual(finishUpdateUndoSteps(migrations), ['browser-adopt']);
+
+  const alex = { userId: 'u-alex', name: 'Alex Chen' };
+  const vMine = finishUpdateVersion('browser', '0.3.917', { person: alex, mine: true });
+  const vOther = finishUpdateVersion('browser', '0.3.917', { person: alex, mine: false });
+  const vUnread = finishUpdateVersion('browser', '0.3.917', {});
+
+  assert.equal(vMine.text, 'One more step makes your GitHub browser yours alone, as everyone else has their own.');
+  assert.equal(vOther.text, 'One more step makes Alex Chen\'s GitHub browser theirs alone, as everyone else has their own.');
+  assert.equal(vUnread.text, 'One more step makes Workbench\'s first GitHub browser its owner\'s alone, as everyone else has their own.');
+  assert.equal(vMine.fix, 'Until then Workbench works as it does now.');
+  assert.equal(vMine.bell, 'Workbench 0.3.917 needs one more step to finish its update.');
+  assert.equal(vMine.face.label, 'Finish the update');
+
+  const sheetA = finishUpdateSheet(finishUpdatePreview('browser-planned'));
+  const sheetD = finishUpdateSheet(finishUpdatePreview('browser-planned-for'));
+  const sheetUnread = finishUpdateSheet({ ...finishUpdatePreview('browser-planned-for'), choice: { adopt: null, candidates: [], picked: '', hint: '', others: 0 } });
+
+  assert.equal(sheetA.title, 'Finish the update');
+  assert.equal(sheetA.blocks[0].text, 'This step makes your GitHub browser session yours alone.');
+  assert.equal(sheetD.blocks[0].text, 'This step makes Alex Chen\'s GitHub browser session theirs alone.');
+  assert.equal(sheetUnread.blocks[0].text, 'This step makes Workbench\'s first GitHub browser session its owner\'s alone.');
+  assert.equal(sheetA.blocks[1].text, 'From now on each person\'s agents use only their own GitHub browser. Nobody signs in again, and nothing you see changes.');
+  assert.ok(!sheetA.blocks.some((b) => b.kind === 'chooser' || b.kind === 'facts'), 'no chooser or tiles');
+
+  const changed = finishUpdateSheet(finishUpdatePreview('browser-changed'));
+
+  assert.equal(changed.blocks[2].text, 'Something changed while this was open. Workbench checked again.');
+
+  const done = finishUpdateSheet(finishUpdatePreview('browser-done'));
+
+  assert.equal(done.blocks[0].text, 'The update is finished.');
+  assert.equal(done.blocks[0].fix, 'Everything is where it was.');
+
+  assert.deepEqual(
+    finishUpdateCountsDiffer({ counts: { githubSigninAsks: 1 } }, { counts: { githubSigninAsks: 0 } }),
+    { kind: 'githubSigninAsks', before: 1, after: 0 },
+  );
+  assert.deepEqual(
+    finishUpdateCountsDiffer({ counts: { browserContexts: 2 } }, { counts: { browserContexts: 1 } }),
+    { kind: 'browserContexts', before: 2, after: 1 },
+  );
+  const diffAsks = finishUpdateSheet({ ...finishUpdatePreview('browser-counts-differ'), differ: { kind: 'githubSigninAsks', before: 1, after: 0 } });
+  const diffContexts = finishUpdateSheet(finishUpdatePreview('browser-counts-differ'));
+
+  assert.match(diffAsks.blocks[0].fix, /^1 GitHub sign-in request before, 0 now\./);
+  assert.match(diffContexts.blocks[0].fix, /^2 browser sessions before, 1 now\./);
+  assert.equal(finishUpdatePreview('browser-choose'), null);
+});
+
+test('P4.10 finish-update.ts and GoBackSheet.vue support browser-adopt and browser pod stop copy', () => {
+  const ts = read('finish-update.ts');
+
+  assert.match(ts, /form: 'needed' \| 'setup' \| 'agent' \| 'browser'/);
+  assert.match(ts, /\['agent', 'browser'\]\.includes\(finishUpdateFormFrom/);
+  assert.match(ts, /finishRun\.form === 'agent' \|\| finishRun\.form === 'browser'/);
+
+  const goBack = read('components/version/GoBackSheet.vue');
+
+  assert.match(goBack, /Your agents\\' browser stops until Workbench is updated again\./);
+  assert.match(goBack, /Your GitHub sign-in is kept\./);
+  assert.match(goBack, /GitHub browser stops/);
+  assert.match(goBack, /GitHub browsers stop/);
+  assert.match(goBack, /Their GitHub sign-in is kept\./);
+  assert.match(goBack, /Their GitHub sign-ins are kept\./);
+  assert.match(goBack, /data-testid="line\.id === 'browser-own' \? 'go-back-browser' : 'go-back-browser-others'"/);
+});

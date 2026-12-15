@@ -1143,7 +1143,8 @@ const WRITES = [
   ['POST /live/shipped', true],
   // Multi-user phase 1: a migration's plan, apply and restore (P1.2) write its record and run on one process; the
   // proof key's rotation and a ticket (P1.6a), and a tree's node_modules (P1.9a), are made by the holder like any write.
-  ['POST /system/proof-key/rotate', true], ['POST /workspaces/w-1/proofs', true],
+  ['POST /system/migrations/rancher-tokens/plan', true], ['POST /system/migrations/rancher-tokens/apply', true],
+  ['POST /system/migrations/rancher-tokens/restore', true], ['POST /system/proof-key/rotate', true], ['POST /workspaces/w-1/proofs', true],
   ['POST /workspaces/w-1/node-modules', true], ['POST /workspaces/w-1/node-modules/template', true],
   // Multi-user P2.11: a person's own defaults, secret store and My Work layout, the holder's like every other store write.
   ['PUT /me/comment-style', true], ['PUT /me/agent-defaults', true], ['PUT /me/actions', true], ['PUT /me/prompts/review-1', true],

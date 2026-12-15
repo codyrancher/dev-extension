@@ -17,6 +17,8 @@ import {
 import {
   renderFingerprint, renderWanted, renderCandidates, renderSame, renderOwned, renderBundleBody, renderDue, renderRollGate,
 } from '../dev-api/render-bundles.mjs';
+import { MIGRATE_P1_REGISTRY } from '../dev-api/migrate-p1.mjs';
+import { MIGRATE_P1_VALUES } from '../dev-api/migrate-p1-values.mjs';
 import {
   newSetup, addConversation, setupRequest, setupToStart, setupToConfirm, setupAdvance, setupFailed, setupDue, setupNoted, SETUP_STEPS,
 } from '../dev-api/workspace-setup.mjs';
@@ -458,4 +460,12 @@ test('R1: a first render asks no gate, a values Secret not written still fails t
   c.instances.set('preview-g', preview('preview-g'));
   await assert.rejects(r.wsRenderBundle('preview-g', { why: 'setup', force: true }), /is not rendered yet: its values Secret/);
   // Mutation: `goOn: true` whatever the Bundles - the first rejects fails.
+});
+
+test('server.mjs: the values migration is the runner\'s with the apiserver and sha256, and no Secret is watched', () => {
+  assert.ok(MIGRATE_P1_REGISTRY.some((m) => m.name === MIGRATE_P1_VALUES.name && m.step === 'P1.7'));
+  assert.match(server, /^import \{ MIGRATE_P1_VALUES \} from '\.\/migrate-p1-values\.mjs';$/m);
+  assert.match(server, /\n {4}\{ \.\.\.MIGRATE_P1_VALUES, deps: \(\) => \(\{ k8s, hash: \(text\) => crypto\.createHash\('sha256'\)\.update\(text\)\.digest\('hex'\) \}\) \},\n/);
+  assert.doesNotMatch(server, /kube\.add\('[a-zA-Z]+', \{[^}]*secrets/);
+  assert.match(server, /const RENDER_VALUES_META = 'application\/json;as=PartialObjectMetadata;g=meta\.k8s\.io;v=v1';/);
 });

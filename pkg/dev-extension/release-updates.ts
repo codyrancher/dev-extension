@@ -18,6 +18,7 @@ import { reactive } from 'vue';
 import {
   devFetch, clusterBase, DEV_API, OUR_VERSION, currentOwner, forgetReleasePin, pinnedInstalls, stampedOnlySources, meNow, readMe,
 } from './api';
+import { finishRun, readMigrations, openFinish } from './finish-update';
 import { installState, retryClusterInstall } from './install-state';
 import { whenAdminKnown } from './install-gate';
 import { releaseNotice, watchReleaseNotice } from './release-notice';
@@ -34,6 +35,7 @@ import {
 } from './release-track.mjs';
 import {
   releaseUpdatesView, releaseUpdatesFromIndex, releaseUpdatesNote, releaseUpdatesFailed, releaseUpdatesListed, RELEASE_UPDATES_INDEX_MS,
+  releaseUpdatesBackWithoutFinish,
 } from './release-updates.mjs';
 import { releaseUpdatesPreviewFacts } from './release-updates-previews.mjs';
 import { releasePhase1Floor, releasePhase1Keep } from './release-floor.mjs';
@@ -296,7 +298,11 @@ function facts(): Json {
     visitStart:    VISIT_START,
     lastRan:       updates.lastRan,
     phase:         installState.phase,
+    // Multi-user P2.13 part 3: the steps Finish applies, whose they are, and whether its face still asks to be pressed.
+    migrations:    finishRun.migrations,
+    adopted:       finishRun.adopted,
     meRecord:      meNow.record,
+    finishSeen:    finishRun.seen,
     stampedOnly:   stampedOnlySources(),
     origin:        typeof window !== 'undefined' ? window.location.origin : '',
     now:           updates.now,
@@ -309,6 +315,13 @@ export function updatesView(preview = ''): Json {
   const shown = preview ? releaseUpdatesPreviewFacts(preview, { ...base, now: updates.now }) : null;
 
   return releaseUpdatesView(shown || base);
+}
+
+/** The view Go back is offered from while Finish waits (the card, its Failed sheet): only versions that run without it. */
+export function updatesViewBeforeFinish(preview = ''): Json {
+  const base = facts();
+
+  return releaseUpdatesBackWithoutFinish(updatesView(preview), preview ? releaseUpdatesPreviewFacts(preview, { ...base, now: updates.now })?.index : base.index);
 }
 
 /**
@@ -428,6 +441,7 @@ async function tick(): Promise<void> {
       }
     }
     await readRepo();
+    await readMigrations();
   } else if (updates.role === 'member' && installState.devApiReachable && (busy || looks % 2 === 0)) {
     // A member Dev answers (one Dev lets in) reads the record as Rancher allows; one Dev is closed to reads nothing.
     await readRecord();
@@ -487,7 +501,8 @@ export function watchUpdates(): void {
       }
       // An update made on Rancher's own page is taken up on this first look, not a minute later.
       await adoptOutsideUpdate().catch(() => undefined);
-      await readMe().catch(() => undefined);
+      // Whether a step of the update is left to finish (P2.13 part 3), on the first look as after.
+      await Promise.all([readMigrations(), readMe()]).catch(() => undefined);
       if (runnerOn()) {
         watchApi('/live', (value: Json) => {
           updates.live = value?.release || null;
@@ -814,6 +829,13 @@ export async function runVersionAction(id: string, view: Json, row: Json = {}): 
   case 'update-confirmed':
     versionSheet.open = '';
     await pressUpdate(version);
+
+    return '';
+  // Multi-user P2.13 part 3: Finish the update, and its Undo after (R1), in the Finish sheet over the page.
+  case 'finish':
+  case 'finish-undo':
+    versionSheet.open = '';
+    openFinish({ form: view?.form || 'needed', undo: id === 'finish-undo', backTo: view?.backTo || '' });
 
     return '';
   case 'check':

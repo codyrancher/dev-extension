@@ -62,10 +62,11 @@ test('the gate holds the pages exactly when it has something to draw: every view
     }
     assert.match(setup, new RegExp(`v-(else-)?if="view === '${ view }'"`), `ClusterSetup draws ${ view }`);
   }
-  assert.deepEqual([...views].sort(), ['access-removed', 'blocked', 'checking', 'consent', 'no-access', 'notice', 'progress', 'ready', 'remove-review', 'removed', 'removing']);
+  assert.deepEqual([...views].sort(), ['access-removed', 'blocked', 'checking', 'consent', 'finish', 'no-access', 'notice', 'progress', 'ready', 'remove-review', 'removed', 'removing']);
   // The one way in before (N=21): a `?setup-gate=` the gate does not know held the page with nothing in it. Now it
   // changes nothing.
   assert.equal(gateView({ preview: 'nope', phase: 'ready', admin: true, checked: true }), '');
+  assert.equal(gateView({ preview: 'nope', phase: 'needs-finish', admin: true, checked: true }), 'finish');
 });
 
 test('no access: the one state on every Workbench page, before Finish and after, whatever else the page knows', () => {
@@ -105,6 +106,7 @@ test('checking: a page that is not an administrator\'s is held until dev-api say
   assert.equal(gateView({ phase: 'idle', admin: false, checked: false }), 'checking');
   // It ends in one of the states R4-M1 names: no access, the Finish card's second form, `needs-admin`, or the pages.
   assert.equal(gateView({ phase: 'idle', admin: false, checked: true, noAccess: true }), 'no-access');
+  assert.equal(gateView({ phase: 'needs-finish', admin: false, checked: true }), 'finish');
   assert.equal(gateView({ phase: 'needs-admin', admin: false, checked: true }), 'blocked');
   assert.equal(gateView({ phase: 'ready', admin: false, checked: true }), '');
   // An administrator's page, or one whose answer is not in yet, draws as it did (the person, 2026-12-07: never held on a
@@ -215,5 +217,6 @@ test('nothing is read after the answer that decided it: the shell starts nothing
   assert.match(agentPanel, /<UiBadge\n\s+v-if="feedView\.badge\.count && !noAccess"/, 'no count');
   assert.doesNotMatch(agentPanel, /<SMenu\b/, 'no options menu (removed in Phase 5 F25.4)');
   assert.match(agentPanel, /<UiIconButton\n\s+icon="icon-close"[\s\S]*?data-testid="agent-panel-close"/, 'the × stays, drawn for everyone');
+  assert.match(agentPanel, /<SetupAction\n\s+v-if="whoseCopy\.face && admin"/);
   assert.equal(meRecordPanelCopy(panel).face, undefined, 'no button in the body');
 });

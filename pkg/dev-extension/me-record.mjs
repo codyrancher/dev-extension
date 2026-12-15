@@ -1,6 +1,9 @@
 // What the page reads in GET /me's answer (multi-user phase 2, P2.2 and P2.13): where the person's own documents are,
-// and whether their record is finished. Plain JavaScript with no imports, so the page does not carry person-id.mjs
-// and the secret-store rules behind it; tests/multiuser-p2-page.test.mjs holds meRecordNamespace to personIdNamespace.
+// and whether their record is finished. Plain JavaScript importing only finish-update.mjs's words (which import
+// nothing), so the page does not carry person-id.mjs and the secret-store rules behind it;
+// tests/multiuser-p2-page.test.mjs holds meRecordNamespace to personIdNamespace.
+
+import { finishUpdatePanel } from './finish-update.mjs';
 
 /** The private namespace of Rancher user `id`, or '' for something that is not a user id: person-id.mjs's rule. */
 export function meRecordNamespace(id) {
@@ -138,10 +141,10 @@ export function meRecordPanelCopy(panel) {
     };
   }
   if (panel?.state === 'waiting') {
-    return panel.setup ? {
-      tone: 'warn', line: 'The agent is waiting for Workbench\'s setup to be finished.', fix: 'That step says whose the agent is.',
-    } : {
-      tone: 'warn', line: 'The agent is waiting for Workbench\'s update to be finished.', fix: 'Nothing here is lost.',
+    const waiting = finishUpdatePanel(panel.setup ? 'setup' : 'needed');
+
+    return {
+      tone: 'warn', line: waiting.text, fix: waiting.fix, face: waiting.face,
     };
   }
 

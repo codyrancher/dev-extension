@@ -533,12 +533,60 @@ export const OPENAPI = {
         responses:   { 200: { description: 'The prompts.' } },
       },
     },
+    '/system/migrations': {
+      get: {
+        operationId: 'listMigrations',
+        summary:     'Multi-user phase 1\'s, phase 2\'s and phase 3\'s migrations: each one\'s step and phase, whether this release has it, its newest plan and its items\' states.',
+        description: 'Administrators. A migration this release does not have yet is listed with its step and `ready: false`. The reports are kept in the ConfigMap `configMap`. Since phase 2 each also has `label` (the Finish sheet\'s words), `count` (what its newest plan moves, by kind), `kept` (old objects and paths its applies left in place), `applied` (every item of the newest report applied or already; person-adopt: an active record it wrote exists) and `state` (none, planned, running, applied, partial, failed or restored), and person-adopt `setup` (nothing was adopted).',
+        responses:   { 200: { description: '`{ migrations: [{ name, step, phase, label, title, ready, running, planned, applied, state, count, kept, setup }], configMap }`, `phase` the number 1, 2 or 3.' } },
+      },
+    },
+    '/system/migrations/{name}': {
+      get: {
+        operationId: 'readMigration',
+        summary:     'One migration with its newest plan whole: every item, and each item\'s result.',
+        description: 'With `verify=1`, also `verify: { ok, items: [{ id, ok, why }] }`: whether each item\'s object or path is still where apply left it.',
+        parameters:  [{ name: 'verify', in: 'query', schema: { type: 'string', enum: ['1'] } }],
+        responses:   { 200: { description: 'The state, and `report`: `{ hash, at, report: { items, counts, notes }, results }`.' }, 404: { description: 'No such migration.' } },
+      },
+    },
+    '/system/migrations/{name}/plan': {
+      post: {
+        operationId: 'planMigration',
+        summary:     'Read what the migration would change, write nothing but the report, and answer it with its hash.',
+        description: 'Each object by uid and each file by path, what it will become, and the counts. Planning again with nothing changed answers the same hash and writes nothing.',
+        responses:   { 200: { description: '`{ name, hash, at, report }`.' }, 409: { description: 'This release does not have it, or it is running.' } },
+      },
+    },
+    '/system/migrations/{name}/apply': {
+      post: {
+        operationId: 'applyMigration',
+        summary:     'Apply the newest plan, named by its hash: `{"hash": "<hash>"}`, or only some of its items: `{"hash": "<hash>", "ids": ["<item id>", ...]}`, and for person-adopt the person chosen, `"person": "<user id>"` (or `?person=`).',
+        description: 'Starts at once and answers what it started; GET /system/migrations/{name} shows each item as it lands. Items already applied are skipped, so applying again does nothing.',
+        responses:   { 200: { description: '`{ name, hash, started, skipped }`.' }, 400: { description: 'ids that are not items of the newest plan.' }, 409: { description: 'No plan, a hash that is not the newest plan\'s, or it is running.' } },
+      },
+    },
+    '/system/migrations/{name}/restore': {
+      post: {
+        operationId: 'restoreMigration',
+        summary:     'Put items back: `{"ids": ["<item id>", ...]}`. Only an item this runner applied is put back.',
+        responses:   { 200: { description: '`{ name, started, left }`.' }, 400: { description: 'No ids.' }, 409: { description: 'Nothing here applied any of them.' } },
+      },
+    },
     '/system/agent-pods': {
       get: {
         operationId: 'listAgentPods',
         summary:     'Every agent pod: each person\'s that multi-user phase 3 made, and the adopted one (P3.12, for Go back).',
         description: 'Administrators. `state` is GET /me/agent\'s, `running` how many conversations and automation runs a stop would cut off, `adopted` true for `dev-agents/agent`, and `version` the Workbench release that made the pod (written when its Deployment is made, never after), \'\' for the adopted one.',
         responses:   { 200: { description: '`[{ owner, userId, name, pod, state, running, adopted, version }]`, `pod` as `<namespace>/<name>`.' } },
+      },
+    },
+    '/system/counts': {
+      get: {
+        operationId: 'readSystemCounts',
+        summary:     'How many of each kind of thing there is, to compare before and after a migration (spec M8).',
+        description: 'Workspaces, conversation folders and rows, notes, labels, line labels, automations and their runs, Assistant messages, review documents, each secret store\'s key names and a hash of each value, and each preference document\'s fields, by owner, each person\'s from where they read it, and each person\'s agent sign-in and Rancher token (`agentLogin`, `agentCredential`), a hash by owner, from where their pod reads them. `hash` is the whole snapshot\'s; `unread` lists the kinds that could not be read; `unowned` counts, per kind of record, those with no owner.',
+        responses:   { 200: { description: '`{ counts, unowned, unread, hash }`.' } },
       },
     },
     '/access': {

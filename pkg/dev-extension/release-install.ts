@@ -23,6 +23,7 @@
  */
 import { CHANNEL } from './channel';
 import { clusterBase, devFetch, OUR_VERSION, DEV_API } from './api';
+import { finishUpdateHeld, finishUpdateNeedsOf } from './finish-update.mjs';
 import { goBackAgentsStopList } from './go-back-agents.mjs';
 import { log } from './dev-log.mjs';
 import { setReleaseInstallProbe } from './page-calls';
@@ -377,13 +378,42 @@ async function readChartIndex(): Promise<Json> {
   return index(REPO).catch(async(e: Json) => (Number(e?.status) === 404 ? index(repoPath(REPO, await installedRepo())) : null)).catch(() => null);
 }
 
+/** The migrations `version`'s chart names in `dev.rancher.io/needs-migration`, from the index; null when it is not listed. */
+async function chartNeeds(version: string): Promise<string[] | null> {
+  const entry = ((await readChartIndex())?.entries?.[RELEASE_INSTALL_CHART] || []).find((e: Json) => String(e?.version || '') === version);
+
+  return entry ? finishUpdateNeedsOf(entry.annotations?.['dev.rancher.io/needs-migration']) : null;
+}
+
 /**
- * Release install gate. Multi-user migrations are retired, so installs are never held on migrations.
+ * Whether `wanted` may be installed yet (multi-user P2.13, P2.15; the plan's 2.8): a release whose chart names migrations
+ * (`dev.rancher.io/needs-migration`) waits until GET /system/migrations answers each one applied, and one whose chart the
+ * repository's index does not list, after one refresh, waits too, since what it needs is not known. A rollback never
+ * waits. The one gate every road to an install asks before it claims: the runner's hand-off (handOff, and a carry-on
+ * through it) and a person's press (installByPress). Answers what holds it (`held`: migration names, or the chart) and
+ * the words for the person; nothing when it may go.
  */
 export async function releaseHeld(wanted: { version: string; purpose: string }): Promise<{ held: string[]; why: string }> {
-  void wanted;
+  if (wanted?.purpose !== 'release') {
+    return { held: [], why: '' };
+  }
+  let needs = await chartNeeds(wanted.version);
 
-  return { held: [], why: '' };
+  if (!needs) {
+    await refreshChartRepo().catch(() => undefined);
+    await sleep(RELEASE_INSTALL_REFRESH_WAIT_MS);
+    needs = await chartNeeds(wanted.version);
+  }
+  if (!needs) {
+    return { held: ['its chart'], why: `The chart repository does not list ${ wanted.version } yet.` };
+  }
+  if (!needs.length) {
+    return { held: [], why: '' };
+  }
+  const answer = await devFetch(`${ DEV_API }/system/migrations`, { timeoutMs: 15_000 }).catch(() => null);
+  const held = finishUpdateHeld(Array.isArray(answer?.migrations) ? answer.migrations : null, needs);
+
+  return { held, why: held.length ? 'Finish this update before installing the next one.' : '' };
 }
 
 /** One hand-off: the hold, the claim, then the loop, then the record's last word. */

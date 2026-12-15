@@ -659,12 +659,36 @@ export const MU_P3_USER_ROUTES = [
     from: ['agent-signin.ts:health'],
   },
   {
+    call: 'GET /system/counts', now: 'a', where: 'Finish', decision: 'admin',
+    from: ['finish-update.ts:checkAfter', 'finish-update.ts:planFinish'],
+  },
+  {
     call: 'GET /system/health', now: 'a', where: 'drawer and conversations; every page: load; Settings and setup', decision: 'admin',
     from: [
       'agent-signin.ts:signinHealthRead', 'api-bootstrap.ts:probeDevApiHealth', 'setup-status.ts:watchHealth (hub)',
       // The Workbench's: the connection the footer names, the shared browser's footer item and its setup row (2026-12-15).
       'components/UsageMeters.vue:mounted (hub)', 'components/SharedBrowserStatus.vue:mounted (hub)', 'components/setup/ClusterSetup.vue:mounted (hub)',
     ],
+  },
+  {
+    call: 'GET /system/migrations', now: 'a', where: 'Finish; Live dev', decision: 'admin',
+    from: ['finish-update.ts:readMigrations', 'release-install.ts:releaseHeld'],
+  },
+  {
+    call: 'POST /system/migrations/{x}/apply', now: 'a', where: 'Finish', decision: 'admin',
+    from: ['finish-update.ts:pressFinish'],
+  },
+  {
+    call: 'POST /system/migrations/{x}/plan', now: 'a', where: 'Finish', decision: 'admin',
+    from: ['finish-update.ts:planFinish'],
+  },
+  {
+    call: 'POST /system/migrations/{x}/restore', now: 'a', where: 'Finish', decision: 'admin',
+    from: ['finish-update.ts:pressUndo'],
+  },
+  {
+    call: 'GET /system/migrations/person-adopt', now: 'a', where: 'Finish', decision: 'admin',
+    from: ['finish-update.ts:checkAfter', 'finish-update.ts:followStep', 'finish-update.ts:pressUndo', 'finish-update.ts:readAdopted'],
   },
   {
     call: 'GET /system/stats', now: 'p', where: 'the footer\'s usage', decision: 'own',
@@ -1089,6 +1113,7 @@ export const MU_P3_ADMIN_SURFACES = [
   // other form's face is Try again), and the update road's version action is an administrator's (runVersionAction).
   // Live Hooks Phase 5 (T-9): admin-only stop of a person's running user tool, invoked only from PersonSheet / admin WorkspaceTools.
   'tools.ts:adminStopUserTool',
+  'finish-update.ts',
   // P4.8: FileExplorer.vue checks `this.install.admin === false` before calling GET /system/fs.
   'components/FileExplorer.vue:read',
   // P5.3: People & access helpers in api-members.ts are only called from Settings -> People (rendered only for administrators).

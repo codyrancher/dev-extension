@@ -218,6 +218,7 @@ test('after Finish an administrator with no record gets one on their first perso
   const [one, two] = await Promise.all([n.personHere(n.req(N, 'POST')), n.personHere(n.req(N))]);
 
   assert.deepEqual(n.made, [{ userId: 'u-n', displayName: 'Noor' }]);
+  assert.deepEqual(n.carried, [N], 'their waiting preferences moved once, before the record is answered');
   assert.equal(one.owner, N);
   assert.equal(two.owner, N);
   await n.add(N, 'Noor\'s');

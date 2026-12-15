@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { MIGRATE_P1_GRANTS } from '../dev-api/migrate-p1-grants.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -209,4 +210,40 @@ test('dev-api\'s ClusterRole: get, list, create and delete on ClusterRoleBinding
   // Since phase 2's Finish on N=14 it makes a person's two reader Roles (tests/multiuser-p2-dev-api-rbac.test.mjs).
   // And since phase 3's P3.8, the person pod's Role and the exec Role, by name.
   assert.deepEqual(rules.filter((r) => r.resources.includes('roles')).map((r) => r.resourceNames || []), [[], ['person-reader', 'workspace-token-reader'], ['agent', 'dev-agent-exec']]);
+});
+
+test('the grants migration plans, applies and restores as dev-api: no call refused, and each restore passes the escalation check', async() => {
+  const rules = [...devApiRules(), ...EDIT];
+  const state = await seeds();
+  const { k8s, refused } = authorizedK8s(rules, state);
+  const plan = await MIGRATE_P1_GRANTS.plan({ k8s });
+
+  assert.deepEqual(plan.items.map((i) => i.name).sort(), ['creds-dev-global-terminal-barn', 'dev-global-terminal']);
+  for (const item of plan.items) {
+    assert.equal((await MIGRATE_P1_GRANTS.apply(item, { k8s })).state, 'applied', item.name);
+  }
+  assert.deepEqual([state.rolebindings.length, state.clusterrolebindings.length], [0, 0]);
+  for (const item of plan.items) {
+    assert.deepEqual(await MIGRATE_P1_GRANTS.restore(item, { k8s }), { id: item.id, state: 'restored' }, item.name);
+  }
+  assert.deepEqual(refused, []);
+  assert.deepEqual(state.clusterrolebindings.map((b) => [b.metadata.name, b.subjects[0].namespace]), [['dev-global-terminal', 'barn']]);
+});
+
+test('without the ClusterRoleBinding rule the plan cannot even read; with rights it does not hold, a restore names why', async() => {
+  const without = devApiRules().filter((r) => !r.resources.includes('clusterrolebindings'));
+
+  await assert.rejects(MIGRATE_P1_GRANTS.plan({ k8s: authorizedK8s([...without, ...EDIT], await seeds()).k8s }), { status: 403 });
+
+  // A terminal role grown past what dev-api holds: the restore is refused, not quietly done with `bind`.
+  const state = await seeds();
+  const { k8s } = authorizedK8s([...devApiRules(), ...EDIT], state);
+  const item = (await MIGRATE_P1_GRANTS.plan({ k8s })).items.find((i) => i.name === 'dev-global-terminal');
+
+  assert.equal((await MIGRATE_P1_GRANTS.apply(item, { k8s })).state, 'applied');
+  state.terminalRole.push({ apiGroups: [''], resources: ['nodes'], verbs: ['delete'] });
+  const back = await MIGRATE_P1_GRANTS.restore(item, { k8s });
+
+  assert.equal(back.state, 'failed');
+  assert.match(back.why, /^putting it back failed: attempting to grant RBAC permissions not currently held/);
 });

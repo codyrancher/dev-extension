@@ -16,6 +16,7 @@ import {
   agentNow, agentPress, agentWake, agentNoteDownstream, readAgent,
 } from '../agent-now';
 import { agentStartBody, agentStartDownstream } from '../agent-start.mjs';
+import { finishRun } from '../finish-update';
 import { openAgentPanel } from '../overlay';
 import WorkspaceReview from './WorkspaceReview.vue';
 import WorkspacePr from './WorkspacePr.vue';
@@ -3265,7 +3266,7 @@ export default {
      */
     agentBodyOf(conversation) {
       if (this.agentNow.downstream[this.workspace.name]) {
-        return agentStartDownstream('');
+        return agentStartDownstream(finishRun.adopted?.name || '');
       }
       const restart = this.agentNow.agent?.restart;
       // A preview's restart waits for whichever workspace it is looked at on.

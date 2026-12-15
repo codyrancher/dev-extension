@@ -7,6 +7,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { MIGRATE_P1_REGISTRY } from '../dev-api/migrate-p1.mjs';
+import { MIGRATE_P1_GRANTS } from '../dev-api/migrate-p1-grants.mjs';
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const server = fs.readFileSync(path.join(here, '..', 'dev-api', 'server.mjs'), 'utf8');
 
@@ -47,4 +50,10 @@ test('a workspace\'s namespace gets its account and nothing in dev-system (Phase
 test('the teardown still removes a binding an older release made', () => {
   assert.match(server, /const CREDS_BINDING_RE = new RegExp\(`\^creds-\$\{ WS_SA \}-dev-\(\.\+\)\$`\);/);
   assert.match(server, /rolebindings\/creds-\$\{ WS_SA \}-\$\{ namespace \}`, \{ method: 'DELETE' \}\)/);
+});
+
+test('the grants migration is the runner\'s, handed the apiserver alone', () => {
+  assert.ok(MIGRATE_P1_REGISTRY.some((r) => r.name === MIGRATE_P1_GRANTS.name && r.step === 'P1.8'));
+  assert.match(server, /^import \{ MIGRATE_P1_GRANTS \} from '\.\/migrate-p1-grants\.mjs';$/m);
+  assert.match(server, /\n {4}\{ \.\.\.MIGRATE_P1_GRANTS, deps: \(\) => \(\{ k8s \}\) \},\n/);
 });

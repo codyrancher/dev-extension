@@ -59,6 +59,7 @@ function maps(initial = {}) {
 test('the names are home-layout.mjs\'s, and person-docs\' copy is where the store reads it', () => {
   assert.deepEqual(LAYOUT_STORE_CLUSTER, { namespace: MY_WORK_LAYOUT.namespace, name: MY_WORK_LAYOUT.name });
   assert.equal(LAYOUT_STORE_KEY, MY_WORK_LAYOUT.key);
+  assert.match(fs.readFileSync(path.join(PKG, 'dev-api/migrate-p2-docs.mjs'), 'utf8'), /`dev-my-work`, when there is one, to\n\/\/\s+`dev-u-<id>\/my-work`/);
   assert.equal(LAYOUT_STORE_MAP, 'my-work');
 });
 

@@ -13,6 +13,9 @@ import {
 } from '../agent-start.mjs';
 import { runStateOf, RUN_STATES, runSummary } from '../workspace-inventory.mjs';
 import { goBackAgentsStopList, goBackAgentsStops } from '../go-back-agents.mjs';
+import { finishUpdateSheet, finishUpdatePreview, FINISH_UPDATE_AGENT_STATES } from '../finish-update.mjs';
+import { MIGRATE_P3_REGISTRY } from '../dev-api/migrate-p3.mjs';
+import { releaseNotesForbiddenIn, RELEASE_NOTES_PERSON_FORBIDDEN } from '../release-notes.mjs';
 import { agentItems, factsOf } from '../next-up.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -107,7 +110,7 @@ test('the designer\'s 10.1: a workspace on another cluster is its own body, with
 
   assert.match(now, /e\?\.status === 409 && e\?\.reason === 'downstream'/);
   assert.equal((rail.match(/if \(!agentNoteDownstream\(this\.workspace\.name, e\)\) \{\n\s+this\.noteError\(e\);/g) || []).length, 2, 'resume and New conversation');
-  assert.match(rail, /if \(this\.agentNow\.downstream\[this\.workspace\.name\]\) \{\n\s+return agentStartDownstream\(''\);/);
+  assert.match(rail, /if \(this\.agentNow\.downstream\[this\.workspace\.name\]\) \{\n\s+return agentStartDownstream\(finishRun\.adopted\?\.name \|\| ''\);/);
 });
 
 test('review 4.2: the body is drawn in place of the terminal in the drawer\'s and the rail\'s tabs and in every phone conversation', () => {
@@ -306,6 +309,29 @@ test('P3.12: R2\'s hold is asked on every road to an install: the hand-off, its 
   assert.match(install.slice(install.indexOf('export async function installByPress(')), /const hold = await releaseHeld\(wanted\);/);
   assert.match(install, /export function releaseCarryOn\(release: Json\): void \{\n\s+releaseHandOff\(release\);\n\}/, 'the carry-on goes through the hand-off');
   assert.match(install.slice(install.indexOf('export function releaseHandOff(')), /handOff\(/);
+});
+
+test('P3.12: phase 3\'s step labels, count words and agent-form sheet words pass the forbidden words and carry no hash', () => {
+  // Finish's own list (multiuser-p2-finish.test.mjs): the release notes' words and the internal ones.
+  const FORBIDDEN = [...RELEASE_NOTES_PERSON_FORBIDDEN, 'migration', 'migrations', 'phase', 'ConfigMap', 'namespace', 'secret store', 'hash'];
+  const texts = [
+    ...MIGRATE_P3_REGISTRY.map((e) => e.label),
+    // The count words, as counts-differ says them for each of phase 3's kinds.
+    ...[['agentLogin', 2, 1], ['agentCredential', 1, 0]].map(([kind, before, after]) => finishUpdateSheet({ ...finishUpdatePreview('agent-counts-differ'), differ: { kind, before, after } }).blocks.find((b) => b.kind === 'status').fix),
+    ...FINISH_UPDATE_AGENT_STATES.flatMap((state) => {
+      const s = finishUpdateSheet(finishUpdatePreview(`agent-${ state }`));
+
+      return [s.title, s.face?.label, ...s.blocks.flatMap((b) => [b.text, b.fix, b.label])];
+    }),
+  ].filter(Boolean);
+
+  assert.match(texts.join('\n'), /2 Claude Code sign-ins before, 1 now\./);
+  assert.match(texts.join('\n'), /1 agent's Rancher token before, 0 now\./);
+  assert.deepEqual(MIGRATE_P3_REGISTRY.map((e) => e.label), ['Move the agent\'s Claude Code sign-in to its person\'s own place', 'Move the agent\'s Rancher token to its person\'s own place']);
+  for (const text of texts) {
+    assert.deepEqual(releaseNotesForbiddenIn(text, FORBIDDEN), [], text);
+    assert.doesNotMatch(text, /\b[0-9a-f]{12,}\b/, text);
+  }
 });
 
 test('Next up: a private workspace\'s conversation is its own origin, in its private workspace, never a drawer item', () => {
