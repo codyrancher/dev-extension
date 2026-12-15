@@ -87,12 +87,12 @@ export function baseScript() {
     `mkdir -p ${ BIN } $WS/.claude $WS/artifacts/a11y $WS/.kube $WS/.queue $WS/.home/.local/bin $WS/.home/.config/gh`,
     // In the background: a review should not wait a minute for ffmpeg it may never use. setsid so
     // it outlives the exec, and a marker older than any real run is not stopping anything.
-    'if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v lsof >/dev/null 2>&1; then',
+    'if [ "$(id -u)" = 0 ] && { ! command -v ffmpeg >/dev/null 2>&1 || ! command -v lsof >/dev/null 2>&1; }; then',
     '  find /tmp/.dev-apt -mmin +15 -delete 2>/dev/null || true',
     `  if [ ! -f /tmp/.dev-apt ]; then touch /tmp/.dev-apt; setsid sh -c 'apt-get -o DPkg::Lock::Timeout=300 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq ffmpeg jq lsof iproute2 >/dev/null 2>&1; rm -f /tmp/.dev-apt' >$WS/.apt.log 2>&1 </dev/null & fi`,
     'fi',
-    `git config --global --add safe.directory $WS/dashboard 2>/dev/null || true`,
-    `chown -R node:node ${ BIN } $WS/.claude $WS/artifacts $WS/.kube $WS/.queue $WS/.home/.local $WS/.home/.config 2>/dev/null || true`,
+    'HOME=$WS/.home git config --global --add safe.directory $WS/dashboard 2>/dev/null || true',
+    `if [ "$(id -u)" = 0 ]; then chown -R node:node ${ BIN } $WS/.claude $WS/artifacts $WS/.kube $WS/.queue $WS/.home/.local $WS/.home/.config 2>/dev/null || true; fi`,
     'echo BASE-OK',
   ].join('\n');
 }
@@ -290,6 +290,8 @@ export function rancherKubeconfig({ server, token = '', exec = '' }) {
 export function environmentScript({
   workspace, rancher = '', github = '', login = '', browser = '', browserCdp, githubCdp, devApi, helper = false, rancherHelper = false,
 }) {
+  const safeRancher = /^[A-Za-z0-9_-]+:[A-Za-z0-9]+$/.test(String(rancher || '')) ? String(rancher) : '';
+  const envMode = rancherHelper && helper ? '640' : '600';
   // The heredoc below is unquoted, so `$VAR` in it is expanded and a backquote would run a command:
   // the note is plain words for that reason (a backquoted `gh auth token` would write the token in).
   // The helper and the wrapper themselves are workspace-credential.mjs's.
@@ -302,7 +304,7 @@ export function environmentScript({
     'U="${API:-$RANCHER_URL}"',
     `BR='${ browser }'`,
     // With the Rancher helper and no token given, the helper's, so the token is in no argv (run it under the proof).
-    rancherHelper && !rancher ? `T=${ RANCHER_HELPER_ASK }` : `T='${ rancher }'`,
+    rancherHelper && !safeRancher ? `T=${ RANCHER_HELPER_ASK }` : `T='${ safeRancher }'`,
     `PREV=$(grep '^RANCHER_URL=' ${ ENV_FILE } 2>/dev/null | cut -d= -f2-)`,
     'PICK=""',
     'for C in "$U" "$PREV" "$BR"; do',
@@ -320,7 +322,7 @@ export function environmentScript({
     'API=$U',
     'RANCHER_URL=$U',
     'RANCHER_HOST_NAME=$H',
-    rancherHelper ? RANCHER_ENV_NOTE : `RANCHER_TOKEN=${ rancher }`,
+    rancherHelper ? RANCHER_ENV_NOTE : `RANCHER_TOKEN=${ safeRancher }`,
     `HARNESS_API=${ devApi }`,
     `CLAUDE_HARNESS_API=${ devApi }`,
     `HARNESS_PROJECT=${ workspace }`,
@@ -337,7 +339,7 @@ export function environmentScript({
     'CYPRESS_CACHE_FOLDER=/workspaces/.shared/cypress',
     'PLAYWRIGHT_BROWSERS_PATH=/workspaces/.shared/playwright',
     'EOF',
-    `chown node:node ${ ENV_FILE } && chmod 600 ${ ENV_FILE }`,
+    `chown node:node ${ ENV_FILE } && chmod ${ envMode } ${ ENV_FILE }`,
     `touch $WS/.home/.bashrc`,
     `grep -q 'source $WS/.env' $WS/.home/.bashrc || printf '%s\\n' '# dev extension (the harness put the same in init.sh)' 'set -a; source $WS/.env; set +a' 'export PATH=$WS/bin:$PATH' >> $WS/.home/.bashrc`,
     `chown node:node $WS/.home/.bashrc`,
@@ -352,7 +354,7 @@ chown -R node:node $WS/.home/.config/gh && chmod 600 $WS/.home/.config/gh/hosts.
 echo "https://${ login }:${ github }@github.com" > $WS/.git-credentials && chown node:node $WS/.git-credentials && chmod 600 $WS/.git-credentials` : 'true',
     rancherHelper ? `cat > $WS/.kube/config <<EOF
 ${ rancherKubeconfig({ server: '$U/k8s/clusters/local', exec: RANCHER_HELPER }) }EOF
-chown -R node:node $WS/.kube && chmod 600 $WS/.kube/config` : rancher ? `cat > $WS/.kube/config <<EOF
+chown -R node:node $WS/.kube && chmod ${ envMode } $WS/.kube/config` : safeRancher ? `cat > $WS/.kube/config <<EOF
 apiVersion: v1
 kind: Config
 clusters:
@@ -363,7 +365,7 @@ clusters:
 users:
 - name: local
   user:
-    token: ${ rancher }
+    token: ${ safeRancher }
 contexts:
 - name: local
   context:

@@ -214,86 +214,96 @@ export async function credentialHelperMain(service, apiserver, saDir, kind = 'gi
     });
   }
 
-  // Which workspace this is: the pod's own account, which the apiserver vouches for. Its name and
-  // namespace are read off the token's claims, and the files beside it say the same for an older one.
-  let own = '';
-
-  try {
-    own = fs.readFileSync(`${ saDir }/token`, 'utf8').trim();
-  } catch { /* said below */ }
-  if (!own) {
-    say(`this pod has no ServiceAccount token at ${ saDir }/token, so it cannot say which workspace it is.`);
-
-    return 1;
-  }
-  let namespace = '';
-  let account = '';
-
-  try {
-    const claims = JSON.parse(Buffer.from(own.split('.')[1] || '', 'base64url').toString('utf8'))['kubernetes.io'] || {};
-
-    namespace = String(claims.namespace || '');
-    account = String(claims.serviceaccount?.name || '');
-  } catch { /* the files below */ }
-  if (!namespace) {
-    try {
-      namespace = fs.readFileSync(`${ saDir }/namespace`, 'utf8').trim();
-    } catch { /* said below */ }
-  }
-  account = account || 'dev-workspace';
-  let ca;
-
-  try {
-    ca = fs.readFileSync(`${ saDir }/ca.crt`);
-  } catch {
-    ca = undefined;
-  }
-  const host = process.env.KUBERNETES_SERVICE_HOST || 'kubernetes.default.svc';
-  const base = apiserver || `https://${ host.includes(':') ? `[${ host }]` : host }:${ process.env.KUBERNETES_SERVICE_PORT || 443 }`;
-  let minted = '';
   // A release Job's proof (R1): dev-api mints it with the Job, and external-services-api takes it for git and whoami
   // from a pod of that Job alone, so the token below is bound to this pod (the Job's downward API names it).
   const carried = String(process.env.RELEASE_GIT_PROOF || '').trim();
-  const bound = process.env.RELEASE_POD_NAME ? {
-    boundObjectRef: {
-      apiVersion: 'v1', kind: 'Pod', name: String(process.env.RELEASE_POD_NAME), ...(process.env.RELEASE_POD_UID ? { uid: String(process.env.RELEASE_POD_UID) } : {}),
-    },
-  } : {};
+  const projectedPath = process.env.DEV_PROOF_EXT_TOKEN || (saDir === '/var/run/secrets/kubernetes.io/serviceaccount' ? '/var/run/secrets/external-services-api/token' : '');
+  let minted = '';
 
-  // A token for the service's audience alone, ten minutes long (the least the apiserver mints), used
-  // for this one request: it is no use against the apiserver, and it is dropped with the process.
-  //
-  // A refusal or no answer is asked again twice, a second and then two apart, before it is said. A new
-  // workspace's first clone runs this seconds after the Bundle that holds both the pod and the
-  // RoleBinding letting its account mint was applied (dev-api lays the helper out before the pod
-  // exists), and an authorizer that has not seen the binding yet answers 403 until it has; an apiserver
-  // restarting answers nothing for as long.
-  for (let tries = 1; ; tries++) {
-    let asked;
+  if (projectedPath) {
+    try {
+      minted = fs.readFileSync(projectedPath, 'utf8').trim();
+    } catch { /* fall back to apiserver TokenRequest for legacy pods */ }
+  }
+
+  if (!minted) {
+    // Which workspace this is: the pod's own account, which the apiserver vouches for. Its name and
+    // namespace are read off the token's claims, and the files beside it say the same for an older one.
+    let own = '';
 
     try {
-      asked = await call(`${ base }/api/v1/namespaces/${ encodeURIComponent(namespace) }/serviceaccounts/${ encodeURIComponent(account) }/token`, {
-        method:  'POST',
-        headers: { authorization: `Bearer ${ own }`, 'content-type': 'application/json' },
-        payload: JSON.stringify({ apiVersion: 'authentication.k8s.io/v1', kind: 'TokenRequest', spec: { audiences: ['external-services-api'], expirationSeconds: 600, ...bound } }),
-        ca,
-      });
-    } catch (e) {
-      asked = { status: 0, text: '', error: e.message };
-    }
-    try {
-      minted = asked.status < 300 && asked.status > 0 ? String(JSON.parse(asked.text)?.status?.token || '') : '';
+      own = fs.readFileSync(`${ saDir }/token`, 'utf8').trim();
     } catch { /* said below */ }
-    if (minted) {
-      break;
-    }
-    if ([0, 403, 429, 500, 502, 503, 504].includes(asked.status) && tries < 3) {
-      await new Promise((resolve) => setTimeout(resolve, tries * 1000));
-      continue;
-    }
-    say(asked.status ? `the apiserver would not mint a token for ${ namespace }/${ account } (${ asked.status }).` : `the apiserver could not be asked for a token: ${ asked.error }`);
+    if (!own) {
+      say(`this pod has no ServiceAccount token at ${ saDir }/token, so it cannot say which workspace it is.`);
 
-    return 1;
+      return 1;
+    }
+    let namespace = '';
+    let account = '';
+
+    try {
+      const claims = JSON.parse(Buffer.from(own.split('.')[1] || '', 'base64url').toString('utf8'))['kubernetes.io'] || {};
+
+      namespace = String(claims.namespace || '');
+      account = String(claims.serviceaccount?.name || '');
+    } catch { /* the files below */ }
+    if (!namespace) {
+      try {
+        namespace = fs.readFileSync(`${ saDir }/namespace`, 'utf8').trim();
+      } catch { /* said below */ }
+    }
+    account = account || 'dev-workspace';
+    let ca;
+
+    try {
+      ca = fs.readFileSync(`${ saDir }/ca.crt`);
+    } catch {
+      ca = undefined;
+    }
+    const host = process.env.KUBERNETES_SERVICE_HOST || 'kubernetes.default.svc';
+    const base = apiserver || `https://${ host.includes(':') ? `[${ host }]` : host }:${ process.env.KUBERNETES_SERVICE_PORT || 443 }`;
+    const bound = process.env.RELEASE_POD_NAME ? {
+      boundObjectRef: {
+        apiVersion: 'v1', kind: 'Pod', name: String(process.env.RELEASE_POD_NAME), ...(process.env.RELEASE_POD_UID ? { uid: String(process.env.RELEASE_POD_UID) } : {}),
+      },
+    } : {};
+
+    // A token for the service's audience alone, ten minutes long (the least the apiserver mints), used
+    // for this one request: it is no use against the apiserver, and it is dropped with the process.
+    //
+    // A refusal or no answer is asked again twice, a second and then two apart, before it is said. A new
+    // workspace's first clone runs this seconds after the Bundle that holds both the pod and the
+    // RoleBinding letting its account mint was applied (dev-api lays the helper out before the pod
+    // exists), and an authorizer that has not seen the binding yet answers 403 until it has; an apiserver
+    // restarting answers nothing for as long.
+    for (let tries = 1; ; tries++) {
+      let asked;
+
+      try {
+        asked = await call(`${ base }/api/v1/namespaces/${ encodeURIComponent(namespace) }/serviceaccounts/${ encodeURIComponent(account) }/token`, {
+          method:  'POST',
+          headers: { authorization: `Bearer ${ own }`, 'content-type': 'application/json' },
+          payload: JSON.stringify({ apiVersion: 'authentication.k8s.io/v1', kind: 'TokenRequest', spec: { audiences: ['external-services-api'], expirationSeconds: 600, ...bound } }),
+          ca,
+        });
+      } catch (e) {
+        asked = { status: 0, text: '', error: e.message };
+      }
+      try {
+        minted = asked.status < 300 && asked.status > 0 ? String(JSON.parse(asked.text)?.status?.token || '') : '';
+      } catch { /* said below */ }
+      if (minted) {
+        break;
+      }
+      if ([0, 403, 429, 500, 502, 503, 504].includes(asked.status) && tries < 3) {
+        await new Promise((resolve) => setTimeout(resolve, tries * 1000));
+        continue;
+      }
+      say(asked.status ? `the apiserver would not mint a token for ${ namespace }/${ account } (${ asked.status }).` : `the apiserver could not be asked for a token: ${ asked.error }`);
+
+      return 1;
+    }
   }
 
   const [method, path] = { git: ['POST', '/credentials/git'], gh: ['GET', '/credentials/gh'], whoami: ['GET', '/credentials/whoami'] }[route];

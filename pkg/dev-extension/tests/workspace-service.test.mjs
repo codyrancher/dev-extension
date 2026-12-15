@@ -490,7 +490,7 @@ test('the skills are laid out for the workspace\'s issue or pull request, and a 
 
   await issue.prepare('lte-issue-12');
   assert.ok(issue.asked.includes('SEED 12/'), issue.asked.join(' | '));
-  assert.ok(issue.asked.includes('ENV http://cdp'));
+  assert.ok(issue.asked.some((a) => a.startsWith('ENV ') && a.endsWith('/browser/cdp')), issue.asked.join(' | '));
 
   const own = preparing(['CHECKOUT-OK\n']);
 

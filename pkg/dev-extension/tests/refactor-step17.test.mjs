@@ -273,7 +273,7 @@ test('a 41-character leased name is still leased: made without its prefix, label
   // The rail's leased, the workspace page's, the prepare's browser. (The idle stop that read it too is gone, 2026-12-09.)
   assert.match(read('components/WorkspaceRail.vue'), /leased\(\) \{\n\s+return identityOf\(this\.workspace \|\| \{\}\)\.leased;/);
   assert.match(read('pages/WorkspaceDetail.vue'), /return !!this\.workspace && !identityOf\(this\.workspace\)\.leased;/);
-  assert.match(fnOf(server, 'async function wsPrepare('), /browserCdp: identity\.leased \? `\$\{ await cdpBase\(\) \}` : 'http:\/\/localhost:9222',/);
+  assert.match(fnOf(server, 'async function wsPrepare('), /browserCdp: identity\.leased \? browserRelayUrl\(DEV_API_FOR_PODS\) : 'http:\/\/localhost:9222',/);
   assert.doesNotMatch(read('config/constants.ts'), /export function lteName/);
 });
 

@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.976",
+    "date": "2026-12-15",
+    "summary": "Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs."
+  },
+  {
     "version": "0.3.975",
     "date": "2026-12-15",
     "summary": "Fixed multiuser workspace provisioning so image-baked gh/jq skip unwritable /workspaces/.shared/tools and recreated workspaces automatically rebind Released PVs."
@@ -150,11 +155,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   },
   {
     "version": "0.3.940",
-    "date": "2026-12-13",
-    "summary": "Hooks can now carry agent prompts and skills across all hook kinds, the Hooks page opens agent prompts directly, and the Workbench menu uses a compact Live toggle."
-  },
-  {
-    "version": "0.3.939",
     "date": "2026-12-13",
     "summary": "Hooks can now carry agent prompts and skills across all hook kinds, the Hooks page opens agent prompts directly, and the Workbench menu uses a compact Live toggle."
   }

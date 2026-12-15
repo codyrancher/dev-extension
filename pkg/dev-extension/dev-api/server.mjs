@@ -10079,9 +10079,34 @@ const callerClass = callerClassFor({
   // A workspace command's proof (P1.6c): signed with dev-proof-key (wsProofKeys, read every minute), for the pod's
   // workspace and its owner now. ext-api's revocations of a replayed ticket's session are its own; a rotation ends
   // every session here too.
-  verify:         ({ proof, workspace, owner }) => proofVerify({
-    crypto, keys: wsProofKeys, proof, workspace, owner,
-  }),
+  verify:         async({ proof, workspace, owner }) => {
+    const inst = await installationNamed(workspace).catch(() => null);
+    const memberships = projectMembersState.current || (owner ? await projectMembersLoadAll({ k8s, records: await people.people().catch(() => []) }).catch(() => null) : null);
+
+    return proofVerify({
+      crypto,
+      keys: wsProofKeys,
+      proof,
+      workspace,
+      owner,
+      may:  (p) => {
+        if (p === String(owner || '')) {
+          return true;
+        }
+        if (!memberships || !p) {
+          return false;
+        }
+        const uid = personIdOf(p) || (personIdValid(p) ? p : '');
+        const role = projectMembersCallerRole({
+          caller:      { owner: p, names: [p], userId: uid || p },
+          workspace:   inst || { name: workspace, owner },
+          memberships,
+        });
+
+        return role === 'owner' || role === 'collaborator';
+      },
+    });
+  },
   verifyDownstream: ({ proof }) => callerClassDownstreamVerify({
     crypto, keys: wsDownstreamProofKeys, proof,
   }),
@@ -19804,9 +19829,7 @@ async function wsFinishNamespace(name, title, say) {
     nsPatch.metadata.annotations = { ...(nsPatch.metadata.annotations || {}), [TITLE_ANNOTATION]: trimmed };
   }
   await k8s(`/api/v1/namespaces/${ namespace }`, { method: 'PATCH', body: JSON.stringify(nsPatch) }).catch(() => {});
-  if (!personProjectIsExcludedNamespace(namespace)) {
-    await treeVolumesEnsure({ k8s, workspace: name, namespace }).catch((e) => console.error(`[dev-api] workspace ${ name }: tree volumes could not be ensured:`, e.message || e));
-  }
+  await treeVolumesEnsure({ k8s, workspace: name, namespace }).catch((e) => console.error(`[dev-api] workspace ${ name }: tree volumes could not be ensured:`, e.message || e));
 
   return WS_TERMINAL_FILES.filter((f) => !seed[f]);
 }
@@ -19994,7 +20017,9 @@ async function wsRancherToken(target, workspace, host) {
       };
     }
   }
-  const own = String(await inWorkspacePod(target, workspace, rancherTokenScript(host, { helper: true }), false, { proof: true })).trim();
+  const ownRaw = String(await inWorkspacePod(target, workspace, rancherTokenScript(host, { helper: true }), false, { proof: true }));
+  const ownLine = ownRaw.split('\n').map((l) => l.trim()).filter(Boolean).pop() || '';
+  const own = PERSON_ID_TOKEN_SHAPE.test(ownLine) ? ownLine : '';
 
   if (own) {
     return { token: own, host: '', handed: false };
@@ -20142,8 +20167,8 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
     ...(helper ? { helper } : {}),
     // The Rancher the token answered on, as the fallback the environment files it under.
     browser:    found.host || host,
-    // A leased workspace drives the shared browser; an all-in-one one has its own beside it.
-    browserCdp: identity.leased ? `${ await cdpBase() }` : 'http://localhost:9222',
+    // A leased workspace drives the browser through dev-api's proof-checked relay; an all-in-one one has its own beside it.
+    browserCdp: identity.leased ? browserRelayUrl(DEV_API_FOR_PODS) : 'http://localhost:9222',
     githubCdp:  browserRelayUrl(DEV_API_FOR_PODS),
     devApi:     DEV_API_FOR_PODS,
   }), 'ENV-OK', false, { proof: true });

@@ -611,6 +611,9 @@ export function lteWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED, {
             '            - name: terminal',
             '              mountPath: /seed',
             '              readOnly: true',
+            '            - name: ext-api-token',
+            '              mountPath: /var/run/secrets/external-services-api',
+            '              readOnly: true',
             // Ready when the dependencies are in, which is the first moment a command run in
             // here does what it says. Readiness only, never a startup probe: a startup probe
             // that fails takes the pod with it, and a pod that is merely not-ready-yet is still
@@ -637,6 +640,13 @@ export function lteWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED, {
             '            name: dev-terminal',
             '            defaultMode: 365',
             '            optional: true',
+            '        - name: ext-api-token',
+            '          projected:',
+            '            sources:',
+            '              - serviceAccountToken:',
+            '                  audience: external-services-api',
+            '                  expirationSeconds: 3600',
+            '                  path: token',
             '',
           ].join('\n'),
         },

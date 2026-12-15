@@ -175,7 +175,9 @@ export async function browserRelayHttp({
         upRes.on('end', () => {
           const raw = Buffer.concat(chunks);
           const isJson = contentType.includes('json') || upstreamPath.startsWith('/json');
-          const body = isJson ? Buffer.from(browserRelayRewriteBody(raw.toString('utf8'), req.headers?.host), 'utf8') : raw;
+          const fwdHost = String(req.headers?.['x-forwarded-host'] || '').trim();
+          const rewriteHost = /^127\.0\.0\.1:\d+$/.test(fwdHost) ? fwdHost : req.headers?.host;
+          const body = isJson ? Buffer.from(browserRelayRewriteBody(raw.toString('utf8'), rewriteHost), 'utf8') : raw;
 
           if (!res.headersSent) {
             res.writeHead(upRes.statusCode || 502, {

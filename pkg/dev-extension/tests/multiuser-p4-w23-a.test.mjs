@@ -119,6 +119,22 @@ test('P4.2: browserRelayHttp sends Host: 127.0.0.1:9222, rewrites debugger URL, 
     assert.equal(seenHost, BROWSER_RELAY_HOST);
     assert.equal(body.webSocketDebuggerUrl, `ws://127.0.0.1:${ relayPort }/browser/cdp/devtools/browser/xyz`);
 
+    // When proxied through dev-proof's loopback listener, x-forwarded-host keeps WebSocket upgrades on 127.0.0.1:<port>.
+    const fwdResp = await fetch(`http://127.0.0.1:${ relayPort }/browser/cdp/json/version`, {
+      headers: { 'x-forwarded-host': '127.0.0.1:43210' },
+    });
+    const fwdBody = await fwdResp.json();
+
+    assert.equal(fwdBody.webSocketDebuggerUrl, 'ws://127.0.0.1:43210/browser/cdp/devtools/browser/xyz');
+
+    // Non-loopback x-forwarded-host is ignored and falls back to Host.
+    const badFwdResp = await fetch(`http://127.0.0.1:${ relayPort }/browser/cdp/json/version`, {
+      headers: { 'x-forwarded-host': 'evil.example:9222' },
+    });
+    const badFwdBody = await badFwdResp.json();
+
+    assert.equal(badFwdBody.webSocketDebuggerUrl, `ws://127.0.0.1:${ relayPort }/browser/cdp/devtools/browser/xyz`);
+
     const echoed = await new Promise((resolve, reject) => {
       const sock = net.connect({ host: '127.0.0.1', port: relayPort }, () => {
         sock.write('GET /browser/cdp/devtools/browser/xyz HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n');
@@ -157,6 +173,7 @@ test('P4.2: server.mjs drops /github/signin and /browser/contexts from HUB_SHARE
   assert.ok(hubLine, 'HUB_SHARED exists');
   assert.doesNotMatch(hubLine, /\/github\/signin/);
   assert.doesNotMatch(hubLine, /\/browser\/contexts/);
+  assert.match(serverSrc, /browserCdp:\s+identity\.leased \? browserRelayUrl\(DEV_API_FOR_PODS\) : 'http:\/\/localhost:9222'/);
   assert.match(serverSrc, /githubCdp:\s+browserRelayUrl\(DEV_API_FOR_PODS\)/);
   assert.match(serverSrc, /if \(!targetInfos\.some\(\(t\) => t\?\.targetId === targetId\)\) \{\s*throw failure\(403, 'Not yours\.'\);/);
 });

@@ -542,7 +542,8 @@ test('with the Rancher helper, the environment holds no token: .env says where i
   assert.ok(env.split('\n').includes(RANCHER_ENV_NOTE), 'the note, written as it is');
   assert.equal(kube, rancherKubeconfig({ server: '/k8s/clusters/local', exec: `${ ws }/bin/${ RANCHER_HELPER_NAME }` }), 'no Rancher answered the test, so the server is the empty one');
   assert.match(kube, /apiVersion: client\.authentication\.k8s\.io\/v1\n\s+command: \S+\/bin\/rancher-credential-dev\n\s+args:\n\s+- rancher-exec\n\s+interactiveMode: Never/);
-  assert.equal(fs.statSync(path.join(ws, '.kube/config')).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(path.join(ws, '.kube/config')).mode & 0o777, 0o640);
+  assert.equal(fs.statSync(path.join(ws, '.env')).mode & 0o777, 0o640);
   // Sourced as dev-shell sources it, it sets no RANCHER_TOKEN, so no process a command starts inherits one.
   assert.equal(execFileSync('bash', ['-c', `set -a; . ${ ws }/.env; set +a; printf '%s|%s' "\${RANCHER_TOKEN:+set}" "$HARNESS_PROJECT"`], { env: { PATH: process.env.PATH } }).toString(), '|lte-alice');
 

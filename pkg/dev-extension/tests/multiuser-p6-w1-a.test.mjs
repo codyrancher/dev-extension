@@ -13,7 +13,7 @@ import {
   projectMembersBellText, projectMembersExecRole, projectMembersSync,
 } from '../dev-api/project-members.mjs';
 import {
-  COLLAB_EXEC_KIND, COLLAB_EXEC_CONTAINER, COLLAB_EXEC_IMAGE, COLLAB_EXEC_GID, COLLAB_EXEC_FS_GROUP, COLLAB_EXEC_UID_MIN, COLLAB_EXEC_UID_SPAN,
+  COLLAB_EXEC_KIND, COLLAB_EXEC_CONTAINER, COLLAB_EXEC_IMAGE, COLLAB_EXEC_GID, COLLAB_EXEC_FS_GROUP, COLLAB_EXEC_UID_MIN, COLLAB_EXEC_UID_SPAN, COLLAB_EXEC_WS_SA,
   collabExecHash, collabExecUid, collabExecDeploymentName, collabExecDeployment,
   collabExecEnsure, collabExecRemove, collabExecPodFor, collabExecReconcileStaleEditBindings,
 } from '../dev-api/collab-exec.mjs';
@@ -298,13 +298,35 @@ test('P6.2 S20: collabExecDeployment creates <ws>-u-<hash> with deterministic no
   assert.equal(dep.metadata.labels['dev.rancher.io/kind'], COLLAB_EXEC_KIND);
   const podSpec = dep.spec.template.spec;
 
+  assert.equal(podSpec.serviceAccountName, COLLAB_EXEC_WS_SA, 'collab exec pod uses dev-workspace SA');
   assert.equal(podSpec.automountServiceAccountToken, false, 'S31: no SA token mounted');
   assert.equal(podSpec.hostNetwork, false);
   assert.equal(podSpec.securityContext.runAsNonRoot, true);
   assert.equal(podSpec.securityContext.runAsUser, uidBob);
   assert.equal(podSpec.securityContext.runAsGroup, COLLAB_EXEC_GID);
   assert.equal(podSpec.securityContext.fsGroup, COLLAB_EXEC_FS_GROUP);
+  const extVol = podSpec.volumes.find((v) => v.name === 'ext-api-token');
+
+  assert.deepEqual(extVol, {
+    name:      'ext-api-token',
+    projected: {
+      sources: [{
+        serviceAccountToken: {
+          audience:          'external-services-api',
+          expirationSeconds: 3600,
+          path:              'token',
+        },
+      }],
+    },
+  });
   const c = podSpec.containers[0];
+  const extMount = c.volumeMounts.find((m) => m.name === 'ext-api-token');
+
+  assert.deepEqual(extMount, {
+    name:      'ext-api-token',
+    mountPath: '/var/run/secrets/external-services-api',
+    readOnly:  true,
+  });
 
   assert.equal(COLLAB_EXEC_CONTAINER, 'workspace');
   assert.equal(c.name, 'workspace');

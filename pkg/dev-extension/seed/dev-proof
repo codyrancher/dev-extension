@@ -69,6 +69,7 @@ TICKET = os.environ.pop('DEV_TICKET', '')
 # The addresses are the cluster's; the tests point them at fakes.
 SERVICE = os.environ.get('DEV_PROOF_SERVICE') or 'http://external-services-api.dev-system.svc:8080'
 SA_DIR = os.environ.get('DEV_PROOF_SA') or '/var/run/secrets/kubernetes.io/serviceaccount'
+EXT_API_TOKEN_FILE = os.environ.get('DEV_PROOF_EXT_TOKEN') or ('' if os.environ.get('DEV_PROOF_SA') else '/var/run/secrets/external-services-api/token')
 APISERVER = os.environ.get('DEV_PROOF_APISERVER') or ''
 DEV_API = os.environ.get('DEV_PROOF_DEV_API') or 'http://dev-api.dev-system.svc.cluster.local:8080'
 ROUTES = {
@@ -114,6 +115,14 @@ class Account:
             return self.token
 
     def _mint(self):
+        if EXT_API_TOKEN_FILE:
+            try:
+                with open(EXT_API_TOKEN_FILE) as f:
+                    projected = f.read().strip()
+                if projected:
+                    return projected
+            except OSError:
+                pass
         try:
             with open(os.path.join(SA_DIR, 'token')) as f:
                 own = f.read().strip()
@@ -263,7 +272,7 @@ LOOPBACK = '127.0.0.1'
 # /proc/net/tcp writes an IPv4 address as the 32-bit word it is in memory.
 LOOPBACK_HEX = '%08X' % struct.unpack('=I', socket.inet_aton(LOOPBACK))[0]
 # Headers a hop sets for itself, and the proof, which only the broker puts on a request.
-HOP_HEADERS = {b'connection', b'proxy-connection', b'keep-alive', b'host', b'x-dev-proof', b'proxy-authorization', b'te', b'trailer'}
+HOP_HEADERS = {b'connection', b'proxy-connection', b'keep-alive', b'host', b'x-dev-proof', b'x-forwarded-host', b'proxy-authorization', b'te', b'trailer'}
 
 
 def tcp_inode(peer_port, own_port):
@@ -315,7 +324,7 @@ def request_head(conn):
     return head, rest
 
 
-def forwarded_head(head, session, upstream):
+def forwarded_head(head, session, upstream, forwarded_host=''):
     """The request's head for dev-api: its own Host, the session as x-dev-proof, one request per connection; or None."""
     lines = head.split(b'\r\n')
     parts = lines[0].split(b' ')
@@ -335,6 +344,8 @@ def forwarded_head(head, session, upstream):
             kept.append(line)
     # A request to upgrade (a websocket) keeps its connection: it becomes the stream both ways pass over.
     tail = [b'Host: ' + upstream.encode(), b'Connection: ' + (b'upgrade' if upgrade else b'close'), b'x-dev-proof: ' + session.encode()]
+    if forwarded_host:
+        tail.append(b'X-Forwarded-Host: ' + forwarded_host.encode())
     return b'\r\n'.join([b'%s %s %s' % (parts[0], target, parts[2])] + kept + tail) + b'\r\n\r\n'
 
 
@@ -366,7 +377,7 @@ def proxy_one(conn, session, own_port):
                 return
             target = urllib.parse.urlsplit(DEV_API)
             upstream = '%s:%d' % (target.hostname, target.port or 80)
-            forwarded = forwarded_head(head, session, upstream) if head is not None else None
+            forwarded = forwarded_head(head, session, upstream, '%s:%d' % (LOOPBACK, own_port)) if head is not None else None
             if forwarded is None:
                 conn.sendall(http_refusal(400, b'Bad Request', 'An HTTP/1 request, its head within 64 KiB.'))
                 return

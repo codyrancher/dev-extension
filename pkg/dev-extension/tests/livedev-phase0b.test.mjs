@@ -487,22 +487,23 @@ test('the workspace App is unchanged: its render fingerprint for the cluster\'s 
   // `dev.rancher.io/rendered-inputs` stamp each carried; all 31 matched this computation then. Since 2026-11-28
   // their values here are placeholders (rancherUrl), so the Installation's half is the placeholders' while the
   // App's half is what every one of them carries: a different one renders all of them again and restarts every
-  // workspace pod. It moved on purpose from 2b95de70 to cf6926f9 on 2026-11-30 (issue #138), and to d25e6c50 in
-  // multi-user Phase 6 (S20 group-writable tree/fsGroup 1000 + S31 drop ClusterRole/edit & automountServiceAccountToken: false).
+  // workspace pod. It moved on purpose from 2b95de70 to cf6926f9 on 2026-11-30 (issue #138), to d25e6c50 in
+  // multi-user Phase 6 (S20 group-writable tree/fsGroup 1000 + S31 drop ClusterRole/edit & automountServiceAccountToken: false),
+  // and to bb7a736c when the projected external-services-api ServiceAccount token volume was added.
   const stamped = [
     {
       name: 'lte-pr-1253',
       spec: {
         app: 'lte-workspace', namespace: 'dev-lte-pr-1253', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com', repo: 'harvester/harvester-ui-extension' },
       },
-      stamp: '1.d25e6c50.b33667bb',
+      stamp: '1.bb7a736c.b33667bb',
     },
     {
       name: 'lte-e2e-experiment',
       spec: {
         app: 'lte-workspace', namespace: 'dev-lte-e2e-experiment', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com' },
       },
-      stamp: '1.d25e6c50.d097087b',
+      stamp: '1.bb7a736c.d097087b',
     },
   ];
 

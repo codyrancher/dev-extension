@@ -24,7 +24,7 @@ const users = [
 
 /** A classifier over a fixed cluster: `at` maps an address to its pods, `instances` names Installations. */
 function classifier({
-  at = {}, instances = {}, admins = ['u-admin'], review, peers = [], tools = [], gone, clock, userList = users, standing = '',
+  at = {}, instances = {}, admins = ['u-admin'], review, peers = [], tools = [], gone, clock, userList = users, standing = '', verify,
 } = {}) {
   const asked = { pods: 0, reviews: [] };
   const c = callerClassFor({
@@ -51,6 +51,7 @@ function classifier({
     }),
     // Since P2.7 the agent is the person whose record names it; before person-adopt, the standing owner's legacy record.
     agentPerson: async() => (standing ? { owner: standing.replace(/^dev-secrets-/, ''), userId: '', legacy: true } : null),
+    verify,
     now:         clock ? () => clock.t : undefined,
   });
 
@@ -234,4 +235,36 @@ test('callerClassPlace keeps the uid only when one pod holds the address', () =>
 
   assert.equal(one.uid, 'u1');
   assert.equal(two.uid, '');
+});
+
+test('a collaborator proof in an admin workspace resolves names, admin, and user for claims.p, never the owner', async() => {
+  const at = { '10.0.6.1': [pod('dev-lte-admin', 'ws')] };
+  const instances = { 'lte-admin': installation('lte-admin', 'local---u-admin') };
+  const { c } = classifier({
+    at,
+    instances,
+    admins: ['u-admin'],
+    verify: ({ proof }) => ({
+      p: proof === 'unknown-proof' ? 'local---u-ghost' : 'local---u-bob',
+      o: 'dev-shell',
+    }),
+  });
+
+  // Non-admin collaborator in admin's workspace must NOT escalate to admin: true or act as owner.
+  const collab = await c.of({ ip: '10.0.6.1', proof: 'collab-proof' });
+
+  assert.equal(collab.class, 'workspace');
+  assert.equal(collab.proof?.person, 'local---u-bob');
+  assert.equal(collab.admin, false, 'non-admin collaborator must not inherit owner admin: true');
+  assert.ok(collab.names.includes('local---u-bob'));
+  assert.ok(collab.names.includes('github-user---42'));
+  assert.ok(!collab.names.includes('local---u-admin'), 'collaborator names must not include owner');
+  assert.equal(collab.asOwner.admin, true, 'asOwner still reflects workspace owner');
+
+  // Collaborator whose user id is not in Rancher users must also get admin: false (not true).
+  const ghost = await c.of({ ip: '10.0.6.1', proof: 'unknown-proof' });
+
+  assert.equal(ghost.admin, false);
+  assert.equal(ghost.user, false);
+  assert.deepEqual(ghost.names, ['local---u-ghost']);
 });

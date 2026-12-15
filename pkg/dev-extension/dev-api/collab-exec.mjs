@@ -128,6 +128,7 @@ export function collabExecDeployment({
       template: {
         metadata: { labels },
         spec:     {
+          serviceAccountName:           COLLAB_EXEC_WS_SA,
           automountServiceAccountToken: false,
           hostNetwork:                  false,
           securityContext:              {
@@ -158,11 +159,24 @@ export function collabExecDeployment({
             volumeMounts: [
               ...mounts,
               { name: 'terminal', mountPath: '/seed', readOnly: true },
+              { name: 'ext-api-token', mountPath: '/var/run/secrets/external-services-api', readOnly: true },
             ],
           }],
           volumes: [
             ...volumes,
             { name: 'terminal', configMap: { name: COLLAB_EXEC_TERMINAL_MAP, defaultMode: 0o755, optional: true } },
+            {
+              name:      'ext-api-token',
+              projected: {
+                sources: [{
+                  serviceAccountToken: {
+                    audience:          'external-services-api',
+                    expirationSeconds: 3600,
+                    path:              'token',
+                  },
+                }],
+              },
+            },
           ],
         },
       },
@@ -205,8 +219,13 @@ export async function collabExecEnsure({
       }
     }
   } else {
-    const curC = existing.spec?.template?.spec?.containers?.[0];
-    const needsTemplate = curC?.name !== COLLAB_EXEC_CONTAINER || (resolvedImage && curC?.image !== resolvedImage);
+    const curSpec = existing.spec?.template?.spec;
+    const curC = curSpec?.containers?.[0];
+    const hasExtToken = (curSpec?.volumes || []).some((v) => v?.name === 'ext-api-token');
+    const needsTemplate = curC?.name !== COLLAB_EXEC_CONTAINER ||
+      (resolvedImage && curC?.image !== resolvedImage) ||
+      curSpec?.serviceAccountName !== COLLAB_EXEC_WS_SA ||
+      !hasExtToken;
 
     if (Number(existing.spec?.replicas ?? 1) !== Number(body.spec.replicas) || needsTemplate) {
       await k8s(url, {

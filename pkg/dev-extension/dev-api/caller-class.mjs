@@ -574,14 +574,31 @@ export function callerClassFor({
       user:  ownerUserAccess,
     };
     const { claims, why } = await proven(placement, proof);
+    let asActor = asOwner;
+
+    if (claims && claims.p && claims.p !== owner) {
+      const actorOwner = String(claims.p);
+      const actorUser = await ownerUser(actorOwner);
+      const actorSubject = { user: actorUser, groups: ['system:authenticated', 'system:cattle:authenticated'] };
+      const actorAdmin = actorUser === null ? null : actorUser === '' ? false : await adminOf(actorSubject);
+      const actorUserAccess = actorUser === null ? null : actorUser === '' ? false : await userOf(actorSubject, actorAdmin);
+      const rows = actorUser ? await userRows() : null;
+      const actorRow = Array.isArray(rows) ? rows.find((u) => u?.metadata?.name === actorUser) : null;
+
+      asActor = {
+        names: [...new Set([...(actorUser ? callerClassNames({ username: actorUser, extra: { principalid: actorRow?.principalIds || [] } }) : []), actorOwner])],
+        admin: actorAdmin,
+        user:  actorUserAccess,
+      };
+    }
 
     return {
       ...placement,
       proof:   claims ? { person: String(claims.p || ''), origin: String(claims.o || ''), ...(claims.c ? { conversation: String(claims.c) } : {}) } : null,
       ...(why ? { proofRefused: why } : {}),
-      names:   claims ? asOwner.names : [],
-      admin:   claims ? asOwner.admin : false,
-      user:    claims ? asOwner.user : false,
+      names:   claims ? asActor.names : [],
+      admin:   claims ? asActor.admin : false,
+      user:    claims ? asActor.user : false,
       asOwner,
       ...(await unfinished()),
     };
