@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.98501",
+    "date": "2026-12-15",
+    "summary": "Dev 0.3.885 to 0.3.985 merged in: Workbench is multi-user, with People in Settings, shared workspaces, Hooks under Tools and a new phone layout. Finish the update in Settings → About."
+  },
+  {
     "version": "0.3.87615",
     "date": "2026-12-15",
     "summary": "Settings chooses how new conversations connect to Claude, the shared browser comes back by itself, Open workspace is on every card, and the Assistant folds repeated messages."
@@ -150,11 +155,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   },
   {
     "version": "0.3.972",
-    "date": "2026-12-15",
-    "summary": "Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks."
-  },
-  {
-    "version": "0.3.971",
     "date": "2026-12-15",
     "summary": "Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks."
   }
