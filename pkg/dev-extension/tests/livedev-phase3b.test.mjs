@@ -510,7 +510,7 @@ test('the section is in the Dev dropdown, drawn by LiveMenu for an admin; no pag
   assert.match(navSurface, /const admin = ctx\.admin === true;/);
   assert.match(navSurface, /id:\s+'live',[\s\S]*?kind:\s+'live',[\s\S]*?visible:\s+admin,/);
   assert.match(popover, /v-for="entry in workbenchMenuEntries"/);
-  assert.match(popover, /<LiveMenu\s+v-else-if="entry\.kind === 'live'"\s+:live-diff="liveDiff"\s+@close="menu = false"\s+\/>/);
+  assert.match(popover, /<LiveMenu\s+v-else-if="entry\.kind === 'live'"\s+:live-diff="liveDiff"\s+:tour-note="liveTourNote"\s+@close="menu = false"/);
   for (const hooksShown of [false, true]) {
     const ids = buildStockMenuEntries({ admin: true, labShown: true, hooksShown }).map((e) => e.id);
 

@@ -1,3 +1,4 @@
+0.3.964 2026-12-15 Added standing personal tool hooks, custom hook events and session sign-in prompts, custom My Work widget hooks, and fixed agent workspace creation and mobile nav polish.
 0.3.963 2026-12-14 Added standing personal tool hooks, custom hook events and session sign-in prompts, custom My Work widget hooks, and fixed agent workspace creation and mobile nav polish.
 0.3.962 2026-12-14 Fixed fresh Rancher installs and clean removal, added user-turn chat hooks and per-kind Hooks sections, and refined the mobile Hooks toggle and keyboard sizing.
 0.3.961 2026-12-14 Fixed fresh Rancher installs and clean removal, added user-turn chat hooks and per-kind Hooks sections, and refined the mobile Hooks toggle and keyboard sizing.

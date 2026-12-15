@@ -1536,14 +1536,14 @@ export default {
               >
                 <UiButton
                   size="small"
-                  variant="primary"
+                  variant="secondary"
                   :disabled="!!busy || !back || back === master.status.current"
                   @click="serveBuild"
                 >
                   Serve this build
                 </UiButton>
                 <UiButton
-                  variant="link"
+                  variant="secondary"
                   size="small"
                   :disabled="!!busy"
                   @click="choosingBuild = false"
@@ -1587,7 +1587,7 @@ export default {
                 <UiButton
                   v-if="moveChoices.length"
                   size="small"
-                  variant="primary"
+                  variant="secondary"
                   :disabled="!!busy || !moveTo"
                   @click="moveMaster"
                 >
@@ -1598,7 +1598,7 @@ export default {
                   Move it there
                 </UiButton>
                 <UiButton
-                  variant="link"
+                  variant="secondary"
                   size="small"
                   :disabled="!!busy"
                   @click="moving = false"
@@ -1633,7 +1633,7 @@ export default {
               >
                 <UiButton
                   size="small"
-                  variant="primary"
+                  variant="secondary"
                   :disabled="!!busy || !pick"
                   @click="installMaster"
                 >
