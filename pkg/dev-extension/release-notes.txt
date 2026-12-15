@@ -1,3 +1,4 @@
+0.3.977 2026-12-15 Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs.
 0.3.976 2026-12-15 Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs.
 0.3.975 2026-12-15 Fixed multiuser workspace provisioning so image-baked gh/jq skip unwritable /workspaces/.shared/tools and recreated workspaces automatically rebind Released PVs.
 0.3.974 2026-12-15 Fixed hooks repository push reading full hook records from hooksStore.list().

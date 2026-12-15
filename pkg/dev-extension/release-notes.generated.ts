@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.977",
+    "date": "2026-12-15",
+    "summary": "Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs."
+  },
+  {
     "version": "0.3.976",
     "date": "2026-12-15",
     "summary": "Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.941",
     "date": "2026-12-13",
     "summary": "Simplified the Workbench menu footer to show the Rancher logo beside Rancher without the username or chevron."
-  },
-  {
-    "version": "0.3.940",
-    "date": "2026-12-13",
-    "summary": "Hooks can now carry agent prompts and skills across all hook kinds, the Hooks page opens agent prompts directly, and the Workbench menu uses a compact Live toggle."
   }
 ];
 

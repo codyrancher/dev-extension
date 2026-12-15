@@ -194,7 +194,7 @@ test('compat and report still serve a call with no proof, or a refused one, as t
 
 test('server.mjs hands the classifier the request\'s proof and checks it with the cluster\'s proof key', () => {
   assert.match(SERVER, /classify: \(req\) => callerClass\.of\(\{[^}]*proof: req\.headers\?\.\[PROOF_HEADER\]/);
-  assert.match(SERVER, /verify: +\(\{ proof, workspace, owner \}\) => proofVerify\(\{\s*crypto, keys: wsProofKeys, proof, workspace, owner,\s*\}\)/);
+  assert.match(SERVER, /verify: +async\(\{ proof, workspace, owner \}\) => \{[\s\S]{0,600}proofVerify\(\{\s*crypto, keys: wsProofKeys, proof, workspace, owner, may:/);
   // Never passed on to agents-api or the aggregator: no handler copies the caller's headers wholesale.
   assert.doesNotMatch(SERVER, /\.\.\.req\.headers\b|headers: req\.headers\b/);
 });
