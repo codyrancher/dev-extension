@@ -1,3 +1,4 @@
+0.3.971 2026-12-15 Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks.
 0.3.970 2026-12-15 Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks.
 0.3.969 2026-12-15 Fixed personal user tool namespace creation by qualifying bare Rancher project IDs with the local cluster prefix.
 0.3.968 2026-12-15 Fixed personal user tool namespace creation by qualifying bare Rancher project IDs with the local cluster prefix.

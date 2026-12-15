@@ -18,8 +18,8 @@ function gitBlobSha(bytes) {
 
 test('hooksRepoNormalize accepts owner/name and GitHub URLs and rejects invalid slugs', () => {
   assert.equal(hooksRepoNormalize(''), '');
-  assert.equal(hooksRepoNormalize('codyrancher/dev-extension-hooks-priv'), 'codyrancher/dev-extension-hooks-priv');
-  assert.equal(hooksRepoNormalize('https://github.com/codyrancher/dev-extension-hooks-priv.git'), 'codyrancher/dev-extension-hooks-priv');
+  assert.equal(hooksRepoNormalize('alice/my-hooks-priv'), 'alice/my-hooks-priv');
+  assert.equal(hooksRepoNormalize('https://github.com/alice/my-hooks-priv.git'), 'alice/my-hooks-priv');
   assert.throws(() => hooksRepoNormalize('not-a-slug'), { status: 400 });
 });
 
