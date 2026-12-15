@@ -512,6 +512,7 @@ export function releaseRunnerJob({
   ];
   // The workspace account's token, where a pod has it by default, in the two steps that ask the credential service.
   const account = { name: 'account', mountPath: '/var/run/secrets/kubernetes.io/serviceaccount', readOnly: true };
+  const extApiToken = { name: 'ext-api-token', mountPath: '/var/run/secrets/external-services-api', readOnly: true };
   const step = (stepName, image, script, more = {}) => ({
     name:      stepName,
     image,
@@ -542,7 +543,7 @@ export function releaseRunnerJob({
             runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, runAsNonRoot: true,
           },
           initContainers: [
-            step('fetch', RELEASE_RUNNER_IMAGES.node, RELEASE_RUNNER_FETCH, { env: env(git), volumeMounts: [release, account] }),
+            step('fetch', RELEASE_RUNNER_IMAGES.node, RELEASE_RUNNER_FETCH, { env: env(git), volumeMounts: [release, account, extApiToken] }),
             step('build', RELEASE_RUNNER_IMAGES.node, RELEASE_RUNNER_BUILD, {
               env: env([
                 { name: 'YARN_CACHE_FOLDER', value: '/yarn-cache' }, { name: 'GATE_SECONDS', value: String(RELEASE_RUNNER_GATE_SECONDS) },
@@ -560,7 +561,7 @@ export function releaseRunnerJob({
             }),
           ],
           containers: [
-            step('push', RELEASE_RUNNER_IMAGES.node, RELEASE_RUNNER_PUSH, { env: env(git), volumeMounts: [release, account] }),
+            step('push', RELEASE_RUNNER_IMAGES.node, RELEASE_RUNNER_PUSH, { env: env(git), volumeMounts: [release, account, extApiToken] }),
           ],
           volumes: [
             { name: 'release', emptyDir: { sizeLimit: '6Gi' } },
@@ -572,6 +573,14 @@ export function releaseRunnerJob({
                   { serviceAccountToken: { path: 'token', expirationSeconds: 3607 } },
                   { configMap: { name: 'kube-root-ca.crt', items: [{ key: 'ca.crt', path: 'ca.crt' }] } },
                   { downwardAPI: { items: [{ path: 'namespace', fieldRef: { apiVersion: 'v1', fieldPath: 'metadata.namespace' } }] } },
+                ],
+              },
+            },
+            {
+              name:      'ext-api-token',
+              projected: {
+                sources: [
+                  { serviceAccountToken: { audience: 'external-services-api', path: 'token', expirationSeconds: 3607 } },
                 ],
               },
             },
