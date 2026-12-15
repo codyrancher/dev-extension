@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.985",
+    "date": "2026-12-15",
+    "summary": "Fixed mobile chat scrolling the page behind the keyboard by locking AppShell scroll and overscroll chaining, and ensured mobile nav clicks always close the drawer."
+  },
+  {
     "version": "0.3.984",
     "date": "2026-12-15",
     "summary": "Unified mobile conversation modals so workspace and global conversations share the same below-header geometry and dismiss cleanly when opening the nav drawer."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.954",
     "date": "2026-12-14",
     "summary": "Anchored mobile nav mode options at the bottom of the navigation drawer right above the usage meters."
-  },
-  {
-    "version": "0.3.953",
-    "date": "2026-12-14",
-    "summary": "Moved mobile mode toggles and Rancher link directly into the navigation drawer so mobile has a single unified menu."
   }
 ];
 

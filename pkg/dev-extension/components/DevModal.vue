@@ -773,8 +773,9 @@ export default {
   --dm-blur:    none;
   --dm-full-bg: var(--dev-veil-full);
 
-  position:        fixed;
-  inset:           0;
+  position:            fixed;
+  inset:               0;
+  overscroll-behavior: contain;
   // The modal band (design/tokens.css): over the docked agent panel, under the menus a dialog's
   // own controls open. A dialog opened over another is one higher (`layer`).
   z-index:         var(--dev-z-modal);
@@ -976,6 +977,7 @@ export default {
     overflow:       auto;
     padding:        20px;
     gap:            16px;
+    overscroll-behavior: contain;
   }
 
   /*
@@ -1231,7 +1233,7 @@ export default {
     &--below-header.dev-modal--fill {
       top:    max(var(--header-height, 55px), var(--dm-vv-top, 0px));
       bottom: auto;
-      height: calc(var(--dm-vv-height, 100dvh) - max(var(--header-height, 55px), var(--dm-vv-top, 0px)));
+      height: calc(var(--dm-vv-top, 0px) + var(--dm-vv-height, 100dvh) - max(var(--header-height, 55px), var(--dm-vv-top, 0px)));
     }
   }
 }

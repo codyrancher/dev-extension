@@ -173,7 +173,7 @@ export default {
    * `conversations`: the phone's way to the terminal drawer's conversations was pressed. The
    * shell owns the drawer this sits in, so it closes that and opens the list (GlobalConversations).
    */
-  emits: ['conversations'],
+  emits: ['conversations', 'navigate'],
 
   data() {
     return {
@@ -516,6 +516,7 @@ export default {
       layout="list"
       :workspaces="true"
       @conversations="$emit('conversations')"
+      @navigate="$emit('navigate')"
     />
 
     <!-- The footer's Ranchers (the person, 2026-11-30): each its health and its name; its address and the rest are its card. -->

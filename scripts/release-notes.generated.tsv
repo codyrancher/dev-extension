@@ -1,1 +1,1 @@
-0.3.984	19c4e946b44b0aed	Unified mobile conversation modals so workspace and global conversations share the same below-header geometry and dismiss cleanly when opening the nav drawer.
+0.3.985	19c4e946b44b0aed	Fixed mobile chat scrolling the page behind the keyboard by locking AppShell scroll and overscroll chaining, and ensured mobile nav clicks always close the drawer.

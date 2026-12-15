@@ -42,8 +42,8 @@ export default {
     },
   },
 
-  /** `conversations`: the phone's way to the terminal drawer's conversations; the shell owns that drawer. */
-  emits: ['conversations'],
+  /** `conversations`: the phone's way to the terminal drawer's conversations; `navigate`: any nav item clicked. */
+  emits: ['conversations', 'navigate'],
 
   computed: {
     /** The entries this person on this screen gets, resolved through the data-driven nav surface. */
@@ -140,6 +140,7 @@ export default {
         v-else
         :to="to(global)"
         :current="isActive(global)"
+        @click="$emit('navigate')"
       >
         <template #glyph>
           <ClaudeLogo v-if="global.logo" />

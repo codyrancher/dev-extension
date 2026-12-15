@@ -1115,6 +1115,7 @@ export default {
       <DevSidebar
         mode="drawer"
         @conversations="openConversations"
+        @navigate="drawer = false"
       >
         <template #drawer-extra>
           <Box

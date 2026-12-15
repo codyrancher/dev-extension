@@ -471,6 +471,7 @@ export default {
    * height: the dialog body or sheet that held the conversation grew by that much and scrolled as one.
    */
   &--gutter-stable    { scrollbar-gutter: stable; position: relative; }
+  &--gutter-stable    { overscroll-behavior-y: contain; }
   &--bordered#{&}--tone-accent  { border-color: color-mix(in srgb, var(--dev-accent) 26%, transparent); }
   &--bordered#{&}--tone-subtle  { border-color: color-mix(in srgb, var(--body-text) 9%, transparent); }
   &--bordered#{&}--tone-warning { border-color: color-mix(in srgb, var(--warning) 35%, transparent); }

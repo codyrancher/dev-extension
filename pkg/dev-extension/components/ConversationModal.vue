@@ -48,7 +48,14 @@ function holdPage(on) {
   if (main) {
     main.style.overflow = on ? 'hidden' : '';
   }
+  const shellMain = document.querySelector('.ui-shell__main');
+
+  if (shellMain) {
+    shellMain.style.overflow = on ? 'hidden' : '';
+  }
+  document.documentElement.style.overscrollBehavior = on ? 'none' : '';
   document.body.style.overflow = on ? 'hidden' : '';
+  document.body.style.overscrollBehavior = on ? 'none' : '';
 }
 
 /**
