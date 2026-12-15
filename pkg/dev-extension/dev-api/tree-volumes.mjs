@@ -169,6 +169,27 @@ export async function treeVolumesEnsure({
 
     if (ok) {
       created.pvs.push(pv.metadata.name);
+    } else {
+      // A recreated workspace (or PVC) hits an existing Retain PV stuck in `Released` with the old PVC's uid.
+      // Clearing uid + resourceVersion on spec.claimRef lets Kubernetes immediately rebind it to the new PVC.
+      const existing = await k8s(`/api/v1/persistentvolumes/${ pv.metadata.name }`).catch(() => null);
+
+      if (existing?.status?.phase === 'Released') {
+        await k8s(`/api/v1/persistentvolumes/${ pv.metadata.name }`, {
+          method:  'PATCH',
+          headers: { 'Content-Type': 'application/merge-patch+json' },
+          body:    JSON.stringify({
+            spec: {
+              claimRef: {
+                namespace:       pv.spec.claimRef.namespace,
+                name:            pv.spec.claimRef.name,
+                uid:             null,
+                resourceVersion: null,
+              },
+            },
+          }),
+        }).catch(() => null);
+      }
     }
   }
   for (const pvc of pvcs) {

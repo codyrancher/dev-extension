@@ -1,3 +1,4 @@
+0.3.975 2026-12-15 Fixed multiuser workspace provisioning so image-baked gh/jq skip unwritable /workspaces/.shared/tools and recreated workspaces automatically rebind Released PVs.
 0.3.974 2026-12-15 Fixed hooks repository push reading full hook records from hooksStore.list().
 0.3.973 2026-12-15 Fixed caller context resolution when pushing or pulling hooks to a private GitHub repository.
 0.3.972 2026-12-15 Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks.

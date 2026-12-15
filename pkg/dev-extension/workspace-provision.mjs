@@ -138,11 +138,16 @@ const TOOLS = [
  * of the wanted version is; the wrapper itself is laid out on every run (workspace-credential.mjs).
  */
 export function toolsCheckScript({ helper = false } = {}) {
-  return TOOLS.map(({ tool, version }) => (
-    helper && tool === 'gh'
-      ? `[ -x ${ SHARED_TOOLS }/${ tool }-${ version } ] && printf '%s ' ${ tool }`
-      : `[ "$(readlink ${ BIN }/${ tool } 2>/dev/null)" = "${ SHARED_TOOLS }/${ tool }-${ version }" ] && printf '%s ' ${ tool }`
-  )).concat('true').join('\n');
+  return TOOLS.map(({ tool, version }) => {
+    if (!helper) {
+      return `[ "$(readlink ${ BIN }/${ tool } 2>/dev/null)" = "${ SHARED_TOOLS }/${ tool }-${ version }" ] && printf '%s ' ${ tool }`;
+    }
+    if (tool === 'gh') {
+      return `([ -x /usr/bin/gh ] || [ -x /usr/local/bin/gh ]) && printf '%s ' gh || ([ -x ${ SHARED_TOOLS }/${ tool }-${ version } ] && printf '%s ' ${ tool })`;
+    }
+
+    return `([ -x /usr/bin/${ tool } ] || [ -x /usr/local/bin/${ tool } ]) && printf '%s ' ${ tool } || ([ "$(readlink ${ BIN }/${ tool } 2>/dev/null)" = "${ SHARED_TOOLS }/${ tool }-${ version }" ] && printf '%s ' ${ tool })`;
+  }).concat('true').join('\n');
 }
 
 /** The tools a check did not find. */
@@ -158,10 +163,13 @@ export function toolsMissing(checked) {
  * TOOLS-OK.
  */
 export function toolsScript(missing, { helper = false } = {}) {
-  const steps = ['set -e', `mkdir -p ${ SHARED_TOOLS }`];
+  const dir = helper ? '$TOOLS_DIR' : SHARED_TOOLS;
+  const steps = helper
+    ? ['set -e', `TOOLS_DIR=${ SHARED_TOOLS }`, 'if ! mkdir -p "$TOOLS_DIR" 2>/dev/null || [ ! -w "$TOOLS_DIR" ]; then TOOLS_DIR=$WS/.home/.local/bin; mkdir -p "$TOOLS_DIR"; fi']
+    : ['set -e', `mkdir -p ${ SHARED_TOOLS }`];
 
   for (const { tool, version } of missing) {
-    const shared = `${ SHARED_TOOLS }/${ tool }-${ version }`;
+    const shared = `${ dir }/${ tool }-${ version }`;
     const temp = `${ shared }.$$`;
     const fetch = tool === 'jq'
       ? `curl -fsSL -o ${ temp } https://github.com/jqlang/jq/releases/download/jq-${ version }/jq-linux-amd64`
