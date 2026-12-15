@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.87615",
+    "date": "2026-12-15",
+    "summary": "Settings chooses how new conversations connect to Claude, the shared browser comes back by itself, Open workspace is on every card, and the Assistant folds repeated messages."
+  },
+  {
     "version": "0.3.87614",
     "date": "2026-12-04",
     "summary": "A Releases page shows each Rancher release step by step; Start doc drafts the docs of a Harvester or Longhorn issue; in My Work the workspace badge opens its workspace and repo: matches exactly."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.869",
     "date": "2026-11-30",
     "summary": "Sample prompts open in their own chat tab, setup progress omits time estimates, and the Focus deck is removed."
-  },
-  {
-    "version": "0.3.868",
-    "date": "2026-11-29",
-    "summary": "Setting Dev up, updating it and connecting your accounts are guided step by step, and Next up, reviews and chat windows are easier to work in."
   }
 ];
 
