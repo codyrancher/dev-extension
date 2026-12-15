@@ -68,6 +68,15 @@ export default {
       default: false,
     },
 
+    /**
+     * Busy without giving up focus: marked busy and unavailable (aria-disabled) rather than disabled, so a keyboard
+     * user stays on what they pressed. The caller ignores presses meanwhile.
+     */
+    keepFocus: {
+      type:    Boolean,
+      default: false,
+    },
+
     /** The work finished: a check, and `doneLabel` in place of the label while the caller keeps it set. */
     done: {
       type:    Boolean,
@@ -118,7 +127,8 @@ export default {
     :size="size === 'xs' ? 'small' : size"
     :left-icon="spinning || done ? undefined : leftIcon || undefined"
     :right-icon="rightIcon || undefined"
-    :disabled="disabled || spinning"
+    :disabled="disabled || (spinning && !keepFocus)"
+    :aria-disabled="spinning && keepFocus ? 'true' : undefined"
     :aria-busy="spinning ? 'true' : undefined"
     v-bind="$attrs"
   >

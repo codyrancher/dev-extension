@@ -151,6 +151,13 @@ test('findingsItem: every unsent finding of the detail, in file order then by li
   assert.deepEqual(findingsItem(null, { pr: 7 }).items, [], 'no detail yet');
 });
 
+test('findingsItem: the upload a submission in flight is on rides along for the post button, and nothing when none is', () => {
+  const d = detail({ localComments: [{ id: 1, path: 'b.ts', line: 3, body: 'a finding' }] });
+
+  assert.equal(findingsItem(d, { pr: 7 }).uploading, null);
+  assert.deepEqual(findingsItem({ ...d, uploading: { n: 2, of: 4, name: 'x.png' } }, { pr: 7 }).uploading, { n: 2, of: 4, name: 'x.png' });
+});
+
 test('findingsItem: attachments placed inline by the body are not listed again under it', () => {
   const d = detail({
     localComments: [{

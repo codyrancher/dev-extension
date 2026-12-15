@@ -678,8 +678,9 @@ test('the coding agent and the browser session name their account, as GitHub\'s 
   const agent = connectionRow('agent', { set: true, meta: { identity: connectionAccountShown('mona.lisa@example.com'), checkedAt: '2026-11-28T11:59:30Z' }, now: NOW });
 
   assert.deepEqual([agent.statusText, agent.line[0]], ['Connected', 'mo•••@example.com']);
-  assert.match(read('connect.ts'), /kept\.identity = connectionAccountShown\(facts\.agentAccount \|\| ''\);/);
-  assert.match(read('components/connect/ConnectionsSection.vue'), /agentAccount: +String\(health\?\.cli\?\.claude\?\.account \|\| ''\),/);
+  // On the login, the account health read, masked (connectionAgentFacts since how new conversations connect, 2026-12-15).
+  assert.match(read('connect.ts'), /const agent = connectionAgentFacts\(facts\.agentClaude \|\| \{\}, facts\.agentCheckedAt \|\| new Date\(\)\.toISOString\(\)\);/);
+  assert.match(read('components/connect/ConnectionsSection.vue'), /agentClaude: +health\?\.cli\?\.claude \|\| \{\},/);
   const browser = connectionSharedRow('browser', { set: true, meta: { identity: '@octocat', checkedAt: '2026-11-28T11:59:30Z' }, now: NOW });
 
   assert.deepEqual(browser.line, ['@octocat']);

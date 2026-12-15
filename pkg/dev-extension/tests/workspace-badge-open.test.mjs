@@ -173,7 +173,9 @@ test('a card\'s workspace badge is a button that opens its workspace, and "No wo
   const start = widget.indexOf('data-testid="next-up-workspace"');
   const caption = widget.slice(start, widget.indexOf('No workspace yet', start));
 
-  assert.match(caption, /<UiBadge\n\s+v-if="workspaceCaptionOf\(item\)\.name"\n\s+as="button"\n\s+tone="accent"\n\s+size="xs"\n\s+:aria-label="`Open the workspace \$\{ workspaceCaptionOf\(item\)\.name \}`"\n\s+:title="`Open \$\{ workspaceCaptionOf\(item\)\.name \}`"\n\s+data-testid="next-up-workspace-open"\n\s+@click="openCardWorkspace\(item\)"\n\s+>/);
+  // While Open workspace makes one, the line says so instead (open-workspace-brief review round 1), then the badge.
+  assert.match(caption, /<template v-if="makingOf\(item\)">[\s\S]*?role="status"\n\s+aria-busy="true"\n\s+data-testid="next-up-workspace-making"\n\s+>\n\s+Making \{\{ makingOf\(item\) \}\}…/);
+  assert.match(caption, /<UiBadge\n\s+v-else-if="workspaceCaptionOf\(item\)\.name"\n\s+as="button"\n\s+tone="accent"\n\s+size="xs"\n\s+:aria-label="`Open the workspace \$\{ workspaceCaptionOf\(item\)\.name \}`"\n\s+:title="`Open \$\{ workspaceCaptionOf\(item\)\.name \}`"\n\s+data-testid="next-up-workspace-open"\n\s+@click="openCardWorkspace\(item\)"\n\s+>/);
   // With none, the folder and the words, and nothing to press.
   assert.match(caption, /<template v-else>\n\s+<UiIcon\n\s+name="icon-folder"\n\s+size="xs"\n\s+tone="muted"\n\s+\/>\n\s+<UiText\n\s+size="xs"\n\s+tone="muted"\n\s+>\n\s+$/);
   assert.equal((caption.match(/@click/g) || []).length, 1, 'the badge is the caption\'s one control');
@@ -199,6 +201,8 @@ function method(signature, globals = {}) {
 
 /** The widget's own openStarted, so a started card's road is the widget's and not the test's. */
 const openStarted = method('openStarted(item, back = \'\')', { workspaceLinkOf });
+/** The widget's own workspaceNameOf: the card's workspace, or the one Open workspace made for it this visit. */
+const workspaceNameOf = method('workspaceNameOf(item)');
 
 /**
  * What a press does, recorded: the read mark, and what is opened or started with which landing. `started` is the
@@ -216,6 +220,8 @@ function pressed(fn, item, face, args = [], started = {}) {
     openDrawer:    () => calls.push(['drawer']),
     begin:         () => calls.push(['start']),
     openStarted,
+    workspaceNameOf,
+    made:          {},
   };
 
   return Promise.resolve(fn.call(self, item, ...args, { open: () => calls.push(['tab']) })).then(() => calls);
@@ -277,7 +283,8 @@ test('the badge opens in the modal Open it uses, and focus comes back to the bad
   const widget = read('components/home/widgets/NextUpWidget.vue');
 
   // openWorkspace is the one way: the embedded workspace in WorkspaceModal, or its page where embedding is off.
-  assert.match(widget, /async openWorkspace\(item, name, link, back = ''\) \{\n\s+if \(!name\) \{\n\s+return;\n\s+\}\n\s+if \(!await workspaceEmbeds\(\)\) \{\n\s+this\.\$router\.push\(workspaceRoute\(name, link\?\.open \? link : undefined\)\);/);
+  // On that workspace's own page it opens there, not over itself (assistant-cards review round 1, 16).
+  assert.match(widget, /async openWorkspace\(item, name, link, back = ''\) \{\n\s+if \(!name\) \{\n\s+return;\n\s+\}\n[^\n]*\n\s+const here = [^\n]+\n\n\s+if \(here \|\| !await workspaceEmbeds\(\)\) \{\n\s+this\.\$router\.push\(workspaceRoute\(name, link\?\.open \? link : undefined\)\);/);
   assert.match(widget, /this\.modal = \{\n\s+item, name, link: link \|\| null, pr: null, title: this\.cardTitle\(item\), url: item\.url \|\| '', back,\n\s+\};/);
   // Closed: the badge again while its card is still there, else the next card's face, as before.
   assert.match(widget, /const back = this\.modal\?\.back \|\| '';\n\n\s+this\.modal = null;\n\s+this\.restore\(item, !!item && !this\.visible\.some\(\(one\) => one\.key === item\.key\), back\);/);

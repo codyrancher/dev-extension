@@ -57,7 +57,14 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 // 20 (2026-12-03): a bot's comment is not heard (a CI retry note brought a snoozed card back).
 // 21 (2026-12-03): a bot by GitHub's own word (the author's __typename), whatever its login (Mergify's merge-queue note).
 // 22 (2026-12-03): `heardText` without headings, its paragraphs joined with " · ".
-export const MY_WORK_SHOW_VERSION = 22;
+// 23 (2026-12-09): an issue's timeline PR `closes` it also when its description says so in GitHub's words
+//    (myWorkClosingIssues), which GitHub links for no PR into a release branch: the bot's merged backports
+//    (rancher/dashboard#19992, "Fixes #19862"); and the person's own such PR names its `issue` from it.
+// 24 (2026-12-09): that only for a pull request into a branch other than its repository's default (`baseRefName`,
+//    `defaultBranchRef`), and never for a line a port copied from the pull request it ports when that one closes the
+//    issue itself (myWorkPortOf); the person's own PR's description names its issue only without a Related Issue;
+//    each linked pull request's `closedAt`, so one linked long after it closed does not wake a snoozed card.
+export const MY_WORK_SHOW_VERSION = 24;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -103,6 +110,7 @@ export const MY_WORK_POOL_PAGE = 100;
  */
 export const MY_WORK_PR_FIELDS = `
     reviewDecision mergeStateStatus changedFiles additions deletions bodyText
+    repository { defaultBranchRef { name } }
     milestone { title url dueOn }
     closingIssuesReferences(first: 1) { nodes { number url milestone { title url dueOn } } }
     myWorkLabels: labels(first: 10) { nodes { name color } }
@@ -149,11 +157,11 @@ export const MY_WORK_ISSUE_FIELDS = `
     timelineItems(last: 20, itemTypes: [ASSIGNED_EVENT]) { nodes { ... on AssignedEvent { createdAt assignee { ... on User { login } } } } }
     myWorkRefs: timelineItems(last: 20, itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT]) {
       nodes {
-        ... on CrossReferencedEvent { willCloseTarget source { ... on PullRequest { number url state merged author { login } repository { nameWithOwner } bodyText } } }
-        ... on ConnectedEvent { subject { ... on PullRequest { number url state merged author { login } repository { nameWithOwner } bodyText } } }
+        ... on CrossReferencedEvent { willCloseTarget source { ... on PullRequest { number url state merged closedAt baseRefName author { login } repository { nameWithOwner defaultBranchRef { name } } bodyText } } }
+        ... on ConnectedEvent { subject { ... on PullRequest { number url state merged closedAt baseRefName author { login } repository { nameWithOwner defaultBranchRef { name } } bodyText } } }
       }
     }
-    closedByPullRequestsReferences(first: 5, includeClosedPrs: false) { totalCount nodes { number url state merged repository { nameWithOwner } } }`;
+    closedByPullRequestsReferences(first: 5, includeClosedPrs: false) { totalCount nodes { number url state merged closedAt repository { nameWithOwner } } }`;
 
 /** One issue as the pool and the tracker draw it. */
 const MY_WORK_ISSUE_ROW = `
@@ -415,6 +423,50 @@ export function myWorkRelatedIssues(text, repo = '') {
   return [...found.values()];
 }
 
+/**
+ * The issues a description closes in GitHub's words, `{ number, url }` each, in order, once each: close, closes,
+ * closed, fix, fixes, fixed, resolve, resolves or resolved, in any case, an optional colon, then `#n` in `repo`,
+ * `owner/name#n`, or the issue's link, each with its own keyword. GitHub links these only for a pull request into the
+ * default branch; one into a release branch (every backport) is linked by its description here. A reference without a
+ * keyword closes nothing, so the port bot's "automated request to port PR #n" names no issue.
+ */
+export function myWorkClosingIssues(text, repo = '') {
+  const found = new Map();
+  const keyword = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)|([\w.-]+\/[\w.-]+)#(\d+)|#(\d+))\b/gi;
+
+  for (const m of String(text || '').matchAll(keyword)) {
+    const owner = m[1] || m[3] || (m[5] ? repo : '');
+    const url = `https://github.com/${ owner }/issues/${ Number(m[2] || m[4] || m[5]) }`;
+
+    if (owner) {
+      found.set(url.toLowerCase(), { number: Number(m[2] || m[4] || m[5]), url });
+    }
+  }
+
+  return [...found.values()];
+}
+
+/**
+ * Whether a pull request is into a branch other than its repository's default (a release branch: every backport), the
+ * one case GitHub links no issue to on purpose; false when either branch is unknown.
+ */
+export function myWorkIntoRelease(pr) {
+  const base = String(pr?.baseRefName || '');
+  const main = String(pr?.repository?.defaultBranchRef?.name || '');
+
+  return !!base && !!main && base !== main;
+}
+
+/**
+ * The pull requests a description says it ports, `owner/name#n` lowercase each: the port bot's "automated request to
+ * port PR #n" and Mergify's "automatic backport of pull request #n", `#n` in `repo`.
+ */
+export function myWorkPortOf(text, repo = '') {
+  const port = /\b(?:port PR|backport of pull request)[ \t]+([\w.-]+\/[\w.-]+)?#(\d+)\b/gi;
+
+  return [...String(text || '').matchAll(port)].filter((m) => m[1] || repo).map((m) => `${ String(m[1] || repo).toLowerCase() }#${ Number(m[2]) }`);
+}
+
 export function myWorkMyReview(node, me = '') {
   if (!me) {
     return null;
@@ -441,6 +493,11 @@ export function myWorkShow(node, me = '') {
     const commits = myWorkNodes(node.commits).map((c) => c.commit).filter(Boolean);
     const talk = myWorkNodes(node.comments);
     const mine = myWorkMyReview(node, me);
+    const closing = myWorkNodes(node.closingIssuesReferences)[0];
+    const related = myWorkRelatedIssue(node.bodyText, node.repository?.nameWithOwner || '');
+    // The issue the person's own pull request's description closes (myWorkClosingIssues), where GitHub links none (one
+    // into a release branch) and its repository's own Related Issue names none, so its card says which issue it is.
+    const described = !related && myWorkIntoRelease(node) && myWorkSame(node.author?.login, me) ? myWorkClosingIssues(node.bodyText, node.repository?.nameWithOwner || '')[0] : null;
 
     return {
       v:              MY_WORK_SHOW_VERSION,
@@ -450,7 +507,7 @@ export function myWorkShow(node, me = '') {
       // Whether it can merge as it stands: DIRTY is a conflict with the base, BEHIND is stale (Next up).
       mergeState:     String(node.mergeStateStatus || ''),
       // The issue it closes, with that issue's milestone: the plan's, which a pull request often does not repeat.
-      issue:          myWorkNodes(node.closingIssuesReferences)[0] ? { number: Number(myWorkNodes(node.closingIssuesReferences)[0].number), url: String(myWorkNodes(node.closingIssuesReferences)[0].url || ''), ...myWorkMilestone(myWorkNodes(node.closingIssuesReferences)[0].milestone) } : null,
+      issue:          closing ? { number: Number(closing.number), url: String(closing.url || ''), ...myWorkMilestone(closing.milestone) } : (described ? { ...described, described: true, ...myWorkMilestone(null) } : null),
       // Its own labels (the Workbench's views); its issue's come with its board (myWorkIssueBoards).
       labels:         myWorkNodes(node.myWorkLabels).map((l) => String(l?.name || '')).filter(Boolean),
       ...myWorkMilestone(node.milestone),
@@ -468,7 +525,7 @@ export function myWorkShow(node, me = '') {
       reviewers:      myWorkNodes(node.reviewRequests).map((r) => String(r.requestedReviewer?.login || r.requestedReviewer?.name || '')).filter(Boolean),
       // Each reviewer's latest review (Next up's reviewers): who approved, who asked for changes, who commented.
       reviews:        myWorkNodes(node.latestReviews).map((r) => ({ login: String(r.author?.login || ''), state: String(r.state || ''), at: String(r.submittedAt || '') })).filter((r) => r.login),
-      relatedIssue:   myWorkRelatedIssue(node.bodyText, node.repository?.nameWithOwner || ''),
+      relatedIssue:   related,
       // Enough to tell a description from the absence of one, which is all anything reads of it.
       body:           String(node.bodyText || '').slice(0, 1000),
     };
@@ -490,7 +547,7 @@ export function myWorkShow(node, me = '') {
     linkedPrs:    Number(node?.closedByPullRequestsReferences?.totalCount) || 0,
     // The pull requests that close it, open or merged, whoever wrote them (link-rules.mjs "closes").
     closingPrs:   myWorkNodes(node?.closedByPullRequestsReferences).filter((p) => Number(p?.number) > 0).map((p) => ({
-      repo: String(p.repository?.nameWithOwner || '').toLowerCase(), number: Number(p.number), url: String(p.url || ''), state: String(p.state || ''), merged: !!p.merged,
+      repo: String(p.repository?.nameWithOwner || '').toLowerCase(), number: Number(p.number), url: String(p.url || ''), state: String(p.state || ''), merged: !!p.merged, closedAt: String(p.closedAt || ''),
     })),
   };
 }
@@ -505,6 +562,12 @@ export function myWorkShow(node, me = '') {
 export function myWorkIssuePrs(node, me = '') {
   const seen = new Map();
   const target = String(node?.url || '').toLowerCase();
+  const closesHere = (pr) => !!target && myWorkClosingIssues(pr?.bodyText, String(pr?.repository?.nameWithOwner || '')).some((i) => i.url.toLowerCase() === target);
+  // The pull requests on this timeline that close the issue themselves, by GitHub's link or their own words: a port's
+  // copy of one's closing line (port-pr.yaml leaves its link form; Mergify and older ports copy it whole) is theirs.
+  const originals = new Set(myWorkNodes(node?.myWorkRefs).map((ref) => [ref, ref?.source || ref?.subject])
+    .filter(([ref, pr]) => pr?.number && (ref.willCloseTarget || ref.subject || closesHere(pr)))
+    .map(([, pr]) => `${ String(pr.repository?.nameWithOwner || '').toLowerCase() }#${ Number(pr.number) }`));
 
   for (const ref of myWorkNodes(node?.myWorkRefs)) {
     const pr = ref?.source || ref?.subject;
@@ -518,8 +581,11 @@ export function myWorkIssuePrs(node, me = '') {
 
     // Whether it names this issue under its Related Issue heading (Harvester's, Longhorn's), among however many it names.
     const named = myWorkRelatedIssues(pr.bodyText, repo).some((i) => i.url.toLowerCase() === target);
-    // "Fixes #n" (GitHub's willCloseTarget), or linked from the issue's Development box (a ConnectedEvent's subject).
-    const closes = !!ref.willCloseTarget || !!ref.subject || !!was?.closes;
+    // "Fixes #n" (GitHub's willCloseTarget), linked from the issue's Development box (a ConnectedEvent's subject), or
+    // closed by its description's own words where GitHub links nothing (a pull request into a release branch), unless
+    // those words are the ported pull request's, which closes the issue itself.
+    const described = myWorkIntoRelease(pr) && closesHere(pr) && !myWorkPortOf(pr.bodyText, repo).some((k) => originals.has(k));
+    const closes = !!ref.willCloseTarget || !!ref.subject || described || !!was?.closes;
     const mine = !!me && myWorkSame(pr.author?.login, me);
 
     // The person's own PRs, and anyone's that is the issue's by the link rules (a teammate's Related Issue PR counts
@@ -530,13 +596,15 @@ export function myWorkIssuePrs(node, me = '') {
 
     seen.set(key, {
       repo,
-      number:  Number(pr.number),
-      url:     String(pr.url || ''),
-      state:   String(pr.state || ''),
-      merged:  !!pr.merged,
+      number:   Number(pr.number),
+      url:      String(pr.url || ''),
+      state:    String(pr.state || ''),
+      merged:   !!pr.merged,
+      // When it closed or merged ('' while open), so one linked long after does not wake a snoozed card (snooze-reasons.mjs).
+      closedAt: String(pr.closedAt || ''),
       closes,
-      related: (!!target && named) || !!was?.related,
-      mine:    mine || !!was?.mine,
+      related:  (!!target && named) || !!was?.related,
+      mine:     mine || !!was?.mine,
     });
   }
 
@@ -701,25 +769,35 @@ export function myWorkBoardOf(projectItems) {
  * The board status of the issue each pull request read this poll is for - the one it closes, or names under Related
  * Issue - put on its show's `issue` and `relatedIssue` as `board` (myWorkBoardOf): the person's reviews and their own
  * pull requests, whose issues are often not theirs and so not in the boards read (2026-12-01). A query of its own, as
- * the boards read is: board fields need the read:project scope, and a token without it fails only this.
+ * the boards read is: board fields need the read:project scope, and a token without it fails only this. Every issue,
+ * MY_WORK_RELATED_MAX a query and at most MY_WORK_BOARD_READS queries (2026-12-09: the person's own pull requests'
+ * descriptions name 72): GitHub's and Related Issue's first, the ones only a description names after them. A query
+ * that fails leaves its issues' shows as they were.
  */
 const MY_WORK_ISSUE_KEYS = ['issue', 'relatedIssue'];
 
+/** At most this many board queries in a poll, MY_WORK_RELATED_MAX issues each. */
+export const MY_WORK_BOARD_READS = 4;
+
 export async function myWorkIssueBoards(items, ids, read) {
-  const urls = [...new Set(ids.flatMap((id) => [items[id]?.show?.issue?.url, items[id]?.show?.relatedIssue?.url])
-    .filter((u) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/\d+$/.test(u || '')))].slice(0, MY_WORK_RELATED_MAX);
+  const shows = ids.map((id) => items[id]?.show);
+  const urls = [...new Set([
+    ...shows.flatMap((show) => [show?.issue?.described ? '' : show?.issue?.url, show?.relatedIssue?.url]),
+    ...shows.map((show) => (show?.issue?.described ? show.issue.url : '')),
+  ].filter((u) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/\d+$/.test(u || '')))].slice(0, MY_WORK_RELATED_MAX * MY_WORK_BOARD_READS);
+  const byUrl = {};
 
-  if (!urls.length) {
-    return;
-  }
-  let data;
+  for (let at = 0; at < urls.length; at += MY_WORK_RELATED_MAX) {
+    const part = urls.slice(at, at + MY_WORK_RELATED_MAX);
 
-  try {
-    data = (await read(`query { ${ urls.map((u, i) => `b${ i }: resource(url: ${ JSON.stringify(u) }) { ... on Issue { labels(first: 10) { nodes { name } } projectItems(first: 5) { nodes { project { title url } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name color } } } } } }`).join(' ') } }`))?.data;
-  } catch {
-    return;
+    try {
+      const data = (await read(`query { ${ part.map((u, i) => `b${ i }: resource(url: ${ JSON.stringify(u) }) { ... on Issue { labels(first: 10) { nodes { name } } projectItems(first: 5) { nodes { project { title url } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name color } } } } } }`).join(' ') } }`))?.data;
+
+      part.forEach((u, i) => {
+        byUrl[u] = data?.[`b${ i }`];
+      });
+    } catch { /* its issues' shows keep what they had */ }
   }
-  const byUrl = Object.fromEntries(urls.map((u, i) => [u, data?.[`b${ i }`]]));
 
   for (const id of ids) {
     const show = items[id]?.show;

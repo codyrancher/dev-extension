@@ -9,17 +9,21 @@
 // What is in it:
 //   - `services`: dev-api (this process answered, so it is up), external-services-api and
 //     ui-aggregator-api by their Deployments and pods, the aggregator's APIService (while it is
-//     unavailable no namespace on the cluster finishes deleting), and the agent pod;
+//     unavailable no namespace on the cluster finishes deleting), the agent pod, and the shared browser by whether
+//     its Chromium answers (shared-browser.mjs);
 //   - `github`: how many stores hold GH_TOKEN, whether one is named to answer the calls nobody can place
 //     (DEV_SECRET_OWNER), and whether that is a conflict: two stores and nobody named makes every
 //     untraced GitHub call 409, the My Work queue included (F38). Counts, never the stores' names, which
 //     are people's ids: an administrator reads those from the cluster themselves (secret-owner.ts);
 //   - `cli`: whether the shared Claude login is signed in, and whether Antigravity is installed and
-//     answering, from the plan-usage read the sidebar's bar already makes (`/system/usage`).
+//     answering, from the plan-usage read the sidebar's bar already makes (`/system/usage`); and how new
+//     conversations connect (`cli.claude.connection`, claude-connection.mjs), with the AWS check's state.
 //
 // Inlined into server.mjs by scripts/gen-dev-api.mjs: every top-level name starts with `systemHealth`
 // or `SYSTEM_HEALTH_`, and nothing is imported but local modules.
 import { serviceReadinessOf } from '../service-readiness.mjs';
+import { CLAUDE_CONNECTION_FAILED } from '../claude-connection.mjs';
+import { sharedBrowserService } from './shared-browser.mjs';
 
 /** How long one reading is shared by every caller; the hub's watch reads it about as often. */
 export const SYSTEM_HEALTH_HOLD_MS = 15_000;
@@ -72,11 +76,21 @@ function systemHealthCliOf(read, name) {
   return { state: 'unknown', detail: error ? `${ name } could not be read: ${ error }` : '' };
 }
 
-/** Claude's and Antigravity's sign-ins, from GET /system/usage's value. */
-export function systemHealthCli(usage) {
+/**
+ * Claude's and Antigravity's sign-ins, from GET /system/usage's value. Claude's carries `connection`, how new
+ * conversations connect: `{ via: 'login' }`, or `{ via: 'aws', workspace, region, state }` with the free check's state.
+ * The login's own state stays beside it, since every conversation that started on the login resumes on it.
+ */
+export function systemHealthCli(usage, connection) {
+  const c = connection?.via === 'aws' ? {
+    via: 'aws', workspace: String(connection.workspace || ''), region: String(connection.region || ''), state: String(connection.state || 'unknown'),
+  } : { via: 'login' };
+
   return {
-    claude: { ...systemHealthCliOf(usage?.claude, 'Claude'), plan: String(usage?.claude?.plan || ''), account: String(usage?.claude?.account || '') },
-    agy:    systemHealthCliOf(usage?.agy, 'Antigravity'),
+    claude: {
+      ...systemHealthCliOf(usage?.claude, 'Claude'), plan: String(usage?.claude?.plan || ''), account: String(usage?.claude?.account || ''), connection: c,
+    },
+    agy: systemHealthCliOf(usage?.agy, 'Antigravity'),
   };
 }
 
@@ -123,11 +137,14 @@ export function systemHealthOf(input) {
   services.push({
     id: 'agent', label: 'Agent pod', ...(i.agentDeployment === undefined ? { state: 'unknown', reason: 'could not be read' } : serviceReadinessOf(i.agentDeployment, i.agentPods || [])),
   });
+  // Whether its Chromium answers, which its pod cannot say: it stayed Running for five hours without one (2026-12-15).
+  services.push(sharedBrowserService(i.browser));
   const github = i.stores === undefined ? null : systemHealthStores(i.stores, 'GH_TOKEN', i.owner);
-  const cli = systemHealthCli(i.usage);
+  const cli = systemHealthCli(i.usage, i.claude);
   const attention = services.filter((s) => s.state === 'down' || s.state === 'missing').length +
     (github && (github.conflict || github.ownerMissing) ? 1 : 0) +
-    (cli.claude.state === 'signed-out' ? 1 : 0);
+    (cli.claude.state === 'signed-out' ? 1 : 0) +
+    (CLAUDE_CONNECTION_FAILED.includes(cli.claude.connection.state) ? 1 : 0);
 
   return {
     at:      String(i.at || ''),

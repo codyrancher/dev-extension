@@ -868,7 +868,7 @@ export function deriveState(input) {
     // The pane's loop (claude-session.sh) says what it is doing when claude is not there:
     // restarting in a moment, or giving up after three quick exits and waiting for Enter.
     // Its own words beat a guess, and the last one is the one that stands.
-    const loop = String(paneText || '').match(/\[claude (?:exited|keeps exiting)[^\]]*\]/g);
+    const loop = String(paneText || '').match(/\[claude (?:exited|keeps exiting|cannot connect)[^\]]*\]/g);
 
     if (loop && loop.length) {
       // Without its terminal-only half ("Ctrl-C for a shell"), which is no use to anybody reading the chat.

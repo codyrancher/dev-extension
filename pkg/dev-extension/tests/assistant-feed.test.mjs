@@ -118,7 +118,7 @@ test('an ask of the Assistant\'s is never "The agent reported back" in the Workb
     { id: 'agent_assistant-9', state: 'idle', said: 'Plan: two picks', changedAt: '2026-12-02T14:59:00Z' },
     { id: 'agent-3', state: 'idle', said: 'Done', changedAt: '2026-12-02T14:59:00Z' },
   ];
-  const ids = agentItems(rows, {}).map((i) => i.conversation || i.key);
+  const ids = agentItems(rows, { now: NOW }).map((i) => i.conversation || i.key);
 
   assert.equal(ids.some((id) => String(id).includes('agent_assistant-9')), false);
   assert.equal(ids.some((id) => String(id).includes('agent-3')), true, 'another drawer conversation still reports back');

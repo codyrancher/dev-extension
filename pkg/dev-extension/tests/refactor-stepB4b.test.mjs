@@ -1250,8 +1250,11 @@ test('both size budgets hold, and the queue\'s code is in dev-api\'s bundle and 
   // 42,000 since 2026-12-01: the board read's own builder (myWorkBoardOf, each board's color and link) and Longhorn's
   // headings in myWorkRelatedIssue grew its pieces past 40,000 (40,009). 46,000 the same day: the Workbench's link
   // rules - closingPrs, every issue listed under a Related Issue heading (myWorkRelatedIssues), the timeline PRs by
-  // anyone that link an issue, and the labels the views read - grew them to 44,478.
-  assert.ok(share > 25_000 && share < 46_000, `B4b's pieces: ${ share } bytes`);
+  // anyone that link an issue, and the labels the views read - grew them to 44,478. 48,000 since 2026-12-09: the
+  // issues a description closes, read where GitHub links none (myWorkClosingIssues: merged backports leave My Work),
+  // grew them from 45,999 to 46,881. 49,000 since its review round 1 that day: only into a release branch, never a port's
+  // copied line, a Related Issue first, every issue's board in batches and each linked pull request's closedAt, to 48,437.
+  assert.ok(share > 25_000 && share < 49_000, `B4b's pieces: ${ share } bytes`);
   // Step B4c's events shadow came after, then C3's caller gate, C4a's callers' writes and C4b's
   // automation writes, and each is measured out as B4b measured its own (tests/b4c-share.mjs,
   // tests/c3-share.mjs, tests/c4-share.mjs, tests/c4b-share.mjs).

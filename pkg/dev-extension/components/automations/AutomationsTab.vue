@@ -145,6 +145,17 @@ export default {
     };
   },
 
+  watch: {
+    // The Assistant's See its runs (quiet-runs spec v2) opens this page at `?runs=<name>`: that automation's runs open
+    // once its row is here, and the address lets the ask go, so every press is a new one (quiet-runs review, 2).
+    rows() {
+      this.showAsked();
+    },
+    '$route.query.runs'() {
+      this.showAsked();
+    },
+  },
+
   computed: {
     /** Whose work the review and feedback scripts start the agent for: dev-api's list, $TEAM to a script. */
     team() {
@@ -234,6 +245,18 @@ export default {
   },
 
   methods: {
+    showAsked() {
+      const asked = String(this.$route?.query?.runs || '');
+      const row = asked ? this.rows.find((r) => r.name === asked) : null;
+
+      if (row) {
+        this.show(row);
+        this.$router?.replace({
+          path: this.$route.path, query: Object.fromEntries(Object.entries(this.$route.query).filter(([name]) => name !== 'runs')), hash: this.$route.hash,
+        }).catch(() => {});
+      }
+    },
+
     async refresh() {
       try {
         this.agents = await listAgents();

@@ -1137,6 +1137,8 @@ const WRITES = [
   ['POST /live/hold/10', true],
   // Live dev, Phase 5b: an experiment's Ship pushed main; the holder's release runner takes it.
   ['POST /live/shipped', true],
+  // How new conversations connect (2026-12-15): the choice and the AWS values, written by the holder like every setting.
+  ['POST /claude/connection', true],
 ];
 
 test('the static list of the writes the holder makes, against every write route server.mjs serves', () => {

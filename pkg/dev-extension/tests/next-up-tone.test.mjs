@@ -28,8 +28,8 @@ test('a task says it where it is plain: agents, broken things, ready things, the
 
 test('a workspace\'s own card takes its tone, its green said as done; a PR card does not take a quiet workspace\'s', () => {
   assert.equal(tone({ origin: 'workspace', task: 'review-response' }, { workspace: { tone: 'waiting', reason: 'Waiting on somebody else' } }), 'waiting');
-  assert.equal(tone({ origin: 'workspace', task: 'stalled' }, { workspace: { tone: 'green' } }), 'done');
-  assert.equal(nextUpTone({ origin: 'workspace', task: 'stalled' }, { workspace: { tone: 'green' } }).reason, TONE_REASONS.done);
+  assert.equal(tone({ origin: 'workspace', task: 'no-pr' }, { workspace: { tone: 'green' } }), 'done');
+  assert.equal(nextUpTone({ origin: 'workspace', task: 'no-pr' }, { workspace: { tone: 'green' } }).reason, TONE_REASONS.done);
   assert.equal(tone({ origin: 'pr', task: 'changes-requested', workspace: 'ws' }, { workspace: { tone: 'waiting' } }), 'attention');
 });
 

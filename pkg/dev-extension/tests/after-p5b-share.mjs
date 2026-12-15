@@ -62,6 +62,22 @@
 //     review round 1). Its rules are the page's, so they are not here.
 //   - Start doc's `doc` message (2026-12-04): which docs repository holds which project's docs and the words a docs
 //     conversation opens with (docs-work.mjs, `DOCS_WORK_REPOS` to the end of `docsWorkspaceOf`).
+//   - merged backports leaving My Work (2026-12-09): the issues a description closes in GitHub's words, read where
+//     GitHub links none, as for a backport into a release branch (my-work-queue.mjs, `myWorkClosingIssues`); then,
+//     in its review round 1, whether a pull request is into a release branch and which one a port ports
+//     (`myWorkIntoRelease`, `myWorkPortOf`), and whether a fix workspace is its issue's (server.mjs, `workspaceMadeFor`).
+//   - how new conversations connect, the Claude login or Claude Platform on AWS (2026-12-15): its words and shapes
+//     (claude-connection.mjs, `CLAUDE_CONNECTION_ENV` to the end of `claudeConnectionCountsNote`), the free check, the
+//     counts and the adoption script (dev-api/claude-connection.mjs, `CLAUDE_CONNECTION_PENDING` to the end of
+//     `claudeConnectionCounts`), the routes' state (server.mjs, `claudeConn` to the end of `claudeConnSave`), and a fork's
+//     record of it (pane-fork.mjs, `paneForkConnection`, 2026-12-15).
+//   - the shared browser kept up (2026-12-15): whether its Chromium answers, the command that starts it again, how often
+//     and what health says of it (shared-browser.mjs, `SHARED_BROWSER_LOOK_MS` to the end of `sharedBrowserService`);
+//     server.mjs's looks are inside the browser contexts' piece, where the start they replaced was.
+//   - review evidence uploaded through GitHub's React pull request page (2026-12-09): which uploader a page has, the
+//     paste into its bottom comment box and the writes held back meanwhile (github-upload.mjs, `GITHUB_UPLOAD_PROBE`
+//     to the end of `githubUploadGuard`), and which upload of how many a submission is on (review-submit.mjs,
+//     `reviewSubmitUploading`).
 //
 // The earlier steps' and phases' tests pin the size dev-api shipped at (tests/b4b-share.mjs says why); this measures
 // its own out as they did, so those pins keep saying what they were written to say. What these changed inside code that
@@ -146,9 +162,17 @@
  * the route table and its OpenAPI entry (about 1,000; its two whole pieces are counted above): about 66,200 in all by
  * the strictest. Then Start doc's `doc` message where code already was: its branch in templatePrompt, its name among
  * the templates and in the OpenAPI entry, and the issue board left alone for it (about 800; docs-work.mjs is counted
- * above): about 67,000 in all by the strictest. Held a little above.
+ * above): about 67,000 in all by the strictest, and about 67,900 by then as the pins measured it. Then merged backports
+ * leaving My Work (2026-12-09) where code already was: a timeline PR that closes its issue by its description, the
+ * person's own release-branch PR naming its issue from it, the show's version, and a fix workspace's issue state read
+ * with its pull request's link and put on its status (474; myWorkClosingIssues is counted above): about 68,400 in all
+ * by the strictest. Then that change's review round 1 (2026-12-09) where code already was: the base branch and the
+ * ported original on the issue's timeline, a Related Issue before a description, every issue's board in batches, each
+ * linked pull request's closedAt and the snooze reading it, the queries' new fields, and an issue's state taken only for
+ * the workspace made for it, the last one kept while that cannot be told (1,190; myWorkIntoRelease, myWorkPortOf and
+ * workspaceMadeFor are counted above): about 69,600 in all by the strictest. Held a little above.
  */
-export const AFTER_P5B_SCATTERED = 68_000;
+export const AFTER_P5B_SCATTERED = 70_000;
 
 /**
  * What ui-aggregator-api grew by, as the PUT carries it: a secret store is its person's by `local://<user>` too, since
@@ -165,9 +189,10 @@ export const AFTER_P5B_SCATTERED = 68_000;
  * 306: 547. Then the Focus document's `PUT /focus` taken out of the allowlist with the Focus page, -14: 533. Then the
  * action buttons' one document, saved from Edit actions (`|actions` beside a prompt's route, 2026-12-01), 10: 543.
  * Then a conversation tab's Stop the agent and Close, which rest it (`rest|` among a conversation's POSTs, W6,
- * 2026-12-01), 5: 548. The pins that hold it as step 14 left it subtract this.
+ * 2026-12-01), 5: 548. Then how new conversations connect, chosen and checked from Settings (`POST
+ * /(connections/check|claude/connection)`, 2026-12-15), 20: 568. The pins that hold it as step 14 left it subtract this.
  */
-export const AFTER_P5B_AGGREGATOR = 548;
+export const AFTER_P5B_AGGREGATOR = 568;
 
 /** The bytes of `src` from `from` to the end of the function that starts at `last`, which must come after it. */
 function afterP5bPiece(src, from, last) {
@@ -221,6 +246,7 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const AUTOMATION_REPO_OMIT = ', 'async function automationRepoCommit(')
     + afterP5bPiece(src, "let lastSyncedAutomationsSha = '';", 'async function syncAutomationsFromRepo(')
     + afterP5bPiece(src, 'function agyPendingQuestion(', 'function agyListingDetail(')
+    + afterP5bPiece(src, 'const SHARED_BROWSER_LOOK_MS = ', 'function sharedBrowserService(')
     + afterP5bPiece(src, 'const SYSTEM_HEALTH_HOLD_MS = ', 'function systemHealthOf(')
     + afterP5bPiece(src, 'const SERVICE_READINESS_BROKEN = ', 'function serviceReadinessApiService(')
     + afterP5bPiece(src, 'const UI_AGG_HEALTH_GROUP = ', 'async function readSystemHealth(')
@@ -243,7 +269,16 @@ export function afterP5bShare(src) {
     + afterP5bPiece(src, 'const releasesHeld = ', 'async function releasesImages(')
     + afterP5bPiece(src, 'function stagingHeads(', 'function stagingHeads(')
     + afterP5bPiece(src, 'async function imageCreated(', 'async function imageCreated(')
-    + afterP5bPiece(src, 'const DOCS_WORK_REPOS = ', 'function docsWorkspaceOf(');
+    + afterP5bPiece(src, 'const DOCS_WORK_REPOS = ', 'function docsWorkspaceOf(')
+    + afterP5bPiece(src, 'function myWorkClosingIssues(', 'function myWorkClosingIssues(')
+    + afterP5bPiece(src, 'function myWorkIntoRelease(', 'function myWorkPortOf(')
+    + afterP5bPiece(src, 'function workspaceMadeFor(', 'function workspaceMadeFor(')
+    + afterP5bPiece(src, 'const GITHUB_UPLOAD_PROBE = ', 'async function githubUploadGuard(')
+    + afterP5bPiece(src, 'function reviewSubmitUploading(', 'function reviewSubmitUploading(')
+    + afterP5bPiece(src, 'const CLAUDE_CONNECTION_ENV = ', 'function claudeConnectionCountsNote(')
+    + afterP5bPiece(src, 'const CLAUDE_CONNECTION_PENDING = ', 'function claudeConnectionCounts(')
+    + afterP5bPiece(src, 'const claudeConn = ', 'async function claudeConnSave(')
+    + afterP5bPiece(src, 'function paneForkConnection(', 'function paneForkConnection(');
 }
 
 

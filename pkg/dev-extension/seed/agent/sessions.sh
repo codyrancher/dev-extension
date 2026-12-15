@@ -528,7 +528,8 @@ case "$VERB" in
           # And the pointer to its transcript (`<id>.id`): `end` removes it, but a pane's follower can
           # write it again after the pane is killed, and a reused id that kept it resumed the old
           # conversation - or ran fresh while the chat read the old, empty transcript (2026-11-26).
-          rm -f "$QUEUE_DIR/$id" "$SESSIONS/$id.context.md" "$SESSIONS/$id.by" "$SESSIONS/$id.cost.json" "$SESSIONS/$id.launch" "$SESSIONS/$id.id" 2>/dev/null || true
+          # And which connection it started on (`<id>.connection`): the new one takes the cluster's choice.
+          rm -f "$QUEUE_DIR/$id" "$SESSIONS/$id.context.md" "$SESSIONS/$id.by" "$SESSIONS/$id.cost.json" "$SESSIONS/$id.launch" "$SESSIONS/$id.id" "$SESSIONS/$id.connection" 2>/dev/null || true
 
           # And its pane: the record shell.sh starts it from, and a tmux session still holding it.
           # A pane asked for again after `end` writes its record back with no directory beside it,

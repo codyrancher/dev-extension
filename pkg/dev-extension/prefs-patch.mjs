@@ -68,6 +68,9 @@ export const PREFS_PATCH_FIELDS = {
   firstSteps:       'map',
   // A workspace's conversations closed from their tab, by conversation id: when (WorkspaceRail.vue). Reopened, the key goes.
   closedConversations: 'map',
+  // The Assistant's feed, by source (`automation:<name>`, `conversation:<id>`, `ref:<owner/repo#n>`): `each`, `day` or
+  // `quiet` (assistant-feed.mjs FEED_MODES). A source not here has its default.
+  'focus.feedModes':   'map',
 };
 
 /** The values a `value` field may be set to, where it is a choice rather than any string (a typo is refused, not kept). */

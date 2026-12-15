@@ -221,7 +221,7 @@ test('unsent drafted replies on an own PR at "In review": "Go through 3 replies"
 
   assert.match(widget, /\.filter\(\(pr\) => workspaceOf\(prWork\(pr\)\.context, pr\.repo\)\)\n\s+\.map\(\(pr\) => \(\{\n\s+subject: [^\n]+need: \['drafts'\]/);
   assert.match(widget, /return \[\.\.\.this\.onShow, \.\.\.own\.slice\(0, OWN_PR_READS\)\];/);
-  assert.match(widget, /contextRows: \{\n\s+immediate: true,\n\s+handler\(rows\) \{\n\s+if \(rows\.length\) \{\n\s+readContext\(rows\);/);
+  assert.match(widget, /contextRows: \{\n\s+immediate: true,\n\s+handler\(rows\) \{\n(?:\s+\/\/[^\n]*\n)*\s+if \(rows\.length && this\.statusesRead\) \{\n\s+readContext\(rows\);/);
 });
 
 test('an own PR whose reviewer\'s review was dismissed and nobody is asked: "Re-request review…" at the reviewers strip, not new reviewers', async () => {

@@ -32,6 +32,9 @@ import {
   UI_AGG_KUBE_WRITERS, UI_AGG_SECRET_STORES, UI_AGG_CLOUD_CREDENTIALS, UI_AGG_PROPAGATE, UI_AGG_CLOUD_NAMESPACE, UI_AGG_STREAMERS, UI_AGG_GROUP_VERSION,
 } from './ui-aggregator-api/names.mjs';
 import { NODE_AGENT, NODE_BROWSER } from './node-folders.mjs';
+import {
+  SHARED_BROWSER_PROBES, sharedBrowserDeploymentNext, sharedBrowserInUse, sharedBrowserTurn,
+} from './shared-browser-install.mjs';
 import { UI_AGG_SERVER } from './ui-aggregator-api.generated';
 import {
   uiAggReadOr, uiAggRegistrarOf, uiAggStatusesOf, UI_AGG_WORKSPACES_PATH, UI_AGG_STATUSES_PATH,
@@ -1671,8 +1674,9 @@ export const GITHUB_BROWSER_IMAGE = 'lscr.io/linuxserver/chromium@sha256:03e51eb
 // extension-studio `browser`, the folder that one used, so the github.com login a person signed in once
 // carried the move with no re-sign-in. Only one Chromium may use it at a time.
 // Opens github.com on start (where a human signs in), with CDP on 127.0.0.1:9222 (cdp-proxy then
-// exposes it on the pod IP). The flags are the linuxserver/chromium container's own.
-const GITHUB_BROWSER_CHROME_CLI = 'https://github.com/ --no-first-run --start-maximized --disable-infobars --disable-session-crashed-bubble --hide-crash-restore-bubble --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling --allow-insecure-localhost --ignore-certificate-errors --remote-debugging-port=9222 --allow-running-insecure-content';
+// exposes it on the pod IP). The flags are the linuxserver/chromium container's own, and --keep-alive-for-test: Chromium
+// ends with its last window without it, and agents close windows (checked on Chromium 156, 2026-12-15).
+const GITHUB_BROWSER_CHROME_CLI = 'https://github.com/ --no-first-run --start-maximized --disable-infobars --disable-session-crashed-bubble --hide-crash-restore-bubble --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling --allow-insecure-localhost --ignore-certificate-errors --remote-debugging-port=9222 --allow-running-insecure-content --keep-alive-for-test';
 
 /** Where the dev server's pod lives, which is the pod the global terminals attach to. */
 const DEV_POD_NAMESPACE = POD_NAMESPACE;
@@ -3462,7 +3466,8 @@ exec sleep infinity
  * github.com login and is the only thing here that can upload to user-attachments. Moved here from a
  * hand-applied `browser` in extension-studio so a version of this extension brings it, heals it, and
  * names it for what it is. Same shape as ensureWorkspaceApi: a ConfigMap of s6 services, a Deployment,
- * a Service. The login lives on a node hostPath, so it survives the pod and carried over the move.
+ * a Service. The login lives on a node hostPath, so it survives the pod and carried over the move. A Deployment that is
+ * already there is then given this release's probes and flags.
  */
 export async function ensureGithubBrowser(): Promise<void> {
   // A live build never writes this: its version can outrank the release's (channel.ts).
@@ -3515,6 +3520,9 @@ export async function ensureGithubBrowser(): Promise<void> {
             // plus their extracted snapshots, because this pod was being recreated every minute
             // or so. The image is wanted when it is genuinely absent, not on every restart.
             imagePullPolicy: 'IfNotPresent',
+            // A container with no Chromium restarts, where it used to stay Running: the profile is on the node, so the
+            // GitHub sign-in is kept.
+            ...SHARED_BROWSER_PROBES,
             ports: [
               { name: 'http', containerPort: 3000 },
               { name: 'cdp', containerPort: 9222 },
@@ -3557,6 +3565,66 @@ export async function ensureGithubBrowser(): Promise<void> {
       ],
     },
   });
+  await ensureGithubBrowserCurrent();
+}
+
+let githubBrowserTimer: ReturnType<typeof setTimeout> | null = null;
+/** When a read last found nobody using the browser, for the second one that has to agree (sharedBrowserTurn). */
+let githubBrowserQuietAt = 0;
+
+/**
+ * An existing shared browser given this release's probes and Chromium flags (shared-browser-install.mjs), in the version
+ * order the other installers keep. It replaces the pod once, so it waits until two reads a minute apart find nobody
+ * using the browser, asking again every few minutes while this page is open; a page opened later asks for itself.
+ */
+async function ensureGithubBrowserCurrent(): Promise<void> {
+  // A live build never writes this: its version can outrank the release's (channel.ts).
+  if (CHANNEL === 'live') {
+    return;
+  }
+  const what = `apps.deployments/${ GITHUB_BROWSER_NAME }`;
+
+  if (await installPinned(what)) {
+    return;
+  }
+  const path = `${ BASE }/v1/apps.deployments/${ DEV_SYSTEM_NAMESPACE }/${ GITHUB_BROWSER_NAME }`;
+  const live = await devFetch(path).catch(() => null);
+  const stamped = String(live?.metadata?.labels?.[VERSION_LABEL] || '');
+  const next = live && sharedBrowserDeploymentNext(live, { name: GITHUB_BROWSER_NAME, chromeCli: GITHUB_BROWSER_CHROME_CLI });
+
+  // A later release's Deployment is left alone, unless the pin names this release: then it is put back.
+  if (!next || (stamped && laterThan(stamped, OUR_VERSION) && !pinnedHere())) {
+    return;
+  }
+  const [browser, listing] = await Promise.all([
+    devFetch(`${ DEV_API }/browser/contexts`, { timeoutMs: 15_000 }).catch(() => null),
+    devFetch(`${ DEV_API }/agents/conversations`, { timeoutMs: 15_000 }).catch(() => null),
+  ]);
+  const using = sharedBrowserInUse({ browser, conversations: listing?.conversations, now: Date.now() });
+  const turn = sharedBrowserTurn({ using, quietAt: githubBrowserQuietAt, now: Date.now() });
+
+  githubBrowserQuietAt = turn.quietAt;
+  if (!turn.replace) {
+    note('shared browser', `its Deployment is changed once nobody is using the browser: ${ using || 'nobody is, asking once more in a minute' }`);
+    if (githubBrowserTimer) {
+      clearTimeout(githubBrowserTimer);
+    }
+    githubBrowserTimer = setTimeout(() => {
+      ensureGithubBrowserCurrent().catch(() => undefined);
+    }, turn.waitMs);
+
+    return;
+  }
+  try {
+    await devFetch(path, { method: 'PUT', body: JSON.stringify({ ...next, metadata: { ...next.metadata, labels: { ...(next.metadata?.labels || {}), [VERSION_LABEL]: OUR_VERSION } } }) });
+    noteInstall(what, null);
+    verifyInstallNow();
+  } catch (e: any) {
+    const why = String(e?.message || e);
+
+    // Another tab changed it first: the next page load reads what it wrote.
+    noteInstall(what, /409/i.test(why) ? null : why.slice(0, 200));
+  }
 }
 
 /**

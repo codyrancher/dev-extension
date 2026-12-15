@@ -132,6 +132,8 @@ export interface WorkspaceStatus {
   manual?: boolean;
   /** A fix's checkout has commits made in it (dev-api's branch-state.mjs); absent from a dev-api older than 0.3.876's. */
   committed?: boolean;
+  /** A fix workspace's issue's state on GitHub (`open`, `closed`), '' until dev-api has read it: a closed one's workspace has no card (next-up.mjs). */
+  issueState?: string;
 }
 
 /**
@@ -574,6 +576,7 @@ function fromServer(s: Json): Partial<WorkspaceStatus> {
     error:      String(s.error || ''),
     manual:     !!s.manual,
     bug:        String(s.bug || ''),
+    issueState: String(s.issueState || ''),
   };
 }
 

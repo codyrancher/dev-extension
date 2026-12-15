@@ -122,3 +122,30 @@ test('a tour\'s end puts the page back with a go and actions, read as a step\'s 
   assert.match(readTour(tour({ end: 'close' })).problems.join(), /end is \{ go, do \}/);
 });
 
+
+test('a step may say in words what it needs when that is not on the page; a player that does not know it drops it', () => {
+  const words = 'No Harvester or Longhorn docs card is on the board.';
+  const { tour: t, problems } = readTour(tour({ steps: [{ id: 'a', title: 'A', body: 'x', missing: `  ${ words } ` }] }));
+
+  assert.deepEqual(problems, []);
+  assert.equal(t.steps[0].missing, words);
+  assert.equal('missing' in readTour(tour()).tour.steps[1], false, 'none unless given');
+  for (const bad of ['', '   ', 'two\nlines', 'x'.repeat(TOUR_LIMITS.missing + 1), 3]) {
+    assert.match(readTour(tour({ steps: [{ id: 'a', title: 'A', body: 'x', missing: bad }] })).problems.join(), /step 1 missing: one line of 1 to 200 characters/, JSON.stringify(bad));
+  }
+});
+
+test('a step may give words for each thing that can give up: its target, and what each of its actions needs', () => {
+  const STRIP = '[data-testid="next-up-filter"] [role="tab"]';
+  const step = (missing) => ({
+    id: 'a', title: 'A', body: 'x', do: [{ wait: STRIP }, { click: { text: 'Edit actions…', role: 'menuitem' } }, { type: '', into: '#f' }], target: '#t', missing,
+  });
+  const words = { target: 'No docs card.', [STRIP]: 'The board has not drawn yet.', 'Edit actions…': 'No Edit actions… item.', '#f': 'No filter.' };
+  const { tour: t, problems } = readTour(tour({ steps: [step(words)] }));
+
+  assert.deepEqual(problems, []);
+  assert.deepEqual(t.steps[0].missing, words);
+  assert.match(readTour(tour({ steps: [step({ '#nope': 'x' })] })).problems.join(), /step 1 missing: "#nope" is not what the step points at \("target"\) or a selector or words one of its actions needs/, 'a word for something the step does not do is caught');
+  assert.match(readTour(tour({ steps: [step({ target: 'two\nlines' })] })).problems.join(), /step 1 missing "target": one line of 1 to 200 characters/);
+  assert.match(readTour(tour({ steps: [step({})] })).problems.join(), /^$/, 'none at all is no words');
+});

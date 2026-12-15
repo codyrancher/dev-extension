@@ -4,12 +4,20 @@
  * drawer is, so it outlives every page a tour goes to.
  *
  * A step: go to its page when it is not there, do its actions (each skipped by its `if` / `unless`), wait for what it
- * points at, then show it. Every step sets itself up that way from wherever the page is, so Back, a jump and a reload
- * play it the same. The spotlights and the card follow their targets every frame as the page moves (tour-place.mjs).
+ * points at, then show it (tour-step.mjs). Every step sets itself up that way from wherever the page is, so Back, a jump
+ * and a reload play it the same. While it sets up, the card says it is looking; a step that gives up says in words
+ * what is not there, and Next is on. The spotlights and the card follow their targets every frame as the page moves
+ * (tour-place.mjs).
  *
- * While a tour plays the page sends no write (tour-guard.ts): a tour shows, it never changes anything. A reload keeps
- * the tour and its step for the tab (sessionStorage), and plays it again from there. `window.__devTour` is the handle
- * the my-guided-tour skill's check drives the player by.
+ * While a tour plays the page sends no write (tour-guard.ts): a tour shows, it never changes anything, and what the
+ * page wrote to this browser's copies of the person's preferences (localStorage) goes back when the tour ends. A reload
+ * keeps the tour and its step for the tab (sessionStorage), puts those copies back, and plays the step again from
+ * there. `window.__devTour` is the handle the my-guided-tour skill's check drives the player by.
+ *
+ * The end: the tour's `end.do` where the tour stands (closing what it opened), then its `end.go`, a page to pass
+ * through, only when the tour changed a choice the start page holds in memory (a tab, a filter) and the person is on
+ * that page, so it draws again from their saved choices; then the copies put back, and the person back where they
+ * started. A player from 0.3.87614 or before goes to `end.go` first, always, then does `end.do`.
  */
 import { createApp, reactive } from 'vue';
 import { adoptDashboardContext, dashboardApp } from './dashboard-app';
@@ -19,7 +27,13 @@ import { readTour, tourPlaysIn } from './tour-format.mjs';
 import {
   around, onScreen, placeCard, TOUR_CARD_WIDTH, TOUR_PADDING
 } from './tour-place.mjs';
-import { guardTourWrites } from './tour-guard';
+import {
+  guardTourWrites, putBackTourStorage, tourChoicesHeld, tourStorageKept
+} from './tour-guard';
+import { TOUR_STORAGE_COPIES } from './tour-writes.mjs';
+import {
+  runTourStep, tourWaitFor, TourMissing, TOUR_FIND_MS, TOUR_RESUME_FIND_MS
+} from './tour-step.mjs';
 import { PLAYED_KEY, readPlayed, withPlayed } from './whats-new.mjs';
 import TourPlayer from './components/tour/TourPlayer.vue';
 
@@ -31,9 +45,14 @@ export const tourState = reactive({
   tour:    null as any,
   index:   0,
   ready:   false,
+  /** The step has been setting up for a moment: the card says it is looking, so Next is never off without a word. */
+  looking: false,
   /** The tour's end running: the page put back, the card and the veil out of the way. */
   ending:  false,
+  /** What the card says when the step could not be shown in full: words, never a selector. */
   error:   '',
+  /** What the step waited for that did not show, in the tour's own terms (a selector), for the tour's check. */
+  detail:  '',
   blocked: [] as string[],
   boxes:   [] as Box[],
   card:    { top: 0, left: 0, width: TOUR_CARD_WIDTH.card },
@@ -72,9 +91,8 @@ window.addEventListener('storage', (e) => {
 
 const RESUME_KEY = 'dev.tour';
 const HOST_ID = 'dev-tour-player';
-/** How long a page gets to draw after a press or a move, and how long a step waits for what it points at. */
+/** How long a page gets to draw after a press or a move. */
 const SETTLE_MS = 350;
-const FIND_MS = 8000;
 /** How often the spotlights look for their elements again while a step shows. */
 const LOOK_AGAIN_MS = 500;
 
@@ -88,6 +106,8 @@ let unguard: () => void = () => {};
 let startPath = '';
 let measure: () => { width: number; height: number } = () => ({ width: TOUR_CARD_WIDTH.card, height: 0 });
 let held: { index: number; at: number; groups: Element[][] } = { index: -1, at: 0, groups: [] };
+/** Whether the next step shown is the one a tour resumes on after a reload, which waits longer (TOUR_RESUME_FIND_MS). */
+let resuming = false;
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -169,21 +189,15 @@ function groupsOf(step: any): Element[][] {
   return (step?.target || []).map((t: any) => (t.all ? t.all.map(one) : [one(t)]).filter(Boolean)).filter((g: Element[]) => g.length);
 }
 
-async function waitFor<T>(find: () => T, my: number, ms = FIND_MS): Promise<T | null> {
-  const until = Date.now() + ms;
+/** The clock and the cancellation a step's waits run by (tour-step.mjs). */
+function clock(my: number) {
+  return {
+    now: () => Date.now(), pause, alive: () => alive(my),
+  };
+}
 
-  for (;;) {
-    const got = find();
-
-    if (got) {
-      return got;
-    }
-    alive(my);
-    if (Date.now() > until) {
-      return null;
-    }
-    await pause(100);
-  }
+function waitFor<T>(find: () => T, my: number, ms = TOUR_FIND_MS): Promise<T | null> {
+  return tourWaitFor(find, clock(my), ms) as Promise<T | null>;
 }
 
 /** The block that scrolls an element up and down: never sideways (a page scrolled sideways is a page broken). */
@@ -231,7 +245,7 @@ async function go(path: string, my: number): Promise<void> {
   const r = router();
 
   if (!r) {
-    throw new Error('the dashboard is not ready');
+    throw new TourMissing(`the dashboard is not ready to open ${ path }`, { verb: 'go', need: path });
   }
   const now = String(r.currentRoute?.value?.fullPath || '').split(/[?#]/)[0];
 
@@ -246,7 +260,7 @@ function describe(t: any): string {
   return typeof t === 'string' ? t : `"${ t?.text }"`;
 }
 
-async function act(a: any, my: number): Promise<void> {
+async function act(a: any, my: number, ms = TOUR_FIND_MS): Promise<void> {
   if ((a.if && !present(a.if)) || (a.unless && present(a.unless))) {
     return;
   }
@@ -257,8 +271,8 @@ async function act(a: any, my: number): Promise<void> {
     return;
   }
   if (a.wait) {
-    if (!(await waitFor(() => present(a.wait), my))) {
-      throw new Error(`${ a.wait } did not show`);
+    if (!(await waitFor(() => present(a.wait), my, ms))) {
+      throw new TourMissing(`wait ${ a.wait } did not show`, { verb: 'wait', need: a.wait });
     }
 
     return;
@@ -275,10 +289,10 @@ async function act(a: any, my: number): Promise<void> {
     return;
   }
   if (a.type !== undefined) {
-    const input = await waitFor(() => one(a.into), my) as HTMLInputElement | null;
+    const input = await waitFor(() => one(a.into), my, ms) as HTMLInputElement | null;
 
     if (!input) {
-      throw new Error(`nothing to type into: ${ a.into }`);
+      throw new TourMissing(`type: nothing to type into: ${ describe(a.into) }`, { verb: 'type', need: a.into });
     }
     input.focus();
     input.value = a.type;
@@ -289,10 +303,10 @@ async function act(a: any, my: number): Promise<void> {
     return;
   }
   const verb = a.click ? 'click' : a.hover ? 'hover' : 'scroll';
-  const el = await waitFor(() => one(a[verb]), my);
+  const el = await waitFor(() => one(a[verb]), my, ms);
 
   if (!el) {
-    throw new Error(`nothing to ${ verb }: ${ describe(a[verb]) }`);
+    throw new TourMissing(`${ verb }: nothing to ${ verb }: ${ describe(a[verb]) }`, { verb, need: a[verb] });
   }
   if (verb === 'scroll') {
     reveal(el, a.to);
@@ -314,7 +328,9 @@ async function act(a: any, my: number): Promise<void> {
 
 function remember(): void {
   try {
-    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ tour: tourState.tour, index: tourState.index, from: startPath }));
+    sessionStorage.setItem(RESUME_KEY, JSON.stringify({
+      tour: tourState.tour, index: tourState.index, from: startPath, stored: tourStorageKept(),
+    }));
   } catch (e) {}
 }
 
@@ -329,35 +345,44 @@ async function show(index: number): Promise<void> {
   const step = tourState.tour.steps[index];
 
   Object.assign(tourState, {
-    index, ready: false, error: '', blocked: [], boxes: [],
+    index, ready: false, looking: false, error: '', detail: '', blocked: [], boxes: [],
   });
   held = { index: -1, at: 0, groups: [] };
-  try {
-    if (step.go) {
-      await go(step.go, my);
-    }
-    for (const a of step.do || []) {
-      await act(a, my);
-    }
-    if (step.target?.length) {
-      const found = await waitFor(() => groupsOf(step)[0]?.[0] || null, my);
+  const findMs = resuming ? TOUR_RESUME_FIND_MS : TOUR_FIND_MS;
 
-      if (found) {
-        reveal(found);
-      } else {
-        tourState.error = 'What this step points at is not on the page now.';
-      }
-    }
-  } catch (e: any) {
-    if (e instanceof Cancelled) {
-      return;
-    }
-    tourState.error = `This step could not set up the page: ${ e?.message || e }.`;
+  resuming = false;
+  let shown: { error: string; detail: string };
+
+  try {
+    shown = await runTourStep(step, {
+      ...clock(my),
+      findMs,
+      go:        (path: string) => go(path, my),
+      act:       (a: any) => act(a, my, findMs),
+      target:    () => groupsOf(step)[0]?.[0] || null,
+      reveal:    (el: Element) => reveal(el),
+      after:     (ms: number, fn: () => void) => {
+        const timer = setTimeout(fn, ms);
+
+        return () => clearTimeout(timer);
+      },
+      cancelled: (e: unknown) => e instanceof Cancelled,
+      looking:   () => {
+        if (my === run) {
+          tourState.looking = true;
+        }
+      },
+    });
+  } catch (e) {
+    // The run moved on (another step, the end): that step says what it says
+    return;
   }
   if (my !== run) {
     return;
   }
-  tourState.ready = true;
+  Object.assign(tourState, {
+    error: shown.error, detail: shown.detail, looking: false, ready: true,
+  });
   remember();
 }
 
@@ -465,9 +490,10 @@ export function tourProblem(raw: any): string {
 /**
  * Play a tour from its first step, or `index`. A tour that cannot be played (readTour's problems, or a Live tour in a
  * stable tab) is refused with why, before anything on the page moves. `from` is the page to go back to at the end
- * (a resumed tour's); else the page it is started on.
+ * (a resumed tour's); else the page it is started on. `resumed`: the tour this tab played before a reload, whose step
+ * waits longer while the page loads.
  */
-export async function playTour(raw: any, index = 0, from = ''): Promise<void> {
+export async function playTour(raw: any, index = 0, from = '', resumed = false): Promise<void> {
   const problem = tourProblem(raw);
 
   if (problem) {
@@ -484,9 +510,10 @@ export async function playTour(raw: any, index = 0, from = ''): Promise<void> {
     if (!tourState.blocked.includes(what)) {
       tourState.blocked = [...tourState.blocked, what];
     }
-  });
+  }, { onNoted: remember });
   frame = requestAnimationFrame(track);
   window.addEventListener('keydown', onKey, true);
+  resuming = resumed;
   await show(Math.max(0, Math.min(index, tour.steps.length - 1)));
 }
 
@@ -504,9 +531,17 @@ export async function playTourById(id: string, index = 0): Promise<void> {
   await playTour(await fetchTour(id), index);
 }
 
+/** The page the dashboard is on now, its query and fragment aside. */
+function pathNow(): string {
+  return String(router()?.currentRoute?.value?.fullPath || '').split(/[?#]/)[0];
+}
+
 /**
- * End the tour the way a person does (Finish, End tour, Escape): its `end` puts the page back, with no write let out
- * while it does, then the person is back on the page they started it on.
+ * End the tour the way a person does (Finish, End tour, Escape), with no write let out while it does: its `end.do`
+ * closes what it opened where the tour stands, each action as far as it can (one that finds nothing to close is not a
+ * reason to leave the person where the tour stopped). Then its `end.go` when the tour changed a choice the page the
+ * person started on holds in memory and they are on it: the page drawn again from their saved choices, which the tour
+ * never sent. Then this browser's copies of them put back, and the person back on that page.
  */
 export async function endTour(): Promise<void> {
   const { tour } = tourState;
@@ -518,12 +553,18 @@ export async function endTour(): Promise<void> {
 
   Object.assign(tourState, { ready: false, ending: true, boxes: [] });
   try {
-    if (tour.end?.go) {
+    for (const a of tour.end?.do || []) {
+      await act(a, my).catch((e) => {
+        if (!(e instanceof TourMissing)) {
+          throw e;
+        }
+      });
+    }
+    if (tour.end?.go && tourChoicesHeld() && startPath && pathNow() === startPath.split(/[?#]/)[0]) {
       await go(tour.end.go, my);
     }
-    for (const a of tour.end?.do || []) {
-      await act(a, my);
-    }
+    // Before the person is taken back, so the page they started on reads its own copy of their choices again
+    putBackTourStorage();
     if (startPath) {
       await go(startPath, my);
     }
@@ -540,6 +581,7 @@ export async function endTour(): Promise<void> {
 /** Stop at once, the page left as it is: another tour starting, or the check's own reset. */
 export function stopTour(): void {
   run += 1;
+  putBackTourStorage();
   unguard();
   unguard = () => {};
   if (frame) {
@@ -548,7 +590,7 @@ export function stopTour(): void {
   }
   window.removeEventListener('keydown', onKey, true);
   Object.assign(tourState, {
-    tour: null, ready: false, ending: false, error: '', blocked: [], boxes: [],
+    tour: null, ready: false, looking: false, ending: false, error: '', detail: '', blocked: [], boxes: [],
   });
   forget();
 }
@@ -586,14 +628,20 @@ export function resumeTour(): void {
     kept = JSON.parse(sessionStorage.getItem(RESUME_KEY) || 'null');
   } catch (e) {}
   if (kept?.tour) {
-    playTour(kept.tour, kept.index || 0, kept.from || '').catch(() => forget());
+    // A reload ends the choices the tour's steps made on the page before it, so the page opens on the person's own
+    // copies (before any page reads them: this runs at sign-in) and the step sets up what it needs from there. A copy
+    // left as the tour wrote it would draw My Work's board on the tour's tab until the person's saved one lands over it.
+    putBackTourStorage(kept.stored || null);
+    playTour(kept.tour, kept.index || 0, kept.from || '', true).catch(() => forget());
   }
 }
 
 /**
  * The handle the my-guided-tour skill's check plays a tour by, in the agent's own browser. `read` is every problem
- * readTour finds (none: the tour is well formed), so the check can list them all at once.
+ * readTour finds (none: the tour is well formed), so the check can list them all at once. `restores` says what this
+ * player puts back when a tour ends beyond what the tour's own `end` does: `storage`, the localStorage keys that copy
+ * the person's preferences.
  */
 (window as any).__devTour = {
-  read: (raw: any) => readTour(raw).problems, play: playTour, playById: playTourById, list: listTours, stop: endTour, abort: stopTour, next: nextStep, back: backStep, jump: jumpTo, state: tourState,
+  read: (raw: any) => readTour(raw).problems, play: playTour, playById: playTourById, list: listTours, stop: endTour, abort: stopTour, next: nextStep, back: backStep, jump: jumpTo, state: tourState, restores: { storage: TOUR_STORAGE_COPIES },
 };

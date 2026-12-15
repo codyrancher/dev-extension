@@ -13,9 +13,12 @@ import {
   withRecent, withStar, withoutAsk, recentOrder,
 } from './assistant-prompts.mjs';
 import { watch as watchPath } from './events';
-import { readPrefs, patchPrefs } from './prefs';
+import { readPrefs, patchPrefs, onPrefs } from './prefs';
 import { inboxStateMerge, inboxStateMark } from './inbox-state.mjs';
-import { feedOf, markKey } from './assistant-feed.mjs';
+import {
+  feedOf, markKey, feedModesOf, feedModeOps, feedSources, feedSaveSay,
+} from './assistant-feed.mjs';
+import { drawerLive } from './drawer';
 
 /** The Workbench as the agent is given it: the text, and the view it is narrowed to (its name, for the ask's sentence). */
 export interface WorkbenchSnapshot {
@@ -56,21 +59,70 @@ export const assistantLive = reactive<{
   /** Suggested work pressed: the composer opens its options and takes the cursor, once, mounted or not (round 2). */
   wantsOptions: boolean;
   /**
-   * A Workbench card's own button by its issue or pull request (`owner/repo#n`), while the widget is drawn (step 2b):
-   * `{ label, starts, does, press }`, or null for a card it does not have. What a pick's button does is the card's.
+   * A Workbench card by its issue or pull request (`owner/repo#n`), on every page (assistant-cards-brief spec v1):
+   * see WorkbenchCard, or null for a card the board does not have. What a pick's button does is the card's.
    */
-  card: null | ((ref: string) => null | { label: string; starts: boolean; does: string; press: () => void });
+  card: null | ((ref: string) => WorkbenchCard | null);
+  /** Whether My Work's board is drawn: then it lends the cards, and the one that draws nothing stands down (WorkbenchCards.vue). */
+  boardDrawn: boolean;
+  /** Whether the lending board has drawn its answer (its cards are known), and whether one is on its way to lend them. */
+  cardReady: null | (() => boolean);
+  cardsExpected: boolean;
 }>({
-  snapshot: null, view: '', counts: null, intent: '', opened: 0, wantsOptions: false, card: null,
+  snapshot: null, view: '', counts: null, intent: '', opened: 0, wantsOptions: false, card: null, boardDrawn: false, cardReady: null, cardsExpected: false,
 });
 
-/** The widget lends its cards' own buttons while it is drawn; the answer takes them back. */
-export function provideWorkbenchCard(fn: (ref: string) => null | { label: string; starts: boolean; does: string; press: () => void }): () => void {
-  assistantLive.card = fn;
+/**
+ * One Workbench card as the Assistant takes it: its face (`label` '' while the board shows none, a count not read yet),
+ * whether a press starts an agent, what it does, whether that start is under way (`busy`), the press; the board's
+ * section it is in (workbench-order.mjs WORKBENCH_SECTIONS' ids, or `snoozed`) and its title there ("In progress",
+ * "Snoozed until Tue 9:00"); the card's own line ("The agent stopped here..."); its Open workspace row, null where the
+ * board offers none, with the board's words for one that makes a workspace (`hint`); the last error and the last
+ * thing Open workspace said it did.
+ */
+export interface WorkbenchCard {
+  label: string;
+  /** Its face waits for a count not read yet: a placeholder, as on the board, never another button meanwhile. */
+  counting?: boolean;
+  starts: boolean;
+  does: string;
+  busy: boolean;
+  press: () => void;
+  section: string;
+  sectionTitle: string;
+  line: string;
+  openWorkspace: null | { label: string; makes: boolean; hint: string; making: boolean; press: () => void };
+  error: string;
+  note: string;
+}
+
+type CardLender = { fn: (ref: string) => WorkbenchCard | null; drawn: boolean; ready: () => boolean };
+
+/** Who lends the cards: My Work's board while it is drawn, else the one that draws nothing (the latest of either). */
+const cardLenders: CardLender[] = [];
+
+function lendCards(): void {
+  const drawn = cardLenders.filter((l) => l.drawn);
+  const lender = drawn[drawn.length - 1] || cardLenders[cardLenders.length - 1];
+
+  assistantLive.card = lender?.fn || null;
+  assistantLive.cardReady = lender?.ready || null;
+  assistantLive.boardDrawn = drawn.length > 0;
+}
+
+/** The board lends its cards while it is mounted, drawn or not, and says when its answer is known; the answer takes them back. */
+export function provideWorkbenchCard(fn: (ref: string) => WorkbenchCard | null, { drawn = true, ready = () => true }: { drawn?: boolean; ready?: () => boolean } = {}): () => void {
+  const lender = { fn, drawn, ready };
+
+  cardLenders.push(lender);
+  lendCards();
 
   return () => {
-    if (assistantLive.card === fn) {
-      assistantLive.card = null;
+    const at = cardLenders.indexOf(lender);
+
+    if (at >= 0) {
+      cardLenders.splice(at, 1);
+      lendCards();
     }
   };
 }
@@ -150,8 +202,8 @@ function readLocalMarks(): Record<string, Json> {
  * `ai:<key>`), in their preferences and this browser, the newer winning (inbox-state.mjs). Shared by the page's app
  * (the header's badge) and the dock's (the feed).
  */
-export const assistantFeed = reactive<{ messages: Json[]; prefsMarks: Record<string, Json>; localMarks: Record<string, Json>; ready: boolean; now: number }>({
-  messages: [], prefsMarks: {}, localMarks: readLocalMarks(), ready: false, now: Date.now(),
+export const assistantFeed = reactive<{ messages: Json[]; prefsMarks: Record<string, Json>; localMarks: Record<string, Json>; modes: Record<string, string>; modeErrors: Record<string, { say: string; row: string }>; ready: boolean; now: number }>({
+  messages: [], prefsMarks: {}, localMarks: readLocalMarks(), modes: {}, modeErrors: {}, ready: false, now: Date.now(),
 });
 
 let following = false;
@@ -169,16 +221,79 @@ export function followAssistant(): void {
   }, { every: 15_000 });
   readPrefs().then((prefs: Json) => {
     assistantFeed.prefsMarks = Object.fromEntries(Object.entries(prefs?.inbox || {}).filter(([id]) => id.startsWith('ai:'))) as Record<string, Json>;
+    assistantFeed.modes = feedModesOf(prefs);
   }).catch(() => undefined);
+  // Each source's mode (quiet-runs spec v2): heard as it changes - here at once, from another tab, or taken back when the
+  // write fails - so the preferences are the one place it is kept.
+  onPrefs((prefs: Json) => {
+    assistantFeed.modes = feedModesOf(prefs);
+  });
 }
 
 function assistantMarks(): Record<string, Json> {
   return inboxStateMerge(assistantFeed.prefsMarks, assistantFeed.localMarks) as Record<string, Json>;
 }
 
+/**
+ * Whether the board's answer for the Assistant's cards is still on its way: a board lends them but has not drawn yet, or
+ * one is being started (WorkbenchCards.vue). Until then a message whose place and button are its card's waits, rather
+ * than showing a button and a section that change under the person (review round 1, 9).
+ */
+export function cardsWaiting(): boolean {
+  return assistantLive.cardReady ? !assistantLive.cardReady() : assistantLive.cardsExpected;
+}
+
 /** The feed as drawn: sections, every message shown, and the Assistant button's badge (assistant-feed.mjs). */
 export function assistantView(): Json {
-  return feedOf(assistantFeed.messages, assistantMarks(), assistantFeed.now);
+  const card = assistantLive.card;
+
+  // Needs you holds only what the board has on the person's turn (assistant-cards-brief spec v1, 5).
+  return feedOf(assistantFeed.messages, assistantMarks(), assistantFeed.now, {
+    sectionOf: (ref: string) => card?.(ref)?.section || '', waiting: cardsWaiting(), modes: assistantFeed.modes,
+  });
+}
+
+/** The Feed list: every source of the last week and every one the person set, each with its mode (assistant-feed.mjs). */
+export function assistantSources(): Json[] {
+  return feedSources(assistantFeed.messages, assistantFeed.modes, assistantFeed.now);
+}
+
+/**
+ * A source's mode chosen ('' puts its default back), saved in the person's preferences as a snooze is. A refused save
+ * puts the old mode back (patchPrefs) and is said under the source (`modeErrors`, by its key) until it is chosen again:
+ * in the Feed list, and on the feed's row it was chosen from (`row`, the row's key).
+ */
+export function setFeedMode(key: string, mode: string, row = ''): Promise<unknown> {
+  assistantFeed.modeErrors = Object.fromEntries(Object.entries(assistantFeed.modeErrors).filter(([k]) => k !== key));
+
+  return patchPrefs(feedModeOps(key, mode) as any).catch((e: unknown) => {
+    assistantFeed.modeErrors = { ...assistantFeed.modeErrors, [key]: { say: feedSaveSay(e), row } };
+  });
+}
+
+/** At most this many of the Assistant's references are read for context. */
+const ASSISTANT_REFS_MAX = 12;
+
+/**
+ * The pull requests and issues the Assistant shows (`owner/repo#n`, lower case): its open messages' and its picks'. The
+ * board reads their context as it reads its own cards on show, so the dock's button is the card's whatever tab the
+ * board is on (review round 1, 5). None while the dock is closed: it shows nothing then, and the badge's count needs
+ * only the cards' places, not what is read for their faces (review round 1, 6).
+ */
+export function assistantRefs(): string[] {
+  const refs = new Set<string>();
+
+  if (!drawerLive.open) {
+    return [];
+  }
+
+  for (const m of assistantFeed.messages || []) {
+    if (!m?.resolvedAt) {
+      [m?.subject?.ref, ...(m?.picks || []).map((p: Json) => p?.ref)].filter(Boolean).forEach((ref) => refs.add(String(ref).toLowerCase()));
+    }
+  }
+
+  return [...refs].slice(0, ASSISTANT_REFS_MAX);
 }
 
 /** Marks kept here at once and in the person's preferences, in one write. */
@@ -204,7 +319,9 @@ export function markAssistantSeen(messages: Json[]): void {
   }
 }
 
-/** One message put away, until it says something new. */
+/** One message put away, until it says something new; a folded row, every message in it. */
 export function dismissAssistant(message: Json): void {
-  keepMarks({ [markKey(message)]: inboxStateMark(assistantMarks()[markKey(message)], message, 'dismissed', Date.now()) });
+  const marks = assistantMarks();
+
+  keepMarks(Object.fromEntries((message?.group?.items || [message]).map((m: Json) => [markKey(m), inboxStateMark(marks[markKey(m)], m, 'dismissed', Date.now())])));
 }

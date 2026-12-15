@@ -118,7 +118,9 @@ export function inboxItems(src) {
       });
     }
   }
-  const rowFor = { 'external-services-api': 'extApi', 'ui-aggregator-api': 'uiAgg', agent: 'agent' };
+  const rowFor = {
+    'external-services-api': 'extApi', 'ui-aggregator-api': 'uiAgg', agent: 'agent', 'shared-browser': 'browser',
+  };
   const settling = !!install.setupDoneAt && now - install.setupDoneAt < INBOX_SETTLE_MS;
   const aggregator = (s.health?.services || []).find((one) => one?.id === 'ui-aggregator-api');
   // The APIService answers only once the aggregator's pod does: while that pod is starting or rolling, it is starting too.
@@ -134,9 +136,17 @@ export function inboxItems(src) {
     if (items.some((i) => i.id === `setup-${ rowFor[service.id] }`)) {
       continue;
     }
+    // Its image is still coming, which the setup row says: not a browser that stopped.
+    if (service.id === 'shared-browser' && (install.steps || []).find((one) => one.id === 'browser')?.downloading) {
+      continue;
+    }
     if (service.id === 'aggregator-apiservice') {
       add({
         id: 'apiservice', group: 'blocking', title: 'Workbench\'s background service is down, so no namespace on this cluster can finish deleting.', action: { id: 'retry', label: 'Try again' }, details: `ui-aggregator-api's APIService ${ UI_AGG_APISERVICE }: ${ service.reason || 'unavailable' }`, fp: service.reason || 'down',
+      });
+    } else if (service.id === 'shared-browser') {
+      add({
+        id: 'shared-browser', group: 'blocking', title: 'The shared browser isn\'t answering, so reviews that use it, recordings and GitHub uploads wait.', action: { id: 'setup', label: 'Open setup' }, details: `deployment/github-browser: ${ service.reason }`, fp: service.reason || 'down',
       });
     } else {
       add({

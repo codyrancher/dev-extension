@@ -147,6 +147,31 @@ export function forkScript({
   ];
 }
 
+/**
+ * The fork's record of how it connects, copied from the original's (claude-platform-env.mjs) once the script has said
+ * FORKED and before anything starts the fork's pane: a fork of a Claude Platform on AWS conversation resumes that
+ * transcript, which on the login would be another account's. No record is the login, and so is the fork. `fs` is
+ * node's, passed in because this file imports nothing. False when a record was there and could not be kept.
+ */
+export function paneForkConnection(fs, sessions, source, target) {
+  const from = `${ sessions }/${ source }.connection`;
+  const to = `${ sessions }/${ target }.connection`;
+
+  try {
+    fs.copyFileSync(from, to);
+  } catch (e) {
+    return e?.code === 'ENOENT' && !fs.existsSync(from);
+  }
+  // The owner the original's record has (the pane's user), since this runs as root and the pane replaces it.
+  try {
+    const { uid, gid } = fs.statSync(from);
+
+    fs.chownSync(to, uid, gid);
+  } catch {}
+
+  return true;
+}
+
 /** Every word the script can end with, and what each one means. */
 export const PANE_FORK_RESULTS = ['FORKED', 'NOID', 'NOTRANSCRIPT', 'NOCOPY'];
 

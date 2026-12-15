@@ -28,8 +28,9 @@ export default {
       default: '',
     },
     /**
-     * The actions: `{ id, label, icon?, description?, children? }` (`description` a second line under the label); a
-     * row with children opens them in place. `{ id, divider: true }`
+     * The actions: `{ id, label, icon?, description?, children?, noFirstFocus? }` (`description` a second line under
+     * the label; `noFirstFocus` keeps a row that makes something out of where focus starts as the sheet opens, the
+     * next row taking it); a row with children opens them in place. `{ id, divider: true }`
      * is a rule between two groups, as a split button's menu draws one; a row's `caption` names the group it starts,
      * in small muted words over it, not a control (Snooze's "Until it changes" and "For a while", 2026-12-02).
      */
@@ -110,7 +111,9 @@ export default {
     },
 
     focusFirst() {
-      this.stops()[0]?.focus({ preventScroll: true });
+      const stops = this.stops();
+
+      (stops.find((stop) => !stop.hasAttribute('data-no-first-focus')) || stops[0])?.focus({ preventScroll: true });
     },
 
     /** Arrow keys walk the rows, wrapping, as a menu's do. */
@@ -244,6 +247,7 @@ export default {
               type="button"
               class="ui-action-sheet__row"
               :data-testid="`ui-action-sheet-${ row.id }`"
+              :data-no-first-focus="row.noFirstFocus ? 'true' : null"
               :aria-haspopup="row.children && row.children.length ? 'true' : undefined"
               :aria-label="row.ariaLabel || undefined"
               @click="choose(row)"

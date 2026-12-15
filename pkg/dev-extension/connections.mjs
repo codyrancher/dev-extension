@@ -9,6 +9,7 @@
 import {
   GITHUB_SCOPES, githubScopeHas, githubScopeList, githubTokenNewUrl, githubScopesWithout,
 } from './github-scopes.mjs';
+import { claudeConnectionLine, claudeConnectionStateText, CLAUDE_CONNECTION_FAILED } from './claude-connection.mjs';
 
 /**
  * Each ask says two things (the person, 2026-11-30): `what` the credential is, in one plain line, and `why`, one or
@@ -66,6 +67,43 @@ export function connectionAccountShown(account) {
   }
 
   return `${ text.slice(0, Math.min(2, at)) }${ CONNECTION_MASK.slice(0, 3) }${ text.slice(at) }`;
+}
+
+/**
+ * Where the Coding agent row's Edit goes: Settings → Agent CLI at how new conversations connect (Settings.vue's focus
+ * target), on either connection. It used to open the Assistant panel, which is usually open already, so it did nothing.
+ */
+export const CONNECTION_AGENT_EDIT_HASH = '#claude-connection';
+
+/**
+ * The Coding agent row's facts, from GET /system/health's `cli.claude`: `{ set, identity, checkedAt, problem }`. On
+ * Claude Platform on AWS it is the connection new conversations take, with its check, and not the login's account,
+ * which only the conversations begun on it still use; on the login, its sign-in as before. `checkedAt` is when health
+ * was read.
+ */
+export function connectionAgentFacts(claude = {}, checkedAt = '') {
+  const c = claude?.connection;
+
+  if (c?.via === 'aws') {
+    const failed = CLAUDE_CONNECTION_FAILED.includes(c.state);
+    const checked = failed || c.state === 'connected';
+
+    return {
+      set: true, identity: checked ? claudeConnectionLine(c) : '', checkedAt: checked ? checkedAt : '', problem: failed ? claudeConnectionStateText(c.state) : '',
+    };
+  }
+  const set = claude?.state === 'signed-in';
+
+  return {
+    set, identity: set ? connectionAccountShown(claude?.account || '') : '', checkedAt: set ? checkedAt : '', problem: '',
+  };
+}
+
+/** What of health's `cli.claude.connection` the Coding agent row is drawn from, as one string: a change is a new row. */
+export function connectionAgentKey(claude = {}) {
+  const c = claude?.connection || {};
+
+  return [c.via, c.state, c.workspace, c.region].map((v) => v || '').join('/');
 }
 
 /** AWS's own default, for the region when nothing on this Rancher says which one its machines run in. */

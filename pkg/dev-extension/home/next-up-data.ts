@@ -65,10 +65,16 @@ const taskDone = taskDoneFollower({
   modalOpen: () => modalStack.pages > 0,
 });
 
-/** At most this many PRs are read for their context on one pass, and each at most this often. */
+/**
+ * At most this many PRs are read for their context in any minute, every pass together (a pass for each change of what
+ * is on show, My Work's board's and the Assistant's), and each at most this often (review round 1, 6).
+ */
 export const CONTEXT_MAX = 8;
 export const CONTEXT_EVERY_MS = 60_000;
 const contextAt = new Map<string, number>();
+/** When each read of the last minute went out, oldest first; and the pass waiting for room, if one is. */
+const contextSent: number[] = [];
+let contextLater: ReturnType<typeof setTimeout> | null = null;
 
 let watchers = 0;
 let stops: (() => void)[] = [];
@@ -213,11 +219,26 @@ export async function readContext(rows: Json[], now = Date.now(), { force = fals
   // Read again by what is needed, not only by the PR: a card that changes task (a re-review that became a findings
   // pass once its workspace's status landed) needs its new part now, not a minute later.
   const readKey = (r: Json) => `${ r.subject }|${ [...(r.need as string[])].sort().join(',') }`;
-  const due = rows.filter((r) => r.number && r.repo && (force || now - (contextAt.get(readKey(r)) || 0) > CONTEXT_EVERY_MS))
-    .sort((a, b) => Number((b.need as string[]).includes('findings')) - Number((a.need as string[]).includes('findings')))
-    .slice(0, CONTEXT_MAX);
 
-  due.forEach((r) => contextAt.set(readKey(r), now));
+  while (contextSent.length && now - contextSent[0] >= CONTEXT_EVERY_MS) {
+    contextSent.shift();
+  }
+  const wanted = rows.filter((r) => r.number && r.repo && (force || now - (contextAt.get(readKey(r)) || 0) > CONTEXT_EVERY_MS))
+    .sort((a, b) => Number((b.need as string[]).includes('findings')) - Number((a.need as string[]).includes('findings')));
+  // A press's own read again (`force`) is the person's, and goes whatever the minute has sent; it still counts.
+  const due = wanted.slice(0, force ? CONTEXT_MAX : Math.max(0, CONTEXT_MAX - contextSent.length));
+
+  due.forEach((r) => {
+    contextAt.set(readKey(r), now);
+    contextSent.push(now);
+  });
+  // What did not fit is read once the minute has room: the oldest read leaving it.
+  if (wanted.length > due.length && !force && !contextLater && contextSent.length) {
+    contextLater = setTimeout(() => {
+      contextLater = null;
+      readContext(lastRows);
+    }, Math.max(1000, contextSent[0] + CONTEXT_EVERY_MS - now));
+  }
   await Promise.all(due.map(async(r) => {
     const out: Json = { ...(nextUpData.context[r.subject] || {}) };
     const fields = [...new Set((r.need as string[]).flatMap((need) => CONTEXT_FIELDS[need] || []))];

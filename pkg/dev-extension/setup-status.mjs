@@ -101,6 +101,10 @@ function setupAgentStep(prefs, health) {
   };
   const signin = health?.cli?.[cli];
 
+  // New conversations start on Claude Platform on AWS while it is chosen and Connected: nothing to sign in first.
+  if (cli === 'claude' && signin?.connection?.via === 'aws' && signin.connection.state === 'connected') {
+    return { ...step, state: 'done', label: `Coding agent: ${ name } on Claude Platform on AWS` };
+  }
   if (signin?.state === 'signed-out') {
     return { ...step, state: 'todo', label: `Sign ${ name } in`, detail: `${ signin.detail } Conversations stop at a sign-in prompt until someone signs it in.` };
   }

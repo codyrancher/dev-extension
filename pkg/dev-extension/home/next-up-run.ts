@@ -14,7 +14,7 @@ import {
 import { patchPrefs } from '../prefs';
 import { actionForBug, TRIAGE_ACTIONS } from '../jira';
 import { ANSWER_FEEDBACK_TEMPLATE } from '../review-prompt.mjs';
-import { docsWorkPressPrompt } from '../docs-work.mjs';
+import { docsWorkPressPrompt, docsWorkName } from '../docs-work.mjs';
 import { homeStore, homeRepo, noteWorkspace } from './home-data';
 import { credentialOf, editedPrompt } from './run-action';
 import { editedTemplate } from '../action-registry.mjs';
@@ -56,28 +56,126 @@ function whyOf(id: string, item: Json): string {
     'alert-fix':         'To fix this advisory, Workbench makes a workspace and starts your coding agent on it.',
     'bot-review':        `To review the Dependabot bump ${ n }, Workbench starts your coding agent on it.`,
     'jira-triage':       `To triage ${ n }, Workbench reads it from Jira and starts your coding agent on it.`,
+    'start-workspace':   `To make a workspace for ${ n }, Workbench clones the repository with your GitHub token.`,
   }[id] || 'Workbench needs this before it can start the work.';
 }
 
-/** The workspace a PR's start runs in: the row's, or one made for it (the same name a review or a fix would take). */
+/**
+ * The workspace a card's start makes when it has none, under the name its own start takes, so Open workspace and a
+ * later start land in the same one: an issue's fix workspace (Start fix), an issue's docs workspace on its docs
+ * repository (Start doc), a review's `pr-<n>`, or for the person's own pull request the workspace their work on it
+ * lives in (own-pr-workspace.mjs). `ownUnread` when that last one could not be read: a start then keeps the review
+ * workspace, as it always did.
+ */
+interface WorkspacePlan {
+  name: string;
+  title: string;
+  repo: string;
+  context?: Json;
+  more: Json;
+  identity: Json;
+  ownUnread?: boolean;
+}
+
+async function workspacePlanOf(item: Json): Promise<WorkspacePlan> {
+  const docsRepo = String(item.data?.docsRepo || '');
+  const issueTitle = item.data?.issue?.title || item.title || '';
+
+  if (item.task === 'docs-not-started' && docsRepo) {
+    return {
+      name: docsWorkName(item.number, docsRepo), title: issueTitle, repo: docsRepo, more: { role: 'developer' }, identity: { kind: 'other' },
+    };
+  }
+  if (/^issue:/.test(String(item.subject || ''))) {
+    return {
+      name: `issue-${ item.number }`, title: issueTitle, repo: repoOf(item), context: { issue: item.number }, more: {}, identity: { kind: 'fix', issue: item.number },
+    };
+  }
+  // The person's own pull request (a card that is not a review): their work on it goes where it lives, its fix
+  // workspace or a developer workspace on its branch (own-pr-workspace.mjs), not a review of it.
+  const review = String(item.task || '').startsWith('review-');
+  const own = review ? null : await ownPrRequest({ number: item.number }, repoOf(item));
+  const title = item.data?.pr?.title || item.title || '';
+
+  if (own) {
+    return {
+      name:     own.name,
+      title,
+      repo:     repoOf(item),
+      context:  own.context,
+      more:     { ...(own.role ? { role: own.role } : {}), branch: own.branch, branchRepo: own.branchRepo },
+      identity: own.context?.issue ? { kind: 'fix', issue: own.context.issue } : { kind: 'other' },
+    };
+  }
+
+  return {
+    name: `pr-${ item.number }`, title, repo: repoOf(item), context: { pr: item.number }, more: {}, identity: { kind: 'review', pr: item.number }, ownUnread: !review,
+  };
+}
+
+/** A planned workspace made (dev-api answers the name it is under), and on the card's row at once. */
+async function makeWorkspace(item: Json, plan: WorkspacePlan): Promise<string> {
+  const name = await ensureWorkspace(homeStore(), plan.name, plan.title, plan.repo, true, plan.context, plan.more);
+
+  noteWorkspace({
+    name, repo: plan.repo, identity: plan.identity, createdAt: new Date().toISOString(), state: 'creating', title: item.title || '',
+  });
+
+  return name;
+}
+
+/** The workspace a card's start runs in: the card's, or one made for it (workspacePlanOf). */
 async function workspaceFor(item: Json): Promise<string> {
   if (item.workspace) {
     return item.workspace;
   }
-  // The person's own pull request (a card that is not a review): their work on it goes where it lives, its fix
-  // workspace or a developer workspace on its branch (own-pr-workspace.mjs), not a review of it.
-  const own = String(item.task || '').startsWith('review-') ? null : await ownPrRequest({ number: item.number }, repoOf(item));
-  const title = item.data?.pr?.title || item.title || '';
-  const name = own
-    ? await ensureWorkspace(homeStore(), own.name, title, repoOf(item), true, own.context, { ...(own.role ? { role: own.role } : {}), branch: own.branch, branchRepo: own.branchRepo })
-    : await ensureWorkspace(homeStore(), `pr-${ item.number }`, title, repoOf(item), true, { pr: item.number });
-  const identity = own ? (own.context?.issue ? { kind: 'fix', issue: own.context.issue } : { kind: 'other' }) : { kind: 'review', pr: item.number };
 
-  noteWorkspace({
-    name, repo: repoOf(item), identity, createdAt: new Date().toISOString(), state: 'creating', title: item.title || '',
-  });
+  return makeWorkspace(item, await workspacePlanOf(item));
+}
 
-  return name;
+/**
+ * Open workspace on a card with none (open-workspace-brief spec v1): its workspace made the way its start would make
+ * it (workspacePlanOf), behind the setup gate as "Start a workspace without an agent" is, with no agent started and
+ * nothing sent. `onName` hears the name it asks for before it is made, for the card to say so. The person's own pull
+ * request whose branch could not be read gets no workspace rather than a review of it (review round 1). Answers the
+ * name, for the page to open it over My Work.
+ */
+export async function makeNextUpWorkspace(item: Json, press: Event | null, onName: (name: string) => void = () => {}): Promise<NextUpResult> {
+  if (!pressed(press)) {
+    return NOT_PRESSED;
+  }
+  if (item.workspace) {
+    return { ok: true, workspace: item.workspace };
+  }
+  const id = 'start-workspace';
+
+  if (!(await requireSetup(needsOf(id) as never, whyOf(id, item)))) {
+    return { ok: false, cancelled: true };
+  }
+  const noSkills = await skillsGateCheck(id, repoOf(item)).catch(() => '');
+
+  if (noSkills) {
+    return { ok: false, error: noSkills };
+  }
+  try {
+    const plan = await workspacePlanOf(item);
+
+    if (plan.ownUnread) {
+      return { ok: false, error: `Workbench made no workspace for #${ item.number }: GitHub did not say it is your pull request, or its branch could not be read. Try again in a moment.` };
+    }
+    onName(plan.name);
+    const workspace = await makeWorkspace(item, plan);
+
+    return { ok: true, workspace, message: `Workspace ${ workspace } is being made, with no agent started.` };
+  } catch (e) {
+    // The Rancher picker closed without a choice: nothing was made, and nothing went wrong.
+    if ((e as Error)?.name === 'RancherPickCancelled') {
+      return { ok: false, cancelled: true };
+    }
+    const error = (e as Error)?.message || String(e);
+
+    return { ok: false, error, credential: credentialOf(error) };
+  }
 }
 
 /** A skill started in a workspace's own new conversation, which the page then shows over My Work. */

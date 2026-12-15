@@ -26,11 +26,17 @@ const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(path.join(PKG, file))).digest('hex');
 
 test('the settings: one reader, the env\'s DEV_* names win, and a value that is not the key\'s shape is unset', () => {
-  assert.deepEqual(Object.keys(DEV_SETTINGS_KEYS), ['extensionRepo', 'skillsRepo', 'jiraBase', 'confluenceBase', 'jiraQueue', 'releasePlanning', 'jiraTriageOwner', 'instanceAdminOrgs', 'labPage', 'suseLab']);
+  assert.deepEqual(Object.keys(DEV_SETTINGS_KEYS), ['extensionRepo', 'skillsRepo', 'jiraBase', 'confluenceBase', 'jiraQueue', 'releasePlanning', 'jiraTriageOwner', 'instanceAdminOrgs', 'labPage', 'suseLab', 'claudeConnection']);
   // Jira and Confluence are the two keys with a value when unset: their servers are fixed, not configured (2026-11-30).
   assert.deepEqual(devSettingsFrom(), {
-    extensionRepo: '', skillsRepo: '', jiraBase: DEV_SETTINGS_FIXED.jiraBase, confluenceBase: DEV_SETTINGS_FIXED.confluenceBase, jiraQueue: null, releasePlanning: null, jiraTriageOwner: null, instanceAdminOrgs: [], labPage: '', suseLab: '',
+    extensionRepo: '', skillsRepo: '', jiraBase: DEV_SETTINGS_FIXED.jiraBase, confluenceBase: DEV_SETTINGS_FIXED.confluenceBase, jiraQueue: null, releasePlanning: null, jiraTriageOwner: null, instanceAdminOrgs: [], labPage: '', suseLab: '', claudeConnection: null,
   });
+  // How new conversations connect is the ConfigMap's alone: the agent pod reads it there, so no env may name another.
+  const aws = JSON.stringify({ via: 'aws', workspace: 'wrkspc_0123456789', region: 'us-east-1' });
+
+  assert.equal(DEV_SETTINGS_KEYS.claudeConnection.env, undefined);
+  assert.equal(devSettingsFrom({}, { DEV_CLAUDE_CONNECTION: aws }).claudeConnection, null);
+  assert.equal(devSettingsFrom({ claudeConnection: aws }, { DEV_CLAUDE_CONNECTION: '{"via":"login"}' }).claudeConnection.via, 'aws');
   // Settings' "Show SUSE lab connections" (the fresh-install test, C7): on, off, or unset (derived from what is connected).
   assert.equal(devSettingsFrom({ suseLab: 'on' }).suseLab, 'on');
   assert.equal(devSettingsFrom({ suseLab: 'yes' }).suseLab, '', 'only on or off');

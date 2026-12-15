@@ -1052,6 +1052,9 @@ test('dev-api execs none of a conversation\'s lifecycle, and since A5a neither i
     sweepConversationImages: ['sessions.sh sweep-images'],
     reapTerminalClients:     ['sessions.sh reap-clients'],
     restIdle:                ['sessions.sh rest-idle'],
+    // The parked Claude Platform values, adopted once and then their file deleted (2026-12-15): the agent
+    // pod reads the file and writes the key's Secret itself, so the key never crosses the exec.
+    claudeConnAgent:         ['argv'],
   });
   assert.match(slice('typeIntoPane'), /await paneWrite\('\/conversations\/type', \{ id, text \}, \{\}, patient\)/);
   assert.match(slice('wsStartPane'), /await paneWrite\('\/conversations\/start', \{ id, cli \}, \{ timeoutMs: PANE_START_WAIT_MS \}, patient\)/);

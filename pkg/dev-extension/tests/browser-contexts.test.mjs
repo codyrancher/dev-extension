@@ -125,12 +125,8 @@ test('the browser always keeps a window: a home tab first when nothing else woul
   assert.match(server, /browserTabsFirstSeen = plan\.firstSeen;\n[^\n]*\n[^\n]*\n\s+await browserKeepWindow\(session, plan\.closeTabs\);/, 'every sweep');
 });
 
-test('a Chromium that is gone is started again by the sweep, as the desktop starts it; one that is there is left alone', () => {
-  const server = read('dev-api/server.mjs');
-
-  assert.match(server, /if ps -eo args \| grep -q "\[c\]hromium\.\*--remote-debugging-port"; then echo running; exit 0; fi/);
-  assert.match(server, /s6-setuidgid abc env -i HOME=\/config[^']*setsid sh -c "nohup bash \/config\/\.config\/labwc\/autostart/);
-  assert.match(server, /if \(e\.status === 503\) \{\n\s+console\.log\(`\[dev-api\] the shared browser is not answering; starting its Chromium again: \$\{ await browserRelaunch\(\)/);
+test('the sweep leaves a browser that does not answer to the look that starts it again (tests/shared-browser.test.mjs)', () => {
+  assert.match(read('dev-api/server.mjs'), /if \(e\.status === 503\) \{\n\s+return;\n\s+\}\n\s+throw e;/);
 });
 
 test('names and ids are checked before they reach the browser', () => {

@@ -10,21 +10,25 @@
  * (AgentPanel) does what a button says.
  */
 import {
-  Divider, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiHeading, UiItemCard, UiLink, UiList, UiListRow, UiText,
+  Divider, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiHeading, UiIconButton, UiItemCard, UiLink, UiList, UiListRow, UiMenu, UiText,
 } from '../../ui';
 import {
-  actionsOf, agoOf, faceOf, rowStateOf, shortRef, pressedSay, resolvedSay, alongsideSay,
+  actionsOf, agoOf, faceOf, rowStateOf, shortRef, pressedSay, resolvedSay, alongsideSay, feedModeMenu,
 } from '../../assistant-feed.mjs';
+import AssistantCardActions from './AssistantCardActions.vue';
 
 const TONES = {
   asking: 'asking', needs: 'attention', fyi: 'muted', idea: 'accent',
 };
 
+/** The feed's sections, first to last: one that comes back while the order is held goes in its place. */
+const SECTION_ORDER = ['now', 'suggested', 'today', 'earlier'];
+
 export default {
   name: 'AssistantFeed',
 
   components: {
-    Divider, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiHeading, UiItemCard, UiLink, UiList, UiListRow, UiText,
+    AssistantCardActions, Divider, Row, Spacer, Stack, UiBadge, UiButton, UiChip, UiHeading, UiIconButton, UiItemCard, UiLink, UiList, UiListRow, UiMenu, UiText,
   },
 
   props: {
@@ -38,7 +42,7 @@ export default {
       type:    Number,
       default: () => Date.now(),
     },
-    /** A Workbench card's own button by its reference (step 2b): `{ label, starts, does }`, or null when My Work is not drawn. */
+    /** A Workbench card by its reference (assistant.ts WorkbenchCard), on every page; null for one the board does not have. */
     pickButton: {
       type:    Function,
       default: () => null,
@@ -53,9 +57,19 @@ export default {
       type:    String,
       default: '',
     },
+    /** How many messages wait for the board's answer before they are placed (assistant-feed.mjs feedOf `waiting`). */
+    waiting: {
+      type:    Number,
+      default: 0,
+    },
+    /** A refused save of a source's mode (assistant.ts modeErrors): `{ say, row }` by source, said on the row it was chosen on. */
+    modeErrors: {
+      type:    Object,
+      default: () => ({}),
+    },
   },
 
-  emits: ['act', 'dismiss', 'pick', 'ask-about', 'followup'],
+  emits: ['act', 'dismiss', 'pick', 'open-workspace', 'ask-about', 'followup', 'mode'],
 
   data() {
     return {
@@ -65,19 +79,64 @@ export default {
       pressed:     {},
       /** Earlier, opened or folded by the person; until then open while it holds something new (round 3: news folded away was marked seen unread). */
       earlierOpen: null,
+      /** Where the pointer and the focus are: in the feed, its order is held (`held`, the board's frozen order). */
+      pointerIn: false, focusIn: false,
+      /** The sections as they were when the pointer or the focus came in: `{ id, title, compact, keys }` each, or null. */
+      held: null,
     };
   },
 
   computed: {
+    /**
+     * The sections as drawn: as they come, or, while the pointer or the focus is in the feed, each message where it was
+     * then (review round 1, 9: Needs you moved under the pointer). One that arrived since joins its own section after
+     * those; one gone is gone. Let go, everything takes its place.
+     */
+    drawn() {
+      if (!this.held) {
+        return this.sections;
+      }
+      const now = new Map(this.sections.flatMap((s) => s.items.map((m) => [m.key, m])));
+      const placed = new Set();
+      const out = this.held.map(({ keys, ...section }) => {
+        const items = keys.map((key) => now.get(key)).filter(Boolean);
+
+        items.forEach((m) => placed.add(m.key));
+
+        return { ...section, items };
+      });
+
+      for (const section of this.sections) {
+        const fresh = section.items.filter((m) => !placed.has(m.key));
+        const at = out.find((s) => s.id === section.id);
+
+        if (fresh.length && at) {
+          at.items = [...at.items, ...fresh];
+        } else if (fresh.length) {
+          out.push({ ...section, items: fresh });
+        }
+      }
+
+      return out.filter((s) => s.items.length).sort((a, b) => SECTION_ORDER.indexOf(a.id) - SECTION_ORDER.indexOf(b.id));
+    },
+
+    holding() {
+      return this.pointerIn || this.focusIn;
+    },
+
     /** How many in Earlier are new. */
     earlierNew() {
-      const earlier = this.sections.find((s) => s.id === 'earlier');
+      const earlier = this.drawn.find((s) => s.id === 'earlier');
 
       return earlier ? earlier.items.filter((m) => this.isNew(m)).length : 0;
     },
   },
 
   watch: {
+    holding(on) {
+      this.held = on ? this.sections.map(({ items, ...section }) => ({ ...section, keys: items.map((m) => m.key) })) : null;
+    },
+
     /** Something new in an Earlier the person folded: it opens again, rather than marking it seen unshown. */
     earlierNew(now, before) {
       if (now > before) {
@@ -94,6 +153,19 @@ export default {
     pressedSay,
     resolvedSay,
     alongsideSay,
+    feedModeMenu,
+    /** A mode chosen on a row's menu (quiet-runs spec v2, 3): for the row's source, which the dock saves. */
+    chooseMode(m, id) {
+      if (String(id).startsWith('mode:') && m.feed?.key) {
+        this.$emit('mode', { key: m.feed.key, mode: String(id).slice(5), row: m.key });
+      }
+    },
+    /** "Couldn't save this: ...", on the row whose menu the refused mode was chosen from. */
+    modeErrorOf(m) {
+      const error = m.feed?.key && this.modeErrors[m.feed.key];
+
+      return error && error.row === m.key ? error.say : '';
+    },
     /**
      * New marks a difference (round 2: New on every card was noise): on a card only while its section also holds what
      * was seen; else the section's count says it ("3 new").
@@ -116,8 +188,12 @@ export default {
 
       return fresh === n ? `${ n } new` : `${ n } · ${ fresh } new`;
     },
-    /** New to the person: unseen, or unseen when the feed came in front; never once it is done. */
+    /** New to the person: unseen, or unseen when the feed came in front; never once it is done. A folded row, any in it. */
     isNew(m) {
+      if (m.group) {
+        return !m.resolvedAt && m.group.items.some((item) => this.isNew(item));
+      }
+
       return !m.resolvedAt && (m.unseen || !!this.fresh[`${ m.key }|${ m.fp }`]);
     },
     toneOf(m) {
@@ -126,16 +202,26 @@ export default {
     ago(m) {
       return agoOf(m.updatedAt || m.at, this.now);
     },
-    /** A message's one button: the Workbench card's own, for a review whose card the Workbench has. */
+    /** The Workbench card by its reference, when it has a face to press or one being counted; null otherwise. */
+    cardOf(ref) {
+      const card = ref ? this.pickButton(ref) : null;
+
+      return card?.label || card?.counting ? card : null;
+    },
+    /** A message's one button: the Workbench card's own, for a message whose card the Workbench has. */
     buttonOf(m) {
       const a = actionsOf(m)[0];
-      const card = a?.ref ? this.pickButton(a.ref) : null;
+      const card = this.cardOf(a?.ref);
 
       return a && card ? {
         ...a, id: 'card', label: card.label, external: false, starts: card.starts,
       } : a || null;
     },
-    /** A message's button pressed: the card's (asking first for a start, on the card), else what the action says. */
+    /** The card a message's button is, or null for a button of its own (Answer, Watch, Open on GitHub). */
+    cardFor(m) {
+      return this.buttonOf(m)?.id === 'card' ? this.cardOf(this.buttonOf(m).ref) : null;
+    },
+    /** A message's button pressed: the card's (asking first for a start, in its place), else what the action says. */
     act(m) {
       const a = this.buttonOf(m);
 
@@ -145,28 +231,49 @@ export default {
         this.$emit('act', { message: m, action: a });
       }
     },
-    /** A pick (or a card's button) pressed: a start asks first, in its place; anything else goes at once. */
+    /**
+     * A card's face pressed, on a message, a pick or a held row: a start asks first, in its place, every time and
+     * everywhere (review round 1, 3); nothing while its start is under way; anything else goes at once.
+     */
     press(m, p) {
-      const button = this.pickButton(p.ref);
+      const button = this.cardOf(p.ref);
       const key = `${ m.key }|${ p.ref }`;
 
+      if (button?.busy) {
+        return;
+      }
       if (button?.starts && this.confirming !== key) {
         this.confirming = key;
 
         return;
       }
       this.confirming = '';
-      if (button) {
+      if (button && m.kind === 'suggestion') {
         this.pressed = { ...this.pressed, [key]: button.label };
       }
       this.$emit('pick', { message: m, pick: p });
     },
-    /** What a start asks first; beside an automation already on the same item, that too (round 3). */
+    /** What a card's start asks first, while it asks; '' otherwise. Beside an automation already on the same item, that too (round 3). */
+    confirmFor(m, ref) {
+      return this.confirming === `${ m.key }|${ ref }` ? this.confirmOf(ref, m) : '';
+    },
     confirmOf(ref, m = null) {
-      const button = this.pickButton(ref);
+      const button = this.cardOf(ref);
       const busy = (m?.alongside || []).find((a) => alongsideSay(a).running);
 
       return button ? `${ button.label } on ${ shortRef(ref) }? It ${ button.does }.${ busy ? ` ${ alongsideSay(busy).words } already.` : '' }` : '';
+    },
+    /** A held message's row: its state glyph says how its card stands, where the message's own says nothing. */
+    rowState(m) {
+      return rowStateOf(m) || (m.held === 'moving' ? 'running' : m.held ? 'idle' : '');
+    },
+    /** Why a held message is not in Needs you: its card's section, in the board's words ("In progress"). */
+    heldSay(m) {
+      return m.held ? this.cardOf(m.subject?.ref)?.sectionTitle || this.pickButton(m.subject?.ref)?.sectionTitle || '' : '';
+    },
+    /** The pointer or the focus leaving the feed: held until both are out. */
+    focusOut(event) {
+      this.focusIn = !!(event.relatedTarget && this.$el?.contains?.(event.relatedTarget));
     },
   },
 };
@@ -176,9 +283,26 @@ export default {
   <Stack
     gap="5"
     data-testid="assistant-feed"
+    @pointerenter="pointerIn = true"
+    @pointerleave="pointerIn = false"
+    @focusin="focusIn = true"
+    @focusout="focusOut"
   >
+    <!--
+      The board's answer on its way: the messages about its cards wait for it rather than move (review round 1, 9). No
+      count: it is every message about a card, Today's and Earlier's too, not what may need the person.
+    -->
+    <UiText
+      v-if="waiting"
+      size="sm"
+      tone="muted"
+      role="status"
+      data-testid="assistant-feed-waiting"
+    >
+      Reading your Workbench…
+    </UiText>
     <Stack
-      v-for="section in sections"
+      v-for="section in drawn"
       :key="section.id"
       gap="2"
       :data-testid="`assistant-feed-${ section.id }`"
@@ -213,7 +337,11 @@ export default {
         </template>
       </Row>
 
-      <!-- Today and Earlier: one row each, its state glyph, its one button and Dismiss at the end. -->
+      <!--
+        Today and Earlier: one row each, its state glyph and Dismiss at the end. A row about a Workbench card has the
+        card's buttons under it, asking first for a start as everywhere; a held one says where its card is (review
+        round 1, 8).
+      -->
       <UiList
         v-if="section.compact && (section.id !== 'earlier' || earlierShown(section))"
         boxed
@@ -222,9 +350,10 @@ export default {
         <UiListRow
           v-for="m in section.items"
           :key="m.key"
-          :state="rowStateOf(m)"
+          :state="rowState(m)"
           :marker="isNew(m)"
-          :data-testid="`assistant-message-${ m.kind }`"
+          :data-testid="`assistant-message-${ m.group ? 'group' : m.kind }`"
+          :data-held="m.held || undefined"
         >
           <template #title>
             <UiText
@@ -246,6 +375,13 @@ export default {
               size="xs"
               tone="muted"
             >
+              <template v-if="heldSay(m)">
+                <UiText
+                  as="span"
+                  weight="semibold"
+                  data-testid="assistant-message-held"
+                >{{ heldSay(m) }}</UiText> ·
+              </template>
               <template v-if="faceOf(m).automation">
                 Your
                 <UiLink
@@ -267,17 +403,17 @@ export default {
               <template v-if="m.resolvedAt">
                 · {{ resolvedSay(m) }}
               </template>
-              <template v-else-if="faceOf(m).note">
+              <template v-else-if="faceOf(m).note && !cardFor(m)">
                 · {{ faceOf(m).note }}
               </template>
             </UiText>
           </template>
           <template
-            v-if="buttonOf(m) || !m.live"
+            v-if="(buttonOf(m) && !cardFor(m)) || !m.live || m.feed"
             #actions
           >
             <UiButton
-              v-if="buttonOf(m)"
+              v-if="buttonOf(m) && !cardFor(m)"
               variant="secondary"
               size="small"
               :right-icon="buttonOf(m).external ? 'external-link' : ''"
@@ -297,6 +433,90 @@ export default {
             >
               Dismiss
             </UiButton>
+            <!-- How its source shows in the feed: every row, one a day, or only what needs the person. -->
+            <UiMenu
+              v-if="m.feed"
+              :items="feedModeMenu(m.feed)"
+              :value="`mode:${ m.feed.mode }`"
+              data-testid="assistant-message-mode"
+              @select="(id) => chooseMode(m, id)"
+            >
+              <template #toggle="{ open, toggle }">
+                <UiIconButton
+                  icon="icon-actions"
+                  size="sm"
+                  tone="default"
+                  :aria-label="`How ${ m.feed.name } shows in your feed`"
+                  :aria-expanded="open ? 'true' : 'false'"
+                  aria-haspopup="menu"
+                  data-testid="assistant-message-mode-toggle"
+                  @click="toggle"
+                />
+              </template>
+            </UiMenu>
+          </template>
+          <template
+            v-if="cardFor(m) || (m.alongside || []).length || modeErrorOf(m)"
+            #detail
+          >
+            <Stack gap="2">
+              <UiText
+                v-if="modeErrorOf(m)"
+                size="sm"
+                tone="error"
+                role="alert"
+                data-testid="assistant-message-mode-error"
+              >
+                {{ modeErrorOf(m) }}
+              </UiText>
+              <!-- An automation already on it: said here, as on a Needs-you card. -->
+              <Row
+                v-for="a in m.alongside || []"
+                :key="a.key"
+                gap="2"
+                align="center"
+                wrap
+                data-testid="assistant-message-alongside"
+              >
+                <UiText
+                  size="sm"
+                  tone="secondary"
+                >
+                  {{ alongsideSay(a).words }}<template v-if="a.conversation || a.count">
+                    ·
+                  </template>
+                </UiText>
+                <UiButton
+                  v-if="a.conversation"
+                  variant="link"
+                  size="small"
+                  flush
+                  @click="$emit('act', { message: { conversation: a.conversation, workspace: a.workspace }, action: { id: 'open-conversation' } })"
+                >
+                  {{ alongsideSay(a).action }}
+                </UiButton>
+                <UiButton
+                  v-if="a.count"
+                  variant="link"
+                  size="small"
+                  flush
+                  data-testid="assistant-message-alongside-runs"
+                  @click="$emit('act', { message: {}, action: { id: 'open-runs', automation: a.automation } })"
+                >
+                  {{ alongsideSay(a).action }}
+                </UiButton>
+              </Row>
+              <AssistantCardActions
+                v-if="cardFor(m)"
+                :card="cardFor(m)"
+                :confirm="confirmFor(m, buttonOf(m).ref)"
+                :title="faceOf(m).title"
+                @press="act(m)"
+                @confirm="act(m)"
+                @cancel="confirming = ''"
+                @open-workspace="$emit('open-workspace', { message: m, pick: { ref: buttonOf(m).ref } })"
+              />
+            </Stack>
           </template>
         </UiListRow>
       </UiList>
@@ -322,10 +542,10 @@ export default {
             </UiText>
           </template>
           <template #meta>
+            <!-- Not wrapped: a long line wraps its own words, and Dismiss stays at the end of its first line (review round 1, 17). -->
             <Row
               gap="2"
-              align="center"
-              wrap
+              align="baseline"
               fill
             >
               <UiBadge
@@ -359,8 +579,8 @@ export default {
                 </template>
                 · {{ ago(m) }}
               </UiText>
-              <!-- Nothing to press but Dismiss (the picks): it ends the line rather than a row of its own. -->
-              <template v-if="!buttonOf(m) && !m.live">
+              <!-- Dismiss ends the line on every card, never a line of its own under the buttons. -->
+              <template v-if="!m.live">
                 <Spacer />
                 <UiButton
                   variant="link"
@@ -378,12 +598,12 @@ export default {
           </template>
 
           <template
-            v-if="faceOf(m).note || (m.alongside || []).length"
+            v-if="(faceOf(m).note && !cardFor(m)) || (m.alongside || []).length"
             #excerpt
           >
             <Stack gap="1">
               <UiText
-                v-if="faceOf(m).note"
+                v-if="faceOf(m).note && !cardFor(m)"
                 size="sm"
                 tone="secondary"
               >
@@ -402,7 +622,7 @@ export default {
                   size="sm"
                   tone="secondary"
                 >
-                  {{ alongsideSay(a).words }}<template v-if="a.conversation">
+                  {{ alongsideSay(a).words }}<template v-if="a.conversation || a.count">
                     ·
                   </template>
                 </UiText>
@@ -412,6 +632,16 @@ export default {
                   size="small"
                   flush
                   @click="$emit('act', { message: { conversation: a.conversation, workspace: a.workspace }, action: { id: 'open-conversation' } })"
+                >
+                  {{ alongsideSay(a).action }}
+                </UiButton>
+                <UiButton
+                  v-if="a.count"
+                  variant="link"
+                  size="small"
+                  flush
+                  data-testid="assistant-message-alongside-runs"
+                  @click="$emit('act', { message: {}, action: { id: 'open-runs', automation: a.automation } })"
                 >
                   {{ alongsideSay(a).action }}
                 </UiButton>
@@ -466,7 +696,7 @@ export default {
                     </template>
                   </UiText>
                   <UiText
-                    v-if="p.next && !pickButton(p.ref)"
+                    v-if="p.next && !cardOf(p.ref)"
                     size="xs"
                     tone="muted"
                   >
@@ -482,35 +712,29 @@ export default {
                   >
                     {{ pressedSay(pressed[`${ m.key }|${ p.ref }`]) }}
                   </UiText>
-                  <!-- A start says what it does first, here on the pick (nothing else asks first in the dock). -->
-                  <Row
-                    v-else-if="confirming === `${ m.key }|${ p.ref }`"
-                    gap="2"
-                    align="center"
-                    wrap
-                    role="group"
-                    :aria-label="confirmOf(p.ref)"
+                  <AssistantCardActions
+                    v-else-if="cardOf(p.ref)"
+                    :card="cardOf(p.ref)"
+                    :confirm="confirmFor(m, p.ref)"
+                    :title="p.title"
+                    :primary="i === 0"
+                    testid="assistant-pick"
+                    face-id="press"
+                    @press="press(m, p)"
+                    @confirm="press(m, p)"
+                    @cancel="confirming = ''"
+                    @open-workspace="$emit('open-workspace', { message: m, pick: p })"
                   >
-                    <UiText size="sm">
-                      {{ confirmOf(p.ref) }}
-                    </UiText>
-                    <UiButton
-                      variant="primary"
-                      size="small"
-                      data-testid="assistant-pick-confirm"
-                      @click="press(m, p)"
-                    >
-                      {{ pickButton(p.ref) && pickButton(p.ref).label }}
-                    </UiButton>
                     <UiButton
                       variant="link"
                       size="small"
                       flush
-                      @click="confirming = ''"
+                      data-testid="assistant-pick-ask"
+                      @click="$emit('ask-about', { message: m, pick: p })"
                     >
-                      Not now
+                      Ask about this
                     </UiButton>
-                  </Row>
+                  </AssistantCardActions>
                   <Row
                     v-else
                     gap="3"
@@ -520,11 +744,11 @@ export default {
                     <UiButton
                       :variant="i === 0 ? 'primary' : 'secondary'"
                       size="small"
-                      :right-icon="pickButton(p.ref) ? '' : 'external-link'"
+                      right-icon="external-link"
                       data-testid="assistant-pick-press"
-                      @click="pickButton(p.ref) ? press(m, p) : $emit('pick', { message: m, pick: p })"
+                      @click="$emit('pick', { message: m, pick: p })"
                     >
-                      {{ pickButton(p.ref) ? pickButton(p.ref).label : 'Open on GitHub' }}
+                      Open on GitHub
                     </UiButton>
                     <UiButton
                       variant="link"
@@ -573,43 +797,25 @@ export default {
             v-if="buttonOf(m)"
             #footer
           >
-            <!-- The Workbench card's start asks first, here, as a pick's does. -->
-            <Row
-              v-if="buttonOf(m) && confirming === `${ m.key }|${ buttonOf(m).ref }`"
-              gap="2"
-              align="center"
-              wrap
-              role="group"
-              :aria-label="confirmOf(buttonOf(m).ref, m)"
-            >
-              <UiText size="sm">
-                {{ confirmOf(buttonOf(m).ref, m) }}
-              </UiText>
-              <UiButton
-                variant="primary"
-                size="small"
-                data-testid="assistant-message-confirm"
-                @click="act(m)"
-              >
-                {{ buttonOf(m).label }}
-              </UiButton>
-              <UiButton
-                variant="link"
-                size="small"
-                flush
-                @click="confirming = ''"
-              >
-                Not now
-              </UiButton>
-            </Row>
+            <!-- The Workbench card's buttons, asking first for a start, as a pick's do. -->
+            <AssistantCardActions
+              v-if="cardFor(m)"
+              :card="cardFor(m)"
+              :confirm="confirmFor(m, buttonOf(m).ref)"
+              :title="faceOf(m).title"
+              :primary="!!buttonOf(m).primary"
+              @press="act(m)"
+              @confirm="act(m)"
+              @cancel="confirming = ''"
+              @open-workspace="$emit('open-workspace', { message: m, pick: { ref: buttonOf(m).ref } })"
+            />
             <Row
               v-else
-              gap="2"
+              gap="3"
               align="center"
               wrap
             >
               <UiButton
-                v-if="buttonOf(m)"
                 :variant="buttonOf(m).primary ? 'primary' : 'secondary'"
                 size="small"
                 :right-icon="buttonOf(m).external ? 'external-link' : ''"
@@ -617,20 +823,6 @@ export default {
                 @click="act(m)"
               >
                 {{ buttonOf(m).label }}
-              </UiButton>
-              <Spacer />
-              <!-- Put away until it says something new; an agent asking now is not put away, it is answered. -->
-              <UiButton
-                v-if="!m.live"
-                variant="link"
-                size="small"
-                flush
-                muted
-                :aria-label="`Dismiss “${ faceOf(m).title }”`"
-                data-testid="assistant-message-dismiss"
-                @click="$emit('dismiss', m)"
-              >
-                Dismiss
               </UiButton>
             </Row>
           </template>

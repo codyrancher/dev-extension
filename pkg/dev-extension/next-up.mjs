@@ -21,6 +21,7 @@ import { queueFacts } from './stage-facts.mjs';
 import { workspaceItemName } from './first-run-copy.mjs';
 import { wokeBy, reasonSnoozable } from './snooze-reasons.mjs';
 import { docsWorkRepoFor, docsWorkCodeRepoOf } from './docs-work.mjs';
+import { STAGE_LABELS } from './stage-derive.mjs';
 
 export { workClassOf, workspaceClass, devRepos, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
 
@@ -46,6 +47,10 @@ export const TASKS = {
   'review-look-again': { label: 'Asked to look again', primary: { id: 'open-source', label: 'Look again', opens: true } },
   'review-asked':      { label: 'Review requested', primary: { id: 'review', label: 'Start the review', starts: true } },
   'review-unstarted':  { label: 'Your review has not started', primary: { id: 'review', label: 'Start the review', starts: true } },
+  // A review whose agent is at it (assistant-cards-brief spec v1, 4): never a start again, its workspace at that conversation.
+  'review-running':    { label: 'Your review is running', primary: { id: 'open-source', label: 'Open it', opens: true } },
+  // A fix whose agent is at it with no pull request yet (working-fix-brief spec v1): its issue's card while it works.
+  'fix-running':       { label: 'The agent is working on it', primary: { id: 'open-source', label: 'Open it', opens: true } },
   'reply-drafts':      { label: 'Replies drafted, not sent', primary: { id: 'open-source', label: 'Send replies', opens: true } },
   'changes-requested': { label: 'Changes requested', primary: { id: 'address-feedback', label: 'Address feedback', starts: true } },
   'fix-feedback':      { label: 'Reviewers answered you', primary: { id: 'address-feedback', label: 'Address feedback', starts: true } },
@@ -160,11 +165,11 @@ const AGENT_TASKS = [['agent-plan', 'agent-permission', 'agent-question', 'discu
  */
 export const NEXT_UP_ORDER = [
   { id: 'agents', title: 'Agents waiting on you', empty: 'No agent is waiting on you on issue or review work.', cls: 'work', tasks: AGENT_TASKS },
-  { id: 'reviews', title: 'Reviews for others', empty: 'No review is waiting on you.', cls: 'work', tasks: ['review-post', 'review-findings', 'review-response', 'review-look-again', 'review-asked', 'review-unstarted'] },
+  { id: 'reviews', title: 'Reviews for others', empty: 'No review is waiting on you.', cls: 'work', tasks: ['review-post', 'review-findings', 'review-response', 'review-look-again', 'review-running', 'review-asked', 'review-unstarted'] },
   { id: 'responding', title: 'Reviewers answered you', empty: 'No reviewer is waiting on an answer.', cls: 'work', tasks: ['reply-drafts', 'changes-requested', 'fix-feedback', 'rerequest'] },
   // Jira only on interrupt duty (the person's flag): Blocker and Critical first, the rest after the GitHub
   // issues in progress, by priority.
-  { id: 'issues', title: 'Issues and bugs', empty: 'No issue or bug is waiting.', cls: 'work', tasks: ['jira-urgent', 'stalled', 'issue-in-progress', 'jira-bug', 'issue-not-started', 'docs-not-started', 'pick-up'] },
+  { id: 'issues', title: 'Issues and bugs', empty: 'No issue or bug is waiting.', cls: 'work', tasks: ['jira-urgent', 'stalled', 'fix-running', 'issue-in-progress', 'jira-bug', 'issue-not-started', 'docs-not-started', 'pick-up'] },
   {
     id: 'smaller', title: 'Smaller tasks', empty: 'Nothing small is waiting.', cls: 'work',
     tasks: ['conflicts', 'pr-red', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'dependabot', 'docs-in-progress', 'pr-ongoing', 'merge'],
@@ -234,7 +239,7 @@ export function plainLine(text) {
 }
 
 /** The tasks that are reviews of someone else's PR: their facts line names the author. */
-const REVIEWS_OF_OTHERS = new Set(['review-post', 'review-findings', 'review-response', 'review-look-again', 'review-asked', 'review-unstarted', 'reviewing-open']);
+const REVIEWS_OF_OTHERS = new Set(['review-post', 'review-findings', 'review-response', 'review-look-again', 'review-running', 'review-asked', 'review-unstarted', 'reviewing-open']);
 
 /**
  * A row's facts after its state and age (desktop.md §2.3): `#n`, the author for a review of someone else's PR, and
@@ -591,10 +596,12 @@ export function foldDiscussions(items = []) {
  * for the rows on show: `{ findingsPending, findingsGood, drafts }` by subject.
  */
 export function workspaceItems({
-  statuses = {}, workspaces = [], conversations = [], context = {}, reviewed = new Set(), issueDone = () => false,
+  statuses = {}, workspaces = [], conversations = [], context = {}, reviewed = new Set(), issueDone = () => false, agentStarted = () => true, issueOf = () => null,
 } = {}) {
   const out = [];
   const busy = new Set((conversations || []).filter((c) => c.workspace && ['working', 'input'].includes(c.state)).map((c) => c.workspace));
+  // The conversation at work in each workspace, where a running review's Open it lands.
+  const busyIn = new Map((conversations || []).filter((c) => c.workspace && ['working', 'input'].includes(c.state)).map((c) => [c.workspace, c.id]));
 
   for (const w of workspaces || []) {
     const s = statuses[w.name];
@@ -624,30 +631,64 @@ export function workspaceItems({
           // Until its PR is read the count is unknown: the face waits for it (`counting`), never a countless label.
           push('review-findings', ctx.findingsPending === 0 ? { needs: 'Finish the review', data: { empty: true } } : (Number.isFinite(ctx.findingsPending) ? { data: { pending: ctx.findingsPending } } : { data: { counting: true } }));
         }
+      } else if (s.stage === 'response' && !idle) {
+        // A re-review whose agent is at it is In progress too, never "See the new commits" (review round 1, 15).
+        push('review-running', { conversation: busyIn.get(w.name) || '', data: { review: true } });
       } else if (s.stage === 'response') {
         push('review-response');
-      } else if (s.stage === 'agent' && !s.reviewed && idle && !reviewed.has(subject)) {
-        // Never a start on a PR the person already reviewed themselves (`reviewed`: subjects, reviewingItems' myReviewOf).
-        push('review-unstarted');
+      } else if (s.stage === 'agent' && !idle) {
+        // Its agent, or what that agent left running in the background, is at it: In progress, never a start again
+        // (assistant-cards-brief spec v1, 4). reviewingItems gives way to it (startedReviews).
+        push('review-running', { conversation: busyIn.get(w.name) || '', data: { review: true } });
+      } else if (s.stage === 'agent' && !s.reviewed && !reviewed.has(subject)) {
+        // Never a start on a PR the person already reviewed themselves (`reviewed`: subjects, reviewingItems' myReviewOf),
+        // nor on one whose review has begun: a conversation started in it, or a finding written. One that stopped part
+        // way is Stalled, with what it found so far, and opens its workspace.
+        const found = reviewFindingsSoFar(s, ctx);
+
+        if ((conversations || []).some((c) => c.workspace === w.name) || found > 0) {
+          push('stalled', { why: `The agent stopped here and nothing is running.${ found ? ` ${ plural(found, 'finding', 'findings') } so far.` : '' }`, data: { review: true, findings: found } });
+        } else {
+          push('review-unstarted');
+        }
       }
     } else if (s.kind === 'fix') {
+      const before = out.length;
       // Its issue's code is done without a PR of its own (`issueDone`: a teammate's or a bot's merged PR closes it,
-      // or QA has it): nothing is left in it, as once its own PR merged (rancher/dashboard#20010, 2026-12-01).
-      const doneElsewhere = !s.pr && issueDone(w, s);
+      // or QA has it), or its issue is closed, whatever closed it (the status's `issueState`: a closed issue leaves the
+      // queue `issueDone` reads): nothing is left in it, as once its own PR merged (rancher/dashboard#20010).
+      const doneElsewhere = !s.pr && (s.issueState === 'closed' || issueDone(w, s));
 
       if ((ctx.drafts || []).length) {
         push('reply-drafts', { data: { drafts: ctx.drafts, draftsIn: ctx.draftsIn || '' } });
       }
       if (s.stage === 'feedback') {
         push('fix-feedback');
-      } else if (s.stage === 'draft') {
+      } else if (s.stage === 'draft' && agentStarted(w.name)) {
+        // The agent's draft only where an agent ran: the person's own draft in a workspace made with no agent is their
+        // pull request's card, which follows its face rule (open-workspace-brief, Decided 2).
         push('draft-to-read');
+      } else if (s.stage === 'draft') {
+        // No card: the pull request's own is the one.
       } else if (doneElsewhere) {
         // No card.
       } else if (s.stage === 'code' && !s.pr && idle) {
         push('no-pr');
-      } else if (['assess', 'code'].includes(s.stage) && idle) {
+      } else if (['assess', 'code'].includes(s.stage) && idle && agentStarted(w.name)) {
+        // Only where an agent is known to have run (`agentStarted`): a workspace made with no agent has nothing that
+        // stopped, and its issue keeps its own card (otherItems).
         push('stalled', { why: s.label || 'The agent stopped here and nothing is running.' });
+      }
+      // Its agent at work with no pull request yet and no other card here: the issue's card while it works, In progress
+      // (working-fix-brief spec v1). Only where an agent is known to have started, as the issue's own card gives way
+      // only then (otherItems), and never beside an agent asking, whose card is the one.
+      const asking = s.agent === 'input' || (conversations || []).some((c) => c.workspace === w.name && (c.state === 'input' || (c.question && !['working', 'none'].includes(c.state))));
+
+      if (out.length === before && !s.pr && !doneElsewhere && !idle && !asking && agentStarted(w.name)) {
+        const issue = issueOf(w, s);
+
+        // Its issue's row from the queue, so its labels, milestone and board column are the issue's, as a view reads them.
+        push('fix-running', { conversation: busyIn.get(w.name) || '', data: issue ? { issue } : {} });
       }
     } else if (s.kind === 'jira' && ['bug-new', 'bug-triage', 'bug-prioritized'].includes(s.stage) && idle && s.agent && s.agent !== 'none') {
       push('stalled', { why: s.label || 'The agent stopped here and nothing is running.' });
@@ -655,6 +696,29 @@ export function workspaceItems({
   }
 
   return out;
+}
+
+/**
+ * How many findings a review's pass has written so far: the PR's own count where the board has read it (`ctx`), else
+ * the count its status says while the pass runs (stage-derive.mjs: "3 findings so far").
+ */
+export function reviewFindingsSoFar(s, ctx = {}) {
+  const counted = [ctx?.findingsPending, ctx?.findingsGood].filter((n) => Number.isFinite(n));
+
+  if (counted.length) {
+    return counted.reduce((a, b) => a + b, 0);
+  }
+  const said = /^(\d+) findings? so far$/.exec(String(s?.label || ''));
+
+  return said ? Number(said[1]) : 0;
+}
+
+/**
+ * The pull requests whose review a workspace card speaks for once it has begun (workspaceItems' running and stalled
+ * review cards): reviewingItems gives way to them, so a started review is never "Start the review" again.
+ */
+export function startedReviews(items = []) {
+  return new Set((items || []).filter((i) => i?.origin === 'workspace' && i.data?.review && ['review-running', 'stalled'].includes(i.task)).map((i) => i.subject));
 }
 
 /**
@@ -785,18 +849,26 @@ export function myReviewOf(pr, ctx = {}) {
  * approval, a push, a re-request, and it offered a new agent review). Once they have: commits since their review
  * are a re-look (review-response); asked again with nothing pushed is a light "Look again"; nothing new, no card.
  * A review whose time is not read yet waits for the PR's context, never a start. `context` is the PR reads by
- * subject (`mine`, `since`).
+ * subject (`mine`, `since`); `workspaceOf(pr)` its review workspace's name, '' for none, so a card keeps the
+ * workspace made for it after a reload.
  */
-export function reviewingItems(reviewing = [], assignedPrs = [], { context = {} } = {}) {
+export function reviewingItems(reviewing = [], assignedPrs = [], {
+  context = {}, workspaceOf = () => '', started = new Set(), statusesRead = true,
+} = {}) {
   const out = [];
   const assigned = new Set((assignedPrs || []).map((pr) => prKey(pr.repo, pr.number)));
   const rows = [...(reviewing || []), ...(assignedPrs || []).filter((pr) => !(reviewing || []).some((r) => prKey(r.repo, r.number) === prKey(pr.repo, pr.number)))];
 
   for (const pr of rows) {
     const subject = prKey(pr.repo, pr.number);
+
+    // Its review has begun in a workspace, whose card speaks for it (`started`: startedReviews).
+    if (started.has(subject)) {
+      continue;
+    }
     const byName = !!pr.reviewRequested || assigned.has(subject);
     const base = {
-      subject, key: subject, repo: pr.repo, number: pr.number, title: `#${ pr.number } ${ pr.title }`, url: pr.url, workspace: '', where: pr.repo,
+      subject, key: subject, repo: pr.repo, number: pr.number, title: `#${ pr.number } ${ pr.title }`, url: pr.url, workspace: workspaceOf(pr) || '', where: pr.repo,
       at: pr.updatedAt || pr.createdAt || '', changedAt: pr.pushedAt || pr.updatedAt || '', origin: 'pr', cls: workClassOf({ repo: pr.repo }), data: { pr, byName, red: !!pr.checks?.failing },
     };
     const mine = myReviewOf(pr, context?.[subject]);
@@ -830,6 +902,11 @@ export function reviewingItems(reviewing = [], assignedPrs = [], { context = {} 
 
       base.data.checking = !known && (pr.fresh !== true || !!pr.reviewDecision || !!pr.approved);
     }
+    if (task === 'review-asked' && base.workspace && !statusesRead) {
+      // Its workspace's status is not read yet, so whether a review began in it is not known (`started` cannot say):
+      // a placeholder that starts nothing, never a second start (assistant-cards-brief spec v1, 4).
+      base.data.checking = true;
+    }
     out.push({
       ...base, task, needs: task === 'review-response' && base.data.again ? 'Asked again: new commits since your review' : TASKS[task].label, why: pr.author ? `by @${ pr.author }` : '',
     });
@@ -850,9 +927,15 @@ export function reviewingItems(reviewing = [], assignedPrs = [], { context = {} 
  * one, is the same row). Merged is done: no card. A docs card carries the repository its docs are written in
  * (`data.docsRepo`, docs-work.mjs; '' where none is known), and like the issue's own card it leaves once
  * `hasDocsWorkspace` says Start doc made the workspace that writes them.
+ *
+ * `hasWorkspace` and `hasDocsWorkspace` mean the workspace is the work's own card now: an agent was started in it, or
+ * it shows work (commits, a pull request). One made with no agent and nothing in it yet (Open workspace,
+ * open-workspace-brief spec v1) leaves the card where it was, carrying that workspace (`workspaceOf`,
+ * `docsWorkspaceOf`, its name or ''), so its badge shows it and Start fix or Start doc starts there. Never both: one
+ * card for one issue.
  */
 export function otherItems({
-  issues = [], hasWorkspace = () => false, hasDocsWorkspace = () => false, hasPr = () => false, tracksOf = null, unassigned = [], poolRepo = 'rancher/dashboard',
+  issues = [], hasWorkspace = () => false, hasDocsWorkspace = () => false, workspaceOf = () => '', docsWorkspaceOf = () => '', hasPr = () => false, tracksOf = null, unassigned = [], poolRepo = 'rancher/dashboard',
 } = {}) {
   const out = [];
 
@@ -874,7 +957,7 @@ export function otherItems({
       } else if (tracks.code?.state !== 'new' && !hasDocsWorkspace(issue)) {
         // The docs wait for the code: a New doc card only once its code PR is open or merged (the person, 2026-12-01).
         out.push({
-          ...base, subject: `docs:${ prKey(issue.repo, issue.number) }`, key: `docs:${ prKey(issue.repo, issue.number) }`, task: 'docs-not-started', title: `#${ issue.number } Docs: ${ issue.title }`,
+          ...base, workspace: docsWorkspaceOf(issue) || '', subject: `docs:${ prKey(issue.repo, issue.number) }`, key: `docs:${ prKey(issue.repo, issue.number) }`, task: 'docs-not-started', title: `#${ issue.number } Docs: ${ issue.title }`,
           needs: TASKS['docs-not-started'].label, why: 'It needs its docs as well (require/doc), and no docs PR is open or merged.', origin: 'docs', data: { issue, docsRepo: docsWorkRepoFor(issue.repo) },
         });
       }
@@ -885,9 +968,11 @@ export function otherItems({
     const started = /progress|working/i.test(issue.projectStatus?.name || '');
     const task = started ? 'issue-in-progress' : 'issue-not-started';
     const subject = `issue:${ prKey(issue.repo, issue.number) }`;
+    const workspace = workspaceOf(issue) || '';
 
     out.push({
-      ...base, subject, key: subject, task, title: `#${ issue.number } ${ issue.title }`, needs: TASKS[task].label, why: issue.projectStatus ? `The board says ${ issue.projectStatus.name }.` : '', origin: 'issue', data: { issue },
+      // "In progress, no workspace" is not true of one made with no agent: what it lacks then is the agent.
+      ...base, workspace, subject, key: subject, task, title: `#${ issue.number } ${ issue.title }`, needs: workspace && task === 'issue-in-progress' ? 'In progress, no agent started' : TASKS[task].label, why: issue.projectStatus ? `The board says ${ issue.projectStatus.name }.` : '', origin: 'issue', data: { issue },
     });
   }
   if ((unassigned || []).length) {
@@ -983,7 +1068,12 @@ export function oneRowPerSubject(items, order = NEXT_UP_ORDER) {
 
     if (!held) {
       best.set(item.subject, { ...item, chips: [] });
-    } else if (held.task !== item.task && !held.chips.includes(TASKS[item.task].label)) {
+    } else {
+      // The subject's workspace, wherever it was read: a review requested with its `pr-<n>` made and nothing started in it
+      // is the request's card, with that workspace on it (open-workspace-brief spec v1).
+      held.workspace = held.workspace || item.workspace || '';
+    }
+    if (held && held.task !== item.task && !held.chips.includes(TASKS[item.task].label)) {
       held.chips.push(TASKS[item.task].label);
       // What the lower task knew is kept for the row's perform (drafts, a CI verdict).
       held.data = { ...item.data, ...held.data, drafts: held.data.drafts || item.data.drafts, verdict: held.data.verdict || item.data.verdict };
@@ -1142,6 +1232,10 @@ export const PREP_LINE = {
   'review-post':       (item) => withAuthor(item),
   'review-response':   (item, ctx) => withAuthor(item, sinceLine(ctx?.since)),
   'review-look-again': (item, ctx) => withAuthor(item, sinceLine(ctx?.since)),
+  // What the running pass has said so far ("3 findings so far"), from its workspace's status.
+  'review-running':    (item) => withAuthor(item, plainLine(item.why || '')),
+  // Where its status says the fix is: the stage, then its label ("Code · 2 commits").
+  'fix-running':       (item) => text([item.data?.status?.stageLabel || STAGE_LABELS[item.data?.status?.stage] || '', plainLine(item.why || '')].filter(Boolean).join(' · ')),
   'review-asked':      (item) => withAuthor(item, size(item.data?.pr?.stat)),
   'review-unstarted':  (item) => withAuthor(item, size(item.data?.pr?.stat)),
   'reply-drafts':      (item, ctx) => {
@@ -1270,17 +1364,18 @@ export const ORDER_HOLD_MS = 6000;
 
 /**
  * Whether Next up's order is settled enough to draw: the workspaces are listed, their statuses were read
- * after dev-api's status document landed (or it failed) and for exactly those names, and every card on
- * show that reads its PR has had that first read. Until then the list holds as skeletons, at most
- * ORDER_HOLD_MS (`timedOut`), so nothing re-ranks under the person once it is drawn.
+ * after dev-api's status document landed (or it failed) and for exactly those names, the conversations were
+ * heard (`conversationsHeard`: whether an agent was started in a workspace decides an issue's card and a
+ * stalled one), and every card on show that reads its PR has had that first read. Until then the list holds as
+ * skeletons, at most ORDER_HOLD_MS (`timedOut`), so nothing re-ranks under the person once it is drawn.
  */
 export function orderSettled({
-  workspacesLoaded = false, names = [], readFor = null, docHeard = false, onShow = [], context = {}, timedOut = false,
+  workspacesLoaded = false, names = [], readFor = null, docHeard = false, onShow = [], context = {}, timedOut = false, conversationsHeard = true,
 } = {}) {
   if (timedOut) {
     return true;
   }
-  if (!workspacesLoaded || !docHeard || readFor !== [...names].sort().join('\n')) {
+  if (!workspacesLoaded || !docHeard || !conversationsHeard || readFor !== [...names].sort().join('\n')) {
     return false;
   }
 
@@ -1626,11 +1721,37 @@ function startOf(item) {
 }
 
 /**
+ * Whether a card offers Open workspace (open-workspace-brief spec v1): one with a workspace, whatever its face does
+ * (review round 1: always there), or one about something a workspace can be made for the way a start would make it
+ * (home/next-up-run.ts workspacePlanOf): a pull request or an issue in a repository, or an issue's docs where its docs
+ * repository is known. Not a drawer conversation, the pick-up pool, a Jira bug (which carries no repository) or an
+ * advisory (which is about neither). Never a Dependabot bump: its `pr-<n>` would be read as a review, whose card would
+ * take the bump's place.
+ */
+function openWorkspaceOffered(item, rule) {
+  if (item?.task === 'dependabot') {
+    return false;
+  }
+  if (item?.workspace) {
+    return true;
+  }
+  if (rule === 'drawer' || item?.task === 'pick-up' || !item?.repo || !(Number(item?.number) > 0)) {
+    return false;
+  }
+
+  return item.task !== 'docs-not-started' || !!item.data?.docsRepo;
+}
+
+/**
  * A row's actions, `{ primary, menu, groups }` (nextup-workspace-modal.md §2). The primary is the split button's
  * face: `{ id, label, rule, link, starts?, pr?, external?, url? }`, `rule` as faceRuleOf says, `link` where it
  * lands (workspaceLinkOf). The menu is its caret, in groups, each row carrying its `group`:
- * - `look`: "Look first", only on a card whose face starts an agent and that has something to look at first (its
- *   PR, or its workspace not started); nothing starts. Issues and Jira bugs have none: Open on GitHub is that;
+ * - `workspace`: "Open workspace", first on every card about an issue or a pull request (open-workspace-brief spec
+ *   v1), Dependabot's bumps aside: its workspace in the modal where the badge lands (`workspace`), also where the face
+ *   opens it too, or, with none, made first with no agent (`makes`, said in its second line);
+ * - `look`: "Look first", only on a card whose face starts an agent, has no workspace and has a pull request to look
+ *   at first; nothing starts. Its workspace, when it has one, is Open workspace's. Issues and Jira bugs have none:
+ *   Open on GitHub is that;
  * - `later`: Snooze, then Done, the same on every card, a conversation's too (the person, 2026-11-27);
  * - `leave`: GitHub or Jira in a new tab, and last, labeled as such, the only way to leave My Work: "Go to the
  *   workspace page", with the face's link; for a drawer conversation, "Open in the agent drawer".
@@ -1656,11 +1777,13 @@ export function nextUpRowActions(item, now = new Date()) {
     // Whether the person reviewed it is not read yet: the face starts nothing until it is.
     ...(item?.data?.checking ? { disabled: true } : {}),
   };
-  const lookFirst = rule === 'start' && (item.workspace || (pr && !/^(issue|bug|alert):/.test(String(item.subject || ''))));
+  const openWorkspace = openWorkspaceOffered(item, rule);
+  const lookFirst = rule === 'start' && !item.workspace && pr && !/^(issue|bug|alert):/.test(String(item.subject || ''));
   const groups = [
-    (lookFirst ? [{
-      id: 'look-first', label: 'Look first', ...(item.workspace ? { workspace: item.workspace } : { pr }),
-    }] : []).map((row) => ({ ...row, group: 'look' })),
+    (openWorkspace ? [{
+      id: 'open-workspace', label: 'Open workspace', ...(item.workspace ? { workspace: item.workspace, link } : { makes: true, description: 'None yet: makes one, starts no agent' }),
+    }] : []).map((row) => ({ ...row, group: 'workspace' })),
+    (lookFirst ? [{ id: 'look-first', label: 'Look first', pr }] : []).map((row) => ({ ...row, group: 'look' })),
     [
       ...snoozeChoices(item, now),
       { id: 'done', label: 'Done' },

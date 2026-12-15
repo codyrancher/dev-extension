@@ -60,8 +60,10 @@ import {
 import { writeDraft } from '../page-memory.mjs';
 import AssistantComposer from './assistant/AssistantComposer.vue';
 import AssistantFeed from './assistant/AssistantFeed.vue';
+import WorkbenchCards from './assistant/WorkbenchCards.vue';
+import AssistantFeedSources from './assistant/AssistantFeedSources.vue';
 import {
-  assistantFeed, assistantView, followAssistant, markAssistantSeen, dismissAssistant,
+  assistantFeed, assistantView, followAssistant, markAssistantSeen, dismissAssistant, assistantSources, setFeedMode,
 } from '../assistant';
 import { workspaceRoute } from '../home/run-action';
 import {
@@ -164,7 +166,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed,
+    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiText, PodTerminal, SIcon, SMenu, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, AssistantFeedSources, WorkbenchCards,
   },
 
   data() {
@@ -178,6 +180,8 @@ export default {
       tokenEnded: false,
       /** The new-conversation dialog, open (NewConversationModal). */
       choosing:   false,
+      /** The Feed list, open from this panel's menu (AssistantFeedSources). */
+      feedSourcesOpen: false,
       /** The tabs in the order they were dragged into, in this browser (tab-order.mjs). */
       tabOrder:   readTabOrder('agent-panel'),
       open:     false,
@@ -348,7 +352,14 @@ export default {
     menuItems() {
       return [{
         id: 'placement', label: 'Placement', choices: PLACEMENT_CHOICES, value: this.placement,
+      }, { divider: true }, {
+        id: 'feed-sources', label: 'Feed', description: 'How each source shows in the Assistant', testid: 'agent-panel-feed',
       }];
+    },
+
+    /** The Feed list's sources, each with its mode (assistant.ts assistantSources). */
+    feedSources() {
+      return assistantSources();
     },
 
   },
@@ -520,7 +531,14 @@ export default {
     onMenu(id) {
       if (PLACEMENTS.includes(id)) {
         this.movePanel(id);
+      } else if (id === 'feed-sources') {
+        this.feedSourcesOpen = true;
       }
+    },
+
+    /** A source's mode chosen on a row's menu (`row`, its key) or in the Feed list ('' for its default), saved as the person's. */
+    onFeedMode({ key, mode, row = '' }) {
+      setFeedMode(key, mode, row);
     },
 
     /** The conversations menu, which is the tab row on a phone. */
@@ -959,6 +977,9 @@ export default {
         }
       } else if (action?.id === 'automations') {
         router?.push({ name: AGENTS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } }).catch(() => {});
+      } else if (action?.id === 'open-runs' && action.automation) {
+        // A source with nothing on GitHub (a cost update) opens its automation's runs (quiet-runs spec v2, 5).
+        router?.push({ name: AGENTS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER }, query: { runs: action.automation } }).catch(() => {});
       }
     },
 
@@ -966,7 +987,7 @@ export default {
       dismissAssistant(message);
     },
 
-    /** A pick's button: the Workbench card's own (while My Work is drawn), else the pick on GitHub. */
+    /** A pick's button: the Workbench card's own (assistant.ts WorkbenchCard) on every page, else the pick on GitHub. */
     pickButton(ref) {
       return assistantLive.card ? assistantLive.card(ref) : null;
     },
@@ -975,11 +996,16 @@ export default {
     onPick({ pick }) {
       const card = this.pickButton(pick.ref);
 
-      if (card) {
+      if (card?.label) {
         card.press();
       } else if (pick.url) {
         window.open(pick.url, '_blank', 'noopener');
       }
+    },
+
+    /** Open workspace on an Assistant card: the board's own row, pressed as on its card (assistant-cards-brief spec v1, 2). */
+    onOpenWorkspace({ pick }) {
+      this.pickButton(pick.ref)?.openWorkspace?.press();
     },
 
     /** Ask about this: the ask's own conversation, its box holding the pick, for the person to finish and send. */
@@ -1330,21 +1356,25 @@ export default {
               1,200px down a full feed, under Suggested work's own press): the most pressing first.
             -->
             <Box
-              v-if="feedView.shown.length"
+              v-if="feedView.shown.length || feedView.waiting"
               pad-inline="4"
               data-testid="assistant-feed-box"
             >
               <AssistantFeed
                 :sections="feedView.sections"
+                :waiting="feedView.waiting"
                 :now="assistantFeed.now"
                 :pick-button="pickButton"
                 :automations-href="automationsHref"
                 :fresh="freshKeys"
+                :mode-errors="assistantFeed.modeErrors"
                 @act="actOn"
                 @dismiss="dismissMessage"
                 @pick="onPick"
+                @open-workspace="onOpenWorkspace"
                 @ask-about="onAskAbout"
                 @followup="onFollowup"
+                @mode="onFeedMode"
               />
             </Box>
             <!--
@@ -1438,6 +1468,13 @@ export default {
       data-testid="agent-panel-error"
       @close="error = ''"
     />
+    <AssistantFeedSources
+      v-if="feedSourcesOpen"
+      :sources="feedSources"
+      :errors="assistantFeed.modeErrors"
+      @mode="onFeedMode"
+      @close="feedSourcesOpen = false"
+    />
     <NewConversationModal
       v-if="choosing"
       :initial-cli="defaultCli"
@@ -1450,6 +1487,8 @@ export default {
       :connection="connectAsk.id"
       :options="connectAsk.opts"
     />
+    <!-- The Workbench's cards for the Assistant while the dock is open on a page that has none (a Dev page's own runs). -->
+    <WorkbenchCards />
   </DockPanel>
 </template>
 

@@ -73,6 +73,20 @@ function reviewSubmitFailure(status, message, extra = {}) {
 }
 
 /**
+ * Which upload of how many is going, kept in the pending record a watching page reads, so a post with
+ * screenshots says "Uploading 2 of 4" rather than looking stuck: a function of each file's name, called
+ * just before it goes. `resolved` is the comments being sent; the record the POST writes next is the
+ * plain one, so the count goes with the uploads.
+ */
+export function reviewSubmitUploading(docs, { repo, num, pending, last, resolved, evidence }) {
+  const of = resolved.flatMap(({ comment }) => (Array.isArray(comment.attachments) ? comment.attachments : []))
+    .filter((a) => /^(image|video)$/.test(evidence(a, num).kind)).length;
+  let n = 0;
+
+  return (name) => docs.write(repo, num, 'submit.json', { pending: { ...pending, uploading: { n: ++n, of, name } }, last });
+}
+
+/**
  * @param {object} deps
  * @param {object} deps.docs The review documents (review-docs.mjs): read, write, turn.
  * @param {(text: string) => string} deps.hash A hex digest.
@@ -115,8 +129,11 @@ export function reviewSubmitFor({
     return null;
   }
 
-  /** One comment's body with its evidence: text inlined and folded, images and recordings uploaded. */
-  async function bodyWithEvidence(c, repo, num) {
+  /**
+   * One comment's body with its evidence: text inlined and folded, images and recordings uploaded.
+   * `uploading` hears the name of each file just before it goes, so the submission can say which it is on.
+   */
+  async function bodyWithEvidence(c, repo, num, uploading = () => {}) {
     const items = Array.isArray(c.attachments) ? c.attachments : [];
     let body = String(c.body || '');
     const trailing = [];
@@ -144,6 +161,7 @@ export function reviewSubmitFor({
         }
         let href = '';
 
+        uploading(item.name);
         try {
           href = await upload(item.file, repo, num);
         } catch (e) {
@@ -275,9 +293,12 @@ export function reviewSubmitFor({
       // Every piece of evidence before the review: one that fails takes the submit with it, because a
       // review that lands without its evidence cannot be mended - its comments are public by then.
       const sent = [];
+      const uploading = reviewSubmitUploading(docs, {
+        repo, num, pending, last, resolved, evidence,
+      });
 
       for (const { comment, anchor } of resolved) {
-        sent.push({ ...comment, anchor, body: await bodyWithEvidence(comment, repo, num) });
+        sent.push({ ...comment, anchor, body: await bodyWithEvidence(comment, repo, num, uploading) });
       }
       const said = [String(note || '').trim(), ...sent.filter((c) => !c.path).map((c) => c.body)].filter(Boolean).join('\n\n');
 

@@ -49,6 +49,10 @@ const TASK_TONES = {
   'docs-in-progress': ['waiting', 'Its docs pull request is open and waits on review'],
   // Ongoing (the Workbench): waiting on its reviewers or checks; a draft is the person's to finish.
   'pr-ongoing':       ['waiting', 'Waiting on its review or its checks'],
+  // A review whose agent is at it, should its workspace's own tone not be read yet.
+  'review-running':   ['working', 'Your review agent is at it'],
+  // A fix whose agent is at it with no pull request yet, likewise.
+  'fix-running':      ['working', 'The agent is working on the fix'],
 };
 
 /** The tones a card's left edge is drawn in (UiItemCard's own). */
@@ -70,6 +74,13 @@ export function nextUpTone(item, { started = false, workspace = null, review = n
     return make('working');
   }
   const ws = workspace?.tone ? { tone: fromWorkspace[workspace.tone] || workspace.tone, reason: workspace.reason || '' } : null;
+
+  // Stalled is decided only when nothing in its workspace runs: a status still saying working ("3 findings so far")
+  // is the pass it stopped in, and the card is the person's to move (review round 1, 2). An agent asking, or subagents
+  // the agents' document says are running, are facts of now and stay the louder ones.
+  if (item?.task === 'stalled' && !['asking', 'background'].includes(ws?.tone)) {
+    return make('attention', 'The agent stopped and nothing is running');
+  }
 
   // An agent asking or working, or its subagents, is the louder fact, on any card about that workspace.
   if (ws && ['asking', 'working', 'background'].includes(ws.tone)) {

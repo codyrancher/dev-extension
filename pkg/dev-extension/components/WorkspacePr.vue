@@ -2452,7 +2452,7 @@ const faceBusy = computed(() => {
     return 'Merging…';
   }
   if (findingsRef.value?.posting) {
-    return 'Posting…';
+    return findingsRef.value.postingLabel || 'Posting…';
   }
   if (findingsRef.value?.shipping || approving.value) {
     return 'Approving…';

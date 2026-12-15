@@ -62,6 +62,8 @@ import { playedTours } from '../tour-play';
 import { releaseNotice } from '../release-notice';
 import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
 import LiveTourRow from '../components/LiveTourRow.vue';
+import WorkbenchCards from '../components/assistant/WorkbenchCards.vue';
+import SharedBrowserStatus from '../components/SharedBrowserStatus.vue';
 import { switcherPulses, SWITCHER_SEEN_MS } from '../live-differs.mjs';
 import {
   AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
@@ -82,7 +84,7 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, WhatsNewSheet, LiveTourRow, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, LiveMenu, WhatsNewSheet, LiveTourRow, WorkbenchCards, SharedBrowserStatus, AppShell, Box, Divider, Row, Spacer, Stack, UiBanner, UiBrandButton, UiCode, UiIcon, UiIconButton, UiImage, UiLink, UiMenuItem, UiPopover, UiSwitch, UiBarPill, UiText
   },
 
   data() {
@@ -826,6 +828,7 @@ export default {
     >
       <UsageMeters layout="footer" />
       <Spacer />
+      <SharedBrowserStatus />
       <!-- The Ranchers, and the chores the sidebar did on every page: the picker, a setup's Rancher token, the reconciles. -->
       <DevSidebar mode="footer" />
     </template>
@@ -875,6 +878,8 @@ export default {
         v-if="toursOpen"
         @close="toursOpen = false"
       />
+      <!-- The Workbench's cards for the Assistant on every Dev page, drawing nothing (none while My Work draws its own). -->
+      <WorkbenchCards />
     </template>
   </AppShell>
 </template>

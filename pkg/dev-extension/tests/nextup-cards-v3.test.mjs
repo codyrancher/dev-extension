@@ -87,7 +87,9 @@ test('the caret (nextup-workspace-modal.md §2.3): putting it off, then leaving;
   const now = new Date('2026-11-27T10:00:00Z');
   const red = nextUpRowActions({ task: 'pr-red', key: 'k', workspace: 'lte-issue-1', url: 'https://github.com/x', data: { verdict: { flakesOnly: false } } }, now);
 
+  // Open workspace first on every card with a workspace, also where the face opens it (open-workspace-brief, review round 1).
   assert.deepEqual(red.groups.map((g) => g.map((m) => m.label)), [
+    ['Open workspace'],
     ['Snooze 1 hour', 'Snooze 4 hours', 'Snooze until tomorrow 9:00', 'Snooze a week', 'Done'],
     ['Open on GitHub', 'Go to the workspace page'],
   ]);
@@ -96,7 +98,7 @@ test('the caret (nextup-workspace-modal.md §2.3): putting it off, then leaving;
   const agent = nextUpRowActions(stopped(SAID), now);
 
   assert.equal(agent.primary.label, 'Reply');
-  assert.deepEqual(agent.groups.map((g) => g.map((m) => m.label)), [['Snooze 1 hour', 'Snooze 4 hours', 'Snooze until tomorrow 9:00', 'Snooze a week', 'Done'], ['Go to the workspace page']]);
+  assert.deepEqual(agent.groups.map((g) => g.map((m) => m.label)), [['Open workspace'], ['Snooze 1 hour', 'Snooze 4 hours', 'Snooze until tomorrow 9:00', 'Snooze a week', 'Done'], ['Go to the workspace page']]);
   for (const task of Object.keys(TASKS)) {
     const { primary, menu, groups } = nextUpRowActions({ task, key: task, workspace: 'lte-issue-1', url: 'https://github.com/x', number: 1, data: {} }, now);
 
@@ -128,8 +130,10 @@ test('the card draws one split button: its caret the menu with dividers between 
   assert.match(widget, /:face-disabled="!!primaryOf\(item\)\.disabled && !!buttonOf\(item\)\.face && buttonOf\(item\)\.face\.own"/);
   assert.match(widget, /:right-icon="primaryOf\(item\)\.external && buttonOf\(item\)\.face && buttonOf\(item\)\.face\.own \? 'icon-external-link' : ''"/);
   assert.match(read('components/actions/ActionButton.vue'), /<UiActionSheet\n\s+v-if="sheetOpen"\n\s+:title="sheetTitle \|\| \(button\.context \? button\.context\.name : ''\)"\n\s+:items="sheetItems"/);
-  // Look first looks without starting anything: the workspace as it is, or the pull request's view.
-  assert.match(widget, /if \(m\.id === 'look-first'\) \{\n(\s+\/\/[^\n]*\n)*\s+if \(m\.workspace\) \{\n\s+this\.openWorkspace\(item, m\.workspace, null\);/);
+  // Look first looks without starting anything: the pull request's view (a workspace is Open workspace's).
+  assert.match(widget, /if \(m\.id === 'look-first'\) \{\n(\s+\/\/[^\n]*\n)*\s+if \(m\.pr\) \{\n\s+this\.openPr\(item, m\.pr, null\);/);
+  // Open workspace leads the caret, above the actions, on the menu and on the phone's sheet (open-workspace-brief spec v1).
+  assert.match(widget, /:lead="leadOf\(item\)"/);
   const split = read('components/SplitButton.vue');
 
   // `menu` rows as given: dividers kept, no dot filler, the face never among them.

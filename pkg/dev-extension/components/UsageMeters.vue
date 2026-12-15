@@ -10,10 +10,12 @@
 // shared by every tab, pushed only when a number moved. Each is seeded from localStorage so the bars never pop in.
 import { watch } from '../events';
 import {
-  Box, Row, Stack, UiIcon, UiProgressBar
+  Box, Row, Stack, UiIcon, UiLink, UiProgressBar, UiText
 } from '../ui';
 import CliMark from './CliMark.vue';
 import { cliMark } from '../agent-clis.mjs';
+import { claudeConnectionMeterName } from '../claude-connection.mjs';
+import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../config/constants';
 
 /** A value kept in this browser, or null where storage is off or holds nothing usable. */
 function kept(key) {
@@ -35,7 +37,7 @@ export default {
   name: 'UsageMeters',
 
   components: {
-    Box, CliMark, Row, Stack, UiIcon, UiProgressBar
+    Box, CliMark, Row, Stack, UiIcon, UiLink, UiProgressBar, UiText
   },
 
   props: {
@@ -53,10 +55,25 @@ export default {
       stats: kept('dev.systemStats'),
       /** dev-api's `/system/usage`: the Claude and agy plan windows. */
       usage: kept('dev.planUsage'),
+      /**
+       * How new conversations connect, from dev-api's health: `aws` (Claude Platform on AWS, which keeps the spend, so
+       * the plan's limit is not shown at all) or `login`.
+       */
+      via:   kept('dev.claudeVia') === 'aws' ? 'aws' : 'login',
     };
   },
 
   computed: {
+    /** What the bottom names the connection: the AWS line, or the login limit's label (claude-connection.mjs). */
+    claudeName() {
+      return claudeConnectionMeterName(this.via);
+    },
+
+    /** Settings → Agent CLI, where the choice is made. */
+    cliTo() {
+      return { name: SETTINGS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER }, hash: '#cli' };
+    },
+
     /**
      * The plan's weekly allowance, as a bar above the machine's two.
      *
@@ -71,7 +88,7 @@ export default {
 
         return when && !Number.isNaN(when.getTime()) ? when.toLocaleString([], how) : '';
       };
-      const claude = this.usage?.claude;
+      const claude = this.via === 'aws' ? null : this.usage?.claude;
 
       if (claude?.week) {
         const week = claude.week;
@@ -87,7 +104,7 @@ export default {
           label:   'CLD',
           percent: week.percent,
           value:   `${ week.percent }% wk`,
-          title:   `Claude${ claude.plan ? ` (${ claude.plan })` : '' }: ${ week.percent }% of this week's limit used${ resets ? `, resets ${ resets }` : '' }${ beside.length ? ` · ${ beside.join(' · ') }` : '' }${ old }`,
+          title:   `${ this.claudeName }${ claude.plan ? ` (${ claude.plan })` : '' }: ${ week.percent }% of this week's limit used${ resets ? `, resets ${ resets }` : '' }${ beside.length ? ` · ${ beside.join(' · ') }` : '' }${ old }`,
         });
       }
       const agy = this.usage?.agy;
@@ -176,7 +193,9 @@ export default {
         })),
       } : null;
 
-      return [plan('claude', 'Claude', this.usage?.claude, weekTitle('CLD')), plan('agy', 'Antigravity', this.usage?.agy, weekTitle('AGY')), node].filter(Boolean);
+      const claude = this.via === 'aws' ? null : plan('claude', this.claudeName, this.usage?.claude, weekTitle('CLD'));
+
+      return [claude, plan('agy', 'Antigravity', this.usage?.agy, weekTitle('AGY')), node].filter(Boolean);
     },
 
     /** Every meter in one shape, the plans first: what both layouts draw. */
@@ -224,11 +243,21 @@ export default {
         keep('dev.planUsage', merged);
       }
     }, { every: 60000 });
+    // The health every page already watches says how new conversations connect; one read in dev-api for every tab.
+    this.stopHealth = watch('/system/health', (seen) => {
+      const via = seen?.cli?.claude?.connection?.via;
+
+      if (via === 'aws' || via === 'login') {
+        this.via = via;
+        keep('dev.claudeVia', via);
+      }
+    }, { every: 30000 });
   },
 
   beforeUnmount() {
     this.stopStats?.();
     this.stopUsage?.();
+    this.stopHealth?.();
   },
 
   methods: {
@@ -253,12 +282,23 @@ export default {
     "maybe stack some"): each plan's five-hour session over its week, and the node's memory over its disk.
   -->
   <Row
-    v-if="groups.length && layout === 'footer'"
+    v-if="(groups.length || via === 'aws') && layout === 'footer'"
     gap="6"
     align="center"
     wrap
     data-testid="dev-usage-meters"
   >
+    <!-- Claude Platform on AWS: no limit to show, only which connection new conversations use. -->
+    <UiLink
+      v-if="via === 'aws'"
+      :to="cliTo"
+      tone="muted"
+      data-testid="dev-usage-claude-connection"
+    >
+      <UiText size="sm">
+        {{ claudeName }}
+      </UiText>
+    </UiLink>
     <Row
       v-for="group in groups"
       :key="group.id"
@@ -270,8 +310,43 @@ export default {
         gap="1"
         align="center"
       >
-        <!-- The footer's tooltips open above it, as the whole strip sits at the window's foot. -->
+        <!--
+          The footer's tooltips open above it, as the whole strip sits at the window's foot. Claude's mark and its label,
+          which names the connection as the stacked layout does, open Agent CLI; a narrow strip cuts the label short.
+        -->
+        <UiLink
+          v-if="group.id === 'claude'"
+          :to="cliTo"
+          tone="muted"
+          :title="group.name"
+          :aria-label="group.name"
+          data-testid="dev-usage-claude-connection"
+        >
+          <Row
+            gap="1"
+            align="center"
+          >
+            <CliMark
+              :mark="group.mark"
+              :size="16"
+              untitled
+            />
+            <Box
+              max-width="96px"
+              min-width="0"
+            >
+              <UiText
+                size="sm"
+                truncate
+                data-testid="dev-usage-claude-label"
+              >
+                {{ group.name }}
+              </UiText>
+            </Box>
+          </Row>
+        </UiLink>
         <Box
+          v-else
           v-clean-tooltip="{ content: group.name, placement: 'top' }"
           role="img"
           :aria-label="group.name"
@@ -315,10 +390,20 @@ export default {
     </Row>
   </Row>
   <Stack
-    v-else-if="meters.length"
+    v-else-if="meters.length || via === 'aws'"
     gap="2"
     data-testid="dev-usage-meters"
   >
+    <UiLink
+      v-if="via === 'aws' || usageBars.some((bar) => bar.label === 'CLD')"
+      :to="cliTo"
+      tone="muted"
+      data-testid="dev-usage-claude-connection"
+    >
+      <UiText size="sm">
+        {{ claudeName }}
+      </UiText>
+    </UiLink>
     <UiProgressBar
       v-for="meter in meters"
       :key="meter.label"

@@ -392,7 +392,9 @@ function takeConversations(answer: Json): void {
  * that is not says this tab cannot vouch for it.
  */
 function readConversations(): Promise<Json> {
-  conversationsReading ||= devFetch(`${ DEV_API }/conversations`).then((answer) => {
+  // Bounded at ten seconds: every read meanwhile shares this one, so one that never answered held back every read after
+  // it, and the Workbench's cards waited on it for good (assistant-cards review round 1, 18).
+  conversationsReading ||= devFetch(`${ DEV_API }/conversations`, { timeoutMs: 10_000 }).then((answer) => {
     conversationsHeard.at = Date.now();
     conversationsHeard.failed = false;
 

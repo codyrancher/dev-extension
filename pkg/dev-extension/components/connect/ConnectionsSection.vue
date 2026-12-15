@@ -13,6 +13,7 @@ import { NarrowMixin } from '../../design/narrow';
 import ConnectionRow from './ConnectionRow.vue';
 import {
   connectionGroups, connectionRemoveText, connectionOf, CONNECTIONS, connectionInlineFields, connectionSuseLabOn, CONNECTION_SUSE_LAB_COPY,
+  CONNECTION_AGENT_EDIT_HASH, connectionAgentKey,
 } from '../../connections.mjs';
 import {
   ask, readConnectionStates, readMadeTokens, checkSaved, connectContext, onConnectionSaved, readConnectionSecret,
@@ -23,7 +24,7 @@ import { devFetch, DEV_API } from '../../api';
 import { BROWSER_SESSION_PATH } from '../../browser-session.mjs';
 import { vpnLogout } from '../../vpn';
 import { homeRepo } from '../../home/home-data';
-import { openAgentPanel } from '../../overlay';
+import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../../config/constants';
 import { askAgentSignin } from '../../agent-signin';
 
 /** The one muted line under the heading (the design's 3.1). */
@@ -107,13 +108,14 @@ export default {
   },
 
   mounted() {
-    // The facts the rows take from the page (GitHub's login and verdict, the agent's sign-in) arrive after the first
-    // read: read again whenever one of them changes.
+    // The facts the rows take from the page (GitHub's login and verdict, the agent's sign-in and how new conversations
+    // connect, with that connection's check) arrive after the first read: read again whenever one of them changes.
     let facts = '';
 
     this.stops.push(watchSetupStatus((s) => {
       this.status = s;
-      const now = [s?.viewerLogin, (s?.steps || []).find((st) => st.id === 'github')?.state, setupHealth()?.cli?.claude?.state].join('|');
+      const claude = setupHealth()?.cli?.claude;
+      const now = [s?.viewerLogin, (s?.steps || []).find((st) => st.id === 'github')?.state, claude?.state, connectionAgentKey(claude)].join('|');
 
       if (s?.checked && now !== facts) {
         facts = now;
@@ -163,8 +165,7 @@ export default {
           readConnectionStates({
             githubLogin:          this.status?.viewerLogin || '',
             githubFailed:         github?.state === 'failed',
-            agentSignedIn:        health?.cli?.claude?.state === 'signed-in',
-            agentAccount:         String(health?.cli?.claude?.account || ''),
+            agentClaude:          health?.cli?.claude || {},
             browserSignedIn:      !!signin?.signedIn,
             browserLogin:         String(signin?.login || ''),
             vpnConnected:         vpn?.phase === 'connected',
@@ -258,7 +259,12 @@ export default {
           return;
         }
         if (id === 'agent') {
-          openAgentPanel();
+          // How new conversations connect, in Settings → Agent CLI (Settings.vue's focus target). From Settings itself
+          // only the hash moves, so it is cleared first when it is already there, or pressing Edit again would do nothing.
+          if (this.$route?.hash === CONNECTION_AGENT_EDIT_HASH) {
+            await this.$router?.replace({ hash: '' }).catch(() => {});
+          }
+          await this.$router?.push({ name: SETTINGS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER }, hash: CONNECTION_AGENT_EDIT_HASH }).catch(() => {});
 
           return;
         }

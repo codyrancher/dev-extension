@@ -32,6 +32,8 @@ import { removalEnd, removalStays } from '../../install-removal.mjs';
 import { removalState, retryRemoval, finishKeepingFolders } from '../../install-remove';
 import { DEV_PRODUCT, BLANK_CLUSTER, MY_WORK_ROUTE } from '../../config/constants';
 import { refreshSetupStatus } from '../../setup-status';
+import { watch as watchApi } from '../../events';
+import { sharedBrowserRow } from '../../shared-browser-status.mjs';
 
 const ORIGIN = () => window.location.origin;
 
@@ -70,7 +72,7 @@ export default {
 
   data() {
     return {
-      install: installState, checks: checksState, removal: removalState, now: Date.now(), timer: null, copied: '', showNames: false, removeSheet: false, removeReinstall: false, removeFrom: '', continuing: false, starting: false, notice: releaseNotice, fleetError: '',
+      install: installState, checks: checksState, removal: removalState, now: Date.now(), timer: null, copied: '', showNames: false, removeSheet: false, removeReinstall: false, removeFrom: '', continuing: false, starting: false, notice: releaseNotice, fleetError: '', health: null, stopHealth: null,
     };
   },
 
@@ -253,10 +255,15 @@ export default {
       return this.install.steps;
     },
 
+    /** The rows as drawn: the shared browser's says whether its Chromium answers, which its pod cannot. */
+    shownRows() {
+      return this.rows.map((row) => sharedBrowserRow(row, this.preview ? null : this.health));
+    },
+
     tally() {
-      const failed = this.rows.filter((r) => r.status === 'failed').length;
-      const slow = this.rows.filter((r) => installRowIsSlow(r, this.now)).length;
-      const done = this.rows.filter((r) => r.status === 'ready').length;
+      const failed = this.shownRows.filter((r) => r.status === 'failed').length;
+      const slow = this.shownRows.filter((r) => installRowIsSlow(r, this.now)).length;
+      const done = this.shownRows.filter((r) => r.status === 'ready').length;
       // What is downloading is said as such, not as slow (lap 3b's P3); one cut off and waiting to try again is not.
       const downloading = this.rows.filter((r) => r.status === 'running' && r.downloading?.pulling).length;
 
@@ -267,7 +274,7 @@ export default {
 
     heading() {
       // The setup page on a cluster that is set up (no setup under way): the rows are a report, not a setup.
-      if (this.page && !this.preview && this.install.phase !== 'bootstrapping' && !(this.install.setupStartedAt && !this.install.setupDoneAt) && !this.tally.failed) {
+      if (this.page && !this.preview && this.install.phase !== 'bootstrapping' && !(this.install.setupStartedAt && !this.install.setupDoneAt) && !this.blocking.failed) {
         return { title: 'Workbench\'s services', text: 'What runs on this cluster for your workspaces and agents.' };
       }
 
@@ -415,9 +422,15 @@ export default {
     // P5 (U8): a page a person cannot use Dev from still says when a newer Dev is installed, from what Rancher tells
     // every signed-in person (/v1/uiplugins), and offers the reload; it reads nothing else and writes nothing.
     watchReleaseNotice();
+    if (this.page) {
+      this.stopHealth = watchApi('/system/health', (seen) => {
+        this.health = seen || null;
+      }, { every: 30000 });
+    }
   },
 
   beforeUnmount() {
+    this.stopHealth?.();
     clearInterval(this.timer);
   },
 
@@ -874,7 +887,7 @@ export default {
         <UiProgressBar :value="percent" />
       </Stack>
       <SetupRows
-        :rows="rows"
+        :rows="shownRows"
         :now="now"
         :retrying="install.retrying"
         @retry="retryBrowser"

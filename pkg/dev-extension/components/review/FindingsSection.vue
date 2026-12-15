@@ -247,6 +247,13 @@ export default {
       return this.paged ? [this.items[this.at]] : this.items;
     },
 
+    /** What the post button says while posting: which upload it is on (the item's `uploading`), so it never looks stuck. */
+    postingLabel() {
+      const u = this.it?.uploading;
+
+      return u?.of ? `Uploading ${ u.n } of ${ u.of }…` : 'Posting…';
+    },
+
     /** Each box: its state, and the agent asking the person something in its discussion (`asking` on the item). */
     markers() {
       return markersOf(this.counted).map((m, i) => ({ ...m, asking: !!this.items[i]?.asking }));
@@ -1373,7 +1380,7 @@ export default {
               @pick="decide"
               @more="decideSheet = true"
             >
-              {{ posting ? 'Posting…' : shipping ? 'Approving…' : decideFace.label }}
+              {{ posting ? postingLabel : shipping ? 'Approving…' : decideFace.label }}
             </UiSplitButton>
           </Row>
         </template>

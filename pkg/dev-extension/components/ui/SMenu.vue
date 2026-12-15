@@ -28,6 +28,8 @@ export default {
      * line; `ariaLabel` is what a screen reader says for a row whose words lean on its caption. `{ id, caption }` is a
      * caption over the rows after it, small muted words that are not a control (Snooze's two groups, 2026-12-03).
      * `description` is a second line under the label, smaller and muted (what a post records on GitHub).
+     * `noFirstFocus` keeps a row out of where focus starts as the menu opens (one that makes something, so a quick
+     * Enter does not): the next row takes it, and this one stays where it is.
      * `icon` is an SIcon name or a font class (`icon-edit`); `mark` is a CLI's mark instead of an
      * icon; `what` is the row's tooltip; `testid` its `data-testid`, for a test that drives the
      * menu. A row with no id and no `divider` is dropped, so a list that failed to build draws as a
@@ -108,8 +110,13 @@ export default {
   watch: {
     open(now) {
       if (now) {
-        // Once the popover has drawn the list, which is a tick and a placement after `open`.
-        this.$nextTick(() => setTimeout(() => this.menuRows()[0]?.focus({ preventScroll: true }), 0));
+        // Once the popover has drawn the list, which is a tick and a placement after `open`: its first row that is not
+        // kept out of first focus (`noFirstFocus`).
+        this.$nextTick(() => setTimeout(() => {
+          const rows = this.menuRows();
+
+          (rows.find((row) => !row.hasAttribute('data-no-first-focus')) || rows[0])?.focus({ preventScroll: true });
+        }, 0));
       }
     },
   },
@@ -320,6 +327,7 @@ export default {
             :disabled="item.disabled"
             :aria-label="item.ariaLabel || null"
             :data-testid="item.testid || null"
+            :data-no-first-focus="item.noFirstFocus ? 'true' : null"
             @click.stop="choose(item)"
             @mousedown.middle.prevent
             @auxclick.middle.stop.prevent="aux(item, $event)"
