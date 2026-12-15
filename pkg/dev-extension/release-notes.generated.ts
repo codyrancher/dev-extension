@@ -9,6 +9,16 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.969",
+    "date": "2026-12-15",
+    "summary": "Fixed personal user tool namespace creation by qualifying bare Rancher project IDs with the local cluster prefix."
+  },
+  {
+    "version": "0.3.968",
+    "date": "2026-12-15",
+    "summary": "Fixed personal user tool namespace creation by qualifying bare Rancher project IDs with the local cluster prefix."
+  },
+  {
     "version": "0.3.965",
     "date": "2026-12-15",
     "summary": "Added standing personal tool hooks, custom hook events and session sign-in prompts, custom My Work widget hooks, and fixed agent workspace creation and mobile nav polish."
@@ -147,16 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.933",
     "date": "2026-12-13",
     "summary": "Removed legacy route aliases, unused exports, and 120 historical size-accounting files, and hardened timing-sensitive tests."
-  },
-  {
-    "version": "0.3.932",
-    "date": "2026-12-13",
-    "summary": "Removed retired multi-user migration scaffolding, unused pages and components, dead Settings and sidebar code, and legacy scripts to trim bundle size."
-  },
-  {
-    "version": "0.3.931",
-    "date": "2026-12-13",
-    "summary": "Removed retired multi-user migration scaffolding, unused pages and components, dead Settings and sidebar code, and legacy scripts to trim bundle size."
   }
 ];
 
