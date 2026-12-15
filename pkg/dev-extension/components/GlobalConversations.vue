@@ -695,7 +695,6 @@ export default {
   <ConversationModal
     v-if="chatSession"
     :title="chatSession.title || 'Conversation'"
-    below-header
     close-icon="list"
     close-label="Conversations"
     @close="closeChat"

@@ -1,1 +1,1 @@
-0.3.983	19c4e946b44b0aed	Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs.
+0.3.984	19c4e946b44b0aed	Unified mobile conversation modals so workspace and global conversations share the same below-header geometry and dismiss cleanly when opening the nav drawer.

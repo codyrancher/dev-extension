@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.984",
+    "date": "2026-12-15",
+    "summary": "Unified mobile conversation modals so workspace and global conversations share the same below-header geometry and dismiss cleanly when opening the nav drawer."
+  },
+  {
     "version": "0.3.983",
     "date": "2026-12-15",
     "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.953",
     "date": "2026-12-14",
     "summary": "Moved mobile mode toggles and Rancher link directly into the navigation drawer so mobile has a single unified menu."
-  },
-  {
-    "version": "0.3.952",
-    "date": "2026-12-14",
-    "summary": "Mobile conversations open directly into your last chat without flashing the list, use a list icon to switch back to the list, and no longer duplicate Conversations in navigation."
   }
 ];
 

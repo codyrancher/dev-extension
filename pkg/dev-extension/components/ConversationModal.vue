@@ -30,6 +30,13 @@ const registry = conversationModalRegistry();
 const mounted = new Map();
 let tokens = 0;
 
+/** Close whichever ConversationModal is currently open (e.g. when opening the mobile nav drawer). */
+export function closeConversationModal() {
+  if (registry.shown !== null) {
+    mounted.get(registry.shown)?.requestClose('drawer');
+  }
+}
+
 /**
  * Hold the page still under the dialog. The element that scrolls is not `body`: design/mobile.css pins the shell at a
  * phone's width and makes `.dashboard-content > main` the page's one scroller. Both are set, as the workspace's phone
@@ -81,10 +88,10 @@ export default {
       default: 'conversation-modal',
     },
 
-    /** On mobile, open below the app header so the title-bar Conversations button stays in place to toggle closed. */
+    /** On mobile, open below the app header so every conversation (global and workspace) shares the same modal geometry. */
     belowHeader: {
       type:    Boolean,
-      default: false,
+      default: true,
     },
 
     /** Header close button icon: `close` (×), `back` (‹), or `list` (conversations list). */

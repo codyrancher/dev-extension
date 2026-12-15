@@ -1,3 +1,4 @@
+0.3.984 2026-12-15 Unified mobile conversation modals so workspace and global conversations share the same below-header geometry and dismiss cleanly when opening the nav drawer.
 0.3.983 2026-12-15 Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs.
 0.3.982 2026-12-15 Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs.
 0.3.981 2026-12-15 Fixed Claude Code sign-in popping up for Antigravity users before preferences finish loading.

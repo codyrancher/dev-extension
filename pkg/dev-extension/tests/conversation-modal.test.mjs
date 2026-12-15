@@ -51,6 +51,9 @@ test('the dialog: UiModal at its largest and filling, one header (×, the title,
   const modal = read('components/ConversationModal.vue');
 
   assert.match(modal, /<UiModal\n\s+size="large"\n\s+fill\n\s+:padded="false"\n\s+head-controls\n/);
+  assert.match(modal, /belowHeader:\s*\{\s*type:\s*Boolean,\s*default:\s*true,?\s*\}/, 'every conversation modal (global and workspace) opens below the mobile app header by default');
+  assert.match(modal, /export function closeConversationModal\(\)/, 'mobile nav drawer can close any active conversation modal');
+  assert.match(read('pages/DevShell.vue'), /closeConversationModal\(\)/, 'DevShell closes any active conversation modal when opening the mobile nav drawer');
   assert.match(modal, /<template #head>\n\s+<slot name="actions" \/>\n\s+<ConversationViewSwitch :head="head" \/>\n\s+<\/template>/, 'the switch at the header\'s right');
   assert.match(modal, /provide\(\) \{\n\s+return \{ \[CONVERSATION_HEAD\]: this\.head \};/, 'its pane claims this header');
   // Marked with an id of the entry, not `true`: see tests/history-entry-marks.test.mjs.

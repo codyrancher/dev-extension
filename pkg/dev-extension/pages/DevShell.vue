@@ -22,6 +22,7 @@ import DevSidebar from '../components/DevSidebar.vue';
 import DevDestinations from '../components/DevDestinations.vue';
 import UsageMeters from '../components/UsageMeters.vue';
 import GlobalConversations from '../components/GlobalConversations.vue';
+import { closeConversationModal } from '../components/ConversationModal.vue';
 import { readKept, writeKept } from '../page-memory.mjs';
 import VpnLogin from '../components/VpnLogin.vue';
 import GithubSignin from '../components/GithubSignin.vue';
@@ -458,10 +459,13 @@ export default {
     },
 
     // A drawer that stayed open over the page it just opened would have to be closed by hand
-    // every time, which is the whole of what makes a phone nav annoying.
-    $route() {
-      this.drawer = false;
-      this.menu = false;
+    // every time, which is the whole of what makes a phone nav annoying. Ignore same-URL
+    // popstate ticks (e.g. closing a ConversationModal's history entry as the drawer opens).
+    $route(next, prev) {
+      if (!prev || next?.fullPath !== prev?.fullPath) {
+        this.drawer = false;
+        this.menu = false;
+      }
       this.checkQuickSetup();
       this.syncHookDocumentTitle(this.activePageHookTitle);
     },
@@ -824,6 +828,15 @@ export default {
       void toggleHooksInTab(Boolean(on)).catch(() => undefined);
     },
 
+    /** Toggle the mobile nav drawer, closing any open conversation modal so the drawer is never hidden behind it. */
+    toggleDrawer() {
+      this.drawer = !this.drawer;
+      if (this.drawer) {
+        this.conversations = false;
+        closeConversationModal();
+      }
+    },
+
     /** Escape shuts the phone's drawer. The wordmark menu is a DevPopover, which shuts itself. */
     onKey(event) {
       if (event.key === 'Escape') {
@@ -873,7 +886,7 @@ export default {
         :aria-label="brandPulse ? switcherLabel : 'Workbench\'s pages'"
         :aria-expanded="drawer ? 'true' : 'false'"
         data-testid="dev-drawer-toggle"
-        @click="drawer = !drawer; if (drawer) conversations = false"
+        @click="toggleDrawer"
       />
     </template>
 
