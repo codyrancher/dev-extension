@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.979",
+    "date": "2026-12-15",
+    "summary": "Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates."
+  },
+  {
     "version": "0.3.978",
     "date": "2026-12-15",
     "summary": "Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.948",
     "date": "2026-12-13",
     "summary": "Aligned mobile close buttons, dropdown and section padding, and navigation icons, moved the Live ready indicator inline, and added a lightning-bolt icon for Automations."
-  },
-  {
-    "version": "0.3.942",
-    "date": "2026-12-13",
-    "summary": "Placed Notes after Conversations in navigation and added a Changes ready indicator under Live in the Workbench menu."
   }
 ];
 

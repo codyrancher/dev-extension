@@ -795,9 +795,11 @@ export function deliveryOf(out) {
  *                      left alone, since the repair's merge patch would not take a file away.
  */
 export function terminalsToRepair(namespaces, terminals, {
-  label, removing = new Set(), tried = new Map(), now = Date.now(), gapMs = 10 * 60_000, files = [],
+  label, removing = new Set(), tried = new Map(), now = Date.now(), gapMs = 10 * 60_000, files = [], expected = null,
 } = {}) {
-  const held = new Set((terminals || []).filter((cm) => files.every((f) => typeof cm?.data?.[f] === 'string')).map((cm) => cm?.metadata?.namespace).filter(Boolean));
+  const held = new Set((terminals || []).filter((cm) => files.every((f) => (
+    typeof cm?.data?.[f] === 'string' && (!expected || !expected[f] || cm.data[f] === expected[f])
+  ))).map((cm) => cm?.metadata?.namespace).filter(Boolean));
   const out = [];
 
   for (const ns of namespaces || []) {

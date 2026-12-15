@@ -1,1 +1,1 @@
-0.3.978	19c4e946b44b0aed	Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs.
+0.3.979	19c4e946b44b0aed	Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates.
