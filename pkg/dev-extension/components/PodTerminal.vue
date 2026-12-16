@@ -406,9 +406,7 @@ export default {
       const heard = await heardConversations().catch(() => null);
       const record = (heard?.conversations || []).find((c) => c?.id === this.session);
 
-      if (!this.mode) {
-        this.prefCli = conversationLaunch(this.session, record)?.cli === 'agy' ? 'agy' : '';
-      }
+      this.prefCli = conversationLaunch(this.session, record)?.cli === 'agy' ? 'agy' : '';
       if (record?.adapter === 'acp' || record?.adapter === 'stream-json') {
         this.prefAdapter = record.adapter;
         if (this.view === 'terminal') {

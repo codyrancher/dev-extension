@@ -554,3 +554,74 @@ test('chatAdapter preference defaults new conversations to structured mode with 
   assert.match(stateApiSrc, /const queueFile = `\$\{ AGENT_ROOT \}\/\.queue\/\$\{ id \}`/);
   assert.match(stateApiSrc, /adapterInst\.sendTurn\(queuedText\.trim\(\)\)/);
 });
+
+test('realtime adapter events: thought channel, toolCall shape, request_open, empty assistant filter, numeric createdAt', async() => {
+  const mod = await makeAdapterRig();
+  const ts = Date.parse('2026-12-16T09:30:00.000Z');
+
+  // Empty in-progress assistant placeholder is filtered out; numeric createdAt becomes ISO; thought & toolCall fields map cleanly.
+  mod.heard(JSON.stringify({
+    kind:    'adapter_state',
+    adapter: 'stream-json',
+    state:   {
+      phase: 'working',
+      turns: [
+        { id: 'user-t1', role: 'user', text: 'Check files', createdAt: ts },
+        { id: 't1', role: 'assistant', text: '', thought: '', toolCalls: [], createdAt: ts },
+      ],
+      activeRequests: [],
+    },
+  }));
+  assert.equal(mod.messages.value.length, 1, 'empty assistant placeholder is hidden until content/thought/tool arrives');
+  assert.equal(mod.messages.value[0].at, '2026-12-16T09:30:00.000Z');
+
+  // Thinking delta over channel:'thought' goes to thinking, not text.
+  mod.heard(JSON.stringify({
+    kind:  'adapter_event',
+    event: { type: 'turn_delta', turnId: 't1', channel: 'thought', text: 'Inspecting repo...' },
+  }));
+  assert.equal(mod.messages.value.length, 2);
+  assert.equal(mod.messages.value[1].thinking, 'Inspecting repo...');
+  assert.equal(mod.messages.value[1].text, '');
+
+  // Text delta appends to text.
+  mod.heard(JSON.stringify({
+    kind:  'adapter_event',
+    event: { type: 'turn_delta', turnId: 't1', channel: 'text', text: 'Found 3 files.' },
+  }));
+  assert.equal(mod.messages.value[1].text, 'Found 3 files.');
+
+  // tool_call & tool_result with adapter's toolCall:{toolCallId,title,rawInput,rawOutput} shape.
+  mod.heard(JSON.stringify({
+    kind:  'adapter_event',
+    event: {
+      type:     'tool_call',
+      turnId:   't1',
+      toolCall: { toolCallId: 'call-1', title: 'Read', status: 'in_progress', rawInput: { path: 'README.md' } },
+    },
+  }));
+  mod.heard(JSON.stringify({
+    kind:  'adapter_event',
+    event: {
+      type:     'tool_result',
+      turnId:   't1',
+      toolCall: { toolCallId: 'call-1', title: 'Read', status: 'completed', rawOutput: 'ok' },
+    },
+  }));
+  assert.equal(mod.messages.value[1].tools.length, 1);
+  assert.equal(mod.messages.value[1].tools[0].id, 'call-1');
+  assert.equal(mod.messages.value[1].tools[0].name, 'Read');
+  assert.deepEqual(mod.messages.value[1].tools[0].input, { path: 'README.md' });
+  assert.equal(mod.messages.value[1].tools[0].result, 'ok');
+
+  // request_open opens live dialog immediately.
+  mod.heard(JSON.stringify({
+    kind:  'adapter_event',
+    event: {
+      type:    'request_open',
+      request: { requestId: 'req-42', kind: 'permission', prompt: 'Allow Bash?' },
+    },
+  }));
+  assert.equal(mod.pane.value.dialog?.requestId, 'req-42');
+  assert.equal(mod.pane.value.dialog?.type, 'permission');
+});

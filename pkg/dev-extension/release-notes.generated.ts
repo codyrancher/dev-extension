@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.999",
+    "date": "2026-12-16",
+    "summary": "Improved realtime structured chat streaming (thought deltas, tool calls, live prompts, instant turn acks, no blank placeholders) and hid the Terminal toggle on structured chats."
+  },
+  {
     "version": "0.3.998",
     "date": "2026-12-16",
     "summary": "Acknowledged structured chat turns immediately so pending messages clear right away, hid the Terminal toggle on structured chats, and fixed stale CLI records on reused conversation IDs."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.970",
     "date": "2026-12-15",
     "summary": "Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks."
-  },
-  {
-    "version": "0.3.969",
-    "date": "2026-12-15",
-    "summary": "Fixed personal user tool namespace creation by qualifying bare Rancher project IDs with the local cluster prefix."
   }
 ];
 

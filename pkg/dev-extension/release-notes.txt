@@ -1,3 +1,4 @@
+0.3.999 2026-12-16 Improved realtime structured chat streaming (thought deltas, tool calls, live prompts, instant turn acks, no blank placeholders) and hid the Terminal toggle on structured chats.
 0.3.998 2026-12-16 Acknowledged structured chat turns immediately so pending messages clear right away, hid the Terminal toggle on structured chats, and fixed stale CLI records on reused conversation IDs.
 0.3.997 2026-12-16 Marked idle structured conversations as started instead of unopened and treated running conversations as live in workspace rails so workspace chats open immediately.
 0.3.996 2026-12-16 Bumped conversation revision when running or resting state changes and refreshed the listing on start so newly started structured chats open immediately.

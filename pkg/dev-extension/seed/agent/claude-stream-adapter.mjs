@@ -360,16 +360,31 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       return;
     }
 
+    if (ev.type === 'message_start') {
+      const turn = this._ensureAssistantTurn();
+
+      turn._streamedText = false;
+      turn._streamedThought = false;
+      turn._needsSeparator = Boolean(turn.text);
+
+      return;
+    }
+
     if (ev.type === 'content_block_delta' && ev.delta) {
       const turn = this._ensureAssistantTurn();
 
       if (ev.delta.type === 'text_delta' && typeof ev.delta.text === 'string' && ev.delta.text.length > 0) {
-        turn.text += ev.delta.text;
+        const prefix = turn._needsSeparator && !turn.text.endsWith('\n') ? '\n\n' : '';
+
+        turn._needsSeparator = false;
+        const chunk = prefix + ev.delta.text;
+
+        turn.text += chunk;
         turn._streamedText = true;
         this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
           turnId:  turn.id,
           channel: 'text',
-          text:    ev.delta.text,
+          text:    chunk,
         });
       } else if (ev.delta.type === 'thinking_delta' && typeof ev.delta.thinking === 'string' && ev.delta.thinking.length > 0) {
         turn.thought = (turn.thought || '') + ev.delta.thinking;

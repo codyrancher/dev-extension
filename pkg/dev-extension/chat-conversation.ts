@@ -314,22 +314,28 @@ export function normalizeAdapterTurn(raw: any, index = 0): ChatMessage {
       ? raw.content.filter((b: any) => b?.type === 'text' && typeof b?.text === 'string').map((b: any) => b.text).join('')
       : String(raw?.content || ''));
   const rawTools = Array.isArray(raw?.tools) ? raw.tools : (Array.isArray(raw?.toolCalls) ? raw.toolCalls : []);
-  const tools: ChatToolCall[] = rawTools.map((t: any, ti: number) => ({
-    id:      String(t?.id || `tool-${ index }-${ ti }`),
-    name:    String(t?.name || 'tool'),
-    input:   t?.input && typeof t.input === 'object' ? t.input : (t?.args && typeof t.args === 'object' ? t.args : {}),
-    result:  t?.result !== undefined ? String(t.result) : undefined,
-    isError: Boolean(t?.isError || t?.error),
-  }));
+  const tools: ChatToolCall[] = rawTools.map((t: any, ti: number) => {
+    const rawOut = t?.result !== undefined ? t.result : (t?.rawOutput !== undefined && t?.rawOutput !== null ? t.rawOutput : undefined);
+
+    return {
+      id:      String(t?.id || t?.toolCallId || t?.callId || `tool-${ index }-${ ti }`),
+      name:    String(t?.name || t?.title || 'tool'),
+      input:   t?.input && typeof t.input === 'object' ? t.input : (t?.rawInput && typeof t.rawInput === 'object' ? t.rawInput : (t?.args && typeof t.args === 'object' ? t.args : {})),
+      result:  rawOut !== undefined ? (typeof rawOut === 'string' ? rawOut : JSON.stringify(rawOut)) : undefined,
+      isError: Boolean(t?.isError || t?.error || t?.status === 'failed'),
+    };
+  });
+  const rawAt = raw?.at ?? raw?.timestamp ?? raw?.createdAt ?? '';
+  const at = typeof rawAt === 'number' && Number.isFinite(rawAt) ? new Date(rawAt).toISOString() : String(rawAt || '');
 
   return {
     key:      String(raw?.key || raw?.id || `adapter-turn-${ index }`),
     role,
     text,
     tools,
-    thinking: typeof raw?.thinking === 'string' ? raw.thinking : '',
+    thinking: typeof raw?.thinking === 'string' ? raw.thinking : (typeof raw?.thought === 'string' ? raw.thought : ''),
     images:   Array.isArray(raw?.images) ? raw.images : [],
-    at:       String(raw?.at || raw?.timestamp || raw?.createdAt || ''),
+    at,
     ...(raw?.parts ? { parts: raw.parts } : {}),
     ...(raw?.tone ? { tone: raw.tone } : {}),
     ...(raw?.detail !== undefined ? { detail: raw.detail } : {}),
@@ -435,7 +441,9 @@ export function projectAdapterState(
     status,
   };
   const turns = Array.isArray(src.turns)
-    ? src.turns.map((t: any, i: number) => normalizeAdapterTurn(t, i))
+    ? src.turns
+      .map((t: any, i: number) => normalizeAdapterTurn(t, i))
+      .filter((m: ChatMessage) => m.role !== 'assistant' || Boolean(m.text || m.thinking || (m.tools && m.tools.length)))
     : null;
 
   return { state, pane, turns };
@@ -4491,7 +4499,7 @@ export function useConversation(source: () => ConversationSource) {
       if (ev.error !== undefined) {
         snap.error = ev.error;
       }
-    } else if (type === 'request_opened' || type === 'request' || type === 'permission_request' || type === 'user_input_request' || type === 'question') {
+    } else if (type === 'request_open' || type === 'request_opened' || type === 'request' || type === 'permission_request' || type === 'user_input_request' || type === 'question') {
       const req = ev.request && typeof ev.request === 'object' ? ev.request : ev;
       const reqId = String(req.requestId || req.id || '');
       const idx = reqId ? requests.findIndex((r: any) => String(r?.requestId || r?.id || '') === reqId) : -1;
@@ -4564,6 +4572,7 @@ export function useConversation(source: () => ConversationSource) {
       }
     } else if (type === 'turn_delta' || type === 'text_delta' || type === 'content_delta' || type === 'assistant_delta' || type === 'message_delta' || type === 'assistant_partial' || type === 'partial' || type === 'thinking_delta') {
       const delta = String(ev.delta ?? ev.text ?? '');
+      const isThought = type === 'thinking_delta' || ev.channel === 'thought' || ev.kind === 'thought';
       const turnKey = String(ev.turnId || ev.key || '');
       const list = messages.value.slice();
       let idx = turnKey ? list.findIndex((m) => m.key === turnKey) : -1;
@@ -4574,15 +4583,15 @@ export function useConversation(source: () => ConversationSource) {
       if (idx >= 0) {
         const cur = list[idx];
 
-        list[idx] = type === 'thinking_delta'
+        list[idx] = isThought
           ? { ...cur, thinking: `${ cur.thinking || '' }${ delta }` }
           : { ...cur, text: `${ cur.text || '' }${ delta }` };
       } else if (typeof normalizeAdapterTurn === 'function') {
         list.push(normalizeAdapterTurn({
           key:      turnKey || `adapter-turn-${ list.length }`,
           role:     'assistant',
-          text:     type === 'thinking_delta' ? '' : delta,
-          thinking: type === 'thinking_delta' ? delta : '',
+          text:     isThought ? '' : delta,
+          thinking: isThought ? delta : '',
           at:       new Date().toISOString(),
         }, list.length));
       }
@@ -4590,27 +4599,33 @@ export function useConversation(source: () => ConversationSource) {
       grew.value++;
       snap.phase = ev.phase || 'working';
     } else if (type === 'tool_call' || type === 'tool_use' || type === 'tool_start' || type === 'tool_update' || type === 'tool_result') {
-      const tool = ev.tool && typeof ev.tool === 'object' ? ev.tool : ev;
+      const tool = ev.toolCall && typeof ev.toolCall === 'object' ? ev.toolCall : (ev.tool && typeof ev.tool === 'object' ? ev.tool : ev);
       const list = messages.value.slice();
-      let idx = list.length - 1;
+      const turnKey = String(ev.turnId || '');
+      let idx = turnKey ? list.findIndex((m) => m.key === turnKey) : list.length - 1;
 
+      if (idx < 0 && list.length && list[list.length - 1].role === 'assistant') {
+        idx = list.length - 1;
+      }
       if (idx < 0 || list[idx].role !== 'assistant') {
         if (typeof normalizeAdapterTurn === 'function') {
-          list.push(normalizeAdapterTurn({ role: 'assistant', text: '', tools: [], at: new Date().toISOString() }, list.length));
+          list.push(normalizeAdapterTurn({ key: turnKey || `adapter-turn-${ list.length }`, role: 'assistant', text: '', tools: [], at: new Date().toISOString() }, list.length));
           idx = list.length - 1;
         }
       }
       if (idx >= 0) {
         const cur = list[idx];
         const tools = Array.isArray(cur.tools) ? cur.tools.slice() : [];
-        const callId = String(tool.id || tool.callId || `tool-${ tools.length }`);
+        const callId = String(tool.id || tool.toolCallId || tool.callId || `tool-${ tools.length }`);
         const tIdx = tools.findIndex((t: any) => t.id === callId);
+        const rawOut = tool.result !== undefined ? tool.result : (tool.rawOutput !== undefined && tool.rawOutput !== null ? tool.rawOutput : undefined);
+        const rawIn = tool.input && typeof tool.input === 'object' ? tool.input : (tool.rawInput && typeof tool.rawInput === 'object' ? tool.rawInput : null);
         const nextTool = {
           id:      callId,
-          name:    String(tool.name || tools[tIdx]?.name || 'tool'),
-          input:   tool.input && typeof tool.input === 'object' ? tool.input : (tools[tIdx]?.input || {}),
-          result:  tool.result !== undefined ? String(tool.result) : tools[tIdx]?.result,
-          isError: Boolean(tool.isError || tool.error || tools[tIdx]?.isError),
+          name:    String(tool.name || tool.title || tools[tIdx]?.name || 'tool'),
+          input:   rawIn || tools[tIdx]?.input || {},
+          result:  rawOut !== undefined ? (typeof rawOut === 'string' ? rawOut : JSON.stringify(rawOut)) : tools[tIdx]?.result,
+          isError: Boolean(tool.isError || tool.error || tool.status === 'failed' || tools[tIdx]?.isError),
         };
 
         if (tIdx >= 0) {
