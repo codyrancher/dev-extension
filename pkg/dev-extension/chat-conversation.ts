@@ -912,7 +912,13 @@ export function useConversation(source: () => ConversationSource) {
   const agyFamilies = ref<any[]>([]);
   const agyRead = ref<any>(null);
   const agyPicked = ref<Record<string, string>>({});
-  const agyNow = computed(() => agyRead.value || agyFooter(paneText.value));
+  const agyNow = computed(() => {
+    if (adapterMode.value !== 'tmux' && (state.value.model || state.value.effort || state.value.mode)) {
+      return { model: state.value.model || '', effort: state.value.effort || '', mode: state.value.mode || '' };
+    }
+
+    return agyRead.value || agyFooter(paneText.value);
+  });
   /*
    * What the pane was started with: dev-api's record of it, or what this tab was answered when it made it
    * (conversationLaunch). Only for the CLI the pane runs: a launch of the other one says nothing about it.
@@ -928,12 +934,7 @@ export function useConversation(source: () => ConversationSource) {
    */
   const modelInfo = computed<any>(() => (cli.value === 'agy'
     ? agyModelInfo({
-      footer:   adapterMode.value !== 'tmux' && (state.value.model || state.value.effort || state.value.mode)
-        ? { model: state.value.model || '', effort: state.value.effort || '', mode: state.value.mode || '' }
-        : agyNow.value,
-      picked:   agyPicked.value,
-      families: agyFamilies.value,
-      launch:   launch.value,
+      footer: agyNow.value, picked: agyPicked.value, families: agyFamilies.value, launch: launch.value,
     })
     : describeModel({
       state: state.value, options: options.value, picked: picked.value, launch: launch.value,
