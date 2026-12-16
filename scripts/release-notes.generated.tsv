@@ -1,1 +1,1 @@
-0.3.1007	19c4e946b44b0aed	Shrunk the agent seed bundle by stripping comments from its scripts so updates roll into the agent pod reliably under the 1 MB request limit.
+0.3.1008	19c4e946b44b0aed	Shrunk the agent seed bundle by stripping comments from the new adapter modules so updates roll into the agent pod reliably under the 1 MB request limit.

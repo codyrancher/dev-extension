@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1008",
+    "date": "2026-12-16",
+    "summary": "Shrunk the agent seed bundle by stripping comments from the new adapter modules so updates roll into the agent pod reliably under the 1 MB request limit."
+  },
+  {
     "version": "0.3.1007",
     "date": "2026-12-16",
     "summary": "Shrunk the agent seed bundle by stripping comments from its scripts so updates roll into the agent pod reliably under the 1 MB request limit."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.979",
     "date": "2026-12-15",
     "summary": "Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates."
-  },
-  {
-    "version": "0.3.978",
-    "date": "2026-12-15",
-    "summary": "Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs."
   }
 ];
 
