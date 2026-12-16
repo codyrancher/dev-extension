@@ -367,6 +367,8 @@ test('the composer is the row under a rule, never a dialog\'s numbered row under
   assert.ok(composerAt(screenLines(IDLE)) >= 0);
   assert.equal(composerAt(screenLines(screen('ask-multi-tab2-fullscreen.txt'))), -1);
   assert.equal(composerAt(screenLines('────────\n❯ 4. Chat about this')), -1);
+  assert.ok(composerAt(screenLines('════════════\n> \n════════════')) >= 0, 'double-line rule composer');
+  assert.ok(composerAt(screenLines('╭──────────╮\n│ > hello  │\n╰──────────╯')) >= 0, 'corner-bordered composer');
 });
 
 test('the fullscreen margin does not join a plan\'s own numbered list to its choices', () => {

@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.986",
+    "date": "2026-12-15",
+    "summary": "Hardened chat against false Antigravity dialog blocks with Send anyway recovery, fixed Antigravity Claude sign-in flashes, added My Work ask chips, and raised media viewer limit to 32MB."
+  },
+  {
     "version": "0.3.985",
     "date": "2026-12-15",
     "summary": "Fixed mobile chat scrolling the page behind the keyboard by locking AppShell scroll and overscroll chaining, and ensured mobile nav clicks always close the drawer."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.955",
     "date": "2026-12-14",
     "summary": "Moved personal Hooks into Tools as Workspace tools and Hooks tabs, removing the duplicate Hooks card from Settings."
-  },
-  {
-    "version": "0.3.954",
-    "date": "2026-12-14",
-    "summary": "Anchored mobile nav mode options at the bottom of the navigation drawer right above the usage meters."
   }
 ];
 

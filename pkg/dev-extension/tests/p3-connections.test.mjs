@@ -610,7 +610,8 @@ test('the first fix is confirmed on every way a fix starts (#7), and an agent\'s
 test('the agent\'s sign-in opens by itself at its first start, once per prompt, for whoever is looking (#6)', () => {
   const q = read('components/chat/ChatQuestion.vue');
 
-  assert.match(q, /if \(\(props\.dialog\.kind === 'login' \|\| props\.dialog\.kind === 'code'\) && !askedByItself\.has\(key\) && !askState\.open && !signinAsk\.open\) \{\n\s+askedByItself\.add\(key\);\n\s+signIn\(\);/);
+  assert.match(q, /const isClaudeLogin = computed\(\(\) => \(props\.dialog\.kind === 'login' \|\| props\.dialog\.kind === 'code'\) && \(props\.dialog\.cli \|\| 'claude'\) === 'claude'\);/);
+  assert.match(q, /if \(isClaudeLogin\.value && !askedByItself\.has\(key\) && !askState\.open && !signinAsk\.open\) \{\n\s+askedByItself\.add\(key\);\n\s+signIn\(\);/);
   assert.match(q, /await askAgentSignin\(\{\n\s+url: +props\.dialog\.url \|\| '',/, 'in the one sign-in sheet, with this pane\'s page');
   assert.doesNotMatch(q, /isAdmin|installState|\.admin\b/, 'nothing here asks whether the person is an administrator');
   // Since multi-user R1 only the agent's own person sees the row, and only their work runs on it (multiuser-p2-agent-own).

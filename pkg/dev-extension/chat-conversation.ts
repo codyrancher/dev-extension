@@ -269,8 +269,33 @@ const SAY_FAILURE: Record<string, string> = {
   NOPANE:   'This conversation isn\'t running. Open it again and it starts where it left off.',
   STUCK:    'Your message reached the agent but wasn\'t sent: it is still in the agent\'s message box. Send it again.',
   NOTTYPED: 'The agent didn\'t take your message. It may have been tidying up the conversation; send it again.',
-  DIALOG:   'The agent is asking you something first, so your message wasn\'t sent. Answer it above, then send again.',
+  DIALOG:   'The agent looks like it\'s waiting on an answer, so your message wasn\'t sent.',
 };
+
+export const DIALOG_REFUSAL_COPY = {
+  noCard:  'The agent looks like it\'s waiting on an answer, so your message wasn\'t sent.',
+  card:    'The agent is waiting on an answer above, so your message wasn\'t sent.',
+  command: 'The agent looks like it\'s waiting on an answer, so the command wasn\'t sent.',
+} as const;
+
+/** Plain-English refusal copy, matching whether a question card is visible above the composer. */
+export function dialogRefusalMessage(opts: { hasDialog?: boolean; isCommand?: boolean } = {}): string {
+  if (opts.isCommand) {
+    return DIALOG_REFUSAL_COPY.command;
+  }
+
+  return opts.hasDialog ? DIALOG_REFUSAL_COPY.card : DIALOG_REFUSAL_COPY.noCard;
+}
+
+/** Tag an Error as a dialog refusal so send() offers the "Send anyway" recovery action. */
+export function dialogRefusalError(message: string): Error & { dialogRefusal: true } {
+  return Object.assign(new Error(message), { dialogRefusal: true as const });
+}
+
+/** Whether an error came from a dialog/question guard rather than a transport or agent failure. */
+export function isDialogRefusalError(e: unknown): boolean {
+  return !!(e && typeof e === 'object' && (e as { dialogRefusal?: unknown }).dialogRefusal === true);
+}
 
 export function escapeText(text: unknown): string {
   return String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -1098,6 +1123,10 @@ export function useConversation(source: () => ConversationSource) {
   });
 
   const canSend = computed(() => !!draft.value.trim() && !sending.value);
+  /** True only when the last send was refused by a dialog/question guard, enabling "Send anyway". */
+  const canForceSend = ref(false);
+  /** True while a forced send is in flight so the recovery button keeps its busy state. */
+  const forcing = ref(false);
   /** The draft looks like a token and was held (S-8); `secretAllowed` is Send anyway's one pass. */
   const secretWarning = ref(false);
   let secretAllowed = false;
@@ -1105,6 +1134,15 @@ export function useConversation(source: () => ConversationSource) {
   /** Send anyway: the one message the warning held goes as it is. */
   function sendAnyway(): Promise<void> {
     secretAllowed = true;
+
+    return send();
+  }
+
+  /** Bypass dialog-refusal guards and deliver the current draft directly to the agent. */
+  let forceNextSend = false;
+
+  function forceSend(): Promise<void> {
+    forceNextSend = true;
 
     return send();
   }
@@ -1276,9 +1314,41 @@ export function useConversation(source: () => ConversationSource) {
     if (!text.trim()) {
       return;
     }
+    if (forcing.value) {
+      const flat = String(text || '').replace(/[\r\n]+/g, ' ').trim();
+
+      if (!flat) {
+        return;
+      }
+      if (inAgentPod.value) {
+        const pieces: string[] = [];
+
+        for (let i = 0; i < flat.length; i += 200) {
+          const chunk = flat.slice(i, i + 200);
+
+          if (/^[A-Za-z0-9^_-]+$/.test(chunk)) {
+            pieces.push(...chunk);
+          } else {
+            pieces.push(chunk);
+          }
+        }
+        for (let i = 0; i < pieces.length; i += 16) {
+          await pressConversationKeys(paneId.value, pieces.slice(i, i + 16), { literal: true });
+        }
+      } else {
+        await run(`tmux send-keys -l -t "mc-${ paneId.value }" -- '${ flat.replace(/'/g, `'\\''`) }'`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      await keys('Enter');
+
+      return;
+    }
     if (inAgentPod.value) {
       const said = await typeIntoConversation(paneId.value, text);
 
+      if (said === 'DIALOG') {
+        throw Object.assign(new Error(SAY_FAILURE.DIALOG), { dialogRefusal: true });
+      }
       if (said !== 'SENT') {
         throw new Error(SAY_FAILURE[said] || `The agent didn't take your message${ said ? ` (${ said })` : '' }. Send it again.`);
       }
@@ -1307,6 +1377,9 @@ export function useConversation(source: () => ConversationSource) {
     ].join('\n'), 30000);
     const said = out.trim().split('\n').pop() || '';
 
+    if (said === 'DIALOG') {
+      throw Object.assign(new Error(SAY_FAILURE.DIALOG), { dialogRefusal: true });
+    }
     if (said !== 'SENT') {
       throw new Error(SAY_FAILURE[said] || `The agent didn't take your message${ out.trim() ? `: ${ out.trim().slice(-160) }` : '' }`);
     }
@@ -1464,7 +1537,9 @@ export function useConversation(source: () => ConversationSource) {
       // conversation again.
       prunePending();
       clearManager(messages.value.length > before);
-      error.value = '';
+      if (!canForceSend.value && !forcing.value) {
+        error.value = '';
+      }
       readOk();
       polledAt.value = new Date().toISOString();
     } catch (e: any) {
@@ -2026,8 +2101,14 @@ export function useConversation(source: () => ConversationSource) {
    */
   async function send(): Promise<void> {
     if (!canSend.value) {
+      forceNextSend = false;
+
       return;
     }
+    const force = forceNextSend;
+
+    forceNextSend = false;
+
     sayNotice('');
     // A message that looks like a credential is held, with the warning above the box (onboarding P3, S-8): a
     // token goes where Dev asks for it, masked, never into a transcript. Send anyway lets one that only looks
@@ -2041,8 +2122,12 @@ export function useConversation(source: () => ConversationSource) {
     secretWarning.value = false;
 
     sending.value = true;
+    if (force) {
+      forcing.value = true;
+    }
     // What puts the message back if it does not go: set once it has left the box.
     let unsent = () => {};
+    let failed = false;
 
     try {
       // The pictures are in the message; the bytes may still be going. Waited for here rather than
@@ -2125,54 +2210,69 @@ export function useConversation(source: () => ConversationSource) {
        * what to change, a survey is dismissed first; anything else refuses, and the draft stays.
        * The send script in the pod refuses the same way (DIALOG) for a dialog this read missed.
        */
-      const route = sendRoute(pane.value.dialog || pane.value.picker);
+      let replied = '';
 
-      if (route.route === 'refuse' || (isCommand && route.route !== 'send' && route.route !== 'dismiss')) {
-        throw new Error(route.message || 'The terminal is asking something, so the command was not typed. Answer it above, or in the terminal.');
-      }
-      if (route.route === 'other') {
-        await answerOther(text);
-        pending.value = pending.value.filter((x) => x.key !== entry?.key);
-        releaseImages(held.images);
-        error.value = '';
-        taskDone({ conversation: paneId.value, task: 'answered' });
+      if (!force) {
+        let route = sendRoute(pane.value.dialog || pane.value.picker);
 
-        return;
-      }
-      if (route.route === 'dismiss' && route.key) {
-        const was = pane.value.dialog;
+        if (route.route === 'refuse' || route.route === 'other' || (isCommand && route.route !== 'send' && route.route !== 'dismiss')) {
+          const fresh = await screenNow();
 
-        await keys(route.key);
-        await waitUntil(() => pane.value.dialog !== was && pane.value.dialog?.type !== was?.type, 8);
-      }
-      // A question or a plan on screen takes this message as its answer instead: see replyToDialog.
-      const replied = !isCommand && (route.route === 'clarify' || route.route === 'feedback') ? await replyToDialog(text) : '';
+          if (fresh) {
+            paneText.value = fresh;
+            derive();
+            route = sendRoute(pane.value.dialog || pane.value.picker);
+          }
+        }
+        if (route.route === 'refuse' || (isCommand && route.route !== 'send' && route.route !== 'dismiss')) {
+          throw dialogRefusalError(dialogRefusalMessage({ hasDialog: !!pane.value.dialog, isCommand }));
+        }
+        if (route.route === 'other') {
+          await answerOther(text);
+          pending.value = pending.value.filter((x) => x.key !== entry?.key);
+          releaseImages(held.images);
+          canForceSend.value = false;
+          error.value = '';
+          taskDone({ conversation: paneId.value, task: 'answered' });
 
-      if (replied === 'feedback') {
-        // It is the plan's answer, written into the transcript as that: there is no prompt for a
-        // held copy to wait on, and one would only turn into "not recorded".
-        pending.value = pending.value.filter((x) => x.key !== entry?.key);
-        releaseImages(held.images);
-        error.value = '';
-        taskDone({ conversation: paneId.value, task: 'answered' });
+          return;
+        }
+        if (route.route === 'dismiss' && route.key) {
+          const was = pane.value.dialog;
 
-        return;
-      }
-      if (replied === 'clarify') {
-        /*
-         * "Chat about this" ends the question and claude answers it at once ("What would you like
-         * to clarify?"). The message went in the moment the dialog closed, while that reply was
-         * still being written, and the box did not take its Enter: the words sat in it unsent and
-         * the log said "not recorded" (live, 2026-11-26). So it waits for that turn to end, and
-         * goes through the same routing again if the reply ended on another dialog.
-         */
-        pasting.value = 'Waiting for the question to close before sending…';
-        await waitUntil(() => state.value.phase === 'idle' || state.value.phase === 'waiting' || state.value.phase === 'gone', 90);
-        pasting.value = '';
-        const after = sendRoute(pane.value.dialog || pane.value.picker);
+          await keys(route.key);
+          await waitUntil(() => pane.value.dialog !== was && pane.value.dialog?.type !== was?.type, 8);
+        }
+        // A question or a plan on screen takes this message as its answer instead: see replyToDialog.
+        replied = !isCommand && (route.route === 'clarify' || route.route === 'feedback') ? await replyToDialog(text) : '';
 
-        if (after.route !== 'send') {
-          throw new Error(after.message || 'Something else came up in the terminal before the message could be sent. Answer it above, then send again.');
+        if (replied === 'feedback') {
+          // It is the plan's answer, written into the transcript as that: there is no prompt for a
+          // held copy to wait on, and one would only turn into "not recorded".
+          pending.value = pending.value.filter((x) => x.key !== entry?.key);
+          releaseImages(held.images);
+          canForceSend.value = false;
+          error.value = '';
+          taskDone({ conversation: paneId.value, task: 'answered' });
+
+          return;
+        }
+        if (replied === 'clarify') {
+          /*
+           * "Chat about this" ends the question and claude answers it at once ("What would you like
+           * to clarify?"). The message went in the moment the dialog closed, while that reply was
+           * still being written, and the box did not take its Enter: the words sat in it unsent and
+           * the log said "not recorded" (live, 2026-11-26). So it waits for that turn to end, and
+           * goes through the same routing again if the reply ended on another dialog.
+           */
+          pasting.value = 'Waiting for the question to close before sending…';
+          await waitUntil(() => state.value.phase === 'idle' || state.value.phase === 'waiting' || state.value.phase === 'gone', 90);
+          pasting.value = '';
+          const after = sendRoute(pane.value.dialog || pane.value.picker);
+
+          if (after.route !== 'send') {
+            throw dialogRefusalError(dialogRefusalMessage({ hasDialog: !!pane.value.dialog, isCommand }));
+          }
         }
       }
       const before = paneText.value;
@@ -2192,10 +2292,18 @@ export function useConversation(source: () => ConversationSource) {
       }
     } catch (e: any) {
       unsent();
+      failed = true;
       error.value = e.message || String(e);
+      canForceSend.value = !force && isDialogRefusalError(e);
     } finally {
+      if (!failed) {
+        canForceSend.value = false;
+      }
       sending.value = false;
-      poll();
+      forcing.value = false;
+      if (!failed || canForceSend.value) {
+        poll();
+      }
     }
   }
 
@@ -2333,7 +2441,17 @@ export function useConversation(source: () => ConversationSource) {
       return;
     }
     if (inAgentPod.value) {
-      const pieces = /^[A-Za-z0-9^_-]+$/.test(flat) ? [...flat] : [flat];
+      const pieces: string[] = [];
+
+      for (let i = 0; i < flat.length; i += 200) {
+        const chunk = flat.slice(i, i + 200);
+
+        if (/^[A-Za-z0-9^_-]+$/.test(chunk)) {
+          pieces.push(...chunk);
+        } else {
+          pieces.push(chunk);
+        }
+      }
 
       for (let i = 0; i < pieces.length; i += 16) {
         await pressConversationKeys(paneId.value, pieces.slice(i, i + 16), { literal: true });
@@ -2449,6 +2567,8 @@ export function useConversation(source: () => ConversationSource) {
     } finally {
       if (pressed) {
         taskDone({ conversation: paneId.value, task: 'answered' });
+        canForceSend.value = false;
+        error.value = '';
       }
       setTimeout(() => poll(), 400);
     }
@@ -2532,15 +2652,13 @@ export function useConversation(source: () => ConversationSource) {
     }
     if (dialog.press === 'agy') {
       if (!await agyKeys(dialog, { writeIn: true })) {
-        return;
+        throw dialogRefusalError('The question is not on the terminal\'s screen right now, so nothing was pressed.');
       }
     } else {
       const key = dialog.otherKey || dialog.options.find((o) => o.action === 'other')?.key || '';
 
       if (!key || !await questionOnScreen()) {
-        error.value = 'The question is not on the terminal\'s screen yet. Give it a moment and answer again.';
-
-        return;
+        throw dialogRefusalError('The question is not on the terminal\'s screen yet. Give it a moment and answer again.');
       }
       await keys(key);
     }
@@ -3911,7 +4029,9 @@ export function useConversation(source: () => ConversationSource) {
 
     prunePending();
     clearManager(messages.value.length > before);
-    error.value = '';
+    if (typeof canForceSend === 'undefined' || (!canForceSend.value && !forcing.value)) {
+      error.value = '';
+    }
     readOk();
     polledAt.value = new Date().toISOString();
     if (!joins) {
@@ -4259,6 +4379,8 @@ export function useConversation(source: () => ConversationSource) {
     agyRead.value = null;
     agyPicked.value = {};
     media.value = null;
+    canForceSend.value = false;
+    forcing.value = false;
     error.value = '';
     restarted.value++;
     // The push was this conversation's: closed, and the next one opened from nothing.
@@ -4386,6 +4508,8 @@ export function useConversation(source: () => ConversationSource) {
     caret,
     sending,
     canSend,
+    canForceSend,
+    forcing,
     working,
     pasting,
     pending,
@@ -4417,6 +4541,7 @@ export function useConversation(source: () => ConversationSource) {
     start,
     show,
     send,
+    forceSend,
     sendAnyway,
     clearSecretDraft,
     secretWarning,

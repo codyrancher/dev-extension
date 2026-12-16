@@ -70,7 +70,7 @@ const chat = useConversation(() => ({
 // Destructured so the template reads them as plain names: a ref inside an object is not
 // unwrapped in a template, only a top-level one is.
 const {
-  turns, working, pane, draft, draftImages, canSend, sending, slashMatches, slashSpot, caret,
+  turns, working, pane, draft, draftImages, canSend, sending, canForceSend, forcing, slashMatches, slashSpot, caret,
   grew, restarted, attached, error, pending, paneTail, modelInfo,
 } = chat;
 
@@ -232,7 +232,41 @@ function onCode(text: string): void {
         @code="onCode"
       />
 
-      <UiText v-if="error" as="p" size="xs" tone="error">{{ error }}</UiText>
+      <Row
+        v-if="error && (canForceSend || forcing)"
+        gap="2"
+        align="center"
+        justify="between"
+        wrap
+        data-testid="chat-dialog-refusal"
+      >
+        <UiText
+          as="p"
+          size="xs"
+          tone="error"
+          data-testid="chat-error"
+        >
+          {{ error }}
+        </UiText>
+        <Row
+          fill
+          justify="end"
+        >
+          <UiButton
+            variant="secondary"
+            size="small"
+            reach
+            :busy="sending"
+            :disabled="sending || !canSend"
+            title="Send your message directly to the agent, even if it looks like a prompt is open"
+            data-testid="chat-send-anyway"
+            @click="chat.forceSend()"
+          >
+            Send anyway
+          </UiButton>
+        </Row>
+      </Row>
+      <UiText v-else-if="error" as="p" size="xs" tone="error" data-testid="chat-error">{{ error }}</UiText>
       <UiText v-else-if="pending.length" as="p" size="xs" tone="muted">{{ pending.length }} waiting to go in.</UiText>
 
       <!--

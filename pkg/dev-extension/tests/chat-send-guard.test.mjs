@@ -42,7 +42,7 @@ const AGY_IDLE = [
  * paste has happened, when given), every other call is logged. Answers the script's last word and
  * the tmux calls it made.
  */
-function send(screenText, { after = null } = {}) {
+function send(screenText, { after = null, force = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-send-guard-'));
 
   try {
@@ -63,7 +63,7 @@ function send(screenText, { after = null } = {}) {
       'exit 0',
     ].join('\n'), { mode: 0o755 });
     const script = paneSendScript({
-      pane: 'P', file: path.join(dir, 'text'), frag: path.join(dir, 'frag'), events: '', as: `${ dir }/`,
+      pane: 'P', file: path.join(dir, 'text'), frag: path.join(dir, 'frag'), events: '', as: `${ dir }/`, force,
     }).join('\n');
     const run = spawnSync('/bin/sh', ['-c', script], { encoding: 'utf8' });
     const log = fs.existsSync(path.join(dir, 'log')) ? fs.readFileSync(path.join(dir, 'log'), 'utf8').trim().split('\n') : [];
@@ -150,6 +150,56 @@ test('a dialog that comes up after the paste is not pressed on', () => {
   assert.equal(said, 'DIALOG');
   assert.ok(log.some((l) => l.startsWith('paste-buffer')));
   assert.ok(!log.some((l) => /^send-keys .*Enter/.test(l)), log.join(' | '));
+});
+
+test('box-bordered and ━/═-ruled composers with blockquote `> 1.` and indented `›` prose are typed into, not DIALOG', () => {
+  const prose = ['Here is a quoted list:', '> 1. First quoted step', '  › indented breadcrumb', ''];
+  const boxed = [...prose, '╭──────────────────────────────╮', '│ >                            │', '╰──────────────────────────────╯'].join('\n');
+  const heavy = [...prose, '━'.repeat(40), '> ', '━'.repeat(40)].join('\n');
+  const dbl = [...prose, '═'.repeat(40), '❯ ', '═'.repeat(40)].join('\n');
+
+  for (const [label, screen] of [['boxed', boxed], ['heavy', heavy], ['double', dbl]]) {
+    const { said, log } = send(screen, { after: `${ screen }\nHello there` });
+
+    assert.notEqual(said, 'DIALOG', label);
+    assert.ok(log.some((l) => l.startsWith('paste-buffer')), label);
+  }
+});
+
+test('idle/busy composer footers prevent DIALOG false positives on `> 1.` prose, while real agy permission dialogs still block', () => {
+  const prose = ['Summary:', '> 1. Quoted markdown item', '  › indented detail'];
+
+  for (const footer of [
+    '? for shortcuts                                       auto · Gemini · medium',
+    '  ⏵⏵ auto mode on (shift+tab to cycle)',
+    '  esc to interrupt',
+    'esc to cancel                                         auto · Gemini · medium',
+  ]) {
+    const screen = [...prose, footer].join('\n');
+    const { said, log } = send(screen, { after: `${ screen }\nHello there` });
+
+    assert.notEqual(said, 'DIALOG', footer);
+    assert.ok(log.some((l) => l.startsWith('paste-buffer')), footer);
+  }
+
+  // Genuine agy permission dialog with `esc to cancel` footer still returns DIALOG and pastes nothing.
+  const agyPerm = [
+    'Run this command?',
+    'Reason: outside workspace',
+    '> 1. Yes',
+    '  2. No',
+    'esc to cancel                                         default · Gemini · medium',
+  ].join('\n');
+  const perm = send(agyPerm);
+
+  assert.equal(perm.said, 'DIALOG');
+  assert.ok(!perm.log.some((l) => /^(paste-buffer|send-keys)/.test(l)));
+
+  // Explicit force: true bypasses the dialog() guard (for "Send anyway" recovery).
+  const forced = send(AGY_QUESTION, { force: true, after: `${ AGY_IDLE }\nHello there` });
+
+  assert.notEqual(forced.said, 'DIALOG');
+  assert.ok(forced.log.some((l) => l.startsWith('paste-buffer')));
 });
 
 test('ready is the composer or any mode\'s footer, not bypass mode\'s words alone', () => {

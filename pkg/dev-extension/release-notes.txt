@@ -1,3 +1,4 @@
+0.3.986 2026-12-15 Hardened chat against false Antigravity dialog blocks with Send anyway recovery, fixed Antigravity Claude sign-in flashes, added My Work ask chips, and raised media viewer limit to 32MB.
 0.3.985 2026-12-15 Fixed mobile chat scrolling the page behind the keyboard by locking AppShell scroll and overscroll chaining, and ensured mobile nav clicks always close the drawer.
 0.3.984 2026-12-15 Unified mobile conversation modals so workspace and global conversations share the same below-header geometry and dismiss cleanly when opening the nav drawer.
 0.3.983 2026-12-15 Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs.

@@ -40,7 +40,7 @@ const FOOTER = /shift\+tab to cycle|\? for shortcuts|esc to interrupt|bypass per
  * @returns {string[]}
  */
 export function screenLines(paneText) {
-  const lines = String(paneText || '').replace(/\r/g, '').split('\n').map((l) => l.replace(/[│┃▎]/g, ' ').replace(/\s+$/, ''));
+  const lines = String(paneText || '').replace(/\r/g, '').split('\n').map((l) => l.replace(/[│┃▎╭╮╰╯]/g, ' ').replace(/\s+$/, ''));
 
   while (lines.length && !lines[lines.length - 1].trim()) {
     lines.pop();
@@ -65,7 +65,7 @@ export function screenLines(paneText) {
 export function composerAt(lines) {
   // The composer's rules are solid and may carry a title ("──── chat-ui-test-plan ─" once a plan
   // has named the session, 2.1.332): a rule here is a line that starts with one.
-  const rule = (l) => /^\s*[─━]{3,}/.test(l);
+  const rule = (l) => /^\s*[─━═]{3,}/.test(l);
 
   for (let c = lines.length - 1; c >= 1; c--) {
     if (/^\s*(?:❯|›|>)\s*\d{1,2}\.\s/.test(lines[c])) {
