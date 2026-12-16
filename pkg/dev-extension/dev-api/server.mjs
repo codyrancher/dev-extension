@@ -165,7 +165,7 @@ import {
   accessPeopleOwnerDisplayNames, accessPeopleResolveOwnerDisplayName,
   accessPeopleRestoreUser, accessPeopleFilterRegistrar,
 } from './access-people.mjs';
-import { treeVolumesEnsure, treeVolumesDelete, treeVolumesNamespacePatch } from './tree-volumes.mjs';
+import { treeVolumesBaselineFixes, treeVolumesEnsure, treeVolumesDelete, treeVolumesNamespacePatch } from './tree-volumes.mjs';
 import {
   personScopeFor, personScopeRecords, personScopeActive, personScopeAdopted, PERSON_SCOPE_AGENT_POD,
 } from './person-scope.mjs';
@@ -13783,6 +13783,7 @@ async function reconcileRegistrar(instances) {
   }
   // Not awaited: a namespace's objects written again must not hold the list back.
   repairTerminals(nss.items).catch((e) => console.error('[dev-api] repairing terminal scripts failed:', e.message || e));
+  fitPodSecurity(nss.items, deps.items).catch((e) => console.error('[dev-api] fitting Pod Security labels failed:', e.message || e));
   const depBy = byWorkspace(deps);
   const podBy = byWorkspace(pods);
   const nsBy = byWorkspace(nss);
@@ -13973,6 +13974,19 @@ const repairTerminals = singleFlight(async(namespaces) => {
         map: WS_TERMINAL_MAP, had: !!had, lacked, seedLacks,
       }).line }`))
       .catch((e) => console.error(`[dev-api] dev-${ name }: its terminal scripts could not be written again:`, e.message || e));
+  }
+});
+
+/**
+ * Each workspace namespace's Pod Security label, kept to what its Deployment's pod mounts (treeVolumesBaselineFixes).
+ * On the registrar's reconcile, which a change to either sets off, so a label is right again moments after a render
+ * moves a workspace on to claims or back to the node's disk. A write that fails is made again by the next one.
+ */
+const fitPodSecurity = singleFlight(async(namespaces, deployments) => {
+  for (const { namespace, hostPath, labels } of treeVolumesBaselineFixes(namespaces, deployments, { label: LABEL_WORKSPACE, removing: wsDeletingNames() })) {
+    await k8s(`/api/v1/namespaces/${ namespace }`, { method: 'PATCH', body: JSON.stringify({ metadata: { labels } }) })
+      .then(() => console.log(`[dev-api] ${ namespace }: Pod Security baseline ${ hostPath ? 'taken off, since its pod mounts a hostPath' : 'put on, since its pod mounts claims only' }`))
+      .catch((e) => console.error(`[dev-api] ${ namespace }: its Pod Security label could not be written:`, e.message || e));
   }
 });
 
@@ -19927,7 +19941,7 @@ async function wsFinishNamespace(name, title, say) {
   const trimmed = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
   const inst = await k8s(`${ INSTANCES }/${ name }`).catch(() => null);
   const projectId = String(inst?.spec?.values?.projectId || '');
-  const nsPatch = treeVolumesNamespacePatch({ workspace: name, namespace, projectId, baseline: true });
+  const nsPatch = treeVolumesNamespacePatch({ workspace: name, namespace, projectId });
 
   if (trimmed) {
     nsPatch.metadata.annotations = { ...(nsPatch.metadata.annotations || {}), [TITLE_ANNOTATION]: trimmed };

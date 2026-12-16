@@ -25,6 +25,7 @@ import {
 } from '../dev-api/informer.mjs';
 import { terminalsToRepair, terminalRepairOutcome } from '../dev-api/workspace-setup.mjs';
 import { singleFlight } from '../dev-api/housekeeping.mjs';
+import { treeVolumesBaselineFixes } from '../dev-api/tree-volumes.mjs';
 import { automationWriteNameOk } from '../dev-api/automation-writes.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
@@ -589,6 +590,7 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     singleFlight,
     terminalsToRepair,
     terminalRepairOutcome,
+    treeVolumesBaselineFixes,
     INSTANCES,
     APPS:               '/apis/appsplus.io/v1alpha1/apps',
     // Step 11's render check, which these events ask for; run for real in tests/refactor-step11.test.mjs.
@@ -664,6 +666,7 @@ async function rig({ local = ['a'], downstream = [], tools = [], defs = [] } = {
     lineOf(server, 'const TERMINAL_REPAIR_GAP_MS'),
     lineOf(server, 'const terminalRepairs = new Map();'),
     callOf(server, 'const repairTerminals = singleFlight('),
+    callOf(server, 'const fitPodSecurity = singleFlight('),
     fnOf(server, 'async function finishDeletes(instances, bundles) {'),
     fnOf(server, 'async function reconcileWorkspaces() {'),
     fnOf(server, 'async function reconcileTeardown() {'),
