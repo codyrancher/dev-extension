@@ -999,7 +999,7 @@ test('every install and reconciler site of step C4\'s table, and every entry poi
   assert.deepEqual(silent.sort(), [
     // Multi-user R2 (P2.15, pm B4): DEV_SECRET_OWNER taken off dev-api's Deployment.
     'api-bootstrap.ts:dropSecretOwnerEnv',
-    'api-bootstrap.ts:ensure', 'api-bootstrap.ts:ensureGithubBrowser', 'api-bootstrap.ts:ensureRules', 'api-bootstrap.ts:ensureSourceConfigMap',
+    'api-bootstrap.ts:ensure', 'api-bootstrap.ts:ensureGithubBrowser', 'api-bootstrap.ts:ensureGithubBrowserCurrent', 'api-bootstrap.ts:ensureRules', 'api-bootstrap.ts:ensureSourceConfigMap',
     // Multi-user P1's verification: external-services-api's pod template kept this release's.
     'api-bootstrap.ts:ensureTemplate', 'api-bootstrap.ts:ensureVersioned',
     'api-bootstrap.ts:reconcileApiMounts', 'api-bootstrap.ts:rollDeployment', 'apps-plus.ts:ensureAppsPlusCrds', 'apps.ts:ensureDefaultApp', 'apps.ts:stampRendered',

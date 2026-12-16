@@ -44,6 +44,14 @@ export default {
       type:    Array,
       default: () => [],
     },
+    /**
+     * The place's rows that come before the actions, in a group of their own (Next up's Open workspace, always in the
+     * same place): SMenu's rows, on the menu and on the phone's sheet alike. Picking one emits `extra`, as `extra`'s do.
+     */
+    lead: {
+      type:    Array,
+      default: () => [],
+    },
     /** The place's rows that are not actions, SMenu's `{ id, label, icon?, divider? }`: after the actions, before Edit actions…. */
     extra: {
       type:    Array,
@@ -150,13 +158,18 @@ export default {
       return this.face ? [{ id: `f:${ this.face.id }`, label: this.face.label }] : [{ id: EDIT_ACTIONS_ROW.id, label: EDIT_ACTIONS_ROW.label }];
     },
 
-    /** The caret: every action offered now (the face marked), the place's own rows, then Edit actions…. */
+    /** The place's leading rows, as the caret's: picked as its own rows are. */
+    leadRows() {
+      return (this.lead || []).map((row) => ({ ...row, id: `x:${ row.id }` }));
+    },
+
+    /** The caret: the place's leading rows, every action offered now (the face marked), the place's own rows, then Edit actions…. */
     menu() {
       const actions = (this.button?.items || []).map((item) => ({
         id: `a:${ item.id }`, label: item.label, note: item.isFace ? 'face' : '', testid: `action-${ item.id }`, ...(item.description ? { description: item.description } : {}), ...(item.disabled ? { disabled: true } : {}),
       }));
       const own = (this.extra || []).map((row) => ({ ...row, id: `x:${ row.id }` }));
-      const rows = [...actions];
+      const rows = [...this.leadRows, ...(this.leadRows.length && actions.length ? [{ id: '__lead', divider: true }] : []), ...actions];
 
       if (own.length) {
         rows.push({ id: '__own', divider: true }, ...own);
@@ -176,6 +189,8 @@ export default {
       }));
 
       return [
+        ...this.leadRows,
+        ...(this.leadRows.length && actions.length ? [{ id: '__lead', divider: true }] : []),
         ...actions,
         ...(own.length ? [{ id: '__own', divider: true }, ...own] : []),
         { id: '__last', divider: true },

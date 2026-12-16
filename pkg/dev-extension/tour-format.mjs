@@ -13,6 +13,11 @@
  * A tour's `end` (a `go` and a `do`, as a step's) puts the page back when it ends, by Finish, End tour or Escape: the
  * sheet it opened closed. Then the player takes the person back to the page they started the tour from.
  *
+ * A step that needs something the person's data may not have says so in words when it is not there (`missing`): a
+ * sentence for what it points at, or `{ target, <what an action needs>: ... }`, a sentence for each thing that can give
+ * up, keyed by the selector an action waits for, presses or types into, or by the words it presses. The player says the
+ * one for what gave up on the card instead of a selector (tour-step.mjs).
+ *
  * The card's words are a small Markdown: paragraphs, `- ` lists, **bold** and `code` (tourText). They are drawn by
  * components, never as HTML, so a tour cannot put markup on the page.
  *
@@ -32,6 +37,7 @@ export const TOUR_LIMITS = {
   summary:    300,
   stepTitle:  60,
   text:       1200,
+  missing:    200,
   actions:    12,
   spotlights: 6,
   selector:   300,
@@ -270,6 +276,60 @@ function moves(value, where, out, problems) {
   return out;
 }
 
+/** One line of the card's words for a thing that is not there, or '' after saying why it is not one. */
+function missingLine(value, where, problems) {
+  const line = str(value);
+
+  if (!line || line.length > TOUR_LIMITS.missing || /\n/.test(line)) {
+    problems.push(`${ where }: one line of 1 to ${ TOUR_LIMITS.missing } characters`);
+
+    return '';
+  }
+
+  return line;
+}
+
+/** What each of a step's actions needs on the page, as `missing` names it: its selector, or the words it presses. */
+function needsOf(actions) {
+  const needs = new Set();
+
+  for (const a of actions) {
+    for (const verb of ['wait', 'click', 'hover', 'scroll', 'into']) {
+      const need = a?.[verb];
+
+      if (typeof need === 'string') {
+        needs.add(need);
+      } else if (typeof need?.text === 'string') {
+        needs.add(need.text);
+      }
+    }
+  }
+
+  return needs;
+}
+
+/**
+ * A step's `missing`: one line for what it points at, or `{ target, <need>: line }` with a key for each thing one of its
+ * actions needs, so a word for a thing the step does not do is caught here rather than never said.
+ */
+function missingWords(value, actions, where, problems) {
+  if (!isObj(value)) {
+    return missingLine(value, `${ where } missing`, problems);
+  }
+  const needs = needsOf(actions);
+  const out = {};
+
+  for (const [key, line] of Object.entries(value)) {
+    if (key !== 'target' && !needs.has(key)) {
+      problems.push(`${ where } missing: "${ key.slice(0, 60) }" is not what the step points at ("target") or a selector or words one of its actions needs`);
+    } else if (missingLine(line, `${ where } missing "${ key.slice(0, 60) }"`, problems)) {
+      out[key] = str(line);
+    }
+  }
+
+  return Object.keys(out).length ? out : null;
+}
+
 function step(value, index, ids, problems) {
   const where = `step ${ index + 1 }`;
 
@@ -311,6 +371,16 @@ function step(value, index, ids, problems) {
     out.info = info;
   }
   moves(value, where, out, problems);
+  // What the card says when what the step needs is not on the page (tour-step.mjs): plain sentences, read as words. A
+  // player that does not know it (0.3.87614 and before) drops it, as any step key it does not know, so a tour carrying
+  // it plays there too.
+  if (value.missing !== undefined) {
+    const missing = missingWords(value.missing, out.do || [], where, problems);
+
+    if (missing) {
+      out.missing = missing;
+    }
+  }
   if (value.target !== undefined) {
     const list = Array.isArray(value.target) ? value.target : [value.target];
 

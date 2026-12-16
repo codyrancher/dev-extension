@@ -5,6 +5,7 @@
 
 import { MESSAGE_TEMPLATES } from './workspace-setup.mjs';
 import { AGENTS_API_PASS_READS, AGENTS_API_PASS_STREAMS } from './agents-api.mjs';
+import { CLAUDE_CONNECTION_SPEC } from './claude-connection.mjs';
 
 const OPENAPI_DEFAULT_REPO = process.env.DEV_REPO || 'rancher/dashboard';
 const OPENAPI_LTE_APP = 'lte-workspace';
@@ -1098,7 +1099,7 @@ export const OPENAPI = {
         description: [
           '`services`: dev-api, external-services-api and ui-aggregator-api by their Deployments and pods,',
           'the aggregator\'s APIService (from its discovery: while it is unavailable no namespace finishes',
-          'deleting) and the agent pod, each `{ id, label, state, reason }` with `state` ready, starting, down,',
+          'deleting), the agent pod and the shared browser, each `{ id, label, state, reason }` with `state` ready, starting, down,',
           'missing or unknown (could not be read). `github`: how many of the stores in dev-system have GH_TOKEN',
           '(`holding`), never a store\'s name. `cli`: whether the shared Claude login is',
           'signed in and Antigravity installed, from the last /system/usage read. `callers`: the route guard\'s',
@@ -1118,6 +1119,7 @@ export const OPENAPI = {
         responses: { 200: { description: '`{ at, release, services, github, cli, callers, proofs, storeMounts, network, images, rolls, update, people, env, drift, attention }`' } },
       },
     },
+    '/claude/connection': CLAUDE_CONNECTION_SPEC,
     '/system/agent-tools': {
       get: {
         operationId: 'readAgentTools',

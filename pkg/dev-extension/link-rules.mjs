@@ -5,7 +5,16 @@
  *
  * LINK RULES - when a pull request is an issue's (the person, 2026-12-01: "just consider Fixes #NNN and Related Issue"):
  *   closes         the pull request closes it: "Fixes #n" (GitHub's closingIssuesReferences, or its Development box),
- *                  whoever wrote it - a teammate's, a bot's backport (dev-api myWorkIssueShow `closingPrs`)
+ *                  whoever wrote it - a teammate's, a bot's backport (dev-api myWorkIssueShow `closingPrs`). GitHub
+ *                  links none for a pull request into a release branch, so there its description's own words count:
+ *                  a closing keyword and the issue (dev-api my-work-queue.mjs myWorkClosingIssues, the person,
+ *                  2026-12-09: "consider the PR message"). The bot's merged backport rancher/dashboard#19992 says
+ *                  "Fixes #19862"; the master PR its first line names ("port PR #19987") is not #19862's. Only into a
+ *                  branch other than the repository's default (myWorkIntoRelease): one into the default that GitHub
+ *                  does not link was unlinked on purpose. Not a line a port copied from the pull request it ports
+ *                  (myWorkPortOf) when that one closes the issue itself: rancher/dashboard#15104, a port of #14858,
+ *                  repeats its "Fixes #14857". The person's own such pull request names its issue from it only
+ *                  without a Related Issue, the repository's own convention
  *   related-issue  the pull request names it under a "Related Issue" heading (Harvester's template), or an "Issue" or
  *                  "Which issue(s) this PR fixes" one (Longhorn's); dev-api my-work-queue.mjs myWorkRelatedIssue reads
  *                  the whole description - of an open PR in the queue, and of each PR on the issue's timeline,
@@ -33,7 +42,7 @@
 const lower = (v) => String(v || '').toLowerCase();
 
 export const LINK_RULES = [
-  { id: 'closes', says: 'The pull request closes the issue ("Fixes #n", or linked from its Development box)' },
+  { id: 'closes', says: 'The pull request closes the issue ("Fixes #n", or linked from its Development box), or, into a release branch where GitHub links none (a backport), its description says so in a line not copied from the pull request it ports' },
   { id: 'related-issue', says: 'The pull request names the issue under a "Related Issue" heading (Harvester), or an "Issue" one (Longhorn)' },
 ];
 
@@ -55,9 +64,10 @@ export function isDocsRepo(repo) {
 
 /**
  * The board columns that say QA has an issue, the code done: Harvester's and Longhorn's sprints (Ready For Testing,
- * Testing) and the UI Project Board (QA Review). By name, whatever the board.
+ * Testing), and the UI Project Board's columns after Review (QA Blocked, To Test, QA Working, QA Review, Done), in each
+ * of which the code is merged and QA has it, or it is finished. By name, whatever the board.
  */
-export const QA_COLUMNS = ['ready for testing', 'testing', 'qa review'];
+export const QA_COLUMNS = ['ready for testing', 'testing', 'qa blocked', 'to test', 'qa working', 'qa review', 'done'];
 
 /** Whether any of an issue's boards (dev-api myWorkBoardsOf: `projectStatus`, and its `boards`) has it with QA. */
 export function withQa(issue) {

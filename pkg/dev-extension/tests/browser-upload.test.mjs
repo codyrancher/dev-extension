@@ -87,7 +87,7 @@ test('browserUploadFor: uploadToGithub rejects unsupported extensions and refuse
 
       return { ok: true, json: async() => ({ id: 'tab-1', webSocketDebuggerUrl: 'ws://127.0.0.1/tab-1' }) };
     },
-    connect:         () => ({ send: async() => ({}), close: () => {} }),
+    connect:         () => ({ on: () => {}, send: async() => ({}), close: () => {} }),
     evalInPage:      async() => ({ ready: false, loaded: true, signedOut: true }),
     pollMs:          1,
   });

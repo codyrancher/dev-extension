@@ -34,6 +34,11 @@ export const MU_P3_USER_ROUTES = [
     from: ['skills.ts:seedRolledOut (hub)'],
   },
   {
+    call: 'GET /agents/conversations', now: 'p', where: 'Cluster setup', decision: 'own',
+    // Whether anyone is using the shared browser before its pod is replaced (the Workbench's, 2026-12-15).
+    from: ['api-bootstrap.ts:ensureGithubBrowserCurrent'],
+  },
+  {
     call: 'GET /agents-api/chat', now: 'p', where: 'drawer and conversations', decision: 'own',
     from: ['chat-conversation.ts:readChat'],
   },
@@ -122,8 +127,8 @@ export const MU_P3_USER_ROUTES = [
     from: ['automations.ts:setTeam'],
   },
   {
-    call: 'GET /browser/contexts', now: 'p:me', where: 'Tools and Ranchers', decision: 'own',
-    from: ['pages/Tools.vue:browserPhase', 'pages/Tools.vue:browserStarting', 'pages/Tools.vue:mounted (hub)'],
+    call: 'GET /browser/contexts', now: 'p:me', where: 'Tools and Ranchers; Cluster setup', decision: 'own',
+    from: ['pages/Tools.vue:browserPhase', 'pages/Tools.vue:browserStarting', 'pages/Tools.vue:mounted (hub)', 'api-bootstrap.ts:ensureGithubBrowserCurrent'],
   },
   {
     call: 'DELETE /browser/contexts/{x}', now: 'p:ws1', where: 'Tools and Ranchers', decision: 'own',
@@ -132,6 +137,14 @@ export const MU_P3_USER_ROUTES = [
   {
     call: 'DELETE /browser/tabs/{x}', now: 'p:me', where: 'Tools and Ranchers', decision: 'own',
     from: ['browser-contexts.ts:browserTabClose'],
+  },
+  {
+    call: 'GET /claude/connection', now: 'a', where: 'Settings and setup', decision: 'admin',
+    from: ['claude-connect.ts:readClaudeConnection'],
+  },
+  {
+    call: 'POST /claude/connection', now: 'a', where: 'Settings and setup', decision: 'admin',
+    from: ['claude-connect.ts:saveClaudeConnection'],
   },
   {
     call: 'GET /comment-style', now: 'p', where: 'My Work, Next up and a workspace\'s PR tabs', decision: 'own',
@@ -647,7 +660,11 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'GET /system/health', now: 'a', where: 'drawer and conversations; every page: load; Settings and setup', decision: 'admin',
-    from: ['agent-signin.ts:signinHealthRead', 'api-bootstrap.ts:probeDevApiHealth', 'setup-status.ts:watchHealth (hub)'],
+    from: [
+      'agent-signin.ts:signinHealthRead', 'api-bootstrap.ts:probeDevApiHealth', 'setup-status.ts:watchHealth (hub)',
+      // The Workbench's: the connection the footer names, the shared browser's footer item and its setup row (2026-12-15).
+      'components/UsageMeters.vue:mounted (hub)', 'components/SharedBrowserStatus.vue:mounted (hub)', 'components/setup/ClusterSetup.vue:mounted (hub)',
+    ],
   },
   {
     call: 'GET /system/stats', now: 'p', where: 'the footer\'s usage', decision: 'own',
@@ -1083,6 +1100,9 @@ export const MU_P3_ADMIN_SURFACES = [
   'api-hooks.ts:adminSetPersonHookEnabled', 'api-hooks.ts:adminSetPersonAllHooksEnabled',
   // Fresh-install adoption: markSetupDone runs only from admin-only Cluster Setup once all rows are Ready.
   'install-setup.ts:markSetupDone',
+  // How new conversations connect: ClaudeConnection.vue, its only caller, is drawn in Settings → Agent CLI for an
+  // administrator only (Settings' isAdmin), as the choice and its key are this Rancher's (2026-12-15).
+  'claude-connect.ts:readClaudeConnection', 'claude-connect.ts:saveClaudeConnection',
   ...MU_P3_HELD_AT_REQUEST,
 ];
 

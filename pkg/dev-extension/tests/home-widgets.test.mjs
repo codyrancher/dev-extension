@@ -123,11 +123,13 @@ test('Next up reads the PRs of the rows on show only: at most 8, each at most on
   const data = read('home/next-up-data.ts');
 
   assert.match(data, /export const CONTEXT_MAX = 8;\nexport const CONTEXT_EVERY_MS = 60_000;/);
-  // Throttled by the PR and what is needed of it, findings first, at most CONTEXT_MAX a pass.
+  // Throttled by the PR and what is needed of it, findings first, at most CONTEXT_MAX in any minute, every pass together
+  // (assistant-cards review round 1, 6).
   assert.match(data, /const readKey = \(r: Json\) => `\$\{ r\.subject \}\|\$\{ \[\.\.\.\(r\.need as string\[\]\)\]\.sort\(\)\.join\(','\) \}`;/);
-  assert.match(data, /\.filter\(\(r\) => r\.number && r\.repo && \(force \|\| now - \(contextAt\.get\(readKey\(r\)\) \|\| 0\) > CONTEXT_EVERY_MS\)\)\n[^\n]*\n\s+\.slice\(0, CONTEXT_MAX\);/);
+  assert.match(data, /\.filter\(\(r\) => r\.number && r\.repo && \(force \|\| now - \(contextAt\.get\(readKey\(r\)\) \|\| 0\) > CONTEXT_EVERY_MS\)\)\n[^\n]*\n[^\n]*\n\s+const due = wanted\.slice\(0, force \? CONTEXT_MAX : Math\.max\(0, CONTEXT_MAX - contextSent\.length\)\);/);
   // Since the one ordered list (2026-11-27), the cards on show are `visible`.
-  assert.match(next, /onShow\(\) \{\n\s+return this\.visible\.filter\(\(item\) => item\.number && item\.repo\)/);
+  assert.match(next, /const items = new Map\(\[\.\.\.\(this\.headless \? \[\] : this\.visible\), \.\.\.dock\]\.map\(\(item\) => \[item\.subject, item\]\)\);\n\n\s+return this\.contextReadsOf\(\[\.\.\.items\.values\(\)\]\);/);
+  assert.match(next, /contextReadsOf\(items\) \{\n\s+return items\.filter\(\(item\) => item\.number && item\.repo\)/);
   assert.doesNotMatch(next + data, /readStatusNow\(/);
 });
 

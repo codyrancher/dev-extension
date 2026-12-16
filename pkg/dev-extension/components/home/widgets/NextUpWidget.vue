@@ -11,7 +11,7 @@
 // request's view when there is no workspace, opens the agent drawer, or acts in place (Done, Pick one). Only the
 // caret's last item, "Go to the workspace page", leaves My Work. Nothing writes, starts or marks without a press
 // (home/next-up-run.ts): opening, refreshing and reading only read.
-import { defineAsyncComponent } from 'vue';
+import { defineAsyncComponent, reactive } from 'vue';
 import { meNow } from '../../../api';
 import {
   Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiQuote, UiSkeleton, UiSplitButton,
@@ -28,7 +28,7 @@ import { actionsDoc } from '../../../actions-store';
 import { queueFacts } from '../../../stage-facts.mjs';
 import { advisoryOf } from '../../../reviews';
 import {
-  agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, groupOf, prepLineOf, agentFigure, allThreadsAnswered,
+  agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, startedReviews, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, groupOf, prepLineOf, agentFigure, allThreadsAnswered,
   snoozeKeyOf, doneMatches,
   orderSettled, ORDER_HOLD_MS, faceDoes,
 } from '../../../next-up.mjs';
@@ -47,7 +47,9 @@ import {
 } from '../../../workbench-views.mjs';
 import WorkbenchViews from '../WorkbenchViews.vue';
 import WorkbenchFilterField from '../WorkbenchFilterField.vue';
-import { provideWorkbenchSnapshot, provideWorkbenchCard, assistantLive } from '../../../assistant';
+import {
+  provideWorkbenchSnapshot, provideWorkbenchCard, assistantLive, assistantRefs,
+} from '../../../assistant';
 import { snapshotText } from '../../../assistant-prompts.mjs';
 import { devApi } from '../../../http';
 import { agoSpaced } from '../../../time-format.mjs';
@@ -89,7 +91,7 @@ import {
 } from '../../../home/next-up-data';
 import { duty, watchDuty } from '../../../home/interrupt-duty';
 import {
-  startNextUp, startNextUpPrompt, markNextUp, unsnoozeNextUp, undoDoneNextUp, saveSnoozeReasons,
+  startNextUp, startNextUpPrompt, markNextUp, unsnoozeNextUp, undoDoneNextUp, saveSnoozeReasons, makeNextUpWorkspace,
 } from '../../../home/next-up-run';
 import {
   snoozeReasons, newReasonId, nextReasonColor, wokeBy, wokeParts, wokeExcerpt, doneFromSnoozedOps, reasonSnoozable, snoozeForOps, clearSnoozeOps, editReasonsOps, withReasonRows, snoozedGroups,
@@ -102,6 +104,7 @@ import { markConversationRead } from '../../../conversation-reads';
 import { taskDone } from '../../../task-done';
 import { listenForPresses, pressNow } from '../../../home/next-up-presses';
 import { workspaceRoute } from '../../../home/run-action';
+import { WORKSPACE_ROUTE } from '../../../config/constants';
 import { NarrowMixin } from '../../../design/narrow';
 import { identityFromName } from '../../../workspace-identity.mjs';
 import { docsWorkspaceOf, docsWorkSkillFor } from '../../../docs-work.mjs';
@@ -128,6 +131,23 @@ const MENU_MAX = '320px';
 const NEXT_UP_STARTS = {
   'full-review': 'review', 'fix-issue': 'fix', 'doc-issue': 'doc', 'review-new-commits': 'review-again', 'fix-ci': 'fix-ci', 'address-feedback': 'address-feedback', 'create-pr': 'create-pr', 'resolve-conflicts': 'resolve-conflicts', describe: 'describe', 'alert-fix': 'alert-fix', 'bot-review': 'bot-review', 'jira-triage': 'jira-triage',
 };
+
+/**
+ * What a press started, is making, made or could not do, by card key, and the start awaiting its answer: one record for
+ * every board in the tab, My Work's and the one that draws nothing for the Assistant, so a press survives the board it
+ * was made on (review round 1, 14).
+ */
+const presses = reactive({
+  started: {}, made: {}, making: {}, errors: {}, notes: {}, busy: '',
+});
+const pressShared = (name) => ({
+  get() {
+    return presses[name];
+  },
+  set(value) {
+    presses[name] = value;
+  },
+});
 
 /** Cards about the person's own pull request, and about someone else's they review: what decides `own` in the facts. */
 const OWN_TASKS = new Set(['changes-requested', 'fix-feedback', 'pr-red', 'conflicts', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'merge', 'rerequest']);
@@ -190,13 +210,21 @@ export default {
       type:     Object,
       required: true,
     },
+    /**
+     * Draws nothing: the board kept for the Assistant where My Work's is not drawn (WorkbenchCards.vue), lending its
+     * cards and opening a workspace over the page it was pressed on.
+     */
+    headless: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   data() {
     return {
       data: nextUpData, duty, home, meNow,
-      /** What was done or started this visit, by key: done rows leave at once, started rows say so. */
-      cleared: {}, started: {}, busy: '',
+      /** What was done this visit, by key: done rows leave at once. */
+      cleared: {},
       /** Cards just resolved, each its outcome row a few seconds: `{ label, undo, open, gone }` by key. */
       resolved: {},
       /** The section under the jump bar (its chip marked), '' before the list is drawn. */
@@ -223,7 +251,6 @@ export default {
       said: '', heard: {},
       /** The workspace open over My Work (WorkspaceModal): `{ item, name, link, pr, title, url }`, or null. */
       modal: null, scrollWas: null,
-      errors: {},
       NEXT_UP_FILTERS,
       /** The filter chip pressed this visit, shown at once while the person's preferences save it ('' until then). */
       filterChosen: '',
@@ -243,6 +270,19 @@ export default {
   },
 
   mounted() {
+    if (this.headless) {
+      // Cards are lent once they would be drawn: what ranks them has landed, or the hold is over (orderReady).
+      this.orderTimer = setTimeout(() => {
+        this.orderWaited = true;
+      }, ORDER_HOLD_MS);
+      listenForPresses();
+      this.stops = [watchNextUp(), watchDuty(), provideWorkbenchCard((ref) => this.assistantCard(ref), { drawn: false, ready: () => this.drawn })];
+      if (!dependabotOf(homeRepo()).loaded) {
+        readDependabot(homeRepo());
+      }
+
+      return;
+    }
     this.measure = () => {
       const width = this.$el?.getBoundingClientRect?.().width || 0;
 
@@ -268,7 +308,7 @@ export default {
     };
     window.addEventListener('scroll', this.onScrolled, { capture: true, passive: true });
     // The Assistant's asks take the Workbench as the person sees it while it is drawn (assistant.ts).
-    this.stops = [watchNextUp(), watchDuty(), provideWorkbenchSnapshot((scope) => this.assistantSnapshot(scope)), provideWorkbenchCard((ref) => this.assistantCard(ref))];
+    this.stops = [watchNextUp(), watchDuty(), provideWorkbenchSnapshot((scope) => this.assistantSnapshot(scope)), provideWorkbenchCard((ref) => this.assistantCard(ref), { ready: () => this.drawn })];
     if (serviceState('github') === 'done' && !dependabotOf(homeRepo()).loaded) {
       readDependabot(homeRepo());
     }
@@ -279,12 +319,28 @@ export default {
     cancelAnimationFrame(this.spyFrame);
     this.sizer?.disconnect();
     this.stops?.forEach((stop) => stop());
-    followJira(false);
+    // The drawn board follows Jira on duty; the one that draws nothing leaves it to that one.
+    if (!this.headless) {
+      followJira(false);
+    }
     clearTimeout(this.holdTimer);
     clearTimeout(this.orderTimer);
   },
 
   computed: {
+    /** What a press started, by card key: its row says so. Shared by every board in the tab (`presses`). */
+    started: pressShared('started'),
+    /** The workspace Open workspace made, by card key: its badge and its menu row, until a read carries it. */
+    made:    pressShared('made'),
+    /** The workspace Open workspace is making, by card key: '' until its name is known (the badge line says "a workspace"). */
+    making:  pressShared('making'),
+    /** What a press could not do, by card key. */
+    errors:  pressShared('errors'),
+    /** The card whose start or mark awaits its answer. */
+    busy:    pressShared('busy'),
+    /** What Open workspace said it did, by card key: the Assistant says it where no toast is drawn. */
+    notes:   pressShared('notes'),
+
     config() {
       return this.widget.config || {};
     },
@@ -319,12 +375,30 @@ export default {
       // of it: a developer workspace on its branch (own-pr-workspace.mjs), whose pull request Dev reads off the branch.
       const workspaceOfPr = (pr) => workspaceOf(prWork(pr).context, pr.repo) || Object.keys(statuses || {}).find((ws) => Number(statuses[ws]?.pr) === Number(pr.number) && statuses[ws]?.kind !== 'review'
         && String(this.workspaceRows[ws]?.repo || 'rancher/dashboard').toLowerCase() === String(pr.repo || '').toLowerCase()) || '';
+      // A review's workspace (`pr-<n>`), else the review-kind status that read it as that pull request: a review card
+      // keeps the workspace made for it whatever stage it is at.
+      const workspaceOfReview = (pr) => workspaceOf({ pr: pr.number }, pr.repo) || Object.keys(statuses || {}).find((ws) => Number(statuses[ws]?.pr) === Number(pr.number) && statuses[ws]?.kind === 'review'
+        && String(this.workspaceRows[ws]?.repo || 'rancher/dashboard').toLowerCase() === String(pr.repo || '').toLowerCase()) || '';
 
       const discussions = home.prefs?.discussions || {};
       // The viewer's own conversations only, once their record is finished (multi-user P2.13 part 2, F9.1).
       const viewer = this.meNow.record;
       const agents = agentItems(this.data.conversations, {
         statuses, workspaces: home.workspaces, discussions, workspacesLoaded: home.workspacesLoaded, viewer,
+      });
+      const workspaceCards = workspaceItems({
+        statuses,
+        workspaces:   home.workspaces,
+        conversations: this.data.conversations,
+        context,
+        reviewed:     this.reviewedByMe,
+        // A fix workspace whose issue's code is done elsewhere has nothing left in it (link-rules.mjs issueTracks).
+        issueDone:    (w) => this.issueDoneFor(w),
+        // Stalled and the agent's draft only where an agent is known to have run (agentStartedIn).
+        agentStarted: (name) => this.agentStartedIn(name) === true,
+        // A running fix is its issue's card: the queue's row of that issue, for its labels, milestone and board.
+        issueOf:      (w) => this.issueRowFor(w),
+        viewer,
       });
 
       return [
@@ -333,24 +407,22 @@ export default {
         ...discussionItems(this.data.conversations, {
           discussions, seenSince: home.prefs?.seenSince || 0, statuses, workspaces: home.workspaces, covered: new Set(agents.map((i) => i.conversation)), viewer,
         }),
-        ...workspaceItems({
-          statuses,
-          workspaces:   home.workspaces,
-          conversations: this.data.conversations,
-          context,
-          reviewed:     this.reviewedByMe,
-          // A fix workspace whose issue's code is done elsewhere has nothing left in it (link-rules.mjs issueTracks).
-          issueDone:    (w) => this.issueDoneFor(w),
-          viewer,
-        }),
+        ...workspaceCards,
         ...mineItems(this.work.mine, { workspaceOf: workspaceOfPr, context }),
-        ...reviewingItems(this.work.reviewing, this.work.assignedPrs, { context }),
+        // A review begun in its workspace is that workspace's card, never a start again (startedReviews).
+        ...reviewingItems(this.work.reviewing, this.work.assignedPrs, {
+          context, workspaceOf: workspaceOfReview, started: startedReviews(workspaceCards), statusesRead: this.statusesRead,
+        }),
         // An issue with a PR of the person's (open: that PR's card; merged: nothing left for them) has no card of its own.
         ...otherItems({
           issues:       this.work.issues,
-          hasWorkspace: (issue) => !!workspaceOf({ issue: issue.number }, issue.repo),
-          // Start doc's workspace on the docs repository (docs-work.mjs): its docs card leaves once it is there.
-          hasDocsWorkspace: (issue) => !!docsWorkspaceOf(home.workspaces, issue),
+          // An issue's card gives way to its workspace's once that is the work's card (workspaceTaken); one made with no
+          // agent and nothing in it keeps the card, with the workspace on it (open-workspace-brief spec v1).
+          hasWorkspace: (issue) => this.workspaceTaken(workspaceOf({ issue: issue.number }, issue.repo)),
+          workspaceOf:  (issue) => workspaceOf({ issue: issue.number }, issue.repo) || '',
+          // Start doc's workspace on the docs repository (docs-work.mjs): its docs card gives way the same way.
+          hasDocsWorkspace: (issue) => this.workspaceTaken(docsWorkspaceOf(home.workspaces, issue)?.name),
+          docsWorkspaceOf:  (issue) => docsWorkspaceOf(home.workspaces, issue)?.name || '',
           hasPr:        (issue) => issueHasMyPr(issue, this.filterContext.withPr),
           // The special rules (link-rules.mjs): the code track, and the docs one for require/doc.
           tracksOf:     (issue) => issueTracks(issue, this.openByIssue),
@@ -507,21 +579,17 @@ export default {
       return this.contextFor(this.viewParsed);
     },
 
-    /** Every card by its issue's and its pull request's reference (`owner/repo#n`, lower case), for the Assistant's picks. */
+    /**
+     * Every card by its issue's and its pull request's reference (`owner/repo#n`, lower case), for the Assistant: in the
+     * board's own order over every tab, so a pull request with two cards lends the face of the one drawn first.
+     */
     assistantRefIndex() {
-      const index = new Map();
+      return this.refIndexOf(workbenchOrder(this.listedAll.items, (item) => this.rankOf(item), (item) => this.withinOf(item)));
+    },
 
-      for (const item of this.listedAll.items) {
-        const { issue, pr } = nextUpRefs(item, this.refsContext);
-
-        for (const r of [pr, issue].filter(Boolean)) {
-          if (!index.has(r.ref.toLowerCase())) {
-            index.set(r.ref.toLowerCase(), item);
-          }
-        }
-      }
-
-      return index;
+    /** Every snoozed card likewise: the Assistant holds its message out of Needs you while it sleeps. */
+    assistantAsleepIndex() {
+      return this.refIndexOf(this.listedAll.groups.flatMap((g) => g.snoozed));
     },
 
     /** The saved view in use, by name ('' for none or a filter of the person's own). */
@@ -744,6 +812,11 @@ export default {
       return (!home.queue.work && !this.data.heard) || !this.drawn;
     },
 
+    /** Whether every workspace's status has been read: until then a review's workspace may hold a review begun. */
+    statusesRead() {
+      return home.workspacesLoaded && this.data.statusesFor === home.workspaces.map((w) => w.name).sort().join('\n');
+    },
+
     /** Whether what ranks the list has landed (next-up.mjs orderSettled): until then, skeletons. */
     orderReady() {
       return orderSettled({
@@ -754,6 +827,8 @@ export default {
         onShow:           this.onShow.slice(0, 8),
         context:          this.data.context,
         timedOut:         this.orderWaited,
+        // Whether an agent was started in a workspace decides an issue's card and a stalled one (agentStartedIn).
+        conversationsHeard: this.data.heard,
       });
     },
 
@@ -761,25 +836,16 @@ export default {
       return this.narrow ? LIMITS.narrow : LIMITS.wide;
     },
 
-    /** The rows on show, whose PRs are read for their drafts, findings and CI verdict (at most 8, next-up-data.ts). */
+    /**
+     * The rows on show, whose PRs are read for their drafts, findings and CI verdict (at most 8 a minute, next-up-data.ts),
+     * and the cards the Assistant shows (its messages and picks, by reference): the dock's button is the card's whatever
+     * tab the board is on, and the board that draws nothing reads those alone (review round 1, 5).
+     */
     onShow() {
-      return this.visible.filter((item) => item.number && item.repo).map((item) => ({
-        subject: item.subject,
-        repo:    item.repo,
-        number:  item.number,
-        need:    [
-          ...(['fix-feedback', 'changes-requested', 'reply-drafts'].includes(item.task) || item.chips?.includes('Changes requested') ? ['drafts'] : []),
-          ...(['fix-feedback', 'changes-requested'].includes(item.task) ? ['threads'] : []),
-          ...(['review-findings', 'review-post'].includes(item.task) ? ['findings'] : []),
-          ...(item.task === 'pr-red' ? ['ci'] : []),
-          ...(item.task === 'merge' || (item.task === 'dependabot' && item.data?.kind === 'cleared') ? ['approvals'] : []),
-          // The prep lines of a re-review and a re-request.
-          ...(['review-response', 'review-look-again'].includes(item.task) ? ['since'] : []),
-          // Who reviewed before: a re-request rather than new reviewers (rancher/dashboard#19667).
-          ...(['rerequest', 'needs-reviewers'].includes(item.task) || item.data?.checking ? ['reviews'] : []),
-        ],
-        author: this.prOf(item)?.author || '',
-      })).filter((r) => r.need.length);
+      const dock = assistantRefs().map((ref) => this.assistantRefIndex.get(ref)).filter(Boolean);
+      const items = new Map([...(this.headless ? [] : this.visible), ...dock].map((item) => [item.subject, item]));
+
+      return this.contextReadsOf([...items.values()]);
     },
 
     /**
@@ -791,12 +857,14 @@ export default {
     contextRows() {
       const shown = new Set(this.onShow.map((r) => r.subject));
       const rank = new Map(this.flat.map((item, index) => [item.subject, index]));
+      // The board that draws nothing reads an own pull request's drafts only where the Assistant shows it.
+      const dock = this.headless ? new Set(assistantRefs()) : null;
       const own = (this.work.mine || [])
         .filter((pr) => workspaceOf(prWork(pr).context, pr.repo))
         .map((pr) => ({
           subject: `${ String(pr.repo || '').toLowerCase() }#${ Number(pr.number) }`, repo: pr.repo, number: pr.number, need: ['drafts'], author: pr.author || '',
         }))
-        .filter((r) => !shown.has(r.subject))
+        .filter((r) => !shown.has(r.subject) && (!dock || dock.has(r.subject)))
         .sort((a, b) => (rank.get(a.subject) ?? Infinity) - (rank.get(b.subject) ?? Infinity));
 
       return [...this.onShow, ...own.slice(0, OWN_PR_READS)];
@@ -908,6 +976,9 @@ export default {
     /** The saved view in use, by name, for the Assistant's "This view · Fleet". */
     assistantViewName: {
       handler(name) {
+        if (this.headless) {
+          return;
+        }
         assistantLive.view = name;
       },
       immediate: true,
@@ -916,6 +987,9 @@ export default {
     /** The Assistant's choices' counts, as the Workbench's own change. */
     assistantCounts: {
       handler(counts) {
+        if (this.headless) {
+          return;
+        }
         assistantLive.counts = counts;
       },
       immediate: true,
@@ -923,12 +997,17 @@ export default {
 
     /** The jump bar's marked chip, once the sections are drawn or change. */
     sectionIds() {
-      this.$nextTick(() => this.spy());
+      if (!this.headless) {
+        this.$nextTick(() => this.spy());
+      }
     },
 
     'listed.items': {
       immediate: true,
       handler(items) {
+        if (this.headless) {
+          return;
+        }
         home.counts = { ...home.counts, [this.widget.id]: items.length };
       },
     },
@@ -945,7 +1024,9 @@ export default {
     'duty.on': {
       immediate: true,
       handler(on) {
-        followJira(on);
+        if (!this.headless) {
+          followJira(on);
+        }
       },
     },
 
@@ -956,10 +1037,18 @@ export default {
     contextRows: {
       immediate: true,
       handler(rows) {
-        if (rows.length) {
+        // Not before the workspaces' statuses are read: until then a review with a workspace is a placeholder, and what
+        // is read for it is not what its card needs once they are, so the minute's reads went to nothing (review round 1, 5).
+        if (rows.length && this.statusesRead) {
           readContext(rows);
         }
       },
+    },
+
+    statusesRead(read) {
+      if (read && this.contextRows.length) {
+        readContext(this.contextRows);
+      }
     },
 
     /**
@@ -1184,21 +1273,73 @@ export default {
     },
 
     /**
-     * A card's own button for one of the Assistant's picks (step 2b), by its issue or pull request: its face's words,
-     * whether a press starts an agent and what it does (next-up.mjs faceDoes), and the press itself - exactly the
-     * card's, through `pick`. Null for a card the Workbench does not have, or one with nothing to press.
+     * A card for the Assistant (assistant.ts WorkbenchCard), by its issue or pull request, as the board draws the first
+     * card it has for it: its face's words ('' while the card shows none; `counting` while it waits for a count, as the
+     * board's placeholder), whether a press starts an agent and what it does (next-up.mjs faceDoes), whether that start
+     * is under way, the press itself, its section with the board's words for it, the card's own line, and its Open
+     * workspace row - exactly the card's, through `pick`. A snoozed card lends what the Snoozed section offers,
+     * Unsnooze, never a start. Null for a card the Workbench does not have, and until the board is drawn.
      */
     assistantCard(ref) {
-      const item = this.assistantRefIndex.get(String(ref || '').toLowerCase());
-      const primary = item ? this.primaryOf(item) : null;
-
-      if (!primary?.label || primary.disabled) {
+      if (!this.drawn) {
         return null;
       }
+      const key = String(ref || '').toLowerCase();
+      const shown = this.assistantRefIndex.get(key);
+      const item = shown || this.assistantAsleepIndex.get(key);
+
+      if (!item) {
+        return null;
+      }
+      const actions = this.actionsOf(item);
+      const at = actions.menu.findIndex((m) => m.id === 'open-workspace');
+      const open = actions.menu[at];
+      const card = {
+        section:       'snoozed',
+        sectionTitle:  this.asleepSay(item),
+        line:          this.prepOf(item)?.text || item.why || '',
+        busy:          this.busy === item.key,
+        // Its Open workspace row, pressed as on the card (openWorkspaceRow: the setup gate first). One that makes a
+        // workspace says so in the card's own words.
+        openWorkspace: open ? {
+          label: open.label, makes: !!open.makes, hint: open.makes ? open.description || '' : '', making: item.key in this.making, press: () => this.pick(item, `m${ at }`),
+        } : null,
+        error: this.errors[item.key] || '',
+        note:  this.notes[item.key] || '',
+      };
+
+      if (!shown) {
+        return {
+          ...card, label: 'Unsnooze', starts: false, does: '', press: () => this.unsnoozeFromSnoozed(item),
+        };
+      }
+      const { primary } = actions;
+      const face = !!primary?.label && !primary.disabled;
+      const section = WORKBENCH_SECTIONS.find((s) => s.rank === this.rankOf(item));
 
       return {
-        label: primary.label, starts: primary.rule === 'start', does: faceDoes(item, primary), press: () => this.pick(item, '__primary'),
+        ...card,
+        label:        face ? primary.label : '',
+        counting:     !face && !!item.data?.counting,
+        starts:       face && primary.rule === 'start',
+        does:         face ? faceDoes(item, primary) : '',
+        press:        () => this.pick(item, '__primary'),
+        section:      section?.id || '',
+        sectionTitle: section?.title || '',
       };
+    },
+
+    /** Where a snoozed card sleeps, in the Snoozed section's words: its reason, or until when. */
+    asleepSay(item) {
+      const focus = home.prefs?.focus || {};
+      const reason = this.reasons.find((r) => r.id === focus.snoozedFor?.[item.key]?.reason);
+      const until = new Date(focus.snoozed?.[snoozeKeyOf(item)] || '');
+
+      if (reason) {
+        return `Snoozed: ${ reason.name }`;
+      }
+
+      return Number.isNaN(until.getTime()) ? 'Snoozed' : `Snoozed until ${ until.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) }`;
     },
 
     /** One card as the snapshot's line: what the card says of it. */
@@ -1312,6 +1453,7 @@ export default {
     /**
      * The caret's rows as the phone's sheet has them (nextup-workspace-modal.md §2.3): Look first where there is one,
      * "Snooze…" with its lengths inside it, Done, Open on GitHub, and "Go to the workspace page"; the sheet adds Cancel.
+     * Open workspace is above them all, as the action button's leading row (leadOf).
      */
     sheetItems(item) {
       const { menu } = this.actionsOf(item);
@@ -1323,6 +1465,7 @@ export default {
       const short = snoozeWords;
 
       return [
+        // Open workspace is the action button's leading row (leadOf), above its actions, on the sheet as in the menu.
         ...menu.filter((m) => m.group === 'look').map(row),
         // One length is a row of its own ("Snooze 1 hour"); several open in place under "Snooze…".
         ...(snoozes.length === 1 ? [{ ...row(snoozes[0]), icon: 'icon-pause' }] : []),
@@ -1333,8 +1476,22 @@ export default {
             ...row(m), label: short(m.label), ariaLabel: `${ SNOOZE_CAPTIONS[m.group] || 'Snooze' }: ${ short(m.label) }`, ...(snoozes.some((x) => x.group === 'reasons') && (!n || m.group !== snoozes[n - 1].group) ? { caption: SNOOZE_CAPTIONS[m.group] } : {}),
           },
         ]) }] : []),
-        ...menu.filter((m) => m.group !== 'look' && !snoozing(m)).map(row),
+        ...menu.filter((m) => !['look', 'workspace'].includes(m.group) && !snoozing(m)).map(row),
       ];
+    },
+
+    /**
+     * The caret's first rows, above the actions and in a group of their own (open-workspace-brief spec v1): Open
+     * workspace, with "None yet: makes one, starts no agent" under it when the card has no workspace yet. The same rows
+     * on the phone's sheet. One that would make something is not where the menu's focus starts (`noFirstFocus`), so
+     * caret, Enter, Enter never makes a workspace; one that only opens may be.
+     */
+    leadOf(item) {
+      const { menu } = this.actionsOf(item);
+
+      return menu.filter((m) => m.group === 'workspace').map((m) => ({
+        id: `m${ menu.indexOf(m) }`, label: m.label, ...(m.description ? { description: m.description } : {}), ...(m.makes ? { noFirstFocus: true } : {}), testid: `next-up-menu-${ m.id }`,
+      }));
     },
 
     /**
@@ -1349,7 +1506,8 @@ export default {
 
       const reasons = menu.some((m) => m.group === 'reasons');
 
-      for (const m of menu) {
+      // Open workspace is drawn above the actions (leadOf), not among these.
+      for (const m of menu.filter((one) => one.group !== 'workspace')) {
         if (rows.length && m.group !== group) {
           rows.push({ id: `divider-${ rows.length }`, divider: true });
         }
@@ -1424,6 +1582,7 @@ export default {
 
       const docsIssue = this.docsIssueOf(item);
       const milestone = nextUpMilestone(item, this.refsContext);
+      const named = this.workspaceNameOf(item);
 
       return {
         repo:    repoBadge(nextUpRepoOf(item, this.filterContext)),
@@ -1434,10 +1593,10 @@ export default {
         // Its milestone on every GitHub or Jira card, "No milestone" said too (next-up-refs.mjs nextUpMilestone).
         milestone: milestone ? { ...milestone, when: milestoneDue(milestone.due) } : null,
         // The workspace it is worked in, or none (the person, 2026-12-01: "clear which ones do not have a workspace").
-        workspace: item.workspace ? { name: String(item.workspace).replace(/^lte-/, ''), full: String(item.workspace) } : null,
-        // Its issue's board column(s), and an issue card's labels (next-up-labels.mjs).
+        workspace: named ? { name: named.replace(/^lte-/, ''), full: named } : null,
+        // Its issue's board column(s), and an issue card's labels, a running fix's too (next-up-labels.mjs).
         board:     nextUpBoards(item, this.refsContext, issue?.ref || '', prRow),
-        labels:    item.origin === 'issue' ? issueLabels(item.data?.issue) : [],
+        labels:    item.origin === 'issue' || item.task === 'fix-running' ? issueLabels(item.data?.issue) : [],
         updated: updatedLine(refs),
         tone:    nextUpTone(item, { started: !!this.started[item.key], workspace, review }),
       };
@@ -1464,9 +1623,42 @@ export default {
 
     /** A card's place in the Workbench's order (workbench-order.mjs): its tone's rank, or its workspace's when sooner. */
     rankOf(item) {
-      const status = item.workspace ? this.data.statuses?.[item.workspace] : null;
+      // A running fix is the agent's to move, never the person's turn, whatever its status says before it catches up.
+      const status = item.workspace && item.task !== 'fix-running' ? this.data.statuses?.[item.workspace] : null;
 
       return workbenchRank(this.infoOf(item).tone.tone, status ? attentionRank(status) : 0);
+    },
+
+    /**
+     * Whether an agent was ever started in workspace `name`: a conversation of its own in the agents' document. null
+     * until that document is heard, when nothing is decided for a workspace with no agent (no Stalled, no card given
+     * way): the board waits for it to draw (orderSettled), so this is only while it is slower than ORDER_HOLD_MS.
+     */
+    agentStartedIn(name) {
+      if (!name) {
+        return false;
+      }
+      if (!this.data.heard) {
+        return null;
+      }
+
+      return this.data.conversations.some((c) => c.workspace === name);
+    },
+
+    /**
+     * Whether an issue's (or its docs') workspace `name` is the work's own card now, so the issue's gives way to it:
+     * an agent is known to have started in it, or it shows work, its stage past a workspace just made (commits, a pull
+     * request). Never both cards for one issue (review round 1), and never none: while the conversations are not heard
+     * (or never answer) only the work decides, since the workspace's Stalled card waits for them too (review round 2).
+     */
+    workspaceTaken(name) {
+      if (!name) {
+        return false;
+      }
+      const status = this.data.statuses?.[name];
+      const showsWork = !!status && (!!status.pr || !['', 'assess'].includes(status.stage || ''));
+
+      return this.agentStartedIn(name) === true || showsWork;
     },
 
     /**
@@ -1474,11 +1666,17 @@ export default {
      * or QA has it (link-rules.mjs issueTracks). Only for an issue the person is assigned (the queue's rows).
      */
     issueDoneFor(w) {
-      const number = identityFromName(w?.name).issue;
-      const repo = String(w?.repo || 'rancher/dashboard').toLowerCase();
-      const row = number ? (this.work.issues || []).find((r) => Number(r.number) === number && String(r.repo || '').toLowerCase() === repo) : null;
+      const row = this.issueRowFor(w);
 
       return !!row && issueTracks(row, this.openByIssue).code?.state === 'done';
+    },
+
+    /** A fix workspace's issue as the queue holds it (an issue the person is assigned), or null. */
+    issueRowFor(w) {
+      const number = identityFromName(w?.name).issue;
+      const repo = String(w?.repo || 'rancher/dashboard').toLowerCase();
+
+      return number ? (this.work.issues || []).find((r) => Number(r.number) === number && String(r.repo || '').toLowerCase() === repo) || null : null;
     },
 
     /** What orders a card inside its section (workbench-order.mjs workbenchWithin): its milestone, its kind of work, its last change. */
@@ -1493,6 +1691,11 @@ export default {
     /** The workspace a card is worked in `{ name, full }`, or null when it has none. */
     workspaceLineOf(item) {
       return (this.cardInfo[item.key] || this.infoOf(item)).workspace;
+    },
+
+    /** A card's workspace: its own, or the one Open workspace made for it this visit before a read carries it ('' for none). */
+    workspaceNameOf(item) {
+      return String(item.workspace || this.made[item.key] || '');
     },
 
     /**
@@ -1517,7 +1720,7 @@ export default {
       return (this.cardInfo[item.key] || this.infoOf(item)).board;
     },
 
-    /** An issue card's labels as pills (next-up-labels.mjs issueLabels), [] for any other card. */
+    /** An issue card's labels as pills (next-up-labels.mjs issueLabels), a running fix's too, [] for any other card. */
     labelsOf(item) {
       return (this.cardInfo[item.key] || this.infoOf(item)).labels;
     },
@@ -1686,7 +1889,7 @@ export default {
 
     actionsOf(item) {
       // Snooze with a reason: the last few reasons one press each, and "Snooze with a reason…" (snooze-reasons.mjs).
-      const actions = withReasonRows(nextUpRowActions(item), item, this.reasons);
+      const actions = this.withMade(withReasonRows(nextUpRowActions(item), item, this.reasons), item);
 
       if (this.started[item.key]) {
         return { ...actions, primary: { id: 'open-started', label: 'Open it', opens: true } };
@@ -1696,11 +1899,29 @@ export default {
       if (['changes-requested', 'fix-feedback'].includes(item.task) && allThreadsAnswered(this.data.context[item.subject]?.threads, this.work.login)) {
         const ask = nextUpRowActions({ ...item, task: 'rerequest' }).primary;
         const address = { id: 'run-primary', label: actions.primary.label, primary: actions.primary, group: 'look' };
+        // Open workspace stays first, in its own group (open-workspace-brief spec v1); the moved face goes after it.
+        const first = (m) => m.group === 'workspace';
 
-        return { ...actions, primary: ask, menu: [address, ...actions.menu], groups: [[address], ...actions.groups] };
+        return {
+          ...actions, primary: ask, menu: [...actions.menu.filter(first), address, ...actions.menu.filter((m) => !first(m))], groups: [...actions.groups.filter((g) => first(g[0])), [address], ...actions.groups.filter((g) => !first(g[0]))],
+        };
       }
 
       return actions;
+    },
+
+    /** A card whose workspace Open workspace made this visit: its Open workspace row opens that one, with no second line. */
+    withMade(actions, item) {
+      const made = !item.workspace && this.made[item.key];
+
+      if (!made) {
+        return actions;
+      }
+      const opens = (m) => (m.id === 'open-workspace' ? {
+        id: m.id, label: m.label, group: m.group, workspace: made,
+      } : m);
+
+      return { ...actions, menu: actions.menu.map(opens), groups: actions.groups.map((g) => g.map(opens)) };
     },
 
     /** A card's prep line, with what was read for it (its approvals). */
@@ -1943,11 +2164,11 @@ export default {
       if (m.id === 'run-primary' && m.primary) {
         // The task's own face, moved into the menu (actionsOf).
         await this.runPrimary(item, m.primary);
+      } else if (m.id === 'open-workspace') {
+        await this.openWorkspaceRow(item, m);
       } else if (m.id === 'look-first') {
-        // Looking without starting anything: its workspace as it is, or its pull request's view.
-        if (m.workspace) {
-          this.openWorkspace(item, m.workspace, null);
-        } else if (m.pr) {
+        // Looking without starting anything: its pull request's view (its workspace, when it has one, is Open workspace).
+        if (m.pr) {
           this.openPr(item, m.pr, null);
         }
       } else if (m.id === 'open-drawer') {
@@ -1965,6 +2186,97 @@ export default {
       } else if (m.id === 'go-workspace' && item.workspace) {
         this.$router.push(workspaceRoute(item.workspace, m.link?.open ? m.link : undefined));
       }
+    },
+
+    /** What each card's pull request is read for (its drafts, findings, CI verdict and the rest), cards with nothing to read left out. */
+    contextReadsOf(items) {
+      return items.filter((item) => item.number && item.repo).map((item) => ({
+        subject: item.subject,
+        repo:    item.repo,
+        number:  item.number,
+        need:    [
+          ...(['fix-feedback', 'changes-requested', 'reply-drafts'].includes(item.task) || item.chips?.includes('Changes requested') ? ['drafts'] : []),
+          ...(['fix-feedback', 'changes-requested'].includes(item.task) ? ['threads'] : []),
+          ...(['review-findings', 'review-post'].includes(item.task) ? ['findings'] : []),
+          ...(item.task === 'pr-red' ? ['ci'] : []),
+          ...(item.task === 'merge' || (item.task === 'dependabot' && item.data?.kind === 'cleared') ? ['approvals'] : []),
+          // The prep lines of a re-review and a re-request.
+          ...(['review-response', 'review-look-again'].includes(item.task) ? ['since'] : []),
+          // Who reviewed before: a re-request rather than new reviewers (rancher/dashboard#19667).
+          ...(['rerequest', 'needs-reviewers'].includes(item.task) || item.data?.checking ? ['reviews'] : []),
+        ],
+        author: this.prOf(item)?.author || '',
+      })).filter((r) => r.need.length);
+    },
+
+    /** Cards by their issue's and their pull request's references (`owner/repo#n`, lower case), the first card each. */
+    refIndexOf(items) {
+      const index = new Map();
+
+      for (const item of items) {
+        const { issue, pr } = nextUpRefs(item, this.refsContext);
+
+        for (const r of [pr, issue].filter(Boolean)) {
+          if (!index.has(r.ref.toLowerCase())) {
+            index.set(r.ref.toLowerCase(), item);
+          }
+        }
+      }
+
+      return index;
+    },
+
+    /**
+     * Open workspace (open-workspace-brief spec v1): the card's workspace in the modal, where its badge opens it; with
+     * none, made first the way a start would make it, with no agent and nothing sent, behind the setup gate, then opened
+     * the same way. Nothing else changes: the card keeps its face, its state and its place. While it is made the badge
+     * says so and the face stays still (it is not merging or starting anything); a second press then does nothing.
+     */
+    async openWorkspaceRow(item, m) {
+      if (m.workspace) {
+        this.openCardWorkspace(item);
+
+        return;
+      }
+      if (item.key in this.making) {
+        return;
+      }
+      this.errors = { ...this.errors, [item.key]: '' };
+      this.making = { ...this.making, [item.key]: '' };
+      const done = await makeNextUpWorkspace(item, pressNow(), (name) => {
+        this.making = { ...this.making, [item.key]: name };
+      }).finally(() => {
+        const rest = { ...this.making };
+
+        delete rest[item.key];
+        this.making = rest;
+      });
+
+      if (!done.ok) {
+        if (!done.cancelled) {
+          this.errors = { ...this.errors, [item.key]: done.error || 'The workspace was not made.' };
+        }
+
+        return;
+      }
+      this.made = { ...this.made, [item.key]: done.workspace };
+      // Its status read now, so the card and the Assistant's follow the new workspace without the 30 s wait (review round 1, 12).
+      statusesChanged();
+      this.notes = { ...this.notes, [item.key]: done.message || '' };
+      this.notice(done.message);
+      this.openCardWorkspace(item);
+    },
+
+    /**
+     * What Open workspace is making for a card: its workspace, without `lte-`, once the name is known, and "a workspace"
+     * before (the setup gate, the skills check, the own pull request's read); '' when it is making none.
+     */
+    makingOf(item) {
+      if (!(item.key in this.making)) {
+        return '';
+      }
+
+      return String(this.making[item.key] || '').replace(/^lte-/, '') || 'a workspace';
     },
 
     /** A start: one press, behind the gate, and the row says where it runs. */
@@ -2220,7 +2532,10 @@ export default {
       if (!name) {
         return;
       }
-      if (!await workspaceEmbeds()) {
+      // On that workspace's own page it opens there, never over itself in the modal (review round 1, 16).
+      const here = this.$route?.name === WORKSPACE_ROUTE && this.$route?.params?.workspace === name;
+
+      if (here || !await workspaceEmbeds()) {
         this.$router.push(workspaceRoute(name, link?.open ? link : undefined));
 
         return;
@@ -2235,7 +2550,8 @@ export default {
      * The workspace badge under a card's button does what Open it does (the person, 2026-12-04): the card's workspace
      * in the modal, where the face lands (its findings, its conversation), with the read mark an agent's report gets
      * when opened, and once the card was started here, the conversation that start began; focus back on the badge
-     * when it closes, since the badge is what was pressed.
+     * when it closes, since the badge is what was pressed. Open workspace in the caret opens it the same way, focus
+     * back on the badge too: it names the workspace, where the face may be a start one Enter away (review round 1).
      */
     openCardWorkspace(item) {
       const primary = this.primaryOf(item);
@@ -2247,7 +2563,7 @@ export default {
         this.viewed(item);
       }
 
-      return this.openWorkspace(item, item.workspace, primary.link, 'next-up-workspace-open');
+      return this.openWorkspace(item, this.workspaceNameOf(item), primary.link, 'next-up-workspace-open');
     },
 
     /** A pull request with no workspace: the workspace page's own PR view, in the same modal (§2.1 rule 3). */
@@ -2297,6 +2613,10 @@ export default {
 
     /** Back where the person was: the same scroll, and focus on the next row's primary (or this row's, or its `back`). */
     restore(item, next, back = '') {
+      // No card here to go back to: the modal gives focus back to what opened it, the Assistant's button.
+      if (this.headless) {
+        return;
+      }
       const was = this.scrollWas;
 
       this.$nextTick(() => {
@@ -2363,8 +2683,19 @@ export default {
 </script>
 
 <template>
+  <!-- Drawing nothing (WorkbenchCards.vue), it still opens a workspace over the page an Assistant card was pressed on. -->
+  <WorkspaceModal
+    v-if="headless && modal"
+    :name="modal.name"
+    :link="modal.link"
+    :pr="modal.pr"
+    :title="modal.title"
+    :url="modal.url"
+    @close="closed"
+  />
   <!-- The same frame as every My Work widget (the person, 2026-11-27: Next up must not stick out): no band. -->
   <Stack
+    v-else-if="!headless"
     gap="3"
     data-testid="next-up"
   >
@@ -3256,6 +3587,7 @@ export default {
                       <ActionButton
                         :button="buttonOf(item)"
                         :vars="varsOf(item)"
+                        :lead="leadOf(item)"
                         :extra="menuOf(item)"
                         :sheet-extra="sheetItems(item)"
                         block
@@ -3299,8 +3631,25 @@ export default {
                             One there: an accent badge with its name, so a card with one stands out, which opens it in the
                             modal Open it uses (the person, 2026-12-04); none: quiet words.
                           -->
+                          <!-- Open workspace making one: said here, where it will be, and not on the face (review round 1). -->
+                          <template v-if="makingOf(item)">
+                            <UiIcon
+                              name="icon-folder"
+                              size="xs"
+                              tone="working"
+                            />
+                            <UiText
+                              size="xs"
+                              tone="working"
+                              role="status"
+                              aria-busy="true"
+                              data-testid="next-up-workspace-making"
+                            >
+                              Making {{ makingOf(item) }}…
+                            </UiText>
+                          </template>
                           <UiBadge
-                            v-if="workspaceCaptionOf(item).name"
+                            v-else-if="workspaceCaptionOf(item).name"
                             as="button"
                             tone="accent"
                             size="xs"

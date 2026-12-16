@@ -314,7 +314,8 @@ before(async() => {
   for (const d of [seed, path.join(w, 'sessions'), path.join(w, 'conversations'), path.join(home, '.local/bin'), path.join(tmp, 'proc')]) {
     fs.mkdirSync(d, { recursive: true });
   }
-  for (const file of ['seed/agent/state-api.mjs', 'seed/agent/provider-adapter.mjs', 'seed/agent/adapter-history.mjs', 'seed/agent/agy-acp-adapter.mjs', 'seed/agent/tmux-legacy-adapter.mjs']) {
+  // Claude Code's structured chat runs only with its connection (claude-stream-connection.mjs, asking claude-platform-env.mjs).
+  for (const file of ['seed/agent/state-api.mjs', 'seed/agent/provider-adapter.mjs', 'seed/agent/adapter-history.mjs', 'seed/agent/agy-acp-adapter.mjs', 'seed/agent/tmux-legacy-adapter.mjs', 'seed/agent/claude-stream-connection.mjs', 'seed/claude-platform-env.mjs']) {
     fs.copyFileSync(path.join(PKG, file), path.join(seed, path.basename(file)));
   }
   const realClaudeAdapter = path.join(PKG, 'seed/agent/claude-stream-adapter.mjs');
@@ -353,6 +354,8 @@ before(async() => {
   const fakeClaude = path.join(home, '.local/bin/claude');
 
   writeFile(fakeAgy, FAKE_AGY_ACP, 0o755);
+  // The cluster has no choice saved: every Claude Code conversation here is the login.
+  writeFile(path.join(home, '.local/bin/kubectl'), "#!/bin/sh\necho 'Error from server (NotFound): not found' >&2\nexit 1\n", 0o755);
   writeFile(fakeClaude, [
     '#!/usr/bin/env node',
     "const readline = require('node:readline');",

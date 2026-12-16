@@ -12,9 +12,10 @@ const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 test('the stack layout draws the footer\'s groups: a 5 hr row over each plan\'s week', () => {
   const meters = read('components/UsageMeters.vue');
   const template = meters.slice(meters.indexOf('<template>'));
-  const stack = template.slice(template.indexOf('v-else-if="groups.length"'));
+  // Or, with no plan to draw, the Workbench's line naming Claude Platform on AWS (`onAws`).
+  const stack = template.slice(template.indexOf('v-else-if="groups.length || onAws"'));
 
-  assert.match(template, /v-if="groups\.length && layout === 'footer'"/);
+  assert.match(template, /v-if="\(groups\.length \|\| onAws\) && layout === 'footer'"/);
   assert.ok(stack.length > 0, 'the stack draws `groups`, not the week-only meters');
   assert.match(stack, /v-for="group in groups"/);
   assert.match(stack, /v-for="row in group\.rows"/);

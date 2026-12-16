@@ -1242,6 +1242,84 @@ async function readIdentities(lib, facts) {
   return dirs;
 }
 
+/*
+ * What each claude conversation that has stopped still runs in the background, as `backgroundLive` on its facts
+ * (subagents.mjs backgroundLive), which the fold reads as working (agent-conversations.mjs foldConversation;
+ * assistant-cards-brief spec v1, 3). Read off the end of its main transcript, as much as rest-idle.mjs reads, and
+ * read again only once that file moves: one waiting on its background work writes nothing until the work reports.
+ */
+const BACKGROUND_TAIL_BYTES = 1024 * 1024;
+const BACKGROUND_LEDGERS_MAX = 200;
+const BACKGROUND_STOPPED = new Set(['Stop', 'StopFailure', 'Notification']);
+const backgroundLedgers = new Map();
+
+async function withBackground(facts) {
+  const lib = await seedImport('subagents.mjs', 'background work does not count as working');
+
+  if (!lib?.backgroundLive) {
+    return;
+  }
+  for (const fact of facts.values()) {
+    if (!fact.alive || fact.resting || !BACKGROUND_STOPPED.has(fact.event) || !/\.jsonl$/.test(fact.transcript || '')) {
+      continue;
+    }
+    const ledger = await backgroundLedger(lib, fact.transcript);
+
+    if (ledger) {
+      // What was started before this pod went with it.
+      fact.backgroundLive = lib.backgroundLive(ledger, Date.now(), containerStartedMs());
+    }
+  }
+}
+
+/** A main transcript's launches and their notifications (subagents.mjs ledgerLine), from its last megabyte; null when it cannot be read. */
+async function backgroundLedger(lib, file) {
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+  let handle;
+
+  try {
+    // Only a transcript under the projects, as scanTitle reads: the path is the state file's, written by a hook.
+    projectsReal = projectsReal || await fs.promises.realpath(PROJECTS_DIR);
+    if (!(await fs.promises.realpath(file)).startsWith(`${ projectsReal }/`)) {
+      return null;
+    }
+    handle = await fs.promises.open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    const stat = await handle.stat();
+
+    if (!stat.isFile()) {
+      return null;
+    }
+    const held = backgroundLedgers.get(file);
+
+    if (held && held.ino === stat.ino && held.size === stat.size && held.mtimeMs === stat.mtimeMs) {
+      return held.ledger;
+    }
+    const take = Math.min(stat.size, BACKGROUND_TAIL_BYTES);
+    const buf = Buffer.alloc(take);
+    const { bytesRead } = await handle.read(buf, 0, take, stat.size - take);
+    const lines = buf.subarray(0, bytesRead).toString('utf8').split('\n');
+    const ledger = lib.newLedger();
+
+    // A read that starts inside the file starts inside a line.
+    for (const line of take < stat.size ? lines.slice(1) : lines) {
+      lib.ledgerLine(ledger, line);
+    }
+    backgroundLedgers.delete(file);
+    backgroundLedgers.set(file, {
+      ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, ledger,
+    });
+    if (backgroundLedgers.size > BACKGROUND_LEDGERS_MAX) {
+      backgroundLedgers.delete(backgroundLedgers.keys().next().value);
+    }
+
+    return ledger;
+  } catch {
+    return null;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
 /**
  * What has been folded so far: each conversation's last believable state and its rev (`held`), the
  * listing's own rev, and the facts the answer was made from. Folded once per run of the script,
@@ -1353,7 +1431,9 @@ async function foldListing(lib, text, at, from) {
     if (!complete) {
       throw new Error('The listing did not run to the end.');
     }
+    // A structured chat's adapter first, so what it still runs in the background is read off the state it overlays.
     overlayAdapterFacts(facts);
+    await withBackground(facts);
 
     const dirs = await readIdentities(lib, facts);
     const keep = new Map();
@@ -1529,7 +1609,13 @@ async function conversationOne(id, arrived) {
   if (!complete) {
     return answer({ error: 'The read did not run to the end.' });
   }
-  const fact = adapterFactOverlay(id, facts.get(id) || null);
+  const overlaid = adapterFactOverlay(id, facts.get(id) || null);
+
+  if (overlaid) {
+    facts.set(id, overlaid);
+  }
+  await withBackground(facts);
+  const fact = facts.get(id) || null;
   const dir = await readIdentity(lib, id, fact?.transcript || '', Date.now() + ONE_TITLE_WAIT_MS);
   const listed = () => conversationFold.list.conversations.find((c) => c.id === id) || null;
   const at = new Date(held.at).toISOString();
@@ -2409,6 +2495,11 @@ const WRITES = [
       const said = run.out.trim().split('\n').pop() || '';
 
       if (said === 'FORKED') {
+        // The connection the original started on goes with its transcript, before anything starts the fork's pane.
+        if (!lib.paneForkConnection(fs, SESSIONS_DIR, out.source, out.id)) {
+          return { status: 500, error: 'The transcript was copied, but which connection it started on could not be kept.', id: out.id };
+        }
+
         return { status: 200, id: out.id, source: out.source };
       }
 
@@ -2435,7 +2526,7 @@ const WRITES = [
 async function paneForks() {
   const [fork, ids] = await Promise.all([seedImport('pane-fork.mjs', '/conversations/fork is not served'), seedImport('conversation-id.mjs')]);
 
-  return fork && ids ? { forkScript: fork.forkScript, conversationProject: ids.conversationProject, conversationPrivate: ids.conversationPrivate } : null;
+  return fork && ids ? { forkScript: fork.forkScript, paneForkConnection: fork.paneForkConnection, conversationProject: ids.conversationProject, conversationPrivate: ids.conversationPrivate } : null;
 }
 
 /**
@@ -4031,11 +4122,12 @@ async function getAdapterManager() {
   }
   if (!adapterManagerLoading) {
     adapterManagerLoading = (async() => {
-      const [core, agy, claude, tmux] = await Promise.all([
+      const [core, agy, claude, tmux, connected] = await Promise.all([
         seedImport('provider-adapter.mjs', 'structured chat adapters are not available'),
         seedImport('agy-acp-adapter.mjs', 'AgyAcpAdapter is not available'),
         seedImport('claude-stream-adapter.mjs', 'ClaudeStreamAdapter is not available'),
         seedImport('tmux-legacy-adapter.mjs', 'TmuxLegacyAdapter is not available'),
+        seedImport('claude-stream-connection.mjs', 'Claude Code conversations start in the terminal, which keeps their connection'),
       ]);
 
       if (!core?.ProviderAdapterManager) {
@@ -4046,8 +4138,20 @@ async function getAdapterManager() {
       if (agy?.AgyAcpAdapter) {
         mgr.register('acp', (opts) => new agy.AgyAcpAdapter(opts));
       }
-      if (claude?.ClaudeStreamAdapter) {
-        mgr.register('stream-json', (opts) => new claude.ClaudeStreamAdapter(opts));
+      /*
+       * Claude Code's structured chat keeps the connection its conversation started on, as the pane loop does
+       * (claude-session.sh): the same record and the same helper, asked at every start, and a stop with its reason
+       * rather than the login. Never the bare adapter, which would start every conversation on whatever this process
+       * holds: without the connection, Claude Code conversations stay in the terminal (paneStart falls back to it).
+       */
+      if (claude?.ClaudeStreamAdapter && connected?.claudeStreamConnected) {
+        const ConnectedClaude = connected.claudeStreamConnected(claude.ClaudeStreamAdapter, {
+          sessionsDir: SESSIONS_DIR,
+          helper:      `${ SEED }/claude-platform-env.mjs`,
+          asPaneUser,
+        });
+
+        mgr.register('stream-json', (opts) => new ConnectedClaude(opts));
       }
       if (tmux?.TmuxLegacyAdapter) {
         mgr.register('tmux', (opts) => new tmux.TmuxLegacyAdapter(opts));

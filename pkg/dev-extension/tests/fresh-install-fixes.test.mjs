@@ -376,11 +376,12 @@ test('an issue\'s closing pull requests, each with whether it merged, whoever wr
   const show = myWorkShow({
     closedByPullRequestsReferences: {
       totalCount: 1,
-      nodes:      [{ number: 20011, url: 'https://github.com/rancher/dashboard/pull/20011', state: 'MERGED', merged: true, repository: { nameWithOwner: 'Rancher/Dashboard' } }],
+      nodes:      [{ number: 20011, url: 'https://github.com/rancher/dashboard/pull/20011', state: 'MERGED', merged: true, closedAt: '2026-12-01T10:00:00Z', repository: { nameWithOwner: 'Rancher/Dashboard' } }],
     },
   }, 'octocat');
 
-  assert.deepEqual(show.closingPrs, [{ repo: 'rancher/dashboard', number: 20011, url: 'https://github.com/rancher/dashboard/pull/20011', state: 'MERGED', merged: true }]);
+  // And when it closed (backport-done, 2026-12-09): one linked long after does not wake a snoozed card.
+  assert.deepEqual(show.closingPrs, [{ repo: 'rancher/dashboard', number: 20011, url: 'https://github.com/rancher/dashboard/pull/20011', state: 'MERGED', merged: true, closedAt: '2026-12-01T10:00:00Z' }]);
   assert.deepEqual(myWorkShow({}, 'octocat').closingPrs, []);
 });
 

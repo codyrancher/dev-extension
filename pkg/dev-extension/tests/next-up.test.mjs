@@ -326,9 +326,10 @@ test('defect 5: no "Start the review" while a pass is running or asking', () => 
   const statuses = { 'lte-pr-9': { kind: 'review', stage: 'agent', agent: 'idle', reviewed: false, pr: 9 } };
 
   assert.deepEqual(ids(workspaceItems({ statuses, workspaces: ws })), ['review-unstarted']);
-  assert.deepEqual(ids(workspaceItems({ statuses, workspaces: ws, conversations: [{ id: 'c', workspace: 'lte-pr-9', state: 'working' }] })), []);
-  assert.deepEqual(ids(workspaceItems({ statuses, workspaces: ws, conversations: [{ id: 'c', workspace: 'lte-pr-9', state: 'input' }] })), []);
-  assert.deepEqual(ids(workspaceItems({ statuses: { 'lte-pr-9': { ...statuses['lte-pr-9'], agent: 'working' } }, workspaces: ws })), []);
+  // Running or asking, it is In progress and opens it (assistant-cards-brief spec v1, 4).
+  assert.deepEqual(ids(workspaceItems({ statuses, workspaces: ws, conversations: [{ id: 'c', workspace: 'lte-pr-9', state: 'working' }] })), ['review-running']);
+  assert.deepEqual(ids(workspaceItems({ statuses, workspaces: ws, conversations: [{ id: 'c', workspace: 'lte-pr-9', state: 'input' }] })), ['review-running']);
+  assert.deepEqual(ids(workspaceItems({ statuses: { 'lte-pr-9': { ...statuses['lte-pr-9'], agent: 'working' } }, workspaces: ws })), ['review-running']);
 });
 
 test('defect 6: an empty findings pass and an all-good one both read "Finish the review"', () => {
@@ -521,8 +522,9 @@ test('Look first only on a card whose face starts an agent, and never on an issu
   const look = (task, extra = {}) => nextUpRowActions(item(task, extra)).menu.filter((m) => m.id === 'look-first');
 
   assert.deepEqual(look('review-asked', { repo: 'rancher/dashboard', number: 4, subject: 'rancher/dashboard#4' }).map((m) => m.pr), [{ repo: 'rancher/dashboard', number: 4 }]);
-  assert.equal(look('review-unstarted', { workspace: 'lte-pr-4', number: 4 })[0].workspace, 'lte-pr-4');
-  assert.equal(nextUpRowActions(item('review-asked', { repo: 'rancher/dashboard', number: 4 })).menu[0].id, 'look-first', 'first');
+  // Its workspace is Open workspace's now (open-workspace-brief spec v1): Look first never points at one.
+  assert.deepEqual(look('review-unstarted', { workspace: 'lte-pr-4', number: 4, repo: 'rancher/dashboard' }), []);
+  assert.deepEqual(nextUpRowActions(item('review-asked', { repo: 'rancher/dashboard', number: 4 })).menu.slice(0, 2).map((m) => m.id), ['open-workspace', 'look-first'], 'right after Open workspace');
   assert.deepEqual(look('issue-not-started', { repo: 'rancher/dashboard', number: 4, subject: 'issue:rancher/dashboard#4' }), []);
   assert.deepEqual(look('jira-bug', { subject: 'bug:SURE-1' }), []);
   for (const task of ['review-findings', 'merge', 'agent-question']) {
@@ -558,7 +560,7 @@ test('every Next up runner refuses without a press, and every start asks the set
   const run = fs.readFileSync(path.join(here, '..', 'home', 'next-up-run.ts'), 'utf8');
   const runners = [...run.matchAll(/export async function (\w+)\(([^)]*)\)/g)];
 
-  assert.deepEqual(runners.map((m) => m[1]), ['startNextUp', 'startNextUpPrompt', 'markNextUp', 'saveSnoozeReasons', 'undoDoneNextUp', 'unsnoozeNextUp']);
+  assert.deepEqual(runners.map((m) => m[1]), ['makeNextUpWorkspace', 'startNextUp', 'startNextUpPrompt', 'markNextUp', 'saveSnoozeReasons', 'undoDoneNextUp', 'unsnoozeNextUp']);
   for (const [, name] of runners) {
     const body = run.slice(run.indexOf(`export async function ${ name }(`));
 
@@ -568,11 +570,17 @@ test('every Next up runner refuses without a press, and every start asks the set
 
   assert.match(start, /if \(\(ACTIONS as Record<string, \{ starts\?: boolean \}>\)\[id\]\?\.starts && !\(await requireSetup\(needsOf\(id\) as never, whyOf\(id, item\)\)\)\) \{\n\s+return \{ ok: false, cancelled: true \};/);
   assert.ok(start.indexOf('requireSetup(') < start.indexOf('switch (id)'), 'the gate comes before any start');
+  // Open workspace makes a workspace only past the same gate, asked for what a start needs (GitHub).
+  const make = run.slice(run.indexOf('export async function makeNextUpWorkspace('), run.indexOf('export async function startNextUp('));
+
+  assert.match(make, /if \(!\(await requireSetup\(needsOf\(id\) as never, whyOf\(id, item\)\)\)\) \{\n\s+return \{ ok: false, cancelled: true \};/);
+  assert.ok(make.indexOf('requireSetup(') < make.indexOf('workspaceFor('), 'the gate comes before the workspace is made');
   // The widget hands the runners the press it heard, never a stored one or none.
   for (const file of ['components/home/widgets/NextUpWidget.vue']) {
     const text = fs.readFileSync(path.join(here, '..', file), 'utf8');
 
-    for (const call of text.match(/(startNextUp|decideNextUp|markNextUp|unsnoozeNextUp|markDraftsNextUp|fixStuckNextUp)\([^)]*\)/g) || []) {
+    assert.ok((text.match(/makeNextUpWorkspace\([^)]*\)/g) || []).length, 'Open workspace is pressed through its runner');
+    for (const call of text.match(/(startNextUp|decideNextUp|markNextUp|unsnoozeNextUp|markDraftsNextUp|fixStuckNextUp|makeNextUpWorkspace)\([^)]*\)/g) || []) {
       assert.match(call, /pressNow\(\)|, press[,)]/, `${ file }: ${ call }`);
     }
     assert.doesNotMatch(text, /setInterval\(|setTimeout\([^)]*(startNextUp|decideNextUp|markNextUp|markDraftsNextUp)/);

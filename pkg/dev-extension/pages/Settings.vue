@@ -13,6 +13,7 @@ import {
 import { installState } from '../install-state';
 import ConnectionsSection from '../components/connect/ConnectionsSection.vue';
 import ConnectionRow from '../components/connect/ConnectionRow.vue';
+import ClaudeConnection from '../components/connect/ClaudeConnection.vue';
 import { watchSetupStatus, setupHealth } from '../setup-status';
 import { askAgentSignin, agentSignedInAt } from '../agent-signin';
 import { agentSigninRow } from '../agent-signin.mjs';
@@ -45,7 +46,7 @@ export default {
   name: 'DevSettings',
 
   components: {
-    AsyncButton, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields, ConnectionsSection, ConnectionRow, SkillsRow, RemoveDevSection, DevVersionSection, PeopleSection, HooksSettingsSection,
+    AsyncButton, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields, ConnectionsSection, ConnectionRow, ClaudeConnection, SkillsRow, RemoveDevSection, DevVersionSection, PeopleSection, HooksSettingsSection,
     Page, Section, Stack, Row, Grid, Box, Divider,
     UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCheckbox, UiRadioGroup, UiSwitch, UiModal, UiList,
   },
@@ -330,6 +331,8 @@ export default {
           'instance-admins':   { id: 'instance-admins', open: () => { this.showAdminOrgs = true; } },
           cli:                 { id: 'cli', open: () => { this.showCli = true; } },
           'agent-cli':         { id: 'cli', open: () => { this.showCli = true; } },
+          // How new conversations connect, inside Agent CLI: the Coding agent row's Edit (connections.mjs).
+          'claude-connection': { id: 'claude-connection', highlight: 'cli', open: () => { this.showCli = true; } },
           team:                { id: 'team', open: () => { this.showTeam = true; } },
           skills:              { id: 'skills' },
           files:               { id: 'files' },
@@ -344,7 +347,7 @@ export default {
         }
         hit.open?.();
         domId = hit.id;
-        highlightKey = hit.id;
+        highlightKey = hit.highlight || hit.id;
       }
 
       this.highlighted = highlightKey;
@@ -355,8 +358,17 @@ export default {
         }
       }, 4000);
 
-      await this.$nextTick();
-      const el = this.$el?.querySelector?.(`[id="${ domId }"]`);
+      // A target inside a section (how new conversations connect, in Agent CLI) is drawn only once the section opens,
+      // which on a fresh load is after this: so wait for it, up to three seconds, rather than scroll to nothing.
+      let el = null;
+
+      for (let i = 0; i < 30 && !el; i++) {
+        await this.$nextTick();
+        el = this.$el?.querySelector?.(`[id="${ domId }"]`);
+        if (!el) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+      }
 
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -386,7 +398,14 @@ export default {
         events.forEach((name) => window.removeEventListener(name, stop, true));
       };
 
-      observer.observe(this.$el);
+      // Every box from the target up to the page: the page keeps its height while its body scrolls, so watching it alone
+      // missed Connections filling in above, and a target reached from Setup ended below the fold (2026-12-15).
+      for (let node = el.parentElement; node; node = node.parentElement) {
+        observer.observe(node);
+        if (node === this.$el) {
+          break;
+        }
+      }
       events.forEach((name) => window.addEventListener(name, stop, true));
       setTimeout(stop, 10_000);
     },
@@ -621,6 +640,14 @@ export default {
             @pick="pickAgent"
           />
         </UiList>
+        <!--
+          How new conversations connect: the Claude login or Claude Platform on AWS (claude-connection.mjs). This
+          Rancher's, with one key for everyone, so an administrator's to set (GET and POST /claude/connection are `a`).
+        -->
+        <ClaudeConnection
+          v-if="isAdmin"
+          id="claude-connection"
+        />
         <UiRadioGroup
           :model-value="cli || 'claude'"
           :options="CLI_CHOICES.map((c) => ({ value: c.id, label: c.label }))"

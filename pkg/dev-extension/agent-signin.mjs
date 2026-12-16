@@ -20,6 +20,7 @@
 // it through every screen without a pod; agent-signin.ts hands it the real ones.
 import { CONNECTIONS, connectionAccountShown } from './connections.mjs';
 import { loginFrom } from './chat-state.mjs';
+import { claudeConnectionLine, claudeConnectionStateText } from './claude-connection.mjs';
 
 /** The name of the conversation the sign-in runs in. It is never listed in the drawer (`by: 'api'`). */
 export const SIGNIN_TITLE = 'Claude Code sign-in';
@@ -81,6 +82,8 @@ export const SIGNIN_AGENT_CLI = {
   signedOut: 'None of your conversations, fixes or reviews can start until you sign in to Claude Code.',
   // Another CLI chosen: its conversations still start, Claude Code's do not.
   signedOutOther: 'Your Claude Code conversations can\'t start until you sign in to it.',
+  // Claude Platform on AWS chosen: new conversations start, the ones that started on the login wait for it.
+  awsLoginOut:    'The Claude login is signed out: conversations that started on it cannot resume until it is signed in.',
 };
 export const SIGNIN_DRAWER = { line: 'Sign in to Claude Code to talk to your agent.', action: 'Sign in' };
 
@@ -111,6 +114,13 @@ export function signinNeeded(health, { cli = 'claude', signedInAt = 0, now = Dat
     return false;
   }
   if (signedInAt && now - signedInAt < SIGNIN_TRUST_MS) {
+    return false;
+  }
+  // A new conversation starts on Claude Platform on AWS while it is chosen and Connected, so the login is not asked
+  // for. Resuming one that started on the login still needs it, which its own pane asks for.
+  const connection = health?.cli?.claude?.connection;
+
+  if (connection?.via === 'aws' && connection.state === 'connected') {
     return false;
   }
 
@@ -175,6 +185,23 @@ export function agentSigninRow(health, { cli = 'claude', signedInAt = 0, now = D
   const base = {
     id: 'agent-signin', name: 'Claude Code', state: claude.state || 'unknown', line: [], note: '', caret: [],
   };
+
+  // Claude Platform on AWS chosen: the row is that connection and its check. The login stays beside it in the note,
+  // since a conversation that started on it resumes on it.
+  if (claude.connection?.via === 'aws') {
+    const c = claude.connection;
+    const fine = c.state === 'connected';
+
+    return {
+      ...base,
+      state:      fine ? 'signed-in' : (c.state || 'unknown'),
+      statusText: claudeConnectionStateText(c.state),
+      tone:       fine ? 'done' : (c.state && c.state !== 'unknown' ? 'attention' : 'secondary'),
+      line:       claudeConnectionLine(c).split(' · '),
+      note:       claude.state === 'signed-out' ? SIGNIN_AGENT_CLI.awsLoginOut : '',
+      face:       claude.state === 'signed-out' ? { id: 'signin', label: 'Sign in' } : { id: 'open', label: 'Open the agent' },
+    };
+  }
 
   if (claude.state === 'signed-in') {
     return {

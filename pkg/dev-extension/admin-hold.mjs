@@ -29,6 +29,8 @@ export const PERSON_ROUTES = [
   'GET /agent-seed/rollout', 'GET /agents-api/chat', 'GET /agents-api/commands', 'GET /agents-api/earlier',
   'GET /agents-api/options', 'GET /agents-api/origins', 'GET /agents-api/project-sessions',
   'GET /agents-api/report', 'GET /agents-api/sessions', 'GET /agents-api/stream', 'GET /agents-api/thinking',
+  // The Workbench's: whether anyone is using the shared browser before its pod is replaced (api-bootstrap.ts).
+  'GET /agents/conversations',
   'GET /assistant', 'GET /automations/defs', 'GET /automations/events', 'GET /automations/events/{x}',
   'GET /automations/status', 'GET /automations/team', 'GET /automations/{x}/runs', 'GET /browser/contexts',
   'GET /comment-style', 'GET /conversations', 'GET /conversations/{x}/chat', 'GET /conversations/{x}/read',

@@ -1185,6 +1185,8 @@ const WRITES = [
   ['PUT /me/hooks/repo', true],
   ['POST /me/hooks/repo/push', true],
   ['POST /me/hooks/repo/pull', true],
+  // How new conversations connect (2026-12-15): the choice and the AWS values, written by the holder like every setting.
+  ['POST /claude/connection', true],
 ];
 
 test('the static list of the writes the holder makes, against every write route server.mjs serves', () => {

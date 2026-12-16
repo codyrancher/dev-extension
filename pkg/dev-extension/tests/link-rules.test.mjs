@@ -142,13 +142,32 @@ test('harvester#11247: a teammate\'s fix and a bot\'s backport, Ready For Testin
 });
 
 test('with QA on any of its boards, by column name, whatever the board', () => {
-  assert.deepEqual(QA_COLUMNS, ['ready for testing', 'testing', 'qa review']);
+  assert.deepEqual(QA_COLUMNS, ['ready for testing', 'testing', 'qa blocked', 'to test', 'qa working', 'qa review', 'done']);
   assert.equal(withQa({ projectStatus: board('Triaged', 'Product Backlog Triage', [{ project: 'Harvester Sprint', name: 'Ready For Testing' }]) }), true, 'the sprint board, after a triage board');
   assert.equal(withQa({ projectStatus: board('QA Review', 'UI Project Board') }), true);
   assert.equal(withQa({ projectStatus: board('Testing', 'Longhorn Sprint') }), true);
   assert.equal(withQa({ projectStatus: { name: 'Ready For Testing', project: 'Harvester Sprint' } }), true, 'a status from before `boards`');
   assert.equal(withQa({ projectStatus: board('Review', 'UI Project Board') }), false);
   assert.equal(withQa({ projectStatus: null }), false);
+});
+
+test('the UI Project Board\'s columns after Review say QA has it or it is finished: rancher/dashboard#19860-19862 (2026-12-09)', () => {
+  // Each column on its own, so a column left out fails by name.
+  for (const name of ['QA Blocked', 'To Test', 'QA Working', 'QA Review', 'Done']) {
+    const issue = { ...assigned(19862, ['kind/bug'], []), repo: 'rancher/dashboard', projectStatus: board(name, 'UI Project Board') };
+
+    assert.equal(withQa(issue), true, name);
+    assert.deepEqual(issueTracks(issue).code, { state: 'done', prs: [], board: true }, name);
+    assert.deepEqual(cardsOf([issue]), [], `${ name }: no card`);
+  }
+  assert.equal(withQa({ projectStatus: board(' qa working ', 'UI Project Board') }), true, 'by name, case and spaces aside');
+  // Before QA has it, the card stays.
+  for (const name of ['Backlog', 'To Do', 'In Progress', 'Review']) {
+    const issue = { ...assigned(1, ['kind/bug'], []), repo: 'rancher/dashboard', projectStatus: board(name, 'UI Project Board') };
+
+    assert.equal(withQa(issue), false, name);
+    assert.equal(cardsOf([issue]).length, 1, `${ name }: its card stays`);
+  }
 });
 
 test('with QA and require/doc: the docs follow, its code line says With QA; an open PR of the person\'s stays its own card', () => {

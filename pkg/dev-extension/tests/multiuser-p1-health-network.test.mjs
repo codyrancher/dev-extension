@@ -85,7 +85,7 @@ test('mutation: a failed look that asks for nothing is caught', async() => {
   assert.equal(source.split(from).length, 2);
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mu-health-network-mutant-')), 'system-health.mjs');
 
-  fs.writeFileSync(file, source.replace(from, '    ...(false ? [`The NetworkPolicies').replace("'../service-readiness.mjs'", `'${ pathToFileURL(path.join(here, '..', 'service-readiness.mjs')).href }'`));
+  fs.writeFileSync(file, source.replace(from, '    ...(false ? [`The NetworkPolicies').replace("'../service-readiness.mjs'", `'${ pathToFileURL(path.join(here, '..', 'service-readiness.mjs')).href }'`).replace("'../claude-connection.mjs'", `'${ pathToFileURL(path.join(here, '..', 'claude-connection.mjs')).href }'`).replace("'./shared-browser.mjs'", `'${ pathToFileURL(path.join(here, '..', 'dev-api', 'shared-browser.mjs')).href }'`));
   const mutant = await import(pathToFileURL(file).href);
 
   assert.equal(mutant.systemHealthNetwork({ at: AT, failed: refused() }).warn, undefined);

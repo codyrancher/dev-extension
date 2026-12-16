@@ -64,6 +64,8 @@ import { playedTours, syncPlayedTours } from '../tour-play';
 import { releaseNotice } from '../release-notice';
 import { LIVE_FEED_EVERY_MS } from '../live-feed.mjs';
 import LiveTourRow from '../components/LiveTourRow.vue';
+import WorkbenchCards from '../components/assistant/WorkbenchCards.vue';
+import SharedBrowserStatus from '../components/SharedBrowserStatus.vue';
 import { switcherPulses, SWITCHER_SEEN_MS } from '../live-differs.mjs';
 import {
   AppShell, Box, ChatMark, ClaudeLogo, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
@@ -94,7 +96,7 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, SessionSigninModal, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, AccessGate, LiveMenu, HookFailureBar, WhatsNewSheet, LiveTourRow, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, SessionSigninModal, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, AccessGate, LiveMenu, HookFailureBar, WhatsNewSheet, LiveTourRow, WorkbenchCards, SharedBrowserStatus, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
   },
 
   data() {
@@ -1319,6 +1321,7 @@ export default {
     >
       <UsageMeters layout="footer" />
       <Spacer />
+      <SharedBrowserStatus />
       <!-- The Ranchers, and the chores the sidebar did on every page: the picker, a setup's Rancher token, the reconciles. -->
       <DevSidebar mode="footer" />
     </template>
@@ -1383,6 +1386,8 @@ export default {
       >
         {{ hooksState.toast.message }}
       </UiToast>
+      <!-- The Workbench's cards for the Assistant on every Dev page, drawing nothing (none while My Work draws its own). -->
+      <WorkbenchCards />
     </template>
   </AppShell>
 </template>

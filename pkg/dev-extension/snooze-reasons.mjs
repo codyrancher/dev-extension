@@ -13,8 +13,9 @@
  *
  * What wakes a card: a pull request's new commits (anyone's), a comment or a review by someone other than the person,
  * draft turned ready (or back); an issue's comment by someone else, or a pull request linked to it opened, merged or
- * closed. Not a label, a title, a check run, or the person's own comment or review: those are not news. A card that is
- * neither (a workspace, a Jira bug) wakes when it moves at all (its changedAt).
+ * closed (not one first linked already closed or merged before the snooze). Not a label, a title, a check run, or the
+ * person's own comment or review: those are not news. A card that is neither (a workspace, a Jira bug) wakes when it
+ * moves at all (its changedAt).
  *
  * Pure, for tests/snooze-reasons.test.mjs. The writes are home/next-up-run.ts saveSnoozeReasons, one per press.
  */
@@ -199,12 +200,18 @@ export function wokeBy(item, mark, me = '') {
       });
     }
     const before = new Set(Array.isArray(was.prs) ? was.prs : []);
+    const closedAt = new Map([...(issue.closingPrs || []), ...(issue.prs || [])].filter((p) => p?.closedAt).map((p) => [`${ lower(p.repo) }#${ Number(p.number) }`, p.closedAt]));
 
     if (Array.isArray(was.prs)) {
       for (const entry of linkedOf(issue).filter((e) => !before.has(e))) {
         const [ref, state] = [entry.slice(0, entry.lastIndexOf(':')), entry.slice(entry.lastIndexOf(':') + 1)];
         const known = [...before].some((e) => e.startsWith(`${ ref }:`));
         const short = ref.replace(/^[^/]+\//, '');
+
+        // One that joins already closed or merged before the snooze (a link read for the first time) is not news.
+        if (!known && state !== 'OPEN' && closedAt.has(ref) && time(closedAt.get(ref)) <= time(mark.at)) {
+          continue;
+        }
 
         out.push({ kind: 'pr', text: state === 'MERGED' ? `${ short } was merged` : state === 'CLOSED' ? `${ short } was closed` : known ? `${ short } was reopened` : `${ short } was opened` });
       }

@@ -482,7 +482,7 @@ export function agyFoldLine(fold, line, cost = () => 0, how = {}) {
 /** What the main transcript says about the work it started, gathered as lines go by. */
 export function newLedger() {
   return {
-    launches: {}, byAgent: {}, notes: {}, stops: {}, turnAt: '',
+    launches: {}, byAgent: {}, notes: {}, stops: {}, events: {}, turnAt: '',
   };
 }
 
@@ -496,34 +496,49 @@ function tagOf(text, name) {
  * Null for text that is not one, and for a Monitor's event, which says the monitor is still going.
  */
 export function notificationOf(text, at = '') {
-  const s = String(text || '');
-  const start = s.indexOf('<task-notification>');
-
-  if (start < 0) {
-    return null;
-  }
-  const body = s.slice(start, s.indexOf('</task-notification>', start) + 1 || undefined);
-  const id = tagOf(body, 'task-id');
-  const status = tagOf(body, 'status').toLowerCase();
-
-  if (!id || !status) {
-    return null;
-  }
-  const usage = tagOf(body, 'usage');
-
-  return {
-    id,
-    toolUseId:  tagOf(body, 'tool-use-id'),
-    status,
-    summary:    tagOf(body, 'summary'),
-    result:     tagOf(body, 'result'),
-    outputFile: tagOf(body, 'output-file'),
-    tokens:     Number(tagOf(usage, 'subagent_tokens') || tagOf(usage, 'total_tokens')) || 0,
-    toolUses:   Number(tagOf(usage, 'tool_uses')) || 0,
-    durationMs: Number(tagOf(usage, 'duration_ms')) || 0,
-    at,
-  };
+  return notificationsOf(text, at).find((n) => n.status) || null;
 }
+
+/**
+ * Every task a text's `<task-notification>`s name, one entry each: a notice can carry several, and one notice can
+ * name several tasks that ended together (review round 1, 1), each taking that notice's status. A Monitor's event has
+ * no status, and is kept with `status: ''`: the monitor spoke, and is still going.
+ */
+export function notificationsOf(text, at = '') {
+  const s = String(text || '');
+  const out = [];
+
+  for (let start = s.indexOf('<task-notification>'); start >= 0; start = s.indexOf('<task-notification>', start + 1)) {
+    const end = s.indexOf('</task-notification>', start);
+    const body = s.slice(start, end < 0 ? undefined : end);
+    const status = tagOf(body, 'status').toLowerCase();
+    const usage = tagOf(body, 'usage');
+    const ids = [...body.matchAll(/<task-id>([\s\S]*?)<\/task-id>/g)].map((m) => m[1].trim()).filter(Boolean);
+
+    for (const id of new Set(ids)) {
+      out.push({
+        id,
+        toolUseId:  ids.length === 1 ? tagOf(body, 'tool-use-id') : '',
+        status,
+        summary:    tagOf(body, 'summary'),
+        result:     tagOf(body, 'result'),
+        outputFile: ids.length === 1 ? tagOf(body, 'output-file') : '',
+        tokens:     ids.length === 1 ? Number(tagOf(usage, 'subagent_tokens') || tagOf(usage, 'total_tokens')) || 0 : 0,
+        toolUses:   ids.length === 1 ? Number(tagOf(usage, 'tool_uses')) || 0 : 0,
+        durationMs: ids.length === 1 ? Number(tagOf(usage, 'duration_ms')) || 0 : 0,
+        at,
+      });
+    }
+  }
+
+  return out;
+}
+
+/**
+ * claude's own bookkeeping, never a turn: `api-request` and `api-request-blob` carry what was sent to the model, which
+ * replays earlier tool calls and results with no time of their own (review round 1, 1), and the file history.
+ */
+const LEDGER_SKIPS = /^(?:api-request|file-history|data-flow)/;
 
 /** The id a tool's result gave the work it started: an agent's `agentId:`, a shell's or a Monitor's task. */
 function startedId(text) {
@@ -558,7 +573,7 @@ export function ledgerLine(ledger, line) {
   let e = line;
 
   if (typeof line === 'string') {
-    if (!/task-notification|"tool_use"|"tool_result"|"type":"user"/.test(line)) {
+    if (!/task-notification|"tool_use"|"tool_result"|"type":"user"/.test(line) || /^\{"type":"(?:api-request|file-history|data-flow)/.test(line)) {
       return ledger;
     }
     try {
@@ -567,7 +582,7 @@ export function ledgerLine(ledger, line) {
       return ledger;
     }
   }
-  if (!e || typeof e !== 'object') {
+  if (!e || typeof e !== 'object' || LEDGER_SKIPS.test(String(e.type || ''))) {
     return ledger;
   }
   const at = typeof e.timestamp === 'string' ? e.timestamp : '';
@@ -578,9 +593,15 @@ export function ledgerLine(ledger, line) {
     ledger.turnAt = at;
   }
   if (typeof said === 'string' && said.includes('<task-notification>')) {
-    const note = notificationOf(said, at);
-
-    if (note) {
+    for (const note of notificationsOf(said, at)) {
+      if (!note.status) {
+        // A Monitor's event: it is still going, as of now.
+        ledger.events = ledger.events || {};
+        if (at > (ledger.events[note.id] || '')) {
+          ledger.events[note.id] = at;
+        }
+        continue;
+      }
       const held = ledger.notes[note.id];
 
       // The same notification, said again in another record: the first one's time stands.
@@ -592,24 +613,32 @@ export function ledgerLine(ledger, line) {
   for (const b of blocks) {
     if (b?.type === 'tool_use') {
       const input = b.input || {};
+      const was = ledger.launches[b.id];
 
-      if (b.name === 'Agent' || b.name === 'Task') {
+      if (was) {
+        // The same call said again (a copy, or a record with no time of its own): what was learned of it stands.
+        was.at = was.at || at;
+      } else if (b.name === 'Agent' || b.name === 'Task') {
         ledger.launches[b.id] = {
           toolUseId: b.id, kind: 'agent', at, name: String(input.name || ''), description: String(input.description || ''),
-          type: String(input.subagent_type || ''), background: !!input.run_in_background, id: ledger.launches[b.id]?.id || '',
+          type: String(input.subagent_type || ''), background: !!input.run_in_background, id: '', answered: false,
         };
       } else if ((b.name === 'Bash' && input.run_in_background) || b.name === 'Monitor') {
         ledger.launches[b.id] = {
           toolUseId: b.id, kind: b.name === 'Monitor' ? 'monitor' : 'shell', at, name: plainLine(input.description || input.command, 80),
           description: plainLine(input.command || input.description, 200), type: b.name === 'Monitor' ? 'Monitor' : 'shell', background: true, id: '',
-          timeoutMs: Number(input.timeout_ms) || 0,
+          answered: false, timeoutMs: Number(input.timeout_ms) || 0,
         };
       } else if ((b.name === 'TaskStop' || b.name === 'KillShell' || b.name === 'KillBash') && (input.task_id || input.shell_id)) {
-        ledger.stops[String(input.task_id || input.shell_id)] = at;
+        const id = String(input.task_id || input.shell_id);
+
+        ledger.stops[id] = ledger.stops[id] && (!at || ledger.stops[id] < at) ? ledger.stops[id] : at;
       }
     } else if (b?.type === 'tool_result' && ledger.launches[b.tool_use_id]) {
       const id = startedId(contentText(Array.isArray(b.content) ? b.content : [{ type: 'text', text: String(b.content || '') }]));
 
+      // Answered: a call whose answer named no id started nothing (refused, or failed before it ran).
+      ledger.launches[b.tool_use_id].answered = true;
       if (id) {
         ledger.launches[b.tool_use_id].id = id;
         ledger.byAgent[id] = b.tool_use_id;
@@ -777,9 +806,8 @@ export function subagentRows({ cli = 'claude', subs = [], ledger = newLedger(), 
     seen.add(launch.id);
     const note = ledger.notes[launch.id];
     const stopAt = ledger.stops[launch.id];
-    const age = now - Date.parse(launch.at || '');
-    // A Monitor ends at its timeout; a shell with no word for hours was most likely ended with its pane.
-    const expired = launch.kind === 'monitor' ? age > (launch.timeoutMs || 30 * 60_000) : age > 6 * 3600_000;
+    const spoke = launch.kind === 'monitor' ? ledger.events?.[launch.id] : '';
+    const expired = launchExpired(launch, now) || (!!spoke && now - Date.parse(spoke) > MONITOR_QUIET_MS);
     const state = stopAt || note?.status === 'killed' || note?.status === 'stopped' ? 'stopped'
       : note?.status === 'failed' ? 'failed' : note || (expired && launch.kind === 'monitor') ? 'done' : expired ? 'stopped' : 'working';
 
@@ -793,6 +821,55 @@ export function subagentRows({ cli = 'claude', subs = [], ledger = newLedger(), 
   }
 
   return nest(rows);
+}
+
+/**
+ * Whether background work has had its time: a Monitor ends at its timeout; anything with no word for hours most likely
+ * ended with its pane. One with no time of its own (known only from a record that replays it) cannot be dated, and has.
+ */
+function launchExpired(launch, now) {
+  const age = now - Date.parse(launch.at || '');
+
+  if (!Number.isFinite(age)) {
+    return true;
+  }
+
+  return launch.kind === 'monitor' ? age > (launch.timeoutMs || 30 * 60_000) : age > 6 * 3600_000;
+}
+
+/**
+ * How long a Monitor that has spoken counts as going with no further word: one that ends by itself says so only rarely
+ * (review round 1, 1: 2 of 52), and a wait-until monitor ends with its one event.
+ */
+export const MONITOR_QUIET_MS = 10 * 60_000;
+
+/**
+ * How much of what the main agent started in the background is still going, by its own transcript (the ledger): a
+ * shell or a Monitor, or a subagent started with `run_in_background`, with no notification, no TaskStop and not past
+ * its time (launchExpired, as the strip draws them). What was started before `since` (when this claude started) went
+ * with the claude before it. A conversation whose main agent stopped with any of it going reads `working`
+ * (agent-conversations.mjs foldConversation; assistant-cards-brief spec v1, 3).
+ */
+export function backgroundLive(ledger, now, since = 0) {
+  let live = 0;
+
+  for (const launch of Object.values(ledger?.launches || {})) {
+    // Started: its answer named the work's id, or it is still waiting for that answer (a call a moment old). The chat's
+    // strip draws only what has an id; a call answered without one started nothing. A stop counts even known only from
+    // a record with no time of its own.
+    const started = launch.id || (!launch.answered && now - (Date.parse(launch.at || '') || 0) < 2 * 60_000);
+    const spoke = launch.kind === 'monitor' && launch.id ? ledger.events?.[launch.id] : '';
+
+    if (!launch.background || !started || (Date.parse(launch.at || '') || 0) < since || (launch.id && (ledger.notes[launch.id] || Object.hasOwn(ledger.stops, launch.id))) || launchExpired(launch, now)) {
+      continue;
+    }
+    if (spoke && now - Date.parse(spoke) > MONITOR_QUIET_MS) {
+      continue;
+    }
+    live++;
+  }
+
+  return live;
 }
 
 /** What a working row is doing now: the tool running, or what it last said, with the latest message to or from a peer standing in for both. */

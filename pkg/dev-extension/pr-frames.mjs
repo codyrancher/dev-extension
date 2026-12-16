@@ -54,7 +54,8 @@ export function prFramesReviewPath(repo, num) {
 /**
  * The composite as GET /my-work/pr/{n} answers it: the item's detail with the review's findings,
  * drafted replies and run beside it, and whose token GitHub is read with. Null for an item that is not
- * a pull request, or not read yet.
+ * a pull request, or not read yet. `uploading` is the page's own: which file a submission in flight is
+ * uploading (`{ n, of, name }`, review-submit.mjs), so the post button can say so.
  */
 export function prCompose(item, review, viewer) {
   if (!item || item.kind !== 'pr' || !item.detail) {
@@ -66,6 +67,7 @@ export function prCompose(item, review, viewer) {
     localComments: Array.isArray(review?.comments) ? review.comments : [],
     replyDrafts:   Array.isArray(review?.replyDrafts) ? review.replyDrafts : [],
     run:           review?.run ?? null,
+    uploading:     review?.submit?.pending?.uploading || null,
     viewer:        viewer || '',
   };
 }

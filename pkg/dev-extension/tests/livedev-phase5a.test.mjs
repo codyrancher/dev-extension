@@ -488,7 +488,7 @@ const DRIVERS = {
 const ORDERED = [
   // Multi-user R2 (P2.15, pm B4): DEV_SECRET_OWNER taken off dev-api's Deployment.
   'api-bootstrap.ts:dropSecretOwnerEnv',
-  'api-bootstrap.ts:ensureRules', 'api-bootstrap.ts:ensureSourceConfigMap', 'api-bootstrap.ts:ensureTemplate', 'api-bootstrap.ts:ensureUiAggregatorApi', 'api-bootstrap.ts:ensureUiAggregatorApiService', 'api-bootstrap.ts:ensureVersioned',
+  'api-bootstrap.ts:ensureGithubBrowserCurrent', 'api-bootstrap.ts:ensureRules', 'api-bootstrap.ts:ensureSourceConfigMap', 'api-bootstrap.ts:ensureTemplate', 'api-bootstrap.ts:ensureUiAggregatorApi', 'api-bootstrap.ts:ensureUiAggregatorApiService', 'api-bootstrap.ts:ensureVersioned',
   // Multi-user phase 2's N=15: the roll a closed tab left undone, finished by a later page.
   'api-bootstrap.ts:rollOntoSource',
   'apps.ts:ensureDefaultApp', 'ensure.ts:replaceIfStale',
@@ -768,6 +768,8 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5a\'s piece
   // downstream proof additions put R1 near 653,000 as sent: its line moved to 700,000.
   // Live hooks phase 2 (LH2.0, 2026-12-13): about 669,800 before live hooks phase 2, whose hook store, versioning,
   // validator, rate limiter, private hooks workspace, and guide put dev-api near 710,000 as sent: its line moved to 760,000.
+  // About 688,000 with the Workbench's 0.3.87615 merged in (2026-12-15): Claude Platform on AWS, the shared browser kept
+  // up, GitHub's React uploader and merged backports leaving My Work, about 12,900 of it, within its line.
   // The budget is 900,000.
   assert.ok(devApiAsSent() < 760_000, `about 332,600, about 348,400 since Phase 5b, about 358,600 since Phase 5c, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it (${ devApiAsSent() })`);
   const devSource = devApiSource();

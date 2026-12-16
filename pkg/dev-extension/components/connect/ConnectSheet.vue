@@ -644,7 +644,10 @@ export default {
     },
 
     chooseFile() {
-      this.$refs.file?.click?.();
+      // The input is drawn inside the step's field loop, so Vue keeps its ref as a list (as focusFirst reads choose).
+      const input = Array.isArray(this.$refs.file) ? this.$refs.file[0] : this.$refs.file;
+
+      input?.click?.();
     },
 
     /** Check what was typed with its provider; save when it passes. The value is never part of what is shown. */

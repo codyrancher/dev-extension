@@ -101,10 +101,12 @@ test('home/next-up-run.ts creates workspaces for review-again and for issue/Jira
 
   // review-again creates workspace via startSkill -> workspaceFor and runs review-new-commits.
   assert.match(src, /case 'review-again':\n\s+return await startSkill\(item, 'Review the new commits'/);
-  // workspaceFor handles issue, Jira bug, and advisory cards in addition to PRs.
-  assert.match(src, /ensureWorkspace\(store, `issue-\$\{ item\.number \}`/);
-  assert.match(src, /ensureWorkspace\(store, jiraWorkspaceName\(key\)/);
-  assert.match(src, /ensureWorkspace\(store, alertWorkspaceName\(group\)/);
+  // workspaceFor handles issue, Jira bug, and advisory cards in addition to PRs: each is a plan (workspacePlanOf, which
+  // Open workspace makes the same one from), made by makeWorkspace.
+  assert.match(src, /async function workspaceFor\(item: Json\): Promise<string> \{[\s\S]{0,120}return makeWorkspace\(item, await workspacePlanOf\(item\)\);/);
+  assert.match(src, /name: `issue-\$\{ item\.number \}`/);
+  assert.match(src, /name: jiraWorkspaceName\(key\)/);
+  assert.match(src, /name: alertWorkspaceName\(group\)/);
 });
 
 test('AgentPanel omits global conversation tabs and New conversation button on mobile (narrow)', () => {

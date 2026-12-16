@@ -281,7 +281,10 @@ test('Start doc makes a docs workspace for no issue of its own repository, and n
   const widget = read('components/home/widgets/NextUpWidget.vue');
 
   assert.match(widget, /'doc-issue': 'doc'/);
-  assert.match(widget, /hasDocsWorkspace: \(issue\) => !!docsWorkspaceOf\(home\.workspaces, issue\)/);
+  // The docs card leaves once Start doc's workspace is its own card: an agent started there or it shows work; made with
+  // no agent and nothing in it, the card keeps it (open-workspace-brief spec v1 and review round 1).
+  assert.match(widget, /hasDocsWorkspace: \(issue\) => this\.workspaceTaken\(docsWorkspaceOf\(home\.workspaces, issue\)\?\.name\)/);
+  assert.match(widget, /docsWorkspaceOf: {2}\(issue\) => docsWorkspaceOf\(home\.workspaces, issue\)\?\.name \|\| ''/);
   assert.match(widget, /item\.task === 'docs-not-started' \|\| \(item\.origin === 'issue' && n\)/, 'its placeholders are its issue\'s');
   assert.match(widget, /task === 'docs-not-started' \? \{ pr: 0, docs: true, docsRepo: item\.data\?\.docsRepo \|\| '' \}/);
 });

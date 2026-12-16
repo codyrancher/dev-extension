@@ -18,7 +18,7 @@ import {
   personProjectBody, personProjectEnsure,
 } from '../dev-api/person-project.mjs';
 import {
-  TREE_VOLUMES_PSS_LABELS, TREE_VOLUMES_STORAGE_CLASS,
+  TREE_VOLUMES_STORAGE_CLASS,
   treeVolumesObjects, treeVolumesPodSpec, treeVolumesNamespacePatch, treeVolumesEnsure, treeVolumesDelete,
 } from '../dev-api/tree-volumes.mjs';
 import {
@@ -496,10 +496,11 @@ test('P5.2 S15 & S16: treeVolumes emits zero hostPath on Pod specs, baseline PSS
     assert.equal(pvcs[i].spec.volumeName, pvs[i].metadata.name);
   }
 
-  // Namespace patch applies baseline PSS + projectId on workspace ns, omits both on S16 excluded ns
+  // Namespace patch applies provenance + projectId on a workspace ns, and no projectId on an S16 excluded ns. Neither
+  // carries baseline PSS: that follows the pod the workspace runs (tests/pod-security-fit.test.mjs).
   const wsPatch = treeVolumesNamespacePatch({ workspace: 'ws-demo', projectId: 'local:p-alex123' });
 
-  assert.equal(wsPatch.metadata.labels['pod-security.kubernetes.io/enforce'], TREE_VOLUMES_PSS_LABELS['pod-security.kubernetes.io/enforce']);
+  assert.equal(wsPatch.metadata.labels['pod-security.kubernetes.io/enforce'], undefined);
   assert.equal(wsPatch.metadata.labels[ADMISSION_CONFIG_MANAGED_BY_LABEL], ADMISSION_CONFIG_MANAGED_BY_VALUE);
   assert.equal(wsPatch.metadata.annotations[PERSON_PROJECT_ANNOTATION], 'local:p-alex123');
 

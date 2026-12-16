@@ -31,9 +31,10 @@ export default {
       default: '',
     },
     /**
-     * The actions: `{ id, label, icon?, description?, disabled?, children?, pulse? }` (`description` a second line under the
-     * label); a row with children opens them in place. A `disabled` row is drawn and can be reached, so its description
-     * (what it waits on) is read out, but a press does nothing. `{ id, divider: true }`
+     * The actions: `{ id, label, icon?, description?, disabled?, children?, pulse?, noFirstFocus? }` (`description` a
+     * second line under the label; `noFirstFocus` keeps a row that makes something out of where focus starts as the sheet
+     * opens, the next row taking it); a row with children opens them in place. A `disabled` row is drawn and can be
+     * reached, so its description (what it waits on) is read out, but a press does nothing. `{ id, divider: true }`
      * is a rule between two groups, as a split button's menu draws one; a row's `caption` names the group it starts,
      * in small muted words over it, not a control (Snooze's "Until it changes" and "For a while", 2026-12-02). A row's
      * `count` is a badge after its label, in its `countTone`.
@@ -129,11 +130,13 @@ export default {
       return [...(this.$refs.panel?.querySelectorAll('button:not([disabled])') || [])];
     },
 
-    /** The current row when there is one, else the first. */
+    /** The current row when there is one, else the first not kept out of first focus. */
     focusFirst() {
-      const stops = this.stops();
+      const all = this.stops();
+      // A row kept out of where focus starts (`noFirstFocus`: one that makes something) is passed over, the next taking it.
+      const stops = all.filter((stop) => !stop.hasAttribute('data-no-first-focus'));
 
-      (stops.find((b) => b.getAttribute('aria-current') === 'true') || stops[0])?.focus({ preventScroll: true });
+      (stops.find((b) => b.getAttribute('aria-current') === 'true') || stops[0] || all[0])?.focus({ preventScroll: true });
     },
 
     /** Arrow keys walk the rows, wrapping, as a menu's do. */
@@ -275,6 +278,7 @@ export default {
                 class="ui-action-sheet__row"
                 :class="{ 'ui-action-sheet__row--current': !!current && row.id === current, 'ui-action-sheet__row--pulse': !!row.pulse && row.id !== current }"
                 :data-testid="`ui-action-sheet-${ row.id }`"
+                :data-no-first-focus="row.noFirstFocus ? 'true' : null"
                 :aria-haspopup="row.children && row.children.length ? 'true' : undefined"
                 :aria-label="row.ariaLabel || undefined"
                 :aria-disabled="row.disabled ? 'true' : undefined"

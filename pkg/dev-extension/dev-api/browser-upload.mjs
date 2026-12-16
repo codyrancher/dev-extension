@@ -3,6 +3,7 @@
 
 import fsBrowserUpload from 'node:fs';
 import pathBrowserUpload from 'node:path';
+import { GITHUB_UPLOAD_PROBE, GITHUB_UPLOAD_REACT, githubUploadGuard } from './github-upload.mjs';
 
 /** One CDP session on one target: send a command, wait for its id to come back. */
 export function cdpSession(wsUrl) {
@@ -304,9 +305,12 @@ export function browserUploadFor({
   /**
    * One file to `user-attachments`, through the shared browser, as the `user-attachments` href.
    *
-   * `hostUrl` is any page of the repo that still renders the classic uploader - the PR's own page.
-   * The viewport is forced because the shared browser's display can be 1x1 when nobody is watching
-   * it, and GitHub then serves a mobile layout with no uploader at all.
+   * `hostUrl` is the PR's own page. A page with the classic uploader gets BROWSER_UPLOAD_IN_PAGE; the React
+   * pull request page, which has none, gets its bottom comment box (github-upload.mjs). The tab is
+   * opened blank and told to refuse every write to GitHub but the upload's own before it loads the
+   * page, so nothing it does while uploading can post a comment, a review or a draft. The viewport is
+   * forced because the shared browser's display can be 1x1 when nobody is watching it, and GitHub then
+   * serves a mobile layout with no uploader at all.
    */
   async function uploadToGithub(file, hostUrl) {
     const stat = fsApi.statSync(file);
@@ -324,32 +328,31 @@ export function browserUploadFor({
     }
 
     const base = await cdpBase();
-    const opened = await fetchFn(`${ base }/json/new?${ encodeURIComponent(hostUrl) }`, { method: 'PUT' })
+    const opened = await fetchFn(`${ base }/json/new?about:blank`, { method: 'PUT' })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`the shared GitHub browser would not open a tab (${ r.status })`))));
     const session = connect(opened.webSocketDebuggerUrl);
 
     try {
+      await githubUploadGuard(session);
       await session.send('Page.enable');
       await session.send('Runtime.enable');
       await session.send('Emulation.setDeviceMetricsOverride', {
         width: 1280, height: 800, deviceScaleFactor: 1, mobile: false,
       });
-      // Opening the tab already navigated it; this is the wait for the uploader to exist, which is
-      // also the wait for the login to be there.
-      const deadline = Date.now() + timeoutMs;
+      await session.send('Page.navigate', { url: hostUrl });
+      // The wait for an uploader, which is also the wait for the login to be there. A loaded page with
+      // neither uploader is given three more looks, not the minute this used to wait for nothing.
+      const deadline = Date.now() + Math.min(timeoutMs, 30_000);
+      let page;
 
-      for (;;) {
-        const page = await evalInPage(session, () => ({
-          ready:     !!document.querySelector('input.js-data-upload-policy-url-csrf'),
-          loaded:    location.hostname === 'github.com' && document.readyState === 'complete',
-          signedOut: !document.querySelector('meta[name="user-login"]')?.content,
-        }));
+      for (let missing = 0; ;) {
+        page = await evalInPage(session, GITHUB_UPLOAD_PROBE);
 
-        if (page.ready) {
+        if (page.mode) {
           break;
         }
         /*
-         * Signed out says so as soon as the page is in, rather than after the minute's wait.
+         * Signed out says so as soon as the page is in, rather than at the deadline.
          *
          * GitHub names the person it is serving in `meta[name="user-login"]`, empty for nobody. A pull
          * request is public, so signed out it renders the visitor's page - marketing header, no comment
@@ -360,7 +363,7 @@ export function browserUploadFor({
           await githubSigninAsk(githubSigninWho(file), `uploading ${ name }`).catch(() => {});
           throw new Error(`The shared GitHub browser is signed out of GitHub, so ${ name } could not be uploaded and nothing was submitted. Open it from the Tools page (Open the GitHub browser), sign in, and submit again.`);
         }
-        if (Date.now() > deadline) {
+        if ((page.loaded && !page.box && ++missing > 3) || Date.now() > deadline) {
           const seen = await evalInPage(session, () => ({
             title:    document.title,
             url:      location.href,
@@ -375,14 +378,14 @@ export function browserUploadFor({
           const why = !seen ? ''
             : seen.login ? ' That is a sign-in page: the shared browser is signed out of GitHub, so open it from the Tools page (Open the GitHub browser) and sign in.'
               : seen.notFound ? ' That is a 404: the pull request is not where this looked for it, which usually means the workspace is pointed at the wrong repository.'
-                : ' The browser is signed in and the page loaded, so this is a page GitHub no longer gives the classic uploader - the upload needs another way in.';
+                : ` The browser is signed in, and this page has no uploader${ page.box ? ': its comment box never became usable' : '' }.`;
 
-          throw new Error(`GitHub's uploader never appeared on ${ hostUrl } after 60s - ${ where }.${ why }`);
+          throw new Error(`GitHub's uploader is not on ${ hostUrl } - ${ where }.${ why }`);
         }
         await new Promise((r) => setTimeout(r, pollMs));
       }
 
-      const href = await evalInPage(session, BROWSER_UPLOAD_IN_PAGE, { b64: fsApi.readFileSync(file).toString('base64'), name, ct });
+      const href = await evalInPage(session, page.mode === 'classic' ? BROWSER_UPLOAD_IN_PAGE : GITHUB_UPLOAD_REACT, { b64: fsApi.readFileSync(file).toString('base64'), name, ct });
 
       if (!href) {
         throw new Error(`GitHub accepted ${ name } but returned no href.`);

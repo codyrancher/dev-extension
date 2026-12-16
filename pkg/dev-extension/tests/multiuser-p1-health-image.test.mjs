@@ -82,7 +82,7 @@ async function mutated(from, to) {
   assert.equal(source.split(from).length, 2, `the mutation's target is in system-health.mjs once: ${ from }`);
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mu-health-mutant-')), 'system-health.mjs');
 
-  fs.writeFileSync(file, source.replace(from, () => to).replace("'../service-readiness.mjs'", `'${ pathToFileURL(path.join(here, '..', 'service-readiness.mjs')).href }'`));
+  fs.writeFileSync(file, source.replace(from, () => to).replace("'../service-readiness.mjs'", `'${ pathToFileURL(path.join(here, '..', 'service-readiness.mjs')).href }'`).replace("'../claude-connection.mjs'", `'${ pathToFileURL(path.join(here, '..', 'claude-connection.mjs')).href }'`).replace("'./shared-browser.mjs'", `'${ pathToFileURL(path.join(here, '..', 'dev-api', 'shared-browser.mjs')).href }'`));
 
   return import(pathToFileURL(file).href);
 }

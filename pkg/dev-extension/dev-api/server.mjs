@@ -36,6 +36,12 @@ import {
   devSettings, devSettingsFrom, devSettingsUse, devSettingsReader, devSettingsMissing, DEV_SETTINGS_HOLD_MS,
   devSettingsSkills, devSettingsSkillsDefault, DEV_SETTINGS_PLUGIN, DEV_SETTINGS_KEYS, DEV_SETTINGS_NAMESPACE, DEV_SETTINGS_MAP,
 } from '../dev-settings.mjs';
+import {
+  CLAUDE_CONNECTION_SECRET, CLAUDE_CONNECTION_SECRET_KEY, CLAUDE_CONNECTION_REGION, CLAUDE_CONNECTION_RECORD, claudeConnectionProblems, claudeConnectionFieldError,
+} from '../claude-connection.mjs';
+import {
+  CLAUDE_CONNECTION_PENDING, CLAUDE_CONNECTION_CHECK_MS, claudeConnectionScript, claudeConnectionCheck, claudeConnectionCounts,
+} from './claude-connection.mjs';
 import { newsOf } from './news.mjs';
 import {
   HUB_LINGER_MS, vpnWatchEvery, toolsWatchEvery, hubReadIn, heldFor, SECRET_STORES_HOLD_MS, RANCHER_MASTER_HOLD_MS,
@@ -159,7 +165,7 @@ import {
   accessPeopleOwnerDisplayNames, accessPeopleResolveOwnerDisplayName,
   accessPeopleRestoreUser, accessPeopleFilterRegistrar,
 } from './access-people.mjs';
-import { treeVolumesEnsure, treeVolumesDelete, treeVolumesNamespacePatch } from './tree-volumes.mjs';
+import { treeVolumesBaselineFixes, treeVolumesEnsure, treeVolumesDelete, treeVolumesNamespacePatch } from './tree-volumes.mjs';
 import {
   personScopeFor, personScopeRecords, personScopeActive, personScopeAdopted, PERSON_SCOPE_AGENT_POD,
 } from './person-scope.mjs';
@@ -239,6 +245,10 @@ import { reviewSubmitFor } from './review-submit.mjs';
 import {
   SYSTEM_HEALTH_HOLD_MS, SYSTEM_HEALTH_DEPLOYMENTS, systemHealthOf, systemHealthForCaller, systemHealthCli,
 } from './system-health.mjs';
+import {
+  SHARED_BROWSER_LOOK_MS, SHARED_BROWSER_STARTS_MAX, SHARED_BROWSER_EXEC_MS, sharedBrowserCommand, sharedBrowserAnswer, sharedBrowserPod,
+  sharedBrowserFirst, sharedBrowserSeen, sharedBrowserMayAsk, sharedBrowserAsked,
+} from './shared-browser.mjs';
 import { CREDENTIAL_ASK_MISSING, credentialAskAdd, credentialAskList } from './credential-asks.mjs';
 import {
   assistantDoc, upsertMessage, resolveMessages, trimMessages, reviewRequestMessage, reviewRequestDone, runMessage, assistantAnswer,
@@ -4573,28 +4583,72 @@ async function browserContextsGithubSync(person = null) {
 }
 
 /*
- * The shared browser's Chromium started again when it is not answering and its pod is up (2026-11-20).
- * The image starts Chromium once, from the desktop's autostart, and nothing starts it again: a crash, or its
- * last window closed, and every workspace was without a browser until somebody noticed (it was down from
- * 15:28 until restarted by hand). The sweep that finds it not answering runs that autostart again, as the
- * desktop's user in the desktop's session; the profile, and the GitHub sign-in with it, is on disk. A
- * Chromium that is there and not answering is left alone: starting a second one on its profile breaks it.
+ * The shared browser kept up (shared-browser.mjs says why and how often): every process asks whether it answers, for
+ * its own /system/health, and the lease holder starts its Chromium again when it does not.
  */
-const BROWSER_RELAUNCH = [
-  'if ps -eo args | grep -q "[c]hromium.*--remote-debugging-port"; then echo running; exit 0; fi',
-  'cd /config && s6-setuidgid abc env -i HOME=/config USER=abc LANG=en_US.UTF-8 XDG_RUNTIME_DIR=/config/.XDG WAYLAND_DISPLAY=wayland-0 DISPLAY=:1 PATH="$PATH" CHROME_CLI="$CHROME_CLI" setsid sh -c "nohup bash /config/.config/labwc/autostart > /tmp/chromium-relaunch.log 2>&1 &"',
-  'echo started',
-].join('\n');
+const sharedBrowserHeld = { seen: sharedBrowserFirst(), looking: false };
 
-async function browserRelaunch() {
-  const pods = await k8s(`/api/v1/namespaces/${ NAMESPACE }/pods?labelSelector=app%3Dgithub-browser`).catch(() => null);
-  const pod = (pods?.items || []).find((p) => p.status?.phase === 'Running' && !p.metadata?.deletionTimestamp);
+/** What is known of it now, told to the pages watching health when it moved. */
+function sharedBrowserSet(seen) {
+  const was = sharedBrowserHeld.seen;
 
-  if (!pod) {
-    return 'its pod is not running';
+  sharedBrowserHeld.seen = seen;
+  if (was.state !== seen.state || was.why !== seen.why) {
+    console.log(`[dev-api] the shared browser: ${ seen.state }${ seen.why ? ` (${ seen.why })` : '' }`);
+    systemHealth.forget();
+    hubPublish((p) => p === '/system/health');
   }
+}
 
-  return (await podExec(NAMESPACE, pod.metadata.name, 'github-browser', ['/bin/sh', '-c', BROWSER_RELAUNCH], 30_000)).trim() || 'no answer';
+/**
+ * What its pod says, and what the start answers once its container has run a while: only the lease holder runs it, and
+ * never after the third. A pod that could not be read is no answer about the browser, and no start.
+ */
+async function sharedBrowserAsk() {
+  const path = `/apis/apps/v1/namespaces/${ NAMESPACE }/deployments/github-browser`;
+  const pods = await k8s(`/api/v1/namespaces/${ NAMESPACE }/pods?labelSelector=app%3Dgithub-browser`).catch(() => null);
+  const pod = pods ? sharedBrowserPod(pods.items, Date.now()) : { said: 'waiting' };
+
+  if (pod.said === 'no-pod' && !pod.name && await k8s(path).then(() => false, (e) => e?.status === 404)) {
+    return { said: 'absent' };
+  }
+  if (pod.said || !auto.holder || sharedBrowserHeld.seen.starts >= SHARED_BROWSER_STARTS_MAX) {
+    return pod.said ? pod : { said: 'waiting' };
+  }
+  const answer = sharedBrowserAnswer(await podExec(NAMESPACE, pod.name, 'github-browser', ['/bin/sh', '-c', sharedBrowserCommand()], SHARED_BROWSER_EXEC_MS));
+
+  console.log(`[dev-api] the shared browser was not answering; starting its Chromium again: ${ answer.said }${ answer.why ? `: ${ answer.why }` : '' }`);
+
+  return answer;
+}
+
+async function sharedBrowserLook() {
+  if (sharedBrowserHeld.looking) {
+    return;
+  }
+  sharedBrowserHeld.looking = true;
+  try {
+    const answers = await cdpBase()
+      .then((base) => fetch(`${ base }/json/version`, { signal: AbortSignal.timeout(5000) }))
+      .then((r) => r.ok && r.json())
+      .catch(() => false);
+
+    sharedBrowserSet(sharedBrowserSeen(sharedBrowserHeld.seen, !!answers, Date.now()));
+    if (!answers && sharedBrowserMayAsk(sharedBrowserHeld.seen, Date.now())) {
+      const answer = await sharedBrowserAsk();
+
+      sharedBrowserSet(sharedBrowserAsked(sharedBrowserHeld.seen, answer, Date.now()));
+    }
+  } finally {
+    sharedBrowserHeld.looking = false;
+  }
+}
+
+function sharedBrowserClock() {
+  const look = () => sharedBrowserLook().catch((e) => console.error('[dev-api] the shared browser\'s look failed:', e.message || e));
+
+  setTimeout(look, 5_000);
+  setInterval(look, SHARED_BROWSER_LOOK_MS);
 }
 
 /** The lease holder's sweep: idle workspaces' contexts disposed, lost ones forgotten, old strays in the default context closed. */
@@ -4609,9 +4663,8 @@ async function browserContextsSweep() {
   try {
     session = await browserSession();
   } catch (e) {
+    // Not answering: sharedBrowserLook starts it again.
     if (e.status === 503) {
-      console.log(`[dev-api] the shared browser is not answering; starting its Chromium again: ${ await browserRelaunch().catch((x) => `could not: ${ x.message || x }`) }`);
-
       return;
     }
     throw e;
@@ -10777,7 +10830,8 @@ async function hooksWorkspaceOpen(req, body = {}) {
   };
 }
 
-const CLUSTER_SETTINGS_ALLOWED = new Set([...Object.keys(DEV_SETTINGS_KEYS), 'toolLimits', 'hooksEnabled']);
+// Not claudeConnection: POST /claude/connection writes it, and only once AWS has answered for its values.
+const CLUSTER_SETTINGS_ALLOWED = new Set([...Object.keys(DEV_SETTINGS_KEYS).filter((k) => k !== 'claudeConnection'), 'toolLimits', 'hooksEnabled']);
 
 /** GET /defaults/layout (P4.6): cluster default My Work layout (`dev-system/dev-my-work`). */
 async function defaultsLayoutRead() {
@@ -12410,6 +12464,10 @@ const routes = [
   ['POST', /^\/github\/signin\/otp$/, async(m, url, body, req) => githubLoginFor(await personHere(req)).otp(body || {}), 'p:me'],
   ['POST', /^\/github\/signin\/cancel$/, async(m, url, body, req) => githubLoginFor(await personHere(req)).cancel(), 'p:me'],
   ['POST', /^\/github\/signin\/signout$/, async(m, url, body, req) => githubBrowserSignOut(await personHere(req)), 'p:me'],
+  // How new conversations connect (claude-connection.mjs): checked with AWS before anything is kept, never the key back.
+  // This Rancher's, as the key is one for everyone: an administrator's (multi-user's `a`).
+  ['GET', /^\/claude\/connection$/, claudeConnView, 'a'],
+  ['POST', /^\/claude\/connection$/, claudeConnSave, 'a'],
   // A credential checked with its provider before the page saves it (onboarding P3, P-5): external-services-api
   // asks the provider from the cluster, and the answer is what it meant, never the value or the provider's words.
   ['POST', /^\/connections\/check$/, async(m, url, body) => extServices.call('/connections/check', {
@@ -13725,6 +13783,7 @@ async function reconcileRegistrar(instances) {
   }
   // Not awaited: a namespace's objects written again must not hold the list back.
   repairTerminals(nss.items).catch((e) => console.error('[dev-api] repairing terminal scripts failed:', e.message || e));
+  fitPodSecurity(nss.items, deps.items).catch((e) => console.error('[dev-api] fitting Pod Security labels failed:', e.message || e));
   const depBy = byWorkspace(deps);
   const podBy = byWorkspace(pods);
   const nsBy = byWorkspace(nss);
@@ -13915,6 +13974,19 @@ const repairTerminals = singleFlight(async(namespaces) => {
         map: WS_TERMINAL_MAP, had: !!had, lacked, seedLacks,
       }).line }`))
       .catch((e) => console.error(`[dev-api] dev-${ name }: its terminal scripts could not be written again:`, e.message || e));
+  }
+});
+
+/**
+ * Each workspace namespace's Pod Security label, kept to what its Deployment's pod mounts (treeVolumesBaselineFixes).
+ * On the registrar's reconcile, which a change to either sets off, so a label is right again moments after a render
+ * moves a workspace on to claims or back to the node's disk. A write that fails is made again by the next one.
+ */
+const fitPodSecurity = singleFlight(async(namespaces, deployments) => {
+  for (const { namespace, hostPath, labels } of treeVolumesBaselineFixes(namespaces, deployments, { label: LABEL_WORKSPACE, removing: wsDeletingNames() })) {
+    await k8s(`/api/v1/namespaces/${ namespace }`, { method: 'PATCH', body: JSON.stringify({ metadata: { labels } }) })
+      .then(() => console.log(`[dev-api] ${ namespace }: Pod Security baseline ${ hostPath ? 'taken off, since its pod mounts a hostPath' : 'put on, since its pod mounts claims only' }`))
+      .catch((e) => console.error(`[dev-api] ${ namespace }: its Pod Security label could not be written:`, e.message || e));
   }
 });
 
@@ -16996,7 +17068,7 @@ const GITHUB_WAIT_RETRY_MS = 10_000;
 const LINKED_PR_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
-      title
+      title state
       timelineItems(itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT], last: 50) {
         nodes {
           ... on CrossReferencedEvent { source { ... on PullRequest { number state headRefName } } }
@@ -17272,7 +17344,9 @@ async function linkedPullRequestOf(repo, issue) {
     .map((node) => node?.source || node?.subject)
     .filter((pr) => pr?.number && (pr.headRefName === branch || String(pr.headRefName || '').startsWith(`${ branch }-`)));
 
-  return { pr: ((mine.find((pr) => pr.state === 'OPEN') || mine[mine.length - 1])?.number) || 0, title: String(data?.repository?.issue?.title || '') };
+  return {
+    pr: ((mine.find((pr) => pr.state === 'OPEN') || mine[mine.length - 1])?.number) || 0, title: String(data?.repository?.issue?.title || ''), state: String(data?.repository?.issue?.state || '').toLowerCase(),
+  };
 }
 
 /** A developer workspace with no issue: the person's own pull request from its checkout's branch. */
@@ -17286,6 +17360,24 @@ async function branchPullRequestOf(repo, branch) {
   const mine = nodes.filter((pr) => pr?.number && pr.author?.login === me);
 
   return ((mine.find((pr) => pr.state === 'OPEN') || mine[mine.length - 1])?.number) || 0;
+}
+
+/**
+ * Whether a fix workspace was made for the issue of its number in its repository: Start fix titles it with that issue's
+ * title (workspace-setup.mjs keeps the first 120 characters, spaces collapsed), and a fix made from a pull request
+ * carries the PR's, with an issue that may be in another repository. From the informer's copy of the namespaces: false
+ * once either title changed, and null when the informer cannot vouch for its copy, so nobody takes "not known" for "no".
+ */
+function workspaceMadeFor(name, title) {
+  const list = kubeList('wsNamespaces');
+
+  if (!list) {
+    return null;
+  }
+  const ns = list.items.find((n) => n.metadata?.labels?.[LABEL_WORKSPACE] === name);
+  const said = (t) => String(t || '').slice(0, 120).replace(/\s+/g, ' ').trim();
+
+  return !!said(title) && said(ns?.metadata?.annotations?.[TITLE_ANNOTATION]) === said(title);
 }
 
 /** Read a workspace's GitHub inputs: which pull request is its, and that pull request's detail. */
@@ -17304,6 +17396,11 @@ async function readWorkspaceGithub(w, i) {
 
     i.pr = linked.pr;
     i.issueTitle = linked.title || i.issueTitle || '';
+    // Its state only when the issue read is the one it was made for (workspaceMadeFor), never another issue's number;
+    // the last one while that cannot be told, as when nothing was read.
+    const made = linked.state ? workspaceMadeFor(w.name, linked.title) : null;
+
+    i.issueState = made === null ? (i.issueState || '') : (made ? linked.state : '');
     i.linkAt = Date.now();
   } else if (!issue && relink) {
     i.pr = await branchPullRequestOf(w.repo, i.branch || '');
@@ -17389,6 +17486,9 @@ function deriveWorkspaceStatus(w, i, agent, stored, now) {
       kind,
       pr,
       title:       i.detail?.meta?.title || i.issueTitle || '',
+      // Its issue's state on GitHub (`open`, `closed`), read with its pull request's link: a fix workspace whose issue is
+      // closed, with no PR of its own, has nothing left in it (next-up.mjs workspaceItems).
+      ...(issue ? { issueState: i.issueState || '' } : {}),
       links,
       agent,
       manual:      !!record.manual,
@@ -19841,7 +19941,7 @@ async function wsFinishNamespace(name, title, say) {
   const trimmed = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
   const inst = await k8s(`${ INSTANCES }/${ name }`).catch(() => null);
   const projectId = String(inst?.spec?.values?.projectId || '');
-  const nsPatch = treeVolumesNamespacePatch({ workspace: name, namespace, projectId, baseline: true });
+  const nsPatch = treeVolumesNamespacePatch({ workspace: name, namespace, projectId });
 
   if (trimmed) {
     nsPatch.metadata.annotations = { ...(nsPatch.metadata.annotations || {}), [TITLE_ANNOTATION]: trimmed };
@@ -22678,6 +22778,8 @@ async function readSystemHealth() {
     rolls:   treeLinksGate.report(),
     network: networkPolicyLoop.report(),
     persons: await maybe(healthPersonsHeld.get()),
+    claude:  await claudeConnHealth().catch(() => undefined),
+    browser: sharedBrowserHeld.seen,
     credentials,
     apps,
     instances,
@@ -22759,6 +22861,272 @@ async function systemAgentPods() {
 }
 
 const systemHealth = heldFor(SYSTEM_HEALTH_HOLD_MS, readSystemHealth);
+
+// ── How new conversations connect (claude-connection.mjs, dev-api/claude-connection.mjs) ──────────────────────
+//
+// The choice, the AWS workspace and the region are the cluster's settings (`claudeConnection`); the key is the Secret
+// beside claude-credentials. The choice moves only new conversations: each keeps the connection it started on, which
+// its pane records beside it in the agent pod's sessions directory, read here through the agent mount. dev-api asks
+// AWS with the free GET /v1/models at most every CLAUDE_CONNECTION_CHECK_MS, adopts the values parked by hand once,
+// writes no conversation's settings, and never answers the key.
+// `saves` counts the saves, so a check begun before one cannot put its older answer over the one the save made.
+const claudeConn = {
+  check: null, checking: null, adopting: null, saves: 0,
+};
+
+/**
+ * The key the Secret holds, '' when there is none, or null when the Secret could not be read: read to check it with
+ * AWS, never answered. A read that failed is not a key AWS refused.
+ */
+async function claudeConnKey() {
+  let secret = null;
+
+  try {
+    secret = await k8s(`/api/v1/namespaces/${ NAMESPACE }/secrets/${ CLAUDE_CONNECTION_SECRET }`);
+  } catch (e) {
+    return e?.status === 404 ? '' : null;
+  }
+  const b64 = secret?.data?.[CLAUDE_CONNECTION_SECRET_KEY];
+
+  return b64 ? Buffer.from(b64, 'base64').toString('utf8') : '';
+}
+
+/** The key into the Secret, made when there is none. */
+async function claudeConnKeyWrite(key) {
+  const data = { [CLAUDE_CONNECTION_SECRET_KEY]: Buffer.from(key, 'utf8').toString('base64') };
+  const base = `/api/v1/namespaces/${ NAMESPACE }/secrets`;
+
+  try {
+    await k8s(base, { method: 'POST', body: JSON.stringify({ apiVersion: 'v1', kind: 'Secret', metadata: { namespace: NAMESPACE, name: CLAUDE_CONNECTION_SECRET }, type: 'Opaque', data }) });
+  } catch (e) {
+    if (e.status !== 409) {
+      throw failure(502, `The key could not be saved: the cluster answered ${ e.status || 'nothing' }.`);
+    }
+    await k8s(`${ base }/${ CLAUDE_CONNECTION_SECRET }`, { method: 'PATCH', body: JSON.stringify({ data }) });
+  }
+}
+
+/** The settings' `claudeConnection`, merged into dev-settings (made when there is none), and read back at once. */
+async function claudeConnSettingsWrite(value) {
+  const data = { claudeConnection: JSON.stringify(value) };
+  const base = `/api/v1/namespaces/${ NAMESPACE }/configmaps`;
+
+  await k8s(`${ base }/${ DEV_SETTINGS_MAP }`, { method: 'PATCH', body: JSON.stringify({ data }) }).catch((e) => {
+    if (e.status !== 404) {
+      throw e;
+    }
+
+    return k8s(base, { method: 'POST', body: JSON.stringify({ apiVersion: 'v1', kind: 'ConfigMap', metadata: { namespace: NAMESPACE, name: DEV_SETTINGS_MAP }, data }) });
+  });
+  await devSettingsRefresh(true);
+}
+
+/**
+ * The saved `claudeConnection`, read from the ConfigMap itself: the settings this process holds are refreshed on a
+ * timer, and health that trusted them went on saying the login after the choice had moved. Unreadable, the last
+ * held; no ConfigMap, none.
+ */
+async function claudeConnRead() {
+  const map = await k8s(`/api/v1/namespaces/${ NAMESPACE }/configmaps/${ DEV_SETTINGS_MAP }`).catch((e) => (e?.status === 404 ? {} : null));
+
+  return map ? devSettingsFrom(map.data || {}, process.env).claudeConnection : devSettings().claudeConnection;
+}
+
+/** The agent pod script's one line of JSON (claudeConnectionScript), or null when it could not be run. */
+async function claudeConnAgent(mode) {
+  const pod = await agentPod().catch(() => null);
+
+  if (!pod) {
+    return null;
+  }
+  const out = await podExec(pod.metadata.namespace, pod.metadata.name, AGENT_CONTAINER, ['node', '-e', claudeConnectionScript(), mode, CLAUDE_CONNECTION_PENDING], 30_000);
+
+  try {
+    return JSON.parse(String(out || '').trim().split('\n').pop() || 'null');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The parked values, adopted once while nothing is set: the key into the Secret (by the script, in the agent pod), the
+ * workspace and the region into the settings with the choice left on the login (the person switches it), then the
+ * file deleted. Done only once the file is gone: with the setting there, a file still parked is deleted, since its
+ * values were adopted or the person has saved their own. Looked for once a process, and again while the agent pod
+ * could not be asked or the file could not be deleted.
+ */
+function claudeConnAdopt() {
+  claudeConn.adopting = claudeConn.adopting || (async() => {
+    const set = await claudeConnRead();
+    const got = set ? { adopted: false } : await claudeConnAgent('adopt');
+
+    if (!got) {
+      claudeConn.adopting = null;
+
+      return;
+    }
+    if (got.adopted) {
+      await claudeConnSettingsWrite({ via: 'login', workspace: got.workspace, region: got.region });
+      console.log('[dev-api] adopted the parked Claude Platform on AWS values; new conversations stay on the Claude login');
+      claudeConnMoved();
+    }
+    if (got.adopted || set) {
+      const gone = await claudeConnAgent('forget');
+
+      if (!gone?.ok) {
+        console.error(`[dev-api] the parked Claude Platform on AWS file could not be deleted (${ gone?.why || 'the agent pod did not answer' }); trying again`);
+        claudeConn.adopting = null;
+      }
+    }
+  })().catch(() => {
+    claudeConn.adopting = null;
+  });
+
+  return claudeConn.adopting;
+}
+
+/** Health and its watchers read the connection again now. */
+function claudeConnMoved() {
+  systemHealth.forget();
+  hubPublish((p) => p === '/system/health');
+}
+
+/**
+ * The saved AWS values' state from the free check (`connected`, `key`, `workspace`, `unreachable`, `nokey` with no key
+ * saved), kept CLAUDE_CONNECTION_CHECK_MS; `unread` when the Secret could not be read, which is kept for no time, so
+ * the next read tries again; `unknown` while a first check runs, '' with no values saved. `wait` waits for a check
+ * that has to run.
+ */
+async function claudeConnState(c, wait) {
+  if (!c?.workspace || !c?.region) {
+    return '';
+  }
+  const same = () => claudeConn.check?.workspace === c.workspace && claudeConn.check?.region === c.region;
+  const due = () => !same() || claudeConn.check.state === 'unread' || Date.now() - claudeConn.check.at > CLAUDE_CONNECTION_CHECK_MS;
+
+  if (due() && !claudeConn.checking) {
+    const saves = claudeConn.saves;
+
+    claudeConn.checking = (async() => {
+      const key = await claudeConnKey();
+      const state = key === null ? 'unread' : (key ? await claudeConnectionCheck({ key, workspace: c.workspace, region: c.region }) : 'nokey');
+
+      if (saves !== claudeConn.saves) {
+        return;
+      }
+      claudeConn.check = {
+        workspace: c.workspace, region: c.region, state, at: Date.now(),
+      };
+      claudeConnMoved();
+    })().catch(() => {}).finally(() => {
+      claudeConn.checking = null;
+    });
+  }
+  // Only for a check that is still needed: a save since it began has its own answer, so nothing waits on the old one.
+  if (wait && claudeConn.checking && due()) {
+    await claudeConn.checking;
+  }
+
+  return same() ? claudeConn.check.state : 'unknown';
+}
+
+/** What GET /system/health says of it: `{ via }`, and on AWS its workspace, region and state. Waits for no check. */
+async function claudeConnHealth() {
+  claudeConnAdopt();
+  const c = await claudeConnRead();
+
+  return c?.via === 'aws' ? {
+    via: 'aws', workspace: c.workspace, region: c.region, state: await claudeConnState(c, false),
+  } : { via: 'login' };
+}
+
+/** How many conversations the agent pod holds on each connection (claudeConnectionCounts), or null when it cannot say. */
+async function claudeConnCounts() {
+  const ids = await heldConversations().catch(() => null);
+  const read = (name) => {
+    try {
+      return fs.readFileSync(path.join(AGENT_ROOT, 'sessions', name), 'utf8').slice(0, 200);
+    } catch {
+      return '';
+    }
+  };
+
+  return ids ? claudeConnectionCounts(ids, (id) => read(`${ id }${ CLAUDE_CONNECTION_RECORD }`), (id) => read(`${ id }.launch`).split('\n')[0]) : null;
+}
+
+/** GET /claude/connection: the choice, the saved AWS values and their state, whether a key is saved, the counts. Never the key. */
+async function claudeConnView() {
+  await claudeConnAdopt();
+  const c = (await claudeConnRead()) || { via: 'login', workspace: '', region: '' };
+  const [key, counts] = await Promise.all([claudeConnKey(), claudeConnCounts()]);
+  const state = key === '' ? '' : await claudeConnState(c, true);
+
+  return {
+    via:       c.via,
+    workspace: c.workspace || '',
+    region:    c.region || CLAUDE_CONNECTION_REGION,
+    // Unreadable is not "none saved": the state says it could not be read.
+    keySaved:  key !== '',
+    state,
+    checkedAt: state && claudeConn.check ? new Date(claudeConn.check.at).toISOString() : '',
+    counts,
+  };
+}
+
+/**
+ * POST /claude/connection: `{ via: 'login' }`, or `{ via: 'aws', key?, workspace, region }`, checked with AWS first
+ * and saved only when it answers (no key keeps the saved one). `{ ok: false, field, message }` saves nothing;
+ * `{ ok: true, ...view }` is what is kept. New conversations take it; no running one is touched.
+ */
+async function claudeConnSave(m, url, body, req) {
+  // From a dashboard only, as the rancher-token routes are: a workspace's pod must not move every new conversation to
+  // an account of its choosing. The page's own write comes through the aggregator, which says who it is.
+  if ((await callerOf(req).catch(() => ({}))).workspace) {
+    throw failure(403, 'How new conversations connect is set from a dashboard, not from inside a workspace.');
+  }
+  const b = body && typeof body === 'object' ? body : {};
+
+  await claudeConnAdopt();
+  const before = (await claudeConnRead()) || {};
+
+  if (b.via === 'login') {
+    await claudeConnSettingsWrite({ via: 'login', workspace: before.workspace || '', region: before.region || '' });
+    claudeConn.saves++;
+    claudeConnMoved();
+
+    return { ok: true, ...(await claudeConnView()) };
+  }
+  if (b.via !== 'aws') {
+    throw failure(400, '"via" is login or aws.');
+  }
+  const fields = { key: String(b.key || '').trim(), workspace: String(b.workspace || '').trim(), region: String(b.region || '').trim() };
+  const saved = await claudeConnKey();
+
+  if (saved === null && !fields.key) {
+    return { ok: false, state: 'unread', ...claudeConnectionFieldError('unread') };
+  }
+  const problem = Object.entries(claudeConnectionProblems(fields, { keySaved: !!saved })).find(([, message]) => message);
+
+  if (problem) {
+    return { ok: false, field: problem[0], message: problem[1] };
+  }
+  const state = await claudeConnectionCheck({ key: fields.key || saved, workspace: fields.workspace, region: fields.region });
+
+  if (state !== 'connected') {
+    return { ok: false, state, ...claudeConnectionFieldError(state, fields.region) };
+  }
+  if (fields.key) {
+    await claudeConnKeyWrite(fields.key);
+  }
+  await claudeConnSettingsWrite({ via: 'aws', workspace: fields.workspace, region: fields.region });
+  claudeConn.saves++;
+  claudeConn.check = {
+    workspace: fields.workspace, region: fields.region, state, at: Date.now(),
+  };
+  claudeConnMoved();
+
+  return { ok: true, ...(await claudeConnView()) };
+}
 
 /**
  * `person`'s plan usage as last read in their own pod: `{ value, staleSince }`. Read again there at most every five
@@ -23066,6 +23434,7 @@ server.listen(PORT, () => {
     }
   }, PROJECT_MEMBERS_SYNC_EVERY_MS);
 
+  sharedBrowserClock();
   // The shared browser's contexts: an idle workspace's closed with its tabs, and old strays in the default one.
   setInterval(() => browserContextsSweep().catch((e) => console.error('[dev-api] browser sweep failed:', e.message || e)), 5 * 60_000);
 

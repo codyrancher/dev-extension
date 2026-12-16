@@ -175,7 +175,7 @@ used to be written in as such is a setting, discovered, or the person's own:
 
 - **The cluster's settings** are one ConfigMap, `dev-system/dev-settings`, read by the page (as the person;
   `settings-source.ts`), dev-api and external-services-api (`devSettingsReader`, every 30 s), all through
-  `dev-settings.mjs`. A service's `DEV_*` env var wins over its key. Every key may be unset, and unset is
+  `dev-settings.mjs`. A service's `DEV_*` env var wins over its key (every key but `claudeConnection`). Every key may be unset, and unset is
   safe and quiet: the feature is off, or says in one line which key is missing.
 
   | Key | What it is | Unset |
@@ -189,6 +189,7 @@ used to be written in as such is a setting, discovered, or the person's own:
   | `jiraTriageOwner` (`DEV_JIRA_TRIAGE_OWNER`, `_LABEL`) | the Jira login (and label) a new bug is assigned to, as `login label…` or JSON `{"login","label"}` | the triage step asks who |
   | `instanceAdminOrgs` (`DEV_INSTANCE_ADMIN_ORGS`) | GitHub organization ids, comma-separated, whose members administer every new Rancher instance | only the creator and `dev-instance-admins` |
   | `labPage` (`DEV_LAB_PAGE`) | the id of the Confluence page whose table lists the shared lab instances | `GET /lab` says no lab page is set and reads nothing |
+  | `claudeConnection` (no env override: the agent pod reads the ConfigMap itself) | JSON `{"via":"aws"\|"login","workspace":"wrkspc_…","region":"us-east-1"}`: how new conversations connect (claude-connection.mjs); the API key is the Secret `dev-system/claude-platform`, never here | the shared Claude login |
 
 - **Discovered, never asked**: the fork owner and GitHub login (the token's), this Rancher's address
   (`server-url`, filled into an App's empty `rancherUrl`/`startUrl` when it is written), a new instance's

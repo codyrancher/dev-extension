@@ -1,8 +1,9 @@
 <script>
 // The guided-tour player's face (tour-play.ts plays the tour): the spotlight over the page and the card that says
 // what it points at, with Back, Next and End tour. The first step tells the story, "Where we come from" and "What we
-// did", with the credits under it. A step that could not set up the page, or a write the tour stopped, is said on the
-// card; the tour goes on. Focus goes to the card's title as each step shows, so a keyboard follows the tour.
+// did", with the credits under it. While a step sets up, Next is off and the card says it is looking; a step that
+// could not set up the page says in words what is not there, and a write the tour stopped is said too; the tour goes
+// on. Focus goes to the card's title as each step shows, so a keyboard follows the tour.
 import {
   Stack, Row, Grid, Spacer, UiSpotlight, UiCoachCard, UiProse, UiButton, UiText
 } from '../../ui';
@@ -133,6 +134,15 @@ export default {
             {{ c.names }}
           </UiText>
         </Row>
+        <UiText
+          v-if="state.looking && !state.ready"
+          size="sm"
+          tone="secondary"
+          role="status"
+          data-testid="tour-looking"
+        >
+          Looking for what this step shows on the page…
+        </UiText>
         <UiText
           v-if="state.error"
           size="sm"

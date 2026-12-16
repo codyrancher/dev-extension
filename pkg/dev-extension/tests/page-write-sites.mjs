@@ -118,6 +118,7 @@ export const SITES = {
   'agent.ts:stageSessionContext':                     ['dev-api'],
   'api-bootstrap.ts:ensure':                          ['install'],
   'api-bootstrap.ts:ensureGithubBrowser':             ['install'],
+  'api-bootstrap.ts:ensureGithubBrowserCurrent':      ['install'],
   'api-bootstrap.ts:ensureRules':                     ['install'],
   'api-bootstrap.ts:ensureTemplate':                  ['install'],
   'api-bootstrap.ts:ensureSourceConfigMap':           ['install'],
@@ -191,6 +192,7 @@ export const SITES = {
   'components/SessionSigninModal.vue:ensureBrowserReady': ['dev-api'],
   // Onboarding P3's asks: a check from the cluster and the browser's sign-out through dev-api, the fork through
   // dev-api's GitHub writes, an address only an administrator sets, and a token Dev made revoked as its person.
+  'claude-connect.ts:saveClaudeConnection':          ['dev-api'],
   'connect.ts:checkAws':                              ['rancher-credential'],
   'connect.ts:checkFromCluster':                      ['dev-api'],
   'connect.ts:forgetAwsCredential':                   ['rancher-credential'],

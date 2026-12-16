@@ -131,18 +131,16 @@ export function treeVolumesPodSpec(workspace, { caches = true, objects = true, s
 }
 
 /**
- * Metadata patch for a workspace or tool namespace: Workbench provenance (S29),
- * `pod-security.kubernetes.io/enforce: baseline` (S15), and `field.cattle.io/projectId` when
- * the namespace is not excluded by S16 (`dev-system`, `dev-agents`, `dev-u-*`, `dev-lte-live*`, `dev-*-rancher`).
+ * Metadata patch for a workspace or tool namespace: Workbench provenance (S29), and
+ * `field.cattle.io/projectId` when the namespace is not excluded by S16 (`dev-system`, `dev-agents`,
+ * `dev-u-*`, `dev-lte-live*`, `dev-*-rancher`). `baseline` is not in it: whether a namespace may carry that
+ * depends on the pod its workspace runs, which treeVolumesBaselineFixes reads.
  */
-export function treeVolumesNamespacePatch({
-  workspace, namespace = `dev-${ workspace }`, projectId = '', baseline = true,
-}) {
+export function treeVolumesNamespacePatch({ workspace, namespace = `dev-${ workspace }`, projectId = '' }) {
   const excluded = personProjectIsExcludedNamespace(namespace);
   const labels = {
     [ADMISSION_CONFIG_MANAGED_BY_LABEL]: ADMISSION_CONFIG_MANAGED_BY_VALUE,
     [ADMISSION_CONFIG_WORKSPACE_LABEL]:  String(workspace || ''),
-    ...(baseline && !excluded ? TREE_VOLUMES_PSS_LABELS : {}),
   };
   const annotations = projectId && !excluded ? { [PERSON_PROJECT_ANNOTATION]: String(projectId) } : {};
 
@@ -152,6 +150,53 @@ export function treeVolumesNamespacePatch({
       ...(Object.keys(annotations).length ? { annotations } : {}),
     },
   };
+}
+
+/**
+ * The workspace namespaces whose Pod Security label does not fit the pod their Deployment makes, each with the
+ * labels to merge (null takes one off).
+ *
+ * `baseline` refuses a pod with a `hostPath` volume, and a release that names no workspace image still renders one
+ * (workspace-image.mjs, WORKSPACE_IMAGE_RELEASED). Kubernetes asks only when a pod is made, so a namespace labelled
+ * over such a pod looks fine until the pod is replaced, and then the workspace never starts. So the label follows the
+ * Deployment, both ways: on once its pod mounts claims only (S15), off while it mounts the node's disk.
+ *
+ * A level other than `baseline` is somebody's own choice and is left alone, as are S16's excluded namespaces, one on
+ * its way out, and one whose Deployment is not there to read.
+ *
+ * @param namespaces  The labelled namespaces' items.
+ * @param deployments The labelled Deployments' items, from every namespace.
+ * @param opts.label    The label naming a namespace's workspace.
+ * @param opts.removing Names of workspaces being removed.
+ */
+export function treeVolumesBaselineFixes(namespaces, deployments, { label, removing = new Set() } = {}) {
+  const enforce = 'pod-security.kubernetes.io/enforce';
+  // A workspace's own Deployment is named as its namespace is; a release Job's or a tool's is not the one it starts.
+  const own = new Map((deployments || []).filter((d) => d?.metadata?.name && d.metadata.name === d.metadata.namespace).map((d) => [d.metadata.namespace, d]));
+  const out = [];
+
+  for (const ns of namespaces || []) {
+    const meta = ns?.metadata || {};
+    const workspace = meta.labels?.[label] || '';
+    const deployment = own.get(meta.name);
+
+    if (!workspace || meta.name !== `dev-${ workspace }` || !deployment || personProjectIsExcludedNamespace(meta.name)) {
+      continue;
+    }
+    if (meta.deletionTimestamp || ns.status?.phase === 'Terminating' || removing.has(workspace)) {
+      continue;
+    }
+    const hostPath = (deployment.spec?.template?.spec?.volumes || []).some((v) => v?.hostPath);
+    const level = meta.labels[enforce] || '';
+
+    if (hostPath && level === TREE_VOLUMES_PSS_LABELS[enforce]) {
+      out.push({ namespace: meta.name, hostPath, labels: Object.fromEntries(Object.keys(TREE_VOLUMES_PSS_LABELS).map((k) => [k, null])) });
+    } else if (!hostPath && !level) {
+      out.push({ namespace: meta.name, hostPath, labels: { ...TREE_VOLUMES_PSS_LABELS } });
+    }
+  }
+
+  return out;
 }
 
 /** Create static PVs then PVCs for a workspace namespace (idempotent, 409-safe). */

@@ -1069,6 +1069,9 @@ test('dev-api execs none of a conversation\'s lifecycle, and since A5a neither i
     sweepConversationImages: ['sessions.sh sweep-images'],
     reapTerminalClients:     ['sessions.sh reap-clients'],
     restIdle:                ['sessions.sh rest-idle'],
+    // The parked Claude Platform values, adopted once and then their file deleted (2026-12-15): the agent
+    // pod reads the file and writes the key's Secret itself, so the key never crosses the exec.
+    claudeConnAgent:         ['argv'],
     // Multi-user P3.2: the adopted pod's claude and agy copied for every person's own pod, before one starts.
     personPodTools:          ['share-tools.sh'],
   });

@@ -21,7 +21,7 @@ export default {
   emits: ['retry'],
 
   props: {
-    /** `{ id, label, status, startedAt, typicalMs, tookMs, href, resourceLabel, failure, doing, downloading, optional, words, running }`. */
+    /** `{ id, label, status, startedAt, typicalMs, tookMs, href, resourceLabel, failure, doing, downloading, optional, words, said, running }`. */
     rows: { type: Array, required: true },
     now: { type: Number, required: true },
     removal: { type: Boolean, default: false },
@@ -49,6 +49,10 @@ export default {
     },
 
     words(row) {
+      // What the shared browser's Chromium says, once its pod runs (shared-browser-status.mjs).
+      if (row.said) {
+        return row.said;
+      }
       if (row.status === 'ready' && row.words) {
         return row.words;
       }
@@ -75,13 +79,16 @@ export default {
       return installRowMessage(row, this.now, { removal: this.removal });
     },
 
-    /** The shared browser's own Retry, beside whatever is under its row: setup never waits for it. */
+    /**
+     * The shared browser's own Retry, beside whatever is under its row: setup never waits for it. Not for a Chromium that
+     * does not answer: a retry makes what is missing, and its Deployment is there.
+     */
     ownRetry(row) {
-      return row.optional && !this.removal && !!this.under(row);
+      return row.optional && !this.removal && !row.said && !!this.under(row);
     },
 
     second(row) {
-      if (row.status !== 'running' || this.slow(row)) {
+      if (row.status !== 'running' || row.said || this.slow(row)) {
         return '';
       }
       const doing = installDownloadLine(row.downloading, this.now) || row.doing || '';

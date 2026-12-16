@@ -70,6 +70,10 @@ export const DEV_SETTINGS_KEYS = {
   hooksToolsLimits: {
     env: 'DEV_HOOKS_TOOLS_LIMITS', about: 'JSON ceilings for user tools ({"cpu":2,"memory":"4Gi","maxRunning":2,"maxLeaseHours":8}). Unset: defaults',
   },
+  // No env: the agent pod reads the ConfigMap itself, so an env here would name another connection than it takes.
+  claudeConnection: {
+    about: 'JSON {"via":"aws"|"login","workspace","region"}: how new conversations connect. Unset: the login',
+  },
 };
 
 export const DEV_SETTINGS_HOOKS_TOOLS_IMAGES_DEFAULT = Object.freeze(['quay.io', 'ghcr.io', 'docker.io/library']);
@@ -78,6 +82,9 @@ export const DEV_SETTINGS_HOOKS_TOOLS_LIMITS_DEFAULT = Object.freeze({
 });
 
 const DEV_SETTINGS_REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+/** A Claude Platform on AWS workspace id, and an AWS region: the shapes claudeConnection accepts (claude-connection.mjs shares them). */
+export const DEV_SETTINGS_CLAUDE_WORKSPACE = /^wrkspc_[A-Za-z0-9]{6,64}$/;
+export const DEV_SETTINGS_CLAUDE_REGION = /^[a-z]{2}(-[a-z]+)+-\d{1,2}$/;
 
 /** The Jira and Confluence servers when nothing sets them: fixed, not configured (the person, 2026-11-30). */
 export const DEV_SETTINGS_FIXED = { jiraBase: 'https://jira.suse.com', confluenceBase: 'https://confluence.suse.com' };
@@ -153,6 +160,22 @@ function devSettingsReleasePlanning(value) {
   }
 
   return out && out.dashboard && out.rancher && out.dynamicContent ? out : null;
+}
+
+/**
+ * How Claude Code connects: `{ via, workspace, region }`, `via` 'aws' or 'login'. AWS needs both its workspace and its
+ * region, or it is unset; the login keeps the last ones so a switch back finds them filled in.
+ */
+function devSettingsClaude(value) {
+  const doc = devSettingsJson(value);
+  const workspace = DEV_SETTINGS_CLAUDE_WORKSPACE.test(String(doc?.workspace || '')) ? doc.workspace : '';
+  const region = DEV_SETTINGS_CLAUDE_REGION.test(String(doc?.region || '')) ? doc.region : '';
+
+  if (doc?.via === 'aws') {
+    return workspace && region ? { via: 'aws', workspace, region } : null;
+  }
+
+  return doc?.via === 'login' ? { via: 'login', workspace, region } : null;
 }
 
 function devSettingsTriageOwner(value, label) {
@@ -252,7 +275,7 @@ function devSettingsHooksToolsLimits(value) {
 /**
  * The settings from the ConfigMap's data and an env, each key checked and anything that does not
  * fit its shape taken as unset: `{ extensionRepo, skillsRepo, jiraBase, confluenceBase, jiraQueue,
- * releasePlanning, jiraTriageOwner, instanceAdminOrgs, labPage, suseLab, devApiCallerProof, devApiWorkspaceProof }`.
+ * releasePlanning, jiraTriageOwner, instanceAdminOrgs, labPage, suseLab, devApiCallerProof, devApiWorkspaceProof, claudeConnection }`.
  */
 export function devSettingsFrom(data = {}, env = {}) {
   return {
@@ -273,6 +296,7 @@ export function devSettingsFrom(data = {}, env = {}) {
     hooksToolsUsers:      devSettingsHooksToolsUsers(devSettingsText(data, env, 'hooksToolsUsers')),
     hooksToolsImages:     devSettingsHooksToolsImages(devSettingsText(data, env, 'hooksToolsImages')),
     hooksToolsLimits:     devSettingsHooksToolsLimits(devSettingsText(data, env, 'hooksToolsLimits')),
+    claudeConnection:     devSettingsClaude(devSettingsText(data, {}, 'claudeConnection')),
   };
 }
 

@@ -409,10 +409,17 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
    */
   const agyWaiting = dir.cli === 'agy' && !!fact?.alive && !fact?.resting && (!!dir.asking || fact?.event === 'AgyWaiting');
   const bucket = agyWaiting ? 'input' : activityBucket(signals, podStartedMs, at);
-  const state = bucket || (same ? before.state : '');
+  /*
+   * claude stopped with work it started in the background still going (`backgroundLive`, which agents-api reads off
+   * the main transcript with subagents.mjs backgroundLive): a background shell, a Monitor, a subagent quiet for longer
+   * than the rules' windows. It waits on that work and takes it up when it reports, so it is working, for its
+   * background alone (assistant-cards-brief spec v1, 3).
+   */
+  const waitsOnBackground = bucket === 'idle' && !!fact?.alive && !fact?.resting && Number(fact?.backgroundLive) > 0;
+  const state = (waitsOnBackground ? 'working' : bucket) || (same ? before.state : '');
   // Working for its subagents alone, the main agent stopped (activityBackground, above); a doubtful
   // listing keeps what was held, as `state` does.
-  const background = state === 'working' && (bucket ? activityBackground(signals, podStartedMs, at) : !!(same && before.background));
+  const background = state === 'working' && (waitsOnBackground || (bucket ? activityBackground(signals, podStartedMs, at) : !!(same && before.background)));
   const cost = Number.isFinite(dir.cost) ? dir.cost : null;
   const subagents = fact?.alive ? Math.max(0, Number(fact?.subLive) || 0) : 0;
   const alive = !!fact?.alive;

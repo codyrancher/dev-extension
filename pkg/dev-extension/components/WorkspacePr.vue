@@ -2593,6 +2593,10 @@ const faceBusy = computed(() => {
   if (merging.value) {
     return 'Merging…';
   }
+  // Which upload of how many the walk's post is on (review-submit.mjs), so a post with screenshots never looks stuck.
+  if (walkRef.value?.posting && walkRef.value.postingLabel) {
+    return walkRef.value.postingLabel;
+  }
   if (walkRef.value?.posting || postingBoth.value) {
     return 'Posting…';
   }

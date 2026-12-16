@@ -31,6 +31,8 @@ export interface NextUpMarks {
   snoozeReasons?: Record<string, { name: string; at: string }>;
   /** Card key to its reason, when, and what it was then: asleep until it changes from that. */
   snoozedFor?: Record<string, { reason: string; at: string; was: Record<string, unknown> }>;
+  /** The Assistant's feed by source: `each`, `day` or `quiet` (assistant-feed.mjs FEED_MODES); a source not here has its default. */
+  feedModes?: Record<string, string>;
 }
 
 export interface DevPrefs {

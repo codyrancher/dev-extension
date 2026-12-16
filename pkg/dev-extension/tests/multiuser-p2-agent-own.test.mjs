@@ -275,7 +275,8 @@ test('Settings\' Agent CLI, the footer\'s plan bars and the Automations line fol
   const meters = read('components/UsageMeters.vue');
 
   assert.match(meters, /return meRecordAgentOwn\(meNow\.record, meNow\.known\) === true;/);
-  assert.match(meters, /const plans = this\.agentOwn \? \[plan\('claude'/, 'the node\'s bars stay');
+  // The Workbench's Claude plan is `claude`, none while new conversations start on Claude Platform on AWS.
+  assert.match(meters, /const plans = this\.agentOwn \? \[claude, plan\('agy'/, 'the node\'s bars stay');
   const agents = read('pages/Automations.vue');
 
   assert.match(agents, /return whose\.state === 'other' \? meRecordPanelCopy\(whose\) : null;/, 'B3\'s line, with the same words, only for someone else\'s agent');
@@ -381,7 +382,8 @@ test('no Assistant count on the panel\'s tab or the header while the panel has n
   assert.deepEqual(feedOf(messages, {}, Date.now(), { feed: false }).badge, { count: 0, tone: 'neutral', pulse: false });
   assert.equal(feedOf([{ ...messages[0], level: 'asking' }], {}, Date.now(), { feed: false }).badge.count, 0, 'nor anything pressing');
   // Both counts are assistantView's badge, which has a feed only for the agent's own person, once GET /me has said.
-  assert.match(read('assistant.ts'), /return feedOf\(assistantFeed\.messages, assistantMarks\(\), assistantFeed\.now, \{ feed: meRecordAgentOwn\(meNow\.record, meNow\.known\) === true \}\);/);
+  // Beside the Workbench's own options (the board's sections, its wait, the sources' modes).
+  assert.match(read('assistant.ts'), /return feedOf\(assistantFeed\.messages, assistantMarks\(\), assistantFeed\.now, \{\n[^}]*feed: meRecordAgentOwn\(meNow\.record, meNow\.known\) === true,\n\s+\}\);/);
   assert.match(read('pages/DevShell.vue'), /assistantBadge\(\) \{\n\s+return assistantView\(\)\.badge;/);
   const panel = read('components/AgentPanel.vue');
 

@@ -239,6 +239,13 @@ export default {
       return this.items.map((c) => (c.gone ? { ...c, drafts: (c.drafts || []).map((d) => ({ ...d, status: 'pending' })) } : c));
     },
 
+    /** What the post button says while posting: which upload it is on (the item's `uploading`), so it never looks stuck. */
+    postingLabel() {
+      const u = this.it?.uploading;
+
+      return u?.of ? `Uploading ${ u.n } of ${ u.of }…` : 'Posting…';
+    },
+
     /** The findings "Ship it without comments" set aside: drawn in their own folded row, never paged through. */
     skippedItems() {
       return this.walk ? (this.it?.skipped || []).filter(isSkipped) : [];

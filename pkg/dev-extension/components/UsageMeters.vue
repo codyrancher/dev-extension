@@ -17,9 +17,11 @@ import { watch } from '../events';
 import { meNow, readMe, devFetch, DEV_API } from '../api';
 import { meRecordAgentOwn } from '../me-record.mjs';
 import {
-  Box, CliMark, Row, Stack, UiIcon, UiProgressBar, UiText
+  Box, CliMark, Row, Stack, UiIcon, UiLink, UiProgressBar, UiText
 } from '../ui';
 import { cliMark } from '../agent-clis.mjs';
+import { claudeConnectionMeterName } from '../claude-connection.mjs';
+import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../config/constants';
 
 /** A value kept in this browser, or null where storage is off or holds nothing usable. */
 function kept(key) {
@@ -49,7 +51,7 @@ export default {
   name: 'UsageMeters',
 
   components: {
-    Box, CliMark, Row, Stack, UiIcon, UiProgressBar, UiText
+    Box, CliMark, Row, Stack, UiIcon, UiLink, UiProgressBar, UiText
   },
 
   props: {
@@ -70,6 +72,11 @@ export default {
        * `staleSince` while their agent is stopped. Kept per person, so one browser never shows another's numbers.
        */
       usage: null,
+      /**
+       * How new conversations connect, from dev-api's health: `aws` (Claude Platform on AWS, which keeps the spend, so
+       * the plan's limit is not shown at all) or `login`.
+       */
+      via:   kept('dev.claudeVia') === 'aws' ? 'aws' : 'login',
     };
   },
 
@@ -77,6 +84,21 @@ export default {
     /** The person has an agent of their own: the plans' bars are theirs to see (true only once GET /me has said). */
     agentOwn() {
       return meRecordAgentOwn(meNow.record, meNow.known) === true;
+    },
+
+    /** New conversations on Claude Platform on AWS, for someone with an agent of their own: no Claude limit to show. */
+    onAws() {
+      return this.via === 'aws' && this.agentOwn;
+    },
+
+    /** What the bottom names the connection: the AWS line, or the login limit's label (claude-connection.mjs). */
+    claudeName() {
+      return claudeConnectionMeterName(this.via);
+    },
+
+    /** Settings → Agent CLI, where the choice is made. */
+    cliTo() {
+      return { name: SETTINGS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER }, hash: '#cli' };
     },
 
     /**
@@ -112,7 +134,7 @@ export default {
           weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'
         }) : '';
       };
-      const claude = this.usage?.claude;
+      const claude = this.via === 'aws' ? null : this.usage?.claude;
 
       if (claude?.week && !usageSignedOut(claude)) {
         const week = claude.week;
@@ -222,7 +244,8 @@ export default {
         })),
       } : null;
 
-      const plans = this.agentOwn ? [plan('claude', 'Claude', this.usage?.claude, weekTitle('CLD')), plan('agy', 'Antigravity', this.usage?.agy, weekTitle('AGY'))] : [];
+      const claude = this.via === 'aws' ? null : plan('claude', this.claudeName, this.usage?.claude, weekTitle('CLD'));
+      const plans = this.agentOwn ? [claude, plan('agy', 'Antigravity', this.usage?.agy, weekTitle('AGY'))] : [];
 
       return [...plans, node].filter(Boolean);
     },
@@ -270,12 +293,28 @@ export default {
       this.usage = merged;
       keep(`dev.planUsage.${ owner }`, merged);
     }, { every: 60000, read: () => devFetch(`${ DEV_API }/me/usage`, { timeoutMs: 10_000 }) });
+    // How new conversations connect is this Rancher's, in the health an administrator's page already watches (one read
+    // in dev-api for every tab). Anyone else's conversations start on their own login, so theirs stays `login`.
+    whenAdminKnown().then((admin) => {
+      if (!admin || this.gone) {
+        return;
+      }
+      this.stopHealth = watch('/system/health', (seen) => {
+        const via = seen?.cli?.claude?.connection?.via;
+
+        if (via === 'aws' || via === 'login') {
+          this.via = via;
+          keep('dev.claudeVia', via);
+        }
+      }, { every: 30000 });
+    }).catch(() => undefined);
   },
 
   beforeUnmount() {
     this.gone = true;
     this.stopStats?.();
     this.stopUsage?.();
+    this.stopHealth?.();
   },
 
   methods: {
@@ -300,12 +339,23 @@ export default {
     "maybe stack some"): each plan's five-hour session over its week, and the node's memory over its disk.
   -->
   <Row
-    v-if="groups.length && layout === 'footer'"
+    v-if="(groups.length || onAws) && layout === 'footer'"
     gap="6"
     align="center"
     wrap
     data-testid="dev-usage-meters"
   >
+    <!-- Claude Platform on AWS: no limit to show, only which connection new conversations use. -->
+    <UiLink
+      v-if="onAws"
+      :to="cliTo"
+      tone="muted"
+      data-testid="dev-usage-claude-connection"
+    >
+      <UiText size="sm">
+        {{ claudeName }}
+      </UiText>
+    </UiLink>
     <Row
       v-for="group in groups"
       :key="group.id"
@@ -317,8 +367,43 @@ export default {
         gap="1"
         align="center"
       >
-        <!-- The footer's tooltips open above it, as the whole strip sits at the window's foot. -->
+        <!--
+          The footer's tooltips open above it, as the whole strip sits at the window's foot. Claude's mark and its label,
+          which names the connection as the stacked layout does, open Agent CLI; a narrow strip cuts the label short.
+        -->
+        <UiLink
+          v-if="group.id === 'claude'"
+          :to="cliTo"
+          tone="muted"
+          :title="group.name"
+          :aria-label="group.name"
+          data-testid="dev-usage-claude-connection"
+        >
+          <Row
+            gap="1"
+            align="center"
+          >
+            <CliMark
+              :mark="group.mark"
+              :size="16"
+              untitled
+            />
+            <Box
+              max-width="96px"
+              min-width="0"
+            >
+              <UiText
+                size="sm"
+                truncate
+                data-testid="dev-usage-claude-label"
+              >
+                {{ group.name }}
+              </UiText>
+            </Box>
+          </Row>
+        </UiLink>
         <Box
+          v-else
           v-clean-tooltip="{ content: group.name, placement: 'top' }"
           role="img"
           :aria-label="group.name"
@@ -379,10 +464,21 @@ export default {
     so a phone sees each plan's five-hour session too (the person, 2026-12-07: "Mobile needs the 5 hr").
   -->
   <Stack
-    v-else-if="groups.length"
+    v-else-if="groups.length || onAws"
     gap="3"
     data-testid="dev-usage-meters"
   >
+    <!-- Which connection new conversations use, named in words: the AWS line, or over the login's limit. -->
+    <UiLink
+      v-if="onAws || groups.some((group) => group.id === 'claude')"
+      :to="cliTo"
+      tone="muted"
+      data-testid="dev-usage-claude-connection"
+    >
+      <UiText size="sm">
+        {{ claudeName }}
+      </UiText>
+    </UiLink>
     <Row
       v-for="group in groups"
       :key="group.id"

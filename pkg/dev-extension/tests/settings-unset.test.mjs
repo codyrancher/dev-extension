@@ -29,13 +29,19 @@ test('the settings: one reader, the env\'s DEV_* names win, and a value that is 
   assert.deepEqual(Object.keys(DEV_SETTINGS_KEYS), [
     'extensionRepo', 'skillsRepo', 'jiraBase', 'confluenceBase', 'jiraQueue', 'releasePlanning', 'jiraTriageOwner',
     'instanceAdminOrgs', 'labPage', 'suseLab', 'devApiCallerProof', 'devApiWorkspaceProof', 'hooksEnabled',
-    'hooksToolsEnabled', 'hooksToolsUsers', 'hooksToolsImages', 'hooksToolsLimits',
+    'hooksToolsEnabled', 'hooksToolsUsers', 'hooksToolsImages', 'hooksToolsLimits', 'claudeConnection',
   ]);
   // Jira and Confluence are the two keys with a value when unset: their servers are fixed, not configured (2026-11-30).
   assert.deepEqual(devSettingsFrom(), {
     extensionRepo: '', skillsRepo: '', jiraBase: DEV_SETTINGS_FIXED.jiraBase, confluenceBase: DEV_SETTINGS_FIXED.confluenceBase, jiraQueue: null, releasePlanning: null, jiraTriageOwner: null, instanceAdminOrgs: [], labPage: '', suseLab: '', devApiCallerProof: '', devApiWorkspaceProof: '', hooksEnabled: true,
-    hooksToolsEnabled: true, hooksToolsUsers: [], hooksToolsImages: ['quay.io', 'ghcr.io', 'docker.io/library'], hooksToolsLimits: { cpu: 2, memory: '4Gi', maxRunning: 2, maxLeaseHours: 8 },
+    hooksToolsEnabled: true, hooksToolsUsers: [], hooksToolsImages: ['quay.io', 'ghcr.io', 'docker.io/library'], hooksToolsLimits: { cpu: 2, memory: '4Gi', maxRunning: 2, maxLeaseHours: 8 }, claudeConnection: null,
   });
+  // How new conversations connect is the ConfigMap's alone: the agent pod reads it there, so no env may name another.
+  const aws = JSON.stringify({ via: 'aws', workspace: 'wrkspc_0123456789', region: 'us-east-1' });
+
+  assert.equal(DEV_SETTINGS_KEYS.claudeConnection.env, undefined);
+  assert.equal(devSettingsFrom({}, { DEV_CLAUDE_CONNECTION: aws }).claudeConnection, null);
+  assert.equal(devSettingsFrom({ claudeConnection: aws }, { DEV_CLAUDE_CONNECTION: '{"via":"login"}' }).claudeConnection.via, 'aws');
   // Whether dev-api refuses what a caller's route does not allow (multi-user phase 1): report or enforce, else unset.
   assert.equal(devSettingsFrom({ devApiCallerProof: 'enforce' }).devApiCallerProof, 'enforce');
   assert.equal(devSettingsFrom({ devApiCallerProof: 'on' }).devApiCallerProof, '', 'only report or enforce');

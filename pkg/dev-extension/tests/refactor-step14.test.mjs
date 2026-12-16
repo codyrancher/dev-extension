@@ -585,8 +585,9 @@ test('a submit that never reached GitHub (killed before the post, refused by it)
 
   try {
     rig.d.docs.write(DEFAULT, 222, 'comments.json', [comment(1, { attachments: [{ path: 'artifacts/shot.png' }] })]);
-    // Killed as it recorded that the post was about to go: pending, and never posted.
-    rig.crash.set('submit.json', 2);
+    // Killed as it recorded that the post was about to go (the third write: pending, uploading the
+    // one image, posting): pending, and never posted.
+    rig.crash.set('submit.json', 3);
     await assert.rejects(rig.submit({ repo: DEFAULT, num: 222 }), /killed while writing submit\.json/);
     assert.equal(rig.gh.posts.length, 0);
     assert.ok(rig.d.docs.read(DEFAULT, 222, 'submit.json').pending.key);
@@ -761,7 +762,7 @@ function framesRig({
 
 test('composed frames: the composite is the item\'s detail with the review\'s findings, drafts and run, in GET /my-work/pr/{n}\'s shape', () => {
   assert.deepEqual(prCompose(ITEM(3), DOC(9), 'me'), {
-    meta: { number: 222, title: 'rev 3', ci: { failing: 0 } }, reviews: [], files: [], localComments: [comment(1)], replyDrafts: [], run: { state: 'running' }, viewer: 'me',
+    meta: { number: 222, title: 'rev 3', ci: { failing: 0 } }, reviews: [], files: [], localComments: [comment(1)], replyDrafts: [], run: { state: 'running' }, uploading: null, viewer: 'me',
   });
   assert.deepEqual(prCompose(ITEM(3), undefined, '').localComments, []);
   assert.equal(prCompose(ITEM(3, { kind: 'issue' }), DOC(1), 'me'), null);

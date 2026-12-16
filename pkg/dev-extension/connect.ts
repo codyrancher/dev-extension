@@ -9,7 +9,7 @@ import { reactive } from 'vue';
 import {
   CONNECTIONS, CONNECTION_ORDER, CONNECTION_META_KEY, connectionGithubOutcome, connectionCheckOutcome, connectionMetaRead,
   connectionMetaWrite, connectionHint, connectionHostOf, connectionMadeTokens, connectionAuthorFrom, connectionOwnRepo, connectionAwsVpcs,
-  connectionAwsRefusal, connectionSuccess, CONNECTION_AWS_REGION, connectionDailyDue, connectionAwsRegionGuess, connectionAccountShown,
+  connectionAwsRefusal, connectionSuccess, CONNECTION_AWS_REGION, connectionDailyDue, connectionAwsRegionGuess, connectionAgentFacts,
   connectionRancherOauthOutcome, connectionWrongKind, connectionEmptyLine, CONNECTION_ATTRIBUTION, CONNECTION_SUSE_LAB, connectionSuseLabOn,
 } from './connections.mjs';
 import {
@@ -169,6 +169,11 @@ export function onConnectionSaved(cb: (id: string) => void): () => void {
   savedListeners.add(cb);
 
   return () => savedListeners.delete(cb);
+}
+
+/** A connection kept somewhere other than this file's asks (Settings → Agent CLI's, claude-connect.ts), told to the same listeners. */
+export function announceConnectionSaved(id: string): void {
+  announceSaved(id);
 }
 
 function announceSaved(id: string): void {
@@ -626,9 +631,9 @@ export interface ConnectionState {
  * The one value read here is a token's last four characters, for a token saved before its metadata existed.
  */
 export async function readConnectionStates(facts: {
-  githubLogin?: string; githubFailed?: boolean; githubCheckedAt?: string; agentSignedIn?: boolean; agentCheckedAt?: string;
-  /** The account the agent CLI says it is signed in as (dev-api's read of its sign-in), shown masked. */
-  agentAccount?: string;
+  githubLogin?: string; githubFailed?: boolean; githubCheckedAt?: string; agentCheckedAt?: string;
+  /** GET /system/health's `cli.claude`: the login's sign-in and account, and how new conversations connect. */
+  agentClaude?: Json;
   browserSignedIn?: boolean; browserLogin?: string; vpnConnected?: boolean; vpnCheckedAt?: string;
   /** The managing Rancher's own GitHub AuthConfig clientId and masked secret hint, when configured on this Rancher. */
   rancherOauthClientId?: string; rancherOauthSecretHint?: string;
@@ -664,15 +669,15 @@ export async function readConnectionStates(facts: {
       }
     }
     if (id === 'agent') {
-      // One sign-in for everyone on this Rancher until per-person sign-in ships (decision D2's fallback, said so).
-      set = !!facts.agentSignedIn;
+      // How new conversations connect (connectionAgentFacts): Claude Platform on AWS with its check, or the one shared
+      // login, whose sign-in dev-api's read of the CLI's usage found. Health is the check, so nothing stored stands in.
+      const agent = connectionAgentFacts(facts.agentClaude || {}, facts.agentCheckedAt || new Date().toISOString());
+
+      set = agent.set;
       kept.hint = '';
-      // Signed in is what dev-api's read of the CLI's usage found: a check, with its time.
-      if (set) {
-        kept.checkedAt = facts.agentCheckedAt || new Date().toISOString();
-        // Whose account the shared login is, as the CLI recorded it at sign-in, masked (connectionAccountShown).
-        kept.identity = connectionAccountShown(facts.agentAccount || '');
-      }
+      kept.checkedAt = agent.checkedAt;
+      kept.identity = agent.identity;
+      problem = agent.problem;
     }
     // The VPN is checked by being up: a session the pod holds now.
     if (id === 'vpn' && set && facts.vpnConnected) {

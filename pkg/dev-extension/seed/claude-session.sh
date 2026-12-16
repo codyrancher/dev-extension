@@ -128,6 +128,52 @@ remember_conversation() {
 
 FAILS=0
 
+# How this conversation connects: each keeps the one it started on (spec v2, 2026-12-15). Its record is
+# `<id>.connection` beside `<id>.id`, `aws` when it started on Claude Platform on AWS; no record is the
+# Claude login, as every conversation before this was. claude-platform-env.mjs reads the record, or the
+# cluster's choice at a fresh start, and the AWS values; they reach claude in this process's environment
+# alone, never on a command line and never in settings.json, which every conversation shares - an env
+# block there moved conversations already running onto another account, and their resume stopped at
+# "This session belongs to another account". So nothing inherited is kept either.
+CONNECTION_ENV="$(dirname "${BASH_SOURCE[0]}")/claude-platform-env.mjs"
+CONNECTION_RECORD=""
+[ -n "$ID_FILE" ] && CONNECTION_RECORD="${ID_FILE%.id}.connection"
+unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_CUSTOM_HEADERS
+
+# Sets CONN_VIA (login, aws or stop) and, for aws, CONN_BASE, CONN_HEADERS and CONN_TOKEN; for stop, CONN_WHY.
+# Read through a pipe, so the key is an argument of nothing. A helper that says nothing leaves a login
+# conversation on the login and stops an AWS one.
+resolve_connection() {
+  CONN_VIA=login; CONN_BASE=''; CONN_HEADERS=''; CONN_TOKEN=''; CONN_WHY=''
+  [ -n "$CONNECTION_RECORD" ] || return 0
+  local fresh=0 said=()
+  [ -s "$ID_FILE" ] || fresh=1
+  mapfile -t said < <(node "$CONNECTION_ENV" "$CONNECTION_RECORD" "$fresh" 2>/dev/null)
+  case "${said[0]:-}" in
+    aws) CONN_VIA=aws; CONN_BASE=${said[1]:-}; CONN_HEADERS=${said[2]:-}; CONN_TOKEN=${said[3]:-} ;;
+    stop) CONN_VIA=stop; CONN_WHY=${said[1]:-} ;;
+    login) ;;
+    *)
+      if [ "$(cat "$CONNECTION_RECORD" 2>/dev/null)" = aws ]; then
+        CONN_VIA=stop; CONN_WHY='it started on Claude Platform on AWS, and its connection could not be read'
+      fi
+      ;;
+  esac
+  if [ "$CONN_VIA" = aws ] && { [ -z "$CONN_BASE" ] || [ -z "$CONN_HEADERS" ] || [ -z "$CONN_TOKEN" ]; }; then
+    CONN_VIA=stop; CONN_WHY='it started on Claude Platform on AWS, and its connection could not be read'
+  fi
+  unset said
+}
+
+# Exported builtins, so no process is handed them as arguments; only around claude, and taken back after.
+connection_env() {
+  if [ "$CONN_VIA" = aws ]; then
+    export ANTHROPIC_BASE_URL="$CONN_BASE" ANTHROPIC_AUTH_TOKEN="$CONN_TOKEN" ANTHROPIC_CUSTOM_HEADERS="$CONN_HEADERS"
+  else
+    unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_CUSTOM_HEADERS
+  fi
+}
+
 
 # What this conversation was made to start with (launch-options.mjs), as shell.sh hands it over: the
 # model, the effort, and a permission mode in place of skipping every permission. Skipping stays
@@ -153,6 +199,19 @@ while true; do
   # (claude-credentials.mjs) stops claude here when a newer one arrives, and this is what makes
   # the pane that comes back up hold it.
   node /seed/claude-credentials.mjs pull >/dev/null 2>&1 || true
+
+  # An AWS conversation whose key or settings are gone says why and stays stopped: starting it on the
+  # login instead would be another account's resume, which is what this exists to prevent. Enter looks
+  # again, so it carries on once Settings has them, with whatever was queued for it still waiting. The
+  # first line is in the words the chat repeats (chat-state.mjs, `[claude ...]`).
+  resolve_connection
+  if [ "$CONN_VIA" = stop ]; then
+    echo ""
+    echo "[claude cannot connect: $CONN_WHY]"
+    echo "[it stays stopped rather than use the Claude login - press Enter to try again, Ctrl-C for a shell]"
+    read -r || exec /bin/bash
+    continue
+  fi
 
   transcripts > "$BEFORE"
 
@@ -198,6 +257,7 @@ while true; do
   # over in moments, and falls through to a fresh one with the message. One that ran and then ended
   # (stopped to take on a new login, or crashed) does not: the message was said in it, and saying it
   # again in a conversation of its own is what a fresh fallback used to do. The loop resumes it.
+  connection_env
   if [ -n "$CONVERSATION" ]; then
     # This pane's own, by name.
     tried=$(date +%s)
@@ -218,6 +278,7 @@ while true; do
     fi
   fi
 
+  unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_CUSTOM_HEADERS CONN_TOKEN
   PROMPT=""
 
   remember_conversation

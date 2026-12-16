@@ -86,8 +86,8 @@ export type EvidenceItem =
   | { kind: 'kv'; rows: { k: string; v: string; tone?: string }[] }
   /** The workspace's artifacts directory: every top-level directory in it, and the loose files. */
   | { kind: 'artifacts'; groups: ArtifactGroup[]; total: number; truncated: boolean; lead: string[] }
-  /** `skipped`: findings set aside by "Ship it without comments", drawn folded under the rest, never to go. */
-  | { kind: 'comments'; items: Comment[]; skipped?: Comment[] }
+  /** `skipped`: findings set aside by "Ship it without comments", drawn folded under the rest, never to go. `uploading`: the file a submission in flight is uploading. */
+  | { kind: 'comments'; items: Comment[]; skipped?: Comment[]; uploading?: { n: number; of: number; name: string } | null }
   | { kind: 'commits'; pr: number; items: { sha: string; message: string; who: string; at: string }[]; since?: string }
   /**
    * What was SAID since your review, beside what was pushed: one row per thread somebody else
@@ -976,7 +976,8 @@ export function reviewerSuggestions(detail: Json, peers: Json[] = []): { who: st
  * The pull request view's Conversation tab draws these, and the rail counts them, so they are built in one place. The
  * findings skipped by "Ship it without comments" are `skipped`, apart from the rest, so every box and "to go" counts
  * only the findings still in play. `pr` is the number the attachments are placed by, `repo` renders the references,
- * and `kinds` is attachment URL to content type.
+ * and `kinds` is attachment URL to content type. `uploading` is the file a submission in flight is uploading, for the
+ * post button.
  */
 export function findingsItem(d: Json, { pr, repo = DEFAULT_REPO, kinds = {} }: { pr: number; repo?: string; kinds?: Record<string, string> }): Extract<EvidenceItem, { kind: 'comments' }> {
   const files: Json[] = d?.files || [];
@@ -1002,8 +1003,9 @@ export function findingsItem(d: Json, { pr, repo = DEFAULT_REPO, kinds = {} }: {
 
   return {
     kind:    'comments',
-    items:   cards.filter((c) => c.status !== 'skipped'),
-    skipped: cards.filter((c) => c.status === 'skipped'),
+    items:     cards.filter((c) => c.status !== 'skipped'),
+    skipped:   cards.filter((c) => c.status === 'skipped'),
+    uploading: d?.uploading || null,
   };
 }
 
