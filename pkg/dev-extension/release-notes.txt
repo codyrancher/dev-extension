@@ -1,3 +1,4 @@
+0.3.1007 2026-12-16 Shrunk the agent seed bundle by stripping comments from its scripts so updates roll into the agent pod reliably under the 1 MB request limit.
 0.3.1006 2026-12-16 Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX.
 0.3.1005 2026-12-16 Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX.
 0.3.1004 2026-12-16 Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX.

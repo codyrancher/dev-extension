@@ -20,6 +20,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { minify } from 'terser';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SEED = path.join(here, '..', 'pkg', 'dev-extension', 'seed');
@@ -44,7 +45,7 @@ const OUT = path.join(here, '..', 'pkg', 'dev-extension', 'seed.generated.ts');
 // literal. A leftover token is an error rather than a file that half works: see below.
 const SUBSTITUTIONS = { __PATH_SEPARATOR__: '__' };
 
-function podFile(file) {
+async function podFile(file) {
   let contents = fs.readFileSync(file, 'utf8');
 
   for (const [token, value] of Object.entries(SUBSTITUTIONS)) {
@@ -57,6 +58,21 @@ function podFile(file) {
     throw new Error(`${ path.basename(file) } still has ${ leftover[0] } in it; add it to SUBSTITUTIONS.`);
   }
 
+  if (file.endsWith('.mjs')) {
+    const shebang = contents.startsWith('#!') ? contents.slice(0, contents.indexOf('\n') + 1) : '';
+    const source = shebang ? contents.slice(shebang.length) : contents;
+    const stripped = await minify(source, {
+      module:   true,
+      compress: false,
+      mangle:   false,
+      format:   { comments: false, beautify: false },
+    });
+
+    if (stripped?.code) {
+      contents = `${ shebang }${ stripped.code }\n`;
+    }
+  }
+
   return contents;
 }
 
@@ -67,25 +83,25 @@ function podFile(file) {
  * agent pod's own files apart from the ones every pane shares, and the pod has one flat /seed.
  * A name that appears in both places is a mistake rather than a merge, so it is refused.
  */
-function files() {
+async function files() {
   const found = {};
 
-  const take = (dir) => {
+  const take = async(dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       const full = path.join(dir, entry.name);
 
       if (entry.isDirectory()) {
-        take(full);
+        await take(full);
         continue;
       }
       if (found[entry.name]) {
         throw new Error(`Two files are called ${ entry.name }; /seed is flat, so one would win silently.`);
       }
-      found[entry.name] = podFile(full);
+      found[entry.name] = await podFile(full);
     }
   };
 
-  take(SEED);
+  await take(SEED);
 
   /*
    * And the modules the pod shares with the browser, which do not live under seed/.
@@ -102,7 +118,7 @@ function files() {
     if (found[name]) {
       throw new Error(`${ name } is both a seed file and a shared module; /seed is flat, so one would win silently.`);
     }
-    found[name] = podFile(path.join(PKG, shared));
+    found[name] = await podFile(path.join(PKG, shared));
   }
 
   return Object.fromEntries(Object.entries(found).sort(([a], [b]) => a.localeCompare(b)));
@@ -228,7 +244,7 @@ const liveDir = liveIdx >= 0 ? process.argv[liveIdx + 1] : '';
 let builtFiles;
 
 try {
-  builtFiles = files();
+  builtFiles = await files();
 } catch (e) {
   if (liveDir) {
     writeLiveSeed(liveDir, null, e);
