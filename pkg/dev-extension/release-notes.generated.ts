@@ -9,6 +9,21 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1012",
+    "date": "2026-12-16",
+    "summary": "Fixed Antigravity transcript hydration so assistant replies are never swallowed by unmatched tool calls, and added an interrupted-turn notice with a Continue action when a turn is cut off mid-run."
+  },
+  {
+    "version": "0.3.1011",
+    "date": "2026-12-16",
+    "summary": "Fixed Antigravity transcript hydration so assistant replies are never swallowed by unmatched tool calls, and added an interrupted-turn notice with a Continue action when a turn is cut off mid-run."
+  },
+  {
+    "version": "0.3.1010",
+    "date": "2026-12-16",
+    "summary": "Fixed Antigravity transcript hydration so assistant replies are never swallowed by unmatched tool calls, and added an interrupted-turn notice with a Continue action when a turn is cut off mid-run."
+  },
+  {
     "version": "0.3.1009",
     "date": "2026-12-16",
     "summary": "Automatically revived crashed structured chat processes on reconnect or send and capped stored turns and tool outputs so long conversations stay fast and stable."
@@ -142,21 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.983",
     "date": "2026-12-15",
     "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs."
-  },
-  {
-    "version": "0.3.982",
-    "date": "2026-12-15",
-    "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs."
-  },
-  {
-    "version": "0.3.981",
-    "date": "2026-12-15",
-    "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences finish loading."
-  },
-  {
-    "version": "0.3.980",
-    "date": "2026-12-15",
-    "summary": "Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates."
   }
 ];
 
