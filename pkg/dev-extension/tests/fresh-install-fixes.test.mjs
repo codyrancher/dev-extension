@@ -99,7 +99,7 @@ test('L4, W4: the dev-server line is in the body\'s inset and waits for setup; t
   assert.match(detail, /<Box\n\s+v-if="serverInput"\n\s+inset\n\s+flush-bottom\n\s+>/);
   assert.match(detail, /if \(!this\.serverComing\) \{\n\s+return null;/);
   assert.match(detail, /!this\.devPaused && !setupActive\(workspaceSetups\.byName\[this\.wsName\]\);/);
-  assert.match(rail, /v-else-if="shownConversation && shownConversation\.id === c\.id && !c\.alive && !!setupBanner && setup\.state !== 'failed'"\n\s+description="Your agent starts here once the workspace is set up\."/);
+  assert.match(rail, /v-else-if="shownConversation && shownConversation\.id === c\.id && !c\.alive(?: && !recentLive\[c\.id\])? && !!setupBanner && setup\.state !== 'failed'"\n\s+description="Your agent starts here once the workspace is set up\."/);
 });
 
 // ── C5 ───────────────────────────────────────────────────────────────────────────────────────

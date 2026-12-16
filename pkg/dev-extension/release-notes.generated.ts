@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1005",
+    "date": "2026-12-16",
+    "summary": "Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX."
+  },
+  {
     "version": "0.3.1004",
     "date": "2026-12-16",
     "summary": "Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.976",
     "date": "2026-12-15",
     "summary": "Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs."
-  },
-  {
-    "version": "0.3.975",
-    "date": "2026-12-15",
-    "summary": "Fixed multiuser workspace provisioning so image-baked gh/jq skip unwritable /workspaces/.shared/tools and recreated workspaces automatically rebind Released PVs."
   }
 ];
 
