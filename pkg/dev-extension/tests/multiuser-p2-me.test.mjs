@@ -115,7 +115,7 @@ test('after Finish: neither legacy nor finish; finishedBy names who finished it,
   const a = await meAnswer({ who: A });
 
   assert.equal('legacy' in a || 'finish' in a, false);
-  assert.deepEqual(a.finishedBy, { owner: C, name: 'cyd', setup: true });
+  assert.deepEqual(a.finishedBy, { owner: C, name: 'cyd', setup: false });
   assert.deepEqual(a.moved, ['prefs']);
   const c = await meAnswer({ who: C });
 

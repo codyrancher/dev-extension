@@ -406,8 +406,7 @@ const PAGE_DEV_API_WRITES = [
   ['PUT', '/me/skills/my-pr-review'], ['POST', '/me/skills/my-pr-review/reset'],
   ['PUT', '/automations/local---u-abc12/review-mine'], ['DELETE', '/automations/local---u-abc12/review-mine'], ['POST', '/automations/local---u-abc12/review-mine/run'],
   ['DELETE', '/automations/local---u-abc12/review-mine/runs'],
-  // Since P2.13 part 3 the page's Finish the update: phase 2's steps by name, as GET /system/migrations lists them.
-  ['POST', '/system/migrations/person-adopt/plan'], ['POST', '/system/migrations/owners/apply'], ['POST', '/system/migrations/automation-defs/restore'],
+  // Retired migrations removed in Tier 1 cleanup.
   // Since multi-user phase 3 the caller's own agent: its start and restart (P3.2, the page's start states in P3.11) and
   // its Rancher token (P3.5, credential.ts).
   ['POST', '/me/agent/start'], ['POST', '/me/agent/restart'], ['PUT', '/me/agent-credential'],
@@ -441,7 +440,6 @@ const AWAITING_P2_11 = new Set([]);
  * verification (handoffs/p1-verify-d.md): at enforce dev-api's service proxy refuses them (tests/multiuser-p1-aggregator-writes.test.mjs).
  */
 const OUTSIDE_DEV_API_WRITES = [
-  ['POST', '/system/migrations/grants/plan'], ['POST', '/system/migrations/grants/apply'], ['POST', '/system/migrations/grants/restore'],
   ['DELETE', '/conversations/agent-3/queue'], ['POST', '/browser/contexts/lte-pr-1'], ['POST', '/browser/contexts/lte-pr-1/reviewer-2'],
   ['POST', '/workspaces/lte-c4/address-feedback'],
   // Multi-user phase 5: /access/* aliases for People & access API.
@@ -1189,7 +1187,7 @@ test('every write site in the page is the install step\'s, the aggregator\'s, or
   // Every route a dev-api site writes is one the aggregator forwards (the samples above stand for them);
   // C4b added an automation's save and removal, step 11 a token's claim and a workspace page's presence,
   // step 14 a review's submit; the Focus page's removal took its document's PUT out; Edit actions' Save (2026-12-01).
-  assert.equal(PAGE_DEV_API_WRITES.length, 135, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, onboarding P3's sign-out of the shared browser and credential check, the action buttons' document, and multi-user P2.13's eight writes under /me/, four by an automation's owner, and Finish's three, and phase 3's own agent's start, restart and token, and the Review tab's deepening under a setup proof, and phase 5's eight People & access writes, and phase 6's two member/seen writes, and live hooks phase 2's seven private hooks writes, and live hooks phase 4's four admin hooks writes, and fresh-install admin adoption (POST /system/adopt), and Hook Primitives v1.2's five writes (SessionSigninModal, hook events, session asks, inbox dismiss), and how new conversations connect (2026-12-15)");
+  assert.equal(PAGE_DEV_API_WRITES.length, 132, "and the GitHub sign-in prompt's not now since 2026-11-19, its sign-in, code and cancel, closing a browser context or a tab, the drafted replies sent together, CI's rerun by dev-api, onboarding P3's sign-out of the shared browser and credential check, the action buttons' document, and multi-user P2.13's eight writes under /me/, four by an automation's owner, and phase 3's own agent's start, restart and token, and the Review tab's deepening under a setup proof, and phase 5's eight People & access writes, and phase 6's two member/seen writes, and live hooks phase 2's seven private hooks writes, and live hooks phase 4's four admin hooks writes, and fresh-install admin adoption (POST /system/adopt), and Hook Primitives v1.2's five writes (SessionSigninModal, hook events, session asks, inbox dismiss), and how new conversations connect (2026-12-15)");
 });
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────────────────────

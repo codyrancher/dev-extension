@@ -49,13 +49,6 @@ import {
   networkPoliciesAdmits,
   networkPoliciesVerifyS30,
 } from '../dev-api/network-policies.mjs';
-import {
-  MIGRATE_P5_PROJECT_NAME,
-  MIGRATE_P5_REGISTRY,
-  MIGRATE_P5_PROJECT,
-  migrateP5Phased,
-  migrateP5ExcludedNamespace,
-} from '../dev-api/migrate-p5-project.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverSource = fs.readFileSync(path.join(here, '..', 'dev-api', 'server.mjs'), 'utf8');
@@ -459,84 +452,6 @@ test('P5.7 (S30): workspace NetworkPolicy blocks cross-owner dev-* traffic, pres
 
 // -- P5.11: project-adopt migration (plan, apply, verify, restore, S16, M10) --
 
-test('P5.11: project-adopt excludes S16 namespaces, runs plan/apply/verify/restore non-destructively (M10)', async() => {
-  assert.equal(MIGRATE_P5_REGISTRY[0].name, MIGRATE_P5_PROJECT_NAME);
-  assert.equal(MIGRATE_P5_REGISTRY[0].phase, 5);
-  assert.deepEqual(
-    migrateP5Phased([{ name: 'project-adopt' }, { name: 'browser-adopt' }], [], [], [{ name: 'browser-adopt' }]).map((m) => m.phase),
-    [5, 4],
-  );
-  for (const excluded of ['rancher', 'extension-live', 'dev-system', 'dev-agents', 'dev-u-u-a', 'dev-lte-live', 'dev-ws-a-rancher', 'cattle-system', 'kube-system']) {
-    assert.equal(migrateP5ExcludedNamespace(excluded), true, `${ excluded } must be excluded (S16)`);
-  }
-  assert.equal(migrateP5ExcludedNamespace('dev-ws-a'), false);
-
-  const { k8s, store, calls } = makeFakeK8s({
-    '/api/v1/namespaces/dev-u-u-a/configmaps/person': {
-      apiVersion: 'v1',
-      kind:       'ConfigMap',
-      metadata:   { namespace: 'dev-u-u-a', name: 'person' },
-      data:       { 'person.json': JSON.stringify({ v: 1, userId: 'u-a', owner: 'local---u-a', displayName: 'Alex FAKE', state: 'active' }) },
-    },
-    '/api/v1/namespaces/dev-ws-a': {
-      apiVersion: 'v1', kind: 'Namespace', metadata: { name: 'dev-ws-a', uid: 'ns-uid-1', labels: {}, annotations: {} },
-    },
-    '/api/v1/namespaces/dev-lte-live': {
-      apiVersion: 'v1', kind: 'Namespace', metadata: { name: 'dev-lte-live', uid: 'ns-uid-2', labels: {}, annotations: {} },
-    },
-    '/apis/appsplus.io/v1alpha1/appinstances/ws-a': {
-      apiVersion: 'appsplus.io/v1alpha1',
-      kind:       'AppInstance',
-      metadata:   { name: 'ws-a', uid: 'inst-uid-1', labels: { 'dev.rancher.io/owner': 'local---u-a', 'dev.rancher.io/workspace': 'ws-a' } },
-      spec:       { namespace: 'dev-ws-a', values: {} },
-    },
-    '/apis/appsplus.io/v1alpha1/appinstances/lte-live': {
-      apiVersion: 'appsplus.io/v1alpha1',
-      kind:       'AppInstance',
-      metadata:   { name: 'lte-live', uid: 'inst-uid-2', labels: { 'dev.rancher.io/owner': 'local---u-a', 'dev.rancher.io/workspace': 'lte-live' } },
-      spec:       { namespace: 'dev-lte-live', values: {} },
-    },
-  });
-  const deps = {
-    k8s,
-    hash:       sha256,
-    adopted:    async() => ({ userId: 'u-a', owner: 'local---u-a', displayName: 'Alex FAKE' }),
-    instances:  async() => [store.get('/apis/appsplus.io/v1alpha1/appinstances/ws-a'), store.get('/apis/appsplus.io/v1alpha1/appinstances/lte-live')],
-    namespaces: async() => [store.get('/api/v1/namespaces/dev-ws-a'), store.get('/api/v1/namespaces/dev-lte-live')],
-  };
-
-  // Plan: writes nothing, skips dev-lte-live, includes dev-ws-a.
-  const plan = await MIGRATE_P5_PROJECT.plan(deps);
-
-  assert.equal(calls.filter((c) => c.method !== 'GET').length, 0);
-  assert.equal(plan.counts.workspaces, 1);
-  assert.deepEqual(plan.items[0].workspaces.map((w) => w.namespace), ['dev-ws-a']);
-  assert.deepEqual(plan.items[0].skipped, ['dev-lte-live']);
-
-  // Apply: creates project, patches dev-ws-a namespace + AppInstance, never deletes/restarts pods (M10).
-  const applied = await MIGRATE_P5_PROJECT.apply(plan.items[0], deps);
-
-  assert.equal(applied.state, 'applied');
-  assert.deepEqual(applied.moved, ['dev-ws-a']);
-  assert.equal(store.get('/api/v1/namespaces/dev-ws-a').metadata.annotations['field.cattle.io/projectId'], applied.fullProjectId);
-  assert.equal(store.get('/api/v1/namespaces/dev-ws-a').metadata.labels['pod-security.kubernetes.io/enforce'], 'baseline');
-  assert.equal(store.get('/api/v1/namespaces/dev-lte-live').metadata.annotations['field.cattle.io/projectId'], undefined);
-  assert.equal(store.has(`/apis/management.cattle.io/v3/namespaces/local-${ applied.projectId }/projectroletemplatebindings/wb-workbench-owner-u-a`), true);
-  assert.equal(store.has(`/apis/management.cattle.io/v3/namespaces/local-${ applied.projectId }/projectroletemplatebindings/wb-project-owner-u-a`), false);
-  assert.equal(JSON.parse(store.get('/api/v1/namespaces/dev-system/configmaps/workbench-admission').data.projects)[applied.projectId], 'u-a');
-  assert.equal(calls.some((c) => c.url.includes('/deployments/') || c.url.includes('/pods/')), false);
-
-  // Verify (M12): passes after apply.
-  assert.deepEqual(await MIGRATE_P5_PROJECT.verify(plan.items[0], deps), { ok: true });
-
-  // Restore (Undo, M7): removes projectId from dev-ws-a without deleting project or pods.
-  const restored = await MIGRATE_P5_PROJECT.restore(plan.items[0], deps);
-
-  assert.equal(restored.state, 'restored');
-  assert.deepEqual(restored.restored, ['dev-ws-a']);
-  assert.equal(store.get('/api/v1/namespaces/dev-ws-a').metadata.annotations['field.cattle.io/projectId'], undefined);
-  assert.equal(store.has(`/apis/management.cattle.io/v3/namespaces/local/projects/${ applied.projectId }`), true);
-});
 
 // -- N=54 live blockers & polish: CRB 404 create, system account filtering, ownerDisplayName --
 

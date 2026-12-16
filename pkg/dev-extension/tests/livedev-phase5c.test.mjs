@@ -324,7 +324,7 @@ async function tabOf(steve, { version = '0.3.899', channel = 'stable' } = {}) {
   const name = `tab-${ ++tabs }`;
   const later = [];
 
-  for (const file of ['release-install.mjs', 'release-pin.mjs', 'dev-log.mjs', 'finish-update.mjs', 'go-back-agents.mjs']) {
+  for (const file of ['release-install.mjs', 'release-pin.mjs', 'dev-log.mjs', 'go-back-agents.mjs']) {
     fs.copyFileSync(path.join(PKG, file), path.join(dir, file));
   }
   globalThis.__p5c = globalThis.__p5c || {};

@@ -29,9 +29,6 @@ export function gateView({
   if (p === 'down') {
     return 'blocked';
   }
-  if (p.startsWith('finish')) {
-    return 'finish';
-  }
   if (p === 'consent' || p.startsWith('checks-')) {
     return 'consent';
   }
@@ -54,9 +51,6 @@ export function gateView({
   }
   if (phase === 'needs-admin') {
     return 'blocked';
-  }
-  if (phase === 'needs-finish') {
-    return 'finish';
   }
   if (phase === 'needs-consent') {
     return 'consent';

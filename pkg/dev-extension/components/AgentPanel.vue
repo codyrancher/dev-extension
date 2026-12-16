@@ -65,8 +65,6 @@ import {
   Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText
 } from '../ui';
 import SetupAction from './setup/SetupAction.vue';
-import FinishUpdateSheet from './version/FinishUpdateSheet.vue';
-import { finishRun, openFinish } from '../finish-update';
 import { meNow, readMe } from '../api';
 import { installState } from '../install-state';
 import { meRecordPanel, meRecordPanelCopy, ME_RECORD_PANEL_PREVIEWS } from '../me-record.mjs';
@@ -169,7 +167,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText, SetupAction, AgentStateBody, FinishUpdateSheet, PodTerminal, SIcon, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, AssistantFeedSources, WorkbenchCards, ConversationModal, ConversationViewSwitch,
+    Box, DockPanel, Row, Spacer, Stack, UiBadge, UiBanner, UiButton, UiHeading, UiIconButton, UiLinkAction, UiNoticeRow, UiStatusLine, UiText, SetupAction, AgentStateBody, PodTerminal, SIcon, SplitButton, Tab, ConversationTabbed, ConversationTab, NewConversationModal, ConnectSheet, AssistantComposer, AssistantFeed, AssistantFeedSources, WorkbenchCards, ConversationModal, ConversationViewSwitch,
   },
 
   /** The tab strip is the header its conversation's Terminal/Chat switch goes in (conversation-head.ts). */
@@ -211,7 +209,6 @@ export default {
       meTried:    false,
       /** Whether this person may open Workbench at all (install-state.ts `noAccess`, design review R4-M1). */
       install:    installState,
-      finishRun,
       /** The conversations are being read and polled: only once the panel is the person's own (`whose.state`). */
       agentStarted: false,
       /** Whether the next start mints again: the panel opened by hand rather than coming back with the page. */
@@ -671,20 +668,6 @@ export default {
       if (row?.id === 'start' || row?.id === 'restart') {
         agentPress(row.id).then(() => readAgent(true)).catch(() => undefined);
       }
-    },
-
-    /** The waiting line's face: the Finish sheet, in its setup form when that is the step left. Read GET /me again once done. */
-    finishFromPanel() {
-      // An administrator's only (decision 17): Finish reads and writes what only they may.
-      if (DRAWER_PREVIEW || !isAdminUser(this.$store.getters)) {
-        return;
-      }
-      openFinish({
-        form:  this.whose.setup ? 'setup' : 'needed',
-        after: () => {
-          readMe(true).catch(() => undefined);
-        },
-      });
     },
 
     remember() {
@@ -1570,14 +1553,6 @@ export default {
                 {{ whoseCopy.fix }}
               </template>
             </UiStatusLine>
-            <!-- Finish is an administrator's (decision 17): anyone else's line says what waits, with nothing to press. -->
-            <SetupAction
-              v-if="whoseCopy.face && admin"
-              :face="whoseCopy.face"
-              :about="whoseCopy.line"
-              testid="agent-panel-finish"
-              @pick="finishFromPanel"
-            />
           </Stack>
         </Box>
         <Box
@@ -1863,8 +1838,6 @@ export default {
     />
     <!-- The Workbench's cards for the Assistant while the dock is open on a page that has none (a Dev page's own runs). -->
     <WorkbenchCards />
-    <!-- Finish the update from the waiting line on a Rancher page, where DevShell's VersionSheets is not mounted. -->
-    <FinishUpdateSheet v-if="ownConnectSheet && finishRun.open" />
   </DockPanel>
 </template>
 

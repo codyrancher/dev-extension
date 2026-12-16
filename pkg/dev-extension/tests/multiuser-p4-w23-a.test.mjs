@@ -19,12 +19,6 @@ import {
   TOOL_LIMITS, TOOL_LIMITS_PER_PERSON, TOOL_LIMIT_ONE,
   toolLimit, toolPerPersonLimit, toolLimitsFrom, toolStripPassword, toolSlotCheck, toolSlotRefusal,
 } from '../tool-limits.mjs';
-import {
-  MIGRATE_P4_BROWSER_NAME, MIGRATE_P4_REGISTRY, MIGRATE_P4_BROWSER,
-  migrateP4Phased, migrateP4BrowserPlaces, migrateP4BrowserCounts,
-} from '../dev-api/migrate-p4-browser.mjs';
-import { MIGRATE_P2_REGISTRY } from '../dev-api/migrate-p2.mjs';
-import { MIGRATE_P3_REGISTRY } from '../dev-api/migrate-p3.mjs';
 import { devApiSource } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -265,127 +259,7 @@ test('P4.5 & P4.8: /me/ranchers/ec2 is p:me; /system/fs is admin-only read-only;
 
 // ── P4.10: browser-adopt migration ───────────────────────────────────────────────────────────────────────────
 
-test('P4.10: MIGRATE_P4_REGISTRY, migrateP4Phased, and migrateP4BrowserPlaces follow phase 4 rules', () => {
-  assert.deepEqual(MIGRATE_P4_REGISTRY, [{
-    name: MIGRATE_P4_BROWSER_NAME, step: 'P4.10', phase: 4, label: 'Keep the GitHub browser session with its person',
-  }]);
 
-  const phased = migrateP4Phased(
-    [{ name: 'p1-x' }, { name: MIGRATE_P2_REGISTRY[0].name }, { name: MIGRATE_P3_REGISTRY[0].name }, { name: MIGRATE_P4_BROWSER_NAME }],
-    MIGRATE_P2_REGISTRY,
-    MIGRATE_P3_REGISTRY,
-  );
-
-  assert.deepEqual(phased.map((m) => m.phase), [1, 2, 3, 4]);
-
-  const adopted = { owner: 'local---u-alice', userId: 'u-alice', agentPod: 'dev-agents/agent' };
-  const other = { owner: 'local---u-bob', userId: 'u-bob' };
-
-  // Phase 4 R2 (P4.11): pre-Finish dev-system fallback removed; adopted person always reads dev-u-<id>.
-  assert.equal(migrateP4BrowserPlaces(adopted).legacy, false);
-  assert.equal(migrateP4BrowserPlaces(adopted).signin.namespace, 'dev-u-u-alice');
-  assert.equal(migrateP4BrowserPlaces(adopted).contexts.namespace, 'dev-u-u-alice');
-  assert.equal(migrateP4BrowserPlaces(other).legacy, false);
-  assert.equal(migrateP4BrowserPlaces(other).signin.namespace, 'dev-u-u-bob');
-});
-
-test('P4.10: browser-adopt plan/apply/verify/restore/M2/M13/M8 keep dev-system/github-browser untouched', async() => {
-  const alice = { owner: 'local---u-alice', userId: 'u-alice', agentPod: 'dev-agents/agent' };
-  const store = new Map([
-    ['/apis/apps/v1/namespaces/dev-system/deployments/github-browser', { metadata: { uid: 'dep-uid-1', name: 'github-browser' }, spec: { replicas: 1 } }],
-    ['/api/v1/namespaces/dev-system/configmaps/dev-github-signin', {
-      metadata: { uid: 'signin-uid-1', name: 'dev-github-signin' },
-      data:     { 'signin.json': JSON.stringify({ asks: [{ who: 'lte-a', reason: 'upload', at: '2026-12-12T10:00:00Z' }] }) },
-    }],
-    ['/api/v1/namespaces/dev-system/configmaps/dev-browser-contexts', {
-      metadata: { uid: 'ctx-uid-1', name: 'dev-browser-contexts' },
-      data:     { 'contexts.json': JSON.stringify({ contexts: { 'lte-a': { id: 'ctx-1', created: '2026-12-12T09:00:00Z', used: '2026-12-12T10:05:00Z' } } }) },
-    }],
-    ['/api/v1/namespaces/dev-u-u-alice/configmaps/person', {
-      apiVersion: 'v1', kind: 'ConfigMap',
-      metadata:   { namespace: 'dev-u-u-alice', name: 'person', resourceVersion: '1' },
-      data:       { 'person.json': JSON.stringify(alice) },
-    }],
-  ]);
-  const writes = [];
-  const k8s = async(p, init = {}) => {
-    const method = (init.method || 'GET').toUpperCase();
-
-    if (method === 'GET') {
-      if (!store.has(p)) {
-        throw Object.assign(new Error(`404 ${ p }`), { status: 404 });
-      }
-
-      return structuredClone(store.get(p));
-    }
-    writes.push({ method, path: p });
-    const body = JSON.parse(init.body);
-    const key = method === 'POST' ? `${ p }/${ body.metadata.name }` : p;
-
-    store.set(key, body);
-
-    return structuredClone(body);
-  };
-  const deps = { k8s, hash: sha256, adopted: async() => alice, browserPath: '/var/lib/rancher/dev/browser' };
-
-  // M8 counts in R2 read only dev-u-<id> (empty before apply, populated after apply).
-  const beforeCounts = await migrateP4BrowserCounts({ k8s, persons: [alice] });
-
-  assert.equal(beforeCounts.signinAsks.length, 0);
-  assert.equal(beforeCounts.browserContexts.length, 0);
-
-  // Plan reads only, writes nothing.
-  const plan = await MIGRATE_P4_BROWSER.plan(deps);
-
-  assert.equal(writes.length, 0);
-  assert.equal(plan.items.length, 1);
-  assert.deepEqual(plan.counts, { signinAsks: 1, browserContexts: 1 });
-  assert.deepEqual(MIGRATE_P4_BROWSER.count(plan), { signinAsks: 1, browserContexts: 1 });
-
-  // Apply updates person record and copies asks + contexts; NEVER touches dev-system/*.
-  const applied = await MIGRATE_P4_BROWSER.apply(plan.items[0], deps);
-
-  assert.equal(applied.state, 'applied');
-  assert.equal(writes.some((w) => w.path.includes('/namespaces/dev-system/')), false, 'never writes to dev-system/*');
-  const updatedPerson = JSON.parse(store.get('/api/v1/namespaces/dev-u-u-alice/configmaps/person').data['person.json']);
-
-  assert.equal(updatedPerson.browser, 'dev-system/github-browser');
-  assert.equal(updatedPerson.browserPath, '/var/lib/rancher/dev/browser');
-
-  // Verify (M12) passes and M8 counts after Finish find the migrated asks & contexts in dev-u-<id>.
-  assert.deepEqual(await MIGRATE_P4_BROWSER.verify(plan.items[0], deps), { ok: true });
-  const afterCounts = await migrateP4BrowserCounts({ k8s, persons: [alice] });
-
-  assert.equal(afterCounts.signinAsks.length, 1);
-  assert.equal(afterCounts.browserContexts.length, 1);
-
-  // Restore (Undo, M7) writes nothing.
-  const writesBeforeRestore = writes.length;
-  const restored = await MIGRATE_P4_BROWSER.restore(plan.items[0], deps);
-
-  assert.equal(restored.state, 'restored');
-  assert.equal(writes.length, writesBeforeRestore);
-
-  // M13 newest-wins: newer ask in dev-u-u-alice/github-signin is preserved across re-Finish.
-  const newerTarget = store.get('/api/v1/namespaces/dev-u-u-alice/configmaps/github-signin');
-
-  newerTarget.data['signin.json'] = JSON.stringify({ asks: [{ who: 'lte-new', reason: 'newer', at: '2026-12-12T12:00:00Z' }] });
-  const rePlan = await MIGRATE_P4_BROWSER.plan(deps);
-  const reApplied = await MIGRATE_P4_BROWSER.apply(rePlan.items[0], deps);
-
-  assert.equal(reApplied.state, 'applied');
-  assert.ok(reApplied.keptNewer?.signin, 'kept newer target asks under M13');
-  assert.equal(JSON.parse(store.get('/api/v1/namespaces/dev-u-u-alice/configmaps/github-signin').data['signin.json']).asks[0].who, 'lte-new');
-
-  // M2: mutating old asks between plan and apply fails cleanly.
-  const oldSignin = store.get('/api/v1/namespaces/dev-system/configmaps/dev-github-signin');
-
-  oldSignin.data['signin.json'] = JSON.stringify({ asks: [{ who: 'lte-drift', reason: 'changed', at: '2026-12-12T13:00:00Z' }] });
-  const m2Fail = await MIGRATE_P4_BROWSER.apply(rePlan.items[0], deps);
-
-  assert.equal(m2Fail.state, 'failed');
-  assert.match(m2Fail.why, /changed since the plan/);
-});
 
 test('shipped dev-api bundle includes browserRelay, toolSlotCheck, systemFsList, and MIGRATE_P4_BROWSER', () => {
   const shipped = devApiSource();
@@ -394,7 +268,6 @@ test('shipped dev-api bundle includes browserRelay, toolSlotCheck, systemFsList,
   assert.ok(shipped.includes('function toolSlotCheck('));
   assert.ok(shipped.includes('async function personEc2RanchersGet('));
   assert.ok(shipped.includes('async function systemFsList('));
-  assert.ok(shipped.includes('MIGRATE_P4_BROWSER'));
 });
 
 test('N=50 regressions: browserRelayHttp ENOTFOUND returns 503 without throwing, /browser/cdp matches server.mjs, browser-adopt uses personPodRoots, GET /tools and GET /defaults/layout are p:me', async() => {
@@ -436,7 +309,6 @@ test('N=50 regressions: browserRelayHttp ENOTFOUND returns 503 without throwing,
 
   // (c) browser-adopt plan deps in server.mjs uses personPodRoots.get() and never undefined personNodeRoots.
   assert.doesNotMatch(serverSrc, /\bpersonNodeRoots\b/);
-  assert.match(serverSrc, /MIGRATE_P4_BROWSER[\s\S]{0,300}personPodRoots\.get\(\)/);
 
   // (d) GET /tools and GET /defaults/layout are both class p:me in server.mjs.
   assert.match(serverSrc, /\['GET', \/\^\\\/defaults\\\/layout\$\/, async\(\) => defaultsLayoutRead\(\), 'p:me'\],/);
