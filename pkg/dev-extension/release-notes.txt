@@ -1,3 +1,4 @@
+0.3.1014 2026-12-16 On a phone, the menu button no longer drops you on the login page as if you had been signed out, and a login page left behind in your history takes you back to Workbench while you are still signed in.
 0.3.1013 2026-12-16 New conversations can connect to Claude Platform on AWS, the shared browser restarts by itself, the Assistant shows the My Work cards, and a new workspace no longer waits forever for its pod.
 0.3.1012 2026-12-16 Fixed Antigravity transcript hydration so assistant replies are never swallowed by unmatched tool calls, and added an interrupted-turn notice with a Continue action when a turn is cut off mid-run.
 0.3.1011 2026-12-16 Fixed Antigravity transcript hydration so assistant replies are never swallowed by unmatched tool calls, and added an interrupted-turn notice with a Continue action when a turn is cut off mid-run.

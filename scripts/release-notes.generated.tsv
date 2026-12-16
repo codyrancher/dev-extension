@@ -1,1 +1,1 @@
-0.3.1013	19c4e946b44b0aed	New conversations can connect to Claude Platform on AWS, the shared browser restarts by itself, the Assistant shows the My Work cards, and a new workspace no longer waits forever for its pod.
+0.3.1014	19c4e946b44b0aed	On a phone, the menu button no longer drops you on the login page as if you had been signed out, and a login page left behind in your history takes you back to Workbench while you are still signed in.
