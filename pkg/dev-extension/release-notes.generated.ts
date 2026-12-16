@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.990",
+    "date": "2026-12-16",
+    "summary": "Kept mobile modals below the title bar everywhere, added structured Antigravity ACP and Claude stream-json chat modes, Send anyway recovery, My Work ask chips, and 32MB media viewer."
+  },
+  {
     "version": "0.3.989",
     "date": "2026-12-16",
     "summary": "Kept mobile modals below the title bar everywhere, added structured Antigravity ACP and Claude stream-json chat modes, Send anyway recovery, My Work ask chips, and 32MB media viewer."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.959",
     "date": "2026-12-14",
     "summary": "Unified mobile navigation, Tools tabs for Workspace tools and Hooks, instant mobile chat toggle, and mobile Hooks status in the nav drawer."
-  },
-  {
-    "version": "0.3.958",
-    "date": "2026-12-14",
-    "summary": "Moved the mobile Hooks status pill out of the top bar into the navigation drawer so it never overlaps the Workbench wordmark."
   }
 ];
 
