@@ -1,1 +1,1 @@
-0.3.995	19c4e946b44b0aed	Ran structured chat agent processes as the workspace user instead of root and derived the CLI type for structured conversations without a terminal record.
+0.3.996	19c4e946b44b0aed	Bumped conversation revision when running or resting state changes and refreshed the listing on start so newly started structured chats open immediately.

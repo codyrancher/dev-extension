@@ -18991,6 +18991,9 @@ async function conversationStart(id, body) {
     throw failure(paneStartStatus(e), `${ id }'s pane did not start: ${ e.message || e }`);
   });
   conversationsRing(id);
+  if (typeof conversationsListFresh === 'function') {
+    await conversationsListFresh(id);
+  }
 
   return { id, started: true };
 }
