@@ -115,15 +115,19 @@ watch(() => props.dialog.kind, (kind) => {
   }
 });
 
+/** Whether this login/code prompt belongs to Claude Code (the only CLI handled by AgentSignin). */
+const isClaudeLogin = computed(() => (props.dialog.kind === 'login' || props.dialog.kind === 'code') && (props.dialog.cli || 'claude') === 'claude');
+
 /*
- * The first agent start that meets the CLI's sign-in opens the sheet by itself (onboarding P3, 3.2), for whoever is
+ * The first agent start that meets Claude Code's sign-in opens the sheet by itself (onboarding P3, 3.2), for whoever is
  * looking at the conversation, administrator or not: the sign-in is the CLI's own exchange in this pane. Once per
- * prompt, and never over another ask; the card's button stays for a second try.
+ * prompt, and never over another ask or for another CLI (e.g. Antigravity's transient `authenticating` state on wake);
+ * the card's button stays for a second try.
  */
 onMounted(() => {
   const key = props.dialog.url || `${ props.dialog.id || '' }:${ props.dialog.kind }`;
 
-  if ((props.dialog.kind === 'login' || props.dialog.kind === 'code') && !askedByItself.has(key) && !askState.open && !signinAsk.open) {
+  if (isClaudeLogin.value && !askedByItself.has(key) && !askState.open && !signinAsk.open) {
     askedByItself.add(key);
     signIn();
   }
@@ -520,7 +524,7 @@ async function signIn(): Promise<void> {
     </UiText>
 
     <Row
-      v-if="dialog.kind === 'login' || dialog.kind === 'code'"
+      v-if="isClaudeLogin"
       gap="2"
       align="center"
       wrap

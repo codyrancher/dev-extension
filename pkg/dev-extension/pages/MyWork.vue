@@ -14,6 +14,7 @@ import {
   UiLoading, UiEmptyState,
 } from '../ui';
 import HomeFrame from '../components/home/HomeFrame.vue';
+import ConversationAskChips from '../components/ConversationAskChips.vue';
 import TrustSheet from '../components/trust/TrustSheet.vue';
 import {
   layoutOf, widgetForHash, layoutLines, layoutSourceOf, layoutEmptyDescription, layoutPreview,
@@ -53,7 +54,7 @@ export default {
   mixins: [NarrowMixin],
 
   components: {
-    Page, Stack, Row, Tiles, Tile, Card, UiButton, UiHeading, UiText, UiDialog, UiSplitButton, UiLoading, UiEmptyState, HomeFrame, TrustSheet,
+    Page, Stack, Row, Tiles, Tile, Card, UiButton, UiHeading, UiText, UiDialog, UiSplitButton, UiLoading, UiEmptyState, HomeFrame, ConversationAskChips, TrustSheet,
   },
 
   data() {
@@ -482,6 +483,10 @@ export default {
     </template>
 
     <Stack gap="4">
+      <ConversationAskChips
+        show-workspace
+        testid="my-work-ask-chips"
+      />
       <UiText
         v-if="problemLine"
         size="sm"

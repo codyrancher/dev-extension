@@ -31,7 +31,7 @@ test('D1, design 6: one status line, directly above the composer, says what is r
 
   assert.match(term, /inject: \{ conversationHead: \{ from: CONVERSATION_HEAD, default: null \} \},/);
   assert.match(term, /this\.conversationHead\?\.claim\(\{\n\s+uid: {5}this\.\$\.uid,\n\s+session: \(\) => this\.session,\n\s+view: {4}\(\) => this\.view,\n\s+setView: \(view\) => this\.setView\(view\),/);
-  assert.match(term, /<Box\n\s*v-if="!conversationHead"\n\s*pad="1"\n\s*gutter="transcript"\n\s*compact\n\s*>/, 'no header: above the transcript, not anchored over it');
+  assert.match(term, /<Box\n\s*v-if="!conversationHead(?: && showViewSwitch)?"\n\s*pad="1"\n\s*gutter="transcript"\n\s*compact\n\s*>/, 'no header: above the transcript, not anchored over it');
   assert.doesNotMatch(term, /top-inset|hover-reveal|coarse \?/, 'nothing floats over the first message');
   assert.doesNotMatch(term, /<template #views>/);
   assert.equal((term.match(/<UiSegmented\b/g) || []).length, 1, 'one switch');

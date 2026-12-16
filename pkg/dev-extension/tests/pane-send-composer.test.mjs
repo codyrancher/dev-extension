@@ -33,9 +33,21 @@ test('Claude: its ❯ box, a wrapped message whole; a screen with no such box is
   const wrapped = ['> an old turn', '', RULE, '❯ a long message that', '  wraps onto a second line', RULE, '', '  ⏵⏵ bypass permissions on'].join('\n');
 
   assert.equal(composerOf(wrapped), '❯ a long message that\n  wraps onto a second line\n');
-  assert.equal(composerOf('╭────╮\n│ > hi │\n╰────╯'), '', 'nothing found: the caller falls back to the whole screen');
+  assert.equal(composerOf('╭────╮\n│ > hi │\n╰────╯').trim(), '> hi', 'box-bordered composer is recognized');
+  assert.equal(composerOf('plain prompt\n> hi'), '', 'nothing found: the caller falls back to the whole screen');
   assert.ok(lines.includes('  box=$(composer "$screen"); [ -n "$box" ] || box=$screen'));
   assert.ok(lines.some((l) => l.includes('if printf \'%s\\n\' "$box" | grep -qF -f $P; then')));
+});
+
+test('box-bordered and alternate-rule composers (━, ═) are recognized above markdown blockquotes and indented › prose', () => {
+  const blockquote = ['Here are the steps:', '> 1. First quoted item', '  › indented breadcrumb', ''].join('\n');
+  const boxed = `${ blockquote }╭────────────────────╮\n│ > hello world      │\n╰────────────────────╯\n? for shortcuts`;
+  const heavy = `${ blockquote }${ '━'.repeat(40) }\n> hello heavy\n${ '━'.repeat(40) }\n? for shortcuts`;
+  const dbl = `${ blockquote }${ '═'.repeat(40) }\n❯ hello double\n${ '═'.repeat(40) }\n  ⏵⏵ bypass permissions on (shift+tab to cycle)`;
+
+  assert.equal(composerOf(boxed).trim(), '> hello world');
+  assert.equal(composerOf(heavy).trim(), '> hello heavy');
+  assert.equal(composerOf(dbl).trim(), '❯ hello double');
 });
 
 test('probeForSend strips embedded image paths so the probe matches even when the CLI folds or wraps the image path', () => {

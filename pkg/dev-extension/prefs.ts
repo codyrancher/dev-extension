@@ -88,6 +88,8 @@ export interface DevPrefs {
   interruptDuty?: 'on' | 'off';
   /** A workspace's conversations closed from their tab, by conversation id: when. Rested, kept, and reopenable (WorkspaceRail.vue). */
   closedConversations?: Record<string, string>;
+  /** New conversation runtime: 'structured' (default: ACP / stream-json) or 'tmux' (legacy PTY). */
+  chatAdapter?: 'structured' | 'tmux';
 }
 
 

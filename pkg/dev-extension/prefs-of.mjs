@@ -98,5 +98,9 @@ export function prefsFromStored(input) {
   } else {
     delete out.closedConversations;
   }
+  // New conversation runtime: 'structured' or 'tmux'; unset means structured.
+  if (!['structured', 'tmux'].includes(stored.chatAdapter)) {
+    delete out.chatAdapter;
+  }
   return out;
 }

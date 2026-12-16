@@ -301,6 +301,8 @@ export default {
       VIEWS: CONVERSATION_VIEWS,
       /** Which CLI this person holds conversations with, when the caller did not say. */
       prefCli: '',
+      /** Structured adapter preference (`'acp'` | `'stream-json'`) for terminal <-> chat hand-off. */
+      prefAdapter: '',
       KEY_BAR,
       // 'waiting' (no pod yet) | 'connecting' | 'open' | 'closed'
       state:        'waiting',
@@ -380,6 +382,11 @@ export default {
         closed:     'Disconnected',
       }[this.state] || '';
     },
+
+    /** Structured conversations stream directly over ACP / stream-json with no tmux view needed. */
+    showViewSwitch() {
+      return !this.structuredAdapter();
+    },
   },
 
   async mounted() {
@@ -389,16 +396,23 @@ export default {
       session: () => this.session,
       view:    () => this.view,
       setView: (view) => this.setView(view),
+      hidden:  () => !this.showViewSwitch,
     });
     // Which CLI to open with, before anything is exec'd: the one this conversation was made with, never
     // Settings' default, which overrode the new-conversation menu's Claude Code with Antigravity
     // (2026-12-09). Claude when nothing recorded one: shell.sh then takes the pane's own record or launch,
     // where an explicit `agy` would force it.
-    if (!this.mode && this.session) {
+    if (this.session) {
       const heard = await heardConversations().catch(() => null);
       const record = (heard?.conversations || []).find((c) => c?.id === this.session);
 
       this.prefCli = conversationLaunch(this.session, record)?.cli === 'agy' ? 'agy' : '';
+      if (record?.adapter === 'acp' || record?.adapter === 'stream-json') {
+        this.prefAdapter = record.adapter;
+        if (this.view === 'terminal') {
+          this.view = 'chat';
+        }
+      }
     }
 
     // A handle for looking at what this pane believes: which images it has read, which it gave
@@ -494,15 +508,48 @@ export default {
       this.connectWhenPodIsUp();
     },
 
+    /** Active structured adapter (`'acp'` or `'stream-json'`) for this conversation, or `''` for tmux. */
+    structuredAdapter() {
+      const raw = this.$refs.chat?.adapterMode;
+      const live = raw && typeof raw === 'object' && 'value' in raw ? raw.value : raw;
+
+      if (live === 'acp' || live === 'stream-json') {
+        return live;
+      }
+
+      return this.prefAdapter === 'acp' || this.prefAdapter === 'stream-json' ? this.prefAdapter : '';
+    },
+
     /** The chat's word on the pane: `open` once it is running, which is when the terminal follows. */
     onChatState(state) {
-      if (state === 'open') {
+      if (state === 'open' && !this.structuredAdapter()) {
         this.attachTerminal();
+      }
+    },
+
+    onChatAdapter(mode) {
+      if (mode === 'acp' || mode === 'stream-json') {
+        this.prefAdapter = mode;
+        if (this.view === 'terminal') {
+          this.view = 'chat';
+        }
+      } else if (mode === 'tmux') {
+        this.prefAdapter = '';
       }
     },
 
     /** Terminal or chat: two faces of one tmux session; the choice is kept per conversation. */
     setView(view) {
+      const prev = this.view;
+
+      if (view === 'terminal' && prev !== 'terminal') {
+        const adapter = this.structuredAdapter();
+
+        if (adapter) {
+          this.prefAdapter = adapter;
+          this.$refs.chat?.handoffToTmux?.()?.catch?.(() => {});
+        }
+      }
       this.view = view;
       try {
         localStorage.setItem(VIEW_KEY(this.session), view);
@@ -514,6 +561,24 @@ export default {
           this.scheduleFit?.();
           this.terminal?.focus?.();
         });
+      } else if (prev === 'terminal' && view === 'chat') {
+        const adapter = this.structuredAdapter();
+
+        if (adapter) {
+          this.detachClient();
+          const leaving = this.socket;
+
+          if (leaving) {
+            leaving.devLeaving = true;
+            leaving.disconnect();
+          }
+          this.socket = null;
+          this.attachAsked = false;
+          this.state = 'closed';
+          this.$nextTick(() => {
+            this.$refs.chat?.handoffToAdapter?.(adapter)?.catch?.(() => {});
+          });
+        }
       }
     },
 
@@ -1528,7 +1593,7 @@ export default {
       with no header gets it here, at the top right, above the transcript rather than over it.
     -->
     <Box
-      v-if="!conversationHead"
+      v-if="!conversationHead && showViewSwitch"
       pad="1"
       gutter="transcript"
       compact
@@ -1558,6 +1623,7 @@ export default {
       :label="label"
       @view="setView"
       @state="onChatState"
+      @adapter="onChatAdapter"
     />
     <Box
       v-show="view === 'terminal'"

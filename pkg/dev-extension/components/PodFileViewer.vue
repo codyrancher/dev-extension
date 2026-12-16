@@ -51,6 +51,8 @@ export default {
       /** The file as read, base64: what Download saves, byte for byte, whatever the view made of it. */
       base64: '',
       loading: true, error: '',
+      /** Object URL created for media playback/display, revoked on reload or unmount. */
+      blobUrl: '',
       /** Rendered (markdown as a page, code and diffs highlighted) or raw: the shared look's choice. */
       mode: readLook().files,
       // How far in an image is, as UiZoomStage reports it: the whole reason to open a screenshot
@@ -130,8 +132,20 @@ export default {
     },
   },
 
+  beforeUnmount() {
+    this.revokeBlob();
+  },
+
   methods: {
+    revokeBlob() {
+      if (this.blobUrl) {
+        URL.revokeObjectURL(this.blobUrl);
+        this.blobUrl = '';
+      }
+    },
+
     async load() {
+      this.revokeBlob();
       this.loading = true;
       this.error = '';
       this.entries = [];
@@ -154,7 +168,11 @@ export default {
 
           this.base64 = base64;
           if (this.isImage || this.isVideo || this.isAudio || this.isPdf) {
-            this.dataUrl = `data:${ MIME[this.extension] || 'application/octet-stream' };base64,${ base64 }`;
+            const type = MIME[this.extension] || 'application/octet-stream';
+            const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+
+            this.blobUrl = URL.createObjectURL(new Blob([bytes], { type }));
+            this.dataUrl = this.blobUrl;
           } else {
             // Text is the fallback for anything without a media extension, because a file a
             // session printed the path of is far more often readable than not.

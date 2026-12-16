@@ -304,6 +304,19 @@ export default {
 @media (max-width: 760px) {
   .ui-shell {
     --nav-width: 0px;
+    position:    fixed;
+    inset:       0;
+    overflow:    hidden;
+    overflow:    clip;
+  }
+
+  .ui-shell__content {
+    overflow: hidden;
+    overflow: clip;
+  }
+
+  .ui-shell__main {
+    overscroll-behavior: contain;
   }
 
   .ui-shell__content:not(.ui-shell__content--bare) {
@@ -340,6 +353,7 @@ export default {
     transition:                 transform 0.2s ease;
 
     &--open {
+      z-index:   calc(var(--dev-z-modal, 1200) + 50);
       transform: translateX(0);
     }
   }

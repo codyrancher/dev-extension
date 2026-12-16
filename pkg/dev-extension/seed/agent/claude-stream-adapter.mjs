@@ -1,0 +1,1037 @@
+/**
+ * ClaudeStreamAdapter: drives `claude --print --input-format stream-json --output-format stream-json
+ * --include-partial-messages --verbose` over bidirectional NDJSON stdio.
+ *
+ * Implements the canonical ProviderAdapter contract with full parity alongside AgyAcpAdapter:
+ *  - spawns persistent `claude` stream-json process (with `--resume <sessionId>` when resuming)
+ *  - emits user turns as NDJSON `{"type":"user","message":{"role":"user","content":...}}` (text + images)
+ *  - parses NDJSON stdout (`system`/`init`, `stream_event`/`content_block_delta`, `assistant` tool_use,
+ *    `user` tool_result, `control_request` permissions/questions, `result` usage/cost/errors) into
+ *    canonical ProviderAdapter state and events
+ *  - supports `interruptTurn()` (SIGINT + clean cancel), `queuedFollowUps` auto-flush, and clean
+ *    `pause()` / `close()` that ends stdin and waits for child exit so `claude --resume <id>` in tmux
+ *    never collides
+ *
+ * Node builtins only: runs directly from the agent pod's /seed ConfigMap mount.
+ */
+
+import { spawn as nodeSpawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
+
+import {
+  ADAPTER_EVENT_TYPES,
+  ProviderAdapter,
+} from './provider-adapter.mjs';
+
+const DEFAULT_EXIT_GRACE_MS = 2_500;
+const DEFAULT_KILL_GRACE_MS = 1_500;
+
+/**
+ * Build Claude Messages API content blocks from text and optional attachments.
+ *
+ * @param {string} text
+ * @param {Array<object>} [attachments]
+ * @returns {Array<object>}
+ */
+export function buildClaudeContentBlocks(text, attachments = []) {
+  const blocks = [];
+  const str = typeof text === 'string' ? text : '';
+
+  if (str.length > 0) {
+    blocks.push({ type: 'text', text: str });
+  }
+  if (Array.isArray(attachments)) {
+    for (const att of attachments) {
+      if (!att || typeof att !== 'object') {
+        continue;
+      }
+      if (att.data) {
+        blocks.push({
+          type:   'image',
+          source: {
+            type:       'base64',
+            media_type: att.mimeType || att.mediaType || 'image/png',
+            data:       String(att.data),
+          },
+        });
+      } else if (att.text && att.type === 'resource') {
+        blocks.push({
+          type: 'text',
+          text: String(att.text),
+        });
+      }
+    }
+  }
+
+  return blocks;
+}
+
+/**
+ * Extract plain text from a Claude `tool_result` content field (string or array of text blocks).
+ *
+ * @param {unknown} content
+ * @returns {string}
+ */
+function extractToolResultText(content) {
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    return content
+      .map((item) => (typeof item === 'string' ? item : (typeof item?.text === 'string' ? item.text : '')))
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (content && typeof content === 'object' && typeof content.text === 'string') {
+    return content.text;
+  }
+
+  return '';
+}
+
+export class ClaudeStreamAdapter extends ProviderAdapter {
+  /**
+   * @param {object} opts
+   * @param {string} opts.id Workbench conversation id
+   * @param {string} [opts.sessionId] Existing Claude session id to pass to `--resume`
+   * @param {string} [opts.cwd] Working directory for `claude`
+   * @param {string} [opts.bin] Path to `claude` binary (defaults to `process.env.CLAUDE_BIN || 'claude'`)
+   * @param {string} [opts.model] Model name (`--model`)
+   * @param {string} [opts.effort] Effort level (`--effort`)
+   * @param {string} [opts.permissionMode] Permission mode (`--permission-mode`)
+   * @param {string} [opts.permissionPrompts] Permission prompt target (`--permission-prompts`, e.g. `'host'`)
+   * @param {boolean} [opts.dangerouslySkipPermissions]
+   * @param {boolean} [opts.allowDangerouslySkipPermissions]
+   * @param {string} [opts.agent] Agent name (`--agent`)
+   * @param {Array<string>} [opts.extraArgs] Additional CLI arguments
+   * @param {object} [opts.env] Environment variables for the child process
+   * @param {typeof nodeSpawn} [opts.spawn] Injectable `child_process.spawn` for deterministic tests
+   * @param {object} [opts.transport] Injectable stdio transport `{ stdin, stdout, stderr, kill, on, pid }`
+   * @param {number} [opts.exitGraceMs] Grace period before SIGTERM (default 2500ms)
+   * @param {number} [opts.killGraceMs] Grace period before SIGKILL (default 1500ms)
+   */
+  constructor(opts = {}) {
+    super({
+      ...opts,
+      adapter: 'stream-json',
+      mode:    opts.permissionMode || opts.mode || '',
+    });
+    this.opts = opts;
+    this.bin = opts.bin || process.env.CLAUDE_BIN || 'claude';
+    this.cwd = opts.cwd || process.cwd();
+    this.spawnFn = opts.spawn || nodeSpawn;
+    this.exitGraceMs = Number.isFinite(opts.exitGraceMs) ? opts.exitGraceMs : DEFAULT_EXIT_GRACE_MS;
+    this.killGraceMs = Number.isFinite(opts.killGraceMs) ? opts.killGraceMs : DEFAULT_KILL_GRACE_MS;
+
+    this.proc = null;
+    this.spawnArgs = [];
+    this.stderrChunks = [];
+
+    this._activeTurn = null;
+    this._lineBuf = '';
+    this._decoder = new StringDecoder('utf8');
+    this._shuttingDown = false;
+    this._exited = false;
+    this._exitPromise = null;
+    this._resolveExit = null;
+    this._flushingQueue = false;
+  }
+
+  _buildArgs(opts = {}) {
+    const merged = { ...this.opts, ...opts };
+    const args = [
+      '--print',
+      '--input-format', 'stream-json',
+      '--output-format', 'stream-json',
+      '--include-partial-messages',
+      '--verbose',
+    ];
+
+    const sessionId = merged.sessionId || this.state.sessionId;
+
+    if (sessionId) {
+      args.push('--resume', String(sessionId));
+    }
+    const model = merged.model || this.state.model;
+
+    if (model) {
+      args.push('--model', String(model));
+    }
+    const effort = merged.effort || this.state.effort;
+
+    if (effort) {
+      args.push('--effort', String(effort));
+    }
+    const permissionMode = merged.permissionMode || merged.mode || this.state.mode;
+
+    if (permissionMode) {
+      args.push('--permission-mode', String(permissionMode));
+    }
+    if (merged.permissionPrompts) {
+      args.push('--permission-prompts', String(merged.permissionPrompts));
+    }
+    if (merged.dangerouslySkipPermissions) {
+      args.push('--dangerously-skip-permissions');
+    }
+    if (merged.allowDangerouslySkipPermissions) {
+      args.push('--allow-dangerously-skip-permissions');
+    }
+    if (merged.agent) {
+      args.push('--agent', String(merged.agent));
+    }
+    if (Array.isArray(merged.extraArgs)) {
+      args.push(...merged.extraArgs.map(String));
+    }
+
+    return args;
+  }
+
+  /**
+   * Spawn the `claude` stream-json process and prepare it for bidirectional turns.
+   * Note: `claude --print --input-format stream-json` emits `system/init` once the first
+   * user message arrives (or immediately depending on CLI build), so `startSession` returns
+   * immediately once the process is attached and ready to accept stdin.
+   *
+   * @param {object} [opts]
+   */
+  async startSession(opts = {}) {
+    if (this.proc && !this._exited && this.started && !this.paused) {
+      return {
+        sessionId: this.state.sessionId,
+        args:      [...this.spawnArgs],
+        state:     this.snapshot(),
+      };
+    }
+
+    this._shuttingDown = false;
+    this._exited = false;
+    this.closed = false;
+    this.paused = false;
+    this._lineBuf = '';
+    this._decoder = new StringDecoder('utf8');
+    this._exitPromise = new Promise((resolve) => {
+      this._resolveExit = resolve;
+    });
+
+    const cwd = opts.cwd || this.cwd;
+    const args = this._buildArgs(opts);
+    const transport = opts.transport || this.opts.transport;
+
+    this.spawnArgs = args;
+    if (transport) {
+      this.proc = transport;
+    } else {
+      const wrap = typeof opts.asPaneUser === 'function' ? opts.asPaneUser : (typeof this.opts.asPaneUser === 'function' ? this.opts.asPaneUser : null);
+      const argv = wrap ? wrap([this.bin, ...args]) : [this.bin, ...args];
+
+      this.proc = this.spawnFn(argv[0], argv.slice(1), {
+        cwd,
+        env:   opts.env || this.opts.env || process.env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    }
+
+    this._attachProcessListeners(this.proc);
+
+    this.started = true;
+    this.updateState({
+      sessionId: opts.sessionId || this.state.sessionId || '',
+      phase:     'idle',
+      error:     '',
+    });
+
+    return {
+      sessionId: this.state.sessionId,
+      args:      [...this.spawnArgs],
+      state:     this.snapshot(),
+    };
+  }
+
+  _attachProcessListeners(proc) {
+    if (proc.stdout) {
+      proc.stdout.on('data', (chunk) => {
+        this._onStdoutData(chunk);
+      });
+    }
+    if (proc.stderr) {
+      proc.stderr.on('data', (chunk) => {
+        const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+
+        this.stderrChunks.push(text);
+        if (this.stderrChunks.length > 50) {
+          this.stderrChunks.shift();
+        }
+      });
+    }
+    if (typeof proc.on === 'function') {
+      proc.on('error', (err) => {
+        this._handleProcessExit(null, null, err);
+      });
+      proc.on('exit', (code, signal) => {
+        this._handleProcessExit(code, signal, null);
+      });
+      proc.on('close', (code, signal) => {
+        this._handleProcessExit(code, signal, null);
+      });
+    }
+  }
+
+  _onStdoutData(chunk) {
+    const str = typeof chunk === 'string' ? chunk : this._decoder.write(chunk);
+
+    this._lineBuf += str;
+    let nl = this._lineBuf.indexOf('\n');
+
+    while (nl !== -1) {
+      const line = this._lineBuf.slice(0, nl).replace(/\r$/, '').trim();
+
+      this._lineBuf = this._lineBuf.slice(nl + 1);
+      if (line) {
+        this._handleLine(line);
+      }
+      nl = this._lineBuf.indexOf('\n');
+    }
+  }
+
+  _handleLine(line) {
+    let msg;
+
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      // Ignore non-JSON diagnostic lines on stdout.
+      return;
+    }
+    if (!msg || typeof msg !== 'object') {
+      return;
+    }
+
+    if (msg.session_id && typeof msg.session_id === 'string' && msg.session_id !== this.state.sessionId) {
+      this.updateState({ sessionId: msg.session_id }, false);
+    }
+
+    switch (msg.type) {
+    case 'system':
+      this._handleSystemEvent(msg);
+      break;
+    case 'stream_event':
+      this._handleStreamEvent(msg.event || msg);
+      break;
+    case 'assistant':
+      this._handleAssistantMessage(msg);
+      break;
+    case 'user':
+      this._handleUserMessage(msg);
+      break;
+    case 'result':
+      this._handleResultEvent(msg);
+      break;
+    case 'control_request':
+      this._handleControlRequest(msg);
+      break;
+    default:
+      break;
+    }
+  }
+
+  _handleSystemEvent(msg) {
+    if (msg.subtype !== 'init') {
+      return;
+    }
+    const patch = {};
+
+    if (msg.session_id) {
+      patch.sessionId = String(msg.session_id);
+    }
+    if (msg.model) {
+      patch.model = String(msg.model);
+    }
+    if (msg.permissionMode) {
+      patch.mode = String(msg.permissionMode);
+    }
+    if (Object.keys(patch).length > 0) {
+      this.updateState(patch);
+    }
+  }
+
+  _handleStreamEvent(ev) {
+    if (!ev || typeof ev !== 'object') {
+      return;
+    }
+
+    if (ev.type === 'message_start') {
+      const turn = this._ensureAssistantTurn();
+
+      turn._streamedText = false;
+      turn._streamedThought = false;
+      turn._needsSeparator = Boolean(turn.text);
+
+      return;
+    }
+
+    if (ev.type === 'content_block_delta' && ev.delta) {
+      const turn = this._ensureAssistantTurn();
+
+      if (ev.delta.type === 'text_delta' && typeof ev.delta.text === 'string' && ev.delta.text.length > 0) {
+        const prefix = turn._needsSeparator && !turn.text.endsWith('\n') ? '\n\n' : '';
+
+        turn._needsSeparator = false;
+        const chunk = prefix + ev.delta.text;
+
+        turn.text += chunk;
+        turn._streamedText = true;
+        this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
+          turnId:  turn.id,
+          channel: 'text',
+          text:    chunk,
+        });
+      } else if (ev.delta.type === 'thinking_delta' && typeof ev.delta.thinking === 'string' && ev.delta.thinking.length > 0) {
+        turn.thought = (turn.thought || '') + ev.delta.thinking;
+        turn._streamedThought = true;
+        this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
+          turnId:  turn.id,
+          channel: 'thought',
+          text:    ev.delta.thinking,
+        });
+      }
+
+      return;
+    }
+
+    if (ev.type === 'content_block_start' && ev.content_block?.type === 'tool_use') {
+      const block = ev.content_block;
+      const turn = this._ensureAssistantTurn();
+      const toolCallId = block.id || `tool-${ Date.now() }`;
+
+      if (!turn.toolCalls.some((c) => c.toolCallId === toolCallId)) {
+        const call = {
+          toolCallId,
+          title:     block.name || '',
+          kind:      'tool_use',
+          status:    'in_progress',
+          rawInput:  block.input ?? null,
+          rawOutput: null,
+        };
+
+        turn.toolCalls.push(call);
+        this.emitEvent(ADAPTER_EVENT_TYPES.TOOL_CALL, {
+          turnId:   turn.id,
+          toolCall: { ...call },
+        });
+      }
+    }
+  }
+
+  _handleAssistantMessage(msg) {
+    const content = msg.message?.content;
+
+    if (!Array.isArray(content)) {
+      return;
+    }
+    const turn = this._ensureAssistantTurn();
+
+    for (const block of content) {
+      if (!block || typeof block !== 'object') {
+        continue;
+      }
+      if (block.type === 'text' && typeof block.text === 'string' && block.text.length > 0) {
+        if (!turn._streamedText) {
+          turn.text += block.text;
+          this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
+            turnId:  turn.id,
+            channel: 'text',
+            text:    block.text,
+          });
+        }
+      } else if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.length > 0) {
+        if (!turn._streamedThought) {
+          turn.thought = (turn.thought || '') + block.thinking;
+          this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
+            turnId:  turn.id,
+            channel: 'thought',
+            text:    block.thinking,
+          });
+        }
+      } else if (block.type === 'tool_use') {
+        const toolCallId = block.id || `tool-${ Date.now() }`;
+        const existing = turn.toolCalls.find((c) => c.toolCallId === toolCallId);
+
+        if (existing) {
+          if (block.input !== undefined) {
+            existing.rawInput = block.input;
+          }
+          if (block.name) {
+            existing.title = block.name;
+          }
+        } else {
+          const call = {
+            toolCallId,
+            title:     block.name || '',
+            kind:      'tool_use',
+            status:    'in_progress',
+            rawInput:  block.input ?? null,
+            rawOutput: null,
+          };
+
+          turn.toolCalls.push(call);
+          this.emitEvent(ADAPTER_EVENT_TYPES.TOOL_CALL, {
+            turnId:   turn.id,
+            toolCall: { ...call },
+          });
+        }
+      }
+    }
+  }
+
+  _handleUserMessage(msg) {
+    const content = msg.message?.content;
+
+    if (!Array.isArray(content)) {
+      return;
+    }
+    const turn = this._ensureAssistantTurn();
+
+    for (const block of content) {
+      if (!block || block.type !== 'tool_result') {
+        continue;
+      }
+      const toolCallId = block.tool_use_id || '';
+      let call = turn.toolCalls.find((c) => c.toolCallId === toolCallId);
+
+      if (!call) {
+        call = {
+          toolCallId: toolCallId || `tool-${ Date.now() }`,
+          title:      '',
+          kind:       'tool_use',
+          status:     block.is_error ? 'error' : 'completed',
+          rawInput:   null,
+          rawOutput:  null,
+        };
+        turn.toolCalls.push(call);
+      }
+      call.status = block.is_error ? 'error' : 'completed';
+      call.rawOutput = extractToolResultText(block.content);
+      this.emitEvent(ADAPTER_EVENT_TYPES.TOOL_RESULT, {
+        turnId:   turn.id,
+        toolCall: { ...call },
+      });
+    }
+  }
+
+  _handleControlRequest(msg) {
+    const requestId = String(msg.request_id || msg.id || crypto.randomBytes(6).toString('hex'));
+    const body = msg.request || {};
+    const subtype = body.subtype || '';
+    const isQuestion = subtype === 'ask_user_question' || body.tool_name === 'AskUserQuestion';
+
+    const req = {
+      requestId,
+      kind:      isQuestion ? 'question' : 'permission',
+      method:    subtype || 'control_request',
+      title:     body.title || body.tool_name || (isQuestion ? 'Question' : 'Permission requested'),
+      prompt:    body.prompt || body.message || body.description || body.tool_name || '',
+      options:   Array.isArray(body.options) ? body.options : [
+        { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+        { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+      ],
+      questions: Array.isArray(body.questions) ? body.questions : (Array.isArray(body.input?.questions) ? body.input.questions : []),
+      toolCall:  body.tool_name ? { toolCallId: body.tool_use_id || requestId, title: body.tool_name, rawInput: body.input ?? null } : null,
+      createdAt: Date.now(),
+    };
+
+    this.state.activeRequests = [...this.state.activeRequests, req];
+    this.updateState({ phase: req.kind });
+    this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_OPEN, { request: { ...req } });
+  }
+
+  _handleResultEvent(msg) {
+    const active = this._activeTurn;
+    const turn = active?.assistantTurn || this._ensureAssistantTurn();
+    const isError = Boolean(msg.is_error) || msg.subtype === 'error' || msg.subtype === 'error_during_execution';
+    const usage = msg.usage || msg.total_cost_usd !== undefined
+      ? {
+        ...(msg.usage || {}),
+        ...(msg.total_cost_usd !== undefined ? { totalCostUsd: msg.total_cost_usd } : {}),
+        ...(msg.duration_ms !== undefined ? { durationMs: msg.duration_ms } : {}),
+      }
+      : null;
+
+    if (usage) {
+      this.state.usage = usage;
+    }
+
+    // Strip internal tracking flags before publishing snapshots
+    delete turn._streamedText;
+    delete turn._streamedThought;
+
+    this._activeTurn = null;
+
+    if (isError) {
+      const errMsg = typeof msg.error === 'string'
+        ? msg.error
+        : (typeof msg.result === 'string' && msg.result ? msg.result : 'Claude stream turn failed');
+
+      turn.status = 'error';
+      this.updateState({
+        phase:  this._exited ? 'gone' : 'idle',
+        turnId: null,
+        error:  errMsg,
+      });
+      this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId: turn.id, error: errMsg });
+
+      if (active) {
+        active.reject(new Error(errMsg));
+      }
+
+      return;
+    }
+
+    if (typeof msg.result === 'string' && msg.result.length > 0 && !turn.text) {
+      turn.text = msg.result;
+    }
+    const stopReason = msg.stop_reason || (msg.subtype === 'interrupted' ? 'cancelled' : 'end_turn');
+
+    turn.status = stopReason === 'cancelled' ? 'cancelled' : 'completed';
+    turn.stopReason = stopReason;
+
+    const nextPhase = this.state.activeRequests.length > 0
+      ? this.state.activeRequests[0].kind
+      : 'idle';
+
+    this.updateState({ phase: nextPhase, turnId: null });
+    this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {
+      turnId: turn.id,
+      stopReason,
+      text:   turn.text,
+      usage:  this.state.usage,
+    });
+
+    if (active) {
+      active.resolve({
+        queued:     false,
+        turnId:     turn.id,
+        stopReason,
+        text:       turn.text,
+        usage:      this.state.usage,
+        state:      this.snapshot(),
+      });
+    }
+
+    this._scheduleQueueFlush();
+  }
+
+  _ensureAssistantTurn() {
+    if (this._activeTurn?.assistantTurn) {
+      return this._activeTurn.assistantTurn;
+    }
+    const turnId = this.state.turnId || `turn-${ crypto.randomBytes(6).toString('hex') }`;
+    const turn = {
+      id:        turnId,
+      role:      'assistant',
+      text:      '',
+      thought:   '',
+      toolCalls: [],
+      status:    'working',
+      createdAt: Date.now(),
+    };
+
+    this.state.turns.push(turn);
+    if (this._activeTurn) {
+      this._activeTurn.assistantTurn = turn;
+    }
+
+    return turn;
+  }
+
+  _writeJson(obj) {
+    if (!this.proc?.stdin || this.proc.stdin.destroyed || this._exited) {
+      throw new Error('Claude stream-json stdin is not writable');
+    }
+    this.proc.stdin.write(`${ JSON.stringify(obj) }\n`);
+  }
+
+  /**
+   * Send a user turn (text + optional image/resource attachments) as NDJSON.
+   * If a turn is already in flight, enqueues in `state.queuedFollowUps` for sequential auto-flush.
+   *
+   * @param {string} text
+   * @param {Array<object>} [attachments]
+   */
+  async sendTurn(text, attachments = []) {
+    if (!this.started || this.closed || this._exited) {
+      throw new Error('Claude stream-json session is not active');
+    }
+    const blocks = buildClaudeContentBlocks(text, attachments);
+
+    if (blocks.length === 0) {
+      throw new Error('Cannot send an empty turn');
+    }
+    if (this._activeTurn) {
+      return this.enqueueFollowUp(text, attachments);
+    }
+
+    const turnId = `turn-${ crypto.randomBytes(6).toString('hex') }`;
+    const userTurn = {
+      id:          `user-${ turnId }`,
+      role:        'user',
+      text:        String(text || ''),
+      attachments: Array.isArray(attachments) ? attachments.map((a) => ({ ...a })) : [],
+      createdAt:   Date.now(),
+    };
+    const assistantTurn = {
+      id:        turnId,
+      role:      'assistant',
+      text:      '',
+      thought:   '',
+      toolCalls: [],
+      status:    'working',
+      createdAt: Date.now(),
+    };
+
+    this.state.turns.push(userTurn, assistantTurn);
+    this.updateState({ phase: 'working', turnId, error: '' });
+    this.emitEvent(ADAPTER_EVENT_TYPES.TURN_START, {
+      turnId,
+      text: userTurn.text,
+    });
+
+    return new Promise((resolve, reject) => {
+      this._activeTurn = {
+        turnId,
+        assistantTurn,
+        resolve,
+        reject,
+      };
+      try {
+        this._writeJson({
+          type:    'user',
+          message: {
+            role:    'user',
+            content: blocks,
+          },
+        });
+      } catch (err) {
+        this._activeTurn = null;
+        assistantTurn.status = 'error';
+        const message = err?.message || String(err);
+
+        this.updateState({
+          phase:  this._exited ? 'gone' : 'idle',
+          turnId: null,
+          error:  message,
+        });
+        this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId, error: message });
+        reject(err);
+      }
+    });
+  }
+
+  _scheduleQueueFlush() {
+    if (this._flushingQueue || this.paused || this.closed || this._exited) {
+      return;
+    }
+    if (this._activeTurn || this.state.queuedFollowUps.length === 0) {
+      return;
+    }
+    this._flushingQueue = true;
+    queueMicrotask(async() => {
+      try {
+        if (this.paused || this.closed || this._exited || this._activeTurn) {
+          return;
+        }
+        const next = this.dequeueFollowUp();
+
+        if (!next) {
+          return;
+        }
+        await this.sendTurn(next.text, next.attachments);
+      } catch {
+        // Error already recorded on state and emitted via ERROR event.
+      } finally {
+        this._flushingQueue = false;
+      }
+    });
+  }
+
+  /**
+   * Interrupt the active turn via SIGINT and cancel any open permission/question requests.
+   */
+  async interruptTurn() {
+    if (!this.started || this.closed || this._exited) {
+      return { interrupted: false };
+    }
+
+    // Cancel any open control requests so the CLI does not block waiting for stdin.
+    const open = [...this.state.activeRequests];
+
+    if (open.length > 0) {
+      this.state.activeRequests = [];
+      for (const req of open) {
+        try {
+          this._writeJson({
+            type:     'control_response',
+            response: {
+              subtype:    'success',
+              request_id: req.requestId,
+              response:   { behavior: 'deny', message: 'Interrupted by user' },
+            },
+          });
+        } catch {
+          // Ignore write failures if process already closed.
+        }
+        this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_RESOLVED, {
+          requestId: req.requestId,
+          cancelled: true,
+        });
+      }
+    }
+
+    if (this.proc && typeof this.proc.kill === 'function') {
+      try {
+        this.proc.kill('SIGINT');
+      } catch {
+        // Ignore if already exited.
+      }
+    }
+
+    if (this._activeTurn) {
+      const active = this._activeTurn;
+
+      this._activeTurn = null;
+      active.assistantTurn.status = 'cancelled';
+      active.assistantTurn.stopReason = 'cancelled';
+      delete active.assistantTurn._streamedText;
+      delete active.assistantTurn._streamedThought;
+
+      this.updateState({ phase: this._exited ? 'gone' : 'idle', turnId: null });
+      this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {
+        turnId:     active.turnId,
+        stopReason: 'cancelled',
+        text:       active.assistantTurn.text,
+      });
+      active.resolve({
+        queued:     false,
+        turnId:     active.turnId,
+        stopReason: 'cancelled',
+        text:       active.assistantTurn.text,
+        state:      this.snapshot(),
+      });
+    } else if (open.length > 0) {
+      this.updateState({ phase: 'idle' });
+    }
+
+    return { interrupted: true };
+  }
+
+  /**
+   * Answer a pending permission request by its exact `requestId`.
+   *
+   * @param {string} requestId
+   * @param {string | object} decision
+   */
+  async respondToRequest(requestId, decision) {
+    const key = String(requestId);
+    const idx = this.state.activeRequests.findIndex((r) => r.requestId === key);
+
+    if (idx === -1) {
+      throw new Error(`No active request with id "${ key }"`);
+    }
+    const req = this.state.activeRequests[idx];
+    const denied = decision === 'deny' || decision === 'cancel' || decision === 'reject' || decision?.cancelled === true || decision?.behavior === 'deny';
+    const payload = denied
+      ? { behavior: 'deny', message: decision?.message || 'Denied by user' }
+      : {
+        behavior:     'allow',
+        ...(decision?.updatedInput ? { updatedInput: decision.updatedInput } : {}),
+        ...(typeof decision === 'string' ? { optionId: decision } : (decision?.optionId ? { optionId: decision.optionId } : {})),
+      };
+
+    this._writeJson({
+      type:     'control_response',
+      response: {
+        subtype:    'success',
+        request_id: key,
+        response:   payload,
+      },
+    });
+
+    const remaining = this.state.activeRequests.filter((r) => r.requestId !== key);
+    const nextPhase = remaining.length > 0
+      ? remaining[0].kind
+      : (this._activeTurn ? 'working' : 'idle');
+
+    this.updateState({ activeRequests: remaining, phase: nextPhase });
+    this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_RESOLVED, {
+      requestId: key,
+      kind:      req.kind,
+      result:    payload,
+    });
+
+    return { requestId: key, result: payload };
+  }
+
+  /**
+   * Answer a pending structured user-input request by its exact `requestId`.
+   *
+   * @param {string} requestId
+   * @param {object} answers
+   */
+  async respondToUserInput(requestId, answers) {
+    const key = String(requestId);
+    const idx = this.state.activeRequests.findIndex((r) => r.requestId === key);
+
+    if (idx === -1) {
+      throw new Error(`No active user-input request with id "${ key }"`);
+    }
+    const req = this.state.activeRequests[idx];
+    const payload = {
+      behavior:     'allow',
+      updatedInput: { answers: answers ?? {} },
+      answers:      answers ?? {},
+    };
+
+    this._writeJson({
+      type:     'control_response',
+      response: {
+        subtype:    'success',
+        request_id: key,
+        response:   payload,
+      },
+    });
+
+    const remaining = this.state.activeRequests.filter((r) => r.requestId !== key);
+    const nextPhase = remaining.length > 0
+      ? remaining[0].kind
+      : (this._activeTurn ? 'working' : 'idle');
+
+    this.updateState({ activeRequests: remaining, phase: nextPhase });
+    this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_RESOLVED, {
+      requestId: key,
+      kind:      req.kind,
+      result:    payload,
+    });
+
+    return { requestId: key, result: payload };
+  }
+
+  /**
+   * Pause the Claude stream-json subprocess cleanly for Chat -> Terminal tmux hand-off.
+   * Ends stdin and waits for child exit so `claude --resume <sessionId>` in tmux never collides.
+   */
+  async pause() {
+    if (this.paused && this._exited) {
+      return { paused: true, sessionId: this.state.sessionId };
+    }
+    await this._shutdown({ pause: true });
+    this.paused = true;
+    this.updateState({ phase: 'idle', activeRequests: [], turnId: null });
+
+    return { paused: true, sessionId: this.state.sessionId };
+  }
+
+  /**
+   * Permanently close the Claude stream-json subprocess and wait for clean exit.
+   */
+  async close() {
+    if (this.closed && this._exited) {
+      return { closed: true, sessionId: this.state.sessionId };
+    }
+    await this._shutdown({ pause: false });
+    this.closed = true;
+    this.paused = false;
+    this.updateState({ phase: 'gone', activeRequests: [], turnId: null });
+    this.emitEvent(ADAPTER_EVENT_TYPES.SESSION_CLOSED, { reason: 'closed' });
+
+    return { closed: true, sessionId: this.state.sessionId };
+  }
+
+  async _shutdown({ pause }) {
+    this._shuttingDown = true;
+
+    if (this._activeTurn) {
+      const active = this._activeTurn;
+
+      this._activeTurn = null;
+      active.reject(new Error(pause ? 'Claude stream session paused' : 'Claude stream session closed'));
+    }
+
+    await this._terminateProcess();
+    this.proc = null;
+  }
+
+  async _terminateProcess() {
+    const proc = this.proc;
+
+    if (!proc || this._exited) {
+      return;
+    }
+
+    try {
+      if (proc.stdin && !proc.stdin.destroyed && typeof proc.stdin.end === 'function') {
+        proc.stdin.end();
+      }
+    } catch {
+      // Ignore stdin close errors.
+    }
+
+    const waitWithTimeout = (ms) => Promise.race([
+      this._exitPromise,
+      new Promise((r) => setTimeout(() => r('timeout'), ms)),
+    ]);
+
+    let outcome = await waitWithTimeout(this.exitGraceMs);
+
+    if (outcome === 'timeout' && !this._exited && typeof proc.kill === 'function') {
+      try {
+        proc.kill('SIGTERM');
+      } catch {
+        // Ignore if already exited.
+      }
+      outcome = await waitWithTimeout(this.killGraceMs);
+    }
+
+    if (outcome === 'timeout' && !this._exited && typeof proc.kill === 'function') {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        // Ignore if already exited.
+      }
+      await waitWithTimeout(500);
+    }
+  }
+
+  _handleProcessExit(code, signal, err) {
+    if (this._exited) {
+      return;
+    }
+    this._exited = true;
+    if (this._resolveExit) {
+      this._resolveExit({ code, signal, err });
+      this._resolveExit = null;
+    }
+
+    const reason = err
+      ? `Claude stream process error: ${ err.message }`
+      : `Claude stream process exited (code=${ code ?? 'null' }, signal=${ signal ?? 'null' })`;
+
+    if (this._activeTurn) {
+      const active = this._activeTurn;
+
+      this._activeTurn = null;
+      active.assistantTurn.status = 'error';
+      active.reject(new Error(reason));
+    }
+
+    if (!this._shuttingDown) {
+      this.updateState({
+        phase:          'gone',
+        activeRequests: [],
+        turnId:         null,
+        error:          reason,
+      });
+      this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { error: reason, code, signal });
+      this.emitEvent(ADAPTER_EVENT_TYPES.SESSION_CLOSED, { reason, code, signal });
+    }
+  }
+}

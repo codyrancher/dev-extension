@@ -99,64 +99,64 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "summary": "The same as 0.3.876, built from our own copy of Dev; nothing looks different."
   },
   {
-    "version": "0.3.985",
-    "date": "2026-12-15",
-    "summary": "Fixed mobile chat scrolling the page behind the keyboard by locking AppShell scroll and overscroll chaining, and ensured mobile nav clicks always close the drawer."
+    "version": "0.3.1002",
+    "date": "2026-12-16",
+    "summary": "Automatically rolled over Antigravity conversations to a fresh session with text context when history hits the 24 MB inline media limit, retrying the turn seamlessly."
   },
   {
-    "version": "0.3.984",
-    "date": "2026-12-15",
-    "summary": "Unified mobile conversation modals so workspace and global conversations share the same below-header geometry and dismiss cleanly when opening the nav drawer."
+    "version": "0.3.1001",
+    "date": "2026-12-16",
+    "summary": "Kept the top header fixed in place on mobile so page scrolling and focus changes cannot push it out of view."
   },
   {
-    "version": "0.3.983",
-    "date": "2026-12-15",
-    "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs."
+    "version": "0.3.1000",
+    "date": "2026-12-16",
+    "summary": "Improved realtime structured chat streaming (thought deltas, tool calls, live prompts, instant turn acks, no blank placeholders) and hid the Terminal toggle on structured chats."
   },
   {
-    "version": "0.3.982",
-    "date": "2026-12-15",
-    "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs."
+    "version": "0.3.999",
+    "date": "2026-12-16",
+    "summary": "Improved realtime structured chat streaming (thought deltas, tool calls, live prompts, instant turn acks, no blank placeholders) and hid the Terminal toggle on structured chats."
   },
   {
-    "version": "0.3.981",
-    "date": "2026-12-15",
-    "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences finish loading."
+    "version": "0.3.998",
+    "date": "2026-12-16",
+    "summary": "Acknowledged structured chat turns immediately so pending messages clear right away, hid the Terminal toggle on structured chats, and fixed stale CLI records on reused conversation IDs."
   },
   {
-    "version": "0.3.980",
-    "date": "2026-12-15",
-    "summary": "Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates."
+    "version": "0.3.997",
+    "date": "2026-12-16",
+    "summary": "Marked idle structured conversations as started instead of unopened and treated running conversations as live in workspace rails so workspace chats open immediately."
   },
   {
-    "version": "0.3.979",
-    "date": "2026-12-15",
-    "summary": "Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates."
+    "version": "0.3.996",
+    "date": "2026-12-16",
+    "summary": "Bumped conversation revision when running or resting state changes and refreshed the listing on start so newly started structured chats open immediately."
   },
   {
-    "version": "0.3.978",
-    "date": "2026-12-15",
-    "summary": "Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs."
+    "version": "0.3.995",
+    "date": "2026-12-16",
+    "summary": "Ran structured chat agent processes as the workspace user instead of root and derived the CLI type for structured conversations without a terminal record."
   },
   {
-    "version": "0.3.977",
-    "date": "2026-12-15",
-    "summary": "Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs."
+    "version": "0.3.994",
+    "date": "2026-12-16",
+    "summary": "Reported active structured chat conversations as running so newly created conversations open directly instead of showing the resting screen."
   },
   {
-    "version": "0.3.976",
-    "date": "2026-12-15",
-    "summary": "Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs."
+    "version": "0.3.993",
+    "date": "2026-12-16",
+    "summary": "Enabled structured chat by default for new Antigravity and Claude Code conversations, with a Settings toggle for legacy tmux and full streaming parity."
   },
   {
-    "version": "0.3.975",
-    "date": "2026-12-15",
-    "summary": "Fixed multiuser workspace provisioning so image-baked gh/jq skip unwritable /workspaces/.shared/tools and recreated workspaces automatically rebind Released PVs."
+    "version": "0.3.992",
+    "date": "2026-12-16",
+    "summary": "Enabled structured chat by default for new Antigravity and Claude Code conversations, with a Settings toggle for legacy tmux and full streaming parity."
   },
   {
-    "version": "0.3.974",
-    "date": "2026-12-15",
-    "summary": "Fixed hooks repository push reading full hook records from hooksStore.list()."
+    "version": "0.3.991",
+    "date": "2026-12-16",
+    "summary": "Enabled structured chat by default for new Antigravity and Claude Code conversations, with a Settings toggle for legacy tmux and full streaming parity."
   }
 ];
 

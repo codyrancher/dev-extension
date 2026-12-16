@@ -422,13 +422,16 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
   const background = state === 'working' && (waitsOnBackground || (bucket ? activityBackground(signals, podStartedMs, at) : !!(same && before.background)));
   const cost = Number.isFinite(dir.cost) ? dir.cost : null;
   const subagents = fact?.alive ? Math.max(0, Number(fact?.subLive) || 0) : 0;
+  const alive = !!fact?.alive;
+  const resting = !!fact?.resting;
   // What it was started with: written just after its directory, so a listing between the two has none yet.
   const launch = dir.launch ? JSON.stringify(dir.launch) : '';
-  const moved = !same || before.state !== state || before.title !== dir.title || (before.cost ?? null) !== cost || (before.subagents || 0) !== subagents || (before.launch || '') !== launch || !!before.background !== background;
+  const moved = !same || before.state !== state || before.title !== dir.title || (before.cost ?? null) !== cost || (before.subagents || 0) !== subagents || (before.launch || '') !== launch || !!before.background !== background || (!!bucket && (!!before.alive !== alive || !!before.resting !== resting));
   const rev = moved ? nextRev(before?.rev, now) : before.rev;
 
   held.set(dir.id, {
     born: dir.born, state, title: dir.title, cost, rev, subagents, launch, background,
+    alive: bucket ? alive : !!before?.alive, resting: bucket ? resting : !!before?.resting,
   });
 
   const workspace = conversationProject(dir.id);
@@ -450,8 +453,8 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
       stamped:      !!dir.stamped,
       state,
       rev,
-      alive:        !!fact?.alive,
-      resting:      !!fact?.resting,
+      alive,
+      resting,
       wroteAgo:     fact ? fact.wroteAgo : -1,
       // Subagents writing now, for the tab: "⧉3" beside its state.
       subagents,
@@ -465,6 +468,7 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
       transcript:   fact?.transcript || '',
       // What its pane was started with (launchOfFile): the chat's model pill draws it until the CLI says.
       ...(dir.launch ? { launch: dir.launch } : {}),
+      ...(dir.adapter ? { adapter: dir.adapter } : {}),
     },
   };
 }

@@ -215,12 +215,39 @@ const AGY_QUEUED_HINT = /\s*\(alt\+m to send immediately\)\s*$/i;
 // agy's own permission prompts, as its binary spells them; an agent's reply asking "Do you want to
 // proceed?" over a numbered list is not one (the PM's adversarial case, 2026-11-26).
 const AGY_PERMISSION = /^\s*(Run this command\?|Allow access to this URL\?|Allow calling this tool\?)\s*$/m;
+// agy's standalone plan-review hint bar: anchored so quoted prose mentioning the phrase never blocks sends.
+const AGY_REVIEW_BAR = /^\s*(?:[●○▸ℹ]\s+)?Press ctrl\+r to review pending artifacts(?:\s*(?:[·|•]|or|,)\s*.*)?$/i;
 const AGY_KEY_NAMES = {
   enter: 'Enter', space: 'Space', tab: 'Tab', esc: 'Escape', '→': 'Right', '←': 'Left', right: 'Right', left: 'Left', x: 'x', y: 'y', n: 'n',
 };
 
 function agyLines(paneText) {
-  return String(paneText || '').replace(/\r/g, '').split('\n').map((l) => l.replace(/[│┃]/g, ' ').replace(/\s+$/, ''));
+  return String(paneText || '').replace(/\r/g, '').split('\n').map((l) => l.replace(/[│┃▎╭╮╰╯]/g, ' ').replace(/\s+$/, ''));
+}
+
+/** Where the bottom-most composer box sits in `shown` (`{ open, close }` rule indices), or null. */
+function agyComposerBounds(shown) {
+  const rule = (l) => /^\s*[─━═]{3,}/.test(l);
+  const limit = Math.max(1, shown.length - 16);
+
+  for (let c = shown.length - 1; c >= limit; c--) {
+    if (/^\s*(?:❯|›|>)\s*\d{1,2}\.\s/.test(shown[c])) {
+      return null;
+    }
+    if (!rule(shown[c])) {
+      continue;
+    }
+    let o = c - 1;
+
+    while (o >= 0 && !rule(shown[o])) {
+      o--;
+    }
+    if (o >= 0 && /^\s*(>|❯)(?:\s|$)/.test(shown[o + 1] || '') && !/^\s*(>|❯)\s*\d{1,2}\.\s/.test(shown[o + 1] || '')) {
+      return { open: o, close: c };
+    }
+  }
+
+  return null;
 }
 
 const agySquash = (text) => String(text || '').replace(/[─╌═]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -303,7 +330,7 @@ export function agyQuestionScreen(paneText) {
       continue;
     }
     if (/^\s*(esc to cancel|\? for shortcuts)/.test(line)) {
-      break;
+      return null;
     }
     // Words after a blank line below the options are not the dialog's: it was answered and is
     // scrollback, with the conversation gone on under it. A 50-row pane read 60 lines deep keeps one in view.
@@ -317,8 +344,10 @@ export function agyQuestionScreen(paneText) {
       prompt.push(line.trim());
     }
   }
-  // The live dialog is at the bottom: its hint bar, then the footer and at most a status line.
-  if (!options.length || (hintAt >= 0 && lines.slice(hintAt + 1).filter((l) => l.trim()).length > 2)) {
+  // The live dialog is at the bottom: its hint bar, then the footer and at most a status line, never `? for shortcuts`.
+  const afterHint = hintAt >= 0 ? lines.slice(hintAt + 1).filter((l) => l.trim()) : [];
+
+  if (!options.length || hintAt < 0 || afterHint.length > 2 || afterHint.some((l) => /^\s*\? for shortcuts\b/.test(l))) {
     return null;
   }
   const writeIn = options.findIndex((o) => AGY_WRITE_IN.test(o.label));
@@ -446,19 +475,21 @@ export function agyScreen(paneText) {
   const tasks = Number(/·\s*(\d+)\s+task\(s\)/.exec(footer)?.[1] || 0);
   const subagents = Number(/·\s*(\d+)\s+(?:sub)?agent\(s\)/.exec(footer)?.[1] || 0);
   const queue = agyQueuedScreen(shown);
+  const composer = agyComposerBounds(shown);
+  const tailLines = shown.slice(-3);
+  const busy = tailLines.some((l) => /^\s*esc to cancel\b/.test(l)) || /\(esc to cancel\)/.test(bottom);
+  const question = agyQuestionScreen(paneText);
   const out = {
     drawn:         !!footer,
-    // `? for shortcuts` is agy at an empty prompt; with words in the composer the footer is the model
-    // alone, and agy is at its prompt all the same (a busy agy says `esc to cancel` either way).
-    idle:          /^\? for shortcuts\b/.test(footer) || /^(?:(?:auto|plan|accept-edits) · )?(?:Gemini|Claude|GPT|Gemma|Orchestrator)\b.* · (?:low|medium|high|xhigh|max)\b/.test(footer),
-    busy:          /^esc to cancel\b/.test(footer) || /\(esc to cancel\)/.test(bottom),
+    idle:          false,
+    busy,
     tasks,
     subagents,
     queue,
     running:       /^\s*●\s+\[\d{2}:\d{2}:\d{2}\].*\brunning\b/m.test(bottom),
     verb:        '',
     steps:       '',
-    question:    agyQuestionScreen(paneText),
+    question,
     prompt:      null,
     login:       null,
     error:       '',
@@ -478,6 +509,14 @@ export function agyScreen(paneText) {
     out.verb = said[1].replace(/ conversation$/, '').replace(/ agent$/, '');
   }
   out.steps = /(\d+\/\d+ steps)/.exec(bottom)?.[1] || '';
+
+  // `? for shortcuts` is agy at an empty prompt; with words in the composer (or a new model name,
+  // missing effort, or notification line under the footer), a live composer with no working signal
+  // or dialog means agy is idle and ready for input.
+  const footerIdle = tailLines.some((l) => /^\s*\? for shortcuts\b/.test(l))
+    || /^(?:(?:auto|plan|accept-edits) · )?(?:Gemini|Claude|GPT|Gemma|Orchestrator)\b.* · (?:low|medium|high|xhigh|max)\b/.test(footer);
+
+  out.idle = !out.busy && !out.question && (footerIdle || (!!composer && !out.verb && !queue.length && !/^\s*Press up to edit queued messages\b/i.test(footer)));
 
   // Quota, capacity and the agent stopping on an error: drawn on screen and nowhere else.
   const error = /(RESOURCE_EXHAUSTED \(code 429\):[^\n]*|You have exhausted your quota[^\n]*|Individual quota reached[^\n]*|Your organization's prepaid balance is insufficient[^\n]*|AI: Out of credits|Agent stopped with an error[^\n]*|UNAUTHENTICATED \(code 401\)[^\n]*)/.exec(near);
@@ -508,13 +547,17 @@ export function agyScreen(paneText) {
   }
 
   // A dialog takes the composer's place: with agy's prompt footer drawn, none is up - except the plan
-  // review's hint, which agy draws above its prompt.
+  // review's hint, which agy draws as a standalone bar adjacent to its prompt.
   if (!out.question) {
     const list = agyListScreen(shown.slice(-30));
     const above = list ? shown.slice(-30).slice(Math.max(0, list.first - 6), list.first).map((l) => l.trim()).filter(Boolean) : [];
     const permission = AGY_PERMISSION.exec(near);
+    const reviewZone = composer
+      ? [...shown.slice(Math.max(0, composer.open - 2), composer.open), ...shown.slice(composer.close + 1)]
+      : shown.slice(-4);
+    const reviewBar = reviewZone.some((l) => AGY_REVIEW_BAR.test(l));
 
-    if (out.idle && !/Press ctrl\+r to review pending artifacts/i.test(bottom)) {
+    if (out.idle && !reviewBar) {
       // agy at its prompt: nothing on screen is a dialog.
     } else if (/Do you trust the contents of this project\?/.test(near) && !out.idle) {
       out.prompt = {
@@ -528,10 +571,10 @@ export function agyScreen(paneText) {
       out.prompt = {
         kind: 'permission', prompt: [permission[1], ...above.filter((l) => /^Reason:/.test(l))].join('\n'), rows: list?.rows || [], cursor: list?.cursor || 0,
       };
-    // agy's own hint only: an agent's words about a pull request ("re-request review") are not one.
-    } else if (/Press ctrl\+r to review pending artifacts/i.test(bottom)) {
+    // agy's own standalone hint bar only: quoted prose mentioning the phrase is not a live review.
+    } else if (reviewBar) {
       out.prompt = {
-        kind: 'review', prompt: 'Antigravity is waiting for you to review its plan.', rows: list?.rows || [], cursor: list?.cursor || 0, approveAll: /shift\+a/i.test(bottom),
+        kind: 'review', prompt: 'Antigravity is waiting for you to review its plan.', rows: list?.rows || [], cursor: list?.cursor || 0, approveAll: /shift\+a/i.test(reviewZone.join('\n')),
       };
     }
   }
@@ -762,8 +805,12 @@ export function agyState(base, {
   state.error = String(stopSaid || status?.error || (status?.state === 'error' ? screen.error || 'Antigravity stopped on an error' : '') || screen.error || agyStepError(entries) || '').slice(0, 400);
   state.interrupted = !!(stopped && stopped.terminationReason === 'USER_CANCELED') || (screen.idle && screen.interrupted);
 
+  // When the live screen is drawn and clearly idle with no dialog, stale `.agy.json` flags
+  // (`authenticating`, `confirming`, `reviewing`) or an unclosed `ask_question` cannot block sends.
+  const screenIdle = screen.drawn && screen.idle && !screen.question && !screen.prompt && !screen.login;
+
   // Signing in, which only the screen shows the way through.
-  if (screen.login || status?.state === 'authenticating') {
+  if (screen.login || (!screenIdle && status?.state === 'authenticating')) {
     const login = screen.login || { kind: 'login', url: '' };
 
     // As a question of agy's too, so the card is drawn by agyDialog in agy's words, not claude's.
@@ -775,7 +822,7 @@ export function agyState(base, {
   const asked = agyPendingQuestion(entries);
   // An Esc closes the dialog and leaves the transcript ending on the call: idle with no dialog on
   // screen is a question that was cancelled, not one still open.
-  const cancelled = asked && screen.drawn && screen.idle && !screen.question;
+  const cancelled = asked && screenIdle;
 
   if ((asked && !cancelled) || screen.question) {
     const question = asked && !cancelled ? asked : {
@@ -786,7 +833,7 @@ export function agyState(base, {
       ...state, phase: 'question', question, since: question.at || started, status: 'Waiting for your answer',
     };
   }
-  if (status?.confirming || screen.prompt?.kind === 'permission') {
+  if (screen.prompt?.kind === 'permission' || (!screenIdle && status?.confirming)) {
     return {
       ...state,
       phase:    'question',
@@ -796,7 +843,7 @@ export function agyState(base, {
       status: 'Waiting for your permission',
     };
   }
-  if (status?.state === 'reviewing' || screen.prompt?.kind === 'review') {
+  if (screen.prompt?.kind === 'review' || (!screenIdle && status?.state === 'reviewing')) {
     const plan = agyLatestArtifact(entries);
 
     return {

@@ -23,6 +23,8 @@ const HELPER = path.join(PKG, 'seed/claude-platform-env.mjs');
 const KEY = 'sk-made-up-0123456789-abcdefghijklmnop';
 const WS = 'wrkspc_01MadeUpWorkspace000000';
 const VARS = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_CUSTOM_HEADERS'];
+// The pod's own account by name where the seed has it (multi-user phase 3), and the in-cluster config where it has not.
+const POD_KUBECONFIG_HERE = fs.existsSync('/seed/pod-kubeconfig') ? '/seed/pod-kubeconfig' : '/dev/null';
 
 function write(file, text, mode = 0o755) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -146,7 +148,7 @@ function clean(r) {
   assert.equal(r.homeHas(KEY), false, 'nor is the key in any file of the pane\'s home');
   assert.ok(!r.pane.includes(KEY), 'nor on the pane');
   for (const argv of r.argv.filter((a) => a[0] === 'kubectl')) {
-    assert.equal(argv[1], 'KUBECONFIG=/dev/null', 'kubectl as the pod, not as whoever opened the panel');
+    assert.equal(argv[1], `KUBECONFIG=${ POD_KUBECONFIG_HERE }`, 'kubectl as the pod, not as whoever opened the panel');
   }
 }
 
@@ -359,4 +361,17 @@ test('agents-api keeps the fork\'s connection after the copy and before answerin
   assert.equal(paneForkConnection(failing, dir, 'a', 'b'), false, 'a record there and not kept is a failed fork');
   assert.equal(paneForkConnection(fs, dir, 'none', 'b'), true, 'no record to keep is the login');
   assert.equal(fs.existsSync(path.join(dir, 'b.connection')), false);
+});
+
+test('the helper\'s kubectl is the pod by its seed\'s kubeconfig, as claude-credentials.mjs\'s is: a pane has no apiserver address of its own', () => {
+  // Live 2026-12-16: with KUBECONFIG=/dev/null alone, kubectl in a phase-3 pane asked localhost:8080, and every new
+  // conversation stopped at "how new conversations connect could not be read".
+  const helper = fs.readFileSync(HELPER, 'utf8');
+  const credentials = fs.readFileSync(path.join(PKG, 'seed/claude-credentials.mjs'), 'utf8');
+
+  assert.match(credentials, /const POD_KUBECONFIG = '\/seed\/pod-kubeconfig';/);
+  assert.match(credentials, /KUBECONFIG: fs\.existsSync\(POD_KUBECONFIG\) \? POD_KUBECONFIG : '\/dev\/null'/);
+  assert.match(helper, /const CPE_POD_KUBECONFIG = '\/seed\/pod-kubeconfig';/);
+  assert.match(helper, /KUBECONFIG: fs\.existsSync\(CPE_POD_KUBECONFIG\) \? CPE_POD_KUBECONFIG : '\/dev\/null'/);
+  assert.ok(fs.existsSync(path.join(PKG, 'seed/pod-kubeconfig')), 'and the seed carries the file');
 });

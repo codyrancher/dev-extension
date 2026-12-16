@@ -1,0 +1,1400 @@
+/**
+ * AgyAcpAdapter: drives `agy acp --stdio` over JSON-RPC 2.0 NDJSON stdio.
+ *
+ * Implements the canonical ProviderAdapter contract:
+ *  - initialize (protocolVersion: 1)
+ *  - session/resume / session/load / session/new
+ *  - session/prompt (text + image/resource blocks) with streaming session/update deltas
+ *  - session/cancel (interrupt)
+ *  - structured incoming permission & ask_question RPCs tracked by requestId (zero keystrokes)
+ *  - server-owned queuedFollowUps auto-flushed on turn completion
+ *  - clean pause() / close() with session/close, child exit wait, and presence/<id>.lock release wait
+ *
+ * Node builtins only: runs directly from the agent pod's /seed ConfigMap mount.
+ */
+
+import { spawn as nodeSpawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
+
+import {
+  ADAPTER_EVENT_TYPES,
+  ProviderAdapter,
+} from './provider-adapter.mjs';
+
+export const ACP_PROTOCOL_VERSION = 1;
+const DEFAULT_RPC_TIMEOUT_MS = 30_000;
+const DEFAULT_CLOSE_RPC_TIMEOUT_MS = 2_000;
+const DEFAULT_EXIT_GRACE_MS = 2_500;
+const DEFAULT_KILL_GRACE_MS = 1_500;
+const DEFAULT_LOCK_TIMEOUT_MS = 5_000;
+const DEFAULT_LOCK_POLL_MS = 50;
+
+const PERMISSION_METHODS = new Set([
+  'session/request_permission',
+  'request_permission',
+]);
+
+const QUESTION_METHODS = new Set([
+  'session/ask_question',
+  'ask_question',
+  'session/request_user_input',
+  'request_user_input',
+  'client/ask_question',
+]);
+
+/**
+ * Compute the expected agy presence lock file path for a conversation/session id.
+ * Matches `seed/agy-session.sh` (`<home>/.gemini/antigravity-cli/presence/<id>.lock`).
+ *
+ * @param {string} sessionId
+ * @param {object} [opts]
+ * @returns {string}
+ */
+export function agyPresenceLockPath(sessionId, opts = {}) {
+  if (opts.lockPath) {
+    return opts.lockPath;
+  }
+  if (!sessionId) {
+    return '';
+  }
+  const home = opts.home || process.env.HOME || os.homedir();
+  const geminiDir = opts.geminiDir || '.gemini';
+  const appDataDir = opts.appDataDir || 'antigravity-cli';
+
+  return path.join(home, geminiDir, appDataDir, 'presence', `${ sessionId }.lock`);
+}
+
+/**
+ * Check whether any live Linux process currently holds an open fd to `lockPath`.
+ * Falls back to checking file existence on non-Linux or if `/proc` is inaccessible.
+ *
+ * @param {string} lockPath
+ * @returns {boolean}
+ */
+export function isPresenceLockHeld(lockPath) {
+  if (!lockPath) {
+    return false;
+  }
+  if (!fs.existsSync(lockPath)) {
+    return false;
+  }
+  if (process.platform !== 'linux') {
+    return true;
+  }
+  try {
+    const resolved = fs.realpathSync(lockPath);
+    const procs = fs.readdirSync('/proc');
+
+    for (const pid of procs) {
+      if (!/^\d+$/.test(pid)) {
+        continue;
+      }
+      let fds;
+
+      try {
+        fds = fs.readdirSync(`/proc/${ pid }/fd`);
+      } catch {
+        continue;
+      }
+      for (const fd of fds) {
+        try {
+          const target = fs.readlinkSync(`/proc/${ pid }/fd/${ fd }`);
+
+          if (target === lockPath || target === resolved) {
+            return true;
+          }
+        } catch {
+          // fd closed between readdir and readlink
+        }
+      }
+    }
+
+    return false;
+  } catch {
+    return fs.existsSync(lockPath);
+  }
+}
+
+/**
+ * Poll until `presence/<id>.lock` is released or `timeoutMs` elapses.
+ *
+ * @param {string} lockPath
+ * @param {object} [opts]
+ * @returns {Promise<{ released: boolean, elapsedMs: number }>}
+ */
+export async function waitForPresenceLockRelease(lockPath, opts = {}) {
+  const start = Date.now();
+
+  if (!lockPath) {
+    return { released: true, elapsedMs: 0 };
+  }
+  const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : DEFAULT_LOCK_TIMEOUT_MS;
+  const pollMs = Number.isFinite(opts.pollMs) && opts.pollMs > 0 ? opts.pollMs : DEFAULT_LOCK_POLL_MS;
+  const check = typeof opts.isLockHeld === 'function' ? opts.isLockHeld : isPresenceLockHeld;
+
+  while (true) {
+    const held = await check(lockPath);
+
+    if (!held) {
+      return { released: true, elapsedMs: Date.now() - start };
+    }
+    if (Date.now() - start >= timeoutMs) {
+      return { released: false, elapsedMs: Date.now() - start };
+    }
+    await new Promise((r) => setTimeout(r, pollMs));
+  }
+}
+
+/**
+ * Build ACP `session/prompt` content blocks from text and optional attachments.
+ *
+ * @param {string} text
+ * @param {Array<object>} [attachments]
+ * @returns {Array<object>}
+ */
+export function buildAcpPromptBlocks(text, attachments = []) {
+  const blocks = [];
+  const str = typeof text === 'string' ? text : '';
+
+  if (str.length > 0) {
+    blocks.push({ type: 'text', text: str });
+  }
+  if (Array.isArray(attachments)) {
+    for (const att of attachments) {
+      if (!att || typeof att !== 'object') {
+        continue;
+      }
+      if (att.type === 'resource' || att.uri) {
+        blocks.push({
+          type:     'resource',
+          resource: att.resource || {
+            uri:      att.uri,
+            mimeType: att.mimeType || 'text/plain',
+            text:     att.text || '',
+          },
+        });
+      } else if (att.data) {
+        blocks.push({
+          type:     'image',
+          data:     String(att.data),
+          mimeType: att.mimeType || 'image/png',
+        });
+      }
+    }
+  }
+
+  return blocks;
+}
+
+/**
+ * Extract displayable text from an ACP content block or array of blocks.
+ *
+ * @param {unknown} content
+ * @returns {string}
+ */
+function extractChunkText(content) {
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    return content.map(extractChunkText).join('');
+  }
+  if (content && typeof content === 'object') {
+    if (typeof content.text === 'string') {
+      return content.text;
+    }
+    if (content.content !== undefined) {
+      return extractChunkText(content.content);
+    }
+  }
+
+  return '';
+}
+
+/** Whether a `session/prompt` error indicates Gemini's 24 MB inline media / request payload limit was exceeded. */
+export function isInlineMediaLimitError(err) {
+  const msg = `${ err?.message || '' } ${ typeof err?.data === 'string' ? err.data : JSON.stringify(err?.data || '') }`;
+
+  return /modelapicpa\.ModelAwareError/i.test(msg) ||
+    /25165824|inline\s*media|media.*limit|request\s*size.*exceed|payload\s*too\s*large/i.test(msg);
+}
+
+/** Build a compact text-only handoff summary from recent turns so a rolled-over session keeps context without binary media. */
+export function buildRolloverContext(turns, maxTurns = 12, maxChars = 12_000) {
+  const relevant = (Array.isArray(turns) ? turns : [])
+    .filter((t) => (t?.role === 'user' || t?.role === 'assistant') && typeof t?.text === 'string' && t.text.trim())
+    .slice(-maxTurns);
+
+  if (!relevant.length) {
+    return '';
+  }
+  const lines = [
+    '[Conversation history rolled over to a fresh session after hitting the 24 MB inline media limit. Recent text turns:]',
+  ];
+  let used = lines[0].length;
+
+  for (const t of relevant) {
+    const label = t.role === 'user' ? 'User' : 'Assistant';
+    const body = t.text.trim().slice(0, 1800);
+    const entry = `${ label }: ${ body }`;
+
+    if (used + entry.length + 2 > maxChars) {
+      break;
+    }
+    lines.push(entry);
+    used += entry.length + 2;
+  }
+
+  return lines.join('\n\n');
+}
+
+export class AgyAcpAdapter extends ProviderAdapter {
+  /**
+   * @param {object} opts
+   * @param {string} opts.id Workbench conversation id
+   * @param {string} [opts.sessionId] Existing agy session id to resume/load
+   * @param {string} [opts.cwd] Working directory for the ACP session
+   * @param {string} [opts.bin] Path to `agy` binary (defaults to `process.env.AGY_BIN || 'agy'`)
+   * @param {Array<string>} [opts.extraArgs] Extra CLI flags for `agy acp`
+   * @param {object} [opts.env] Environment variables for the child process
+   * @param {boolean} [opts.dangerouslySkipPermissions]
+   * @param {string} [opts.home] Home directory (for presence lock resolution)
+   * @param {string} [opts.geminiDir] Gemini directory name (default `.gemini`)
+   * @param {string} [opts.appDataDir] App data directory name (default `antigravity-cli`)
+   * @param {string} [opts.lockPath] Explicit presence lock path (useful in tests)
+   * @param {(lockPath: string) => boolean | Promise<boolean>} [opts.isLockHeld] Injectable lock check
+   * @param {typeof nodeSpawn} [opts.spawn] Injectable child_process.spawn for deterministic tests
+   * @param {object} [opts.transport] Injectable stdio transport `{ stdin, stdout, stderr, kill, on, pid }`
+   * @param {number} [opts.rpcTimeoutMs] Timeout for control RPCs (default 30000ms)
+   * @param {number} [opts.exitGraceMs] Grace period before SIGTERM (default 2500ms)
+   * @param {number} [opts.killGraceMs] Grace period before SIGKILL (default 1500ms)
+   * @param {number} [opts.lockTimeoutMs] Max wait for presence lock release (default 5000ms)
+   * @param {number} [opts.lockPollMs] Poll interval for presence lock release (default 50ms)
+   */
+  constructor(opts = {}) {
+    super({ ...opts, adapter: 'acp' });
+    this.opts = opts;
+    this.bin = opts.bin || process.env.AGY_BIN || 'agy';
+    this.cwd = opts.cwd || process.cwd();
+    this.spawnFn = opts.spawn || nodeSpawn;
+    this.rpcTimeoutMs = Number.isFinite(opts.rpcTimeoutMs) ? opts.rpcTimeoutMs : DEFAULT_RPC_TIMEOUT_MS;
+    this.exitGraceMs = Number.isFinite(opts.exitGraceMs) ? opts.exitGraceMs : DEFAULT_EXIT_GRACE_MS;
+    this.killGraceMs = Number.isFinite(opts.killGraceMs) ? opts.killGraceMs : DEFAULT_KILL_GRACE_MS;
+    this.lockTimeoutMs = Number.isFinite(opts.lockTimeoutMs) ? opts.lockTimeoutMs : DEFAULT_LOCK_TIMEOUT_MS;
+    this.lockPollMs = Number.isFinite(opts.lockPollMs) ? opts.lockPollMs : DEFAULT_LOCK_POLL_MS;
+
+    this.proc = null;
+    this.capabilities = null;
+    this.agentInfo = null;
+    this.authMethods = [];
+    this.stderrChunks = [];
+
+    this._nextRpcId = 1;
+    this._pendingRpc = new Map();
+    this._activePrompt = null;
+    this._currentTurn = null;
+    this._lineBuf = '';
+    this._decoder = new StringDecoder('utf8');
+    this._shuttingDown = false;
+    this._exited = false;
+    this._exitPromise = null;
+    this._resolveExit = null;
+    this._flushingQueue = false;
+  }
+
+  _buildArgs(opts = {}) {
+    const args = ['acp', '--stdio'];
+    const merged = { ...this.opts, ...opts };
+
+    if (merged.dangerouslySkipPermissions) {
+      args.push('--dangerously-skip-permissions');
+    }
+    if (merged.sandbox) {
+      args.push('--sandbox');
+    }
+    if (merged.agent) {
+      args.push('--agent', String(merged.agent));
+    }
+    if (merged.appDataDir) {
+      args.push('--app-data-dir', String(merged.appDataDir));
+    }
+    if (merged.geminiDir) {
+      args.push('--gemini-dir', String(merged.geminiDir));
+    }
+    if (merged.logFile) {
+      args.push('--log-file', String(merged.logFile));
+    }
+    if (Array.isArray(merged.addDirs)) {
+      for (const dir of merged.addDirs) {
+        if (dir) {
+          args.push('--add-dir', String(dir));
+        }
+      }
+    }
+    if (Array.isArray(merged.extraArgs)) {
+      args.push(...merged.extraArgs.map(String));
+    }
+
+    return args;
+  }
+
+  /**
+   * Spawn `agy acp --stdio`, run `initialize`, and open or resume the ACP session.
+   *
+   * @param {object} [opts]
+   */
+  async startSession(opts = {}) {
+    if (this.proc && !this._exited && this.started && !this.paused) {
+      return {
+        sessionId:    this.state.sessionId,
+        capabilities: this.capabilities,
+        agentInfo:    this.agentInfo,
+        state:        this.snapshot(),
+      };
+    }
+
+    this._shuttingDown = false;
+    this._exited = false;
+    this.closed = false;
+    this.paused = false;
+    this._lineBuf = '';
+    this._decoder = new StringDecoder('utf8');
+    this._exitPromise = new Promise((resolve) => {
+      this._resolveExit = resolve;
+    });
+
+    const cwd = opts.cwd || this.cwd;
+    const args = this._buildArgs(opts);
+    const transport = opts.transport || this.opts.transport;
+
+    if (transport) {
+      this.proc = transport;
+    } else {
+      const wrap = typeof opts.asPaneUser === 'function' ? opts.asPaneUser : (typeof this.opts.asPaneUser === 'function' ? this.opts.asPaneUser : null);
+      const argv = wrap ? wrap([this.bin, ...args]) : [this.bin, ...args];
+
+      this.proc = this.spawnFn(argv[0], argv.slice(1), {
+        cwd,
+        env:   opts.env || this.opts.env || process.env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    }
+
+    this._attachProcessListeners(this.proc);
+
+    try {
+      const initResult = await this._sendRpc('initialize', {
+        protocolVersion:    ACP_PROTOCOL_VERSION,
+        clientCapabilities: opts.clientCapabilities || {},
+        clientInfo:         opts.clientInfo || { name: 'workbench', version: '1.0.0' },
+      });
+
+      this.capabilities = initResult?.agentCapabilities || {};
+      this.agentInfo = initResult?.agentInfo || null;
+      this.authMethods = Array.isArray(initResult?.authMethods) ? initResult.authMethods : [];
+
+      const requestedSessionId = opts.sessionId || this.state.sessionId || this.opts.sessionId || '';
+      const mcpServers = Array.isArray(opts.mcpServers) ? opts.mcpServers : [];
+      let sessionResult = null;
+      let resolvedSessionId = requestedSessionId;
+
+      if (requestedSessionId) {
+        const sessionCaps = this.capabilities.sessionCapabilities || this.capabilities.session_capabilities || {};
+        const canResume = Boolean(sessionCaps.resume);
+        const canLoad = Boolean(this.capabilities.loadSession || this.capabilities.load_session || sessionCaps.load);
+
+        if (canResume && opts.preferLoad !== true) {
+          try {
+            sessionResult = await this._sendRpc('session/resume', {
+              sessionId: requestedSessionId,
+              cwd,
+              mcpServers,
+            });
+          } catch (resumeErr) {
+            if (canLoad) {
+              try {
+                sessionResult = await this._sendRpc('session/load', {
+                  sessionId: requestedSessionId,
+                  cwd,
+                  mcpServers,
+                });
+              } catch (loadErr) {
+                if (opts.createIfMissing === false) {
+                  throw loadErr;
+                }
+                sessionResult = await this._sendRpc('session/new', { cwd, mcpServers });
+                resolvedSessionId = sessionResult?.sessionId || '';
+              }
+            } else if (opts.createIfMissing === false) {
+              throw resumeErr;
+            } else {
+              sessionResult = await this._sendRpc('session/new', { cwd, mcpServers });
+              resolvedSessionId = sessionResult?.sessionId || '';
+            }
+          }
+        } else if (canLoad) {
+          try {
+            sessionResult = await this._sendRpc('session/load', {
+              sessionId: requestedSessionId,
+              cwd,
+              mcpServers,
+            });
+          } catch (loadErr) {
+            if (opts.createIfMissing === false) {
+              throw loadErr;
+            }
+            sessionResult = await this._sendRpc('session/new', { cwd, mcpServers });
+            resolvedSessionId = sessionResult?.sessionId || '';
+          }
+        } else {
+          sessionResult = await this._sendRpc('session/new', { cwd, mcpServers });
+          resolvedSessionId = sessionResult?.sessionId || '';
+        }
+      } else {
+        sessionResult = await this._sendRpc('session/new', { cwd, mcpServers });
+        resolvedSessionId = sessionResult?.sessionId || '';
+      }
+
+      const patch = {
+        sessionId: resolvedSessionId,
+        phase:     'idle',
+        error:     '',
+      };
+
+      if (sessionResult?.models?.currentModelId) {
+        patch.model = sessionResult.models.currentModelId;
+      } else if (typeof sessionResult?.model === 'string') {
+        patch.model = sessionResult.model;
+      }
+      if (sessionResult?.modes?.currentModeId) {
+        patch.mode = sessionResult.modes.currentModeId;
+      } else if (typeof sessionResult?.mode === 'string') {
+        patch.mode = sessionResult.mode;
+      }
+
+      this.started = true;
+      this.updateState(patch);
+
+      return {
+        sessionId:    resolvedSessionId,
+        capabilities: this.capabilities,
+        agentInfo:    this.agentInfo,
+        state:        this.snapshot(),
+      };
+    } catch (err) {
+      this.updateState({ error: err?.message || String(err), phase: 'gone' });
+      await this._terminateProcess();
+      throw err;
+    }
+  }
+
+  _attachProcessListeners(proc) {
+    if (proc.stdout) {
+      proc.stdout.on('data', (chunk) => {
+        this._onStdoutData(chunk);
+      });
+    }
+    if (proc.stderr) {
+      proc.stderr.on('data', (chunk) => {
+        const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+
+        this.stderrChunks.push(text);
+        if (this.stderrChunks.length > 50) {
+          this.stderrChunks.shift();
+        }
+      });
+    }
+    if (typeof proc.on === 'function') {
+      proc.on('error', (err) => {
+        this._handleProcessExit(null, null, err);
+      });
+      proc.on('exit', (code, signal) => {
+        this._handleProcessExit(code, signal, null);
+      });
+      proc.on('close', (code, signal) => {
+        this._handleProcessExit(code, signal, null);
+      });
+    }
+  }
+
+  _onStdoutData(chunk) {
+    const str = typeof chunk === 'string' ? chunk : this._decoder.write(chunk);
+
+    this._lineBuf += str;
+    let nl = this._lineBuf.indexOf('\n');
+
+    while (nl !== -1) {
+      const line = this._lineBuf.slice(0, nl).replace(/\r$/, '').trim();
+
+      this._lineBuf = this._lineBuf.slice(nl + 1);
+      if (line) {
+        this._handleLine(line);
+      }
+      nl = this._lineBuf.indexOf('\n');
+    }
+  }
+
+  _handleLine(line) {
+    let msg;
+
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      // Ignore non-JSON diagnostic output on stdout.
+      return;
+    }
+    if (!msg || typeof msg !== 'object') {
+      return;
+    }
+
+    // 1. Response to an outbound request we sent.
+    if (msg.id !== undefined && msg.method === undefined) {
+      const pending = this._pendingRpc.get(msg.id);
+
+      if (!pending) {
+        return;
+      }
+      this._pendingRpc.delete(msg.id);
+      if (pending.timer) {
+        clearTimeout(pending.timer);
+      }
+      if (msg.error) {
+        const err = new Error(msg.error.message || `ACP RPC error (${ msg.error.code })`);
+
+        err.code = msg.error.code;
+        err.data = msg.error.data;
+        pending.reject(err);
+      } else {
+        pending.resolve(msg.result);
+      }
+
+      return;
+    }
+
+    // 2. Incoming server -> client request (expects JSON-RPC response with same id).
+    if (msg.id !== undefined && typeof msg.method === 'string') {
+      this._handleIncomingRequest(msg);
+
+      return;
+    }
+
+    // 3. Incoming server -> client notification (no id).
+    if (typeof msg.method === 'string') {
+      this._handleNotification(msg.method, msg.params || {});
+    }
+  }
+
+  _handleIncomingRequest(msg) {
+    const { id: rpcId, method, params = {} } = msg;
+    const requestId = String(rpcId);
+
+    if (PERMISSION_METHODS.has(method)) {
+      const toolCall = params.toolCall || null;
+      const options = Array.isArray(params.options) ? params.options.map((o) => ({
+        optionId:    o.optionId || o.id || '',
+        name:        o.name || o.label || '',
+        kind:        o.kind || '',
+        description: o.description || '',
+      })) : [];
+      const req = {
+        requestId,
+        rpcId,
+        kind:      'permission',
+        method,
+        title:     params.title || toolCall?.title || 'Permission requested',
+        prompt:    params.prompt || params.message || toolCall?.title || '',
+        options,
+        questions: [],
+        toolCall,
+        createdAt: Date.now(),
+      };
+
+      this.state.activeRequests = [...this.state.activeRequests, req];
+      this.updateState({ phase: 'permission' });
+      this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_OPEN, { request: { ...req } });
+
+      return;
+    }
+
+    if (QUESTION_METHODS.has(method)) {
+      const questions = Array.isArray(params.questions) ? params.questions : [];
+      const options = Array.isArray(params.options) ? params.options : (questions[0]?.options || []);
+      const req = {
+        requestId,
+        rpcId,
+        kind:      'question',
+        method,
+        title:     params.title || questions[0]?.header || 'Question',
+        prompt:    params.prompt || params.question || questions[0]?.question || '',
+        options,
+        questions,
+        toolCall:  null,
+        createdAt: Date.now(),
+      };
+
+      this.state.activeRequests = [...this.state.activeRequests, req];
+      this.updateState({ phase: 'question' });
+      this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_OPEN, { request: { ...req } });
+
+      return;
+    }
+
+    // Unknown server->client request: answer with standard JSON-RPC Method not found so server never hangs.
+    this._writeJson({
+      jsonrpc: '2.0',
+      id:      rpcId,
+      error:   { code: -32601, message: `Method not found: ${ method }` },
+    });
+  }
+
+  _handleNotification(method, params) {
+    if (method !== 'session/update') {
+      return;
+    }
+    const update = params.update || params;
+    const kind = update.sessionUpdate || update.type || '';
+
+    if (kind === 'agent_message_chunk') {
+      const text = extractChunkText(update.content ?? update.text);
+
+      if (!text) {
+        return;
+      }
+      const turn = this._ensureAssistantTurn();
+
+      turn.text += text;
+      this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
+        turnId:  turn.id,
+        channel: 'text',
+        text,
+      });
+
+      return;
+    }
+
+    if (kind === 'agent_thought_chunk') {
+      const text = extractChunkText(update.content ?? update.text);
+
+      if (!text) {
+        return;
+      }
+      const turn = this._ensureAssistantTurn();
+
+      turn.thought = (turn.thought || '') + text;
+      this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
+        turnId:  turn.id,
+        channel: 'thought',
+        text,
+      });
+
+      return;
+    }
+
+    if (kind === 'user_message_chunk') {
+      const text = extractChunkText(update.content ?? update.text);
+
+      if (text) {
+        this.state.turns.push({
+          id:        `replayed-${ this.state.turns.length + 1 }`,
+          role:      'user',
+          text,
+          createdAt: Date.now(),
+        });
+      }
+
+      return;
+    }
+
+    if (kind === 'tool_call') {
+      const turn = this._ensureAssistantTurn();
+      const call = {
+        toolCallId: update.toolCallId || `tool-${ Date.now() }`,
+        title:      update.title || update.name || '',
+        kind:       update.kind || '',
+        status:     update.status || 'in_progress',
+        rawInput:   update.rawInput ?? update.input ?? null,
+        rawOutput:  update.rawOutput ?? update.output ?? null,
+      };
+
+      turn.toolCalls.push(call);
+      this.emitEvent(ADAPTER_EVENT_TYPES.TOOL_CALL, {
+        turnId:   turn.id,
+        toolCall: { ...call },
+      });
+
+      return;
+    }
+
+    if (kind === 'tool_call_update') {
+      const turn = this._ensureAssistantTurn();
+      const callId = update.toolCallId || '';
+      let call = turn.toolCalls.find((c) => c.toolCallId === callId);
+
+      if (!call) {
+        call = {
+          toolCallId: callId || `tool-${ Date.now() }`,
+          title:      update.title || '',
+          kind:       update.kind || '',
+          status:     update.status || 'completed',
+          rawInput:   update.rawInput ?? null,
+          rawOutput:  null,
+        };
+        turn.toolCalls.push(call);
+      }
+      if (update.title !== undefined) {
+        call.title = update.title;
+      }
+      if (update.status !== undefined) {
+        call.status = update.status;
+      }
+      if (update.rawOutput !== undefined) {
+        call.rawOutput = update.rawOutput;
+      } else if (update.content !== undefined) {
+        call.rawOutput = extractChunkText(update.content);
+      }
+      this.emitEvent(ADAPTER_EVENT_TYPES.TOOL_RESULT, {
+        turnId:   turn.id,
+        toolCall: { ...call },
+      });
+
+      return;
+    }
+
+    if (kind === 'current_mode_update') {
+      const mode = update.currentModeId || update.modeId || update.mode || '';
+
+      this.updateState({ mode });
+      this.emitEvent(ADAPTER_EVENT_TYPES.MODEL_CHANGED, {
+        model:  this.state.model,
+        effort: this.state.effort,
+        mode:   this.state.mode,
+      });
+
+      return;
+    }
+
+    if (kind === 'usage_update') {
+      this.updateState({ usage: update.usage || update });
+    }
+  }
+
+  _ensureAssistantTurn() {
+    if (this._currentTurn) {
+      return this._currentTurn;
+    }
+    const turnId = this.state.turnId || `turn-${ crypto.randomBytes(6).toString('hex') }`;
+    const turn = {
+      id:        turnId,
+      role:      'assistant',
+      text:      '',
+      thought:   '',
+      toolCalls: [],
+      status:    'working',
+      createdAt: Date.now(),
+    };
+
+    this._currentTurn = turn;
+    this.state.turns.push(turn);
+
+    return turn;
+  }
+
+  _writeJson(obj) {
+    if (!this.proc?.stdin || this.proc.stdin.destroyed || this._exited) {
+      throw new Error('ACP transport stdin is not writable');
+    }
+    this.proc.stdin.write(`${ JSON.stringify(obj) }\n`);
+  }
+
+  _sendRpc(method, params, { timeoutMs = this.rpcTimeoutMs } = {}) {
+    return new Promise((resolve, reject) => {
+      if (!this.proc?.stdin || this.proc.stdin.destroyed || this._exited) {
+        return reject(new Error(`Cannot send ACP RPC "${ method }": process is not running`));
+      }
+      const id = this._nextRpcId++;
+      let timer = null;
+
+      if (timeoutMs > 0) {
+        timer = setTimeout(() => {
+          this._pendingRpc.delete(id);
+          reject(new Error(`ACP RPC "${ method }" timed out after ${ timeoutMs }ms`));
+        }, timeoutMs);
+        if (typeof timer.unref === 'function') {
+          timer.unref();
+        }
+      }
+      this._pendingRpc.set(id, {
+        resolve, reject, timer, method,
+      });
+      try {
+        this._writeJson({
+          jsonrpc: '2.0', id, method, params,
+        });
+      } catch (err) {
+        if (timer) {
+          clearTimeout(timer);
+        }
+        this._pendingRpc.delete(id);
+        reject(err);
+      }
+    });
+  }
+
+  _sendNotification(method, params) {
+    this._writeJson({ jsonrpc: '2.0', method, params });
+  }
+
+  /**
+   * Send a user turn (text + optional image/resource attachments) via `session/prompt`.
+   * If a turn is already in flight, enqueues the message in `state.queuedFollowUps`
+   * for automatic sequential execution when the active turn finishes.
+   *
+   * @param {string} text
+   * @param {Array<object>} [attachments]
+   */
+  async sendTurn(text, attachments = []) {
+    if (!this.started || this.closed || this._exited) {
+      throw new Error('ACP session is not active');
+    }
+    const blocks = buildAcpPromptBlocks(text, attachments);
+
+    if (blocks.length === 0) {
+      throw new Error('Cannot send an empty turn');
+    }
+    if (this._activePrompt) {
+      return this.enqueueFollowUp(text, attachments);
+    }
+
+    const turnId = `turn-${ crypto.randomBytes(6).toString('hex') }`;
+    const userTurn = {
+      id:          `user-${ turnId }`,
+      role:        'user',
+      text:        String(text || ''),
+      attachments: Array.isArray(attachments) ? attachments.map((a) => ({ ...a })) : [],
+      createdAt:   Date.now(),
+    };
+    const assistantTurn = {
+      id:        turnId,
+      role:      'assistant',
+      text:      '',
+      thought:   '',
+      toolCalls: [],
+      status:    'working',
+      createdAt: Date.now(),
+    };
+
+    this.state.turns.push(userTurn, assistantTurn);
+    this._currentTurn = assistantTurn;
+    this.updateState({ phase: 'working', turnId, error: '' });
+    this.emitEvent(ADAPTER_EVENT_TYPES.TURN_START, {
+      turnId,
+      text: userTurn.text,
+    });
+
+    // session/prompt can run for minutes; disable short control timeout (timeoutMs: 0).
+    const promptPromise = this._sendRpc('session/prompt', {
+      sessionId: this.state.sessionId,
+      prompt:    blocks,
+    }, { timeoutMs: 0 });
+
+    this._activePrompt = { turnId, promise: promptPromise };
+
+    try {
+      const result = await promptPromise;
+      const stopReason = result?.stopReason || 'end_turn';
+
+      assistantTurn.status = stopReason === 'cancelled' ? 'cancelled' : 'completed';
+      assistantTurn.stopReason = stopReason;
+      if (result?.usage || result?._meta?.usage) {
+        this.state.usage = result.usage || result._meta.usage;
+      }
+
+      this._activePrompt = null;
+      this._currentTurn = null;
+      const nextPhase = this.state.activeRequests.length > 0
+        ? this.state.activeRequests[0].kind
+        : 'idle';
+
+      this.updateState({ phase: nextPhase, turnId: null });
+      this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {
+        turnId,
+        stopReason,
+        text:  assistantTurn.text,
+        usage: this.state.usage,
+      });
+
+      this._scheduleQueueFlush();
+
+      return {
+        queued:     false,
+        turnId,
+        stopReason,
+        text:       assistantTurn.text,
+        state:      this.snapshot(),
+      };
+    } catch (err) {
+      this._activePrompt = null;
+      this._currentTurn = null;
+      const cancelled = err?.code === -32800 || /cancel/i.test(err?.message || '');
+
+      assistantTurn.status = cancelled ? 'cancelled' : 'error';
+      if (cancelled) {
+        this.updateState({ phase: this._exited ? 'gone' : 'idle', turnId: null });
+        this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {
+          turnId,
+          stopReason: 'cancelled',
+          text:       assistantTurn.text,
+        });
+
+        return {
+          queued:     false,
+          turnId,
+          stopReason: 'cancelled',
+          text:       assistantTurn.text,
+          state:      this.snapshot(),
+        };
+      }
+
+      const message = err?.message || String(err);
+
+      if (!this._exited && !this._retryingRollover && isInlineMediaLimitError(err)) {
+        return this._rolloverSessionForMediaLimit(turnId, userTurn, assistantTurn, blocks);
+      }
+
+      this.updateState({
+        phase:  this._exited ? 'gone' : 'idle',
+        turnId: null,
+        error:  message,
+      });
+      this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId, error: message });
+      throw err;
+    }
+  }
+
+  /**
+   * Recover from Gemini's 24 MB inline media limit by opening a fresh ACP session with recent
+   * text-only context (dropping accumulated binary media from history) and retrying the turn once.
+   */
+  async _rolloverSessionForMediaLimit(turnId, userTurn, assistantTurn, blocks) {
+    this._retryingRollover = true;
+    try {
+      const priorTurns = this.state.turns.filter((t) => t !== userTurn && t !== assistantTurn);
+      const handoff = buildRolloverContext(priorTurns);
+      const mcpServers = Array.isArray(this.opts.mcpServers) ? this.opts.mcpServers : [];
+      const created = await this._sendRpc('session/new', { cwd: this.cwd, mcpServers });
+      const nextSessionId = created?.sessionId || '';
+
+      if (!nextSessionId) {
+        throw new Error('Could not open a fresh session after hitting the 24 MB inline media limit');
+      }
+      this.updateState({ sessionId: nextSessionId, phase: 'working', turnId, error: '' });
+      const sessionsDir = this.sessionsDir || this.opts?.sessionsDir || '';
+
+      if (sessionsDir && this.id) {
+        await fs.promises.writeFile(path.join(sessionsDir, `${ this.id }.id`), `${ nextSessionId }\n`, 'utf8').catch(() => {});
+      }
+
+      assistantTurn.status = 'working';
+      assistantTurn.text = '';
+      assistantTurn.thought = '';
+      this._currentTurn = assistantTurn;
+
+      const retryBlocks = handoff
+        ? [{ type: 'text', text: handoff }, ...blocks]
+        : blocks;
+      const promptPromise = this._sendRpc('session/prompt', {
+        sessionId: nextSessionId,
+        prompt:    retryBlocks,
+      }, { timeoutMs: 0 });
+
+      this._activePrompt = { turnId, promise: promptPromise };
+      const result = await promptPromise;
+      const stopReason = result?.stopReason || 'end_turn';
+
+      assistantTurn.status = stopReason === 'cancelled' ? 'cancelled' : 'completed';
+      assistantTurn.stopReason = stopReason;
+      if (result?.usage || result?._meta?.usage) {
+        this.state.usage = result.usage || result._meta.usage;
+      }
+
+      this._activePrompt = null;
+      this._currentTurn = null;
+      const nextPhase = this.state.activeRequests.length > 0
+        ? this.state.activeRequests[0].kind
+        : 'idle';
+
+      this.updateState({ phase: nextPhase, turnId: null, error: '' });
+      this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {
+        turnId,
+        stopReason,
+        text:       assistantTurn.text,
+        usage:      this.state.usage,
+        rolledOver: true,
+      });
+
+      this._scheduleQueueFlush();
+
+      return {
+        queued:     false,
+        turnId,
+        stopReason,
+        text:       assistantTurn.text,
+        rolledOver: true,
+        state:      this.snapshot(),
+      };
+    } catch (retryErr) {
+      this._activePrompt = null;
+      this._currentTurn = null;
+      assistantTurn.status = 'error';
+      const retryMessage = retryErr?.message || String(retryErr);
+
+      this.updateState({
+        phase:  this._exited ? 'gone' : 'idle',
+        turnId: null,
+        error:  retryMessage,
+      });
+      this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId, error: retryMessage });
+      throw retryErr;
+    } finally {
+      this._retryingRollover = false;
+    }
+  }
+
+  _scheduleQueueFlush() {
+    if (this._flushingQueue || this.paused || this.closed || this._exited) {
+      return;
+    }
+    if (this._activePrompt || this.state.queuedFollowUps.length === 0) {
+      return;
+    }
+    this._flushingQueue = true;
+    queueMicrotask(async() => {
+      try {
+        if (this.paused || this.closed || this._exited || this._activePrompt) {
+          return;
+        }
+        const next = this.dequeueFollowUp();
+
+        if (!next) {
+          return;
+        }
+        await this.sendTurn(next.text, next.attachments);
+      } catch {
+        // Error is already recorded on state and emitted as an error event.
+      } finally {
+        this._flushingQueue = false;
+      }
+    });
+  }
+
+  /**
+   * Interrupt the active turn via `session/cancel` notification.
+   * Also cancels any open permission/question RPCs so the server cannot deadlock.
+   */
+  async interruptTurn() {
+    if (!this.started || this.closed || this._exited) {
+      return { interrupted: false };
+    }
+    // Cancel any open server->client requests first so the server unblocks cleanly.
+    const open = [...this.state.activeRequests];
+
+    if (open.length > 0) {
+      this.state.activeRequests = [];
+      for (const req of open) {
+        try {
+          this._writeJson({
+            jsonrpc: '2.0',
+            id:      req.rpcId,
+            result:  { outcome: { outcome: 'cancelled' } },
+          });
+        } catch {
+          // Ignore write failures if process already closed.
+        }
+        this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_RESOLVED, {
+          requestId: req.requestId,
+          cancelled: true,
+        });
+      }
+      this.updateState({ phase: this._activePrompt ? 'working' : 'idle' });
+    }
+
+    try {
+      this._sendNotification('session/cancel', { sessionId: this.state.sessionId });
+    } catch {
+      return { interrupted: false };
+    }
+
+    return { interrupted: true };
+  }
+
+  /**
+   * Answer a pending permission request by its exact `requestId`.
+   *
+   * @param {string} requestId
+   * @param {string | object} decision
+   */
+  async respondToRequest(requestId, decision) {
+    const key = String(requestId);
+    const idx = this.state.activeRequests.findIndex((r) => r.requestId === key);
+
+    if (idx === -1) {
+      throw new Error(`No active request with id "${ key }"`);
+    }
+    const req = this.state.activeRequests[idx];
+    let result;
+
+    if (decision === 'cancel' || decision === 'reject' || decision?.cancelled === true) {
+      result = { outcome: { outcome: 'cancelled' } };
+    } else if (typeof decision === 'string') {
+      result = { outcome: { outcome: 'selected', optionId: decision } };
+    } else if (decision && typeof decision === 'object' && decision.optionId) {
+      result = { outcome: { outcome: 'selected', optionId: decision.optionId } };
+    } else if (decision && typeof decision === 'object' && decision.outcome) {
+      result = decision;
+    } else {
+      result = { outcome: { outcome: 'cancelled' } };
+    }
+
+    this._writeJson({
+      jsonrpc: '2.0',
+      id:      req.rpcId,
+      result,
+    });
+
+    const remaining = this.state.activeRequests.filter((r) => r.requestId !== key);
+    const nextPhase = remaining.length > 0
+      ? remaining[0].kind
+      : (this._activePrompt ? 'working' : 'idle');
+
+    this.updateState({ activeRequests: remaining, phase: nextPhase });
+    this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_RESOLVED, {
+      requestId: key,
+      kind:      req.kind,
+      result,
+    });
+
+    return { requestId: key, result };
+  }
+
+  /**
+   * Answer a pending structured user-input / ask_question request by its exact `requestId`.
+   *
+   * @param {string} requestId
+   * @param {object} answers
+   */
+  async respondToUserInput(requestId, answers) {
+    const key = String(requestId);
+    const idx = this.state.activeRequests.findIndex((r) => r.requestId === key);
+
+    if (idx === -1) {
+      throw new Error(`No active user-input request with id "${ key }"`);
+    }
+    const req = this.state.activeRequests[idx];
+    const result = answers && typeof answers === 'object' && ('answers' in answers || 'outcome' in answers)
+      ? answers
+      : { answers: answers ?? {} };
+
+    this._writeJson({
+      jsonrpc: '2.0',
+      id:      req.rpcId,
+      result,
+    });
+
+    const remaining = this.state.activeRequests.filter((r) => r.requestId !== key);
+    const nextPhase = remaining.length > 0
+      ? remaining[0].kind
+      : (this._activePrompt ? 'working' : 'idle');
+
+    this.updateState({ activeRequests: remaining, phase: nextPhase });
+    this.emitEvent(ADAPTER_EVENT_TYPES.REQUEST_RESOLVED, {
+      requestId: key,
+      kind:      req.kind,
+      result,
+    });
+
+    return { requestId: key, result };
+  }
+
+  async setModel(model, effort) {
+    if (this.started && !this.closed && !this._exited && this.state.sessionId && model) {
+      try {
+        await this._sendRpc('session/set_model', {
+          sessionId: this.state.sessionId,
+          modelId:   String(model),
+        });
+      } catch {
+        // Some ACP server builds do not expose session/set_model; keep local state in sync.
+      }
+    }
+
+    return super.setModel(model, effort);
+  }
+
+  async setMode(mode) {
+    if (this.started && !this.closed && !this._exited && this.state.sessionId && mode) {
+      try {
+        await this._sendRpc('session/set_mode', {
+          sessionId: this.state.sessionId,
+          modeId:    String(mode),
+        });
+      } catch {
+        // Keep local state in sync even if server rejects unknown mode.
+      }
+    }
+
+    return super.setMode(mode);
+  }
+
+  /**
+   * Pause the ACP subprocess cleanly (for Chat -> Terminal tmux hand-off).
+   * Closes the ACP session, terminates the subprocess, and waits for `presence/<id>.lock`
+   * release so `agy --conversation <id>` never hits `already open in another CLI instance`.
+   */
+  async pause() {
+    if (this.paused && this._exited) {
+      return { paused: true, lockReleased: true };
+    }
+    const lockReleased = await this._shutdown({ pause: true });
+
+    this.paused = true;
+    this.updateState({ phase: 'idle', activeRequests: [], turnId: null });
+
+    return { paused: true, lockReleased };
+  }
+
+  /**
+   * Permanently close the ACP session, terminate the subprocess, and wait for lock release.
+   */
+  async close() {
+    if (this.closed && this._exited) {
+      return { closed: true, lockReleased: true };
+    }
+    const lockReleased = await this._shutdown({ pause: false });
+
+    this.closed = true;
+    this.paused = false;
+    this.updateState({ phase: 'gone', activeRequests: [], turnId: null });
+    this.emitEvent(ADAPTER_EVENT_TYPES.SESSION_CLOSED, { reason: 'closed' });
+
+    return { closed: true, lockReleased };
+  }
+
+  async _shutdown({ pause }) {
+    this._shuttingDown = true;
+    const sessionId = this.state.sessionId;
+
+    // 1. Best-effort session/close RPC so agy releases its session & presence lock cleanly.
+    if (sessionId && this.proc && !this._exited) {
+      try {
+        await this._sendRpc('session/close', { sessionId }, { timeoutMs: DEFAULT_CLOSE_RPC_TIMEOUT_MS });
+      } catch {
+        // Proceed to terminate process even if session/close is unsupported or times out.
+      }
+    }
+
+    // 2. Reject any remaining pending outbound RPCs.
+    this._rejectAllPending(new Error(pause ? 'ACP session paused' : 'ACP session closed'));
+
+    // 3. End stdin and wait for child exit (with SIGTERM -> SIGKILL fallback).
+    await this._terminateProcess();
+
+    // 4. Wait for presence/<sessionId>.lock release before returning to caller.
+    const lockPath = agyPresenceLockPath(sessionId, this.opts);
+    const lockResult = await waitForPresenceLockRelease(lockPath, {
+      timeoutMs:  this.lockTimeoutMs,
+      pollMs:     this.lockPollMs,
+      isLockHeld: this.opts.isLockHeld,
+    });
+
+    this._activePrompt = null;
+    this._currentTurn = null;
+    this.proc = null;
+
+    return lockResult.released;
+  }
+
+  async _terminateProcess() {
+    const proc = this.proc;
+
+    if (!proc || this._exited) {
+      return;
+    }
+
+    try {
+      if (proc.stdin && !proc.stdin.destroyed && typeof proc.stdin.end === 'function') {
+        proc.stdin.end();
+      }
+    } catch {
+      // Ignore stdin close errors.
+    }
+
+    const waitWithTimeout = (ms) => Promise.race([
+      this._exitPromise,
+      new Promise((r) => setTimeout(() => r('timeout'), ms)),
+    ]);
+
+    let outcome = await waitWithTimeout(this.exitGraceMs);
+
+    if (outcome === 'timeout' && !this._exited && typeof proc.kill === 'function') {
+      try {
+        proc.kill('SIGTERM');
+      } catch {
+        // Ignore kill error if already exited.
+      }
+      outcome = await waitWithTimeout(this.killGraceMs);
+    }
+
+    if (outcome === 'timeout' && !this._exited && typeof proc.kill === 'function') {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        // Ignore kill error.
+      }
+      await waitWithTimeout(500);
+    }
+  }
+
+  _rejectAllPending(err) {
+    for (const [id, pending] of this._pendingRpc.entries()) {
+      this._pendingRpc.delete(id);
+      if (pending.timer) {
+        clearTimeout(pending.timer);
+      }
+      pending.reject(err);
+    }
+  }
+
+  _handleProcessExit(code, signal, err) {
+    if (this._exited) {
+      return;
+    }
+    this._exited = true;
+    if (this._resolveExit) {
+      this._resolveExit({ code, signal, err });
+      this._resolveExit = null;
+    }
+
+    const reason = err
+      ? `ACP process error: ${ err.message }`
+      : `ACP process exited (code=${ code ?? 'null' }, signal=${ signal ?? 'null' })`;
+
+    this._rejectAllPending(new Error(reason));
+
+    if (!this._shuttingDown) {
+      this._activePrompt = null;
+      this._currentTurn = null;
+      this.updateState({
+        phase:          'gone',
+        activeRequests: [],
+        turnId:         null,
+        error:          reason,
+      });
+      this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { error: reason, code, signal });
+      this.emitEvent(ADAPTER_EVENT_TYPES.SESSION_CLOSED, { reason, code, signal });
+    }
+  }
+}

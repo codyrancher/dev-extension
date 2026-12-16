@@ -19,7 +19,7 @@ test('the terminal attaches only when it is on show or the chat has found the pa
 
   assert.doesNotMatch(mounted, /^\s*this\.connectWhenPodIsUp\(\);/m, 'not on mount, whatever the view');
   assert.match(mounted, /if \(this\.view === 'terminal'\) \{\s+this\.attachTerminal\(\);/);
-  assert.match(terminal, /onChatState\(state\) \{\s+if \(state === 'open'\) \{\s+this\.attachTerminal\(\);/);
+  assert.match(terminal, /onChatState\(state\) \{\s+if \(state === 'open'(?: && !this\.structuredAdapter\(\))?\) \{\s+this\.attachTerminal\(\);/);
   assert.match(terminal, /@state="onChatState"/);
   assert.match(terminal, /if \(view === 'terminal'\) \{[\s\S]{0,200}this\.attachTerminal\(\);/);
   // The chat says `open` only when the pane is there (ChatPane's `attached`).

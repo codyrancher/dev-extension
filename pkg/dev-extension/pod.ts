@@ -302,8 +302,10 @@ export interface PodPath {
   size: number;
 }
 
-/** How large a file this will pull through an exec. Beyond it, offer nothing rather than hang. */
+/** How large a file this will pull through an exec. Media allows larger renders (videos, high-res images). */
 const MAX_READ_BYTES = 4 * 1024 * 1024;
+const MAX_MEDIA_READ_BYTES = 32 * 1024 * 1024;
+const MEDIA_EXT_RE = /\.(?:mp4|webm|mov|mkv|png|jpe?g|gif|webp|svg|bmp|ico|mp3|wav|ogg|m4a|flac|pdf)$/i;
 
 export async function statPodPath(target: PodTarget, path: string): Promise<PodPath> {
   const quoted = shellQuote(path);
@@ -385,7 +387,9 @@ export async function readPodFileBase64(target: PodTarget, path: string): Promis
     throw new Error(kind === 'dir' ? 'that is a directory' : 'no such file in this pod');
   }
 
-  if (size > MAX_READ_BYTES) {
+  const limit = MEDIA_EXT_RE.test(path) ? MAX_MEDIA_READ_BYTES : MAX_READ_BYTES;
+
+  if (size > limit) {
     throw new Error(`too large to open here (${ Math.round(size / 1024 / 1024) }MB)`);
   }
 

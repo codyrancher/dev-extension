@@ -25,6 +25,7 @@ import { computed, createApp } from 'vue';
 // ── workspace design ── the library's own components from '../ui', never by file or from Rancher.
 import { UiModal as DevModal, UiDialog as DevDialog, UiSplitButton as SplitButton, UiBanner } from '../ui';
 import ConversationModal from './ConversationModal.vue';
+import ConversationAskChips from './ConversationAskChips.vue';
 import ConversationViewSwitch from './ConversationViewSwitch.vue';
 import { CONVERSATION_HEAD, createConversationHead } from '../conversation-head';
 import { conversationModalDiscussionHeading } from '../conversation-modal.mjs';
@@ -180,7 +181,7 @@ export default {
   name: 'WorkspaceRail',
 
   components: {
-    Box, Card, Grid, Row, Section, Spacer, Stack, StickyBar, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiResultLine, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, AgentStateBody, ConversationModal, ConversationViewSwitch, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, DiscussionContext, WorkspaceSetupStage, TrustSheet, MembersSheet,
+    Box, Card, Grid, Row, Section, Spacer, Stack, StickyBar, Divider, UiMenu, UiNavItem, UiBadge, UiButton, UiChip, UiCode, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput, UiLink, UiResultLine, UiRichText, UiSpinner, UiText, UiTextarea, ApprovalDetails, NewConversationModal, UiBanner, ActionButton, ConversationTabbed, ConversationTab, SplitButton, Tab, StudioTerminal, AgentStateBody, ConversationModal, ConversationAskChips, ConversationViewSwitch, WorkspaceReview, WorkspacePr, WorkspaceBrowser, WorkspaceShare, DevModal, DevDialog, CommentDiscussion, CommentAttachments, ArtifactViewer, ThreadCard, WorkspaceArtifacts, WorkspaceLinks, CodeView, StageSteps, JiraTriage, AsyncButton, VideoPlayer, Facts, DiscussionContext, WorkspaceSetupStage, TrustSheet, MembersSheet,
   },
 
   // Every question this rail asks goes through DevDialog (components/ask.ts). The browser's
@@ -3087,6 +3088,11 @@ export default {
       }
 
       this.liveShown = ask.id;
+      if (this.narrow) {
+        this.openPhoneChat({ id: ask.id });
+
+        return;
+      }
       if (this.popped) {
         this.currentConversation = ask.id;
 
@@ -3556,6 +3562,11 @@ export default {
       for (const [id, state] of Object.entries(states)) {
         if (state !== 'none') {
           next[id] = state;
+        }
+      }
+      for (const c of conversationsHeard.answer?.conversations || []) {
+        if (c?.alive && !c?.resting && !next[String(c.id)]) {
+          next[String(c.id)] = 'idle';
         }
       }
       const before = Object.keys(this.live).sort().join(',');
@@ -4199,34 +4210,11 @@ export default {
         <UiHeading :level="1">
           {{ title }}
         </UiHeading>
-        <Row
-          v-if="asks.length"
-          gap="2"
-          align="center"
-          wrap
-        >
-          <UiChip
-            v-for="ask in asks"
-            :key="ask.id"
-            size="sm"
-            tone="attention"
-            @click="goToAsk(ask)"
-          >
-            <UiIcon
-              name="icon-chat"
-              size="xs"
-            />
-            <UiText weight="medium">
-              {{ ask.title }}
-            </UiText>
-            <UiText
-              size="xs"
-              tone="muted"
-            >
-              needs an answer
-            </UiText>
-          </UiChip>
-        </Row>
+        <ConversationAskChips
+          :asks="asks"
+          testid="dev-workspace-asks"
+          @pick="goToAsk"
+        />
         <Spacer v-if="trustFlowKind" />
         <UiButton
           v-if="trustFlowKind"

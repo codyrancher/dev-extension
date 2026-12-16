@@ -876,8 +876,8 @@ test('the routes are dev-api\'s own: dispatched with their bodies, documented, a
     assert.doesNotMatch(slice(name), /podExec|inAgent\(|agentPodExec\(|agentsOrExec\(|ByExec\(|'\/seed\/sessions\.sh'/, name);
   }
   // Starting a pane is agents-api's since step A5a, here as in the setup.
-  assert.match(slice('conversationPaneStart'), /await wsStartPane\(workspace, id, cli === 'agy' \? 'agy' : '', \{ patient \}\);/);
-  assert.match(slice('conversationPaneStart'), /await paneWrite\('\/conversations\/start', \{ id, cli \}, \{ timeoutMs: PANE_START_WAIT_MS \}, patient\);/);
+  assert.match(slice('conversationPaneStart'), /await wsStartPane\(workspace, id, cli === 'agy' \? 'agy' : '', \{ patient(?:, adapter)? \}\);/);
+  assert.match(slice('conversationPaneStart'), /await paneWrite\('\/conversations\/start', \{ id, cli(?:, \.\.\.\(adapter \? \{ adapter \} : \{\}\))? \}, \{ timeoutMs: PANE_START_WAIT_MS \}, patient\);/);
   // The page's start is not patient: a person is waiting on it (refactor-stepA5a.test.mjs).
   assert.match(slice('conversationStart'), /await conversationPaneStart\(id, cli\)\.catch\(/);
   assert.doesNotMatch(slice('conversationPaneStart') + slice('wsStartPane'), /podExec|inAgent\(|\/seed\/shell\.sh/);

@@ -79,6 +79,8 @@ export function agentsListingRow(record) {
     background:   record.background === true && record.state === 'working',
     // What its pane was started with (agent-conversations.mjs, launchOfFile), for the chat's model pill.
     ...(agentsListingLaunch(record.launch) ? { launch: agentsListingLaunch(record.launch) } : {}),
+    // Structured runtime ('acp' or 'stream-json'), absent for legacy tmux conversations.
+    ...(record.adapter === 'acp' || record.adapter === 'stream-json' ? { adapter: record.adapter } : {}),
     // Whose pod it is in (agentsListingMerge); a row of the adopted pod keeps the owner it was stamped with.
     ...(record.owner ? { owner: String(record.owner) } : {}),
   };

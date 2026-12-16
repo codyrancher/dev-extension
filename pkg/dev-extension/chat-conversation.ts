@@ -120,12 +120,16 @@ const KEPT_LOOK_WAIT_MS = 600;
 /** How often what a chat holds is kept while its transcript grows. */
 const KEPT_SAVE_MS = 2_000;
 
+export type AdapterMode = 'tmux' | 'acp' | 'stream-json';
+
 /** Where the conversation is, and what it is allowed to touch. The host's props, in other words. */
 export interface ConversationSource {
   /** The conversation id, for the Studio's default argv. */
   session: string;
   /** Which CLI holds this conversation, and how the pane runs. See sessionCommand. */
   mode?: SessionMode;
+  /** Structured transport preference (`'tmux'` default, `'acp'` for agy, `'stream-json'` for claude). */
+  adapter?: AdapterMode;
   /** The argv the pane runs, when it is not one of the agent pod's own conversations. */
   command?: string[] | null;
   namespace: string;
@@ -215,9 +219,11 @@ export interface ConversationDialog {
   /**
    * `keys`: a numbered row's digit, which a select takes as the choice (Enter only if the same
    * dialog is still up after it); `arrows`: Up/Down from the highlight, then Enter; `agy`: agy's
-   * own keys, from agyDialogKeys.
+   * own keys, from agyDialogKeys; `adapter`: structured protocol request answered by requestId.
    */
-  press?: 'pick' | 'move' | 'toggle' | 'keys' | 'arrows' | 'agy';
+  press?: 'pick' | 'move' | 'toggle' | 'keys' | 'arrows' | 'agy' | 'adapter';
+  /** Structured adapter request identifier for zero-keystroke RPC responses. */
+  requestId?: string;
   /** Which of several questions this is, 1-based. */
   step?: { at: number; of: number };
   /** A multi-select's button: Next, or Submit on the last question. */
@@ -269,8 +275,179 @@ const SAY_FAILURE: Record<string, string> = {
   NOPANE:   'This conversation isn\'t running. Open it again and it starts where it left off.',
   STUCK:    'Your message reached the agent but wasn\'t sent: it is still in the agent\'s message box. Send it again.',
   NOTTYPED: 'The agent didn\'t take your message. It may have been tidying up the conversation; send it again.',
-  DIALOG:   'The agent is asking you something first, so your message wasn\'t sent. Answer it above, then send again.',
+  DIALOG:   'The agent looks like it\'s waiting on an answer, so your message wasn\'t sent.',
 };
+
+export const DIALOG_REFUSAL_COPY = {
+  noCard:  'The agent looks like it\'s waiting on an answer, so your message wasn\'t sent.',
+  card:    'The agent is waiting on an answer above, so your message wasn\'t sent.',
+  command: 'The agent looks like it\'s waiting on an answer, so the command wasn\'t sent.',
+} as const;
+
+/** Plain-English refusal copy, matching whether a question card is visible above the composer. */
+export function dialogRefusalMessage(opts: { hasDialog?: boolean; isCommand?: boolean } = {}): string {
+  if (opts.isCommand) {
+    return DIALOG_REFUSAL_COPY.command;
+  }
+
+  return opts.hasDialog ? DIALOG_REFUSAL_COPY.card : DIALOG_REFUSAL_COPY.noCard;
+}
+
+/** Tag an Error as a dialog refusal so send() offers the "Send anyway" recovery action. */
+export function dialogRefusalError(message: string): Error & { dialogRefusal: true } {
+  return Object.assign(new Error(message), { dialogRefusal: true as const });
+}
+
+/** Whether an error came from a dialog/question guard rather than a transport or agent failure. */
+export function isDialogRefusalError(e: unknown): boolean {
+  return !!(e && typeof e === 'object' && (e as { dialogRefusal?: unknown }).dialogRefusal === true);
+}
+
+/** Normalize a canonical adapter turn into the view's `ChatMessage` shape. */
+export function normalizeAdapterTurn(raw: any, index = 0): ChatMessage {
+  const role: ChatMessage['role'] = raw?.role === 'user' || raw?.role === 'assistant' || raw?.role === 'note'
+    ? raw.role
+    : 'assistant';
+  const text = typeof raw?.text === 'string'
+    ? raw.text
+    : (Array.isArray(raw?.content)
+      ? raw.content.filter((b: any) => b?.type === 'text' && typeof b?.text === 'string').map((b: any) => b.text).join('')
+      : String(raw?.content || ''));
+  const rawTools = Array.isArray(raw?.tools) ? raw.tools : (Array.isArray(raw?.toolCalls) ? raw.toolCalls : []);
+  const tools: ChatToolCall[] = rawTools.map((t: any, ti: number) => {
+    const rawOut = t?.result !== undefined ? t.result : (t?.rawOutput !== undefined && t?.rawOutput !== null ? t.rawOutput : undefined);
+
+    return {
+      id:      String(t?.id || t?.toolCallId || t?.callId || `tool-${ index }-${ ti }`),
+      name:    String(t?.name || t?.title || 'tool'),
+      input:   t?.input && typeof t.input === 'object' ? t.input : (t?.rawInput && typeof t.rawInput === 'object' ? t.rawInput : (t?.args && typeof t.args === 'object' ? t.args : {})),
+      result:  rawOut !== undefined ? (typeof rawOut === 'string' ? rawOut : JSON.stringify(rawOut)) : undefined,
+      isError: Boolean(t?.isError || t?.error || t?.status === 'failed'),
+    };
+  });
+  const rawAt = raw?.at ?? raw?.timestamp ?? raw?.createdAt ?? '';
+  const at = typeof rawAt === 'number' && Number.isFinite(rawAt) ? new Date(rawAt).toISOString() : String(rawAt || '');
+
+  return {
+    key:      String(raw?.key || raw?.id || `adapter-turn-${ index }`),
+    role,
+    text,
+    tools,
+    thinking: typeof raw?.thinking === 'string' ? raw.thinking : (typeof raw?.thought === 'string' ? raw.thought : ''),
+    images:   Array.isArray(raw?.images) ? raw.images : [],
+    at,
+    ...(raw?.parts ? { parts: raw.parts } : {}),
+    ...(raw?.tone ? { tone: raw.tone } : {}),
+    ...(raw?.detail !== undefined ? { detail: raw.detail } : {}),
+  } as ChatMessage;
+}
+
+/** Project canonical server `activeRequests` into a `ConversationDialog`, or `null` when empty. */
+export function dialogFromAdapterRequests(activeRequests: any, cli: 'claude' | 'agy' = 'agy'): ConversationDialog | null {
+  const list: any[] = Array.isArray(activeRequests)
+    ? activeRequests.filter(Boolean)
+    : (activeRequests && typeof activeRequests === 'object' ? Object.values(activeRequests).filter(Boolean) : []);
+
+  if (!list.length) {
+    return null;
+  }
+  const req = list[0];
+  const requestId = String(req.requestId || req.id || '');
+  const isPermission = req.kind === 'permission' || req.type === 'permission' || req.kind === 'approval' || req.type === 'approval';
+  const type = isPermission ? 'permission' : String(req.type || req.kind || 'question');
+  const rawOptions = Array.isArray(req.options) ? req.options : (Array.isArray(req.choices) ? req.choices : []);
+  const options: DialogOption[] = rawOptions.length
+    ? rawOptions.map((o: any, i: number) => ({
+      key:         String(o?.key ?? o?.id ?? o?.value ?? (i + 1)),
+      label:       String(o?.label ?? o?.title ?? o?.name ?? o?.key ?? ''),
+      description: o?.description ? String(o.description) : undefined,
+      selected:    Boolean(o?.selected || (i === 0 && !rawOptions.some((x: any) => x?.selected))),
+      ...(o?.input ? { input: true } : {}),
+      ...(o?.action ? { action: o.action } : {}),
+      ...(o?.preview ? { preview: String(o.preview) } : {}),
+    }))
+    : (isPermission
+      ? [
+        { key: 'allow', label: 'Allow', selected: true },
+        { key: 'deny', label: 'Deny', selected: false },
+      ]
+      : []);
+  const otherOpt = options.find((o) => o.action === 'other' || o.input);
+  const reply = req.reply || (req.allowOther || otherOpt ? 'other' : undefined);
+
+  return {
+    kind:      String(req.kind || type),
+    type,
+    cli,
+    header:    req.header ? String(req.header) : (req.title ? String(req.title) : undefined),
+    prompt:    String(req.prompt || req.question || req.message || ''),
+    options,
+    url:       String(req.url || ''),
+    press:     'adapter',
+    requestId,
+    id:        requestId || undefined,
+    onScreen:  true,
+    fromPane:  false,
+    ...(reply ? { reply } : {}),
+    ...(otherOpt ? { otherKey: otherOpt.key } : {}),
+    ...(req.detail && typeof req.detail === 'object' ? { detail: req.detail } : {}),
+    ...(req.warning ? { warning: String(req.warning) } : {}),
+  };
+}
+
+/** Project a canonical `adapter_state` snapshot directly into `state`, `pane`, and optional `turns` without screen scraping. */
+export function projectAdapterState(
+  snap: any,
+  cli: 'claude' | 'agy' = 'agy',
+): {
+  state: any;
+  pane: { busy: boolean; idle: boolean; gone: boolean; dialog: ConversationDialog | null; picker: ConversationDialog | null; status: string };
+  turns: ChatMessage[] | null;
+} {
+  const src = snap && typeof snap === 'object' ? snap : {};
+  const dialog = dialogFromAdapterRequests(src.activeRequests, cli);
+  const rawPhase = String(src.phase || (dialog ? 'question' : 'idle'));
+  const phase = rawPhase === 'running' || rawPhase === 'busy'
+    ? 'working'
+    : (rawPhase === 'ready' ? 'idle' : rawPhase);
+  const rawQueue = Array.isArray(src.queuedFollowUps)
+    ? src.queuedFollowUps
+    : (Array.isArray(src.queue) ? src.queue : []);
+  const queue = rawQueue
+    .map((q: any) => (typeof q === 'string' ? q : String(q?.text || '')))
+    .filter(Boolean);
+  const status = String(src.status || '');
+  const gone = phase === 'gone' || phase === 'absent';
+  const busy = phase === 'working';
+  const idle = phase === 'idle';
+  const state = {
+    phase,
+    status,
+    queue,
+    question: dialog ? { id: dialog.id, requestId: dialog.requestId, prompt: dialog.prompt } : null,
+    login:    null,
+    model:    String(src.model || ''),
+    effort:   String(src.effort || ''),
+    mode:     String(src.mode || ''),
+    cost:     src.usage && typeof src.usage === 'object' ? src.usage : (src.cost || null),
+    error:    src.error ? String(src.error) : '',
+  };
+  const pane = {
+    busy,
+    idle,
+    gone,
+    dialog: gone ? null : dialog,
+    picker: null,
+    status,
+  };
+  const turns = Array.isArray(src.turns)
+    ? src.turns
+      .map((t: any, i: number) => normalizeAdapterTurn(t, i))
+      .filter((m: ChatMessage) => m.role !== 'assistant' || Boolean(m.text || m.thinking || (m.tools && m.tools.length)))
+    : null;
+
+  return { state, pane, turns };
+}
 
 export function escapeText(text: unknown): string {
   return String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -743,7 +920,13 @@ export function useConversation(source: () => ConversationSource) {
   const agyFamilies = ref<any[]>([]);
   const agyRead = ref<any>(null);
   const agyPicked = ref<Record<string, string>>({});
-  const agyNow = computed(() => agyRead.value || agyFooter(paneText.value));
+  const agyNow = computed(() => {
+    if (adapterMode.value !== 'tmux' && (state.value.model || state.value.effort || state.value.mode)) {
+      return { model: state.value.model || '', effort: state.value.effort || '', mode: state.value.mode || '' };
+    }
+
+    return agyRead.value || agyFooter(paneText.value);
+  });
   /*
    * What the pane was started with: dev-api's record of it, or what this tab was answered when it made it
    * (conversationLaunch). Only for the CLI the pane runs: a launch of the other one says nothing about it.
@@ -1098,6 +1281,10 @@ export function useConversation(source: () => ConversationSource) {
   });
 
   const canSend = computed(() => !!draft.value.trim() && !sending.value);
+  /** True only when the last send was refused by a dialog/question guard, enabling "Send anyway". */
+  const canForceSend = ref(false);
+  /** True while a forced send is in flight so the recovery button keeps its busy state. */
+  const forcing = ref(false);
   /** The draft looks like a token and was held (S-8); `secretAllowed` is Send anyway's one pass. */
   const secretWarning = ref(false);
   let secretAllowed = false;
@@ -1105,6 +1292,15 @@ export function useConversation(source: () => ConversationSource) {
   /** Send anyway: the one message the warning held goes as it is. */
   function sendAnyway(): Promise<void> {
     secretAllowed = true;
+
+    return send();
+  }
+
+  /** Bypass dialog-refusal guards and deliver the current draft directly to the agent. */
+  let forceNextSend = false;
+
+  function forceSend(): Promise<void> {
+    forceNextSend = true;
 
     return send();
   }
@@ -1276,9 +1472,41 @@ export function useConversation(source: () => ConversationSource) {
     if (!text.trim()) {
       return;
     }
+    if (typeof forcing !== 'undefined' && forcing.value) {
+      const flat = String(text || '').replace(/[\r\n]+/g, ' ').trim();
+
+      if (!flat) {
+        return;
+      }
+      if (inAgentPod.value) {
+        const pieces: string[] = [];
+
+        for (let i = 0; i < flat.length; i += 200) {
+          const chunk = flat.slice(i, i + 200);
+
+          if (/^[A-Za-z0-9^_-]+$/.test(chunk)) {
+            pieces.push(...chunk);
+          } else {
+            pieces.push(chunk);
+          }
+        }
+        for (let i = 0; i < pieces.length; i += 16) {
+          await pressConversationKeys(paneId.value, pieces.slice(i, i + 16), { literal: true });
+        }
+      } else {
+        await run(`tmux send-keys -l -t "mc-${ paneId.value }" -- '${ flat.replace(/'/g, `'\\''`) }'`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      await keys('Enter');
+
+      return;
+    }
     if (inAgentPod.value) {
       const said = await typeIntoConversation(paneId.value, text);
 
+      if (said === 'DIALOG') {
+        throw Object.assign(new Error(SAY_FAILURE.DIALOG), { dialogRefusal: true });
+      }
       if (said !== 'SENT') {
         throw new Error(SAY_FAILURE[said] || `The agent didn't take your message${ said ? ` (${ said })` : '' }. Send it again.`);
       }
@@ -1307,6 +1535,9 @@ export function useConversation(source: () => ConversationSource) {
     ].join('\n'), 30000);
     const said = out.trim().split('\n').pop() || '';
 
+    if (said === 'DIALOG') {
+      throw Object.assign(new Error(SAY_FAILURE.DIALOG), { dialogRefusal: true });
+    }
     if (said !== 'SENT') {
       throw new Error(SAY_FAILURE[said] || `The agent didn't take your message${ out.trim() ? `: ${ out.trim().slice(-160) }` : '' }`);
     }
@@ -1464,7 +1695,9 @@ export function useConversation(source: () => ConversationSource) {
       // conversation again.
       prunePending();
       clearManager(messages.value.length > before);
-      error.value = '';
+      if (!canForceSend.value && !forcing.value) {
+        error.value = '';
+      }
       readOk();
       polledAt.value = new Date().toISOString();
     } catch (e: any) {
@@ -1681,6 +1914,9 @@ export function useConversation(source: () => ConversationSource) {
    * seconds, and a pushed chat is not read again while nothing but the time has changed.
    */
   function derive(): void {
+    if (typeof adapterMode !== 'undefined' && adapterMode.value !== 'tmux') {
+      return;
+    }
     const now = Date.now();
 
     state.value = deriveState({
@@ -1791,6 +2027,9 @@ export function useConversation(source: () => ConversationSource) {
    * claude; here it is only the four things to reconcile against.
    */
   function prunePending(): void {
+    if (typeof adapterMode !== 'undefined' && adapterMode.value !== 'tmux') {
+      return;
+    }
     // Cast because chat-state.mjs is JavaScript: its `{ entries = [], … }` default makes TS
     // infer the parameter as `never[]`, so a real transcript line is not assignable to it.
     pending.value = reconcilePending(pending.value, {
@@ -2026,8 +2265,14 @@ export function useConversation(source: () => ConversationSource) {
    */
   async function send(): Promise<void> {
     if (!canSend.value) {
+      forceNextSend = false;
+
       return;
     }
+    const force = forceNextSend;
+
+    forceNextSend = false;
+
     sayNotice('');
     // A message that looks like a credential is held, with the warning above the box (onboarding P3, S-8): a
     // token goes where Dev asks for it, masked, never into a transcript. Send anyway lets one that only looks
@@ -2041,8 +2286,12 @@ export function useConversation(source: () => ConversationSource) {
     secretWarning.value = false;
 
     sending.value = true;
+    if (force) {
+      forcing.value = true;
+    }
     // What puts the message back if it does not go: set once it has left the box.
     let unsent = () => {};
+    let failed = false;
 
     try {
       // The pictures are in the message; the bytes may still be going. Waited for here rather than
@@ -2108,6 +2357,24 @@ export function useConversation(source: () => ConversationSource) {
         }
       };
 
+      if (typeof adapterMode !== 'undefined' && adapterMode.value !== 'tmux' && typeof sendAdapterTurn === 'function') {
+        const handled = await sendAdapterTurn(text, { isCommand });
+
+        if (handled) {
+          if (entry) {
+            pending.value = pending.value.filter((x) => x.key !== entry.key);
+          }
+          releaseImages(held.images);
+          canForceSend.value = false;
+          error.value = '';
+          if (!isCommand) {
+            taskDone({ conversation: paneId.value, task: 'replied' });
+          }
+
+          return;
+        }
+      }
+
       // Routed on a read of the pane, not on none: a view that has not read it yet (just opened)
       // holds no dialog, and would have typed into whatever the pane is showing - and would have
       // woken a pane that was running all along, waiting out the wake's minute first.
@@ -2125,54 +2392,69 @@ export function useConversation(source: () => ConversationSource) {
        * what to change, a survey is dismissed first; anything else refuses, and the draft stays.
        * The send script in the pod refuses the same way (DIALOG) for a dialog this read missed.
        */
-      const route = sendRoute(pane.value.dialog || pane.value.picker);
+      let replied = '';
 
-      if (route.route === 'refuse' || (isCommand && route.route !== 'send' && route.route !== 'dismiss')) {
-        throw new Error(route.message || 'The terminal is asking something, so the command was not typed. Answer it above, or in the terminal.');
-      }
-      if (route.route === 'other') {
-        await answerOther(text);
-        pending.value = pending.value.filter((x) => x.key !== entry?.key);
-        releaseImages(held.images);
-        error.value = '';
-        taskDone({ conversation: paneId.value, task: 'answered' });
+      if (!force) {
+        let route = sendRoute(pane.value.dialog || pane.value.picker);
 
-        return;
-      }
-      if (route.route === 'dismiss' && route.key) {
-        const was = pane.value.dialog;
+        if (route.route === 'refuse' || route.route === 'other' || (isCommand && route.route !== 'send' && route.route !== 'dismiss')) {
+          const fresh = await screenNow();
 
-        await keys(route.key);
-        await waitUntil(() => pane.value.dialog !== was && pane.value.dialog?.type !== was?.type, 8);
-      }
-      // A question or a plan on screen takes this message as its answer instead: see replyToDialog.
-      const replied = !isCommand && (route.route === 'clarify' || route.route === 'feedback') ? await replyToDialog(text) : '';
+          if (fresh) {
+            paneText.value = fresh;
+            derive();
+            route = sendRoute(pane.value.dialog || pane.value.picker);
+          }
+        }
+        if (route.route === 'refuse' || (isCommand && route.route !== 'send' && route.route !== 'dismiss')) {
+          throw dialogRefusalError(dialogRefusalMessage({ hasDialog: !!pane.value.dialog, isCommand }));
+        }
+        if (route.route === 'other') {
+          await answerOther(text);
+          pending.value = pending.value.filter((x) => x.key !== entry?.key);
+          releaseImages(held.images);
+          canForceSend.value = false;
+          error.value = '';
+          taskDone({ conversation: paneId.value, task: 'answered' });
 
-      if (replied === 'feedback') {
-        // It is the plan's answer, written into the transcript as that: there is no prompt for a
-        // held copy to wait on, and one would only turn into "not recorded".
-        pending.value = pending.value.filter((x) => x.key !== entry?.key);
-        releaseImages(held.images);
-        error.value = '';
-        taskDone({ conversation: paneId.value, task: 'answered' });
+          return;
+        }
+        if (route.route === 'dismiss' && route.key) {
+          const was = pane.value.dialog;
 
-        return;
-      }
-      if (replied === 'clarify') {
-        /*
-         * "Chat about this" ends the question and claude answers it at once ("What would you like
-         * to clarify?"). The message went in the moment the dialog closed, while that reply was
-         * still being written, and the box did not take its Enter: the words sat in it unsent and
-         * the log said "not recorded" (live, 2026-11-26). So it waits for that turn to end, and
-         * goes through the same routing again if the reply ended on another dialog.
-         */
-        pasting.value = 'Waiting for the question to close before sending…';
-        await waitUntil(() => state.value.phase === 'idle' || state.value.phase === 'waiting' || state.value.phase === 'gone', 90);
-        pasting.value = '';
-        const after = sendRoute(pane.value.dialog || pane.value.picker);
+          await keys(route.key);
+          await waitUntil(() => pane.value.dialog !== was && pane.value.dialog?.type !== was?.type, 8);
+        }
+        // A question or a plan on screen takes this message as its answer instead: see replyToDialog.
+        replied = !isCommand && (route.route === 'clarify' || route.route === 'feedback') ? await replyToDialog(text) : '';
 
-        if (after.route !== 'send') {
-          throw new Error(after.message || 'Something else came up in the terminal before the message could be sent. Answer it above, then send again.');
+        if (replied === 'feedback') {
+          // It is the plan's answer, written into the transcript as that: there is no prompt for a
+          // held copy to wait on, and one would only turn into "not recorded".
+          pending.value = pending.value.filter((x) => x.key !== entry?.key);
+          releaseImages(held.images);
+          canForceSend.value = false;
+          error.value = '';
+          taskDone({ conversation: paneId.value, task: 'answered' });
+
+          return;
+        }
+        if (replied === 'clarify') {
+          /*
+           * "Chat about this" ends the question and claude answers it at once ("What would you like
+           * to clarify?"). The message went in the moment the dialog closed, while that reply was
+           * still being written, and the box did not take its Enter: the words sat in it unsent and
+           * the log said "not recorded" (live, 2026-11-26). So it waits for that turn to end, and
+           * goes through the same routing again if the reply ended on another dialog.
+           */
+          pasting.value = 'Waiting for the question to close before sending…';
+          await waitUntil(() => state.value.phase === 'idle' || state.value.phase === 'waiting' || state.value.phase === 'gone', 90);
+          pasting.value = '';
+          const after = sendRoute(pane.value.dialog || pane.value.picker);
+
+          if (after.route !== 'send') {
+            throw dialogRefusalError(dialogRefusalMessage({ hasDialog: !!pane.value.dialog, isCommand }));
+          }
         }
       }
       const before = paneText.value;
@@ -2192,10 +2474,18 @@ export function useConversation(source: () => ConversationSource) {
       }
     } catch (e: any) {
       unsent();
+      failed = true;
       error.value = e.message || String(e);
+      canForceSend.value = !force && isDialogRefusalError(e);
     } finally {
+      if (!failed) {
+        canForceSend.value = false;
+      }
       sending.value = false;
-      poll();
+      forcing.value = false;
+      if (!failed || canForceSend.value) {
+        poll();
+      }
     }
   }
 
@@ -2333,7 +2623,17 @@ export function useConversation(source: () => ConversationSource) {
       return;
     }
     if (inAgentPod.value) {
-      const pieces = /^[A-Za-z0-9^_-]+$/.test(flat) ? [...flat] : [flat];
+      const pieces: string[] = [];
+
+      for (let i = 0; i < flat.length; i += 200) {
+        const chunk = flat.slice(i, i + 200);
+
+        if (/^[A-Za-z0-9^_-]+$/.test(chunk)) {
+          pieces.push(...chunk);
+        } else {
+          pieces.push(chunk);
+        }
+      }
 
       for (let i = 0; i < pieces.length; i += 16) {
         await pressConversationKeys(paneId.value, pieces.slice(i, i + 16), { literal: true });
@@ -2393,6 +2693,27 @@ export function useConversation(source: () => ConversationSource) {
       if (!dialog) {
         return;
       }
+      if (dialog.press === 'adapter' && typeof sendAdapterCommand === 'function' && typeof hasOpenSocket === 'function' && hasOpenSocket()) {
+        const requestId = dialog.requestId || dialog.id || '';
+
+        if (dialog.type === 'permission') {
+          await sendAdapterCommand('respond_request', {
+            requestId,
+            decision: chosen.key,
+            label:    chosen.label,
+          });
+        } else {
+          await sendAdapterCommand('respond_input', {
+            requestId,
+            key:     chosen.key,
+            answer:  chosen.text || chosen.label || chosen.key,
+            answers: { [requestId || 'answer']: chosen.text || chosen.label || chosen.key },
+          });
+        }
+        pressed = true;
+
+        return;
+      }
       if (dialog.press === 'agy') {
         await agyKeys(dialog, { pick: chosen.key });
         pressed = true;
@@ -2449,6 +2770,8 @@ export function useConversation(source: () => ConversationSource) {
     } finally {
       if (pressed) {
         taskDone({ conversation: paneId.value, task: 'answered' });
+        canForceSend.value = false;
+        error.value = '';
       }
       setTimeout(() => poll(), 400);
     }
@@ -2530,17 +2853,26 @@ export function useConversation(source: () => ConversationSource) {
     if (!dialog) {
       throw new Error('the question is no longer open');
     }
+    if (dialog.press === 'adapter' && typeof sendAdapterCommand === 'function' && typeof hasOpenSocket === 'function' && hasOpenSocket()) {
+      const requestId = dialog.requestId || dialog.id || '';
+
+      await sendAdapterCommand('respond_input', {
+        requestId,
+        answer:  words,
+        answers: { [requestId || 'answer']: words },
+      });
+
+      return;
+    }
     if (dialog.press === 'agy') {
       if (!await agyKeys(dialog, { writeIn: true })) {
-        return;
+        throw dialogRefusalError('The question is not on the terminal\'s screen right now, so nothing was pressed.');
       }
     } else {
       const key = dialog.otherKey || dialog.options.find((o) => o.action === 'other')?.key || '';
 
       if (!key || !await questionOnScreen()) {
-        error.value = 'The question is not on the terminal\'s screen yet. Give it a moment and answer again.';
-
-        return;
+        throw dialogRefusalError('The question is not on the terminal\'s screen yet. Give it a moment and answer again.');
       }
       await keys(key);
     }
@@ -2806,6 +3138,16 @@ export function useConversation(source: () => ConversationSource) {
    * actually stopped.
    */
   async function stop(): Promise<void> {
+    if (typeof adapterMode !== 'undefined' && adapterMode.value !== 'tmux' && typeof sendAdapterCommand === 'function' && typeof hasOpenSocket === 'function' && hasOpenSocket()) {
+      try {
+        await sendAdapterCommand('interrupt');
+        error.value = '';
+      } catch (e: any) {
+        error.value = e.message || String(e);
+      }
+
+      return;
+    }
     try {
       await keys('Escape');
       await new Promise((resolve) => setTimeout(resolve, 250));
@@ -3163,6 +3505,48 @@ export function useConversation(source: () => ConversationSource) {
   }
 
   async function applyOption(kind: 'model' | 'effort' | 'mode', value: string): Promise<void> {
+    if (typeof adapterMode !== 'undefined' && adapterMode.value !== 'tmux' && typeof sendAdapterCommand === 'function' && typeof hasOpenSocket === 'function' && hasOpenSocket()) {
+      const family = cli.value === 'agy' && kind === 'model' ? agyFamilies.value.find((f) => f.name === value) : null;
+      const resolvedModel = family ? agyModelId(family, state.value.effort || agyPicked.value.effort || '') : value;
+
+      if (kind !== 'mode' && !isSafeOptionValue(resolvedModel)) {
+        error.value = `${ value } is not a value this can send`;
+
+        return;
+      }
+      optionBusy.value = kind;
+      const conversation = paneId.value;
+
+      try {
+        if (kind === 'mode') {
+          await sendAdapterCommand('set_mode', { mode: value });
+          state.value = { ...state.value, mode: value };
+        } else if (kind === 'model') {
+          await sendAdapterCommand('set_model', {
+            model: resolvedModel,
+            ...(state.value.effort ? { effort: state.value.effort } : {}),
+          });
+          state.value = { ...state.value, model: resolvedModel };
+        } else if (kind === 'effort') {
+          await sendAdapterCommand('set_model', {
+            model:  state.value.model || '',
+            effort: value,
+          });
+          state.value = { ...state.value, effort: value };
+        }
+        if (paneId.value === conversation) {
+          error.value = '';
+        }
+      } catch (e: any) {
+        if (paneId.value === conversation) {
+          error.value = e.message || String(e);
+        }
+      } finally {
+        optionBusy.value = '';
+      }
+
+      return;
+    }
     if (cli.value === 'agy') {
       return applyAgyOption(kind, value);
     }
@@ -3706,6 +4090,11 @@ export function useConversation(source: () => ConversationSource) {
    * and every push that opened and dropped, is on the aggregator's road.
    */
   const pushed = ref(false);
+  /** Active transport mode for this conversation: `'tmux'` (default legacy) or a structured adapter (`'acp'` / `'stream-json'`). */
+  const adapterMode = ref<'tmux' | 'acp' | 'stream-json'>('tmux');
+  let adapterSnapshot: any = null;
+  let pendingHandoff: '' | 'acp' | 'stream-json' = '';
+  const adapterAcks = new Map<string, { resolve: (frame: any) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   let socket: WebSocket | null = null;
   /** The last ask sent over the push, and what waits on each one's answer. */
   let asked = 0;
@@ -3755,9 +4144,17 @@ export function useConversation(source: () => ConversationSource) {
     road = 'ui-aggregator-api';
     roadWhy = '';
     try {
-      url = conversationChatUrl(forPane, chatSocketQuery({
+      const preferredAdapter = (typeof from !== 'undefined' && from.value?.adapter)
+        || (typeof heardList !== 'undefined' && (heardList.value?.conversations || []).find((c: any) => c?.id === forPane)?.adapter)
+        || (adapterMode.value !== 'tmux' ? adapterMode.value : '');
+      const queryArgs: Record<string, any> = {
         off: offset.value, soff: sub.value.offset, sub: view.value === 'main' ? '' : view.value, proj: projectKey(workdir.value), home: paneHome.value, cli: cli.value,
-      }), on);
+      };
+
+      if (preferredAdapter && preferredAdapter !== 'tmux') {
+        queryArgs.adapter = preferredAdapter;
+      }
+      url = conversationChatUrl(forPane, chatSocketQuery(queryArgs as any), on);
     } catch {
       // Not a conversation's id, so not a route of dev-api's: there is no push for it to have.
       refusedFor = forPane;
@@ -3779,6 +4176,16 @@ export function useConversation(source: () => ConversationSource) {
         notePageStream({
           stream: 'chat', path: on, status: 101, why: because, at: new Date().toISOString(),
         });
+        if (pendingHandoff) {
+          const target = pendingHandoff;
+
+          pendingHandoff = '';
+          sendAdapterCommand('handoff_to_adapter', { adapter: target }).then((ack: any) => {
+            if (ack?.ok !== false) {
+              adapterMode.value = (ack?.adapter || target) as 'tmux' | 'acp' | 'stream-json';
+            }
+          }).catch(() => {});
+        }
       }
     };
     ws.onmessage = (event: MessageEvent) => {
@@ -3804,6 +4211,7 @@ export function useConversation(source: () => ConversationSource) {
     pushed.value = false;
     resyncing = 0;
     settle(Infinity);
+    settleAdapterAcks('Chat connection closed');
     try {
       ws?.close(1000, 'done');
     } catch { /* already closed */ }
@@ -3820,6 +4228,7 @@ export function useConversation(source: () => ConversationSource) {
     pushed.value = false;
     resyncing = 0;
     settle(Infinity);
+    settleAdapterAcks('Chat connection lost');
     if (forPane !== paneId.value || !pushable()) {
       return;
     }
@@ -3886,6 +4295,12 @@ export function useConversation(source: () => ConversationSource) {
     }
     if (frame?.kind === 'read') {
       takePushed(frame);
+    } else if (frame?.kind === 'adapter_state') {
+      applyAdapterState(frame);
+    } else if (frame?.kind === 'adapter_event') {
+      applyAdapterEvent(frame);
+    } else if (frame?.kind === 'adapter_ack') {
+      applyAdapterAck(frame);
     } else if (frame?.kind === 'error') {
       // agents-api's read failed: the same rule as one by asking, said only if it goes on (chat-quiet.mjs).
       readFailed(String(frame.error || 'agents-api could not read it'));
@@ -3911,12 +4326,412 @@ export function useConversation(source: () => ConversationSource) {
 
     prunePending();
     clearManager(messages.value.length > before);
-    error.value = '';
+    if (typeof canForceSend === 'undefined' || (!canForceSend.value && !forcing.value)) {
+      error.value = '';
+    }
     readOk();
     polledAt.value = new Date().toISOString();
     if (!joins) {
       resync();
     }
+  }
+
+  /** Whether the chat WebSocket is currently open and ready to send frames. */
+  function hasOpenSocket(): boolean {
+    return !!socket && socket.readyState === 1;
+  }
+
+  /** Reject any in-flight adapter command acks when the socket closes or resets. */
+  function settleAdapterAcks(reason: string): void {
+    for (const [id, entry] of [...adapterAcks]) {
+      adapterAcks.delete(id);
+      clearTimeout(entry.timer);
+      entry.reject(new Error(reason));
+    }
+  }
+
+  /** Send a structured adapter command over the chat WebSocket and await its `adapter_ack`. */
+  function sendAdapterCommand(command: string, payload: Record<string, unknown> = {}): Promise<any> {
+    if (!hasOpenSocket()) {
+      return Promise.reject(new Error('Chat socket is not connected'));
+    }
+    const cmdId = `cmd-${ ++asked }`;
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        adapterAcks.delete(cmdId);
+        reject(new Error(`Adapter command "${ command }" timed out`));
+      }, PUSH_ASK_MS);
+
+      adapterAcks.set(cmdId, { resolve, reject, timer });
+      if (!tell({ cmd: command, cmdId, ...payload })) {
+        adapterAcks.delete(cmdId);
+        clearTimeout(timer);
+        reject(new Error('Failed to send adapter command'));
+      }
+    });
+  }
+
+  /** Route a user turn through the structured adapter WebSocket; returns false to fall back to tmux `say()`. */
+  async function sendAdapterTurn(text: string, opts: { isCommand?: boolean } = {}): Promise<boolean> {
+    if (adapterMode.value === 'tmux' || !hasOpenSocket()) {
+      return false;
+    }
+    const dialog = pane.value?.dialog;
+
+    if (!opts.isCommand && dialog?.press === 'adapter' && dialog.reply === 'other') {
+      const requestId = dialog.requestId || dialog.id || '';
+      const ack = await sendAdapterCommand('respond_input', {
+        requestId,
+        answer:  text,
+        answers: { [requestId || 'answer']: text },
+      });
+
+      if (ack?.ok === false) {
+        throw new Error(ack.error || 'Failed to answer question');
+      }
+
+      return true;
+    }
+    const ack = await sendAdapterCommand('send_turn', { text, attachments: [] });
+
+    if (ack?.ok === false) {
+      throw new Error(ack.error || 'Failed to send message');
+    }
+    if (ack?.queued && Array.isArray(state.value?.queue) && !state.value.queue.includes(text)) {
+      state.value = { ...state.value, queue: [...state.value.queue, text] };
+    }
+
+    return true;
+  }
+
+  /** Apply a canonical `adapter_state` frame directly into `state`, `pane`, and `messages` without screen scraping. */
+  function applyAdapterState(frame: any): void {
+    const snap = frame?.state && typeof frame.state === 'object' ? frame.state : frame;
+    const mode = snap?.adapter || frame?.adapter;
+
+    if (mode === 'acp' || mode === 'stream-json' || mode === 'tmux') {
+      adapterMode.value = mode;
+    } else if (adapterMode.value === 'tmux') {
+      adapterMode.value = cli.value === 'agy' ? 'acp' : 'stream-json';
+    }
+    adapterSnapshot = {
+      ...(adapterSnapshot || {}),
+      ...snap,
+      activeRequests: snap?.activeRequests !== undefined ? snap.activeRequests : (adapterSnapshot?.activeRequests || []),
+    };
+    if (typeof projectAdapterState === 'function') {
+      const projected = projectAdapterState(adapterSnapshot, cli.value);
+      const prevLen = messages.value.length;
+
+      state.value = projected.state;
+      pane.value = projected.pane;
+      attached.value = !projected.pane.gone;
+      alive.value = !projected.pane.gone;
+      if (projected.turns !== null) {
+        const first = !prevLen && projected.turns.length > 0;
+
+        messages.value = projected.turns;
+        if (pending.value.length) {
+          const seenUserTexts = new Set(projected.turns.filter((t: any) => t?.role === 'user').map((t: any) => promptKey(String(t?.text || ''))));
+          const nextPending = pending.value.filter((p: any) => !seenUserTexts.has(promptKey(String(p?.text || ''))));
+
+          if (nextPending.length !== pending.value.length) {
+            pending.value = nextPending;
+          }
+        }
+        if (first) {
+          restarted.value++;
+        }
+        grew.value++;
+      }
+    }
+    if (snap?.error) {
+      error.value = String(snap.error);
+    } else if (typeof canForceSend === 'undefined' || (!canForceSend.value && !forcing.value)) {
+      error.value = '';
+    }
+    readOk();
+    clock.value = Date.now();
+    polledAt.value = new Date().toISOString();
+  }
+
+  /** Apply an incremental canonical `adapter_event` frame onto the projected state without screen scraping. */
+  function applyAdapterEvent(frame: any): void {
+    if (frame?.state && typeof frame.state === 'object') {
+      applyAdapterState(frame);
+
+      return;
+    }
+    const mode = frame?.adapter;
+
+    if (mode === 'acp' || mode === 'stream-json') {
+      adapterMode.value = mode;
+    } else if (adapterMode.value === 'tmux') {
+      adapterMode.value = cli.value === 'agy' ? 'acp' : 'stream-json';
+    }
+    const ev = frame?.event && typeof frame.event === 'object' ? frame.event : frame;
+    const type = String(ev?.type || frame?.type || '');
+    const snap: any = {
+      ...(adapterSnapshot || {
+        phase: state.value?.phase || 'idle',
+        status: state.value?.status || '',
+        activeRequests: [],
+        queuedFollowUps: state.value?.queue || [],
+        model: state.value?.model || '',
+        effort: state.value?.effort || '',
+        mode: state.value?.mode || '',
+        usage: state.value?.cost || null,
+        error: '',
+      }),
+    };
+    const requests: any[] = Array.isArray(snap.activeRequests)
+      ? [...snap.activeRequests]
+      : (snap.activeRequests && typeof snap.activeRequests === 'object' ? Object.values(snap.activeRequests) : []);
+
+    if (type === 'phase' || type === 'phase_changed' || type === 'status' || type === 'session_state') {
+      if (ev.phase !== undefined) {
+        snap.phase = ev.phase;
+      }
+      if (ev.status !== undefined) {
+        snap.status = ev.status;
+      }
+      if (ev.error !== undefined) {
+        snap.error = ev.error;
+      }
+    } else if (type === 'request_open' || type === 'request_opened' || type === 'request' || type === 'permission_request' || type === 'user_input_request' || type === 'question') {
+      const req = ev.request && typeof ev.request === 'object' ? ev.request : ev;
+      const reqId = String(req.requestId || req.id || '');
+      const idx = reqId ? requests.findIndex((r: any) => String(r?.requestId || r?.id || '') === reqId) : -1;
+
+      if (idx >= 0) {
+        requests[idx] = req;
+      } else {
+        requests.push(req);
+      }
+      snap.activeRequests = requests;
+      if (!ev.phase) {
+        snap.phase = req.kind === 'permission' || req.type === 'permission' ? 'permission' : 'question';
+      }
+    } else if (type === 'request_resolved' || type === 'request_closed' || type === 'request_answered') {
+      const reqId = String(ev.requestId || ev.id || '');
+
+      snap.activeRequests = reqId ? requests.filter((r: any) => String(r?.requestId || r?.id || '') !== reqId) : [];
+      if (ev.phase !== undefined) {
+        snap.phase = ev.phase;
+      } else if (!snap.activeRequests.length && (snap.phase === 'question' || snap.phase === 'permission')) {
+        snap.phase = 'working';
+      }
+    } else if (type === 'queue_updated' || type === 'queued' || type === 'follow_up_queued') {
+      if (Array.isArray(ev.queuedFollowUps)) {
+        snap.queuedFollowUps = ev.queuedFollowUps;
+      } else if (Array.isArray(ev.queue)) {
+        snap.queuedFollowUps = ev.queue;
+      } else if (typeof ev.text === 'string' && ev.text) {
+        snap.queuedFollowUps = [...(Array.isArray(snap.queuedFollowUps) ? snap.queuedFollowUps : []), ev.text];
+      }
+    } else if (type === 'model_changed' || type === 'mode_changed' || type === 'config_changed') {
+      if (ev.model !== undefined) {
+        snap.model = ev.model;
+      }
+      if (ev.effort !== undefined) {
+        snap.effort = ev.effort;
+      }
+      if (ev.mode !== undefined) {
+        snap.mode = ev.mode;
+      }
+    } else if (type === 'turn_start' || type === 'turn_started' || type === 'user_message' || type === 'message') {
+      const rawTurn = ev.turn && typeof ev.turn === 'object' ? ev.turn : (ev.message && typeof ev.message === 'object' ? ev.message : ev);
+
+      if (typeof normalizeAdapterTurn === 'function') {
+        const turnInput = !rawTurn?.role && (type === 'turn_start' || type === 'turn_started' || type === 'user_message')
+          ? { ...rawTurn, role: 'user', id: rawTurn?.id || (rawTurn?.turnId ? `user-${ rawTurn.turnId }` : undefined) }
+          : rawTurn;
+        const turn = normalizeAdapterTurn(turnInput, messages.value.length);
+        const existingIdx = messages.value.findIndex((m) => m.key === turn.key);
+
+        if (existingIdx >= 0) {
+          messages.value = messages.value.map((m, i) => (i === existingIdx ? turn : m));
+        } else {
+          messages.value = [...messages.value, turn];
+        }
+        if (turn.role === 'user' && pending.value.length) {
+          const turnKey = promptKey(String(turn.text || ''));
+          const nextPending = pending.value.filter((p: any) => promptKey(String(p?.text || '')) !== turnKey);
+
+          if (nextPending.length !== pending.value.length) {
+            pending.value = nextPending;
+          }
+        }
+        grew.value++;
+      }
+      if (ev.phase !== undefined) {
+        snap.phase = ev.phase;
+      } else if (rawTurn?.role === 'user' || type === 'turn_start' || type === 'turn_started') {
+        snap.phase = 'working';
+      }
+    } else if (type === 'turn_delta' || type === 'text_delta' || type === 'content_delta' || type === 'assistant_delta' || type === 'message_delta' || type === 'assistant_partial' || type === 'partial' || type === 'thinking_delta') {
+      const delta = String(ev.delta ?? ev.text ?? '');
+      const isThought = type === 'thinking_delta' || ev.channel === 'thought' || ev.kind === 'thought';
+      const turnKey = String(ev.turnId || ev.key || '');
+      const list = messages.value.slice();
+      let idx = turnKey ? list.findIndex((m) => m.key === turnKey) : -1;
+
+      if (idx < 0 && list.length && list[list.length - 1].role === 'assistant') {
+        idx = list.length - 1;
+      }
+      if (idx >= 0) {
+        const cur = list[idx];
+
+        list[idx] = isThought
+          ? { ...cur, thinking: `${ cur.thinking || '' }${ delta }` }
+          : { ...cur, text: `${ cur.text || '' }${ delta }` };
+      } else if (typeof normalizeAdapterTurn === 'function') {
+        list.push(normalizeAdapterTurn({
+          key:      turnKey || `adapter-turn-${ list.length }`,
+          role:     'assistant',
+          text:     isThought ? '' : delta,
+          thinking: isThought ? delta : '',
+          at:       new Date().toISOString(),
+        }, list.length));
+      }
+      messages.value = list;
+      grew.value++;
+      snap.phase = ev.phase || 'working';
+    } else if (type === 'tool_call' || type === 'tool_use' || type === 'tool_start' || type === 'tool_update' || type === 'tool_result') {
+      const tool = ev.toolCall && typeof ev.toolCall === 'object' ? ev.toolCall : (ev.tool && typeof ev.tool === 'object' ? ev.tool : ev);
+      const list = messages.value.slice();
+      const turnKey = String(ev.turnId || '');
+      let idx = turnKey ? list.findIndex((m) => m.key === turnKey) : list.length - 1;
+
+      if (idx < 0 && list.length && list[list.length - 1].role === 'assistant') {
+        idx = list.length - 1;
+      }
+      if (idx < 0 || list[idx].role !== 'assistant') {
+        if (typeof normalizeAdapterTurn === 'function') {
+          list.push(normalizeAdapterTurn({ key: turnKey || `adapter-turn-${ list.length }`, role: 'assistant', text: '', tools: [], at: new Date().toISOString() }, list.length));
+          idx = list.length - 1;
+        }
+      }
+      if (idx >= 0) {
+        const cur = list[idx];
+        const tools = Array.isArray(cur.tools) ? cur.tools.slice() : [];
+        const callId = String(tool.id || tool.toolCallId || tool.callId || `tool-${ tools.length }`);
+        const tIdx = tools.findIndex((t: any) => t.id === callId);
+        const rawOut = tool.result !== undefined ? tool.result : (tool.rawOutput !== undefined && tool.rawOutput !== null ? tool.rawOutput : undefined);
+        const rawIn = tool.input && typeof tool.input === 'object' ? tool.input : (tool.rawInput && typeof tool.rawInput === 'object' ? tool.rawInput : null);
+        const nextTool = {
+          id:      callId,
+          name:    String(tool.name || tool.title || tools[tIdx]?.name || 'tool'),
+          input:   rawIn || tools[tIdx]?.input || {},
+          result:  rawOut !== undefined ? (typeof rawOut === 'string' ? rawOut : JSON.stringify(rawOut)) : tools[tIdx]?.result,
+          isError: Boolean(tool.isError || tool.error || tool.status === 'failed' || tools[tIdx]?.isError),
+        };
+
+        if (tIdx >= 0) {
+          tools[tIdx] = nextTool;
+        } else {
+          tools.push(nextTool);
+        }
+        list[idx] = { ...cur, tools };
+        messages.value = list;
+        grew.value++;
+      }
+    } else if (type === 'turn_complete' || type === 'turn_done' || type === 'turn_end') {
+      snap.phase = ev.phase || (requests.length ? 'question' : 'idle');
+      if (ev.usage !== undefined) {
+        snap.usage = ev.usage;
+      }
+    } else if (type === 'error' || type === 'turn_error') {
+      snap.error = String(ev.error || ev.message || 'Adapter error');
+      if (ev.phase !== undefined) {
+        snap.phase = ev.phase;
+      }
+    } else if (type === 'handoff' || type === 'handoff_complete' || type === 'adapter_changed') {
+      const next = ev.adapter || ev.to;
+
+      if (next === 'tmux' || next === 'acp' || next === 'stream-json') {
+        adapterMode.value = next;
+      }
+    }
+    delete snap.turns;
+    adapterSnapshot = snap;
+    if (typeof projectAdapterState === 'function') {
+      const projected = projectAdapterState(adapterSnapshot, cli.value);
+
+      state.value = projected.state;
+      pane.value = projected.pane;
+      attached.value = !projected.pane.gone;
+      alive.value = !projected.pane.gone;
+    }
+    if (snap.error) {
+      error.value = String(snap.error);
+    }
+    readOk();
+    clock.value = Date.now();
+    polledAt.value = new Date().toISOString();
+  }
+
+  /** Resolve a pending command promise when `adapter_ack` arrives over the WebSocket. */
+  function applyAdapterAck(frame: any): void {
+    const rawId = frame?.cmdId ?? frame?.id ?? frame?.ask;
+    const id = rawId !== undefined && rawId !== null ? String(rawId) : '';
+    const pendingAck = id ? adapterAcks.get(id) : null;
+
+    if (pendingAck) {
+      adapterAcks.delete(id);
+      clearTimeout(pendingAck.timer);
+      if (frame?.ok === false) {
+        pendingAck.reject(new Error(String(frame?.error || 'Adapter command failed')));
+      } else {
+        pendingAck.resolve(frame);
+      }
+    }
+    if (frame?.adapter === 'tmux' || frame?.adapter === 'acp' || frame?.adapter === 'stream-json') {
+      adapterMode.value = frame.adapter;
+    }
+  }
+
+  /** Hand a conversation back from tmux to its structured adapter (e.g. when returning from Terminal to Chat). */
+  async function handoffToAdapter(target?: 'acp' | 'stream-json'): Promise<boolean> {
+    const next: 'acp' | 'stream-json' = target
+      || (adapterMode.value !== 'tmux' ? adapterMode.value : (cli.value === 'agy' ? 'acp' : 'stream-json'));
+
+    if (!hasOpenSocket()) {
+      pendingHandoff = next;
+      adapterMode.value = next;
+      follow();
+
+      return true;
+    }
+    pendingHandoff = '';
+    const ack = await sendAdapterCommand('handoff_to_adapter', { adapter: next });
+
+    if (ack?.ok === false) {
+      throw new Error(String(ack.error || 'Could not resume structured adapter'));
+    }
+    adapterMode.value = (ack?.adapter || next) as 'tmux' | 'acp' | 'stream-json';
+
+    return true;
+  }
+
+  /** Cleanly hand a structured adapter conversation back to tmux before interactive terminal takeover. */
+  async function handoffToTmux(): Promise<boolean> {
+    pendingHandoff = '';
+    if (adapterMode.value === 'tmux') {
+      return true;
+    }
+    if (hasOpenSocket()) {
+      const ack = await sendAdapterCommand('handoff_to_tmux');
+
+      if (ack?.ok === false) {
+        throw new Error(String(ack.error || 'Could not hand off to terminal'));
+      }
+    }
+    adapterMode.value = 'tmux';
+    adapterSnapshot = null;
+
+    return true;
   }
 
   /** One message to agents-api over the push; false when there is no socket to say it on. */
@@ -3979,8 +4794,10 @@ export function useConversation(source: () => ConversationSource) {
    */
   function retime(): void {
     clock.value = Date.now();
-    derive();
-    prunePending();
+    if (adapterMode.value === 'tmux') {
+      derive();
+      prunePending();
+    }
     polledAt.value = new Date().toISOString();
   }
 
@@ -4259,7 +5076,12 @@ export function useConversation(source: () => ConversationSource) {
     agyRead.value = null;
     agyPicked.value = {};
     media.value = null;
+    canForceSend.value = false;
+    forcing.value = false;
     error.value = '';
+    adapterMode.value = 'tmux';
+    adapterSnapshot = null;
+    pendingHandoff = '';
     restarted.value++;
     // The push was this conversation's: closed, and the next one opened from nothing.
     unfollow();
@@ -4362,6 +5184,7 @@ export function useConversation(source: () => ConversationSource) {
     alive,
     polledAt,
     pushed,
+    adapterMode,
     clock,
     error,
     stale,
@@ -4386,6 +5209,8 @@ export function useConversation(source: () => ConversationSource) {
     caret,
     sending,
     canSend,
+    canForceSend,
+    forcing,
     working,
     pasting,
     pending,
@@ -4417,6 +5242,7 @@ export function useConversation(source: () => ConversationSource) {
     start,
     show,
     send,
+    forceSend,
     sendAnyway,
     clearSecretDraft,
     secretWarning,
@@ -4431,6 +5257,8 @@ export function useConversation(source: () => ConversationSource) {
     typeText,
     submitCode,
     stop,
+    handoffToAdapter,
+    handoffToTmux,
     login,
     escapePane,
     cancelResume,

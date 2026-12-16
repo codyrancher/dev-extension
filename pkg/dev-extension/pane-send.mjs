@@ -30,16 +30,17 @@
  * and never past a dialog's highlighted row: a box above one of those is an echo, not a composer.
  * A numbered row under a rule is a dialog's ("❯ 4. Chat about this"), not a composer either.
  */
-const COMPOSER_FN = 'composer() { printf \'%s\\n\' "$1" | awk \'{ a[NR] = $0 } END { L = NR; while (L > 0 && a[L] ~ /^[ \\t]*$/) L--; for (c = L; c >= 1; c--) { if (a[c] ~ /^ *(❯|›|>) *[0-9]+\\. /) exit; if (a[c] !~ /^ *───/) continue; for (o = c - 1; o >= 1 && a[o] !~ /^ *───/; o--) ; if (o >= 1 && a[o + 1] ~ /^ *(>|❯)/ && a[o + 1] !~ /^ *(>|❯) *[0-9]+\\. /) { for (i = o + 1; i < c; i++) printf "%s\\n", a[i]; exit } } }\'; }';
+const COMPOSER_FN = 'composer() { printf \'%s\\n\' "$1" | awk \'{ s = $0; gsub(/│|┃|▎|╭|╮|╰|╯/, " ", s); sub(/[ \\t]+$/, "", s); a[NR] = s } END { L = NR; while (L > 0 && a[L] ~ /^[ \\t]*$/) L--; for (c = L; c >= 1; c--) { if (a[c] ~ /^ *(❯|›|>) *[0-9]+\\. /) exit; if (a[c] !~ /^ *(───|━━━|═══)/) continue; for (o = c - 1; o >= 1 && a[o] !~ /^ *(───|━━━|═══)/; o--) ; if (o >= 1 && a[o + 1] ~ /^ *(>|❯)/ && a[o + 1] !~ /^ *(>|❯) *[0-9]+\\. /) { for (i = o + 1; i < c; i++) printf "%s\\n", a[i]; exit } } }\'; }';
 
 /**
- * Whether the screen shows a dialog: no composer, and a highlighted option row near the bottom -
- * a numbered one (`❯ 1. Yes`, agy's `> 1. …`) or claude's unnumbered cursor row, indented
- * (`  ❯ No, exit`; the composer's own `❯` is in the first column). Both CLIs take the composer away
- * while a dialog is up, which is what makes this safe to ask of a screen in the middle of a turn.
+ * Whether the screen shows a dialog: no composer, no idle/busy composer footer, and a highlighted
+ * option row near the bottom - a numbered one (`❯ 1. Yes`, agy's `> 1. …`) or claude's unnumbered
+ * cursor row, indented (`  ❯ No, exit`; the composer's own `❯` is in the first column). Both CLIs
+ * take the composer away while a dialog is up, which is what makes this safe to ask of a screen in
+ * the middle of a turn.
  */
 const DIALOG_CHECK = [
-  'dialog() { [ -z "$(composer "$1")" ] && printf \'%s\\n\' "$1" | tail -n 30 | grep -qE \'^ *(❯|›|>) *[0-9]{1,2}\\. +[^ ]|^ +(❯|›) +[^ ]\'; }',
+  'dialog() { [ -n "$(composer "$1")" ] && return 1; _tail=$(printf \'%s\\n\' "$1" | awk \'NF\' | tail -n 4); printf \'%s\\n\' "$_tail" | grep -qE \'\\? for shortcuts|shift\\+tab to cycle|esc to interrupt\' && return 1; if printf \'%s\\n\' "$_tail" | grep -qE \'^ *esc to cancel\'; then printf \'%s\\n\' "$1" | tail -n 30 | grep -qE \'Navigate|enter Select|esc Skip|space Toggle|Question [0-9]+/[0-9]+:|(Run this command|Allow access to this URL|Allow calling this tool)\\?\' || return 1; fi; printf \'%s\\n\' "$1" | tail -n 30 | grep -qE \'^ *(❯|›|>) *[0-9]{1,2}\\. +[^ ]|^ +(❯|›) +[^ ]\'; }',
 ];
 
 /** Six turns of roughly a second: long enough for a TUI to redraw, short enough for a click. */
@@ -82,10 +83,11 @@ export function probeForSend(text) {
  * @param {string} [o.buffer] The tmux buffer name to paste from.
  * @param {string} [o.as] A prefix that runs tmux as the pane's user ('' when already them).
  * @param {boolean} [o.agent] Refuse a pane the agent is not running in: NOAGENT, nothing pasted.
+ * @param {boolean} [o.force] Bypass the dialog() guard (for explicit "Send anyway" recovery).
  * @returns {string[]}
  */
 export function paneSendScript({
-  pane, file, frag, events, buffer = 'mc-send', as = '', agent = false,
+  pane, file, frag, events, buffer = 'mc-send', as = '', agent = false, force = false,
 }) {
   const tmux = `${ as }tmux`;
   // Without a log to read, the two checks that need it are left out rather than faked: the
@@ -150,7 +152,7 @@ export function paneSendScript({
      * pasted into a screen that shows one, and nothing is entered once one has come up.
      */
     `screen=$(${ tmux } capture-pane -p -t ${ pane } 2>/dev/null) || done_ NOPANE`,
-    'dialog "$screen" && done_ DIALOG',
+    ...(force ? [] : ['dialog "$screen" && done_ DIALOG']),
     `start=$(printf '%s\\n' "$screen" | tail -6)`,
     `start_q=$(printf '%s\\n' "$screen" | grep -c '^ *▸ ' || true)`,
     `${ tmux } load-buffer -b ${ buffer } ${ file } 2>/dev/null || done_ NOBUFFER`,
@@ -164,7 +166,7 @@ export function paneSendScript({
     `  screen=$(${ tmux } capture-pane -p -t ${ pane } 2>/dev/null) || done_ NOPANE`,
     // A dialog that came up after the paste - claude asking for permission at that moment - is not
     // pressed on: what was pasted is in its box or in the dialog, and either is better than an answer.
-    '  dialog "$screen" && done_ DIALOG',
+    ...(force ? [] : ['  dialog "$screen" && done_ DIALOG']),
     `  [ "$(printf '%s\\n' "$screen" | tail -6)" = "$start" ] || moved=yes`,
     '  box=$(composer "$screen"); [ -n "$box" ] || box=$screen',
     '  [ "$(printf \'%s\\n\' "$screen" | grep -c \'^ *▸ \' || true)" -gt "$start_q" ] && [ -z "$(printf \'%s\\n\' "$box" | sed \'s/^ *[>❯] *//\' | tr -d \' \\t\\r\\n\')" ] && seen=yes',

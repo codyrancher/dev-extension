@@ -1076,7 +1076,7 @@ test('dev-api execs none of a conversation\'s lifecycle, and since A5a neither i
     personPodTools:          ['share-tools.sh'],
   });
   assert.match(slice('typeIntoPane'), /await paneWrite\('\/conversations\/type', \{ id, text \}, \{\}, patient\)/);
-  assert.match(slice('wsStartPane'), /await paneWrite\('\/conversations\/start', \{ id, cli \}, \{ timeoutMs: PANE_START_WAIT_MS \}, patient\)/);
+  assert.match(slice('wsStartPane'), /await paneWrite\('\/conversations\/start', \{ id, cli(?:, \.\.\.\(adapter \? \{ adapter \} : \{\}\))? \}, \{ timeoutMs: PANE_START_WAIT_MS \}, patient\)/);
   assert.match(slice('paneWrite'), /const write = \(\) => agentsApiWrite\(route, payload, opts\);/);
   // The setup's typed-in first message comes out of the queue through agents-api too.
   const steps = server.slice(server.indexOf('const WS_STEPS = {'), server.indexOf('\n};\n', server.indexOf('const WS_STEPS = {')));

@@ -282,6 +282,9 @@ function decideAgy(c, now) {
   if (c.status.state !== 'idle') {
     return `Antigravity says it is ${ c.status.state || 'in no state' }`;
   }
+  if (c.status.confirming) {
+    return 'not idle: Antigravity is asking permission';
+  }
   // Read as the chat reads it, from a base of working, so that nothing to go on reads as busy.
   const read = agy.agyState({ phase: 'working', since: '' }, {
     entries: c.steps, hook: c.hook, status: c.status, paneText: c.screen, now,

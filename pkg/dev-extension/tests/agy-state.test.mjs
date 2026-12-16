@@ -241,7 +241,7 @@ test('agy\'s title status, when there is one, says what the footer cannot: a rev
   const plan = {
     step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-11-24T13:00:00Z', tool_calls: [{ name: 'write_file', args: { Path: '/workspace/.home/.gemini/antigravity-cli/brain/c/implementation_plan.md', Content: '# Plan\n1. do it' } }],
   };
-  const review = agyState(base('idle'), { entries: [plan], status, paneText: screen('idle-after-turn.txt'), now: NOW });
+  const review = agyState(base('idle'), { entries: [plan], status, paneText: '', now: NOW });
 
   assert.equal(review.phase, 'question');
   assert.equal(review.question.tool, 'agy_review');
@@ -503,4 +503,111 @@ test('queued messages above the composer rule are still read when a running task
   assert.deepEqual(s.queue, [
     'The video used a fake terminal /workspace/.imag...',
   ]);
+});
+
+/* ── Chat robustness regressions (P1-3, P1-4, P1-5, P1-6) ─────────────────────────────────── */
+
+test('screen.idle recognizes a live composer with unknown model, missing effort, or extra status line, but stays false when working or in a dialog', () => {
+  const rule = '─'.repeat(80);
+  const unknownModel = [rule, '> ', rule, '                                            auto · DeepSeek R2 · medium'].join('\n');
+  const noEffort = [rule, '> draft text', rule, '                                            auto · CustomModel'].join('\n');
+  const extraLine = [rule, '> ', rule, '? for shortcuts                             auto · Gemini 4 Neon · medium', 'Update available: v2.0.0'].join('\n');
+  const boxedIdle = ['╭────────────────────────────────╮', '│ >                              │', '╰────────────────────────────────╯', '                 UnknownModel'].join('\n');
+
+  assert.equal(agyScreen(unknownModel).idle, true, 'unknown model name with composer');
+  assert.equal(agyScreen(noEffort).idle, true, 'missing effort with composer');
+  assert.equal(agyScreen(extraLine).idle, true, 'notification line below footer');
+  assert.equal(agyScreen(boxedIdle).idle, true, 'box-bordered composer');
+
+  // Actively working or showing a dialog must remain idle === false.
+  const workingSpinner = ['Thinking... 5s', rule, '> ', rule, '                                            auto · CustomModel'].join('\n');
+  const workingFooter = [rule, '> ', rule, 'esc to cancel                               auto · CustomModel', 'Update available'].join('\n');
+
+  assert.equal(agyScreen(workingSpinner).idle, false, 'spinner verb above composer is busy');
+  assert.equal(agyScreen(workingFooter).idle, false, 'esc to cancel footer is busy');
+  assert.equal(agyScreen(screen('question-dialog.txt')).idle, false, 'live question dialog is not idle');
+});
+
+test('agyQuestionScreen rejects scrollback Question 1/1 above ? for shortcuts or idle composer without an active hint bar', () => {
+  const rule = '─'.repeat(80);
+  const scrollbackNoHint = [
+    'Question 1/1: Which approach do you prefer?',
+    '> 1. Option A',
+    '  2. Option B',
+    rule,
+    '> ',
+    rule,
+    '? for shortcuts                                    auto · Gemini 4 Neon · medium',
+  ].join('\n');
+  const scrollbackDirectlyAboveShortcuts = [
+    'Question 1/1: Which approach do you prefer?',
+    '> 1. Option A',
+    '  2. Option B',
+    '? for shortcuts                                    auto · Gemini 4 Neon · medium',
+  ].join('\n');
+  const scrollbackWithHintAboveShortcuts = [
+    'Question 1/1: Which approach do you prefer?',
+    '> 1. Option A',
+    '  2. Option B',
+    '  ↑/↓ Navigate · enter Select · esc Skip',
+    '? for shortcuts                                    auto · Gemini 4 Neon · medium',
+  ].join('\n');
+
+  assert.equal(agyQuestionScreen(scrollbackNoHint), null);
+  assert.equal(agyQuestionScreen(scrollbackDirectlyAboveShortcuts), null);
+  assert.equal(agyQuestionScreen(scrollbackWithHintAboveShortcuts), null);
+  // Real live question dialog still parses.
+  assert.equal(agyQuestionScreen(screen('question-dialog.txt'))?.options.length, 5);
+});
+
+test('plan-review detection ignores quoted prose mentioning ctrl+r above an idle composer, while real standalone review bars still trigger', () => {
+  const rule = '─'.repeat(80);
+  const quotedProse = [
+    '● I checked line 517 where it looks for "Press ctrl+r to review pending artifacts" in the bottom 12 lines.',
+    '  > Press ctrl+r to review pending artifacts',
+    rule,
+    '> ',
+    rule,
+    '? for shortcuts                                    auto · Gemini 4 Neon · medium',
+  ].join('\n');
+  const realBar = [
+    '● Plan written to implementation_plan.md.',
+    'Press ctrl+r to review pending artifacts · shift+a to approve all',
+    rule,
+    '> ',
+    rule,
+    '? for shortcuts                                    auto · Gemini 4 Neon · medium',
+  ].join('\n');
+
+  assert.equal(agyScreen(quotedProse).prompt, null, 'quoted prose must not trigger review prompt');
+  assert.equal(agyScreen(realBar).prompt?.kind, 'review', 'real standalone review bar triggers review prompt');
+  assert.equal(agyScreen(realBar).prompt?.approveAll, true);
+});
+
+test('stale .agy.json flags and stale ask_question are suppressed when the live screen is drawn and idle', () => {
+  const idlePane = screen('idle-after-turn.txt');
+  const pendingEntries = steps('02-ask-question-pending.jsonl');
+  const baseStatus = {
+    at: new Date(NOW).toISOString(), conversation: 'c', state: 'idle', confirming: false, queued: 0, tasks: 0, subagents: [],
+  };
+
+  // When screen.drawn && screen.idle with no dialog on screen, stale flags do not block sends.
+  const staleConfirming = agyState(base('idle'), { entries: [], status: { ...baseStatus, state: 'tool_use', confirming: true }, paneText: idlePane, now: NOW });
+  const staleReviewing = agyState(base('idle'), { entries: [], status: { ...baseStatus, state: 'reviewing' }, paneText: idlePane, now: NOW });
+  const staleAuth = agyState(base('idle'), { entries: [], status: { ...baseStatus, state: 'authenticating' }, paneText: idlePane, now: NOW });
+  const staleQuestion = agyState(base('idle'), { entries: pendingEntries, status: { ...baseStatus, state: 'tool_use' }, paneText: idlePane, now: NOW });
+
+  assert.equal(staleConfirming.phase, 'idle');
+  assert.equal(staleConfirming.question, null);
+  assert.equal(staleReviewing.phase, 'idle');
+  assert.equal(staleReviewing.question, null);
+  assert.equal(staleAuth.phase, 'idle');
+  assert.equal(staleAuth.login, null);
+  assert.equal(staleQuestion.phase, 'idle');
+  assert.equal(staleQuestion.question, null);
+
+  // When screen is NOT drawn (empty paneText), fresh status flags still surface their prompts.
+  assert.equal(agyState(base('idle'), { entries: [], status: { ...baseStatus, confirming: true }, paneText: '', now: NOW }).question?.tool, 'agy_permission');
+  assert.equal(agyState(base('idle'), { entries: [], status: { ...baseStatus, state: 'reviewing' }, paneText: '', now: NOW }).question?.tool, 'agy_review');
+  assert.equal(agyState(base('idle'), { entries: [], status: { ...baseStatus, state: 'authenticating' }, paneText: '', now: NOW }).phase, 'login');
 });

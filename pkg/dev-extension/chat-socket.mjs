@@ -32,6 +32,22 @@
 
 /** Which CLI holds the pane, which says where its transcript is: chat-read.mjs. */
 export const CHAT_SOCKET_CLIS = ['claude', 'agy'];
+/** Which transport drives a conversation's chat: legacy tmux scraping or a structured ProviderAdapter. */
+export const CHAT_SOCKET_ADAPTERS = ['tmux', 'acp', 'stream-json'];
+/** Client-to-server commands accepted over `/conversations/{id}/chat` for structured adapters. */
+export const CHAT_SOCKET_COMMANDS = [
+  'send_turn',
+  'interrupt',
+  'respond_request',
+  'respond_input',
+  'set_model',
+  'set_mode',
+  'handoff_to_tmux',
+  'handoff_to_adapter',
+  'set_adapter',
+];
+/** Server-to-client canonical frames emitted by ProviderAdapter-backed conversations. */
+export const CHAT_SOCKET_ADAPTER_FRAMES = ['adapter_state', 'adapter_event', 'adapter_ack'];
 /** The shapes agents-api's `/chat` takes (state-api.mjs, chatArgs), so the two reads refuse alike. */
 const CHAT_SOCKET_SUB = /^[A-Za-z0-9_-]{1,120}$/;
 const CHAT_SOCKET_PROJ = /^[A-Za-z0-9_.-]{1,200}$/;
@@ -63,6 +79,7 @@ export function chatSocketAsk(params) {
   const proj = params.get('proj') || '';
   const home = params.get('home') || '';
   const cli = params.get('cli') || 'claude';
+  const adapter = params.get('adapter') || '';
   const [off, soff] = ['off', 'soff'].map((name) => Number(params.get(name) || 0));
 
   if (sub && !CHAT_SOCKET_SUB.test(sub)) {
@@ -78,25 +95,39 @@ export function chatSocketAsk(params) {
   if (!CHAT_SOCKET_CLIS.includes(cli)) {
     return { bad: 'Bad cli.' };
   }
+  if (adapter && !CHAT_SOCKET_ADAPTERS.includes(adapter)) {
+    return { bad: 'Bad adapter.' };
+  }
   if (![off, soff].every((n) => Number.isSafeInteger(n) && n >= 0)) {
     return { bad: 'Bad off.' };
   }
 
-  return {
-    off, soff, sub, proj, home, cli,
-  };
+  return adapter
+    ? {
+      off, soff, sub, proj, home, cli, adapter,
+    }
+    : {
+      off, soff, sub, proj, home, cli,
+    };
 }
 
 /** The query a checked ask travels as: the page's to dev-api, and dev-api's to agents-api. */
 export function chatSocketQuery(ask) {
-  return new URLSearchParams({
+  const q = {
     off: String(ask.off), soff: String(ask.soff), sub: ask.sub, proj: ask.proj, home: ask.home, cli: ask.cli,
-  }).toString();
+  };
+
+  if (ask.adapter) {
+    q.adapter = ask.adapter;
+  }
+
+  return new URLSearchParams(q).toString();
 }
 
 /**
- * One of the page's messages, checked: `{ ask, sub }` with `sub` null when it named none, or `{ ask,
- * resync }`; null for anything else, which agents-api ignores.
+ * One of the page's messages, checked: `{ ask, sub }` with `sub` null when it named none, `{ ask,
+ * resync }`, or a structured adapter command `{ cmd, ... }`; null for anything else, which
+ * agents-api ignores.
  *
  * @param {string} text
  */
@@ -106,6 +137,80 @@ export function chatSocketMessage(text) {
   try {
     said = JSON.parse(text);
   } catch {
+    return null;
+  }
+  if (!said || typeof said !== 'object') {
+    return null;
+  }
+  if (typeof said.cmd === 'string') {
+    const cmd = said.cmd;
+
+    if (!CHAT_SOCKET_COMMANDS.includes(cmd)) {
+      return null;
+    }
+    const rawId = said.cmdId !== undefined ? said.cmdId : said.id;
+    const cmdId = typeof rawId === 'string' && rawId.length <= 120 ? rawId : '';
+    const base = cmdId ? { cmd, cmdId } : { cmd };
+
+    if (cmd === 'send_turn') {
+      if (typeof said.text !== 'string' || !said.text.trim()) {
+        return null;
+      }
+      if (said.attachments !== undefined && !Array.isArray(said.attachments)) {
+        return null;
+      }
+
+      return { ...base, text: said.text, attachments: said.attachments || [] };
+    }
+    if (cmd === 'interrupt' || cmd === 'handoff_to_tmux') {
+      return base;
+    }
+    if (cmd === 'respond_request') {
+      if (typeof said.requestId !== 'string' || !said.requestId || said.requestId.length > 200 || said.decision === undefined) {
+        return null;
+      }
+
+      return { ...base, requestId: said.requestId, decision: said.decision };
+    }
+    if (cmd === 'respond_input') {
+      if (typeof said.requestId !== 'string' || !said.requestId || said.requestId.length > 200 || said.answers === undefined) {
+        return null;
+      }
+
+      return { ...base, requestId: said.requestId, answers: said.answers };
+    }
+    if (cmd === 'set_model') {
+      if (typeof said.model !== 'string' || said.model.length > 120) {
+        return null;
+      }
+      if (said.effort !== undefined && (typeof said.effort !== 'string' || said.effort.length > 32)) {
+        return null;
+      }
+
+      return said.effort !== undefined ? { ...base, model: said.model, effort: said.effort } : { ...base, model: said.model };
+    }
+    if (cmd === 'set_mode') {
+      if (typeof said.mode !== 'string' || said.mode.length > 64) {
+        return null;
+      }
+
+      return { ...base, mode: said.mode };
+    }
+    if (cmd === 'handoff_to_adapter') {
+      if (said.adapter !== undefined && (!CHAT_SOCKET_ADAPTERS.includes(said.adapter) || said.adapter === 'tmux')) {
+        return null;
+      }
+
+      return said.adapter ? { ...base, adapter: said.adapter } : base;
+    }
+    if (cmd === 'set_adapter') {
+      if (!CHAT_SOCKET_ADAPTERS.includes(said.adapter)) {
+        return null;
+      }
+
+      return { ...base, adapter: said.adapter };
+    }
+
     return null;
   }
   const ask = Number(said?.ask);
@@ -125,6 +230,28 @@ export function chatSocketMessage(text) {
   }
 
   return { ask, sub: said.sub === undefined ? null : said.sub };
+}
+
+/** Build a canonical `adapter_state` server-to-client frame. */
+export function chatSocketAdapterState(id, state) {
+  return { kind: 'adapter_state', id, state };
+}
+
+/** Build a canonical `adapter_event` server-to-client frame. */
+export function chatSocketAdapterEvent(id, event) {
+  return { kind: 'adapter_event', id, event };
+}
+
+/** Build a canonical `adapter_ack` server-to-client frame. */
+export function chatSocketAdapterAck(cmd, ok, extra = {}) {
+  return {
+    kind: 'adapter_ack', cmd, ok: Boolean(ok), ...extra,
+  };
+}
+
+/** True when a decoded server frame belongs to the canonical ProviderAdapter stream. */
+export function chatSocketIsAdapterFrame(frame) {
+  return Boolean(frame && CHAT_SOCKET_ADAPTER_FRAMES.includes(frame.kind));
 }
 
 /** A close frame's reason is at most 123 bytes of UTF-8; a longer one is cut at a character. */

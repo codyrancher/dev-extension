@@ -13,8 +13,10 @@
 //   aws, base URL, header, API key          Claude Platform on AWS
 //   stop, why                               an AWS conversation that cannot have its connection now
 //
-// The key is read from the Secret by kubectl as this pod (KUBECONFIG naming nothing, as
-// claude-credentials.mjs does), and leaves only on stdout, which the caller reads through a pipe: never
+// The key is read from the Secret by kubectl as this pod (KUBECONFIG=/seed/pod-kubeconfig where the seed has it, as
+// claude-credentials.mjs does: since multi-user phase 3 a pane has no apiserver address to fall back on, and kubectl
+// with no config then asked localhost:8080, so every new conversation stopped at "how new conversations connect could
+// not be read"; 2026-12-16), and leaves only on stdout, which the caller reads through a pipe: never
 // an argument, a file or a log line. Nothing here writes settings.json, which every conversation shares.
 // The regexes and the URL are dev-settings.mjs's and claude-connection.mjs's, which /seed does not hold;
 // tests/claude-session-connection.test.mjs holds them equal.
@@ -30,6 +32,8 @@ const CPE_WORKSPACE = /^wrkspc_[A-Za-z0-9]{6,64}$/;
 const CPE_REGION = /^[a-z]{2}(-[a-z]+)+-\d{1,2}$/;
 const CPE_KEY = /^\S{20,512}$/;
 const CPE_WHERE = 'Settings → Agent CLI';
+// claude-credentials.mjs's POD_KUBECONFIG: the pod's own ServiceAccount by name.
+const CPE_POD_KUBECONFIG = '/seed/pod-kubeconfig';
 // agent-signin.mjs's SIGNIN_TITLE: the conversation the page signs the Claude login in with. It is the login's whatever
 // the cluster's choice, since a claude started on AWS would never say it is signed out and the sign-in could not start.
 const CPE_SIGNIN_TITLE = 'Claude Code sign-in';
@@ -43,7 +47,7 @@ function cpeKubectl(args) {
     return execFileSync('kubectl', args, {
       encoding: 'utf8',
       stdio:    ['ignore', 'pipe', 'pipe'],
-      env:      { ...process.env, KUBECONFIG: '/dev/null' },
+      env:      { ...process.env, KUBECONFIG: fs.existsSync(CPE_POD_KUBECONFIG) ? CPE_POD_KUBECONFIG : '/dev/null' },
       timeout:  20_000,
     }).trim();
   } catch (e) {
