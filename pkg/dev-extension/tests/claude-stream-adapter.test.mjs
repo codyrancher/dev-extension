@@ -1,0 +1,483 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+
+import {
+  ClaudeStreamAdapter,
+  buildClaudeContentBlocks,
+} from '../seed/agent/claude-stream-adapter.mjs';
+import { ADAPTER_EVENT_TYPES } from '../seed/agent/provider-adapter.mjs';
+
+/**
+ * In-memory mock `claude --print --input-format stream-json --output-format stream-json` process.
+ */
+function createMockClaudeProcess(handlers = {}) {
+  const proc = new EventEmitter();
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+
+  proc.stdin = stdin;
+  proc.stdout = stdout;
+  proc.stderr = stderr;
+  proc.pid = 51515;
+
+  const received = [];
+  const signals = [];
+  let spawnedWith = null;
+  let buf = '';
+  let exited = false;
+  let stdinEnded = false;
+
+  const send = (obj) => {
+    if (!stdout.destroyed) {
+      stdout.write(`${ JSON.stringify(obj) }\n`);
+    }
+  };
+
+  const exit = (code = 0, signal = null) => {
+    if (exited) {
+      return;
+    }
+    exited = true;
+    stdout.end();
+    stderr.end();
+    proc.emit('exit', code, signal);
+    proc.emit('close', code, signal);
+  };
+
+  proc.kill = (sig = 'SIGTERM') => {
+    signals.push(sig);
+    if (handlers.onKill) {
+      handlers.onKill(sig, { exit, send });
+    } else if (sig !== 'SIGINT') {
+      exit(0, sig);
+    }
+  };
+
+  stdin.on('data', (chunk) => {
+    buf += chunk.toString('utf8');
+    let idx = buf.indexOf('\n');
+
+    while (idx !== -1) {
+      const line = buf.slice(0, idx).trim();
+
+      buf = buf.slice(idx + 1);
+      if (line) {
+        const msg = JSON.parse(line);
+
+        received.push(msg);
+        if (handlers.onMessage) {
+          handlers.onMessage(msg, { send, exit, proc });
+        }
+      }
+      idx = buf.indexOf('\n');
+    }
+  });
+
+  stdin.on('end', () => {
+    stdinEnded = true;
+    if (handlers.onStdinEnd) {
+      handlers.onStdinEnd({ exit, send });
+    } else if (!handlers.ignoreStdinEnd) {
+      setTimeout(() => exit(0, null), 10);
+    }
+  });
+
+  const spawn = (bin, args, opts) => {
+    spawnedWith = { bin, args, opts };
+
+    return proc;
+  };
+
+  return {
+    proc,
+    received,
+    signals,
+    getSpawned: () => spawnedWith,
+    wasStdinEnded: () => stdinEnded,
+    send,
+    exit,
+    spawn,
+  };
+}
+
+test('buildClaudeContentBlocks builds text, base64 image, and resource blocks', () => {
+  const blocks = buildClaudeContentBlocks('Check this diff', [
+    { data: 'iVBORw0KGgo=', mimeType: 'image/png' },
+    { type: 'resource', text: 'extra context' },
+  ]);
+
+  assert.equal(blocks.length, 3);
+  assert.deepEqual(blocks[0], { type: 'text', text: 'Check this diff' });
+  assert.deepEqual(blocks[1], {
+    type:   'image',
+    source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' },
+  });
+  assert.deepEqual(blocks[2], { type: 'text', text: 'extra context' });
+});
+
+test('ClaudeStreamAdapter spawns with expected stream-json and resume flags without disabling persistence', async() => {
+  const mock = createMockClaudeProcess();
+  const adapter = new ClaudeStreamAdapter({
+    id:             'conv-flags',
+    sessionId:      'claude-sess-123',
+    model:          'claude-sonnet-4-6',
+    effort:         'high',
+    permissionMode: 'acceptEdits',
+    spawn:          mock.spawn,
+  });
+
+  await adapter.startSession();
+  const { bin, args } = mock.getSpawned();
+
+  assert.equal(bin, 'claude');
+  assert.deepEqual(args, [
+    '--print',
+    '--input-format', 'stream-json',
+    '--output-format', 'stream-json',
+    '--include-partial-messages',
+    '--verbose',
+    '--resume', 'claude-sess-123',
+    '--model', 'claude-sonnet-4-6',
+    '--effort', 'high',
+    '--permission-mode', 'acceptEdits',
+  ]);
+  assert.equal(args.includes('--no-session-persistence'), false);
+
+  await adapter.close();
+});
+
+test('ClaudeStreamAdapter parses streaming deltas, tool_use, tool_result, and result usage into canonical events', async() => {
+  const mock = createMockClaudeProcess({
+    onMessage: (msg, { send, proc }) => {
+      assert.equal(msg.type, 'user');
+      assert.equal(msg.message.role, 'user');
+      assert.equal(msg.message.content[0].text, 'Inspect repo');
+      assert.equal(msg.message.content[1].type, 'image');
+
+      // 1. system/init
+      send({
+        type:           'system',
+        subtype:        'init',
+        session_id:     'sess-claude-001',
+        model:          'claude-opus-4-6',
+        permissionMode: 'default',
+      });
+
+      // 2. stream_event thinking_delta + split-chunk text_delta
+      send({
+        type:  'stream_event',
+        event: {
+          type:  'content_block_delta',
+          delta: { type: 'thinking_delta', thinking: 'Checking files...' },
+        },
+      });
+      const splitLine = `${ JSON.stringify({
+        type:  'stream_event',
+        event: {
+          type:  'content_block_delta',
+          delta: { type: 'text_delta', text: 'Found ' },
+        },
+      }) }\n`;
+
+      proc.stdout.write(splitLine.slice(0, 20));
+      proc.stdout.write(splitLine.slice(20));
+
+      // 3. assistant tool_use + final text (should not duplicate streamed text)
+      send({
+        type:    'assistant',
+        message: {
+          role:    'assistant',
+          content: [
+            { type: 'text', text: 'Found ' },
+            { type: 'tool_use', id: 'toolu_1', name: 'Read', input: { file_path: '/tmp/a.js' } },
+          ],
+        },
+      });
+
+      // 4. user tool_result
+      send({
+        type:    'user',
+        message: {
+          role:    'user',
+          content: [
+            { type: 'tool_result', tool_use_id: 'toolu_1', content: 'export const x = 1;', is_error: false },
+          ],
+        },
+      });
+
+      // 5. second text delta + final result
+      send({
+        type:  'stream_event',
+        event: {
+          type:  'content_block_delta',
+          delta: { type: 'text_delta', text: '1 file.' },
+        },
+      });
+      send({
+        type:           'result',
+        subtype:        'success',
+        is_error:       false,
+        session_id:     'sess-claude-001',
+        result:         'Found 1 file.',
+        total_cost_usd: 0.012,
+        duration_ms:    450,
+        usage:          { input_tokens: 100, output_tokens: 25 },
+      });
+    },
+  });
+
+  const adapter = new ClaudeStreamAdapter({
+    id:    'conv-stream',
+    spawn: mock.spawn,
+  });
+  const events = [];
+
+  adapter.on('event', (ev) => events.push(ev));
+
+  await adapter.startSession();
+  const done = await adapter.sendTurn('Inspect repo', [{ data: 'AA==', mimeType: 'image/png' }]);
+
+  assert.equal(done.queued, false);
+  assert.equal(done.stopReason, 'end_turn');
+  assert.equal(done.text, 'Found 1 file.');
+  assert.equal(adapter.state.sessionId, 'sess-claude-001');
+  assert.equal(adapter.state.model, 'claude-opus-4-6');
+  assert.equal(adapter.state.mode, 'default');
+  assert.equal(adapter.state.phase, 'idle');
+  assert.equal(adapter.state.dialog, null);
+  assert.equal(adapter.state.usage.totalCostUsd, 0.012);
+  assert.equal(adapter.state.usage.input_tokens, 100);
+
+  assert.equal(events.some((e) => e.type === ADAPTER_EVENT_TYPES.TURN_START), true);
+  assert.equal(events.some((e) => e.type === ADAPTER_EVENT_TYPES.TURN_DELTA && e.channel === 'thought'), true);
+  assert.equal(events.some((e) => e.type === ADAPTER_EVENT_TYPES.TOOL_CALL && e.toolCall.toolCallId === 'toolu_1'), true);
+  assert.equal(events.some((e) => e.type === ADAPTER_EVENT_TYPES.TOOL_RESULT && e.toolCall.status === 'completed' && e.toolCall.rawOutput === 'export const x = 1;'), true);
+  assert.equal(events.some((e) => e.type === ADAPTER_EVENT_TYPES.TURN_END), true);
+
+  await adapter.close();
+  assert.equal(adapter.state.phase, 'gone');
+});
+
+test('ClaudeStreamAdapter tracks control_request permissions and questions by requestId', async() => {
+  const controlResponses = [];
+
+  const mock = createMockClaudeProcess({
+    onMessage: (msg, { send }) => {
+      if (msg.type === 'user') {
+        send({
+          type:       'control_request',
+          request_id: 'cr-perm-1',
+          request:    {
+            subtype:     'can_use_tool',
+            tool_name:   'Bash',
+            tool_use_id: 'tu-bash',
+            input:       { command: 'npm test' },
+          },
+        });
+      } else if (msg.type === 'control_response') {
+        controlResponses.push(msg);
+        if (msg.response.request_id === 'cr-perm-1') {
+          send({
+            type:       'control_request',
+            request_id: 'cr-ask-2',
+            request:    {
+              subtype:   'ask_user_question',
+              tool_name: 'AskUserQuestion',
+              questions: [{ question: 'Proceed?', options: [{ label: 'Yes' }, { label: 'No' }] }],
+            },
+          });
+        } else if (msg.response.request_id === 'cr-ask-2') {
+          send({ type: 'result', subtype: 'success', is_error: false, result: 'Done' });
+        }
+      }
+    },
+  });
+
+  const adapter = new ClaudeStreamAdapter({ id: 'conv-ctrl', spawn: mock.spawn });
+
+  await adapter.startSession();
+  assert.equal(adapter.state.dialog, null);
+
+  const turnPromise = adapter.sendTurn('Run tests');
+
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(adapter.state.phase, 'permission');
+  assert.equal(adapter.state.dialog?.requestId, 'cr-perm-1');
+
+  await assert.rejects(() => adapter.respondToRequest('nope', 'allow'), /No active request/);
+  await adapter.respondToRequest('cr-perm-1', 'allow');
+
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(adapter.state.phase, 'question');
+  assert.equal(adapter.state.dialog?.requestId, 'cr-ask-2');
+
+  await adapter.respondToUserInput('cr-ask-2', { 'Proceed?': 'Yes' });
+
+  const done = await turnPromise;
+
+  assert.equal(done.text, 'Done');
+  assert.equal(adapter.state.phase, 'idle');
+  assert.equal(adapter.state.dialog, null);
+  assert.equal(controlResponses.length, 2);
+  assert.equal(controlResponses[0].response.response.behavior, 'allow');
+  assert.deepEqual(controlResponses[1].response.response.answers, { 'Proceed?': 'Yes' });
+
+  await adapter.close();
+});
+
+test('ClaudeStreamAdapter queues follow-ups while running and auto-flushes sequentially', async() => {
+  const seenPrompts = [];
+  let finishFirst = null;
+
+  const mock = createMockClaudeProcess({
+    onMessage: (msg, { send }) => {
+      if (msg.type !== 'user') {
+        return;
+      }
+      const text = msg.message.content[0].text;
+
+      seenPrompts.push(text);
+      if (seenPrompts.length === 1) {
+        finishFirst = () => send({ type: 'result', subtype: 'success', is_error: false, result: 'First done' });
+      } else {
+        send({ type: 'result', subtype: 'success', is_error: false, result: 'Second done' });
+      }
+    },
+  });
+
+  const adapter = new ClaudeStreamAdapter({ id: 'conv-q', spawn: mock.spawn });
+
+  await adapter.startSession();
+  const firstPromise = adapter.sendTurn('first');
+
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(adapter.state.phase, 'working');
+
+  const queued = await adapter.sendTurn('second');
+
+  assert.equal(queued.queued, true);
+  assert.equal(queued.position, 1);
+
+  finishFirst();
+  await firstPromise;
+  await new Promise((r) => setTimeout(r, 30));
+
+  assert.deepEqual(seenPrompts, ['first', 'second']);
+  assert.equal(adapter.state.queuedFollowUps.length, 0);
+  assert.equal(adapter.state.phase, 'idle');
+
+  await adapter.close();
+});
+
+test('ClaudeStreamAdapter interruptTurn sends SIGINT, cancels open requests, and resolves cleanly', async() => {
+  const mock = createMockClaudeProcess({
+    onMessage: (msg, { send }) => {
+      if (msg.type === 'user') {
+        send({
+          type:       'control_request',
+          request_id: 'cr-block',
+          request:    { subtype: 'can_use_tool', tool_name: 'Bash' },
+        });
+      }
+    },
+  });
+
+  const adapter = new ClaudeStreamAdapter({ id: 'conv-int', spawn: mock.spawn });
+
+  await adapter.startSession();
+  const turnPromise = adapter.sendTurn('wait forever');
+
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(adapter.state.phase, 'permission');
+
+  const res = await adapter.interruptTurn();
+
+  assert.deepEqual(res, { interrupted: true });
+  const done = await turnPromise;
+
+  assert.equal(done.stopReason, 'cancelled');
+  assert.equal(mock.signals.includes('SIGINT'), true);
+  assert.equal(adapter.state.phase, 'idle');
+  assert.equal(adapter.state.dialog, null);
+  assert.equal(mock.received.some((m) => m.type === 'control_response' && m.response.response.behavior === 'deny'), true);
+
+  await adapter.close();
+});
+
+test('ClaudeStreamAdapter surfaces error results and recovers from unexpected process crash', async() => {
+  const mock = createMockClaudeProcess({
+    onMessage: (msg, { send, exit }) => {
+      const text = msg.message.content[0].text;
+
+      if (text === 'bad') {
+        send({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'API rate limit' });
+      } else if (text === 'crash') {
+        setTimeout(() => exit(1, null), 10);
+      }
+    },
+  });
+
+  const adapter = new ClaudeStreamAdapter({ id: 'conv-err', spawn: mock.spawn });
+
+  await adapter.startSession();
+  await assert.rejects(() => adapter.sendTurn('bad'), /API rate limit/);
+  assert.equal(adapter.state.phase, 'idle');
+  assert.equal(adapter.state.error, 'API rate limit');
+
+  await assert.rejects(() => adapter.sendTurn('crash'), /Claude stream process exited/);
+  assert.equal(adapter.state.phase, 'gone');
+  assert.equal(adapter.state.dialog, null);
+});
+
+test('ClaudeStreamAdapter pause() ends stdin, waits for exit, and resumes with --resume <sessionId>', async() => {
+  const spawnedMocks = [];
+  const spawnFactory = (bin, args, opts) => {
+    const m = createMockClaudeProcess({
+      // First process ignores stdin end to verify SIGTERM escalation on pause()
+      ignoreStdinEnd: spawnedMocks.length === 0,
+      onMessage:      (msg, { send }) => {
+        if (msg.type === 'user') {
+          send({ type: 'system', subtype: 'init', session_id: 'persisted-uuid-9' });
+          send({ type: 'result', subtype: 'success', is_error: false, result: 'ok' });
+        }
+      },
+    });
+
+    spawnedMocks.push(m);
+
+    return m.spawn(bin, args, opts);
+  };
+
+  const adapter = new ClaudeStreamAdapter({
+    id:          'conv-handoff',
+    spawn:       spawnFactory,
+    exitGraceMs: 40,
+    killGraceMs: 100,
+  });
+
+  await adapter.startSession();
+  await adapter.sendTurn('hello');
+  assert.equal(adapter.state.sessionId, 'persisted-uuid-9');
+
+  const paused = await adapter.pause();
+
+  assert.deepEqual(paused, { paused: true, sessionId: 'persisted-uuid-9' });
+  assert.equal(spawnedMocks[0].wasStdinEnded(), true);
+  assert.equal(spawnedMocks[0].signals.includes('SIGTERM'), true);
+
+  // Resume after tmux hand-off passes --resume persisted-uuid-9
+  const resumed = await adapter.startSession();
+
+  assert.equal(resumed.sessionId, 'persisted-uuid-9');
+  assert.equal(spawnedMocks.length, 2);
+  const resumeArgs = spawnedMocks[1].getSpawned().args;
+  const resumeIdx = resumeArgs.indexOf('--resume');
+
+  assert.ok(resumeIdx >= 0, 'expected --resume flag on respawn');
+  assert.equal(resumeArgs[resumeIdx + 1], 'persisted-uuid-9');
+
+  await adapter.close();
+});

@@ -317,12 +317,64 @@ before(async() => {
   for (const file of ['seed/agent/state-api.mjs', 'seed/agent/provider-adapter.mjs', 'seed/agent/agy-acp-adapter.mjs', 'seed/agent/tmux-legacy-adapter.mjs']) {
     fs.copyFileSync(path.join(PKG, file), path.join(seed, path.basename(file)));
   }
+  const realClaudeAdapter = path.join(PKG, 'seed/agent/claude-stream-adapter.mjs');
+
+  if (fs.existsSync(realClaudeAdapter)) {
+    fs.copyFileSync(realClaudeAdapter, path.join(seed, 'claude-stream-adapter.mjs'));
+  } else {
+    // Fallback stub when running before Builder A lands claude-stream-adapter.mjs; exercises
+    // state-api.mjs's seedImport + ProviderAdapterManager 'stream-json' registration verbatim.
+    writeFile(path.join(seed, 'claude-stream-adapter.mjs'), [
+      "import { ADAPTER_EVENT_TYPES, ProviderAdapter } from './provider-adapter.mjs';",
+      'export class ClaudeStreamAdapter extends ProviderAdapter {',
+      "  constructor(opts = {}) { super({ ...opts, adapter: 'stream-json' }); this._busy = false; }",
+      "  async startSession() { this.started = true; this.paused = false; this.closed = false; this.updateState({ phase: 'idle', error: '' }); return { sessionId: this.id, state: this.snapshot() }; }",
+      '  async sendTurn(text) {',
+      '    const turnId = `claude-${ Date.now() }`;',
+      "    this._busy = true; this.updateState({ phase: 'working', turnId });",
+      '    this.emitEvent(ADAPTER_EVENT_TYPES.TURN_START, { turnId, text });',
+      "    if (!String(text).includes('HOLD_TURN')) {",
+      "      this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, { turnId, delta: 'Claude: ' + text });",
+      "      this.state.turns.push({ id: turnId, role: 'assistant', text: 'Claude: ' + text });",
+      "      this._busy = false; this.updateState({ phase: 'idle', turnId: null });",
+      '      this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, { turnId });',
+      '    }',
+      '    return { queued: false, turnId, state: this.snapshot() };',
+      '  }',
+      "  async interruptTurn() { const was = this._busy; this._busy = false; this.updateState({ phase: 'idle', turnId: null }); return { interrupted: was }; }",
+      "  async pause() { this.paused = true; this._busy = false; this.updateState({ phase: 'idle', turnId: null }); }",
+      '}',
+    ].join('\n'));
+  }
   for (const shared of ['chat-read.mjs', 'chat-frames.mjs', 'chat-socket.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'agent-reads.mjs', 'pane-fork.mjs', 'pane-send.mjs', 'terminal-socket.mjs', 'dev-api/ws-frame.mjs']) {
     fs.copyFileSync(path.join(PKG, shared), path.join(seed, path.basename(shared)));
   }
   const fakeAgy = path.join(home, '.local/bin/agy');
+  const fakeClaude = path.join(home, '.local/bin/claude');
 
   writeFile(fakeAgy, FAKE_AGY_ACP, 0o755);
+  writeFile(fakeClaude, [
+    '#!/usr/bin/env node',
+    "const readline = require('node:readline');",
+    "const send = (o) => process.stdout.write(JSON.stringify(o) + '\\n');",
+    "send({ type: 'system', subtype: 'init', session_id: 'claude-sess-1', model: 'claude-sonnet-4' });",
+    "let held = false;",
+    "process.on('SIGINT', () => { if (held) { held = false; send({ type: 'result', subtype: 'interrupted', session_id: 'claude-sess-1' }); } });",
+    'const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });',
+    "rl.on('line', (line) => {",
+    '  if (!line.trim()) return;',
+    '  let msg; try { msg = JSON.parse(line); } catch { return; }',
+    "  if (msg.type === 'control_request' && msg.request?.subtype === 'interrupt') {",
+    "    if (msg.request_id) send({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id } });",
+    "    if (held) { held = false; send({ type: 'result', subtype: 'interrupted', session_id: 'claude-sess-1' }); }",
+    '    return;',
+    '  }',
+    "  const text = msg?.message?.content?.[0]?.text || msg?.message?.content || '';",
+    "  if (String(text).includes('HOLD_TURN')) { held = true; return; }",
+    "  send({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Claude: ' + text } } });",
+    "  send({ type: 'result', subtype: 'success', session_id: 'claude-sess-1', result: 'Claude: ' + text });",
+    '});',
+  ].join('\n'), 0o755);
   // Fake shell.sh for terminalUpgrade hand-off verification: records whether the presence lock
   // was ALREADY released before tmux/shell.sh started.
   writeFile(path.join(seed, 'shell.sh'), [
@@ -346,6 +398,7 @@ before(async() => {
     env: {
       ...process.env,
       AGY_BIN:              fakeAgy,
+      CLAUDE_BIN:           fakeClaude,
       PATH:                 `${ path.join(home, '.local/bin') }:${ process.env.PATH }`,
       STATE_API_PORT:       String(port),
       STATE_API_SEED:       seed,
@@ -462,4 +515,97 @@ test('state-api.mjs: set_adapter persists .adapter flag and defaults to tmux whe
   assert.equal(fs.readFileSync(flagFile, 'utf8').trim(), 'acp');
 
   chat.ws.close();
+});
+
+test('state-api.mjs: stream-json adapter registration and command dispatch (send_turn, interrupt, handoff_to_tmux)', async() => {
+  const id = 'agent-4';
+  const chat = chatClient(chatUrl(id, { cli: 'claude', adapter: 'stream-json' }));
+  const snap = await chat.first((f) => f.kind === 'adapter_state', 'stream-json initial adapter_state');
+
+  assert.equal(snap.id, id);
+  assert.equal(snap.state.adapter, 'stream-json');
+  assert.equal(snap.state.phase, 'idle');
+
+  chat.send({ cmd: 'send_turn', cmdId: 'st1', text: 'hello claude' });
+  const ack1 = await chat.next((f) => f.kind === 'adapter_ack' && f.cmdId === 'st1', 'stream-json send_turn ack');
+
+  assert.equal(ack1.ok, true);
+  const delta = await chat.first(
+    (f) => f.kind === 'adapter_event' && f.event?.type === 'turn_delta' && String(f.event.delta || f.event.text || '').includes('Claude: hello claude'),
+    'stream-json turn_delta',
+  );
+
+  assert.ok(delta);
+
+  // Start a turn that stays open, wait for turn_start, then interrupt it.
+  chat.send({ cmd: 'send_turn', cmdId: 'st2', text: 'HOLD_TURN' });
+  await chat.next((f) => f.kind === 'adapter_event' && f.event?.type === 'turn_start', 'HOLD_TURN turn_start');
+  chat.send({ cmd: 'interrupt', cmdId: 'st-int' });
+  const intAck = await chat.next((f) => f.kind === 'adapter_ack' && f.cmdId === 'st-int', 'interrupt ack');
+
+  assert.equal(intAck.ok, true);
+  await chat.first((f) => f.kind === 'adapter_ack' && f.cmdId === 'st2', 'HOLD_TURN settled after interrupt');
+
+  // Hand off from stream-json to tmux.
+  chat.send({ cmd: 'handoff_to_tmux', cmdId: 'st-ho' });
+  const hoAck = await chat.next((f) => f.kind === 'adapter_ack' && f.cmdId === 'st-ho', 'handoff_to_tmux ack');
+
+  assert.equal(hoAck.ok, true);
+  assert.equal(hoAck.handedOff, true);
+  assert.equal(hoAck.previousMode, 'stream-json');
+  const hoEv = await chat.first((f) => f.kind === 'adapter_event' && f.event?.type === 'handoff' && f.event.to === 'tmux', 'stream-json handoff event');
+
+  assert.equal(hoEv.event.from, 'stream-json');
+
+  chat.ws.close();
+});
+
+test('state-api.mjs: multi-tab reconnect replays canonical state (seq, turns, activeRequests) with zero duplicate turns', async() => {
+  const id = 'agent-5';
+  const tabA = chatClient(chatUrl(id, { adapter: 'acp' }));
+  const tabB = chatClient(chatUrl(id, { adapter: 'acp' }));
+
+  const initB = await tabB.first((f) => f.kind === 'adapter_state', 'Tab B initial snapshot');
+  const seqBefore = initB.state.seq;
+
+  await tabA.first((f) => f.kind === 'adapter_state', 'Tab A initial snapshot');
+
+  // Complete one turn while both tabs are connected.
+  tabA.send({ cmd: 'send_turn', cmdId: 'rc1', text: 'first message' });
+  await tabA.next((f) => f.kind === 'adapter_ack' && f.cmdId === 'rc1', 'rc1 ack');
+  await tabB.first((f) => f.kind === 'adapter_event' && f.event?.type === 'turn_end', 'Tab B saw turn_end');
+
+  // Disconnect Tab B, then open a question request on Tab A while Tab B is offline.
+  tabB.ws.close();
+  await until(() => tabB.closed, 'Tab B closed');
+
+  tabA.send({ cmd: 'send_turn', cmdId: 'rc2', text: 'ASK_ME' });
+  const reqEv = await tabA.first((f) => f.kind === 'adapter_event' && f.event?.type === 'request_open', 'request_open on Tab A');
+  const reqId = reqEv.event.request?.requestId || reqEv.event.requestId;
+
+  assert.ok(reqId, 'open requestId');
+
+  // Reconnect Tab B: must immediately receive up-to-date canonical state with seq, turns, and activeRequests.
+  const tabB2 = chatClient(chatUrl(id, { adapter: 'acp' }));
+  const replayed = await tabB2.first((f) => f.kind === 'adapter_state', 'Tab B reconnect snapshot');
+
+  assert.ok(replayed.state.seq > seqBefore, 'replayed seq advanced');
+  const userTurns = replayed.state.turns.filter((t) => t.role === 'user' && JSON.stringify(t).includes('first message'));
+  const assistantTurns = replayed.state.turns.filter((t) => t.role === 'assistant' && JSON.stringify(t).includes('Echo: first message'));
+
+  assert.equal(userTurns.length, 1, 'user turn appears exactly once (no missed or duplicate turns)');
+  assert.equal(assistantTurns.length, 1, 'assistant reply appears exactly once');
+  assert.equal(replayed.state.activeRequests.length, 1, 'activeRequests replayed on reconnect');
+  assert.equal(replayed.state.activeRequests[0].requestId, reqId);
+  assert.equal(replayed.state.dialog?.requestId, reqId);
+
+  // Reconnected Tab B answers the request; both tabs see it resolve cleanly.
+  tabB2.send({ cmd: 'respond_input', cmdId: 'rc-ans', requestId: reqId, answers: { choice: 'Beta' } });
+  const ansAck = await tabB2.next((f) => f.kind === 'adapter_ack' && f.cmdId === 'rc-ans', 'respond_input ack');
+
+  assert.equal(ansAck.ok, true);
+  await tabA.first((f) => f.kind === 'adapter_event' && f.event?.type === 'request_resolved', 'Tab A saw request_resolved');
+
+  tabA.ws.close();
+  tabB2.ws.close();
 });

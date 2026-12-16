@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.988",
+    "date": "2026-12-16",
+    "summary": "Added structured Antigravity ACP and Claude stream-json chat modes with Terminal switching, Send anyway recovery, My Work ask chips, and 32MB media viewer."
+  },
+  {
     "version": "0.3.987",
     "date": "2026-12-16",
     "summary": "Added structured Antigravity ACP chat mode with Terminal switching, Send anyway chat recovery, My Work ask chips, and 32MB media viewer."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.957",
     "date": "2026-12-14",
     "summary": "Unified mobile navigation, Tools tabs for Workspace tools and Hooks, instant mobile chat resume, and cleaned up mobile Automation cards."
-  },
-  {
-    "version": "0.3.956",
-    "date": "2026-12-14",
-    "summary": "Fixed the mobile chat list button so it returns to the conversations list instead of closing back to the page."
   }
 ];
 

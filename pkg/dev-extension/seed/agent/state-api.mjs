@@ -3551,9 +3551,10 @@ async function getAdapterManager() {
   }
   if (!adapterManagerLoading) {
     adapterManagerLoading = (async() => {
-      const [core, agy, tmux] = await Promise.all([
+      const [core, agy, claude, tmux] = await Promise.all([
         seedImport('provider-adapter.mjs', 'structured chat adapters are not available'),
         seedImport('agy-acp-adapter.mjs', 'AgyAcpAdapter is not available'),
+        seedImport('claude-stream-adapter.mjs', 'ClaudeStreamAdapter is not available'),
         seedImport('tmux-legacy-adapter.mjs', 'TmuxLegacyAdapter is not available'),
       ]);
 
@@ -3564,6 +3565,9 @@ async function getAdapterManager() {
 
       if (agy?.AgyAcpAdapter) {
         mgr.register('acp', (opts) => new agy.AgyAcpAdapter(opts));
+      }
+      if (claude?.ClaudeStreamAdapter) {
+        mgr.register('stream-json', (opts) => new claude.ClaudeStreamAdapter(opts));
       }
       if (tmux?.TmuxLegacyAdapter) {
         mgr.register('tmux', (opts) => new tmux.TmuxLegacyAdapter(opts));
