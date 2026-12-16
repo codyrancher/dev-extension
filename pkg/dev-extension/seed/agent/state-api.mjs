@@ -1252,6 +1252,70 @@ const conversationFold = {
   held: new Map(), rev: 0, factsAt: 0, factsFrom: 0, list: null, error: '', folding: null, newer: new Map(),
 };
 
+/**
+ * Overlay a live structured adapter's state onto the tmux-based `facts` entry for `id`.
+ * Conversations running on `acp` or `stream-json` have no tmux pane, so without this
+ * `/conversations` would report `alive: false` and show the resting "Open conversation" screen.
+ */
+function adapterFactOverlay(id, baseFact) {
+  const adapter = adapterManager?.sessions?.get(id);
+
+  if (!adapter || adapter.closed || adapter.paused) {
+    return baseFact || null;
+  }
+  const st = typeof adapter.getState === 'function' ? adapter.getState() : null;
+  const phase = st?.phase || 'idle';
+  const at = st?.updatedAt || new Date().toISOString();
+  const stamp = Date.parse(at) || Date.now();
+  let event = baseFact?.event || '';
+  let notification = baseFact?.notification || '';
+  let wroteAgo = baseFact && Number.isFinite(baseFact.wroteAgo) ? baseFact.wroteAgo : -1;
+
+  if (phase === 'working') {
+    event = 'UserPromptSubmit';
+    notification = '';
+    wroteAgo = 0;
+  } else if (phase === 'question') {
+    event = 'Notification';
+    notification = 'elicitation_dialog';
+    wroteAgo = 0;
+  } else if (phase === 'permission') {
+    event = 'PermissionRequest';
+    notification = 'permission_prompt';
+    wroteAgo = 0;
+  } else if (st?.turns?.length) {
+    event = 'Stop';
+    notification = '';
+  }
+
+  return {
+    ...(baseFact || {}),
+    alive:      true,
+    resting:    false,
+    wroteAgo,
+    event,
+    notification,
+    message:    baseFact?.message || '',
+    reason:     baseFact?.reason || '',
+    at,
+    stamp,
+    transcript: baseFact?.transcript || '',
+  };
+}
+
+function overlayAdapterFacts(facts) {
+  if (!adapterManager?.sessions?.size) {
+    return;
+  }
+  for (const id of adapterManager.sessions.keys()) {
+    const merged = adapterFactOverlay(id, facts.get(id) || null);
+
+    if (merged) {
+      facts.set(id, merged);
+    }
+  }
+}
+
 async function foldListing(lib, text, at, from) {
   try {
     const { complete, facts } = lib.parseStates(text);
@@ -1259,6 +1323,7 @@ async function foldListing(lib, text, at, from) {
     if (!complete) {
       throw new Error('The listing did not run to the end.');
     }
+    overlayAdapterFacts(facts);
 
     const dirs = await readIdentities(lib, facts);
     const keep = new Map();
@@ -1434,7 +1499,7 @@ async function conversationOne(id, arrived) {
   if (!complete) {
     return answer({ error: 'The read did not run to the end.' });
   }
-  const fact = facts.get(id) || null;
+  const fact = adapterFactOverlay(id, facts.get(id) || null);
   const dir = await readIdentity(lib, id, fact?.transcript || '', Date.now() + ONE_TITLE_WAIT_MS);
   const listed = () => conversationFold.list.conversations.find((c) => c.id === id) || null;
   const at = new Date(held.at).toISOString();
@@ -1894,6 +1959,19 @@ const ROUTES = [
 
     if (!CONVERSATION.test(id)) {
       return refused('That is not a conversation id.');
+    }
+    const activeAdapter = adapterManager?.sessions?.get(id);
+
+    if (activeAdapter && !activeAdapter.closed && !activeAdapter.paused) {
+      return {
+        version: VERSION,
+        ok:      true,
+        error:   '',
+        id,
+        alive:   true,
+        agent:   true,
+        queued:  false,
+      };
     }
     const run = await runOnce(['/bin/sh', `${ SEED }/sessions.sh`, 'pane', id]);
     const lines = run.text.split('\n').map((line) => line.trim());
@@ -2546,6 +2624,9 @@ async function paneStart(input) {
               console.error(`[state-api] queued first turn for ${ id } failed: ${ e?.message || e }`);
             });
           }
+
+          cache.delete('states-all');
+          conversationFold.factsAt = 0;
 
           return { status: 200, adapter: targetAdapter };
         } catch (e) {

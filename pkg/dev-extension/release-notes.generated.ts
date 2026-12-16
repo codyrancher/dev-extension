@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.994",
+    "date": "2026-12-16",
+    "summary": "Reported active structured chat conversations as running so newly created conversations open directly instead of showing the resting screen."
+  },
+  {
     "version": "0.3.993",
     "date": "2026-12-16",
     "summary": "Enabled structured chat by default for new Antigravity and Claude Code conversations, with a Settings toggle for legacy tmux and full streaming parity."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.963",
     "date": "2026-12-14",
     "summary": "Added standing personal tool hooks, custom hook events and session sign-in prompts, custom My Work widget hooks, and fixed agent workspace creation and mobile nav polish."
-  },
-  {
-    "version": "0.3.962",
-    "date": "2026-12-14",
-    "summary": "Fixed fresh Rancher installs and clean removal, added user-turn chat hooks and per-kind Hooks sections, and refined the mobile Hooks toggle and keyboard sizing."
   }
 ];
 

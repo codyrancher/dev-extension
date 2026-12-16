@@ -609,3 +609,22 @@ test('state-api.mjs: multi-tab reconnect replays canonical state (seq, turns, ac
   tabA.ws.close();
   tabB2.ws.close();
 });
+
+test('state-api.mjs: active structured adapter reports alive=true on /conversations/pane even without a tmux pane', async() => {
+  const id = 'agent-5';
+  const chat = chatClient(chatUrl(id, { adapter: 'acp' }));
+
+  await chat.first((f) => f.kind === 'adapter_state', 'initial adapter_state');
+
+  const paneRes = await fetch(`http://127.0.0.1:${ port }/conversations/pane?id=${ id }`, {
+    headers: { 'x-state-token': TOKEN },
+  });
+  const pane = await paneRes.json();
+
+  assert.equal(paneRes.status, 200);
+  assert.equal(pane.ok, true);
+  assert.equal(pane.alive, true, 'structured adapter conversation reports alive=true');
+  assert.equal(pane.agent, true, 'structured adapter conversation reports agent=true');
+
+  chat.ws.close();
+});
