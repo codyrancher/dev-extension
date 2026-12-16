@@ -340,6 +340,7 @@ export default {
     transition:                 transform 0.2s ease;
 
     &--open {
+      z-index:   calc(var(--dev-z-modal, 1200) + 50);
       transform: translateX(0);
     }
   }

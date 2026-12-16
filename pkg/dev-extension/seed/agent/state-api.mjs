@@ -2185,10 +2185,11 @@ const WRITES = [
    * doorbell's record of it goes too, so the next listing says it went rather than keeping it.
    */
   ['/conversations/end', aboutOne({}, async({ id }) => {
+    const done = await runWrite(['end', id]);
+
     if (adapterManager?.has(id)) {
       await adapterManager.close(id).catch((e) => say(`end ${ id }: adapter close failed: ${ e?.message || e }`));
     }
-    const done = await runWrite(['end', id]);
 
     if (done.status === 200) {
       conversationFold.newer.delete(id);
@@ -2202,10 +2203,11 @@ const WRITES = [
    * listing then says `resting`, and the next start or message resumes it. A tab's "Stop the agent" and "Close".
    */
   ['/conversations/rest', aboutOne({}, async({ id }) => {
+    const done = await runWrite(['rest', id]);
+
     if (adapterManager?.has(id)) {
       await adapterManager.close(id).catch((e) => say(`rest ${ id }: adapter close failed: ${ e?.message || e }`));
     }
-    const done = await runWrite(['rest', id]);
 
     if (done.status === 200) {
       cache.delete(`state:${ id }`);

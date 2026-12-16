@@ -199,10 +199,10 @@ export default {
       default: false,
     },
 
-    /** On mobile, open below the app header so the header's toggle button stays visible in the same spot. */
+    /** On mobile, open below the app header so no modal covers the title bar. */
     belowHeader: {
       type:    Boolean,
-      default: false,
+      default: true,
     },
 
     /** Icon for the header close button: `close` (×), `back` (‹), or `list` (conversations list). */
