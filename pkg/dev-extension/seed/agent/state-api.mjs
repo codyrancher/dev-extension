@@ -1099,9 +1099,10 @@ async function readIdentity(lib, id, transcript, deadline) {
   if (!stat?.isDirectory()) {
     return null;
   }
-  const [manual, pane, ai, born, live, agyIdRaw, launchText, launchStat] = await Promise.all([
+  const [manual, pane, paneStat, ai, born, live, agyIdRaw, launchText, launchStat] = await Promise.all([
     readSmall(`${ SESSIONS_DIR }/${ id }/.title`),
     readSmall(`${ PANES_DIR }/${ id }`),
+    fs.promises.lstat(`${ PANES_DIR }/${ id }`).catch(() => null),
     transcript ? aiTitleOf(lib, transcript, deadline) : '',
     readSmall(`${ SESSIONS_DIR }/${ id }/.born`),
     // What the status line last said the session had cost (seed/chat-hook.mjs, `status`).
@@ -1115,7 +1116,9 @@ async function readIdentity(lib, id, transcript, deadline) {
   // Written after `new` stamped the generation, so one from before it is the previous holder's of a reused id.
   const launch = launchText && lib.launchOfFile && !(generation && launchStat && launchStat.mtimeMs < Date.parse(generation) - 1000)
     ? lib.launchOfFile(launchText) : null;
-  const cli = lib.cliOf(pane) || launch?.cli || (readAdapterFlag(id, SESSIONS_DIR) === 'acp' ? 'agy' : '');
+  const paneCli = pane && !(generation && paneStat && paneStat.mtimeMs < Date.parse(generation) - 1000) ? lib.cliOf(pane) : '';
+  const adapterFlag = readAdapterFlag(id, SESSIONS_DIR);
+  const cli = paneCli || launch?.cli || (adapterFlag === 'acp' ? 'agy' : adapterFlag === 'stream-json' ? 'claude' : '');
   const agyId = String(agyIdRaw || '').trim();
   const agyTranscript = (transcript && transcript.startsWith(`${ AGY_BRAIN_DIR }/`))
     ? transcript
@@ -1140,6 +1143,7 @@ async function readIdentity(lib, id, transcript, deadline) {
     cost:    lib.conversationCost(lib.liveCostOf(live, transcript), recorded),
     ...(asking ? { asking } : {}),
     ...(launch ? { launch } : {}),
+    ...(isStructuredMode(adapterFlag) ? { adapter: adapterFlag } : {}),
   };
 }
 
@@ -2604,6 +2608,8 @@ async function paneStart(input) {
         if (adapter) {
           writeAdapterFlag(id, adapter, SESSIONS_DIR);
         }
+        // Clear any stale tmux pane record left by a previous holder of a reused conversation id.
+        await fs.promises.unlink(`${ PANES_DIR }/${ id }`).catch(() => {});
         const cwd = await paneWorkdir(id);
 
         try {
@@ -3823,9 +3829,28 @@ function openAdapterChat(socket, head, {
         return ack(false, { error: 'ProviderAdapterManager is not available in this pod.' });
       }
       if (got.cmd === 'send_turn') {
-        const res = await mgr.sendTurn(id, got.text, got.attachments);
+        const turnPromise = Promise.resolve().then(() => mgr.sendTurn(id, got.text, got.attachments));
 
-        return ack(true, res && typeof res === 'object' ? res : {});
+        // Do not block the WebSocket ack on a multi-minute turn: surface immediate
+        // validation/write errors or synchronous queue acks, and ack active turns promptly.
+        let fastError = null;
+        const fast = await Promise.race([
+          turnPromise.then((res) => ({ done: true, res }), (err) => {
+            fastError = err;
+
+            return { done: true, err };
+          }),
+          new Promise((resolve) => setTimeout(() => resolve({ done: false }), 25)),
+        ]);
+
+        if (fastError) {
+          throw fastError;
+        }
+        if (!fast.done) {
+          turnPromise.catch((e) => say(`send_turn ${ id }: ${ e?.message || e }`));
+        }
+
+        return ack(true, fast.done && fast.res && typeof fast.res === 'object' ? fast.res : { accepted: true });
       }
       if (got.cmd === 'interrupt') {
         const res = await mgr.interrupt(id);

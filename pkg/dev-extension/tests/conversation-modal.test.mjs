@@ -144,7 +144,7 @@ test('the switch is in the header of the view the conversation is in, never a ro
   // The pane claims the view's header; with none, it draws the switch above the transcript, not over it.
   assert.match(pane, /inject: \{ conversationHead: \{ from: CONVERSATION_HEAD, default: null \} \},/);
   assert.match(pane, /this\.conversationHead\?\.release\(this\.\$\.uid\);/);
-  assert.match(pane, /<Box\n\s+v-if="!conversationHead"/);
+  assert.match(pane, /<Box\n\s+v-if="!conversationHead(?: && showViewSwitch)?"/);
   assert.doesNotMatch(pane, /top-inset|hover-reveal|coarse \?/);
   // Every header that shows a conversation draws its pane's switch.
   assert.match(read('components/AgentPanel.vue'), /<ConversationViewSwitch\n\s+:head="tabHead"\n\s+:session="active"\n\s+\/>/, 'the drawer\'s tab strip');

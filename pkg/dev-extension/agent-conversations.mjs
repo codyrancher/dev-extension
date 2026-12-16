@@ -461,6 +461,7 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
       transcript:   fact?.transcript || '',
       // What its pane was started with (launchOfFile): the chat's model pill draws it until the CLI says.
       ...(dir.launch ? { launch: dir.launch } : {}),
+      ...(dir.adapter ? { adapter: dir.adapter } : {}),
     },
   };
 }

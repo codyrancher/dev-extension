@@ -4424,6 +4424,14 @@ export function useConversation(source: () => ConversationSource) {
         const first = !prevLen && projected.turns.length > 0;
 
         messages.value = projected.turns;
+        if (pending.value.length) {
+          const seenUserTexts = new Set(projected.turns.filter((t: any) => t?.role === 'user').map((t: any) => promptKey(String(t?.text || ''))));
+          const nextPending = pending.value.filter((p: any) => !seenUserTexts.has(promptKey(String(p?.text || ''))));
+
+          if (nextPending.length !== pending.value.length) {
+            pending.value = nextPending;
+          }
+        }
         if (first) {
           restarted.value++;
         }
@@ -4528,13 +4536,24 @@ export function useConversation(source: () => ConversationSource) {
       const rawTurn = ev.turn && typeof ev.turn === 'object' ? ev.turn : (ev.message && typeof ev.message === 'object' ? ev.message : ev);
 
       if (typeof normalizeAdapterTurn === 'function') {
-        const turn = normalizeAdapterTurn(rawTurn, messages.value.length);
+        const turnInput = !rawTurn?.role && (type === 'turn_start' || type === 'turn_started' || type === 'user_message')
+          ? { ...rawTurn, role: 'user', id: rawTurn?.id || (rawTurn?.turnId ? `user-${ rawTurn.turnId }` : undefined) }
+          : rawTurn;
+        const turn = normalizeAdapterTurn(turnInput, messages.value.length);
         const existingIdx = messages.value.findIndex((m) => m.key === turn.key);
 
         if (existingIdx >= 0) {
           messages.value = messages.value.map((m, i) => (i === existingIdx ? turn : m));
         } else {
           messages.value = [...messages.value, turn];
+        }
+        if (turn.role === 'user' && pending.value.length) {
+          const turnKey = promptKey(String(turn.text || ''));
+          const nextPending = pending.value.filter((p: any) => promptKey(String(p?.text || '')) !== turnKey);
+
+          if (nextPending.length !== pending.value.length) {
+            pending.value = nextPending;
+          }
         }
         grew.value++;
       }

@@ -382,6 +382,11 @@ export default {
         closed:     'Disconnected',
       }[this.state] || '';
     },
+
+    /** Structured conversations stream directly over ACP / stream-json with no tmux view needed. */
+    showViewSwitch() {
+      return !this.structuredAdapter();
+    },
   },
 
   async mounted() {
@@ -391,18 +396,24 @@ export default {
       session: () => this.session,
       view:    () => this.view,
       setView: (view) => this.setView(view),
+      hidden:  () => !this.showViewSwitch,
     });
     // Which CLI to open with, before anything is exec'd: the one this conversation was made with, never
     // Settings' default, which overrode the new-conversation menu's Claude Code with Antigravity
     // (2026-12-09). Claude when nothing recorded one: shell.sh then takes the pane's own record or launch,
     // where an explicit `agy` would force it.
-    if (!this.mode && this.session) {
+    if (this.session) {
       const heard = await heardConversations().catch(() => null);
       const record = (heard?.conversations || []).find((c) => c?.id === this.session);
 
-      this.prefCli = conversationLaunch(this.session, record)?.cli === 'agy' ? 'agy' : '';
+      if (!this.mode) {
+        this.prefCli = conversationLaunch(this.session, record)?.cli === 'agy' ? 'agy' : '';
+      }
       if (record?.adapter === 'acp' || record?.adapter === 'stream-json') {
         this.prefAdapter = record.adapter;
+        if (this.view === 'terminal') {
+          this.view = 'chat';
+        }
       }
     }
 
@@ -515,6 +526,17 @@ export default {
     onChatState(state) {
       if (state === 'open' && !this.structuredAdapter()) {
         this.attachTerminal();
+      }
+    },
+
+    onChatAdapter(mode) {
+      if (mode === 'acp' || mode === 'stream-json') {
+        this.prefAdapter = mode;
+        if (this.view === 'terminal') {
+          this.view = 'chat';
+        }
+      } else if (mode === 'tmux') {
+        this.prefAdapter = '';
       }
     },
 
@@ -1573,7 +1595,7 @@ export default {
       with no header gets it here, at the top right, above the transcript rather than over it.
     -->
     <Box
-      v-if="!conversationHead"
+      v-if="!conversationHead && showViewSwitch"
       pad="1"
       gutter="transcript"
       compact
@@ -1603,6 +1625,7 @@ export default {
       :label="label"
       @view="setView"
       @state="onChatState"
+      @adapter="onChatAdapter"
     />
     <Box
       v-show="view === 'terminal'"

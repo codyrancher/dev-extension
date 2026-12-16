@@ -1,1 +1,1 @@
-0.3.997	19c4e946b44b0aed	Marked idle structured conversations as started instead of unopened and treated running conversations as live in workspace rails so workspace chats open immediately.
+0.3.998	19c4e946b44b0aed	Acknowledged structured chat turns immediately so pending messages clear right away, hid the Terminal toggle on structured chats, and fixed stale CLI records on reused conversation IDs.

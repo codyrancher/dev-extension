@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.998",
+    "date": "2026-12-16",
+    "summary": "Acknowledged structured chat turns immediately so pending messages clear right away, hid the Terminal toggle on structured chats, and fixed stale CLI records on reused conversation IDs."
+  },
+  {
     "version": "0.3.997",
     "date": "2026-12-16",
     "summary": "Marked idle structured conversations as started instead of unopened and treated running conversations as live in workspace rails so workspace chats open immediately."
@@ -150,11 +155,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   },
   {
     "version": "0.3.969",
-    "date": "2026-12-15",
-    "summary": "Fixed personal user tool namespace creation by qualifying bare Rancher project IDs with the local cluster prefix."
-  },
-  {
-    "version": "0.3.968",
     "date": "2026-12-15",
     "summary": "Fixed personal user tool namespace creation by qualifying bare Rancher project IDs with the local cluster prefix."
   }

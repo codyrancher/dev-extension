@@ -24,7 +24,7 @@
 // This component is also three slots now - `transcript`, `message` and `composer` - each
 // defaulting to exactly the markup it drew before. A host that wants the same conversation in
 // a different shape overrides one of them rather than forking the file.
-import { markRaw, ref } from 'vue';
+import { markRaw, ref, watch } from 'vue';
 import { useConversation, customizeFor } from '../chat-conversation';
 import { linkPaths, renderMarkdown, thumbHtml } from '../chat';
 import { hasWorkbenchFence, parseChatBlocks } from '../chat-blocks.mjs';
@@ -104,7 +104,7 @@ export default {
     label:     { type: String, default: 'the agent' },
   },
 
-  emits: ['state', 'view'],
+  emits: ['state', 'view', 'adapter'],
 
   /**
    * The conversation, and the two things this file renames on the way out.
@@ -129,6 +129,10 @@ export default {
       // The drawer's chat reads from the moment it is on screen, which is what it always did.
       enabled:   true,
     }));
+
+    watch(conversation.adapterMode, (m) => {
+      emit('adapter', m || 'tmux');
+    }, { immediate: true });
 
     const hookModal = ref(null);
     let resolveHookModal = null;

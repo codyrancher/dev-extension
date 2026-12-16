@@ -36,7 +36,7 @@ export default {
 
 <template>
   <UiSegmented
-    v-if="claim"
+    v-if="claim && !claim.hidden?.()"
     :model-value="claim.view()"
     :options="VIEWS"
     label="Show the conversation as"
