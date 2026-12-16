@@ -301,6 +301,8 @@ export default {
       VIEWS: CONVERSATION_VIEWS,
       /** Which CLI this person holds conversations with, when the caller did not say. */
       prefCli: '',
+      /** Structured adapter preference (`'acp'` | `'stream-json'`) for terminal <-> chat hand-off. */
+      prefAdapter: '',
       KEY_BAR,
       // 'waiting' (no pod yet) | 'connecting' | 'open' | 'closed'
       state:        'waiting',
@@ -399,6 +401,9 @@ export default {
       const record = (heard?.conversations || []).find((c) => c?.id === this.session);
 
       this.prefCli = conversationLaunch(this.session, record)?.cli === 'agy' ? 'agy' : '';
+      if (record?.adapter === 'acp' || record?.adapter === 'stream-json') {
+        this.prefAdapter = record.adapter;
+      }
     }
 
     // A handle for looking at what this pane believes: which images it has read, which it gave
@@ -494,15 +499,37 @@ export default {
       this.connectWhenPodIsUp();
     },
 
+    /** Active structured adapter (`'acp'` or `'stream-json'`) for this conversation, or `''` for tmux. */
+    structuredAdapter() {
+      const raw = this.$refs.chat?.adapterMode;
+      const live = raw && typeof raw === 'object' && 'value' in raw ? raw.value : raw;
+
+      if (live === 'acp' || live === 'stream-json') {
+        return live;
+      }
+
+      return this.prefAdapter === 'acp' || this.prefAdapter === 'stream-json' ? this.prefAdapter : '';
+    },
+
     /** The chat's word on the pane: `open` once it is running, which is when the terminal follows. */
     onChatState(state) {
-      if (state === 'open') {
+      if (state === 'open' && !this.structuredAdapter()) {
         this.attachTerminal();
       }
     },
 
     /** Terminal or chat: two faces of one tmux session; the choice is kept per conversation. */
     setView(view) {
+      const prev = this.view;
+
+      if (view === 'terminal' && prev !== 'terminal') {
+        const adapter = this.structuredAdapter();
+
+        if (adapter) {
+          this.prefAdapter = adapter;
+          this.$refs.chat?.handoffToTmux?.()?.catch?.(() => {});
+        }
+      }
       this.view = view;
       try {
         localStorage.setItem(VIEW_KEY(this.session), view);
@@ -514,6 +541,24 @@ export default {
           this.scheduleFit?.();
           this.terminal?.focus?.();
         });
+      } else if (prev === 'terminal' && view === 'chat') {
+        const adapter = this.structuredAdapter();
+
+        if (adapter) {
+          this.detachClient();
+          const leaving = this.socket;
+
+          if (leaving) {
+            leaving.devLeaving = true;
+            leaving.disconnect();
+          }
+          this.socket = null;
+          this.attachAsked = false;
+          this.state = 'closed';
+          this.$nextTick(() => {
+            this.$refs.chat?.handoffToAdapter?.(adapter)?.catch?.(() => {});
+          });
+        }
       }
     },
 
