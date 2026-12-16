@@ -222,7 +222,10 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     if (transport) {
       this.proc = transport;
     } else {
-      this.proc = this.spawnFn(this.bin, args, {
+      const wrap = typeof opts.asPaneUser === 'function' ? opts.asPaneUser : (typeof this.opts.asPaneUser === 'function' ? this.opts.asPaneUser : null);
+      const argv = wrap ? wrap([this.bin, ...args]) : [this.bin, ...args];
+
+      this.proc = this.spawnFn(argv[0], argv.slice(1), {
         cwd,
         env:   opts.env || this.opts.env || process.env,
         stdio: ['pipe', 'pipe', 'pipe'],

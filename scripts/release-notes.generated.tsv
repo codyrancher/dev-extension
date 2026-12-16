@@ -1,1 +1,1 @@
-0.3.994	19c4e946b44b0aed	Reported active structured chat conversations as running so newly created conversations open directly instead of showing the resting screen.
+0.3.995	19c4e946b44b0aed	Ran structured chat agent processes as the workspace user instead of root and derived the CLI type for structured conversations without a terminal record.

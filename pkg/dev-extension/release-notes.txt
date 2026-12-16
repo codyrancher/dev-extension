@@ -1,3 +1,4 @@
+0.3.995 2026-12-16 Ran structured chat agent processes as the workspace user instead of root and derived the CLI type for structured conversations without a terminal record.
 0.3.994 2026-12-16 Reported active structured chat conversations as running so newly created conversations open directly instead of showing the resting screen.
 0.3.993 2026-12-16 Enabled structured chat by default for new Antigravity and Claude Code conversations, with a Settings toggle for legacy tmux and full streaming parity.
 0.3.992 2026-12-16 Enabled structured chat by default for new Antigravity and Claude Code conversations, with a Settings toggle for legacy tmux and full streaming parity.

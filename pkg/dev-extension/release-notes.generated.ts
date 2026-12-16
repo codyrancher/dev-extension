@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.995",
+    "date": "2026-12-16",
+    "summary": "Ran structured chat agent processes as the workspace user instead of root and derived the CLI type for structured conversations without a terminal record."
+  },
+  {
     "version": "0.3.994",
     "date": "2026-12-16",
     "summary": "Reported active structured chat conversations as running so newly created conversations open directly instead of showing the resting screen."
@@ -151,11 +156,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   {
     "version": "0.3.964",
     "date": "2026-12-15",
-    "summary": "Added standing personal tool hooks, custom hook events and session sign-in prompts, custom My Work widget hooks, and fixed agent workspace creation and mobile nav polish."
-  },
-  {
-    "version": "0.3.963",
-    "date": "2026-12-14",
     "summary": "Added standing personal tool hooks, custom hook events and session sign-in prompts, custom My Work widget hooks, and fixed agent workspace creation and mobile nav polish."
   }
 ];

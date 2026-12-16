@@ -1111,7 +1111,11 @@ async function readIdentity(lib, id, transcript, deadline) {
     readSmall(`${ SESSIONS_DIR }/${ id }.launch`),
     fs.promises.lstat(`${ SESSIONS_DIR }/${ id }.launch`).catch(() => null),
   ]);
-  const cli = lib.cliOf(pane);
+  const generation = lib.bornStamp(born);
+  // Written after `new` stamped the generation, so one from before it is the previous holder's of a reused id.
+  const launch = launchText && lib.launchOfFile && !(generation && launchStat && launchStat.mtimeMs < Date.parse(generation) - 1000)
+    ? lib.launchOfFile(launchText) : null;
+  const cli = lib.cliOf(pane) || launch?.cli || (readAdapterFlag(id, SESSIONS_DIR) === 'acp' ? 'agy' : '');
   const agyId = String(agyIdRaw || '').trim();
   const agyTranscript = (transcript && transcript.startsWith(`${ AGY_BRAIN_DIR }/`))
     ? transcript
@@ -1123,10 +1127,6 @@ async function readIdentity(lib, id, transcript, deadline) {
   const agyTitle = !ai && cli === 'agy' && /^[A-Za-z0-9_-]{8,128}$/.test(agyId)
     ? agyAnnotationTitle(await readSmall(`${ AGENT_ROOT }/.home/.gemini/antigravity-cli/annotations/${ agyId }.pbtxt`))
     : '';
-  const generation = lib.bornStamp(born);
-  // Written after `new` stamped the generation, so one from before it is the previous holder's of a reused id.
-  const launch = launchText && lib.launchOfFile && !(generation && launchStat && launchStat.mtimeMs < Date.parse(generation) - 1000)
-    ? lib.launchOfFile(launchText) : null;
   // The transcript's own last record of it, which the title search keeps as it reads (or the full
   // incremental Antigravity transcript sum when the transcript lives in AGY_BRAIN_DIR).
   const recorded = (transcript ? titleScans.get(transcript)?.cost ?? null : null) ?? agyRecorded;
