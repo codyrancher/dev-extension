@@ -1,4 +1,5 @@
-// 01: Standard-mode shell & navigation (desktop + mobile drawer, header menu, Conversations mark).
+// 01: Standard-mode shell & navigation (desktop + mobile drawer, header menu, Conversations mark), and the phone's
+// layers keeping the page: no way out of the conversation list or a conversation goes back past Workbench's first entry.
 import assert from 'node:assert/strict';
 import { devUrl } from '../lib/rancher-auth.mjs';
 import { sleep } from '../lib/cdp-driver.mjs';
@@ -12,9 +13,9 @@ export async function run(ctx) {
   await page.goto(devUrl(baseUrl, 'my-work', { channel }), { waitMs: 2000 });
   await page.waitFor('[data-testid="dev-menu-toggle"]');
 
-  // Verify global nav entries in the sidebar (Notes, not Strata).
+  // Verify global nav entries (Notes, not Strata): the top bar's links (role="navigation") are named by their text.
   const navLabels = await page.eval(`
-    Array.from(document.querySelectorAll('nav a[aria-label], nav button[aria-label]'))
+    Array.from(document.querySelectorAll('nav a, nav button, [role="navigation"] a, [role="navigation"] button'))
       .map((el) => el.getAttribute('aria-label') || el.textContent.trim())
   `);
 
@@ -59,5 +60,192 @@ export async function run(ctx) {
   await page.setViewport(1440, 900, { isMobile: false });
   await sleep(300);
 
-  return `Nav verified (${ navLabels.join(', ') }); mobile drawer & Conversations mark ok`;
+  await ctx.step('Close the phone\'s layers every way, and stay on the page');
+  const layers = await layersKeepThePage(ctx);
+
+  return `Nav verified (${ navLabels.join(', ') }); mobile drawer & Conversations mark ok; ${ layers }`;
+}
+
+/** Counts the page's own Backs in the tab's session storage, which the page under Workbench (the same origin) reads too. */
+const COUNT_BACKS = `(() => {
+  const H = window.History.prototype;
+  const back = H.back;
+  const go = H.go;
+  const add = (n) => { try { sessionStorage.setItem('e2e.backs', String(Number(sessionStorage.getItem('e2e.backs') || 0) + n)); } catch (e) {} };
+  H.back = function() { add(1); return back.call(this); };
+  H.go = function(delta) { add(Math.max(0, -Number(delta || 0))); return go.call(this, delta); };
+})();`;
+
+/**
+ * The conversation list and the conversation over it each keep a history entry on a phone, so Back closes them. On
+ * 2026-12-16 the menu button (☰) with a conversation open went back three times for those two entries, and the third
+ * left Workbench for the entry under its first: after a GitHub sign-in that is Rancher's login page, which says "Log in
+ * again to continue.", so it read as being logged out, five times in four hours. Here the entry under Workbench's first
+ * is a page of Rancher's public API, and every way out of the layers must leave the tab on Workbench, at or above its
+ * first entry and where the layers opened: ☰, the back gesture, Escape, the Conversations button, a page gone to with
+ * them up, and a phone turned to a desktop's width. Once Workbench is up every write is answered in the tab (run.mjs's
+ * preference hold answers whatever is paused), and the terminal's sockets stay shut: the list wakes the agent and
+ * resumes a conversation, as the person whose token this is.
+ */
+async function layersKeepThePage(ctx) {
+  const { page, baseUrl, channel } = ctx;
+  const origin = new URL(baseUrl).origin;
+  const failures = [];
+  const ran = [];
+  // Asked again while a Back that left the document is still committing, which CDP answers with an error.
+  const nav = async(tries = 10) => {
+    try {
+      const h = await page.send('Page.getNavigationHistory');
+
+      return { index: h.currentIndex, url: String(h.entries[h.currentIndex]?.url || '') };
+    } catch (e) {
+      if (tries <= 0) {
+        throw e;
+      }
+      await sleep(300);
+
+      return nav(tries - 1);
+    }
+  };
+  const backs = () => page.eval('Number(sessionStorage.getItem("e2e.backs") || 0)').catch(() => '?');
+  const phone = () => page.setViewport(390, 844, { isMobile: true });
+  const desktop = () => page.setViewport(1440, 900, { isMobile: false });
+  const dialogUp = () => page.eval('!!document.querySelector(\'[role="dialog"]\')').catch(() => false);
+  const conversationUp = () => page.eval('!!document.querySelector(\'[data-testid="conversation-modal-title"]\')').catch(() => false);
+  const router = (to) => page.eval(`[...document.querySelectorAll('#__nuxt, #app, [data-v-app]')].map((el) => el.__vue_app__?.config?.globalProperties?.$router).find(Boolean).push(${ JSON.stringify(to) })`);
+  // While a page loads, only its preference writes are answered in the tab (the shell's own read of who is signed in
+  // is a POST); once it is up, every write is.
+  const hold = (urlPattern) => page.send('Fetch.enable', { patterns: [{ urlPattern, requestStage: 'Request' }] });
+  // History, still for a moment: whatever the layers asked for has landed.
+  const settled = async() => {
+    let last = (await nav()).index;
+
+    for (let still = 0, i = 0; still < 4 && i < 40; i++) {
+      await sleep(400);
+      const now = (await nav()).index;
+
+      still = now === last ? still + 1 : 0;
+      last = now;
+    }
+
+    return nav();
+  };
+  const escape = async() => {
+    for (const type of ['keyDown', 'keyUp']) {
+      await page.send('Input.dispatchKeyEvent', {
+        type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27,
+      });
+    }
+    await settled();
+  };
+  const gesture = async() => {
+    const h = await page.send('Page.getNavigationHistory');
+
+    await page.send('Page.navigateToHistoryEntry', { entryId: h.entries[h.currentIndex - 1].id });
+    await settled();
+  };
+  // The page the Backs ended on, once it has loaded: Workbench, or the page under it.
+  const landed = async() => {
+    const now = await settled();
+
+    await page.waitForLoad().catch(() => {});
+
+    return now;
+  };
+  // A page of Rancher's public API, then Workbench as a new document on a phone: the entry under Workbench's first.
+  const fresh = async() => {
+    await hold('*userpreferences*');
+    await phone();
+    await page.goto(`${ origin }/v3-public/authProviders?e2e=under-workbench`, { waitMs: 500 });
+    // As a new tab: no layers kept open from the last scenario, and no conversation closed in it to keep from resuming.
+    await page.eval('(localStorage.clear(), sessionStorage.clear(), true)').catch(() => {});
+    await page.goto(devUrl(baseUrl, 'my-work', { channel }), { waitMs: 2500 });
+    await page.waitFor('[data-testid="dev-drawer-toggle"]', { timeoutMs: 30_000 });
+    await sleep(1500);
+    await hold('*');
+
+    return (await nav()).index;
+  };
+  // Conversations, from the phone's header: the list, and the conversation it resumes over it.
+  const open = async() => {
+    const before = (await nav()).index;
+
+    await page.click('[data-testid="dev-ask"]');
+    for (let i = 0; i < 40 && !(await conversationUp()); i++) {
+      await sleep(400);
+    }
+
+    return { before, layers: (await settled()).index - before };
+  };
+  const times = async(n, fn) => {
+    for (let i = 0; i < n; i++) {
+      await fn();
+    }
+  };
+  const scenarios = [
+    ['☰ with them up', async() => {
+      await page.click('[data-testid="dev-drawer-toggle"]');
+      await settled();
+    }],
+    ['the back gesture, one per layer', ({ layers }) => times(layers, gesture)],
+    ['Escape, one per layer', ({ layers }) => times(layers, escape)],
+    ['the Conversations button again', async() => {
+      await page.click('[data-testid="dev-ask"]');
+      await settled();
+    }],
+    // The page's entry is pushed over the layers', and they put entries of their own over it again as they come back
+    // up on it: every way out ends on the page gone to's entry, and no Back undoes going there.
+    ['a page gone to with them up, then Escape, one per layer', async({ before, layers }) => {
+      await router('/dev/c/_/tools');
+      await settled();
+      await times(layers, escape);
+      const now = await nav();
+
+      assert.ok(now.url.includes('/dev/c/_/tools'), `the page gone to stays (now ${ now.url.replace(origin, '') })`);
+
+      return before + layers + 1;
+    }],
+    ['turned to a desktop\'s width, then Escape, one per layer', async({ layers }) => {
+      await desktop();
+      await settled();
+      await times(layers, escape);
+    }],
+    ['turned to a desktop\'s width, then the back gesture, one per layer', async({ layers }) => {
+      await desktop();
+      await settled();
+      await times(layers, gesture);
+    }],
+  ];
+
+  await page.send('Network.setBlockedURLs', { urls: ['*/exec?*', '*/attach?*'] });
+  const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', { source: COUNT_BACKS });
+
+  try {
+    for (const [name, close] of scenarios) {
+      try {
+        const first = await fresh();
+        const opened = await open();
+
+        assert.ok(opened.layers >= 1, 'Conversations put no entry in history');
+        const before = (await close(opened)) ?? opened.before;
+        const now = await landed();
+        const asked = await backs();
+
+        assert.ok(now.index >= first && now.url.includes('/dashboard/dev/'), `left Workbench for ${ now.url.replace(origin, '') }: its first entry is ${ first }, now ${ now.index }; ${ opened.layers } layers, ${ asked } Backs of the page's own`);
+        assert.equal(now.index, before, `${ opened.layers } layers closed, and history is ${ now.index - before } entries from where they opened (${ asked } Backs of the page's own)`);
+        assert.equal(await dialogUp(), false, 'a layer is still up');
+        ran.push(`${ name } (${ opened.layers } layers, ${ asked } Backs)`);
+      } catch (e) {
+        failures.push(`${ name }: ${ e.message.split('\n')[0] }`);
+      }
+    }
+  } finally {
+    await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(() => {});
+    await page.send('Network.setBlockedURLs', { urls: [] }).catch(() => {});
+    await hold('*userpreferences*').catch(() => {});
+    await desktop();
+  }
+  assert.deepEqual(failures, [], `the phone's layers went back past their own entries:\n  ${ failures.join('\n  ') }`);
+
+  return `layers kept the page: ${ ran.join('; ') }`;
 }

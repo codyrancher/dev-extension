@@ -5,7 +5,10 @@
  * navigation, on the login page too, since the bundle is served to it: every Workbench page this tab arrives at is kept
  * in sessionStorage, and on a phone an entry (Rancher's after-login dispatcher, its pick, or its Home opened by a load
  * or a sign-in) is sent on to that page, or to Workbench's landing, instead of whichever Rancher page the account's
- * landing preference names. It reads and redirects only: no preference is written.
+ * landing preference names. And on any width, Rancher's "Log in again to continue." page (`?timed-out`) asks Rancher once
+ * whether the session is still live, and when it is goes back to this tab's page: that page left in history under the
+ * first page after a sign-in is what a Back landed on, and read as a logout. It reads and redirects only: no preference
+ * is written.
  *
  * Page code that Chrome runs: every browser function is called on its own object or bare.
  */
@@ -13,7 +16,9 @@ import { isNarrow } from './design/narrow';
 import {
   BLANK_CLUSTER, DEV_PRODUCT, HOME_PAGE, HOME_ROUTE,
 } from './config/constants';
-import { LOGIN_LANDING_BACK_KEY, installLoginLanding } from './login-landing.mjs';
+import {
+  LOGIN_LANDING_BACK_KEY, LOGIN_STALE_KEY, installLoginLanding, installStaleLoginReturn,
+} from './login-landing.mjs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -45,6 +50,49 @@ function keep(fullPath: string): void {
   }
 }
 
+function lastStaleReturn(): number {
+  try {
+    return Number(tabStore()?.getItem(LOGIN_STALE_KEY) || 0);
+  } catch (e) {
+    return 0;
+  }
+}
+
+function noteStaleReturn(at: number): void {
+  try {
+    tabStore()?.setItem(LOGIN_STALE_KEY, String(at));
+  } catch (e) {
+    // Not kept: the next stale login page in this tab asks Rancher again, and a refused session still stays on it.
+  }
+}
+
+/**
+ * Rancher's own answer to whether this tab's session is live, asked plainly rather than through the shell's store, which
+ * logs out on a 401: on a login page a session that has ended just stays there.
+ */
+async function sessionAnswer(): Promise<{ status: number, cattleAuth: string }> {
+  try {
+    const res = await fetch('/v3/users?me=true', { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } });
+
+    return { status: res.status, cattleAuth: String(res.headers.get('x-api-cattle-auth') || '') };
+  } catch (e) {
+    return { status: 0, cattleAuth: '' };
+  }
+}
+
+/** A page restored from the back/forward cache runs no router, and comes back through `pageshow` alone. */
+function onRestored(fn: () => void): () => void {
+  const listener = (event: PageTransitionEvent) => {
+    if (event.persisted) {
+      fn();
+    }
+  };
+
+  window.addEventListener('pageshow', listener);
+
+  return () => window.removeEventListener('pageshow', listener);
+}
+
 /** Start once, from the product's init with the shell's store, whose `$router` the shell sets before any extension loads. */
 export function startLoginLanding(store: Json): void {
   const router = store?.$router;
@@ -63,9 +111,21 @@ export function startLoginLanding(store: Json): void {
     product: DEV_PRODUCT,
     home:    HOME_PAGE,
   });
+  unhook.push(...installStaleLoginReturn(router, {
+    location: () => ({ pathname: window.location.pathname, search: window.location.search }),
+    answer:   sessionAnswer,
+    back:     backPage,
+    last:     lastStaleReturn,
+    note:     noteStaleReturn,
+    now:      () => Date.now(),
+    go:       (href: string) => window.location.replace(href),
+    onShow:   onRestored,
+    product:  DEV_PRODUCT,
+    home:     HOME_PAGE,
+  }));
 }
 
-/** Take both hooks off the router: the shell unloading the extension (its logout does) or the product going away. */
+/** Take the hooks off: the shell unloading the extension (its logout does) or the product going away. */
 export function stopLoginLanding(): void {
   for (const off of unhook) {
     if (typeof off === 'function') {

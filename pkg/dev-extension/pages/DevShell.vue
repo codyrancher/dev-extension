@@ -830,13 +830,24 @@ export default {
       void toggleHooksInTab(Boolean(on)).catch(() => undefined);
     },
 
-    /** Toggle the mobile nav drawer, closing any open conversation modal so the drawer is never hidden behind it. */
+    /**
+     * Toggle the mobile nav drawer, closing any open conversation so the drawer is never hidden behind it. The list goes
+     * first and takes its conversation with it, each through its own history entry; only a page's conversation still
+     * up once they are gone is closed after. Closing the list's conversation as well went back a third time for two
+     * entries, past Workbench's first, onto the Rancher login page a sign-in leaves under it (2026-12-16).
+     */
     toggleDrawer() {
       this.drawer = !this.drawer;
-      if (this.drawer) {
-        this.conversations = false;
-        closeConversationModal();
+      if (!this.drawer) {
+        return;
       }
+      if (!this.conversations) {
+        closeConversationModal();
+
+        return;
+      }
+      this.conversations = false;
+      this.$nextTick(() => closeConversationModal());
     },
 
     /** Escape shuts the phone's drawer. The wordmark menu is a DevPopover, which shuts itself. */

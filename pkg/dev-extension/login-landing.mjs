@@ -172,3 +172,136 @@ export function installLoginLanding(router, env) {
 
   return [offAfter, offGuard];
 }
+
+/*
+ * Rancher's "Log in again to continue." page, opened while Rancher still answers for the session.
+ *
+ * A GitHub sign-in ends by replacing `/auth/verify` with the page it opens (shell `pages/auth/verify.vue`), so the login
+ * page the tab was sent to stays in history right under it. Rancher's login page says "Log in again to continue." from
+ * its `?timed-out` alone, without asking whether the session ended, so any Back onto it (a phone's back gesture, or a
+ * Back too many from a page) looked like being logged out, and signing in again put the same page under the next one
+ * (2026-12-16: five sessions in four hours, none of them ended). So that page, and only that page, asks Rancher once;
+ * when Rancher answers for the session it replaces itself with the tab's page. A session Rancher does not answer for
+ * stays on the login page, and so does a second return within LOGIN_STALE_GAP_MS, so a session Rancher refuses on the
+ * page's own load never goes round in a loop.
+ */
+
+/** sessionStorage: when this tab last went back from a stale login page (ms). */
+export const LOGIN_STALE_KEY = 'dev.login.stale';
+
+/** How long after one return another is refused. */
+export const LOGIN_STALE_GAP_MS = 30_000;
+
+/** The one query Rancher's timed-out page has: `logged-out`, `err`, `is-sso`, `is-slo` and every other say something else. */
+const LOGIN_STALE_QUERY = 'timed-out';
+
+/** Whether a page is Rancher's timed-out login page and nothing more: `/auth/login?timed-out`, under any base. */
+export function loginTimedOutOnly(pathname, search) {
+  if (!/(^|\/)auth\/login\/?$/.test(landingPathOf(pathname))) {
+    return false;
+  }
+  const keys = [...new URLSearchParams(String(search || '')).keys()];
+
+  return keys.length === 1 && keys[0] === LOGIN_STALE_QUERY;
+}
+
+/** Whether Rancher's own answer says the session is live: 200, and `X-Api-Cattle-Auth: true`. */
+export function loginSessionLive(answer) {
+  return Number(answer?.status) === 200 && String(answer?.cattleAuth ?? '').trim().toLowerCase() === 'true';
+}
+
+/**
+ * Where a stale login page goes instead, or null to stay.
+ *
+ * - `pathname`/`search`: where the tab is once Rancher has answered (a press of "Log in" in the meantime wins).
+ * - `answer`: Rancher's answer to `GET /v3/users?me=true`, `{ status, cattleAuth }`.
+ * - `back`: this tab's last Workbench page (LOGIN_LANDING_BACK_KEY), or ''.
+ * - `last`/`now`: when this tab last went back from one (LOGIN_STALE_KEY), and now, in ms.
+ *
+ * Answers `{ path: back }`, or `{ index: true }` (Rancher's after-login dispatcher, which a phone's login landing sends on).
+ */
+export function loginStaleReturn({
+  pathname = '', search = '', answer = null, back = '', last = 0, now = 0, product = 'dev', home = 'home',
+} = {}) {
+  if (!loginTimedOutOnly(pathname, search) || !loginSessionLive(answer)) {
+    return null;
+  }
+  const since = Number(now) - Number(last || 0);
+
+  if (Number(last) > 0 && since >= 0 && since < LOGIN_STALE_GAP_MS) {
+    return null;
+  }
+
+  return pageToRemember(back, { product, home }) ? { path: back } : { index: true };
+}
+
+/**
+ * Ask Rancher on the timed-out login page, and go back into the tab when it answers for the session: when the hooks
+ * go on (the bundle starts on that page), on each navigation to it, and when it comes back from the back/forward cache,
+ * which runs no router. One question at a time. Answers the functions that take it off.
+ *
+ * `env`: `location()` (`{ pathname, search }` now), `answer()` (a promise of Rancher's answer), `back()` (the kept page),
+ * `last()` and `note(ms)` (LOGIN_STALE_KEY), `now()`, `go(href)` (replace this page), `onShow(fn)` (pageshow from the
+ * cache, answering its off), `product`, `home`.
+ */
+export function installStaleLoginReturn(router, env) {
+  const product = env.product || 'dev';
+  const home = env.home || 'home';
+  let asking = null;
+
+  const check = () => {
+    const at = env.location() || {};
+
+    if (asking || !loginTimedOutOnly(at.pathname, at.search)) {
+      return asking || Promise.resolve(null);
+    }
+    asking = Promise.resolve().then(() => env.answer()).catch(() => null).then((answer) => {
+      const now = env.location() || {};
+      const where = loginStaleReturn({
+        pathname: now.pathname,
+        search:   now.search,
+        answer,
+        back:     String(env.back() || ''),
+        last:     Number(env.last() || 0),
+        now:      Number(env.now()),
+        product,
+        home,
+      });
+
+      if (!where) {
+        return null;
+      }
+      let href = '';
+
+      try {
+        const page = router.resolve('path' in where ? where.path : '/');
+
+        href = page?.matched?.length ? String(page.href || '') : '';
+      } catch (e) {
+        href = '';
+      }
+      if (!href) {
+        return null;
+      }
+      env.note(Number(env.now()));
+      env.go(href);
+
+      return href;
+    }).finally(() => {
+      asking = null;
+    });
+
+    return asking;
+  };
+
+  const offAfter = router.afterEach((to, _from, failure) => {
+    if (!failure && to?.name === 'auth-login') {
+      check();
+    }
+  });
+  const offShow = env.onShow(() => check());
+
+  check();
+
+  return [offAfter, offShow];
+}

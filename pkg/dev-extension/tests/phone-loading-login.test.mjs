@@ -256,9 +256,14 @@ test('the page hooks: the rules\' install, with this tab\'s note and the 760px q
   assert.match(ts, /narrow: {2}isNarrow,/, 'the same 760px query every phone rule uses');
   assert.match(ts, /asked: {3}\(\) => store\?\.state\?\.prefs\?\.authRedirect,/);
   assert.match(ts, /landing: \{ name: HOME_ROUTE, params: \{ product: DEV_PRODUCT, cluster: BLANK_CLUSTER \} \},/);
-  for (const write of [/prefs\/set/, /\bfetch\b/, /dispatch\(/, /localStorage/, /userpreferences/]) {
+  for (const write of [/prefs\/set/, /dispatch\(/, /localStorage/, /userpreferences/]) {
     assert.doesNotMatch(ts + mjs, write, `${ write }: the account's landing page and every other preference stay as the person set them`);
   }
+  // One request, a read: the timed-out login page asks Rancher whether its session is live (login-stale-return.test.mjs).
+  assert.deepEqual(ts.match(/\bfetch\(/g), ['fetch('], 'one request');
+  assert.match(ts, /fetch\('\/v3\/users\?me=true', \{ credentials: 'same-origin', cache: 'no-store', headers: \{ accept: 'application\/json' \} \}\)/);
+  assert.doesNotMatch(ts + mjs, /\bmethod:|\bbody:/, 'and nothing sent');
+  assert.doesNotMatch(mjs, /\bfetch\b/);
   // Started by the product's init, which the shell runs inside its own guard of the tab's first navigation, on the
   // login page too. Taken off with the extension.
   const product = code('product.ts');

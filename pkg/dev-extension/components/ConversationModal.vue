@@ -29,6 +29,14 @@ const registry = conversationModalRegistry();
 /** The dialogs on the page by token, so the one that takes another's place can tell it to close. */
 const mounted = new Map();
 let tokens = 0;
+/**
+ * The mark of the entry a Back has been asked to take and has not landed yet, or ''. history.back() is a task, so until
+ * it lands history.state is still the entry it leaves: a dialog closed two ways in one tick (its close, then its caller
+ * taking it away) went back once for each, and the phone's ☰ went back three times for two entries, past Workbench's
+ * first entry onto the Rancher login page a sign-in leaves under it, which read as being logged out (2026-12-16). An
+ * entry is the registry's, not one dialog's: one that takes another's place takes its entry, and a Back on its way.
+ */
+let leaving = '';
 
 /** Close whichever ConversationModal is currently open (e.g. when opening the mobile nav drawer). */
 export function closeConversationModal() {
@@ -163,8 +171,9 @@ export default {
     if (registry.shown === null) {
       holdPage(false);
     }
-    // Taken away by its caller (a route change, a phone turned wide) with its entry still there: the entry goes too.
-    if (pop && ownEntry(mark)) {
+    // Taken away by its caller (a route change, a phone turned wide) with its entry still there: the entry goes too,
+    // unless the Back that takes it is already on its way.
+    if (pop && ownEntry(mark) && leaving !== mark) {
       history.back();
     }
   },
@@ -172,16 +181,27 @@ export default {
   methods: {
     /** ×, Escape or the veil: back through its entry while it has one, so every way out is the same one. */
     requestClose(why) {
-      if (registry.shown === this.token && registry.entry && ownEntry()) {
-        history.back();
+      if (registry.shown === this.token && registry.entry) {
+        // Asked again before the Back it asked for landed (a second press, or ☰ after ×): the pop closes it.
+        if (leaving && leaving === registry.mark) {
+          return;
+        }
+        if (ownEntry()) {
+          leaving = registry.mark;
+          history.back();
 
-        return;
+          return;
+        }
       }
       this.$emit('close', why || 'button');
     },
 
     onPop() {
       if (ownEntry()) {
+        // The Back took only an entry pushed over this dialog's (a workspace modal's layer for it): its own is still
+        // there, and the next close goes back through it.
+        leaving = '';
+
         return;
       }
       if (registry.popped(this.token)) {

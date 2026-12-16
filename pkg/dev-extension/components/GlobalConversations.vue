@@ -98,6 +98,11 @@ export default {
       entries:          0,
       /** The mark the list's entry was pushed with (history-entry.mjs): the key alone is also on the entries a reload left. */
       entryMark:        '',
+      /**
+       * The Back the list asked for, until it lands: history.state is the entry it leaves until then, so a second way
+       * out in the same tick (Escape, then its unmount) would go back again, past the page (ConversationModal's `leaving`).
+       */
+      leaving:          false,
       /** Quietly retrying the agent credential after a transient failure once session reads succeed. */
       retryingIdentity: false,
       timer:            null,
@@ -207,7 +212,7 @@ export default {
   beforeUnmount() {
     window.removeEventListener('popstate', this.onPop);
     clearInterval(this.timer);
-    if (this.entries >= 1 && historyEntryIs(history.state, HISTORY_KEY, this.entryMark)) {
+    if (this.entries >= 1 && !this.leaving && historyEntryIs(history.state, HISTORY_KEY, this.entryMark)) {
       this.entries = 0;
       history.back();
     }
@@ -246,6 +251,9 @@ export default {
     /** A pop that went past the list's own entry closes the list; the conversation's entry going is ConversationModal's. */
     onPop() {
       if (historyEntryIs(history.state, HISTORY_KEY, this.entryMark)) {
+        // The Back took only an entry over the list's own: the next way out goes back through it.
+        this.leaving = false;
+
         return;
       }
       if (this.entries) {
@@ -254,9 +262,16 @@ export default {
       this.$emit('close');
     },
 
-    /** Close the list: back through its history entry if it has one, directly if not. */
+    /**
+     * Close the list: back through its history entry while history holds it, directly if not. A page the person went to
+     * with the list open is pushed over its entry, and a Back from there would undo that, not close the list.
+     */
     back() {
-      if (this.entries >= 1) {
+      if (this.leaving) {
+        return;
+      }
+      if (this.entries >= 1 && historyEntryIs(history.state, HISTORY_KEY, this.entryMark)) {
+        this.leaving = true;
         history.back();
 
         return;
