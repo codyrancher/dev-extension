@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1001",
+    "date": "2026-12-16",
+    "summary": "Kept the top header fixed in place on mobile so page scrolling and focus changes cannot push it out of view."
+  },
+  {
     "version": "0.3.1000",
     "date": "2026-12-16",
     "summary": "Improved realtime structured chat streaming (thought deltas, tool calls, live prompts, instant turn acks, no blank placeholders) and hid the Terminal toggle on structured chats."
@@ -150,11 +155,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   },
   {
     "version": "0.3.972",
-    "date": "2026-12-15",
-    "summary": "Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks."
-  },
-  {
-    "version": "0.3.971",
     "date": "2026-12-15",
     "summary": "Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks."
   }

@@ -1,1 +1,1 @@
-0.3.1000	19c4e946b44b0aed	Improved realtime structured chat streaming (thought deltas, tool calls, live prompts, instant turn acks, no blank placeholders) and hid the Terminal toggle on structured chats.
+0.3.1001	19c4e946b44b0aed	Kept the top header fixed in place on mobile so page scrolling and focus changes cannot push it out of view.
