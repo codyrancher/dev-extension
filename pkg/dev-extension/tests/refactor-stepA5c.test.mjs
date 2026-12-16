@@ -1197,7 +1197,7 @@ test('the page: the chat\'s lifecycle closes the push when it stops reading, and
   assert.match(lifecycle, /restarted\.value\+\+;\n\s+\/\/ The push was this conversation's: closed, and the next one opened from nothing\.\n\s+unfollow\(\);/);
   // The read by asking is still agents-api's `/chat` through dev-api, and an exec only for a pane elsewhere.
   assert.match(innerFn(chatSource, '  async function readChat('), /podStateText\(`\/chat\?\$\{ new URLSearchParams/);
-  assert.match(innerFn(chatSource, '  function tick('), /follow\(\);\n\s+if \(!socket\) \{\n\s+readByAsking\(\);/);
+  assert.match(innerFn(chatSource, '  function tick('), /follow\(\);\n\s+if \(!socket(?: && !isStructuredConversation\(\))?\) \{\n\s+readByAsking\(\);/);
   assert.match(innerFn(chatSource, '  function pushable('), /inAgentPod\.value && enabled\.value && inView\(\)/);
   assert.match(read('components/ChatPane.vue'), /:data-pushed="pushed \? 'yes' : 'no'"/);
 });

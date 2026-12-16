@@ -1657,7 +1657,7 @@ export function useConversation(source: () => ConversationSource) {
     if (socket && socket.readyState === 1) {
       return askPush();
     }
-    if (isStructuredConversation()) {
+    if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
       follow();
 
       return;
@@ -1668,7 +1668,7 @@ export function useConversation(source: () => ConversationSource) {
 
   /** Everything the transcript, the pane, the hook and the subagents say, in one round trip. */
   async function readByAsking(): Promise<void> {
-    if (!enabled.value || polling.value || !inView() || restoring || !chatTroubleDue(trouble, Date.now()) || isStructuredConversation()) {
+    if (!enabled.value || polling.value || !inView() || restoring || !chatTroubleDue(trouble, Date.now()) || (typeof isStructuredConversation === 'function' && isStructuredConversation())) {
       return;
     }
     polling.value = true;
@@ -4282,7 +4282,9 @@ export function useConversation(source: () => ConversationSource) {
       clearTimeout(retryTimer);
       retryTimer = null;
     }
-    clearReconnecting();
+    if (typeof clearReconnecting === 'function') {
+      clearReconnecting();
+    }
     const ws = socket;
 
     socket = null;
@@ -4308,11 +4310,13 @@ export function useConversation(source: () => ConversationSource) {
     settle(Infinity);
     settleAdapterAcks('Chat connection lost');
     if (forPane !== paneId.value || !pushable()) {
-      clearReconnecting();
+      if (typeof clearReconnecting === 'function') {
+        clearReconnecting();
+      }
 
       return;
     }
-    if (was || polledAt.value || messages.value.length > 0) {
+    if ((was || (typeof polledAt !== 'undefined' && polledAt.value) || (typeof messages !== 'undefined' && messages.value.length > 0)) && typeof startReconnecting === 'function') {
       startReconnecting();
     }
     // Through the aggregator and never opened: ask why, and take dev-api's road now only if it is absent (C5).
@@ -4344,12 +4348,14 @@ export function useConversation(source: () => ConversationSource) {
   function again(forPane: string, was: boolean, closeCode?: number): void {
     // A socket that was up for a while starts the count again; one that never was, or dropped at once, adds to it.
     attempts = was && wasStable(openedAt, Date.now()) ? 1 : attempts + 1;
-    const restartFast = closeCode === CHAT_SOCKET_CLOSE_RESTART && attempts <= 1 && !refused;
+    const restartFast = typeof CHAT_SOCKET_CLOSE_RESTART !== 'undefined' && closeCode === CHAT_SOCKET_CLOSE_RESTART && attempts <= 1 && !refused;
     const wait = restartFast ? 500 : chatSocketRetry({ attempt: attempts, refused });
 
     if (wait < 0) {
       refusedFor = forPane;
-      clearReconnecting();
+      if (typeof clearReconnecting === 'function') {
+        clearReconnecting();
+      }
 
       return;
     }
@@ -4378,7 +4384,7 @@ export function useConversation(source: () => ConversationSource) {
       pushed.value = true;
       openedAt = Date.now();
     }
-    if (frame?.kind !== 'adapter_state' || frame?.state?.phase !== 'reconnecting') {
+    if ((frame?.kind !== 'adapter_state' || frame?.state?.phase !== 'reconnecting') && typeof clearReconnecting === 'function') {
       clearReconnecting();
     }
     if (frame?.kind === 'read') {

@@ -410,7 +410,7 @@ export default {
     },
     /** "Not running", but not before a poll and CLI have settled or between a restart's stop and its start. */
     goneShown() {
-      return !this.reconnecting && !!(this.polledAt && this.cliKnown && this.pane.gone) && this.restart.step !== 'restarting';
+      return !!(this.polledAt && this.cliKnown && this.pane.gone) && this.restart.step !== 'restarting' && !this.reconnecting;
     },
     /** The subagent whose transcript is on show. */
     viewedRow() {
