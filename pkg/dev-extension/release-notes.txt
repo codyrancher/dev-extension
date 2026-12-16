@@ -8,6 +8,7 @@
 # Ship adds the new version's line at the top. Then `node scripts/gen-release-notes.mjs` (the tests run --check, and a
 # version without a line fails them, so it is never published). The bundle carries the newest 30; the chart carries
 # its own as an annotation, so Dev can say what a newer version changes before it is installed.
+0.3.98503 2026-12-16 Fixes under the hood; nothing looks different.
 0.3.98502 2026-12-15 Workbench can now finish its multi-user update on a Rancher that ran a version from before it: an administrator presses Finish the update, and the existing work stays its owner's.
 0.3.98501 2026-12-15 Dev 0.3.885 to 0.3.985 merged in: Workbench is multi-user, with People in Settings, shared workspaces, Hooks under Tools and a new phone layout. Finish the update in Settings → About.
 0.3.87615 2026-12-15 Settings chooses how new conversations connect to Claude, the shared browser comes back by itself, Open workspace is on every card, and the Assistant folds repeated messages.

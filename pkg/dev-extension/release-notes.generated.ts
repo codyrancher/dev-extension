@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.98503",
+    "date": "2026-12-16",
+    "summary": "Fixes under the hood; nothing looks different."
+  },
+  {
     "version": "0.3.98502",
     "date": "2026-12-15",
     "summary": "Workbench can now finish its multi-user update on a Rancher that ran a version from before it: an administrator presses Finish the update, and the existing work stays its owner's."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.974",
     "date": "2026-12-15",
     "summary": "Fixed hooks repository push reading full hook records from hooksStore.list()."
-  },
-  {
-    "version": "0.3.973",
-    "date": "2026-12-15",
-    "summary": "Fixed caller context resolution when pushing or pulling hooks to a private GitHub repository."
   }
 ];
 

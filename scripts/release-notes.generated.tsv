@@ -1,1 +1,1 @@
-0.3.98502	19c4e946b44b0aed	Workbench can now finish its multi-user update on a Rancher that ran a version from before it: an administrator presses Finish the update, and the existing work stays its owner's.
+0.3.98503	19c4e946b44b0aed	Fixes under the hood; nothing looks different.
