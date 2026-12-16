@@ -2528,7 +2528,7 @@ async function paneStart(input) {
       const cwd = await paneWorkdir(id);
 
       try {
-        await mgr.attach(id, {
+        const adapterInst = await mgr.attach(id, {
           adapter:     targetAdapter,
           cli:         cli || (targetAdapter === 'acp' ? 'agy' : 'claude'),
           sessionId:   readSessionId(id, SESSIONS_DIR),
@@ -2539,6 +2539,15 @@ async function paneStart(input) {
           env:         { ...process.env, HOME: PANE_HOME, PATH: `${ PANE_HOME }/.local/bin:${ process.env.PATH || '/usr/local/bin:/usr/bin:/bin' }` },
           asPaneUser,
         });
+        const queueFile = `${ AGENT_ROOT }/.queue/${ id }`;
+        const queuedText = await fs.promises.readFile(queueFile, 'utf8').catch(() => '');
+
+        if (queuedText.trim()) {
+          await fs.promises.unlink(queueFile).catch(() => {});
+          adapterInst.sendTurn(queuedText.trim()).catch((e) => {
+            console.error(`[state-api] queued first turn for ${ id } failed: ${ e?.message || e }`);
+          });
+        }
 
         return { status: 200, adapter: targetAdapter };
       } catch (e) {

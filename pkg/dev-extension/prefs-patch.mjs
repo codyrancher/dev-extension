@@ -68,12 +68,15 @@ export const PREFS_PATCH_FIELDS = {
   firstSteps:       'map',
   // A workspace's conversations closed from their tab, by conversation id: when (WorkspaceRail.vue). Reopened, the key goes.
   closedConversations: 'map',
+  // New conversation runtime: 'structured' (default: ACP for Antigravity, stream-json for Claude Code) or 'tmux' (legacy PTY).
+  chatAdapter:      'value',
 };
 
 /** The values a `value` field may be set to, where it is a choice rather than any string (a typo is refused, not kept). */
 export const PREFS_PATCH_CHOICES = {
   interruptDuty:        ['on', 'off'],
   'focus.nextUpFilter': ['all', 'review', 'development', 'new', 'documentation', 'newdoc'],
+  chatAdapter:          ['structured', 'tmux'],
 };
 
 /** The operations, in the order a reader meets them. */

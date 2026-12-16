@@ -18,10 +18,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { chatSocketMessage } from '../chat-socket.mjs';
+
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
 const chatSource = read('chat-conversation.ts');
 const podTerminalSource = read('components/PodTerminal.vue');
+const chatPaneSource = read('components/ChatPane.vue');
+const inlineChatSource = read('components/chat/InlineChat.vue');
 
 function fnOf(text, head) {
   const start = text.indexOf(head);
@@ -104,8 +108,8 @@ async function makeAdapterRig() {
     '      }',
     '      return;',
     '    }',
-    '    if (rig.autoAck && msg.command) {',
-    '      queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ kind: "adapter_ack", ask: msg.ask, command: msg.command, ok: true, adapter: msg.adapter }) }));',
+    '    if (rig.autoAck && msg.cmd) {',
+    '      queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ kind: "adapter_ack", cmd: msg.cmd, cmdId: msg.cmdId, ok: true, adapter: msg.adapter }) }));',
     '    }',
     '  }',
     '  close() { this.readyState = 3; }',
@@ -160,6 +164,15 @@ async function makeAdapterRig() {
     'const tails = ref<any>({});',
     'const picks = ref<any>({});',
     'const picked = ref<any>({ model: null, effort: null });',
+    'const optionBusy = ref("");',
+    'const agyFamilies = ref<any[]>([{ name: "Gemini 2.5 Pro", id: "gemini-2.5-pro" }]);',
+    'const agyPicked = ref<Record<string, string>>({});',
+    'const agyModelId = (family: any) => family?.id || "";',
+    'const isSafeOptionValue = (v: string) => /^[A-Za-z0-9._:/-]+$/.test(v);',
+    'const pickedChoice = (_k: string, v: string) => v;',
+    'const start = async() => { rig.calls.push(["start"]); attached.value = true; };',
+    'const readOptions = async() => { rig.calls.push(["readOptions"]); };',
+    'const applyAgyOption = async(kind: string, value: string) => { rig.calls.push(["applyAgyOption", kind, value]); };',
     'let restoring: any = null;',
     'let trouble = chatTroubleNone();',
     'const sayNotice = (t: string) => rig.calls.push(["notice", t]);',
@@ -218,10 +231,11 @@ async function makeAdapterRig() {
     innerFn(chatSource, '  async function choose('),
     innerFn(chatSource, '  async function answerOther('),
     innerFn(chatSource, '  async function stop('),
+    innerFn(chatSource, '  async function applyOption('),
     push,
     'export {',
-    '  adapterMode, state, pane, paneText, messages, draft, pending, error, attached, alive, pushed, polledAt, grew, restarted,',
-    '  follow, unfollow, heard, retime, derive, prunePending, send, choose, answerOther, stop, handoffToAdapter, handoffToTmux,',
+    '  cli, adapterMode, state, pane, paneText, messages, draft, pending, error, attached, alive, pushed, polledAt, grew, restarted,',
+    '  follow, unfollow, heard, retime, derive, prunePending, send, choose, answerOther, stop, applyOption, handoffToAdapter, handoffToTmux,',
     '};',
   ]);
 }
@@ -319,14 +333,16 @@ test('send(), stop(), choose(), and answerOther() route over WebSocket commands 
   // 1. send() -> send_turn
   mod.draft.value = 'Run the suite';
   await mod.send();
-  assert.equal(mod.rig.sentFrames.at(-1).command, 'send_turn');
+  assert.equal(mod.rig.sentFrames.at(-1).cmd, 'send_turn');
   assert.equal(mod.rig.sentFrames.at(-1).text, 'Run the suite');
+  assert.ok(chatSocketMessage(JSON.stringify(mod.rig.sentFrames.at(-1))), 'send_turn frame validates against chatSocketMessage');
   assert.equal(mod.draft.value, '', 'draft cleared after adapter_ack');
   assert.ok(!mod.rig.calls.some((c) => c[0] === 'say'), 'legacy say() not called when adapter socket is open');
 
   // 2. stop() -> interrupt (zero Escape keys)
   await mod.stop();
-  assert.equal(mod.rig.sentFrames.at(-1).command, 'interrupt');
+  assert.equal(mod.rig.sentFrames.at(-1).cmd, 'interrupt');
+  assert.ok(chatSocketMessage(JSON.stringify(mod.rig.sentFrames.at(-1))), 'interrupt frame validates against chatSocketMessage');
   assert.ok(!mod.rig.calls.some((c) => c[0] === 'keys'), 'no Escape keystrokes in adapter mode');
 
   // 3. choose() on permission -> respond_request
@@ -338,9 +354,10 @@ test('send(), stop(), choose(), and answerOther() route over WebSocket commands 
     },
   }));
   await mod.choose({ key: 'allow', label: 'Allow', selected: true });
-  assert.equal(mod.rig.sentFrames.at(-1).command, 'respond_request');
+  assert.equal(mod.rig.sentFrames.at(-1).cmd, 'respond_request');
   assert.equal(mod.rig.sentFrames.at(-1).requestId, 'perm-1');
   assert.equal(mod.rig.sentFrames.at(-1).decision, 'allow');
+  assert.ok(chatSocketMessage(JSON.stringify(mod.rig.sentFrames.at(-1))), 'respond_request frame validates against chatSocketMessage');
 
   // 4. choose() on question -> respond_input
   mod.heard(JSON.stringify({
@@ -358,18 +375,19 @@ test('send(), stop(), choose(), and answerOther() route over WebSocket commands 
     },
   }));
   await mod.choose({ key: '2', label: 'dev', selected: false });
-  assert.equal(mod.rig.sentFrames.at(-1).command, 'respond_input');
+  assert.equal(mod.rig.sentFrames.at(-1).cmd, 'respond_input');
   assert.equal(mod.rig.sentFrames.at(-1).requestId, 'q-9');
   assert.equal(mod.rig.sentFrames.at(-1).answer, 'dev');
+  assert.ok(chatSocketMessage(JSON.stringify(mod.rig.sentFrames.at(-1))), 'respond_input frame validates against chatSocketMessage');
 
   // 5. answerOther() -> respond_input with free text
   await mod.answerOther('release-2.14');
-  assert.equal(mod.rig.sentFrames.at(-1).command, 'respond_input');
+  assert.equal(mod.rig.sentFrames.at(-1).cmd, 'respond_input');
   assert.equal(mod.rig.sentFrames.at(-1).requestId, 'q-9');
   assert.equal(mod.rig.sentFrames.at(-1).answer, 'release-2.14');
 
   // 6. Failed adapter_ack restores draft and surfaces error
-  mod.rig.ackOverride = (msg) => ({ kind: 'adapter_ack', ask: msg.ask, command: msg.command, ok: false, error: 'Adapter busy' });
+  mod.rig.ackOverride = (msg) => ({ kind: 'adapter_ack', cmd: msg.cmd, cmdId: msg.cmdId, ok: false, error: 'Adapter busy' });
   mod.heard(JSON.stringify({ kind: 'adapter_state', adapter: 'acp', state: { phase: 'idle', activeRequests: [] } }));
   mod.draft.value = 'keep me on failure';
   await mod.send();
@@ -404,13 +422,15 @@ test('handoffToTmux() and handoffToAdapter() emit WebSocket hand-off commands (i
   mod.adapterMode.value = 'acp';
 
   await mod.handoffToTmux();
-  assert.equal(mod.rig.sentFrames.at(-1).command, 'handoff_to_tmux');
+  assert.equal(mod.rig.sentFrames.at(-1).cmd, 'handoff_to_tmux');
+  assert.ok(chatSocketMessage(JSON.stringify(mod.rig.sentFrames.at(-1))), 'handoff_to_tmux validates');
   assert.equal(mod.adapterMode.value, 'tmux');
 
   // When socket is open, handoffToAdapter sends immediately.
   await mod.handoffToAdapter('acp');
-  assert.equal(mod.rig.sentFrames.at(-1).command, 'handoff_to_adapter');
+  assert.equal(mod.rig.sentFrames.at(-1).cmd, 'handoff_to_adapter');
   assert.equal(mod.rig.sentFrames.at(-1).adapter, 'acp');
+  assert.ok(chatSocketMessage(JSON.stringify(mod.rig.sentFrames.at(-1))), 'handoff_to_adapter validates');
   assert.equal(mod.adapterMode.value, 'acp');
 
   // When socket is not yet open, handoffToAdapter queues and flushes on ws.onopen.
@@ -422,8 +442,78 @@ test('handoffToTmux() and handoffToAdapter() emit WebSocket hand-off commands (i
   assert.ok(mod.rig.fakeWs, 'follow() opened a new socket');
   mod.rig.fakeWs.onopen();
   await new Promise((r) => setTimeout(r, 10));
-  assert.equal(mod.rig.sentFrames.at(-1).command, 'handoff_to_adapter');
+  assert.equal(mod.rig.sentFrames.at(-1).cmd, 'handoff_to_adapter');
   assert.equal(mod.rig.sentFrames.at(-1).adapter, 'stream-json');
+});
+
+test('applyOption routes model/effort/mode over set_model and set_mode in adapter mode, falling back to tmux when adapterMode is tmux', async() => {
+  const mod = await makeAdapterRig();
+
+  mod.follow();
+  mod.cli.value = 'claude';
+  mod.heard(JSON.stringify({
+    kind:    'adapter_state',
+    adapter: 'stream-json',
+    state:   { phase: 'idle', model: 'sonnet', effort: 'medium', activeRequests: [] },
+  }));
+
+  await mod.applyOption('model', 'opus');
+  assert.equal(mod.rig.sentFrames.at(-1).cmd, 'set_model');
+  assert.equal(mod.rig.sentFrames.at(-1).model, 'opus');
+  assert.equal(mod.rig.sentFrames.at(-1).effort, 'medium');
+  assert.ok(chatSocketMessage(JSON.stringify(mod.rig.sentFrames.at(-1))), 'set_model validates');
+  assert.equal(mod.state.value.model, 'opus');
+  assert.ok(!mod.rig.calls.some((c) => c[0] === 'say'), 'does not type /model into tmux in adapter mode');
+
+  await mod.applyOption('effort', 'high');
+  assert.equal(mod.rig.sentFrames.at(-1).cmd, 'set_model');
+  assert.equal(mod.rig.sentFrames.at(-1).model, 'opus');
+  assert.equal(mod.rig.sentFrames.at(-1).effort, 'high');
+  assert.ok(chatSocketMessage(JSON.stringify(mod.rig.sentFrames.at(-1))), 'set_model effort validates');
+  assert.equal(mod.state.value.effort, 'high');
+
+  await mod.applyOption('mode', 'plan');
+  assert.equal(mod.rig.sentFrames.at(-1).cmd, 'set_mode');
+  assert.equal(mod.rig.sentFrames.at(-1).mode, 'plan');
+  assert.ok(chatSocketMessage(JSON.stringify(mod.rig.sentFrames.at(-1))), 'set_mode validates');
+  assert.equal(mod.state.value.mode, 'plan');
+
+  // Legacy tmux mode falls back to typing `/model` via say().
+  mod.adapterMode.value = 'tmux';
+  mod.attached.value = true;
+  await mod.applyOption('model', 'haiku');
+  assert.ok(mod.rig.calls.some((c) => c[0] === 'say' && c[1] === '/model haiku'), 'tmux fallback types /model');
+});
+
+test('ClaudeStreamAdapter partial streaming deltas and server-owned queuedFollowUps render cleanly', async() => {
+  const mod = await makeAdapterRig();
+
+  mod.cli.value = 'claude';
+  mod.heard(JSON.stringify({
+    kind:    'adapter_state',
+    adapter: 'stream-json',
+    state:   { phase: 'working', turns: [], activeRequests: [], queuedFollowUps: ['follow-up 1'] },
+  }));
+
+  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'thinking_delta', turnId: 'c1', delta: 'Let me check...' } }));
+  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'message_delta', turnId: 'c1', delta: 'Hello ' } }));
+  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'assistant_partial', turnId: 'c1', delta: 'world!' } }));
+  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'tool_use', tool: { id: 'tc1', name: 'Bash', input: { command: 'ls' } } } }));
+  mod.heard(JSON.stringify({ kind: 'adapter_event', event: { type: 'tool_result', tool: { id: 'tc1', result: 'ok' } } }));
+
+  const last = mod.messages.value.at(-1);
+
+  assert.equal(last.thinking, 'Let me check...');
+  assert.equal(last.text, 'Hello world!');
+  assert.equal(last.tools.length, 1);
+  assert.equal(last.tools[0].result, 'ok');
+  assert.deepEqual(mod.state.value.queue, ['follow-up 1']);
+
+  // ChatPane and InlineChat render ChatQuestion and queued follow-ups with ui/ primitives.
+  assert.match(chatPaneSource, /<ChatQuestion[\s\S]{0,120}:dialog="pane\.dialog"/);
+  assert.match(chatPaneSource, /v-else-if="m\.inQueue"/);
+  assert.match(inlineChatSource, /<ChatQuestion[\s\S]{0,120}:dialog="pane\.dialog"/);
+  assert.match(inlineChatSource, /waitingCount/);
 });
 
 test('PodTerminal.vue hands off to structured adapter on terminal -> chat transition and guards background attach', () => {
@@ -432,4 +522,35 @@ test('PodTerminal.vue hands off to structured adapter on terminal -> chat transi
   assert.match(podTerminalSource, /this\.\$refs\.chat\?\.handoffToTmux\?\.\(\)/);
   assert.match(podTerminalSource, /else if \(prev === 'terminal' && view === 'chat'\)/);
   assert.match(podTerminalSource, /this\.\$refs\.chat\?\.handoffToAdapter\?\.\(adapter\)/);
+});
+
+test('chatAdapter preference defaults new conversations to structured mode with tmux opt-out in Settings', async() => {
+  const { prefsPatchCheck, prefsPatchApply } = await import('../prefs-patch.mjs');
+  const { prefsFromStored } = await import('../prefs-of.mjs');
+
+  assert.equal(prefsPatchCheck([{ op: 'set', path: 'chatAdapter', value: 'structured' }]), '');
+  assert.equal(prefsPatchCheck([{ op: 'set', path: 'chatAdapter', value: 'tmux' }]), '');
+  assert.notEqual(prefsPatchCheck([{ op: 'set', path: 'chatAdapter', value: 'bogus' }]), '');
+
+  const patched = prefsPatchApply({}, [{ op: 'set', path: 'chatAdapter', value: 'tmux' }]);
+
+  assert.equal(prefsFromStored(patched).chatAdapter, 'tmux');
+  assert.equal(prefsFromStored({ chatAdapter: 'structured' }).chatAdapter, 'structured');
+  assert.equal(prefsFromStored({ chatAdapter: 'invalid' }).chatAdapter, undefined);
+
+  const serverSrc = read('dev-api/server.mjs');
+  const settingsSrc = read('pages/Settings.vue');
+  const stateApiSrc = read('seed/agent/state-api.mjs');
+
+  assert.match(serverSrc, /function preferredAdapterFor\(cli, chatAdapter\)/);
+  assert.match(serverSrc, /chatAdapter === 'tmux'[\s\S]{0,60}return 'tmux'/);
+  assert.match(serverSrc, /cli === 'agy' \? 'acp' : 'stream-json'/);
+  assert.match(serverSrc, /conversationPaneStart\(id, launch\.cli, \{ adapter \}\)/);
+
+  assert.match(settingsSrc, /data-testid="settings-structured-chat"/);
+  assert.match(settingsSrc, /@update:model-value="setChatAdapter"/);
+  assert.match(settingsSrc, /path: 'chatAdapter'/);
+
+  assert.match(stateApiSrc, /const queueFile = `\$\{ AGENT_ROOT \}\/\.queue\/\$\{ id \}`/);
+  assert.match(stateApiSrc, /adapterInst\.sendTurn\(queuedText\.trim\(\)\)/);
 });

@@ -928,7 +928,12 @@ export function useConversation(source: () => ConversationSource) {
    */
   const modelInfo = computed<any>(() => (cli.value === 'agy'
     ? agyModelInfo({
-      footer: agyNow.value, picked: agyPicked.value, families: agyFamilies.value, launch: launch.value,
+      footer:   adapterMode.value !== 'tmux' && (state.value.model || state.value.effort || state.value.mode)
+        ? { model: state.value.model || '', effort: state.value.effort || '', mode: state.value.mode || '' }
+        : agyNow.value,
+      picked:   agyPicked.value,
+      families: agyFamilies.value,
+      launch:   launch.value,
     })
     : describeModel({
       state: state.value, options: options.value, picked: picked.value, launch: launch.value,
@@ -3491,6 +3496,48 @@ export function useConversation(source: () => ConversationSource) {
   }
 
   async function applyOption(kind: 'model' | 'effort' | 'mode', value: string): Promise<void> {
+    if (typeof adapterMode !== 'undefined' && adapterMode.value !== 'tmux' && typeof sendAdapterCommand === 'function' && typeof hasOpenSocket === 'function' && hasOpenSocket()) {
+      const family = cli.value === 'agy' && kind === 'model' ? agyFamilies.value.find((f) => f.name === value) : null;
+      const resolvedModel = family ? agyModelId(family, state.value.effort || agyPicked.value.effort || '') : value;
+
+      if (kind !== 'mode' && !isSafeOptionValue(resolvedModel)) {
+        error.value = `${ value } is not a value this can send`;
+
+        return;
+      }
+      optionBusy.value = kind;
+      const conversation = paneId.value;
+
+      try {
+        if (kind === 'mode') {
+          await sendAdapterCommand('set_mode', { mode: value });
+          state.value = { ...state.value, mode: value };
+        } else if (kind === 'model') {
+          await sendAdapterCommand('set_model', {
+            model: resolvedModel,
+            ...(state.value.effort ? { effort: state.value.effort } : {}),
+          });
+          state.value = { ...state.value, model: resolvedModel };
+        } else if (kind === 'effort') {
+          await sendAdapterCommand('set_model', {
+            model:  state.value.model || '',
+            effort: value,
+          });
+          state.value = { ...state.value, effort: value };
+        }
+        if (paneId.value === conversation) {
+          error.value = '';
+        }
+      } catch (e: any) {
+        if (paneId.value === conversation) {
+          error.value = e.message || String(e);
+        }
+      } finally {
+        optionBusy.value = '';
+      }
+
+      return;
+    }
     if (cli.value === 'agy') {
       return applyAgyOption(kind, value);
     }
@@ -4038,7 +4085,7 @@ export function useConversation(source: () => ConversationSource) {
   const adapterMode = ref<'tmux' | 'acp' | 'stream-json'>('tmux');
   let adapterSnapshot: any = null;
   let pendingHandoff: '' | 'acp' | 'stream-json' = '';
-  const adapterAcks = new Map<number, { resolve: (frame: any) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  const adapterAcks = new Map<string, { resolve: (frame: any) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   let socket: WebSocket | null = null;
   /** The last ask sent over the push, and what waits on each one's answer. */
   let asked = 0;
@@ -4299,17 +4346,17 @@ export function useConversation(source: () => ConversationSource) {
     if (!hasOpenSocket()) {
       return Promise.reject(new Error('Chat socket is not connected'));
     }
-    const n = ++asked;
+    const cmdId = `cmd-${ ++asked }`;
 
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        adapterAcks.delete(n);
+        adapterAcks.delete(cmdId);
         reject(new Error(`Adapter command "${ command }" timed out`));
       }, PUSH_ASK_MS);
 
-      adapterAcks.set(n, { resolve, reject, timer });
-      if (!tell({ ask: n, command, ...payload })) {
-        adapterAcks.delete(n);
+      adapterAcks.set(cmdId, { resolve, reject, timer });
+      if (!tell({ cmd: command, cmdId, ...payload })) {
+        adapterAcks.delete(cmdId);
         clearTimeout(timer);
         reject(new Error('Failed to send adapter command'));
       }
@@ -4337,7 +4384,7 @@ export function useConversation(source: () => ConversationSource) {
 
       return true;
     }
-    const ack = await sendAdapterCommand('send_turn', { text });
+    const ack = await sendAdapterCommand('send_turn', { text, attachments: [] });
 
     if (ack?.ok === false) {
       throw new Error(ack.error || 'Failed to send message');
@@ -4495,7 +4542,7 @@ export function useConversation(source: () => ConversationSource) {
       } else if (rawTurn?.role === 'user' || type === 'turn_start' || type === 'turn_started') {
         snap.phase = 'working';
       }
-    } else if (type === 'turn_delta' || type === 'text_delta' || type === 'content_delta' || type === 'assistant_delta' || type === 'thinking_delta') {
+    } else if (type === 'turn_delta' || type === 'text_delta' || type === 'content_delta' || type === 'assistant_delta' || type === 'message_delta' || type === 'assistant_partial' || type === 'partial' || type === 'thinking_delta') {
       const delta = String(ev.delta ?? ev.text ?? '');
       const turnKey = String(ev.turnId || ev.key || '');
       const list = messages.value.slice();
@@ -4592,8 +4639,9 @@ export function useConversation(source: () => ConversationSource) {
 
   /** Resolve a pending command promise when `adapter_ack` arrives over the WebSocket. */
   function applyAdapterAck(frame: any): void {
-    const id = Number(frame?.ask ?? frame?.id);
-    const pendingAck = Number.isFinite(id) ? adapterAcks.get(id) : null;
+    const rawId = frame?.cmdId ?? frame?.id ?? frame?.ask;
+    const id = rawId !== undefined && rawId !== null ? String(rawId) : '';
+    const pendingAck = id ? adapterAcks.get(id) : null;
 
     if (pendingAck) {
       adapterAcks.delete(id);

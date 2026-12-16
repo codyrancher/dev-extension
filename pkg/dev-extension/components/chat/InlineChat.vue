@@ -70,9 +70,10 @@ const chat = useConversation(() => ({
 // Destructured so the template reads them as plain names: a ref inside an object is not
 // unwrapped in a template, only a top-level one is.
 const {
-  turns, working, pane, draft, draftImages, canSend, sending, canForceSend, forcing, slashMatches, slashSpot, caret,
+  turns, working, pane, state, draft, draftImages, canSend, sending, canForceSend, forcing, slashMatches, slashSpot, caret,
   grew, restarted, attached, error, pending, paneTail, modelInfo,
 } = chat;
+const waitingCount = computed(() => pending.value.length + (Array.isArray(state.value?.queue) ? state.value.queue.length : 0));
 
 /** Subagents at work, said under claude's own working row (ChatTurns). */
 // Everything running beside the conversation (subagents.mjs), for the capped live strip and its panel.
@@ -267,7 +268,7 @@ function onCode(text: string): void {
         </Row>
       </Row>
       <UiText v-else-if="error" as="p" size="xs" tone="error" data-testid="chat-error">{{ error }}</UiText>
-      <UiText v-else-if="pending.length" as="p" size="xs" tone="muted">{{ pending.length }} waiting to go in.</UiText>
+      <UiText v-else-if="waitingCount" as="p" size="xs" tone="muted">{{ waitingCount }} waiting to go in.</UiText>
 
       <!--
         Something in the pane is eating messages. Show what, and offer the way out.

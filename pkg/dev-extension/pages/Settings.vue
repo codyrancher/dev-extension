@@ -38,7 +38,7 @@ import { DEV_PRODUCT, BLANK_CLUSTER, SKILLS_ROUTE } from '../config/constants';
 import FileExplorer from '../components/FileExplorer';
 import {
   Page, Section, Stack, Row, Grid, Box, Divider,
-  UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCheckbox, UiRadioGroup, UiModal, UiList,
+  UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCheckbox, UiRadioGroup, UiSwitch, UiModal, UiList,
 } from '../ui';
 
 export default {
@@ -47,7 +47,7 @@ export default {
   components: {
     AsyncButton, FileExplorer, ArrayList, GithubLoginInput, CloudCredentialInput, LaunchFields, ConnectionsSection, ConnectionRow, SkillsRow, RemoveDevSection, DevVersionSection, PeopleSection, HooksSettingsSection,
     Page, Section, Stack, Row, Grid, Box, Divider,
-    UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCheckbox, UiRadioGroup, UiModal, UiList,
+    UiLoading, UiBanner, UiButton, UiIconButton, UiText, UiLink, UiCheckbox, UiRadioGroup, UiSwitch, UiModal, UiList,
   },
 
   async fetch() {
@@ -57,7 +57,10 @@ export default {
   data() {
     return {
       /** Which CLI new conversations are held with. '' reads as claude. */
-      cli:          '',
+      cli:               '',
+      /** New conversation runtime: '' or 'structured' (default) vs 'tmux' (legacy PTY). */
+      chatAdapter:       '',
+      chatAdapterSaving: false,
       /** What each CLI starts with when a conversation's creator does not say (launch-options.mjs), and what each offers. */
       launch:       { claude: { model: '', effort: '', mode: '' }, agy: { model: '', effort: '', mode: '' } },
       launchChoices: null,
@@ -211,6 +214,22 @@ export default {
       await patchPrefs([{ op: 'set', path: 'cli', value: id }]).catch((e) => {
         this.error = e.message || String(e);
       });
+    },
+
+    async setChatAdapter(on) {
+      const before = this.chatAdapter;
+      const next = on ? 'structured' : 'tmux';
+
+      this.chatAdapter = next;
+      this.chatAdapterSaving = true;
+      try {
+        await patchPrefs([{ op: 'set', path: 'chatAdapter', value: next }]);
+      } catch (e) {
+        this.chatAdapter = before;
+        this.error = e.message || String(e);
+      } finally {
+        this.chatAdapterSaving = false;
+      }
     },
 
     /** One CLI's model, effort and mode, saved as they are picked. */
@@ -398,6 +417,7 @@ export default {
       this.keys = keys;
       this.$nextTick(() => this.applyFocusTarget());
       this.cli = prefs.cli || '';
+      this.chatAdapter = prefs.chatAdapter || '';
       this.credentials = credentials.map((cred) => ({ ...cred }));
       this.credsSaved = credentials.map((cred) => ({ ...cred }));
       this.propagatedCredRows = credentials.filter((cred) => cred.propagate).map((cred) => cred.id);
@@ -606,6 +626,21 @@ export default {
           :options="CLI_CHOICES.map((c) => ({ value: c.id, label: c.label }))"
           @update:model-value="setCli"
         />
+        <Stack gap="1">
+          <UiSwitch
+            :model-value="chatAdapter !== 'tmux'"
+            :busy="chatAdapterSaving"
+            label="Structured chat"
+            data-testid="settings-structured-chat"
+            @update:model-value="setChatAdapter"
+          />
+          <UiText
+            size="sm"
+            tone="muted"
+          >
+            New conversations stream directly from the agent instead of scraping a terminal. Turn off to use legacy tmux for new conversations; existing conversations keep their current mode.
+          </UiText>
+        </Stack>
         <!--
           What each CLI starts with when whoever makes a conversation does not say: the + buttons'
           plain press, and a skill or script calling POST /conversations without `model`, `effort`

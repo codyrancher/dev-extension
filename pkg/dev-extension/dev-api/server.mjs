@@ -18519,11 +18519,11 @@ function paneStartStatus(e) {
  * runs `shell.sh` with the arguments this exec'd it with; the places are derived from the id there,
  * so the workspace is checked to be the id's here. `patient` for the setup: see paneWrite.
  */
-async function wsStartPane(workspace, id, cli = '', { patient = false } = {}) {
+async function wsStartPane(workspace, id, cli = '', { patient = false, adapter = '' } = {}) {
   if (!CONVERSATION_ID.test(id) || !['', 'agy'].includes(cli) || conversationProject(id) !== workspace) {
     throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation to start.`);
   }
-  await paneWrite('/conversations/start', { id, cli }, { timeoutMs: PANE_START_WAIT_MS }, patient);
+  await paneWrite('/conversations/start', { id, cli, ...(adapter ? { adapter } : {}) }, { timeoutMs: PANE_START_WAIT_MS }, patient);
 }
 
 /** Whether a queued first message has been read: taken, waiting (still queued) or nopane. */
@@ -18712,11 +18712,20 @@ function conversationCli(body) {
  * program to hold one that has never run; '' leaves it to the pane's own record. `patient` for an
  * automation's: see paneWrite.
  */
-async function conversationPaneStart(id, cli = '', { patient = false } = {}) {
+/** Which runtime a new conversation starts on: structured (`acp` / `stream-json`) unless the person opted out to `tmux`. */
+function preferredAdapterFor(cli, chatAdapter) {
+  if (chatAdapter === 'tmux') {
+    return 'tmux';
+  }
+
+  return cli === 'agy' ? 'acp' : 'stream-json';
+}
+
+async function conversationPaneStart(id, cli = '', { patient = false, adapter = '' } = {}) {
   const workspace = conversationProject(id);
 
   if (workspace) {
-    await wsStartPane(workspace, id, cli === 'agy' ? 'agy' : '', { patient });
+    await wsStartPane(workspace, id, cli === 'agy' ? 'agy' : '', { patient, adapter });
 
     return;
   }
@@ -18724,7 +18733,7 @@ async function conversationPaneStart(id, cli = '', { patient = false } = {}) {
     throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation to start.`);
   }
   // agents-api leaves shell.sh's tunnel argument empty for the drawer's, which have none.
-  await paneWrite('/conversations/start', { id, cli }, { timeoutMs: PANE_START_WAIT_MS }, patient);
+  await paneWrite('/conversations/start', { id, cli, ...(adapter ? { adapter } : {}) }, { timeoutMs: PANE_START_WAIT_MS }, patient);
 }
 
 /**
@@ -18849,7 +18858,10 @@ async function conversationCreate(body, req) {
   const prepared = ask.start && !waiting && ask.prepare && ask.workspace ? await conversationPrepare(ask.workspace) : undefined;
 
   if (ask.start && !waiting) {
-    await conversationPaneStart(id, launch.cli).catch((e) => {
+    const ownerPrefs = person?.owner ? (await prefsWrites.read(person.owner).catch(() => null))?.prefs : null;
+    const adapter = preferredAdapterFor(launch.cli, ownerPrefs?.chatAdapter);
+
+    await conversationPaneStart(id, launch.cli, { adapter }).catch((e) => {
       conversationsRing(id);
       throw failure(paneStartStatus(e), `${ id } was made, but its pane did not start: ${ e.message || e }`);
     });
