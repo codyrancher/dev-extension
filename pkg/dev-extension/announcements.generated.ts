@@ -41,5 +41,15 @@ export const ANNOUNCEMENTS: Announcement[] = [
     "action": null,
     "body": "Workbench asks for each account only when you first need it, checks it, and shows whose it is. Settings → Connections lists every one, with Replace and Remove.\n\nUpdates now say what changed before you install them, and Settings → Workbench version lets an administrator go back to an earlier version. Next up, the findings review and chat windows are reworked too.",
     "date": "2026-11-28"
+  },
+  {
+    "id": "claude-connection-shared-browser",
+    "title": "New conversations can connect to Claude Platform on AWS, and the shared browser restarts by itself.",
+    "since": "0.3.1013",
+    "until": "",
+    "audience": "admins",
+    "action": null,
+    "body": "Settings → Agent CLI now chooses how new conversations reach Claude: your Claude login, or Claude Platform on AWS with an API key. Each conversation keeps the connection it started on.\n\nThe shared browser comes back by itself when it closes, and the Assistant shows the same cards as My Work, with routine messages from one source folded into one row.",
+    "date": "2026-12-16"
   }
 ];

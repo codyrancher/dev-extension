@@ -297,7 +297,7 @@ function markOf(message, marks) {
  * of their own), so the badge counts nothing and does not pulse (design review W4).
  */
 export function feedOf(messages = [], marks = {}, now = Date.now(), {
-  sectionOf = () => '', waiting = false, modes = {}, feed = true,
+  sectionOf = /** @type {(ref: string) => string} */ (() => ''), waiting = false, modes = {}, feed = true,
 } = {}) {
   // A message about a card: its button and its place are the board's (assistant-cards-brief spec v1, 1 and 5); an ask's
   // picks take their cards' buttons too.

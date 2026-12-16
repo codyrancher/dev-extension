@@ -56,7 +56,7 @@ export const TOUR_SETUP_MISSING = 'This step could not set up the page.';
  * (a key of TOUR_MISSING_WORDS) and `need` the thing it needed, as the tour names it (a selector, or `{ text }`).
  */
 export class TourMissing extends Error {
-  constructor(detail, { verb = '', need = null } = {}) {
+  constructor(detail, { verb = '', need = /** @type {string | { text?: string } | null} */ (null) } = {}) {
     super(detail);
     this.detail = detail;
     this.verb = verb;

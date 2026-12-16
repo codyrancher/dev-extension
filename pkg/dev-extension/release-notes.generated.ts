@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1013",
+    "date": "2026-12-16",
+    "summary": "New conversations can connect to Claude Platform on AWS, the shared browser restarts by itself, the Assistant shows the My Work cards, and a new workspace no longer waits forever for its pod."
+  },
+  {
     "version": "0.3.1012",
     "date": "2026-12-16",
     "summary": "Fixed Antigravity transcript hydration so assistant replies are never swallowed by unmatched tool calls, and added an interrupted-turn notice with a Continue action when a turn is cut off mid-run."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.984",
     "date": "2026-12-15",
     "summary": "Unified mobile conversation modals so workspace and global conversations share the same below-header geometry and dismiss cleanly when opening the nav drawer."
-  },
-  {
-    "version": "0.3.983",
-    "date": "2026-12-15",
-    "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs."
   }
 ];
 
