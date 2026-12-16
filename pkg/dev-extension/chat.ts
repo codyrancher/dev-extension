@@ -55,6 +55,8 @@ export interface ChatMessage {
   tools: ChatToolCall[];
   /** The model's thinking, when the transcript carries it. */
   thinking: string;
+  /** True when a hydrated assistant turn ended mid-run before writing a reply. */
+  interrupted?: boolean;
   /** Files a user message attached (the paths claude was handed). */
   images: string[];
   /** A user message split into what was typed and what was pasted; see renderPlain. */

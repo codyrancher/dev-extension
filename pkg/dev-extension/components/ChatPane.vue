@@ -213,6 +213,14 @@ export default {
         }
       },
 
+      continueInterrupted() {
+        if (conversation.working.value || conversation.reconnecting.value) {
+          return;
+        }
+        conversation.draft.value = 'Continue where you left off.';
+        conversation.send();
+      },
+
       async openManager(name) {
         await conversation.openManager(name);
         // After the command, so the terminal opens on the manager rather than on the prompt.
@@ -410,7 +418,7 @@ export default {
     },
     /** "Not running", but not before a poll and CLI have settled or between a restart's stop and its start. */
     goneShown() {
-      return !this.reconnecting && !!(this.polledAt && this.cliKnown && this.pane.gone) && this.restart.step !== 'restarting';
+      return !!(this.polledAt && this.cliKnown && this.pane.gone) && this.restart.step !== 'restarting' && !this.reconnecting;
     },
     /** The subagent whose transcript is on show. */
     viewedRow() {
@@ -1972,6 +1980,28 @@ export default {
                     transcript
                     data-copy-body
                   />
+                  <Row
+                    v-else-if="m.role === 'assistant' && m.interrupted && !m.text && !(working && isLatestTurn(m))"
+                    gap="2"
+                    align="center"
+                    data-testid="chat-turn-interrupted"
+                  >
+                    <UiText
+                      size="xs"
+                      tone="muted"
+                    >
+                      Interrupted before replying.
+                    </UiText>
+                    <UiButton
+                      v-if="isLatestTurn(m) && !working && !reconnecting"
+                      variant="link"
+                      size="small"
+                      data-testid="chat-continue-interrupted"
+                      @click="continueInterrupted"
+                    >
+                      Continue
+                    </UiButton>
+                  </Row>
                   <!-- What a note carries under its line: a background agent's report, a command's output. -->
                   <UiDisclosure
                     v-if="m.role === 'note' && m.detail"

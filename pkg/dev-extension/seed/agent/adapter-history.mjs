@@ -269,7 +269,7 @@ export function hydrateClaudeTurns(sessionId, opts = {}) {
     let currentStepsById = new Map();
     let seq = 0;
 
-    const finalizeAssistant = () => {
+    const finalizeAssistant = (isFinal = false) => {
       if (!currentAssistant) {
         return;
       }
@@ -295,6 +295,9 @@ export function hydrateClaudeTurns(sessionId, opts = {}) {
       currentAssistant.text = text;
       currentAssistant.thought = thought;
       currentAssistant.toolCalls = toolCalls;
+      if (isFinal && !text.trim() && (toolCalls.length > 0 || thought)) {
+        currentAssistant.status = 'interrupted';
+      }
       if (text || thought || toolCalls.length > 0) {
         turns.push(currentAssistant);
       }
@@ -431,7 +434,7 @@ export function hydrateClaudeTurns(sessionId, opts = {}) {
       }
     }
 
-    finalizeAssistant();
+    finalizeAssistant(true);
 
     return turns.length > maxTurns ? turns.slice(-maxTurns) : turns;
   } catch {
@@ -471,9 +474,12 @@ export function hydrateAgyTurns(sessionId, opts = {}) {
     let pendingCalls = [];
     let seq = 0;
 
-    const finalizeAssistant = () => {
+    const finalizeAssistant = (isFinal = false) => {
       if (!currentAssistant) {
         return;
+      }
+      if (isFinal && !currentAssistant.text.trim() && (currentAssistant.toolCalls.length > 0 || currentAssistant.thought)) {
+        currentAssistant.status = 'interrupted';
       }
       if (currentAssistant.text || currentAssistant.thought || currentAssistant.toolCalls.length > 0) {
         turns.push(currentAssistant);
@@ -577,7 +583,7 @@ export function hydrateAgyTurns(sessionId, opts = {}) {
       const rawCalls = Array.isArray(entry.tool_calls) ? entry.tool_calls : (Array.isArray(entry.toolCalls) ? entry.toolCalls : []);
       const contentStr = typeof entry.content === 'string' ? entry.content : extractTextContent(entry.content ?? entry.text);
 
-      if ((type === 'GENERIC' || source === 'MODEL') && rawCalls.length === 0 && contentStr && (pendingCalls.length > 0 || AGY_TOOL_ENVELOPE.test(contentStr))) {
+      if (type !== 'PLANNER_RESPONSE' && (type === 'GENERIC' || source === 'MODEL') && rawCalls.length === 0 && contentStr && (pendingCalls.length > 0 || AGY_TOOL_ENVELOPE.test(contentStr))) {
         const call = pendingCalls.shift() || currentAssistant?.toolCalls?.find((c) => c.rawOutput === null);
 
         if (call) {
@@ -635,7 +641,7 @@ export function hydrateAgyTurns(sessionId, opts = {}) {
       }
     }
 
-    finalizeAssistant();
+    finalizeAssistant(true);
 
     return turns.length > maxTurns ? turns.slice(-maxTurns) : turns;
   } catch {

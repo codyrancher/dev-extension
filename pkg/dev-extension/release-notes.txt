@@ -1,3 +1,10 @@
+0.3.1012 2026-12-16 Fixed Antigravity transcript hydration so assistant replies are never swallowed by unmatched tool calls, and added an interrupted-turn notice with a Continue action when a turn is cut off mid-run.
+0.3.1011 2026-12-16 Fixed Antigravity transcript hydration so assistant replies are never swallowed by unmatched tool calls, and added an interrupted-turn notice with a Continue action when a turn is cut off mid-run.
+0.3.1010 2026-12-16 Fixed Antigravity transcript hydration so assistant replies are never swallowed by unmatched tool calls, and added an interrupted-turn notice with a Continue action when a turn is cut off mid-run.
+0.3.1009 2026-12-16 Automatically revived crashed structured chat processes on reconnect or send and capped stored turns and tool outputs so long conversations stay fast and stable.
+0.3.1008 2026-12-16 Shrunk the agent seed bundle by stripping comments from the new adapter modules so updates roll into the agent pod reliably under the 1 MB request limit.
+0.3.1007 2026-12-16 Shrunk the agent seed bundle by stripping comments from its scripts so updates roll into the agent pod reliably under the 1 MB request limit.
+0.3.1006 2026-12-16 Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX.
 0.3.1005 2026-12-16 Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX.
 0.3.1004 2026-12-16 Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX.
 0.3.1003 2026-12-16 Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX.

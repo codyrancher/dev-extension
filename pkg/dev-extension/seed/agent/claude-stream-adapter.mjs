@@ -22,6 +22,7 @@ import { StringDecoder } from 'node:string_decoder';
 import {
   ADAPTER_EVENT_TYPES,
   ProviderAdapter,
+  truncateToolOutput,
   writeSessionId,
 } from './provider-adapter.mjs';
 import { hydrateClaudeTurns } from './adapter-history.mjs';
@@ -591,7 +592,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
         turn.toolCalls.push(call);
       }
       call.status = block.is_error ? 'error' : 'completed';
-      call.rawOutput = extractToolResultText(block.content);
+      call.rawOutput = truncateToolOutput(extractToolResultText(block.content));
       this.emitEvent(ADAPTER_EVENT_TYPES.TOOL_RESULT, {
         turnId:   turn.id,
         toolCall: { ...call },

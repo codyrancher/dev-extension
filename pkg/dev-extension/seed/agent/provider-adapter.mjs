@@ -324,6 +324,35 @@ export function createCanonicalState(init = {}) {
   };
 }
 
+const MAX_TURNS_SNAPSHOT = 200;
+const MAX_TOOL_OUTPUT_CHARS = 24_000;
+
+/**
+ * Bound a tool output payload so long-running sessions never bloat WebSocket `adapter_state` frames.
+ *
+ * @param {unknown} rawOutput
+ * @param {number} [maxChars]
+ */
+export function truncateToolOutput(rawOutput, maxChars = MAX_TOOL_OUTPUT_CHARS) {
+  if (rawOutput === null || rawOutput === undefined) {
+    return rawOutput;
+  }
+  if (typeof rawOutput === 'string') {
+    return rawOutput.length > maxChars ? `${ rawOutput.slice(0, maxChars) }\n… (truncated)` : rawOutput;
+  }
+  try {
+    const text = JSON.stringify(rawOutput);
+
+    if (text && text.length > maxChars) {
+      return `${ text.slice(0, maxChars) }\n… (truncated)`;
+    }
+  } catch {
+    return String(rawOutput).slice(0, maxChars);
+  }
+
+  return rawOutput;
+}
+
 /**
  * Deep-clone a canonical state object so subscribers cannot mutate server-owned state.
  *
@@ -427,6 +456,10 @@ export class ProviderAdapter extends EventEmitter {
    * Return an immutable JSON-safe snapshot of the current canonical state.
    */
   snapshot() {
+    if (Array.isArray(this.state.turns) && this.state.turns.length > MAX_TURNS_SNAPSHOT) {
+      this.state.turns = this.state.turns.slice(-MAX_TURNS_SNAPSHOT);
+    }
+
     return cloneCanonicalState(this.state);
   }
 
@@ -788,8 +821,12 @@ export class ProviderAdapterManager {
     const existing = this.sessions.get(id);
 
     if (existing && !existing.closed && existing.adapter === desiredMode) {
-      if (existing.paused) {
-        await existing.startSession(opts);
+      if (existing.paused || existing._exited) {
+        await existing.startSession({
+          ...(existing.opts || {}),
+          ...opts,
+          sessionId: opts.sessionId || existing.state?.sessionId || '',
+        });
         existing.paused = false;
       }
 
@@ -868,6 +905,12 @@ export class ProviderAdapterManager {
 
     if (!adapter) {
       throw new Error(`No active adapter session for conversation "${ id }"`);
+    }
+    if (adapter._exited && !adapter.closed && !adapter.paused) {
+      await adapter.startSession({
+        ...(adapter.opts || {}),
+        sessionId: adapter.state?.sessionId || '',
+      });
     }
 
     return adapter.sendTurn(text, attachments);
