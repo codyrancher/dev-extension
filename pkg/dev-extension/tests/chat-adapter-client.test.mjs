@@ -26,6 +26,7 @@ const chatSource = read('chat-conversation.ts');
 const podTerminalSource = read('components/PodTerminal.vue');
 const chatPaneSource = read('components/ChatPane.vue');
 const inlineChatSource = read('components/chat/InlineChat.vue');
+const workspaceRailSource = read('components/WorkspaceRail.vue');
 
 function fnOf(text, head) {
   const start = text.indexOf(head);
@@ -65,13 +66,15 @@ async function makeAdapterRig() {
   const chatFramesImport = pathToFileURL(path.join(PKG, 'chat-frames.mjs')).href;
   const chatSocketImport = pathToFileURL(path.join(PKG, 'chat-socket.mjs')).href;
   const chatQuietImport = pathToFileURL(path.join(PKG, 'chat-quiet.mjs')).href;
+  const chatFormatImport = pathToFileURL(path.join(PKG, 'chat-format.mjs')).href;
   const push = chatSource.slice(chatSource.indexOf('  const pushed = ref(false);'), chatSource.indexOf('  /* ── Kept by this browser'));
 
   return tsModule([
     `import { sendRoute } from ${ JSON.stringify(sendRouteImport) };`,
     `import { readFrames, readSpan, isFramed, frameNonce } from ${ JSON.stringify(chatFramesImport) };`,
-    `import { chatSocketQuery, chatSocketRetry, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS } from ${ JSON.stringify(chatSocketImport) };`,
+    `import { chatSocketQuery, chatSocketRetry, CHAT_SOCKET_CLOSE_RESTART, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS } from ${ JSON.stringify(chatSocketImport) };`,
     `import { chatTroubleNone, chatTroubleFailed, chatTroubleDue, chatTroubleLine } from ${ JSON.stringify(chatQuietImport) };`,
+    `import { formatToolOutput } from ${ JSON.stringify(chatFormatImport) };`,
     'type ChatMessage = any;',
     'type ChatToolCall = any;',
     'type ConversationDialog = any;',
@@ -157,7 +160,7 @@ async function makeAdapterRig() {
     'const manager = ref("");',
     'const secretWarning = ref(false);',
     'let secretAllowed = false;',
-    'const canSend = computed(() => !!draft.value.trim() && !sending.value);',
+    'const canSend = computed(() => !!draft.value.trim() && !sending.value && !reconnecting.value);',
     'const canForceSend = ref(false);',
     'const forcing = ref(false);',
     'let forceNextSend = false;',
@@ -234,8 +237,8 @@ async function makeAdapterRig() {
     innerFn(chatSource, '  async function applyOption('),
     push,
     'export {',
-    '  cli, adapterMode, state, pane, paneText, messages, draft, pending, error, attached, alive, pushed, polledAt, grew, restarted,',
-    '  follow, unfollow, heard, retime, derive, prunePending, send, choose, answerOther, stop, applyOption, handoffToAdapter, handoffToTmux,',
+    '  cli, adapterMode, state, pane, paneText, messages, draft, pending, error, attached, alive, pushed, reconnecting, reconnectFailed, polledAt, grew, restarted, canSend,',
+    '  follow, unfollow, heard, retime, tick, begin, retryReconnect, derive, prunePending, send, choose, answerOther, stop, applyOption, handoffToAdapter, handoffToTmux,',
     '};',
   ]);
 }
@@ -624,4 +627,179 @@ test('realtime adapter events: thought channel, toolCall shape, request_open, em
   }));
   assert.equal(mod.pane.value.dialog?.requestId, 'req-42');
   assert.equal(mod.pane.value.dialog?.type, 'permission');
+});
+
+test('thoughtPreview tracks latest line live and first sentence when settled', async() => {
+  const { thoughtPreview } = await import('../chat-format.mjs');
+
+  const raw = '## Checking files\nFirst sentence here. More detail follows.\n- **Running tests** now';
+
+  assert.equal(thoughtPreview(raw, { live: true }), 'Running tests now');
+  assert.equal(thoughtPreview(raw, { live: false }), 'Checking files');
+  assert.equal(thoughtPreview('Investigating why the socket dropped. Then checking retry logic.', { live: false }), 'Investigating why the socket dropped.');
+  assert.equal(thoughtPreview('', { live: true }), '');
+});
+
+test('ACP kind, title fallback, resultIsError, terminal empty output, structured rawOutput, and toolGroup breakdown', async() => {
+  const { canonicalTool, formatToolOutput } = await import('../chat-format.mjs');
+  const { toolGroup } = await import('../chat-state.mjs');
+  const mod = await makeAdapterRig();
+
+  // Structured rawOutput formatting
+  assert.equal(formatToolOutput([{ type: 'text', text: 'line 1' }, { type: 'text', text: 'line 2' }]), 'line 1\nline 2');
+  assert.equal(formatToolOutput({ type: 'text', text: 'hello' }), 'hello');
+  assert.equal(formatToolOutput({ ok: true, count: 2 }), '{\n  "ok": true,\n  "count": 2\n}');
+
+  // Normalize ACP tool calls with empty rawInput, terminal null rawOutput, and failed status
+  mod.heard(JSON.stringify({
+    kind:    'adapter_state',
+    adapter: 'acp',
+    state:   {
+      phase: 'idle',
+      turns: [{
+        id:        't-acp',
+        role:      'assistant',
+        thought:   'Need to inspect files first.',
+        text:      'Done.',
+        toolCalls: [
+          { toolCallId: 'c1', kind: 'read', title: 'Read /workspace/foo.ts', status: 'completed', rawInput: {}, rawOutput: null },
+          { toolCallId: 'c2', kind: 'execute', title: 'Run git status', status: 'failed', rawInput: {}, rawOutput: { error: 'exit 1' } },
+          { toolCallId: 'c3', kind: 'search', title: 'Search useConversation', status: 'completed', rawInput: {}, rawOutput: [{ type: 'text', text: 'match 1' }] },
+        ],
+      }],
+    },
+  }));
+
+  const tools = mod.messages.value[0].tools;
+
+  assert.equal(tools.length, 3);
+  // Terminal completed tool with rawOutput: null has result === '' (NOT undefined -> never stuck running)
+  assert.equal(tools[0].result, '');
+  assert.equal(tools[0].resultIsError, false);
+  assert.equal(tools[0].isError, false);
+  // Failed tool sets BOTH resultIsError and isError, and pretty-prints object output
+  assert.equal(tools[1].resultIsError, true);
+  assert.equal(tools[1].isError, true);
+  assert.match(tools[1].result, /"error": "exit 1"/);
+  // Content-block array extracts plain text
+  assert.equal(tools[2].result, 'match 1');
+
+  // canonicalTool maps ACP kind + uses title fallback when input is empty
+  const rows = tools.map((t) => canonicalTool(t));
+
+  assert.equal(rows[0].kind, 'read');
+  assert.equal(rows[0].label, 'READ');
+  assert.equal(rows[0].summary, '/workspace/foo.ts');
+  assert.equal(rows[1].kind, 'run');
+  assert.equal(rows[1].label, 'RUN');
+  assert.equal(rows[1].summary, 'git status');
+  assert.equal(rows[2].kind, 'search');
+  assert.equal(rows[2].label, 'SEARCH');
+  assert.equal(rows[2].summary, 'useConversation');
+
+  // toolGroup computes neutral steps label, kind breakdown, failed count, and no stuck running tool
+  const group = toolGroup(rows);
+
+  assert.equal(group.grouped, true);
+  assert.equal(group.label, '3 steps');
+  assert.equal(group.breakdown, '1 read, 1 run, 1 search');
+  assert.equal(group.failed, 1);
+  assert.equal(group.running, null);
+});
+
+test('thoughts survive tool_call events and mid-turn adapter_state snapshots without vanishing', async() => {
+  const mod = await makeAdapterRig();
+
+  mod.heard(JSON.stringify({
+    kind:    'adapter_state',
+    adapter: 'acp',
+    state:   { sessionId: 'sess-1', phase: 'working', turns: [] },
+  }));
+  mod.heard(JSON.stringify({
+    kind:  'adapter_event',
+    event: { type: 'turn_delta', turnId: 'a1', channel: 'thought', text: 'Analyzing the bug.' },
+  }));
+  mod.heard(JSON.stringify({
+    kind:  'adapter_event',
+    event: {
+      type:     'tool_call',
+      turnId:   'a1',
+      toolCall: { toolCallId: 'tc1', kind: 'read', title: 'Read foo.ts', status: 'in_progress' },
+    },
+  }));
+  assert.equal(mod.messages.value[0].thinking, 'Analyzing the bug.', 'tool_call preserves thinking');
+
+  // An empty working snapshot for the same session must not wipe live turns or thinking
+  mod.heard(JSON.stringify({
+    kind:    'adapter_state',
+    adapter: 'acp',
+    state:   { sessionId: 'sess-1', phase: 'working', turns: [] },
+  }));
+  assert.equal(mod.messages.value.length, 1);
+  assert.equal(mod.messages.value[0].thinking, 'Analyzing the bug.');
+
+  // A snapshot containing the same turn without thought must preserve existing thinking
+  mod.heard(JSON.stringify({
+    kind:    'adapter_state',
+    adapter: 'acp',
+    state:   {
+      sessionId: 'sess-1',
+      phase:     'working',
+      turns:     [{ id: 'a1', role: 'assistant', text: '', thought: '', toolCalls: [{ toolCallId: 'tc1', kind: 'read', title: 'Read foo.ts', status: 'completed', rawOutput: null }] }],
+    },
+  }));
+  assert.equal(mod.messages.value[0].thinking, 'Analyzing the bug.');
+  assert.equal(mod.messages.value[0].tools[0].result, '');
+});
+
+test('structured reconnect never calls readByAsking(), exposes reconnecting state, and wires ChatPane & WorkspaceRail UX', async() => {
+  const mod = await makeAdapterRig();
+
+  mod.follow();
+  mod.rig.fakeWs.onopen();
+  mod.heard(JSON.stringify({
+    kind:    'adapter_state',
+    adapter: 'acp',
+    state:   { phase: 'working', turns: [{ id: 'a1', role: 'assistant', thought: 'Still working...', text: '' }] },
+  }));
+  assert.equal(mod.reconnecting.value, false);
+
+  // Simulate state-api.mjs restart close (1012)
+  mod.rig.fakeWs.onclose({ code: 1012 });
+  assert.equal(mod.reconnecting.value, true, 'enters reconnecting state after active session drops');
+  assert.equal(mod.messages.value.length, 1, 'keeps existing turns mounted during reconnect');
+  assert.equal(mod.messages.value[0].thinking, 'Still working...');
+
+  // Composer draft remains editable while canSend is disabled during reconnect
+  mod.draft.value = 'Draft typed while reconnecting';
+  assert.equal(mod.canSend.value, false, 'Send disabled while reconnecting');
+
+  // tick() and begin() must NOT invoke readByAsking() in structured mode even with !socket
+  mod.rig.calls.length = 0;
+  mod.tick();
+  mod.begin();
+  assert.ok(!mod.rig.calls.some((c) => c[0] === 'readByAsking'), 'readByAsking() never runs in structured mode');
+
+  // retryReconnect() triggers an immediate follow() and clears reconnecting once state arrives
+  mod.retryReconnect();
+  assert.ok(mod.rig.fakeWs, 'retryReconnect opens a new socket');
+  mod.heard(JSON.stringify({
+    kind:    'adapter_state',
+    adapter: 'acp',
+    state:   { phase: 'idle', turns: [{ id: 'a1', role: 'assistant', thought: 'Still working...', text: 'Recovered.' }] },
+  }));
+  assert.equal(mod.reconnecting.value, false);
+  assert.equal(mod.canSend.value, true);
+
+  // Verify ChatPane.vue and WorkspaceRail.vue wiring
+  assert.match(chatPaneSource, /chat-reconnecting/);
+  assert.match(chatPaneSource, /chat-reconnect-stalled/);
+  assert.match(chatPaneSource, /@click="retryReconnect"/);
+  assert.match(chatPaneSource, /thoughtPreview\(m\.thinking/);
+  assert.match(chatPaneSource, /g\.breakdown/);
+  assert.match(workspaceRailSource, /REATTACH_GRACE_MS\s*=\s*8_000/);
+  assert.match(workspaceRailSource, /c\.alive \|\| recentLive\[c\.id\]/);
+  assert.match(workspaceRailSource, /phoneChatConversation\.alive \|\| recentLive\[phoneChatConversation\.id\]/);
+
+  mod.unfollow();
 });

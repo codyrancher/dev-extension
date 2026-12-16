@@ -31,6 +31,7 @@ import { hasWorkbenchFence, parseChatBlocks } from '../chat-blocks.mjs';
 import { hasActiveChatHooks } from '../hooks/loader';
 import { readLook } from '../look';
 import { toolGroup } from '../chat-state.mjs';
+import { thoughtPreview } from '../chat-format.mjs';
 import { useImageFont } from '../draft-images.mjs';
 import { AGY_MODES } from '../agy-model.mjs';
 import { readDraft } from '../page-memory.mjs';
@@ -398,7 +399,7 @@ export default {
     },
     /** Whether the status row's left has anything to say; without, the cost and the controls hold the row alone. */
     statusLeft() {
-      return !!((this.view === 'main' && this.anyWorking) || (this.signedOut && this.isClaude) || this.pasting || this.restingShown || this.goneShown);
+      return !!((this.view === 'main' && this.anyWorking) || (this.signedOut && this.isClaude) || this.pasting || this.reconnecting || this.restingShown || this.goneShown);
     },
     /**
      * Resting, said once a read has landed: before it the transcript may be this browser's kept copy, and the state unread.
@@ -409,7 +410,7 @@ export default {
     },
     /** "Not running", but not before a poll and CLI have settled or between a restart's stop and its start. */
     goneShown() {
-      return !!(this.polledAt && this.cliKnown && this.pane.gone) && this.restart.step !== 'restarting';
+      return !this.reconnecting && !!(this.polledAt && this.cliKnown && this.pane.gone) && this.restart.step !== 'restarting';
     },
     /** The subagent whose transcript is on show. */
     viewedRow() {
@@ -942,6 +943,21 @@ export default {
 
     thoughtOpen(key) {
       return key in this.openThoughts ? this.openThoughts[key] : this.look.thoughts;
+    },
+
+    thoughtPreview,
+
+    isThinkingLive(m) {
+      if (!m || !m.thinking || m.text || !this.working) {
+        return false;
+      }
+      const last = [...this.turns].reverse().find((t) => t.role === 'assistant');
+
+      if (!last || last.key !== m.key) {
+        return false;
+      }
+
+      return !toolGroup(m.toolRows).running;
     },
 
     toolGroup,
@@ -1604,20 +1620,55 @@ export default {
                   <UiDisclosure
                     v-if="m.thinking"
                     :open="thoughtOpen(m.key)"
+                    indented
+                    :tone="isThinkingLive(m) ? 'accent' : 'default'"
                     @toggle="toggleThought(m.key)"
                   >
                     <template #summary>
-                      <UiText
-                        size="xs"
-                        tone="muted"
-                      >
-                        Thinking
-                      </UiText>
+                      <template v-if="isThinkingLive(m)">
+                        <UiDot
+                          tone="working"
+                          size="sm"
+                          pulse
+                        />
+                        <UiText
+                          size="xs"
+                          tone="accent"
+                          nowrap
+                        >
+                          Thinking…
+                        </UiText>
+                        <UiText
+                          v-if="thoughtPreview(m.thinking, { live: true })"
+                          size="xs"
+                          tone="muted"
+                          truncate
+                        >
+                          {{ thoughtPreview(m.thinking, { live: true }) }}
+                        </UiText>
+                      </template>
+                      <template v-else>
+                        <UiText
+                          size="xs"
+                          tone="muted"
+                          nowrap
+                        >
+                          Thought
+                        </UiText>
+                        <UiText
+                          v-if="!thoughtOpen(m.key) && thoughtPreview(m.thinking, { live: false })"
+                          size="xs"
+                          tone="muted"
+                          truncate
+                        >
+                          · {{ thoughtPreview(m.thinking, { live: false }) }}
+                        </UiText>
+                      </template>
                     </template>
                     <UiCode
                       block
                       wrap
-                      max-height="320px"
+                      max-height="240px"
                     >
                       {{ m.thinking }}
                     </UiCode>
@@ -1634,24 +1685,24 @@ export default {
                       @toggle="toggleGroup(m.key)"
                     >
                       <template #summary>
-                        <UiText
-                          size="xs"
-                          tone="muted"
-                        >
-                          {{ g.label }}
-                        </UiText>
-                        <UiText
-                          v-if="g.failed"
-                          size="xs"
-                          tone="error"
-                        >
-                          {{ g.failed }} failed
-                        </UiText>
                         <template v-if="g.running && !groupOpen(m.key)">
+                          <UiDot
+                            tone="working"
+                            size="sm"
+                            pulse
+                          />
+                          <UiText
+                            size="xs"
+                            tone="muted"
+                            nowrap
+                          >
+                            {{ g.label }}
+                          </UiText>
                           <UiText
                             size="xs"
                             weight="semibold"
                             mono
+                            nowrap
                           >
                             {{ g.running.label || g.running.name }}
                           </UiText>
@@ -1660,10 +1711,37 @@ export default {
                             :html="g.running.summaryHtml"
                           />
                           <UiText
+                            v-if="g.failed"
                             size="xs"
-                            tone="accent"
+                            tone="error"
+                            nowrap
                           >
-                            …
+                            · {{ g.failed }} failed
+                          </UiText>
+                        </template>
+                        <template v-else>
+                          <UiText
+                            size="xs"
+                            tone="muted"
+                            nowrap
+                          >
+                            {{ g.label }}
+                          </UiText>
+                          <UiText
+                            v-if="!groupOpen(m.key) && g.breakdown"
+                            size="xs"
+                            tone="muted"
+                            truncate
+                          >
+                            · {{ g.breakdown }}
+                          </UiText>
+                          <UiText
+                            v-if="g.failed"
+                            size="xs"
+                            tone="error"
+                            nowrap
+                          >
+                            · {{ g.failed }} failed
                           </UiText>
                         </template>
                       </template>
@@ -1678,10 +1756,17 @@ export default {
                             @toggle="toggleTool(t.id)"
                           >
                             <template #summary>
+                              <UiDot
+                                v-if="t.result === undefined"
+                                tone="working"
+                                size="sm"
+                                pulse
+                              />
                               <UiText
                                 size="xs"
                                 weight="semibold"
                                 mono
+                                nowrap
                                 :tone="t.resultIsError ? 'error' : 'default'"
                               >
                                 {{ t.label || t.name }}
@@ -1690,13 +1775,6 @@ export default {
                                 inline
                                 :html="t.summaryHtml"
                               />
-                              <UiText
-                                v-if="t.result === undefined"
-                                size="xs"
-                                tone="accent"
-                              >
-                                …
-                              </UiText>
                             </template>
                             <Stack gap="1">
                               <UiText
@@ -1778,10 +1856,17 @@ export default {
                           @toggle="toggleTool(t.id)"
                         >
                           <template #summary>
+                            <UiDot
+                              v-if="t.result === undefined"
+                              tone="working"
+                              size="sm"
+                              pulse
+                            />
                             <UiText
                               size="xs"
                               weight="semibold"
                               mono
+                              nowrap
                               :tone="t.resultIsError ? 'error' : 'default'"
                             >
                               {{ t.label || t.name }}
@@ -1790,13 +1875,6 @@ export default {
                               inline
                               :html="t.summaryHtml"
                             />
-                            <UiText
-                              v-if="t.result === undefined"
-                              size="xs"
-                              tone="accent"
-                            >
-                              …
-                            </UiText>
                           </template>
                           <Stack gap="1">
                             <UiText
@@ -2277,7 +2355,7 @@ export default {
             </UiButton>
             <!-- What is left of the line: its words truncate here, with the whole of them in their title. -->
             <Box
-              v-if="(signedOut && isClaude) || pasting || restingShown || goneShown"
+              v-if="(signedOut && isClaude) || pasting || reconnecting || restingShown || goneShown"
               fill
             >
               <Row
@@ -2308,6 +2386,26 @@ export default {
                   >
                     {{ pasting }}
                   </UiText>
+                  <Row
+                    v-else-if="reconnecting"
+                    gap="2"
+                    align="center"
+                    :data-testid="reconnectFailed ? 'chat-reconnect-stalled' : 'chat-reconnecting'"
+                  >
+                    <UiDot
+                      tone="waiting"
+                      size="sm"
+                      pulse
+                    />
+                    <UiText
+                      size="sm"
+                      tone="muted"
+                      truncate
+                      :title="reconnectFailed ? 'Connection lost. Still trying to reconnect…' : 'Reconnecting…'"
+                    >
+                      {{ reconnectFailed ? 'Connection lost. Still trying to reconnect…' : 'Reconnecting…' }}
+                    </UiText>
+                  </Row>
                   <!--
                     Resting: no pane, everything said is above, and the box below wakes it. Reading it does
                     not (PodTerminal attaches only when the terminal is wanted or the pane is running).
@@ -2341,6 +2439,14 @@ export default {
                   @click="login"
                 >
                   {{ signinChat.action }}
+                </UiButton>
+                <UiButton
+                  v-if="reconnecting && reconnectFailed"
+                  variant="link"
+                  size="xs"
+                  @click="retryReconnect"
+                >
+                  Retry now
                 </UiButton>
               </Row>
             </Box>
@@ -2947,8 +3053,8 @@ export default {
                   square
                   solid
                   data-testid="chat-send"
-                  :disabled="!canSend"
-                  :title="canSend ? 'Send' : 'Nothing to send'"
+                  :disabled="!canSend || reconnecting"
+                  :title="reconnecting ? 'Reconnecting to the conversation…' : (canSend ? 'Send' : 'Nothing to send')"
                   @click="send"
                 >
                   {{ sending ? '…' : '↑' }}

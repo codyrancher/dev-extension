@@ -1,1 +1,1 @@
-0.3.1002	19c4e946b44b0aed	Automatically rolled over Antigravity conversations to a fresh session with text context when history hits the 24 MB inline media limit, retrying the turn seamlessly.
+0.3.1003	19c4e946b44b0aed	Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX.

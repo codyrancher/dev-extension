@@ -1631,13 +1631,39 @@ export const TOOL_GROUP_AT = 2;
 export function toolGroup(rows) {
   const list = Array.isArray(rows) ? rows : [];
   const running = [...list].reverse().find((row) => row && row.result === undefined) || null;
-  const failed = list.filter((row) => row && row.resultIsError).length;
+  const failed = list.filter((row) => row && (row.resultIsError || row.isError)).length;
   const images = list.flatMap((row) => (row && Array.isArray(row.images) ? row.images : []));
+  const counts = new Map();
+  let hasKind = false;
+  let hasNonRun = false;
+
+  for (const row of list) {
+    const k = typeof row?.kind === 'string' && row.kind ? row.kind.toLowerCase() : '';
+
+    if (k) {
+      hasKind = true;
+      if (k !== 'run') {
+        hasNonRun = true;
+      }
+      const verb = k === 'other' ? 'tool' : k;
+
+      counts.set(verb, (counts.get(verb) || 0) + 1);
+    }
+  }
+  const breakdown = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([verb, n]) => `${ n } ${ verb }`)
+    .join(', ');
+  const unit = hasKind && hasNonRun
+    ? (list.length === 1 ? 'step' : 'steps')
+    : (list.length === 1 ? 'command' : 'commands');
 
   return {
     grouped: list.length >= TOOL_GROUP_AT,
     count:   list.length,
-    label:   `${ list.length } ${ list.length === 1 ? 'command' : 'commands' }`,
+    label:   `${ list.length } ${ unit }`,
+    breakdown,
     failed,
     running,
     images,

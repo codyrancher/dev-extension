@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import {
@@ -480,4 +483,126 @@ test('ClaudeStreamAdapter pause() ends stdin, waits for exit, and resumes with -
   assert.equal(resumeArgs[resumeIdx + 1], 'persisted-uuid-9');
 
   await adapter.close();
+});
+
+test('ClaudeStreamAdapter enforces permission parity, persists <id>.id, hydrates history, emits tool rawInput updates, and separates thoughts', async() => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-rework-'));
+  const home = path.join(tmpDir, 'home');
+  const sessionsDir = path.join(tmpDir, 'sessions');
+  const cwd = '/workspaces/demo/dashboard';
+
+  fs.mkdirSync(sessionsDir, { recursive: true });
+
+  // 1. Verify exact permission-flag parity
+  const bypassMock = createMockClaudeProcess();
+  const bypassAdapter = new ClaudeStreamAdapter({
+    id:                         'conv-bypass',
+    dangerouslySkipPermissions: true,
+    spawn:                      bypassMock.spawn,
+  });
+
+  await bypassAdapter.startSession();
+  const bypassArgs = bypassMock.getSpawned().args;
+
+  assert.ok(bypassArgs.includes('--dangerously-skip-permissions'));
+  assert.equal(bypassArgs.includes('--permission-mode'), false);
+  await bypassAdapter.close();
+
+  const planMock = createMockClaudeProcess();
+  const planAdapter = new ClaudeStreamAdapter({
+    id:                              'conv-plan',
+    dangerouslySkipPermissions:      true, // must NOT be emitted when explicit non-bypass mode is set
+    allowDangerouslySkipPermissions: true,
+    permissionMode:                  'plan',
+    spawn:                           planMock.spawn,
+  });
+
+  await planAdapter.startSession();
+  const planArgs = planMock.getSpawned().args;
+
+  assert.ok(planArgs.includes('--allow-dangerously-skip-permissions'));
+  assert.ok(planArgs.includes('--permission-mode') && planArgs[planArgs.indexOf('--permission-mode') + 1] === 'plan');
+  assert.equal(planArgs.includes('--dangerously-skip-permissions'), false);
+  await planAdapter.close();
+
+  // 2. Verify history hydration + <id>.id persistence + rawInput TOOL_CALL update + \n\n thought boundary
+  const resumeId = 'claude-hist-55';
+  const transcriptPath = path.join(home, '.claude', 'projects', '-workspaces-demo-dashboard', `${ resumeId }.jsonl`);
+
+  fs.mkdirSync(path.dirname(transcriptPath), { recursive: true });
+  fs.writeFileSync(transcriptPath, [
+    JSON.stringify({ type: 'user', message: { role: 'user', content: 'Old prompt' } }),
+    JSON.stringify({ type: 'assistant', message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'Old reply' }] } }),
+  ].join('\n') + '\n', 'utf8');
+
+  const events = [];
+  const liveMock = createMockClaudeProcess({
+    onMessage: (msg, { send }) => {
+      if (msg.type === 'user') {
+        send({ type: 'system', subtype: 'init', session_id: 'claude-live-88', model: 'claude-sonnet-4-6' });
+        send({ type: 'stream_event', event: { type: 'message_start' } });
+        send({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'Step 1 thought.' } } });
+        send({ type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'tool_use', id: 'tu-1', name: 'Read', input: {} } } });
+        // Assistant message populates rawInput on existing tool call -> must emit TOOL_CALL update!
+        send({
+          type:    'assistant',
+          message: {
+            content: [{ type: 'tool_use', id: 'tu-1', name: 'Read', input: { file_path: '/tmp/foo.ts' } }],
+          },
+        });
+        send({
+          type:    'user',
+          message: {
+            content: [{ type: 'tool_result', tool_use_id: 'tu-1', content: 'file contents', is_error: false }],
+          },
+        });
+        send({ type: 'stream_event', event: { type: 'message_start' } });
+        send({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'Step 2 thought.' } } });
+        send({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Done.' } } });
+        send({ type: 'result', subtype: 'success', is_error: false });
+      }
+    },
+  });
+
+  try {
+    const adapter = new ClaudeStreamAdapter({
+      id:          'conv-claude-rework',
+      sessionId:   resumeId,
+      sessionsDir,
+      home,
+      cwd,
+      spawn:       liveMock.spawn,
+    });
+
+    adapter.on('event', (ev) => events.push(ev));
+    await adapter.startSession();
+
+    // History hydrated before any new turn
+    assert.equal(adapter.state.turns.length, 2);
+    assert.equal(adapter.state.turns[0].text, 'Old prompt');
+    assert.equal(adapter.state.turns[1].text, 'Old reply');
+
+    await adapter.sendTurn('Run step');
+
+    // Persisted updated session_id immediately
+    assert.equal(fs.readFileSync(path.join(sessionsDir, 'conv-claude-rework.id'), 'utf8').trim(), 'claude-live-88');
+
+    // Emitted second TOOL_CALL event when rawInput was populated on existing tool call, with name populated
+    const toolCallEvents = events.filter((e) => e.type === ADAPTER_EVENT_TYPES.TOOL_CALL && e.toolCall?.toolCallId === 'tu-1');
+
+    assert.equal(toolCallEvents.length, 2);
+    assert.equal(toolCallEvents[0].toolCall.name, 'Read');
+    assert.equal(toolCallEvents[1].toolCall.name, 'Read');
+    assert.deepEqual(toolCallEvents[1].toolCall.rawInput, { file_path: '/tmp/foo.ts' });
+
+    // Multi-step thoughts preserve \n\n boundary
+    const lastTurn = adapter.state.turns.at(-1);
+
+    assert.equal(lastTurn.thought, 'Step 1 thought.\n\nStep 2 thought.');
+    assert.equal(lastTurn.text, 'Done.');
+
+    await adapter.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

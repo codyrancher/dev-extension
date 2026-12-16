@@ -40,6 +40,32 @@ export const ADAPTER_EVENT_TYPES = Object.freeze({
 
 const SAFE_CONVERSATION_ID = /^[A-Za-z0-9._-]{1,160}$/;
 const MAX_EVENTS_LOG = 200;
+export const STRUCTURED_ACTIVE_FILE = '.structured-active.json';
+
+function chownLikeDir(file) {
+  if (process.getuid?.() !== 0) {
+    return;
+  }
+  try {
+    const dirStat = fs.statSync(path.dirname(file));
+    const fileStat = fs.statSync(file);
+
+    if (fileStat.uid !== dirStat.uid || fileStat.gid !== dirStat.gid) {
+      fs.chownSync(file, dirStat.uid, dirStat.gid);
+    }
+  } catch {
+    // Best-effort ownership match.
+  }
+}
+
+function writeFileAtomic(file, content) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${ file }.${ process.pid }.${ crypto.randomBytes(4).toString('hex') }.tmp`;
+
+  fs.writeFileSync(tmp, content, 'utf8');
+  fs.renameSync(tmp, file);
+  chownLikeDir(file);
+}
 
 /**
  * Normalize an adapter mode string to a supported value, defaulting to `'tmux'`.
@@ -118,13 +144,131 @@ export function writeAdapterMode(sessionsDir, id, mode) {
   }
   const file = adapterFlagPath(sessionsDir, id);
 
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${ file }.${ process.pid }.${ crypto.randomBytes(4).toString('hex') }.tmp`;
-
-  fs.writeFileSync(tmp, `${ raw }\n`, 'utf8');
-  fs.renameSync(tmp, file);
+  writeFileAtomic(file, `${ raw }\n`);
 
   return raw;
+}
+
+/**
+ * Resolve `${sessionsDir}/${id}.id` safely, rejecting path traversal.
+ *
+ * @param {string} sessionsDir
+ * @param {string} id
+ * @returns {string}
+ */
+export function sessionIdFilePath(sessionsDir, id) {
+  if (!sessionsDir || typeof sessionsDir !== 'string') {
+    throw new Error('sessionsDir is required');
+  }
+  if (!id || typeof id !== 'string' || !SAFE_CONVERSATION_ID.test(id) || id.includes('..')) {
+    throw new Error(`Invalid conversation id for session id file: ${ String(id) }`);
+  }
+
+  return path.join(sessionsDir, `${ id }.id`);
+}
+
+/**
+ * Read a conversation's persisted CLI session id from `${sessionsDir}/${id}.id`.
+ *
+ * @param {string} sessionsDir
+ * @param {string} id
+ * @returns {string}
+ */
+export function readSessionId(sessionsDir, id) {
+  if (!sessionsDir || !id) {
+    return '';
+  }
+  try {
+    return fs.readFileSync(sessionIdFilePath(sessionsDir, id), 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Persist a conversation's CLI session id to `${sessionsDir}/${id}.id` atomically.
+ *
+ * @param {string} sessionsDir
+ * @param {string} id
+ * @param {string} sessionId
+ * @returns {boolean}
+ */
+export function writeSessionId(sessionsDir, id, sessionId) {
+  const clean = typeof sessionId === 'string' ? sessionId.trim() : '';
+
+  if (!sessionsDir || !id || !clean) {
+    return false;
+  }
+  try {
+    const file = sessionIdFilePath(sessionsDir, id);
+
+    writeFileAtomic(file, `${ clean }\n`);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Path to the persisted active structured sessions registry: `${sessionsDir}/.structured-active.json`.
+ *
+ * @param {string} sessionsDir
+ * @returns {string}
+ */
+export function structuredActiveRegistryPath(sessionsDir) {
+  if (!sessionsDir || typeof sessionsDir !== 'string') {
+    throw new Error('sessionsDir is required');
+  }
+
+  return path.join(sessionsDir, STRUCTURED_ACTIVE_FILE);
+}
+
+/**
+ * Read `${sessionsDir}/.structured-active.json`, failing soft to an empty v1 registry.
+ *
+ * @param {string} sessionsDir
+ * @returns {{ version: 1, sessions: Record<string, object> }}
+ */
+export function readStructuredActiveRegistry(sessionsDir) {
+  const empty = { version: 1, sessions: {} };
+
+  if (!sessionsDir) {
+    return empty;
+  }
+  try {
+    const raw = fs.readFileSync(structuredActiveRegistryPath(sessionsDir), 'utf8');
+    const parsed = JSON.parse(raw);
+
+    if (!parsed || typeof parsed !== 'object' || !parsed.sessions || typeof parsed.sessions !== 'object') {
+      return empty;
+    }
+
+    return {
+      version:  1,
+      sessions: { ...parsed.sessions },
+    };
+  } catch {
+    return empty;
+  }
+}
+
+/**
+ * Atomically persist `${sessionsDir}/.structured-active.json`.
+ *
+ * @param {string} sessionsDir
+ * @param {{ version?: number, sessions: Record<string, object> }} registry
+ */
+export function writeStructuredActiveRegistry(sessionsDir, registry) {
+  if (!sessionsDir) {
+    return;
+  }
+  const payload = {
+    version:  1,
+    sessions: registry && typeof registry.sessions === 'object' ? registry.sessions : {},
+  };
+
+  writeFileAtomic(structuredActiveRegistryPath(sessionsDir), `${ JSON.stringify(payload, null, 2) }\n`);
 }
 
 /**
@@ -409,8 +553,91 @@ export class ProviderAdapterManager {
     this.sessionsDir = opts.sessionsDir || '';
     this.factories = new Map();
     this.sessions = new Map();
+    this.restoring = new Set();
     this.subscribers = new Map();
     this._starting = new Map();
+  }
+
+  isRestoring(id) {
+    return this.restoring.has(id);
+  }
+
+  markRestoring(id) {
+    if (id) {
+      this.restoring.add(id);
+    }
+  }
+
+  clearRestoring(id) {
+    if (id) {
+      this.restoring.delete(id);
+    }
+  }
+
+  readActiveRegistry() {
+    return readStructuredActiveRegistry(this.sessionsDir);
+  }
+
+  registerActiveSession(id, entry = {}) {
+    if (!this.sessionsDir || !id || !isStructuredAdapter(entry.adapter)) {
+      return;
+    }
+    try {
+      const reg = readStructuredActiveRegistry(this.sessionsDir);
+      const prev = reg.sessions[id] || {};
+
+      reg.sessions[id] = {
+        id,
+        adapter:   normalizeAdapterMode(entry.adapter),
+        cli:       String(entry.cli || prev.cli || (entry.adapter === 'acp' ? 'agy' : 'claude')),
+        cwd:       String(entry.cwd || prev.cwd || ''),
+        home:      String(entry.home || prev.home || ''),
+        sessionId: String(entry.sessionId || prev.sessionId || ''),
+        updatedAt: Date.now(),
+      };
+      writeStructuredActiveRegistry(this.sessionsDir, reg);
+    } catch {
+      // Best-effort registry persistence.
+    }
+  }
+
+  updateActiveSessionId(id, sessionId) {
+    const clean = typeof sessionId === 'string' ? sessionId.trim() : '';
+
+    if (!this.sessionsDir || !id || !clean) {
+      return;
+    }
+    writeSessionId(this.sessionsDir, id, clean);
+    try {
+      const reg = readStructuredActiveRegistry(this.sessionsDir);
+
+      if (reg.sessions[id] && reg.sessions[id].sessionId !== clean) {
+        reg.sessions[id] = {
+          ...reg.sessions[id],
+          sessionId: clean,
+          updatedAt: Date.now(),
+        };
+        writeStructuredActiveRegistry(this.sessionsDir, reg);
+      }
+    } catch {
+      // Best-effort registry update.
+    }
+  }
+
+  unregisterActiveSession(id) {
+    if (!this.sessionsDir || !id) {
+      return;
+    }
+    try {
+      const reg = readStructuredActiveRegistry(this.sessionsDir);
+
+      if (Object.prototype.hasOwnProperty.call(reg.sessions, id)) {
+        delete reg.sessions[id];
+        writeStructuredActiveRegistry(this.sessionsDir, reg);
+      }
+    } catch {
+      // Best-effort registry cleanup.
+    }
   }
 
   /**
@@ -460,8 +687,13 @@ export class ProviderAdapterManager {
    * @returns {'tmux' | 'acp' | 'stream-json'}
    */
   setMode(id, mode) {
+    const normalized = normalizeAdapterMode(mode);
+
+    if (normalized === 'tmux') {
+      this.unregisterActiveSession(id);
+    }
     if (!this.sessionsDir) {
-      return normalizeAdapterMode(mode);
+      return normalized;
     }
 
     return writeAdapterMode(this.sessionsDir, id, mode);
@@ -549,6 +781,9 @@ export class ProviderAdapterManager {
    * @returns {Promise<ProviderAdapter>}
    */
   async attach(id, opts = {}) {
+    if (this._starting.has(id)) {
+      return this._starting.get(id);
+    }
     const desiredMode = opts.adapter ? normalizeAdapterMode(opts.adapter) : this.getMode(id);
     const existing = this.sessions.get(id);
 
@@ -559,9 +794,6 @@ export class ProviderAdapterManager {
       }
 
       return existing;
-    }
-    if (this._starting.has(id)) {
-      return this._starting.get(id);
     }
 
     const startPromise = (async() => {
@@ -575,11 +807,16 @@ export class ProviderAdapterManager {
         throw new Error(`No adapter factory registered for mode "${ desiredMode }"`);
       }
       const adapter = factory({ ...opts, id, adapter: desiredMode });
+      let lastPersistedSessionId = '';
 
       adapter.on('event', (event) => {
         this._fanOut(id, { kind: 'adapter_event', id, event });
       });
       adapter.on('state', (state) => {
+        if (isStructuredAdapter(desiredMode) && state?.sessionId && state.sessionId !== lastPersistedSessionId) {
+          lastPersistedSessionId = state.sessionId;
+          this.updateActiveSessionId(id, state.sessionId);
+        }
         this._fanOut(id, { kind: 'adapter_state', id, state });
       });
 
@@ -588,7 +825,31 @@ export class ProviderAdapterManager {
         await adapter.startSession(opts);
       } catch (err) {
         this.sessions.delete(id);
+        this.restoring.delete(id);
         throw err;
+      }
+
+      this.restoring.delete(id);
+      if (isStructuredAdapter(desiredMode) && this.sessionsDir) {
+        try {
+          writeAdapterMode(this.sessionsDir, id, desiredMode);
+        } catch {
+          // Best-effort adapter flag persistence.
+        }
+        const resolvedSessionId = adapter.state.sessionId || opts.sessionId || '';
+
+        if (resolvedSessionId) {
+          lastPersistedSessionId = resolvedSessionId;
+          writeSessionId(this.sessionsDir, id, resolvedSessionId);
+        }
+        this.registerActiveSession(id, {
+          id,
+          adapter:   desiredMode,
+          cli:       opts.cli || (desiredMode === 'acp' ? 'agy' : 'claude'),
+          cwd:       opts.cwd || '',
+          home:      opts.home || '',
+          sessionId: resolvedSessionId,
+        });
       }
 
       return adapter;
@@ -661,6 +922,9 @@ export class ProviderAdapterManager {
     }
     const adapter = this.sessions.get(id);
 
+    this.restoring.delete(id);
+    this.unregisterActiveSession(id);
+
     if (!adapter || !isStructuredAdapter(adapter.adapter)) {
       return { handedOff: false, previousMode: adapter ? adapter.adapter : null };
     }
@@ -709,9 +973,13 @@ export class ProviderAdapterManager {
     return adapter;
   }
 
-  async close(id) {
+  async close(id, opts = {}) {
     const adapter = this.sessions.get(id);
 
+    this.restoring.delete(id);
+    if (!opts.preserveRegistry) {
+      this.unregisterActiveSession(id);
+    }
     if (!adapter) {
       return;
     }
@@ -719,9 +987,9 @@ export class ProviderAdapterManager {
     await adapter.close();
   }
 
-  async closeAll() {
+  async closeAll(opts = {}) {
     const ids = Array.from(this.sessions.keys());
 
-    await Promise.allSettled(ids.map((id) => this.close(id)));
+    await Promise.allSettled(ids.map((id) => this.close(id, opts)));
   }
 }

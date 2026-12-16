@@ -1,0 +1,295 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import {
+  projectKey,
+  claudeTranscriptPath,
+  agyTranscriptPath,
+  readTailLines,
+  hydrateClaudeTurns,
+  hydrateAgyTurns,
+  hydrateAdapterHistory,
+} from '../seed/agent/adapter-history.mjs';
+
+function makeTmpDir(prefix = 'adapter-history-') {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function writeJsonl(filePath, records) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const lines = records.map((r) => (typeof r === 'string' ? r : JSON.stringify(r)));
+
+  fs.writeFileSync(filePath, `${ lines.join('\n') }\n`, 'utf8');
+}
+
+test('projectKey converts slashes to dashes and resolves Claude transcript path', () => {
+  assert.equal(projectKey('/workspaces/lte-live/dashboard'), '-workspaces-lte-live-dashboard');
+  assert.equal(
+    claudeTranscriptPath('sess-abc', { home: '/workspace/.home', cwd: '/workspaces/lte-live/dashboard' }),
+    '/workspace/.home/.claude/projects/-workspaces-lte-live-dashboard/sess-abc.jsonl',
+  );
+  assert.equal(claudeTranscriptPath('', { home: '/tmp', cwd: '/a' }), '');
+});
+
+test('hydrateClaudeTurns parses multi-step turns, deduplicates message.id partials, and attaches tool_results', () => {
+  const tmp = makeTmpDir();
+
+  try {
+    const home = path.join(tmp, 'home');
+    const cwd = '/workspaces/demo/dashboard';
+    const sessionId = 'claude-sess-42';
+    const filePath = claudeTranscriptPath(sessionId, { home, cwd });
+
+    writeJsonl(filePath, [
+      // Ignored meta record & malformed line
+      { type: 'user', isMeta: true, message: { role: 'user', content: 'meta ignored' } },
+      '{not valid json',
+      // Turn 1: User prompt
+      {
+        type:      'user',
+        uuid:      'u-1',
+        timestamp: '2026-12-16T10:00:00Z',
+        message:   { role: 'user', content: 'Check git status' },
+      },
+      // Partial streaming snapshot for msg_1 (should be superseded by the final msg_1 record)
+      {
+        type:      'assistant',
+        uuid:      'a-1-partial',
+        timestamp: '2026-12-16T10:00:01Z',
+        message:   {
+          id:      'msg_1',
+          role:    'assistant',
+          content: [{ type: 'thinking', thinking: 'Checking...' }],
+        },
+      },
+      // Complete snapshot for msg_1 with thinking + tool_use
+      {
+        type:      'assistant',
+        uuid:      'a-1',
+        timestamp: '2026-12-16T10:00:02Z',
+        message:   {
+          id:      'msg_1',
+          role:    'assistant',
+          content: [
+            { type: 'thinking', thinking: 'I should run git status first.' },
+            { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'git status' } },
+          ],
+        },
+      },
+      // tool_result user record (must NOT create a separate user turn!)
+      {
+        type:      'user',
+        uuid:      'u-tr-1',
+        timestamp: '2026-12-16T10:00:03Z',
+        message:   {
+          role:    'user',
+          content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'On branch main\nnothing to commit', is_error: false }],
+        },
+      },
+      // Second step of same assistant turn (new msg_2) with second thought, failed tool, and final text
+      {
+        type:      'assistant',
+        uuid:      'a-2',
+        timestamp: '2026-12-16T10:00:04Z',
+        message:   {
+          id:      'msg_2',
+          role:    'assistant',
+          content: [
+            { type: 'thinking', thinking: 'Now verify lint.' },
+            { type: 'tool_use', id: 'toolu_2', name: 'Bash', input: { command: 'yarn lint' } },
+            { type: 'text', text: 'Working tree is clean.' },
+          ],
+        },
+      },
+      {
+        type:      'user',
+        uuid:      'u-tr-2',
+        timestamp: '2026-12-16T10:00:05Z',
+        message:   {
+          role:    'user',
+          content: [{ type: 'tool_result', tool_use_id: 'toolu_2', content: 'lint failed', is_error: true }],
+        },
+      },
+    ]);
+
+    const turns = hydrateClaudeTurns(sessionId, { home, cwd });
+
+    assert.equal(turns.length, 2);
+    assert.equal(turns[0].role, 'user');
+    assert.equal(turns[0].text, 'Check git status');
+
+    assert.equal(turns[1].role, 'assistant');
+    assert.equal(turns[1].status, 'completed');
+    assert.equal(turns[1].thought, 'I should run git status first.\n\nNow verify lint.');
+    assert.equal(turns[1].text, 'Working tree is clean.');
+    assert.equal(turns[1].toolCalls.length, 2);
+    assert.deepEqual(turns[1].toolCalls[0], {
+      toolCallId: 'toolu_1',
+      title:      'Bash',
+      kind:       'tool_use',
+      status:     'completed',
+      rawInput:   { command: 'git status' },
+      rawOutput:  'On branch main\nnothing to commit',
+    });
+    assert.equal(turns[1].toolCalls[1].toolCallId, 'toolu_2');
+    assert.equal(turns[1].toolCalls[1].status, 'error');
+    assert.equal(turns[1].toolCalls[1].rawOutput, 'lint failed');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('hydrateAgyTurns parses native Antigravity transcript steps and prefers transcript_full.jsonl', () => {
+  const tmp = makeTmpDir();
+
+  try {
+    const home = path.join(tmp, 'home');
+    const sessionId = 'agy-sess-99';
+    const logsDir = path.join(home, '.gemini', 'antigravity-cli', 'brain', sessionId, '.system_generated', 'logs');
+    const compactPath = path.join(logsDir, 'transcript.jsonl');
+    const fullPath = path.join(logsDir, 'transcript_full.jsonl');
+
+    writeJsonl(compactPath, [
+      { step_index: 0, source: 'USER', type: 'USER_INPUT', content: 'compact only' },
+    ]);
+    assert.equal(agyTranscriptPath(sessionId, { home }), compactPath);
+
+    writeJsonl(fullPath, [
+      { step_index: 0, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: 'system prompt ignored' },
+      { step_index: 1, source: 'USER', type: 'USER_INPUT', created_at: '2026-12-16T10:10:00Z', content: 'Run tests' },
+      {
+        step_index: 2,
+        source:     'MODEL',
+        type:       'PLANNER_RESPONSE',
+        created_at: '2026-12-16T10:10:01Z',
+        thinking:   'Need to run node --test.',
+        tool_calls: [
+          { name: 'run_command', args: { CommandLine: 'node --test' } },
+          { name: 'read_file', args: { Path: '/tmp/a.js' } },
+        ],
+      },
+      {
+        step_index: 3,
+        source:     'MODEL',
+        type:       'GENERIC',
+        status:     'DONE',
+        content:    'Created At: 2026-12-16T10:10:01Z\nCompleted At: 2026-12-16T10:10:02Z\nCommand exited with code 0.\nAll passed.',
+      },
+      {
+        step_index: 4,
+        source:     'MODEL',
+        type:       'GENERIC',
+        status:     'ERROR',
+        content:    'Created At: 2026-12-16T10:10:02Z\nCompleted At: 2026-12-16T10:10:02Z\nENOENT: no such file',
+      },
+      {
+        step_index: 5,
+        source:     'MODEL',
+        type:       'PLANNER_RESPONSE',
+        created_at: '2026-12-16T10:10:03Z',
+        thinking:   'Tests passed even though /tmp/a.js was missing.',
+        content:    'Tests passed!',
+      },
+    ]);
+
+    assert.equal(agyTranscriptPath(sessionId, { home }), fullPath);
+
+    const turns = hydrateAgyTurns(sessionId, { home });
+
+    assert.equal(turns.length, 2);
+    assert.equal(turns[0].role, 'user');
+    assert.equal(turns[0].text, 'Run tests');
+
+    assert.equal(turns[1].role, 'assistant');
+    assert.equal(turns[1].thought, 'Need to run node --test.\n\nTests passed even though /tmp/a.js was missing.');
+    assert.equal(turns[1].text, 'Tests passed!');
+    assert.equal(turns[1].toolCalls.length, 2);
+    assert.equal(turns[1].toolCalls[0].title, 'run_command');
+    assert.equal(turns[1].toolCalls[0].kind, 'execute');
+    assert.equal(turns[1].toolCalls[0].status, 'completed');
+    assert.equal(turns[1].toolCalls[0].rawOutput, 'Command exited with code 0.\nAll passed.');
+    assert.equal(turns[1].toolCalls[1].title, 'read_file');
+    assert.equal(turns[1].toolCalls[1].kind, 'read');
+    assert.equal(turns[1].toolCalls[1].status, 'error');
+    assert.equal(turns[1].toolCalls[1].rawOutput, 'ENOENT: no such file');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('hydrateAdapterHistory enforces maxTurns/maxBytes bounds and fails soft on missing files', () => {
+  const tmp = makeTmpDir();
+
+  try {
+    assert.deepEqual(hydrateAdapterHistory('acp', 'does-not-exist', { home: tmp }), []);
+    assert.deepEqual(hydrateAdapterHistory('stream-json', 'does-not-exist', { home: tmp, cwd: '/x' }), []);
+    assert.deepEqual(hydrateAdapterHistory('tmux', 'any', { home: tmp }), []);
+
+    const filePath = path.join(tmp, 'big.jsonl');
+    const records = [];
+
+    for (let i = 1; i <= 15; i++) {
+      records.push({ type: 'user', message: { role: 'user', content: `Prompt ${ i }` } });
+      records.push({ type: 'assistant', message: { id: `m-${ i }`, role: 'assistant', content: [{ type: 'text', text: `Reply ${ i }` }] } });
+    }
+    writeJsonl(filePath, records);
+
+    const capped = hydrateClaudeTurns('big', { filePath, maxTurns: 6 });
+
+    assert.equal(capped.length, 6);
+    assert.equal(capped[0].text, 'Prompt 13');
+    assert.equal(capped[5].text, 'Reply 15');
+
+    // Tail byte bound discards the partial first line cleanly
+    const tail = readTailLines(filePath, { maxBytes: 300 });
+
+    assert.ok(tail.length > 0 && tail.length < records.length);
+    for (const line of tail) {
+      assert.doesNotThrow(() => JSON.parse(line));
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('hydrateAgyTurns unwraps <USER_REQUEST> and strips <ADDITIONAL_METADATA> / <USER_SETTINGS_CHANGE> wrappers', () => {
+  const tmp = makeTmpDir();
+
+  try {
+    const filePath = path.join(tmp, 'wrapped.jsonl');
+
+    writeJsonl(filePath, [
+      {
+        step_index: 1,
+        source:     'USER',
+        type:       'USER_INPUT',
+        content:    '<USER_REQUEST>\nFix the login bug\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nCurrent time: 2026-12-16\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>mode=fast</USER_SETTINGS_CHANGE>',
+      },
+      {
+        step_index: 2,
+        source:     'MODEL',
+        type:       'PLANNER_RESPONSE',
+        content:    'On it.',
+      },
+      {
+        step_index: 3,
+        source:     'USER',
+        type:       'USER_INPUT',
+        content:    'Plain follow-up\n<ADDITIONAL_METADATA>extra</ADDITIONAL_METADATA>',
+      },
+    ]);
+
+    const turns = hydrateAgyTurns('wrapped', { filePath });
+
+    assert.equal(turns.length, 3);
+    assert.equal(turns[0].role, 'user');
+    assert.equal(turns[0].text, 'Fix the login bug');
+    assert.equal(turns[2].role, 'user');
+    assert.equal(turns[2].text, 'Plain follow-up');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

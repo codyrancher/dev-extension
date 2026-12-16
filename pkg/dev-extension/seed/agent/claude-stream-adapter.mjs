@@ -22,7 +22,9 @@ import { StringDecoder } from 'node:string_decoder';
 import {
   ADAPTER_EVENT_TYPES,
   ProviderAdapter,
+  writeSessionId,
 } from './provider-adapter.mjs';
+import { hydrateClaudeTurns } from './adapter-history.mjs';
 
 const DEFAULT_EXIT_GRACE_MS = 2_500;
 const DEFAULT_KILL_GRACE_MS = 1_500;
@@ -120,7 +122,9 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     this.opts = opts;
     this.bin = opts.bin || process.env.CLAUDE_BIN || 'claude';
     this.cwd = opts.cwd || process.cwd();
+    this.sessionsDir = opts.sessionsDir || '';
     this.spawnFn = opts.spawn || nodeSpawn;
+    this._persistedSessionId = '';
     this.exitGraceMs = Number.isFinite(opts.exitGraceMs) ? opts.exitGraceMs : DEFAULT_EXIT_GRACE_MS;
     this.killGraceMs = Number.isFinite(opts.killGraceMs) ? opts.killGraceMs : DEFAULT_KILL_GRACE_MS;
 
@@ -163,19 +167,23 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     if (effort) {
       args.push('--effort', String(effort));
     }
-    const permissionMode = merged.permissionMode || merged.mode || this.state.mode;
+    const rawPermissionMode = merged.permissionMode || merged.mode || this.state.mode || '';
+    const explicitNonBypassMode = rawPermissionMode && rawPermissionMode !== 'bypassPermissions'
+      ? String(rawPermissionMode)
+      : '';
 
-    if (permissionMode) {
-      args.push('--permission-mode', String(permissionMode));
+    if (explicitNonBypassMode) {
+      if (merged.allowDangerouslySkipPermissions) {
+        args.push('--allow-dangerously-skip-permissions');
+      }
+      args.push('--permission-mode', explicitNonBypassMode);
+    } else if (merged.dangerouslySkipPermissions) {
+      args.push('--dangerously-skip-permissions');
+    } else if (merged.allowDangerouslySkipPermissions) {
+      args.push('--allow-dangerously-skip-permissions');
     }
     if (merged.permissionPrompts) {
       args.push('--permission-prompts', String(merged.permissionPrompts));
-    }
-    if (merged.dangerouslySkipPermissions) {
-      args.push('--dangerously-skip-permissions');
-    }
-    if (merged.allowDangerouslySkipPermissions) {
-      args.push('--allow-dangerously-skip-permissions');
     }
     if (merged.agent) {
       args.push('--agent', String(merged.agent));
@@ -215,6 +223,26 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     });
 
     const cwd = opts.cwd || this.cwd;
+
+    if (opts.sessionsDir) {
+      this.sessionsDir = opts.sessionsDir;
+    }
+    const resumeSessionId = opts.sessionId || this.state.sessionId || this.opts.sessionId || '';
+
+    if (resumeSessionId && this.state.turns.length === 0) {
+      const hydrated = hydrateClaudeTurns(resumeSessionId, {
+        home: opts.home || this.opts.home,
+        cwd,
+      });
+
+      if (hydrated.length > 0) {
+        this.state.turns = hydrated;
+      }
+    }
+    if (resumeSessionId) {
+      this._persistSessionId(resumeSessionId);
+    }
+
     const args = this._buildArgs(opts);
     const transport = opts.transport || this.opts.transport;
 
@@ -294,6 +322,19 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     }
   }
 
+  _persistSessionId(sessionId) {
+    const clean = typeof sessionId === 'string' ? sessionId.trim() : '';
+
+    if (!clean || clean === this._persistedSessionId) {
+      return;
+    }
+    const sessionsDir = this.sessionsDir || this.opts.sessionsDir || '';
+
+    if (sessionsDir && this.id && writeSessionId(sessionsDir, this.id, clean)) {
+      this._persistedSessionId = clean;
+    }
+  }
+
   _handleLine(line) {
     let msg;
 
@@ -307,8 +348,11 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       return;
     }
 
-    if (msg.session_id && typeof msg.session_id === 'string' && msg.session_id !== this.state.sessionId) {
-      this.updateState({ sessionId: msg.session_id }, false);
+    if (msg.session_id && typeof msg.session_id === 'string') {
+      this._persistSessionId(msg.session_id);
+      if (msg.session_id !== this.state.sessionId) {
+        this.updateState({ sessionId: msg.session_id }, false);
+      }
     }
 
     switch (msg.type) {
@@ -343,6 +387,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
 
     if (msg.session_id) {
       patch.sessionId = String(msg.session_id);
+      this._persistSessionId(patch.sessionId);
     }
     if (msg.model) {
       patch.model = String(msg.model);
@@ -366,6 +411,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       turn._streamedText = false;
       turn._streamedThought = false;
       turn._needsSeparator = Boolean(turn.text);
+      turn._needsThoughtSeparator = Boolean(turn.thought);
 
       return;
     }
@@ -387,12 +433,17 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
           text:    chunk,
         });
       } else if (ev.delta.type === 'thinking_delta' && typeof ev.delta.thinking === 'string' && ev.delta.thinking.length > 0) {
-        turn.thought = (turn.thought || '') + ev.delta.thinking;
+        const prefix = turn._needsThoughtSeparator && turn.thought && !turn.thought.endsWith('\n') ? '\n\n' : '';
+
+        turn._needsThoughtSeparator = false;
+        const chunk = prefix + ev.delta.thinking;
+
+        turn.thought = (turn.thought || '') + chunk;
         turn._streamedThought = true;
         this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
           turnId:  turn.id,
           channel: 'thought',
-          text:    ev.delta.thinking,
+          text:    chunk,
         });
       }
 
@@ -407,6 +458,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       if (!turn.toolCalls.some((c) => c.toolCallId === toolCallId)) {
         const call = {
           toolCallId,
+          name:      block.name || '',
           title:     block.name || '',
           kind:      'tool_use',
           status:    'in_progress',
@@ -437,20 +489,30 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       }
       if (block.type === 'text' && typeof block.text === 'string' && block.text.length > 0) {
         if (!turn._streamedText) {
-          turn.text += block.text;
+          const prefix = turn._needsSeparator && turn.text && !turn.text.endsWith('\n') ? '\n\n' : '';
+
+          turn._needsSeparator = false;
+          const chunk = prefix + block.text;
+
+          turn.text += chunk;
           this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
             turnId:  turn.id,
             channel: 'text',
-            text:    block.text,
+            text:    chunk,
           });
         }
       } else if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.length > 0) {
         if (!turn._streamedThought) {
-          turn.thought = (turn.thought || '') + block.thinking;
+          const prefix = turn._needsThoughtSeparator && turn.thought && !turn.thought.endsWith('\n') ? '\n\n' : '';
+
+          turn._needsThoughtSeparator = false;
+          const chunk = prefix + block.thinking;
+
+          turn.thought = (turn.thought || '') + chunk;
           this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
             turnId:  turn.id,
             channel: 'thought',
-            text:    block.thinking,
+            text:    chunk,
           });
         }
       } else if (block.type === 'tool_use') {
@@ -458,15 +520,32 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
         const existing = turn.toolCalls.find((c) => c.toolCallId === toolCallId);
 
         if (existing) {
+          let changed = false;
+
           if (block.input !== undefined) {
-            existing.rawInput = block.input;
+            const prevJson = existing.rawInput === null || existing.rawInput === undefined ? '' : JSON.stringify(existing.rawInput);
+            const nextJson = block.input === null ? '' : JSON.stringify(block.input);
+
+            if (nextJson !== prevJson) {
+              existing.rawInput = block.input;
+              changed = true;
+            }
           }
-          if (block.name) {
+          if (block.name && (block.name !== existing.title || block.name !== existing.name)) {
+            existing.name = block.name;
             existing.title = block.name;
+            changed = true;
+          }
+          if (changed) {
+            this.emitEvent(ADAPTER_EVENT_TYPES.TOOL_CALL, {
+              turnId:   turn.id,
+              toolCall: { ...existing },
+            });
           }
         } else {
           const call = {
             toolCallId,
+            name:      block.name || '',
             title:     block.name || '',
             kind:      'tool_use',
             status:    'in_progress',
@@ -502,6 +581,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       if (!call) {
         call = {
           toolCallId: toolCallId || `tool-${ Date.now() }`,
+          name:       '',
           title:      '',
           kind:       'tool_use',
           status:     block.is_error ? 'error' : 'completed',
@@ -564,6 +644,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     // Strip internal tracking flags before publishing snapshots
     delete turn._streamedText;
     delete turn._streamedThought;
+    delete turn._needsSeparator;
+    delete turn._needsThoughtSeparator;
 
     this._activeTurn = null;
 
@@ -803,6 +885,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       active.assistantTurn.stopReason = 'cancelled';
       delete active.assistantTurn._streamedText;
       delete active.assistantTurn._streamedThought;
+      delete active.assistantTurn._needsSeparator;
+      delete active.assistantTurn._needsThoughtSeparator;
 
       this.updateState({ phase: this._exited ? 'gone' : 'idle', turnId: null });
       this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {

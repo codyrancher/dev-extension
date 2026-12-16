@@ -17,7 +17,10 @@ import {
   isStructuredAdapter,
   normalizeAdapterMode,
   readAdapterMode,
+  readSessionId,
+  readStructuredActiveRegistry,
   writeAdapterMode,
+  writeSessionId,
 } from '../seed/agent/provider-adapter.mjs';
 import { TmuxLegacyAdapter } from '../seed/agent/tmux-legacy-adapter.mjs';
 
@@ -272,6 +275,89 @@ test('ProviderAdapterManager handles registry, multi-tab fan-out, and Adapter <-
     unsubB();
     await manager.closeAll();
     assert.equal(manager.list().length, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ProviderAdapterManager persists .structured-active.json across preserveRegistry closeAll and clears on explicit stop/handoff', async() => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-adapter-reg-'));
+
+  try {
+    const manager = new ProviderAdapterManager({ sessionsDir: dir });
+
+    class FakeAdapter extends ProviderAdapter {
+      async startSession(opts = {}) {
+        this.started = true;
+        this.paused = false;
+        this.closed = false;
+        this.updateState({ phase: 'idle', sessionId: opts.sessionId || 'cli-uuid-1' });
+      }
+      async pause() {
+        this.paused = true;
+      }
+    }
+
+    manager.register('acp', (opts) => new FakeAdapter(opts));
+    manager.register('stream-json', (opts) => new FakeAdapter(opts));
+
+    // Restoring set tracks in-flight startup reattaches and clears on attach()
+    manager.markRestoring('conv-1');
+    assert.equal(manager.isRestoring('conv-1'), true);
+
+    const inst1 = await manager.attach('conv-1', {
+      adapter: 'acp',
+      cli:     'agy',
+      cwd:     '/workspaces/demo/dashboard',
+      home:    '/workspace/.home',
+    });
+
+    assert.equal(manager.isRestoring('conv-1'), false);
+    assert.equal(readSessionId(dir, 'conv-1'), 'cli-uuid-1');
+
+    let reg = readStructuredActiveRegistry(dir);
+
+    assert.equal(reg.sessions['conv-1'].adapter, 'acp');
+    assert.equal(reg.sessions['conv-1'].sessionId, 'cli-uuid-1');
+    assert.equal(reg.sessions['conv-1'].cwd, '/workspaces/demo/dashboard');
+
+    // Updating adapter state sessionId updates both <id>.id and .structured-active.json
+    inst1.updateState({ sessionId: 'cli-uuid-2' });
+    assert.equal(readSessionId(dir, 'conv-1'), 'cli-uuid-2');
+    reg = readStructuredActiveRegistry(dir);
+    assert.equal(reg.sessions['conv-1'].sessionId, 'cli-uuid-2');
+
+    // SIGTERM-style closeAll({ preserveRegistry: true }) closes processes WITHOUT dropping registry entries
+    await manager.attach('conv-2', { adapter: 'stream-json', cli: 'claude', sessionId: 'cl-1' });
+    await manager.closeAll({ preserveRegistry: true });
+    assert.equal(manager.list().length, 0);
+    reg = readStructuredActiveRegistry(dir);
+    assert.ok(reg.sessions['conv-1'], 'conv-1 preserved across restart');
+    assert.ok(reg.sessions['conv-2'], 'conv-2 preserved across restart');
+
+    // Explicit close (rest/end) removes entry even if adapter isn't currently in memory
+    await manager.close('conv-1');
+    reg = readStructuredActiveRegistry(dir);
+    assert.equal(reg.sessions['conv-1'], undefined);
+    assert.ok(reg.sessions['conv-2']);
+
+    // Explicit handoffToTmux and setMode('tmux') remove entry from registry
+    await manager.attach('conv-2', { adapter: 'stream-json', cli: 'claude', sessionId: 'cl-1' });
+    await manager.handoffToTmux('conv-2');
+    reg = readStructuredActiveRegistry(dir);
+    assert.equal(reg.sessions['conv-2'], undefined);
+
+    await manager.attach('conv-3', { adapter: 'acp', cli: 'agy' });
+    assert.ok(readStructuredActiveRegistry(dir).sessions['conv-3']);
+    manager.setMode('conv-3', 'tmux');
+    assert.equal(readStructuredActiveRegistry(dir).sessions['conv-3'], undefined);
+
+    // Direct writeSessionId helper validates id
+    assert.equal(writeSessionId(dir, '../escape', 'bad'), false);
+    assert.equal(writeSessionId(dir, 'conv-4', 'good-id'), true);
+    assert.equal(readSessionId(dir, 'conv-4'), 'good-id');
+
+    await manager.closeAll();
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

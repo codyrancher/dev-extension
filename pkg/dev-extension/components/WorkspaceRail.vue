@@ -171,6 +171,8 @@ const BUG_DETAIL = {
 };
 
 const GITHUB_VERDICTS = ['requestChanges', 'shipWithComments', 'openApprove', 'postComments'];
+/** Grace window holding a previously-live conversation mounted across a transient state-api restart. */
+const REATTACH_GRACE_MS = 8_000;
 
 /** What a verdict of the Actions row records on GitHub, as its second line (review-post.mjs, R27). */
 function verdictEffect(run, findings = 0) {
@@ -431,6 +433,8 @@ export default {
       stopping:  '',
       /** The conversations whose agent was stopped and kept (rested), by id, from dev-api's document: nothing to stop. */
       resting:   {},
+      /** Previously-live conversations held mounted briefly while reattaching across a state-api restart. */
+      recentLive: {},
       /** A conversation is being started from the strip's + button. */
       starting:  false,
       /** Which CLI the plain press of the + uses; the drawer's choice, read from the prefs. */
@@ -1436,6 +1440,43 @@ export default {
   },
 
   watch: {
+    /** Hold a previously-live conversation mounted across a transient alive drop (e.g. state-api restart). */
+    conversations(list) {
+      const seen = this._seenAlive || (this._seenAlive = {});
+      const timers = this._recentLiveTimers || (this._recentLiveTimers = {});
+
+      for (const c of (list || [])) {
+        if (!c?.id) {
+          continue;
+        }
+        if (c.alive) {
+          seen[c.id] = true;
+          if (timers[c.id]) {
+            clearTimeout(timers[c.id]);
+            delete timers[c.id];
+          }
+          if (this.recentLive[c.id]) {
+            const next = { ...this.recentLive };
+
+            delete next[c.id];
+            this.recentLive = next;
+          }
+        } else if (seen[c.id] && !this.resting[c.id] && this.stopping !== c.id && !timers[c.id]) {
+          this.recentLive = { ...this.recentLive, [c.id]: true };
+          timers[c.id] = setTimeout(() => {
+            delete timers[c.id];
+            delete seen[c.id];
+            if (this.recentLive[c.id]) {
+              const next = { ...this.recentLive };
+
+              delete next[c.id];
+              this.recentLive = next;
+            }
+          }, REATTACH_GRACE_MS);
+        }
+      }
+    },
+
     /** The window on a discussion: what it is about is read for its top (loadWindowAnchor). */
     windowDiscussion() {
       this.loadWindowAnchor();
@@ -1688,6 +1729,10 @@ export default {
     clearTimeout(this.settleTimer);
     clearTimeout(this.agentSettleTimer);
     clearTimeout(this.linkTimer);
+    if (this._recentLiveTimers) {
+      Object.values(this._recentLiveTimers).forEach((t) => clearTimeout(t));
+      this._recentLiveTimers = {};
+    }
     this.sweepInline(true);
   },
 
@@ -3467,6 +3512,7 @@ export default {
       const at = new Date().toISOString();
 
       try {
+        this.clearRecentLive(conversation.id);
         if (running) {
           await restConversation(conversation.id);
         }
@@ -3481,6 +3527,26 @@ export default {
         this.noteError(e);
       } finally {
         this.stopping = '';
+      }
+    },
+
+    /** Drop any reattach grace window when a conversation is explicitly stopped or closed. */
+    clearRecentLive(id) {
+      if (!id) {
+        return;
+      }
+      if (this._recentLiveTimers?.[id]) {
+        clearTimeout(this._recentLiveTimers[id]);
+        delete this._recentLiveTimers[id];
+      }
+      if (this._seenAlive?.[id]) {
+        delete this._seenAlive[id];
+      }
+      if (this.recentLive[id]) {
+        const next = { ...this.recentLive };
+
+        delete next[id];
+        this.recentLive = next;
       }
     },
 
@@ -3509,6 +3575,7 @@ export default {
       }
       this.stopping = conversation.id;
       try {
+        this.clearRecentLive(conversation.id);
         await restConversation(conversation.id);
         await this.refreshLive();
       } catch (e) {
@@ -4727,7 +4794,7 @@ export default {
               @pick="agentPick"
             />
             <StudioTerminal
-              v-else-if="shownConversation && shownConversation.id === c.id && c.alive && !popped"
+              v-else-if="shownConversation && shownConversation.id === c.id && (c.alive || recentLive[c.id]) && !popped"
               :key="c.id"
               :session="c.id"
               :mode="c.cli || ''"
@@ -4736,15 +4803,15 @@ export default {
             />
             <!-- Setup starts this conversation itself: until it has, there is nothing to open (W4). -->
             <UiEmptyState
-              v-else-if="shownConversation && shownConversation.id === c.id && !c.alive && !!setupBanner && setup.state !== 'failed'"
+              v-else-if="shownConversation && shownConversation.id === c.id && !c.alive && !recentLive[c.id] && !!setupBanner && setup.state !== 'failed'"
               description="Your agent starts here once the workspace is set up."
             />
             <UiEmptyState
-              v-else-if="shownConversation && shownConversation.id === c.id && !c.alive && isViewer"
+              v-else-if="shownConversation && shownConversation.id === c.id && !c.alive && !recentLive[c.id] && isViewer"
               :description="`${ ownerFirstName }'s conversation is resting. It wakes when ${ ownerFirstName } opens it.`"
             />
             <UiEmptyState
-              v-else-if="shownConversation && shownConversation.id === c.id && !c.alive"
+              v-else-if="shownConversation && shownConversation.id === c.id && !c.alive && !recentLive[c.id]"
               description="This conversation is not running right now. Open it to start the agent here; anything already said in it is kept."
             >
               <template #actions>
@@ -5402,7 +5469,7 @@ export default {
           @pick="agentPick"
         />
         <StudioTerminal
-          v-else-if="phoneChatConversation && phoneChatConversation.alive"
+          v-else-if="phoneChatConversation && (phoneChatConversation.alive || recentLive[phoneChatConversation.id])"
           :key="phoneChat"
           :session="phoneChat"
           :mode="phoneChatConversation.cli || ''"
