@@ -1,3 +1,4 @@
+0.3.1002 2026-12-16 Automatically rolled over Antigravity conversations to a fresh session with text context when history hits the 24 MB inline media limit, retrying the turn seamlessly.
 0.3.1001 2026-12-16 Kept the top header fixed in place on mobile so page scrolling and focus changes cannot push it out of view.
 0.3.1000 2026-12-16 Improved realtime structured chat streaming (thought deltas, tool calls, live prompts, instant turn acks, no blank placeholders) and hid the Terminal toggle on structured chats.
 0.3.999 2026-12-16 Improved realtime structured chat streaming (thought deltas, tool calls, live prompts, instant turn acks, no blank placeholders) and hid the Terminal toggle on structured chats.

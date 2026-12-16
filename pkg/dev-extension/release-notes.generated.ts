@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1002",
+    "date": "2026-12-16",
+    "summary": "Automatically rolled over Antigravity conversations to a fresh session with text context when history hits the 24 MB inline media limit, retrying the turn seamlessly."
+  },
+  {
     "version": "0.3.1001",
     "date": "2026-12-16",
     "summary": "Kept the top header fixed in place on mobile so page scrolling and focus changes cannot push it out of view."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.973",
     "date": "2026-12-15",
     "summary": "Fixed caller context resolution when pushing or pulling hooks to a private GitHub repository."
-  },
-  {
-    "version": "0.3.972",
-    "date": "2026-12-15",
-    "summary": "Added private GitHub repository sync for hooks with push and pull controls under Tools → Hooks."
   }
 ];
 

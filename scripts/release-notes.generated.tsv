@@ -1,1 +1,1 @@
-0.3.1001	19c4e946b44b0aed	Kept the top header fixed in place on mobile so page scrolling and focus changes cannot push it out of view.
+0.3.1002	19c4e946b44b0aed	Automatically rolled over Antigravity conversations to a fresh session with text context when history hits the 24 MB inline media limit, retrying the turn seamlessly.

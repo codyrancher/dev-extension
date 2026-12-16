@@ -12,6 +12,8 @@ import {
   AgyAcpAdapter,
   agyPresenceLockPath,
   buildAcpPromptBlocks,
+  buildRolloverContext,
+  isInlineMediaLimitError,
   waitForPresenceLockRelease,
 } from '../seed/agent/agy-acp-adapter.mjs';
 import { ADAPTER_EVENT_TYPES } from '../seed/agent/provider-adapter.mjs';
@@ -609,5 +611,89 @@ test('AgyAcpAdapter live handshake against real agy acp binary (when installed)'
   } finally {
     await adapter.close().catch(() => {});
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('AgyAcpAdapter automatically rolls over to a fresh session on 24 MB inline media limit error', async() => {
+  assert.equal(isInlineMediaLimitError(new Error('*modelapicpa.ModelAwareError')), true);
+  assert.equal(isInlineMediaLimitError(new Error('inline media exceeds 25165824 bytes')), true);
+  assert.equal(isInlineMediaLimitError(new Error('ordinary network timeout')), false);
+
+  const handoff = buildRolloverContext([
+    { role: 'user', text: 'Render drawer-wow' },
+    { role: 'assistant', text: 'Rendered drawer-wow-guide.mp4' },
+  ]);
+
+  assert.match(handoff, /24 MB inline media limit/);
+  assert.match(handoff, /User: Render drawer-wow/);
+  assert.match(handoff, /Assistant: Rendered drawer-wow-guide\.mp4/);
+
+  const tmpSessions = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rollover-'));
+  let sessionCount = 0;
+  let promptCalls = [];
+
+  const mock = createMockAcpServer({
+    'session/new': ({ id }, { send }) => {
+      sessionCount += 1;
+      send({ jsonrpc: '2.0', id, result: { sessionId: `sess-${ sessionCount }` } });
+    },
+    'session/prompt': ({ id, params }, { send }) => {
+      promptCalls.push(params);
+      if (params.sessionId === 'sess-1' && promptCalls.length === 2) {
+        send({
+          jsonrpc: '2.0',
+          id,
+          error:   { code: -32000, message: 'Error types: *modelapicpa.ModelAwareError (exceeds 25165824 bytes)' },
+        });
+
+        return;
+      }
+      send({
+        jsonrpc: '2.0',
+        method:  'session/update',
+        params:  {
+          sessionId: params.sessionId,
+          update:    {
+            sessionUpdate: 'agent_message_chunk',
+            content:       { type: 'text', text: params.sessionId === 'sess-2' ? 'Recovered cleanly!' : 'First reply' },
+          },
+        },
+      });
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+    },
+  });
+
+  try {
+    const adapter = new AgyAcpAdapter({
+      id:          'conv-rollover',
+      sessionsDir: tmpSessions,
+      spawn:       mock.spawn,
+      isLockHeld:  () => false,
+    });
+
+    await adapter.startSession();
+    assert.equal(adapter.state.sessionId, 'sess-1');
+
+    // First turn succeeds normally.
+    await adapter.sendTurn('First message');
+    assert.equal(adapter.state.turns.at(-1).text, 'First reply');
+
+    // Second turn hits 24 MB inline media limit -> auto rolls over to sess-2 with text handoff & succeeds!
+    const res = await adapter.sendTurn('Continue drawer animation');
+
+    assert.equal(res.rolledOver, true);
+    assert.equal(res.text, 'Recovered cleanly!');
+    assert.equal(adapter.state.sessionId, 'sess-2');
+    assert.equal(adapter.state.phase, 'idle');
+    assert.equal(adapter.state.error, '');
+    assert.equal(fs.readFileSync(path.join(tmpSessions, 'conv-rollover.id'), 'utf8').trim(), 'sess-2');
+    assert.equal(promptCalls.length, 3);
+    assert.equal(promptCalls[2].sessionId, 'sess-2');
+    assert.match(promptCalls[2].prompt[0].text, /First message/);
+    assert.equal(promptCalls[2].prompt[1].text, 'Continue drawer animation');
+
+    await adapter.close();
+  } finally {
+    fs.rmSync(tmpSessions, { recursive: true, force: true });
   }
 });

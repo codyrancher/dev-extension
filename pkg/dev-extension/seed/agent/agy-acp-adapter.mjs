@@ -215,6 +215,43 @@ function extractChunkText(content) {
   return '';
 }
 
+/** Whether a `session/prompt` error indicates Gemini's 24 MB inline media / request payload limit was exceeded. */
+export function isInlineMediaLimitError(err) {
+  const msg = `${ err?.message || '' } ${ typeof err?.data === 'string' ? err.data : JSON.stringify(err?.data || '') }`;
+
+  return /modelapicpa\.ModelAwareError/i.test(msg) ||
+    /25165824|inline\s*media|media.*limit|request\s*size.*exceed|payload\s*too\s*large/i.test(msg);
+}
+
+/** Build a compact text-only handoff summary from recent turns so a rolled-over session keeps context without binary media. */
+export function buildRolloverContext(turns, maxTurns = 12, maxChars = 12_000) {
+  const relevant = (Array.isArray(turns) ? turns : [])
+    .filter((t) => (t?.role === 'user' || t?.role === 'assistant') && typeof t?.text === 'string' && t.text.trim())
+    .slice(-maxTurns);
+
+  if (!relevant.length) {
+    return '';
+  }
+  const lines = [
+    '[Conversation history rolled over to a fresh session after hitting the 24 MB inline media limit. Recent text turns:]',
+  ];
+  let used = lines[0].length;
+
+  for (const t of relevant) {
+    const label = t.role === 'user' ? 'User' : 'Assistant';
+    const body = t.text.trim().slice(0, 1800);
+    const entry = `${ label }: ${ body }`;
+
+    if (used + entry.length + 2 > maxChars) {
+      break;
+    }
+    lines.push(entry);
+    used += entry.length + 2;
+  }
+
+  return lines.join('\n\n');
+}
+
 export class AgyAcpAdapter extends ProviderAdapter {
   /**
    * @param {object} opts
@@ -924,6 +961,10 @@ export class AgyAcpAdapter extends ProviderAdapter {
 
       const message = err?.message || String(err);
 
+      if (!this._exited && !this._retryingRollover && isInlineMediaLimitError(err)) {
+        return this._rolloverSessionForMediaLimit(turnId, userTurn, assistantTurn, blocks);
+      }
+
       this.updateState({
         phase:  this._exited ? 'gone' : 'idle',
         turnId: null,
@@ -931,6 +972,95 @@ export class AgyAcpAdapter extends ProviderAdapter {
       });
       this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId, error: message });
       throw err;
+    }
+  }
+
+  /**
+   * Recover from Gemini's 24 MB inline media limit by opening a fresh ACP session with recent
+   * text-only context (dropping accumulated binary media from history) and retrying the turn once.
+   */
+  async _rolloverSessionForMediaLimit(turnId, userTurn, assistantTurn, blocks) {
+    this._retryingRollover = true;
+    try {
+      const priorTurns = this.state.turns.filter((t) => t !== userTurn && t !== assistantTurn);
+      const handoff = buildRolloverContext(priorTurns);
+      const mcpServers = Array.isArray(this.opts.mcpServers) ? this.opts.mcpServers : [];
+      const created = await this._sendRpc('session/new', { cwd: this.cwd, mcpServers });
+      const nextSessionId = created?.sessionId || '';
+
+      if (!nextSessionId) {
+        throw new Error('Could not open a fresh session after hitting the 24 MB inline media limit');
+      }
+      this.updateState({ sessionId: nextSessionId, phase: 'working', turnId, error: '' });
+      const sessionsDir = this.sessionsDir || this.opts?.sessionsDir || '';
+
+      if (sessionsDir && this.id) {
+        await fs.promises.writeFile(path.join(sessionsDir, `${ this.id }.id`), `${ nextSessionId }\n`, 'utf8').catch(() => {});
+      }
+
+      assistantTurn.status = 'working';
+      assistantTurn.text = '';
+      assistantTurn.thought = '';
+      this._currentTurn = assistantTurn;
+
+      const retryBlocks = handoff
+        ? [{ type: 'text', text: handoff }, ...blocks]
+        : blocks;
+      const promptPromise = this._sendRpc('session/prompt', {
+        sessionId: nextSessionId,
+        prompt:    retryBlocks,
+      }, { timeoutMs: 0 });
+
+      this._activePrompt = { turnId, promise: promptPromise };
+      const result = await promptPromise;
+      const stopReason = result?.stopReason || 'end_turn';
+
+      assistantTurn.status = stopReason === 'cancelled' ? 'cancelled' : 'completed';
+      assistantTurn.stopReason = stopReason;
+      if (result?.usage || result?._meta?.usage) {
+        this.state.usage = result.usage || result._meta.usage;
+      }
+
+      this._activePrompt = null;
+      this._currentTurn = null;
+      const nextPhase = this.state.activeRequests.length > 0
+        ? this.state.activeRequests[0].kind
+        : 'idle';
+
+      this.updateState({ phase: nextPhase, turnId: null, error: '' });
+      this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {
+        turnId,
+        stopReason,
+        text:       assistantTurn.text,
+        usage:      this.state.usage,
+        rolledOver: true,
+      });
+
+      this._scheduleQueueFlush();
+
+      return {
+        queued:     false,
+        turnId,
+        stopReason,
+        text:       assistantTurn.text,
+        rolledOver: true,
+        state:      this.snapshot(),
+      };
+    } catch (retryErr) {
+      this._activePrompt = null;
+      this._currentTurn = null;
+      assistantTurn.status = 'error';
+      const retryMessage = retryErr?.message || String(retryErr);
+
+      this.updateState({
+        phase:  this._exited ? 'gone' : 'idle',
+        turnId: null,
+        error:  retryMessage,
+      });
+      this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId, error: retryMessage });
+      throw retryErr;
+    } finally {
+      this._retryingRollover = false;
     }
   }
 
