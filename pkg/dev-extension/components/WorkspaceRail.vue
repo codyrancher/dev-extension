@@ -3564,6 +3564,11 @@ export default {
           next[id] = state;
         }
       }
+      for (const c of conversationsHeard.answer?.conversations || []) {
+        if (c?.alive && !c?.resting && !next[String(c.id)]) {
+          next[String(c.id)] = 'idle';
+        }
+      }
       const before = Object.keys(this.live).sort().join(',');
       const after = Object.keys(next).sort().join(',');
 

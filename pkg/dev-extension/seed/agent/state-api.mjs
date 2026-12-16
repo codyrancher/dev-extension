@@ -1286,6 +1286,9 @@ function adapterFactOverlay(id, baseFact) {
   } else if (st?.turns?.length) {
     event = 'Stop';
     notification = '';
+  } else {
+    event = baseFact?.event || 'SessionStart';
+    notification = '';
   }
 
   return {

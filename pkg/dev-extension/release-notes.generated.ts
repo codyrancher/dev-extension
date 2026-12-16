@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.997",
+    "date": "2026-12-16",
+    "summary": "Marked idle structured conversations as started instead of unopened and treated running conversations as live in workspace rails so workspace chats open immediately."
+  },
+  {
     "version": "0.3.996",
     "date": "2026-12-16",
     "summary": "Bumped conversation revision when running or resting state changes and refreshed the listing on start so newly started structured chats open immediately."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.968",
     "date": "2026-12-15",
     "summary": "Fixed personal user tool namespace creation by qualifying bare Rancher project IDs with the local cluster prefix."
-  },
-  {
-    "version": "0.3.965",
-    "date": "2026-12-15",
-    "summary": "Added standing personal tool hooks, custom hook events and session sign-in prompts, custom My Work widget hooks, and fixed agent workspace creation and mobile nav polish."
   }
 ];
 
