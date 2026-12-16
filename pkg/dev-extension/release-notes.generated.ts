@@ -9,94 +9,14 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
-    "version": "0.3.98503",
+    "version": "0.3.1005",
     "date": "2026-12-16",
-    "summary": "Fixes under the hood; nothing looks different."
+    "summary": "Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX."
   },
   {
-    "version": "0.3.98502",
-    "date": "2026-12-15",
-    "summary": "Workbench can now finish its multi-user update on a Rancher that ran a version from before it: an administrator presses Finish the update, and the existing work stays its owner's."
-  },
-  {
-    "version": "0.3.98501",
-    "date": "2026-12-15",
-    "summary": "Dev 0.3.885 to 0.3.985 merged in: Workbench is multi-user, with People in Settings, shared workspaces, Hooks under Tools and a new phone layout. Finish the update in Settings → About."
-  },
-  {
-    "version": "0.3.87615",
-    "date": "2026-12-15",
-    "summary": "Settings chooses how new conversations connect to Claude, the shared browser comes back by itself, Open workspace is on every card, and the Assistant folds repeated messages."
-  },
-  {
-    "version": "0.3.87614",
-    "date": "2026-12-04",
-    "summary": "A Releases page shows each Rancher release step by step; Start doc drafts the docs of a Harvester or Longhorn issue; in My Work the workspace badge opens its workspace and repo: matches exactly."
-  },
-  {
-    "version": "0.3.87613",
-    "date": "2026-12-04",
-    "summary": "Dev 0.3.880 to 0.3.884 merged in: installing from GitHub works on Rancher v2.16, Workbench signs you out when your Rancher session ends, notifications can be dismissed, and conversations open at once."
-  },
-  {
-    "version": "0.3.87612",
-    "date": "2026-12-03",
-    "summary": "Conversation tabs scroll sideways and keep the open conversation in view, and a guided tour can now play on a workspace page."
-  },
-  {
-    "version": "0.3.87611",
-    "date": "2026-12-03",
-    "summary": "The Workbench menu's button pulses too while What's new has a tour you have not played."
-  },
-  {
-    "version": "0.3.87610",
-    "date": "2026-12-03",
-    "summary": "What's new says New, and pulses in the Workbench menu, until you have played this version's tour."
-  },
-  {
-    "version": "0.3.87609",
-    "date": "2026-12-03",
-    "summary": "In How it works, a skill's words that were cut short now end at a whole word."
-  },
-  {
-    "version": "0.3.87608",
-    "date": "2026-12-03",
-    "summary": "What's new plays in every tab, and Current Live changes, in a Live tab only, makes and plays the tour of the Live build."
-  },
-  {
-    "version": "0.3.87607",
-    "date": "2026-12-03",
-    "summary": "Guided tours is now What's new: the tour of what this version changed, for everyone, and for an admin the tour of the Live build."
-  },
-  {
-    "version": "0.3.87606",
-    "date": "2026-12-03",
-    "summary": "Guided tours: the Workbench menu lists this Rancher's tours and plays them over the real page, and an admin can ask the Live workspace's agent for a tour of what Live changed."
-  },
-  {
-    "version": "0.3.87605",
-    "date": "2026-12-03",
-    "summary": "How it works, on My Work and in each fix or review workspace, shows step by step how a fix or a review is made, which skills it follows, and the proof each one leaves."
-  },
-  {
-    "version": "0.3.87604",
-    "date": "2026-12-03",
-    "summary": "Snooze a Workbench card for a reason until someone moves it: your reasons are kept like labels, snoozed cards wait in their own section, and a card that comes back says why."
-  },
-  {
-    "version": "0.3.87603",
-    "date": "2026-12-02",
-    "summary": "The Workbench has one filter with Repository and Milestone in it, and an Assistant that suggests what to work on and says what needs you; My Work keeps updating when GitHub is slow."
-  },
-  {
-    "version": "0.3.87602",
-    "date": "2026-12-01",
-    "summary": "Next up is now the Workbench: what blocks someone first, a column for where each item stands, saved views like GitHub project views, and issues linked only by Fixes or Related Issue."
-  },
-  {
-    "version": "0.3.87601",
-    "date": "2026-12-01",
-    "summary": "The same as 0.3.876, built from our own copy of Dev; nothing looks different."
+    "version": "0.3.1004",
+    "date": "2026-12-16",
+    "summary": "Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX."
   },
   {
     "version": "0.3.1003",
@@ -157,6 +77,86 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.992",
     "date": "2026-12-16",
     "summary": "Enabled structured chat by default for new Antigravity and Claude Code conversations, with a Settings toggle for legacy tmux and full streaming parity."
+  },
+  {
+    "version": "0.3.991",
+    "date": "2026-12-16",
+    "summary": "Enabled structured chat by default for new Antigravity and Claude Code conversations, with a Settings toggle for legacy tmux and full streaming parity."
+  },
+  {
+    "version": "0.3.990",
+    "date": "2026-12-16",
+    "summary": "Kept mobile modals below the title bar everywhere, added structured Antigravity ACP and Claude stream-json chat modes, Send anyway recovery, My Work ask chips, and 32MB media viewer."
+  },
+  {
+    "version": "0.3.989",
+    "date": "2026-12-16",
+    "summary": "Kept mobile modals below the title bar everywhere, added structured Antigravity ACP and Claude stream-json chat modes, Send anyway recovery, My Work ask chips, and 32MB media viewer."
+  },
+  {
+    "version": "0.3.988",
+    "date": "2026-12-16",
+    "summary": "Added structured Antigravity ACP and Claude stream-json chat modes with Terminal switching, Send anyway recovery, My Work ask chips, and 32MB media viewer."
+  },
+  {
+    "version": "0.3.987",
+    "date": "2026-12-16",
+    "summary": "Added structured Antigravity ACP chat mode with Terminal switching, Send anyway chat recovery, My Work ask chips, and 32MB media viewer."
+  },
+  {
+    "version": "0.3.986",
+    "date": "2026-12-15",
+    "summary": "Hardened chat against false Antigravity dialog blocks with Send anyway recovery, fixed Antigravity Claude sign-in flashes, added My Work ask chips, and raised media viewer limit to 32MB."
+  },
+  {
+    "version": "0.3.985",
+    "date": "2026-12-15",
+    "summary": "Fixed mobile chat scrolling the page behind the keyboard by locking AppShell scroll and overscroll chaining, and ensured mobile nav clicks always close the drawer."
+  },
+  {
+    "version": "0.3.984",
+    "date": "2026-12-15",
+    "summary": "Unified mobile conversation modals so workspace and global conversations share the same below-header geometry and dismiss cleanly when opening the nav drawer."
+  },
+  {
+    "version": "0.3.983",
+    "date": "2026-12-15",
+    "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs."
+  },
+  {
+    "version": "0.3.982",
+    "date": "2026-12-15",
+    "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences load, and projected credential service tokens into release Jobs."
+  },
+  {
+    "version": "0.3.981",
+    "date": "2026-12-15",
+    "summary": "Fixed Claude Code sign-in popping up for Antigravity users before preferences finish loading."
+  },
+  {
+    "version": "0.3.980",
+    "date": "2026-12-15",
+    "summary": "Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates."
+  },
+  {
+    "version": "0.3.979",
+    "date": "2026-12-15",
+    "summary": "Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates."
+  },
+  {
+    "version": "0.3.978",
+    "date": "2026-12-15",
+    "summary": "Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs."
+  },
+  {
+    "version": "0.3.977",
+    "date": "2026-12-15",
+    "summary": "Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs."
+  },
+  {
+    "version": "0.3.976",
+    "date": "2026-12-15",
+    "summary": "Fixed multiuser workspace SA tokens for dev-proof and git/gh, guarded .env RANCHER_TOKEN writes, fixed collaborator auth and browser CDP relay, and removed hostPath from share Jobs."
   }
 ];
 

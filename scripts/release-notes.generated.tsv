@@ -1,1 +1,1 @@
-0.3.98503	19c4e946b44b0aed	Fixes under the hood; nothing looks different.
+0.3.1005	19c4e946b44b0aed	Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX.
