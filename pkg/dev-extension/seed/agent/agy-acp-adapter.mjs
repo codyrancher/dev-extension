@@ -23,6 +23,7 @@ import { StringDecoder } from 'node:string_decoder';
 import {
   ADAPTER_EVENT_TYPES,
   ProviderAdapter,
+  truncateToolOutput,
   writeSessionId,
 } from './provider-adapter.mjs';
 import { hydrateAgyTurns } from './adapter-history.mjs';
@@ -775,7 +776,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
         kind:       update.kind || '',
         status:     update.status || 'in_progress',
         rawInput:   update.rawInput ?? update.input ?? null,
-        rawOutput:  update.rawOutput ?? update.output ?? null,
+        rawOutput:  truncateToolOutput(update.rawOutput ?? update.output ?? null),
       };
 
       turn.toolCalls.push(call);
@@ -814,9 +815,9 @@ export class AgyAcpAdapter extends ProviderAdapter {
         call.status = update.status;
       }
       if (update.rawOutput !== undefined) {
-        call.rawOutput = update.rawOutput;
+        call.rawOutput = truncateToolOutput(update.rawOutput);
       } else if (update.content !== undefined) {
-        call.rawOutput = extractChunkText(update.content);
+        call.rawOutput = truncateToolOutput(extractChunkText(update.content));
       }
       this.emitEvent(ADAPTER_EVENT_TYPES.TOOL_RESULT, {
         turnId:   turn.id,

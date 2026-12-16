@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1009",
+    "date": "2026-12-16",
+    "summary": "Automatically revived crashed structured chat processes on reconnect or send and capped stored turns and tool outputs so long conversations stay fast and stable."
+  },
+  {
     "version": "0.3.1008",
     "date": "2026-12-16",
     "summary": "Shrunk the agent seed bundle by stripping comments from the new adapter modules so updates roll into the agent pod reliably under the 1 MB request limit."
@@ -150,11 +155,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   },
   {
     "version": "0.3.980",
-    "date": "2026-12-15",
-    "summary": "Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates."
-  },
-  {
-    "version": "0.3.979",
     "date": "2026-12-15",
     "summary": "Sync updated terminal scripts (including dev-proof) into existing workspaces' dev-terminal ConfigMaps on release updates."
   }

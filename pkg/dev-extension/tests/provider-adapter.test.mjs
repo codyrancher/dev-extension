@@ -19,6 +19,7 @@ import {
   readAdapterMode,
   readSessionId,
   readStructuredActiveRegistry,
+  truncateToolOutput,
   writeAdapterMode,
   writeSessionId,
 } from '../seed/agent/provider-adapter.mjs';
@@ -361,4 +362,73 @@ test('ProviderAdapterManager persists .structured-active.json across preserveReg
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('ProviderAdapterManager auto-revives crashed child processes on attach() and sendTurn(), and bounds turns/outputs', async() => {
+  // truncateToolOutput caps oversized strings and objects
+  const bigStr = 'x'.repeat(30_000);
+  const truncStr = truncateToolOutput(bigStr, 100);
+
+  assert.equal(truncStr.startsWith('x'.repeat(100)), true);
+  assert.match(truncStr, /\(truncated\)$/);
+  assert.equal(truncateToolOutput('short', 100), 'short');
+  assert.equal(truncateToolOutput(null), null);
+
+  let starts = 0;
+  let turnsSent = [];
+
+  class CrashableAdapter extends ProviderAdapter {
+    constructor(opts) {
+      super(opts);
+      this.opts = opts;
+      this._exited = false;
+    }
+
+    async startSession(opts = {}) {
+      starts += 1;
+      this._exited = false;
+      this.started = true;
+      this.updateState({ phase: 'idle', sessionId: opts.sessionId || this.state.sessionId || 'sess-revive', error: '' });
+    }
+
+    async sendTurn(text) {
+      if (this._exited) {
+        throw new Error('session is not active');
+      }
+      turnsSent.push(text);
+      this.state.turns.push({ id: `u-${ turnsSent.length }`, role: 'user', text });
+
+      return { ok: true, text };
+    }
+  }
+
+  const mgr = new ProviderAdapterManager();
+
+  mgr.register('acp', (opts) => new CrashableAdapter(opts));
+
+  const a = await mgr.attach('conv-crash-revive', { adapter: 'acp' });
+
+  assert.equal(starts, 1);
+
+  // Simulate unexpected child exit -> sendTurn auto-revives transparently!
+  a._exited = true;
+  await mgr.sendTurn('conv-crash-revive', 'after crash 1');
+  assert.equal(starts, 2, 'sendTurn auto-revived exited adapter');
+  assert.deepEqual(turnsSent, ['after crash 1']);
+
+  // Simulate another unexpected exit -> attach() auto-revives transparently!
+  a._exited = true;
+  await mgr.attach('conv-crash-revive', { adapter: 'acp' });
+  assert.equal(starts, 3, 'attach auto-revived exited adapter');
+  assert.equal(a.state.sessionId, 'sess-revive');
+
+  // snapshot() bounds turns to 200
+  for (let i = 0; i < 250; i++) {
+    a.state.turns.push({ id: `t-${ i }`, role: 'assistant', text: `msg ${ i }` });
+  }
+  const snap = a.snapshot();
+
+  assert.equal(snap.turns.length, 200);
+  assert.equal(snap.turns[0].id, 't-50');
+  assert.equal(snap.turns.at(-1).id, 't-249');
 });
