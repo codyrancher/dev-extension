@@ -315,7 +315,7 @@ before(async() => {
     fs.mkdirSync(d, { recursive: true });
   }
   // Claude Code's structured chat runs only with its connection (claude-stream-connection.mjs, asking claude-platform-env.mjs).
-  for (const file of ['seed/agent/state-api.mjs', 'seed/agent/provider-adapter.mjs', 'seed/agent/agy-acp-adapter.mjs', 'seed/agent/tmux-legacy-adapter.mjs', 'seed/agent/claude-stream-connection.mjs', 'seed/claude-platform-env.mjs']) {
+  for (const file of ['seed/agent/state-api.mjs', 'seed/agent/provider-adapter.mjs', 'seed/agent/adapter-history.mjs', 'seed/agent/agy-acp-adapter.mjs', 'seed/agent/tmux-legacy-adapter.mjs', 'seed/agent/claude-stream-connection.mjs', 'seed/claude-platform-env.mjs']) {
     fs.copyFileSync(path.join(PKG, file), path.join(seed, path.basename(file)));
   }
   const realClaudeAdapter = path.join(PKG, 'seed/agent/claude-stream-adapter.mjs');
@@ -374,6 +374,12 @@ before(async() => {
     '  }',
     "  const text = msg?.message?.content?.[0]?.text || msg?.message?.content || '';",
     "  if (String(text).includes('HOLD_TURN')) { held = true; return; }",
+    "  if (String(text).includes('DUMP_ENV')) {",
+    "    const dump = JSON.stringify({ argv: process.argv.slice(2), k8sHost: process.env.KUBERNETES_SERVICE_HOST ?? null, k8sPort: process.env.KUBERNETES_SERVICE_PORT ?? null, shellPrefix: process.env.CLAUDE_CODE_SHELL_PREFIX ?? null, afk: process.env.CLAUDE_AFK_TIMEOUT_MS ?? null, mcSession: process.env.MC_SESSION ?? null });",
+    "    send({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: dump } } });",
+    "    send({ type: 'result', subtype: 'success', session_id: 'claude-sess-1', result: dump });",
+    "    return;",
+    "  }",
     "  send({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Claude: ' + text } } });",
     "  send({ type: 'result', subtype: 'success', session_id: 'claude-sess-1', result: 'Claude: ' + text });",
     '});',
@@ -406,8 +412,11 @@ before(async() => {
       STATE_API_PORT:       String(port),
       STATE_API_SEED:       seed,
       STATE_API_TOKEN_FILE: path.join(tmp, 'token'),
-      STATE_API_AGENT_ROOT: w,
-      STATE_API_PROC:       path.join(tmp, 'proc'),
+      STATE_API_AGENT_ROOT:    w,
+      STATE_API_WORKSPACES:    path.join(tmp, 'workspaces'),
+      STATE_API_PROC:          path.join(tmp, 'proc'),
+      KUBERNETES_SERVICE_HOST: '10.43.0.1',
+      KUBERNETES_SERVICE_PORT: '443',
     },
     stdio: 'ignore',
   });
@@ -630,4 +639,156 @@ test('state-api.mjs: active structured adapter reports alive=true on /conversati
   assert.equal(pane.agent, true, 'structured adapter conversation reports agent=true');
 
   chat.ws.close();
+});
+
+test('state-api.mjs: HTTP /conversations/type lazily attaches structured adapter and acks long-running turns promptly', async() => {
+  const id = 'agent-6';
+
+  fs.mkdirSync(path.join(w, 'sessions', id), { recursive: true });
+  writeFile(path.join(w, 'sessions', `${ id }.adapter`), 'stream-json\n');
+
+  const t0 = Date.now();
+  const res = await fetch(`http://127.0.0.1:${ port }/conversations/type`, {
+    method:  'POST',
+    headers: { 'x-state-token': TOKEN, 'content-type': 'application/json' },
+    body:    JSON.stringify({ id, text: 'HOLD_TURN forever' }),
+  });
+  const elapsed = Date.now() - t0;
+  const body = await res.json();
+
+  assert.equal(res.status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.said, 'SENT');
+  assert.ok(elapsed < 2000, `expected prompt 25ms fast-path ack, got ${ elapsed }ms`);
+});
+
+test('state-api.mjs: structured attach enforces workspace env parity, strips KUBERNETES_SERVICE_*, and respects .launch', async() => {
+  // Workspace conversation with explicit .launch (mode: plan)
+  const wsId = 'p-demo-1';
+  const wsDash = path.join(tmp, 'workspaces', 'demo', 'dashboard');
+
+  fs.mkdirSync(wsDash, { recursive: true });
+  fs.mkdirSync(path.join(w, 'sessions', wsId), { recursive: true });
+  writeFile(path.join(w, 'sessions', `${ wsId }.adapter`), 'stream-json\n');
+  writeFile(path.join(w, 'sessions', `${ wsId }.launch`), 'claude\nclaude-opus-4-6\nhigh\nplan\n');
+
+  const chat = chatClient(chatUrl(wsId, { adapter: 'stream-json', cli: 'claude' }));
+
+  await chat.first((f) => f.kind === 'adapter_state', 'ws adapter_state');
+  chat.send({ cmd: 'send_turn', cmdId: 'env-1', text: 'DUMP_ENV' });
+  const end = await chat.next((f) => f.kind === 'adapter_event' && f.event?.type === 'turn_end', 'env dump turn_end');
+  const info = JSON.parse(end.event.text);
+
+  assert.equal(info.k8sHost, null, 'KUBERNETES_SERVICE_HOST must be stripped');
+  assert.equal(info.k8sPort, null, 'KUBERNETES_SERVICE_PORT must be stripped');
+  assert.equal(info.shellPrefix, '/workspaces/demo/bin/dev-shell');
+  assert.equal(info.afk, '86400000');
+  assert.equal(info.mcSession, wsId);
+  assert.ok(info.argv.includes('--allow-dangerously-skip-permissions'));
+  assert.ok(info.argv.includes('--permission-mode') && info.argv[info.argv.indexOf('--permission-mode') + 1] === 'plan');
+  assert.equal(info.argv.includes('--dangerously-skip-permissions'), false);
+  assert.ok(info.argv.includes('--model') && info.argv[info.argv.indexOf('--model') + 1] === 'claude-opus-4-6');
+  assert.ok(info.argv.includes('--effort') && info.argv[info.argv.indexOf('--effort') + 1] === 'high');
+
+  chat.ws.close();
+});
+
+test('state-api.mjs: survives SIGTERM restart by preserving .structured-active.json, auto-reattaching active sessions, and honoring explicit rest', async() => {
+  const aliveId = 'agent-7';
+  const restedId = 'agent-8';
+
+  fs.mkdirSync(path.join(w, 'sessions', aliveId), { recursive: true });
+  fs.mkdirSync(path.join(w, 'sessions', restedId), { recursive: true });
+
+  // Pre-seed on-disk transcript for aliveId's ACP session so history hydrates on restart
+  const transcriptPath = path.join(home, '.gemini', 'antigravity-cli', 'brain', 'acp-sess-1', '.system_generated', 'logs', 'transcript.jsonl');
+
+  fs.mkdirSync(path.dirname(transcriptPath), { recursive: true });
+  fs.writeFileSync(transcriptPath, [
+    JSON.stringify({ step_index: 1, source: 'USER', type: 'USER_INPUT', content: 'Remember me' }),
+    JSON.stringify({ step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', content: 'I remember!' }),
+  ].join('\n') + '\n', 'utf8');
+
+  const c1 = chatClient(chatUrl(aliveId, { adapter: 'acp' }));
+  const c2 = chatClient(chatUrl(restedId, { adapter: 'acp' }));
+
+  await c1.first((f) => f.kind === 'adapter_state', 'aliveId initial state');
+  await c2.first((f) => f.kind === 'adapter_state', 'restedId initial state');
+
+  // Verify both were persisted in .structured-active.json and <id>.id
+  const regBefore = await until(() => {
+    try {
+      const r = JSON.parse(fs.readFileSync(path.join(w, 'sessions', '.structured-active.json'), 'utf8'));
+
+      return r.sessions[aliveId] && r.sessions[restedId] ? r : null;
+    } catch {
+      return null;
+    }
+  }, 'both sessions registered in .structured-active.json');
+
+  assert.ok(regBefore.sessions[aliveId], 'aliveId registered');
+  assert.ok(regBefore.sessions[restedId], 'restedId registered');
+  assert.equal(fs.readFileSync(path.join(w, 'sessions', `${ aliveId }.id`), 'utf8').trim(), 'acp-sess-1');
+
+  // Explicitly rest restedId -> must be removed from .structured-active.json
+  const restRes = await fetch(`http://127.0.0.1:${ port }/conversations/rest`, {
+    method:  'POST',
+    headers: { 'x-state-token': TOKEN, 'content-type': 'application/json' },
+    body:    JSON.stringify({ id: restedId }),
+  });
+
+  assert.equal(restRes.status, 200);
+  c1.ws.close();
+  c2.ws.close();
+
+  // Send SIGTERM to state-api.mjs and wait for clean exit
+  const exited = new Promise((resolve) => agents.once('exit', resolve));
+
+  agents.kill('SIGTERM');
+  await exited;
+
+  // .structured-active.json must STILL contain aliveId (and NOT restedId)
+  const regAfterTerm = JSON.parse(fs.readFileSync(path.join(w, 'sessions', '.structured-active.json'), 'utf8'));
+
+  assert.ok(regAfterTerm.sessions[aliveId], 'aliveId preserved across SIGTERM');
+  assert.equal(regAfterTerm.sessions[restedId], undefined, 'restedId removed on explicit rest');
+
+  // Restart state-api.mjs against the exact same workspace
+  const fakeAgy = path.join(home, '.local/bin/agy');
+  const fakeClaude = path.join(home, '.local/bin/claude');
+
+  agents = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+    env: {
+      ...process.env,
+      AGY_BIN:              fakeAgy,
+      CLAUDE_BIN:           fakeClaude,
+      PATH:                 `${ path.join(home, '.local/bin') }:${ process.env.PATH }`,
+      STATE_API_PORT:       String(port),
+      STATE_API_SEED:       seed,
+      STATE_API_TOKEN_FILE: path.join(tmp, 'token'),
+      STATE_API_AGENT_ROOT: w,
+      STATE_API_PROC:       path.join(tmp, 'proc'),
+    },
+    stdio: 'ignore',
+  });
+  await until(() => fetch(`http://127.0.0.1:${ port }/served`).then((r) => r.ok, () => false), 'restarted agents-api to listen');
+
+  // aliveId must report alive=true immediately via startup auto-reattach without clicking Open
+  await until(async() => {
+    const r = await fetch(`http://127.0.0.1:${ port }/conversations/pane?id=${ aliveId }`, {
+      headers: { 'x-state-token': TOKEN },
+    });
+    const d = await r.json();
+
+    return d.ok && d.alive === true;
+  }, 'aliveId auto-reattached after restart');
+
+  // Connecting a chat socket receives hydrated history (never blank!)
+  const c1After = chatClient(chatUrl(aliveId, { adapter: 'acp' }));
+  const stateAfter = await c1After.first((f) => f.kind === 'adapter_state', 'aliveId hydrated adapter_state');
+
+  assert.equal(stateAfter.state.sessionId, 'acp-sess-1');
+  assert.ok(stateAfter.state.turns.some((t) => t.role === 'user' && t.text === 'Remember me'), `user turn hydrated: got ${ JSON.stringify(stateAfter.state) }`);
+  assert.ok(stateAfter.state.turns.some((t) => t.role === 'assistant' && t.text === 'I remember!'), 'assistant turn hydrated');
+  c1After.ws.close();
 });

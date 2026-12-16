@@ -1341,11 +1341,29 @@ const conversationFold = {
  */
 function adapterFactOverlay(id, baseFact) {
   const adapter = adapterManager?.sessions?.get(id);
+  const restoring = Boolean(adapterManager?.restoring?.has(id));
 
   if (!adapter || adapter.closed || adapter.paused) {
-    return baseFact || null;
+    if (!restoring) {
+      return baseFact || null;
+    }
+    const at = new Date().toISOString();
+
+    return {
+      ...(baseFact || {}),
+      alive:        true,
+      resting:      false,
+      wroteAgo:     0,
+      event:        baseFact?.event || 'SessionStart',
+      notification: '',
+      message:      baseFact?.message || '',
+      reason:       baseFact?.reason || '',
+      at,
+      stamp:        Date.now(),
+      transcript:   baseFact?.transcript || '',
+    };
   }
-  const st = typeof adapter.getState === 'function' ? adapter.getState() : null;
+  const st = typeof adapter.getState === 'function' ? adapter.getState() : (adapter.state || null);
   const phase = st?.phase || 'idle';
   const at = st?.updatedAt || new Date().toISOString();
   const stamp = Date.parse(at) || Date.now();
@@ -1389,10 +1407,15 @@ function adapterFactOverlay(id, baseFact) {
 }
 
 function overlayAdapterFacts(facts) {
-  if (!adapterManager?.sessions?.size) {
+  const sessionIds = adapterManager?.sessions ? Array.from(adapterManager.sessions.keys()) : [];
+  const restoringIds = adapterManager?.restoring ? Array.from(adapterManager.restoring) : [];
+
+  if (sessionIds.length === 0 && restoringIds.length === 0) {
     return;
   }
-  for (const id of adapterManager.sessions.keys()) {
+  const ids = new Set([...sessionIds, ...restoringIds]);
+
+  for (const id of ids) {
     const merged = adapterFactOverlay(id, facts.get(id) || null);
 
     if (merged) {
@@ -2054,8 +2077,9 @@ const ROUTES = [
       return refused('That is not a conversation id.');
     }
     const activeAdapter = adapterManager?.sessions?.get(id);
+    const restoringAdapter = Boolean(adapterManager?.restoring?.has(id));
 
-    if (activeAdapter && !activeAdapter.closed && !activeAdapter.paused) {
+    if ((activeAdapter && !activeAdapter.closed && !activeAdapter.paused) || restoringAdapter) {
       return {
         version: VERSION,
         ok:      true,
@@ -2358,9 +2382,10 @@ const WRITES = [
   ['/conversations/end', aboutOne({}, async({ id }) => {
     const done = await runWrite(['end', id]);
 
-    if (adapterManager?.has(id)) {
+    if (adapterManager && (adapterManager.has(id) || adapterManager.isRestoring?.(id))) {
       await adapterManager.close(id).catch((e) => say(`end ${ id }: adapter close failed: ${ e?.message || e }`));
     }
+    removeFromStructuredActiveRegistry(id, SESSIONS_DIR);
 
     if (done.status === 200) {
       conversationFold.newer.delete(id);
@@ -2376,9 +2401,10 @@ const WRITES = [
   ['/conversations/rest', aboutOne({}, async({ id }) => {
     const done = await runWrite(['rest', id]);
 
-    if (adapterManager?.has(id)) {
+    if (adapterManager && (adapterManager.has(id) || adapterManager.isRestoring?.(id))) {
       await adapterManager.close(id).catch((e) => say(`rest ${ id }: adapter close failed: ${ e?.message || e }`));
     }
+    removeFromStructuredActiveRegistry(id, SESSIONS_DIR);
 
     if (done.status === 200) {
       cache.delete(`state:${ id }`);
@@ -2610,11 +2636,43 @@ async function paneType(input) {
     if (!text.trim()) {
       return { status: 400, error: 'There is nothing to type.' };
     }
-    const active = adapterManager?.get(id);
+    let active = adapterManager?.get(id);
+
+    if (!active) {
+      const flag = readAdapterFlag(id, SESSIONS_DIR);
+
+      if (isStructuredMode(flag)) {
+        const mgr = await getAdapterManager();
+
+        if (mgr && mgr.hasFactory(flag)) {
+          try {
+            active = await mgr.attach(id, await buildStructuredAttachOpts(id, { adapter: flag }));
+          } catch (e) {
+            return { status: 500, error: String(e?.message || e) };
+          }
+        }
+      }
+    }
 
     if (active && isStructuredMode(active.adapter)) {
       try {
-        await adapterManager.sendTurn(id, text);
+        const turnPromise = Promise.resolve().then(() => adapterManager.sendTurn(id, text));
+        let fastError = null;
+        const fast = await Promise.race([
+          turnPromise.then((res) => ({ done: true, res }), (err) => {
+            fastError = err;
+
+            return { done: true, err };
+          }),
+          new Promise((resolve) => setTimeout(() => resolve({ done: false }), 25)),
+        ]);
+
+        if (fastError) {
+          return { status: 500, error: String(fastError?.message || fastError) };
+        }
+        if (!fast.done) {
+          turnPromise.catch((e) => say(`paneType ${ id }: ${ e?.message || e }`));
+        }
 
         return { status: 200, said: 'SENT' };
       } catch (e) {
@@ -2701,20 +2759,14 @@ async function paneStart(input) {
         }
         // Clear any stale tmux pane record left by a previous holder of a reused conversation id.
         await fs.promises.unlink(`${ PANES_DIR }/${ id }`).catch(() => {});
-        const cwd = await paneWorkdir(id);
 
         try {
-          const adapterInst = await mgr.attach(id, {
-            adapter:     targetAdapter,
-            cli:         cli || (targetAdapter === 'acp' ? 'agy' : 'claude'),
-            sessionId:   readSessionId(id, SESSIONS_DIR),
-            cwd,
-            workdir:     cwd,
-            home:        PANE_HOME,
-            sessionsDir: SESSIONS_DIR,
-            env:         { ...process.env, HOME: PANE_HOME, PATH: `${ PANE_HOME }/.local/bin:${ process.env.PATH || '/usr/local/bin:/usr/bin:/bin' }` },
-            asPaneUser,
+          const attachOptions = await buildStructuredAttachOpts(id, {
+            adapter: targetAdapter,
+            cli,
+            project,
           });
+          const adapterInst = await mgr.attach(id, attachOptions);
           const queueFile = `${ AGENT_ROOT }/.queue/${ id }`;
           const queuedText = await fs.promises.readFile(queueFile, 'utf8').catch(() => '');
 
@@ -3737,6 +3789,331 @@ function writeAdapterFlag(id, mode, dir = SESSIONS_DIR) {
       fs.chownSync(file, PANE_UID, PANE_UID);
     } catch { /* best-effort */ }
   }
+  if (mode === 'tmux') {
+    removeFromStructuredActiveRegistry(id, dir);
+  }
+}
+
+function readStructuredActiveFile(dir = SESSIONS_DIR) {
+  try {
+    const raw = fs.readFileSync(`${ dir }/.structured-active.json`, 'utf8');
+    const parsed = JSON.parse(raw);
+
+    if (parsed && typeof parsed === 'object' && parsed.sessions && typeof parsed.sessions === 'object') {
+      return { version: 1, sessions: { ...parsed.sessions } };
+    }
+  } catch { /* missing or malformed */ }
+
+  return { version: 1, sessions: {} };
+}
+
+function writeStructuredActiveFile(registry, dir = SESSIONS_DIR) {
+  try {
+    const file = `${ dir }/.structured-active.json`;
+    const tmp = `${ file }.${ process.pid }.${ crypto.randomBytes(4).toString('hex') }.tmp`;
+
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(tmp, `${ JSON.stringify({ version: 1, sessions: registry.sessions || {} }, null, 2) }\n`, 'utf8');
+    fs.renameSync(tmp, file);
+    if (process.getuid?.() === 0) {
+      try {
+        fs.chownSync(file, PANE_UID, PANE_UID);
+      } catch { /* best-effort */ }
+    }
+  } catch { /* best-effort */ }
+}
+
+function removeFromStructuredActiveRegistry(id, dir = SESSIONS_DIR) {
+  if (!id || !dir) {
+    return;
+  }
+  const reg = readStructuredActiveFile(dir);
+
+  if (Object.prototype.hasOwnProperty.call(reg.sessions, id)) {
+    delete reg.sessions[id];
+    writeStructuredActiveFile(reg, dir);
+  }
+}
+
+function parseLaunchFallback(text) {
+  const lines = String(text || '').split('\n').map((l) => l.trim());
+  const [cli = '', model = '', effort = '', mode = ''] = lines;
+
+  if (!cli && !model && !effort && !mode) {
+    return null;
+  }
+
+  return { cli, model, effort, mode };
+}
+
+async function readValidLaunch(id, sessionsDir = SESSIONS_DIR) {
+  const launchPath = `${ sessionsDir }/${ id }.launch`;
+  const [launchText, launchStat, bornText, lib] = await Promise.all([
+    readSmall(launchPath),
+    fs.promises.lstat(launchPath).catch(() => null),
+    readSmall(`${ sessionsDir }/${ id }/.born`),
+    seedModule('agent-conversations.mjs'),
+  ]);
+
+  if (!launchText) {
+    return null;
+  }
+  const generation = typeof lib?.bornStamp === 'function' ? lib.bornStamp(bornText) : String(bornText || '').trim();
+
+  if (generation && launchStat && Number.isFinite(Date.parse(generation)) && launchStat.mtimeMs < Date.parse(generation) - 1000) {
+    return null;
+  }
+
+  return typeof lib?.launchOfFile === 'function' ? lib.launchOfFile(launchText) : parseLaunchFallback(launchText);
+}
+
+function ensureAgyTrust(cwd, home) {
+  if (!cwd || !home || !fs.existsSync(home)) {
+    return;
+  }
+  const agyDir = `${ home }/.gemini/antigravity-cli`;
+  const settingsFile = `${ agyDir }/settings.json`;
+  const onboardingFile = `${ agyDir }/onboarding.json`;
+  const own = (file) => {
+    if (process.getuid?.() !== 0) {
+      return;
+    }
+    try {
+      fs.chownSync(file, PANE_UID, PANE_UID);
+    } catch { /* best-effort */ }
+  };
+  const writeJson = (file, body) => {
+    try {
+      fs.mkdirSync(agyDir, { recursive: true });
+      const tmp = `${ file }.${ process.pid }.tmp`;
+
+      fs.writeFileSync(tmp, `${ JSON.stringify(body, null, 2) }\n`, 'utf8');
+      fs.renameSync(tmp, file);
+      own(file);
+    } catch { /* best-effort */ }
+  };
+
+  try {
+    let settings = {};
+    let readable = true;
+
+    try {
+      settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8')) || {};
+    } catch (e) {
+      readable = e?.code === 'ENOENT';
+    }
+    if (readable) {
+      const trusted = Array.isArray(settings.trustedWorkspaces) ? settings.trustedWorkspaces : [];
+
+      if (!trusted.includes(cwd)) {
+        settings.trustedWorkspaces = [...trusted, cwd];
+        writeJson(settingsFile, settings);
+      }
+    }
+  } catch { /* best-effort */ }
+
+  try {
+    if (!fs.existsSync(onboardingFile)) {
+      writeJson(onboardingFile, { hasSeenOnboarding: true });
+    }
+  } catch { /* best-effort */ }
+}
+
+async function prepareStructuredEnv({ cli, cwd, home }) {
+  const preflightTimeout = 5_000;
+
+  if (home && fs.existsSync(`${ SEED }/rancher-credential.sh`) && !fs.existsSync(`${ home }/.rancher/env`)) {
+    await runOnce(['/bin/sh', `${ SEED }/rancher-credential.sh`], { timeoutMs: preflightTimeout }).catch(() => {});
+  }
+  if (cli === 'agy') {
+    ensureAgyTrust(cwd, home);
+  } else if (cli === 'claude') {
+    if (fs.existsSync(`${ SEED }/claude-credentials.mjs`)) {
+      await runOnce(asPaneUser(['node', `${ SEED }/claude-credentials.mjs`, 'pull']), { timeoutMs: preflightTimeout }).catch(() => {});
+    }
+    if (fs.existsSync(`${ SEED }/claude-defaults.mjs`)) {
+      await runOnce(asPaneUser(['env', `TRUST_DIRS=${ cwd }`, 'node', `${ SEED }/claude-defaults.mjs`]), { timeoutMs: preflightTimeout }).catch(() => {});
+    }
+  }
+}
+
+/**
+ * Unified builder for structured ProviderAdapter attach options, shared across
+ * `paneStart`, `openAdapterChat`, `paneType`, `handoff_to_adapter`, and startup auto-reattach.
+ *
+ * Guarantees exact parity with `seed/shell.sh`, `seed/claude-session.sh`, and `seed/agy-session.sh`:
+ *  - `.launch` model / effort / mode (respecting `.born` generation mtime)
+ *  - default `--dangerously-skip-permissions` (or `--allow-dangerously-skip-permissions --permission-mode <mode>`)
+ *  - `CLAUDE_CODE_SHELL_PREFIX=/workspaces/<project>/bin/dev-shell` for workspace conversations
+ *  - strips `KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT` (security invariant I8)
+ *  - sets `AGY_CLI_HIDE_ACCOUNT_INFO=1`, `CLAUDE_AFK_TIMEOUT_MS=86400000`, `MC_SESSION=<id>`
+ */
+async function buildStructuredAttachOpts(id, opts = {}) {
+  const home = opts.home || PANE_HOME;
+  const sessionsDir = opts.sessionsDir || SESSIONS_DIR;
+  const ids = await seedModule('conversation-id.mjs');
+  const project = opts.project !== undefined
+    ? opts.project
+    : (ids?.conversationProject ? (ids.conversationProject(id) || '') : '');
+  const cwd = opts.cwd || (await paneWorkdir(id)) || process.cwd();
+  const launch = await readValidLaunch(id, sessionsDir);
+  const effectiveAdapter = opts.adapter || readAdapterFlag(id, sessionsDir);
+  const effectiveCli = opts.cli || launch?.cli || (effectiveAdapter === 'acp' ? 'agy' : 'claude');
+  const useLaunch = Boolean(launch && (!launch.cli || launch.cli === effectiveCli));
+  const model = useLaunch ? (launch.model || '') : '';
+  const effort = useLaunch ? (launch.effort || '') : '';
+  const launchMode = useLaunch ? (launch.mode || '') : '';
+
+  let dangerouslySkipPermissions = true;
+  let allowDangerouslySkipPermissions = false;
+  let permissionMode = '';
+  let mode = '';
+
+  if (effectiveCli === 'claude') {
+    if (launchMode && launchMode !== 'bypassPermissions') {
+      dangerouslySkipPermissions = false;
+      allowDangerouslySkipPermissions = true;
+      permissionMode = launchMode;
+      mode = launchMode;
+    } else {
+      dangerouslySkipPermissions = true;
+      allowDangerouslySkipPermissions = false;
+    }
+  } else {
+    dangerouslySkipPermissions = true;
+    mode = launchMode;
+  }
+
+  const env = {
+    ...process.env,
+    HOME:       home,
+    PATH:       `${ home }/.local/bin:${ process.env.PATH || '/usr/local/bin:/usr/bin:/bin' }`,
+    MC_SESSION: id,
+  };
+
+  delete env.KUBERNETES_SERVICE_HOST;
+  delete env.KUBERNETES_SERVICE_PORT;
+
+  if (project) {
+    env.CLAUDE_CODE_SHELL_PREFIX = `/workspaces/${ project }/bin/dev-shell`;
+  } else {
+    delete env.CLAUDE_CODE_SHELL_PREFIX;
+  }
+  if (effectiveCli === 'claude') {
+    env.CLAUDE_AFK_TIMEOUT_MS = '86400000';
+  } else if (effectiveCli === 'agy') {
+    env.AGY_CLI_HIDE_ACCOUNT_INFO = '1';
+  }
+
+  await prepareStructuredEnv({ cli: effectiveCli, cwd, home });
+
+  return {
+    adapter:     effectiveAdapter,
+    cli:         effectiveCli,
+    sessionId:   readSessionId(id, sessionsDir),
+    cwd,
+    workdir:     cwd,
+    home,
+    sessionsDir,
+    proj:        opts.proj || project || '',
+    model,
+    effort,
+    mode,
+    permissionMode,
+    dangerouslySkipPermissions,
+    allowDangerouslySkipPermissions,
+    env,
+    asPaneUser,
+  };
+}
+
+/**
+ * Auto-reattach previously active structured sessions recorded in `.structured-active.json`
+ * on `state-api.mjs` startup. Marks eligible ids in `adapterManager.restoring` immediately
+ * so `/conversations` reports `alive: true, resting: false` during the brief reattach window.
+ */
+async function restoreStructuredSessions() {
+  const reg = readStructuredActiveFile(SESSIONS_DIR);
+  const entries = Object.values(reg.sessions || {});
+
+  if (entries.length === 0) {
+    return;
+  }
+
+  const eligible = [];
+  let dirty = false;
+
+  for (const entry of entries) {
+    const id = entry?.id;
+
+    if (!id || !isStructuredMode(entry.adapter)) {
+      if (id) {
+        delete reg.sessions[id];
+        dirty = true;
+      }
+      continue;
+    }
+    const convExists = fs.existsSync(`${ SESSIONS_DIR }/${ id }`);
+    const isResting = fs.existsSync(`${ SESSIONS_DIR }/${ id }.resting`);
+    const wsMissing = Boolean(entry.cwd && entry.cwd.startsWith('/workspaces/') && !fs.existsSync(entry.cwd));
+
+    if (!convExists || isResting || wsMissing) {
+      delete reg.sessions[id];
+      dirty = true;
+      continue;
+    }
+    eligible.push(entry);
+  }
+
+  if (dirty) {
+    writeStructuredActiveFile(reg, SESSIONS_DIR);
+  }
+  if (eligible.length === 0) {
+    return;
+  }
+
+  const mgr = await getAdapterManager();
+
+  if (!mgr) {
+    return;
+  }
+
+  for (const entry of eligible) {
+    if (mgr.hasFactory(entry.adapter)) {
+      mgr.markRestoring(entry.id);
+    }
+  }
+
+  const CONCURRENCY = 3;
+  let cursor = 0;
+  const worker = async() => {
+    while (cursor < eligible.length) {
+      const entry = eligible[cursor++];
+
+      if (!mgr.hasFactory(entry.adapter)) {
+        mgr.clearRestoring(entry.id);
+        continue;
+      }
+      try {
+        const attachOpts = await buildStructuredAttachOpts(entry.id, {
+          adapter: entry.adapter,
+          cli:     entry.cli,
+          home:    entry.home || PANE_HOME,
+          cwd:     entry.cwd || undefined,
+        });
+
+        await mgr.attach(entry.id, attachOpts);
+        say(`restored structured session ${ entry.id } (${ entry.adapter })`);
+      } catch (e) {
+        mgr.clearRestoring(entry.id);
+        say(`restore structured ${ entry.id } failed: ${ e?.message || e }`);
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, eligible.length) }, () => worker()));
+  cache.delete('states-all');
+  conversationFold.factsAt = 0;
 }
 
 async function getAdapterManager() {
@@ -3772,7 +4149,6 @@ async function getAdapterManager() {
           sessionsDir: SESSIONS_DIR,
           helper:      `${ SEED }/claude-platform-env.mjs`,
           asPaneUser,
-          owner:       process.getuid?.() === 0 ? { uid: PANE_UID, gid: PANE_UID } : null,
         });
 
         mgr.register('stream-json', (opts) => new ConnectedClaude(opts));
@@ -3878,22 +4254,13 @@ function openAdapterChat(socket, head, {
     } catch { /* gone: 'close' says so */ }
   };
 
-  const attachOpts = async(mode) => {
-    const cwd = await paneWorkdir(id);
-
-    return {
-      adapter:     mode,
-      cli,
-      sessionId:   readSessionId(id, sessions),
-      cwd,
-      workdir:     cwd,
-      home,
-      sessionsDir: sessions,
-      proj,
-      env:         { ...process.env, HOME: home, PATH: `${ home }/.local/bin:${ process.env.PATH || '/usr/local/bin:/usr/bin:/bin' }` },
-      asPaneUser,
-    };
-  };
+  const attachOpts = async(mode) => buildStructuredAttachOpts(id, {
+    adapter:     mode,
+    cli,
+    home,
+    sessionsDir: sessions,
+    proj,
+  });
 
   const ready = (async() => {
     mgr = await getAdapterManager();
@@ -4530,17 +4897,16 @@ function openChat(socket, head, {
             if (!mgr || !mgr.hasFactory(targetMode)) {
               return ack(false, { error: `Adapter "${ targetMode }" is not available in this pod.` });
             }
-            const cwd = await paneWorkdir(id);
-            const resumed = await mgr.handoffToAdapter(id, {
+            const attachOptions = await buildStructuredAttachOpts(id, {
               adapter:     targetMode,
               cli,
-              cwd,
-              workdir:     cwd,
               home,
               sessionsDir: sessions,
               proj,
-              asPaneUser,
-              stopTmux:    () => stopTmuxForHandoff(id, home, sessions),
+            });
+            const resumed = await mgr.handoffToAdapter(id, {
+              ...attachOptions,
+              stopTmux: () => stopTmuxForHandoff(id, home, sessions),
             });
 
             if (chat.alive) {
@@ -4793,10 +5159,18 @@ process.on('unhandledRejection', (e) => say(`unhandled rejection: ${ e?.stack ||
 for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, () => {
     say(`${ signal }: closing`);
-    adapterManager?.closeAll?.().catch(() => {});
+    const closeAdapters = adapterManager?.closeAll
+      ? adapterManager.closeAll({ preserveRegistry: true }).catch(() => {})
+      : Promise.resolve();
+
     closeTerminals();
     closeChats();
-    server.close(() => process.exit(0));
+    const serverClosed = new Promise((resolve) => server.close(() => resolve()));
+
+    Promise.all([
+      serverClosed,
+      Promise.race([closeAdapters, new Promise((resolve) => setTimeout(resolve, 3_000))]),
+    ]).finally(() => process.exit(0));
     setTimeout(() => process.exit(0), 5_000).unref?.();
   });
 }
@@ -4809,4 +5183,5 @@ watchdog();
 
 server.listen(PORT, '0.0.0.0', () => {
   say(`version ${ VERSION } listening on ${ PORT }${ token ? '' : ' (no token yet; serving nothing until one appears)' }`);
+  restoreStructuredSessions().catch((e) => say(`restore structured: ${ e?.message || e }`));
 });

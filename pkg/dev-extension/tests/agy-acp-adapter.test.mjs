@@ -14,6 +14,7 @@ import {
   buildAcpPromptBlocks,
   buildRolloverContext,
   isInlineMediaLimitError,
+  resolveAgyModel,
   waitForPresenceLockRelease,
 } from '../seed/agent/agy-acp-adapter.mjs';
 import { ADAPTER_EVENT_TYPES } from '../seed/agent/provider-adapter.mjs';
@@ -695,5 +696,127 @@ test('AgyAcpAdapter automatically rolls over to a fresh session on 24 MB inline 
     await adapter.close();
   } finally {
     fs.rmSync(tmpSessions, { recursive: true, force: true });
+  }
+});
+
+test('AgyAcpAdapter persists <id>.id, folds model/effort/mode flags + RPCs, hydrates history, and separates multi-step thoughts', async() => {
+  assert.equal(resolveAgyModel('gemini-4-carbon-medium', 'high'), 'gemini-4-carbon-high');
+  assert.equal(resolveAgyModel('gemini-4-carbon', 'high'), 'gemini-4-carbon');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rework-'));
+  const home = path.join(tmpDir, 'home');
+  const sessionsDir = path.join(tmpDir, 'sessions');
+
+  fs.mkdirSync(sessionsDir, { recursive: true });
+
+  // Pre-seed an on-disk Antigravity transcript for resume hydration
+  const sessId = 'agy-hist-77';
+  const transcriptPath = path.join(home, '.gemini', 'antigravity-cli', 'brain', sessId, '.system_generated', 'logs', 'transcript.jsonl');
+
+  fs.mkdirSync(path.dirname(transcriptPath), { recursive: true });
+  fs.writeFileSync(transcriptPath, [
+    JSON.stringify({ step_index: 1, source: 'USER', type: 'USER_INPUT', content: 'Earlier question' }),
+    JSON.stringify({ step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', thinking: 'Prior thought', content: 'Earlier answer' }),
+  ].join('\n') + '\n', 'utf8');
+
+  const rpcCalls = [];
+  const mock = createMockAcpServer({
+    'session/resume': ({ id, params }, { send }) => {
+      rpcCalls.push({ method: 'session/resume', params });
+      send({
+        jsonrpc: '2.0',
+        id,
+        result:  { sessionId: params.sessionId, models: { currentModelId: 'default-model' }, modes: { currentModeId: 'default' } },
+      });
+    },
+    'session/set_model': ({ id, params }, { send }) => {
+      rpcCalls.push({ method: 'session/set_model', params });
+      send({ jsonrpc: '2.0', id, result: {} });
+    },
+    'session/set_mode': ({ id, params }, { send }) => {
+      rpcCalls.push({ method: 'session/set_mode', params });
+      send({ jsonrpc: '2.0', id, result: {} });
+    },
+    'session/prompt': ({ id, params }, { send }) => {
+      send({
+        jsonrpc: '2.0',
+        method:  'session/update',
+        params:  { sessionId: params.sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'First thought.' } } },
+      });
+      send({
+        jsonrpc: '2.0',
+        method:  'session/update',
+        params:  { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'Read foo.ts', kind: 'read', status: 'in_progress' } },
+      });
+      send({
+        jsonrpc: '2.0',
+        method:  'session/update',
+        params:  { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'tc-1', status: 'completed', rawOutput: 'ok' } },
+      });
+      send({
+        jsonrpc: '2.0',
+        method:  'session/update',
+        params:  { sessionId: params.sessionId, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Second thought after tool.' } } },
+      });
+      send({
+        jsonrpc: '2.0',
+        method:  'session/update',
+        params:  { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'All done.' } } },
+      });
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+    },
+  });
+
+  try {
+    let spawnedArgs = [];
+    const adapter = new AgyAcpAdapter({
+      id:                         'conv-agy-rework',
+      sessionId:                  sessId,
+      sessionsDir,
+      home,
+      model:                      'gemini-4-carbon-medium',
+      effort:                     'high',
+      mode:                       'planning',
+      dangerouslySkipPermissions: true,
+      spawn:                      (bin, args, opts) => {
+        spawnedArgs = args;
+
+        return mock.spawn(bin, args, opts);
+      },
+      isLockHeld:                 () => false,
+    });
+
+    await adapter.startSession();
+
+    const args = spawnedArgs;
+
+    assert.ok(args.includes('--dangerously-skip-permissions'));
+    assert.equal(args.some((a) => a.startsWith('--model')), false, 'agy acp does not accept --model CLI flag');
+    assert.equal(args.some((a) => a.startsWith('--effort')), false, 'agy acp does not accept --effort CLI flag');
+    assert.equal(args.includes('--mode'), false, 'agy acp does not accept --mode CLI flag');
+
+    // <id>.id persisted immediately on startSession
+    assert.equal(fs.readFileSync(path.join(sessionsDir, 'conv-agy-rework.id'), 'utf8').trim(), sessId);
+
+    // Post-open setModel/setMode invoked because sessionResult differed
+    assert.ok(rpcCalls.some((c) => c.method === 'session/set_model' && c.params.modelId === 'gemini-4-carbon-high'));
+    assert.ok(rpcCalls.some((c) => c.method === 'session/set_mode' && c.params.modeId === 'planning'));
+
+    // Prior turns hydrated from transcript.jsonl
+    assert.equal(adapter.state.turns.length, 2);
+    assert.equal(adapter.state.turns[0].text, 'Earlier question');
+    assert.equal(adapter.state.turns[1].thought, 'Prior thought');
+    assert.equal(adapter.state.turns[1].text, 'Earlier answer');
+
+    // Multi-step thoughts separated by \n\n across tool_call/tool_call_update
+    await adapter.sendTurn('Next step');
+    const lastTurn = adapter.state.turns.at(-1);
+
+    assert.equal(lastTurn.thought, 'First thought.\n\nSecond thought after tool.');
+    assert.equal(lastTurn.text, 'All done.');
+
+    await adapter.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

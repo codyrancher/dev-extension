@@ -10,9 +10,10 @@
  * An AWS conversation whose key or settings are gone does not start, and says why in the pane loop's words; it never
  * falls back to the login. Nothing here writes settings.json, which every conversation shares.
  *
- * The adapter also keeps claude's session id in `<id>.id`, where the pane loop keeps it, so a structured chat that has
- * begun is begun for both: the Terminal resumes its transcript on its connection, a fork finds the transcript to
- * copy, and a later start of either kind is a resume rather than a fresh start that would read the choice again.
+ * The adapter keeps claude's session id in `<id>.id` itself (since 0.3.1003), where the pane loop keeps it, and this
+ * reads it to tell a begun conversation from a fresh one: so a structured chat that has begun is begun for both, the
+ * Terminal resumes its transcript on its connection, a fork finds the transcript to copy, and a later start of either
+ * kind is a resume rather than a fresh start that would read the choice again.
  *
  * Node builtins only: runs from the agent pod's /seed, beside claude-stream-adapter.mjs and claude-platform-env.mjs.
  * tests/claude-stream-connection.test.mjs runs it with the real adapter and helper against stand-ins.
@@ -22,6 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { ADAPTER_EVENT_TYPES } from './provider-adapter.mjs';
+import { hydrateClaudeTurns } from './adapter-history.mjs';
 
 /** What claude-session.sh exports around claude for an AWS conversation, and takes away for every other. */
 export const CONNECTION_VARS = Object.freeze(['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_CUSTOM_HEADERS']);
@@ -161,9 +163,9 @@ export async function streamConnection({
 /**
  * ClaudeStreamAdapter, connected as the pane loop connects claude. Every start, a first one, one after the Terminal
  * had it, or one after a pause, asks the helper again and spawns claude with the environment it says; a stop is the
- * start refused with its reason, in the snapshot's `status` and `error` and as the start's error, and claude is never
- * run. `deps`: `sessionsDir` when the attach gives none, `helper` (claude-platform-env.mjs's path), `node`,
- * `asPaneUser` when the attach gives none, `owner` ({ uid, gid } for the `.id` it writes as root) and `run`.
+ * start refused with its reason, in the snapshot's `status` and `error` and as the start's error, with the turns it
+ * had read back from its transcript as a start would, and claude is never run. `deps`: `sessionsDir` when the attach
+ * gives none, `helper` (claude-platform-env.mjs's path), `node`, `asPaneUser` when the attach gives none, and `run`.
  */
 export function claudeStreamConnected(Base, deps = {}) {
   return class ConnectedClaudeStreamAdapter extends Base {
@@ -179,7 +181,8 @@ export function claudeStreamConnected(Base, deps = {}) {
       const sessionsDir = this._connectionSessions(opts);
       const base = opts.env || this.opts?.env || process.env;
       // claude-session.sh's `[ -s "$ID_FILE" ]`, and what this adapter already holds of the conversation.
-      const begun = (sessionsDir && readTrimmed(path.join(sessionsDir, `${ this.id }.id`))) || opts.sessionId || this.opts?.sessionId || this.state.sessionId;
+      const kept = sessionsDir ? readTrimmed(path.join(sessionsDir, `${ this.id }.id`)) : '';
+      const begun = kept || opts.sessionId || this.state.sessionId || this.opts?.sessionId || '';
       const conn = await streamConnection({
         sessionsDir,
         id:         this.id,
@@ -194,6 +197,16 @@ export function claudeStreamConnected(Base, deps = {}) {
       if (conn.via === 'stop') {
         const why = connectionStopText(conn.why);
 
+        // What it said so far stays in view beside the reason, read back as the adapter's own start reads it.
+        if (begun && !this.state.turns.length) {
+          try {
+            const turns = hydrateClaudeTurns(begun, { home: opts.home || this.opts?.home, cwd: opts.cwd || this.cwd });
+
+            if (turns.length) {
+              this.state.turns = turns;
+            }
+          } catch {}
+        }
         this.state.status = why;
         this.updateState({
           phase: 'gone', error: why, activeRequests: [], turnId: null,
@@ -204,45 +217,6 @@ export function claudeStreamConnected(Base, deps = {}) {
       delete this.state.status;
 
       return super.startSession({ ...opts, env: connectionEnv(base, conn) });
-    }
-
-    updateState(patch = {}, broadcast = true) {
-      super.updateState(patch, broadcast);
-      if (patch.sessionId) {
-        this._keepSessionId(String(patch.sessionId));
-      }
-    }
-
-    /** claude's session id into `<id>.id`, as the pane loop records its transcript; once per id, never while it stops. */
-    _keepSessionId(sessionId) {
-      const sessionsDir = this._connectionSessions();
-
-      if (!sessionsDir || this.closed || this._shuttingDown || !/^[A-Za-z0-9-]{8,80}$/.test(sessionId) || this._keptSessionId === sessionId) {
-        return;
-      }
-      const file = path.join(sessionsDir, `${ this.id }.id`);
-
-      if (readTrimmed(file) === sessionId) {
-        this._keptSessionId = sessionId;
-
-        return;
-      }
-      const tmp = `${ file }.${ process.pid }.tmp`;
-
-      try {
-        fs.writeFileSync(tmp, `${ sessionId }\n`);
-        if (deps.owner) {
-          try {
-            fs.chownSync(tmp, deps.owner.uid, deps.owner.gid);
-          } catch {}
-        }
-        fs.renameSync(tmp, file);
-        this._keptSessionId = sessionId;
-      } catch {
-        try {
-          fs.unlinkSync(tmp);
-        } catch {}
-      }
     }
   };
 }

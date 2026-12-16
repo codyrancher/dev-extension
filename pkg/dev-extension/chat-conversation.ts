@@ -30,7 +30,7 @@
 // is silently dead in the installed plugin. A host creates one of these and passes what it
 // returns to its children as props, which is the one arrangement that cannot break that way.
 
-import { canonicalTool } from './chat-format.mjs';
+import { canonicalTool, formatToolOutput } from './chat-format.mjs';
 import {
   computed, onBeforeUnmount, onMounted, ref, watch,
 } from 'vue';
@@ -71,7 +71,7 @@ import {
   chatCacheKey, chatCacheSnapshot, chatCacheJoins, chatCacheFits, chatCacheHeld, chatCacheHold, chatCacheLetGo, chatCacheStore,
 } from './chat-cache.mjs';
 import {
-  chatSocketQuery, chatSocketRetry, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS,
+  chatSocketQuery, chatSocketRetry, CHAT_SOCKET_CLOSE_RESTART, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS,
 } from './chat-socket.mjs';
 import { wasStable } from './events-retry.mjs';
 import {
@@ -316,14 +316,21 @@ export function normalizeAdapterTurn(raw: any, index = 0): ChatMessage {
   const rawTools = Array.isArray(raw?.tools) ? raw.tools : (Array.isArray(raw?.toolCalls) ? raw.toolCalls : []);
   const tools: ChatToolCall[] = rawTools.map((t: any, ti: number) => {
     const rawOut = t?.result !== undefined ? t.result : (t?.rawOutput !== undefined && t?.rawOutput !== null ? t.rawOutput : undefined);
+    const status = String(t?.status || '').toLowerCase();
+    const terminal = status === 'completed' || status === 'failed' || status === 'error' || status === 'cancelled';
+    const isErr = Boolean(t?.resultIsError || t?.isError || t?.error || status === 'failed' || status === 'error');
+    const formatted = rawOut !== undefined ? formatToolOutput(rawOut) : (terminal ? '' : undefined);
 
     return {
-      id:      String(t?.id || t?.toolCallId || t?.callId || `tool-${ index }-${ ti }`),
-      name:    String(t?.name || t?.title || 'tool'),
-      input:   t?.input && typeof t.input === 'object' ? t.input : (t?.rawInput && typeof t.rawInput === 'object' ? t.rawInput : (t?.args && typeof t.args === 'object' ? t.args : {})),
-      result:  rawOut !== undefined ? (typeof rawOut === 'string' ? rawOut : JSON.stringify(rawOut)) : undefined,
-      isError: Boolean(t?.isError || t?.error || t?.status === 'failed'),
-    };
+      id:            String(t?.id || t?.toolCallId || t?.callId || `tool-${ index }-${ ti }`),
+      name:          String(t?.name || t?.title || 'tool'),
+      ...(typeof t?.kind === 'string' && t.kind ? { kind: t.kind } : {}),
+      ...(typeof t?.title === 'string' && t.title ? { title: t.title } : {}),
+      input:         t?.input && typeof t.input === 'object' ? t.input : (t?.rawInput && typeof t.rawInput === 'object' ? t.rawInput : (t?.args && typeof t.args === 'object' ? t.args : {})),
+      result:        formatted,
+      resultIsError: isErr,
+      isError:       isErr,
+    } as ChatToolCall;
   });
   const rawAt = raw?.at ?? raw?.timestamp ?? raw?.createdAt ?? '';
   const at = typeof rawAt === 'number' && Number.isFinite(rawAt) ? new Date(rawAt).toISOString() : String(rawAt || '');
@@ -1280,7 +1287,7 @@ export function useConversation(source: () => ConversationSource) {
     }), draftImages.value) }\n`;
   });
 
-  const canSend = computed(() => !!draft.value.trim() && !sending.value);
+  const canSend = computed(() => !!draft.value.trim() && !sending.value && !reconnecting.value);
   /** True only when the last send was refused by a dialog/question guard, enabling "Send anyway". */
   const canForceSend = ref(false);
   /** True while a forced send is in flight so the recovery button keeps its busy state. */
@@ -1650,13 +1657,18 @@ export function useConversation(source: () => ConversationSource) {
     if (socket && socket.readyState === 1) {
       return askPush();
     }
+    if (isStructuredConversation()) {
+      follow();
+
+      return;
+    }
 
     return readByAsking();
   }
 
   /** Everything the transcript, the pane, the hook and the subagents say, in one round trip. */
   async function readByAsking(): Promise<void> {
-    if (!enabled.value || polling.value || !inView() || restoring || !chatTroubleDue(trouble, Date.now())) {
+    if (!enabled.value || polling.value || !inView() || restoring || !chatTroubleDue(trouble, Date.now()) || isStructuredConversation()) {
       return;
     }
     polling.value = true;
@@ -4090,6 +4102,12 @@ export function useConversation(source: () => ConversationSource) {
    * and every push that opened and dropped, is on the aggregator's road.
    */
   const pushed = ref(false);
+  /** Transient WebSocket drop after an active session was established; holds transcript & draft in place. */
+  const reconnecting = ref(false);
+  /** True when reconnect retries have not recovered after 10s, offering a manual "Retry now" link. */
+  const reconnectFailed = ref(false);
+  const RECONNECT_FAIL_MS = 10_000;
+  let reconnectFailTimer: ReturnType<typeof setTimeout> | null = null;
   /** Active transport mode for this conversation: `'tmux'` (default legacy) or a structured adapter (`'acp'` / `'stream-json'`). */
   const adapterMode = ref<'tmux' | 'acp' | 'stream-json'>('tmux');
   let adapterSnapshot: any = null;
@@ -4120,6 +4138,65 @@ export function useConversation(source: () => ConversationSource) {
   let socketOpened = false;
   /** Asking why a push through the aggregator did not open: nothing else is opened meanwhile. */
   let probing = false;
+
+  /** Whether this conversation runs over a structured adapter rather than tmux scraping. */
+  function isStructuredConversation(): boolean {
+    if (adapterMode.value !== 'tmux') {
+      return true;
+    }
+    const fromAdapter = typeof from !== 'undefined' ? from.value?.adapter : '';
+
+    if (fromAdapter && fromAdapter !== 'tmux') {
+      return true;
+    }
+    const listAdapter = typeof heardList !== 'undefined'
+      ? (heardList.value?.conversations || []).find((c: any) => c?.id === paneId.value)?.adapter
+      : '';
+
+    return Boolean(listAdapter && listAdapter !== 'tmux');
+  }
+
+  /** Mark a previously-live conversation as transiently reconnecting and arm the 10s stalled notice. */
+  function startReconnecting(): void {
+    reconnecting.value = true;
+    if (!reconnectFailTimer) {
+      reconnectFailTimer = setTimeout(() => {
+        reconnectFailTimer = null;
+        if (reconnecting.value) {
+          reconnectFailed.value = true;
+        }
+      }, RECONNECT_FAIL_MS);
+    }
+  }
+
+  /** Clear reconnecting indicators once a live frame arrives or the view unfollows. */
+  function clearReconnecting(): void {
+    reconnecting.value = false;
+    reconnectFailed.value = false;
+    if (reconnectFailTimer) {
+      clearTimeout(reconnectFailTimer);
+      reconnectFailTimer = null;
+    }
+  }
+
+  /** Retry the chat WebSocket immediately from the "Retry now" link. */
+  function retryReconnect(): void {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    attempts = 0;
+    refused = null;
+    reconnectFailed.value = false;
+    if (reconnectFailTimer) {
+      clearTimeout(reconnectFailTimer);
+      reconnectFailTimer = null;
+    }
+    if (reconnecting.value) {
+      startReconnecting();
+    }
+    follow();
+  }
 
   function inView(): boolean {
     return typeof document === 'undefined' || !document.hidden;
@@ -4196,7 +4273,7 @@ export function useConversation(source: () => ConversationSource) {
     ws.onerror = () => {
       // `onclose` always follows, and is where this is dealt with.
     };
-    ws.onclose = () => lost(ws, forPane);
+    ws.onclose = (ev: CloseEvent) => lost(ws, forPane, ev?.code);
   }
 
   /** Close the push on purpose: hidden, not read any more, another conversation, unmounted. */
@@ -4205,6 +4282,7 @@ export function useConversation(source: () => ConversationSource) {
       clearTimeout(retryTimer);
       retryTimer = null;
     }
+    clearReconnecting();
     const ws = socket;
 
     socket = null;
@@ -4218,7 +4296,7 @@ export function useConversation(source: () => ConversationSource) {
   }
 
   /** The push went without being asked to: open it again after a wait, reading by asking meanwhile. */
-  function lost(ws: WebSocket, forPane: string): void {
+  function lost(ws: WebSocket, forPane: string, closeCode?: number): void {
     if (socket !== ws) {
       return;
     }
@@ -4230,7 +4308,12 @@ export function useConversation(source: () => ConversationSource) {
     settle(Infinity);
     settleAdapterAcks('Chat connection lost');
     if (forPane !== paneId.value || !pushable()) {
+      clearReconnecting();
+
       return;
+    }
+    if (was || polledAt.value || messages.value.length > 0) {
+      startReconnecting();
     }
     // Through the aggregator and never opened: ask why, and take dev-api's road now only if it is absent (C5).
     if (!socketOpened && socketRoad === 'ui-aggregator-api') {
@@ -4248,23 +4331,25 @@ export function useConversation(source: () => ConversationSource) {
           roadWhy = why.why;
           follow();
         } else {
-          again(forPane, false);
+          again(forPane, false, closeCode);
         }
       });
 
       return;
     }
-    again(forPane, was);
+    again(forPane, was, closeCode);
   }
 
   /** Open the push again after a wait, reading by asking meanwhile; never again for a refusal waiting cannot mend. */
-  function again(forPane: string, was: boolean): void {
+  function again(forPane: string, was: boolean, closeCode?: number): void {
     // A socket that was up for a while starts the count again; one that never was, or dropped at once, adds to it.
     attempts = was && wasStable(openedAt, Date.now()) ? 1 : attempts + 1;
-    const wait = chatSocketRetry({ attempt: attempts, refused });
+    const restartFast = closeCode === CHAT_SOCKET_CLOSE_RESTART && attempts <= 1 && !refused;
+    const wait = restartFast ? 500 : chatSocketRetry({ attempt: attempts, refused });
 
     if (wait < 0) {
       refusedFor = forPane;
+      clearReconnecting();
 
       return;
     }
@@ -4292,6 +4377,9 @@ export function useConversation(source: () => ConversationSource) {
     if (!pushed.value) {
       pushed.value = true;
       openedAt = Date.now();
+    }
+    if (frame?.kind !== 'adapter_state' || frame?.state?.phase !== 'reconnecting') {
+      clearReconnecting();
     }
     if (frame?.kind === 'read') {
       takePushed(frame);
@@ -4415,6 +4503,8 @@ export function useConversation(source: () => ConversationSource) {
     } else if (adapterMode.value === 'tmux') {
       adapterMode.value = cli.value === 'agy' ? 'acp' : 'stream-json';
     }
+    const prevSessionId = adapterSnapshot?.sessionId;
+
     adapterSnapshot = {
       ...(adapterSnapshot || {}),
       ...snap,
@@ -4426,24 +4516,47 @@ export function useConversation(source: () => ConversationSource) {
 
       state.value = projected.state;
       pane.value = projected.pane;
+      if (projected.state.phase === 'reconnecting') {
+        startReconnecting();
+      } else {
+        clearReconnecting();
+      }
       attached.value = !projected.pane.gone;
       alive.value = !projected.pane.gone;
       if (projected.turns !== null) {
-        const first = !prevLen && projected.turns.length > 0;
+        const sameSessionEmpty = projected.turns.length === 0 && prevLen > 0 && (
+          projected.state.phase === 'working'
+          || projected.state.phase === 'reconnecting'
+          || (prevSessionId && snap?.sessionId && prevSessionId === snap.sessionId)
+        );
 
-        messages.value = projected.turns;
-        if (pending.value.length) {
-          const seenUserTexts = new Set(projected.turns.filter((t: any) => t?.role === 'user').map((t: any) => promptKey(String(t?.text || ''))));
-          const nextPending = pending.value.filter((p: any) => !seenUserTexts.has(promptKey(String(p?.text || ''))));
+        if (!sameSessionEmpty) {
+          const prevByKey = new Map(messages.value.map((m) => [m.key, m]));
+          const mergedTurns = projected.turns.map((turn) => {
+            const prev = prevByKey.get(turn.key);
 
-          if (nextPending.length !== pending.value.length) {
-            pending.value = nextPending;
+            if (prev && prev.thinking && !turn.thinking) {
+              return { ...turn, thinking: prev.thinking };
+            }
+
+            return turn;
+          });
+          const first = !prevLen && mergedTurns.length > 0;
+
+          messages.value = mergedTurns;
+          if (pending.value.length) {
+            const seenUserTexts = new Set(mergedTurns.filter((t: any) => t?.role === 'user').map((t: any) => promptKey(String(t?.text || ''))));
+            const nextPending = pending.value.filter((p: any) => !seenUserTexts.has(promptKey(String(p?.text || ''))));
+
+            if (nextPending.length !== pending.value.length) {
+              pending.value = nextPending;
+            }
           }
+          if (first) {
+            restarted.value++;
+          }
+          grew.value++;
         }
-        if (first) {
-          restarted.value++;
-        }
-        grew.value++;
       }
     }
     if (snap?.error) {
@@ -4618,14 +4731,26 @@ export function useConversation(source: () => ConversationSource) {
         const tools = Array.isArray(cur.tools) ? cur.tools.slice() : [];
         const callId = String(tool.id || tool.toolCallId || tool.callId || `tool-${ tools.length }`);
         const tIdx = tools.findIndex((t: any) => t.id === callId);
+        const prevTool: any = tIdx >= 0 ? tools[tIdx] : null;
         const rawOut = tool.result !== undefined ? tool.result : (tool.rawOutput !== undefined && tool.rawOutput !== null ? tool.rawOutput : undefined);
         const rawIn = tool.input && typeof tool.input === 'object' ? tool.input : (tool.rawInput && typeof tool.rawInput === 'object' ? tool.rawInput : null);
-        const nextTool = {
-          id:      callId,
-          name:    String(tool.name || tool.title || tools[tIdx]?.name || 'tool'),
-          input:   rawIn || tools[tIdx]?.input || {},
-          result:  rawOut !== undefined ? (typeof rawOut === 'string' ? rawOut : JSON.stringify(rawOut)) : tools[tIdx]?.result,
-          isError: Boolean(tool.isError || tool.error || tool.status === 'failed' || tools[tIdx]?.isError),
+        const status = String(tool.status || '').toLowerCase();
+        const terminal = status === 'completed' || status === 'failed' || status === 'error' || status === 'cancelled' || type === 'tool_result';
+        const isErr = Boolean(tool.resultIsError || tool.isError || tool.error || status === 'failed' || status === 'error' || prevTool?.resultIsError || prevTool?.isError);
+        const formatted = rawOut !== undefined
+          ? formatToolOutput(rawOut)
+          : (prevTool?.result !== undefined ? prevTool.result : (terminal ? '' : undefined));
+        const kind = typeof tool.kind === 'string' && tool.kind ? tool.kind : prevTool?.kind;
+        const title = typeof tool.title === 'string' && tool.title ? tool.title : prevTool?.title;
+        const nextTool: any = {
+          id:            callId,
+          name:          String(tool.name || tool.title || prevTool?.name || 'tool'),
+          ...(kind ? { kind } : {}),
+          ...(title ? { title } : {}),
+          input:         rawIn || prevTool?.input || {},
+          result:        formatted,
+          resultIsError: isErr,
+          isError:       isErr,
         };
 
         if (tIdx >= 0) {
@@ -4829,7 +4954,7 @@ export function useConversation(source: () => ConversationSource) {
       return;
     }
     follow();
-    if (!socket) {
+    if (!socket && !isStructuredConversation()) {
       readByAsking();
     }
   }
@@ -4837,7 +4962,7 @@ export function useConversation(source: () => ConversationSource) {
   /** Start reading: the push where it can be had, else a read by asking, which the tick goes on with. */
   function begin(): void {
     follow();
-    if (!socket) {
+    if (!socket && !isStructuredConversation()) {
       readByAsking();
     }
   }
@@ -5184,6 +5309,9 @@ export function useConversation(source: () => ConversationSource) {
     alive,
     polledAt,
     pushed,
+    reconnecting,
+    reconnectFailed,
+    retryReconnect,
     adapterMode,
     clock,
     error,

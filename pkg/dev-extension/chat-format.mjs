@@ -98,9 +98,35 @@ export const KIND_LABEL = {
   other:  'TOOL',
 };
 
-/** What a tool name means here. */
-export function toolKind(name) {
-  return KIND_BY_NAME[String(name || '').trim().toLowerCase()] || 'other';
+/** ACP tool kinds mapped onto our canonical vocabulary. */
+const ACP_KIND_MAP = {
+  read:    'read',
+  edit:    'edit',
+  write:   'write',
+  execute: 'run',
+  run:     'run',
+  search:  'search',
+  find:    'find',
+  fetch:   'read',
+  think:   'plan',
+  plan:    'plan',
+  ask:     'ask',
+  agent:   'agent',
+  skill:   'skill',
+  wait:    'wait',
+  task:    'task',
+  other:   'other',
+};
+
+/** What a tool name (and optional ACP kind fallback) means here. */
+export function toolKind(name, fallbackKind = '') {
+  const byName = KIND_BY_NAME[String(name || '').trim().toLowerCase()];
+
+  if (byName) {
+    return byName;
+  }
+
+  return ACP_KIND_MAP[String(fallbackKind || '').trim().toLowerCase()] || 'other';
 }
 
 /**
@@ -232,16 +258,104 @@ export function toolSummary(kind, input = {}) {
 }
 
 /**
+ * A 1-line preview of an assistant's reasoning text.
+ *
+ * Strips leading markdown markers and collapses whitespace. While actively thinking (`live: true`),
+ * returns the latest non-empty line so the preview tracks live progress; once settled (`live: false`),
+ * returns the first non-empty sentence as a stable summary.
+ */
+export function thoughtPreview(text, { live = false } = {}) {
+  if (typeof text !== 'string' || !text.trim()) {
+    return '';
+  }
+  const cleanLine = (line) => line
+    .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+|`+)/g, '')
+    .replace(/[*_`]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const lines = text.split(/\r?\n/).map(cleanLine).filter(Boolean);
+
+  if (!lines.length) {
+    return '';
+  }
+  let chosen = live ? lines[lines.length - 1] : lines[0];
+
+  if (!live) {
+    const sentence = /^(.+?[.!?])(?:\s+|$)/.exec(chosen);
+
+    if (sentence && sentence[1].length >= 12) {
+      chosen = sentence[1];
+    }
+  }
+
+  return chosen.length > 140 ? `${ chosen.slice(0, 139).trimEnd() }…` : chosen;
+}
+
+/**
+ * Format a structured tool output (`rawOutput` / `result`) into readable text.
+ *
+ * Extracts `.text` from content-block arrays (`[{ type: 'text', text }]`) or simple text wrappers,
+ * and pretty-prints structured objects instead of dumping single-line escaped JSON.
+ */
+export function formatToolOutput(rawOut) {
+  if (rawOut === undefined || rawOut === null) {
+    return undefined;
+  }
+  if (typeof rawOut === 'string') {
+    return rawOut;
+  }
+  if (Array.isArray(rawOut)) {
+    const textBlocks = rawOut.filter((b) => b && typeof b === 'object' && typeof b.text === 'string');
+
+    if (textBlocks.length && textBlocks.length === rawOut.length) {
+      return textBlocks.map((b) => b.text).join('\n');
+    }
+    if (textBlocks.length && rawOut.every((b) => b && typeof b === 'object' && typeof b.type === 'string')) {
+      return rawOut
+        .map((b) => (typeof b.text === 'string' ? b.text : (typeof b.content === 'string' ? b.content : JSON.stringify(b, null, 2))))
+        .join('\n');
+    }
+
+    return JSON.stringify(rawOut, null, 2);
+  }
+  if (typeof rawOut === 'object') {
+    const keys = Object.keys(rawOut);
+
+    if (typeof rawOut.text === 'string' && keys.every((k) => k === 'type' || k === 'text')) {
+      return rawOut.text;
+    }
+    if (Array.isArray(rawOut.content)) {
+      const extracted = formatToolOutput(rawOut.content);
+
+      if (typeof extracted === 'string' && keys.every((k) => k === 'type' || k === 'content' || k === 'isError')) {
+        return extracted;
+      }
+    }
+
+    return JSON.stringify(rawOut, null, 2);
+  }
+
+  return String(rawOut);
+}
+
+/**
  * One tool call in the canonical shape: what it did, what to call it, what to say about it.
  *
  * `name` is kept as the CLI wrote it - the detail pane shows it, and a bug report wants the real
  * name - and `label` is what the badge draws.
  */
 export function canonicalTool(call) {
-  const kind = toolKind(call?.name);
+  const kind = toolKind(call?.name, call?.kind);
   // claude names an MCP server's tool `mcp__<server>__<tool>`: which server and tool is the news.
   const mcp = /^mcp__(.+?)__(.+)$/.exec(String(call?.name || ''));
-  const summary = toolSummary(kind, call?.input);
+  let summary = toolSummary(kind, call?.input);
+
+  if (!summary && typeof call?.title === 'string' && call.title.trim()) {
+    const trimmed = call.title.trim();
+    const stripped = trimmed.replace(/^(?:read|edit|write|run|execute|search|find|fetch)\s+/i, '').trim();
+
+    summary = (stripped || trimmed).slice(0, 140);
+  }
 
   return {
     ...call,

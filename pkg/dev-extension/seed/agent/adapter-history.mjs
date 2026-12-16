@@ -1,0 +1,666 @@
+/**
+ * On-disk transcript history hydration for structured ProviderAdapters (`acp` and `stream-json`).
+ *
+ * When `state-api.mjs` restarts and re-attaches a previously active structured conversation,
+ * the adapter's in-memory `state.turns` starts empty. This helper reads the tail of the CLI's
+ * persisted JSONL transcript and reconstructs canonical turns so the chat never blanks out.
+ *
+ * Node builtins only: runs directly from the agent pod's /seed ConfigMap mount.
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
+export const DEFAULT_MAX_TURNS = 200;
+
+const AGY_TOOL_ENVELOPE = /^Created At:\s*\d{4}-\d{2}-\d{2}T/m;
+const AGY_ENVELOPE_LINES = /^(?:Created At|Completed At):[^\n]*\n?/gm;
+const AGY_EXIT_CODE = /Command exited with code (\d+)/;
+const AGY_USER_REQUEST = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/g;
+const AGY_USER_META_BLOCKS = /<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>[\s\S]*?<\/(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>/g;
+
+function unwrapAgyUserText(raw) {
+  const str = String(raw || '');
+  const stripped = str.replace(AGY_USER_META_BLOCKS, '');
+  const matches = [];
+  let m;
+
+  AGY_USER_REQUEST.lastIndex = 0;
+  while ((m = AGY_USER_REQUEST.exec(stripped)) !== null) {
+    const inner = m[1].trim();
+
+    if (inner) {
+      matches.push(inner);
+    }
+  }
+  if (matches.length > 0) {
+    return matches.join('\n\n');
+  }
+
+  return stripped.trim();
+}
+
+/**
+ * Convert a working directory path into Claude Code's project directory key
+ * (`~/.claude/projects/<cwd with '/' replaced by '-'>`).
+ *
+ * @param {string} cwd
+ * @returns {string}
+ */
+export function projectKey(cwd) {
+  return String(cwd || '').replace(/\//g, '-');
+}
+
+/**
+ * Resolve the on-disk JSONL transcript path for a Claude Code session.
+ *
+ * @param {string} sessionId
+ * @param {object} [opts]
+ * @param {string} [opts.home]
+ * @param {string} [opts.cwd]
+ * @returns {string}
+ */
+export function claudeTranscriptPath(sessionId, opts = {}) {
+  if (!sessionId || !opts.cwd) {
+    return '';
+  }
+  const home = opts.home || process.env.HOME || os.homedir();
+
+  return path.join(home, '.claude', 'projects', projectKey(opts.cwd), `${ sessionId }.jsonl`);
+}
+
+/**
+ * Resolve the on-disk JSONL transcript path for an Antigravity session.
+ * Prefers `transcript_full.jsonl` when present, falling back to `transcript.jsonl`.
+ *
+ * @param {string} sessionId
+ * @param {object} [opts]
+ * @param {string} [opts.home]
+ * @param {string} [opts.geminiDir]
+ * @param {string} [opts.appDataDir]
+ * @returns {string}
+ */
+export function agyTranscriptPath(sessionId, opts = {}) {
+  if (!sessionId) {
+    return '';
+  }
+  const home = opts.home || process.env.HOME || os.homedir();
+  const geminiDir = opts.geminiDir || '.gemini';
+  const appDataDir = opts.appDataDir || 'antigravity-cli';
+  const logsDir = path.join(home, geminiDir, appDataDir, 'brain', sessionId, '.system_generated', 'logs');
+  const fullPath = path.join(logsDir, 'transcript_full.jsonl');
+
+  if (fs.existsSync(fullPath)) {
+    return fullPath;
+  }
+  const compactPath = path.join(logsDir, 'transcript.jsonl');
+
+  if (fs.existsSync(compactPath)) {
+    return compactPath;
+  }
+
+  return '';
+}
+
+/**
+ * Read the tail of a UTF-8 JSONL file, bounded by `maxBytes`.
+ * When the file exceeds `maxBytes`, seeks to the tail and discards the first partial line.
+ * Fails soft to `[]` if the file is missing or unreadable.
+ *
+ * @param {string} filePath
+ * @param {object} [opts]
+ * @param {number} [opts.maxBytes]
+ * @returns {Array<string>}
+ */
+export function readTailLines(filePath, opts = {}) {
+  if (!filePath) {
+    return [];
+  }
+  const maxBytes = Number.isFinite(opts.maxBytes) && opts.maxBytes > 0 ? opts.maxBytes : DEFAULT_MAX_BYTES;
+  let fd = null;
+
+  try {
+    const stat = fs.statSync(filePath);
+
+    if (!stat.isFile() || stat.size === 0) {
+      return [];
+    }
+    const truncated = stat.size > maxBytes;
+    const readLen = truncated ? maxBytes : stat.size;
+    const offset = truncated ? stat.size - maxBytes : 0;
+    const buf = Buffer.alloc(readLen);
+
+    fd = fs.openSync(filePath, 'r');
+    const bytesRead = fs.readSync(fd, buf, 0, readLen, offset);
+    let text = buf.subarray(0, bytesRead).toString('utf8');
+
+    if (truncated) {
+      const firstNl = text.indexOf('\n');
+
+      if (firstNl === -1) {
+        return [];
+      }
+      text = text.slice(firstNl + 1);
+    }
+
+    return text.split('\n').map((l) => l.trim()).filter(Boolean);
+  } catch {
+    return [];
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch { /* ignore */ }
+    }
+  }
+}
+
+function extractTextContent(content) {
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    return content
+      .map((item) => {
+        if (typeof item === 'string') {
+          return item;
+        }
+        if (item && typeof item === 'object' && item.type === 'text' && typeof item.text === 'string') {
+          return item.text;
+        }
+
+        return '';
+      })
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (content && typeof content === 'object' && typeof content.text === 'string') {
+    return content.text;
+  }
+
+  return '';
+}
+
+function parseTimestamp(value, fallback) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string' && value) {
+    const parsed = Date.parse(value);
+
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+
+  return fallback;
+}
+
+function appendSection(existing, addition) {
+  if (!addition) {
+    return existing || '';
+  }
+  if (!existing) {
+    return addition;
+  }
+  const sep = existing.endsWith('\n') ? '' : '\n\n';
+
+  return existing + sep + addition;
+}
+
+function inferAgyToolKind(name) {
+  const n = String(name || '').toLowerCase();
+
+  if (!n) {
+    return 'other';
+  }
+  if (/^(run_command|command_status|send_command_input|bash|shell)$/.test(n)) {
+    return 'execute';
+  }
+  if (/^(read_file|view_file|view_file_outline|view_code_item|list_dir|read)$/.test(n)) {
+    return 'read';
+  }
+  if (/^(edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file|edit|write)$/.test(n)) {
+    return 'edit';
+  }
+  if (/^(grep_search|find_by_name|search_web|grep|glob)$/.test(n)) {
+    return 'search';
+  }
+  if (/^(read_url_content|web_fetch|fetch)$/.test(n)) {
+    return 'fetch';
+  }
+
+  return 'other';
+}
+
+/**
+ * Hydrate canonical turns from a Claude Code JSONL transcript.
+ *
+ * Deduplicates streaming/partial assistant entries by `message.id` and merges multi-step
+ * assistant cycles (separated only by `tool_result` user records) into one canonical
+ * assistant turn per user prompt, matching live `ClaudeStreamAdapter` turn structure.
+ *
+ * @param {string} sessionId
+ * @param {object} [opts]
+ * @param {string} [opts.home]
+ * @param {string} [opts.cwd]
+ * @param {string} [opts.filePath] Explicit transcript file path override (useful in tests)
+ * @param {number} [opts.maxBytes]
+ * @param {number} [opts.maxTurns]
+ * @returns {Array<object>}
+ */
+export function hydrateClaudeTurns(sessionId, opts = {}) {
+  try {
+    const filePath = opts.filePath || claudeTranscriptPath(sessionId, opts);
+    const lines = readTailLines(filePath, opts);
+
+    if (lines.length === 0) {
+      return [];
+    }
+
+    const maxTurns = Number.isFinite(opts.maxTurns) && opts.maxTurns > 0 ? opts.maxTurns : DEFAULT_MAX_TURNS;
+    const turns = [];
+    const toolCallsById = new Map();
+    let currentAssistant = null;
+    // Map message.id -> { texts, thoughts, toolIds } for deduplicating streaming partials inside currentAssistant.
+    let currentSteps = [];
+    let currentStepsById = new Map();
+    let seq = 0;
+
+    const finalizeAssistant = () => {
+      if (!currentAssistant) {
+        return;
+      }
+      let text = '';
+      let thought = '';
+      const toolCalls = [];
+      const seenTools = new Set();
+
+      for (const step of currentSteps) {
+        for (const t of step.thoughts) {
+          thought = appendSection(thought, t);
+        }
+        for (const t of step.texts) {
+          text = appendSection(text, t);
+        }
+        for (const call of step.toolCalls) {
+          if (!seenTools.has(call.toolCallId)) {
+            seenTools.add(call.toolCallId);
+            toolCalls.push(call);
+          }
+        }
+      }
+      currentAssistant.text = text;
+      currentAssistant.thought = thought;
+      currentAssistant.toolCalls = toolCalls;
+      if (text || thought || toolCalls.length > 0) {
+        turns.push(currentAssistant);
+      }
+      currentAssistant = null;
+      currentSteps = [];
+      currentStepsById = new Map();
+    };
+
+    for (const line of lines) {
+      let entry;
+
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!entry || typeof entry !== 'object') {
+        continue;
+      }
+      if (entry.isMeta) {
+        continue;
+      }
+
+      const type = entry.type || entry.message?.role || '';
+      const createdAt = parseTimestamp(entry.timestamp || entry.created_at, Date.now());
+
+      if (type === 'user') {
+        const content = entry.message?.content ?? entry.content;
+
+        if (Array.isArray(content)) {
+          for (const block of content) {
+            if (!block || block.type !== 'tool_result') {
+              continue;
+            }
+            const callId = block.tool_use_id || '';
+            const call = callId ? toolCallsById.get(callId) : null;
+
+            if (call) {
+              call.status = block.is_error ? 'error' : 'completed';
+              call.rawOutput = extractTextContent(block.content);
+            }
+          }
+        }
+
+        const userText = extractTextContent(content).trim();
+
+        if (userText) {
+          finalizeAssistant();
+          seq += 1;
+          turns.push({
+            id:          entry.uuid ? `hist-${ entry.uuid }` : `hist-user-${ seq }`,
+            role:        'user',
+            text:        userText,
+            attachments: [],
+            createdAt,
+          });
+        }
+        continue;
+      }
+
+      if (type === 'assistant') {
+        const content = entry.message?.content ?? entry.content;
+
+        if (!Array.isArray(content) && typeof content !== 'string') {
+          continue;
+        }
+        if (!currentAssistant) {
+          seq += 1;
+          currentAssistant = {
+            id:        entry.uuid ? `hist-${ entry.uuid }` : `hist-asst-${ seq }`,
+            role:      'assistant',
+            text:      '',
+            thought:   '',
+            toolCalls: [],
+            status:    'completed',
+            createdAt,
+          };
+        }
+
+        const msgId = entry.message?.id || `anon-${ seq }-${ currentSteps.length }`;
+        const texts = [];
+        const thoughts = [];
+        const toolCalls = [];
+
+        if (typeof content === 'string') {
+          if (content) {
+            texts.push(content);
+          }
+        } else {
+          for (const block of content) {
+            if (!block || typeof block !== 'object') {
+              continue;
+            }
+            if (block.type === 'text' && typeof block.text === 'string' && block.text) {
+              texts.push(block.text);
+            } else if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking) {
+              thoughts.push(block.thinking);
+            } else if (block.type === 'tool_use') {
+              const toolCallId = block.id || `hist-tool-${ seq }-${ toolCalls.length }`;
+              const existing = toolCallsById.get(toolCallId);
+              const call = existing || {
+                toolCallId,
+                title:     block.name || '',
+                kind:      'tool_use',
+                status:    'completed',
+                rawInput:  block.input ?? null,
+                rawOutput: null,
+              };
+
+              if (block.name) {
+                call.title = block.name;
+              }
+              if (block.input !== undefined) {
+                call.rawInput = block.input;
+              }
+              toolCallsById.set(toolCallId, call);
+              toolCalls.push(call);
+            }
+          }
+        }
+
+        const prevStep = currentStepsById.get(msgId);
+
+        if (prevStep) {
+          prevStep.texts = texts;
+          prevStep.thoughts = thoughts;
+          prevStep.toolCalls = toolCalls;
+        } else {
+          const step = { texts, thoughts, toolCalls };
+
+          currentStepsById.set(msgId, step);
+          currentSteps.push(step);
+        }
+      }
+    }
+
+    finalizeAssistant();
+
+    return turns.length > maxTurns ? turns.slice(-maxTurns) : turns;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Hydrate canonical turns from an Antigravity (`agy`) JSONL transcript.
+ *
+ * Supports Antigravity's native step schema (`USER_INPUT`, `PLANNER_RESPONSE`, `GENERIC` tool outputs)
+ * as well as simplified role-based JSONL entries (`role: 'user' | 'assistant'`, `thought`, `tool_call`, `tool_result`).
+ *
+ * @param {string} sessionId
+ * @param {object} [opts]
+ * @param {string} [opts.home]
+ * @param {string} [opts.geminiDir]
+ * @param {string} [opts.appDataDir]
+ * @param {string} [opts.filePath] Explicit transcript file path override (useful in tests)
+ * @param {number} [opts.maxBytes]
+ * @param {number} [opts.maxTurns]
+ * @returns {Array<object>}
+ */
+export function hydrateAgyTurns(sessionId, opts = {}) {
+  try {
+    const filePath = opts.filePath || agyTranscriptPath(sessionId, opts);
+    const lines = readTailLines(filePath, opts);
+
+    if (lines.length === 0) {
+      return [];
+    }
+
+    const maxTurns = Number.isFinite(opts.maxTurns) && opts.maxTurns > 0 ? opts.maxTurns : DEFAULT_MAX_TURNS;
+    const turns = [];
+    const toolCallsById = new Map();
+    let currentAssistant = null;
+    let pendingCalls = [];
+    let seq = 0;
+
+    const finalizeAssistant = () => {
+      if (!currentAssistant) {
+        return;
+      }
+      if (currentAssistant.text || currentAssistant.thought || currentAssistant.toolCalls.length > 0) {
+        turns.push(currentAssistant);
+      }
+      currentAssistant = null;
+      pendingCalls = [];
+    };
+
+    const ensureAssistant = (createdAt, stepIdx) => {
+      if (!currentAssistant) {
+        seq += 1;
+        currentAssistant = {
+          id:        `hist-agy-${ stepIdx ?? seq }`,
+          role:      'assistant',
+          text:      '',
+          thought:   '',
+          toolCalls: [],
+          status:    'completed',
+          createdAt,
+        };
+      }
+
+      return currentAssistant;
+    };
+
+    for (const line of lines) {
+      let entry;
+
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!entry || typeof entry !== 'object') {
+        continue;
+      }
+
+      const type = String(entry.type || '');
+      const source = String(entry.source || '');
+      const role = String(entry.role || '').toLowerCase();
+      const createdAt = parseTimestamp(entry.created_at || entry.timestamp, Date.now());
+      const stepIdx = entry.step_index;
+
+      if (source === 'SYSTEM' || type === 'SYSTEM_MESSAGE' || type === 'CHECKPOINT') {
+        continue;
+      }
+
+      // 1. User message
+      if (type === 'USER_INPUT' || source === 'USER' || role === 'user') {
+        const rawText = unwrapAgyUserText(extractTextContent(entry.content ?? entry.text ?? entry.message?.content));
+
+        if (rawText) {
+          finalizeAssistant();
+          seq += 1;
+          turns.push({
+            id:          `hist-user-${ stepIdx ?? seq }`,
+            role:        'user',
+            text:        rawText,
+            attachments: [],
+            createdAt,
+          });
+        }
+        continue;
+      }
+
+      // 2. Explicit tool_result record (generic format)
+      if (type === 'tool_result' || type === 'TOOL_RESULT') {
+        const callId = entry.toolCallId || entry.tool_call_id || entry.id || '';
+        const call = (callId ? toolCallsById.get(callId) : null) || pendingCalls.shift();
+
+        if (call) {
+          const outText = extractTextContent(entry.rawOutput ?? entry.output ?? entry.content ?? entry.result);
+
+          call.rawOutput = outText;
+          call.status = entry.is_error || entry.isError || entry.status === 'ERROR' ? 'error' : 'completed';
+        }
+        continue;
+      }
+
+      // 3. Explicit tool_call / function_call record (generic format)
+      if (type === 'tool_call' || type === 'function_call') {
+        const turn = ensureAssistant(createdAt, stepIdx);
+        const toolCallId = entry.toolCallId || entry.id || `hist-tool-${ stepIdx ?? seq }-${ turn.toolCalls.length }`;
+        const name = entry.title || entry.name || '';
+        const call = {
+          toolCallId,
+          title:     name,
+          kind:      entry.kind || inferAgyToolKind(name),
+          status:    entry.status || 'completed',
+          rawInput:  entry.rawInput ?? entry.args ?? entry.input ?? null,
+          rawOutput: entry.rawOutput ?? entry.output ?? null,
+        };
+
+        turn.toolCalls.push(call);
+        toolCallsById.set(toolCallId, call);
+        pendingCalls.push(call);
+        continue;
+      }
+
+      // 4. Native Antigravity GENERIC tool output step
+      const rawCalls = Array.isArray(entry.tool_calls) ? entry.tool_calls : (Array.isArray(entry.toolCalls) ? entry.toolCalls : []);
+      const contentStr = typeof entry.content === 'string' ? entry.content : extractTextContent(entry.content ?? entry.text);
+
+      if ((type === 'GENERIC' || source === 'MODEL') && rawCalls.length === 0 && contentStr && (pendingCalls.length > 0 || AGY_TOOL_ENVELOPE.test(contentStr))) {
+        const call = pendingCalls.shift() || currentAssistant?.toolCalls?.find((c) => c.rawOutput === null);
+
+        if (call) {
+          const body = contentStr.replace(AGY_ENVELOPE_LINES, '').trim();
+          const codeMatch = AGY_EXIT_CODE.exec(body);
+          const exitCode = codeMatch ? Number(codeMatch[1]) : null;
+
+          call.rawOutput = body;
+          call.status = (entry.status === 'ERROR' || (exitCode !== null && exitCode !== 0)) ? 'error' : 'completed';
+        }
+        continue;
+      }
+
+      // 5. Assistant / PLANNER_RESPONSE step
+      if (type === 'PLANNER_RESPONSE' || source === 'MODEL' || role === 'assistant') {
+        const thoughtText = typeof entry.thinking === 'string'
+          ? entry.thinking
+          : (typeof entry.thought === 'string' ? entry.thought : '');
+        const text = contentStr;
+
+        if (!thoughtText && !text && rawCalls.length === 0) {
+          continue;
+        }
+        const turn = ensureAssistant(createdAt, stepIdx);
+
+        if (thoughtText) {
+          turn.thought = appendSection(turn.thought, thoughtText);
+        }
+        if (text) {
+          turn.text = appendSection(turn.text, text);
+        }
+        for (let i = 0; i < rawCalls.length; i++) {
+          const c = rawCalls[i];
+
+          if (!c || typeof c !== 'object') {
+            continue;
+          }
+          const name = String(c.name || c.title || '');
+          const toolCallId = c.id || c.toolCallId || `hist-tool-${ stepIdx ?? seq }-${ i }`;
+          const call = {
+            toolCallId,
+            title:     name,
+            kind:      c.kind || inferAgyToolKind(name),
+            status:    'completed',
+            rawInput:  c.args ?? c.rawInput ?? c.input ?? null,
+            rawOutput: c.rawOutput ?? c.output ?? null,
+          };
+
+          turn.toolCalls.push(call);
+          toolCallsById.set(toolCallId, call);
+          if (call.rawOutput === null) {
+            pendingCalls.push(call);
+          }
+        }
+      }
+    }
+
+    finalizeAssistant();
+
+    return turns.length > maxTurns ? turns.slice(-maxTurns) : turns;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Hydrate canonical turns for any supported structured adapter mode (`acp` or `stream-json`).
+ *
+ * @param {'acp' | 'stream-json' | string} adapterMode
+ * @param {string} sessionId
+ * @param {object} [opts]
+ * @returns {Array<object>}
+ */
+export function hydrateAdapterHistory(adapterMode, sessionId, opts = {}) {
+  if (!sessionId) {
+    return [];
+  }
+  if (adapterMode === 'acp') {
+    return hydrateAgyTurns(sessionId, opts);
+  }
+  if (adapterMode === 'stream-json') {
+    return hydrateClaudeTurns(sessionId, opts);
+  }
+
+  return [];
+}

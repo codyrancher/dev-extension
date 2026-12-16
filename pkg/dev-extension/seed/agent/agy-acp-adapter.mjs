@@ -23,7 +23,9 @@ import { StringDecoder } from 'node:string_decoder';
 import {
   ADAPTER_EVENT_TYPES,
   ProviderAdapter,
+  writeSessionId,
 } from './provider-adapter.mjs';
+import { hydrateAgyTurns } from './adapter-history.mjs';
 
 export const ACP_PROTOCOL_VERSION = 1;
 const DEFAULT_RPC_TIMEOUT_MS = 30_000;
@@ -213,6 +215,25 @@ function extractChunkText(content) {
   }
 
   return '';
+}
+
+/**
+ * Fold an Antigravity effort level into a model id when the model id carries an effort suffix
+ * (matching `seed/agy-session.sh`: `--model=<id>` and `--effort=<lvl>` cancel each other on `agy`).
+ *
+ * @param {string} model
+ * @param {string} effort
+ * @returns {string}
+ */
+export function resolveAgyModel(model, effort) {
+  const m = typeof model === 'string' ? model.trim() : '';
+  const e = typeof effort === 'string' ? effort.trim() : '';
+
+  if (m && e && /-(low|medium|high|xhigh|max)$/.test(m)) {
+    return m.replace(/-(low|medium|high|xhigh|max)$/, `-${ e }`);
+  }
+
+  return m;
 }
 
 /** Whether a `session/prompt` error indicates Gemini's 24 MB inline media / request payload limit was exceeded. */
@@ -459,6 +480,24 @@ export class AgyAcpAdapter extends ProviderAdapter {
         resolvedSessionId = sessionResult?.sessionId || '';
       }
 
+      const sessionsDir = opts.sessionsDir || this.sessionsDir || this.opts.sessionsDir || '';
+
+      if (resolvedSessionId && sessionsDir && this.id) {
+        writeSessionId(sessionsDir, this.id, resolvedSessionId);
+      }
+
+      if (resolvedSessionId && this.state.turns.length === 0) {
+        const hydrated = hydrateAgyTurns(resolvedSessionId, {
+          home:       opts.home || this.opts.home,
+          geminiDir:  opts.geminiDir || this.opts.geminiDir,
+          appDataDir: opts.appDataDir || this.opts.appDataDir,
+        });
+
+        if (hydrated.length > 0) {
+          this.state.turns = hydrated;
+        }
+      }
+
       const patch = {
         sessionId: resolvedSessionId,
         phase:     'idle',
@@ -478,6 +517,17 @@ export class AgyAcpAdapter extends ProviderAdapter {
 
       this.started = true;
       this.updateState(patch);
+
+      const desiredModel = resolveAgyModel(opts.model || this.opts.model || '', opts.effort || this.opts.effort || '');
+      const desiredEffort = opts.effort || this.opts.effort || '';
+      const desiredMode = opts.mode || this.opts.mode || '';
+
+      if (desiredModel && desiredModel !== this.state.model) {
+        await this.setModel(desiredModel, desiredEffort || undefined).catch(() => {});
+      }
+      if (desiredMode && desiredMode !== this.state.mode) {
+        await this.setMode(desiredMode).catch(() => {});
+      }
 
       return {
         sessionId:    resolvedSessionId,
@@ -683,12 +733,16 @@ export class AgyAcpAdapter extends ProviderAdapter {
         return;
       }
       const turn = this._ensureAssistantTurn();
+      const prefix = turn._needsThoughtSeparator && turn.thought && !turn.thought.endsWith('\n') ? '\n\n' : '';
 
-      turn.thought = (turn.thought || '') + text;
+      turn._needsThoughtSeparator = false;
+      const chunk = prefix + text;
+
+      turn.thought = (turn.thought || '') + chunk;
       this.emitEvent(ADAPTER_EVENT_TYPES.TURN_DELTA, {
         turnId:  turn.id,
         channel: 'thought',
-        text,
+        text:    chunk,
       });
 
       return;
@@ -711,6 +765,10 @@ export class AgyAcpAdapter extends ProviderAdapter {
 
     if (kind === 'tool_call') {
       const turn = this._ensureAssistantTurn();
+
+      if (turn.thought) {
+        turn._needsThoughtSeparator = true;
+      }
       const call = {
         toolCallId: update.toolCallId || `tool-${ Date.now() }`,
         title:      update.title || update.name || '',
@@ -731,6 +789,10 @@ export class AgyAcpAdapter extends ProviderAdapter {
 
     if (kind === 'tool_call_update') {
       const turn = this._ensureAssistantTurn();
+
+      if (turn.thought) {
+        turn._needsThoughtSeparator = true;
+      }
       const callId = update.toolCallId || '';
       let call = turn.toolCalls.find((c) => c.toolCallId === callId);
 
@@ -909,6 +971,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
 
       assistantTurn.status = stopReason === 'cancelled' ? 'cancelled' : 'completed';
       assistantTurn.stopReason = stopReason;
+      delete assistantTurn._needsThoughtSeparator;
       if (result?.usage || result?._meta?.usage) {
         this.state.usage = result.usage || result._meta.usage;
       }
@@ -942,6 +1005,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
       const cancelled = err?.code === -32800 || /cancel/i.test(err?.message || '');
 
       assistantTurn.status = cancelled ? 'cancelled' : 'error';
+      delete assistantTurn._needsThoughtSeparator;
       if (cancelled) {
         this.updateState({ phase: this._exited ? 'gone' : 'idle', turnId: null });
         this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {
@@ -995,7 +1059,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
       const sessionsDir = this.sessionsDir || this.opts?.sessionsDir || '';
 
       if (sessionsDir && this.id) {
-        await fs.promises.writeFile(path.join(sessionsDir, `${ this.id }.id`), `${ nextSessionId }\n`, 'utf8').catch(() => {});
+        writeSessionId(sessionsDir, this.id, nextSessionId);
       }
 
       assistantTurn.status = 'working';
@@ -1017,6 +1081,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
 
       assistantTurn.status = stopReason === 'cancelled' ? 'cancelled' : 'completed';
       assistantTurn.stopReason = stopReason;
+      delete assistantTurn._needsThoughtSeparator;
       if (result?.usage || result?._meta?.usage) {
         this.state.usage = result.usage || result._meta.usage;
       }

@@ -14,6 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ClaudeStreamAdapter } from '../seed/agent/claude-stream-adapter.mjs';
 import { ProviderAdapterManager } from '../seed/agent/provider-adapter.mjs';
+import { claudeTranscriptPath } from '../seed/agent/adapter-history.mjs';
 import {
   claudeStreamConnected, connectionFromLines, connectionEnv, CONNECTION_VARS, CONNECTION_UNREAD,
 } from '../seed/agent/claude-stream-connection.mjs';
@@ -176,6 +177,8 @@ esac
 
   return {
     root,
+    home,
+    work,
     sessions,
     cluster,
     claude:   () => lines('claude'),
@@ -537,8 +540,81 @@ test('agents-api runs Claude Code\'s structured chat only through the connection
   const generated = read('seed.generated.ts');
 
   assert.ok(generated.includes('"claude-stream-connection.mjs"') || generated.includes("'claude-stream-connection.mjs'"), 'gen-seed packs it into /seed');
-  // Each structured start reads `.id` and the record beside it from the sessions directory it is given.
-  assert.match(api, /sessionsDir: SESSIONS_DIR,\n\s+env:/);
+  // Every structured start since 0.3.1003 (the start, the chat, typing into one at rest, the hand-off back, the restore
+  // after a restart) builds its options in one place and goes through the manager, whose factory is the connected one.
+  const attaches = api.match(/mgr\.(attach|handoffToAdapter)\(/g) || [];
+
+  assert.ok(attaches.length >= 5, `${ attaches.length } attach sites`);
+  for (const site of ['async function paneType(', 'async function paneStart(', 'async function restoreStructuredSessions(']) {
+    const body = api.slice(api.indexOf(site), api.indexOf('\n}\n', api.indexOf(site)));
+
+    assert.match(body, /buildStructuredAttachOpts\(/, site);
+    assert.match(body, /mgr\.attach\(/, site);
+  }
+  assert.equal((api.match(/claude-stream-adapter\.mjs/g) || []).length, 1, 'and nothing else loads the adapter class');
+  // And the adapter spawns claude in one place, the start this wraps.
+  const adapter = read('seed/agent/claude-stream-adapter.mjs');
+
+  assert.equal((adapter.match(/this\.spawnFn\(/g) || []).length, 1);
+  assert.match(adapter.slice(adapter.indexOf('async startSession('), adapter.indexOf('_attachProcessListeners(proc) {')), /this\.spawnFn\(/);
+});
+
+test('a session restored after agents-api restarts asks again: AWS kept after the choice moved, stopped once its key is gone', async() => {
+  const r = rig({ settings: AWS_SETTINGS, key: KEY });
+
+  try {
+    const before = r.manager();
+
+    await before.attach(ID, r.opts());
+    await until('claude to start', () => r.claude().length === 1 && r.idOf() === NEW_SESSION);
+    await until('the restart registry', () => before.readActiveRegistry().sessions[ID]?.sessionId === NEW_SESSION);
+    // agents-api stops, keeping what it restores (closeAll on shutdown); the choice moves meanwhile.
+    await before.closeAll({ preserveRegistry: true });
+    r.cluster.settings(LOGIN_SETTINGS);
+    const after = r.manager();
+    const entry = after.readActiveRegistry().sessions[ID];
+
+    // As restoreStructuredSessions attaches it: buildStructuredAttachOpts reads `.id` again.
+    await after.attach(entry.id, { ...r.opts(), cwd: entry.cwd, home: entry.home });
+    await until('claude to start again', () => r.claude().length === 2);
+    assert.deepEqual(r.claude()[1].vars, AWS_ENV);
+    assert.deepEqual(r.claude()[1].args.slice(r.claude()[1].args.indexOf('--resume'), r.claude()[1].args.indexOf('--resume') + 2), ['--resume', NEW_SESSION]);
+    await after.closeAll({ preserveRegistry: true });
+    r.cluster.key('');
+    const again = r.manager();
+
+    await assert.rejects(again.attach(ID, r.opts()), /^Error: Claude cannot connect: it started on Claude Platform on AWS, and its API key is no longer saved/);
+    assert.equal(r.claude().length, 2, 'not restored on the login');
+    clean(r);
+  } finally {
+    await r.done();
+  }
+});
+
+test('a stopped AWS conversation keeps its history in view beside the reason, read back as a start reads it', async() => {
+  const r = rig({ settings: LOGIN_SETTINGS, recorded: 'aws', started: true });
+
+  try {
+    const file = claudeTranscriptPath(STARTED, { home: r.home, cwd: r.work });
+
+    write(file, `${ [
+      { type: 'user', uuid: 'u-1', timestamp: '2026-12-16T10:00:00Z', message: { role: 'user', content: 'Check git status' } },
+      {
+        type: 'assistant', uuid: 'a-1', timestamp: '2026-12-16T10:00:02Z', message: { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text: 'Working tree is clean.' }] },
+      },
+    ].map((l) => JSON.stringify(l)).join('\n') }\n`, 0o644);
+    const mgr = r.manager();
+
+    await assert.rejects(mgr.attach(ID, r.opts()), /API key is no longer saved/);
+    const a = r.adapters[0];
+
+    assert.deepEqual(a.snapshot().turns.map((t) => [t.role, t.text]), [['user', 'Check git status'], ['assistant', 'Working tree is clean.']]);
+    assert.match(a.snapshot().status, /^Claude cannot connect: /);
+    assert.deepEqual(r.claude(), []);
+    clean(r);
+  } finally {
+    await r.done();
+  }
 });
 
 test('the login gate lets a new conversation start on AWS Connected whichever runtime it starts on', () => {
