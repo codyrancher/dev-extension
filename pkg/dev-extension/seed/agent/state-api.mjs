@@ -2514,45 +2514,47 @@ async function paneStart(input) {
     } catch (e) {
       return { status: 500, error: `The tree of private workspace ${ own } could not be made: ${ e?.message || e }` };
     }
-    if (adapter) {
-      writeAdapterFlag(id, adapter, SESSIONS_DIR);
-    }
     const targetAdapter = adapter || readAdapterFlag(id, SESSIONS_DIR);
 
     if (isStructuredMode(targetAdapter)) {
       const mgr = await getAdapterManager();
 
-      if (!mgr || !mgr.hasFactory(targetAdapter)) {
-        return { status: 501, error: `Adapter "${ targetAdapter }" is not available in this pod.` };
-      }
-      const cwd = await paneWorkdir(id);
-
-      try {
-        const adapterInst = await mgr.attach(id, {
-          adapter:     targetAdapter,
-          cli:         cli || (targetAdapter === 'acp' ? 'agy' : 'claude'),
-          sessionId:   readSessionId(id, SESSIONS_DIR),
-          cwd,
-          workdir:     cwd,
-          home:        PANE_HOME,
-          sessionsDir: SESSIONS_DIR,
-          env:         { ...process.env, HOME: PANE_HOME, PATH: `${ PANE_HOME }/.local/bin:${ process.env.PATH || '/usr/local/bin:/usr/bin:/bin' }` },
-          asPaneUser,
-        });
-        const queueFile = `${ AGENT_ROOT }/.queue/${ id }`;
-        const queuedText = await fs.promises.readFile(queueFile, 'utf8').catch(() => '');
-
-        if (queuedText.trim()) {
-          await fs.promises.unlink(queueFile).catch(() => {});
-          adapterInst.sendTurn(queuedText.trim()).catch((e) => {
-            console.error(`[state-api] queued first turn for ${ id } failed: ${ e?.message || e }`);
-          });
+      if (mgr && mgr.hasFactory(targetAdapter)) {
+        if (adapter) {
+          writeAdapterFlag(id, adapter, SESSIONS_DIR);
         }
+        const cwd = await paneWorkdir(id);
 
-        return { status: 200, adapter: targetAdapter };
-      } catch (e) {
-        return { status: 500, error: String(e?.message || e) };
+        try {
+          const adapterInst = await mgr.attach(id, {
+            adapter:     targetAdapter,
+            cli:         cli || (targetAdapter === 'acp' ? 'agy' : 'claude'),
+            sessionId:   readSessionId(id, SESSIONS_DIR),
+            cwd,
+            workdir:     cwd,
+            home:        PANE_HOME,
+            sessionsDir: SESSIONS_DIR,
+            env:         { ...process.env, HOME: PANE_HOME, PATH: `${ PANE_HOME }/.local/bin:${ process.env.PATH || '/usr/local/bin:/usr/bin:/bin' }` },
+            asPaneUser,
+          });
+          const queueFile = `${ AGENT_ROOT }/.queue/${ id }`;
+          const queuedText = await fs.promises.readFile(queueFile, 'utf8').catch(() => '');
+
+          if (queuedText.trim()) {
+            await fs.promises.unlink(queueFile).catch(() => {});
+            adapterInst.sendTurn(queuedText.trim()).catch((e) => {
+              console.error(`[state-api] queued first turn for ${ id } failed: ${ e?.message || e }`);
+            });
+          }
+
+          return { status: 200, adapter: targetAdapter };
+        } catch (e) {
+          return { status: 500, error: String(e?.message || e) };
+        }
       }
+      // Graceful fallback to legacy tmux when the structured adapter factory is unavailable in this pod.
+    } else if (adapter) {
+      writeAdapterFlag(id, adapter, SESSIONS_DIR);
     }
     // The pane's own places, which is what shell.sh is given and records, whatever this process is pointed at.
     const where = project

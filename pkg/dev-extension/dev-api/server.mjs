@@ -18858,8 +18858,10 @@ async function conversationCreate(body, req) {
   const prepared = ask.start && !waiting && ask.prepare && ask.workspace ? await conversationPrepare(ask.workspace) : undefined;
 
   if (ask.start && !waiting) {
-    const ownerPrefs = person?.owner ? (await prefsWrites.read(person.owner).catch(() => null))?.prefs : null;
-    const adapter = preferredAdapterFor(launch.cli, ownerPrefs?.chatAdapter);
+    const ownerPrefs = person?.owner && typeof prefsWrites !== 'undefined' ? (await prefsWrites.read(person.owner).catch(() => null))?.prefs : null;
+    const adapter = typeof preferredAdapterFor === 'function'
+      ? preferredAdapterFor(launch.cli, ownerPrefs?.chatAdapter)
+      : (ownerPrefs?.chatAdapter === 'tmux' ? 'tmux' : (launch.cli === 'agy' ? 'acp' : 'stream-json'));
 
     await conversationPaneStart(id, launch.cli, { adapter }).catch((e) => {
       conversationsRing(id);
