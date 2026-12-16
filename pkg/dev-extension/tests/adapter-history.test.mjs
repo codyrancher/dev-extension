@@ -293,3 +293,105 @@ test('hydrateAgyTurns unwraps <USER_REQUEST> and strips <ADDITIONAL_METADATA> / 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('hydrateAgyTurns preserves PLANNER_RESPONSE text even when an earlier tool call has no output yet', () => {
+  const tmp = makeTmpDir();
+
+  try {
+    const filePath = path.join(tmp, 'pending-call-reply.jsonl');
+
+    writeJsonl(filePath, [
+      {
+        step_index: 0,
+        source:     'USER',
+        type:       'USER_INPUT',
+        content:    'Run the check and report back',
+      },
+      {
+        step_index: 1,
+        source:     'MODEL',
+        type:       'PLANNER_RESPONSE',
+        thinking:   'Running a background check.',
+        tool_calls: [{ id: 'bg-1', name: 'run_command', args: { command: 'npm test' } }],
+      },
+      {
+        step_index: 2,
+        source:     'MODEL',
+        type:       'PLANNER_RESPONSE',
+        content:    'The check started and is running cleanly.',
+      },
+    ]);
+
+    const turns = hydrateAgyTurns('pending-call-reply', { filePath });
+
+    assert.equal(turns.length, 2);
+    assert.equal(turns[1].role, 'assistant');
+    assert.equal(turns[1].text, 'The check started and is running cleanly.');
+    assert.equal(turns[1].status, 'completed');
+    assert.equal(turns[1].toolCalls.length, 1);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('hydrateAgyTurns and hydrateClaudeTurns mark a trailing tool-only assistant turn as interrupted', () => {
+  const tmp = makeTmpDir();
+
+  try {
+    const agyPath = path.join(tmp, 'agy-interrupted.jsonl');
+
+    writeJsonl(agyPath, [
+      { step_index: 0, source: 'USER', type: 'USER_INPUT', content: 'Continue the task' },
+      {
+        step_index: 1,
+        source:     'MODEL',
+        type:       'PLANNER_RESPONSE',
+        thinking:   'Inspecting state.',
+        tool_calls: [{ id: 't1', name: 'read_file', args: { path: 'a.js' } }],
+      },
+      {
+        step_index: 2,
+        source:     'MODEL',
+        type:       'GENERIC',
+        content:    'Created At: 2026-12-16T12:51:25Z\nCompleted At: 2026-12-16T12:51:26Z\nfile contents',
+      },
+    ]);
+
+    const agyTurns = hydrateAgyTurns('agy-interrupted', { filePath: agyPath });
+
+    assert.equal(agyTurns.length, 2);
+    assert.equal(agyTurns[1].text, '');
+    assert.equal(agyTurns[1].status, 'interrupted');
+
+    const claudePath = path.join(tmp, 'claude-interrupted.jsonl');
+
+    writeJsonl(claudePath, [
+      { type: 'user', uuid: 'u1', message: { role: 'user', content: 'Run tests' } },
+      {
+        type:    'assistant',
+        uuid:    'a1',
+        message: {
+          id:      'msg-1',
+          role:    'assistant',
+          content: [{ type: 'tool_use', id: 'tu-1', name: 'Bash', input: { command: 'ls' } }],
+        },
+      },
+      {
+        type:    'user',
+        uuid:    'u2',
+        message: {
+          role:    'user',
+          content: [{ type: 'tool_result', tool_use_id: 'tu-1', content: 'ok' }],
+        },
+      },
+    ]);
+
+    const claudeTurns = hydrateClaudeTurns('claude-interrupted', { filePath: claudePath });
+
+    assert.equal(claudeTurns.length, 2);
+    assert.equal(claudeTurns[1].text, '');
+    assert.equal(claudeTurns[1].status, 'interrupted');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

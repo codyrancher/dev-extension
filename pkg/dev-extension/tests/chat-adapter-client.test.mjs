@@ -800,6 +800,23 @@ test('structured reconnect never calls readByAsking(), exposes reconnecting stat
   assert.match(workspaceRailSource, /REATTACH_GRACE_MS\s*=\s*8_000/);
   assert.match(workspaceRailSource, /c\.alive \|\| recentLive\[c\.id\]/);
   assert.match(workspaceRailSource, /phoneChatConversation\.alive \|\| recentLive\[phoneChatConversation\.id\]/);
+  assert.match(chatPaneSource, /chat-turn-interrupted/);
+  assert.match(chatPaneSource, /chat-continue-interrupted/);
+
+  // Interrupted hydrated turn projects `interrupted: true`
+  mod.heard(JSON.stringify({
+    kind:    'adapter_state',
+    adapter: 'acp',
+    state:   {
+      phase: 'idle',
+      turns: [
+        { id: 'u-int', role: 'user', text: 'Finish the task' },
+        { id: 'a-int', role: 'assistant', text: '', thought: 'Checking files', toolCalls: [{ toolCallId: 't1', title: 'read_file', status: 'completed', rawOutput: 'ok' }], status: 'interrupted' },
+      ],
+    },
+  }));
+  assert.equal(mod.messages.value.length, 2);
+  assert.equal(mod.messages.value[1].interrupted, true);
 
   mod.unfollow();
 });

@@ -346,6 +346,7 @@ export function normalizeAdapterTurn(raw: any, index = 0): ChatMessage {
     ...(raw?.parts ? { parts: raw.parts } : {}),
     ...(raw?.tone ? { tone: raw.tone } : {}),
     ...(raw?.detail !== undefined ? { detail: raw.detail } : {}),
+    ...(raw?.status === 'interrupted' || raw?.interrupted ? { interrupted: true } : {}),
   } as ChatMessage;
 }
 
