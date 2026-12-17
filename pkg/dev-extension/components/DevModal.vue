@@ -18,10 +18,8 @@ import { modalStack } from './modal-stack';
 import { isNarrow } from '../design/narrow';
 import { visibleInsets } from '../viewport-insets.mjs';
 import { dialogHistory } from '../dialog-history.mjs';
+import { shown } from './dialog-stack.mjs';
 import SMenu from './ui/SMenu.vue';
-
-/** Every dialog up, oldest first: the last is the top one, the only one that takes a history entry. */
-const shown = [];
 
 /**
  * ── workspace design ── One slot of the view that holds this dialog's header (UiModalHead), drawn here.

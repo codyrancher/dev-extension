@@ -13,8 +13,14 @@
  *   replace the dialog's entry), and for the Backs of the layers the same tap closed (historyEntryWhenStill).
  * - Only with the user's activation, and only for the top dialog. An entry pushed without a press may make the browser
  *   skip the page's entry on Back (Chrome's history manipulation intervention). So a dialog that opened by itself, or
- *   that is still up after a Back took its entry (its host kept it), takes its entry at the next press instead.
+ *   that is still up after a Back took its entry (its host kept it), takes its entry at the next press instead. A back
+ *   gesture or the browser's Back takes that activation away until the next press, whatever navigator.userActivation
+ *   still says: Chrome 156 then marks every entry of the page skippable on a push (DevTools reports it as
+ *   NavigationEntryMarkedSkippable), and the next Back leaves Workbench.
  * - Back took the entry: the dialog asks its host to close, with why 'back'.
+ * - A host that keeps it up and asks over it (discard what you typed?): the ask takes the entry that Back left, by going
+ *   forward onto it, which adds no entry and needs no press. So Back with the ask up is Keep editing and stays on the
+ *   page, and once the ask is gone the dialog under it takes the entry back the same way.
  * - Closed by its own ×, Escape, veil or ‹: it goes back through its entry first, and asks its host to close once the
  *   Back has landed. So a host whose close changes the address (router.replace) changes the page's own entry, not the
  *   dialog's.
@@ -28,8 +34,8 @@
  */
 import {
   HISTORY_ENTRY_DEPTH_KEY, HISTORY_ENTRY_TOP_KEY, HISTORY_ENTRY_BACK_MS,
-  historyEntryBack, historyEntryBacksAway, historyEntryDepth, historyEntryMark, historyEntryState, historyEntryTop,
-  historyEntryWhenStill,
+  historyEntryBack, historyEntryBacksAway, historyEntryDepth, historyEntryForward, historyEntryMark, historyEntryPopWasOurs,
+  historyEntryState, historyEntryTop, historyEntryWhenStill,
 } from './history-entry.mjs';
 
 /** The key the dialogs' entries are marked under: the marks of the dialog entries an entry stands on, its own last. */
@@ -38,8 +44,32 @@ export const DIALOG_HISTORY_KEY = 'devDialogs';
 /** How long a navigation may take before it no longer holds a dialog's entry back (one that failed without a word). */
 export const DIALOG_ROUTE_WAIT_MS = 8000;
 
-/** The events that carry a person's activation: a dialog waiting for one takes its entry after it. */
-const DIALOG_ACTIVATIONS = ['pointerdown', 'pointerup', 'click', 'keydown'];
+/** The events that may carry a person's activation: a dialog waiting for one tries for its entry after each. */
+const DIALOG_ACTIVATIONS = ['pointerdown', 'pointerup', 'mousedown', 'touchend', 'click', 'keydown'];
+
+/**
+ * Whether a press that gives the page its activation (the HTML standard's activation-triggering input events): a key
+ * other than Escape, a mouse's press, or the release of a touch or a pen.
+ */
+function dialogPressGrants(e) {
+  if (e.type === 'keydown') {
+    return e.key !== 'Escape';
+  }
+  if (e.type === 'pointerdown') {
+    return e.pointerType === 'mouse';
+  }
+  if (e.type === 'pointerup') {
+    return e.pointerType !== 'mouse';
+  }
+
+  return e.type === 'mousedown' || e.type === 'touchend';
+}
+
+/** The events that may give that activation. */
+const DIALOG_GRANTS = ['keydown', 'mousedown', 'pointerdown', 'pointerup', 'touchend'];
+
+/** A Back or Forward of the browser's (not a layer's own) since the last press that gave the page its activation. */
+let dialogPopSincePress = false;
 
 /** The dialogs up with an entry wanted, oldest first; and the closed ones whose entry is still to be taken. */
 const dialogsUp = [];
@@ -49,6 +79,8 @@ const dialogsArmed = new Set();
 /** The navigations on their way, by router. */
 const dialogRouters = new WeakMap();
 let dialogPopsHeard = false;
+/** The entry a Back took from a dialog, until the dialog then on top has had the chance to take it (dialogAdopt). */
+let dialogFreed = null;
 
 /** The marks of the dialog entries `state` stands on, its own last. */
 export function dialogHistoryMarks(state) {
@@ -64,11 +96,30 @@ function dialogEntryIs(state, mark) {
   return !!mark && historyEntryTop(state) === DIALOG_HISTORY_KEY && marks[marks.length - 1] === mark;
 }
 
-/** Whether the browser says this press gave the page its activation; a browser that cannot say is taken at its word. */
+/**
+ * Whether a push now keeps the page's entries out of the browser's skipping: the browser says the page has its
+ * activation (a browser that cannot say is taken at its word), and no Back or Forward of the browser's came after it.
+ */
 function dialogActive() {
   const activation = globalThis.navigator?.userActivation;
 
-  return !activation || activation.isActive !== false;
+  return !dialogPopSincePress && (!activation || activation.isActive !== false);
+}
+
+/**
+ * Once the host of the dialog a Back took the entry of has answered (closed it, or kept it and asked over it): the
+ * dialog then on top, if it is another one and has no entry, takes the entry that Back left.
+ */
+function dialogAdopt(freed) {
+  if (dialogFreed !== freed) {
+    return;
+  }
+  dialogFreed = null;
+  const top = dialogsUp[dialogsUp.length - 1];
+
+  if (top && top !== freed.by) {
+    top.adopt(freed);
+  }
 }
 
 /** Count the navigations `router` has on their way, from now on. */
@@ -148,6 +199,9 @@ export function dialogHistoryStepOff() {
 function dialogPop() {
   const state = globalThis.history?.state;
 
+  if (!historyEntryPopWasOurs()) {
+    dialogPopSincePress = true;
+  }
   [...dialogsUp].reverse().forEach((dialog) => dialog.popped(state));
   dialogHistoryStepOff();
 }
@@ -160,6 +214,11 @@ function dialogHearPops() {
   dialogPopsHeard = true;
   historyEntryBacksAway();
   globalThis.window.addEventListener('popstate', dialogPop);
+  DIALOG_GRANTS.forEach((type) => globalThis.window.addEventListener(type, (e) => {
+    if (dialogPressGrants(e)) {
+      dialogPopSincePress = false;
+    }
+  }, true));
 }
 
 /**
@@ -241,6 +300,38 @@ export function dialogHistory({
       dialogsArmed.add(dialog);
     },
 
+    /**
+     * Its entry from the dialog a Back just took it from (`freed`): forward onto it, if it is the entry after this one,
+     * at this address. Answers whether it went.
+     */
+    adopt(freed) {
+      if (gone || mark || leaving || !narrow() || !isTop() || !freed?.mark) {
+        return false;
+      }
+      if ((globalThis.location?.href || '') !== freed.at.href) {
+        return false;
+      }
+      try {
+        if (!historyEntryForward()) {
+          return false;
+        }
+      } catch {
+        return false;
+      }
+      mark = freed.mark;
+      at = freed.at;
+      clearTimeout(timer);
+      // A Forward the browser dropped: no entry after all, so the next press.
+      timer = setTimeout(() => {
+        if (mark === freed.mark && !leaving && !dialogEntryIs(globalThis.history?.state, mark)) {
+          mark = '';
+          dialog.arm();
+        }
+      }, HISTORY_ENTRY_BACK_MS + 100);
+
+      return true;
+    },
+
     open() {
       dialogHearPops();
       dialogRouterTrack(router);
@@ -287,7 +378,11 @@ export function dialogHistory({
         return;
       }
       const said = leaving || 'back';
+      // Its entry, for the dialog on top once the host has answered: an ask it puts over this one, or the one under it.
+      const freed = { by: dialog, mark, at };
 
+      dialogFreed = freed;
+      setTimeout(() => dialogAdopt(freed), 0);
       mark = '';
       leaving = '';
       clearTimeout(timer);

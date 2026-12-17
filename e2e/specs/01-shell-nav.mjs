@@ -321,17 +321,17 @@ async function layersKeepThePage(ctx) {
 
         return first;
       }],
-      // The drawer over a dialog: Back closes the drawer, and the next Back the dialog.
-      ['a dialog, then ☰ and the back gesture twice', '', async(first) => {
+      // ☰ over a dialog closes the dialog first, as Back does, and then opens the drawer: its entry where the dialog's
+      // was. Back then closes the drawer and stays on the page (the design review of Phase 5, ruling 1).
+      ['a dialog, then ☰ and the back gesture', '', async(first) => {
         await sheet(first);
         await drawer();
-        assert.equal((await nav()).index, first + 2, 'the drawer\'s entry over the dialog\'s');
-        await ctx.snap('p5-dialog-phone-drawer-over');
+        assert.equal(await sheetUp(), false, '☰ left the dialog up');
+        assert.equal((await nav()).index, first + 1, 'the drawer\'s entry where the dialog\'s was');
+        await ctx.snap('p6-dialog-phone-menu');
         await gesture();
         assert.equal(await drawerUp(), false, 'Back left the drawer up');
-        assert.equal(await sheetUp(), true, 'Back closed the dialog under the drawer as well');
-        await gesture();
-        assert.equal(await sheetUp(), false);
+        assert.equal((await nav()).index, first);
 
         return first;
       }],

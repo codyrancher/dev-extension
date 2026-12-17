@@ -84,13 +84,19 @@ function historyEntryTrack({ win, history }) {
   let track = historyEntryAway.get(history);
 
   if (!track) {
-    track = { away: 0, timer: null, waiting: [] };
+    track = {
+      away: 0, timer: null, waiting: [], ours: false, ahead: 0, aheadTimer: null,
+    };
     historyEntryAway.set(history, track);
     // Capture, and before a layer's own listener (each pushes through historyEntryWhenStill before it listens): a layer
     // that goes back again from a pop then counts right.
     win?.addEventListener?.('popstate', () => {
+      track.ours = track.away > 0 || track.ahead > 0;
       if (track.away > 0) {
         track.away -= 1;
+        historyEntryLanded(track);
+      } else if (track.ahead > 0) {
+        track.ahead -= 1;
         historyEntryLanded(track);
       }
     }, true);
@@ -101,11 +107,13 @@ function historyEntryTrack({ win, history }) {
 
 /** Once no Back is on its way: what waited for that, after the pop's own listeners have run. */
 function historyEntryLanded(track) {
-  if (track.away > 0) {
+  if (track.away > 0 || track.ahead > 0) {
     return;
   }
   clearTimeout(track.timer);
+  clearTimeout(track.aheadTimer);
   track.timer = null;
+  track.aheadTimer = null;
   const waiting = track.waiting.splice(0);
 
   if (waiting.length) {
@@ -163,14 +171,49 @@ export function historyEntryBack(env = {}) {
 }
 
 /**
- * Run `fn` (a layer pushing its entry) now, or once the Backs on their way have landed: an entry pushed before then is
- * the one they take, and the layer that pushed it closes as it opens. Answers whether it ran now.
+ * A layer's Forward, onto the entry a Back has just left: for a layer that takes that entry over (an ask a dialog's host
+ * put up in answer to the Back, which takes the dialog's entry). A traversal adds no entry, so the browser never takes
+ * it for a page trapping its Back, press or none. Taken, and true, only where the entry after this one is this page
+ * (where the browser can say, the Navigation API); false, and nothing done, otherwise.
+ */
+export function historyEntryForward(env = {}) {
+  const { win, history } = historyEntryEnv(env);
+
+  if (!history || typeof history.forward !== 'function') {
+    return false;
+  }
+  const nav = win?.navigation;
+
+  if (nav && typeof nav.entries === 'function' && nav.currentEntry && Number.isInteger(Number(nav.currentEntry.index))) {
+    const next = nav.entries()[Number(nav.currentEntry.index) + 1];
+
+    if (!next || !(next.sameDocument === true || (!!next.url && next.url === nav.currentEntry.url))) {
+      return false;
+    }
+  }
+  const track = historyEntryTrack({ win, history });
+
+  track.ahead += 1;
+  clearTimeout(track.aheadTimer);
+  // A Forward that never lands stops counting after a while, as a Back does.
+  track.aheadTimer = setTimeout(() => {
+    track.ahead = 0;
+    historyEntryLanded(track);
+  }, HISTORY_ENTRY_BACK_MS);
+  history.forward();
+
+  return true;
+}
+
+/**
+ * Run `fn` (a layer pushing its entry) now, or once the Backs (and Forwards) on their way have landed: an entry pushed
+ * before then is the one they take, and the layer that pushed it closes as it opens. Answers whether it ran now.
  */
 export function historyEntryWhenStill(fn, env = {}) {
   const { win, history } = historyEntryEnv(env);
   const track = history ? historyEntryTrack({ win, history }) : null;
 
-  if (!track || track.away < 1) {
+  if (!track || (track.away < 1 && !(track.ahead > 0))) {
     fn();
 
     return true;
@@ -178,6 +221,16 @@ export function historyEntryWhenStill(fn, env = {}) {
   track.waiting.push(fn);
 
   return false;
+}
+
+/**
+ * Whether the pop being handled was a layer's own Back or Forward (historyEntryBack's, historyEntryForward's), rather
+ * than the browser's Back or Forward, a gesture, or another script's. Read it in a popstate listener added after historyEntryBacksAway.
+ */
+export function historyEntryPopWasOurs(env = {}) {
+  const { win, history } = historyEntryEnv(env);
+
+  return history ? historyEntryTrack({ win, history }).ours : false;
 }
 
 /**

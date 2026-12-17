@@ -143,10 +143,14 @@ export default {
 
 /*
  * Red, for a confirmation that destroys something. RcButton has no such variant, so its primary is
- * recoloured: from its own class down, which outranks the variant's scoped rules.
+ * recoloured: from its own class down, which outranks the variant's scoped rules. Focused and hovered as
+ * well: the dialog focuses this button when it opens, and the variant's :focus rule outranks a plain one.
  */
 .dev-dialog__ok--danger.rc-button,
-.dev-dialog__ok--danger.rc-button:hover {
+.dev-dialog__ok--danger.rc-button:hover,
+.dev-dialog__ok--danger.rc-button:focus,
+.dev-dialog__ok--danger.rc-button.focused,
+.dev-dialog__ok--danger.rc-button._hover {
   background:   var(--error);
   border-color: var(--error);
   color:        var(--error-text);

@@ -10,9 +10,10 @@
 // Remove. The words are connections.mjs's.
 import {
   Stack, Row, Grid, Box, UiText, UiLink, UiIcon, UiCode, UiCopyText, UiDisclosure, UiField, UiInput, UiSecretInput, UiResultLine, UiSplitButton,
-  UiActionSheet, UiRadioGroup, UiSkeleton, UiModal, UiCombobox,
+  UiActionSheet, UiRadioGroup, UiSkeleton, UiModal, UiCombobox, UiDialog,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
+import ask from '../ask';
 import {
   connectionOf, connectionWrongKind, connectionEmptyLine, connectionHint, connectionRemoveText,
   connectionAuthorSentence, connectionAuthorWhy, connectionAuthorErrors, connectionOwnRepo, connectionSuccess, CONNECTIONS, CONNECTION_SECRET_KINDS,
@@ -36,10 +37,10 @@ export default {
   name: 'ConnectSheet',
 
   components: {
-    Stack, Row, Grid, Box, UiText, UiLink, UiIcon, UiCode, UiCopyText, UiDisclosure, UiField, UiInput, UiSecretInput, UiResultLine, UiSplitButton, UiActionSheet, UiRadioGroup, UiSkeleton, UiModal, UiCombobox,
+    Stack, Row, Grid, Box, UiText, UiLink, UiIcon, UiCode, UiCopyText, UiDisclosure, UiField, UiInput, UiSecretInput, UiResultLine, UiSplitButton, UiActionSheet, UiRadioGroup, UiSkeleton, UiModal, UiCombobox, UiDialog,
   },
 
-  mixins: [NarrowMixin],
+  mixins: [NarrowMixin, ask],
 
   props: {
     /** The connection (connections.mjs's id). */
@@ -946,7 +947,20 @@ export default {
       this.timer = setTimeout(() => closeAsk(true), 300);
     },
 
-    onClose() {
+    /**
+     * The header's ×, Escape, the veil, and on a phone the back gesture and ☰ (why 'back'). Back, ☰ and Escape can come
+     * by accident (a swipe while scrolling, a gesture while typing; in a workspace over the page, Back reaches the sheet
+     * as Escape), and nothing typed is kept once the sheet closes, so while something is typed or being checked they
+     * ask first. × is a press meant to close, and closes, as Not now does (the design review, 2026-12-17).
+     */
+    async onClose(why) {
+      if ((why === 'back' || why === 'escape') && (this.typed || this.checking)) {
+        if (this.asking || !await this.askQuestion({
+          title: 'Discard what you typed?', confirmLabel: 'Discard', danger: true, closeLabel: 'Keep editing',
+        })) {
+          return;
+        }
+      }
       this.notNow();
     },
 
@@ -1403,6 +1417,12 @@ function connectionCheckRefused(id) {
       :items="caret"
       @pick="(id) => { moreSheet = false; pick(id); }"
       @close="moreSheet = false"
+    />
+    <UiDialog
+      v-if="asking"
+      v-bind="asking.question"
+      @confirm="asking.answer(true, $event)"
+      @cancel="asking.answer(false)"
     />
   </UiModal>
 </template>

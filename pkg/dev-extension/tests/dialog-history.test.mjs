@@ -5,7 +5,7 @@
 // it, the Rancher login page a GitHub sign-in leaves there. These mount the real DevModal, compiled from its .vue file,
 // over a browser's history: pushState at once, every Back a task of its own from wherever the one before landed, and
 // vue-router's navigations in the microtasks and tasks after a press, as a page's are.
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,6 +31,7 @@ const { h, createApp } = Vue;
 const layers = await import('../components/layers.ts');
 const modalStackModule = await import('../components/modal-stack.ts');
 const dialogHistoryModule = await import('../dialog-history.mjs');
+const dialogStack = await import('../components/dialog-stack.mjs');
 const { DIALOG_HISTORY_KEY, dialogHistoryMarks, dialogHistoryStart } = dialogHistoryModule;
 const { HISTORY_ENTRY_BACK_MS, historyEntryBack, historyEntryDepth, historyEntryMark, historyEntryState, historyEntryTop } = historyEntry;
 
@@ -59,10 +60,14 @@ Object.defineProperty(globalThis, 'navigator', {
 function tabHistory({ drops = false, slow = 0 } = {}) {
   const entries = [{ doc: 'login', state: null, url: 'https://rancher.test/dashboard/auth/login' }, { doc: 'page', state: { position: 1, current: '/my-work' }, url: PAGE }];
   const first = 1;
-  const calls = { back: 0, gestures: 0, pushes: 0, replaces: 0 };
+  const calls = {
+    back: 0, forwards: 0, gestures: 0, pushes: 0, replaces: 0,
+  };
   let at = first;
   let pending = 0;
   let left = false;
+  // A Forward the browser drops (counted, never lands), while its Backs still land.
+  let dropsForward = false;
   const copy = (state) => (state === null || state === undefined ? null : JSON.parse(JSON.stringify(state)));
   const land = (delta) => {
     pending -= 1;
@@ -120,9 +125,15 @@ function tabHistory({ drops = false, slow = 0 } = {}) {
       calls.gestures += 1;
       traverse(-1);
     },
-    /** The browser's own Forward. */
+    /** history.forward(), and the browser's own Forward. */
     forward() {
-      traverse(1);
+      calls.forwards += 1;
+      if (!dropsForward) {
+        traverse(1);
+      }
+    },
+    set dropsForward(value) {
+      dropsForward = value;
     },
     get left() {
       return left;
@@ -226,8 +237,11 @@ function importNames(what) {
   return out;
 }
 
-/** A .vue file as the page builds it: its script, its imports handed in by `provide`, and its compiled template. */
-function sfc(rel, provide) {
+/**
+ * A .vue file as the page builds it: its script, its imports handed in by `provide`, and its compiled template (none
+ * with `template: false`, for a component whose methods alone are under test).
+ */
+function sfc(rel, provide, { template = true } = {}) {
   const { descriptor } = parse(source(rel), { filename: path.basename(rel) });
   const names = [];
   const values = [];
@@ -241,8 +255,20 @@ function sfc(rel, provide) {
   });
 
   script = script.replace('export default', 'const __default =');
+  // Its named exports (DevModal's closeDialogs), as the module's.
+  const exported = [];
+
+  script = script.replace(/^export (function|const|let) (\w+)/gm, (_, kind, name) => {
+    exported.push(name);
+
+    return `${ kind } ${ name }`;
+  });
   // eslint-disable-next-line no-new-func
-  const mod = new Function(...names, `${ script }\nreturn { default: __default };`)(...values);
+  const mod = new Function(...names, `${ script }\nreturn { default: __default, ${ exported.join(', ') } };`)(...values);
+
+  if (!template) {
+    return mod.default;
+  }
   const { code, errors } = compileTemplate({
     source: descriptor.template.content, filename: path.basename(rel), id: rel, compilerOptions: { mode: 'function' },
   });
@@ -250,6 +276,7 @@ function sfc(rel, provide) {
   assert.deepEqual(errors, [], `${ rel } compiles`);
   // eslint-disable-next-line no-new-func
   mod.default.render = new Function('Vue', code)(Vue);
+  Object.assign(mod.default, { exported: mod });
 
   return mod.default;
 }
@@ -275,13 +302,24 @@ function devModal() {
     isNarrow:         () => screen.narrow,
     visibleInsets:    viewportInsets.visibleInsets,
     dialogHistory:    dialogHistoryModule.dialogHistory,
+    shown:            dialogStack.shown,
   }[name]) ?? assert.fail(`DevModal imports ${ name } from ${ from }, which this test does not hand in`));
 }
 
 /**
  * A page with dialogs on it, over `tab`: `dialogs` are the ones up, by name, each with the props it is given. A host's
- * close takes the dialog away unless `keep` says to keep it up; `closes` is every close it heard, with why.
+ * close takes the dialog away unless `keep` says to keep it up; `closes` is every close it heard, with why. `asks`
+ * names a dialog's discard ask: its host keeps it on Back, ☰ and Escape and puts the ask over it (ConnectSheet's
+ * "Discard what you typed?"), whose own close is Keep editing; `discard(name)` takes both away.
  */
+const pagesUp = new Set();
+
+afterEach(async() => {
+  for (const page of [...pagesUp]) {
+    await page.unload();
+  }
+});
+
 async function openPage(tab, { router = true } = {}) {
   globalThis.history = tab;
   Object.defineProperty(globalThis, 'location', {
@@ -292,10 +330,21 @@ async function openPage(tab, { router = true } = {}) {
   const fake = router ? fakeRouter(tab) : null;
   const closes = [];
   const host = {
-    data: () => ({ dialogs: [], keep: false }),
+    data: () => ({
+      dialogs: [], keep: false, asks: {}, askOn: ['back', 'escape'],
+    }),
     methods: {
       shut(name, why) {
         closes.push(`${ name }:${ why }`);
+        const ask = this.asks[name];
+
+        if (ask && this.askOn.includes(why)) {
+          if (!this.dialogs.some((one) => one.name === ask)) {
+            this.dialogs = [...this.dialogs, { name: ask, props: {} }];
+          }
+
+          return;
+        }
         if (!this.keep) {
           this.dialogs = this.dialogs.filter((one) => one.name !== name);
         }
@@ -323,13 +372,18 @@ async function openPage(tab, { router = true } = {}) {
   const vm = app.mount(el);
 
   await tab.settle();
-
-  return {
+  const page = {
     vm,
     router: fake,
     closes,
-    /** Open a dialog, as a press does. */
+    closeDialogs: dialogStack.closeDialogs,
+    /** The ask's Discard: the dialog and its ask go, by their host. */
+    discard(name) {
+      vm.dialogs = vm.dialogs.filter((one) => one.name !== name && one.name !== vm.asks[name]);
+    },
+    /** Open a dialog, as a press does (the release of a touch, which gives the page its activation). */
     async open(name, props = {}) {
+      window.dispatchEvent(new window.Event('pointerup'));
       vm.dialogs = [...vm.dialogs, { name, props }];
       await tab.settle();
     },
@@ -341,6 +395,9 @@ async function openPage(tab, { router = true } = {}) {
     panel: (name) => document.querySelector(`[data-testid="${ name }"]`),
     /** A reload: this page goes and its entries stay, as nothing of the page runs on its way out or after. */
     async unload() {
+      if (!pagesUp.delete(page)) {
+        return;
+      }
       globalThis.history = {
         state: tab.state, pushState() {}, replaceState() {}, back() {}, go() {},
       };
@@ -355,6 +412,10 @@ async function openPage(tab, { router = true } = {}) {
       el.remove();
     },
   };
+
+  pagesUp.add(page);
+
+  return page;
 }
 
 /** A press: the events a tap sends, at the window (where the dialogs listen for one, in the capture phase). */
@@ -381,6 +442,8 @@ function dialogOver(tab, n, what) {
 function reset() {
   screen.narrow = true;
   screen.active = true;
+  // A press: no browser Back since, from a test before.
+  window.dispatchEvent(new window.Event('pointerup'));
 }
 
 test('on a phone a dialog takes one entry over the page\'s, marked as its own', async() => {
@@ -688,12 +751,20 @@ test('a press while another dialog is over it waits until that one has gone', as
   dialogOver(tab, 1, 'the top dialog\'s entry');
   await press(tab);
   dialogOver(tab, 1, 'the one under it waits');
+  const pushes = tab.calls.pushes;
+
   tab.gesture();
   await tab.settle();
   assert.deepEqual(page.up(), ['one']);
+  // The entry the Back left goes to the dialog now on top, by a Forward: no press, and no push.
+  dialogOver(tab, 1, 'now the top one, on the entry the Back left');
+  assert.equal(tab.calls.forwards, 1);
+  assert.equal(tab.calls.pushes, pushes);
+  tab.gesture();
+  await tab.settle();
+  heldPage(tab, 'Back again');
+  assert.deepEqual(page.up(), []);
   assert.equal(tab.above, 0);
-  await press(tab);
-  dialogOver(tab, 1, 'now the top one, at the next press');
   await page.unload();
 });
 
@@ -897,6 +968,649 @@ test('a dialog with no router (an app of its own) still takes and gives back its
   await page.unload();
 });
 
+/** A pointer's press or release, of a touch or a mouse: only some of them give the page its activation. */
+async function pointer(tab, type, pointerType) {
+  const e = new window.Event(type);
+
+  Object.defineProperty(e, 'pointerType', { value: pointerType });
+  window.dispatchEvent(e);
+  await tab.settle();
+}
+
+test('Back on a dialog whose host asks first: the ask takes the entry Back left, by a Forward and no push, Back on the ask is Keep editing, and the page stays', async() => {
+  reset();
+  const tab = tabHistory();
+  const page = await openPage(tab);
+
+  page.vm.asks = { sheet: 'ask' };
+  await page.open('sheet');
+  dialogOver(tab, 1, 'the sheet');
+  // The back gesture gives the page no activation, and the press before it has run out.
+  screen.active = false;
+  const pushes = tab.calls.pushes;
+
+  tab.gesture();
+  await tab.settle();
+  heldPage(tab, 'Back with something typed');
+  assert.deepEqual(page.up(), ['sheet', 'ask']);
+  assert.deepEqual(page.closes, ['sheet:back']);
+  dialogOver(tab, 1, 'the ask, on the entry the Back left');
+  assert.equal(tab.calls.forwards, 1);
+  assert.equal(tab.calls.pushes, pushes, 'nothing pushed: a push after the browser\'s Back has Chrome skip the whole page on the next one');
+  await pointer(tab, 'pointerup', 'touch');
+  dialogOver(tab, 1, 'a press once it has the entry pushes no second one');
+  assert.equal(tab.calls.pushes, pushes);
+  tab.gesture();
+  await tab.settle();
+  heldPage(tab, 'Back with the ask up');
+  assert.deepEqual(page.up(), ['sheet'], 'Keep editing');
+  assert.deepEqual(page.closes, ['sheet:back', 'ask:back']);
+  dialogOver(tab, 1, 'the sheet, on its entry again');
+  tab.gesture();
+  await tab.settle();
+  heldPage(tab, 'a third Back');
+  assert.deepEqual(page.up(), ['sheet', 'ask'], 'it asks again');
+  dialogOver(tab, 1, 'the ask again');
+  const backs = tab.calls.back;
+
+  page.discard('sheet');
+  await tab.settle();
+  heldPage(tab, 'Discard');
+  assert.deepEqual(page.up(), []);
+  assert.equal(tab.above, 0, 'its entry gone with it');
+  assert.equal(tab.calls.back, backs + 1, 'one Back for the one entry');
+  assert.equal(tab.calls.pushes, pushes);
+  assert.equal(tab.calls.gestures, 3);
+  await page.unload();
+});
+
+test('a host that asks on × and Escape too: the ask takes the entry the ×\'s Back left, and its own × gives it back', async() => {
+  reset();
+  const tab = tabHistory();
+  const page = await openPage(tab);
+
+  page.vm.asks = { viewer: 'ask' };
+  page.vm.askOn = ['back', 'escape', 'button'];
+  await page.open('viewer');
+  const pushes = tab.calls.pushes;
+
+  page.panel('viewer').querySelector('[data-testid="viewer-close"]').click();
+  await tab.settle();
+  assert.deepEqual(page.up(), ['viewer', 'ask']);
+  dialogOver(tab, 1, 'the ask, on the entry the ×\'s Back left');
+  assert.equal(tab.calls.pushes, pushes, 'taken over, not pushed again');
+  page.panel('ask').querySelector('[data-testid="ask-close"]').click();
+  await tab.settle();
+  heldPage(tab, 'Keep editing by ×');
+  assert.deepEqual(page.up(), ['viewer']);
+  dialogOver(tab, 1, 'the viewer, on its entry again');
+  window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await tab.settle();
+  assert.deepEqual(page.up(), ['viewer', 'ask'], 'Escape asks as well');
+  dialogOver(tab, 1, 'the ask once more');
+  assert.equal(tab.calls.pushes, pushes);
+  await page.unload();
+});
+
+test('two Backs before the page answers the first: the ask takes the entry the second left, so its × gives it back and Back asks again', async() => {
+  reset();
+  const tab = tabHistory();
+  const page = await openPage(tab);
+
+  page.vm.asks = { sheet: 'ask' };
+  await page.open('under');
+  await page.open('sheet');
+  dialogOver(tab, 2, 'a dialog and the sheet over it');
+  screen.active = false;
+  tab.gesture();
+  tab.gesture();
+  await tab.settle();
+  heldPage(tab, 'two Backs');
+  assert.deepEqual(page.closes, ['sheet:back', 'under:back']);
+  assert.deepEqual(page.up(), ['sheet', 'ask']);
+  dialogOver(tab, 1, 'the ask, on the entry the second Back left');
+  assert.equal(tab.calls.forwards, 1);
+  page.panel('ask').querySelector('[data-testid="ask-close"]').click();
+  await tab.settle();
+  heldPage(tab, 'Keep editing by ×');
+  assert.deepEqual(page.up(), ['sheet']);
+  dialogOver(tab, 1, 'the sheet, on that entry');
+  tab.gesture();
+  await tab.settle();
+  heldPage(tab, 'Back once more');
+  assert.deepEqual(page.up(), ['sheet', 'ask'], 'it asks again, rather than a Back that does nothing');
+  await page.unload();
+});
+
+test('Back past the dialog onto another address (a long press on Back): the ask takes no entry there, and pushes its own at the next press', async() => {
+  reset();
+  const tab = tabHistory();
+  const page = await openPage(tab);
+
+  await page.router.push('/workspaces');
+  await tab.settle();
+  page.vm.asks = { sheet: 'ask' };
+  await page.open('sheet');
+  assert.equal(tab.above, 2);
+  screen.active = false;
+  const pushes = tab.calls.pushes;
+
+  tab.go(-2);
+  await tab.settle();
+  heldPage(tab, 'two entries back');
+  assert.equal(tab.url, PAGE);
+  assert.deepEqual(page.up(), ['sheet', 'ask']);
+  assert.equal(tab.calls.forwards, 0, 'a Forward from here goes to the other address');
+  assert.equal(tab.above, 0);
+  screen.active = true;
+  await pointer(tab, 'pointerup', 'touch');
+  dialogOver(tab, 1, 'the ask\'s own entry, at the press');
+  assert.equal(tab.calls.pushes, pushes + 1);
+  assert.equal(tab.url, PAGE);
+  await page.unload();
+});
+
+test('a Forward the browser drops: the ask has no entry after all, and takes one at the next press once that Forward has had its time', async() => {
+  reset();
+  const tab = tabHistory();
+  const page = await openPage(tab);
+
+  page.vm.asks = { sheet: 'ask' };
+  await page.open('sheet');
+  screen.active = false;
+  const pushes = tab.calls.pushes;
+
+  tab.dropsForward = true;
+  tab.gesture();
+  await tab.settle();
+  assert.deepEqual(page.up(), ['sheet', 'ask']);
+  assert.equal(tab.calls.forwards, 1);
+  assert.equal(tab.above, 0, 'the Forward never landed');
+  await new Promise((resolve) => setTimeout(resolve, HISTORY_ENTRY_BACK_MS + 200));
+  screen.active = true;
+  await pointer(tab, 'pointerup', 'touch');
+  dialogOver(tab, 1, 'the ask\'s own entry, at the press');
+  assert.equal(tab.calls.pushes, pushes + 1);
+  tab.dropsForward = false;
+  tab.gesture();
+  await tab.settle();
+  heldPage(tab, 'Back on it');
+  assert.deepEqual(page.up(), ['sheet'], 'Keep editing');
+  await page.unload();
+});
+
+test('after the browser\'s Back, no entry is pushed until a press gives the page its activation again, however long the last one lasts', async() => {
+  reset();
+  const tab = tabHistory();
+  const page = await openPage(tab);
+
+  await page.open('one');
+  tab.gesture();
+  await tab.settle();
+  assert.equal(tab.above, 0);
+  // Opened by the page (its address, a reply), with the activation from before the Back still there.
+  screen.active = true;
+  page.vm.dialogs = [{ name: 'two', props: {} }];
+  await tab.settle();
+  assert.equal(tab.above, 0, 'not pushed: Chrome would mark every entry of the page skippable');
+  window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
+  await tab.settle();
+  assert.deepEqual(page.up(), [], 'Escape closes it');
+  page.vm.dialogs = [{ name: 'two', props: {} }];
+  await tab.settle();
+  await pointer(tab, 'pointerdown', 'touch');
+  assert.equal(tab.above, 0, 'a touch gives its activation at the release, not the press');
+  await pointer(tab, 'pointerup', 'mouse');
+  assert.equal(tab.above, 0, 'nor a mouse\'s release');
+  await pointer(tab, 'pointerup', 'touch');
+  dialogOver(tab, 1, 'a touch released');
+  page.panel('two').querySelector('[data-testid="two-close"]').click();
+  await tab.settle();
+  assert.equal(tab.above, 0);
+  // The dialog's own Back (its ×) is not the browser's: a dialog opened after it takes its entry at once.
+  page.vm.dialogs = [{ name: 'three', props: {} }];
+  await tab.settle();
+  dialogOver(tab, 1, 'after a Back of its own');
+  tab.gesture();
+  await tab.settle();
+  assert.deepEqual(page.up(), []);
+  // Each press that gives the page its activation, after a back gesture closed a dialog and another opened by itself.
+  for (const [type, pointerType, act] of [
+    ['pointerdown', 'mouse'], ['mousedown', ''], ['touchend', ''], ['keydown', 'a', () => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'a' }))],
+  ]) {
+    await page.open('four');
+    tab.gesture();
+    await tab.settle();
+    page.vm.dialogs = [{ name: 'four', props: {} }];
+    await tab.settle();
+    assert.equal(tab.above, 0, `${ type } ${ pointerType }: none before it`);
+    await (act ? Promise.resolve(act()).then(() => tab.settle()) : pointer(tab, type, pointerType));
+    dialogOver(tab, 1, `${ type } ${ pointerType }`);
+    page.panel('four').querySelector('[data-testid="four-close"]').click();
+    await tab.settle();
+    assert.equal(tab.above, 0);
+  }
+  heldPage(tab, 'the whole way');
+  await page.unload();
+});
+
+test('☰\'s closeDialogs: the top one first, one Back each; none to close is null; one kept up stops it, and so does a conversation layer', async() => {
+  reset();
+  let tab = tabHistory();
+  let page = await openPage(tab);
+
+  assert.equal(page.closeDialogs(), null, 'none up');
+  await page.open('one');
+  await page.open('two');
+  const closing = page.closeDialogs();
+
+  assert.equal(page.closeDialogs(), closing, 'a second ☰ while they close is the same close');
+  assert.equal(await closing, true);
+  await tab.settle();
+  heldPage(tab, '☰ over two dialogs');
+  assert.deepEqual(page.closes, ['two:back', 'one:back'], 'the top one first, each as Back closes it');
+  assert.equal(tab.calls.back, 2, 'one Back each');
+  assert.equal(tab.above, 0);
+  assert.deepEqual(page.up(), []);
+
+  // An ask over the one ☰ closed: the dialogs under it stay, and so does the drawer.
+  page.vm.asks = { sheet: 'ask' };
+  await page.open('one');
+  await page.open('sheet');
+  assert.equal(await page.closeDialogs(), false);
+  await tab.settle();
+  assert.deepEqual(page.up(), ['one', 'sheet', 'ask']);
+  dialogOver(tab, 2, 'the one under it, and the ask on the sheet\'s entry');
+  page.discard('sheet');
+  await tab.settle();
+  assert.deepEqual(page.up(), ['one'], 'Discard takes the sheet alone');
+
+  // The ask is ☰'s answer, at once: Discard soon after it closes nothing more (and opens no drawer).
+  await page.open('sheet');
+  const asking = page.closeDialogs();
+
+  await tab.settle();
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.deepEqual(page.up(), ['one', 'sheet', 'ask']);
+  page.discard('sheet');
+  await tab.settle();
+  assert.equal(await asking, false);
+  assert.deepEqual(page.up(), ['one'], 'the dialog under it stays');
+  await page.unload();
+
+  // A host that keeps it with no ask (a busy ask): false once its Back has had its time.
+  tab = tabHistory();
+  page = await openPage(tab);
+  await page.open('busy');
+  page.vm.keep = true;
+  assert.equal(await page.closeDialogs(), false);
+  assert.deepEqual(page.up(), ['busy']);
+  heldPage(tab, 'a busy ask');
+  await page.unload();
+
+  // One that cannot be closed (a step that must be finished): it and the drawer stay, and nothing is gone back.
+  tab = tabHistory();
+  page = await openPage(tab);
+  await page.open('fixed', { closable: false });
+  await page.open('one');
+  assert.equal(await page.closeDialogs(), false);
+  await tab.settle();
+  assert.deepEqual(page.up(), ['fixed']);
+  assert.deepEqual(page.closes, ['one:back']);
+  await page.unload();
+
+  // The conversation layers are DevShell's to close: the dialogs over one go, and it stays. A workspace is a dialog.
+  tab = tabHistory();
+  page = await openPage(tab);
+  await page.open('chat', { historyEntry: false });
+  assert.equal(page.closeDialogs(), null, 'a conversation on top: nothing for closeDialogs');
+  await page.open('one');
+  assert.equal(await page.closeDialogs(), true);
+  await tab.settle();
+  assert.deepEqual(page.up(), ['chat']);
+  await page.unload();
+  tab = tabHistory();
+  page = await openPage(tab);
+  await page.open('workspace', { historyEntry: false, size: 'page' });
+  await page.open('one');
+  assert.equal(await page.closeDialogs(), true);
+  await tab.settle();
+  assert.deepEqual(page.closes, ['one:back', 'workspace:back']);
+  assert.deepEqual(page.up(), []);
+  heldPage(tab, 'a workspace');
+  await page.unload();
+
+  // At a desktop's width, no entries: each closes at once.
+  screen.narrow = false;
+  tab = tabHistory();
+  page = await openPage(tab);
+  await page.open('one');
+  await page.open('two');
+  assert.equal(await page.closeDialogs(), true);
+  assert.equal(tab.calls.back, 0);
+  assert.deepEqual(page.up(), []);
+  await page.unload();
+});
+
+test('☰ on a phone: the drawer opens once no dialog is left, and stays closed (☰ still) while one is kept', async() => {
+  reset();
+  const tab = tabHistory();
+  const page = await openPage(tab);
+  let conversationClosed = 0;
+  const shell = sfc('pages/DevShell.vue', (name) => ({
+    closeDialogs:           page.closeDialogs,
+    closeConversationModal: () => {
+      conversationClosed += 1;
+    },
+  }[name] || (() => undefined)), { template: false });
+  const vm = createApp({
+    data:    () => ({ drawer: false, conversations: false }),
+    methods: { toggleDrawer: shell.methods.toggleDrawer },
+    render:  () => null,
+  }).mount(document.createElement('div'));
+
+  vm.toggleDrawer();
+  assert.equal(vm.drawer, true, 'no dialog: at once, as before');
+  assert.equal(conversationClosed, 1, 'a conversation, as before');
+  vm.toggleDrawer();
+  assert.equal(vm.drawer, false);
+
+  await page.open('one');
+  vm.toggleDrawer();
+  assert.equal(vm.drawer, false, 'not while the dialog is up');
+  await page.closeDialogs();
+  await tab.settle();
+  assert.deepEqual(page.up(), []);
+  assert.equal(vm.drawer, true, 'once it is gone');
+  assert.equal(conversationClosed, 2);
+  vm.drawer = false;
+
+  page.vm.asks = { sheet: 'ask' };
+  await page.open('sheet');
+  vm.toggleDrawer();
+  await page.closeDialogs();
+  await tab.settle();
+  assert.deepEqual(page.up(), ['sheet', 'ask']);
+  assert.equal(vm.drawer, false, 'the ask is up: the drawer stays closed');
+  assert.equal(conversationClosed, 2);
+  heldPage(tab, '☰ with something typed');
+  await page.unload();
+});
+
+test('historyEntryForward: onto the entry after this one only where it is this page, counted as a layer\'s own, and waited for', async() => {
+  reset();
+  const tab = tabHistory();
+  const page = await openPage(tab);
+  const { historyEntryForward, historyEntryPopWasOurs, historyEntryWhenStill } = historyEntry;
+  const ours = [];
+  const hear = () => ours.push(historyEntryPopWasOurs());
+
+  window.addEventListener('popstate', hear);
+  try {
+    await page.open('one');
+    tab.gesture();
+    await tab.settle();
+    assert.deepEqual(ours, [false], 'the back gesture is not a layer\'s own');
+    await page.open('one');
+    assert.equal(historyEntryBack(), true);
+    await tab.settle();
+    assert.deepEqual(page.up(), []);
+    Object.defineProperty(window, 'navigation', {
+      configurable: true,
+      value:        { currentEntry: { index: 1, url: PAGE }, entries: () => [{ url: 'https://rancher.test/dashboard/auth/login' }, { url: PAGE }, { url: 'https://elsewhere.test/', sameDocument: false }] },
+    });
+    assert.equal(historyEntryForward(), false, 'the next entry is another page');
+    assert.equal(tab.calls.forwards, 0);
+    window.navigation.entries = () => [{ url: 'x' }, { url: PAGE }, { url: PAGE, sameDocument: true }];
+    let ran = false;
+
+    assert.equal(historyEntryForward(), true);
+    delete window.navigation;
+    assert.equal(historyEntryWhenStill(() => {
+      ran = true;
+    }), false, 'a push waits for a Forward on its way');
+    await tab.settle();
+    assert.equal(ran, true);
+    // Back, Forward onto the dialog's entry, and the step off it (no dialog owns it): each a layer's own.
+    assert.deepEqual(ours, [false, true, true, true]);
+    assert.equal(tab.above, 0);
+
+    // A Back of ours that lands with a Forward still on its way: what waits, waits for both; a Forward the browser
+    // drops, no longer than a Back would be waited for.
+    await page.open('one');
+    tab.dropsForward = true;
+    assert.equal(historyEntryBack(), true);
+    assert.equal(historyEntryForward(), true);
+    ran = false;
+    assert.equal(historyEntryWhenStill(() => {
+      ran = true;
+    }), false);
+    await tab.settle();
+    assert.equal(tab.above, 0, 'the Back landed');
+    assert.equal(ran, false, 'the Forward is still on its way');
+    await new Promise((resolve) => setTimeout(resolve, HISTORY_ENTRY_BACK_MS + 100));
+    assert.equal(ran, true, 'a Forward that never lands holds a push no longer');
+    tab.dropsForward = false;
+  } finally {
+    window.removeEventListener('popstate', hear);
+    delete window.navigation;
+  }
+  await page.unload();
+});
+
+test('in a workspace over the page: an ask opened in answer to Back takes the entry it left by a Forward, Back on it is Keep editing, and Discard takes one Back', async() => {
+  reset();
+  const tab = tabHistory();
+  const was = Object.getOwnPropertyDescriptor(window, 'history');
+  const events = [];
+  let onEscape = () => undefined;
+  const ws = sfc('components/WorkspaceModal.vue', (name, from) => {
+    if (from === 'vue') {
+      return Vue[name];
+    }
+    if (from.endsWith('history-entry.mjs')) {
+      return historyEntry[name];
+    }
+
+    return name === 'modalStack' ? { inPage: 0, pages: 1, dialogs: 1 } : () => undefined;
+  }, { template: false });
+  const watcher = ws.watch['modalStack.inPage'];
+  const self = {
+    token: 'ws-test', layers: 0, closingByBack: 0, consuming: 0, sharing: 0, entry: true, popped: false, routed: false, $emit: (_, why) => events.push(why),
+  };
+  const pop = () => ws.methods.onPop.call(self);
+  const key = (e) => e.key === 'Escape' && onEscape();
+  /** A layer opening or closing: the watcher runs after the render that did it. */
+  const layers = (now, then) => queueMicrotask(() => watcher.call(self, now, then));
+
+  globalThis.history = tab;
+  Object.defineProperty(window, 'history', { configurable: true, get: () => tab });
+  window.addEventListener('popstate', pop);
+  window.addEventListener('keydown', key);
+  try {
+    tab.pushState({ ...historyEntryState(tab.state, 'workspaceModal', 'ws-test'), workspaceLayer: 0 }, '');
+    layers(1, 0);
+    await tab.settle();
+    assert.equal(tab.above, 2, 'the workspace\'s entry, and the sheet\'s inside it');
+    const pushes = tab.calls.pushes;
+
+    // Back reaches the sheet as Escape; something is typed, so it stays and asks.
+    onEscape = () => layers(2, 1);
+    tab.gesture();
+    await tab.settle();
+    heldPage(tab, 'Back on the sheet');
+    assert.equal(tab.calls.pushes, pushes, 'nothing pushed after the browser\'s Back');
+    assert.equal(tab.calls.forwards, 1);
+    assert.equal(tab.above, 2, 'the ask on the entry the Back left');
+    assert.equal(tab.state.workspaceLayer, 1);
+    assert.deepEqual([self.layers, self.closingByBack, self.sharing], [1, 0, 1], 'the ask is not a layer of its own');
+    // Back with the ask up: the ask goes (Keep editing), and the sheet takes the entry back the same way.
+    onEscape = () => layers(1, 2);
+    tab.gesture();
+    await tab.settle();
+    heldPage(tab, 'Back on the ask');
+    assert.equal(tab.above, 2, 'the sheet on its entry again');
+    assert.equal(tab.calls.forwards, 2);
+    assert.equal(tab.state.workspaceLayer, 1);
+    assert.deepEqual(events, [], 'the workspace stays');
+    assert.deepEqual([self.layers, self.closingByBack, self.consuming, self.sharing], [1, 0, 0, 0]);
+
+    // Back again asks again, rather than closing the workspace and what is typed in it; then Discard: the ask and the
+    // sheet go together over one entry, which takes one Back.
+    onEscape = () => layers(2, 1);
+    tab.gesture();
+    await tab.settle();
+    heldPage(tab, 'a third Back');
+    assert.deepEqual(events, []);
+    assert.equal(tab.above, 2);
+    assert.equal(tab.calls.pushes, pushes, 'never a push after the browser\'s Back');
+    const backs = tab.calls.back;
+
+    const forwards = tab.calls.forwards;
+
+    layers(0, 2);
+    await tab.settle();
+    heldPage(tab, 'Discard');
+    assert.equal(tab.calls.forwards, forwards, 'Discard goes no Forward: the entry was never left');
+    assert.equal(tab.calls.back, backs + 1, 'one Back for the one entry');
+    assert.equal(tab.above, 1);
+    assert.deepEqual(events, [], 'not a second Back, which would have closed the workspace');
+    assert.deepEqual([self.layers, self.closingByBack, self.sharing], [0, 0, 0]);
+
+    // Over a layer with an entry of its own (the pull request): Discard takes the sheet's entry alone, and the layer
+    // under it keeps its own.
+    /** One ask for the Escapes of one Back, however many it sends; the rest go to the layer already asking. */
+    const asksOnce = (now, then) => {
+      let asked = false;
+
+      return () => {
+        if (!asked) {
+          asked = true;
+          layers(now, then);
+        }
+      };
+    };
+
+    layers(1, 0);
+    await tab.settle();
+    layers(2, 1);
+    await tab.settle();
+    assert.equal(tab.above, 3);
+    onEscape = asksOnce(3, 2);
+    tab.gesture();
+    await tab.settle();
+    assert.equal(tab.above, 3, 'the ask on the sheet\'s entry');
+    assert.deepEqual([self.layers, self.sharing], [2, 1]);
+    onEscape = asksOnce(1, 3);
+    const before = tab.calls.back;
+
+    layers(1, 3);
+    await tab.settle();
+    heldPage(tab, 'Discard over the pull request');
+    assert.equal(tab.calls.back, before + 1, 'one Back, for the sheet\'s entry');
+    assert.equal(tab.above, 2, 'the pull request\'s entry stays');
+    assert.deepEqual([self.layers, self.sharing, self.consuming], [1, 0, 0]);
+    onEscape = asksOnce(0, 1);
+    tab.gesture();
+    await tab.settle();
+    assert.equal(tab.above, 1, 'Back closes the pull request, on the workspace\'s entry');
+    assert.deepEqual(events, []);
+    assert.deepEqual([self.layers, self.closingByBack], [0, 0]);
+
+    // A layer counted with no entry of its own (a workspace opened at its pull request has the two on one entry): a
+    // Back sends two Escapes, and the second, which went to the sheet that asked, closes nothing later.
+    self.layers = 1;
+    layers(2, 1);
+    await tab.settle();
+    assert.equal(tab.state.workspaceLayer, 2);
+    onEscape = asksOnce(3, 2);
+    tab.gesture();
+    await tab.settle();
+    heldPage(tab, 'Back over a layer with no entry');
+    assert.deepEqual([self.layers, self.closingByBack, self.sharing], [2, 0, 1]);
+    assert.equal(tab.above, 2);
+    onEscape = asksOnce(2, 3);
+    tab.gesture();
+    await tab.settle();
+    assert.deepEqual([self.layers, self.closingByBack, self.sharing], [2, 0, 0], 'Keep editing');
+    assert.equal(tab.above, 2);
+    onEscape = asksOnce(3, 2);
+    tab.gesture();
+    await tab.settle();
+    const last = tab.calls.back;
+
+    layers(1, 3);
+    await tab.settle();
+    heldPage(tab, 'Discard over a layer with no entry');
+    assert.equal(tab.calls.back, last + 1, 'one Back');
+    assert.equal(tab.above, 1);
+    assert.deepEqual(events, []);
+  } finally {
+    window.removeEventListener('popstate', pop);
+    window.removeEventListener('keydown', key);
+    if (was) {
+      Object.defineProperty(window, 'history', was);
+    } else {
+      delete window.history;
+    }
+  }
+});
+
+test('ConnectSheet asks before Back, ☰ or Escape lose what is typed or being checked; ×, Not now and the veil close as they did', async() => {
+  const sheet = sfc('components/connect/ConnectSheet.vue', () => () => undefined, { template: false });
+  const asked = [];
+  let answer = true;
+  let closed = 0;
+  const self = (over = {}) => ({
+    typed:       true,
+    checking:    false,
+    asking:      null,
+    askQuestion: (q) => {
+      asked.push(q);
+
+      return Promise.resolve(answer);
+    },
+    notNow: () => {
+      closed += 1;
+    },
+    ...over,
+  });
+  const close = (why, over) => sheet.methods.onClose.call(self(over), why);
+
+  await close('back');
+  assert.deepEqual(asked, [{
+    title: 'Discard what you typed?', confirmLabel: 'Discard', danger: true, closeLabel: 'Keep editing',
+  }]);
+  assert.equal(closed, 1, 'Discard: closed, as Not now');
+  answer = false;
+  await close('escape');
+  assert.equal(asked.length, 2);
+  assert.equal(closed, 1, 'Keep editing: still up');
+  await close('back', { typed: false, checking: true });
+  assert.equal(asked.length, 3, 'a check running');
+  assert.equal(closed, 1);
+  for (const why of ['button', 'veil', 'route']) {
+    await close(why);
+  }
+  assert.equal(asked.length, 3, '× and the rest: no ask');
+  assert.equal(closed, 4);
+  await close('back', { typed: false });
+  assert.equal(asked.length, 3, 'nothing typed: no ask');
+  assert.equal(closed, 5);
+  await close('escape', { asking: { question: {} } });
+  assert.equal(asked.length, 3, 'one ask at a time');
+  assert.equal(closed, 5);
+
+  const text = source('components/connect/ConnectSheet.vue');
+
+  assert.match(text, /mixins: \[NarrowMixin, ask\],/);
+  assert.match(text, /<UiDialog\n\s+v-if="asking"\n\s+v-bind="asking\.question"\n\s+@confirm="asking\.answer\(true, \$event\)"\n\s+@cancel="asking\.answer\(false\)"\n\s+\/>\n {2}<\/UiModal>/);
+  assert.match(text, /:dismissible="!typed && !checking"/, 'the veil still does nothing while typed');
+  assert.match(source('components/pr/ArtifactViewer.vue'), /confirmLabel: 'Discard', danger: true, closeLabel: 'Keep editing',/, 'the other discard ask says the same');
+  // Discard is red when the ask opens, focused: RcButton's primary :focus rule outranks a plain class rule.
+  assert.match(source('components/DevDialog.vue'), /\.dev-dialog__ok--danger\.rc-button,\n\.dev-dialog__ok--danger\.rc-button:hover,\n\.dev-dialog__ok--danger\.rc-button:focus,\n\.dev-dialog__ok--danger\.rc-button\.focused,\n\.dev-dialog__ok--danger\.rc-button\._hover \{\n {2}background: {3}var\(--error\);/);
+});
+
 test('DevModal sends every way out of its own through history, and the layers with an entry of their own opt out', () => {
   const modal = source('components/DevModal.vue');
 
@@ -923,4 +1637,8 @@ test('DevModal sends every way out of its own through history, and the layers wi
 
   assert.match(shell, /import \{ dialogHistoryStart \} from '\.\.\/dialog-history\.mjs';/);
   assert.match(shell, /dialogHistoryStart\(this\.\$router\);/);
+  // ☰ closes the dialogs before it opens the drawer (closeDialogs, through the library as UiModal is).
+  assert.match(shell, /UiToast,\n\s+closeDialogs,\n\} from '\.\.\/ui';/);
+  assert.match(source('ui/base/index.ts'), /export \{ closeDialogs \} from '\.\.\/\.\.\/components\/dialog-stack\.mjs';/);
+  assert.match(source('components/DevModal.vue'), /import \{ shown \} from '\.\/dialog-stack\.mjs';/);
 });

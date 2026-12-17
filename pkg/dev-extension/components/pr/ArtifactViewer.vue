@@ -334,7 +334,7 @@ export default {
 
     askDiscard() {
       return this.askQuestion({
-        title: `Discard your changes to ${ this.baseName }?`, confirmLabel: 'Discard', danger: true
+        title: `Discard your changes to ${ this.baseName }?`, confirmLabel: 'Discard', danger: true, closeLabel: 'Keep editing',
       });
     },
 

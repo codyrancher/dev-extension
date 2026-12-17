@@ -70,7 +70,8 @@ import WorkbenchCards from '../components/assistant/WorkbenchCards.vue';
 import SharedBrowserStatus from '../components/SharedBrowserStatus.vue';
 import { switcherPulses, SWITCHER_SEEN_MS } from '../live-differs.mjs';
 import {
-  AppShell, Box, ChatMark, ClaudeLogo, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
+  AppShell, Box, ChatMark, ClaudeLogo, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast,
+  closeDialogs,
 } from '../ui';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { promptForSecret } from '../secret-prompt';
@@ -839,23 +840,42 @@ export default {
     },
 
     /**
-     * Toggle the mobile nav drawer, closing any open conversation so the drawer is never hidden behind it. The list goes
-     * first and takes its conversation with it, each through its own history entry; only a page's conversation still
-     * up once they are gone is closed after. Closing the list's conversation as well went back a third time for two
-     * entries, past Workbench's first, onto the Rancher login page a sign-in leaves under it (2026-12-16).
+     * Toggle the mobile nav drawer, so that it is never hidden behind a layer. The dialogs up go first, the top one
+     * first, each as one Back closes it; if a host keeps one up (ConnectSheet's "Discard what you typed?"), the drawer
+     * stays closed (2026-12-17). Then any open conversation: the list goes first and takes its conversation with it,
+     * each through its own history entry; only a page's conversation still up once they are gone is closed after.
+     * Closing the list's conversation as well went back a third time for two entries, past Workbench's first, onto the
+     * Rancher login page a sign-in leaves under it (2026-12-16).
      */
     toggleDrawer() {
-      this.drawer = !this.drawer;
-      if (!this.drawer) {
-        return;
-      }
-      if (!this.conversations) {
-        closeConversationModal();
+      const open = () => {
+        this.drawer = true;
+        if (!this.conversations) {
+          closeConversationModal();
+
+          return;
+        }
+        this.conversations = false;
+        this.$nextTick(() => closeConversationModal());
+      };
+
+      if (this.drawer) {
+        this.drawer = false;
 
         return;
       }
-      this.conversations = false;
-      this.$nextTick(() => closeConversationModal());
+      const closing = closeDialogs();
+
+      if (!closing) {
+        open();
+
+        return;
+      }
+      closing.then((clear) => {
+        if (clear && !this.drawer) {
+          open();
+        }
+      });
     },
 
     /** The phone's drawer keeps an entry in history while it is up, so Back closes it (drawer-history.mjs). */
