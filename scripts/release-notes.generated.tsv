@@ -1,1 +1,1 @@
-0.3.1015	19c4e946b44b0aed	On a phone, the back gesture closes the menu drawer instead of leaving Workbench, and a login page reached while you are still signed in returns you to Workbench.
+0.3.1016	19c4e946b44b0aed	0.3.1015 again, which a slow install rolled back: on a phone, Back closes the menu drawer and never leaves Workbench for the login page.

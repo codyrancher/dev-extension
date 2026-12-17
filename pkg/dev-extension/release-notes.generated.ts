@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1016",
+    "date": "2026-12-17",
+    "summary": "0.3.1015 again, which a slow install rolled back: on a phone, Back closes the menu drawer and never leaves Workbench for the login page."
+  },
+  {
     "version": "0.3.1015",
     "date": "2026-12-17",
     "summary": "On a phone, the back gesture closes the menu drawer instead of leaving Workbench, and a login page reached while you are still signed in returns you to Workbench."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.987",
     "date": "2026-12-16",
     "summary": "Added structured Antigravity ACP chat mode with Terminal switching, Send anyway chat recovery, My Work ask chips, and 32MB media viewer."
-  },
-  {
-    "version": "0.3.986",
-    "date": "2026-12-15",
-    "summary": "Hardened chat against false Antigravity dialog blocks with Send anyway recovery, fixed Antigravity Claude sign-in flashes, added My Work ask chips, and raised media viewer limit to 32MB."
   }
 ];
 
