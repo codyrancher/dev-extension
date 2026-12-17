@@ -487,6 +487,9 @@ export function adapterTroubleLine(kind: string, agent: string): string {
   case 'effort':
   case 'mode':
     return `Not connected, so the ${ kind } did not change. Try again in a moment.`;
+  case 'terminal':
+  case 'chat':
+    return `Not connected, so the ${ kind } did not open. Try again in a moment.`;
   default:
     return `Something went wrong reaching ${ agent }. Try again in a moment.`;
   }
@@ -5544,6 +5547,28 @@ export function useConversation(source: () => ConversationSource) {
     }
   }
 
+  /**
+   * The socket for a Chat/Terminal switch. A switch is a command, so it takes the commands' rule (M8, plan 8.7): at most
+   * 10 s, then ER-5 for the view asked for, and forgotten. Never kept for a later open, which minutes on would convert a
+   * conversation long after the person switched.
+   */
+  async function switchSocket(view: 'chat' | 'terminal'): Promise<boolean> {
+    const forPane = paneId.value;
+    const opened = await socketWithin(COMMAND_SOCKET_MS);
+
+    // The view moved meanwhile: the socket now open is another conversation's, which nobody switched.
+    if (paneId.value !== forPane) {
+      return false;
+    }
+    if (!opened) {
+      error.value = adapterTroubleLine(view, agentWord());
+
+      return false;
+    }
+
+    return true;
+  }
+
   /** Hand a conversation back from tmux to its structured adapter (e.g. when returning from Terminal to Chat). */
   async function handoffToAdapter(target?: 'acp' | 'stream-json'): Promise<boolean> {
     // The owner's Chat/Terminal switch alone may change what runs (plan 8.4): never another person's conversation.
@@ -5557,21 +5582,9 @@ export function useConversation(source: () => ConversationSource) {
     const next: 'acp' | 'stream-json' = target
       || (adapterMode.value !== 'tmux' ? adapterMode.value : (cli.value === 'agy' ? 'acp' : 'stream-json'));
 
-    const forPane = paneId.value;
-
     handingOff.value = true;
     try {
-      // A command, so the commands' rule (M8, plan 8.7): at most 10 s for the socket, then an error line, and forgotten.
-      // Never kept for a later open, which minutes on would convert a conversation long after the person switched.
-      const opened = await socketWithin(COMMAND_SOCKET_MS);
-
-      // The view moved meanwhile: the socket now open is another conversation's, which nobody switched.
-      if (paneId.value !== forPane) {
-        return false;
-      }
-      if (!opened) {
-        error.value = adapterTroubleLine('', agentWord());
-
+      if (!await switchSocket('chat')) {
         return false;
       }
       const ack = await sendAdapterCommand('handoff_to_adapter', { adapter: next });
@@ -5595,17 +5608,27 @@ export function useConversation(source: () => ConversationSource) {
     if (adapterMode.value === 'tmux') {
       return true;
     }
-    if (hasOpenSocket()) {
+    // A second press while one waits sends nothing more.
+    if (handingOff.value) {
+      return false;
+    }
+    handingOff.value = true;
+    try {
+      if (!await switchSocket('terminal')) {
+        return false;
+      }
       const ack = await sendAdapterCommand('handoff_to_tmux');
 
       if (ack?.ok === false) {
         throw new Error(String(ack.error || 'Could not hand off to terminal'));
       }
-    }
-    adapterMode.value = 'tmux';
-    adapterSnapshot = null;
+      adapterMode.value = 'tmux';
+      adapterSnapshot = null;
 
-    return true;
+      return true;
+    } finally {
+      handingOff.value = false;
+    }
   }
 
   /** One message to agents-api over the push; false when there is no socket to say it on. */

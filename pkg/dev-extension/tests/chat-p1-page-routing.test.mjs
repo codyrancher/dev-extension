@@ -675,7 +675,7 @@ test('plan 8.7: a switch with no socket is a command: it says it waits, sends no
   await flush();
   await going;
   assert.equal(settled, false, 'failed at 10 s');
-  assert.match(mod.error.value, /^Something went wrong reaching /, 'its error line (ER-4 until the designer words it)');
+  assert.equal(mod.error.value, 'Not connected, so the chat did not open. Try again in a moment.', 'ER-5, for the view pressed');
   assert.equal(mod.connecting.value, false);
   assert.deepEqual(handoffsOf(mod), []);
   // Forgotten: the socket opening later, and reconnecting, hands nothing over.
@@ -719,6 +719,32 @@ test('plan 8.7: a switch with no socket is a command: it says it waits, sends no
   assert.equal(await waiting, false);
   assert.deepEqual(handoffsOf(moved), []);
 
+  // To the terminal: the same wait, and ER-5 for the terminal; nothing changes here and nothing goes later.
+  const toTerminal = await makeRig({ listing: OWN_ROW });
+
+  toTerminal.adapterMode.value = 'acp';
+  let handed = null;
+  const leaving = toTerminal.handoffToTmux().then((ok) => {
+    handed = ok;
+  });
+
+  await flush();
+  assert.equal(toTerminal.connecting.value, true, 'it says it waits');
+  assert.equal(await toTerminal.handoffToTmux(), false, 'a second press while it waits sends nothing more');
+  t.mock.timers.tick(9_000);
+  await flush();
+  assert.equal(handed, null, 'still waiting at 9 s');
+  t.mock.timers.tick(2_000);
+  await flush();
+  await leaving;
+  assert.equal(handed, false);
+  assert.equal(toTerminal.error.value, 'Not connected, so the terminal did not open. Try again in a moment.');
+  assert.equal(toTerminal.adapterMode.value, 'acp', 'still the chat');
+  socketOf(toTerminal).open();
+  socketOf(toTerminal).say(stateFrame());
+  await flush();
+  assert.deepEqual(handoffsOf(toTerminal), [], 'never sent on a later open');
+
   const quiet = await makeRig({ listing: OWN_ROW });
 
   await connected(quiet);
@@ -741,7 +767,9 @@ test('plan 8.4: the hand-off commands are sent from the two hand-offs alone, whi
   ]);
   // Nothing is kept for a later open (plan 8.7): the switch waits as the commands do, or fails.
   assert.doesNotMatch(chatSource, /pendingHandoff/);
-  assert.match(innerFn(chatSource, '  async function handoffToAdapter('), /const opened = await socketWithin\(COMMAND_SOCKET_MS\);/);
+  assert.match(innerFn(chatSource, '  async function switchSocket('), /const opened = await socketWithin\(COMMAND_SOCKET_MS\);/);
+  assert.match(innerFn(chatSource, '  async function handoffToAdapter('), /if \(!await switchSocket\('chat'\)\) \{\n\s+return false;/);
+  assert.match(innerFn(chatSource, '  async function handoffToTmux('), /if \(!await switchSocket\('terminal'\)\) \{\n\s+return false;/);
   for (const fn of ['handoffToAdapter', 'handoffToTmux']) {
     const body = innerFn(chatSource, `  async function ${ fn }(`);
 
@@ -752,11 +780,157 @@ test('plan 8.4: the hand-off commands are sent from the two hand-offs alone, whi
     .flatMap((f) => {
       const text = fs.readFileSync(path.join(PKG, 'components', f), 'utf8');
 
-      return [...text.matchAll(/\b(handoffToTmux|handoffToAdapter)\b/g)].map((m) => [f, m[1], [...text.slice(0, m.index).matchAll(/\n {4}(\w+)\(/g)].at(-1)?.[1]]);
+      return [...text.matchAll(/\b(handoffToTmux|handoffToAdapter)\b/g)].map((m) => [f, m[1], [...text.slice(0, m.index).matchAll(/\n {4}(?:async )?(\w+)\(/g)].at(-1)?.[1]]);
     });
 
   assert.deepEqual(callers, [
     ['PodTerminal.vue', 'handoffToTmux', 'setView'],
     ['PodTerminal.vue', 'handoffToAdapter', 'setView'],
   ], 'the view switch, and nothing else');
+});
+
+// ── PodTerminal's switch, over a `this` of the test's own (ER-5) ──
+
+/** A method (or computed) of PodTerminal, as a function over a `this` of the test's; `globals` are the module names it reads. */
+function terminalMethod(signature, globals = {}) {
+  const term = fs.readFileSync(path.join(PKG, 'components/PodTerminal.vue'), 'utf8');
+  const start = term.indexOf(`    ${ signature } {\n`);
+
+  assert.ok(start > 0, `PodTerminal has ${ signature }`);
+  const body = term.slice(start + signature.length + 7, term.indexOf('\n    },\n', start));
+  const params = /\(([^)]*)\)/.exec(signature)[1].split(',').map((p) => p.trim()).filter(Boolean);
+  const Fn = signature.startsWith('async ') ? Object.getPrototypeOf(async() => {}).constructor : Function;
+  // eslint-disable-next-line no-new-func
+  const fn = new Fn(...Object.keys(globals), ...params, body);
+
+  return function(...args) {
+    return fn.call(this, ...Object.values(globals), ...args);
+  };
+}
+
+const stored = {};
+const setView = terminalMethod('async setView(view)', {
+  VIEW_KEY:     (session) => `agents.view.${ session }`,
+  localStorage: { setItem: (k, v) => { stored[k] = v; } },
+});
+const switchWords = terminalMethod('switchWords()');
+const onChatAdapter = terminalMethod('onChatAdapter(mode)');
+
+/** A pane on `view` whose chat's hand-off answers when `answer` is called, with its error line as the chat would set it. */
+function paneOn(view) {
+  delete stored['agents.view.conv-fake-1'];
+  let answer;
+  const calls = [];
+  const chat = {
+    error:            '',
+    handoffToTmux:    () => new Promise((resolve) => {
+      calls.push('tmux');
+      answer = (ok, error = '') => {
+        chat.error = error; resolve(ok);
+      };
+    }),
+    handoffToAdapter: (adapter) => new Promise((resolve) => {
+      calls.push(`adapter:${ adapter }`);
+      answer = (ok, error = '') => {
+        chat.error = error; resolve(ok);
+      };
+    }),
+  };
+  const pane = {
+    view,
+    session:           'conv-fake-1',
+    prefAdapter:       'acp',
+    switching:         '',
+    switchFailed:      '',
+    state:             'open',
+    socket:            { disconnect() { pane.disconnected = true; } },
+    attachAsked:       true,
+    $refs:             { chat },
+    $nextTick:         (cb) => (cb ? Promise.resolve().then(cb) : Promise.resolve()),
+    structuredAdapter: () => pane.prefAdapter,
+    detachClient()     { pane.detached = true; },
+    attachTerminal()   { pane.attached = true; },
+    get switchWords()  { return switchWords.call(pane); },
+  };
+
+  return { pane, calls, answer: (...a) => answer(...a) };
+}
+
+test('ER-5: a switch to the terminal that did not open leaves the person in the chat, inert while it waits', async() => {
+  const { pane, calls, answer } = paneOn('chat');
+  const going = setView.call(pane, 'terminal');
+
+  await flush();
+  assert.equal(pane.switching, 'terminal');
+  assert.equal(pane.view, 'chat', 'not moved while it waits');
+  await setView.call(pane, 'terminal');
+  assert.deepEqual(calls, ['tmux'], 'a second press does nothing');
+  answer(false, 'Not connected, so the terminal did not open. Try again in a moment.');
+  await going;
+  assert.equal(pane.view, 'chat', 'stays on the chat, whose error line says why');
+  assert.equal(pane.switching, '');
+  assert.equal(pane.attached, undefined, 'the terminal was not attached');
+  assert.equal(stored['agents.view.conv-fake-1'], undefined, 'nor kept as the choice');
+
+  const ok = paneOn('chat');
+  const moving = setView.call(ok.pane, 'terminal');
+
+  await flush();
+  ok.answer(true);
+  await moving;
+  assert.equal(ok.pane.view, 'terminal', 'handed over: the terminal');
+  assert.equal(ok.pane.attached, true);
+});
+
+test('ER-5: a switch to the chat that did not open leaves the person in the terminal, which says why', async() => {
+  const { pane, calls, answer } = paneOn('terminal');
+  const going = setView.call(pane, 'chat');
+
+  await flush();
+  assert.equal(pane.switching, 'chat', 'the chat is mounted out of sight to hand it over');
+  assert.equal(pane.view, 'terminal', 'not moved while it waits');
+  assert.equal(pane.switchWords, 'Connecting…', 'ST-1 over the terminal while it waits');
+  assert.equal(pane.detached, undefined, 'the terminal is kept until it is done');
+  await setView.call(pane, 'chat');
+  assert.deepEqual(calls, ['adapter:acp'], 'a second press does nothing');
+  answer(false, 'Not connected, so the chat did not open. Try again in a moment.');
+  await going;
+  assert.equal(pane.view, 'terminal');
+  assert.equal(pane.switching, '');
+  assert.equal(pane.switchWords, 'Not connected, so the chat did not open. Try again in a moment.', 'ER-5 over the terminal');
+  assert.equal(pane.detached, undefined);
+  assert.equal(pane.state, 'open', 'the terminal still attached');
+  assert.equal(stored['agents.view.conv-fake-1'], undefined);
+
+  // The next press starts clean.
+  const again = setView.call(pane, 'chat');
+
+  await flush();
+  assert.equal(pane.switchWords, 'Connecting…');
+  answer(true);
+  await again;
+  assert.equal(pane.view, 'chat', 'handed over: the chat');
+  assert.equal(pane.switchFailed, '');
+  assert.equal(pane.detached, true, 'and the terminal let go');
+  assert.equal(pane.state, 'closed');
+  assert.equal(stored['agents.view.conv-fake-1'], 'chat');
+});
+
+test('ER-5: the chat mounted for a switch does not move the view itself, and shows only when it is the view', () => {
+  const term = fs.readFileSync(path.join(PKG, 'components/PodTerminal.vue'), 'utf8');
+  const pane = { view: 'terminal', switching: 'chat', prefAdapter: '' };
+
+  onChatAdapter.call(pane, 'acp');
+  assert.equal(pane.view, 'terminal', 'the switch moves it, once handed over');
+  pane.switching = '';
+  onChatAdapter.call(pane, 'acp');
+  assert.equal(pane.view, 'chat', 'a chat that turns out structured otherwise opens as the chat');
+  assert.match(term, /<ChatPane\n\s+v-if="view === 'chat' \|\| switching === 'chat'"\n\s+v-show="view === 'chat'"/);
+  // Said over the terminal in its state box, whose words are the switch's while it has any.
+  const statusText = terminalMethod('statusText()');
+
+  assert.equal(statusText.call({ state: 'open', switchWords: 'Connecting…' }), 'Connecting…');
+  assert.equal(statusText.call({ state: 'closed', switchWords: 'Not connected, so the chat did not open. Try again in a moment.' }), 'Not connected, so the chat did not open. Try again in a moment.');
+  assert.equal(statusText.call({ state: 'closed', switchWords: '' }), 'Disconnected');
+  assert.equal(statusText.call({ state: 'open', switchWords: '' }), '');
 });

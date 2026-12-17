@@ -184,7 +184,7 @@ test('workspace spec 8, 26: the status line is one control row (24) and its link
   assert.doesNotMatch(strip, /size="small"/, 'small is 28 now: the line would be 28');
   assert.match(strip, /ref="toggle"\n\s*variant="link"\n\s*size="xs"/);
   assert.match(source('ui/base/UiDisclosure.vue'), /min-height: {4}var\(--dev-control-row\);/, '"▸ Thinking" and "▸ N commands" at least 24');
-  assert.match(source('components/PodTerminal.vue'), /v-if="state !== 'open' && view === 'terminal'"\n\s*anchor="bottom-right"/);
+  assert.match(source('components/PodTerminal.vue'), /v-if="\(state !== 'open' \|\| switchWords\) && view === 'terminal'"\n\s*anchor="bottom-right"/);
 });
 
 test('workspace spec 8: one status row, one control row tall, role="status": the unified working indicator, resting, the cost; the announcer is not a status', () => {

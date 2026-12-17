@@ -83,7 +83,7 @@ test('NT-1 and NT-2 in the note row; Stop says Stopping while it waits', () => {
   assert.match(pane, /:busy="stopping"\n\s+data-testid="chat-stop"\n\s+@click="stop"\n\s+>\n\s+\{\{ stopping \? 'Stopping…' : 'Stop' \}\}/);
 });
 
-test('ER-1 to ER-4, with the agent\'s name and the change\'s word', async() => {
+test('ER-1 to ER-5, with the agent\'s name, the change\'s word and the view\'s', async() => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-p1-words-'));
   const file = path.join(dir, 'rig.ts');
 
@@ -97,6 +97,9 @@ test('ER-1 to ER-4, with the agent\'s name and the change\'s word', async() => {
   assert.equal(adapterTroubleLine('effort', 'Claude'), 'Not connected, so the effort did not change. Try again in a moment.');
   assert.equal(adapterTroubleLine('mode', 'Claude'), 'Not connected, so the mode did not change. Try again in a moment.');
   assert.equal(adapterTroubleLine('', 'Claude'), 'Something went wrong reaching Claude. Try again in a moment.');
+  // ER-5: the Chat/Terminal switch, the view that was asked for.
+  assert.equal(adapterTroubleLine('chat', 'Claude'), 'Not connected, so the chat did not open. Try again in a moment.');
+  assert.equal(adapterTroubleLine('terminal', 'Antigravity'), 'Not connected, so the terminal did not open. Try again in a moment.');
   assert.equal(count(chat, '\'Adapter error\''), 0, 'never a word about adapters');
 });
 
