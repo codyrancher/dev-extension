@@ -151,6 +151,123 @@ test('a drop before the ack holds the message again, with no error; an ack that 
   assert.ok(mod.rig.notes.some((n) => String(n[2]?.message || '').includes('No active adapter session')), 'agents-api\'s words are logged');
 });
 
+/**
+ * Every error the adapters can write themselves, read from their sources (M6): each `new Error(...)` with words of its
+ * own, the exit's two reasons and the failed turn's fallback. A template's `${ … }` is a sample value.
+ */
+function adapterErrors() {
+  const found = [];
+
+  for (const file of ['claude-stream-adapter.mjs', 'agy-acp-adapter.mjs', 'provider-adapter.mjs', 'claude-stream-connection.mjs']) {
+    const src = fs.readFileSync(path.join(PKG, 'seed/agent', file), 'utf8');
+    const words = (lit) => lit.slice(1, -1).replace(/\$\{[^}]*\}/g, '1').replace(/\\(.)/g, '$1');
+
+    for (const line of src.split('\n').filter((l) => /new Error\(/.test(l))) {
+      for (const m of line.matchAll(/`(?:[^`\\]|\\.)*`|'(?:[^'\\]|\\.)*'/g)) {
+        found.push({ file, text: words(m[0]) });
+      }
+    }
+    for (const m of src.matchAll(/const reason = err\s*\?\s*(`[^`]*`)\s*:\s*(`[^`]*`)/g)) {
+      found.push({ file, text: words(m[1]), exit: true }, { file, text: words(m[2]), exit: true });
+    }
+    for (const m of src.matchAll(/msg\.result : ('[^']+')\);/g)) {
+      found.push({ file, text: words(m[1]) });
+    }
+    // What a not-sent turn says (`_notSent`), and any other error said through a `said` of its own.
+    for (const m of src.matchAll(/const said = (`[^`]*`|'[^']*');/g)) {
+      found.push({ file, text: words(m[1]), exit: /exited/.test(m[1]) });
+    }
+  }
+
+  return found.filter((e) => e.text);
+}
+
+test('M6: no error the adapters write reaches the page as it is; an exit is the status row\'s, any other is ER-4', async(t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const all = adapterErrors();
+  const texts = all.map((e) => e.text);
+
+  // The list is read, not typed here: a shape the reader no longer finds fails, and so does a new error in no list.
+  for (const known of [
+    'Claude stream process exited (code=1, signal=1)', 'Claude stream process error: 1', 'ACP process exited (code=1, signal=1)',
+    'ACP process error: 1', 'Claude stream turn failed', 'ACP RPC "1" timed out after 1ms', 'ACP RPC error (1)',
+    'No active adapter session for conversation "1"', 'Claude stream session paused', 'ACP session closed',
+  ]) {
+    assert.ok(texts.includes(known), `read from the adapters: ${ known }`);
+  }
+  assert.ok(all.length >= 30, `${ all.length } errors read`);
+  const ER4 = (agent) => `Something went wrong reaching ${ agent }. Try again in a moment.`;
+  const mod = await makeRig({ adapter: 'stream-json', cliName: 'claude' });
+
+  await connected(mod);
+  for (const { file, text, exit } of all) {
+    const line = mod.adapterErrorLine(text, 'Claude');
+    const gone = exit || mod.ADAPTER_EXIT_WORDS.some((re) => re.test(text));
+
+    assert.notEqual(line, text, `${ file }: "${ text }" is never shown as it is`);
+    assert.equal(line, gone ? '' : ER4('Claude'), `${ file }: "${ text }"`);
+    // On the state, as the adapter writes it, and on its error event: neither the red line nor the status row has it.
+    socketOf(mod).say(stateFrame({ phase: gone ? 'gone' : 'idle', error: text }));
+    await flush();
+    assert.equal(mod.error.value, gone ? '' : ER4('Claude'), `state: "${ text }"`);
+    assert.equal(mod.state.value.error, gone ? '' : ER4('Claude'), `status row: "${ text }"`);
+    socketOf(mod).say(stateFrame());
+    socketOf(mod).say({ kind: 'adapter_event', adapter: 'stream-json', event: { type: 'error', error: text, ...(gone ? { phase: 'gone' } : {}) } });
+    await flush();
+    assert.equal(mod.error.value, gone ? '' : ER4('Claude'), `event: "${ text }"`);
+    assert.equal(mod.state.value.error, gone ? '' : ER4('Claude'), `event, status row: "${ text }"`);
+    socketOf(mod).say(stateFrame());
+    await flush();
+  }
+
+  // N=2's line: the CLI exited with code 1. The status row says it is not running (ST-6); nothing is red.
+  socketOf(mod).say(stateFrame({ phase: 'gone', error: 'Claude stream process exited (code=1, signal=null)' }));
+  await flush();
+  assert.deepEqual([mod.error.value, mod.state.value.error, mod.pane.value.gone], ['', '', true]);
+  assert.ok(mod.rig.notes.some((n) => String(n[2] || '').includes('Claude stream process exited (code=1, signal=null)')), 'logged');
+  // A claude that never started (spawn failed): the same.
+  socketOf(mod).say(stateFrame({ phase: 'gone', error: 'Claude stream process error: spawn claude ENOENT' }));
+  await flush();
+  assert.deepEqual([mod.error.value, mod.state.value.error], ['', '']);
+
+  // The CLI's own words still stand, on the state and on an event.
+  socketOf(mod).say(stateFrame({ error: 'FAKE API error: overloaded' }));
+  await flush();
+  assert.deepEqual([mod.error.value, mod.state.value.error], ['FAKE API error: overloaded', 'FAKE API error: overloaded']);
+  assert.equal(mod.adapterErrorLine('FAKE quota exceeded', 'Antigravity'), 'FAKE quota exceeded');
+  assert.equal(mod.adapterErrorLine('', 'Claude'), '');
+
+  // An error event whose `failure` says the CLI exited is never red, whatever its words.
+  for (const failure of ['not-sent', 'cli-exited']) {
+    socketOf(mod).say(stateFrame());
+    socketOf(mod).say({ kind: 'adapter_event', adapter: 'stream-json', event: { type: 'error', error: 'FAKE words of an exit', failure, phase: 'gone' } });
+    await flush();
+    assert.deepEqual([mod.error.value, mod.state.value.error], ['', ''], failure);
+    assert.ok(mod.rig.notes.some((n) => String(n[2] || '') === 'FAKE words of an exit'), `${ failure }: logged`);
+  }
+  assert.equal(mod.adapterErrorLine('The message was not sent: Claude exited before taking it (Claude stream process exited (code=1, signal=null)).', 'Claude'), '');
+});
+
+test('a message the CLI exited before taking is not sent (BD-4), whatever the code; the red line says nothing', async(t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const refusal of [
+    { ok: false, code: 'cli-exited', error: 'Claude exited before it took the message' },
+    { ok: false, code: 'cli-exited', error: 'Claude stream process exited (code=1, signal=null)' },
+    { ok: false, error: 'Claude stream process error: spawn claude ENOENT' },
+  ]) {
+    const mod = await makeRig({ adapter: 'stream-json', cliName: 'claude' });
+
+    await connected(mod);
+    mod.rig.answer = (msg) => (msg.cmd === 'send_turn' ? refusal : { ok: true });
+    await typed(mod, 'never taken');
+    socketOf(mod).say(stateFrame({ phase: 'gone', error: 'Claude stream process exited (code=1, signal=null)' }));
+    await flush();
+    assert.deepEqual(mod.pending.value.map((p) => [p.text, !!p.failed, !!p.held]), [['never taken', true, false]], refusal.error);
+    assert.equal(heldBadge(mod.pending.value[0], 'Claude').word, 'not sent');
+    assert.deepEqual([mod.error.value, mod.state.value.error], ['', ''], 'BD-4 and ST-6 say it; nothing red');
+  }
+});
+
 test('Send again on a structured message asks nothing of the transcript and sends it once, even after the same words', async(t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const mod = await makeRig();

@@ -17,6 +17,7 @@
 
 import { spawn as nodeSpawn } from 'node:child_process';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
 
 import {
@@ -25,10 +26,25 @@ import {
   truncateToolOutput,
   writeSessionId,
 } from './provider-adapter.mjs';
-import { hydrateClaudeTurns } from './adapter-history.mjs';
+import { claudeTranscriptPath, hydrateClaudeTurns } from './adapter-history.mjs';
 
 const DEFAULT_EXIT_GRACE_MS = 2_500;
 const DEFAULT_KILL_GRACE_MS = 1_500;
+
+/**
+ * Why claude refused a start, which decides how the next one names the session. claude writes no transcript until
+ * the first message, refuses `--resume` of a session it has none of (answering that first message with a `result`
+ * whose `startup_failure_reason` is this, and exiting 1), and refuses `--session-id` of one it has.
+ */
+export const RESUME_NOT_FOUND = 'resume_target_not_found';
+export const SESSION_IN_USE = 'session_id_in_use';
+/**
+ * The `code` of a turn claude never took, on a start and on the start after it: the send's failure and the ack's
+ * `code`, and the ERROR event's `failure`. Never acked SENT.
+ */
+export const NOT_SENT = 'not-sent';
+/** The ERROR event's `failure` when claude exits with nothing left untaken: the chat says so in words. */
+export const CLI_EXITED = 'cli-exited';
 
 /**
  * Build Claude Messages API content blocks from text and optional attachments.
@@ -141,6 +157,25 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     this._exitPromise = null;
     this._resolveExit = null;
     this._flushingQueue = false;
+    // What claude refused the last start for (RESUME_NOT_FOUND, SESSION_IN_USE), for the start after it.
+    this._startFailure = '';
+  }
+
+  /**
+   * How a start names its session. `--resume` for one claude has a transcript of; the same id as `--session-id` for
+   * one it has never written (a chat that never got a message), which `--resume` would refuse. A start claude refused
+   * decides the next, whatever the transcript says: its folder is a guess at claude's own.
+   */
+  _sessionArgs(sessionId, merged) {
+    if (this._startFailure === RESUME_NOT_FOUND) {
+      return ['--session-id', sessionId];
+    }
+    if (this._startFailure === SESSION_IN_USE) {
+      return ['--resume', sessionId];
+    }
+    const transcript = claudeTranscriptPath(sessionId, { home: merged.home, cwd: merged.cwd || this.cwd });
+
+    return !transcript || fs.existsSync(transcript) ? ['--resume', sessionId] : ['--session-id', sessionId];
   }
 
   _buildArgs(opts = {}) {
@@ -151,12 +186,14 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       '--output-format', 'stream-json',
       '--include-partial-messages',
       '--verbose',
+      // claude says each message back once it has read it: what hands a turn (_handleLine).
+      '--replay-user-messages',
     ];
 
     const sessionId = merged.sessionId || this.state.sessionId;
 
     if (sessionId) {
-      args.push('--resume', String(sessionId));
+      args.push(...this._sessionArgs(String(sessionId), merged));
     }
     const model = merged.model || this.state.model;
 
@@ -247,6 +284,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     const args = this._buildArgs(opts);
     const transport = opts.transport || this.opts.transport;
 
+    this._startFailure = '';
+
     this.spawnArgs = args;
     if (transport) {
       this.proc = transport;
@@ -293,21 +332,29 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
         const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
 
         this.stderrChunks.push(text);
+        // claude refusing `--session-id` of a session it has a transcript of.
+        if (/Session ID \S+ is already in use/.test(text)) {
+          this._startFailure = SESSION_IN_USE;
+        }
         if (this.stderrChunks.length > 50) {
           this.stderrChunks.shift();
         }
       });
     }
     if (typeof proc.on === 'function') {
-      proc.on('error', (err) => {
+      // Only the claude this adapter runs now: one it started again after (a turn sent again) has ended already, and
+      // its `close` after its `exit` would end the new one.
+      const ours = (fn) => (...args) => (proc === this.proc ? fn(...args) : undefined);
+
+      proc.on('error', ours((err) => {
         this._handleProcessExit(null, null, err);
-      });
-      proc.on('exit', (code, signal) => {
+      }));
+      proc.on('exit', ours((code, signal) => {
         this._handleProcessExit(code, signal, null);
-      });
-      proc.on('close', (code, signal) => {
+      }));
+      proc.on('close', ours((code, signal) => {
         this._handleProcessExit(code, signal, null);
-      });
+      }));
     }
   }
 
@@ -353,8 +400,15 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     if (!msg || typeof msg !== 'object') {
       return;
     }
-    // The CLI answering after the turn was written has it, even when its line is read before the write's callback.
-    if (this._activeTurn && !this._activeTurn.handed) {
+    // A start claude refused: its answer to the first message, which it never took. The exit after it sends it again.
+    if (msg.type === 'result' && msg.startup_failure_reason) {
+      this._startFailure = String(msg.startup_failure_reason);
+
+      return;
+    }
+    // claude has the turn once it says something after the write: the message said back (--replay-user-messages) as
+    // it reads it. Not a `system` line, which claude also says as it starts, before it has read anything.
+    if (this._activeTurn && !this._activeTurn.handed && msg.type !== 'system') {
       this.turnHanded(this._activeTurn);
     }
 
@@ -748,14 +802,15 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
    * Send a user turn (text + optional image/resource attachments) as NDJSON.
    * If a turn is already in flight, enqueues in `state.queuedFollowUps` for sequential auto-flush.
    *
-   * The turn starts (TURN_START, and `opts.handed`) once its line is on claude's stdin: the write's callback said
-   * so, or claude has answered since. A write that fails takes the turn back out of the state and rejects.
+   * The turn starts (TURN_START, and `opts.handed`) once claude has it: it says the message back as it reads it, or
+   * answers. A write that fails takes the turn back out of the state and rejects; a claude that exits before taking
+   * it gets it again on one more start (_retryTurn), and the send is rejected as not sent if that one does not take it.
    *
    * @param {string} text
    * @param {Array<object>} [attachments]
    * @param {{ handed?: (info: object) => void }} [opts]
    */
-  async sendTurn(text, attachments = [], { handed } = {}) {
+  async sendTurn(text, attachments = [], { handed, retried = false } = {}) {
     if (!this.started || this.closed || this._exited) {
       throw new Error('Claude stream-json session is not active');
     }
@@ -798,17 +853,20 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
         reject,
         handed:   false,
         onHanded: handed,
+        retried,
       };
 
       this._activeTurn = active;
       try {
+        // A written turn is not yet taken: claude can exit without reading it (a start it refuses fails on the first
+        // message, and a crash can come at any time). It is handed once claude says it back, in _handleLine.
         this._writeJson({
           type:    'user',
           message: {
             role:    'user',
             content: blocks,
           },
-        }, (err) => (err ? this._turnFailed(active, err) : this.turnHanded(active)));
+        }, (err) => (err ? this._turnFailed(active, err) : null));
       } catch (err) {
         this._turnFailed(active, err);
       }
@@ -818,6 +876,17 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
   /** A turn whose write failed: rejected with why, and gone from the state unless claude had answered it already. */
   _turnFailed(active, err) {
     if (this._activeTurn !== active) {
+      return;
+    }
+    // A claude that cannot be written to is gone or going, before it had the turn: ended, so that its exit sends the
+    // turn again on a new start (or says it was not sent), as for any claude that exits before taking a turn.
+    if (!active.handed && !this._shuttingDown && !this.closed && !this._exited && this.proc) {
+      try {
+        this.proc?.kill?.('SIGKILL');
+      } catch {
+        // Already gone: its exit is on the way.
+      }
+
       return;
     }
     this._activeTurn = null;
@@ -1130,6 +1199,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       ? `Claude stream process error: ${ err.message }`
       : `Claude stream process exited (code=${ code ?? 'null' }, signal=${ signal ?? 'null' })`;
 
+    let notSent = null;
+
     if (this._activeTurn) {
       const active = this._activeTurn;
 
@@ -1139,18 +1210,78 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       if (!active.handed) {
         this.forgetTurns(active.userTurn, active.assistantTurn);
       }
-      active.reject(new Error(reason));
+      if (active.handed || this._shuttingDown) {
+        active.reject(new Error(reason));
+      } else if (!active.retried) {
+        // Once more, on a start of its own: still being sent, so nothing says the chat is gone.
+        this._retryTurn(active, reason);
+
+        return;
+      } else {
+        notSent = active;
+      }
     }
 
     if (!this._shuttingDown) {
+      const said = notSent ? this._notSent(notSent, reason) : reason;
+
       this.updateState({
         phase:          'gone',
         activeRequests: [],
         turnId:         null,
-        error:          reason,
+        error:          said,
       });
-      this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { error: reason, code, signal });
+      if (!notSent) {
+        this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, {
+          error: reason, code, signal, failure: CLI_EXITED,
+        });
+      }
       this.emitEvent(ADAPTER_EVENT_TYPES.SESSION_CLOSED, { reason, code, signal });
     }
+  }
+
+  /** A turn claude exited before taking, sent again on a new start; not sent if that start does not take it either. */
+  async _retryTurn(active, reason) {
+    this.updateState({ phase: 'working', turnId: null });
+    // Done with the claude that went: its `close`, still to come, is not the next one's, even when no next one starts.
+    this.proc = null;
+    let took = false;
+    let result;
+
+    try {
+      await this.startSession({ ...this.opts, sessionId: this.state.sessionId || this.opts.sessionId || '' });
+      result = await this.sendTurn(active.userTurn.text, active.userTurn.attachments, {
+        retried: true,
+        handed:  (info) => {
+          took = true;
+          active.onHanded?.(info);
+        },
+      });
+    } catch (err) {
+      // Taken and then failed, or already said as not sent: as it is. Otherwise the new start never had it either.
+      if (took || err?.code === NOT_SENT) {
+        active.reject(err);
+
+        return;
+      }
+      const said = this._notSent(active, err?.message || reason);
+
+      // Gone until something starts it again, whether or not a claude came up.
+      this._exited = true;
+      this.updateState({ phase: 'gone', turnId: null, error: said });
+
+      return;
+    }
+    active.resolve(result);
+  }
+
+  /** A turn claude never took, twice: rejected with NOT_SENT, said on the chat as not sent. Returns what it says. */
+  _notSent(active, why) {
+    const said = `The message was not sent: Claude exited before taking it (${ why }).`;
+
+    this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId: active.turnId, error: said, failure: NOT_SENT });
+    active.reject(Object.assign(new Error(said), { code: NOT_SENT }));
+
+    return said;
   }
 }

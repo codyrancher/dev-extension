@@ -108,8 +108,10 @@ test('readStructured: what the adapter and agents-api know, and nothing read tha
   const read = readStructured(adapter, { queued: true, commandAt: NOW - 600, all });
 
   assert.deepEqual(read, {
-    cli: 'claude', running: false, requests: 1, followUps: 2, queued: true, children: ['node mcp', 'sleep 9'], activity: [NOW - 900, NOW - 700, NOW - 600], sessionId: 'FAKE-s', tail: null, crons: 1,
+    cli: 'claude', running: false, requests: 1, followUps: 2, queued: true, children: ['node mcp', 'sleep 9'], activity: [NOW - 900, NOW - 700, NOW - 600], sessionId: 'FAKE-s', spoken: false, tail: null, crons: 1,
   });
+  // No turn and no transcript: never spoken to. A turn, or a transcript claude wrote, and it has been.
+  assert.equal(readStructured({ ...adapter, state: { ...adapter.state, turns: [{ role: 'user' }] } }, { all }).spoken, true);
   assert.deepEqual(readStructured({ ...adapter, _activeTurn: {} }, { all }).running, true);
   assert.deepEqual(readStructured({ ...adapter, adapter: 'acp', _activePrompt: {} }, { all }).running, true);
   assert.deepEqual(readStructured({ ...adapter, state: { ...adapter.state, phase: 'working' } }, { all }).running, true);
@@ -337,8 +339,12 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line
   if (msg.type !== 'user') return;
   const text = (msg.message.content || []).map((b) => b.text || '').join('');
   log({ said: text });
-  send({ type: 'system', subtype: 'init', session_id: 'claude-' + id, model: 'fake-model' });
-  send({ type: 'result', subtype: 'success', session_id: 'claude-' + id, result: 'Fake' });
+  // As claude does: the message said back as it is read (--replay-user-messages), the turn's answer a moment later.
+  if (process.argv.includes('--replay-user-messages')) send({ ...msg, isReplay: true });
+  setTimeout(() => {
+    send({ type: 'system', subtype: 'init', session_id: 'claude-' + id, model: 'fake-model' });
+    send({ type: 'result', subtype: 'success', session_id: 'claude-' + id, result: 'Fake' });
+  }, 50);
 });
 `;
 

@@ -1,5 +1,7 @@
 // Close structured agents (acp, stream-json) that are doing nothing, as rest-idle.mjs closes idle panes, and with
 // its bias: anything that cannot be read keeps the agent. agents-api runs a pass every PASS_MS (chats P1, A3).
+import fs from 'node:fs';
+
 import { CRON_LIFETIME_MS, IDLE_MS as PANE_IDLE_MS, QUIET_CHILD, cronsIn, inProgress, processes, tailOf, underneath } from './rest-idle.mjs';
 import { claudeTranscriptPath } from './adapter-history.mjs';
 
@@ -38,8 +40,9 @@ export function decideStructured(c, now) {
   if (c.children.some((args) => !QUIET_CHILD.test(args))) {
     return 'something is running under the CLI';
   }
-  // A claude that has no session has had no message: no transcript, and nothing in one to wait for.
-  if (c.cli !== 'claude' || !c.sessionId) {
+  // A claude that has no session, or one it has written nothing of, has had no message: claude names its session as
+  // it starts and writes its transcript at the first message. Nothing in one to wait for.
+  if (c.cli !== 'claude' || !c.sessionId || c.spoken === false) {
     return '';
   }
   if (typeof c.tail !== 'string') {
@@ -61,6 +64,17 @@ export function processesNow() {
   }
 }
 
+/** Whether claude has written the transcript: false only when it is not there; a file that cannot be read may be. */
+function written(file) {
+  try {
+    fs.statSync(file);
+
+    return true;
+  } catch (e) {
+    return e?.code !== 'ENOENT';
+  }
+}
+
 /** What decideStructured needs about one adapter. `all` is processesNow()'s; `commandAt` the socket's last, if any. */
 export function readStructured(adapter, { queued, commandAt, all }) {
   const st = adapter.state || {};
@@ -78,6 +92,8 @@ export function readStructured(adapter, { queued, commandAt, all }) {
     children:  all ? (pid ? underneath(all, pid).map((p) => p.args) : []) : null,
     activity:  [adapter.updatedAt, st.events?.at(-1)?.ts, commandAt].filter((at) => at !== undefined),
     sessionId: st.sessionId || '',
+    // Never spoken to: no turn in its state, and no transcript. A claude whose transcript is gone but has turns stays.
+    spoken:    Boolean(st.turns?.length) || !file || written(file),
     tail:      file ? tailOf(file) : null,
     crons:     file ? cronsIn(file) : 0,
   };

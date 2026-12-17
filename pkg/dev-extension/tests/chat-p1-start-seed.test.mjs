@@ -131,6 +131,8 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line
     send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, sessionCapabilities: { resume: {}, close: {}, load: {} } } });
   } else if ((msg.method === 'session/resume' || msg.method === 'session/load') && mode === 'fail-reopen') {
     send({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: 'Session not found' } });
+  } else if (msg.method === 'session/new' && mode === 'fail-new') {
+    send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'FAKE internal error' } });
   } else if (msg.method === 'session/new' || msg.method === 'session/resume' || msg.method === 'session/load') {
     sessionId = msg.params?.sessionId || 'acp-new-' + id;
     send({ jsonrpc: '2.0', id: msg.id, result: { sessionId } });
@@ -601,13 +603,14 @@ test('its chat says resume-failed in its state, its error frame and a send_turn\
 });
 
 test('a failure with no name answers no code', async() => {
-  const id = await api.made({ adapter: 'stream-json' });
+  const id = await api.made({ adapter: 'acp' });
 
-  write(path.join(api.logs, `${ id }.mode`), 'deaf', 0o644);
+  write(path.join(api.logs, `${ id }.mode`), 'fail-new', 0o644);
   const typed = await api.post('/conversations/type', { id, text: UNREAD });
 
-  assert.equal(typed.status, 500);
-  assert.equal(typed.body.code, undefined, 'an EPIPE is not a code the page knows');
+  assert.equal(typed.status, 500, JSON.stringify(typed.body));
+  assert.match(typed.body.error, /FAKE internal error/);
+  assert.equal(typed.body.code, undefined, 'agy\'s own JSON-RPC code is not one the page knows');
 });
 
 test('an agy conversation with no session yet gets a new one', async() => {
@@ -679,23 +682,26 @@ function events(adapter) {
   return seen;
 }
 
-test('claude: a turn whose write fails is rejected, never started, and gone from the state', async() => {
+test('claude: a turn whose write fails goes again once, then is not sent, never started, and gone from the state', async() => {
+  // A claude that cannot be written to has gone before it had the turn, as one that exits has (chat-p1-unspoken).
   const adapter = new ClaudeStreamAdapter({ id: 'unit-c1', spawn: () => fakeProc({ fail: true }) });
   const seen = events(adapter);
 
   await adapter.startSession();
-  await assert.rejects(adapter.sendTurn('FAKE lost'), /EPIPE/);
+  await assert.rejects(adapter.sendTurn('FAKE lost'), (e) => e.code === 'not-sent' && /not sent/.test(e.message));
   assert.equal(seen.includes(ADAPTER_EVENT_TYPES.TURN_START), false);
   assert.ok(seen.includes(ADAPTER_EVENT_TYPES.ERROR));
   assert.deepEqual(adapter.state.turns, []);
-  assert.equal(adapter.state.phase, 'idle');
-  assert.match(adapter.state.error, /EPIPE/);
+  assert.equal(adapter.state.phase, 'gone');
+  assert.match(adapter.state.error, /not sent/);
 });
 
-test('claude: submitTurn resolves once the line is written, before the turn ends, and a follow-up says queued', async() => {
+test('claude: submitTurn resolves once claude has the line, before the turn ends, and a follow-up says queued', async() => {
   const mgr = new ProviderAdapterManager({});
+  // claude says the message back once it has read it (--replay-user-messages), and then works on it.
+  const echo = (msg, send) => (msg.type === 'user' ? send({ ...msg, isReplay: true }) : null);
 
-  mgr.register('stream-json', (opts) => new ClaudeStreamAdapter({ ...opts, spawn: () => fakeProc() }));
+  mgr.register('stream-json', (opts) => new ClaudeStreamAdapter({ ...opts, spawn: () => fakeProc({ take: echo }) }));
   const adapter = await mgr.attach('unit-c2', { adapter: 'stream-json' });
   const seen = events(adapter);
   const handed = await within(mgr.submitTurn('unit-c2', 'FAKE held'));
@@ -716,7 +722,7 @@ test('claude: submitTurn rejects for a write that fails', async() => {
 
   mgr.register('stream-json', (opts) => new ClaudeStreamAdapter({ ...opts, spawn: () => fakeProc({ fail: true }) }));
   await mgr.attach('unit-c3', { adapter: 'stream-json' });
-  await assert.rejects(mgr.submitTurn('unit-c3', 'FAKE lost'), /EPIPE/);
+  await assert.rejects(mgr.submitTurn('unit-c3', 'FAKE lost'), (e) => e.code === 'not-sent');
 });
 
 test('claude: an answer read before the write\'s callback still starts the turn first', async() => {
@@ -752,17 +758,22 @@ test('claude: a turn closed while its write is unfinished is rejected and gone f
   assert.deepEqual(adapter.state.turns, []);
 });
 
-test('claude: a turn whose claude exits before its write is finished is rejected and gone from the state', async() => {
-  const proc = fakeProc({ hold: true });
-  const adapter = new ClaudeStreamAdapter({ id: 'unit-c7', spawn: () => proc });
+test('claude: a turn whose claude exits before its write is finished goes again on a new claude, and is not sent when that one exits too', async() => {
+  const procs = [];
+  const adapter = new ClaudeStreamAdapter({ id: 'unit-c7', spawn: () => procs[procs.push(fakeProc({ hold: true })) - 1] });
   const seen = events(adapter);
 
   await adapter.startSession();
-  const sent = adapter.sendTurn('FAKE unfinished').then(() => 'resolved', (e) => e.message);
+  const sent = adapter.sendTurn('FAKE unfinished').then(() => 'resolved', (e) => e);
 
   await sleep(20);
-  proc.kill('SIGTERM');
-  assert.match(await within(sent), /exited/);
+  procs[0].kill('SIGTERM');
+  await until(() => procs.length === 2, 'the second claude');
+  await sleep(20);
+  procs[1].kill('SIGTERM');
+  const err = await within(sent);
+
+  assert.deepEqual([err.code, /not sent/.test(err.message)], ['not-sent', true], String(err));
   assert.equal(seen.includes(ADAPTER_EVENT_TYPES.TURN_START), false);
   assert.deepEqual(adapter.state.turns, []);
 });

@@ -77,6 +77,8 @@ function rig({
   write(path.join(home, '.claude/settings.json'), '{"model":"opus"}\n', 0o600);
   if (started) {
     write(path.join(sessions, `${ ID }.id`), `${ started === true ? STARTED : started }\n`, 0o644);
+    // A conversation that has been spoken in: claude's transcript of it, which a start resumes.
+    write(path.join(home, '.claude/projects', work.replace(/\//g, '-'), `${ started === true ? STARTED : started }.jsonl`), '{}\n', 0o644);
   }
   if (recorded) {
     write(path.join(sessions, `${ ID }.connection`), `${ recorded }\n`, 0o644);
@@ -136,7 +138,11 @@ case " $* " in
   *" --print "*)
     sid=${ NEW_SESSION }
     prev=''
-    for a in "$@"; do [ "$prev" = --resume ] && sid=$a; prev=$a; done
+    for a in "$@"; do { [ "$prev" = --resume ] || [ "$prev" = --session-id ]; } && sid=$a; prev=$a; done
+    # Its conversations have been spoken in: the transcript claude writes at the first message, so a start resumes it.
+    proj="$HOME/.claude/projects/$(pwd | tr / -)"
+    mkdir -p "$proj"
+    [ -f "$proj/$sid.jsonl" ] || printf '{}\\n' > "$proj/$sid.jsonl"
     printf '{"type":"system","subtype":"init","session_id":"%s","model":"opus"}\\n' "$sid"
     cat > /dev/null
     ;;
@@ -494,7 +500,8 @@ test('a fork of a structured AWS conversation keeps AWS after the choice moved; 
       // The original, started structured, keeps its session where the fork looks for it.
       await r.stream({ id: 'p-src' });
       assert.equal(r.idOf('p-src'), NEW_SESSION, 'a structured conversation can be forked: its transcript is named');
-      const projectDir = path.join(r.root, 'projects');
+      // The conversation's folder of claude's transcripts, where the fork writes its copy and a start looks for it.
+      const projectDir = path.join(r.home, '.claude/projects', r.work.replace(/\//g, '-'));
       const uuid = 'bbbbbbbb-0000-0000-0000-000000000002';
 
       write(path.join(projectDir, `${ NEW_SESSION }.jsonl`), `${ JSON.stringify({ sessionId: NEW_SESSION, type: 'user' }) }\n`, 0o644);

@@ -448,7 +448,7 @@ export function projectAdapterState(
     effort:   String(src.effort || ''),
     mode:     String(src.mode || ''),
     cost:     src.usage && typeof src.usage === 'object' ? src.usage : (src.cost || null),
-    error:    src.error ? String(src.error) : '',
+    error:    adapterErrorLine(src.error, cli === 'agy' ? 'Antigravity' : 'Claude'),
 
     // Why it is gone, when agents-api says: agy's `resume-failed` (CC-2) is said as such, not as "not running".
     closedReason: src.closedReason ? String(src.closedReason) : '',
@@ -493,6 +493,50 @@ export function adapterTroubleLine(kind: string, agent: string): string {
   default:
     return `Something went wrong reaching ${ agent }. Try again in a moment.`;
   }
+}
+
+/*
+ * The words the adapters write themselves into a state's or an event's `error` (seed/agent), as against the CLI's own
+ * (a rate limit, an API error), which are shown as they are (M6). The first list is a CLI that exited, never started
+ * or is no longer there: the status row already says so (ST-6, or ST-9 after a failed warm), so the red line is empty.
+ * The second is any other failure of the adapter's own, said as ER-4. tests/chat-p1-page-routing.test.mjs reads every
+ * error the adapters can write and fails on one that is in neither list.
+ */
+export const ADAPTER_EXIT_WORDS: RegExp[] = [
+  /^(Claude stream|ACP) process (exited|error)\b/,
+  /^(Claude stream|ACP) session (paused|closed)$/,
+  /^(Claude stream-json|ACP transport) stdin is not writable$/,
+  /^(Claude stream-json|ACP) session is not active$/,
+  /^Cannot send ACP RPC ".*": process is not running$/,
+  // A message the CLI exited before taking: its bubble says "not sent" (BD-4).
+  /^The message was not sent: \w+ exited before taking it\b/,
+];
+export const ADAPTER_OWN_WORDS: RegExp[] = [
+  /^Claude stream turn failed$/,
+  /^ACP RPC error \(.*\)$/,
+  /^ACP RPC ".*" timed out after \d+ms$/,
+  /^Cannot send an empty turn$/,
+  /^Could not open a fresh session after hitting the 24 MB inline media limit$/,
+  /^No active (user-input )?request with id ".*"$/,
+  /^No active adapter session for conversation ".*"$/,
+  /^No adapter factory registered for mode ".*"$/,
+  /^Factory for adapter ".*" must be a function$/,
+  /^Unsupported adapter mode: /,
+  /^Invalid canonical phase: /,
+  /^Invalid conversation id for (adapter flag|session id file): /,
+  /^sessionsDir is required$/,
+  /^\w+\.\w+\(\) is not implemented$/,
+];
+
+/** What the chat says for a state's or an event's `error` (M6): the CLI's own words, ER-4, or nothing (an exit). */
+export function adapterErrorLine(raw: unknown, agent: string): string {
+  const text = String(raw || '').trim();
+
+  if (!text || ADAPTER_EXIT_WORDS.some((re) => re.test(text))) {
+    return '';
+  }
+
+  return ADAPTER_OWN_WORDS.some((re) => re.test(text)) ? adapterTroubleLine('', agent) : text;
 }
 
 export function escapeText(text: unknown): string {
@@ -5282,9 +5326,14 @@ export function useConversation(source: () => ConversationSource) {
         }
       }
     }
-    if (snap?.error && snap?.closedReason !== 'resume-failed' && !snap?.resting) {
-      // The CLI's own words; not agy's failed reopen, or a failed warm, which the status row says (ST-7, ST-9).
-      error.value = String(snap.error);
+    const said = adapterErrorLine(snap?.error, agentWord());
+
+    if (snap?.error && said !== String(snap.error).trim()) {
+      devNote('chat', `${ paneId.value }: the adapter said`, String(snap.error));
+    }
+    if (said && snap?.closedReason !== 'resume-failed' && !snap?.resting) {
+      // The CLI's own words, or ER-4; not agy's failed reopen, or a failed warm, which the status row says (ST-7, ST-9).
+      error.value = said;
     } else if (typeof canForceSend === 'undefined' || (!canForceSend.value && !forcing.value)) {
       error.value = '';
     }
@@ -5491,8 +5540,15 @@ export function useConversation(source: () => ConversationSource) {
         snap.usage = ev.usage;
       }
     } else if (type === 'error' || type === 'turn_error') {
-      // The CLI's own words when it has some (a rate limit, an API error); never a word about adapters when it has none.
-      snap.error = String(ev.error || ev.message || adapterTroubleLine('', agentWord()));
+      if (ev.failure === 'not-sent' || ev.failure === 'cli-exited') {
+        // The CLI exited: its message's bubble says "not sent" (BD-4), the status row that it is not running (ST-6).
+        devNote('chat', `${ paneId.value }: the adapter said`, String(ev.error || ev.failure));
+        snap.error = '';
+        error.value = '';
+      } else {
+        // The CLI's own words when it has some (a rate limit, an API error); never a word about adapters when it has none.
+        snap.error = String(ev.error || ev.message || adapterTroubleLine('', agentWord()));
+      }
       if (ev.phase !== undefined) {
         snap.phase = ev.phase;
       }
@@ -5514,7 +5570,11 @@ export function useConversation(source: () => ConversationSource) {
       alive.value = !projected.pane.gone;
     }
     if (snap.error) {
-      error.value = String(snap.error);
+      // An exit is said by the status row, not the red line (M6); the adapter's own words go to the log.
+      error.value = adapterErrorLine(snap.error, agentWord());
+      if (error.value !== String(snap.error).trim()) {
+        devNote('chat', `${ paneId.value }: the adapter said`, String(snap.error));
+      }
     }
     readOk();
     clock.value = Date.now();

@@ -372,6 +372,8 @@ before(async() => {
     "    if (held) { held = false; send({ type: 'result', subtype: 'interrupted', session_id: 'claude-sess-1' }); }",
     '    return;',
     '  }',
+    // As claude does with --replay-user-messages: the message said back once it has read it.
+    "  if (msg.type === 'user' && process.argv.includes('--replay-user-messages')) send({ ...msg, isReplay: true });",
     "  const text = msg?.message?.content?.[0]?.text || msg?.message?.content || '';",
     "  if (String(text).includes('HOLD_TURN')) { held = true; return; }",
     "  if (String(text).includes('DUMP_ENV')) {",

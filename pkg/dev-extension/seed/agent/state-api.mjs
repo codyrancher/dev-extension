@@ -2207,7 +2207,8 @@ const PROJECT = /^[a-z0-9]([a-z0-9-]{0,118}[a-z0-9])?$/;
 const LOCATION = /^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$/;
 const ADAPTER_MODE = /^(tmux|acp|stream-json)$/;
 /** Failures answered by name (`code`), for the page to word: agy-acp-adapter.mjs's RESUME_FAILED. */
-const FAILURE_CODES = new Set(['resume-failed']);
+// `not-sent`: claude exited before taking the message, on its start and on one more (the stream-json adapter's).
+const FAILURE_CODES = new Set(['resume-failed', 'not-sent']);
 
 function failureCode(e) {
   return FAILURE_CODES.has(e?.code) ? { code: e.code } : {};
