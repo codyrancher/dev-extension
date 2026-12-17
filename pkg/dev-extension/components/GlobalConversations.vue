@@ -41,7 +41,9 @@ import { ensureAgentCredential } from '../credential';
 import { requireSetup } from '../setup-status';
 import { arrange, readDrawerState } from '../drawer';
 import { readKept, writeKept } from '../page-memory.mjs';
-import { historyEntryIs, historyEntryMark, historyEntryState } from '../history-entry.mjs';
+import {
+  historyEntryBack, historyEntryIs, historyEntryMark, historyEntryState, historyEntryWhenStill,
+} from '../history-entry.mjs';
 
 /** How often the dots re-read what each conversation is doing; the drawer's own beat. */
 const STATES_POLL_MS = 12_000;
@@ -103,6 +105,9 @@ export default {
        * out in the same tick (Escape, then its unmount) would go back again, past the page (ConversationModal's `leaving`).
        */
       leaving:          false,
+      /** Its entry waits for a Back on its way to land (the drawer closing as the list opens): until then a pop is that Back. */
+      pushing:          false,
+      gone:             false,
       /** Quietly retrying the agent credential after a transient failure once session reads succeed. */
       retryingIdentity: false,
       timer:            null,
@@ -210,11 +215,12 @@ export default {
   },
 
   beforeUnmount() {
+    this.gone = true;
     window.removeEventListener('popstate', this.onPop);
     clearInterval(this.timer);
     if (this.entries >= 1 && !this.leaving && historyEntryIs(history.state, HISTORY_KEY, this.entryMark)) {
       this.entries = 0;
-      history.back();
+      historyEntryBack();
     }
   },
 
@@ -236,20 +242,30 @@ export default {
     // -----------------------------------------------------------------------
 
     push() {
-      try {
-        // Over the state under it (vue-router keeps its position there and reads it back), marked as this entry alone.
-        const mark = historyEntryMark('conversations');
+      this.pushing = true;
+      historyEntryWhenStill(() => {
+        this.pushing = false;
+        if (this.gone) {
+          return;
+        }
+        try {
+          // Over the state under it (vue-router keeps its position there and reads it back), marked as this entry alone.
+          const mark = historyEntryMark('conversations');
 
-        history.pushState(historyEntryState(history.state, HISTORY_KEY, mark), '');
-        this.entryMark = mark;
-        this.entries += 1;
-      } catch {
-        // No entry: the layer still opens, and closes by its button and Escape alone.
-      }
+          history.pushState(historyEntryState(history.state, HISTORY_KEY, mark), '');
+          this.entryMark = mark;
+          this.entries += 1;
+        } catch {
+          // No entry: the layer still opens, and closes by its button and Escape alone.
+        }
+      });
     },
 
     /** A pop that went past the list's own entry closes the list; the conversation's entry going is ConversationModal's. */
     onPop() {
+      if (this.pushing) {
+        return;
+      }
       if (historyEntryIs(history.state, HISTORY_KEY, this.entryMark)) {
         // The Back took only an entry over the list's own: the next way out goes back through it.
         this.leaving = false;
@@ -270,9 +286,8 @@ export default {
       if (this.leaving) {
         return;
       }
-      if (this.entries >= 1 && historyEntryIs(history.state, HISTORY_KEY, this.entryMark)) {
+      if (this.entries >= 1 && historyEntryIs(history.state, HISTORY_KEY, this.entryMark) && historyEntryBack()) {
         this.leaving = true;
-        history.back();
 
         return;
       }
@@ -283,7 +298,7 @@ export default {
     closeChat() {
       this.chat = '';
       writeKept('conversations-chat', '', 'session');
-      if (!this.entries) {
+      if (!this.entries && !this.pushing) {
         this.push();
       }
     },

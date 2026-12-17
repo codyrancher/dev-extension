@@ -23,6 +23,7 @@ import DevDestinations from '../components/DevDestinations.vue';
 import UsageMeters from '../components/UsageMeters.vue';
 import GlobalConversations from '../components/GlobalConversations.vue';
 import { closeConversationModal } from '../components/ConversationModal.vue';
+import { drawerHistory } from '../drawer-history.mjs';
 import { readKept, writeKept } from '../page-memory.mjs';
 import VpnLogin from '../components/VpnLogin.vue';
 import GithubSignin from '../components/GithubSignin.vue';
@@ -434,6 +435,7 @@ export default {
 
     /** On mobile, Live lives in the nav drawer: open 800ms clears the nav-menu pulse just as the desktop menu does. */
     drawer(open) {
+      this.drawerMoved(open);
       if (open) {
         this.readLab();
       }
@@ -551,6 +553,7 @@ export default {
     window.addEventListener('storage', this.onSwitcherSeen);
     document.addEventListener('visibilitychange', this.onVisibility);
     document.addEventListener('keydown', this.onKey);
+    this.startDrawerHistory();
     // Hold dev-api pollers, hub watches, and hooks loader until Cluster Setup is ready so pre-setup and setup screens
     // do not fire 404/401/WS storms.
     this.stopSetupHold = whenSetupReleased(async() => {
@@ -666,6 +669,7 @@ export default {
     this.hookPreviousTitle = '';
     this.hookAppliedTitle = '';
     document.removeEventListener('keydown', this.onKey);
+    this.stopDrawerHistory();
   },
 
   methods: {
@@ -848,6 +852,38 @@ export default {
       }
       this.conversations = false;
       this.$nextTick(() => closeConversationModal());
+    },
+
+    /** The phone's drawer keeps an entry in history while it is up, so Back closes it (drawer-history.mjs). */
+    startDrawerHistory() {
+      this.drawerEntry = drawerHistory({
+        isOpen: () => this.drawer,
+        shut:   () => {
+          this.drawer = false;
+        },
+        narrow: () => this.narrow,
+        router: this.$router,
+      });
+      window.addEventListener('popstate', this.drawerEntry.onPop);
+      // A reload with the drawer up comes back on its entry: off it once the router is up, so Back leaves the page.
+      Promise.resolve(this.$router?.isReady?.()).catch(() => undefined).then(() => setTimeout(() => this.drawerEntry?.stepOff(), 0));
+    },
+
+    stopDrawerHistory() {
+      if (this.drawerEntry) {
+        window.removeEventListener('popstate', this.drawerEntry.onPop);
+        this.drawerEntry.off();
+        this.drawerEntry = null;
+      }
+    },
+
+    /** The drawer opened or closed, any way: its history entry goes in or comes out with it. */
+    drawerMoved(open) {
+      if (open) {
+        this.drawerEntry?.opened();
+      } else {
+        this.drawerEntry?.closed();
+      }
     },
 
     /** Escape shuts the phone's drawer. The wordmark menu is a DevPopover, which shuts itself. */

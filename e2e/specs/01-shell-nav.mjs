@@ -153,12 +153,16 @@ async function layersKeepThePage(ctx) {
     return now;
   };
   // A page of Rancher's public API, then Workbench as a new document on a phone: the entry under Workbench's first.
-  const fresh = async() => {
+  const fresh = async(under = '') => {
     await hold('*userpreferences*');
     await phone();
     await page.goto(`${ origin }/v3-public/authProviders?e2e=under-workbench`, { waitMs: 500 });
-    // As a new tab: no layers kept open from the last scenario, and no conversation closed in it to keep from resuming.
+    // As a new tab: no layers kept open from the last scenario, and no conversation closed in it to keep from resuming;
+    // and no page of Workbench's kept, so a login page under it is one this tab has not been back to Workbench from.
     await page.eval('(localStorage.clear(), sessionStorage.clear(), true)').catch(() => {});
+    if (under) {
+      await page.goto(`${ origin }${ under }`, { waitMs: 1500 });
+    }
     await page.goto(devUrl(baseUrl, 'my-work', { channel }), { waitMs: 2500 });
     await page.waitFor('[data-testid="dev-drawer-toggle"]', { timeoutMs: 30_000 });
     await sleep(1500);
@@ -183,9 +187,12 @@ async function layersKeepThePage(ctx) {
     }
   };
   const scenarios = [
-    ['☰ with them up', async() => {
+    // Both go, and the drawer opens on an entry of its own over the page's, so Back closes it too.
+    ['☰ with them up', async({ before }) => {
       await page.click('[data-testid="dev-drawer-toggle"]');
       await settled();
+
+      return before + 1;
     }],
     ['the back gesture, one per layer', ({ layers }) => times(layers, gesture)],
     ['Escape, one per layer', ({ layers }) => times(layers, escape)],
@@ -235,6 +242,71 @@ async function layersKeepThePage(ctx) {
         assert.equal(now.index, before, `${ opened.layers } layers closed, and history is ${ now.index - before } entries from where they opened (${ asked } Backs of the page's own)`);
         assert.equal(await dialogUp(), false, 'a layer is still up');
         ran.push(`${ name } (${ opened.layers } layers, ${ asked } Backs)`);
+      } catch (e) {
+        failures.push(`${ name }: ${ e.message.split('\n')[0] }`);
+      }
+    }
+    // The phone's drawer, with nothing else up: Back closes it (it had no entry, and Back left Workbench, 2026-12-17).
+    const drawerUp = () => page.eval('!!document.querySelector(\'[data-testid="dev-drawer-toggle"][aria-expanded="true"]\')').catch(() => false);
+    const drawer = async() => {
+      await page.click('[data-testid="dev-drawer-toggle"]');
+      await settled();
+      assert.equal(await drawerUp(), true, 'the drawer did not open');
+    };
+    const alone = [
+      ['the drawer, then the back gesture', '', async(first) => {
+        await drawer();
+        assert.equal((await nav()).index, first + 1, 'the drawer put no entry in history');
+        await gesture();
+        assert.equal(await drawerUp(), false, 'Back left the drawer up');
+
+        return first;
+      }],
+      ['the drawer, then ☰ and Escape', '', async(first) => {
+        await drawer();
+        await page.click('[data-testid="dev-drawer-toggle"]');
+        await settled();
+        await drawer();
+        await escape();
+        assert.equal(await drawerUp(), false);
+
+        return first;
+      }],
+      // A link in the drawer: its page is not undone by the drawer's entry going, and Back from it is the page under it.
+      ['a page from the drawer, then the back gesture', '', async(first) => {
+        await drawer();
+        await page.click('[data-testid="dev-destinations"] a[href*="/dev/c/_/tools"]');
+        await settled();
+        const there = await nav();
+
+        assert.ok(there.url.includes('/dev/c/_/tools'), `the page the drawer opened was undone (now ${ there.url.replace(origin, '') })`);
+        await gesture();
+        assert.ok((await nav()).url.includes('/dev/c/_/my-work'), 'Back from it is the page under it');
+
+        return first;
+      }],
+      // The plain login page a tab opened at Rancher's root is sent to, under Workbench's first entry with the session
+      // live: Back from Workbench lands on it, and it goes back into Workbench in its place.
+      ['the plain login page under Workbench, then the back gesture', '/dashboard/auth/login', async(first) => {
+        await gesture();
+        for (let i = 0; i < 40 && !(await nav()).url.includes('/dashboard/dev/'); i++) {
+          await sleep(500);
+        }
+
+        return first - 1;
+      }],
+    ];
+
+    for (const [name, under, run] of alone) {
+      try {
+        const first = await fresh(under || undefined);
+        const expected = await run(first);
+        const now = await landed();
+        const asked = await backs();
+
+        assert.ok(now.index >= expected && now.url.includes('/dashboard/dev/'), `left Workbench for ${ now.url.replace(origin, '') }: its first entry is ${ first }, now ${ now.index }; ${ asked } Backs of the page's own`);
+        assert.equal(now.index, expected, `history is ${ now.index - expected } entries from where it should be (${ asked } Backs of the page's own)`);
+        ran.push(`${ name } (${ asked } Backs)`);
       } catch (e) {
         failures.push(`${ name }: ${ e.message.split('\n')[0] }`);
       }

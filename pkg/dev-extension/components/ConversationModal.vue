@@ -22,7 +22,9 @@ import { Box, Stack, UiModal, UiText } from '../ui';
 import ConversationViewSwitch from './ConversationViewSwitch.vue';
 import { CONVERSATION_HEAD, createConversationHead } from '../conversation-head';
 import { CONVERSATION_MODAL_HISTORY_KEY, conversationModalRegistry } from '../conversation-modal.mjs';
-import { historyEntryIs, historyEntryMark, historyEntryState } from '../history-entry.mjs';
+import {
+  historyEntryBack, historyEntryIs, historyEntryMark, historyEntryState, historyEntryWhenStill,
+} from '../history-entry.mjs';
 
 /** Which conversation dialog is up, page-wide: the drawer is an app of its own, the same module. */
 const registry = conversationModalRegistry();
@@ -147,15 +149,21 @@ export default {
       mounted.get(replaced)?.$emit('close', 'replaced');
     }
     if (push) {
-      try {
-        // Over the state under it (vue-router keeps its position there and reads it back), marked as this entry alone.
-        const mark = historyEntryMark('conversation');
+      // Once the Backs on their way have landed (the ☰ closing a list as this opens), or they would take this entry.
+      historyEntryWhenStill(() => {
+        if (registry.shown !== this.token || registry.entry || mounted.get(this.token) !== this) {
+          return;
+        }
+        try {
+          // Over the state under it (vue-router keeps its position there and reads it back), marked as this entry alone.
+          const mark = historyEntryMark('conversation');
 
-        history.pushState(historyEntryState(history.state, CONVERSATION_MODAL_HISTORY_KEY, mark), '');
-        registry.pushed(mark);
-      } catch {
-        // A browser that will not take the entry still gets a dialog that closes by × and Escape.
-      }
+          history.pushState(historyEntryState(history.state, CONVERSATION_MODAL_HISTORY_KEY, mark), '');
+          registry.pushed(mark);
+        } catch {
+          // A browser that will not take the entry still gets a dialog that closes by × and Escape.
+        }
+      });
     }
     holdPage(true);
     window.addEventListener('popstate', this.onPop);
@@ -174,7 +182,7 @@ export default {
     // Taken away by its caller (a route change, a phone turned wide) with its entry still there: the entry goes too,
     // unless the Back that takes it is already on its way.
     if (pop && ownEntry(mark) && leaving !== mark) {
-      history.back();
+      historyEntryBack();
     }
   },
 
@@ -186,9 +194,8 @@ export default {
         if (leaving && leaving === registry.mark) {
           return;
         }
-        if (ownEntry()) {
+        if (ownEntry() && historyEntryBack()) {
           leaving = registry.mark;
-          history.back();
 
           return;
         }

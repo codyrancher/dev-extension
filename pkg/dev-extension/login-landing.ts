@@ -5,10 +5,10 @@
  * navigation, on the login page too, since the bundle is served to it: every Workbench page this tab arrives at is kept
  * in sessionStorage, and on a phone an entry (Rancher's after-login dispatcher, its pick, or its Home opened by a load
  * or a sign-in) is sent on to that page, or to Workbench's landing, instead of whichever Rancher page the account's
- * landing preference names. And on any width, Rancher's "Log in again to continue." page (`?timed-out`) asks Rancher once
- * whether the session is still live, and when it is goes back to this tab's page: that page left in history under the
- * first page after a sign-in is what a Back landed on, and read as a logout. It reads and redirects only: no preference
- * is written.
+ * landing preference names. And on any width, Rancher's login page (any but an error's, in a tab Workbench was in; the
+ * timed-out one in any tab) asks Rancher once whether the session is still live, and when it is goes back to this tab's
+ * page: the login page left in history under the first page after a sign-in is what a Back landed on, and read as a
+ * logout. It reads and redirects only: no preference is written.
  *
  * Page code that Chrome runs: every browser function is called on its own object or bare.
  */

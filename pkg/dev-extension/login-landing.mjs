@@ -174,16 +174,19 @@ export function installLoginLanding(router, env) {
 }
 
 /*
- * Rancher's "Log in again to continue." page, opened while Rancher still answers for the session.
+ * Rancher's login page, opened while Rancher still answers for the session.
  *
  * A GitHub sign-in ends by replacing `/auth/verify` with the page it opens (shell `pages/auth/verify.vue`), so the login
- * page the tab was sent to stays in history right under it. Rancher's login page says "Log in again to continue." from
- * its `?timed-out` alone, without asking whether the session ended, so any Back onto it (a phone's back gesture, or a
- * Back too many from a page) looked like being logged out, and signing in again put the same page under the next one
- * (2026-12-16: five sessions in four hours, none of them ended). So that page, and only that page, asks Rancher once;
- * when Rancher answers for the session it replaces itself with the tab's page. A session Rancher does not answer for
- * stays on the login page, and so does a second return within LOGIN_STALE_GAP_MS, so a session Rancher refuses on the
- * page's own load never goes round in a loop.
+ * page the tab was sent to stays in history right under it, and it is the same entry at every sign-in after: each
+ * signs in from it again. Rancher's login page shows its form without asking whether the session ended, so any Back
+ * onto it (a phone's back gesture, or a Back too many from a page) looked like being logged out (2026-12-16: five
+ * sessions in four hours, none of them ended). The first fix asked only on `?timed-out`, and the entry under the
+ * person's tab was not that one: Rancher sends a tab opened at its root with no session to the plain `/auth/login`
+ * (shell `utils/auth.js`), and it signed in from there again on 2026-12-17. So any login page but an error's asks Rancher
+ * once, in a tab Workbench was in, and when Rancher answers for the session it replaces itself with the tab's page; the
+ * timed-out page asks in any tab, and with no page of Workbench's to go to goes to Rancher's after-login page. A session
+ * Rancher does not answer for (a logout, an expiry) stays on the login page, and so does a second return within
+ * LOGIN_STALE_GAP_MS, so a session Rancher refuses on the page's own load never goes round in a loop.
  */
 
 /** sessionStorage: when this tab last went back from a stale login page (ms). */
@@ -195,6 +198,9 @@ export const LOGIN_STALE_GAP_MS = 30_000;
 /** The one query Rancher's timed-out page has: `logged-out`, `err`, `is-sso`, `is-slo` and every other say something else. */
 const LOGIN_STALE_QUERY = 'timed-out';
 
+/** The query of a login page that says why a sign-in failed (shell `pages/auth/verify.vue`): it stays to be read. */
+const LOGIN_ERROR_QUERY = 'err';
+
 /** Whether a page is Rancher's timed-out login page and nothing more: `/auth/login?timed-out`, under any base. */
 export function loginTimedOutOnly(pathname, search) {
   if (!/(^|\/)auth\/login\/?$/.test(landingPathOf(pathname))) {
@@ -203,6 +209,26 @@ export function loginTimedOutOnly(pathname, search) {
   const keys = [...new URLSearchParams(String(search || '')).keys()];
 
   return keys.length === 1 && keys[0] === LOGIN_STALE_QUERY;
+}
+
+/** Whether a page is Rancher's login page, under any base, other than one saying why a sign-in failed. */
+export function loginPageNotError(pathname, search) {
+  if (!/(^|\/)auth\/login\/?$/.test(landingPathOf(pathname))) {
+    return false;
+  }
+
+  return !new URLSearchParams(String(search || '')).has(LOGIN_ERROR_QUERY);
+}
+
+/** Whether a stale login page could go anywhere: back into Workbench's page in this tab, or the timed-out page anywhere. */
+export function loginStaleCanReturn({
+  pathname = '', search = '', back = '', product = 'dev', home = 'home',
+} = {}) {
+  if (loginTimedOutOnly(pathname, search)) {
+    return true;
+  }
+
+  return loginPageNotError(pathname, search) && !!pageToRemember(back, { product, home });
 }
 
 /** Whether Rancher's own answer says the session is live: 200, and `X-Api-Cattle-Auth: true`. */
@@ -223,7 +249,9 @@ export function loginSessionLive(answer) {
 export function loginStaleReturn({
   pathname = '', search = '', answer = null, back = '', last = 0, now = 0, product = 'dev', home = 'home',
 } = {}) {
-  if (!loginTimedOutOnly(pathname, search) || !loginSessionLive(answer)) {
+  if (!loginStaleCanReturn({
+    pathname, search, back, product, home,
+  }) || !loginSessionLive(answer)) {
     return null;
   }
   const since = Number(now) - Number(last || 0);
@@ -236,7 +264,7 @@ export function loginStaleReturn({
 }
 
 /**
- * Ask Rancher on the timed-out login page, and go back into the tab when it answers for the session: when the hooks
+ * Ask Rancher on a stale login page, and go back into the tab when it answers for the session: when the hooks
  * go on (the bundle starts on that page), on each navigation to it, and when it comes back from the back/forward cache,
  * which runs no router. One question at a time. Answers the functions that take it off.
  *
@@ -252,7 +280,9 @@ export function installStaleLoginReturn(router, env) {
   const check = () => {
     const at = env.location() || {};
 
-    if (asking || !loginTimedOutOnly(at.pathname, at.search)) {
+    if (asking || !loginStaleCanReturn({
+      pathname: at.pathname, search: at.search, back: String(env.back() || ''), product, home,
+    })) {
       return asking || Promise.resolve(null);
     }
     asking = Promise.resolve().then(() => env.answer()).catch(() => null).then((answer) => {

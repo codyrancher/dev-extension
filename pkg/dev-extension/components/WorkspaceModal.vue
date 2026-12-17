@@ -13,6 +13,7 @@ import { defineAsyncComponent, h } from 'vue';
 import { UiButton, UiModal, UiText } from '../ui';
 import { workspaceRoute } from '../home/run-action';
 import { modalStack } from './modal-stack';
+import { historyEntryBack, historyEntryState, historyEntryWhenStill } from '../history-entry.mjs';
 import PrViewLoading from './pr/PrViewLoading.vue';
 import { prTabs, focusTab } from './pr/pr-view.mjs';
 
@@ -64,7 +65,7 @@ export default {
     return {
       token: `ws-${ Math.random().toString(36).slice(2, 10) }`, popped: false, routed: false, goTo: null, modalStack,
       /** Layers inside with an entry of their own; Backs taken for one already closing; our own Backs to ignore. */
-      layers: 0, closingByBack: 0, consuming: 0,
+      layers: 0, closingByBack: 0, consuming: 0, entry: false, gone: false,
       /** The rail's own title (its h1), once drawn: the dialog's name, "<title>, workspace" (§1.3). */
       railTitle: '',
     };
@@ -108,7 +109,7 @@ export default {
       for (let n = was; n < now; n++) {
         this.layers += 1;
         try {
-          window.history.pushState({ ...(window.history.state || {}), workspaceModal: this.token, workspaceLayer: this.layers }, '');
+          window.history.pushState({ ...historyEntryState(window.history.state, 'workspaceModal', this.token), workspaceLayer: this.layers }, '');
         } catch (e) {
           // Escape still closes it.
         }
@@ -117,9 +118,8 @@ export default {
         this.layers = Math.max(0, this.layers - 1);
         if (this.closingByBack > 0) {
           this.closingByBack -= 1;
-        } else if (window.history.state?.workspaceModal === this.token && Number(window.history.state?.workspaceLayer || 0) > this.layers) {
+        } else if (window.history.state?.workspaceModal === this.token && Number(window.history.state?.workspaceLayer || 0) > this.layers && historyEntryBack()) {
           this.consuming += 1;
-          window.history.back();
         }
       }
     },
@@ -134,21 +134,29 @@ export default {
   mounted() {
     // One history entry, the same URL: Back (a phone's back gesture) closes this and stays on the page. Its layer is 0
     // whatever the entry under it says: a reload with a dialog up stays on that dialog's entry, `workspaceLayer: 1`.
-    try {
-      window.history.pushState({ ...(window.history.state || {}), workspaceModal: this.token, workspaceLayer: 0 }, '');
-    } catch (e) {
-      // A browser that will not take the entry still has × and Escape.
-    }
+    // Once the Backs on their way have landed, or they would take this entry and close it as it opens.
+    historyEntryWhenStill(() => {
+      if (this.gone) {
+        return;
+      }
+      try {
+        window.history.pushState({ ...historyEntryState(window.history.state, 'workspaceModal', this.token), workspaceLayer: 0 }, '');
+        this.entry = true;
+      } catch (e) {
+        // A browser that will not take the entry still has × and Escape.
+      }
+    });
     window.addEventListener('popstate', this.onPop);
     this.watchTitle();
   },
 
   beforeUnmount() {
+    this.gone = true;
     clearInterval(this.titleTimer);
     window.removeEventListener('popstate', this.onPop);
     // Closed by × or Escape: take the entry away again, so none pile up. Not after a route change, which it would undo.
-    if (!this.popped && !this.routed && window.history.state?.workspaceModal === this.token) {
-      window.history.back();
+    if (this.entry && !this.popped && !this.routed && window.history.state?.workspaceModal === this.token) {
+      historyEntryBack();
     }
     const route = this.goTo;
     const router = this.$router;
@@ -162,6 +170,11 @@ export default {
   methods: {
     onPop() {
       const state = window.history.state || {};
+
+      // Its entry is not pushed yet: this pop is a Back that was on its way when it opened.
+      if (!this.entry) {
+        return;
+      }
 
       // Our own Back, taking away the entry of a layer that Escape or × closed.
       if (this.consuming > 0) {

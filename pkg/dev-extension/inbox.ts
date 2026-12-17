@@ -28,6 +28,9 @@ import { onPrefs, readPrefs, patchPrefs, PrefsOp } from './prefs';
 import { devApi } from './http';
 import { watch as watchApi } from './events';
 import { readKept, writeKept } from './page-memory.mjs';
+import {
+  historyEntryBack, historyEntryIs, historyEntryMark, historyEntryState, historyEntryTop, historyEntryWhenStill,
+} from './history-entry.mjs';
 import { subscribeNow } from './now';
 import {
   inboxItems, inboxView as viewOf, inboxLater, inboxPreview,
@@ -414,13 +417,18 @@ export function openInbox(itemId = ''): void {
 /*
  * On a phone the panel is a full-screen sheet, and a phone's Back closes a sheet (criterion 57): one history entry at
  * the same URL while it is up, as CodeDiscussion's and Next up's sheets do. Back pops it and the sheet closes on the
- * page it was opened on; any other close takes the entry away again, so none pile up.
+ * page it was opened on; any other close takes the entry away again, so none pile up. The entry is marked with an id
+ * of its own (history-entry.mjs): `true` was copied into every entry pushed over it, and read there as the sheet's.
  */
-let sheetEntry = false;
+const SHEET_KEY = 'devInboxSheet';
+/** The mark of the sheet's entry while history holds it, or ''. */
+let sheetMark = '';
+/** The sheet's entry waits for a Back on its way to land. */
+let sheetPending = false;
 
 function onSheetPop(): void {
-  if (sheetEntry && !window.history.state?.devInboxSheet) {
-    sheetEntry = false;
+  if (sheetMark && !historyEntryIs(window.history.state, SHEET_KEY, sheetMark)) {
+    sheetMark = '';
     window.removeEventListener('popstate', onSheetPop);
     inboxState.open = false;
     inboxState.focusId = '';
@@ -432,23 +440,32 @@ function onSheetPop(): void {
  * it is the same page, so stepping back to it changes nothing on screen and leaves Back meaning "leave this page".
  */
 function onStaleSheetEntry(): void {
-  if (!sheetEntry && !inboxState.open && window.history.state?.devInboxSheet) {
-    window.history.back();
+  if (!sheetMark && !sheetPending && !inboxState.open && historyEntryTop(window.history.state) === SHEET_KEY) {
+    historyEntryBack();
   }
 }
 
 /** The bell opened the panel as the phone's sheet. */
 export function inboxSheetShown(): void {
-  if (sheetEntry || !inboxState.open) {
+  if (sheetMark || sheetPending || !inboxState.open) {
     return;
   }
-  try {
-    window.history.pushState({ ...(window.history.state || {}), devInboxSheet: true }, '');
-    sheetEntry = true;
-    window.addEventListener('popstate', onSheetPop);
-  } catch {
-    // A browser that will not take the entry still has the sheet's close button.
-  }
+  sheetPending = true;
+  historyEntryWhenStill(() => {
+    sheetPending = false;
+    if (sheetMark || !inboxState.open) {
+      return;
+    }
+    try {
+      const mark = historyEntryMark('inbox');
+
+      window.history.pushState(historyEntryState(window.history.state, SHEET_KEY, mark), '');
+      sheetMark = mark;
+      window.addEventListener('popstate', onSheetPop);
+    } catch {
+      // A browser that will not take the entry still has the sheet's close button.
+    }
+  });
 }
 
 /**
@@ -456,12 +473,14 @@ export function inboxSheetShown(): void {
  * another page waits for this, or the late Back would undo its navigation.
  */
 function dropSheetEntry(): Promise<void> {
-  if (!sheetEntry) {
+  if (!sheetMark) {
     return Promise.resolve();
   }
-  sheetEntry = false;
+  const mark = sheetMark;
+
+  sheetMark = '';
   window.removeEventListener('popstate', onSheetPop);
-  if (!window.history.state?.devInboxSheet) {
+  if (!historyEntryIs(window.history.state, SHEET_KEY, mark)) {
     return Promise.resolve();
   }
 
@@ -474,7 +493,9 @@ function dropSheetEntry(): Promise<void> {
     const timer = setTimeout(done, 600);
 
     window.addEventListener('popstate', done);
-    window.history.back();
+    if (!historyEntryBack()) {
+      done();
+    }
   });
 }
 
