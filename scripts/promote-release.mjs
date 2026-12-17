@@ -39,6 +39,12 @@
 //   --skills-repo owner/name   the skills repository a new installation's agents follow, written into the chart
 //            (DEFAULT_SKILLS_REPO does the same); required, or --no-skills-repo to publish a chart without one
 //
+// With --github, the bundle may name the workspace image the release published, `ghcr.io/<owner>/dev-workspace` by
+// digest, `<owner>` being the public repository's (lower case, as ghcr.io names it, by the release runner's own
+// releaseRunnerImageRepo): the publish guard excuses exactly that package (release-site.sh's ALLOW_IMAGE), as the
+// public repository already names the login. Another owner's image, or the login anywhere else, is still refused;
+// with --url, any image the bundle names is.
+//
 // helm is $HELM, else `helm` on the PATH, else helm v3.16.3 (the release Job's alpine/helm) downloaded for this run and
 // checked against its published sha256. It writes nothing but the two trees and a promotion.json beside --site, and
 // never touches `charts` of this repository, dev-release or the cluster.
@@ -54,6 +60,7 @@ import {
   RELEASE_PROMOTE_BRANCH, RELEASE_PROMOTE_PLUGIN_BRANCH,
 } from '../pkg/dev-extension/release-promote.mjs';
 import { releaseNotesTsvLine } from '../pkg/dev-extension/release-notes.mjs';
+import { releaseRunnerImageRepo } from '../pkg/dev-extension/dev-api/release-runner.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const yaml = createRequire(path.join(ROOT, 'package.json'))('js-yaml');
@@ -206,6 +213,7 @@ try {
       ...process.env, PKG: 'dev-extension', REPO_URL: url, KEEP: String(RELEASE_PROMOTE_KEEP), GUARD_TREE: ROOT, GIT_NAME: process.env.GIT_NAME || gitConfig('user.name') || 'promotion', GIT_EMAIL: process.env.GIT_EMAIL || gitConfig('user.email') || 'promotion@example.invalid',
       HELM: helm,
       DEFAULT_SKILLS_REPO: skills,
+      ALLOW_IMAGE: github ? releaseRunnerImageRepo(github) : '',
       CHART_README: readme,
       PLUGIN_URL: pluginUrl,
       LEGACY_PLUGIN_URL: legacyPluginUrl,

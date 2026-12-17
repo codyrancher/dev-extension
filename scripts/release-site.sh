@@ -34,6 +34,11 @@
 #   LEGACY_PLUGIN_URL          optional, with PLUGIN_URL: an older address of the same plugin tree, which the charts
 #                              already on the site may still name (the `plugin` branch's raw files, before Pages). The
 #                              site guard accepts their endpoints there; the new chart names PLUGIN_URL.
+#   ALLOW_IMAGE                an https site only: the workspace image's package, ghcr.io/<owner>/dev-workspace, which
+#                              the release Job wrote into the bundle by digest when the image Job published an image
+#                              (dev-api/release-runner.mjs). The publish guard excuses exactly that package by digest
+#                              in the built package (--allow-image), nowhere else. promote-release.mjs gives the
+#                              public repository's owner's; unset, a bundle that names an image is refused.
 #   NEEDS_MIGRATION            the migrations this version needs applied before it is installed, comma-separated, ''
 #                              for none: the chart's `dev.rancher.io/needs-migration`. Unset, it is read from
 #                              <root>/pkg/<pkg>/package.json's `rancher.annotations` when that file is this version's.
@@ -169,6 +174,7 @@ case "$REPO_URL" in
     command -v node >/dev/null || { echo "refused: $REPO_URL is an https site and node is not here to run scripts/publish-guard.mjs" >&2; exit 1; }
     node "$ROOT/scripts/publish-guard.mjs" --tree "${GUARD_TREE:-$ROOT}" --dist "$ROOT/dist-pkg/$PKG-$V" --allow-site "$REPO_URL" \
       --allow-site "$PLUGIN_URL" --archive "$SITE/assets/$PKG/$PKG-$V.tgz" ${DEFAULT_SKILLS_REPO:+--allow-value "$DEFAULT_SKILLS_REPO"} >&2 \
+      ${ALLOW_IMAGE:+--allow-image "$ALLOW_IMAGE"} \
       || { rm -rf "${EXT:?}/$V" "$EXT/$V.tgz" "$SITE/assets/$PKG/$PKG-$V.tgz"; echo "refused: the publish guard found hits; $V is not laid out" >&2; exit 1; }
     ;;
 esac

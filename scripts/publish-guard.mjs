@@ -5,7 +5,7 @@
 // that names one person, may reach it.
 //
 //   node scripts/publish-guard.mjs --tree <checkout> --dist <dist-pkg/dev-extension-<v>> --archive <x.tgz> [...]
-//                                  [--allow-value <owner/name>]
+//                                  [--allow-value <owner/name>] [--allow-image ghcr.io/<owner>/dev-workspace]
 //
 // Each hit is printed as `<where>: <file>:<line>: <rule>`, never the matched text, and any hit exits 1. `--tree`
 // runs the repository check with its allowlist, exactly as tests/no-personal-data.test.mjs does. The built output
@@ -18,6 +18,12 @@
 //   - `--allow-value`, the default skills repository release-site.sh put into the chart (onboarding P4, D1): blanked
 //     only on the one chart line that carries it (`dev.rancher.io/default-skills-repo: <it>`), so the same name
 //     anywhere else in the bundle, the chart or the tree is still a hit;
+//   - `--allow-image`, the workspace image's package, `ghcr.io/<owner>/dev-workspace` (promote-release.mjs gives the
+//     public repository's owner's, by dev-api/release-runner.mjs's releaseRunnerImageRepo): the release Job writes
+//     the image the image Job published into the bundle by digest (WORKSPACE_IMAGE_RELEASED), under the login that
+//     owns the package. Blanked in the built package only, and only as that package by digest
+//     (`<it>@sha256:<64 hex>`, not inside a longer name or address), so another owner's, a tag, or the login
+//     anywhere else is still a hit;
 //   - publish-guard-allowlist.json: a file (its version written `<v>`), a rule, the exact number of hits allowed and a
 //     reason of 20 or more characters. Third-party code bundled from node_modules is what it is for. An entry that
 //     allows nothing fails, as the tree's allowlist does, and there may be at most eight;
@@ -179,6 +185,23 @@ export function publishGuardUnline(text, value = '') {
   return text.replace(new RegExp(`^(\\s*${ esc(PUBLISH_SKILLS_KEY) }:\\s*)(["']?)${ esc(value) }\\2[ \\t]*$`, 'gm'), '$1');
 }
 
+/**
+ * The workspace image's package, as `--allow-image` names it: dev-api/release-runner.mjs's RELEASE_RUNNER_IMAGE_PACKAGE
+ * under an owner's lower-case login (releaseRunnerImageRepo), and nothing else.
+ */
+export const PUBLISH_IMAGE_PACKAGE = 'dev-workspace';
+export const PUBLISH_ALLOW_IMAGE = new RegExp(`^ghcr\\.io\\/[a-z0-9][a-z0-9-]{0,38}\\/${ PUBLISH_IMAGE_PACKAGE }$`);
+
+/** `text` with each `<image>@sha256:<64 hex>` blanked (same length, so lines stay put); unchanged without an image. */
+export function publishGuardUnimage(text, image = '') {
+  if (!PUBLISH_ALLOW_IMAGE.test(image)) {
+    return text;
+  }
+  const esc = image.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+
+  return text.replace(new RegExp(`(?<![A-Za-z0-9._/@:-])${ esc }@sha256:[0-9a-f]{64}(?![A-Za-z0-9])`, 'g'), (m) => '#'.repeat(m.length));
+}
+
 /** The shape `--allow-site` takes: an https address with no query, fragment or credentials. */
 export const PUBLISH_ALLOW_SITE = /^https:\/\/[A-Za-z0-9.-]+(\/[A-Za-z0-9._-]+)*$/;
 
@@ -312,7 +335,7 @@ export function publishUrlHits(text, { base = '', pluginBase = '', legacyPluginB
 
 /** The hits in every file under `dir`, as `{ file, line, rule, set, decoded }`, with the built output's one mask. */
 export async function publishGuardScanDir(dir, {
-  pkg = PKG, vendor = publishGuardVendorHashes(), allowValue = '', allowSite = '',
+  pkg = PKG, vendor = publishGuardVendorHashes(), allowValue = '', allowSite = '', allowImage = '',
 } = {}) {
   const { guard, mask } = await guardOf(pkg);
   const compiled = guard.compileIdentifiers(guard.loadDigests(path.join(pkg, 'tests', 'personal-data-digests.json')));
@@ -324,7 +347,7 @@ export async function publishGuardScanDir(dir, {
     if (guard.isBinary(buf) || vendor.has(sha256(buf))) {
       continue;
     }
-    for (const h of guard.scanText(publishGuardUnsite(publishGuardUnline(buf.toString('utf8'), allowValue), allowSite), { compiled, mask })) {
+    for (const h of guard.scanText(publishGuardUnimage(publishGuardUnsite(publishGuardUnline(buf.toString('utf8'), allowValue), allowSite), allowImage), { compiled, mask })) {
       hits.push({ file, ...h });
     }
   }
@@ -502,7 +525,7 @@ export async function publishGuardScanArchive(archive, opts = {}) {
 /** The whole check: `{ lines, ok }`, each line naming where, file, line and rule. */
 export async function publishGuard({
   tree = '', dist = '', archives = [], pkg = PKG, allowlist = JSON.parse(fs.readFileSync(PUBLISH_ALLOWLIST_FILE, 'utf8')), vendor = publishGuardVendorHashes(), treeAllowlist = null, allowValue = '',
-  allowSite = '', site = '', base = '', pluginSite = '', pluginBase = '', legacyPluginBase = '', budget = PUBLISH_CATALOG_BUDGET,
+  allowSite = '', allowImage = '', site = '', base = '', pluginSite = '', pluginBase = '', legacyPluginBase = '', budget = PUBLISH_CATALOG_BUDGET,
 } = {}) {
   const { guard } = await guardOf(pkg);
   const lines = [];
@@ -529,7 +552,8 @@ export async function publishGuard({
   const built = [];
 
   if (dist) {
-    (await publishGuardScanDir(dist, { pkg, vendor })).forEach((h) => built.push({ ...h, where: 'dist' }));
+    // The released workspace image is in the bundle, and only there: the one exception the built package has.
+    (await publishGuardScanDir(dist, { pkg, vendor, allowImage })).forEach((h) => built.push({ ...h, where: 'dist' }));
   }
   for (const archive of archives) {
     (await publishGuardScanArchive(archive, {
@@ -565,6 +589,8 @@ async function main(argv) {
       opts.archives.push(value);
     } else if (flag === '--allow-value' && PUBLISH_ALLOW_VALUE.test(String(value || ''))) {
       opts.allowValue = value;
+    } else if (flag === '--allow-image' && PUBLISH_ALLOW_IMAGE.test(String(value || ''))) {
+      opts.allowImage = value;
     } else if (flag === '--allow-site' && PUBLISH_ALLOW_SITE.test(String(value || ''))) {
       opts.allowSite.push(value);
     } else if (flag === '--site' && value) {
