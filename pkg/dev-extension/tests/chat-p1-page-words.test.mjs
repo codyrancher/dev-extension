@@ -420,3 +420,79 @@ async function flushAll() {
     await Promise.resolve();
   }
 }
+
+/** conversations.ts's whileHeld, run for real. */
+async function realWhileHeld() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-p1-while2-'));
+
+  fs.writeFileSync(path.join(dir, 'while.ts'), `type HeldStart = any;\n${ fnOf(read('conversations.ts'), 'export async function whileHeld') }`);
+  try {
+    return (await import(pathToFileURL(path.join(dir, 'while.ts')).href)).whileHeld;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('plan 8.7: a second press while a start is held starts no second loop and no second conversation, in the drawer and the Assistant', async(t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse(UNTIL) - 120_000 });
+  const whileHeld = await realWhileHeld();
+  const { updateWords } = await import('../chat-state.mjs');
+
+  for (const file of ['components/GlobalConversations.vue', 'components/AgentPanel.vue']) {
+    const method = cut(read(file), '    async startNew(cli = \'\', launch = {}) {', '\n    },\n').trim().replace(/,$/, '');
+    let tries = 0;
+    const startAgentSession = async() => {
+      tries++;
+      if (tries < 3) {
+        throw Object.assign(new Error('held'), { notYet: 'held', busy: 1, until: UNTIL, retryAfter: 10 });
+      }
+
+      return `p-fake-${ tries }`;
+    };
+    const startNew = new Function('requireSetup', 'whenAgentUp', 'whileHeld', 'startAgentSession', 'updateWords', 'conversationLabel', `return ({ ${ method } }).startNew;`)(
+      async() => true, (run) => run(), whileHeld, startAgentSession, updateWords, (id) => id,
+    );
+    const page = {
+      choosing: true, starting: false, startHeld: '', error: '', sessions: [], optimisticIds: [], opened: [],
+      open(s) {
+        this.opened.push(s.id);
+      },
+      show(id) {
+        this.opened.push(id);
+      },
+    };
+    const first = startNew.call(page, 'claude');
+
+    await flushAll();
+    assert.equal(page.startHeld, updateWords('start', { busy: 1, until: UNTIL }), `${ file }: UP-4 while held`);
+    await startNew.call(page, 'claude');
+    t.mock.timers.tick(10_000);
+    await flushAll();
+    await startNew.call(page, 'claude');
+    t.mock.timers.tick(10_000);
+    await flushAll();
+    await first;
+    assert.equal(tries, 3, `${ file }: one loop, its own tries alone`);
+    assert.deepEqual(page.opened, ['p-fake-3'], `${ file }: one conversation`);
+    assert.equal(page.sessions.length, 1);
+    assert.equal(page.startHeld, '', 'cleared once it goes');
+  }
+  assert.match(read('components/AgentPanel.vue'), /<NewConversationModal\n\s+v-if="choosing"\n\s+:initial-cli="defaultCli"\n\s+:busy="!!startHeld"\n\s+:held="startHeld"/, 'the Assistant\'s Start is busy while held');
+});
+
+test('plan 8.7: the rail\'s + and Open conversation are busy for the whole held start, so a second press starts nothing', () => {
+  const rail = read('components/WorkspaceRail.vue');
+
+  for (const [head, guard, set, clear] of [
+    ['    async newConversation(', 'if (this.starting) {\n        return;\n      }', 'this.starting = true;', 'this.starting = false;'],
+    ['    async resumeConversation(conversation) {', 'if (this.resuming) {\n        return;\n      }', 'this.resuming = conversation.id;', 'this.resuming = \'\';'],
+  ]) {
+    const body = cut(rail, head, '\n    },\n');
+    const loop = body.indexOf('await whileHeld(');
+
+    assert.ok(body.indexOf(guard) >= 0 && body.indexOf(guard) < body.indexOf(set), `${ head.trim() }: a press while one goes returns`);
+    assert.ok(body.indexOf(set) < loop && loop < body.indexOf(clear), `${ head.trim() }: busy from before the held loop to after it`);
+    assert.equal(body.split(clear).length - 1, 1, `${ head.trim() }: not busy again until it is over`);
+    assert.match(body.slice(body.lastIndexOf('} finally {')), new RegExp(clear.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'cleared only once it is over');
+  }
+});

@@ -84,6 +84,7 @@ async function makeAdapterRig() {
     'type DialogOption = any;',
     'const ref = <T>(value: T) => ({ value });',
     'const computed = <T>(fn: () => T) => ({ get value() { return fn(); } });',
+    'const handingOff = ref(false);',
     'export const rig: any = {',
     '  sentFrames: [] as any[],',
     '  calls: [] as any[],',
@@ -445,7 +446,7 @@ test('a tmux conversation keeps say(); a structured one with the socket closed i
   assert.deepEqual(mod.pending.value, [], 'delivered on its ack');
 });
 
-test('handoffToTmux() and handoffToAdapter() emit WebSocket hand-off commands (including queued on open)', async() => {
+test('handoffToTmux() and handoffToAdapter() emit WebSocket hand-off commands (one with no socket goes when it opens in time)', async() => {
   const mod = await makeAdapterRig();
 
   // The person's own conversation: only its owner's switch hands it over (plan 8.4).
@@ -465,17 +466,19 @@ test('handoffToTmux() and handoffToAdapter() emit WebSocket hand-off commands (i
   assert.ok(chatSocketMessage(JSON.stringify(mod.rig.sentFrames.at(-1))), 'handoff_to_adapter validates');
   assert.equal(mod.adapterMode.value, 'acp');
 
-  // When socket is not yet open, handoffToAdapter queues and flushes on ws.onopen.
+  // With no socket, it waits for one as the other commands do (plan 8.7), and goes when it opens in time.
   mod.unfollow();
   mod.adapterMode.value = 'tmux';
   mod.rig.sentFrames.length = 0;
-  await mod.handoffToAdapter('stream-json');
-  assert.equal(mod.adapterMode.value, 'stream-json');
-  assert.ok(mod.rig.fakeWs, 'follow() opened a new socket');
+  const going = mod.handoffToAdapter('stream-json');
+
+  assert.ok(mod.rig.fakeWs, 'it opened a new socket');
+  assert.equal(mod.rig.sentFrames.length, 0, 'nothing sent before it opens');
   mod.rig.fakeWs.onopen();
-  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(await going, true);
   assert.equal(mod.rig.sentFrames.at(-1).cmd, 'handoff_to_adapter');
   assert.equal(mod.rig.sentFrames.at(-1).adapter, 'stream-json');
+  assert.equal(mod.adapterMode.value, 'stream-json');
 });
 
 test('applyOption routes model/effort/mode over set_model and set_mode in adapter mode, falling back to tmux when adapterMode is tmux', async() => {

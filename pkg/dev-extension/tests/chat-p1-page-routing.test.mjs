@@ -657,17 +657,32 @@ test('plan 8.4: the owner\'s Chat/Terminal switch hands over; another person\'s 
   assert.equal(shared.adapterMode.value, 'acp', 'and nothing changed here either');
 });
 
-test('plan 8.4: a switch pressed with no socket goes once, on the next open; a reconnect after it sends none', async(t) => {
+test('plan 8.7: a switch with no socket is a command: it says it waits, sends nothing and fails with its line after 10 s, and is never sent on a later open', async(t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const mod = await makeRig({ listing: OWN_ROW });
+  let settled = null;
+  const going = mod.handoffToAdapter('acp').then((ok) => {
+    settled = ok;
+  });
 
-  await mod.handoffToAdapter('acp');
-  socketOf(mod).open();
   await flush();
-  assert.deepEqual(handoffsOf(mod), ['handoff_to_adapter']);
+  assert.equal(mod.connecting.value, true, 'it says it waits');
+  assert.equal(await mod.handoffToAdapter('acp'), false, 'a second press while it waits sends nothing more');
+  t.mock.timers.tick(9_000);
+  await flush();
+  assert.equal(settled, null, 'still waiting at 9 s');
+  t.mock.timers.tick(2_000);
+  await flush();
+  await going;
+  assert.equal(settled, false, 'failed at 10 s');
+  assert.match(mod.error.value, /^Something went wrong reaching /, 'its error line (ER-4 until the designer words it)');
+  assert.equal(mod.connecting.value, false);
+  assert.deepEqual(handoffsOf(mod), []);
+  // Forgotten: the socket opening later, and reconnecting, hands nothing over.
+  socketOf(mod).open();
   socketOf(mod).say(stateFrame());
   await flush();
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 2; i++) {
     socketOf(mod).drop(1006);
     await flush();
     mod.retryReconnect();
@@ -675,7 +690,34 @@ test('plan 8.4: a switch pressed with no socket goes once, on the next open; a r
     socketOf(mod).say(stateFrame());
     await flush();
   }
-  assert.deepEqual(handoffsOf(mod), ['handoff_to_adapter'], 'once');
+  assert.deepEqual(handoffsOf(mod), [], 'never sent on a later open');
+
+  // A socket that opens at 3 s takes it once.
+  const soon = await makeRig({ listing: OWN_ROW });
+  const sent = soon.handoffToAdapter('acp');
+
+  t.mock.timers.tick(3_000);
+  socketOf(soon).open();
+  await flush();
+  assert.equal(await sent, true);
+  assert.deepEqual(handoffsOf(soon), ['handoff_to_adapter']);
+  socketOf(soon).drop(1006);
+  await flush();
+  soon.retryReconnect();
+  socketOf(soon).open();
+  socketOf(soon).say(stateFrame());
+  await flush();
+  assert.deepEqual(handoffsOf(soon), ['handoff_to_adapter'], 'once');
+
+  // The view moved to another conversation while it waited: that one's socket hands nothing over.
+  const moved = await makeRig({ listing: OWN_ROW });
+  const waiting = moved.handoffToAdapter('acp');
+
+  moved.paneId.value = 'conv-fake-other';
+  socketOf(moved).open();
+  await flush();
+  assert.equal(await waiting, false);
+  assert.deepEqual(handoffsOf(moved), []);
 
   const quiet = await makeRig({ listing: OWN_ROW });
 
@@ -694,17 +736,12 @@ test('plan 8.4: the hand-off commands are sent from the two hand-offs alone, whi
     .map((m) => [m[1], [...chatSource.slice(0, m.index).matchAll(/\n {2}(?:async )?function (\w+)\(/g)].at(-1)[1]]);
 
   assert.deepEqual(sends, [
-    ['handoff_to_adapter', 'follow'],
     ['handoff_to_adapter', 'handoffToAdapter'],
     ['handoff_to_tmux', 'handoffToTmux'],
-  ], 'follow\'s is the open sending a switch pressed with no socket');
-  const opened = chatSource.slice(chatSource.indexOf('    ws.onopen = () => {'), chatSource.indexOf('    ws.onmessage'));
-
-  assert.match(opened, /if \(pendingHandoff\) \{\n\s+const target = pendingHandoff;\n\n\s+pendingHandoff = '';/, 'sent once, then forgotten');
-  const assigned = [...chatSource.matchAll(/pendingHandoff = ([^;]+);/g)].map((m) => [m[1], [...chatSource.slice(0, m.index).matchAll(/\n {2}(?:async )?function (\w+)\(/g)].at(-1)[1]]);
-
-  assert.deepEqual(assigned.filter(([v]) => v !== "''"), [['next', 'handoffToAdapter']], 'only the switch sets one');
-  assert.ok(assigned.some(([v, fn]) => v === "''" && fn === 'readAgain'), 'a re-read forgets one');
+  ]);
+  // Nothing is kept for a later open (plan 8.7): the switch waits as the commands do, or fails.
+  assert.doesNotMatch(chatSource, /pendingHandoff/);
+  assert.match(innerFn(chatSource, '  async function handoffToAdapter('), /const opened = await socketWithin\(COMMAND_SOCKET_MS\);/);
   for (const fn of ['handoffToAdapter', 'handoffToTmux']) {
     const body = innerFn(chatSource, `  async function ${ fn }(`);
 

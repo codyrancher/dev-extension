@@ -1021,6 +1021,10 @@ export default {
 
         return;
       }
+      // A start held for running replies is still going (UP-4): a second press makes no second conversation.
+      if (this.startHeld) {
+        return;
+      }
       this.error = '';
       // ── onboarding: the coding agent, asked for here if it is not set up (on a Dev page; elsewhere it goes ahead) ──
       if (!await requireSetup(['agent'], 'A new conversation starts with your coding agent.')) {
@@ -1833,6 +1837,7 @@ export default {
     <NewConversationModal
       v-if="choosing"
       :initial-cli="defaultCli"
+      :busy="!!startHeld"
       :held="startHeld"
       @start="(asked) => startNew(asked.cli, asked)"
       @close="choosing = false"

@@ -1355,7 +1355,9 @@ export function useConversation(source: () => ConversationSource) {
   /** Connecting (M3): no state heard since this chat began, said a second in, or at once when a message is held. */
   /** A send waiting to learn which road it takes (C6): connecting too, as it waits on the same socket. */
   const roadWait = ref(false);
-  const connecting = computed(() => (structured.value && !stateHeard.value && (connectDue.value || heldCount.value > 0)) || roadWait.value);
+  /** A Chat/Terminal switch waiting for the socket (plan 8.7): connecting too, as the commands' wait is busy at once. */
+  const handingOff = ref(false);
+  const connecting = computed(() => (structured.value && !stateHeard.value && (connectDue.value || heldCount.value > 0)) || roadWait.value || handingOff.value);
   /** The held messages, said while the socket is not there (NT-1): one sentence for both skins. */
   /** Sent while the agent wakes, waiting on its start (BD-1w): counted in the note until it is ready (NT-3). */
   const wakingCount = computed(() => pending.value.filter((p: any) => p?.structured && p.waking && !p.held && !p.failed).length);
@@ -4268,7 +4270,6 @@ export function useConversation(source: () => ConversationSource) {
    */
   const adapterMode = ref<'tmux' | 'acp' | 'stream-json'>(adapterAtStart());
   let adapterSnapshot: any = null;
-  let pendingHandoff: '' | 'acp' | 'stream-json' = '';
   const adapterAcks = new Map<string, { resolve: (frame: any) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   let socket: WebSocket | null = null;
   /** The last ask sent over the push, and what waits on each one's answer. */
@@ -4489,16 +4490,6 @@ export function useConversation(source: () => ConversationSource) {
         });
         for (const waiting of [...socketWaiters]) {
           waiting();
-        }
-        if (pendingHandoff) {
-          const target = pendingHandoff;
-
-          pendingHandoff = '';
-          sendAdapterCommand('handoff_to_adapter', { adapter: target }).then((ack: any) => {
-            if (ack?.ok !== false) {
-              adapterMode.value = (ack?.adapter || target) as 'tmux' | 'acp' | 'stream-json';
-            }
-          }).catch(() => {});
         }
       }
     };
@@ -5559,30 +5550,45 @@ export function useConversation(source: () => ConversationSource) {
     if (!ownRow()) {
       return false;
     }
+    // A second press while one waits sends nothing more.
+    if (handingOff.value) {
+      return false;
+    }
     const next: 'acp' | 'stream-json' = target
       || (adapterMode.value !== 'tmux' ? adapterMode.value : (cli.value === 'agy' ? 'acp' : 'stream-json'));
 
-    if (!hasOpenSocket()) {
-      pendingHandoff = next;
-      adapterMode.value = next;
-      follow();
+    const forPane = paneId.value;
+
+    handingOff.value = true;
+    try {
+      // A command, so the commands' rule (M8, plan 8.7): at most 10 s for the socket, then an error line, and forgotten.
+      // Never kept for a later open, which minutes on would convert a conversation long after the person switched.
+      const opened = await socketWithin(COMMAND_SOCKET_MS);
+
+      // The view moved meanwhile: the socket now open is another conversation's, which nobody switched.
+      if (paneId.value !== forPane) {
+        return false;
+      }
+      if (!opened) {
+        error.value = adapterTroubleLine('', agentWord());
+
+        return false;
+      }
+      const ack = await sendAdapterCommand('handoff_to_adapter', { adapter: next });
+
+      if (ack?.ok === false) {
+        throw new Error(String(ack.error || 'Could not resume structured adapter'));
+      }
+      adapterMode.value = (ack?.adapter || next) as 'tmux' | 'acp' | 'stream-json';
 
       return true;
+    } finally {
+      handingOff.value = false;
     }
-    pendingHandoff = '';
-    const ack = await sendAdapterCommand('handoff_to_adapter', { adapter: next });
-
-    if (ack?.ok === false) {
-      throw new Error(String(ack.error || 'Could not resume structured adapter'));
-    }
-    adapterMode.value = (ack?.adapter || next) as 'tmux' | 'acp' | 'stream-json';
-
-    return true;
   }
 
   /** Cleanly hand a structured adapter conversation back to tmux before interactive terminal takeover. */
   async function handoffToTmux(): Promise<boolean> {
-    pendingHandoff = '';
     if (!ownRow()) {
       return false;
     }
@@ -5972,7 +5978,6 @@ export function useConversation(source: () => ConversationSource) {
       adapterMode.value = adapterAtStart();
     }
     adapterSnapshot = null;
-    pendingHandoff = '';
     resetConnecting();
     restarted.value++;
     // The push was this conversation's: closed, and the next one opened from nothing.

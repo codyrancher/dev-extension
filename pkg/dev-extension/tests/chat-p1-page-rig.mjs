@@ -143,6 +143,7 @@ export async function makeRig({
     lineOf(chatSource, '  const canSend = computed('),
     lineOf(chatSource, '  const heldCount = computed('),
     lineOf(chatSource, '  const roadWait = ref('),
+    lineOf(chatSource, '  const handingOff = ref('),
     lineOf(chatSource, '  const connecting = computed('),
     lineOf(chatSource, '  const wakingCount = computed('),
     chatSource.slice(chatSource.indexOf('  const heldNote = computed('), chatSource.indexOf('\n  });\n', chatSource.indexOf('  const heldNote = computed(')) + 7),
@@ -257,7 +258,7 @@ export async function makeRig({
     '  cli, from, heardList, adapterMode, state, pane, paneText, messages, draft, pending, error, attached, alive, polledAt, canSend, structured, connecting, heldCount, heldNote,',
     '  takenOver, manager, code, optionBusy, stopping, answering, reconnecting, reconnectFailed, restart,',
     '  follow, unfollow, heard, begin, send, resend, discard, choose, answerOther, stop, applyOption, restartNow, login, retryReconnect,',
-    '  warm, composerFocus, warmFailed, pasting, wakingCount, roadWait, reconnectNow, wentOffline, handoffToAdapter, handoffToTmux, poll, askPush, sending, adapterTrouble,',
+    '  warm, composerFocus, warmFailed, pasting, wakingCount, roadWait, reconnectNow, wentOffline, handoffToAdapter, handoffToTmux, poll, askPush, sending, adapterTrouble, paneId,',
     `  ${ [...FLOOR, ...NO_TMUX].join(', ') },`,
     '};',
   ].join('\n'));
