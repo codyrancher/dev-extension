@@ -242,6 +242,7 @@ export default {
     back-label="Back to Next up"
     :menu="menu"
     testid="workspace-modal"
+    :history-entry="false"
     @close="close"
     @menu="onMenu"
   >

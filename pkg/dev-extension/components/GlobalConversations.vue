@@ -533,6 +533,7 @@ export default {
     below-header
     hide-close
     title="Conversations"
+    :history-entry="false"
     @close="back"
   >
     <Stack gap="3">

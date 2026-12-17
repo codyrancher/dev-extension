@@ -1,5 +1,6 @@
 // 01: Standard-mode shell & navigation (desktop + mobile drawer, header menu, Conversations mark), and the phone's
-// layers keeping the page: no way out of the conversation list or a conversation goes back past Workbench's first entry.
+// layers keeping the page: no way out of the conversation list, a conversation, the drawer or a dialog goes back past
+// Workbench's first entry.
 import assert from 'node:assert/strict';
 import { devUrl } from '../lib/rancher-auth.mjs';
 import { sleep } from '../lib/cdp-driver.mjs';
@@ -246,12 +247,21 @@ async function layersKeepThePage(ctx) {
         failures.push(`${ name }: ${ e.message.split('\n')[0] }`);
       }
     }
-    // The phone's drawer, with nothing else up: Back closes it (it had no entry, and Back left Workbench, 2026-12-17).
+    // The phone's drawer and a dialog, with nothing else up: Back closes them (neither had an entry, and Back left
+    // Workbench, 2026-12-17).
     const drawerUp = () => page.eval('!!document.querySelector(\'[data-testid="dev-drawer-toggle"][aria-expanded="true"]\')').catch(() => false);
     const drawer = async() => {
       await page.click('[data-testid="dev-drawer-toggle"]');
       await settled();
       assert.equal(await drawerUp(), true, 'the drawer did not open');
+    };
+    const sheetUp = () => page.eval('!!document.querySelector(\'[data-testid="trust-sheet"]\')').catch(() => false);
+    // My Work's How it works, by a press: its entry over the page's.
+    const sheet = async(first) => {
+      await page.click('[data-testid="my-work-trust-open"]');
+      await page.waitFor('[data-testid="trust-sheet"]');
+      await settled();
+      assert.equal((await nav()).index, first + 1, 'the dialog put no entry in history');
     };
     const alone = [
       ['the drawer, then the back gesture', '', async(first) => {
@@ -282,6 +292,61 @@ async function layersKeepThePage(ctx) {
         assert.ok(there.url.includes('/dev/c/_/tools'), `the page the drawer opened was undone (now ${ there.url.replace(origin, '') })`);
         await gesture();
         assert.ok((await nav()).url.includes('/dev/c/_/my-work'), 'Back from it is the page under it');
+
+        return first;
+      }],
+      // A dialog (UiModal) has an entry of its own on a phone, so Back closes it and stays on the page; its × and Escape
+      // go back through that entry. My Work's How it works is one any page has: it only reads.
+      ['a dialog, then the back gesture', '', async(first) => {
+        await sheet(first);
+        await ctx.snap('p5-dialog-phone-open');
+        await gesture();
+        assert.equal(await sheetUp(), false, 'Back left the dialog up');
+        await ctx.snap('p5-dialog-phone-after-back');
+
+        return first;
+      }],
+      ['a dialog, then ×', '', async(first) => {
+        await sheet(first);
+        await page.click('[data-testid="trust-sheet-close"]');
+        await settled();
+        assert.equal(await sheetUp(), false);
+
+        return first;
+      }],
+      ['a dialog, then Escape', '', async(first) => {
+        await sheet(first);
+        await escape();
+        assert.equal(await sheetUp(), false);
+
+        return first;
+      }],
+      // The drawer over a dialog: Back closes the drawer, and the next Back the dialog.
+      ['a dialog, then ☰ and the back gesture twice', '', async(first) => {
+        await sheet(first);
+        await drawer();
+        assert.equal((await nav()).index, first + 2, 'the drawer\'s entry over the dialog\'s');
+        await ctx.snap('p5-dialog-phone-drawer-over');
+        await gesture();
+        assert.equal(await drawerUp(), false, 'Back left the drawer up');
+        assert.equal(await sheetUp(), true, 'Back closed the dialog under the drawer as well');
+        await gesture();
+        assert.equal(await sheetUp(), false);
+
+        return first;
+      }],
+      // At a desktop's width a dialog has no entry, as before: its × closes it where it is.
+      ['a dialog at a desktop\'s width, then ×', '', async(first) => {
+        await desktop();
+        await settled();
+        await page.click('[data-testid="my-work-trust-open"]');
+        await page.waitFor('[data-testid="trust-sheet"]');
+        await settled();
+        assert.equal((await nav()).index, first, 'a desktop\'s dialog put an entry in history');
+        await ctx.snap('p5-dialog-desktop-open');
+        await page.click('[data-testid="trust-sheet-close"]');
+        await settled();
+        assert.equal(await sheetUp(), false);
 
         return first;
       }],

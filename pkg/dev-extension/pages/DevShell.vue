@@ -24,6 +24,7 @@ import UsageMeters from '../components/UsageMeters.vue';
 import GlobalConversations from '../components/GlobalConversations.vue';
 import { closeConversationModal } from '../components/ConversationModal.vue';
 import { drawerHistory } from '../drawer-history.mjs';
+import { dialogHistoryStart } from '../dialog-history.mjs';
 import { readKept, writeKept } from '../page-memory.mjs';
 import VpnLogin from '../components/VpnLogin.vue';
 import GithubSignin from '../components/GithubSignin.vue';
@@ -554,6 +555,9 @@ export default {
     document.addEventListener('visibilitychange', this.onVisibility);
     document.addEventListener('keydown', this.onKey);
     this.startDrawerHistory();
+    // A phone's dialogs keep an entry each (dialog-history.mjs): count navigations from the start, and step off one a
+    // reload came back on.
+    dialogHistoryStart(this.$router);
     // Hold dev-api pollers, hub watches, and hooks loader until Cluster Setup is ready so pre-setup and setup screens
     // do not fire 404/401/WS storms.
     this.stopSetupHold = whenSetupReleased(async() => {

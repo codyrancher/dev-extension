@@ -230,6 +230,7 @@ export default {
     :close-label="closeLabel"
     :title="label"
     :testid="testid"
+    :history-entry="false"
     @close="requestClose"
   >
     <template #title>

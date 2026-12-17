@@ -17,7 +17,11 @@ import { depthOf, openLayer, pressBegan } from './layers';
 import { modalStack } from './modal-stack';
 import { isNarrow } from '../design/narrow';
 import { visibleInsets } from '../viewport-insets.mjs';
+import { dialogHistory } from '../dialog-history.mjs';
 import SMenu from './ui/SMenu.vue';
+
+/** Every dialog up, oldest first: the last is the top one, the only one that takes a history entry. */
+const shown = [];
 
 /**
  * ── workspace design ── One slot of the view that holds this dialog's header (UiModalHead), drawn here.
@@ -217,11 +221,22 @@ export default {
       type:    String,
       default: '',
     },
+
+    /**
+     * On a phone (760px and under), an entry in history while it is up, so the back gesture closes it and stays on the
+     * page (dialog-history.mjs). Off for a layer that keeps an entry of its own: the conversation dialog and list, and
+     * a workspace over the page. A dialog opened over that workspace has an entry from it, and none from here.
+     */
+    historyEntry: {
+      type:    Boolean,
+      default: true,
+    },
   },
 
   /**
-   * `close`, with why: 'escape', 'veil' or 'button'. A caller that treats them alike ignores it;
-   * the media viewer goes back to its grid on Escape rather than out.
+   * `close`, with why: 'escape', 'veil', 'button' or 'back' (a sheet header's ‹, or a phone's back gesture). A caller
+   * that treats them alike ignores it; the media viewer goes back to its grid on Escape rather than out. On a phone the
+   * dialog's own ways out go back through its history entry first, so `close` comes once that Back has landed.
    */
   emits: ['close', 'menu'],
 
@@ -325,7 +340,7 @@ export default {
           // this dialog's.
           e.stopPropagation();
           if (this.closable) {
-            this.$emit('close', 'escape');
+            this.requestClose('escape');
           }
 
           return true;
@@ -350,6 +365,18 @@ export default {
     } else if (modalStack.pages > 0 && this.depth > 0) {
       this.inPage = true;
       modalStack.inPage += 1;
+    }
+    shown.push(this);
+    // A phone's back gesture closes it. Not one that cannot be closed, and not one inside a workspace over the page,
+    // which gives the dialogs opened in it an entry each (WorkspaceModal).
+    if (this.historyEntry && this.closable && !this.inPage && isNarrow()) {
+      this.backEntry = dialogHistory({
+        shut:   (why) => this.$emit('close', why),
+        narrow: isNarrow,
+        isTop:  () => shown[shown.length - 1] === this,
+        router: this.$router || null,
+      });
+      this.backEntry.open();
     }
     // ── decision sheets ── A sheet is opaque and in place once its enter animation's time is up, whether or
     // not the animation ran: a tab that draws no frames (in the background, or under automation) held a
@@ -399,6 +426,10 @@ export default {
       document.removeEventListener('focusout', this.onViewport, true);
     }
     this.closeLayer?.();
+    if (shown.includes(this)) {
+      shown.splice(shown.indexOf(this), 1);
+    }
+    this.backEntry?.close();
     modalStack.dialogs = Math.max(0, modalStack.dialogs - 1);
     if (this.size === 'page') {
       modalStack.pages = Math.max(0, modalStack.pages - 1);
@@ -417,6 +448,13 @@ export default {
   },
 
   methods: {
+    /** Its own ways out (×, ‹, Escape, the veil): on a phone back through its entry, and `close` once that has landed. */
+    requestClose(why) {
+      if (!this.backEntry?.leave(why)) {
+        this.$emit('close', why);
+      }
+    },
+
     /**
      * `fill`: how far the visible viewport is from the window's top and bottom (viewport-insets.mjs). A keyboard
      * covers the bottom, and a phone may pan the top away to show the caret.
@@ -520,7 +558,7 @@ export default {
 
       this.pressedOnVeil = false;
       if (this.dismissible && pressed) {
-        this.$emit('close', 'veil');
+        this.requestClose('veil');
       }
     },
   },
@@ -565,7 +603,7 @@ export default {
             class="dev-modal__back"
             :aria-label="backLabel"
             :data-testid="testid ? `${ testid }-back` : null"
-            @click="$emit('close', 'back')"
+            @click="requestClose('back')"
           >
             <svg
               viewBox="0 0 16 16"
@@ -665,7 +703,7 @@ export default {
             :aria-label="closeLabel || (closeIcon === 'back' ? 'Back' : 'Close')"
             v-clean-tooltip="closeLabel || (closeIcon === 'back' ? 'Back (Esc)' : 'Close (Esc)')"
             :data-testid="testid ? `${ testid }-close` : null"
-            @click="$emit('close', 'button')"
+            @click="requestClose('button')"
           >
             <svg
               viewBox="0 0 16 16"
