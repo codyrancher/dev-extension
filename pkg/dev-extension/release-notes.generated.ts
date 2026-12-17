@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1015",
+    "date": "2026-12-17",
+    "summary": "On a phone, the back gesture closes the menu drawer instead of leaving Workbench, and a login page reached while you are still signed in returns you to Workbench."
+  },
+  {
     "version": "0.3.1014",
     "date": "2026-12-16",
     "summary": "On a phone, the menu button no longer drops you on the login page as if you had been signed out, and a login page left behind in your history takes you back to Workbench while you are still signed in."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.986",
     "date": "2026-12-15",
     "summary": "Hardened chat against false Antigravity dialog blocks with Send anyway recovery, fixed Antigravity Claude sign-in flashes, added My Work ask chips, and raised media viewer limit to 32MB."
-  },
-  {
-    "version": "0.3.985",
-    "date": "2026-12-15",
-    "summary": "Fixed mobile chat scrolling the page behind the keyboard by locking AppShell scroll and overscroll chaining, and ensured mobile nav clicks always close the drawer."
   }
 ];
 

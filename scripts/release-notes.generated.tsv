@@ -1,1 +1,1 @@
-0.3.1014	19c4e946b44b0aed	On a phone, the menu button no longer drops you on the login page as if you had been signed out, and a login page left behind in your history takes you back to Workbench while you are still signed in.
+0.3.1015	19c4e946b44b0aed	On a phone, the back gesture closes the menu drawer instead of leaving Workbench, and a login page reached while you are still signed in returns you to Workbench.
