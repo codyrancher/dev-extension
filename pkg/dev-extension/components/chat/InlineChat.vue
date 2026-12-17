@@ -71,9 +71,11 @@ const chat = useConversation(() => ({
 // unwrapped in a template, only a top-level one is.
 const {
   turns, working, pane, state, draft, draftImages, canSend, sending, canForceSend, forcing, slashMatches, slashSpot, caret,
-  grew, restarted, attached, error, pending, paneTail, modelInfo,
+  grew, restarted, attached, error, pending, paneTail, modelInfo, heldNote,
 } = chat;
 const waitingCount = computed(() => pending.value.length + (Array.isArray(state.value?.queue) ? state.value.queue.length : 0));
+/** Whose conversation it is, for the turns' own words ("in Claude's queue"). */
+const agentName = computed(() => (chat.cli.value === 'agy' ? 'Antigravity' : 'Claude'));
 
 /** Subagents at work, said under claude's own working row (ChatTurns). */
 // Everything running beside the conversation (subagents.mjs), for the capped live strip and its panel.
@@ -104,7 +106,8 @@ function openSubagents(from: Element | null): void {
  * it at once. That shape is a dialog now (see `readPane`), so the common case should never
  * reach here; this is the net under the ones that are not.
  */
-const stuck = computed(() => turns.value.some((turn) => turn.failed));
+// A terminal's trouble: a structured chat has none, and its message that did not go says so on its own bubble.
+const stuck = computed(() => !chat.structured.value && turns.value.some((turn) => turn.failed));
 
 const look = ref(readLook());
 const composer = ref<InstanceType<typeof ChatComposer> | null>(null);
@@ -122,7 +125,7 @@ const nothing = computed(() => {
   if (!props.session) {
     return 'Starting a conversation…';
   }
-  if (!attached.value) {
+  if (!attached.value && !chat.structured.value) {
     return 'Nothing is running here yet. Say something to start it.';
   }
 
@@ -201,6 +204,7 @@ function onCode(text: string): void {
           :status="pane.status"
           :subagents="subagentRows"
           :turn-at="chat.turnAt.value"
+          :agent="agentName"
           :empty="nothing"
           :times="look.times"
           :tool-io="look.toolIo"
@@ -268,6 +272,8 @@ function onCode(text: string): void {
         </Row>
       </Row>
       <UiText v-else-if="error" as="p" size="xs" tone="error" data-testid="chat-error">{{ error }}</UiText>
+      <!-- Held for a socket that is not there: the drawer's own words for it (NT-1). -->
+      <UiText v-else-if="heldNote" as="p" size="xs" tone="muted">{{ heldNote }}</UiText>
       <UiText v-else-if="waitingCount" as="p" size="xs" tone="muted">{{ waitingCount }} waiting to go in.</UiText>
 
       <!--
@@ -307,6 +313,8 @@ function onCode(text: string): void {
         @pick="chat.pickCommand($event)"
         @paste="onPaste"
         @send="onSend"
+        @focusin="chat.composerFocus(true)"
+        @focusout="chat.composerFocus(false)"
       />
     </Stack>
   </Box>

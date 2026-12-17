@@ -75,8 +75,9 @@ import { closingRefs } from '../linked-refs.mjs';
 import { markPrReady } from '../mark-ready'; // Mark ready, shared with My Work (2026-11-27)
 import {
   listConversations, startPaneDetached, workspaceAgentStates, renameConversation, forkConversation, createConversation, onConversations,
-  restConversation, conversationsHeard,
+  restConversation, conversationsHeard, whileHeld,
 } from '../conversations';
+import { updateWords } from '../chat-state.mjs';
 import {
   closedPreviewOf, closedOf, closeQuestion, stopQuestion, closedLine,
 } from '../conversation-close.mjs';
@@ -423,6 +424,9 @@ export default {
       tabOrder:  readTabOrder(`rail:${ this.workspace?.name || '' }`),
       /** Which conversation is being brought back up right now, by id, so its button can wait. */
       resuming:  '',
+      /** A start held for running replies: when it goes, beside the dialog's Start, or Open conversation's (UP-4). */
+      startHeld:  '',
+      resumeHeld: '',
       /**
        * The conversations closed from their tab, id to when (the person's preferences): rested and kept, listed as
        * closed and opened again from there (W6). `?closed-preview=1` draws this workspace's as closed, for a capture.
@@ -435,6 +439,11 @@ export default {
       resting:   {},
       /** Previously-live conversations held mounted briefly while reattaching across a state-api restart. */
       recentLive: {},
+      /**
+       * Structured chats seen running on this visit that went to rest without this page resting them (C4, M2): kept on
+       * screen, saying they rest, for the next message to wake. Never a viewer's, whose open chat must not wake them.
+       */
+      keptChats:  {},
       /** A conversation is being started from the strip's + button. */
       starting:  false,
       /** Which CLI the plain press of the + uses; the drawer's choice, read from the prefs. */
@@ -493,17 +502,23 @@ export default {
       if (setup.state === 'failed') {
         return { color: 'error', text: `Setting this workspace up stopped at "${ setup.step }": ${ setup.error }${ which ? ` ${ which } has not started.` : '' }`, retry: true };
       }
+      // A step waiting on the hold on restarts (CC-5): when it goes, in the designer's words (UP-2, UP-3), not the hold's.
+      const held = setup.held || null;
+
       if (setup.state === 'waiting') {
+        const why = held ? updateWords('banner', held) : setup.error;
+
         return {
           color: 'warning',
-          text:  setup.needs === 'rancher-token' ? `Waiting for a Rancher token, which this page is handing over: ${ setup.error }` : `Waiting: ${ setup.error }`,
+          text:  setup.needs === 'rancher-token' ? `Waiting for a Rancher token, which this page is handing over: ${ why }` : `Waiting: ${ why }`,
           retry: true,
         };
       }
+      const failed = setup.error && !held ? ` (the last try failed: ${ setup.error }; trying again)` : '';
 
       return {
         color: 'info',
-        text:  `Setting up: ${ setup.note }${ setup.error ? ` (the last try failed: ${ setup.error }; trying again)` : '' }.${ which ? ` ${ which } starts by itself when it is ready.` : '' }`,
+        text:  `Setting up: ${ held ? updateWords('note', held) : setup.note }${ failed }.${ which ? ` ${ which } starts by itself when it is ready.` : '' }`,
         retry: false,
       };
     },
@@ -1448,6 +1463,9 @@ export default {
       for (const c of (list || [])) {
         if (!c?.id) {
           continue;
+        }
+        if (!c.alive && seen[c.id] && !this.keptChats[c.id] && this.keepsChat(c)) {
+          this.keptChats = { ...this.keptChats, [c.id]: true };
         }
         if (c.alive) {
           seen[c.id] = true;
@@ -3375,8 +3393,13 @@ export default {
 
           return;
         }
-        await prepareWorkspaceNow(workspace);
-        await startPaneDetached(workspace, conversation.id);
+        // Started once the hold on restarts lets it, saying when beside Open conversation (UP-4).
+        await whileHeld(async() => {
+          await prepareWorkspaceNow(workspace);
+          await startPaneDetached(workspace, conversation.id);
+        }, (held) => {
+          this.resumeHeld = held ? updateWords('start', held) : '';
+        });
         this.showConversation(conversation.id);
         focusConversation(conversation.id);
         await this.refreshLive();
@@ -3472,8 +3495,11 @@ export default {
       this.error = '';
       try {
         const holder = typeof cli === 'string' ? cli : '';
-        const started = await createConversation({
+        // One that meets the hold on restarts waits for it, saying when beside Start (UP-4).
+        const started = await whileHeld(() => createConversation({
           ...launch, workspace: this.workspace.name, cli: holder, start: true, prepare: true,
+        }), (held) => {
+          this.startHeld = held ? updateWords('start', held) : '';
         });
 
         this.choosing = false;
@@ -3542,12 +3568,31 @@ export default {
       if (this._seenAlive?.[id]) {
         delete this._seenAlive[id];
       }
+      if (this.keptChats[id]) {
+        const kept = { ...this.keptChats };
+
+        delete kept[id];
+        this.keptChats = kept;
+      }
       if (this.recentLive[id]) {
         const next = { ...this.recentLive };
 
         delete next[id];
         this.recentLive = next;
       }
+    },
+
+    /**
+     * A conversation that stays on screen when its agent rests (C4): a structured chat, which says it rests and wakes on
+     * the next message, for its owner or a collaborator. A rest this page made forgets it first (clearRecentLive).
+     */
+    keepsChat(c) {
+      return !!c && (c.adapter === 'acp' || c.adapter === 'stream-json') && !this.isViewer && this.stopping !== c.id;
+    },
+
+    /** Its chat is mounted: running, held across a reattach (recentLive), or kept at rest (keptChats). */
+    chatMounted(c) {
+      return !!c && !!(c.alive || this.recentLive[c.id] || this.keptChats[c.id]);
     },
 
     /** Its agent is running: listed with a state, and not rested (resting is a stopped agent with its conversation kept). */
@@ -4794,7 +4839,7 @@ export default {
               @pick="agentPick"
             />
             <StudioTerminal
-              v-else-if="shownConversation && shownConversation.id === c.id && (c.alive || recentLive[c.id]) && !popped"
+              v-else-if="shownConversation && shownConversation.id === c.id && chatMounted(c) && !popped"
               :key="c.id"
               :session="c.id"
               :mode="c.cli || ''"
@@ -4803,15 +4848,15 @@ export default {
             />
             <!-- Setup starts this conversation itself: until it has, there is nothing to open (W4). -->
             <UiEmptyState
-              v-else-if="shownConversation && shownConversation.id === c.id && !c.alive && !recentLive[c.id] && !!setupBanner && setup.state !== 'failed'"
+              v-else-if="shownConversation && shownConversation.id === c.id && !chatMounted(c) && !!setupBanner && setup.state !== 'failed'"
               description="Your agent starts here once the workspace is set up."
             />
             <UiEmptyState
-              v-else-if="shownConversation && shownConversation.id === c.id && !c.alive && !recentLive[c.id] && isViewer"
+              v-else-if="shownConversation && shownConversation.id === c.id && !chatMounted(c) && isViewer"
               :description="`${ ownerFirstName }'s conversation is resting. It wakes when ${ ownerFirstName } opens it.`"
             />
             <UiEmptyState
-              v-else-if="shownConversation && shownConversation.id === c.id && !c.alive && !recentLive[c.id]"
+              v-else-if="shownConversation && shownConversation.id === c.id && !chatMounted(c)"
               description="This conversation is not running right now. Open it to start the agent here; anything already said in it is kept."
             >
               <template #actions>
@@ -4826,6 +4871,14 @@ export default {
                   />
                   {{ resuming === c.id ? 'Opening…' : 'Open conversation' }}
                 </UiButton>
+                <UiText
+                  v-if="resuming === c.id && resumeHeld"
+                  size="sm"
+                  tone="muted"
+                  data-testid="rail-resume-held"
+                >
+                  {{ resumeHeld }}
+                </UiText>
               </template>
             </UiEmptyState>
           </Tab>
@@ -5469,7 +5522,7 @@ export default {
           @pick="agentPick"
         />
         <StudioTerminal
-          v-else-if="phoneChatConversation && (phoneChatConversation.alive || recentLive[phoneChatConversation.id])"
+          v-else-if="phoneChatConversation && chatMounted(phoneChatConversation)"
           :key="phoneChat"
           :session="phoneChat"
           :mode="phoneChatConversation.cli || ''"
@@ -5487,6 +5540,14 @@ export default {
             >
               {{ resuming === phoneChat ? 'Opening…' : 'Open conversation' }}
             </UiButton>
+            <UiText
+              v-if="resuming === phoneChat && resumeHeld"
+              size="sm"
+              tone="muted"
+              data-testid="rail-resume-held"
+            >
+              {{ resumeHeld }}
+            </UiText>
           </template>
         </UiEmptyState>
       </Box>
@@ -5539,6 +5600,7 @@ export default {
     v-if="choosing"
     :initial-cli="defaultCli"
     :busy="starting"
+    :held="startHeld"
     @start="(asked) => newConversation(asked.cli, asked)"
     @close="choosing = false"
   />

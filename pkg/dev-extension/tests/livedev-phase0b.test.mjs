@@ -650,11 +650,9 @@ test('the repository\'s root CLAUDE.md imports the package\'s, and nothing in a 
   assert.equal(lines[1], '@pkg/dev-extension/CLAUDE.md', 'Claude Code\'s import, relative to this file');
   assert.ok(fs.existsSync(path.join(REPO, 'pkg', 'dev-extension', 'CLAUDE.md')));
   // The layout writes CLAUDE.md at the tree's root, one directory up, never in the checkout; a workspace's
-  // pane leaves the checkout's alone (shell.sh, with the tunnel as its fifth argument); and prepare keeps
-  // only its own files out of git, so this one is tracked like any other.
-  const shell = read('seed/shell.sh');
-
-  assert.match(shell, /if \[ -n "\$SHELL_PREFIX" \]; then\n(\s+#.*\n)*\s+REFRESH_CLAUDE_MD=no\n/);
+  // pane leaves the checkout's alone (session-guide.sh, given the tunnel by shell.sh and agents-api); and
+  // prepare keeps only its own files out of git, so this one is tracked like any other.
+  assert.match(read('seed/agent/session-guide.sh'), /\[ -z "\$SHELL_PREFIX" \] \|\| exit 0/);
   assert.doesNotMatch(checkoutScript({}), /CLAUDE\.md/);
 });
 

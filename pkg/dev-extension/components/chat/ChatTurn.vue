@@ -14,7 +14,7 @@
  * such - that is the whole reason the pending list exists.
  */
 import { computed, ref } from 'vue';
-import { ago, fullTime, toolGroup } from '../../chat-state.mjs';
+import { ago, fullTime, heldBadge, toolGroup } from '../../chat-state.mjs';
 import ChatToolRow from './ChatToolRow.vue';
 import ChatHookBlock from './ChatHookBlock.vue';
 import SubagentLaunch from './SubagentLaunch.vue';
@@ -25,7 +25,7 @@ import { hasActiveChatHooks } from '../../hooks/loader';
 import { credentialWaitsOf } from '../../chat-transcript.mjs';
 import { launchRow, LAUNCH_TOOLS } from '../../subagents.mjs';
 import {
-  Box, Row, Spacer, Stack, UiButton, UiCode, UiCopyButton, UiDisclosure, UiImage, UiRichText, UiText,
+  Box, Row, Spacer, Stack, UiBadge, UiButton, UiCode, UiCopyButton, UiDisclosure, UiImage, UiRichText, UiSplitButton, UiText,
 } from '../../ui';
 import type { ConversationTurn } from '../../chat-conversation';
 import type { HookConversationContext } from '../../hooks/surface';
@@ -110,11 +110,23 @@ const state = computed(() => {
     return 'not confirmed yet';
   }
   if (props.turn.inQueue) {
-    return 'in claude’s queue';
+    return `in ${ props.agent || 'Claude' }'s queue`;
   }
 
   return props.turn.queued ? 'sending' : '';
 });
+
+/** A structured message's badge (BD-1 to BD-4), the drawer's words: its socket's state, not the transcript check's. */
+const badge = computed(() => (props.turn.structured ? heldBadge(props.turn, props.agent || 'Claude', { waking: !!props.turn.waking }) : null));
+
+/** Send again's split button: its face sends again, its caret's one row takes the message off the log. */
+function onResendPick(id: string): void {
+  if (id === 'remove') {
+    emit('discard', props.turn);
+  } else {
+    emit('resend', props.turn);
+  }
+}
 
 /** The moment itself, for the hover. */
 const exact = computed(() => (props.turn.at ? fullTime(props.turn.at) : ''));
@@ -191,9 +203,18 @@ const hookSegments = computed(() => {
         >
           {{ stamp }}
         </UiText>
-        <UiText v-if="state" size="xs" :tone="turn.failed ? 'error' : 'muted'">{{ state }}</UiText>
+        <UiBadge
+          v-if="badge"
+          size="xs"
+          :tone="badge.tone"
+          :title="badge.title"
+          data-testid="chat-turn-held"
+        >
+          {{ badge.word }}
+        </UiBadge>
+        <UiText v-else-if="state" size="xs" :tone="turn.failed ? 'error' : 'muted'">{{ state }}</UiText>
         <UiButton
-          v-if="turn.failed"
+          v-if="turn.failed && !turn.structured"
           variant="link"
           size="small"
           title="Nothing claude writes down mentions this message - not the transcript, not its input queue, not the submit hook. Usually it never reached the agent."
@@ -203,7 +224,7 @@ const hookSegments = computed(() => {
         </UiButton>
         <!-- Off the log, sending nothing: one that is no longer wanted. See `discard`. -->
         <UiButton
-          v-if="turn.failed"
+          v-if="turn.failed && !turn.structured"
           variant="link"
           size="small"
           title="Take it off the log, sending nothing"
@@ -341,6 +362,22 @@ const hookSegments = computed(() => {
           />
           <UiText v-else size="xs" tone="muted" mono>{{ image }}</UiText>
         </template>
+      </Row>
+
+      <!-- Not sent (BD-4): Send again, with Remove behind its caret, as in the drawer. -->
+      <Row v-if="turn.structured && turn.failed" justify="end">
+        <UiSplitButton
+          variant="secondary"
+          small
+          :options="[{ id: 'again', label: 'Send again' }]"
+          value="again"
+          :menu="[{ id: 'remove', label: 'Remove' }]"
+          label="Send again"
+          testid="chat-turn-resend"
+          @pick="onResendPick"
+        >
+          Send again
+        </UiSplitButton>
       </Row>
     </Stack>
   </Box>

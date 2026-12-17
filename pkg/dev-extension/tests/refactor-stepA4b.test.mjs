@@ -418,7 +418,11 @@ const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'newConversation', 'c
   'conversationsRing', 'conversationsListFresh', 'conversationCli', 'conversationPaneStart', 'conversationPrepare', 'conversationCreate', 'conversationRename', 'conversationEnd',
   'conversationQueue', 'conversationUnqueue', 'conversationContext', 'conversationStart', 'conversationFork', 'conversationScreen',
   // Multi-user P3.4: whose pod a conversation is in, and what waits for that pod to restart.
-  'agentsHeldFor', 'conversationWaits', 'conversationUnwait'];
+  'agentsHeldFor', 'conversationWaits', 'conversationUnwait',
+  // Chats P1 (B1): a new conversation's runtime, its owner's setting; nobody acts here, so it is the default's.
+  'conversationAdapterFor', 'preferredAdapterFor',
+  // Chats P1 (B2): the runtime a start asks for, only of an agents-api that says it gives it to a never-run one alone.
+  'paneStartAdapter'];
 
 /** The A4b block of the route table, as it ships. */
 function routeTable() {
@@ -604,7 +608,7 @@ test('POST /conversations: made by agents-api, named, its context staged and its
 
   assert.equal(made.status, 200, made.answer.error);
   assert.deepEqual(made.answer, {
-    id: 'p-cr_scratch-1', title: 'A scratch', workspace: 'cr', cli: '', started: false, queued: 'Hello.',
+    id: 'p-cr_scratch-1', title: 'A scratch', workspace: 'cr', cli: '', adapter: 'stream-json', started: false, queued: 'Hello.',
   });
   assert.equal(fs.readFileSync(inW('sessions/p-cr_scratch-1/.title'), 'utf8'), 'A scratch\n');
   assert.equal(fs.readFileSync(inW('sessions/p-cr_scratch-1.context.md'), 'utf8'), 'Lines 1-2');
@@ -619,7 +623,7 @@ test('POST /conversations: made by agents-api, named, its context staged and its
 
   assert.equal(plus.status, 200, plus.answer.error);
   assert.deepEqual(plus.answer, {
-    id: 'p-cr-2', title: '', workspace: 'cr', cli: 'agy', started: true, prepared: true,
+    id: 'p-cr-2', title: '', workspace: 'cr', cli: 'agy', adapter: 'acp', started: true, prepared: true,
   });
   assert.deepEqual(rig.panes(), [paneArgv('p-cr-2', 'cr', 'agy')]);
   assert.deepEqual(rig.woken, [{ name: 'cr', waitMs: 0, wake: true }], 'a stopped workspace started, and not waited for');
@@ -861,7 +865,7 @@ test('the routes are dev-api\'s own: dispatched with their bodies, documented, a
   }
   // Each write is a helper dev-api's own workspace service uses, and so goes where it goes.
   // Since multi-user P3.4 whether the caller's pod mounts the workspace yet is asked between the two (plan 2.1 rev 1).
-  assert.match(slice('conversationCreate'), /const launch = await launchOfAsk\(ask\.cli, ask\.launch\);\n(?:\s+\/\/.*\n)*\s+const waits = !!ask\.workspace && await conversationWaits\(person\);\n\s+const \{ id, title \} = await newConversation\(\{\n\s+workspace: ask\.workspace, location: locationSlug\(ask\.from\), title: ask\.title, launch, own,\n\s+\}\);/);
+  assert.match(slice('conversationCreate'), /const launch = await launchOfAsk\(ask\.cli, ask\.launch\);\n(?:\s+\/\/.*\n)*\s+const waits = !!ask\.workspace && await conversationWaits\(person\);\n\s+const born = await newConversation\(\{\n\s+adapter: body\?\.adapter \|\| '', workspace: ask\.workspace, location: locationSlug\(ask\.from\), title: ask\.title, launch, own,\n\s+\}\);\n\s+const \{ id, title \} = born;/);
   assert.match(slice('conversationCreate'), /await stageContext\(id, ask\.context\);[\s\S]*await queueFirstMessage\(id, ask\.prompt\)/);
   assert.match(slice('conversationEnd'), /await endHeldConversation\(id\)/);
   assert.match(slice('conversationQueue'), /await queueFirstMessage\(id, text\)/);
@@ -876,8 +880,9 @@ test('the routes are dev-api\'s own: dispatched with their bodies, documented, a
     assert.doesNotMatch(slice(name), /podExec|inAgent\(|agentPodExec\(|agentsOrExec\(|ByExec\(|'\/seed\/sessions\.sh'/, name);
   }
   // Starting a pane is agents-api's since step A5a, here as in the setup.
-  assert.match(slice('conversationPaneStart'), /await wsStartPane\(workspace, id, cli === 'agy' \? 'agy' : '', \{ patient(?:, adapter)? \}\);/);
-  assert.match(slice('conversationPaneStart'), /await paneWrite\('\/conversations\/start', \{ id, cli(?:, \.\.\.\(adapter \? \{ adapter \} : \{\}\))? \}, \{ timeoutMs: PANE_START_WAIT_MS \}, patient\);/);
+  // Chats P1 (B2, B4): with the runtime it asks for, and agents-api's answer returned to the caller.
+  assert.match(slice('conversationPaneStart'), /return wsStartPane\(workspace, id, cli === 'agy' \? 'agy' : '', \{ patient, adapter \}\);/);
+  assert.match(slice('conversationPaneStart'), /return paneWrite\('\/conversations\/start', \{ id, cli, \.\.\.\(runs \? \{ adapter: runs \} : \{\}\) \}, \{ timeoutMs: PANE_START_WAIT_MS \}, patient\);/);
   // The page's start is not patient: a person is waiting on it (refactor-stepA5a.test.mjs).
   assert.match(slice('conversationStart'), /await conversationPaneStart\(id, cli\)\.catch\(/);
   assert.doesNotMatch(slice('conversationPaneStart') + slice('wsStartPane'), /podExec|inAgent\(|\/seed\/shell\.sh/);
@@ -939,6 +944,9 @@ async function pageRig() {
     'const conversationHandle = async(workspace: string, id: string, title = "", cli = "") => ({ workspace, id, title, cli });',
     lineOf(conversationsSource, 'const CONVERSATION_CALL_MS'),
     lineOf(conversationsSource, 'const launchesMade'),
+    // Chats P1 (C1): what a made conversation runs on is kept beside its launch.
+    lineOf(conversationsSource, 'const ADAPTERS'),
+    lineOf(conversationsSource, 'const adapterOf'),
     ...['export async function conversationApi(', 'export function conversationPath(', 'export async function createConversation(',
       'export async function startConversationPane(', 'export async function forkConversation(', 'export async function startPaneDetached('].map((h) => fnOf(conversationsSource, h)),
     lineOf(agentSource, 'export const PROJECT_NAME_RE'),
@@ -1207,7 +1215,7 @@ test('a workspace page\'s new, rename and close controls carry stable test ids',
   // Close rests the conversation (W6, 2026-12-01): its agent stops, and it is kept to open again.
   assert.match(methodOf(rail, '    async closeLive('), /await restConversation\(/);
   assert.doesNotMatch(methodOf(rail, '    async closeLive('), /endConversation\(/);
-  assert.match(methodOf(rail, '    async newConversation('), /await createConversation\(\{/);
+  assert.match(methodOf(rail, '    async newConversation('), /await whileHeld\(\(\) => createConversation\(\{/);
 });
 
 // ── The call counter ────────────────────────────────────────────────────────────────────────

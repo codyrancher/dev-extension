@@ -7,8 +7,9 @@
 //   2. Zero phantom dialogs when `activeRequests` is empty, even if `paneText` contains lookalike prompts.
 //   3. `send()`, `stop()`, `choose()`, and `answerOther()` route over WebSocket commands (`send_turn`,
 //      `interrupt`, `respond_request`, `respond_input`) in structured adapter mode, with immediate
-//      `adapter_ack` handling and draft restoration on failure.
-//   4. `send()` falls back cleanly to legacy `say()` when `adapterMode === 'tmux'` or the socket is closed.
+//      `adapter_ack` handling; a refused message stays on the log as not sent, never back in the box (P1).
+//   4. `send()` keeps legacy `say()` for a tmux conversation; a structured one with the socket closed is held,
+//      never typed into tmux, and goes on the socket once it opens (P1).
 //   5. `handoffToTmux()` and `handoffToAdapter()` work both when the socket is open and when queued on connect.
 //   6. `PodTerminal.vue` wires Terminal -> Chat `handoffToAdapter()` and skips background tmux attach for structured adapters.
 import { test } from 'node:test';
@@ -67,6 +68,7 @@ async function makeAdapterRig() {
   const chatSocketImport = pathToFileURL(path.join(PKG, 'chat-socket.mjs')).href;
   const chatQuietImport = pathToFileURL(path.join(PKG, 'chat-quiet.mjs')).href;
   const chatFormatImport = pathToFileURL(path.join(PKG, 'chat-format.mjs')).href;
+  const chatStateImport = pathToFileURL(path.join(PKG, 'chat-state.mjs')).href;
   const push = chatSource.slice(chatSource.indexOf('  const pushed = ref(false);'), chatSource.indexOf('  /* ── Kept by this browser'));
 
   return tsModule([
@@ -75,6 +77,7 @@ async function makeAdapterRig() {
     `import { chatSocketQuery, chatSocketRetry, CHAT_SOCKET_CLOSE_RESTART, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS } from ${ JSON.stringify(chatSocketImport) };`,
     `import { chatTroubleNone, chatTroubleFailed, chatTroubleDue, chatTroubleLine } from ${ JSON.stringify(chatQuietImport) };`,
     `import { formatToolOutput } from ${ JSON.stringify(chatFormatImport) };`,
+    `import { promptKey } from ${ JSON.stringify(chatStateImport) };`,
     'type ChatMessage = any;',
     'type ChatToolCall = any;',
     'type ConversationDialog = any;',
@@ -160,7 +163,8 @@ async function makeAdapterRig() {
     'const manager = ref("");',
     'const secretWarning = ref(false);',
     'let secretAllowed = false;',
-    'const canSend = computed(() => !!draft.value.trim() && !sending.value && !reconnecting.value);',
+    'const structured = computed(() => isStructuredConversation());',
+    chatSource.slice(chatSource.indexOf('  const canSend = computed('), chatSource.indexOf('\n', chatSource.indexOf('  const canSend = computed('))),
     'const canForceSend = ref(false);',
     'const forcing = ref(false);',
     'let forceNextSend = false;',
@@ -196,6 +200,9 @@ async function makeAdapterRig() {
     'const taskDone = (x: any) => rig.calls.push(["taskDone", x]);',
     'const notePick = (...args: any[]) => rig.calls.push(["notePick", ...args]);',
     'const keepNow = () => {};',
+    'const devNote = (...args: any[]) => rig.calls.push(["devNote", ...args]);',
+    'const checkAgain = new Map();',
+    'const sentCheckWait = () => 5000;',
     'const wasStable = () => true;',
     'const uiAggStreamProbe = async() => ({ absent: false, status: 500, why: "" });',
     'const notePageStream = () => {};',
@@ -228,6 +235,8 @@ async function makeAdapterRig() {
     fnOf(chatSource, 'export function normalizeAdapterTurn('),
     fnOf(chatSource, 'export function dialogFromAdapterRequests('),
     fnOf(chatSource, 'export function projectAdapterState('),
+    fnOf(chatSource, 'export function adapterTroubleLine('),
+    innerFn(chatSource, '  function settleCopy('),
     innerFn(chatSource, '  function derive('),
     innerFn(chatSource, '  function prunePending('),
     innerFn(chatSource, '  async function send('),
@@ -237,7 +246,7 @@ async function makeAdapterRig() {
     innerFn(chatSource, '  async function applyOption('),
     push,
     'export {',
-    '  cli, adapterMode, state, pane, paneText, messages, draft, pending, error, attached, alive, pushed, reconnecting, reconnectFailed, polledAt, grew, restarted, canSend,',
+    '  cli, from, heardList, adapterMode, state, pane, paneText, messages, draft, pending, error, attached, alive, pushed, reconnecting, reconnectFailed, polledAt, grew, restarted, canSend,',
     '  follow, unfollow, heard, retime, tick, begin, retryReconnect, derive, prunePending, send, choose, answerOther, stop, applyOption, handoffToAdapter, handoffToTmux,',
     '};',
   ]);
@@ -389,38 +398,58 @@ test('send(), stop(), choose(), and answerOther() route over WebSocket commands 
   assert.equal(mod.rig.sentFrames.at(-1).requestId, 'q-9');
   assert.equal(mod.rig.sentFrames.at(-1).answer, 'release-2.14');
 
-  // 6. Failed adapter_ack restores draft and surfaces error
+  // 6. A refused message stays on the log as not sent (its bubble says so), never back in the box or in red (P1, M4).
   mod.rig.ackOverride = (msg) => ({ kind: 'adapter_ack', cmd: msg.cmd, cmdId: msg.cmdId, ok: false, error: 'Adapter busy' });
   mod.heard(JSON.stringify({ kind: 'adapter_state', adapter: 'acp', state: { phase: 'idle', activeRequests: [] } }));
   mod.draft.value = 'keep me on failure';
   await mod.send();
-  assert.equal(mod.draft.value, 'keep me on failure', 'draft restored when adapter_ack fails');
-  assert.equal(mod.error.value, 'Adapter busy');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(mod.draft.value, '', 'the box is not refilled');
+  assert.equal(mod.error.value, '', 'no red line: the bubble says it');
+  assert.deepEqual(mod.pending.value.map((p) => [p.text, !!p.failed, !!p.held]), [['keep me on failure', true, false]]);
 });
 
-test('tmux default and closed-socket fallback preserve legacy say() and Escape behavior', async() => {
+test('a tmux conversation keeps say(); a structured one with the socket closed is held, never said, and goes on the socket once it opens', async() => {
   const mod = await makeAdapterRig();
 
-  // Default adapterMode is tmux.
-  assert.equal(mod.adapterMode.value, 'tmux');
+  // The rig's host says acp: structured from the start (P1, C1).
+  assert.equal(mod.adapterMode.value, 'acp');
+  // A tmux conversation: its host says so, and so does its mode.
+  mod.from.value = { session: 'conv-adapter-1', mode: 'agy', adapter: 'tmux' };
+  mod.adapterMode.value = 'tmux';
   mod.attached.value = true;
   mod.polledAt.value = '2026-12-16T00:00:00.000Z';
   mod.draft.value = 'legacy tmux message';
   await mod.send();
   assert.ok(mod.rig.calls.some((c) => c[0] === 'say' && c[1] === 'legacy tmux message'), 'tmux mode uses legacy say()');
 
-  // Even in acp mode, if socket is closed/unavailable, send() falls back cleanly to legacy say().
+  // Structured with the socket closed: held on the log, the box free, nothing said into tmux.
+  mod.from.value = { session: 'conv-adapter-1', mode: 'agy', adapter: 'acp' };
   mod.adapterMode.value = 'acp';
   mod.unfollow();
   mod.rig.calls.length = 0;
-  mod.draft.value = 'fallback when socket closed';
+  mod.rig.sentFrames.length = 0;
+  mod.rig.fakeWs = null;
+  mod.pending.value = [];
+  mod.draft.value = 'held while the socket is closed';
   await mod.send();
-  assert.ok(mod.rig.calls.some((c) => c[0] === 'say' && c[1] === 'fallback when socket closed'), 'closed socket falls back to legacy say()');
+  assert.ok(!mod.rig.calls.some((c) => c[0] === 'say' || c[0] === 'wake' || c[0] === 'keys'), 'never typed into tmux');
+  assert.equal(mod.draft.value, '');
+  assert.deepEqual(mod.pending.value.map((p) => [p.text, p.held]), [['held while the socket is closed', true]]);
+  assert.ok(mod.rig.fakeWs, 'the hold asked for the socket');
+  mod.rig.fakeWs.onopen?.();
+  mod.heard(JSON.stringify({ kind: 'adapter_state', adapter: 'acp', state: { phase: 'idle', activeRequests: [] } }));
+  assert.equal(mod.rig.sentFrames.filter((f) => f.cmd === 'send_turn').length, 1);
+  assert.equal(mod.rig.sentFrames.find((f) => f.cmd === 'send_turn').text, 'held while the socket is closed');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(mod.pending.value, [], 'delivered on its ack');
 });
 
 test('handoffToTmux() and handoffToAdapter() emit WebSocket hand-off commands (including queued on open)', async() => {
   const mod = await makeAdapterRig();
 
+  // The person's own conversation: only its owner's switch hands it over (plan 8.4).
+  mod.heardList.value = { conversations: [{ id: 'conv-adapter-1', owner: 'fake-owner' }] };
   mod.follow();
   mod.adapterMode.value = 'acp';
 
@@ -481,7 +510,8 @@ test('applyOption routes model/effort/mode over set_model and set_mode in adapte
   assert.ok(chatSocketMessage(JSON.stringify(mod.rig.sentFrames.at(-1))), 'set_mode validates');
   assert.equal(mod.state.value.mode, 'plan');
 
-  // Legacy tmux mode falls back to typing `/model` via say().
+  // A tmux conversation still types `/model` via say().
+  mod.from.value = { session: 'conv-adapter-1', mode: 'agy', adapter: 'tmux' };
   mod.adapterMode.value = 'tmux';
   mod.attached.value = true;
   await mod.applyOption('model', 'haiku');
@@ -554,8 +584,9 @@ test('chatAdapter preference defaults new conversations to structured mode with 
   assert.match(settingsSrc, /@update:model-value="setChatAdapter"/);
   assert.match(settingsSrc, /path: 'chatAdapter'/);
 
-  assert.match(stateApiSrc, /const queueFile = `\$\{ AGENT_ROOT \}\/\.queue\/\$\{ id \}`/);
-  assert.match(stateApiSrc, /adapterInst\.sendTurn\(queuedText\.trim\(\)\)/);
+  assert.match(stateApiSrc, /const QUEUE_DIR = `\$\{ AGENT_ROOT \}\/\.queue`;/);
+  assert.match(stateApiSrc, /await mgr\.submitTurn\(id, queued\.text\.trim\(\)\)/);
+  assert.match(stateApiSrc, /runWrite\(\['unqueue', id\], queued\.text\)/);
 });
 
 test('realtime adapter events: thought channel, toolCall shape, request_open, empty assistant filter, numeric createdAt', async() => {
@@ -770,9 +801,9 @@ test('structured reconnect never calls readByAsking(), exposes reconnecting stat
   assert.equal(mod.messages.value.length, 1, 'keeps existing turns mounted during reconnect');
   assert.equal(mod.messages.value[0].thinking, 'Still working...');
 
-  // Composer draft remains editable while canSend is disabled during reconnect
+  // A structured chat takes a message while it reconnects: it is held, and goes once the socket is back (P1).
   mod.draft.value = 'Draft typed while reconnecting';
-  assert.equal(mod.canSend.value, false, 'Send disabled while reconnecting');
+  assert.equal(mod.canSend.value, true, 'Send stays enabled while reconnecting');
 
   // tick() and begin() must NOT invoke readByAsking() in structured mode even with !socket
   mod.rig.calls.length = 0;
@@ -798,8 +829,9 @@ test('structured reconnect never calls readByAsking(), exposes reconnecting stat
   assert.match(chatPaneSource, /thoughtPreview\(m\.thinking/);
   assert.match(chatPaneSource, /g\.breakdown/);
   assert.match(workspaceRailSource, /REATTACH_GRACE_MS\s*=\s*8_000/);
-  assert.match(workspaceRailSource, /c\.alive \|\| recentLive\[c\.id\]/);
-  assert.match(workspaceRailSource, /phoneChatConversation\.alive \|\| recentLive\[phoneChatConversation\.id\]/);
+  assert.match(workspaceRailSource, /return !!c && !!\(c\.alive \|\| this\.recentLive\[c\.id\] \|\| this\.keptChats\[c\.id\]\);/);
+  assert.match(workspaceRailSource, /shownConversation\.id === c\.id && chatMounted\(c\) && !popped/);
+  assert.match(workspaceRailSource, /phoneChatConversation && chatMounted\(phoneChatConversation\)/);
   assert.match(chatPaneSource, /chat-turn-interrupted/);
   assert.match(chatPaneSource, /chat-continue-interrupted/);
 

@@ -204,6 +204,12 @@ export default {
   inject: { conversationHead: { from: CONVERSATION_HEAD, default: null } },
 
   props: {
+    /** Someone else's conversation, shared to view: handed to the chat, which then never warms it (ST-4v). */
+    viewer: {
+      type:    Boolean,
+      default: false,
+    },
+
     /** Handed to the chat: a name for a different look. See ChatPane's `skin`. */
     skin: {
       type:    String,
@@ -297,12 +303,17 @@ export default {
   },
 
   data() {
+    // Structured from its first frame when this tab made it (conversationLaunch has dev-api's answer): before the
+    // listing is read, the chat would otherwise start on tmux and draw the Chat/Terminal switch, then take it away.
+    const born = conversationLaunch(this.session)?.adapter;
+    const structured = born === 'acp' || born === 'stream-json' ? born : '';
+
     return {
       VIEWS: CONVERSATION_VIEWS,
       /** Which CLI this person holds conversations with, when the caller did not say. */
       prefCli: '',
       /** Structured adapter preference (`'acp'` | `'stream-json'`) for terminal <-> chat hand-off. */
-      prefAdapter: '',
+      prefAdapter: structured,
       KEY_BAR,
       // 'waiting' (no pod yet) | 'connecting' | 'open' | 'closed'
       state:        'waiting',
@@ -345,8 +356,8 @@ export default {
       showKeyBar:   false,
       ctrlArmed:    false,
       dprTimer:     null,
-      // The terminal, or the chat drawn over the same session. See ChatPane.
-      view:         rememberedView(this.session),
+      // The terminal, or the chat drawn over the same session. See ChatPane. A structured one has no terminal.
+      view:         structured ? 'chat' : rememberedView(this.session),
     };
   },
 
@@ -1614,6 +1625,8 @@ export default {
       :skin="skin"
       :session="session"
       :mode="chatMode"
+      :adapter="prefAdapter"
+      :viewer="viewer"
       :command="command"
       :find-pod="findPod"
       :namespace="namespace"

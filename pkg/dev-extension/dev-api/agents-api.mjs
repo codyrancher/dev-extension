@@ -201,6 +201,62 @@ export function agentsApiBackoff(previousMs) {
   return Math.min(Math.max(AGENTS_API_BACKOFF_MS, (Number(previousMs) || 0) * 2), AGENTS_API_BACKOFF_MAX_MS);
 }
 
+/**
+ * How long a restart waits for the structured turns it would cut (chat-one-interface, open question 1). A structured
+ * agent is a child of agents-api, so replacing the process ends its turn, until P4 makes a turn outlive it. A
+ * seed-changing install waits this long at most, so a turn that never ends cannot keep the new seed out for good.
+ */
+export const AGENTS_API_RESTART_HOLD_MS = 10 * 60_000;
+
+/**
+ * How many turns a restart of agents-api would cut, from its listing's records: the structured ones (`acp`,
+ * `stream-json`) working or asking. A tmux pane is not counted, since it outlives the restart. Null when the list
+ * cannot be said, which holds the restart as a busy one does.
+ */
+export function agentsApiStructuredBusy(records) {
+  if (!records) {
+    return null;
+  }
+  let busy = 0;
+
+  for (const record of records) {
+    if ((record?.adapter === 'acp' || record?.adapter === 'stream-json') && (record.state === 'working' || record.state === 'input')) {
+      busy++;
+    }
+  }
+
+  return busy;
+}
+
+/**
+ * Whether a restart waits now: while `busy` (agentsApiStructuredBusy) is anything but 0, unreadable included, until
+ * `holdMs` after `since`, the first time this restart waited (0: it has not yet).
+ */
+export function agentsApiRestartWaits({
+  busy, since = 0, now = Date.now(), holdMs = AGENTS_API_RESTART_HOLD_MS,
+}) {
+  if (busy === 0) {
+    return false;
+  }
+
+  return !since || now - since < holdMs;
+}
+
+/** The latest a restart held since `since` waits (CC-5's `until`): an ISO time in UTC. */
+export function agentsApiHeldUntil(since, holdMs = AGENTS_API_RESTART_HOLD_MS) {
+  return new Date(since + holdMs).toISOString();
+}
+
+/**
+ * A held restart's 503 in words (UP-0), for logs, scripts and agents: the replies it waits for, `busy` (null when they
+ * cannot be listed), and `until` as a UTC clock time, since it cannot know the reader's zone.
+ */
+export function agentsApiHeldWords(busy, until) {
+  const replies = busy === null ? 'any running replies' : `${ busy } ${ busy === 1 ? 'reply' : 'replies' }`;
+
+  return `Workbench is updating. It waits for ${ replies } to finish first, until ${ String(until).slice(11, 16) } UTC at the latest.`;
+}
+
 /** The token `state-api.sh` prints on every verb, or ''. */
 export function agentsApiTokenOf(output) {
   return /^token ([0-9a-f]{16,})$/m.exec(String(output || ''))?.[1] || '';
@@ -269,7 +325,7 @@ export function agentsApiLacking(answer, want = AGENTS_API_VERSION) {
  * agentsApiLacking; 'refused' is nothing listening, which is the moment between a replacement's start
  * and its server binding the port (state-api.sh waits for the supervisor, not the port). Neither ran
  * anything. A refusal of the request itself, a timeout or a dropped connection, any of which may have
- * run it, is ''.
+ * run it, is ''. The supervisor adds 'held', a restart that waits for structured turns (plan 8.2).
  */
 export function agentsApiNotYet(answer, want = AGENTS_API_VERSION) {
   if (agentsApiLacking(answer, want)) {
@@ -332,12 +388,14 @@ function agentsApiBase64(bytes) {
  *   dial?: (options: { host: string, port: number }, kind: string) => import('node:net').Socket }} deps
  *   `exec` runs `sh /seed/state-api.sh <verb>` in the agent pod and hands back its stdout. `dial`
  *   opens a TCP socket (net.connect), for `upgrade`, told which kind of socket it is for. `running` is false while
- *   the pod is stopped (P3.4): then nothing is exec'd or asked, and every call is refused at once.
+ *   the pod is stopped (P3.4): then nothing is exec'd or asked, and every call is refused at once. `busy` says how
+ *   many structured turns a restart would cut now (agentsApiStructuredBusy, null when it cannot be said): a restart
+ *   waits for them, up to AGENTS_API_RESTART_HOLD_MS.
  */
 export function agentsApiSupervisor({
   url = AGENTS_API_URL, want = AGENTS_API_VERSION, fetch: fetchFn, exec, holder = () => true,
   log = () => {}, now = () => Date.now(), readMs = AGENTS_API_READ_MS, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  dial = null, running = () => true,
+  dial = null, running = () => true, busy = () => 0,
 }) {
   const held = {
     token:      '',
@@ -361,7 +419,16 @@ export function agentsApiSupervisor({
     },
     // The routes `patiently` callers are waiting for, by path, and since when: one spell each.
     waiting:    new Map(),
+    // A restart waiting for structured turns: `{ since, busy, pid }`, `pid` the process it would replace.
+    restartHeld: null,
+    // The last answer's `X-State-Features`, space- or comma-separated (`adapter-at-birth`).
+    features:    '',
   };
+
+  /** Whether the process that answered last says it does `name` (agents-api's X-State-Features). */
+  function hasFeature(name) {
+    return String(held.features).split(/[\s,]+/).includes(name);
+  }
 
   /**
    * A stopped pod is its person's to start (POST /me/agent/start, or an automation that starts it first): an exec
@@ -387,7 +454,11 @@ export function agentsApiSupervisor({
       const body = await resp.json().catch(() => null);
 
       return {
-        status: resp.status, version: Number(resp.headers.get('x-state-api')) || Number(body?.version) || 0, body, seed: resp.headers.get('x-state-seed') || '',
+        status:   resp.status,
+        version:  Number(resp.headers.get('x-state-api')) || Number(body?.version) || 0,
+        body,
+        seed:     resp.headers.get('x-state-seed') || '',
+        features: resp.headers.get('x-state-features') || '',
       };
     } catch (e) {
       const cause = e?.cause || e;
@@ -407,6 +478,10 @@ export function agentsApiSupervisor({
       held.answeredAt = now();
     }
     held.seed = answer.seed || held.seed || '';
+    // What the process that answered does beyond its VERSION (`X-State-Features`): none said is none, an older one.
+    if (answer.status && typeof answer.features === 'string') {
+      held.features = answer.features;
+    }
     /*
      * A process running a seed the mount has moved on from: replaced, by the lease holder, in the
      * background and within the backoff, so whatever it has not loaded yet comes from the seed that
@@ -414,9 +489,67 @@ export function agentsApiSupervisor({
      * service's own word (`X-State-Seed: stale ...`): an answer that says nothing is not a reason.
      */
     if (agentsApiSeedStale(answer.seed) && answer.version === want && holder() && !held.running && now() >= held.retryAt) {
-      log(`it is running seed ${ String(answer.seed).split(' ')[1] || '?' } and ${ String(answer.seed).split(' ')[2] || 'another' } is mounted; running state-api.sh restart`);
+      // Said once: while the restart waits for structured turns, the wait says it began and how it ended.
+      if (!held.restartHeld) {
+        log(`it is running seed ${ String(answer.seed).split(' ')[1] || '?' } and ${ String(answer.seed).split(' ')[2] || 'another' } is mounted; running state-api.sh restart`);
+      }
       supervise('restart', true);
     }
+  }
+
+  /**
+   * Whether a restart waits for the structured turns it would cut (agentsApiRestartWaits), said once when it begins
+   * and once when it ends. A hold that ends is followed by the restart, so it is dropped here.
+   */
+  async function restartWaits() {
+    const count = await Promise.resolve().then(busy).catch(() => null);
+    const turns = Number.isInteger(count) ? count : null;
+    const had = held.restartHeld;
+    const turnsSaid = turns === null ? 'its conversations cannot be listed' : `${ turns } structured turn${ turns === 1 ? '' : 's' } running`;
+
+    if (agentsApiRestartWaits({ busy: turns, since: had?.since || 0, now: now() })) {
+      if (!had) {
+        log(`holding the agents-api restart: ${ turnsSaid }`);
+      }
+      held.restartHeld = { since: had?.since || now(), busy: turns, pid: had?.pid || held.pid };
+
+      return true;
+    }
+    if (had) {
+      log(turns === 0
+        ? `the structured turns ended after ${ Math.round((now() - had.since) / 1000) }s of holding; restarting it`
+        : `restarting it anyway after ${ Math.round(AGENTS_API_RESTART_HOLD_MS / 60_000) } minutes of holding: ${ turnsSaid }`);
+    }
+    held.restartHeld = null;
+
+    return false;
+  }
+
+  /**
+   * Whether `answer` is one that waits on a held restart (plan 8.2): it asks for a restart (an older VERSION, a route
+   * this VERSION lacks) while one is held, so a call never gets around the hold.
+   */
+  function meetsHold(answer) {
+    return !!held.restartHeld && agentsApiDecision(answer, { want, holder: holder(), now: now() }) === 'restart';
+  }
+
+  /**
+   * The 503 a call or a write meets while the restart it asks for is held (CC-5): `busy`, the replies it waits for
+   * (null when they cannot be listed), `until`, the latest it waits, and `retryAfter`, the seconds to the hold's next
+   * look. Its words are for logs, scripts and agents (agentsApiHeldWords); a page writes its own from the facts.
+   */
+  function heldError(answer) {
+    const { since, busy: turns } = held.restartHeld;
+    const until = agentsApiHeldUntil(since);
+
+    return Object.assign(new Error(agentsApiHeldWords(turns, until)), {
+      status:     503,
+      upstream:   answer.status,
+      notYet:     'held',
+      busy:       turns,
+      until,
+      retryAfter: Math.min(AGENTS_API_BACKOFF_MS / 1000, Math.max(1, Math.ceil((held.retryAt - now()) / 1000))),
+    });
   }
 
   /**
@@ -432,9 +565,21 @@ export function agentsApiSupervisor({
     if (!held.running && !stopped()) {
       const verb = decision === 'token' ? 'status' : decision;
 
-      held.backoffMs = lacking ? AGENTS_API_BACKOFF_MS : agentsApiBackoff(held.backoffMs);
-      held.retryAt = now() + held.backoffMs;
       held.running = (async() => {
+        // Only a restart replaces a running process: a start finds none, and the token's `status` changes nothing.
+        if (verb === 'restart' && await restartWaits()) {
+          // No exec, so no backoff of one: looked at again on the first answer after the base wait.
+          held.retryAt = now() + AGENTS_API_BACKOFF_MS;
+
+          return;
+        }
+        // Gone while its restart waited (its pod restarted): there is nothing left to wait for.
+        if (verb === 'start' && held.restartHeld) {
+          log('it stopped answering while its restart was held, so it is started and the hold is over');
+          held.restartHeld = null;
+        }
+        held.backoffMs = lacking ? AGENTS_API_BACKOFF_MS : agentsApiBackoff(held.backoffMs);
+        held.retryAt = now() + held.backoffMs;
         const at = new Date(now()).toISOString();
 
         try {
@@ -497,6 +642,15 @@ export function agentsApiSupervisor({
       held.ours = held.pid;
       held.claiming = false;
     }
+    // A held restart is of one process: replaced meanwhile (by hand, or by the lease's next holder), it needs none.
+    if (held.restartHeld && held.pid) {
+      if (!held.restartHeld.pid) {
+        held.restartHeld.pid = held.pid;
+      } else if (held.restartHeld.pid !== held.pid) {
+        log(`it was replaced meanwhile (pid ${ held.pid }), so the held restart is not needed`);
+        held.restartHeld = null;
+      }
+    }
 
     return answer.body;
   }
@@ -526,7 +680,8 @@ export function agentsApiSupervisor({
     }
     // An exec another caller started while this one was asking is this one's too; else its own.
     if (held.running || decision !== 'wait') {
-      if (!held.running) {
+      // A held restart says it began and how it ended (restartWaits), not again on every call that meets it.
+      if (!held.running && !meetsHold(answer)) {
         log(`${ agentsApiReason(answer, want) }; running state-api.sh ${ decision === 'token' ? 'status' : decision }`);
       }
       await (held.running || supervise(decision, agentsApiLacking(answer, want)));
@@ -536,6 +691,10 @@ export function agentsApiSupervisor({
       if (agentsApiDecision(answer, { want, holder: holder(), retryAt: Infinity }) === 'use') {
         return used(answer);
       }
+    }
+    if (meetsHold(answer)) {
+      failed(answer);
+      throw heldError(answer);
     }
 
     const error = new Error(`agents-api: ${ failed(answer) }`);
@@ -579,7 +738,7 @@ export function agentsApiSupervisor({
     });
 
     if (decision !== 'use' && agentsApiUnsent(answer, want) && (held.running || decision !== 'wait')) {
-      if (!held.running) {
+      if (!held.running && !meetsHold(answer)) {
         log(`${ agentsApiReason(answer, want) } (a write to ${ path }); running state-api.sh ${ decision === 'token' ? 'status' : decision }`);
       }
       await (held.running || supervise(decision, agentsApiLacking(answer, want)));
@@ -599,7 +758,15 @@ export function agentsApiSupervisor({
 
       error.status = answer.status;
       error.upstream = answer.status;
+      // What else it said: a start that did not attach says what runs and where its first message is (A2, CC-2).
+      error.answer = answer.body;
       throw error;
+    }
+
+    // Only one that certainly did not run: an older process that answered may have done it, and is not asked again.
+    if (agentsApiUnsent(answer, want) && meetsHold(answer)) {
+      failed(answer);
+      throw heldError(answer);
     }
 
     const said = failed(answer);
@@ -614,8 +781,9 @@ export function agentsApiSupervisor({
   /**
    * `fn` - one of this client's calls or writes - for a caller nobody is waiting on, a workspace's
    * setup or an automation, asked again while the service certainly did not do it and should soon be
-   * able to (agentsApiNotYet), for up to `boundMs`; then the error it last gave. Anything else it
-   * throws - a refusal of the request, a timeout, which may have done it - is thrown at once.
+   * able to (agentsApiNotYet, or a restart held for structured turns), for up to `boundMs`; then the
+   * error it last gave. Anything else it throws - a refusal of the request, a timeout, which may have
+   * done it - is thrown at once.
    *
    * A rollout is the case: the new dev-api asks for a route the running service was started without,
    * and the new seed takes the kubelet up to a minute or so to put in the pod. Each ask is made when
@@ -623,8 +791,16 @@ export function agentsApiSupervisor({
    * without a replacement; a refused connection, a replacement still binding its port, is asked again
    * sooner. Said once per route for each spell, and again when it is over.
    */
-  async function patiently(what, fn, { boundMs = AGENTS_API_PATIENCE_MS } = {}) {
+  async function patiently(what, fn, { boundMs = AGENTS_API_PATIENCE_MS, onHold = null } = {}) {
     const until = now() + boundMs;
+    let holding = false;
+    // `onHold(error)` while it waits on a held restart, `onHold(null)` once it is not (CC-5: the setup record's `held`).
+    const hold = (e) => {
+      if (onHold && (e || holding)) {
+        holding = !!e;
+        onHold(e);
+      }
+    };
     const over = (said) => {
       if (held.waiting.has(what)) {
         log(`${ said } after ${ Math.round((now() - held.waiting.get(what)) / 1000) }s of waiting`);
@@ -637,20 +813,27 @@ export function agentsApiSupervisor({
         const answer = await fn();
 
         over(`serves ${ what } now`);
+        hold(null);
 
         return answer;
       } catch (e) {
         const left = until - now();
 
+        // Given up on, a hold is still a hold; anything else is not.
+        hold(e?.notYet === 'held' ? e : null);
+
+        // Its restart held for structured turns (plan 8.2) is waited out as a route it lacks is, to the hold's next look.
+        const untilRetry = e?.notYet === 'lacking' || e?.notYet === 'held';
+
         if (!e?.notYet || left <= 0) {
-          over(e?.notYet === 'lacking' ? `still does not serve ${ what }; giving up` : e?.notYet ? `still not answering ${ what }; giving up` : `answered ${ what } (${ e?.message || e })`);
+          over(e?.notYet === 'lacking' ? `still does not serve ${ what }; giving up` : e?.notYet === 'held' ? `still holding its restart before ${ what }; giving up` : e?.notYet ? `still not answering ${ what }; giving up` : `answered ${ what } (${ e?.message || e })`);
           throw e;
         }
         if (!held.waiting.has(what)) {
           held.waiting.set(what, now());
-          log(e.notYet === 'lacking' ? `does not serve ${ what } yet; waiting for it (seed not synced?)` : e.notYet === 'stopped' ? `is stopped; waiting for it to start to ask ${ what }` : `is not answering ${ what }; waiting for it (being replaced?)`);
+          log(e.notYet === 'lacking' ? `does not serve ${ what } yet; waiting for it (seed not synced?)` : e.notYet === 'held' ? `holds its restart for structured turns; waiting to ask ${ what }` : e.notYet === 'stopped' ? `is stopped; waiting for it to start to ask ${ what }` : `is not answering ${ what }; waiting for it (being replaced?)`);
         }
-        await sleep(Math.min(left, e.notYet === 'lacking' ? Math.max(AGENTS_API_PATIENCE_STEP_MS, held.retryAt - now() + 1_000) : AGENTS_API_PATIENCE_STEP_MS));
+        await sleep(Math.min(left, untilRetry ? Math.max(AGENTS_API_PATIENCE_STEP_MS, held.retryAt - now() + 1_000) : AGENTS_API_PATIENCE_STEP_MS));
       }
     }
   }
@@ -715,10 +898,11 @@ export function agentsApiSupervisor({
       const version = Number(resp.headers.get('x-state-api')) || 0;
       const type = resp.headers.get('content-type') || '';
       const seed = resp.headers.get('x-state-seed') || '';
+      const features = resp.headers.get('x-state-features') || '';
 
       if (stream) {
         return {
-          status: resp.status, version, type, body: resp.body, seed,
+          status: resp.status, version, type, body: resp.body, seed, features,
         };
       }
 
@@ -733,7 +917,7 @@ export function agentsApiSupervisor({
       }
 
       return {
-        status: resp.status, version: version || said, type, text, seed,
+        status: resp.status, version: version || said, type, text, seed, features,
       };
     } catch (e) {
       const cause = e?.cause || e;
@@ -843,7 +1027,7 @@ export function agentsApiSupervisor({
         } catch { /* not the service's JSON: the status and the version header still say enough */ }
 
         return {
-          status: head.status, version: head.version || Number(body?.version) || 0, body, error: typeof body?.error === 'string' ? body.error : '',
+          status: head.status, version: head.version || Number(body?.version) || 0, features: head.features, body, error: typeof body?.error === 'string' ? body.error : '',
         };
       };
       const headOf = () => {
@@ -864,7 +1048,12 @@ export function agentsApiSupervisor({
         }
 
         return {
-          status: Number(/^HTTP\/1\.[01] (\d{3})/.exec(lines[0])?.[1]) || 0, version: Number(headers['x-state-api']) || 0, seed: headers['x-state-seed'] || '', headers, rest: got.subarray(end + 4),
+          status:   Number(/^HTTP\/1\.[01] (\d{3})/.exec(lines[0])?.[1]) || 0,
+          version:  Number(headers['x-state-api']) || 0,
+          seed:     headers['x-state-seed'] || '',
+          features: headers['x-state-features'] || '',
+          headers,
+          rest:     got.subarray(end + 4),
         };
       };
       const take = (chunk) => {
@@ -890,7 +1079,7 @@ export function agentsApiSupervisor({
           }
           socket.pause();
           done({
-            status: 101, version: head.version, protocol: head.headers['sec-websocket-protocol'] || '', socket, head: head.rest,
+            status: 101, version: head.version, features: head.features, protocol: head.headers['sec-websocket-protocol'] || '', socket, head: head.rest,
           });
 
           return;
@@ -1040,6 +1229,7 @@ export function agentsApiSupervisor({
       version:     held.version,
       wantVersion: want,
       seed:        held.seed || '',
+      features:    held.features || '',
       startedBy:   held.ours && held.pid === held.ours ? 'dev-api' : 'unknown',
       pid:         held.pid,
       holder:      !!holder(),
@@ -1049,6 +1239,9 @@ export function agentsApiSupervisor({
       lastError:   held.lastError,
       errorAt:     held.errorAt ? new Date(held.errorAt).toISOString() : '',
       retryAt:     held.retryAt > now() ? new Date(held.retryAt).toISOString() : '',
+      restartHeld: held.restartHeld ? {
+        since: new Date(held.restartHeld.since).toISOString(), busy: held.restartHeld.busy, until: agentsApiHeldUntil(held.restartHeld.since),
+      } : null,
       stream:      {
         open:    held.stream.open,
         since:   held.stream.open && held.stream.since ? new Date(held.stream.since).toISOString() : '',
@@ -1061,6 +1254,6 @@ export function agentsApiSupervisor({
   }
 
   return {
-    call, write, relay, upgrade, follow, patiently, report, held,
+    call, write, relay, upgrade, follow, patiently, report, held, hasFeature,
   };
 }

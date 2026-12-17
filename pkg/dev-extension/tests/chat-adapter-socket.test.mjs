@@ -659,7 +659,7 @@ test('state-api.mjs: HTTP /conversations/type lazily attaches structured adapter
   assert.equal(res.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.said, 'SENT');
-  assert.ok(elapsed < 2000, `expected prompt 25ms fast-path ack, got ${ elapsed }ms`);
+  assert.ok(elapsed < 2000, `expected SENT once claude has the turn, not at its end, got ${ elapsed }ms`);
 });
 
 test('state-api.mjs: structured attach enforces workspace env parity, strips KUBERNETES_SERVICE_*, and respects .launch', async() => {

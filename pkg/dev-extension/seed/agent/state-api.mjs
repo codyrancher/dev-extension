@@ -65,6 +65,15 @@ import { pathToFileURL } from 'node:url';
  */
 const VERSION = 3;
 
+/**
+ * What this service does beyond VERSION. `adapter-at-birth`: a passed runtime goes only to a never-run conversation.
+ * `warm`: the chat socket's command. Headers say it comma-separated; a page cannot read a socket's, so its first frame
+ * and every `adapter_state` carry FEATURES (`withFeatures`).
+ */
+const FEATURES = ['adapter-at-birth', 'warm'];
+const STATE_FEATURES = FEATURES.join(',');
+const withFeatures = (value, first) => (first || value?.kind === 'adapter_state' ? { ...value, features: FEATURES } : value);
+
 const PORT = Number(process.env.STATE_API_PORT || 8111);
 const SEED = process.env.STATE_API_SEED || '/seed';
 
@@ -790,6 +799,7 @@ function chatArgs(url) {
 const AGENT_ROOT = process.env.STATE_API_AGENT_ROOT || '/workspace';
 const SESSIONS_DIR = `${ AGENT_ROOT }/sessions`;
 const PANES_DIR = `${ AGENT_ROOT }/.panes`;
+const QUEUE_DIR = `${ AGENT_ROOT }/.queue`;
 /** Where claude keeps every transcript, and the only place a title is read out of one. */
 const PROJECTS_DIR = `${ AGENT_ROOT }/.home/.claude/projects`;
 const AGY_BRAIN_DIR = `${ AGENT_ROOT }/.home/.gemini/antigravity-cli/brain`;
@@ -2080,6 +2090,7 @@ const ROUTES = [
     const restoringAdapter = Boolean(adapterManager?.restoring?.has(id));
 
     if ((activeAdapter && !activeAdapter.closed && !activeAdapter.paused) || restoringAdapter) {
+      // A running chat can still hold a first message its start could not hand over (L5).
       return {
         version: VERSION,
         ok:      true,
@@ -2087,7 +2098,7 @@ const ROUTES = [
         id,
         alive:   true,
         agent:   true,
-        queued:  false,
+        queued:  queueHolds(id),
       };
     }
     const run = await runOnce(['/bin/sh', `${ SEED }/sessions.sh`, 'pane', id]);
@@ -2194,6 +2205,13 @@ const CONVERSATION = /^(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)
 /** A workspace's name and where a conversation was started from, as sessions.sh checks them. */
 const PROJECT = /^[a-z0-9]([a-z0-9-]{0,118}[a-z0-9])?$/;
 const LOCATION = /^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$/;
+const ADAPTER_MODE = /^(tmux|acp|stream-json)$/;
+/** Failures answered by name (`code`), for the page to word: agy-acp-adapter.mjs's RESUME_FAILED. */
+const FAILURE_CODES = new Set(['resume-failed']);
+
+function failureCode(e) {
+  return FAILURE_CODES.has(e?.code) ? { code: e.code } : {};
+}
 /** A title as somebody typed it; sessions.sh keeps the first 200 characters. */
 const TITLE_MAX = 1000;
 /** A message or a context: a prompt is up to 64 KiB of characters (dev-api's PROMPT_MAX), in UTF-8. */
@@ -2335,10 +2353,11 @@ const ATTACHMENT_MAX = 5_000_000;
 
 const WRITES = [
   /*
-   * A new conversation: `{ workspace, location, title }`, each optional. The id is allocated here,
+   * A new conversation: `{ workspace, location, title, adapter }`, each optional. The id is allocated here,
    * by sessions.sh's mkdir, and comes back with the title written. A conversation that was made and
    * could not be named is still made: it answers 200 with its id and the reason in `error`, since a
    * caller told "failed" would ask again and make a second.
+   * `adapter` is written as `<id>.adapter` at once, and answered ('' for none).
    */
   ['/conversations/new', async(input) => {
     const { out, refusal } = fields(input, {
@@ -2347,6 +2366,7 @@ const WRITES = [
       private:   { pattern: PROJECT, max: 40, required: false },
       location:  { pattern: LOCATION, max: 48, required: false },
       title:     { required: false },
+      adapter:   { pattern: ADAPTER_MODE, max: 16, required: false },
     });
 
     if (refusal) {
@@ -2365,13 +2385,34 @@ const WRITES = [
     if (!CONVERSATION.test(id)) {
       return { status: 500, error: `sessions.sh new answered "${ id.slice(0, 80) }", which is not a conversation.` };
     }
-    if (!out.title) {
-      return { status: 200, id, title: '' };
-    }
-    const named = await oneWriter(id, () => runWrite(['rename', id, out.title]));
+    const errors = [];
+    let adapter = '';
 
-    return named.status === 200 ? { status: 200, id, title: out.title } : {
-      status: 200, id, title: '', error: `It was made but not named: ${ named.error }`,
+    try {
+      if (out.adapter) {
+        writeAdapterFlag(id, out.adapter, SESSIONS_DIR);
+        adapter = out.adapter;
+      } else {
+        // A reused id must not inherit its last holder's runtime: `sessions.sh new` leaves this file.
+        fs.rmSync(`${ SESSIONS_DIR }/${ id }.adapter`, { force: true });
+      }
+    } catch (e) {
+      errors.push(`It was made, and its runtime was not recorded: ${ e?.message || e }`);
+    }
+    let title = '';
+
+    if (out.title) {
+      const named = await oneWriter(id, () => runWrite(['rename', id, out.title]));
+
+      if (named.status === 200) {
+        title = out.title;
+      } else {
+        errors.push(`It was made but not named: ${ named.error }`);
+      }
+    }
+
+    return {
+      status: 200, id, title, adapter, ...(errors.length ? { error: errors.join(' ') } : {}),
     };
   }],
   ['/conversations/rename', aboutOne({ title: { required: false } }, ({ id, title }) => runWrite(['rename', id, title]), ({ title }) => ({ title }))],
@@ -2390,6 +2431,12 @@ const WRITES = [
     if (done.status === 200) {
       conversationFold.newer.delete(id);
       cache.delete(`state:${ id }`);
+      // After the close, so nothing writes it back; a reused id must not inherit it.
+      try {
+        fs.rmSync(`${ SESSIONS_DIR }/${ id }.adapter`, { force: true });
+      } catch (e) {
+        say(`end ${ id }: its runtime flag stays: ${ e?.message || e }`);
+      }
     }
 
     return done;
@@ -2402,7 +2449,7 @@ const WRITES = [
     const done = await runWrite(['rest', id]);
 
     if (adapterManager && (adapterManager.has(id) || adapterManager.isRestoring?.(id))) {
-      await adapterManager.close(id).catch((e) => say(`rest ${ id }: adapter close failed: ${ e?.message || e }`));
+      await restStructured(id, 'rest');
     }
     removeFromStructuredActiveRegistry(id, SESSIONS_DIR);
 
@@ -2648,35 +2695,22 @@ async function paneType(input) {
           try {
             active = await mgr.attach(id, await buildStructuredAttachOpts(id, { adapter: flag }));
           } catch (e) {
-            return { status: 500, error: String(e?.message || e) };
+            return { status: 500, error: String(e?.message || e), ...failureCode(e) };
           }
         }
       }
     }
 
     if (active && isStructuredMode(active.adapter)) {
+      // SENT once the CLI has the turn or queued it, not on a timer (L3).
       try {
-        const turnPromise = Promise.resolve().then(() => adapterManager.sendTurn(id, text));
-        let fastError = null;
-        const fast = await Promise.race([
-          turnPromise.then((res) => ({ done: true, res }), (err) => {
-            fastError = err;
+        const handed = await adapterManager.submitTurn(id, text);
 
-            return { done: true, err };
-          }),
-          new Promise((resolve) => setTimeout(() => resolve({ done: false }), 25)),
-        ]);
-
-        if (fastError) {
-          return { status: 500, error: String(fastError?.message || fastError) };
-        }
-        if (!fast.done) {
-          turnPromise.catch((e) => say(`paneType ${ id }: ${ e?.message || e }`));
-        }
-
-        return { status: 200, said: 'SENT' };
+        return { status: 200, said: 'SENT', ...(handed?.queued ? { queued: true } : {}) };
       } catch (e) {
-        return { status: 500, error: String(e?.message || e) };
+        say(`type ${ id }: the CLI did not take the message: ${ e?.message || e }`);
+
+        return { status: 500, error: String(e?.message || e), ...failureCode(e) };
       }
     }
     const lib = await seedModule('pane-send.mjs');
@@ -2702,7 +2736,7 @@ async function paneType(input) {
     }
 
     return done.status === 200 ? { status: 200, said } : done;
-  }, (asked, done) => ({ said: done.said }))(input);
+  }, (asked, done) => ({ said: done.said, ...(done.queued ? { queued: true } : {}) }))(input);
 }
 
 /**
@@ -2723,17 +2757,101 @@ async function paneKeys(input) {
   return aboutOne({}, ({ id }) => runMapped(asPaneUser(['tmux', 'send-keys', ...literal, '-t', `mc-${ id }`, '--', ...keys]), { label: 'tmux send-keys' }), () => ({ sent: keys.length }))(input);
 }
 
+function queueHolds(id) {
+  try {
+    return fs.statSync(`${ QUEUE_DIR }/${ id }`).size > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** `.queue/<id>` as `{ text }` or `{ error }`, under sessions.sh's lock: an unlocked read can split an append. */
+async function queueRead(id) {
+  if (!fs.existsSync(`${ QUEUE_DIR }/${ id }`)) {
+    return { text: '' };
+  }
+  const script = [
+    'exec 9<"$1"',
+    'if command -v flock >/dev/null 2>&1 && ! flock -w 10 9; then echo "the queue stayed locked for ten seconds" >&2; exit 1; fi',
+    'cat "$1/$2" 2>/dev/null',
+    'echo @@END',
+  ].join('\n');
+  const done = await runMapped(['/bin/sh', '-c', script, 'queue-read', QUEUE_DIR, id], { label: 'The queue read' });
+
+  if (done.status !== 200) {
+    return { error: done.error };
+  }
+
+  return done.out.endsWith('@@END\n') ? { text: done.out.slice(0, -'@@END\n'.length) } : { error: 'The queue read did not run to its end.' };
+}
+
 /**
- * `POST /conversations/start` `{ id, cli }`: the pane started detached, by `shell.sh <id> <workdir>
- * <home> start <tunnel> <cli>` as dev-api ran it by exec: a workspace's conversation in its
- * checkout with its commands tunnelled into the workspace's pod (the dev-shell wrapper), the
- * drawer's in the directory they share with no tunnel. `cli` is the program for one that has never
+ * A structured start's queued first message, unqueued (only the bytes read) once the CLI has it; a failed hand-over
+ * leaves it queued (L4). `first`: `sent`, `none` or `failed` with `firstError`.
+ */
+async function startFirstMessage(mgr, id) {
+  const queued = await queueRead(id);
+
+  if (queued.error) {
+    say(`start ${ id }: the queued first message was not read: ${ queued.error }`);
+
+    return { first: 'failed', firstError: queued.error };
+  }
+  if (!queued.text.trim()) {
+    return { first: 'none' };
+  }
+  try {
+    await mgr.submitTurn(id, queued.text.trim());
+  } catch (e) {
+    const why = String(e?.message || e);
+
+    say(`start ${ id }: the queued first message was not handed to the CLI, and stays queued: ${ why }`);
+
+    return { first: 'failed', firstError: why };
+  }
+  const taken = await runWrite(['unqueue', id], queued.text);
+
+  if (taken.status !== 200) {
+    say(`start ${ id }: the first message was handed to the CLI and is still queued: ${ taken.error }`);
+  }
+
+  return { first: 'sent' };
+}
+
+/**
+ * The runtime a start runs: the flag if there is one; else `asked` if it never ran (no `.id`, no `.panes/<id>`);
+ * else tmux. `write`: write the flag. `ignored`: why `asked` was not followed.
+ */
+function startAdapterOf(id, asked, sessions = SESSIONS_DIR) {
+  if (fs.existsSync(`${ sessions }/${ id }.adapter`)) {
+    const flagged = readAdapterFlag(id, sessions);
+
+    return { adapter: flagged, write: false, ignored: asked && asked !== flagged ? `it runs ${ flagged }` : '' };
+  }
+  if (!asked) {
+    return { adapter: 'tmux', write: false, ignored: '' };
+  }
+  if (fs.existsSync(`${ sessions }/${ id }.id`) || fs.existsSync(`${ chatDir(sessions) }/.panes/${ id }`)) {
+    return { adapter: 'tmux', write: false, ignored: asked === 'tmux' ? '' : 'it has run in the terminal' };
+  }
+
+  return { adapter: asked, write: true, ignored: '' };
+}
+
+/**
+ * `POST /conversations/start` `{ id, cli, adapter }`: the conversation started, detached.
+ *
+ * In the terminal, by `shell.sh <id> <workdir> <home> start <tunnel> <cli>` as dev-api ran it by exec: a
+ * workspace's conversation in its checkout with its commands tunneled into the workspace's pod (the dev-shell
+ * wrapper), the drawer's in the directory they share with no tunnel. `cli` is the program for one that has never
  * run; none leaves it to the pane's own record. Idempotent, as shell.sh is: a running pane is left.
+ *
+ * Or structured, per startAdapterOf. Answers `adapter` (what runs), `fallback` (why not structured) and `first`.
  */
 async function paneStart(input) {
   return aboutOne({
     cli:     { pattern: /^(claude|agy)$/, max: 8, required: false },
-    adapter: { pattern: /^(tmux|acp|stream-json)$/, max: 16, required: false },
+    adapter: { pattern: ADAPTER_MODE, max: 16, required: false },
   }, async({ id, cli, adapter }) => {
     const ids = await seedModule('conversation-id.mjs');
 
@@ -2748,54 +2866,70 @@ async function paneStart(input) {
     } catch (e) {
       return { status: 500, error: `The tree of private workspace ${ own } could not be made: ${ e?.message || e }` };
     }
-    const targetAdapter = adapter || readAdapterFlag(id, SESSIONS_DIR);
+    const decided = startAdapterOf(id, adapter);
+    let fallback = '';
 
-    if (isStructuredMode(targetAdapter)) {
+    if (decided.ignored) {
+      say(`start ${ id }: asked for ${ adapter }, which is ignored: ${ decided.ignored }`);
+    }
+    if (isStructuredMode(decided.adapter)) {
       const mgr = await getAdapterManager();
 
-      if (mgr && mgr.hasFactory(targetAdapter)) {
-        if (adapter) {
-          writeAdapterFlag(id, adapter, SESSIONS_DIR);
+      if (mgr && mgr.hasFactory(decided.adapter)) {
+        if (decided.write) {
+          writeAdapterFlag(id, decided.adapter, SESSIONS_DIR);
         }
         // Clear any stale tmux pane record left by a previous holder of a reused conversation id.
         await fs.promises.unlink(`${ PANES_DIR }/${ id }`).catch(() => {});
 
         try {
           const attachOptions = await buildStructuredAttachOpts(id, {
-            adapter: targetAdapter,
-            cli,
+            adapter: decided.adapter,
+            cli:     decided.adapter === 'acp' ? 'agy' : 'claude',
             project,
           });
-          const adapterInst = await mgr.attach(id, attachOptions);
-          const queueFile = `${ AGENT_ROOT }/.queue/${ id }`;
-          const queuedText = await fs.promises.readFile(queueFile, 'utf8').catch(() => '');
 
-          if (queuedText.trim()) {
-            await fs.promises.unlink(queueFile).catch(() => {});
-            adapterInst.sendTurn(queuedText.trim()).catch((e) => {
-              console.error(`[state-api] queued first turn for ${ id } failed: ${ e?.message || e }`);
-            });
-          }
-
-          cache.delete('states-all');
-          conversationFold.factsAt = 0;
-
-          return { status: 200, adapter: targetAdapter };
+          await mgr.attach(id, attachOptions);
         } catch (e) {
-          return { status: 500, error: String(e?.message || e) };
+          const why = String(e?.message || e);
+          const first = queueHolds(id) ? { first: 'failed', firstError: why } : { first: 'none' };
+
+          say(`start ${ id }: ${ decided.adapter } did not start${ e?.code ? ` (${ e.code })` : '' }: ${ why }`);
+
+          return {
+            status: 500, error: why, adapter: decided.adapter, ...first, ...failureCode(e),
+          };
         }
+        const first = await startFirstMessage(mgr, id);
+
+        cache.delete('states-all');
+        conversationFold.factsAt = 0;
+
+        return { status: 200, adapter: decided.adapter, ...first };
       }
-      // Graceful fallback to legacy tmux when the structured adapter factory is unavailable in this pod.
-    } else if (adapter) {
-      writeAdapterFlag(id, adapter, SESSIONS_DIR);
+      // The flag says what runs (L16).
+      fallback = mgr ? `this pod cannot run ${ decided.adapter } conversations` : 'this pod has no structured chat adapters';
+      say(`start ${ id }: ${ fallback }, so it starts in the terminal`);
+      writeAdapterFlag(id, 'tmux', SESSIONS_DIR);
+    } else if (decided.write) {
+      writeAdapterFlag(id, decided.adapter, SESSIONS_DIR);
     }
     // The pane's own places, which is what shell.sh is given and records, whatever this process is pointed at.
     const where = project
       ? [`/workspaces/${ project }/dashboard`, '/workspace/.home', 'start', `/workspaces/${ project }/bin/dev-shell`]
       : [privateWorkdir(ids, id) || '/workspace/conversations', '/workspace/.home', 'start', ...(cli ? [''] : [])];
+    const done = await runMapped(['/bin/sh', `${ SEED }/shell.sh`, id, ...where, ...(cli ? [cli] : [])], { label: 'shell.sh start', timeoutMs: PANE_START_MS });
 
-    return runMapped(['/bin/sh', `${ SEED }/shell.sh`, id, ...where, ...(cli ? [cli] : [])], { label: 'shell.sh start', timeoutMs: PANE_START_MS });
-  }, (asked, done) => ({ started: true, ...(done.adapter ? { adapter: done.adapter } : {}) }))(input);
+    return done.status === 200 ? {
+      ...done, adapter: 'tmux', first: 'none', ...(fallback ? { fallback } : {}),
+    } : done;
+  }, (asked, done) => ({
+    started:  true,
+    adapter:  done.adapter,
+    first:    done.first,
+    ...(done.firstError ? { firstError: done.firstError } : {}),
+    ...(done.fallback ? { fallback: done.fallback } : {}),
+  }))(input);
 }
 
 /**
@@ -3104,6 +3238,7 @@ async function stream(req, res, url) {
     'x-accel-buffering': 'no',
     'x-state-api':       String(VERSION),
     'x-state-seed':      seedHeader(),
+    'x-state-features':  STATE_FEATURES,
   });
   res.write(`: open\n\ndata: ${ JSON.stringify({ version: VERSION, watching: names }) }\n\n`);
 
@@ -3190,6 +3325,7 @@ async function conversationStream(req, res, url) {
     'x-accel-buffering': 'no',
     'x-state-api':       String(VERSION),
     'x-state-seed':      seedHeader(),
+    'x-state-features':  STATE_FEATURES,
   });
   res.write(': open\n\n');
 
@@ -3387,6 +3523,7 @@ function refuseUpgrade(socket, status, error) {
       'content-type: application/json',
       'cache-control: no-store',
       `x-state-api: ${ VERSION }`,
+      `x-state-features: ${ STATE_FEATURES }`,
       `content-length: ${ Buffer.byteLength(text) }`,
       'connection: close',
       '',
@@ -3464,7 +3601,7 @@ async function terminalUpgrade(req, socket, head) {
   const protocol = shared.terminalProtocols(req.headers['sec-websocket-protocol'])[0] || '';
 
   socket.write(frames.handshakeResponse(key, (input) => crypto.createHash('sha1').update(input).digest('base64'), {
-    'Sec-WebSocket-Protocol': protocol, 'X-State-Api': String(VERSION), 'X-State-Seed': seedHeader(),
+    'Sec-WebSocket-Protocol': protocol, 'X-State-Api': String(VERSION), 'X-State-Seed': seedHeader(), 'X-State-Features': STATE_FEATURES,
   }));
   answered = Date.now();
   openTerminal(socket, head, {
@@ -3919,20 +4056,26 @@ function ensureAgyTrust(cwd, home) {
   } catch { /* best-effort */ }
 }
 
-async function prepareStructuredEnv({ cli, cwd, home }) {
+async function prepareStructuredEnv({
+  cli, cwd, home, prefix,
+}) {
+  // runOnce's second argument is the timeout itself: as `{ timeoutMs }` it was 1 ms, and each of these was killed.
   const preflightTimeout = 5_000;
 
-  if (home && fs.existsSync(`${ SEED }/rancher-credential.sh`) && !fs.existsSync(`${ home }/.rancher/env`)) {
-    await runOnce(['/bin/sh', `${ SEED }/rancher-credential.sh`], { timeoutMs: preflightTimeout }).catch(() => {});
+  // What shell.sh does before every pane (A5): the person's credential, then the guide rendered with it.
+  for (const [script, ...args] of [['rancher-credential.sh', home], ['session-guide.sh', cwd, home, prefix]]) {
+    if (home && fs.existsSync(`${ SEED }/${ script }`)) {
+      await runOnce(['/bin/sh', `${ SEED }/${ script }`, ...args], preflightTimeout);
+    }
   }
   if (cli === 'agy') {
     ensureAgyTrust(cwd, home);
   } else if (cli === 'claude') {
     if (fs.existsSync(`${ SEED }/claude-credentials.mjs`)) {
-      await runOnce(asPaneUser(['node', `${ SEED }/claude-credentials.mjs`, 'pull']), { timeoutMs: preflightTimeout }).catch(() => {});
+      await runOnce(asPaneUser(['node', `${ SEED }/claude-credentials.mjs`, 'pull']), preflightTimeout);
     }
     if (fs.existsSync(`${ SEED }/claude-defaults.mjs`)) {
-      await runOnce(asPaneUser(['env', `TRUST_DIRS=${ cwd }`, 'node', `${ SEED }/claude-defaults.mjs`]), { timeoutMs: preflightTimeout }).catch(() => {});
+      await runOnce(asPaneUser(['env', `TRUST_DIRS=${ cwd }`, 'node', `${ SEED }/claude-defaults.mjs`]), preflightTimeout);
     }
   }
 }
@@ -4005,12 +4148,17 @@ async function buildStructuredAttachOpts(id, opts = {}) {
     env.AGY_CLI_HIDE_ACCOUNT_INFO = '1';
   }
 
-  await prepareStructuredEnv({ cli: effectiveCli, cwd, home });
+  await prepareStructuredEnv({
+    cli: effectiveCli, cwd, home, prefix: env.CLAUDE_CODE_SHELL_PREFIX || '',
+  });
+  const sessionId = readSessionId(id, sessionsDir);
 
   return {
     adapter:     effectiveAdapter,
     cli:         effectiveCli,
-    sessionId:   readSessionId(id, sessionsDir),
+    sessionId,
+    // Never a new, empty session over `<id>.id` (L15).
+    ...(sessionId ? { createIfMissing: false } : {}),
     cwd,
     workdir:     cwd,
     home,
@@ -4199,6 +4347,64 @@ async function stopTmuxForHandoff(id, home = PANE_HOME, sessionsDir = SESSIONS_D
   await waitForLockRelease(id, home, sessionsDir);
 }
 
+/** When a command last came for a conversation, on any socket: the idle pass's clock, which an open socket does not move. */
+const commandAt = new Map();
+/** One start per conversation, whoever asks (CC-4): a send during a warm waits on the warm's start, for one CLI. */
+const wakes = new Map();
+const running = (a) => (a && !a.closed && !a.paused && !a._exited ? a : null);
+
+function wake(mgr, id, opts) {
+  if (!wakes.has(id)) {
+    wakes.set(id, (async() => mgr.starting(id) || running(mgr.get(id)) || mgr.attach(id, await opts()))().finally(() => wakes.delete(id)));
+  }
+
+  return wakes.get(id);
+}
+
+/** A structured agent closed and its conversation kept, as a rest (CC-1): `.resting` first, as rest-idle.mjs marks a pane. */
+async function restStructured(id, reason) {
+  const file = `${ SESSIONS_DIR }/${ id }.resting`;
+  const mode = adapterManager.get(id)?.adapter || '';
+
+  try {
+    fs.writeFileSync(file, `${ new Date().toISOString() }\n`);
+    if (process.getuid?.() === 0) {
+      fs.chownSync(file, PANE_UID, PANE_UID);
+    }
+  } catch (e) {
+    say(`rest ${ id }: not marked resting: ${ e?.message || e }`);
+  }
+  commandAt.delete(id);
+  await adapterManager.close(id, { reason }).catch((e) => say(`rest ${ id }: adapter close failed: ${ e?.message || e }`));
+  say(`RESTED ${ id } ${ mode } ${ reason }`);
+  cache.delete(`state:${ id }`);
+  cache.delete('states-all');
+  conversationFold.factsAt = 0;
+}
+
+let idlePassing = false;
+
+/** A3: every structured agent structured-idle.mjs lets go is rested, as rest-idle.mjs rests an idle pane. */
+async function restIdleStructured(lib) {
+  if (idlePassing || !adapterManager?.sessions.size) {
+    return;
+  }
+  idlePassing = true;
+  try {
+    const now = Date.now();
+    const all = lib.processesNow();
+
+    for (const [id, adapter] of [...adapterManager.sessions]) {
+      if (isStructuredMode(adapter.adapter) && !wakes.has(id) && !adapterManager.starting(id) &&
+        !lib.decideStructured(lib.readStructured(adapter, { queued: queueHolds(id), commandAt: commandAt.get(id), all }), now)) {
+        await restStructured(id, 'idle');
+      }
+    }
+  } finally {
+    idlePassing = false;
+  }
+}
+
 /**
  * One chat backed by a structured ProviderAdapter (`acp` or `stream-json`): attaches to
  * ProviderAdapterManager, pushes the initial canonical `adapter_state` snapshot and live
@@ -4207,10 +4413,13 @@ async function stopTmuxForHandoff(id, home = PANE_HOME, sessionsDir = SESSIONS_D
 function openAdapterChat(socket, head, {
   id, ask, adapterMode, sessions, frames, shared,
 }) {
-  const { proj, home, cli } = ask;
+  const { proj, home } = ask;
   const chat = { id, alive: true, restart: null };
   let activeMode = adapterMode;
   let sentAt = Date.now();
+  let told = false;
+  // The page's last ask: every state and ack after it says so, or the page's wait for it runs out (B-1, 10 s).
+  let askedTo = 0;
   let unsub = null;
   let mgr = null;
   const heartbeat = setInterval(() => {
@@ -4247,20 +4456,38 @@ function openAdapterChat(socket, head, {
     if (!chat.alive) {
       return;
     }
+    const first = !told;
+
+    told = true;
     sentAt = Date.now();
     answered = sentAt;
     try {
-      socket.write(frames.encodeFrame(frames.OP_TEXT, JSON.stringify(value)));
+      const answers = askedTo && ['adapter_state', 'adapter_ack'].includes(value?.kind);
+
+      socket.write(frames.encodeFrame(frames.OP_TEXT, JSON.stringify(withFeatures(answers ? { ...value, asked: askedTo } : value, first))));
     } catch { /* gone: 'close' says so */ }
   };
 
   const attachOpts = async(mode) => buildStructuredAttachOpts(id, {
     adapter:     mode,
-    cli,
+    // The runtime says which CLI it is, whatever the page's `cli` says.
+    cli:         mode === 'acp' ? 'agy' : 'claude',
     home,
     sessionsDir: sessions,
     proj,
   });
+  const live = () => wake(mgr, id, () => attachOpts(activeMode));
+  const restingFile = `${ sessions }/${ id }.resting`;
+  // CC-3: a resting chat, as its transcript has it, with no agent started for it.
+  const restState = async() => {
+    const turns = (await seedModule('adapter-history.mjs'))?.hydrateAdapterHistory(activeMode, readSessionId(id, sessions), {
+      home, cwd: await paneWorkdir(id), maxTurns: 200,
+    }) || [];
+
+    return shared.chatSocketAdapterState(id, {
+      id, adapter: activeMode, phase: 'gone', resting: true, closedReason: 'rest', turns,
+    });
+  };
 
   const ready = (async() => {
     mgr = await getAdapterManager();
@@ -4275,6 +4502,9 @@ function openAdapterChat(socket, head, {
     unsub = mgr.subscribe(id, (msg) => {
       send(msg);
     });
+    if (!mgr.get(id) && !mgr.starting(id) && !wakes.has(id) && fs.existsSync(restingFile)) {
+      return send(await restState());
+    }
     const adapter = await mgr.attach(id, await attachOpts(activeMode));
 
     if (!chat.alive) {
@@ -4283,7 +4513,9 @@ function openAdapterChat(socket, head, {
     send(shared.chatSocketAdapterState(id, adapter.snapshot()));
   })().catch((e) => {
     say(`adapter chat ${ id }: ${ e?.stack || e }`);
-    send({ kind: 'error', error: String(e?.message || e), asked: 0 });
+    send({
+      kind: 'error', error: String(e?.message || e), asked: 0, ...failureCode(e),
+    });
   });
 
   const handleCommand = async(got) => {
@@ -4300,29 +4532,37 @@ function openAdapterChat(socket, head, {
       if (!mgr) {
         return ack(false, { error: 'ProviderAdapterManager is not available in this pod.' });
       }
+      // CC-4: the agent started with no turn, and the queue left to the start that owns it.
+      if (got.cmd === 'warm') {
+        if (running(mgr.get(id)) || mgr.starting(id) || wakes.has(id)) {
+          return ack(true, { already: true });
+        }
+        send(shared.chatSocketAdapterState(id, {
+          id, adapter: activeMode, phase: 'gone', resting: false, waking: true,
+        }));
+        try {
+          send(shared.chatSocketAdapterState(id, (await live()).snapshot()));
+        } catch (e) {
+          if (fs.existsSync(restingFile)) {
+            send(await restState());
+          }
+          throw e;
+        }
+
+        return ack(true);
+      }
+      if (got.cmd === 'interrupt' && !mgr.get(id)) {
+        return ack(true, { idle: true });
+      }
+      // A rest or idle close leaves the socket open: a command that needs the agent brings it back first (CC-3).
+      if (!['interrupt', 'handoff_to_tmux', 'handoff_to_adapter', 'set_adapter'].includes(got.cmd)) {
+        await live();
+      }
       if (got.cmd === 'send_turn') {
-        const turnPromise = Promise.resolve().then(() => mgr.sendTurn(id, got.text, got.attachments));
+        // Acked once the CLI has the turn or queued it (L3).
+        const handed = await mgr.submitTurn(id, got.text, got.attachments);
 
-        // Do not block the WebSocket ack on a multi-minute turn: surface immediate
-        // validation/write errors or synchronous queue acks, and ack active turns promptly.
-        let fastError = null;
-        const fast = await Promise.race([
-          turnPromise.then((res) => ({ done: true, res }), (err) => {
-            fastError = err;
-
-            return { done: true, err };
-          }),
-          new Promise((resolve) => setTimeout(() => resolve({ done: false }), 25)),
-        ]);
-
-        if (fastError) {
-          throw fastError;
-        }
-        if (!fast.done) {
-          turnPromise.catch((e) => say(`send_turn ${ id }: ${ e?.message || e }`));
-        }
-
-        return ack(true, fast.done && fast.res && typeof fast.res === 'object' ? fast.res : { accepted: true });
+        return ack(true, handed);
       }
       if (got.cmd === 'interrupt') {
         const res = await mgr.interrupt(id);
@@ -4394,7 +4634,7 @@ function openAdapterChat(socket, head, {
         return ack(true, { adapter: got.adapter });
       }
     } catch (e) {
-      ack(false, { error: String(e?.message || e) });
+      ack(false, { error: String(e?.message || e), ...failureCode(e) });
     }
   };
 
@@ -4434,15 +4674,13 @@ function openAdapterChat(socket, head, {
         continue;
       }
       if (got.cmd) {
+        commandAt.set(id, Date.now());
         handleCommand(got);
       } else if (got.ask) {
         const snap = mgr?.getSnapshot(id);
 
-        if (snap) {
-          send(shared.chatSocketAdapterState(id, snap));
-        } else {
-          send({ kind: 'same', asked: got.ask });
-        }
+        askedTo = Math.max(askedTo, got.ask);
+        send(snap ? shared.chatSocketAdapterState(id, snap) : { kind: 'same', asked: got.ask });
       }
     }
   });
@@ -4521,7 +4759,9 @@ async function chatUpgrade(req, socket, head, url) {
   if (socket.destroyed) {
     return;
   }
-  socket.write(frames.handshakeResponse(key, (input) => crypto.createHash('sha1').update(input).digest('base64'), { 'X-State-Api': String(VERSION), 'X-State-Seed': seedHeader() }));
+  socket.write(frames.handshakeResponse(key, (input) => crypto.createHash('sha1').update(input).digest('base64'), {
+    'X-State-Api': String(VERSION), 'X-State-Seed': seedHeader(), 'X-State-Features': STATE_FEATURES,
+  }));
   answered = Date.now();
   openChat(socket, head, {
     id, ask, frames, shared, lib, wire,
@@ -4538,7 +4778,8 @@ function openChat(socket, head, {
   const { proj, home, cli } = ask;
   // Where the read takes the hook's state file and the id file from: `$(dirname "$HOME")/sessions`.
   const sessions = `${ chatDir(home) }/sessions`;
-  const requestedAdapter = ask.adapter || readAdapterFlag(id, sessions);
+  // The start's rule: the page's `adapter` cannot make a conversation that has run into another runtime.
+  const requestedAdapter = startAdapterOf(id, ask.adapter || '', sessions).adapter;
 
   if (isStructuredMode(requestedAdapter)) {
     return openAdapterChat(socket, head, {
@@ -4561,6 +4802,7 @@ function openChat(socket, head, {
   let readAt = 0;
   let readMs = 0;
   let sentAt = Date.now();
+  let told = false;
   let failing = '';
   let reading = false;
   let looking = false;
@@ -4601,11 +4843,14 @@ function openChat(socket, head, {
     if (!chat.alive) {
       return;
     }
+    const first = !told;
+
+    told = true;
     sentAt = Date.now();
     answered = sentAt;
     try {
       // Held while the page is behind: the next read waits for the drain rather than piling up here.
-      if (!socket.write(frames.encodeFrame(frames.OP_TEXT, JSON.stringify(value))) && !behind) {
+      if (!socket.write(frames.encodeFrame(frames.OP_TEXT, JSON.stringify(withFeatures(value, first)))) && !behind) {
         behind = true;
         socket.once('drain', () => {
           behind = false;
@@ -4963,10 +5208,11 @@ const server = http.createServer(async(req, res) => {
     answered = Date.now();
     try {
       res.writeHead(code, {
-        'content-type':  'application/json',
-        'cache-control': 'no-store',
-        'x-state-api':   String(VERSION),
-        'x-state-seed':  seedHeader(),
+        'content-type':     'application/json',
+        'cache-control':    'no-store',
+        'x-state-api':      String(VERSION),
+        'x-state-seed':     seedHeader(),
+        'x-state-features': STATE_FEATURES,
       });
       res.end(text);
     } catch { /* the browser went away mid-answer */ }
@@ -5184,4 +5430,7 @@ watchdog();
 server.listen(PORT, '0.0.0.0', () => {
   say(`version ${ VERSION } listening on ${ PORT }${ token ? '' : ' (no token yet; serving nothing until one appears)' }`);
   restoreStructuredSessions().catch((e) => say(`restore structured: ${ e?.message || e }`));
+  seedModule('structured-idle.mjs').then((lib) => lib && setInterval(() => {
+    restIdleStructured(lib).catch((e) => say(`idle pass: ${ e?.message || e }`));
+  }, lib.PASS_MS).unref?.());
 });

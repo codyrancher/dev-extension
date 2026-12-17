@@ -196,54 +196,6 @@ if [ ! -d "$WORKDIR" ]; then
   fi
 fi
 
-# What claude reads before it is asked anything. A session in a directory of its own would
-# otherwise start knowing nothing about the cluster it is in and re-derive it, badly, every
-# time. Copied rather than linked so a session can edit its own.
-#
-# Whether an existing one may be replaced depends on whose it is, and the two cases are
-# genuinely different.
-#
-# A directory one conversation has to itself - an extension's tree, or a per-session directory -
-# holds that conversation's copy. Editing it is a thing somebody may have done deliberately, so
-# it is written once and left alone. The source tree has its own CLAUDE.md, so this is a no-op
-# there.
-#
-# The agent's conversations share one directory, and that changes the answer. Nobody owns the
-# file: it was written by whichever conversation happened to start first, and every conversation
-# since has read that copy. Writing it once meant the guidance froze on the day the pod was
-# created - which is exactly how an agent came to be told the Studio's API was closed to it,
-# hours after it had been given a credential that opens it. So there it is refreshed every time
-# a pane starts, because what it holds is the product's account of the pod rather than any one
-# conversation's notes.
-#
-# A private workspace's tree (`<root>/<name>/work`, multi-user P3.10) is the person's own, as a checkout is, so the
-# guide goes beside it, in the workspace's folder, where claude reads it from the tree all the same; and is refreshed
-# as the shared directory's is, since nobody writes that folder's copy but this.
-GUIDE_DIR=$WORKDIR
-PRIVATE_NAME=${WORKDIR#"$(dirname "$HOME_DIR")"/}
-PRIVATE_NAME=${PRIVATE_NAME%/work}
-case "$PRIVATE_NAME" in
-  ''|*[!a-z0-9-]*|-*|*-) ;;
-  *) if [ "$WORKDIR" = "$(dirname "$HOME_DIR")/$PRIVATE_NAME/work" ]; then GUIDE_DIR=$(dirname "$WORKDIR"); fi ;;
-esac
-if [ -f /seed/session-claude.md ]; then
-  REFRESH_CLAUDE_MD=no
-
-  if [ -n "$SHELL_PREFIX" ]; then
-    # Somebody else's tree: it has its own CLAUDE.md, written by whoever laid the workspace out,
-    # and a copy of this pod's would both mislead the conversation and show up as a change to
-    # the checkout.
-    REFRESH_CLAUDE_MD=no
-  elif [ "$GUIDE_DIR" != "$WORKDIR" ] || [ ! -f "$WORKDIR/CLAUDE.md" ]; then
-    REFRESH_CLAUDE_MD=yes
-  else
-    case "$WORKDIR" in
-      */conversations) REFRESH_CLAUDE_MD=yes ;;
-    esac
-  fi
-
-fi
-
 # The person's Rancher credential, if this pod is the one that has one.
 #
 # Only the agent pod is seeded with this script, so the guard is what keeps an extension's
@@ -253,20 +205,10 @@ if [ -f /seed/rancher-credential.sh ]; then
   /bin/sh /seed/rancher-credential.sh "$HOME_DIR" || true
 fi
 
-# The guide itself, written now rather than above because it is rendered with the values of whoever opened the
-# panel (their git identity, GitHub login and attribution preference, and the cluster's settings), read with the
-# credential just written: session-render.mjs. Without node, the template's markers are taken out and nothing else.
-if [ "${REFRESH_CLAUDE_MD:-no}" = yes ]; then
-  if env "HOME=$HOME_DIR" node /seed/session-render.mjs /seed/session-claude.md > "$GUIDE_DIR/CLAUDE.md.new" 2>/dev/null && [ -s "$GUIDE_DIR/CLAUDE.md.new" ]; then
-    mv "$GUIDE_DIR/CLAUDE.md.new" "$GUIDE_DIR/CLAUDE.md"
-  else
-    rm -f "$GUIDE_DIR/CLAUDE.md.new"
-    sed -e 's/{{[^}]*}}//g' /seed/session-claude.md > "$GUIDE_DIR/CLAUDE.md"
-  fi
-
-  if [ "$(id -u)" = 0 ]; then
-    chown node:node "$GUIDE_DIR/CLAUDE.md"
-  fi
+# What claude reads before it is asked anything, rendered with that credential: session-guide.sh, which
+# agents-api runs before a structured chat's start too.
+if [ -f /seed/session-guide.sh ]; then
+  /bin/sh /seed/session-guide.sh "$WORKDIR" "$HOME_DIR" "$SHELL_PREFIX" || true
 fi
 
 # The shared login, before anything that would use it. Run as the node user and

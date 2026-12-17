@@ -1567,6 +1567,77 @@ export function sentCheckWait(attempts) {
 }
 
 /**
+ * What the page says of a restart Workbench holds until running replies finish (CC-5, the designer's UP-1 to UP-4): the
+ * one place these words and their clock time are made. `busy` is how many replies it waits on, or null when that is not
+ * known; `until` is when it goes at the latest, said as a short clock time in the person's own zone and locale, with no
+ * zone name. `as` is for a test to fix the locale and zone; a page leaves them to the browser.
+ *
+ * - `error` (UP-1): a chat's error line, when an action met the hold.
+ * - `banner` (UP-2): the setup banner's `Waiting: {error}`.
+ * - `note` (UP-3): the setup note's `Setting up: {note}.`
+ * - `start` (UP-4): the line beside a start that waits.
+ *
+ * @param {'error'|'banner'|'note'|'start'} kind
+ * @param {{ busy?: number|null, until?: string }} [held]
+ * @param {{ locale?: string, timeZone?: string }} [as]
+ * @returns {string}
+ */
+export function updateWords(kind, { busy = null, until = '' } = {}, { locale, timeZone } = {}) {
+  const at = new Date(until);
+  // ICU puts a narrow no-break space before AM and PM; the words are plain text, as the designer wrote them.
+  const time = Number.isNaN(at.getTime()) ? '' : at.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit', timeZone }).replace(/[\u202f\u00a0]/g, ' ');
+  const by = time ? `, by ${ time } at the latest` : '';
+  const once = typeof busy === 'number' && busy > 0 ? `once ${ busy === 1 ? '1 reply finishes' : `${ busy } replies finish` }` : 'soon';
+
+  switch (kind) {
+  case 'error':
+    return `Not yet. Workbench will update ${ once }${ by }. Try again then.`;
+  case 'banner':
+    return `Workbench will update ${ once }${ by }.`;
+  case 'note':
+    return `waiting for Workbench to update${ by }`;
+  default:
+    return `Starting once Workbench updates${ by }.`;
+  }
+}
+
+/**
+ * The badge on a message a structured chat holds, in both skins (ChatPane and ChatTurn), so the drawer and the
+ * automations log cannot say it two ways: `{ word, tone, title }`, or null for a turn that is not waiting on anything.
+ *
+ * Only an ack that refused it makes a message "not sent" (`failed`); a drop or a slow ack puts it back to `held`. While
+ * the agent is waking, a message already on its way is still `queued`: it waits for the start, and "sending" for
+ * twenty seconds would say something is stuck.
+ *
+ * @param {{ failed?: boolean, inQueue?: boolean, held?: boolean, queued?: boolean }} turn
+ * @param {string} agent "Claude" or "Antigravity".
+ * @param {{ waking?: boolean }} [opts]
+ * @returns {{ word: string, tone: string, title: string } | null}
+ */
+export function heldBadge(turn, agent = 'the agent', { waking = false } = {}) {
+  if (!turn) {
+    return null;
+  }
+  if (turn.failed) {
+    return { word: 'not sent', tone: 'error', title: `${ agent } didn't get this message.` };
+  }
+  if (turn.inQueue) {
+    return { word: `in ${ agent }'s queue`, tone: 'waiting', title: `In ${ agent }'s input queue: it starts on this when the current turn ends` };
+  }
+  if (turn.held) {
+    return { word: 'queued', tone: 'waiting', title: 'Sends once connected' };
+  }
+  if (turn.queued && waking) {
+    return { word: 'queued', tone: 'waiting', title: `Sends once ${ agent } is ready` };
+  }
+  if (turn.queued) {
+    return { word: 'sending', tone: 'working', title: `Sent; waiting for ${ agent } to record it` };
+  }
+
+  return null;
+}
+
+/**
  * What "send again" does once the conversation has been asked about the copy (sentVerdict): send it
  * only when nothing records it. Otherwise the copy's new state and the sentence that says why it was
  * not sent, so a message claude already has is never typed in twice.

@@ -284,7 +284,8 @@ function conversationIn(existing = []) {
         list.at(-1).title = title;
       }
 
-      return { id, title };
+      // The flag agents-api wrote: none here, as from an agents-api before adapter-at-birth (chats P1, plan 8.1).
+      return { id, title, adapter: '' };
     },
     paneAlive:         async(id) => !!list.find((c) => c.id === id)?.alive,
     conversationDoc:   async() => ({ items: Object.fromEntries(list.map((c) => [c.id, { state: c.state }])) }),
@@ -318,7 +319,7 @@ test('a new conversation is registered, named, given its context and its message
   });
 
   assert.deepEqual(c, {
-    id: 'p-lte-pr-9_pr-9-review-1', title: 'Review #9', reused: false, delivery: 'queued', queued: 'Review it',
+    id: 'p-lte-pr-9_pr-9-review-1', title: 'Review #9', adapter: '', reused: false, delivery: 'queued', queued: 'Review it',
   });
   const order = ['sessions rename p-lte-pr-9_pr-9-review-1 Review #9', 'context p-lte-pr-9_pr-9-review-1', 'queue p-lte-pr-9_pr-9-review-1 Review it'].map((d) => done.indexOf(d));
 

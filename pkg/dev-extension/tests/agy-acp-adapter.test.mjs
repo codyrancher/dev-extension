@@ -671,6 +671,9 @@ test('AgyAcpAdapter automatically rolls over to a fresh session on 24 MB inline 
       spawn:       mock.spawn,
       isLockHeld:  () => false,
     });
+    const starts = [];
+
+    adapter.on('event', (e) => e.type === ADAPTER_EVENT_TYPES.TURN_START && starts.push(e.text));
 
     await adapter.startSession();
     assert.equal(adapter.state.sessionId, 'sess-1');
@@ -692,6 +695,8 @@ test('AgyAcpAdapter automatically rolls over to a fresh session on 24 MB inline 
     assert.equal(promptCalls[2].sessionId, 'sess-2');
     assert.match(promptCalls[2].prompt[0].text, /First message/);
     assert.equal(promptCalls[2].prompt[1].text, 'Continue drawer animation');
+    // Its retry in the new session is the same turn: one start for each message.
+    assert.deepEqual(starts, ['First message', 'Continue drawer animation']);
 
     await adapter.close();
   } finally {

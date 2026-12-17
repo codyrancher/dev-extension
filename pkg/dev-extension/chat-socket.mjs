@@ -45,6 +45,7 @@ export const CHAT_SOCKET_COMMANDS = [
   'handoff_to_tmux',
   'handoff_to_adapter',
   'set_adapter',
+  'warm',
 ];
 /** Server-to-client canonical frames emitted by ProviderAdapter-backed conversations. */
 export const CHAT_SOCKET_ADAPTER_FRAMES = ['adapter_state', 'adapter_event', 'adapter_ack'];
@@ -64,6 +65,7 @@ export const CHAT_SOCKET_OPEN_MS = 10_000;
 /** The first wait before a stream is opened again, and the longest, doubling in between. */
 export const CHAT_SOCKET_RETRY_FIRST_MS = 1_000;
 export const CHAT_SOCKET_RETRY_LONGEST_MS = 60_000;
+export const CHAT_SOCKET_RETRY_VISIBLE_MS = 5_000;
 
 /**
  * What a chat's socket is asked for, checked: where each transcript has been read to, which subagent
@@ -164,6 +166,10 @@ export function chatSocketMessage(text) {
     }
     if (cmd === 'interrupt' || cmd === 'handoff_to_tmux') {
       return base;
+    }
+    // Start a resting chat's agent with no turn (chats P1, CC-4): nothing but its id.
+    if (cmd === 'warm') {
+      return Object.keys(said).every((key) => ['cmd', 'cmdId', 'id'].includes(key)) ? base : null;
     }
     if (cmd === 'respond_request') {
       if (typeof said.requestId !== 'string' || !said.requestId || said.requestId.length > 200 || said.decision === undefined) {
@@ -316,18 +322,22 @@ export function chatSocketRefusal({ status = 0, error = '', lacking = false } = 
  * at once. `refused` is the refusal frame heard before the close, if there was one: one that says to
  * wait is not asked again sooner than it says; one that does not - too many chats in the pod, a pod
  * that cannot push - waits the longest; and a bad ask is this page's own, which asking again cannot
- * mend.
+ * mend. `visible`: the page is in view (document.visibilityState), so the doubling stops at 5 s; a refusal
+ * that names no wait still waits the longest, and one that names a wait is not asked sooner.
  *
  * @returns {number} milliseconds, or -1
  */
-export function chatSocketRetry({ attempt = 1, refused = null, random = Math.random() } = {}) {
+export function chatSocketRetry({
+  attempt = 1, refused = null, random = Math.random(), visible = false,
+} = {}) {
   if (Number(refused?.status) === 400) {
     return -1;
   }
   const after = (Number(refused?.retryAfterSeconds) || 0) * 1000;
+  const longest = visible ? CHAT_SOCKET_RETRY_VISIBLE_MS : CHAT_SOCKET_RETRY_LONGEST_MS;
   const ceiling = refused && !after
     ? CHAT_SOCKET_RETRY_LONGEST_MS
-    : Math.min(CHAT_SOCKET_RETRY_LONGEST_MS, CHAT_SOCKET_RETRY_FIRST_MS * 2 ** Math.max(0, attempt - 1));
+    : Math.min(longest, CHAT_SOCKET_RETRY_FIRST_MS * 2 ** Math.max(0, attempt - 1));
 
   return Math.max(after, Math.round(ceiling * (0.5 + random / 2)));
 }

@@ -78,8 +78,9 @@ import {
 } from '../assistant';
 import { workspaceRoute } from '../home/run-action';
 import {
-  createConversation, onConversations, heardConversations, sendToPane,
+  createConversation, onConversations, heardConversations, sendToPane, whileHeld,
 } from '../conversations';
+import { updateWords } from '../chat-state.mjs';
 import { assistantLive, workbenchSnapshot, rememberAsk } from '../assistant';
 import { askContext, askTitle, depthLaunch } from '../assistant-prompts.mjs';
 import { NarrowMixin } from '../design/narrow';
@@ -193,6 +194,8 @@ export default {
       tokenEnded: false,
       /** The new-conversation dialog, open (NewConversationModal). */
       choosing:   false,
+      /** A start held for running replies: when it goes, beside the dialog's Start (UP-4). */
+      startHeld:  '',
       /** The Feed list, open from the button on the Assistant's tab (AssistantFeedSources). */
       feedSourcesOpen: false,
       /** The tabs in the order they were dragged into, in this browser (tab-order.mjs). */
@@ -1028,7 +1031,10 @@ export default {
       try {
         // The CLI goes in when it is made, so Settings' model, effort and mode for that CLI are this one's.
         // Made once the agent's pod answers: while it starts, its start state is drawn here and the press waits (agent-now.ts).
-        const id = await whenAgentUp(() => startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' }));
+        // One that meets the hold on restarts waits for it, saying when beside Start (UP-4).
+        const id = await whenAgentUp(() => whileHeld(() => startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' }), (held) => {
+          this.startHeld = held ? updateWords('start', held) : '';
+        }));
 
         if (!this.optimisticIds.includes(id)) {
           this.optimisticIds = [...this.optimisticIds, id];
@@ -1827,6 +1833,7 @@ export default {
     <NewConversationModal
       v-if="choosing"
       :initial-cli="defaultCli"
+      :held="startHeld"
       @start="(asked) => startNew(asked.cli, asked)"
       @close="choosing = false"
     />

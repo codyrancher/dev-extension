@@ -362,6 +362,19 @@ export function cloneCanonicalState(state) {
   return JSON.parse(JSON.stringify(state));
 }
 
+/** What submitTurn answers for a turn the CLI has: its id, or its place behind the running turn. Never the turn's state. */
+function submittedTurn(res) {
+  if (res?.queued) {
+    return {
+      queued: true,
+      ...(res.queueId ? { queueId: res.queueId } : {}),
+      ...(Number.isInteger(res.position) ? { position: res.position } : {}),
+    };
+  }
+
+  return { accepted: true, ...(res?.turnId ? { turnId: res.turnId } : {}) };
+}
+
 /**
  * Base class defining the uniform ProviderAdapter contract.
  * Subclasses: AgyAcpAdapter, ClaudeStreamAdapter, TmuxLegacyAdapter.
@@ -381,6 +394,8 @@ export class ProviderAdapter extends EventEmitter {
     this.started = false;
     this.paused = false;
     this.closed = false;
+    // When its state last changed: one of the activity times the idle pass (structured-idle.mjs) reads.
+    this.updatedAt = Date.now();
     this.state = createCanonicalState({
       id:        this.id,
       adapter:   this.adapter,
@@ -436,6 +451,23 @@ export class ProviderAdapter extends EventEmitter {
         this.state[key] = patch[key];
       }
     }
+    // Why a session that is gone went, by name (`resume-failed`): kept until a start opens it again, which takes it
+    // off with null or ''. Absent from the state of one that never closed.
+    if (patch.closedReason !== undefined) {
+      if (patch.closedReason) {
+        this.state.closedReason = patch.closedReason;
+      } else {
+        delete this.state.closedReason;
+      }
+    }
+    // A conversation rested or closed idle (CC-1): the page shows it as resting, not as ended.
+    if (patch.resting !== undefined) {
+      if (patch.resting) {
+        this.state.resting = true;
+      } else {
+        delete this.state.resting;
+      }
+    }
     if (patch.activeRequests !== undefined) {
       this.state.activeRequests = patch.activeRequests;
     }
@@ -446,6 +478,7 @@ export class ProviderAdapter extends EventEmitter {
       this.state.turns = patch.turns;
     }
     this.state.dialog = patch.dialog !== undefined ? patch.dialog : dialogFromActiveRequests(this.state.activeRequests);
+    this.updatedAt = Date.now();
 
     if (broadcast) {
       this.emit('state', this.snapshot());
@@ -507,10 +540,39 @@ export class ProviderAdapter extends EventEmitter {
     return next;
   }
 
+  /**
+   * The CLI has a turn: its write to the CLI went through, or the CLI has answered since. Said once per turn, as the
+   * chat's TURN_START, and to the `handed` callback the turn was sent with (sendTurn's third argument), which is
+   * what ProviderAdapterManager.submitTurn waits for. A turn is never started for the chat before its CLI has it:
+   * the chat would show a message the CLI never got as said.
+   *
+   * @param {{ turnId: string, userTurn: { text: string }, handed?: boolean, onHanded?: Function }} active
+   */
+  turnHanded(active) {
+    if (!active || active.handed) {
+      return;
+    }
+    active.handed = true;
+    this.emitEvent(ADAPTER_EVENT_TYPES.TURN_START, { turnId: active.turnId, text: active.userTurn.text });
+    active.onHanded?.({ accepted: true, turnId: active.turnId });
+  }
+
+  /**
+   * A turn's records taken back out of the state: what a turn the CLI never got leaves, so that no snapshot shows
+   * its message as said, and the page keeps it as unsent rather than matching it to a turn that never happened.
+   */
+  forgetTurns(...turns) {
+    this.state.turns = this.state.turns.filter((t) => !turns.includes(t));
+  }
+
   async startSession() {
     throw new Error(`${ this.constructor.name }.startSession() is not implemented`);
   }
 
+  /**
+   * Send a turn. `opts.handed`, when given, is called once the CLI has it (turnHanded); the returned promise settles
+   * when the turn ends, or at once with its place for a follow-up queued behind the running turn.
+   */
   async sendTurn() {
     throw new Error(`${ this.constructor.name }.sendTurn() is not implemented`);
   }
@@ -556,10 +618,20 @@ export class ProviderAdapter extends EventEmitter {
     this.paused = true;
   }
 
-  async close() {
+  /**
+   * The state and the SESSION_CLOSED event of a close (CC-1). With a reason (`idle`, `rest`) it is a rest: `resting`
+   * and `closedReason` say so. Without one it is today's close, `reason: 'closed'`.
+   */
+  closedAs(reason) {
+    this.updateState({
+      phase: 'gone', activeRequests: [], turnId: null, ...(reason ? { resting: true, closedReason: reason } : {}),
+    });
+    this.emitEvent(ADAPTER_EVENT_TYPES.SESSION_CLOSED, { reason: reason || 'closed' });
+  }
+
+  async close(reason) {
     this.closed = true;
-    this.updateState({ phase: 'gone', activeRequests: [], turnId: null });
-    this.emitEvent(ADAPTER_EVENT_TYPES.SESSION_CLOSED, { reason: 'closed' });
+    this.closedAs(reason);
   }
 
   async stopSession() {
@@ -736,6 +808,11 @@ export class ProviderAdapterManager {
     return this.sessions.get(id) || null;
   }
 
+  /** The attach in flight for `id`, or null: its adapter is in `sessions` before its CLI is ready. */
+  starting(id) {
+    return this._starting.get(id) || null;
+  }
+
   has(id) {
     return this.sessions.has(id);
   }
@@ -873,6 +950,12 @@ export class ProviderAdapterManager {
         } catch {
           // Best-effort adapter flag persistence.
         }
+        // Running again: no longer resting, as shell.sh takes the mark off a pane it starts.
+        try {
+          fs.rmSync(path.join(this.sessionsDir, `${ id }.resting`), { force: true });
+        } catch {
+          // The listing goes on saying resting; the next attach tries again.
+        }
         const resolvedSessionId = adapter.state.sessionId || opts.sessionId || '';
 
         if (resolvedSessionId) {
@@ -900,20 +983,61 @@ export class ProviderAdapterManager {
     }
   }
 
-  async sendTurn(id, text, attachments = []) {
+  /** A conversation's adapter, its CLI started again if it had exited on its own; throws when there is none. */
+  async _live(id) {
     const adapter = this.sessions.get(id);
 
     if (!adapter) {
       throw new Error(`No active adapter session for conversation "${ id }"`);
     }
     if (adapter._exited && !adapter.closed && !adapter.paused) {
+      const sessionId = adapter.state?.sessionId || '';
+
+      // Its own session again, or a stop with the reason: never a new one in its place (L15).
       await adapter.startSession({
         ...(adapter.opts || {}),
-        sessionId: adapter.state?.sessionId || '',
+        sessionId,
+        ...(sessionId ? { createIfMissing: false } : {}),
       });
     }
 
+    return adapter;
+  }
+
+  /** A turn sent, settling when it ends: minutes, for a turn that works. See submitTurn for one that waits less. */
+  async sendTurn(id, text, attachments = []) {
+    const adapter = await this._live(id);
+
     return adapter.sendTurn(text, attachments);
+  }
+
+  /**
+   * A turn handed to the conversation's CLI: resolves once the CLI has it (`{ accepted: true, turnId }`), or has it
+   * queued behind the turn it is running (`{ queued: true, queueId, position }`), and rejects when the CLI never got
+   * it. What `/conversations/type` answers SENT on, and what the chat socket acks `send_turn` with.
+   *
+   * Not the turn's end, minutes away, and not a fixed wait, which answered SENT for a turn whose write failed a
+   * moment later (L3). A failure after the CLI has the turn is the turn's own: the adapter puts it on its state and
+   * sends it as an ERROR event, where the chat shows it.
+   */
+  async submitTurn(id, text, attachments = []) {
+    const adapter = await this._live(id);
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const settle = (fn, value) => {
+        if (!settled) {
+          settled = true;
+          fn(value);
+        }
+      };
+
+      Promise.resolve()
+        .then(() => adapter.sendTurn(text, attachments, { handed: (info) => settle(resolve, submittedTurn(info)) }))
+        // A follow-up queued behind the running turn answers with its place at once; an adapter that says nothing on
+        // the way (the terminal's) has handed the turn by the time it answers.
+        .then((res) => settle(resolve, submittedTurn(res)), (err) => settle(reject, err));
+    });
   }
 
   async interrupt(id) {
@@ -1027,7 +1151,8 @@ export class ProviderAdapterManager {
       return;
     }
     this.sessions.delete(id);
-    await adapter.close();
+    // `opts.reason` (`idle`, `rest`) closes it as a rest (CC-1).
+    await adapter.close(opts.reason);
   }
 
   async closeAll(opts = {}) {

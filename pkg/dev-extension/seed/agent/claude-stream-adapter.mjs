@@ -278,6 +278,11 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
   }
 
   _attachProcessListeners(proc) {
+    // A write to a CLI that has closed its stdin fails with EPIPE. The write's own callback tells the turn waiting on
+    // it (sendTurn); unheard here, the stream's error would be thrown out of agents-api.
+    if (typeof proc.stdin?.on === 'function') {
+      proc.stdin.on('error', () => {});
+    }
     if (proc.stdout) {
       proc.stdout.on('data', (chunk) => {
         this._onStdoutData(chunk);
@@ -347,6 +352,10 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     }
     if (!msg || typeof msg !== 'object') {
       return;
+    }
+    // The CLI answering after the turn was written has it, even when its line is read before the write's callback.
+    if (this._activeTurn && !this._activeTurn.handed) {
+      this.turnHanded(this._activeTurn);
     }
 
     if (msg.session_id && typeof msg.session_id === 'string') {
@@ -727,21 +736,26 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     return turn;
   }
 
-  _writeJson(obj) {
+  /** One NDJSON line to claude's stdin. `written(err)`, when given, is the write's callback: err when it failed. */
+  _writeJson(obj, written) {
     if (!this.proc?.stdin || this.proc.stdin.destroyed || this._exited) {
       throw new Error('Claude stream-json stdin is not writable');
     }
-    this.proc.stdin.write(`${ JSON.stringify(obj) }\n`);
+    this.proc.stdin.write(`${ JSON.stringify(obj) }\n`, written);
   }
 
   /**
    * Send a user turn (text + optional image/resource attachments) as NDJSON.
    * If a turn is already in flight, enqueues in `state.queuedFollowUps` for sequential auto-flush.
    *
+   * The turn starts (TURN_START, and `opts.handed`) once its line is on claude's stdin: the write's callback said
+   * so, or claude has answered since. A write that fails takes the turn back out of the state and rejects.
+   *
    * @param {string} text
    * @param {Array<object>} [attachments]
+   * @param {{ handed?: (info: object) => void }} [opts]
    */
-  async sendTurn(text, attachments = []) {
+  async sendTurn(text, attachments = [], { handed } = {}) {
     if (!this.started || this.closed || this._exited) {
       throw new Error('Claude stream-json session is not active');
     }
@@ -774,18 +788,19 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
 
     this.state.turns.push(userTurn, assistantTurn);
     this.updateState({ phase: 'working', turnId, error: '' });
-    this.emitEvent(ADAPTER_EVENT_TYPES.TURN_START, {
-      turnId,
-      text: userTurn.text,
-    });
 
     return new Promise((resolve, reject) => {
-      this._activeTurn = {
+      const active = {
         turnId,
+        userTurn,
         assistantTurn,
         resolve,
         reject,
+        handed:   false,
+        onHanded: handed,
       };
+
+      this._activeTurn = active;
       try {
         this._writeJson({
           type:    'user',
@@ -793,21 +808,32 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
             role:    'user',
             content: blocks,
           },
-        });
+        }, (err) => (err ? this._turnFailed(active, err) : this.turnHanded(active)));
       } catch (err) {
-        this._activeTurn = null;
-        assistantTurn.status = 'error';
-        const message = err?.message || String(err);
-
-        this.updateState({
-          phase:  this._exited ? 'gone' : 'idle',
-          turnId: null,
-          error:  message,
-        });
-        this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId, error: message });
-        reject(err);
+        this._turnFailed(active, err);
       }
     });
+  }
+
+  /** A turn whose write failed: rejected with why, and gone from the state unless claude had answered it already. */
+  _turnFailed(active, err) {
+    if (this._activeTurn !== active) {
+      return;
+    }
+    this._activeTurn = null;
+    active.assistantTurn.status = 'error';
+    if (!active.handed) {
+      this.forgetTurns(active.userTurn, active.assistantTurn);
+    }
+    const message = err?.message || String(err);
+
+    this.updateState({
+      phase:  this._exited ? 'gone' : 'idle',
+      turnId: null,
+      error:  message,
+    });
+    this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId: active.turnId, error: message });
+    active.reject(err instanceof Error ? err : new Error(message));
   }
 
   _scheduleQueueFlush() {
@@ -881,6 +907,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     if (this._activeTurn) {
       const active = this._activeTurn;
 
+      // Stopped while its write was still on the way: it was sent, so its start comes before its end.
+      this.turnHanded(active);
       this._activeTurn = null;
       active.assistantTurn.status = 'cancelled';
       active.assistantTurn.stopReason = 'cancelled';
@@ -1018,15 +1046,14 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
   /**
    * Permanently close the Claude stream-json subprocess and wait for clean exit.
    */
-  async close() {
+  async close(reason) {
     if (this.closed && this._exited) {
       return { closed: true, sessionId: this.state.sessionId };
     }
     await this._shutdown({ pause: false });
     this.closed = true;
     this.paused = false;
-    this.updateState({ phase: 'gone', activeRequests: [], turnId: null });
-    this.emitEvent(ADAPTER_EVENT_TYPES.SESSION_CLOSED, { reason: 'closed' });
+    this.closedAs(reason);
 
     return { closed: true, sessionId: this.state.sessionId };
   }
@@ -1038,6 +1065,9 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       const active = this._activeTurn;
 
       this._activeTurn = null;
+      if (!active.handed) {
+        this.forgetTurns(active.userTurn, active.assistantTurn);
+      }
       active.reject(new Error(pause ? 'Claude stream session paused' : 'Claude stream session closed'));
     }
 
@@ -1105,6 +1135,10 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
 
       this._activeTurn = null;
       active.assistantTurn.status = 'error';
+      // A claude that went before it had the turn never had it: the turn goes, as one whose write failed does.
+      if (!active.handed) {
+        this.forgetTurns(active.userTurn, active.assistantTurn);
+      }
       active.reject(new Error(reason));
     }
 

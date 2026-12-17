@@ -175,7 +175,7 @@ test('the page keeps what it was answered when it made a conversation, and the p
   const conversations = read('conversations.ts');
   const chat = read('chat-conversation.ts');
 
-  assert.match(conversations, /if \(LAUNCH_CLIS\.includes\(made\.cli\)\) \{\n\s+launchesMade\.set\(made\.id, \{ cli: made\.cli, \.\.\.launchOptionsOf\(made\.cli, made\), at: Date\.now\(\) \}\);/);
+  assert.match(conversations, /if \(LAUNCH_CLIS\.includes\(made\.cli\)\) \{\n\s+launchesMade\.set\(made\.id, \{\n\s+cli: made\.cli, \.\.\.launchOptionsOf\(made\.cli, made\), adapter: adapterOf\(made\.adapter\), at: Date\.now\(\),\n\s+\}\);/);
   assert.match(conversations, /export async function endConversation\(workspace: string, id: string\): Promise<void> \{\n\s+launchesMade\.delete\(id\);/);
   // The document's record first, this tab's own second, and not for a reused id born after it.
   assert.match(conversations, /const listed = record\?\.launch;/);

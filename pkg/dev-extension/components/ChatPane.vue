@@ -30,7 +30,8 @@ import { linkPaths, renderMarkdown, thumbHtml } from '../chat';
 import { hasWorkbenchFence, parseChatBlocks } from '../chat-blocks.mjs';
 import { hasActiveChatHooks } from '../hooks/loader';
 import { readLook } from '../look';
-import { toolGroup } from '../chat-state.mjs';
+import { heldBadge, toolGroup } from '../chat-state.mjs';
+import { conversationLaunch } from '../conversations';
 import { thoughtPreview } from '../chat-format.mjs';
 import { useImageFont } from '../draft-images.mjs';
 import { AGY_MODES } from '../agy-model.mjs';
@@ -96,6 +97,10 @@ export default {
     skin:      { type: String, default: '' },
     /** Which CLI holds this conversation: the pane resolves it, this is told; empty until known. */
     mode:      { type: String, default: '' },
+    /** `acp` or `stream-json` when the host knows the conversation is structured, so the chat never starts on tmux. */
+    adapter:   { type: String, default: '' },
+    /** A viewer of someone else's conversation: told it rests, not that a message wakes it (ST-4v), and never warming it. */
+    viewer:    { type: Boolean, default: false },
     command:   { type: Array, default: null },
     findPod:   { type: Function, default: null },
     namespace: { type: String, required: true },
@@ -120,6 +125,7 @@ export default {
     const conversation = useConversation(() => ({
       session:   props.session,
       mode:      props.mode,
+      adapter:   props.adapter === 'acp' || props.adapter === 'stream-json' ? props.adapter : undefined,
       command:   props.command,
       namespace: props.namespace,
       container: props.container,
@@ -222,6 +228,10 @@ export default {
       },
 
       async openManager(name) {
+        // A structured chat offers no manager (its Customize rows are hidden): the terminal is never opened for one.
+        if (conversation.structured.value) {
+          return;
+        }
         await conversation.openManager(name);
         // After the command, so the terminal opens on the manager rather than on the prompt.
         emit('view', 'terminal');
@@ -407,14 +417,43 @@ export default {
     },
     /** Whether the status row's left has anything to say; without, the cost and the controls hold the row alone. */
     statusLeft() {
-      return !!((this.view === 'main' && this.anyWorking) || (this.signedOut && this.isClaude) || this.pasting || this.reconnecting || this.restingShown || this.goneShown);
+      return !!((this.view === 'main' && this.anyWorking) || (this.signedOut && this.isClaude) || this.pasting || this.reconnecting || this.connecting || this.restingShown || this.goneShown);
+    },
+    /** The socket's one word (ST-1 to ST-3): connecting at first, reconnecting after a drop, and still connecting past 10 s. */
+    connectionWords() {
+      if (this.reconnectFailed) {
+        return 'Still connecting…';
+      }
+
+      return this.reconnecting ? 'Reconnecting…' : 'Connecting…';
+    },
+    /** What a structured chat that is not running says (ST-6), or why it is not, when agents-api said (ST-7: agy's alone). */
+    goneWords() {
+      if (this.state.closedReason === 'resume-failed' || this.warmFailed?.code === 'resume-failed') {
+        return 'Antigravity could not reopen this conversation.';
+      }
+
+      return `${ this.agentName } is not running. Sending a message starts it.`;
+    },
+    /** Made by this tab a moment ago: there is nothing to read yet, so the chat does not say it is reading. */
+    madeHere() {
+      return !!conversationLaunch(this.session);
     },
     /**
      * Resting, said once a read has landed: before it the transcript may be this browser's kept copy, and the state unread.
      * Not while a restart from the update line runs, whose rest is the first half of it: that line says "Restarting".
      */
     restingShown() {
-      return !!(this.polledAt && this.cliKnown && this.state.phase === 'absent' && this.messages.length) && this.restart.step !== 'restarting';
+      // A structured chat rests with nothing said too (CC-1): its box is what wakes it.
+      return !!(this.polledAt && this.cliKnown && this.state.phase === 'absent' && (this.messages.length || this.structured)) && this.restart.step !== 'restarting';
+    },
+    /** At rest, said otherwise than ST-4: why a warm did not start it (ST-9, or ST-7 for agy), or a viewer's line (ST-4v). */
+    restingWords() {
+      if (this.warmFailed) {
+        return this.warmFailed.code === 'resume-failed' ? this.goneWords : `${ this.agentName } did not start. Sending a message tries again.`;
+      }
+
+      return this.viewer ? `${ this.agentName } is resting.` : '';
     },
     /** "Not running", but not before a poll and CLI have settled or between a restart's stop and its start. */
     goneShown() {
@@ -851,6 +890,10 @@ export default {
 
     onBoxFocus() {
       this.focused = true;
+      // The owner's focus on a resting chat starts its agent (CC-4); a viewer's never does.
+      if (!this.viewer) {
+        this.composerFocus(true);
+      }
       if (this.atBottom) {
         requestAnimationFrame(() => this.scrollToEnd(true));
       }
@@ -935,6 +978,11 @@ export default {
 
     toggleSummary(key) {
       this.openSummaries = { ...this.openSummaries, [key]: !this.openSummaries[key] };
+    },
+
+    /** A structured message's badge: the same words, tone and hover as the automations log's (ChatTurn). */
+    heldBadgeOf(m) {
+      return heldBadge(m, this.agentName, { waking: !!m.waking });
     },
 
     toggleTool(id) {
@@ -1394,13 +1442,14 @@ export default {
             size="sm"
             tone="muted"
           >
-            <template v-if="!attached && !polledAt">
+            <!-- A structured chat has a first state, not a pane to wake or a transcript file to wait for. -->
+            <template v-if="!attached && !polledAt && !(structured && madeHere)">
               Reading this conversation…
             </template>
-            <template v-else-if="!attached">
+            <template v-else-if="!attached && !structured">
               Nothing is running in this conversation yet. Say something to start it.
             </template>
-            <template v-else-if="!file">
+            <template v-else-if="!file && !structured">
               Waiting for the conversation to begin.
             </template>
             <template v-else>
@@ -1530,8 +1579,18 @@ export default {
                     >
                       {{ when(m.at) }}
                     </UiText>
+                    <!-- A structured message's state is its socket's: held, on its way, or refused (heldBadge, both skins). -->
+                    <UiBadge
+                      v-if="m.structured && heldBadgeOf(m)"
+                      size="xs"
+                      :tone="heldBadgeOf(m).tone"
+                      :title="heldBadgeOf(m).title"
+                      data-testid="chat-turn-held"
+                    >
+                      {{ heldBadgeOf(m).word }}
+                    </UiBadge>
                     <Row
-                      v-if="m.failed"
+                      v-else-if="m.failed"
                       gap="1"
                       align="center"
                       :title="`Nothing ${ agentName } writes down mentions this message - not the transcript, not its input queue, not the submit hook. Usually it never reached the agent.`"
@@ -2057,6 +2116,24 @@ export default {
                       </UiText>
                     </Box>
                   </Row>
+                  <!-- Not sent (BD-4): the one way on is Send again, with Remove behind its caret. -->
+                  <Row
+                    v-if="m.structured && m.failed"
+                    justify="end"
+                  >
+                    <UiSplitButton
+                      variant="secondary"
+                      small
+                      :options="[{ id: 'again', label: 'Send again' }]"
+                      value="again"
+                      :menu="[{ id: 'remove', label: 'Remove' }]"
+                      label="Send again"
+                      testid="chat-turn-resend"
+                      @pick="(id) => (id === 'remove' ? discard(m) : resend(m))"
+                    >
+                      Send again
+                    </UiSplitButton>
+                  </Row>
                 </Stack>
               </Box>
             </slot>
@@ -2378,14 +2455,15 @@ export default {
               v-if="view === 'main' && working"
               variant="link"
               size="xs"
+              :busy="stopping"
               data-testid="chat-stop"
               @click="stop"
             >
-              Stop
+              {{ stopping ? 'Stopping…' : 'Stop' }}
             </UiButton>
             <!-- What is left of the line: its words truncate here, with the whole of them in their title. -->
             <Box
-              v-if="(signedOut && isClaude) || pasting || reconnecting || restingShown || goneShown"
+              v-if="(signedOut && isClaude) || pasting || reconnecting || connecting || restingShown || goneShown"
               fill
             >
               <Row
@@ -2416,30 +2494,40 @@ export default {
                   >
                     {{ pasting }}
                   </UiText>
+                  <!-- The disc and the word in one token (waiting), still: nothing here is unseen. -->
                   <Row
-                    v-else-if="reconnecting"
+                    v-else-if="reconnecting || connecting"
                     gap="2"
                     align="center"
-                    :data-testid="reconnectFailed ? 'chat-reconnect-stalled' : 'chat-reconnecting'"
+                    :data-testid="reconnectFailed ? 'chat-reconnect-stalled' : (reconnecting ? 'chat-reconnecting' : 'chat-connecting')"
                   >
                     <UiDot
                       tone="waiting"
                       size="sm"
-                      pulse
                     />
                     <UiText
                       size="sm"
-                      tone="muted"
+                      tone="waiting"
                       truncate
-                      :title="reconnectFailed ? 'Connection lost. Still trying to reconnect…' : 'Reconnecting…'"
+                      :title="connectionWords"
                     >
-                      {{ reconnectFailed ? 'Connection lost. Still trying to reconnect…' : 'Reconnecting…' }}
+                      {{ connectionWords }}
                     </UiText>
                   </Row>
                   <!--
                     Resting: no pane, everything said is above, and the box below wakes it. Reading it does
                     not (PodTerminal attaches only when the terminal is wanted or the pane is running).
                   -->
+                  <UiText
+                    v-else-if="restingShown && restingWords"
+                    size="sm"
+                    tone="muted"
+                    truncate
+                    :title="restingWords"
+                    :data-testid="warmFailed ? 'chat-warm-failed' : 'chat-resting-viewer'"
+                  >
+                    {{ restingWords }}
+                  </UiText>
                   <UiText
                     v-else-if="restingShown"
                     size="sm"
@@ -2449,6 +2537,16 @@ export default {
                     data-testid="chat-resting"
                   >
                     {{ agentName }} is resting. Sending a message wakes it.
+                  </UiText>
+                  <UiText
+                    v-else-if="structured"
+                    size="sm"
+                    tone="muted"
+                    truncate
+                    :title="goneWords"
+                    data-testid="chat-gone"
+                  >
+                    {{ goneWords }}
                   </UiText>
                   <UiText
                     v-else
@@ -2471,7 +2569,7 @@ export default {
                   {{ signinChat.action }}
                 </UiButton>
                 <UiButton
-                  v-if="reconnecting && reconnectFailed"
+                  v-if="(reconnecting || connecting) && reconnectFailed"
                   variant="link"
                   size="xs"
                   @click="retryReconnect"
@@ -2538,7 +2636,7 @@ export default {
           getting through; the next good read takes it away), and what the "mine" buttons found.
         -->
         <template
-          v-if="error || stale || notice || mineNote"
+          v-if="error || stale || notice || mineNote || heldNote || answering"
           #note
         >
           <Stack
@@ -2546,6 +2644,23 @@ export default {
             role="status"
             data-testid="chat-status-note"
           >
+            <!-- What waits on the socket: the messages held for it (NT-1), an answer on its way (NT-2). -->
+            <UiText
+              v-if="heldNote"
+              size="sm"
+              tone="muted"
+              data-testid="chat-held-note"
+            >
+              {{ heldNote }}
+            </UiText>
+            <UiText
+              v-if="answering"
+              size="sm"
+              tone="muted"
+              data-testid="chat-answering"
+            >
+              Sending your answer…
+            </UiText>
             <Row
               v-if="error"
               gap="3"
@@ -2869,7 +2984,7 @@ export default {
               gap="1"
             >
               <UiText
-                v-if="customize.length && slashSpot && !slashSpot.name.slice(1)"
+                v-if="customize.length && slashSpot && !slashSpot.name.slice(1) && !structured"
                 as="p"
                 size="xs"
                 weight="semibold"
@@ -2879,7 +2994,7 @@ export default {
               </UiText>
               <UiMenuItem
                 v-for="c in customize"
-                v-show="slashSpot && !slashSpot.name.slice(1)"
+                v-show="slashSpot && !slashSpot.name.slice(1) && !structured"
                 :key="`customize-${ c.command }`"
                 @click="openManager(c.command)"
               >
@@ -2999,7 +3114,7 @@ export default {
                 @paste="onPaste"
                 @scroll="syncGhost"
                 @focus="onBoxFocus"
-                @blur="focused = false"
+                @blur="focused = false; composerFocus(false)"
               />
             </Box>
             <Box pad-inline="4">
@@ -3083,11 +3198,11 @@ export default {
                   square
                   solid
                   data-testid="chat-send"
-                  :disabled="!canSend || reconnecting"
-                  :title="reconnecting ? 'Reconnecting to the conversation…' : (canSend ? 'Send' : 'Nothing to send')"
+                  :disabled="!canSend"
+                  :title="reconnecting && !structured ? 'Reconnecting to the conversation…' : (canSend ? 'Send' : 'Nothing to send')"
                   @click="send"
                 >
-                  {{ sending ? '…' : '↑' }}
+                  {{ sending && !structured ? '…' : '↑' }}
                 </UiChip>
               </Row>
             </Box>
