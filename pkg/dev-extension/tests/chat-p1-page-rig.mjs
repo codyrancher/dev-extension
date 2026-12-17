@@ -92,7 +92,14 @@ export async function makeRig({
     '}',
     'const WebSocket: any = FakeWebSocket;',
     'const document = { get hidden() { return rig.hidden; } };',
-    'const watch = (src: any, cb: any, opts?: any) => { rig.watchers.push({ src, cb, sync: opts?.flush === "sync" }); };',
+    // As Vue's: the source is read when the watch is made (a getter that reaches state not declared yet throws here, as
+    // it would on the page), and an immediate one runs at once.
+    'const readSource = (src: any) => (Array.isArray(src) ? src.map(readSource) : (typeof src === "function" ? src() : src?.value));',
+    'const watch = (src: any, cb: any, opts?: any) => { const now = readSource(src); rig.watchers.push({ src, cb, sync: opts?.flush === "sync" }); if (opts?.immediate) { cb(now, undefined); } };',
+    // As conversations.ts: the list held now is handed to a new listener at once, inside the call.
+    `rig.heard = ${ JSON.stringify(listing) };`,
+    'rig.listeners = [];',
+    'const onConversations = (listener: any) => { rig.listeners.push(listener); if (rig.heard) { listener(rig.heard); } return () => { rig.listeners = rig.listeners.filter((l: any) => l !== listener); }; };',
     `const noWarmAtLoad = ${ noWarm };`,
     'const PUSH_ASK_MS = 10_000;',
     'const POLL_MS = 1500;',
@@ -252,6 +259,8 @@ export async function makeRig({
     'const draftSaving = { cancel: () => {} };',
     'const keepDraft = (id: string) => { rig.kept = [...(rig.kept || []), id]; };',
     `export function draftBack(now: string, before = 'conv-fake-before') {\n${ /\n( +draftMoving = true;\n +draftSaving\.cancel\(\);\n +if \(before\) \{\n[\s\S]*?\n +draftMoving = false;)\n/.exec(chatSource)[1] }\n}`,
+    // The setup's subscription to the list, after everything, where the setup has it.
+    chatSource.slice(chatSource.indexOf('  const unhear = onConversations('), chatSource.indexOf('\n  });\n', chatSource.indexOf('  const unhear = onConversations(')) + 6),
     'export const read = () => ({ socket, stateSinceOpen, attempts, retryTimer, refused, refusedFor });',
     'export const set = (o: any) => { if ("refused" in o) { refused = o.refused; } if ("refusedFor" in o) { refusedFor = o.refusedFor; } };',
     'export {',

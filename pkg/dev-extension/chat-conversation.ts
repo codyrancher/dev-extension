@@ -4158,14 +4158,8 @@ export function useConversation(source: () => ConversationSource) {
    * conversation that has run since it started had none and showed no cost, and the rest showed an
    * old one. agents-api keeps each pane's running total from claude's status line, which dev-api's
    * document carries; the chat shows the larger of the two, since both are this session's and a
-   * session's cost only grows.
+   * session's cost only grows. The list itself is heard at the end of the setup (onConversations, below).
    */
-  const unhear = onConversations((answer) => {
-    heardList.value = answer;
-    if (typeof roadMaybeKnown === 'function') {
-      roadMaybeKnown();
-    }
-  });
   let costFloorPane = '';
   let costFloorUsd = 0;
   const sessionCost = computed<number | null>(() => {
@@ -6034,6 +6028,17 @@ export function useConversation(source: () => ConversationSource) {
     }
     draftMoving = false;
     readAgain(now);
+  });
+
+  /*
+   * dev-api's conversations document, heard from here on. At the end of the setup, after every declaration: a list
+   * already loaded is handed to the listener at once, inside this call, and a listener that ran earlier in the setup
+   * reached state not yet declared (`roadWaiters`), which threw and left every chat blank (0.3.10002). What can call
+   * back at once, this and the immediate watcher below, goes after every `const` and `let` of the setup.
+   */
+  const unhear = onConversations((answer) => {
+    heardList.value = answer;
+    roadMaybeKnown();
   });
 
   /**
