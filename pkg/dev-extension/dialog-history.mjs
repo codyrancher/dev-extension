@@ -74,6 +74,8 @@ let dialogPopSincePress = false;
 /** The dialogs up with an entry wanted, oldest first; and the closed ones whose entry is still to be taken. */
 const dialogsUp = [];
 const dialogsLeaving = new Set();
+/** What waits for those entries to be taken (dialogHistoryWhenLeft). */
+const dialogsLeftWaiting = [];
 /** Those waiting for a press to take their entry. */
 const dialogsArmed = new Set();
 /** The navigations on their way, by router. */
@@ -177,6 +179,25 @@ function dialogPressed() {
     // One that still cannot (not on top yet, or no activation yet: a touch gives it at the release) waits again.
     armed.forEach((dialog) => dialog.want());
   }, 0);
+}
+
+/**
+ * Run `fn` once every closed dialog's entry has been taken, or found gone: their Backs are on their way by then, so an
+ * entry pushed after waiting for those (historyEntryWhenStill) is not the one they take. Now, if none is leaving.
+ */
+export function dialogHistoryWhenLeft(fn) {
+  if (dialogsLeaving.size) {
+    dialogsLeftWaiting.push(fn);
+  } else {
+    fn();
+  }
+}
+
+function dialogLeft(dialog) {
+  dialogsLeaving.delete(dialog);
+  if (!dialogsLeaving.size) {
+    dialogsLeftWaiting.splice(0).forEach((fn) => fn());
+  }
 }
 
 /**
@@ -419,37 +440,41 @@ export function dialogHistory({
       const m = left;
 
       left = '';
-      dialogsLeaving.delete(dialog);
-      const state = globalThis.history?.state;
-
-      if (!dialogEntryIs(state, m)) {
-        // A page went over it, or it is gone already: the step off takes it when Back lands there.
-        return;
-      }
-      if ((globalThis.location?.href || '') === at.href && historyEntryBack()) {
-        return;
-      }
-      // Its address was replaced under it (or the Back is refused): the entry becomes the one it stood on, at the new
-      // address, rather than a Back that would bring the old address back.
-      const next = { ...state };
-      const marks = dialogHistoryMarks(state).filter((one) => one !== m);
-
-      if (marks.length) {
-        next[DIALOG_HISTORY_KEY] = marks;
-      } else {
-        delete next[DIALOG_HISTORY_KEY];
-      }
-      if (at.depth > 0) {
-        next[HISTORY_ENTRY_DEPTH_KEY] = at.depth;
-        next[HISTORY_ENTRY_TOP_KEY] = at.top;
-      } else {
-        delete next[HISTORY_ENTRY_DEPTH_KEY];
-        delete next[HISTORY_ENTRY_TOP_KEY];
-      }
       try {
-        globalThis.history.replaceState(next, '');
-      } catch {
-        // Left as it is: the step off takes it if Back ever lands there.
+        const state = globalThis.history?.state;
+
+        if (!dialogEntryIs(state, m)) {
+          // A page went over it, or it is gone already: the step off takes it when Back lands there.
+          return;
+        }
+        if ((globalThis.location?.href || '') === at.href && historyEntryBack()) {
+          return;
+        }
+        // Its address was replaced under it (or the Back is refused): the entry becomes the one it stood on, at the new
+        // address, rather than a Back that would bring the old address back.
+        const next = { ...state };
+        const marks = dialogHistoryMarks(state).filter((one) => one !== m);
+
+        if (marks.length) {
+          next[DIALOG_HISTORY_KEY] = marks;
+        } else {
+          delete next[DIALOG_HISTORY_KEY];
+        }
+        if (at.depth > 0) {
+          next[HISTORY_ENTRY_DEPTH_KEY] = at.depth;
+          next[HISTORY_ENTRY_TOP_KEY] = at.top;
+        } else {
+          delete next[HISTORY_ENTRY_DEPTH_KEY];
+          delete next[HISTORY_ENTRY_TOP_KEY];
+        }
+        try {
+          globalThis.history.replaceState(next, '');
+        } catch {
+          // Left as it is: the step off takes it if Back ever lands there.
+        }
+      } finally {
+        // Its Back is on its way (or there was none to take): what waited for the closed dialogs' entries goes on.
+        dialogLeft(dialog);
       }
     },
   };

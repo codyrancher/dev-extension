@@ -32,6 +32,8 @@ const layers = await import('../components/layers.ts');
 const modalStackModule = await import('../components/modal-stack.ts');
 const dialogHistoryModule = await import('../dialog-history.mjs');
 const dialogStack = await import('../components/dialog-stack.mjs');
+const drawerHistoryModule = await import('../drawer-history.mjs');
+const { DIALOG_MENU_WAIT_MS } = dialogStack;
 const { DIALOG_HISTORY_KEY, dialogHistoryMarks, dialogHistoryStart } = dialogHistoryModule;
 const { HISTORY_ENTRY_BACK_MS, historyEntryBack, historyEntryDepth, historyEntryMark, historyEntryState, historyEntryTop } = historyEntry;
 
@@ -309,8 +311,9 @@ function devModal() {
 /**
  * A page with dialogs on it, over `tab`: `dialogs` are the ones up, by name, each with the props it is given. A host's
  * close takes the dialog away unless `keep` says to keep it up; `closes` is every close it heard, with why. `asks`
- * names a dialog's discard ask: its host keeps it on Back, ☰ and Escape and puts the ask over it (ConnectSheet's
- * "Discard what you typed?"), whose own close is Keep editing; `discard(name)` takes both away.
+ * names a dialog's discard ask (something typed in it): its host keeps it on Back and Escape and puts the ask over it
+ * (ConnectSheet's "Discard what you typed?"), whose own close is Keep editing, and keeps it with no ask on ☰ ('menu');
+ * `discard(name)` takes both away.
  */
 const pagesUp = new Set();
 
@@ -338,6 +341,10 @@ async function openPage(tab, { router = true } = {}) {
         closes.push(`${ name }:${ why }`);
         const ask = this.asks[name];
 
+        // Something typed in it: ☰ leaves it up (ConnectSheet, ArtifactViewer), unless this host asks on ☰ as well.
+        if (ask && why === 'menu' && !this.askOn.includes('menu')) {
+          return;
+        }
         if (ask && this.askOn.includes(why)) {
           if (!this.dialogs.some((one) => one.name === ask)) {
             this.dialogs = [...this.dialogs, { name: ask, props: {} }];
@@ -1194,7 +1201,7 @@ test('after the browser\'s Back, no entry is pushed until a press gives the page
   await page.unload();
 });
 
-test('☰\'s closeDialogs: the top one first, one Back each; none to close is null; one kept up stops it, and so does a conversation layer', async() => {
+test('☰\'s closeDialogs: the top one first, each through its host with why \'menu\'; none to close is null; one kept up stops it, and so does a conversation layer', async() => {
   reset();
   let tab = tabHistory();
   let page = await openPage(tab);
@@ -1208,25 +1215,28 @@ test('☰\'s closeDialogs: the top one first, one Back each; none to close is nu
   assert.equal(await closing, true);
   await tab.settle();
   heldPage(tab, '☰ over two dialogs');
-  assert.deepEqual(page.closes, ['two:back', 'one:back'], 'the top one first, each as Back closes it');
-  assert.equal(tab.calls.back, 2, 'one Back each');
+  assert.deepEqual(page.closes, ['two:menu', 'one:menu'], 'the top one first, each asked by its host');
+  assert.equal(tab.calls.back, 2, 'each takes its own entry as it goes');
   assert.equal(tab.above, 0);
   assert.deepEqual(page.up(), []);
 
-  // An ask over the one ☰ closed: the dialogs under it stay, and so does the drawer.
+  // Something typed in the top one: no ask, and it and the one under it stay, each on its own entry.
   page.vm.asks = { sheet: 'ask' };
   await page.open('one');
   await page.open('sheet');
-  assert.equal(await page.closeDialogs(), false);
-  await tab.settle();
-  assert.deepEqual(page.up(), ['one', 'sheet', 'ask']);
-  dialogOver(tab, 2, 'the one under it, and the ask on the sheet\'s entry');
-  page.discard('sheet');
-  await tab.settle();
-  assert.deepEqual(page.up(), ['one'], 'Discard takes the sheet alone');
+  const backs = tab.calls.back;
+  const started = Date.now();
 
-  // The ask is ☰'s answer, at once: Discard soon after it closes nothing more (and opens no drawer).
-  await page.open('sheet');
+  assert.equal(await page.closeDialogs(), false);
+  assert.ok(Date.now() - started < DIALOG_MENU_WAIT_MS + 300, 'a dialog that stays is not waited on for long');
+  await tab.settle();
+  assert.deepEqual(page.up(), ['one', 'sheet'], 'no ask opened');
+  assert.deepEqual(page.closes.slice(2), ['sheet:menu']);
+  assert.equal(tab.calls.back, backs, 'its entry kept: Back is still its own');
+  dialogOver(tab, 2, 'both entries kept');
+
+  // A host that asks on ☰ anyway (nothing does): its ask is the answer at once, and the dialog under it stays.
+  page.vm.askOn = ['back', 'escape', 'menu'];
   const asking = page.closeDialogs();
 
   await tab.settle();
@@ -1238,17 +1248,18 @@ test('☰\'s closeDialogs: the top one first, one Back each; none to close is nu
   assert.deepEqual(page.up(), ['one'], 'the dialog under it stays');
   await page.unload();
 
-  // A host that keeps it with no ask (a busy ask): false once its Back has had its time.
+  // A host that keeps it with no ask (a busy ask): false once it has had its time, its entry kept.
   tab = tabHistory();
   page = await openPage(tab);
   await page.open('busy');
   page.vm.keep = true;
   assert.equal(await page.closeDialogs(), false);
   assert.deepEqual(page.up(), ['busy']);
+  dialogOver(tab, 1, 'a busy ask keeps its entry');
   heldPage(tab, 'a busy ask');
   await page.unload();
 
-  // One that cannot be closed (a step that must be finished): it and the drawer stay, and nothing is gone back.
+  // One that cannot be closed (a step that must be finished): it stays, and nothing is gone back.
   tab = tabHistory();
   page = await openPage(tab);
   await page.open('fixed', { closable: false });
@@ -1256,7 +1267,7 @@ test('☰\'s closeDialogs: the top one first, one Back each; none to close is nu
   assert.equal(await page.closeDialogs(), false);
   await tab.settle();
   assert.deepEqual(page.up(), ['fixed']);
-  assert.deepEqual(page.closes, ['one:back']);
+  assert.deepEqual(page.closes, ['one:menu']);
   await page.unload();
 
   // The conversation layers are DevShell's to close: the dialogs over one go, and it stays. A workspace is a dialog.
@@ -1275,7 +1286,7 @@ test('☰\'s closeDialogs: the top one first, one Back each; none to close is nu
   await page.open('one');
   assert.equal(await page.closeDialogs(), true);
   await tab.settle();
-  assert.deepEqual(page.closes, ['one:back', 'workspace:back']);
+  assert.deepEqual(page.closes, ['one:menu', 'workspace:menu']);
   assert.deepEqual(page.up(), []);
   heldPage(tab, 'a workspace');
   await page.unload();
@@ -1292,48 +1303,319 @@ test('☰\'s closeDialogs: the top one first, one Back each; none to close is nu
   await page.unload();
 });
 
-test('☰ on a phone: the drawer opens once no dialog is left, and stays closed (☰ still) while one is kept', async() => {
+test('☰ on a phone: the drawer opens on the press whatever is up; what closes goes first, then the conversations, and its entry waits for all of it', async() => {
   reset();
   const tab = tabHistory();
   const page = await openPage(tab);
-  let conversationClosed = 0;
+  const calls = [];
+  let dismissed = 0;
   const shell = sfc('pages/DevShell.vue', (name) => ({
-    closeDialogs:           page.closeDialogs,
+    closeDialogs:           () => {
+      calls.push('dialogs');
+
+      return page.closeDialogs();
+    },
+    dismissLayers:          () => {
+      dismissed += 1;
+
+      return 0;
+    },
     closeConversationModal: () => {
-      conversationClosed += 1;
+      calls.push('conversation');
     },
   }[name] || (() => undefined)), { template: false });
+  const entries = [];
   const vm = createApp({
     data:    () => ({ drawer: false, conversations: false }),
-    methods: { toggleDrawer: shell.methods.toggleDrawer },
+    methods: { toggleDrawer: shell.methods.toggleDrawer, drawerMoved: shell.methods.drawerMoved },
     render:  () => null,
   }).mount(document.createElement('div'));
+  const handed = [];
+
+  vm.drawerEntry = {
+    opened: (after) => handed.push(after),
+    closed: () => undefined,
+  };
+  const opened = async() => {
+    const after = vm.drawerAfter;
+
+    entries.push(after);
+    await after;
+  };
 
   vm.toggleDrawer();
-  assert.equal(vm.drawer, true, 'no dialog: at once, as before');
-  assert.equal(conversationClosed, 1, 'a conversation, as before');
+  assert.equal(vm.drawer, true, 'nothing up: at once');
+  assert.equal(dismissed, 1, 'menus and sheets first');
+  await opened();
+  assert.deepEqual(calls, ['dialogs', 'conversation', 'dialogs'], 'a page\'s conversation, as before');
   vm.toggleDrawer();
   assert.equal(vm.drawer, false);
 
+  calls.length = 0;
   await page.open('one');
   vm.toggleDrawer();
-  assert.equal(vm.drawer, false, 'not while the dialog is up');
-  await page.closeDialogs();
+  assert.equal(vm.drawer, true, 'on the press, with the dialog still going');
+  assert.ok(dialogStack.shown.length > 0, 'the dialog has not gone yet');
+  await opened();
   await tab.settle();
   assert.deepEqual(page.up(), []);
-  assert.equal(vm.drawer, true, 'once it is gone');
-  assert.equal(conversationClosed, 2);
+  assert.deepEqual(calls, ['dialogs', 'conversation', 'dialogs'], 'the conversation once the dialogs have gone');
   vm.drawer = false;
 
+  // Something typed: the sheet stays up under the drawer, and the conversations under it are left as they are.
+  calls.length = 0;
   page.vm.asks = { sheet: 'ask' };
+  vm.conversations = true;
   await page.open('sheet');
   vm.toggleDrawer();
-  await page.closeDialogs();
+  assert.equal(vm.drawer, true, 'the drawer opens over what stays');
+  await opened();
   await tab.settle();
-  assert.deepEqual(page.up(), ['sheet', 'ask']);
-  assert.equal(vm.drawer, false, 'the ask is up: the drawer stays closed');
-  assert.equal(conversationClosed, 2);
+  assert.deepEqual(page.up(), ['sheet'], 'no ask, and the sheet stays');
+  assert.equal(vm.drawer, true, 'and the drawer stays open over it');
+  assert.equal(vm.conversations, true, 'what is under the sheet stays');
+  assert.deepEqual(calls, ['dialogs']);
   heldPage(tab, '☰ with something typed');
+  vm.drawer = false;
+  page.vm.asks = {};
+  page.take('sheet');
+  await tab.settle();
+
+  // A dialog under the conversations (opened before them): closed once they have gone.
+  calls.length = 0;
+  await page.open('under');
+  await page.open('chat', { historyEntry: false });
+  vm.conversations = true;
+  vm.toggleDrawer();
+  // The list going takes its conversation with it.
+  page.take('chat');
+  await opened();
+  await tab.settle();
+  assert.equal(vm.conversations, false);
+  assert.deepEqual(page.up(), [], 'the dialog under the conversations went too');
+  assert.deepEqual(calls, ['dialogs', 'conversation', 'dialogs']);
+  assert.equal(entries.length, 4, 'the drawer\'s entry is handed what it waits for, each time');
+  // As the drawer opens, its entry is handed what it waits for, once.
+  vm.drawer = false;
+  vm.drawerAfter = null;
+  vm.toggleDrawer();
+  const after = vm.drawerAfter;
+
+  assert.ok(after instanceof Promise);
+
+  vm.drawerMoved(true);
+  assert.deepEqual(handed, [after]);
+  assert.equal(vm.drawerAfter, null);
+  await after;
+  await page.unload();
+});
+
+test('☰ over a dialog: the nav\'s entry goes in once what ☰ closed has gone and its Back has landed, over what stayed', async() => {
+  reset();
+  const tab = tabHistory();
+  const page = await openPage(tab);
+  const { drawerHistory, DRAWER_HISTORY_KEY } = drawerHistoryModule;
+  let open = false;
+  const drawer = drawerHistory({
+    isOpen: () => open,
+    shut:   () => {
+      open = false;
+    },
+  });
+  const onPop = () => drawer.onPop();
+  const menu = () => {
+    window.dispatchEvent(new window.Event('pointerup'));
+    const closing = page.closeDialogs();
+
+    open = true;
+    drawer.opened(closing);
+
+    return closing;
+  };
+
+  window.addEventListener('popstate', onPop);
+  try {
+    // One that goes: its Back first, and the nav's entry on the page's.
+    await page.open('one');
+    await page.open('two');
+    assert.equal(await menu(), true);
+    await tab.settle();
+    await task();
+    assert.deepEqual(page.up(), []);
+    assert.equal(historyEntryTop(tab.state), DRAWER_HISTORY_KEY, 'the nav\'s entry is on top');
+    assert.equal(tab.above, 1, 'over the page\'s: the dialogs took theirs first');
+    tab.gesture();
+    await tab.settle();
+    assert.equal(open, false, 'Back closes the nav');
+    heldPage(tab, 'Back after ☰ over two dialogs');
+
+    // One alone: its entry is taken before the nav's goes in, not left under it.
+    await page.open('one');
+    const pushes = tab.calls.pushes;
+
+    assert.equal(await menu(), true);
+    await tab.settle();
+    await task();
+    assert.equal(historyEntryTop(tab.state), DRAWER_HISTORY_KEY);
+    assert.equal(tab.above, 1, 'the nav\'s entry where the dialog\'s was');
+    assert.equal(tab.calls.pushes, pushes + 1);
+    tab.gesture();
+    await tab.settle();
+    assert.equal(open, false);
+    heldPage(tab, 'Back after ☰ over one dialog');
+
+    // One that stays (something typed): the nav's entry over its, Back closes the nav, and the next Back is its own.
+    page.vm.asks = { sheet: 'ask' };
+    await page.open('sheet');
+    assert.equal(await menu(), false);
+    await tab.settle();
+    await task();
+    assert.equal(historyEntryTop(tab.state), DRAWER_HISTORY_KEY);
+    assert.equal(tab.above, 2, 'over the sheet\'s entry');
+    tab.gesture();
+    await tab.settle();
+    assert.equal(open, false);
+    assert.deepEqual(page.up(), ['sheet'], 'the sheet is there again, as it was');
+    dialogOver(tab, 1, 'its entry');
+    tab.gesture();
+    await tab.settle();
+    assert.deepEqual(page.up(), ['sheet', 'ask'], 'its own Back asks');
+    assert.equal(tab.left, false);
+  } finally {
+    window.removeEventListener('popstate', onPop);
+    drawer.off();
+  }
+  await page.unload();
+});
+
+test('a phone\'s open nav is drawn over every dialog up: the shell lifted, the dialogs under it inert, Escape the nav\'s, and one opened from the nav over it', async() => {
+  reset();
+  const tab = tabHistory();
+  const page = await openPage(tab);
+  const Shell = sfc('ui/layout/AppShell.vue', (name) => ({
+    pageKeysScroller:   () => null,
+    pageKeysTop:        () => 0,
+    adoptNativeTitles:  () => () => undefined,
+    calmAppTooltips:    () => undefined,
+    isNarrow:           () => screen.narrow,
+    openLayer:          layers.openLayer,
+    modalStack:         modalStackModule.modalStack,
+  }[name]) ?? assert.fail(`AppShell imports ${ name }, which this test does not hand in`));
+  const { modalStack } = modalStackModule;
+  const nav = Vue.reactive({ open: false });
+  const el = document.createElement('div');
+
+  document.body.appendChild(el);
+  const app = createApp({
+    render: () => h(Shell, { drawerOpen: nav.open, onCloseDrawer: () => { nav.open = false; } }, {
+      header: () => h('span', 'Workbench'),
+      nav:    () => h('button', { class: 'nav-row' }, 'Workspaces'),
+      default: () => h('p', 'My Work'),
+    }),
+  });
+
+  app.mount(el);
+  const root = el.querySelector('.ui-shell');
+  const inert = (name) => page.panel(name).hasAttribute('inert');
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  try {
+    await page.open('one');
+    page.panel('one').querySelector('.dev-modal__panel').focus();
+    assert.equal(root.classList.contains('ui-shell--lifted'), false);
+    nav.open = true;
+    await tick();
+    assert.equal(root.classList.contains('ui-shell--lifted'), true, 'the shell over the dialogs');
+    assert.equal(modalStack.navOpen, true);
+    assert.equal(inert('one'), true, 'the dialog under it is inert');
+    assert.equal(el.querySelector('main').hasAttribute('inert'), true, 'and so is the page');
+    el.querySelector('.nav-row').focus();
+    // Tab moves through the page, not kept inside the dialog the nav covers.
+    const tab1 = new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+
+    window.dispatchEvent(tab1);
+    assert.equal(tab1.defaultPrevented, false, 'Tab is the page\'s while the nav is open');
+
+    // One opened from the nav is over it, and live.
+    await page.open('two');
+    assert.equal(inert('two'), false);
+    // Over the lifted shell (the modal band + 50).
+    assert.ok(Number(page.panel('two').style.zIndex.match(/calc\(var\(--dev-z-modal\) \+ (\d+)\)/)?.[1]) > 50);
+
+    // Escape is the top layer's: the dialog opened over the nav first, then the nav, then the dialog under it.
+    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await tab.settle();
+    assert.deepEqual(page.up(), ['one']);
+    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await tick();
+    assert.equal(nav.open, false, 'Escape closes the nav');
+    assert.deepEqual(page.up(), ['one'], 'and not the dialog under it');
+    assert.equal(modalStack.navOpen, false);
+    assert.equal(inert('one'), false, 'live again');
+    assert.equal(document.activeElement, page.panel('one').querySelector('.dev-modal__panel'), 'its focus back');
+    assert.equal(root.classList.contains('ui-shell--lifted'), true, 'still over it while the nav slides away');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(root.classList.contains('ui-shell--lifted'), false);
+
+    // At a desktop's width the nav is a column, never over a dialog.
+    screen.narrow = false;
+    nav.open = true;
+    await tick();
+    assert.equal(root.classList.contains('ui-shell--lifted'), false);
+    assert.equal(modalStack.navOpen, false);
+    assert.equal(inert('one'), false);
+    nav.open = false;
+    await tick();
+
+    // The shell going with the nav open leaves nothing covered.
+    screen.narrow = true;
+    nav.open = true;
+    await tick();
+    assert.equal(inert('one'), true);
+    app.unmount();
+    await tick();
+    assert.equal(modalStack.navOpen, false, 'nothing left covered once the shell goes');
+    assert.equal(inert('one'), false);
+  } finally {
+    app.unmount();
+    el.remove();
+    screen.narrow = true;
+  }
+  // Lifted over the dialogs (the modal band) and under the toasts, on a phone only.
+  const shellSource = source('ui/layout/AppShell.vue');
+  const phone = shellSource.slice(shellSource.indexOf('@media (max-width: 760px)'));
+
+  assert.match(phone, /\.ui-shell--lifted \{\n {4}z-index: calc\(var\(--dev-z-modal, 1200\) \+ 50\);\n {2}\}/);
+  assert.match(source('design/tokens.css'), /--dev-z-modal:\s+1200;[\s\S]*--dev-z-toast:\s+2500;/);
+  await page.unload();
+});
+
+test('what waits for the closed dialogs\' entries runs once every one of them has been taken, not after the first', async() => {
+  reset();
+  const tab = tabHistory();
+  const page = await openPage(tab);
+
+  await page.open('one');
+  await page.open('two');
+  const backs = tab.calls.back;
+
+  page.vm.dialogs = [];
+  await Vue.nextTick();
+  let seen = -1;
+
+  dialogHistoryModule.dialogHistoryWhenLeft(() => {
+    seen = tab.calls.back - backs;
+  });
+  assert.equal(seen, -1, 'not while they are leaving');
+  await tab.settle();
+  assert.equal(seen, 1, 'once the last has gone back through its entry');
+  heldPage(tab, 'both taken away');
+  let now = false;
+
+  dialogHistoryModule.dialogHistoryWhenLeft(() => {
+    now = true;
+  });
+  assert.equal(now, true, 'none leaving: at once');
   await page.unload();
 });
 
@@ -1556,7 +1838,7 @@ test('in a workspace over the page: an ask opened in answer to Back takes the en
   }
 });
 
-test('ConnectSheet asks before Back, ☰ or Escape lose what is typed or being checked; ×, Not now and the veil close as they did', async() => {
+test('ConnectSheet asks before Back or Escape lose what is typed or being checked, ☰ leaves it up and never asks; ×, Not now and the veil close as they did', async() => {
   const sheet = sfc('components/connect/ConnectSheet.vue', () => () => undefined, { template: false });
   const asked = [];
   let answer = true;
@@ -1579,7 +1861,7 @@ test('ConnectSheet asks before Back, ☰ or Escape lose what is typed or being c
 
   await close('back');
   assert.deepEqual(asked, [{
-    title: 'Discard what you typed?', confirmLabel: 'Discard', danger: true, closeLabel: 'Keep editing',
+    title: 'Discard what you typed?', message: 'It is not saved yet.', confirmLabel: 'Discard', danger: true, closeLabel: 'Keep editing',
   }]);
   assert.equal(closed, 1, 'Discard: closed, as Not now');
   answer = false;
@@ -1600,24 +1882,124 @@ test('ConnectSheet asks before Back, ☰ or Escape lose what is typed or being c
   await close('escape', { asking: { question: {} } });
   assert.equal(asked.length, 3, 'one ask at a time');
   assert.equal(closed, 5);
+  await close('menu');
+  await close('menu', { typed: false, checking: true });
+  assert.equal(asked.length, 3, '☰ never asks');
+  assert.equal(closed, 5, '☰ leaves it up, typing and all');
+  await close('menu', { typed: false });
+  assert.equal(closed, 6, 'nothing typed: ☰ closes it, as Not now');
+
+  // ArtifactViewer: the same ask, and ☰ leaves changes up under the nav.
+  const viewer = sfc('components/pr/ArtifactViewer.vue', () => () => undefined, { template: false });
+  const emitted = [];
+  const viewerSelf = (over = {}) => ({
+    dirty:      true,
+    baseName:   'notes.md',
+    askDiscard: viewer.methods.askDiscard,
+    askQuestion: (q) => {
+      asked.push(q);
+
+      return Promise.resolve(answer);
+    },
+    $emit: (event) => emitted.push(event),
+    ...over,
+  });
+
+  await viewer.methods.close.call(viewerSelf(), 'menu');
+  assert.deepEqual(emitted, [], '☰ leaves its changes up');
+  assert.equal(asked.length, 3, 'and asks nothing');
+  answer = true;
+  await viewer.methods.close.call(viewerSelf(), 'back');
+  assert.deepEqual(asked[3], {
+    title: 'Discard your changes to notes.md?', message: 'It is not saved yet.', confirmLabel: 'Discard', danger: true, closeLabel: 'Keep editing',
+  });
+  assert.deepEqual(emitted, ['close']);
+  await viewer.methods.close.call(viewerSelf({ dirty: false }), 'menu');
+  assert.deepEqual(emitted, ['close', 'close'], 'no changes: ☰ closes it');
 
   const text = source('components/connect/ConnectSheet.vue');
 
   assert.match(text, /mixins: \[NarrowMixin, ask\],/);
   assert.match(text, /<UiDialog\n\s+v-if="asking"\n\s+v-bind="asking\.question"\n\s+@confirm="asking\.answer\(true, \$event\)"\n\s+@cancel="asking\.answer\(false\)"\n\s+\/>\n {2}<\/UiModal>/);
   assert.match(text, /:dismissible="!typed && !checking"/, 'the veil still does nothing while typed');
-  assert.match(source('components/pr/ArtifactViewer.vue'), /confirmLabel: 'Discard', danger: true, closeLabel: 'Keep editing',/, 'the other discard ask says the same');
-  // Discard is red when the ask opens, focused: RcButton's primary :focus rule outranks a plain class rule.
-  assert.match(source('components/DevDialog.vue'), /\.dev-dialog__ok--danger\.rc-button,\n\.dev-dialog__ok--danger\.rc-button:hover,\n\.dev-dialog__ok--danger\.rc-button:focus,\n\.dev-dialog__ok--danger\.rc-button\.focused,\n\.dev-dialog__ok--danger\.rc-button\._hover \{\n {2}background: {3}var\(--error\);/);
+  // A danger confirm is outlined in the error color, as the library's danger button is, focused as well: RcButton's
+  // primary :focus rule outranks a plain class rule.
+  const dialog = source('components/DevDialog.vue');
+
+  assert.match(dialog, /\.dev-dialog__ok--danger\.rc-button,\n\.dev-dialog__ok--danger\.rc-button:hover,\n\.dev-dialog__ok--danger\.rc-button:focus,\n\.dev-dialog__ok--danger\.rc-button\.focused,\n\.dev-dialog__ok--danger\.rc-button\._hover \{\n {2}background: transparent;\n {2}border: {5}solid 1px var\(--status-error, var\(--error\)\);\n {2}color: {6}var\(--status-error, var\(--error\)\);\n\}/);
+  assert.match(dialog, /\.dev-dialog__ok--danger\.rc-button:hover,\n\.dev-dialog__ok--danger\.rc-button:focus,\n\.dev-dialog__ok--danger\.rc-button\.focused,\n\.dev-dialog__ok--danger\.rc-button\._hover \{\n {2}background: color-mix\(in srgb, var\(--status-error, var\(--error\)\) 10%, transparent\);\n\}/);
+  assert.doesNotMatch(dialog, /--error-text|filter: brightness/, 'never filled');
+});
+
+test('ConnectSheet drawn again on the next page (☰, then a page) has what was typed, once, and only while its ask is open', async() => {
+  const asking = { open: true, seq: 7 };
+  const sheet = sfc('components/connect/ConnectSheet.vue', (name) => (name === 'askState' ? asking : () => undefined), { template: false });
+  const drawn = () => {
+    const vm = { ...sheet.data.call({}) };
+
+    sheet.created.call(vm);
+
+    return vm;
+  };
+  const typedIn = (vm) => {
+    vm.values = { GITHUB_TOKEN: 'ghp_example' };
+    vm.step = 1;
+    vm.fileName = 'example.ovpn';
+    vm.checking = true;
+
+    return vm;
+  };
+
+  const first = typedIn(drawn());
+
+  sheet.beforeUnmount.call(first);
+  assert.deepEqual(first.values, {}, 'the sheet that went holds nothing');
+  const next = drawn();
+
+  assert.deepEqual(next.values, { GITHUB_TOKEN: 'ghp_example' }, 'the next page\'s sheet has the typing');
+  assert.equal(next.step, 1);
+  assert.equal(next.fileName, 'example.ovpn');
+  assert.equal(next.checking, false, 'a check running is not carried');
+  assert.deepEqual(drawn().values, {}, 'taken once');
+
+  // Closed (Not now, saved), its ask closed, or another ask's: nothing carried.
+  const closedOne = typedIn(drawn());
+
+  closedOne.closed = true;
+  sheet.beforeUnmount.call(closedOne);
+  assert.deepEqual(drawn().values, {}, 'a sheet that closed');
+  const askClosed = typedIn(drawn());
+
+  asking.open = false;
+  sheet.beforeUnmount.call(askClosed);
+  asking.open = true;
+  assert.deepEqual(drawn().values, {}, 'its ask closed');
+  sheet.beforeUnmount.call(typedIn(drawn()));
+  asking.seq = 8;
+  assert.deepEqual(drawn().values, {}, 'another ask');
+
+  // Not drawn again in the same render (Workbench left): dropped.
+  sheet.beforeUnmount.call(typedIn(drawn()));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(drawn().values, {}, 'not taken by the next task');
+
+  const text = source('components/connect/ConnectSheet.vue');
+
+  assert.match(text, /const REDRAWN_KEEPS = \['step', 'githubCheck', 'values', 'outcome', 'hint', 'carried', 'profile', 'fileName', 'author', 'attribution', 'aws', 'awsNetwork', 'awsReuse'\];/);
+  // Why it is drawn again: the shell's blank template keys its router-view by path.
+  const blank = fs.readFileSync(path.join(PKG, '../../node_modules/@rancher/shell/components/templates/blank.vue'), 'utf8');
+
+  assert.match(blank, /<router-view :key="\$route\.path" \/>/);
 });
 
 test('DevModal sends every way out of its own through history, and the layers with an entry of their own opt out', () => {
   const modal = source('components/DevModal.vue');
 
-  // The only close it emits directly is the one history said (`shut`) and the one it cannot take back through an entry.
+  // The only close it emits directly is the one history said (`shut`), the one it cannot take back through an entry,
+  // and ☰'s, which its host answers before any entry is gone.
   assert.deepEqual([...modal.matchAll(/\$emit\('close'/g)].length, 2);
   assert.match(modal, /shut:\s+\(why\) => this\.\$emit\('close', why\)/);
-  assert.match(modal, /if \(!this\.backEntry\?\.leave\(why\)\) \{\s+this\.\$emit\('close', why\);/);
+  assert.match(modal, /if \(why === 'menu' \|\| !this\.backEntry\?\.leave\(why\)\) \{\s+this\.\$emit\('close', why\);/);
   for (const why of ['escape', 'veil']) {
     assert.match(modal, new RegExp(`this\\.requestClose\\('${ why }'\\)`));
   }
@@ -1638,7 +2020,7 @@ test('DevModal sends every way out of its own through history, and the layers wi
   assert.match(shell, /import \{ dialogHistoryStart \} from '\.\.\/dialog-history\.mjs';/);
   assert.match(shell, /dialogHistoryStart\(this\.\$router\);/);
   // ☰ closes the dialogs before it opens the drawer (closeDialogs, through the library as UiModal is).
-  assert.match(shell, /UiToast,\n\s+closeDialogs,\n\} from '\.\.\/ui';/);
-  assert.match(source('ui/base/index.ts'), /export \{ closeDialogs \} from '\.\.\/\.\.\/components\/dialog-stack\.mjs';/);
+  assert.match(shell, /UiToast,\n\s+closeDialogs, dismissLayers,\n\} from '\.\.\/ui';/);
+  assert.match(source('ui/base/index.ts'), /export \{ closeDialogs \} from '\.\.\/\.\.\/components\/dialog-stack\.mjs';\nexport \{ dismissLayers \} from '\.\.\/\.\.\/components\/layers';/);
   assert.match(source('components/DevModal.vue'), /import \{ shown \} from '\.\/dialog-stack\.mjs';/);
 });

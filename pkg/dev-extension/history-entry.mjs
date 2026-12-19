@@ -105,7 +105,10 @@ function historyEntryTrack({ win, history }) {
   return track;
 }
 
-/** Once no Back is on its way: what waited for that, after the pop's own listeners have run. */
+/**
+ * Once no Back is on its way: what waited for that, after the pop's own listeners have run. One of those may go back
+ * again (a step off an entry nobody owns), and what waited then waits for that Back too.
+ */
 function historyEntryLanded(track) {
   if (track.away > 0 || track.ahead > 0) {
     return;
@@ -117,7 +120,13 @@ function historyEntryLanded(track) {
   const waiting = track.waiting.splice(0);
 
   if (waiting.length) {
-    setTimeout(() => waiting.forEach((fn) => fn()), 0);
+    setTimeout(() => waiting.forEach((fn) => {
+      if (track.away > 0 || track.ahead > 0) {
+        track.waiting.push(fn);
+      } else {
+        fn();
+      }
+    }), 0);
   }
 }
 

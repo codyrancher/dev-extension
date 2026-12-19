@@ -6,8 +6,9 @@
  * continue." with the session still live (2026-12-17, two sign-ins two minutes apart). With an entry, Back takes it and
  * the drawer closes on the page it was opened over.
  *
- * - Opened: the entry goes in once the layers the ☰ closes have gone and the Backs they took have landed
- *   (historyEntryWhenStill), or those Backs would take it and close the drawer as it opens.
+ * - Opened: the drawer is drawn at once, over whatever stays up. Its entry goes in once the layers the ☰ closes have gone
+ *   (`after`) and the Backs they took have landed (historyEntryWhenStill), or those Backs would take it and close the
+ *   drawer as it opens.
  * - Closed any way but Back (☰, the veil, Escape, Conversations): its entry goes too, so none pile up. Not before a
  *   page it opened has been pushed (a nav link closes it as vue-router starts that navigation): a Back on its way then
  *   lands after the push and undoes it. So the close waits for the router's afterEach, and then takes the entry only
@@ -31,8 +32,8 @@ export const DRAWER_ROUTE_WAIT_MS = 3000;
 /**
  * The drawer's history, for a page whose drawer is `isOpen()`, closed by `shut()`, only on a phone (`narrow()`); `router`
  * is vue-router's, to see a page it opened being pushed. Answers `{ opened, closed, onPop, stepOff, off }`: the page calls
- * `opened`/`closed` as the drawer does, listens for pops with `onPop`, calls `stepOff` once its router is ready, and
- * `off` as it goes.
+ * `opened(after)`/`closed` as the drawer does (`after`: a promise of the closing the ☰ started), listens for pops with
+ * `onPop`, calls `stepOff` once its router is ready, and `off` as it goes.
  */
 export function drawerHistory({
   isOpen = () => false, shut = () => undefined, narrow = () => true, router = null,
@@ -87,13 +88,13 @@ export function drawerHistory({
   });
 
   return {
-    opened() {
+    opened(after) {
       if (gone || !narrow() || mark || pending) {
         return;
       }
       pending = true;
-      // After the render that takes away the layers the ☰ closes, so their Backs are already on their way.
-      Promise.resolve().then(() => historyEntryWhenStill(() => {
+      // After the layers the ☰ closes have gone (and the render that takes them away), so their Backs are on their way.
+      Promise.resolve(after).catch(() => undefined).then(() => historyEntryWhenStill(() => {
         pending = false;
         if (gone || mark || !isOpen()) {
           return;

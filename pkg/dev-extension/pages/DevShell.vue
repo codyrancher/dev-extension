@@ -71,7 +71,7 @@ import SharedBrowserStatus from '../components/SharedBrowserStatus.vue';
 import { switcherPulses, SWITCHER_SEEN_MS } from '../live-differs.mjs';
 import {
   AppShell, Box, ChatMark, ClaudeLogo, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast,
-  closeDialogs,
+  closeDialogs, dismissLayers,
 } from '../ui';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { promptForSecret } from '../secret-prompt';
@@ -840,42 +840,39 @@ export default {
     },
 
     /**
-     * Toggle the mobile nav drawer, so that it is never hidden behind a layer. The dialogs up go first, the top one
-     * first, each as one Back closes it; if a host keeps one up (ConnectSheet's "Discard what you typed?"), the drawer
-     * stays closed (2026-12-17). Then any open conversation: the list goes first and takes its conversation with it,
-     * each through its own history entry; only a page's conversation still up once they are gone is closed after.
-     * Closing the list's conversation as well went back a third time for two entries, past Workbench's first, onto the
-     * Rancher login page a sign-in leaves under it (2026-12-16).
+     * Toggle the mobile nav drawer. It opens on the press whatever is up, drawn over it (AppShell), because the nav shows
+     * no matter what else is open (the person, 2026-12-17). What closes without asking goes as it opens: menus and
+     * sheets at once, then the dialogs, the top one first, each through its host (closeDialogs, why 'menu'). One that
+     * would ask, or will not close (something typed, a busy ask), stays up under the nav as it was, and so does
+     * everything under it. Then any open conversation: the list goes first and takes its conversation with it, each
+     * through its own history entry; only a page's conversation still up once they are gone is closed after. Closing
+     * the list's conversation as well went back a third time for two entries, past Workbench's first, onto the Rancher
+     * login page a sign-in leaves under it (2026-12-16); then the dialogs that were under a conversation. The drawer's
+     * own entry goes in once all of that has gone.
      */
     toggleDrawer() {
-      const open = () => {
-        this.drawer = true;
-        if (!this.conversations) {
-          closeConversationModal();
-
-          return;
-        }
-        this.conversations = false;
-        this.$nextTick(() => closeConversationModal());
-      };
-
       if (this.drawer) {
         this.drawer = false;
 
         return;
       }
+      dismissLayers();
       const closing = closeDialogs();
 
-      if (!closing) {
-        open();
-
-        return;
-      }
-      closing.then((clear) => {
-        if (clear && !this.drawer) {
-          open();
+      this.drawerAfter = (async() => {
+        if (closing && !await closing) {
+          return;
         }
-      });
+        if (this.conversations) {
+          this.conversations = false;
+          await this.$nextTick();
+        }
+        closeConversationModal();
+        await this.$nextTick();
+        // Dialogs that were under a conversation (opened before it) are on top now.
+        await closeDialogs();
+      })();
+      this.drawer = true;
     },
 
     /** The phone's drawer keeps an entry in history while it is up, so Back closes it (drawer-history.mjs). */
@@ -904,7 +901,8 @@ export default {
     /** The drawer opened or closed, any way: its history entry goes in or comes out with it. */
     drawerMoved(open) {
       if (open) {
-        this.drawerEntry?.opened();
+        this.drawerEntry?.opened(this.drawerAfter);
+        this.drawerAfter = null;
       } else {
         this.drawerEntry?.closed();
       }

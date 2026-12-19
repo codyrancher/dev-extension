@@ -33,6 +33,15 @@ import { homeRepo } from '../../home/home-data';
 /** How long the identity line shows before the sheet closes by itself (the design's 1.6). */
 const SAVED_HOLD_MS = 1000;
 
+/**
+ * What a sheet whose ask is still open carries into the sheet drawn for it on the next page. Every page of Workbench
+ * draws the shell again (the shell's blank template keys its router-view by path), so the sheet is drawn again too,
+ * in the same render: a page picked under it (☰, then the nav) keeps what was typed. Not taken by then (Workbench
+ * left), it is dropped. A check running is not carried; it is pressed again.
+ */
+const REDRAWN_KEEPS = ['step', 'githubCheck', 'values', 'outcome', 'hint', 'carried', 'profile', 'fileName', 'author', 'attribution', 'aws', 'awsNetwork', 'awsReuse'];
+let redrawn = null;
+
 export default {
   name: 'ConnectSheet',
 
@@ -364,6 +373,14 @@ export default {
   created() {
     // The fields' elements, by key: not reactive, and this instance's own.
     this.fieldRefs = {};
+    this.seq = askState.seq;
+    // Only the sheet drawn for the same ask takes it, and only in memory; it is let go either way.
+    const kept = redrawn?.seq === this.seq ? redrawn.data : null;
+
+    redrawn = null;
+    if (kept) {
+      Object.assign(this, kept);
+    }
   },
 
   async mounted() {
@@ -404,9 +421,20 @@ export default {
   },
 
   beforeUnmount() {
+    // Its ask still open: the page changed under it, and the next page's sheet takes this one's place.
+    if (!this.closed && askState.open && askState.seq === this.seq) {
+      const held = { seq: this.seq, data: Object.fromEntries(REDRAWN_KEEPS.map((key) => [key, this[key]])) };
+
+      redrawn = held;
+      setTimeout(() => {
+        if (redrawn === held) {
+          redrawn = null;
+        }
+      }, 0);
+    }
     this.closed = true;
     clearTimeout(this.timer);
-    // Nothing typed outlives the sheet.
+    // Nothing typed outlives the sheet's ask.
     this.values = {};
   },
 
@@ -948,16 +976,20 @@ export default {
     },
 
     /**
-     * The header's ×, Escape, the veil, and on a phone the back gesture and ☰ (why 'back'). Back, ☰ and Escape can come
-     * by accident (a swipe while scrolling, a gesture while typing; in a workspace over the page, Back reaches the sheet
-     * as Escape), and nothing typed is kept once the sheet closes, so while something is typed or being checked they
-     * ask first. × is a press meant to close, and closes, as Not now does (the design review, 2026-12-17).
+     * The header's ×, Escape, the veil, and on a phone the back gesture and ☰ (why 'menu'). Back and Escape can come by
+     * accident (a swipe while scrolling, a gesture while typing; in a workspace over the page, Back reaches the sheet as
+     * Escape), and nothing typed is kept once the sheet closes, so while something is typed or being checked they ask
+     * first. ☰ never asks: the sheet stays up under the nav, typing and all. × is a press meant to close, and closes, as
+     * Not now does (the design review, 2026-12-17).
      */
     async onClose(why) {
-      if ((why === 'back' || why === 'escape') && (this.typed || this.checking)) {
-        if (this.asking || !await this.askQuestion({
-          title: 'Discard what you typed?', confirmLabel: 'Discard', danger: true, closeLabel: 'Keep editing',
-        })) {
+      if (this.typed || this.checking) {
+        if (why === 'menu') {
+          return;
+        }
+        if ((why === 'back' || why === 'escape') && (this.asking || !await this.askQuestion({
+          title: 'Discard what you typed?', message: 'It is not saved yet.', confirmLabel: 'Discard', danger: true, closeLabel: 'Keep editing',
+        }))) {
           return;
         }
       }

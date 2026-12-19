@@ -183,6 +183,7 @@ export default {
         // The sheet's scrim is its own: a tap there closes it on the click, so the click lands on nothing underneath.
         contains:  (node) => !!(this.$refs.panel?.contains(node) || this.anchorEl()?.contains(node) || this.$refs.scrim?.contains(node)),
         onOutside: () => this.$emit('close', 'outside'),
+        dismiss:   () => this.$emit('close', 'menu'),
         onKey:     (event) => {
           // Tab from inside closes it back to its control, as a menu does: the dialog under it
           // would otherwise take the key and pull focus out of a list it cannot see into.
@@ -434,6 +435,11 @@ export default {
   position:   fixed;
   inset:      0;
   background: var(--dev-scrim);
+}
+
+// A phone's top bar stays in reach, as it does over a dialog (DevModal's `belowHeader`): ☰ opens the nav whatever is up.
+@media (max-width: 760px) {
+  .dev-popover-scrim { top: var(--header-height, 55px); }
 }
 
 </style>

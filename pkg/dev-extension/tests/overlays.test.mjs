@@ -40,7 +40,7 @@ function vueFiles(dir = root, out = []) {
 // The pile listens on the window; a bare EventTarget is enough of one for it.
 globalThis.window = globalThis.window || new EventTarget();
 
-const { openLayer, depthOf, pressBegan } = await import('../components/layers.ts');
+const { openLayer, depthOf, pressBegan, dismissLayers } = await import('../components/layers.ts');
 
 const key = (name) => Object.assign(new Event('keydown', { cancelable: true }), { key: name });
 const press = (target) => {
@@ -208,4 +208,63 @@ test('a dialog\'s pile entry and its z-index are two names, not one computed sha
     assert.doesNotMatch(computed, /^ {4}layer\(\) \{/m, `${ file }: a computed named layer would swallow this.layer = {...}`);
   }
   assert.match(source('components/DevModal.vue'), /:style="\[layerStyle, viewportStyle\]"/);
+});
+
+/* ── ☰ on a phone: the nav shows whatever else is open (the person, 2026-12-17) ─────────────── */
+
+test('☰ dismisses every menu, popover and action sheet up, the top one first, and leaves the dialogs to their hosts', () => {
+  const heard = [];
+  const shut = [
+    openLayer({ onKey: () => false }),
+    openLayer({ onKey: () => false, dismiss: () => heard.push('menu') }),
+    openLayer({ onKey: () => false }),
+    openLayer({ onKey: () => false, dismiss: () => heard.push('sheet') }),
+  ];
+
+  assert.equal(dismissLayers(), 2);
+  assert.deepEqual(heard, ['sheet', 'menu']);
+  shut.forEach((close) => close());
+  assert.equal(dismissLayers(), 0, 'none up');
+});
+
+test('every kind of layer is one ☰ closes or covers: each on the pile says which, and every host that asks on close keeps it up on ☰ instead', () => {
+  // What goes on the pile, and how ☰ treats it: a menu, a popover and an action sheet close (`dismiss`, why 'menu'); a
+  // dialog closes through its host (dialog-stack.mjs) or stays under the nav; the nav is the nav; a workspace's review
+  // keys are the workspace's, which is a dialog. A new kind has to say which it is here.
+  const onPile = vueFiles().concat(['components/layers.ts']).filter((file) => /\bopenLayer\(/.test(source(file)) && file !== 'components/layers.ts');
+
+  assert.deepEqual(onPile.sort(), [
+    'components/DevModal.vue', 'components/DevPopover.vue', 'components/WorkspaceReview.vue', 'ui/base/UiActionSheet.vue', 'ui/layout/AppShell.vue',
+  ]);
+  for (const file of ['components/DevPopover.vue', 'ui/base/UiActionSheet.vue']) {
+    assert.match(source(file), /dismiss: +\(\) => this\.\$emit\('close', 'menu'\),/, `${ file } closes on ☰`);
+    // Its scrim leaves a phone's top bar in reach, as a dialog does (DevModal's belowHeader), so ☰ can be pressed.
+    assert.match(source(file), /@media \(max-width: 760px\) \{\n {2}\.(dev-popover-scrim|ui-action-sheet) \{ top: var\(--header-height, 55px\); \}\n\}/, `${ file }'s scrim`);
+  }
+  assert.match(source('components/DevModal.vue'), /belowHeader: \{\n\s+type: +Boolean,\n\s+default: true,/);
+  assert.doesNotMatch(vueFiles().map(source).join('\n'), /below-header="false"|:below-header="false"/, 'no dialog covers the top bar');
+  assert.doesNotMatch(source('components/DevModal.vue'), /dismiss:/, 'a dialog is closed by its host, not by the pile');
+
+  // Every host whose close handler asks first (something typed: "Discard what you typed?") answers ☰ without asking.
+  const askers = [];
+
+  for (const file of vueFiles()) {
+    const text = source(file);
+    const handlers = new Set([...text.matchAll(/<(?:UiModal|DevModal)\b[^>]*?\s@close="(\w+)"/g)].map((m) => m[1]));
+
+    for (const name of handlers) {
+      const at = text.search(new RegExp(`^ {4}(?:async )?${ name }\\([^)]*\\) \\{$`, 'm'));
+
+      if (at < 0) {
+        continue;
+      }
+      const body = text.slice(at, text.indexOf('\n    },\n', at));
+
+      if (/\bask[A-Z]\w*\(/.test(body)) {
+        askers.push(file);
+        assert.match(body, /why === 'menu'/, `${ file }: ${ name } leaves it up on ☰, asking nothing`);
+      }
+    }
+  }
+  assert.deepEqual(askers.sort(), ['components/connect/ConnectSheet.vue', 'components/pr/ArtifactViewer.vue']);
 });

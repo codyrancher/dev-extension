@@ -23,6 +23,11 @@ export interface Layer {
   onOutside?: (event: PointerEvent) => void;
   /** Whether a press landed in it: its panel, and the control that opened it. */
   contains?: (node: Node) => boolean;
+  /**
+   * ☰ on a phone: close it, as a press outside would. Menus, popovers and action sheets have it; a dialog leaves it
+   * out, because ☰ closes dialogs through their hosts, top first (dialog-stack.mjs).
+   */
+  dismiss?: () => void;
 }
 
 const stack: Layer[] = [];
@@ -88,6 +93,15 @@ export function openLayer(layer: Layer): () => void {
       window.removeEventListener('pointerdown', onPress, true);
     }
   };
+}
+
+/** ☰ on a phone: every menu, popover and action sheet up closes, the top one first. Answers how many were asked to. */
+export function dismissLayers(): number {
+  const open = stack.filter((layer) => typeof layer.dismiss === 'function').reverse();
+
+  open.forEach((layer) => layer.dismiss?.());
+
+  return open.length;
 }
 
 /** How many layers are under this one: what a dialog adds to its z-index. */

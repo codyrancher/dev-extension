@@ -5,6 +5,9 @@
 import { pageKeysScroller, pageKeysTop } from './page-keys.mjs';
 import { adoptNativeTitles } from '../native-titles';
 import { calmAppTooltips } from '../tips';
+import { isNarrow } from '../../design/narrow';
+import { openLayer } from '../../components/layers';
+import { modalStack } from '../../components/modal-stack';
 
 export default {
   name: 'AppShell',
@@ -31,6 +34,17 @@ export default {
 
   emits: ['close-drawer'],
 
+  data() {
+    /** `lifted`: a phone's open nav, and the top bar, drawn over every dialog up (and until the nav has slid away). */
+    return { lifted: false };
+  },
+
+  watch: {
+    drawerOpen(open) {
+      this.lift(open);
+    },
+  },
+
   created() {
     // Before anything under the shell binds one: no tooltips on a touch screen, none rebuilt for nothing (ui/tips.ts).
     calmAppTooltips(this.$?.appContext?.directives);
@@ -42,6 +56,9 @@ export default {
     this.footerHeight();
     // Browser tooltips from markup Workbench does not write become its own (native-titles.ts).
     this.stopTitles = adoptNativeTitles();
+    if (this.drawerOpen) {
+      this.lift(true);
+    }
   },
 
   updated() {
@@ -55,9 +72,55 @@ export default {
     this.footerSeen?.disconnect();
     this.stopTitles?.();
     document.documentElement.style.removeProperty('--dev-footer-h');
+    clearTimeout(this.liftTimer);
+    this.closeLayer?.();
+    if (this.closeLayer) {
+      modalStack.navOpen = false;
+    }
   },
 
   methods: {
+    /**
+     * A phone's nav shows whatever else is open (the person, 2026-12-17): open, the shell (its top bar and the nav) is
+     * drawn over every dialog up, which goes inert under it (DevModal's `covered`), and the nav goes on the layer pile,
+     * so Escape closes the nav first and Tab is not kept inside a dialog it covers. The shell is `position: fixed` on a
+     * phone, so the nav's own z-index counted only inside it, and dialogs, teleported to the body, were drawn over it.
+     */
+    lift(open) {
+      clearTimeout(this.liftTimer);
+      if (open && isNarrow()) {
+        if (!this.closeLayer) {
+          this.closeLayer = openLayer({
+            contains: (node) => !!(this.$refs.nav?.contains(node) || this.$refs.header?.contains(node)),
+            onKey:    (event) => {
+              if (event.key === 'Escape') {
+                event.stopPropagation();
+                this.$emit('close-drawer');
+
+                return true;
+              }
+
+              // Tab is the page's to move, not a dialog's under the nav to keep.
+              return event.key === 'Tab';
+            },
+          });
+        }
+        modalStack.navOpen = true;
+        this.lifted = true;
+
+        return;
+      }
+      if (this.closeLayer) {
+        this.closeLayer();
+        this.closeLayer = null;
+        modalStack.navOpen = false;
+      }
+      // Over the dialogs until the nav has slid away (its transform takes 0.2s), or it would slide out under them.
+      this.liftTimer = setTimeout(() => {
+        this.lifted = false;
+      }, 250);
+    },
+
     /**
      * The footer is the window's last strip, under anything docked at the bottom (the agent panel, DockPanel): its
      * height is said once as `--dev-footer-h` on the document, which DockPanel stands on and the content makes room
@@ -133,7 +196,7 @@ export default {
 <template>
   <div
     class="dashboard-root dev-root ui-shell"
-    :class="{ 'ui-shell--bare': bare, 'ui-shell--no-nav': !$slots.nav, 'ui-shell--footer': !bare && !!$slots.footer, 'ui-shell--compact-narrow': compactNarrow }"
+    :class="{ 'ui-shell--bare': bare, 'ui-shell--no-nav': !$slots.nav, 'ui-shell--footer': !bare && !!$slots.footer, 'ui-shell--compact-narrow': compactNarrow, 'ui-shell--lifted': lifted }"
   >
     <div
       class="dashboard-content ui-shell__content"
@@ -172,6 +235,7 @@ export default {
       <main
         ref="main"
         class="main-layout ui-shell__main"
+        :inert="(lifted && drawerOpen) || null"
       >
         <slot />
       </main>
@@ -336,6 +400,12 @@ export default {
 
   // Over the agent panel (DockPanel, --dev-z-panel), which a phone docks across most of the screen: the pages menu
   // opened under it, with only its first two rows in reach (the fresh-install loop's P1). Dialogs still come above.
+  // A phone's open nav over every dialog (`lift`), under the toasts: the shell is fixed, so its children's z-indexes
+  // count only inside it, and it has to be lifted itself.
+  .ui-shell--lifted {
+    z-index: calc(var(--dev-z-modal, 1200) + 50);
+  }
+
   .ui-shell__nav {
     position:                   fixed;
     top:                        var(--header-height, 55px);

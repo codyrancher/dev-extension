@@ -216,6 +216,30 @@ test('a layer that opens while Backs are on their way pushes once they have land
   assert.equal(historyEntryDepth(history.state), 1);
 });
 
+test('what waits for a Back waits for one a pop\'s own listener starts as well (a step off an entry nobody owns)', async() => {
+  const { win, history, env } = page(3);
+  const order = [];
+  let stepped = false;
+
+  historyEntryBack(env);
+  win.addEventListener('popstate', () => {
+    order.push(`pop ${ history.above }`);
+    if (!stepped) {
+      stepped = true;
+      historyEntryBack(env);
+    }
+  });
+  assert.equal(historyEntryWhenStill(() => {
+    order.push(`push ${ history.above }`);
+    history.pushState(historyEntryState(history.state, 'drawer', 'drawer:2'));
+  }, env), false);
+  for (let i = 0; i < 6; i++) {
+    await task();
+  }
+  assert.deepEqual(order, ['pop 2', 'pop 1', 'push 1'], 'after the step off has landed too');
+  assert.equal(history.above, 2);
+});
+
 test('no Workbench code goes back through history but through the guard, and every entry it pushes is counted', async() => {
   const fs = await import('node:fs');
   const path = await import('node:path');

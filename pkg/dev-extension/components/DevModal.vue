@@ -255,10 +255,17 @@ export default {
       vpTimers: [],
       /** Opened over another dialog on a phone, whose sheet already covers the screen: in place at once (`instant`). */
       overSheet: false,
+      /** Opened while a phone's nav was open (from it): drawn over the nav, where the others are under it. */
+      overNav:   false,
     };
   },
 
   computed: {
+    /** Under a phone's nav, which ☰ opened over it: inert until the nav closes (modalStack.navOpen). */
+    covered() {
+      return modalStack.navOpen && !this.overNav;
+    },
+
     /** The latest claimant that has a title, subtitle, head or footer: each slot has its own. */
     owners() {
       const last = (want) => [...this.heads].reverse().find(want) || null;
@@ -287,6 +294,11 @@ export default {
      * the next Escape anywhere threw on it.
      */
     layerStyle() {
+      // Opened from a phone's nav: over it (AppShell lifts it to the modal band + 50).
+      if (this.overNav) {
+        return { zIndex: `calc(var(--dev-z-modal) + ${ 51 + this.depth })` };
+      }
+
       return this.depth ? { zIndex: `calc(var(--dev-z-modal) + ${ this.depth })` } : null;
     },
 
@@ -306,6 +318,22 @@ export default {
       }
 
       return style;
+    },
+  },
+
+  watch: {
+    /** Under the nav its focus is let go (it is inert), and back where it was once the nav has gone. */
+    covered(now) {
+      const panel = this.$refs.panel;
+
+      if (now) {
+        const at = document.activeElement;
+
+        this.focusUnder = panel?.contains(at) ? at : null;
+      } else if (this.focusUnder?.isConnected) {
+        this.focusUnder.focus?.({ preventScroll: true });
+        this.focusUnder = null;
+      }
     },
   },
 
@@ -358,6 +386,7 @@ export default {
     // Another dialog is already open (counted before this one is): on a phone its sheet is the whole screen.
     this.overSheet = modalStack.dialogs > 0 && isNarrow();
     modalStack.dialogs += 1;
+    this.overNav = modalStack.navOpen;
     if (this.size === 'page') {
       modalStack.pages += 1;
     } else if (modalStack.pages > 0 && this.depth > 0) {
@@ -446,9 +475,13 @@ export default {
   },
 
   methods: {
-    /** Its own ways out (×, ‹, Escape, the veil): on a phone back through its entry, and `close` once that has landed. */
+    /**
+     * Its own ways out (×, ‹, Escape, the veil): on a phone back through its entry, and `close` once that has landed.
+     * ☰'s (`menu`) asks its host first: one that keeps it up (something typed, a busy ask) keeps its entry too, and one
+     * that closes it takes the entry as it goes.
+     */
     requestClose(why) {
-      if (!this.backEntry?.leave(why)) {
+      if (why === 'menu' || !this.backEntry?.leave(why)) {
         this.$emit('close', why);
       }
     },
@@ -570,6 +603,7 @@ export default {
       :class="{ [`dev-modal--${ size }`]: true, 'dev-modal--in-page': size === 'large' && inPage, 'dev-modal--wsheet': !!width, [`dev-modal--w-${ width }`]: !!width, 'dev-modal--entered': !!width && entered, 'dev-modal--fill': fill, 'dev-modal--instant': instant || overSheet, 'dev-modal--below-header': belowHeader }"
       :style="[layerStyle, viewportStyle]"
       :data-testid="testid || null"
+      :inert="covered || null"
       @pointerdown="onVeilPress"
       @click.self="onVeil"
     >
