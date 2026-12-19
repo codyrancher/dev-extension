@@ -378,15 +378,21 @@ test('the rail\'s setup banner: UP-2 and UP-3 from `held`, today\'s text without
   const { updateWords } = await import('../chat-state.mjs');
   const rail = read('components/WorkspaceRail.vue');
   const body = cut(rail, '    setupBanner() {', '\n    },\n');
-  const banner = new Function('updateWords', `return ({ ${ body.trim().replace(/,$/, '') } }).setupBanner;`)(updateWords);
+  const { firstWaitsWords, keepsFirstMessage, setupNeedsWords } = await import('../setup-stage.mjs');
+  const banner = new Function('updateWords', 'firstWaitsWords', 'keepsFirstMessage', 'setupNeedsWords', `return ({ ${ body.trim().replace(/,$/, '') } }).setupBanner;`)(updateWords, firstWaitsWords, keepsFirstMessage, setupNeedsWords);
   const held = { busy: 1, until: UNTIL };
   const say = (setup) => banner.call({ setup }).text;
 
+  // dev-api's sentence for a person (`said`), never its raw `error` (10011's surprise 5).
   assert.equal(say({ state: 'waiting', error: 'Restart held while 1 reply runs.', held }), `Waiting: ${ updateWords('banner', held) }`);
-  assert.equal(say({ state: 'waiting', error: 'the token is not there yet' }), 'Waiting: the token is not there yet');
+  assert.equal(say({ state: 'waiting', error: 'agents-api: it does not serve that path yet (404)', said: 'The token is not there yet.' }), 'Waiting: The token is not there yet.');
+  assert.equal(say({ state: 'waiting', error: 'agents-api: it does not serve that path yet (404)' }), 'Waiting: Setup is waiting on something before it can go on.');
   assert.equal(say({ state: 'running', note: 'UP-0', error: 'Restart held', held }), `Setting up: ${ updateWords('note', held) }.`);
-  assert.equal(say({ state: 'running', note: 'checking out', error: '' }), 'Setting up: checking out.');
-  assert.equal(say({ state: 'running', note: 'checking out', error: 'clone failed' }), 'Setting up: checking out (the last try failed: clone failed; trying again).');
+  assert.equal(say({ state: 'running', note: 'checking out', said: '' }), 'Setting up: checking out.');
+  assert.equal(say({ state: 'running', note: 'checking out', error: 'clone failed' }), 'Setting up: checking out.');
+  assert.equal(say({ state: 'running', note: 'checking out', said: 'The clone failed.' }), 'Setting up: checking out (the last try failed: The clone failed; trying again).');
+  assert.equal(say({ state: 'failed', step: 'pod', error: 'ImagePullBackOff' }), 'Setting this workspace up stopped at "pod".');
+  assert.equal(say({ state: 'failed', step: 'pod', said: 'The image could not be pulled.' }), 'Setting this workspace up stopped at "pod": The image could not be pulled.');
 });
 
 test('UP-4: a held start is tried again until it goes, said beside its busy control, and cleared when it goes on', async(t) => {

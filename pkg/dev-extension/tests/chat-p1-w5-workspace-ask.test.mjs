@@ -9,7 +9,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { firstWaitsWords, setupStageView, SETUP_STAGE_USUAL } from '../setup-stage.mjs';
+import {
+  firstWaitsWords, keepsFirstMessage, setupNeedsWords, setupStageView, SETUP_STAGE_USUAL, FIRST_WAITS_SLOW_S,
+} from '../setup-stage.mjs';
 import { updateWords } from '../chat-state.mjs';
 import { PKG, read, fnOf } from './chat-p1-page-rig.mjs';
 
@@ -224,36 +226,42 @@ const keeping = (extra = {}) => ({
   repo: 'octocat/reading-list', requestedAt: iso(0), state: 'working', step: 'conversation', done: ready,
   note: 'sending the message for Fix #1', pending: [{ title: 'Fix #1', at: iso(61) }], ...extra,
 });
+const MISSED = 'fake-ws did not get its first message, so it is still waiting.';
 const UP_3N = 'Setting up: waiting for Claude to be ready, then the first message sends by itself. You can close this. Next up shows it when your agent needs you or when the fix is ready.';
 
 test('UP-3n: a first message kept with no hold says it sends by itself, with no Retry and no problem', () => {
-  const view = setupStageView(keeping({ error: 'agents-api does not serve this yet.' }), { now: T0 + 65_000 });
+  const view = setupStageView(keeping({ error: 'agents-api: it does not serve that path yet (404)', said: MISSED }), { now: T0 + 65_000 });
 
   assert.equal(view.line, UP_3N);
   assert.equal(view.retry, false, 'it already tries by itself');
-  assert.equal(view.problem, null, 'nothing has gone wrong');
+  assert.equal(view.problem, null, 'nothing has gone wrong, whatever dev-api said of the last try');
   assert.equal(view.slow, false);
+  assert.equal(view.rows.find((r) => r.id === 'start').state, 'running');
   assert.equal(firstWaitsWords({ pending: [{ title: 'Fix #1' }] }, 'agy'), 'waiting for Antigravity to be ready, then the first message sends by itself', 'the person\'s default agent');
   assert.equal(firstWaitsWords({ pending: [{ title: 'Fix #1', cli: 'agy' }] }, ''), 'waiting for Antigravity to be ready, then the first message sends by itself', 'the message\'s own, first');
   assert.match(setupStageView(keeping(), { now: T0 + 65_000, cli: 'agy', kind: 'review' }).line, /^Setting up: waiting for Antigravity to be ready, then the first message sends by itself\. .*when the findings are ready\.$/);
 });
 
-test('UP-3n gives way: a hold says UP-3; past twice the usual it is slow with a Retry; waiting and failed are as they were', () => {
+test('UP-3n gives way only to a hold (UP-3) and to dev-api giving up (failed); a step before the agent is not it', () => {
   const held = { busy: 1, until: iso(900) };
 
   assert.equal(setupStageView(keeping({ held }), { now: T0 + 65_000 }).line, `Setting up: ${ updateWords('note', held) }. You can close this. Next up shows it when your agent needs you or when the fix is ready.`);
-  const late = T0 + 61_000 + 2 * SETUP_STAGE_USUAL.start * 1000 + 2_000;
-  const slow = setupStageView(keeping(), { now: late });
+  const failed = setupStageView(keeping({ state: 'failed', error: 'boom', said: MISSED, finishedAt: iso(70) }), { now: T0 + 80_000 });
 
-  assert.equal(slow.slow, true);
-  assert.equal(slow.retry, true);
-  assert.match(slow.line, /^This is taking longer than usual\./);
-  const waiting = setupStageView(keeping({ state: 'waiting', error: 'The pod has no node to run on.' }), { now: T0 + 65_000 });
-
-  assert.equal(waiting.retry, true);
-  assert.notEqual(waiting.line, UP_3N);
-  assert.equal(setupStageView(keeping({ state: 'failed', error: 'boom', finishedAt: iso(70) }), { now: T0 + 80_000 }).line, 'Setup stopped. Retry it, or open a terminal to look.');
+  assert.equal(failed.line, 'Setup stopped. Retry it, or open a terminal to look.');
+  assert.deepEqual(failed.problem, { sentence: 'Workbench could not start the agent.', quote: MISSED });
+  assert.equal(failed.retry, true, 'Retry comes with the failed state');
   assert.notEqual(setupStageView(keeping({ pending: [] }), { now: T0 + 65_000 }).line, UP_3N, 'nothing kept, nothing said of it');
+  const earlier = setupStageView(keeping({ step: 'prepare', done: { bundle: iso(1), namespace: iso(3), pod: iso(40) } }), { now: T0 + 50_000 });
+
+  assert.notEqual(earlier.line, UP_3N, 'a message is kept from the start, but the setup is not yet starting the agent');
+  assert.deepEqual([keepsFirstMessage(null), keepsFirstMessage(keeping({ step: 'delivered' })), keepsFirstMessage(keeping({ held }))], [false, true, false]);
+  // dev-api giving up past its bound is failed, not a long wait: no "taking longer" on the row it stopped at.
+  const gaveUp = setupStageView(keeping({ state: 'failed', said: MISSED, finishedAt: iso(61 + 2 * FIRST_WAITS_SLOW_S) }), { now: T0 + 3 * 3600_000 });
+
+  assert.equal(keepsFirstMessage(keeping({ state: 'failed' })), false);
+  assert.equal(gaveUp.slow, false);
+  assert.deepEqual([gaveUp.rows.find((r) => r.id === 'start').state, gaveUp.rows.find((r) => r.id === 'start').time], ['error', '10 min 1 s'], 'the step\'s own time, frozen where it stopped');
 });
 
 test('UP-3n on a finished workspace taken back to its conversation step is timed from the message, not from the old steps', () => {
@@ -281,16 +289,20 @@ function memberOf(text, head) {
   return text.slice(start, text.indexOf('\n    },\n', start) + 6);
 }
 
-test('the rail\'s banner says UP-3n for a kept message, and a failed try is not said over it', () => {
+test('the rail\'s banner says UP-3n for a kept message, in a try and between tries, and a failed try is not said over it', () => {
   // eslint-disable-next-line no-new-func
-  const banner = new Function('updateWords', 'firstWaitsWords', `return { ${ memberOf(rail, '    setupBanner() {') } }`)(updateWords, firstWaitsWords).setupBanner;
+  const banner = new Function('updateWords', 'firstWaitsWords', 'keepsFirstMessage', 'setupNeedsWords', `return { ${ memberOf(rail, '    setupBanner() {') } }`)(updateWords, firstWaitsWords, keepsFirstMessage, setupNeedsWords).setupBanner;
   const said = (setup, defaultCli = '') => banner.call({ setup, defaultCli });
+  const UP_3N_BANNER = 'Setting up: waiting for Claude to be ready, then the first message sends by itself.';
 
-  assert.equal(said(keeping({ error: 'connect ECONNREFUSED' })).text, 'Setting up: waiting for Claude to be ready, then the first message sends by itself.');
+  assert.equal(said(keeping({ error: 'connect ECONNREFUSED', said: MISSED })).text, UP_3N_BANNER);
+  assert.equal(said(keeping({ state: 'waiting', said: MISSED })).text, UP_3N_BANNER, 'between tries is no new state');
+  assert.equal(said(keeping({ state: 'waiting' })).retry, false);
   assert.equal(said(keeping(), 'agy').text, 'Setting up: waiting for Antigravity to be ready, then the first message sends by itself.');
   assert.equal(said(keeping()).retry, false);
   assert.equal(said(keeping({ held: { busy: 1, until: iso(900) } })).text, `Setting up: ${ updateWords('note', { busy: 1, until: iso(900) }) }.`);
-  assert.equal(said(keeping({ pending: undefined, error: 'boom' })).text, 'Setting up: sending the message for Fix #1 (the last try failed: boom; trying again).');
+  assert.equal(said(keeping({ pending: undefined, error: 'boom', said: 'The last message did not go.' })).text, 'Setting up: sending the message for Fix #1 (the last try failed: The last message did not go; trying again).');
+  assert.equal(said(keeping({ state: 'failed', said: MISSED })).retry, true, 'dev-api gave up: Retry');
   assert.match(rail, /<WorkspaceSetupStage\n[^>]*:cli="defaultCli"/, 'the stage is told the person\'s agent');
 });
 
@@ -355,21 +367,35 @@ test('the PR view, a code discussion and a Dependabot review take a start with n
 
 /* ── The coordinator's two rulings: dev-api's own patience, and a fork whose start is held ─────────────────────────── */
 
-test('the stage never says "taking longer" before dev-api has stopped trying to give the message (its `until`)', () => {
-  // B's `until`: when the give under way stops trying, the give's own patience; the page has no constant for it.
-  const record = keeping({ pending: [{ title: 'Fix #1', at: iso(61), until: iso(181) }, { title: 'Ask', at: iso(62) }] });
+test('UP-3n-slow: one state through every try and the gaps between them, with the slow note 5 min after the message was kept', () => {
+  // dev-api gives the message for 120 s (its `until`), waits, and gives again: `working` in a give, `waiting` between.
+  const cycle = (s) => {
+    const n = Math.floor((s - 61) / 150);
+    const inGive = (s - 61) % 150 < 120;
 
-  for (let s = 61; s < 181; s++) {
-    const view = setupStageView(record, { now: T0 + s * 1000 });
+    return keeping({
+      state: inGive ? 'working' : 'waiting', said: inGive ? '' : MISSED, error: inGive ? '' : 'agents-api: it does not serve that path yet (404)',
+      pending: [{ title: 'Fix #1', at: iso(61), ...(inGive ? { until: iso(61 + n * 150 + 120) } : {}) }],
+    });
+  };
+  const start = (view) => view.rows.find((r) => r.id === 'start');
 
-    assert.deepEqual([view.slow, view.retry, view.line], [false, false, UP_3N], `at ${ s - 61 } s of its wait`);
+  for (let s = 62; s < 61 + 900; s += 7) {
+    const view = setupStageView(cycle(s), { now: T0 + s * 1000 });
+    const late = s - 61 > FIRST_WAITS_SLOW_S;
+
+    assert.equal(view.line, UP_3N, `the line at ${ s - 61 } s`);
+    assert.deepEqual([view.problem, view.retry], [null, false], `nothing wrong and nothing to press at ${ s - 61 } s`);
+    assert.equal(view.slow, late, `slow at ${ s - 61 } s`);
+    assert.equal(start(view).state, late ? 'warn' : 'running', `the row at ${ s - 61 } s`);
+    assert.equal(/^Taking longer than usual · /.test(start(view).time), late, `the row's time at ${ s - 61 } s`);
   }
-  const over = setupStageView(record, { now: T0 + 181_000 });
+  const just = setupStageView(keeping(), { now: T0 + (61 + FIRST_WAITS_SLOW_S) * 1000 });
+  const past = setupStageView(keeping(), { now: T0 + (61 + FIRST_WAITS_SLOW_S + 1) * 1000 });
 
-  assert.deepEqual([over.slow, over.retry], [true, true], 'once it has stopped, the step is slow as any is');
-  assert.match(over.line, /^This is taking longer than usual\./);
-  assert.equal(setupStageView(keeping({ pending: [{ title: 'Fix #1', at: iso(61) }] }), { now: T0 + 61_000 + 2 * SETUP_STAGE_USUAL.start * 1000 + 2_000 }).slow, true, 'no give under way: the step\'s usual time');
-  assert.equal(setupStageView(keeping({ pending: [{ title: 'Fix #1', at: iso(61), until: iso(70) }] }), { now: T0 + 100_000 }).slow, true, 'a give that has stopped is not waited on');
+  assert.deepEqual([just.slow, start(just).time], [false, '5 min']);
+  assert.deepEqual([past.slow, start(past).time], [true, 'Taking longer than usual · 5 min 1 s'], 'timed from when the message was kept');
+  assert.ok(FIRST_WAITS_SLOW_S * 1000 > 2 * SETUP_STAGE_USUAL.start * 1000, 'later than the step\'s own slow time, which a rollout passes');
 });
 
 test('a fork whose pane start met the hold is kept until its `until`, and only that', async(t) => {

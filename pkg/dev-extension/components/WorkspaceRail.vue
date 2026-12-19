@@ -78,7 +78,7 @@ import {
   restConversation, conversationsHeard, whileHeld,
 } from '../conversations';
 import { updateWords } from '../chat-state.mjs';
-import { firstWaitsWords } from '../setup-stage.mjs';
+import { firstWaitsWords, keepsFirstMessage, setupNeedsWords } from '../setup-stage.mjs';
 import { startHeldOf } from '../start-holds.mjs';
 import {
   closedPreviewOf, closedOf, closeQuestion, stopQuestion, closedLine,
@@ -500,25 +500,30 @@ export default {
         return null;
       }
       const which = (setup.conversations || []).map((c) => c.title || c.id).filter(Boolean).join(', ');
+      // What dev-api says for a person (`said`), only when the page has no sentence of its own for what the setup needs; its
+      // `error` is for logs, and no line here draws it (setup-stage.mjs).
+      const own = setupNeedsWords(setup);
+      const said = own ? '' : String(setup.said || '');
 
       if (setup.state === 'failed') {
-        return { color: 'error', text: `Setting this workspace up stopped at "${ setup.step }": ${ setup.error }${ which ? ` ${ which } has not started.` : '' }`, retry: true };
+        return { color: 'error', text: `Setting this workspace up stopped at "${ setup.step }"${ said ? `: ${ said }` : '.' }${ which ? ` ${ which } has not started.` : '' }`, retry: true };
       }
       // A step waiting on the hold on restarts (CC-5): when it goes, in the designer's words (UP-2, UP-3), not the hold's.
       const held = setup.held || null;
+      // A first message waiting on agents-api with no known end (W5, UP-3n) sends by itself: setting up, in a try or
+      // between tries (UP-3n-slow), with no failed try said over it.
+      const waits = keepsFirstMessage(setup);
 
-      if (setup.state === 'waiting') {
-        const why = held ? updateWords('banner', held) : setup.error;
+      if (setup.state === 'waiting' && !waits) {
+        const why = held ? updateWords('banner', held) : said || 'Setup is waiting on something before it can go on.';
 
         return {
           color: 'warning',
-          text:  setup.needs === 'rancher-token' ? `Waiting for a Rancher token, which this page is handing over: ${ why }` : `Waiting: ${ why }`,
+          text:  !held && own ? own : `Waiting: ${ why }`,
           retry: true,
         };
       }
-      // A first message waiting on agents-api with no known end (W5, UP-3n) sends by itself: no try has failed. A hold is said first.
-      const waits = !!setup.pending?.length;
-      const failed = setup.error && !held && !waits ? ` (the last try failed: ${ setup.error }; trying again)` : '';
+      const failed = said && !held && !waits ? ` (the last try failed: ${ said.replace(/\.$/, '') }; trying again)` : '';
       const note = held ? updateWords('note', held) : waits ? firstWaitsWords(setup, this.defaultCli) : setup.note;
 
       return {

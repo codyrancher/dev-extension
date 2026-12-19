@@ -404,12 +404,14 @@ function agentsApiBase64(bytes) {
  *   opens a TCP socket (net.connect), for `upgrade`, told which kind of socket it is for. `running` is false while
  *   the pod is stopped (P3.4): then nothing is exec'd or asked, and every call is refused at once. `busy` says how
  *   many structured turns a restart would cut now (agentsApiStructuredBusy, null when it cannot be said): a restart
- *   waits for them, up to AGENTS_API_RESTART_HOLD_MS.
+ *   waits for them, up to AGENTS_API_RESTART_HOLD_MS. `onAskable` is told when what a caller that gave up waits on may
+ *   be over: a held restart ended, an exec ran, or the service answers again after failing (finding 6 of 10012: the
+ *   setups waiting on it go on then, not at their retry time).
  */
 export function agentsApiSupervisor({
   url = AGENTS_API_URL, want = AGENTS_API_VERSION, fetch: fetchFn, exec, holder = () => true,
   log = () => {}, now = () => Date.now(), readMs = AGENTS_API_READ_MS, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  dial = null, running = () => true, busy = () => 0, timer = (fn, ms) => setTimeout(fn, ms).unref?.(),
+  dial = null, running = () => true, busy = () => 0, timer = (fn, ms) => setTimeout(fn, ms).unref?.(), onAskable = () => {},
 }) {
   const held = {
     token:      '',
@@ -685,6 +687,16 @@ export function agentsApiSupervisor({
       wake();
     }
     held.holdSleepers.clear();
+    askable();
+  }
+
+  /** Whoever gave up waiting on it is told it may be asked again (onAskable), which never fails the caller here. */
+  function askable() {
+    try {
+      onAskable();
+    } catch (e) {
+      log(`telling its waiters failed: ${ e?.message || e }`);
+    }
   }
 
   /** `sleep(ms)`, or less once the hold is over. */
@@ -718,13 +730,18 @@ export function agentsApiSupervisor({
 
   /** A usable answer, whoever asked: the service is working again. */
   function fine(answer) {
-    if (!held.ok && held.lastError) {
+    const again = !held.ok && !!held.lastError;
+
+    if (again) {
       log(`answering again, version ${ answer.version }`);
     }
     held.ok = true;
     held.lastError = '';
     // Working again: the next failure waits out what is left of this backoff and no more.
     held.backoffMs = 0;
+    if (again) {
+      askable();
+    }
   }
 
   function used(answer) {

@@ -141,9 +141,11 @@ export const OPENAPI = {
           '',
           'A message agents-api cannot take yet (its restart held for running replies, or a route it does not serve yet:',
           'what is a 503 with `notYet` elsewhere) is never a 503 here, since the workspace is made or found: the answer has',
-          '`deferred: true` and `conversation: null`, the setup keeps it (`setup.pending`: `{ title, id?, at }` each, `id`',
-          'when its conversation was made already) with `setup.held` while it is held, and its `conversation` step gives',
-          'it once agents-api can take it. A request that waits (`?wait=`) is answered with the conversation it went to.',
+          '`deferred: true` and `conversation: null`, the setup keeps it (`setup.pending`: `{ title, id?, cli?, at, until? }`',
+          'each, `id` when its conversation was made already, `at` when it was kept or Retry was pressed, `until` while it',
+          'is being given) with `setup.held` while it is held, and its `conversation` step gives it once agents-api can',
+          'take it, trying for 15 minutes from `at`; then the setup fails and keeps it for Retry. A request that waits',
+          '(`?wait=`) is answered with the conversation it went to.',
         ].join('\n'),
         requestBody: {
           content: {
@@ -226,11 +228,15 @@ export const OPENAPI = {
     '/workspaces/{name}/setup': {
       get: {
         operationId: 'getWorkspaceSetup',
-        summary:     'One workspace\'s setup: its step, state (working, waiting, failed, done), note, error and conversations.',
+        summary:     'One workspace\'s setup: its step, state (working, waiting, failed, done), note, error, said and conversations.',
         description: [
+          '`error` is what the step last failed with, for logs and agents; `said` is a sentence for the person about it, or',
+          '\'\' when there is none, and the only one a page shows.',
           'While a step waits on a restart of agents-api held for running replies (the 503 with `notYet: "held"`), the setup',
           'has `held: { busy, until }`, the same facts, and its `note` (still trying) or `error` (waiting to try again) says',
-          'them in words for agents. It has no `held` once the step goes on, fails for another reason, or is tried again.',
+          'them in words for agents. It has no `held` once the step goes on, fails for another reason, is tried again, or',
+          'the hold ends. Waits on agents-api (held, a route it lacks, a refused connection) are not attempts: the setup',
+          'goes on as soon as agents-api can be asked, and fails after 15 minutes of them.',
         ].join('\n'),
         responses:   { 200: { description: '{name, setup} - setup is null when there is none.' } },
       },

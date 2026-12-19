@@ -105,7 +105,7 @@ import { locationSlug, conversationProject } from '../conversation-id.mjs';
 import { POD_SETTLE_MS, hookAsks } from '../agent-activity.mjs';
 import {
   agentsApiSupervisor, agentsApiPassRoute, agentsApiReason, agentsApiLacking, AGENTS_API_URL, AGENTS_API_PASS_READS, AGENTS_API_PASS_STREAMS,
-  agentsApiPods, agentsApiStructuredBusy, AGENTS_API_HOLD_PATIENCE_MS, AGENTS_API_PATIENCE_MS,
+  agentsApiPods, agentsApiStructuredBusy, AGENTS_API_HOLD_PATIENCE_MS,
 } from './agents-api.mjs';
 import {
   AGENTS_LISTING_FLOOR_MS, agentsListingEmpty, agentsListingRow, agentsListingState, agentsListingApply, agentsListingDue, agentsListingRetry, agentsListingUnseen,
@@ -114,7 +114,7 @@ import {
 import {
   SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, setupPlace, newSetup, addConversation, addPending, setupToStart, setupToConfirm,
   setupAdvance, setupNoted, setupOnHold, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, terminalsToRepair, terminalRepairOutcome, conversationRequest, conversationText,
-  CONVERSATION_TITLE_MAX, SETUP_CLAIMANT, setupTokenClaim,
+  CONVERSATION_TITLE_MAX, SETUP_CLAIMANT, setupTokenClaim, setupGiving, SETUP_PENDING_MS, SETUP_SAID, setupWoken,
 } from './workspace-setup.mjs';
 import { forkTitle } from '../pane-fork.mjs';
 import { withoutReviewAction } from '../automation-scripts.mjs';
@@ -8129,6 +8129,8 @@ const agentsApiClient = agentsApiSupervisor({
   holder: () => auto.holder,
   log:    (line) => console.log(`[dev-api] agents-api: ${ line }`),
   busy:   () => agentsApiBusyOf(''),
+  // Whatever a setup gave up waiting on may be over: it goes on now (finding 6 of 10012).
+  onAskable: () => wsSetupWakeAgents(),
   exec:   async(verb) => {
     const pod = await agentPod();
 
@@ -8224,6 +8226,7 @@ const agentsApiOwn = agentsApiPods({
     log:     (line) => console.log(`[dev-api] agents-api (${ namespace }): ${ line }`),
     running: () => personPodRunningNow(namespace),
     busy:    () => agentsApiBusyOf(person),
+    onAskable: () => wsSetupWakeAgents(),
     exec:    async(verb) => {
       const pod = await agentPodIn(namespace);
 
@@ -18342,6 +18345,14 @@ const WS_AUTOMATION_WAIT_MS = 8 * 60_000;
 /** A step that cannot go on until a dashboard gives it something: a Rancher token. */
 class NeedsDashboard extends Error {}
 
+/**
+ * A step's failure with a sentence for the person (`said`, which the setup stage quotes: setupFailed keeps it through
+ * setupSaid), apart from `raw`, what logs and agents read, which is the sentence unless given.
+ */
+function saidError(said, { raw = said, final = false } = {}) {
+  return Object.assign(new Error(raw), { said }, final ? { final } : {});
+}
+
 /** A failure no retry could change: the setup stops at once. */
 function finalFailure(message) {
   const error = new Error(message);
@@ -20568,7 +20579,7 @@ function wsStartRefused(c, e) {
     c.adapter = e.answer.adapter;
   }
 
-  return e?.answer?.first === 'failed' ? new Error(wsFirstMissed(c)) : e;
+  return e?.answer?.first === 'failed' ? saidError(wsFirstMissed(c)) : e;
 }
 
 const WS_STEPS = {
@@ -20641,7 +20652,7 @@ const WS_STEPS = {
         if (state === 'nopane') {
           // Its pane went before it read the queue: started again, it reads it as it starts.
           if (++restarts > 3) {
-            throw new Error(ADAPTERS_STRUCTURED.has(c.adapter)
+            throw saidError(ADAPTERS_STRUCTURED.has(c.adapter)
               ? `${ name } will not stay running, so its first message is still waiting.`
               : `${ name }'s pane will not stay up, so its first message is still waiting.`);
           }
@@ -20656,10 +20667,13 @@ const WS_STEPS = {
           const said = await typeIntoPane(c.id, c.prompt || '', { patient: onHold || true }).catch((e) => (e?.status === 500 ? 'NOTGIVEN' : Promise.reject(e)));
 
           if (said === 'NOTGIVEN') {
-            throw new Error(wsFirstMissed(c));
+            throw saidError(wsFirstMissed(c));
           }
           if (said !== 'SENT') {
-            throw new Error(`${ name } never took its first message, and sending it again failed: ${ PANE_SEND_FAILURE[said] || said || 'the agent did not answer' }.`);
+            const failed = (why) => `${ name } never took its first message, and sending it again failed: ${ why }.`;
+
+            // What the pane answered is for the log; the person is told only in words.
+            throw saidError(failed(PANE_SEND_FAILURE[said] || 'the agent did not answer'), { raw: failed(PANE_SEND_FAILURE[said] || said || 'the agent did not answer') });
           }
           await unqueueMessage(c.id, c.prompt || '').catch(() => {});
           c.delivery = 'typed';
@@ -20680,9 +20694,13 @@ const WS_STEPS = {
  * and a request still waiting is told which (`given`).
  */
 async function wsGivePending(record, p, say, onHold) {
-  // Until when this give is tried (its `until` on the page's summary): the page says it is waiting, not stuck, till then.
-  p.until = new Date(Date.now() + AGENTS_API_PATIENCE_MS).toISOString();
-  say(`sending the message for ${ p.made?.title || p.message?.newTitle || p.message?.title || 'its conversation' }`);
+  // Tried until its limit (`until` on the page's summary), as one patient give: the page says it is sending till then.
+  const left = setupGiving(record, p, Date.now());
+  const limit = Date.now() + left;
+  const title = p.made?.title || p.message?.newTitle || p.message?.title || '';
+
+  wsSetupSave(record);
+  say(`sending the message for ${ title || 'its conversation' }`);
   const conversation = await agentsApiHere().patiently(`the message kept for ${ record.name }`, async() => {
     try {
       return await wsConversation(record.name, p.message, p.made);
@@ -20693,10 +20711,17 @@ async function wsGivePending(record, p, say, onHold) {
       }
       throw e;
     }
-  }, { onHold, boundMs: AGENTS_API_PATIENCE_MS }).catch((e) => {
-    // Given up for now (the setup tries again on its schedule): no give is under way until then.
+  }, { onHold, boundMs: left }).catch((e) => {
+    // No give is under way: one the request refused is tried again on the setup's schedule, until the limit; past it,
+    // whatever stopped it, the setup fails, keeping the message for Retry.
     delete p.until;
-    throw e;
+    if (Date.now() < limit) {
+      throw e;
+    }
+    throw saidError(SETUP_SAID.overdue(title), {
+      raw:   `the message kept for ${ title || 'its conversation' } was not given in ${ SETUP_PENDING_MS / 60_000 } minutes: ${ e?.message || e }`,
+      final: true,
+    });
   });
 
   record.pending = (record.pending || []).filter((x) => x !== p);
@@ -20713,7 +20738,7 @@ async function wsGivePending(record, p, say, onHold) {
 async function wsSetupRun(name) {
   const record = wsSetup.records.get(name);
 
-  while (record && setupDue(record) && wsSetup.records.get(name) === record) {
+  while (record && setupDue(record, Date.now()) && wsSetup.records.get(name) === record) {
     const step = record.step;
     const say = (note) => {
       if (wsSetup.records.get(name) === record && setupNoted(record, note)) {
@@ -20749,6 +20774,30 @@ async function wsSetupRun(name) {
     }
     wsSetupSave(record);
     workspaceMoved(name);
+  }
+}
+
+/**
+ * agents-api may be asked again (onAskable): every setup that gave up waiting on it, and is not running, is due now
+ * (setupWoken), and the tick starts them as many at a time as it starts any. One that is running is waiting in
+ * `patiently`, which the supervisor wakes itself.
+ */
+function wsSetupWakeAgents() {
+  if (!auto.holder) {
+    return;
+  }
+  wsSetupLoad();
+  let woken = false;
+
+  for (const [name, record] of wsSetup.records) {
+    if (!wsSetup.running.has(name) && setupWoken(record, Date.now())) {
+      wsSetupSave(record);
+      workspaceMoved(name);
+      woken = true;
+    }
+  }
+  if (woken) {
+    wsSetupTick().catch((e) => console.error('[dev-api] workspace setup tick failed:', e.message || e));
   }
 }
 
@@ -21129,7 +21178,7 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
     let kept = null;
 
     if (deferred) {
-      addPending(record, message, deferred.made);
+      addPending(record, message, deferred.made, Date.now());
       kept = record.pending.at(-1);
       if (deferred.notYet === 'held') {
         setupOnHold(record, { busy: deferred.busy, until: deferred.until, note: deferred.message });

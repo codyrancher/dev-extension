@@ -415,7 +415,7 @@ function startRig({
     block('const PANE_START_WAIT_MS ='), block('const ADAPTERS_STRUCTURED ='), block('const PANE_SEND_FAILURE = {'),
     ...['paneWrite', 'wsStartPane', 'paneStartAdapter', 'preferredAdapterFor', 'conversationAdapterFor', 'conversationPaneStart', 'conversationCli',
       'conversationStartedAdapter', 'conversationStart', 'personPodConversationStart', 'startAutoRun', 'newConversation', 'conversationFork', 'typeIntoPane', 'paneOf', 'firstMessageState',
-      'wsStartRefused', 'wsFirstMissed'].map(slice),
+      'wsStartRefused', 'wsFirstMissed', 'saidError'].map(slice),
     block('const WS_STEPS = {'),
   ].join('\n');
   const made = built(stubs, code, ['conversationStart', 'conversationPaneStart', 'personPodConversationStart', 'startAutoRun', 'conversationFork', 'WS_STEPS']);
@@ -666,7 +666,8 @@ test('a setup says a first message its agent did not get in the designer\'s word
   });
   const refused = fresh();
 
-  await assert.rejects(startRig({ starts: () => refusal }).WS_STEPS.conversation(refused, () => {}), (e) => e.message === MISSED);
+  // Said for the person as well as for logs (surprise 5): the stage quotes `said`, never `error`.
+  await assert.rejects(startRig({ starts: () => refusal }).WS_STEPS.conversation(refused, () => {}), (e) => e.message === MISSED && e.said === MISSED);
   assert.equal(refused.conversations[0].startedAt, null, 'not started: started again on the retry');
   assert.equal(refused.conversations[0].adapter, 'stream-json');
   // Any other refusal is said as it was.
@@ -682,7 +683,7 @@ test('a setup says a first message its agent did not get in the designer\'s word
   });
 
   await t.WS_STEPS.conversation(typed, () => {});
-  await assert.rejects(t.WS_STEPS.delivered(typed, () => {}), (e) => e.message === MISSED);
+  await assert.rejects(t.WS_STEPS.delivered(typed, () => {}), (e) => e.message === MISSED && e.said === MISSED);
   assert.ok(!t.writes.some(([route]) => route === 'unqueue'), 'left queued');
   assert.equal(typed.conversations[0].delivery, 'queued');
   // A held restart or a rollout is not that: it stays the error it was, for the setup to wait out.
@@ -691,7 +692,14 @@ test('a setup says a first message its agent did not get in the designer\'s word
   const holding = fresh();
 
   await h.WS_STEPS.conversation(holding, () => {});
-  await assert.rejects(h.WS_STEPS.delivered(holding, () => {}), (e) => e === holdErr);
+  await assert.rejects(h.WS_STEPS.delivered(holding, () => {}), (e) => e === holdErr && e.said === undefined);
+  // Typed in and refused some other way: the pane's own answer is for the log, and the person is told in words.
+  const odd = fresh();
+  const o = startRig({ panes: Array.from({ length: 60 }, () => ({ alive: true, queued: true })), types: () => ({ ok: true, said: 'FAKE-CODE' }) });
+
+  await o.WS_STEPS.conversation(odd, () => {});
+  await assert.rejects(o.WS_STEPS.delivered(odd, () => {}), (e) => e.message === 'Review #1 never took its first message, and sending it again failed: FAKE-CODE.'
+    && e.said === 'Review #1 never took its first message, and sending it again failed: the agent did not answer.');
 
   // Its agent keeps stopping before it reads the message: a structured conversation will not stay running, a terminal's
   // pane will not stay up.
@@ -704,7 +712,7 @@ test('a setup says a first message its agent did not get in the designer\'s word
     const d = startRig({ starts: () => ({ ok: true, started: true, adapter, first: 'none' }), panes: Array.from({ length: 10 }, () => ({ alive: false })) });
 
     await d.WS_STEPS.conversation(dying, () => {});
-    await assert.rejects(d.WS_STEPS.delivered(dying, () => {}), (e) => e.message === words, adapter);
+    await assert.rejects(d.WS_STEPS.delivered(dying, () => {}), (e) => e.message === words && e.said === words, adapter);
     assert.equal(d.started().length, 4, 'started, then again three times');
   }
   // An entry from before this (no `adapter` kept) is said as a terminal's, as it was; one restart that says its

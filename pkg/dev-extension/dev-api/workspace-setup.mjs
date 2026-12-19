@@ -58,6 +58,64 @@ export const DELIVERY_WAIT_MS = 120_000;
 /** The longest first message accepted: a prompt, not a document. */
 export const PROMPT_MAX = 64 * 1024;
 
+/**
+ * How long the setup tries to give a message it keeps (addPending), from when it was kept or Retry was pressed: past a
+ * held restart's ten minutes and a rollout's window. Then the setup fails and keeps it, since only failing offers Retry.
+ */
+export const SETUP_PENDING_MS = 15 * 60_000;
+
+/*
+ * `said`, a sentence for the person (surprise 5 of 10011): the setup stage quotes it, and never `error`, which is what
+ * the step threw, for logs and agents. Filtering `error` for raw words was always one shape short ("agents-api: it
+ * does not serve that path yet (404)" was drawn), so a sentence is written as one where it is made (an error's own
+ * `said`, saidError in server.mjs) and reaches the record only through setupSaid. Nothing is said on a hold, which the
+ * page says from `held`, nor while a kept message is being given (its `until`), which the page says as sending.
+ */
+
+/** What a sentence for a person never has: a service's error, a status code, an errno, JSON, a path, a UUID, a UTC time. */
+export const SETUP_SAID_RAW = [
+  /^[\w.-]+: .*\(\d{3}\)\.?$/,
+  /\(\d{3}\)/,
+  /\b[\w-]+-api\b/,
+  /\bE[A-Z]{4,}\b/,
+  /[{}]|"\w+"\s*:/,
+  /https?:\/\/|(?:^|\s)\/[\w.-]+\//,
+  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/i,
+  /\bUTC\b|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/,
+];
+
+/**
+ * The failures that are agents-api not able to take it yet, and soon able to (finding 6 of 10012): its restart held for
+ * running replies, a route it does not serve yet, or a replacement still binding its port. Not counted as attempts,
+ * since MAX_ATTEMPTS of them is a rollout of about 25 minutes; waited for from the first, for SETUP_PENDING_MS, and
+ * woken when agents-api may be asked again (setupWoken).
+ */
+export const SETUP_AGENTS_WAITS = new Set(['held', 'lacking', 'refused']);
+
+/** The setup's own sentences for the person; the steps' (B4's) are made in server.mjs. */
+export const SETUP_SAID = {
+  // A message kept for agents-api while nothing holds it (a hold is said from `held`), until it is being given.
+  kept:    'Workbench is updating, so the first message waits and is sent by itself.',
+  // One not given by its limit (SETUP_PENDING_MS): the setup has failed, and keeps it.
+  overdue: (title) => `The first message${ title ? ` for ${ title }` : '' } could not be sent, and Retry sends it.`,
+};
+
+/** `text` if it is one sentence for a person, ending in a period, else '': the one way `said` is written. */
+export function setupSaid(text) {
+  const said = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
+
+  if (!said || said.length > 300 || !said.endsWith('.') || /\.\s+[A-Z]/.test(said) || SETUP_SAID_RAW.some((raw) => raw.test(said))) {
+    return '';
+  }
+
+  return said;
+}
+
+/** Nothing of a step's to say any more; a kept message that is waiting for its turn, unheld, still is. */
+function setupSaidCleared(record) {
+  record.said = record.pending?.length && !record.held && !record.pending.some((p) => p.until) ? setupSaid(SETUP_SAID.kept) : '';
+}
+
 /** The workspace names Kubernetes and the rest of the product accept. */
 export const WORKSPACE_NAME = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 const SETUP_REPO = /^[\w.-]+\/[\w.-]+$/;
@@ -472,6 +530,7 @@ export function newSetup(request, {
     state:         'working',
     note:          STEP_NOTES[SETUP_STEPS[0]],
     error:         '',
+    said:          '',
     needs:         '',
     attempts:      0,
     retryAt:       0,
@@ -528,6 +587,8 @@ function setupBackToConversations(record) {
     record.attempts = 0;
     record.retryAt = 0;
     record.error = '';
+    delete record.agentsWait;
+    setupSaidCleared(record);
   }
 }
 
@@ -542,8 +603,28 @@ function setupBackToConversations(record) {
 export function addPending(record, message, made = null, now = Date.now()) {
   record.pending = [...(record.pending || []), { message, made: made || null, at: new Date(now).toISOString() }];
   setupBackToConversations(record);
+  // A problem already said stays said.
+  if (!record.said) {
+    setupSaidCleared(record);
+  }
 
   return setupTouch(record, now);
+}
+
+/**
+ * A kept message (addPending) the setup is giving now, until its limit: SETUP_PENDING_MS after `at`, which is `until`
+ * on the page's summary meanwhile, with nothing said (the page says it is sending). Answers how long is left, which may
+ * be none: it is tried once all the same.
+ */
+export function setupGiving(record, p, now = Date.now()) {
+  const from = Date.parse(p.at);
+  const left = Math.max(0, (Number.isFinite(from) ? from : now) + SETUP_PENDING_MS - now);
+
+  p.until = new Date(now + left).toISOString();
+  record.said = '';
+  setupTouch(record, now);
+
+  return left;
 }
 
 /**
@@ -587,6 +668,8 @@ export function setupAdvance(record, step, now = Date.now()) {
   record.error = '';
   record.needs = '';
   delete record.held;
+  delete record.agentsWait;
+  setupSaidCleared(record);
   setupClaimLet(record);
   const next = setupStepAfter(step);
 
@@ -647,6 +730,7 @@ export function setupOnHold(record, hold, now = Date.now()) {
     }
     delete record.held;
     record.note = STEP_NOTES[record.step] || record.note;
+    setupSaidCleared(record);
     setupTouch(record, now);
 
     return true;
@@ -654,11 +738,12 @@ export function setupOnHold(record, hold, now = Date.now()) {
   const held = setupHeldOf(hold);
   const note = String(hold.note || record.note || '');
 
-  if (record.held?.busy === held.busy && record.held?.until === held.until && record.note === note) {
+  if (record.held?.busy === held.busy && record.held?.until === held.until && record.note === note && !record.said) {
     return false;
   }
   record.held = held;
   record.note = note;
+  record.said = '';
   setupTouch(record, now);
 
   return true;
@@ -677,12 +762,22 @@ function setupHeldOf(facts) {
  */
 export function setupFailed(record, error, now = Date.now(), { needs = '', final = false } = {}) {
   record.error = String(error?.message || error || 'it failed').replace(/\s+/g, ' ').trim().slice(0, 400);
+  // The step's sentence for the person, if it made one; none on a hold.
+  record.said = error?.notYet === 'held' ? '' : setupSaid(error?.said);
   record.needs = needs;
   // Failed on a held restart, it waits on it (CC-5); failed for anything else, it does not.
   if (error?.notYet === 'held') {
     record.held = setupHeldOf(error);
   } else {
     delete record.held;
+  }
+  // Waiting on agents-api (SETUP_AGENTS_WAITS) since its first such failure in a row; anything else ends the wait.
+  const waits = !needs && !final && SETUP_AGENTS_WAITS.has(error?.notYet);
+
+  if (waits) {
+    record.agentsWait = record.agentsWait || now;
+  } else {
+    delete record.agentsWait;
   }
   // Waiting again for the same thing is the same wait, and keeps its claim; anything else ends it.
   if (needs !== 'rancher-token') {
@@ -691,9 +786,13 @@ export function setupFailed(record, error, now = Date.now(), { needs = '', final
   if (needs) {
     record.state = 'waiting';
     record.retryAt = now + SETUP_RETRY_MS[2];
+  } else if (waits && now - record.agentsWait < SETUP_PENDING_MS) {
+    // Not an attempt: tried again soon, and at once when agents-api may be asked (setupWoken).
+    record.state = 'working';
+    record.retryAt = now + SETUP_RETRY_MS[0];
   } else {
     record.attempts = (record.attempts || 0) + 1;
-    if (final || record.attempts >= MAX_ATTEMPTS) {
+    if (final || waits || record.attempts >= MAX_ATTEMPTS) {
       record.state = 'failed';
       record.retryAt = 0;
       record.finishedAt = new Date(now).toISOString();
@@ -706,6 +805,25 @@ export function setupFailed(record, error, now = Date.now(), { needs = '', final
   return setupTouch(record, now);
 }
 
+/**
+ * agents-api may be asked again (its held restart is over, an exec ran, or it answers after failing): a setup waiting
+ * on it (SETUP_AGENTS_WAITS) goes on now, rather than at its retry time, and is no longer held. Says whether it changed.
+ */
+export function setupWoken(record, now = Date.now()) {
+  if (!record?.agentsWait || record.state !== 'working' || (!record.retryAt && !record.held)) {
+    return false;
+  }
+  record.retryAt = 0;
+  if (record.held) {
+    delete record.held;
+    record.note = STEP_NOTES[record.step] || record.note;
+    setupSaidCleared(record);
+  }
+  setupTouch(record, now);
+
+  return true;
+}
+
 /** Back to work on the step it stopped at, now: a person pressed Retry, or a token arrived. */
 export function setupResumed(record, now = Date.now()) {
   record.state = 'working';
@@ -713,6 +831,12 @@ export function setupResumed(record, now = Date.now()) {
   record.retryAt = 0;
   record.needs = '';
   delete record.held;
+  delete record.agentsWait;
+  // A kept message is tried for as long again, from now (SETUP_PENDING_MS), and the page's slow note counts from now.
+  for (const p of record.pending || []) {
+    p.at = new Date(now).toISOString();
+  }
+  setupSaidCleared(record);
   setupClaimLet(record);
   record.finishedAt = null;
   record.note = STEP_NOTES[record.step] || record.note;
@@ -806,8 +930,9 @@ export function setupSummary(record) {
         title: String(made?.title || message?.newTitle || message?.title || ''),
         ...(made?.id ? { id: made.id } : {}),
         ...(made?.cli || message?.cli ? { cli: String(made?.cli || message.cli) } : {}),
+        // When the setup began trying to give it: kept, or Retry pressed since. It fails at SETUP_PENDING_MS after.
         at,
-        // While the setup is giving it: until when it tries before it waits for its next try.
+        // While the setup is giving it: until when it tries, its limit.
         ...(until ? { until } : {}),
       })),
     } : {}),
@@ -816,6 +941,9 @@ export function setupSummary(record) {
     state:        record.state,
     note:         record.note || '',
     error:        record.error || '',
+    // For the person, where `error` is for logs and agents: '' when there is nothing to say. Guarded again, since a
+    // record is read back from the node's shared disk.
+    said:         setupSaid(record.said),
     needs:        record.needs || '',
     // A restart of agents-api it waits on (CC-5): what the page says, in the person's own time.
     ...(record.held ? { held: record.held } : {}),

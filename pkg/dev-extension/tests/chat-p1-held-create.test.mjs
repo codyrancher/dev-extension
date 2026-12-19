@@ -22,7 +22,8 @@ import {
 } from '../dev-api/agents-api.mjs';
 import {
   setupRequest, resolveName, setupPlace, newSetup, addConversation, addPending, setupToStart, setupToConfirm, setupSummary,
-  setupDue, setupNoted, setupOnHold, setupAdvance, setupFailed, STEP_NOTES, conversationRequest,
+  setupDue, setupNoted, setupOnHold, setupAdvance, setupFailed, STEP_NOTES, conversationRequest, setupGiving, SETUP_PENDING_MS, SETUP_SAID,
+  setupResumed, setupSaid,
 } from '../dev-api/workspace-setup.mjs';
 import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
 import { conversationProject } from '../conversation-id.mjs';
@@ -59,12 +60,12 @@ const failure = (status, message) => Object.assign(new Error(message), { status 
  * `pod.records` says so. Every write is in `writes`, as `[route, payload, status]`; a sleep moves the clock.
  */
 function agentsRig({
-  lacks = [], times = [], records = [{ id: 'agent-1', state: 'working', adapter: 'acp' }], onSleep = () => {}, gated = false,
+  lacks = [], times = [], records = [{ id: 'agent-1', state: 'working', adapter: 'acp' }], onSleep = () => {}, gated = false, stays = false,
 } = {}) {
   const t = { now: T0 };
   // `times`: the routes whose write times out, which may have done it.
   const pod = {
-    lacks: new Set(lacks), times: new Set(times), records, pid: 41,
+    lacks: new Set(lacks), times: new Set(times), records, pid: 41, stays,
   };
   const writes = [];
   const execs = [];
@@ -92,7 +93,10 @@ function agentsRig({
     timer:  () => {},
     exec:   async(verb) => {
       execs.push(verb);
-      pod.lacks.clear();
+      // `stays`: a rollout whose seed has not landed, so a replacement lacks what the last one did.
+      if (!pod.stays) {
+        pod.lacks.clear();
+      }
       pod.pid = 50;
 
       return { out: 'state-api started (2) on 8111\ntoken 0123456789abcdef', pod: 'agent-x' };
@@ -141,6 +145,19 @@ function workspaceRig(r, { made = [] } = {}) {
     setupOnHold,
     setupAdvance,
     setupFailed,
+    setupGiving,
+    SETUP_PENDING_MS,
+    SETUP_SAID,
+    // The supervisor's clock, so a give's limit and the setup's retry times are on it too.
+    Date:                    class extends Date {
+      constructor(...a) {
+        super(...(a.length ? a : [r.t.now]));
+      }
+
+      static now() {
+        return r.t.now;
+      }
+    },
     identityOf:              () => ({ pr: 0, issue: 0 }),
     LABEL_WORKSPACE:         'dev.rancher.io/workspace',
     LTE_APP:                 'lte-workspace',
@@ -172,7 +189,7 @@ function workspaceRig(r, { made = [] } = {}) {
     wsSetupSave:             (record) => {
       wsSetup.records.set(record.name, record);
       saves.push({
-        step: record.step, state: record.state, note: record.note, pending: (record.pending || []).length, until: setupSummary(record).pending?.[0]?.until,
+        step: record.step, state: record.state, note: record.note, said: record.said, pending: (record.pending || []).length, until: setupSummary(record).pending?.[0]?.until,
         ...(record.held ? { held: { ...record.held } } : {}),
       });
     },
@@ -218,7 +235,7 @@ function workspaceRig(r, { made = [] } = {}) {
   const code = [
     line('const CONVERSATION_ID ='), line('const PANE_START_WAIT_MS ='), line('const ADAPTERS_STRUCTURED ='), 'const PANE_SEND_FAILURE = {};',
     ...['stageContext', 'queueFirstMessage', 'wsConversation', 'wsConversationGiven', 'requestNote', 'requestDeferredNote', 'workspaceRequest',
-      'paneWrite', 'wsStartPane', 'paneStartAdapter', 'wsStartRefused', 'wsFirstMissed', 'wsGivePending', 'wsSetupRun'].map(slice),
+      'paneWrite', 'wsStartPane', 'paneStartAdapter', 'wsStartRefused', 'wsFirstMissed', 'saidError', 'wsGivePending', 'wsSetupRun'].map(slice),
     steps,
   ].join('\n');
   const fns = built({ ...stubs, CONV_ID_PATTERN }, code, ['workspaceRequest', 'wsSetupRun', 'wsConversation']);
@@ -273,10 +290,10 @@ test('W5: a create whose queue meets the hold answers with the message on the se
     'refused at the request (asked again once its restart was held), at the setup\'s first try, and queued on its second, after the restart');
   assert.deepEqual(r.writes.filter(([route]) => route === '/conversations/start').map(([, p]) => p.id), [MADE], 'and its pane started');
   assert.ok(w.saves.some((s) => s.step === 'conversation' && s.pending === 1 && s.held?.busy === 1 && s.note === ONE_REPLY), JSON.stringify(w.saves));
-  // While the setup gave it, the page was told until when it tries: dev-api's own wait, two minutes from its start.
+  // While the setup gave it, the page was told until when it tries: its limit, fifteen minutes from when it was kept.
   const giving = w.saves.filter((s) => s.step === 'conversation' && s.pending === 1 && s.held).map((s) => s.until);
 
-  assert.ok(giving.length && giving.every((u) => Math.abs(Date.parse(u) - Date.now() - AGENTS_API_PATIENCE_MS) < 30_000), JSON.stringify(giving));
+  assert.ok(giving.length && giving.every((u) => u === new Date(T0 + SETUP_PENDING_MS).toISOString()), JSON.stringify(giving));
   assert.equal(w.saves.filter((s) => s.step !== 'conversation' && s.until).length, 0, 'and not before the step gave it');
   assert.deepEqual([record.state, record.pending, record.held], ['done', [], undefined]);
   assert.deepEqual(record.conversations.map((c) => [c.id, c.delivery, !!c.startedAt]), [[MADE, 'queued', true]]);
@@ -342,22 +359,64 @@ test('W5: the setup keeps what the setup itself made when the queue then meets t
   assert.deepEqual(f.record().pending.map((p) => [p.message.prompt, p.made.id]), [['FAKE kept', MADE]]);
 });
 
-test('W5: a give the hold outlasts waits for the setup\'s next try with its message kept, and no `until` while none is under way', async() => {
-  // The turn never ends within the give's two minutes.
-  const r = agentsRig({ lacks: ['/conversations/queue'] });
+test('surprise 5 and UP-3n-slow: a kept message is tried for fifteen minutes from when it was kept, saying nothing raw, then the setup fails in words and keeps it for Retry', async() => {
+  // A rollout whose seed never lands: every replacement lacks the route too, and nothing holds it.
+  const r = agentsRig({ lacks: ['/conversations/queue'], records: [], stays: true });
   const w = workspaceRig(r);
+  const answer = await w.workspaceRequest(ask({ find: 'none', newTitle: 'Fix it', prompt: 'FAKE fix it' }), null);
 
-  await w.workspaceRequest(ask({ find: 'none', newTitle: 'Fix it', prompt: 'FAKE fix it' }), null);
-  assert.equal(setupSummary(w.record()).pending[0].until, undefined, 'not given yet');
+  assert.equal(answer.setup.said, SETUP_SAID.kept, 'kept, with no hold to say');
+  assert.equal(answer.setup.pending[0].at, new Date(T0).toISOString(), 'when it was kept: the page\'s slow note counts from it');
+  assert.equal(answer.setup.pending[0].until, undefined, 'not given yet');
   await w.wsSetupRun(WS);
   const record = w.record();
+  const summary = setupSummary(record);
 
-  assert.equal(r.t.now - T0, AGENTS_API_PATIENCE_MS, 'tried for the give\'s two minutes, and no more');
-  assert.deepEqual([record.state, record.attempts, record.retryAt > 0, record.pending.length], ['working', 1, true, 1], 'kept, for the next try');
-  assert.deepEqual(record.held, { busy: 1, until: UNTIL_ISO });
-  assert.equal(setupSummary(record).pending[0].until, undefined, 'and no give under way');
-  assert.ok(w.saves.some((s) => s.until), 'which it said while it gave it');
-  assert.equal(w.saves.at(-1).until, undefined, 'and stopped saying when it gave up');
+  assert.ok(r.t.now - T0 >= SETUP_PENDING_MS && r.t.now - T0 < SETUP_PENDING_MS + 60_000, `tried as one give until its limit, ${ (r.t.now - T0) / 1000 }s`);
+  assert.deepEqual([record.state, record.retryAt, record.pending.length], ['failed', 0, 1], 'failed, so Retry is offered, and the message kept');
+  assert.equal(summary.said, 'The first message for Fix it could not be sent, and Retry sends it.');
+  assert.match(summary.error, /not given in 15 minutes: .*\(404\)/, 'what stopped it is for logs');
+  assert.equal(summary.pending[0].until, undefined, 'and no give under way');
+  const giving = w.saves.filter((s) => s.until);
+
+  assert.ok(giving.length && giving.every((s) => s.said === '' && s.until === new Date(T0 + SETUP_PENDING_MS).toISOString()), JSON.stringify(giving));
+  assert.ok(w.saves.every((s) => s.said === setupSaid(s.said || '')), 'every said is a sentence or nothing');
+  assert.ok(!w.saves.some((s) => s.state === 'working' && s.until === undefined && s.step === 'conversation' && s.pending && s.said === ''), 'never a step with its message kept and nothing said or shown');
+
+  // Retry: tried for fifteen minutes again, from now, and the seed has landed meanwhile.
+  r.t.now += 60_000;
+  setupResumed(record, r.t.now);
+  assert.equal(setupSummary(record).pending[0].at, new Date(r.t.now).toISOString(), 'the slow note and the limit count from Retry');
+  assert.equal(record.said, SETUP_SAID.kept);
+  r.pod.stays = false;
+  r.pod.lacks.clear();
+  await w.wsSetupRun(WS);
+  assert.deepEqual([record.state, record.said, record.pending.length, record.conversations.length], ['done', '', 0, 1]);
+  // Mutations: the give bounded by two minutes (fails as an attempt, raw); the limit from the give's start, not `at`;
+  // Retry keeps `at` (fails at once); the overdue error with no `said`, or not final; `until` kept after the give.
+});
+
+test('a kept message whose limit passed before its step came is tried once, and then fails in words', async() => {
+  const late = (lacks) => {
+    const r = agentsRig({ lacks, records: [], stays: true });
+    const w = workspaceRig(r);
+    const record = newSetup(setupRequest({ name: WS, repo: 'rancher/dashboard' }), { name: WS, created: false, now: T0 });
+
+    addPending(record, { prompt: 'FAKE late', newTitle: 'Late', find: 'none' }, null, T0 - SETUP_PENDING_MS - 60_000);
+    Object.assign(record, { step: 'conversation', state: 'working' });
+    w.wsSetup.records.set(WS, record);
+
+    return { r, w, record };
+  };
+  const served = late([]);
+
+  await served.w.wsSetupRun(WS);
+  assert.deepEqual([served.record.state, served.record.conversations.length], ['done', 1], 'tried once, and it went');
+  const lacking = late(['/conversations/new']);
+
+  await lacking.w.wsSetupRun(WS);
+  assert.deepEqual([lacking.record.state, lacking.record.said], ['failed', 'The first message for Late could not be sent, and Retry sends it.']);
+  assert.ok(lacking.r.t.now - T0 < 60_000, 'at once');
 });
 
 test('W5: a refusal of the request itself, or a failure that may have done it, is still the request\'s', async() => {

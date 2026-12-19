@@ -20,13 +20,13 @@ import { fileURLToPath } from 'node:url';
 
 import {
   agentsApiSupervisor, agentsApiStructuredBusy, agentsApiRestartWaits, agentsApiHeldWords, agentsApiHeldUntil, AGENTS_API_VERSION, AGENTS_API_RESTART_HOLD_MS,
-  AGENTS_API_BACKOFF_MS, AGENTS_API_HOLD_LOOK_MS,
+  AGENTS_API_BACKOFF_MS, AGENTS_API_HOLD_LOOK_MS, AGENTS_API_PATIENCE_MS,
 } from '../dev-api/agents-api.mjs';
 import { AGENTS_LISTING_FLOOR_MS, agentsListingApply, agentsListingEmpty } from '../dev-api/agents-listing.mjs';
 import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
 import {
   newSetup, setupRequest, addConversation, setupDue, setupNoted, setupOnHold, setupAdvance, setupFailed, setupResumed, setupSummary, setupToStart,
-  setupToConfirm, STEP_NOTES,
+  setupToConfirm, STEP_NOTES, setupWoken, SETUP_RETRY_MS, SETUP_PENDING_MS,
 } from '../dev-api/workspace-setup.mjs';
 import { conversationProject } from '../conversation-id.mjs';
 
@@ -78,6 +78,8 @@ function rig({
   const timers = [];
   let busyAsked = 0;
   let asked = 0;
+  // Who is told agents-api may be asked again (onAskable): the setup's wake, once setupRig has one.
+  const hooks = { askable: () => {}, told: 0 };
   const fetchFn = async() => {
     const a = pod.answer;
 
@@ -101,7 +103,11 @@ function rig({
 
       return busy ? busy() : agentsApiStructuredBusy(pod.records);
     },
-    timer: (fn, ms) => timers.push({ fn, at: t.now + ms }),
+    timer:     (fn, ms) => timers.push({ fn, at: t.now + ms }),
+    onAskable: () => {
+      hooks.told++;
+      hooks.askable();
+    },
     exec:  async(verb) => {
       execs.push(verb);
       execAt.push(t.now);
@@ -149,7 +155,7 @@ function rig({
   }
 
   return {
-    client, pod, execs, execAt, lines, sleeps, readAt, passTo, t, timers, busyAsked: () => busyAsked, asked: () => asked,
+    client, pod, execs, execAt, lines, sleeps, readAt, passTo, t, timers, hooks, busyAsked: () => busyAsked, asked: () => asked,
   };
 }
 
@@ -750,10 +756,25 @@ test('UP-0 says the replies by their count, or any when they cannot be counted, 
  */
 function setupRig(r, record) {
   const saves = [];
-  const wsSetup = { records: new Map([[record.name, record]]) };
+  const kicked = [];
+  const wsSetup = { records: new Map([[record.name, record]]), running: new Set() };
   const stubs = {
     wsSetup,
     setupDue,
+    setupWoken,
+    auto:         { holder: true },
+    wsSetupLoad:  () => {},
+    wsSetupTick:  async() => kicked.push('tick'),
+    // The supervisor's clock, for the setup's retry times too.
+    Date:         class extends Date {
+      constructor(...a) {
+        super(...(a.length ? a : [r.t.now]));
+      }
+
+      static now() {
+        return r.t.now;
+      }
+    },
     setupNoted,
     setupOnHold,
     setupAdvance,
@@ -778,11 +799,15 @@ function setupRig(r, record) {
   const steps = server.slice(server.indexOf('const WS_STEPS = {'), server.indexOf('\n};\n', server.indexOf('const WS_STEPS = {')) + 4);
   const code = [
     line('const CONVERSATION_ID ='), line('const PANE_START_WAIT_MS ='), line('const ADAPTERS_STRUCTURED ='), 'const PANE_SEND_FAILURE = {};',
-    ...['paneWrite', 'wsStartPane', 'paneStartAdapter', 'wsStartRefused', 'wsFirstMissed', 'wsSetupRun'].map(slice), steps,
+    ...['paneWrite', 'wsStartPane', 'paneStartAdapter', 'wsStartRefused', 'wsFirstMissed', 'saidError', 'wsSetupRun', 'wsSetupWakeAgents'].map(slice), steps,
   ].join('\n');
-  const { wsSetupRun } = built({ ...stubs, CONV_ID_PATTERN }, code, ['wsSetupRun']);
+  const { wsSetupRun, wsSetupWakeAgents } = built({ ...stubs, CONV_ID_PATTERN }, code, ['wsSetupRun', 'wsSetupWakeAgents']);
 
-  return { saves, run: () => wsSetupRun(record.name) };
+  r.hooks.askable = wsSetupWakeAgents;
+
+  return {
+    saves, kicked, wsSetup, run: () => wsSetupRun(record.name),
+  };
 }
 
 function setupOnConversation() {
@@ -837,7 +862,7 @@ test('a setup that gives up on the hold waits with its facts, and loses them on 
   r.t.now = T0;
   await s.run();
   assert.deepEqual(r.execs, [], 'the hold never ended within the setup\'s two minutes');
-  assert.deepEqual([record.state, record.attempts, record.retryAt > 0], ['working', 1, true], 'to be tried again on the schedule');
+  assert.deepEqual([record.state, record.attempts, record.retryAt], ['working', 0, r.t.now + SETUP_RETRY_MS[0]], 'waited for, not an attempt (finding 6 of 10012), and tried again soon');
   assert.equal(record.error, `Workbench is updating. It waits for 2 replies to finish first, ${ UNTIL }.`);
   assert.deepEqual(record.held, { busy: 2, until: UNTIL_ISO });
   assert.deepEqual(setupSummary(record).held, { busy: 2, until: UNTIL_ISO }, 'what the page reads');
@@ -864,6 +889,136 @@ test('a setup that gives up on the hold waits with its facts, and loses them on 
   assert.match(openapi, /has `held: \{ busy, until \}`, the same facts/);
   // Mutations: setupFailed keeps `held` for another failure, or sets none for the hold's; setupResumed or setupAdvance
   // keeps it; setupSummary drops it; `busy` null read as 0.
+});
+
+test('finding 6 of 10012: a setup that gave up on the hold goes on when the hold ends, not at its retry time', async() => {
+  const r = rig({
+    records: [working('acp')],
+    answer:  { seed: '..a', status: 404 },
+    onExec:  (verb, pod) => {
+      pod.answer = { ...pod.answer, status: 200, pid: 50 };
+    },
+  });
+  const record = setupOnConversation();
+  const s = setupRig(r, record);
+
+  r.t.now = T0;
+  await s.run();
+  const gaveUp = r.t.now;
+
+  assert.deepEqual([record.state, record.attempts, record.held?.busy, r.execs], ['working', 0, 1, []], 'gave up on the hold, waiting');
+  assert.equal(record.retryAt, gaveUp + SETUP_RETRY_MS[0]);
+  // The turn ends; the hold's own look restarts agents-api with nothing asking, and the setup is told.
+  r.pod.records = [];
+  await r.passTo((gaveUp - T0) / MIN + 0.1);
+  assert.deepEqual(r.execs, ['restart']);
+  assert.ok(r.t.now < gaveUp + SETUP_RETRY_MS[0], 'before its retry time');
+  assert.deepEqual([record.retryAt, record.held, record.note, s.kicked], [0, undefined, STEP_NOTES.conversation, ['tick']], 'woken: due now, and not held');
+  assert.ok(setupDue(record, r.t.now));
+  await s.run();
+  assert.equal(record.state, 'done');
+
+  // Told again with nothing waiting: nothing changes. One running is woken by the supervisor itself, not here.
+  const kicks = s.kicked.length;
+
+  r.hooks.askable();
+  assert.equal(s.kicked.length, kicks);
+  const waiting = setupOnConversation();
+  const w = setupRig(r, waiting);
+
+  setupFailed(waiting, Object.assign(new Error('FAKE held'), { notYet: 'held', busy: 1, until: UNTIL_ISO }), r.t.now);
+  w.wsSetup.running.add(waiting.name);
+  r.hooks.askable();
+  assert.deepEqual([waiting.retryAt > 0, w.kicked], [true, []], 'running: left to patiently');
+  w.wsSetup.running.clear();
+  r.hooks.askable();
+  assert.deepEqual([waiting.retryAt, w.kicked], [0, ['tick']]);
+  // Mutations: onAskable never called on holdOver; setupWoken keeps `held` or the retry time; the wake skips none
+  // running; a wait counted as an attempt.
+});
+
+test('finding 6 of 10012: the supervisor tells its waiters when it answers again after failing, and their failure is not the caller\'s', async() => {
+  const r = rig({ answer: { status: 0 } });
+
+  r.hooks.askable = () => {
+    throw new Error('FAKE waiter');
+  };
+  await r.readAt(0);
+  assert.equal(r.hooks.told, 1, 'the start it ran');
+  r.pod.answer = { ...r.pod.answer, status: 200, seed: '..a' };
+  const told = r.hooks.told;
+  const body = await r.client.call('/healthz');
+
+  assert.equal(body.ok, true, 'answered all the same');
+  assert.equal(r.hooks.told, told + 1, 'answering again');
+  await r.client.call('/healthz');
+  assert.equal(r.hooks.told, told + 1, 'and not for every answer');
+  assert.ok(r.lines.some((l) => /telling its waiters failed: FAKE waiter/.test(l)));
+  // Mutations: fine() tells nobody; tells them on every answer; onAskable's failure thrown to the caller.
+});
+
+test('finding 6 of 10012: agents-api waits are not attempts, and fifteen minutes of them fail the setup', async() => {
+  // A rollout whose seed never lands: every replacement lacks the route the start asks for.
+  const r = rig({ answer: { seed: '..a', status: 404 } });
+  const record = setupOnConversation();
+  const s = setupRig(r, record);
+  const tries = [];
+
+  r.t.now = T0;
+  for (let i = 0; i < 40 && record.state === 'working'; i++) {
+    r.t.now = Math.max(r.t.now, record.retryAt);
+    await s.run();
+    tries.push({ at: r.t.now, attempts: record.attempts, state: record.state });
+  }
+  const first = tries[0].at;
+  const last = tries.at(-1);
+
+  assert.ok(tries.length > 4, `tried ${ tries.length } times`);
+  assert.ok(tries.slice(0, -1).every((t) => t.attempts === 0 && t.state === 'working'), JSON.stringify(tries));
+  assert.equal(last.state, 'failed');
+  assert.ok(last.at - first >= SETUP_PENDING_MS && tries.at(-2).at - first < SETUP_PENDING_MS, 'failed at the first give-up past fifteen minutes of waiting');
+  assert.ok(r.execs.length > 1, 'replaced again and again');
+  // A failure of another kind between is not the same wait: the fifteen minutes start again from the next.
+  const again = setupOnConversation();
+
+  setupFailed(again, Object.assign(new Error('FAKE lacking'), { notYet: 'lacking' }), T0);
+  setupFailed(again, new Error('FAKE its pod is gone'), T0 + 14 * MIN);
+  setupFailed(again, Object.assign(new Error('FAKE lacking'), { notYet: 'lacking' }), T0 + 16 * MIN);
+  assert.deepEqual([again.state, again.attempts, again.agentsWait], ['working', 1, T0 + 16 * MIN]);
+  // A refused connection (a replacement binding its port) is waited for too; a pod stopped is not.
+  setupFailed(again, Object.assign(new Error('FAKE refused'), { notYet: 'refused' }), T0 + 17 * MIN);
+  assert.equal(again.attempts, 1);
+  setupFailed(again, Object.assign(new Error('FAKE stopped'), { notYet: 'stopped' }), T0 + 18 * MIN);
+  assert.deepEqual([again.attempts, again.agentsWait], [2, undefined]);
+  // The step going on, a Retry, or a failed setup given a conversation: the next wait has fifteen minutes of its own.
+  const lacking = () => Object.assign(new Error('FAKE lacking'), { notYet: 'lacking' });
+
+  for (const [what, between] of [
+    ['advance', (rec) => setupAdvance(rec, rec.step, T0 + 14 * MIN)],
+    ['Retry', (rec) => setupResumed(rec, T0 + 14 * MIN)],
+    ['a conversation', (rec) => {
+      Object.assign(rec, { state: 'failed' });
+      addConversation(rec, { id: 'p-ws-one-2', title: 'Review #2', delivery: 'queued' }, { prompt: 'FAKE' }, T0 + 14 * MIN);
+    }],
+  ]) {
+    const rec = setupOnConversation();
+
+    setupFailed(rec, lacking(), T0);
+    between(rec);
+    setupFailed(rec, lacking(), T0 + 16 * MIN);
+    assert.deepEqual([rec.state, rec.agentsWait], ['working', T0 + 16 * MIN], what);
+  }
+  // Woken once is woken: told again, nothing changes.
+  const woken = setupOnConversation();
+
+  setupFailed(woken, lacking(), T0);
+  assert.equal(setupWoken(woken, T0 + 1), true);
+  const rev = woken.rev;
+
+  assert.equal(setupWoken(woken, T0 + 2), false);
+  assert.equal(woken.rev, rev);
+  // Mutations: waits counted; the limit from each failure, not the first; `stopped` waited for; the limit not final;
+  // the wait kept over an advance, a Retry or a new conversation; a woken one woken again.
 });
 
 test('setupOnHold says whether it changed anything, and gives the step its own note back when the hold ends', () => {

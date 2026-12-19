@@ -114,22 +114,22 @@ test('UP-3: a working step held on the restart says so in the line, is never slo
   assert.match(slow.rows[2].time, /^Taking longer than usual · /);
 });
 
-test('no raw error with a UTC clock is drawn or quoted, held or not; other errors are quoted as before', { timeout: 30_000 }, () => {
-  // UP-0 with no `held` (a record from before it, or held cleared and the words left): UP-2's words, unquoted.
+test('only dev-api\'s sentence for a person is drawn or quoted (`said`), never its raw `error`, held or not', { timeout: 30_000 }, () => {
+  // UP-0 left in `error` with no `held` (a record from before it, or held cleared): not drawn; the stage's own words.
   const left = setupStageView(base({ state: 'waiting', step: 'prepare', error: UP0 }), { now: T0 + 60_000 });
 
-  assert.deepEqual(left.problem, { sentence: updateWords('banner', {}), quote: '' });
+  assert.deepEqual(left.problem, { sentence: 'Setup is waiting on something before it can go on.', quote: '' });
   assert.equal(left.retry, true, 'no `held` to say it is a wait: Retry, as any waiting setup');
-  for (const error of ['Timed out at 10:20 UTC waiting for the pod.', 'Gave up at 10:20:05Z.', 'Stopped 10:20 GMT']) {
+  for (const error of ['Timed out at 10:20 UTC waiting for the pod.', 'Gave up at 10:20:05Z.', 'Stopped 10:20 GMT', 'npm ERR! code ENOTFOUND']) {
     const failed = setupStageView(base({ state: 'failed', step: 'prepare', error, finishedAt: iso(90) }), { now: T0 + 100_000 });
 
     assert.equal(failed.problem.quote, '', error);
-    assert.doesNotMatch(drawn(failed), /UTC|GMT|\d\dZ/);
+    assert.ok(!drawn(failed).includes(error), error);
   }
-  const ordinary = setupStageView(base({ state: 'failed', step: 'prepare', error: 'npm ERR! code ENOTFOUND', finishedAt: iso(90) }), { now: T0 + 100_000 });
+  const ordinary = setupStageView(base({ state: 'failed', step: 'prepare', error: 'npm ERR! code ENOTFOUND', said: 'Its dependencies could not be installed.', finishedAt: iso(90) }), { now: T0 + 100_000 });
 
-  assert.equal(ordinary.problem.quote, 'npm ERR! code ENOTFOUND');
-  const waiting = setupStageView(base({ state: 'waiting', step: 'prepare', error: 'The pod has no node to run on.' }), { now: T0 + 60_000 });
+  assert.equal(ordinary.problem.quote, 'Its dependencies could not be installed.');
+  const waiting = setupStageView(base({ state: 'waiting', step: 'prepare', said: 'The pod has no node to run on.' }), { now: T0 + 60_000 });
 
   assert.deepEqual(waiting.problem, { sentence: 'Setup is waiting on something before it can go on.', quote: 'The pod has no node to run on.' });
   assert.equal(waiting.retry, true);

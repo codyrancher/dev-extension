@@ -1,16 +1,10 @@
 // A workspace's setup stage (onboarding P4, design 4.3, R21): its steps in a person's words, the one being done, a
 // measured estimate for the whole, and that the person can close it; a step past twice its usual time says so. From
 // dev-api's setup record (dev-api/workspace-setup.mjs: `step`, `state`, `done` step -> ISO, `requestedAt`,
-// `finishedAt`, `error`). Pure, for node tests; components/WorkspaceSetupStage.vue draws it.
+// `finishedAt`, `said`). Pure, for node tests; components/WorkspaceSetupStage.vue draws it.
 
 import { formatSpacedDuration } from './time-format.mjs';
-import { updateWords, RAW_WORDS } from './chat-state.mjs';
-
-/**
- * Words written for logs and agents, never for the page (CC-5): dev-api's UP-0 (`Workbench is updating. … until 14:05
- * UTC at the latest.`), and any error with a clock time in UTC, which is not the person's time and is drawn as a quote.
- */
-const NOT_FOR_THE_PAGE = /^Workbench is updating\b|\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|GMT|Z)\b/i;
+import { updateWords } from './chat-state.mjs';
 
 /**
  * The setup note while a first message waits on agents-api with no known end (UP-3n): a rollout, a refused connection.
@@ -24,6 +18,26 @@ export function firstWaitsWords(setup, cli = '') {
   return `waiting for ${ which === 'agy' ? 'Antigravity' : 'Claude' } to be ready, then the first message sends by itself`;
 }
 
+/**
+ * The page's own sentence for what a waiting setup `needs`, keyed by dev-api's name for it. Where there is one, the stage and
+ * the rail's banner say it alone and quote nothing of dev-api's (`said` is for when the page has nothing of its own).
+ */
+export const SETUP_NEEDS_WORDS = Object.freeze({
+  // The dashboard the person has open mints it (DevSidebar's mintWaitingSetups); nothing for them to do.
+  'rancher-token': 'Waiting for a Rancher token, which this page is handing over.',
+});
+
+/** The page's own sentence for `setup.needs`, or '' when it has none. */
+export function setupNeedsWords(setup) {
+  return Object.hasOwn(SETUP_NEEDS_WORDS, String(setup?.needs || '')) ? SETUP_NEEDS_WORDS[setup.needs] : '';
+}
+
+/**
+ * How long a first message kept for agents-api waits before the Start the agent row says it is taking longer (UP-3n-slow):
+ * past a normal rollout of the agent's server. The line stays UP-3n, and dev-api's own bound is what fails the step.
+ */
+export const FIRST_WAITS_SLOW_S = 5 * 60;
+
 /** dev-api's steps, grouped into the four a person is shown. */
 export const SETUP_STAGE_ROWS = [
   { id: 'make', steps: ['bundle', 'namespace'] },
@@ -31,6 +45,17 @@ export const SETUP_STAGE_ROWS = [
   { id: 'prepare', steps: ['prepare'] },
   { id: 'start', steps: ['conversation', 'delivered'] },
 ];
+
+/**
+ * Whether the setup is starting the agent with a first message it keeps for agents-api (W5) and has not stopped trying
+ * to give: UP-3n the whole time (UP-3n-slow), in a try and between tries alike, since a gap between tries is no new state
+ * to the person. A hold says UP-3 instead, by its own end; a failure says itself. The stage and the rail's banner both ask.
+ */
+export function keepsFirstMessage(setup) {
+  const start = SETUP_STAGE_ROWS.find((row) => row.id === 'start').steps;
+
+  return !!setup && Array.isArray(setup.pending) && setup.pending.length > 0 && start.includes(setup.step) && setup.state !== 'failed' && !setup.held;
+}
 
 /**
  * What each row usually takes, in seconds, until this Rancher has finished setups of its own: a first checkout of
@@ -156,13 +181,14 @@ export function setupStageView(record, {
   // A step waiting on a held restart (CC-5): it goes on by itself, by `until` at the latest. Said in the person's own
   // time (UP-2 waiting, UP-3 working) from `busy` and `until` alone, never as slow, and never dev-api's words.
   const held = record.held && typeof record.held === 'object' ? record.held : null;
-  const quote = NOT_FOR_THE_PAGE.test(String(record.error || '')) ? '' : String(record.error || '').slice(0, 400);
-  // First messages the setup keeps for agents-api (W5). Their wait is timed from when the first was kept: a finished
-  // workspace's setup taken back to its conversation step would otherwise be slow from the moment it opens.
+  // What dev-api says of the step for a person (`said`, '' for none). Its `error` is for logs and agents, and is never
+  // drawn: a pattern for each raw line it can hold is a list that is always one line short (10011's "(404)").
+  const own = setupNeedsWords(record);
+  const said = own ? '' : String(record.said || '').slice(0, 400);
+  // First messages the setup keeps for agents-api (W5), timed from when the first was kept.
   const pending = Array.isArray(record.pending) ? record.pending : [];
-  const keptAt = Math.min(...pending.map((p) => Date.parse(p?.at || '')));
-  // While dev-api is still giving one (its `until`, the give's own patience), the step is not slow: it is trying by itself.
-  const patient = Number(now) < Math.max(...pending.map((p) => Date.parse(p?.until || '')).filter(Number.isFinite));
+  const keptAt = Math.min(...pending.map((p) => Date.parse(p?.at || '')).filter(Number.isFinite));
+  const firstWaits = keepsFirstMessage(record);
   // A stopped setup's clock freezes where it stopped rather than ticking up for hours after it failed.
   const endAt = failed ? (Date.parse(record.finishedAt || record.updatedAt || '') || Number(now)) : Number(now);
   let from = t0;
@@ -181,14 +207,16 @@ export function setupStageView(record, {
       };
     }
     if (i === current) {
-      const elapsed = Math.max(0, (endAt - (Number.isFinite(keptAt) ? Math.max(from, keptAt) : from)) / 1000);
+      // A kept message's wait is timed from when it was kept: a finished workspace's setup taken back to its conversation
+      // step would otherwise be slow from the moment it opens.
+      const elapsed = Math.max(0, (endAt - (firstWaits && Number.isFinite(keptAt) ? Math.max(from, keptAt) : from)) / 1000);
 
-      slow = !failed && !waiting && !held && !patient && elapsed > 2 * usual.rows[row.id];
+      slow = firstWaits ? elapsed > FIRST_WAITS_SLOW_S : !failed && !waiting && !held && elapsed > 2 * usual.rows[row.id];
 
       return {
         id:    row.id,
         label,
-        state: failed ? 'error' : (waiting || slow ? 'warn' : 'running'),
+        state: failed ? 'error' : ((waiting && !firstWaits) || slow ? 'warn' : 'running'),
         time:  slow ? `Taking longer than usual · ${ setupStageDuration(elapsed) }` : setupStageDuration(elapsed),
       };
     }
@@ -200,21 +228,19 @@ export function setupStageView(record, {
   const after = kind === 'review' ? 'when the findings are ready' : 'when your agent needs you or when the fix is ready';
   const estimate = setupStageEstimate(usual.total);
   const at = SETUP_STAGE_ROWS[current] || SETUP_STAGE_ROWS[0];
-  // UP-3n: nothing gone wrong, and nothing to press; past twice the usual it is slow, with a Retry, as any step is. A hold
-  // and a failure are said before it.
-  const firstWaits = pending.length > 0 && !waiting && !slow;
   let problem = null;
 
+  // While dev-api tries to give a first message (UP-3n), in a try or between tries, nothing has gone wrong: no problem
+  // line. A failure comes with its own words and its Retry.
   if (failed) {
-    problem = { sentence: `Workbench could not ${ setupStageFailed(at.id, repo || record.repo) }.`, quote };
-  } else if (waiting && (held || NOT_FOR_THE_PAGE.test(String(record.error || '')))) {
-    problem = { sentence: updateWords('banner', held || {}), quote: '' };
-  } else if (waiting) {
-    problem = { sentence: 'Setup is waiting on something before it can go on.', quote };
-  } else if (quote && !held && !firstWaits && !RAW_WORDS.some((re) => re.test(quote))) {
-    // A step that failed and is tried again stays working. dev-api's sentence says why (D20: a first message the agent
-    // did not get) when it is written for a person; anything raw is left out, as the chat leaves it out (M6).
-    problem = { sentence: quote, quote: '' };
+    problem = { sentence: `Workbench could not ${ setupStageFailed(at.id, repo || record.repo) }.`, quote: said };
+  } else if (waiting && held) {
+    problem = { sentence: updateWords('banner', held), quote: '' };
+  } else if (waiting && !firstWaits) {
+    problem = { sentence: own || 'Setup is waiting on something before it can go on.', quote: said };
+  } else if (said && !held && !firstWaits) {
+    // A step that failed and is tried again stays working, and dev-api says why (D20: a first message the agent did not get).
+    problem = { sentence: said, quote: '' };
   }
   let line = `${ slow ? 'This is taking longer than usual.' : `${ estimate }.` } You can close this. Next up shows it ${ after }.`;
 
@@ -233,8 +259,9 @@ export function setupStageView(record, {
     estimate,
     slow,
     problem,
-    // Held is a wait with an end UP-2 says, not a step that went wrong: nothing to retry until it is over.
-    retry:    failed || (waiting && !held) || slow,
+    // Held is a wait with an end UP-2 says, not a step that went wrong: nothing to retry until it is over. Nor while dev-api
+    // keeps trying to give a first message (UP-3n), slow or not: a press would only repeat what it is doing.
+    retry:    failed || (!firstWaits && ((waiting && !held) || slow)),
     measured: usual.measured,
     elapsed:  Math.max(0, Math.round((endAt - t0) / 1000)),
     all:      SETUP_STAGE_ALL,
