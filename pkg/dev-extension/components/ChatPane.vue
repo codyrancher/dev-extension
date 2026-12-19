@@ -1484,8 +1484,9 @@ export default {
               {{ loadingEarlier ? 'Reading earlier…' : 'Load earlier' }}
             </UiButton>
           </Row>
+          <!-- Only while nothing is drawn: a held, queued or sending message is in `rendered`, not in `messages`. -->
           <UiText
-            v-if="!messages.length && !error"
+            v-if="!rendered.length && !error"
             as="p"
             size="sm"
             tone="muted"
@@ -1620,10 +1621,11 @@ export default {
                     >
                       {{ m.role === 'user' ? 'You' : m.role === 'summary' ? 'Summary' : m.role === 'note' ? (m.tone === 'error' ? 'Error' : isClaude ? 'Claude Code' : agentName) : agentName }}
                     </UiText>
+                    <!-- One state, one tone: where the badge says it, the time is muted beside it. -->
                     <UiText
                       v-if="look.times || m.failed || m.queued || m.inQueue"
                       size="xs"
-                      :tone="m.failed ? 'error' : m.queued ? 'attention' : 'muted'"
+                      :tone="m.failed ? 'error' : m.queued && !(m.structured && heldBadgeOf(m)) ? 'attention' : 'muted'"
                     >
                       {{ when(m.at) }}
                     </UiText>

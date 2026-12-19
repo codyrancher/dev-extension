@@ -249,7 +249,14 @@ test('UP-3n gives way only to a hold (UP-3) and to dev-api giving up (failed); a
   const failed = setupStageView(keeping({ state: 'failed', error: 'boom', said: MISSED, finishedAt: iso(70) }), { now: T0 + 80_000 });
 
   assert.equal(failed.line, 'Setup stopped.');
-  assert.deepEqual(failed.problem, { sentence: 'Workbench could not start the agent.', fix: MISSED });
+  // dev-api's bound on an overdue first message: the agent may be running for another conversation, so it is not reached
+  // rather than not started (the designer's round 7c finding 3).
+  assert.deepEqual(failed.problem, { sentence: 'Workbench could not reach the agent.', fix: MISSED });
+  const started = (extra) => setupStageView(keeping({ state: 'failed', said: MISSED, finishedAt: iso(70), ...extra }), { now: T0 + 80_000 }).problem.sentence;
+
+  assert.equal(started({ pending: [] }), 'Workbench could not start the agent.', 'nothing kept: its start failed');
+  assert.equal(started({ step: 'delivered' }), 'Workbench could not reach the agent.', 'kept at the step after');
+  assert.equal(started({ step: 'prepare', done: { bundle: iso(1), namespace: iso(3), pod: iso(40) } }), 'Workbench could not prepare the agent.', 'kept, but failed before the agent');
   assert.equal(failed.retry, true, 'Retry comes with the failed state');
   assert.notEqual(setupStageView(keeping({ pending: [] }), { now: T0 + 65_000 }).line, UP_3N, 'nothing kept, nothing said of it');
   const earlier = setupStageView(keeping({ step: 'prepare', done: { bundle: iso(1), namespace: iso(3), pod: iso(40) } }), { now: T0 + 50_000 });

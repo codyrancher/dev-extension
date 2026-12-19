@@ -234,7 +234,11 @@ export function setupStageView(record, {
 
   // While dev-api tries to give a first message (UP-3n), in a try or between tries, nothing has gone wrong: no problem
   // line. A failure comes with its own words and its Try again.
-  if (failed) {
+  if (failed && at.id === 'start' && pending.length) {
+    // A first message dev-api gave up giving (its bound): the agent may well be running, for the workspace's other
+    // conversations, so "could not start it" is not true. The designer's round 7c finding 3.
+    problem = { sentence: 'Workbench could not reach the agent.', fix: said };
+  } else if (failed) {
     problem = { sentence: `Workbench could not ${ setupStageFailed(at.id, repo || record.repo) }.`, fix: said };
   } else if (waiting && held) {
     problem = { sentence: updateWords('banner', held), fix: '' };

@@ -5588,7 +5588,7 @@ export default {
   <ConversationModal
     v-if="narrow && phoneChat"
     :title="phoneChatName"
-    :about="workspace.name"
+    :about="title"
     @close="closePhoneChat"
   >
     <Stack
