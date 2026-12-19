@@ -2885,13 +2885,15 @@ async function paneStart(input) {
         await fs.promises.unlink(`${ PANES_DIR }/${ id }`).catch(() => {});
 
         try {
-          const attachOptions = await buildStructuredAttachOpts(id, {
+          // A start on one already running in this mode prepares nothing: there is nothing to start.
+          await mgr.attach(id, {
             adapter: decided.adapter,
-            cli:     decided.adapter === 'acp' ? 'agy' : 'claude',
-            project,
+            prepare: () => buildStructuredAttachOpts(id, {
+              adapter: decided.adapter,
+              cli:     decided.adapter === 'acp' ? 'agy' : 'claude',
+              project,
+            }),
           });
-
-          await mgr.attach(id, attachOptions);
         } catch (e) {
           const why = String(e?.message || e);
           const first = queueHolds(id) ? { first: 'failed', firstError: why } : { first: 'none' };
@@ -4507,7 +4509,8 @@ function openAdapterChat(socket, head, {
     if (!mgr.get(id) && !mgr.starting(id) && !wakes.has(id) && fs.existsSync(restingFile)) {
       return send(await restState());
     }
-    const adapter = await mgr.attach(id, await attachOpts(activeMode));
+    // Prepared only if this starts it: a chat opened on a running agent is handed it as it is (Surprise 8).
+    const adapter = await mgr.attach(id, { adapter: activeMode, prepare: () => attachOpts(activeMode) });
 
     if (!chat.alive) {
       return;

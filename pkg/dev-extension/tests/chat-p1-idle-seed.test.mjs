@@ -348,7 +348,7 @@ const id = process.env.MC_SESSION || 'none';
 const log = (o) => fs.appendFileSync(path.join(process.env.FAKE_LOG_DIR, id + '.claude.log'), JSON.stringify(o) + '\\n');
 let mode = 'normal';
 try { mode = fs.readFileSync(path.join(process.env.FAKE_LOG_DIR, id + '.mode'), 'utf8').trim(); } catch {}
-log({ spawn: process.argv.slice(2) });
+log({ spawn: process.argv.slice(2), pid: process.pid });
 // <log>/<id>.hold: a child under the CLI while the file is there, which the idle pass reads as work and never rests.
 const holding = path.join(process.env.FAKE_LOG_DIR, id + '.hold');
 if (fs.existsSync(holding)) require('node:child_process').spawn('sh', ['-c', 'while [ -f "$0" ]; do sleep 0.05; done', holding], { stdio: 'ignore' });
@@ -980,6 +980,49 @@ test('a warm on a running agent is activity: it moves the clock though it starts
   assert.ok(restedAt(id) - sentAt >= IDLE, 'held by the warm, not by its start');
   chat.ws.close();
   // Mutation: leave `warm` out of the activity clock - it rests at the first pass after the release.
+});
+
+test('Surprise 8: a chat opened on a running agent is handed it as it runs: nothing is prepared again, and no CLI starts', async() => {
+  const api = calm;
+  const id = await api.made({ adapter: 'stream-json' });
+  const before = api.credentials();
+  const first = api.chat(id);
+
+  await first.find((f) => f.kind === 'adapter_state' && f.state.phase === 'idle', 'the first open to start it');
+  assert.equal(api.credentials(), before + 1, 'its start was prepared first (A5)');
+  for (const n of [1, 2, 3]) {
+    const again = api.chat(id);
+
+    await again.find((f) => f.kind === 'adapter_state' && f.state.phase === 'idle', `open ${ n } to be sent its state`);
+    again.ws.close();
+  }
+  // A start asked for on one already running in its mode has nothing to start either.
+  assert.equal((await api.post('/conversations/start', { id, adapter: 'stream-json' })).status, 200);
+  assert.equal(api.credentials(), before + 1, 'no open, and no start of the running one, prepares it again');
+  assert.equal(api.log(id, 'claude').filter((l) => l.spawn).length, 1);
+  first.ws.close();
+  // Mutation: prepare before attach whatever it finds (as before) - each open runs the credential again.
+});
+
+test('Surprise 8: a chat opened on an agent whose CLI exited prepares it again before it starts it again', async() => {
+  const api = calm;
+  const id = await api.made({ adapter: 'stream-json' });
+  const before = api.credentials();
+  const first = api.chat(id);
+
+  await first.find((f) => f.kind === 'adapter_state' && f.state.phase === 'idle', 'the first open to start it');
+  const { pid } = api.log(id, 'claude').find((l) => l.spawn);
+
+  process.kill(pid, 'SIGKILL');
+  await first.find((f) => f.kind === 'adapter_state' && f.state.phase === 'gone', 'the exit, said');
+  const again = api.chat(id);
+
+  await until(() => api.log(id, 'claude').filter((l) => l.spawn).length === 2, 'claude to start again');
+  await again.find((f) => f.kind === 'adapter_state' && f.state.phase === 'idle', 'the second open to be sent the new one');
+  assert.equal(api.credentials(), before + 2, 'each start prepared first (A5)');
+  first.ws.close();
+  again.ws.close();
+  // Mutation: never prepare a restart - one credential run for two starts.
 });
 
 test('the chat socket keeps the start\'s rule: the page cannot turn a conversation that has run into another runtime', async() => {

@@ -934,20 +934,26 @@ export class ProviderAdapterManager {
   /**
    * Attach to (or create and start) a ProviderAdapter for conversation `id`.
    * Coalesces concurrent attach calls for the same conversation id.
+   * `opts.prepare` is what only a start needs (A5: the credential and the guide, written first): it is asked for when
+   * this starts or restarts the agent, never when the one running in that mode is handed back as it is.
    *
    * @param {string} id
-   * @param {object} [opts]
+   * @param {object} [given] `adapter` says the mode; `prepare()`, when given, answers the rest for a start
    * @returns {Promise<ProviderAdapter>}
    */
-  async attach(id, opts = {}) {
+  async attach(id, given = {}) {
     if (this._starting.has(id)) {
       return this._starting.get(id);
     }
-    const desiredMode = opts.adapter ? normalizeAdapterMode(opts.adapter) : this.getMode(id);
+    const { prepare, ...told } = given;
+    const desiredMode = told.adapter ? normalizeAdapterMode(told.adapter) : this.getMode(id);
     const existing = this.sessions.get(id);
+    const startOpts = async() => ({ ...told, ...(prepare ? await prepare() : {}) });
 
     if (existing && !existing.closed && existing.adapter === desiredMode) {
       if (existing.paused || existing._exited) {
+        const opts = await startOpts();
+
         await existing.startSession({
           ...(existing.opts || {}),
           ...opts,
@@ -960,6 +966,8 @@ export class ProviderAdapterManager {
     }
 
     const startPromise = (async() => {
+      const opts = await startOpts();
+
       if (existing && !existing.closed) {
         await existing.close();
         this.sessions.delete(id);
