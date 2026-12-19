@@ -240,6 +240,7 @@ async function makeAdapterRig() {
     // The adapters' own words in a state's error (M6), with the function that says them.
     fnOf(chatSource, 'export const ADAPTER_EXIT_WORDS'),
     fnOf(chatSource, 'export function saidByStatusRow('),
+    fnOf(chatSource, 'export function adapterErrorOf('),
     fnOf(chatSource, 'export function projectAdapterState('),
     fnOf(chatSource, 'export function adapterTroubleLine('),
     innerFn(chatSource, '  function settleCopy('),

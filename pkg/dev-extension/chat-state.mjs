@@ -1774,8 +1774,8 @@ export function workingAgentsLine(agents, open = false) {
 
 /*
  * What no person reads, whoever wrote it (N=2: agy's "Session not found: <uuid>" beside ST-7): an id, a JSON body, a
- * stack, a file's path, a process's code. The chat says words with any of these as ER-4 and logs them as they are (M6);
- * a setup's stage leaves them out.
+ * stack, a file's path, a process's code. The chat says an error turn's words with any of these as ER-4 and logs them as
+ * they are (M6).
  */
 export const RAW_WORDS = [
   /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i,

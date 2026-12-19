@@ -451,7 +451,7 @@ export function projectAdapterState(
     mode:     String(src.mode || ''),
     cost:     src.usage && typeof src.usage === 'object' ? src.usage : (src.cost || null),
     // The warning box under the transcript (statusLine): never beside a status row that says it (N=2, ST-7).
-    error:    saidByStatusRow(src) ? '' : adapterErrorLine(src.error, cli === 'agy' ? 'Antigravity' : 'Claude'),
+    error:    adapterErrorOf(src, cli === 'agy' ? 'Antigravity' : 'Claude'),
 
     // Why it is gone, when agents-api says: agy's `resume-failed` (CC-2) is said as such, not as "not running".
     closedReason: src.closedReason ? String(src.closedReason) : '',
@@ -531,20 +531,46 @@ export const ADAPTER_OWN_WORDS: RegExp[] = [
   /^\w+\.\w+\(\) is not implemented$/,
 ];
 
-/** What the chat says for a state's or an event's `error` (M6): the CLI's own words, ER-4, or nothing (an exit). */
-export function adapterErrorLine(raw: unknown, agent: string): string {
+/**
+ * The designer's words for a claude turn that ended on a limit (ER-6 to ER-8), by the adapter's code for it (claude's
+ * RESULT_CODES: the state's `errorCode`, the ERROR event's `code`). Any other code is said by its words, as any error is.
+ */
+export const ADAPTER_CODE_WORDS: Readonly<Record<string, (agent: string) => string>> = Object.freeze({
+  'max-turns':      (agent: string) => `${ agent } stopped after the most steps one message allows. Send a message to have it go on.`,
+  'max-budget':     (agent: string) => `${ agent } stopped because this conversation reached its spending limit. To go on, use Fork from here, or start a new conversation.`,
+  'output-retries': (agent: string) => `${ agent } could not finish its reply and gave up after trying again. Send a message to try once more.`,
+});
+
+/**
+ * What the chat says for a live state's or an event's `error` (M6): a known code's words (ER-6 to ER-8); else an error
+ * turn's words, which are claude's own message to the person (a usage limit, a prompt too long), as they are; ER-4 for the
+ * adapter's own or anything raw; nothing for an exit. A gone state's is never drawn at all (adapterErrorOf).
+ */
+export function adapterErrorLine(raw: unknown, agent: string, code: unknown = ''): string {
   const text = String(raw || '').trim();
 
   if (!text || ADAPTER_EXIT_WORDS.some((re) => re.test(text))) {
     return '';
   }
+  if (Object.hasOwn(ADAPTER_CODE_WORDS, String(code || ''))) {
+    return ADAPTER_CODE_WORDS[String(code)](agent);
+  }
 
   return ADAPTER_OWN_WORDS.some((re) => re.test(text)) || RAW_WORDS.some((re) => re.test(text)) ? adapterTroubleLine('', agent) : text;
 }
 
-/** A state the status row already says why of (ST-7: agy's failed reopen; ST-9: a failed warm): no second line. */
+/**
+ * A state the status row already says why of, so the red line is empty: a CLI that is gone (ST-6; ST-9 when a warm
+ * failed), agy's failed reopen (ST-7), a chat at rest. A gone state's error is the CLI's stderr or an exit's words, never
+ * a sentence for a person (finding 7 of 10012: a start's, on its first gone state, before any says resting).
+ */
 export function saidByStatusRow(src: any): boolean {
-  return src?.closedReason === 'resume-failed' || !!src?.resting;
+  return src?.phase === 'gone' || src?.closedReason === 'resume-failed' || !!src?.resting;
+}
+
+/** The red line for an adapter's state, or the snapshot its events left: the one rule every road draws `error` by. */
+export function adapterErrorOf(src: any, agent: string): string {
+  return saidByStatusRow(src) ? '' : adapterErrorLine(src?.error, agent, src?.errorCode);
 }
 
 export function escapeText(text: unknown): string {
@@ -5417,13 +5443,12 @@ export function useConversation(source: () => ConversationSource) {
         }
       }
     }
-    const said = adapterErrorLine(snap?.error, agentWord());
+    const said = adapterErrorOf(snap, agentWord());
 
     if (snap?.error && said !== String(snap.error).trim()) {
       devNote('chat', `${ paneId.value }: the adapter said`, String(snap.error));
     }
-    if (said && !saidByStatusRow(snap)) {
-      // The CLI's own words, or ER-4; not agy's failed reopen, or a failed warm, which the status row says (ST-7, ST-9).
+    if (said) {
       error.value = said;
     } else if (typeof canForceSend === 'undefined' || (!canForceSend.value && !forcing.value)) {
       error.value = '';
@@ -5641,7 +5666,13 @@ export function useConversation(source: () => ConversationSource) {
         error.value = '';
       } else {
         // The CLI's own words when it has some (a rate limit, an API error); never a word about adapters when it has none.
+        // Its code goes with them (ER-6 to ER-8), and an error with none takes the last one's away.
         snap.error = String(ev.error || ev.message || adapterTroubleLine('', agentWord()));
+        if (ev.code) {
+          snap.errorCode = String(ev.code);
+        } else {
+          delete snap.errorCode;
+        }
       }
       if (ev.phase !== undefined) {
         snap.phase = ev.phase;
@@ -5666,7 +5697,7 @@ export function useConversation(source: () => ConversationSource) {
     if (snap.error) {
       // An exit is said by the status row, not the red line (M6), and so is a failed reopen or warm; the adapter's own
       // words go to the log.
-      error.value = saidByStatusRow(snap) ? '' : adapterErrorLine(snap.error, agentWord());
+      error.value = adapterErrorOf(snap, agentWord());
       if (error.value !== String(snap.error).trim()) {
         devNote('chat', `${ paneId.value }: the adapter said`, String(snap.error));
       }
