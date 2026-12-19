@@ -248,8 +248,8 @@ test('UP-3n gives way only to a hold (UP-3) and to dev-api giving up (failed); a
   assert.equal(setupStageView(keeping({ held }), { now: T0 + 65_000 }).line, `Setting up: ${ updateWords('note', held) }. You can close this. Next up shows it when your agent needs you or when the fix is ready.`);
   const failed = setupStageView(keeping({ state: 'failed', error: 'boom', said: MISSED, finishedAt: iso(70) }), { now: T0 + 80_000 });
 
-  assert.equal(failed.line, 'Setup stopped. Retry it, or open a terminal to look.');
-  assert.deepEqual(failed.problem, { sentence: 'Workbench could not start the agent.', quote: MISSED });
+  assert.equal(failed.line, 'Setup stopped.');
+  assert.deepEqual(failed.problem, { sentence: 'Workbench could not start the agent.', fix: MISSED });
   assert.equal(failed.retry, true, 'Retry comes with the failed state');
   assert.notEqual(setupStageView(keeping({ pending: [] }), { now: T0 + 65_000 }).line, UP_3N, 'nothing kept, nothing said of it');
   const earlier = setupStageView(keeping({ step: 'prepare', done: { bundle: iso(1), namespace: iso(3), pod: iso(40) } }), { now: T0 + 50_000 });
@@ -454,4 +454,37 @@ test('a held fork\'s chat says UP-4 with its until in the status row, not that i
   }
   assert.deepEqual(released, ['s-idle', 's-working', 's-waiting', 's-question', 's-permission'], 'a running pane, not a rest or a reconnect');
   assert.match(memberOf(rail, '    async forkLive(conversation) {'), /if \(startHeldOf\(forked\.id\)\) \{\n\s+this\.keptChats = \{ \.\.\.this\.keptChats, \[forked\.id\]: true \};\n\s+\}/, 'the rail keeps its chat on show');
+});
+
+test('the designer\'s fix 3: no Open conversation while setup holds its first message, failed included; the phone the same', () => {
+  // eslint-disable-next-line no-new-func
+  const members = new Function(`return { ${ ['    chatMounted(c) {', '    setupHolds(c) {', '    setupTabWords(c) {'].map((head) => memberOf(rail, head)).join(',') } }`)();
+  const BEFORE = 'Your agent starts here once the workspace is set up.';
+  const AFTER = 'This conversation starts once setup goes on. Its first message is kept.';
+  const words = (setup, c, extra = {}) => members.setupTabWords.call({
+    ...members, setup, setupBanner: setup && setup.state !== 'done' ? { text: 'x' } : null, recentLive: {}, keptChats: {}, ...extra,
+  }, c);
+  const kept = { id: 'p-ws-1', title: 'Fix #1' };
+  const failed = (extra) => keeping({ state: 'failed', finishedAt: iso(70), ...extra });
+
+  assert.equal(words(keeping({ pending: [{ ...kept, at: iso(61) }] }), kept), BEFORE, 'before a failure');
+  assert.equal(words(keeping(), { id: 'p-ws-9' }), BEFORE, 'before a failure, for any');
+  assert.equal(words(failed({ pending: [{ ...kept, at: iso(61) }] }), kept), AFTER, 'kept for agents-api (W5)');
+  assert.equal(words(failed({ pending: [], conversations: [{ ...kept, delivery: 'queued', takenAt: null }] }), kept), AFTER, 'queued for its pane (W4)');
+  // Once failed, an ordinary conversation is opened as any is, and one setup no longer holds is too.
+  assert.equal(words(failed({ pending: [{ ...kept, at: iso(61) }] }), { id: 'p-ws-9' }), '');
+  assert.equal(words(failed({ pending: [], conversations: [{ ...kept, delivery: 'queued', takenAt: iso(65) }] }), kept), '', 'taken');
+  assert.equal(words(failed({ pending: [], conversations: [{ ...kept, delivery: 'typed', takenAt: null }] }), kept), '', 'typed, not queued');
+  assert.equal(words(failed({ pending: [{ title: 'Fix #1', at: iso(61) }] }), kept), '', 'no id: not known to be this one');
+  assert.equal(words(null, kept), '', 'no setup');
+  assert.equal(words(keeping({ state: 'done', pending: [{ ...kept, at: iso(61) }] }), kept), '', 'done');
+  assert.equal(words(failed({ pending: [{ ...kept, at: iso(61) }] }), { ...kept, alive: true }), '', 'its chat is up');
+  assert.equal(words(failed({ pending: [{ ...kept, at: iso(61) }] }), kept, { keptChats: { [kept.id]: true } }), '', 'kept at rest');
+  // The tab and the phone's body draw it, with no button, ahead of the resting one with its Open conversation.
+  assert.match(rail, /<UiEmptyState\n\s+v-else-if="shownConversation && shownConversation\.id === c\.id && setupTabWords\(c\)"\n\s+:description="setupTabWords\(c\)"\n\s+data-testid="rail-setup-tab"\n\s+\/>/);
+  const phone = rail.indexOf('data-testid="rail-setup-tab-phone"');
+
+  assert.match(rail, /<UiEmptyState\n\s+v-else-if="phoneChatConversation && setupTabWords\(phoneChatConversation\)"\n\s+:description="setupTabWords\(phoneChatConversation\)"\n\s+data-testid="rail-setup-tab-phone"\n\s+\/>/);
+  assert.ok(phone > 0 && phone < rail.indexOf('v-else-if="phoneChatConversation"\n'), 'before the phone\'s Open conversation');
+  assert.ok(rail.indexOf('data-testid="rail-setup-tab"') < rail.indexOf('description="This conversation is not running right now. Open it to start the agent here'), 'before the tab\'s');
 });

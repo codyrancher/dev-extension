@@ -374,7 +374,7 @@ test('surprise 5 and UP-3n-slow: a kept message is tried for fifteen minutes fro
 
   assert.ok(r.t.now - T0 >= SETUP_PENDING_MS && r.t.now - T0 < SETUP_PENDING_MS + 60_000, `tried as one give until its limit, ${ (r.t.now - T0) / 1000 }s`);
   assert.deepEqual([record.state, record.retryAt, record.pending.length], ['failed', 0, 1], 'failed, so Retry is offered, and the message kept');
-  assert.equal(summary.said, 'The first message for Fix it could not be sent, and Retry sends it.');
+  assert.equal(summary.said, 'The first message for Fix it was not sent, and it goes once you try again.');
   assert.match(summary.error, /not given in 15 minutes: .*\(404\)/, 'what stopped it is for logs');
   assert.equal(summary.pending[0].until, undefined, 'and no give under way');
   const giving = w.saves.filter((s) => s.until);
@@ -415,7 +415,7 @@ test('a kept message whose limit passed before its step came is tried once, and 
   const lacking = late(['/conversations/new']);
 
   await lacking.w.wsSetupRun(WS);
-  assert.deepEqual([lacking.record.state, lacking.record.said], ['failed', 'The first message for Late could not be sent, and Retry sends it.']);
+  assert.deepEqual([lacking.record.state, lacking.record.said], ['failed', 'The first message for Late was not sent, and it goes once you try again.']);
   assert.ok(lacking.r.t.now - T0 < 60_000, 'at once');
 });
 

@@ -97,7 +97,7 @@ export const SETUP_SAID = {
   // A message kept for agents-api while nothing holds it (a hold is said from `held`), until it is being given.
   kept:    'Workbench is updating, so the first message waits and is sent by itself.',
   // One not given by its limit (SETUP_PENDING_MS): the setup has failed, and keeps it.
-  overdue: (title) => `The first message${ title ? ` for ${ title }` : '' } could not be sent, and Retry sends it.`,
+  overdue: (title) => `The first message${ title ? ` for ${ title }` : '' } was not sent, and it goes once you try again.`,
 };
 
 /** `text` if it is one sentence for a person, ending in a period, else '': the one way `said` is written. */

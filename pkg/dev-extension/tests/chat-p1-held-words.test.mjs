@@ -78,12 +78,12 @@ const base = (extra) => ({
   repo: 'octocat/reading-list', requestedAt: iso(0), done: { bundle: iso(1), namespace: iso(3), pod: iso(40) }, ...extra,
 });
 /** Everything the stage draws, as one string. */
-const drawn = (view) => [view.heading, view.line, ...view.rows.map((r) => `${ r.label } ${ r.time }`), view.problem?.sentence || '', view.problem?.quote || ''].join('\n');
+const drawn = (view) => [view.heading, view.line, ...view.rows.map((r) => `${ r.label } ${ r.time }`), view.problem?.sentence || '', view.problem?.fix || ''].join('\n');
 
 test('UP-2: a setup waiting on a held restart says when, in the person\'s time, and never quotes dev-api\'s UTC words', { timeout: 30_000 }, () => {
   const view = setupStageView(base({ state: 'waiting', step: 'prepare', error: UP0, held: { busy: 2, until: UNTIL } }), { now: T0 + 60_000 });
 
-  assert.deepEqual(view.problem, { sentence: updateWords('banner', { busy: 2, until: UNTIL }), quote: '' });
+  assert.deepEqual(view.problem, { sentence: updateWords('banner', { busy: 2, until: UNTIL }), fix: '' });
   assert.equal(view.retry, false, 'held is a wait with an end, which UP-2 says: no Retry');
   assert.match(view.line, /^About \d+ minutes?\. You can close this\./, 'UP-2 says it; the line under the heading is the estimate, not UP-3 too');
   assert.equal(view.problem.sentence.startsWith('Workbench will update once 2 replies finish, by '), true);
@@ -118,29 +118,33 @@ test('only dev-api\'s sentence for a person is drawn or quoted (`said`), never i
   // UP-0 left in `error` with no `held` (a record from before it, or held cleared): not drawn; the stage's own words.
   const left = setupStageView(base({ state: 'waiting', step: 'prepare', error: UP0 }), { now: T0 + 60_000 });
 
-  assert.deepEqual(left.problem, { sentence: 'Setup is waiting on something before it can go on.', quote: '' });
+  assert.deepEqual(left.problem, { sentence: 'Setup is waiting on something before it can go on.', fix: '' });
   assert.equal(left.retry, true, 'no `held` to say it is a wait: Retry, as any waiting setup');
   for (const error of ['Timed out at 10:20 UTC waiting for the pod.', 'Gave up at 10:20:05Z.', 'Stopped 10:20 GMT', 'npm ERR! code ENOTFOUND']) {
     const failed = setupStageView(base({ state: 'failed', step: 'prepare', error, finishedAt: iso(90) }), { now: T0 + 100_000 });
 
-    assert.equal(failed.problem.quote, '', error);
+    assert.equal(failed.problem.fix, '', error);
     assert.ok(!drawn(failed).includes(error), error);
   }
   const ordinary = setupStageView(base({ state: 'failed', step: 'prepare', error: 'npm ERR! code ENOTFOUND', said: 'Its dependencies could not be installed.', finishedAt: iso(90) }), { now: T0 + 100_000 });
 
-  assert.equal(ordinary.problem.quote, 'Its dependencies could not be installed.');
+  assert.equal(ordinary.problem.fix, 'Its dependencies could not be installed.');
   const waiting = setupStageView(base({ state: 'waiting', step: 'prepare', said: 'The pod has no node to run on.' }), { now: T0 + 60_000 });
 
-  assert.deepEqual(waiting.problem, { sentence: 'Setup is waiting on something before it can go on.', quote: 'The pod has no node to run on.' });
+  assert.deepEqual(waiting.problem, { sentence: 'Setup is waiting on something before it can go on.', fix: 'The pod has no node to run on.' });
   assert.equal(waiting.retry, true);
   // A failed step is failed, held or not.
   const failedHeld = setupStageView(base({ state: 'failed', step: 'prepare', error: 'npm ERR! code ENOTFOUND', held: { busy: 1, until: UNTIL }, finishedAt: iso(90) }), { now: T0 + 100_000 });
 
   assert.match(failedHeld.problem.sentence, /^Workbench could not /);
   assert.equal(failedHeld.retry, true, 'failed is failed, held or not');
-  assert.equal(failedHeld.line, 'Setup stopped. Retry it, or open a terminal to look.');
+  assert.equal(failedHeld.line, 'Setup stopped.');
 });
 
-test('the stage draws the problem\'s quote only when there is one', { timeout: 30_000 }, () => {
-  assert.match(read('components/WorkspaceSetupStage.vue'), /<template\n\s+v-if="view\.problem\.quote"\n\s+#quote\n\s+>/);
+test('the stage draws dev-api\'s sentence as the problem\'s fix, in words, only when there is one; never as a quote', { timeout: 30_000 }, () => {
+  const stage = read('components/WorkspaceSetupStage.vue');
+
+  assert.match(stage, /<template\n\s+v-if="view\.problem\.fix"\n\s+#fix\n\s+>\n\s+\{\{ view\.problem\.fix \}\}/);
+  assert.doesNotMatch(stage, /#quote|problem\.quote/);
+  assert.doesNotMatch(read('setup-stage.mjs'), /\bquote:/, 'no problem has a quote');
 });

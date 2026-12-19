@@ -118,7 +118,8 @@ test('a conversation this page rested (Stop the agent, Close) does not stay moun
 test('one rule for every mount: the desktop chat, its three resting screens, and the phone\'s chat', () => {
   assert.match(rail, /<StudioTerminal\n\s+v-else-if="shownConversation && shownConversation\.id === c\.id && chatMounted\(c\) && !popped"/);
   assert.match(rail, /<StudioTerminal\n\s+v-else-if="phoneChatConversation && chatMounted\(phoneChatConversation\)"/);
-  assert.equal((rail.match(/!chatMounted\(c\)/g) || []).length, 3, 'setup, viewer and Open conversation');
+  assert.equal((rail.match(/!chatMounted\(c\)/g) || []).length, 2, 'viewer and Open conversation');
+  assert.match(rail, /setupTabWords\(c\) \{\n\s+if \(!c \|\| this\.chatMounted\(c\) \|\| !this\.setupBanner\) \{/, 'and setup, for the tab and the phone');
   assert.doesNotMatch(rail, /c\.alive \|\| recentLive\[c\.id\]|!c\.alive && !recentLive\[c\.id\]|phoneChatConversation\.alive \|\| recentLive/, 'no mount left on the old rule');
 });
 

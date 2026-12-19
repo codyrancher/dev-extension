@@ -20,7 +20,7 @@ export function firstWaitsWords(setup, cli = '') {
 
 /**
  * The page's own sentence for what a waiting setup `needs`, keyed by dev-api's name for it. Where there is one, the stage and
- * the rail's banner say it alone and quote nothing of dev-api's (`said` is for when the page has nothing of its own).
+ * the rail's banner say it alone and say nothing of dev-api's (`said` is for when the page has nothing of its own).
  */
 export const SETUP_NEEDS_WORDS = Object.freeze({
   // The dashboard the person has open mints it (DevSidebar's mintWaitingSetups); nothing for them to do.
@@ -228,24 +228,27 @@ export function setupStageView(record, {
   const after = kind === 'review' ? 'when the findings are ready' : 'when your agent needs you or when the fix is ready';
   const estimate = setupStageEstimate(usual.total);
   const at = SETUP_STAGE_ROWS[current] || SETUP_STAGE_ROWS[0];
+  // A problem is the stage's sentence, and dev-api's `said` as its `fix`: words for the person, never drawn as a quote,
+  // which is for a raw line from a log (the designer's review of the failed captures, 2026-12-19).
   let problem = null;
 
   // While dev-api tries to give a first message (UP-3n), in a try or between tries, nothing has gone wrong: no problem
-  // line. A failure comes with its own words and its Retry.
+  // line. A failure comes with its own words and its Try again.
   if (failed) {
-    problem = { sentence: `Workbench could not ${ setupStageFailed(at.id, repo || record.repo) }.`, quote: said };
+    problem = { sentence: `Workbench could not ${ setupStageFailed(at.id, repo || record.repo) }.`, fix: said };
   } else if (waiting && held) {
-    problem = { sentence: updateWords('banner', held), quote: '' };
+    problem = { sentence: updateWords('banner', held), fix: '' };
   } else if (waiting && !firstWaits) {
-    problem = { sentence: own || 'Setup is waiting on something before it can go on.', quote: said };
+    problem = { sentence: own || 'Setup is waiting on something before it can go on.', fix: said };
   } else if (said && !held && !firstWaits) {
     // A step that failed and is tried again stays working, and dev-api says why (D20: a first message the agent did not get).
-    problem = { sentence: said, quote: '' };
+    problem = { sentence: said, fix: '' };
   }
   let line = `${ slow ? 'This is taking longer than usual.' : `${ estimate }.` } You can close this. Next up shows it ${ after }.`;
 
   if (failed) {
-    line = 'Setup stopped. Retry it, or open a terminal to look.';
+    // Only what is on screen, which is Try again: the stage has no terminal to open (the designer's fix 2, its fallback).
+    line = 'Setup stopped.';
   } else if (held && !waiting) {
     line = `Setting up: ${ updateWords('note', held) }. You can close this. Next up shows it ${ after }.`;
   } else if (firstWaits) {

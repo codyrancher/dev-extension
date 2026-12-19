@@ -113,10 +113,10 @@ export default {
     >
       {{ view.problem.sentence }}
       <template
-        v-if="view.problem.quote"
-        #quote
+        v-if="view.problem.fix"
+        #fix
       >
-        {{ view.problem.quote }}
+        {{ view.problem.fix }}
       </template>
     </UiStatusLine>
     <Row

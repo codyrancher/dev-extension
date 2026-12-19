@@ -3612,6 +3612,35 @@ export default {
       return !!c && !!(c.alive || this.recentLive[c.id] || this.keptChats[c.id]);
     },
 
+    /**
+     * Setup holds this conversation's first message: one kept for agents-api (W5 `pending`), or one queued for a pane it
+     * has not taken yet (W4). Opening it would start the agent without that message.
+     */
+    setupHolds(c) {
+      const setup = this.setup;
+
+      return !!c && !!setup && (
+        (setup.pending || []).some((p) => p?.id === c.id) ||
+        (setup.conversations || []).some((s) => s?.id === c.id && s.delivery === 'queued' && !s.takenAt)
+      );
+    },
+
+    /**
+     * A not-running conversation's body while setup has it: the setup's empty state, with no button, since the stage's Try
+     * again is the one action. Before a failure for any, after one for a conversation whose first message setup still
+     * holds (the designer's fix 3). '' when it is an ordinary one to open.
+     */
+    setupTabWords(c) {
+      if (!c || this.chatMounted(c) || !this.setupBanner) {
+        return '';
+      }
+      if (this.setup.state !== 'failed') {
+        return 'Your agent starts here once the workspace is set up.';
+      }
+
+      return this.setupHolds(c) ? 'This conversation starts once setup goes on. Its first message is kept.' : '';
+    },
+
     /** Its agent is running: listed with a state, and not rested (resting is a stopped agent with its conversation kept). */
     agentRunning(conversation) {
       return !!conversation && !!this.live[conversation.id] && !this.resting[conversation.id];
@@ -4893,8 +4922,9 @@ export default {
             />
             <!-- Setup starts this conversation itself: until it has, there is nothing to open (W4). -->
             <UiEmptyState
-              v-else-if="shownConversation && shownConversation.id === c.id && !chatMounted(c) && !!setupBanner && setup.state !== 'failed'"
-              description="Your agent starts here once the workspace is set up."
+              v-else-if="shownConversation && shownConversation.id === c.id && setupTabWords(c)"
+              :description="setupTabWords(c)"
+              data-testid="rail-setup-tab"
             />
             <UiEmptyState
               v-else-if="shownConversation && shownConversation.id === c.id && !chatMounted(c) && isViewer"
@@ -5581,6 +5611,11 @@ export default {
           :session="phoneChat"
           :mode="phoneChatConversation.cli || ''"
           :command="phoneChatConversation.attach.command"
+        />
+        <UiEmptyState
+          v-else-if="phoneChatConversation && setupTabWords(phoneChatConversation)"
+          :description="setupTabWords(phoneChatConversation)"
+          data-testid="rail-setup-tab-phone"
         />
         <UiEmptyState
           v-else-if="phoneChatConversation"

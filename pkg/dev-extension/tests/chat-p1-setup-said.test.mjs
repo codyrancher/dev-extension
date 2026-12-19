@@ -19,26 +19,26 @@ const at = (extra) => ({
   done: { bundle: iso(1), namespace: iso(3), pod: iso(40), prepare: iso(60), conversation: iso(70) }, ...extra,
 });
 const LATE = T0 + 70_000 + 3 * SETUP_STAGE_USUAL.start * 1000;
-const drawn = (view) => [view.line, ...view.rows.map((r) => r.time), view.problem?.sentence || '', view.problem?.quote || ''].join('\n');
+const drawn = (view) => [view.line, ...view.rows.map((r) => r.time), view.problem?.sentence || '', view.problem?.fix || ''].join('\n');
 
 test('D20: a working step\'s sentence for a person is said, slow or not, as the stage\'s problem', () => {
   const slow = setupStageView(at({ said: MISSED, attempts: 1, retryAt: LATE + 60_000 }), { now: LATE });
 
-  assert.deepEqual(slow.problem, { sentence: MISSED, quote: '' });
+  assert.deepEqual(slow.problem, { sentence: MISSED, fix: '' });
   assert.equal(slow.slow, true, 'and still taking longer than usual');
   assert.equal(slow.retry, true);
   assert.ok(drawn(slow).includes(MISSED));
 
   const soon = setupStageView(at({ step: 'conversation', done: { ...at({}).done, conversation: undefined }, said: MISSED, attempts: 1 }), { now: T0 + 62_000 });
 
-  assert.deepEqual(soon.problem, { sentence: MISSED, quote: '' }, 'before it is slow too');
+  assert.deepEqual(soon.problem, { sentence: MISSED, fix: '' }, 'before it is slow too');
   assert.equal(soon.retry, false, 'dev-api tries again itself');
   assert.equal(setupStageView(at({}), { now: LATE }).problem, null, 'nothing said, no problem');
   assert.equal(setupStageView(at({ said: '' }), { now: LATE }).problem, null);
   assert.equal(setupStageView(at({ said: MISSED, held: { busy: 1, until: iso(900) } }), { now: LATE }).problem, null, 'UP-3 says a held step');
-  // Failed and waiting: their own sentence, and dev-api's sentence as the quote.
-  assert.deepEqual(setupStageView(at({ state: 'waiting', said: MISSED }), { now: LATE }).problem, { sentence: 'Setup is waiting on something before it can go on.', quote: MISSED });
-  assert.equal(setupStageView(at({ state: 'failed', said: MISSED, finishedAt: iso(90) }), { now: LATE }).problem.quote, MISSED);
+  // Failed and waiting: their own sentence, and dev-api's sentence as its fix.
+  assert.deepEqual(setupStageView(at({ state: 'waiting', said: MISSED }), { now: LATE }).problem, { sentence: 'Setup is waiting on something before it can go on.', fix: MISSED });
+  assert.equal(setupStageView(at({ state: 'failed', said: MISSED, finishedAt: iso(90) }), { now: LATE }).problem.fix, MISSED);
 });
 
 test('surprise 5: `error` is never drawn, whatever it holds and whatever the state', () => {
@@ -60,7 +60,7 @@ test('surprise 5: `error` is never drawn, whatever it holds and whatever the sta
       const view = setupStageView(at({ ...state, error }), { now: LATE });
 
       assert.ok(!drawn(view).includes(error), `${ error } in ${ JSON.stringify(state) }`);
-      assert.equal(view.problem?.quote || '', '', 'no quote of it');
+      assert.equal(view.problem?.fix || '', '', 'nor as the fix');
     }
   }
   assert.doesNotMatch(read('setup-stage.mjs'), /record\.error|\.error\b/, 'the stage does not read it');
@@ -75,7 +75,7 @@ test('a hold is said from `held`, in the person\'s own time, never as dev-api wo
   const held = { busy: 2, until: iso(900) };
   const waiting = setupStageView(at({ state: 'waiting', held, said: 'Workbench is updating.' }), { now: LATE });
 
-  assert.deepEqual(waiting.problem, { sentence: updateWords('banner', held), quote: '' });
+  assert.deepEqual(waiting.problem, { sentence: updateWords('banner', held), fix: '' });
   assert.equal(waiting.retry, false);
 });
 
@@ -94,13 +94,13 @@ test('a known `needs` is said in the page\'s own sentence alone, on the stage an
     });
     const view = setupStageView(record, { now: LATE });
 
-    assert.deepEqual(view.problem, { sentence: own, quote: '' }, needs);
+    assert.deepEqual(view.problem, { sentence: own, fix: '' }, needs);
     assert.ok(!drawn(view).includes(theirs), `${ needs }: the stage quotes nothing of dev-api's`);
     assert.equal(banner.call({ setup: record }).text, own, `${ needs }: the banner says it alone`);
     assert.equal(setupNeedsWords(record), own);
     const failed = at({ step: 'prepare', state: 'failed', needs, said: theirs, finishedAt: iso(90) });
 
-    assert.equal(setupStageView(failed, { now: LATE }).problem.quote, '', `${ needs }: nor when it failed`);
+    assert.equal(setupStageView(failed, { now: LATE }).problem.fix, '', `${ needs }: nor when it failed`);
     assert.ok(!banner.call({ setup: failed }).text.includes(theirs));
   }
   // A need the page has no words for, or none: dev-api's sentence, as for any wait.
@@ -108,7 +108,7 @@ test('a known `needs` is said in the page\'s own sentence alone, on the stage an
     const record = at({ step: 'prepare', state: 'waiting', needs, said: theirs });
 
     assert.equal(setupNeedsWords(record), '', needs);
-    assert.deepEqual(setupStageView(record, { now: LATE }).problem, { sentence: 'Setup is waiting on something before it can go on.', quote: theirs }, needs);
+    assert.deepEqual(setupStageView(record, { now: LATE }).problem, { sentence: 'Setup is waiting on something before it can go on.', fix: theirs }, needs);
     assert.equal(banner.call({ setup: record }).text, `Waiting: ${ theirs }`, needs);
   }
   // A hold is said from `held` first, need or not.
