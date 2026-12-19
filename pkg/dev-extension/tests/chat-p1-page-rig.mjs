@@ -269,7 +269,7 @@ export async function makeRig({
     '  cli, from, heardList, adapterMode, state, pane, paneText, messages, draft, pending, error, attached, alive, polledAt, canSend, structured, connecting, heldCount, heldNote,',
     '  takenOver, manager, code, optionBusy, stopping, answering, reconnecting, reconnectFailed, restart,',
     '  follow, unfollow, heard, begin, send, resend, discard, choose, answerOther, stop, applyOption, restartNow, login, retryReconnect,',
-    '  warm, composerFocus, warmFailed, pasting, wakingCount, roadWait, reconnectNow, wentOffline, handoffToAdapter, handoffToTmux, poll, askPush, sending, adapterTrouble, paneId,',
+    '  warm, composerFocus, composerPress, hiddenByTurn, warmFailed, pasting, wakingCount, roadWait, reconnectNow, wentOffline, handoffToAdapter, handoffToTmux, poll, askPush, sending, adapterTrouble, paneId,',
     `  ${ [...FLOOR, ...NO_TMUX].join(', ') },`,
     '};',
   ].join('\n'));

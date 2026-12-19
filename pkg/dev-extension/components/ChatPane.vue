@@ -888,12 +888,17 @@ export default {
       }
     },
 
+    /** A click or tap into the box: the owner's starts a resting chat's agent (CC-4); a viewer's never does. */
+    onBoxPress() {
+      if (!this.viewer) {
+        this.composerPress();
+      }
+    },
+
     onBoxFocus() {
       this.focused = true;
-      // The owner's focus on a resting chat starts its agent (CC-4); a viewer's never does.
-      if (!this.viewer) {
-        this.composerFocus(true);
-      }
+      // Only kept: the box takes the cursor itself when the chat opens on the desktop, which warms nothing (CC-4).
+      this.composerFocus(true);
       if (this.atBottom) {
         requestAnimationFrame(() => this.scrollToEnd(true));
       }
@@ -3115,6 +3120,7 @@ export default {
                 @scroll="syncGhost"
                 @focus="onBoxFocus"
                 @blur="focused = false; composerFocus(false)"
+                @pointerdown="onBoxPress"
               />
             </Box>
             <Box pad-inline="4">

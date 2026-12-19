@@ -73,7 +73,8 @@ const {
   turns, working, pane, state, draft, draftImages, canSend, sending, canForceSend, forcing, slashMatches, slashSpot, caret,
   grew, restarted, attached, error, pending, paneTail, modelInfo, heldNote,
 } = chat;
-const waitingCount = computed(() => pending.value.length + (Array.isArray(state.value?.queue) ? state.value.queue.length : 0));
+// A message the conversation has as a turn is drawn as that turn while it waits for its ack (hiddenByTurn): not waiting.
+const waitingCount = computed(() => pending.value.filter((p) => !chat.hiddenByTurn(p)).length + (Array.isArray(state.value?.queue) ? state.value.queue.length : 0));
 /** Whose conversation it is, for the turns' own words ("in Claude's queue"). */
 const agentName = computed(() => (chat.cli.value === 'agy' ? 'Antigravity' : 'Claude'));
 
@@ -160,6 +161,13 @@ function onPaste(event: ClipboardEvent): void {
   }
   event.preventDefault();
   images.forEach((item) => chat.attachImage(item.getAsFile()));
+}
+
+/** A click or tap into the text box (not its buttons): what warms a resting chat, where focus alone does not (CC-4). */
+function onComposerPress(event: PointerEvent): void {
+  if ((event.target as Element | null)?.closest?.('textarea')) {
+    chat.composerPress();
+  }
 }
 
 /** An answer to the question card: sent, then said, so a host can move on (Next up's context modal). */
@@ -315,6 +323,7 @@ function onCode(text: string): void {
         @send="onSend"
         @focusin="chat.composerFocus(true)"
         @focusout="chat.composerFocus(false)"
+        @pointerdown="onComposerPress"
       />
     </Stack>
   </Box>

@@ -206,9 +206,46 @@ test('ST-5, ST-8, ST-8r, ST-8s and NT-3 have one source each on the structured r
   assert.match(done, /\}, 8000\);/);
   assert.equal(count(chat, 'messages will send once ${ agent } is ready.'), 1);
   assert.equal(count(chat, '1 message will send once ${ agent } is ready.'), 1);
-  assert.match(inline, /@focusin="chat\.composerFocus\(true\)"\n\s+@focusout="chat\.composerFocus\(false\)"/, 'InlineChat\'s box warms too');
-  assert.match(pane, /@blur="focused = false; composerFocus\(false\)"/);
-  assert.match(cut(pane, '    onBoxFocus() {', '\n    },\n'), /if \(!this\.viewer\) \{\n\s+this\.composerFocus\(true\);/, 'a viewer never warms');
+  // CC-4: a press into the box warms, in both skins; a focus only says where the box is, so the desktop's own focus
+  // on a chat it opens (mounted, takeFocus) never warms one.
+  assert.match(inline, /@focusin="chat\.composerFocus\(true\)"\n\s+@focusout="chat\.composerFocus\(false\)"\n\s+@pointerdown="onComposerPress"/);
+  assert.match(pane, /@blur="focused = false; composerFocus\(false\)"\n\s+@pointerdown="onBoxPress"/);
+  assert.match(cut(pane, '<UiTextarea\n                ref="box"', '/>'), /@pointerdown="onBoxPress"/, 'on the box itself');
+});
+
+test('CC-4: ChatPane warms on its owner\'s press into the box, never on its focus; InlineChat on a press in its text box only', () => {
+  const method = (head) => {
+    const body = cut(pane, `    ${ head }() {`, '\n    },\n').replace(/^[^{]*\{/, '').replace(/\n {4}\},\n$/, '');
+
+    // eslint-disable-next-line no-new-func
+    return new Function(body);
+  };
+  const calls = [];
+  const self = (viewer) => ({
+    viewer, atBottom: false, focused: false, composerFocus: (on) => calls.push(['focus', on]), composerPress: () => calls.push(['press']),
+  });
+
+  method('onBoxFocus').call(self(false));
+  assert.deepEqual(calls.splice(0), [['focus', true]], 'focus: kept, not warmed');
+  method('onBoxPress').call(self(false));
+  assert.deepEqual(calls.splice(0), [['press']]);
+  method('onBoxPress').call(self(true));
+  assert.deepEqual(calls.splice(0), [], 'a viewer never warms');
+  assert.doesNotMatch(cut(pane, '    onBoxFocus() {', '\n    },\n'), /composerPress|warm\(/);
+  // The mount's own focus and takeFocus go through the box's focus, nothing else.
+  assert.match(cut(pane, '  mounted() {', '\n  },\n'), /this\.\$refs\.box\?\.focus\?\.\(\{ preventScroll: true \}\);/);
+  assert.doesNotMatch(cut(pane, '  mounted() {', '\n  },\n'), /composerPress|warm\(/);
+
+  const press = cut(inline, 'function onComposerPress(', '\n}\n');
+  const inlineCalls = [];
+  // eslint-disable-next-line no-new-func
+  const run = new Function('chat', `${ press.replace(/\(event: PointerEvent\): void/, '(event)').replace(/ as Element \| null/, '') }\nreturn onComposerPress;`)({ composerPress: () => inlineCalls.push('press') });
+  const at = (inBox) => ({ target: { closest: (sel) => (sel === 'textarea' && inBox ? {} : null) } });
+
+  run(at(false));
+  assert.deepEqual(inlineCalls, [], 'a button in the composer warms nothing');
+  run(at(true));
+  assert.deepEqual(inlineCalls, ['press']);
 });
 
 // ── C5: the held restart's words (CC-5, UP-1 to UP-4) ───────────────────────────────────────────

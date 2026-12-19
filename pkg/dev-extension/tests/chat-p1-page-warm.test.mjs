@@ -1,5 +1,6 @@
 // P1, C2 and C3 (CC-1, CC-3, CC-4): a resting structured chat on the page. It says it rests with or without turns, a
-// socket opened on it attaches nothing, and its owner's focus or first keystroke warms it once a rest, on an agents-api
+// socket opened on it attaches nothing, and its owner's press into the box or first keystroke warms it once a rest (never
+// a focus alone, which the desktop gives the box when the chat opens), on an agents-api
 // that says it can. Waking, done and failed are said in the status row (ST-5, ST-8, ST-8r, ST-8s, ST-9), and messages
 // sent while it wakes are counted (NT-3) and badged (BD-1w).
 import { test } from 'node:test';
@@ -78,15 +79,15 @@ test('CC-3: the hydrated first state draws its turns, and opening on a rest send
   assert.deepEqual(mod.rig.requests.filter((r) => ['start', 'ready', 'type', 'keys'].includes(r[0])), []);
 });
 
-test('CC-4: a focus sends one warm; blur, focus again and typing send no more; a new rest warms again', async(t) => {
+test('CC-4: a press into the box sends one warm; blur, press again and typing send no more; a new rest warms again', async(t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const mod = await atRest();
 
-  mod.composerFocus(true);
-  assert.equal(warmsOf(mod).length, 1, 'the first focus warms');
+  mod.composerPress();
+  assert.equal(warmsOf(mod).length, 1, 'the first press warms');
   assert.deepEqual(Object.keys(warmsOf(mod)[0]).sort(), ['cmd', 'cmdId'], 'nothing but the command (CC-4)');
   mod.composerFocus(false);
-  mod.composerFocus(true);
+  mod.composerPress();
   typeInto(mod, 'h');
   typeInto(mod, 'hi');
   assert.equal(warmsOf(mod).length, 1, 'once a rest');
@@ -99,18 +100,18 @@ test('CC-4: a focus sends one warm; blur, focus again and typing send no more; a
   socketOf(mod).say(resting());
   await flush();
   mod.composerFocus(false);
-  mod.composerFocus(true);
+  mod.composerPress();
   assert.equal(warmsOf(mod).length, 2, 'a rest after the agent ran is a new rest');
 });
 
-test('CC-4: a keystroke warms, as a focus does, once a rest; words left in the box when it rested warm on the next one', async(t) => {
+test('CC-4: a keystroke warms, as a press does, once a rest; words left in the box when it rested warm on the next one', async(t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const mod = await atRest();
 
   typeInto(mod, 'w');
   assert.equal(warmsOf(mod).length, 1);
   typeInto(mod, 'wa');
-  mod.composerFocus(true);
+  mod.composerPress();
   assert.equal(warmsOf(mod).length, 1, 'once a rest');
 
   // Half a message typed while the agent ran, and it rested meanwhile: the next keystroke is this rest's first.
@@ -118,7 +119,7 @@ test('CC-4: a keystroke warms, as a focus does, once a rest; words left in the b
 
   typeInto(mid, 'half a');
   assert.deepEqual(warmsOf(mid), [], 'not resting');
-  mid.composerFocus(true);
+  mid.composerPress();
   socketOf(mid).say(resting());
   await flush();
   assert.deepEqual(warmsOf(mid), []);
@@ -158,24 +159,24 @@ test('CC-4: never for a row that is not the person\'s own, nor one not listed, n
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const shared = await atRest({ listing: SHARED });
 
-  shared.composerFocus(true);
+  shared.composerPress();
   typeInto(shared, 'hello');
   assert.deepEqual(warmsOf(shared), [], 'a collaborator\'s or viewer\'s row is readOnly');
 
   const unlisted = await atRest({ listing: { conversations: [] } });
 
-  unlisted.composerFocus(true);
+  unlisted.composerPress();
   assert.deepEqual(warmsOf(unlisted), [], 'only a row in the person\'s own listing');
 
   const running = await atRest({}, live());
 
-  running.composerFocus(true);
+  running.composerPress();
   typeInto(running, 'hello');
   assert.deepEqual(warmsOf(running), [], 'a live agent has nothing to warm');
 
   const gone = await atRest({}, frame({ phase: 'gone', turns: [] }));
 
-  gone.composerFocus(true);
+  gone.composerPress();
   assert.deepEqual(warmsOf(gone), [], 'gone with no reason is not a rest: a send starts it');
 });
 
@@ -183,17 +184,17 @@ test('CC-4: only on an agents-api that says `warm`, read from the socket\'s firs
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const old = await atRest({}, frame({ phase: 'gone', resting: true, closedReason: 'rest', turns: [] }, null));
 
-  old.composerFocus(true);
+  old.composerPress();
   assert.deepEqual(warmsOf(old), [], 'no features: an agents-api from before warm, which would drop it');
 
   const without = await atRest({}, frame({ phase: 'gone', resting: true, closedReason: 'rest', turns: [] }, ['adapter-at-birth']));
 
-  without.composerFocus(true);
+  without.composerPress();
   assert.deepEqual(warmsOf(without), []);
 
   const spelled = await atRest({}, frame({ phase: 'gone', resting: true, closedReason: 'rest', turns: [] }, 'adapter-at-birth,warm'));
 
-  spelled.composerFocus(true);
+  spelled.composerPress();
   assert.equal(warmsOf(spelled).length, 1, 'a comma-separated string says it too');
 
   // A feature heard on one socket is not taken for the next: a socket says its own.
@@ -206,8 +207,33 @@ test('CC-4: only on an agents-api that says `warm`, read from the socket\'s firs
   socketOf(moved).open();
   socketOf(moved).say(frame({ phase: 'gone', resting: true, closedReason: 'rest', turns: [] }, null));
   await flush();
-  moved.composerFocus(true);
+  moved.composerPress();
   assert.deepEqual(warmsOf(moved), [], 'the new socket said nothing of warm');
+});
+
+test('CC-4: focus alone never warms, open or not: the box the desktop focuses when the chat opens, a tab brought back', async(t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const mod = await atRest();
+
+  mod.composerFocus(true);
+  mod.composerFocus(false);
+  mod.composerFocus(true);
+  assert.deepEqual(warmsOf(mod), [], 'focused, resting, open: nothing');
+  mod.composerPress();
+  assert.equal(warmsOf(mod).length, 1, 'the press does');
+
+  // Focused before the socket opened: nothing waits on the open either.
+  const early = await makeRig({ listing: OWN });
+
+  early.rig.answer = (msg) => (msg.cmd === 'warm' ? null : { ok: true });
+  early.begin();
+  early.composerFocus(true);
+  socketOf(early).open();
+  socketOf(early).say(resting());
+  await flush();
+  assert.deepEqual(warmsOf(early), [], 'still focused after the open: no warm');
+  typeInto(early, 'h');
+  assert.equal(warmsOf(early).length, 1, 'the first keystroke does');
 });
 
 test('CC-4: with no socket, the warm waits for the open, and goes only if the box still has focus or text', async(t) => {
@@ -216,7 +242,7 @@ test('CC-4: with no socket, the warm waits for the open, and goes only if the bo
 
   focused.rig.answer = (msg) => (msg.cmd === 'warm' ? null : { ok: true });
   focused.begin();
-  focused.composerFocus(true);
+  focused.composerPress();
   assert.deepEqual(warmsOf(focused), [], 'nothing to send it on yet');
   socketOf(focused).open();
   assert.deepEqual(warmsOf(focused), [], 'not before the socket has said where the conversation is');
@@ -227,7 +253,7 @@ test('CC-4: with no socket, the warm waits for the open, and goes only if the bo
   const left = await makeRig({ listing: OWN });
 
   left.begin();
-  left.composerFocus(true);
+  left.composerPress();
   left.composerFocus(false);
   socketOf(left).open();
   socketOf(left).say(resting());
@@ -248,7 +274,7 @@ test('CC-4: `dev-chat-no-warm` set to 1 at load stops every warm; noWarmIn reads
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const mod = await atRest({ noWarm: true });
 
-  mod.composerFocus(true);
+  mod.composerPress();
   typeInto(mod, 'hello');
   assert.deepEqual(warmsOf(mod), []);
 
@@ -269,7 +295,7 @@ test('ST-8, NT-3 and BD-1w: waking is said at once; a message sent meanwhile goe
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const mod = await atRest();
 
-  mod.composerFocus(true);
+  mod.composerPress();
   socketOf(mod).say(waking());
   await flush();
   assert.equal(mod.pasting.value, 'Waking this conversation…', 'ST-8 replaces ST-4 at once');
@@ -299,7 +325,7 @@ test('NT-3 counts every message sent while waking', async(t) => {
   const mod = await atRest();
 
   mod.rig.answer = (msg) => (msg.cmd === 'warm' || msg.cmd === 'send_turn' ? null : { ok: true });
-  mod.composerFocus(true);
+  mod.composerPress();
   socketOf(mod).say(waking());
   await flush();
   await typed(mod, 'one');
@@ -311,7 +337,7 @@ test('ST-8r and ST-8s: done with nothing sent clears the row; done after a messa
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
   const quiet = await atRest();
 
-  quiet.composerFocus(true);
+  quiet.composerPress();
   socketOf(quiet).say(waking());
   await flush();
   t.mock.timers.tick(3_000);
@@ -322,7 +348,7 @@ test('ST-8r and ST-8s: done with nothing sent clears the row; done after a messa
 
   const waited = await atRest();
 
-  waited.composerFocus(true);
+  waited.composerPress();
   socketOf(waited).say(waking());
   await flush();
   await typed(waited, 'sent while waking');
@@ -367,7 +393,7 @@ test('ST-9 and ST-7: a warm that fails sets no error, keeps its code, and the ne
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const mod = await atRest();
 
-  mod.composerFocus(true);
+  mod.composerPress();
   socketOf(mod).say(waking());
   socketOf(mod).say(resting({ error: 'the CLI exited' }));
   await flush();
@@ -377,7 +403,7 @@ test('ST-9 and ST-7: a warm that fails sets no error, keeps its code, and the ne
   assert.deepEqual(mod.warmFailed.value, { code: 'start-failed' });
   assert.equal(mod.pasting.value, '', 'the waking row is over');
   mod.composerFocus(false);
-  mod.composerFocus(true);
+  mod.composerPress();
   assert.equal(warmsOf(mod).length, 1, 'not again this rest: a send tries again');
 
   await typed(mod, 'try again');
@@ -385,7 +411,7 @@ test('ST-9 and ST-7: a warm that fails sets no error, keeps its code, and the ne
 
   const agy = await atRest();
 
-  agy.composerFocus(true);
+  agy.composerPress();
   ackWarm(agy, { ok: false, code: 'resume-failed' });
   await flush();
   assert.deepEqual(agy.warmFailed.value, { code: 'resume-failed' }, 'ST-7');
@@ -396,7 +422,7 @@ test('a failed warm is forgotten on a new rest and on an attach', async(t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const mod = await atRest();
 
-  mod.composerFocus(true);
+  mod.composerPress();
   ackWarm(mod, { ok: false, code: 'start-failed' });
   await flush();
   assert.ok(mod.warmFailed.value);
@@ -414,13 +440,13 @@ test('a warm whose ack never comes (an agents-api that drops it) times out with 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const mod = await atRest();
 
-  mod.composerFocus(true);
+  mod.composerPress();
   t.mock.timers.tick(60_000);
   await flush();
   assert.equal(mod.error.value, '');
   assert.equal(mod.warmFailed.value, null, 'not said as a failed start: nothing said it failed');
   mod.composerFocus(false);
-  mod.composerFocus(true);
+  mod.composerPress();
   assert.equal(warmsOf(mod).length, 1);
   assert.match(chatSource, /const WARM_ACK_MS = 60_000;/);
 });

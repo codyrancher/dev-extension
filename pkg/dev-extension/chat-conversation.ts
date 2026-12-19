@@ -1292,7 +1292,7 @@ export function useConversation(source: () => ConversationSource) {
     const remainingPending = pending.value.filter((p: any) => {
       const pk = promptKey(p?.text || '');
 
-      return !pk || !queuedKeys.some((qk: string) => matchesPromptKey(qk, pk));
+      return !hiddenByTurn(p) && (!pk || !queuedKeys.some((qk: string) => matchesPromptKey(qk, pk)));
     });
 
     const extra = [...echoes.value, ...queued, ...remainingPending];
@@ -3401,7 +3401,7 @@ export function useConversation(source: () => ConversationSource) {
   /** What restarting now would drop (restartDrops): unrecorded messages, running background work, a typed box. */
   const restartWouldDrop = computed<string[]>(() => restartDrops({
     queued:  (state.value.queue || []).length,
-    pending: pending.value.filter((p: any) => p && !p.failed).length,
+    pending: pending.value.filter((p: any) => p && !p.failed && !hiddenByTurn(p)).length,
     tasks:   subagents.value.filter((r: any) => r && isLive(r)).length,
     draft:   composerDraft(paneText.value),
   }));
@@ -4878,21 +4878,24 @@ export function useConversation(source: () => ConversationSource) {
   }
 
   /**
-   * Take off the log what the conversation now has as a turn. A structured message only once it was sent (`seen` is
-   * how many turns had its words then) and a turn with them has come since: a held one never went, so a turn with its
-   * words is an earlier message, and taking it off for that would lose it.
+   * A structured message the conversation has as a turn now: sent (`seen` is how many turns had its words then) and a
+   * turn with them has come since. Hidden while that turn is there, never taken off for it: the adapter draws the turn
+   * before the agent takes it, and takes it out again if the agent exits first (forgetTurns), whose ack then says
+   * `not-sent` to a copy that has to still be here to say it (0.3.10005).
+   */
+  function hiddenByTurn(p: any): boolean {
+    return !!p?.structured && typeof p.seen === 'number' && userTurns(p.text) > p.seen;
+  }
+
+  /**
+   * Take off the log what the conversation now has as a turn: a tmux message, whose turn is all the word it gets. A
+   * structured one lives until its own ack settles it (drainHeld), whatever turns come and go.
    */
   function pruneDelivered(): void {
     if (typeof pending === 'undefined' || !pending.value.length) {
       return;
     }
-    const left = pending.value.filter((p: any) => {
-      if (!p?.structured) {
-        return !userTurns(p?.text);
-      }
-
-      return p.held || p.failed || typeof p.seen !== 'number' || userTurns(p.text) <= p.seen;
-    });
+    const left = pending.value.filter((p: any) => p?.structured || !userTurns(p?.text));
 
     if (left.length !== pending.value.length) {
       pending.value = left;
@@ -4935,9 +4938,12 @@ export function useConversation(source: () => ConversationSource) {
         if (!next) {
           break;
         }
-        // On its way before a drop or a reload, and a turn with its words has come since: it arrived.
-        if (typeof next.seen === 'number' && userTurns(next.text) > next.seen) {
-          pending.value = pending.value.filter((p: any) => p.key !== next.key);
+        // On its way before a drop or a reload, and a turn with its words has come since: its ack is lost, and the
+        // agent has it unless that turn goes again. Not sent twice: settled as "not sent" (BD-4), which shows only
+        // if the turn goes, with Send again and its words kept.
+        if (hiddenByTurn(next)) {
+          heldAs(next.key, { held: false, waking: false });
+          settleCopy(next.key, 'unrecorded');
           continue;
         }
         // Sent while the agent wakes: it waits for the start, which its badge and the note say (BD-1w, NT-3).
@@ -5087,12 +5093,18 @@ export function useConversation(source: () => ConversationSource) {
     });
   }
 
-  /** The composer's focus, from the drawer: a focus warms, and a warm wanted after an open waits on it. */
+  /**
+   * The composer's focus: a warm wanted before the open goes after it only while the box has it. Focus alone warms
+   * nothing, since a chat opened on the desktop takes the cursor itself, and opening one is not writing in it (CC-4).
+   */
   function composerFocus(on: boolean): void {
     composerFocused = on;
-    if (on) {
-      warm();
-    }
+  }
+
+  /** A click or tap into the box: its owner means to write, which warms a resting chat, as a keystroke does (CC-4). */
+  function composerPress(): void {
+    composerFocused = true;
+    warm();
   }
 
   /**
@@ -6188,6 +6200,8 @@ export function useConversation(source: () => ConversationSource) {
     heldNote,
     warm,
     composerFocus,
+    composerPress,
+    hiddenByTurn,
     warmFailed,
     clock,
     error,

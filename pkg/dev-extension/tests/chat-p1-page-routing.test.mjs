@@ -307,7 +307,8 @@ test('a structured message that arrived before a drop is not sent twice: a turn 
   socketOf(mod).say(stateFrame({ turns: [{ role: 'user', text: 'went once' }] }));
   await flush();
   assert.deepEqual(turnsOf(mod), ['went once', 'later'], 'once each');
-  assert.deepEqual(mod.pending.value, []);
+  // Its ack was lost: settled as not sent, which its turn hides unless the turn goes (chat-p1-copy-until-ack).
+  assert.deepEqual(mod.pending.value.map((p) => [p.text, p.failed, mod.hiddenByTurn(p)]), [['went once', true, true]]);
 });
 
 test('a held message is not taken off the log by an earlier turn with the same words', async(t) => {
