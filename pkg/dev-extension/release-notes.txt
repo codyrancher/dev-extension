@@ -1,3 +1,4 @@
+0.3.1017 2026-12-19 New chats start structured everywhere when Structured chat is on, the drawer's + included; chats connect at once, and a message sent before then goes once connected.
 0.3.1016 2026-12-17 0.3.1015 again, which a slow install rolled back: on a phone, Back closes the menu drawer and never leaves Workbench for the login page.
 0.3.1015 2026-12-17 On a phone, the back gesture closes the menu drawer instead of leaving Workbench, and a login page reached while you are still signed in returns you to Workbench.
 0.3.1014 2026-12-16 On a phone, the menu button no longer drops you on the login page as if you had been signed out, and a login page left behind in your history takes you back to Workbench while you are still signed in.
