@@ -338,7 +338,7 @@ async function until(check, what, ms = 30_000) {
 /**
  * A fake `claude` for stream-json: it logs each start and each user line it reads to `<log>/<id>.claude.log`.
  * `<log>/<id>.mode` `exits` exits 1 at its start with words of its own, answering nothing; `slow-init` answers the
- * start's initialize in 800 ms.
+ * start's initialize in 800 ms. Both fakes keep a child while `<log>/<id>.hold` is there (`hold`).
  */
 const FAKE_CLAUDE = `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -349,6 +349,9 @@ const log = (o) => fs.appendFileSync(path.join(process.env.FAKE_LOG_DIR, id + '.
 let mode = 'normal';
 try { mode = fs.readFileSync(path.join(process.env.FAKE_LOG_DIR, id + '.mode'), 'utf8').trim(); } catch {}
 log({ spawn: process.argv.slice(2) });
+// <log>/<id>.hold: a child under the CLI while the file is there, which the idle pass reads as work and never rests.
+const holding = path.join(process.env.FAKE_LOG_DIR, id + '.hold');
+if (fs.existsSync(holding)) require('node:child_process').spawn('sh', ['-c', 'while [ -f "$0" ]; do sleep 0.05; done', holding], { stdio: 'ignore' });
 if (mode === 'exits') {
   process.stderr.write('FAKE claude: no way to start here\\n');
   process.exit(1);
@@ -384,6 +387,9 @@ const dir = process.env.FAKE_LOG_DIR;
 const log = (o) => fs.appendFileSync(path.join(dir, id + '.agy.log'), JSON.stringify(o) + '\\n');
 let mode = 'normal';
 try { mode = fs.readFileSync(path.join(dir, id + '.mode'), 'utf8').trim(); } catch {}
+// <log>/<id>.hold: a child under the CLI while the file is there, which the idle pass reads as work and never rests.
+const holding = path.join(process.env.FAKE_LOG_DIR, id + '.hold');
+if (fs.existsSync(holding)) require('node:child_process').spawn('sh', ['-c', 'while [ -f "$0" ]; do sleep 0.05; done', holding], { stdio: 'ignore' });
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line) => {
   let msg; try { msg = JSON.parse(line); } catch { return; }
@@ -566,6 +572,17 @@ const registered = (id, a = api) => {
   }
 };
 const listedResting = async(id, a = api) => (await a.get(`/conversations/one?id=${ id }`)).body.conversation?.resting === true;
+/**
+ * Work under the conversation's CLI from its start until `release`: no idle pass rests it meanwhile, however late the
+ * run is, so what a test checks while it runs never races the idle clock. Its activity is its own, as before.
+ */
+const hold = (id, a = api) => {
+  const file = path.join(a.logs, `${ id }.hold`);
+
+  write(file, 'held\n', 0o644);
+
+  return () => fs.rmSync(file, { force: true });
+};
 // The agents-api of the tests that are not about the idle clock.
 let calm;
 
@@ -585,6 +602,7 @@ after(async() => {
 
 test('an idle agent is rested: its chat says idle, `.resting` is written, the listing says resting, and a restart leaves it', async() => {
   const id = await api.made({ adapter: 'acp' });
+  const release = hold(id);
   const startedAt = Date.now();
 
   assert.equal((await api.post('/conversations/start', { id, adapter: 'acp' })).status, 200);
@@ -596,6 +614,8 @@ test('an idle agent is rested: its chat says idle, `.resting` is written, the li
   let n = 0;
   const asking = setInterval(() => chat.ws.readyState === 1 && chat.send({ ask: ++n }), 200);
 
+  await chat.find((f) => f.kind === 'adapter_state' && f.state.phase === 'idle', 'the chat to attach');
+  release();
   try {
     await until(() => resting(id), 'the idle pass to rest it', SLOW);
   } finally {
@@ -605,7 +625,8 @@ test('an idle agent is rested: its chat says idle, `.resting` is written, the li
   const rested = await chat.find((f) => f.kind === 'adapter_state' && f.state.resting, 'the rested state');
 
   assert.deepEqual([rested.state.phase, rested.state.closedReason], ['gone', 'idle']);
-  assert.ok(chat.frames.some((f) => f.event?.type === ADAPTER_EVENT_TYPES.SESSION_CLOSED && f.event.reason === 'idle'));
+  // Sent just after the rested state (closedAs), so waited for: a loaded run can read the one frame without the other.
+  await chat.find((f) => f.event?.type === ADAPTER_EVENT_TYPES.SESSION_CLOSED && f.event.reason === 'idle', 'the close, said as idle');
   // Logged once the close is done, which is after `.resting` and the chat's state.
   await until(() => new RegExp(`RESTED ${ id } acp idle`).test(api.stderr), 'its RESTED line');
   assert.equal(registered(id), false, 'the registry lost it');
@@ -615,9 +636,10 @@ test('an idle agent is rested: its chat says idle, `.resting` is written, the li
 
   await api.stop();
   await api.launch();
+  await until(() => listedResting(id), 'the listing after the restart to say resting');
+  // Not restored because the registry lost it (above); this is a second look, a while after agents-api is up.
   await sleep(600);
   assert.equal(api.log(id, 'agy').filter((l) => l.method === 'initialize').length, starts, 'not restored');
-  assert.ok(await listedResting(id));
   // Mutations: skip writing `.resting` - neither the file nor the listing; keep the registry entry - `registered`;
   // count asks or anything sent on the socket as activity - it never rests; close with no reason - no `idle`.
 });
@@ -634,7 +656,8 @@ test('`/conversations/rest` on a structured conversation rests it with the reaso
 
   assert.equal(rested.state.closedReason, 'rest');
   assert.ok(resting(id, api));
-  assert.match(api.stderr, new RegExp(`RESTED ${ id } stream-json rest`));
+  // Logged once the close is done, which is after the chat's state.
+  await until(() => new RegExp(`RESTED ${ id } stream-json rest`).test(api.stderr), 'its RESTED line');
   chat.ws.close();
   // Mutation: drop the reason - no `resting` in the state.
 });
@@ -927,7 +950,8 @@ test('a warmed agent that gets no message rests again thirty minutes after the w
 
   chat.send({ cmd: 'warm', cmdId: 'w-5' });
   await chat.ack('w-5');
-  assert.equal(resting(id), false);
+  // Woken: the warm's own state, as the chat was sent it before the ack. A look at `.resting` would race the clock.
+  assert.ok(chat.states().some((st) => !st.resting && !st.waking && st.phase === 'idle'), 'woken');
   await until(() => resting(id), 'it to rest again', SLOW);
   // agents-api's own time for the rest (its mark) against the warm's send: a loaded run cannot make it early.
   assert.ok(restedAt(id) - sentAt >= IDLE, 'not before');
@@ -938,20 +962,24 @@ test('a warmed agent that gets no message rests again thirty minutes after the w
 
 test('a warm on a running agent is activity: it moves the clock though it starts nothing', async() => {
   const id = await api.made({ adapter: 'stream-json' });
+  const release = hold(id);
   const chat = api.chat(id);
 
   await chat.find((f) => f.kind === 'adapter_state' && f.state.phase === 'idle', 'the chat to attach');
-  await sleep(1_800);
+  // Past the start's own thirty minutes, held: the warm lands on a running agent whatever the load.
+  await sleep(IDLE + 1_000);
+  assert.equal(resting(id), false, 'held');
   // Before the warm is sent: agents-api moves its clock after this, however loaded the run is.
   const sentAt = Date.now();
 
   chat.send({ cmd: 'warm', cmdId: 'w-6' });
   assert.equal((await chat.ack('w-6')).already, true);
+  release();
   await until(() => resting(id), 'it to rest', SLOW);
-  // agents-api's own time for the rest against the warm's send, 1.8 s after the start: held by the warm.
+  // agents-api's own time for the rest against the warm's send, after the start's clock ran out: held by the warm.
   assert.ok(restedAt(id) - sentAt >= IDLE, 'held by the warm, not by its start');
   chat.ws.close();
-  // Mutation: leave `warm` out of the activity clock - it rests a pass after its start's thirty minutes.
+  // Mutation: leave `warm` out of the activity clock - it rests at the first pass after the release.
 });
 
 test('the chat socket keeps the start\'s rule: the page cannot turn a conversation that has run into another runtime', async() => {
