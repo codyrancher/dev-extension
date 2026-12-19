@@ -32,7 +32,7 @@
 
 import { canonicalTool, formatToolOutput } from './chat-format.mjs';
 import {
-  computed, onBeforeUnmount, onMounted, ref, watch,
+  computed, nextTick, onBeforeUnmount, onMounted, ref, watch,
 } from 'vue';
 import {
   parseTranscript, renderMarkdown, renderPlain, linkPaths, toolSummary, projectKey,
@@ -42,7 +42,7 @@ import {
 import {
   ago, deriveState, foldModel, noModelEvidence, parseEntries, reconcilePending, unwrapPasted,
   questionStep, isPreviewQuestion, chatAboutKey, paneAsk, isCliText, promptKey, matchesPromptKey, sentSeen,
-  sentVerdict, storedPending, sentCheckWait, resendPlan, SENT_SLACK_MS, updateWords,
+  sentVerdict, storedPending, sentCheckWait, resendPlan, SENT_SLACK_MS, updateWords, RAW_WORDS,
 } from './chat-state.mjs';
 import {
   dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen, composerDraft, paneHasComposer, chatRowOnScreen, onLastRow,
@@ -85,7 +85,7 @@ import {
 import { podStateText, PodStateUnavailable } from './pod-state';
 import {
   startConversationPane, typeIntoConversation, pressConversationKeys, readConversationPlace, conversationReady, setConversationThinking, writeConversationImage, writeConversationAttachment,
-  conversationChatUrl, conversationsHeard, onConversations, conversationLaunch, restConversation,
+  conversationChatUrl, conversationsHeard, onConversations, conversationLaunch, restConversation, startedAdapter,
 } from './conversations';
 import { conversationProject } from './conversation-id.mjs';
 import { createHookConversationContext } from './chat-blocks.mjs';
@@ -164,6 +164,8 @@ export interface ConversationTurn extends ChatMessage {
   structured?: boolean;
   /** Held on this page until the socket can take it. */
   held?: boolean;
+  /** Sent, and the agent rests or wakes: its badge says it goes once the agent is ready (BD-1w). */
+  waking?: boolean;
   toolRows: (ChatToolCall & { summary: string; summaryHtml: string })[];
 }
 
@@ -448,7 +450,8 @@ export function projectAdapterState(
     effort:   String(src.effort || ''),
     mode:     String(src.mode || ''),
     cost:     src.usage && typeof src.usage === 'object' ? src.usage : (src.cost || null),
-    error:    adapterErrorLine(src.error, cli === 'agy' ? 'Antigravity' : 'Claude'),
+    // The warning box under the transcript (statusLine): never beside a status row that says it (N=2, ST-7).
+    error:    saidByStatusRow(src) ? '' : adapterErrorLine(src.error, cli === 'agy' ? 'Antigravity' : 'Claude'),
 
     // Why it is gone, when agents-api says: agy's `resume-failed` (CC-2) is said as such, not as "not running".
     closedReason: src.closedReason ? String(src.closedReason) : '',
@@ -536,7 +539,12 @@ export function adapterErrorLine(raw: unknown, agent: string): string {
     return '';
   }
 
-  return ADAPTER_OWN_WORDS.some((re) => re.test(text)) ? adapterTroubleLine('', agent) : text;
+  return ADAPTER_OWN_WORDS.some((re) => re.test(text)) || RAW_WORDS.some((re) => re.test(text)) ? adapterTroubleLine('', agent) : text;
+}
+
+/** A state the status row already says why of (ST-7: agy's failed reopen; ST-9: a failed warm): no second line. */
+export function saidByStatusRow(src: any): boolean {
+  return src?.closedReason === 'resume-failed' || !!src?.resting;
 }
 
 export function escapeText(text: unknown): string {
@@ -1321,6 +1329,7 @@ export function useConversation(source: () => ConversationSource) {
     queued:   !!m.queued,
     inQueue:  !!m.inQueue,
     failed:   !!m.failed,
+    waking:   waitsOnWake(m),
     unconfirmed: !!(m as any).unconfirmed && !m.failed,
     // Through the canonical layer on the way to the view: a tool call arrives here in whatever
     // vocabulary its CLI writes, and leaves with the badge and the one-line summary the view
@@ -1406,13 +1415,21 @@ export function useConversation(source: () => ConversationSource) {
   const handingOff = ref(false);
   const connecting = computed(() => (structured.value && !stateHeard.value && (connectDue.value || heldCount.value > 0)) || roadWait.value || handingOff.value);
   /** The held messages, said while the socket is not there (NT-1): one sentence for both skins. */
+  /**
+   * A structured message that has left for an agent not up yet: the conversation rests or wakes (BD-1w, NT-3). Read off
+   * the state on every draw, never kept on the message: the page sends 30-50 ms after a warm and the waking frame comes
+   * 70-130 ms after it, so a mark made as the message left missed it in 5 of 7 runs (D22), and either order says the same.
+   */
+  function waitsOnWake(p: any): boolean {
+    return !!p?.structured && !!p.queued && !p.held && !p.failed && !p.inQueue && !!(state.value?.resting || state.value?.waking);
+  }
   /** Sent while the agent wakes, waiting on its start (BD-1w): counted in the note until it is ready (NT-3). */
-  const wakingCount = computed(() => pending.value.filter((p: any) => p?.structured && p.waking && !p.held && !p.failed).length);
+  const wakingCount = computed(() => pending.value.filter(waitsOnWake).length);
   const heldNote = computed(() => {
     if (heldCount.value && (connecting.value || reconnecting.value)) {
       return heldCount.value === 1 ? '1 message will send once connected.' : `${ heldCount.value } messages will send once connected.`;
     }
-    if (!wakingCount.value || !state.value?.waking) {
+    if (!wakingCount.value) {
       return '';
     }
     const agent = typeof agentWord === 'function' ? agentWord() : 'the agent';
@@ -1436,6 +1453,15 @@ export function useConversation(source: () => ConversationSource) {
 
   /** Bypass dialog-refusal guards and deliver the current draft directly to the agent. */
   let forceNextSend = false;
+  /** Enter with words in the box while the last send was still leaving: those words go once it has (D22). */
+  let sendAfter = false;
+  /**
+   * When an Enter found the box empty. A keyboard's commit can reach the box after the key that ends it, on a page
+   * busy drawing (D22 at 390: the key's default was stopped, so it was heard, and the words landed after it).
+   */
+  let enterOnEmpty = 0;
+  /** How soon after that Enter the words it was pressed for can still land: far under any second keystroke. */
+  const ENTER_LANDS_MS = 250;
 
   function forceSend(): Promise<void> {
     forceNextSend = true;
@@ -1705,6 +1731,10 @@ export function useConversation(source: () => ConversationSource) {
     }
     if (inAgentPod.value) {
       await startConversationPane(paneId.value, { cli: cli.value === 'agy' ? 'agy' : '' });
+      // Started structured (B3: never run, and the setting on): nothing to wait for in a pane, which never comes.
+      if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+        return;
+      }
     } else {
       const list = shellAt.value >= 0 ? [...argv.value.slice(shellAt.value, shellAt.value + 4), 'start'] : null;
 
@@ -1726,15 +1756,21 @@ export function useConversation(source: () => ConversationSource) {
    * that took. Idle ones are closed after half an hour (seed/agent/rest-idle.mjs), so this is an
    * ordinary part of sending now, and it should be seen rather than look like a hang.
    */
-  async function wake(): Promise<void> {
+  async function wake(): Promise<boolean> {
     if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
-      return;
+      return true;
     }
     const began = Date.now();
 
     pasting.value = 'Waking this conversation…';
     try {
       await start();
+      // Its start ran it structured (B3): the socket's road from here, and no pane is waited for.
+      if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+        pasting.value = '';
+
+        return true;
+      }
       if (cli.value !== 'agy' && inAgentPod.value) {
         await conversationReady(paneId.value);
       } else if (cli.value !== 'agy') {
@@ -1744,6 +1780,8 @@ export function useConversation(source: () => ConversationSource) {
       setTimeout(() => {
         pasting.value = '';
       }, 8000);
+
+      return false;
     } catch (e) {
       pasting.value = '';
       throw e;
@@ -2428,6 +2466,13 @@ export function useConversation(source: () => ConversationSource) {
   async function send(): Promise<void> {
     if (!canSend.value) {
       forceNextSend = false;
+      // The box has words and the last send has not left yet (its road, its uploads): sent after it, never dropped
+      // with them still in the box.
+      if (sending.value && draft.value.trim()) {
+        sendAfter = true;
+      } else if (!draft.value.trim()) {
+        enterOnEmpty = Date.now();
+      }
 
       return;
     }
@@ -2562,7 +2607,21 @@ export function useConversation(source: () => ConversationSource) {
         await poll();
       }
       if (!attached.value) {
-        await wake();
+        if (await wake()) {
+          // Started structured (B3: made before P1, never run, the setting on): this message, and the chat from here,
+          // go on the socket, opened again for what runs now. Held there as any structured send is, never typed.
+          const copy = entry || {
+            key: `pending-${ Date.now().toString(36) }-${ pending.value.length }`, role: 'user', text, tools: [], thinking: '', images: [], at: new Date().toISOString(), queued: true, sentAt: Date.now(),
+          };
+
+          pending.value = [...pending.value.filter((x: any) => x.key !== copy.key), { ...copy, structured: true, held: true }];
+          unfollow();
+          holdTurn();
+          releaseImages(held.images);
+          canForceSend.value = false;
+
+          return;
+        }
         await poll();
       }
       /*
@@ -2665,6 +2724,10 @@ export function useConversation(source: () => ConversationSource) {
       forcing.value = false;
       if (!failed || canForceSend.value) {
         poll();
+      }
+      if (sendAfter) {
+        sendAfter = false;
+        void send();
       }
     }
   }
@@ -4304,6 +4367,8 @@ export function useConversation(source: () => ConversationSource) {
   /** When waking this conversation began (a warm, or a message to it at rest), and whether a message waited on it (ST-5, ST-8s). */
   let wakeSince = 0;
   let wokeWithMessage = false;
+  /** A message sent to it at rest or waking whose ack has not come: the wake is over when the CLI has it, not before. */
+  let wakeAwaitsAck = false;
   const WAKING_WORDS = 'Waking this conversation…';
   /**
    * Active transport mode for this conversation: `'tmux'` (default legacy) or a structured adapter (`'acp'` / `'stream-json'`).
@@ -4354,11 +4419,14 @@ export function useConversation(source: () => ConversationSource) {
   function ownAdapter(id: string): string {
     const row = typeof heardList !== 'undefined' ? (heardList.value?.conversations || []).find((c: any) => c?.id === id) : null;
 
+    // What this tab's own start of it ran (B3), for a row that names nothing yet: agents-api's word, not a preference.
+    const started = typeof startedAdapter === 'function' ? startedAdapter(id) : '';
+
     if (row) {
-      return String(row.adapter || '');
+      return String(row.adapter || '') || started;
     }
 
-    return (typeof conversationLaunch === 'function' && conversationLaunch(id)?.adapter) || '';
+    return (typeof conversationLaunch === 'function' && conversationLaunch(id)?.adapter) || started;
   }
 
   /** Whether this conversation runs over a structured adapter rather than tmux scraping. */
@@ -4424,6 +4492,7 @@ export function useConversation(source: () => ConversationSource) {
     warmFailed.value = null;
     wakeSince = 0;
     wokeWithMessage = false;
+    wakeAwaitsAck = false;
     stateHeard.value = false;
     connectDue.value = false;
     if (connectTimer) {
@@ -4942,16 +5011,17 @@ export function useConversation(source: () => ConversationSource) {
         // agent has it unless that turn goes again. Not sent twice: settled as "not sent" (BD-4), which shows only
         // if the turn goes, with Send again and its words kept.
         if (hiddenByTurn(next)) {
-          heldAs(next.key, { held: false, waking: false });
+          heldAs(next.key, { held: false });
           settleCopy(next.key, 'unrecorded');
           continue;
         }
-        // Sent while the agent wakes: it waits for the start, which its badge and the note say (BD-1w, NT-3).
-        heldAs(next.key, { held: false, seen: userTurns(next.text), ...(state.value?.waking ? { waking: true } : {}) });
+        // Sent while the agent rests or wakes, its badge and the note say it waits for the start (waitsOnWake).
+        heldAs(next.key, { held: false, seen: userTurns(next.text) });
         // Sent to a conversation at rest, or waking: what it waits on, said from here to its ack (ST-5), which a
         // chat with no socket said as connecting first.
         if (state.value?.resting || state.value?.waking) {
           wokeWithMessage = true;
+          wakeAwaitsAck = true;
           if (!wakeSince) {
             wakeSince = Date.now();
             pasting.value = WAKING_WORDS;
@@ -4965,8 +5035,9 @@ export function useConversation(source: () => ConversationSource) {
           if (e?.ack) {
             // The agent said it does not have it: "not sent" on its bubble, with Send again (settleCopy's one rule).
             devNote('chat', `${ paneId.value }: a message was refused`, e);
-            heldAs(next.key, { code: String(e.code || ''), waking: false });
+            heldAs(next.key, { code: String(e.code || '') });
             settleCopy(next.key, 'unrecorded');
+            wakeAwaitsAck = false;
             if (wakeSince && !state.value?.waking) {
               wakeDone(false);
             }
@@ -4991,6 +5062,7 @@ export function useConversation(source: () => ConversationSource) {
           state.value = { ...state.value, queue: [...state.value.queue, next.text] };
         }
         pending.value = pending.value.filter((p: any) => p.key !== next.key);
+        wakeAwaitsAck = false;
         // A message to a conversation at rest: the wake is over when the agent has it, if no waking state said so first.
         if (wakeSince && wokeWithMessage && !state.value?.waking) {
           wakeDone(true);
@@ -5113,6 +5185,10 @@ export function useConversation(source: () => ConversationSource) {
    * message waited on it (ST-8s), and nothing when none did (ST-8r).
    */
   function restChanged(before: any, now: any): void {
+    // A wake that ends in the CLI exiting was none: its line goes with it, and the status row says it is not running.
+    if (now.phase === 'gone' && /^Woke in /.test(pasting.value)) {
+      pasting.value = '';
+    }
     if (!now.resting && !now.waking && now.phase !== 'gone' && now.phase !== 'absent') {
       liveSinceRest = true;
       warmFailed.value = null;
@@ -5125,10 +5201,13 @@ export function useConversation(source: () => ConversationSource) {
       wakeSince = wakeSince || Date.now();
       pasting.value = WAKING_WORDS;
     } else if (before?.waking && !now.waking) {
-      if (typeof pending !== 'undefined' && pending.value.some((p: any) => p?.waking)) {
-        pending.value = pending.value.map((p: any) => (p?.waking ? { ...p, waking: false } : p));
+      // Not on the first state that is not waking while a message waits for its ack: a new adapter's state says idle
+      // before its CLI has answered, and says it of a start that then fails (N=2: "Woke in 1s" over a not-sent
+      // bubble). The ack is the CLI having the message (L3), and says the wake is over, or that it failed.
+      if (wakeAwaitsAck && !now.resting && now.phase !== 'gone') {
+        return;
       }
-      wakeDone(!now.resting && wokeWithMessage);
+      wakeDone(!now.resting && now.phase !== 'gone' && wokeWithMessage);
     }
   }
 
@@ -5343,7 +5422,7 @@ export function useConversation(source: () => ConversationSource) {
     if (snap?.error && said !== String(snap.error).trim()) {
       devNote('chat', `${ paneId.value }: the adapter said`, String(snap.error));
     }
-    if (said && snap?.closedReason !== 'resume-failed' && !snap?.resting) {
+    if (said && !saidByStatusRow(snap)) {
       // The CLI's own words, or ER-4; not agy's failed reopen, or a failed warm, which the status row says (ST-7, ST-9).
       error.value = said;
     } else if (typeof canForceSend === 'undefined' || (!canForceSend.value && !forcing.value)) {
@@ -5446,8 +5525,11 @@ export function useConversation(source: () => ConversationSource) {
       const rawTurn = ev.turn && typeof ev.turn === 'object' ? ev.turn : (ev.message && typeof ev.message === 'object' ? ev.message : ev);
 
       if (typeof normalizeAdapterTurn === 'function') {
+        // Keyed as the state keys the same turn (`user-${ turnId }`, both adapters), so the two are one turn: an event's
+        // own `id` is the adapter's, never the turn's, and keyed by it the message showed twice until the next state (S8).
+        const turnId = rawTurn?.turnId || ev.turnId;
         const turnInput = !rawTurn?.role && (type === 'turn_start' || type === 'turn_started' || type === 'user_message')
-          ? { ...rawTurn, role: 'user', id: rawTurn?.id || (rawTurn?.turnId ? `user-${ rawTurn.turnId }` : undefined) }
+          ? { ...rawTurn, role: 'user', id: turnId ? `user-${ turnId }` : (rawTurn !== ev ? rawTurn?.id : undefined) }
           : rawTurn;
         const turn = normalizeAdapterTurn(turnInput, messages.value.length);
         const existingIdx = messages.value.findIndex((m) => m.key === turn.key);
@@ -5582,8 +5664,9 @@ export function useConversation(source: () => ConversationSource) {
       alive.value = !projected.pane.gone;
     }
     if (snap.error) {
-      // An exit is said by the status row, not the red line (M6); the adapter's own words go to the log.
-      error.value = adapterErrorLine(snap.error, agentWord());
+      // An exit is said by the status row, not the red line (M6), and so is a failed reopen or warm; the adapter's own
+      // words go to the log.
+      error.value = saidByStatusRow(snap) ? '' : adapterErrorLine(snap.error, agentWord());
       if (error.value !== String(snap.error).trim()) {
         devNote('chat', `${ paneId.value }: the adapter said`, String(snap.error));
       }
@@ -5988,6 +6071,16 @@ export function useConversation(source: () => ConversationSource) {
     if (text.trim() && !draftMoving) {
       warm();
     }
+    // Words that land whole just after an Enter found the box empty are what it was pressed for: sent once the box has
+    // drawn them, so the send's clearing is drawn too. One typed character is the next message.
+    if (enterOnEmpty && text.trim()) {
+      const landed = !draftMoving && text.trim().length > 1 && Date.now() - enterOnEmpty < ENTER_LANDS_MS;
+
+      enterOnEmpty = 0;
+      if (landed) {
+        nextTick(() => send());
+      }
+    }
   }, { flush: 'sync' });
   watch(draft, (text) => {
     if (text.trim()) {
@@ -6060,6 +6153,9 @@ export function useConversation(source: () => ConversationSource) {
     media.value = null;
     canForceSend.value = false;
     forcing.value = false;
+    // An Enter pressed in the last conversation is not this one's to send.
+    sendAfter = false;
+    enterOnEmpty = 0;
     error.value = '';
     // The same conversation stays on the road it is on (its CLI learned late is not a reason to type into it);
     // another starts from what its host says.

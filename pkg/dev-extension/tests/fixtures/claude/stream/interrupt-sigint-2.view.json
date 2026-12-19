@@ -1,0 +1,24 @@
+{
+ "phase": "idle",
+ "error": "",
+ "errorCode": "",
+ "mode": "bypassPermissions",
+ "turns": [
+  {
+   "role": "user",
+   "status": "",
+   "text": "Reply with one word: back.",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "back",
+   "thought": "",
+   "toolCalls": []
+  }
+ ],
+ "requests": [],
+ "queued": 0
+}

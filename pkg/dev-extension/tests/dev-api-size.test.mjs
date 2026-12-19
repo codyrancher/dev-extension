@@ -101,11 +101,15 @@ test('a page whose write of the source fails does not roll dev-api onto the old 
   // Since step B1 the write is one helper for every service the page installs (dev-api's and
   // external-services-api's), which answers whether the PUT landed; each caller rolls only on that.
   const helper = api.slice(api.indexOf('async function ensureSourceConfigMap('), api.indexOf('\n}\n', api.indexOf('async function ensureSourceConfigMap(')));
-  const at = helper.indexOf("const written = await devFetch(url, { method: 'PUT'");
+  const at = helper.indexOf('const written = await put(existing)');
 
   assert.ok(at > 0, 'the PUT is checked');
+  assert.match(helper, /const put = \(over: any\) => \{[\s\S]*?return devFetch\(url, \{ method: 'PUT', body: JSON\.stringify\(\{ \.\.\.over, metadata, data \}\) \}\);\n\s+\};/);
   // Since live dev's Phase 5c a write that only put the release label back (under a pin naming this release) rolls nothing either.
-  assert.match(helper.slice(at, at + 1400), /\.then\(\(\) => true\)\.catch\([\s\S]*?return false;\s+\}\);\s+(?:\/\/[^\n]*\n\s+)?return written(?: && changed)?;/);
+  // Since chats P1 a conflict is read again and written once more (tests/installer-source-conflict.test.mjs); any
+  // other failure is said, and answers false.
+  assert.match(helper.slice(at, at + 1400), /\.then\(\(\) => true\)\.catch\(async\(e: any\) => \{\n\s+if \(e\?\.status === 409\) \{\n\s+return afterConflict\(\);\n\s+\}\n\n\s+return notWritten\(e\);\n\s+\}\);\s+(?:\/\/[^\n]*\n\s+)?return written && changed;/);
+  assert.match(helper, /function notWritten\(e: any\): boolean \{[\s\S]*?console\.error\([\s\S]*?return false;\n {2}\}/);
   assert.equal((helper.match(/return true/g) || []).length, 0, 'nothing but the PUT answers true');
   assert.match(api, /if \(await ensureSourceConfigMap\(base, namespace, API_NAME, labels, data\)\) \{\s+await rollWorkspaceApi\(namespace, base\);/);
   // external-services-api's since multi-user P1's verification: rolled when the write landed, unless its template's rewrite

@@ -511,6 +511,13 @@ export function addConversation(record, conversation, message = {}, now = Date.n
   const list = (record.conversations || []).filter((c) => c.id !== entry.id);
 
   record.conversations = [...list, entry];
+  setupBackToConversations(record);
+
+  return setupTouch(record, now);
+}
+
+/** A setup with a conversation to see to: taken back to that step if it is past it, and going again if it had stopped. */
+function setupBackToConversations(record) {
   if (!setupStepBefore(record.step, 'conversation') || record.state === 'done') {
     record.step = 'conversation';
     record.note = STEP_NOTES.conversation;
@@ -522,6 +529,19 @@ export function addConversation(record, conversation, message = {}, now = Date.n
     record.retryAt = 0;
     record.error = '';
   }
+}
+
+/**
+ * A message its request could not give a conversation yet (W5): agents-api did not do it and should soon be able to
+ * (its restart held for structured turns, or a route it does not serve yet), after the workspace was made or found.
+ * The request answers with it on the setup instead of a 503 for a workspace it made, and the setup sends it at its
+ * `conversation` step, waiting the hold out with `held` on the record. `made` is the conversation the request made
+ * before it was refused (`{ id, title, cli, adapter, staged }`), so the step gives the message to that one rather
+ * than making a second. Taken back to that step, as addConversation does.
+ */
+export function addPending(record, message, made = null, now = Date.now()) {
+  record.pending = [...(record.pending || []), { message, made: made || null, at: new Date(now).toISOString() }];
+  setupBackToConversations(record);
 
   return setupTouch(record, now);
 }
@@ -777,6 +797,20 @@ export function setupSummary(record) {
     title:        record.title || '',
     created:      !!record.created,
     conversations: (record.conversations || []).map(({ prompt, ...c }) => c),
+    // Messages waiting for agents-api (addPending): what they are for and which CLI takes them (when it is known: the
+    // page names the person's default otherwise), never what they say.
+    ...(record.pending?.length ? {
+      pending: record.pending.map(({
+        message, made, at, until,
+      }) => ({
+        title: String(made?.title || message?.newTitle || message?.title || ''),
+        ...(made?.id ? { id: made.id } : {}),
+        ...(made?.cli || message?.cli ? { cli: String(made?.cli || message.cli) } : {}),
+        at,
+        // While the setup is giving it: until when it tries before it waits for its next try.
+        ...(until ? { until } : {}),
+      })),
+    } : {}),
     step:         record.step,
     steps:        SETUP_STEPS,
     state:        record.state,

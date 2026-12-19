@@ -63,6 +63,7 @@ export function onConversations(listener) {
 }
 export const conversationLaunch = () => null;
 export const restConversation = async () => ({});
+export const startedAdapter = () => '';
 export const parseMcpList = () => [];
 export const isSafeOptionValue = () => true;
 export const noOptions = () => ({ read: false, failed: false, models: [], efforts: [], model: '', modelSource: '', effort: '', modelEfforts: {} });

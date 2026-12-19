@@ -645,8 +645,8 @@ export async function createWorkspace(store: Store, name: string, appId: string,
   if (cluster && cluster !== DEFAULT_CLUSTER) {
     throw new Error('Workspaces are made on the local cluster; every one runs there now.');
   }
-  const { requestWorkspace } = await import('./workspace-service');
-  const answer = await requestWorkspace({
+  const { askWorkspace } = await import('./workspace-service');
+  const answer = await askWorkspace({
     name, app: appId, title, repo: typeof values.repo === 'string' ? values.repo : undefined, rancherUrl: typeof values.rancherUrl === 'string' ? values.rancherUrl : undefined, role: role || undefined,
   });
 

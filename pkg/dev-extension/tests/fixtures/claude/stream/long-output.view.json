@@ -1,0 +1,30 @@
+{
+ "phase": "idle",
+ "error": "",
+ "errorCode": "",
+ "mode": "bypassPermissions",
+ "turns": [
+  {
+   "role": "user",
+   "status": "",
+   "text": "Run exactly this with the Bash tool: seq 1 60000. Then reply with one word: done.",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "done",
+   "thought": "",
+   "toolCalls": [
+    {
+     "title": "Bash",
+     "status": "completed",
+     "output": "<2213 chars>"
+    }
+   ]
+  }
+ ],
+ "requests": [],
+ "queued": 0
+}

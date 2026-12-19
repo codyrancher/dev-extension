@@ -173,10 +173,12 @@ export function uiAggPipeReadOnly(socket, up, head) {
 }
 
 /** An answer written on a connection handed over for an upgrade, which then closes. */
-export function uiAggSocketAnswer(socket, status, body) {
+export function uiAggSocketAnswer(socket, status, body, headers = {}) {
   const text = JSON.stringify(body);
+  // dev-api's own, passed back with its refusal (W4): no line break can be in a header received.
+  const said = Object.entries(headers || {}).map(([name, value]) => `${ name }: ${ String(value).replace(/[\r\n]/g, '') }\r\n`).join('');
 
-  socket.end(`HTTP/1.1 ${ status } ${ body?.reason || 'Refused' }\r\ncontent-type: application/json\r\ncontent-length: ${ Buffer.byteLength(text) }\r\nconnection: close\r\n\r\n${ text }`);
+  socket.end(`HTTP/1.1 ${ status } ${ body?.reason || 'Refused' }\r\n${ said }content-type: application/json\r\ncontent-length: ${ Buffer.byteLength(text) }\r\nconnection: close\r\n\r\n${ text }`);
 }
 
 /**
@@ -193,8 +195,8 @@ export async function uiAggStreamUpgrade({
   const refusal = uiAggStreamRefusal({
     target, method: req.method, upgrade: req.headers.upgrade || '', devApi,
   });
-  const answer = (status, body) => {
-    uiAggSocketAnswer(socket, status, body);
+  const answer = (status, body, headers = {}) => {
+    uiAggSocketAnswer(socket, status, body, headers);
 
     return status;
   };
@@ -218,7 +220,7 @@ export async function uiAggStreamUpgrade({
   if (opened.status !== 101) {
     opened.response?.destroy();
 
-    return opened.body ? answer(opened.status, opened.body) : answer(502, uiAggStatus(502, 'InternalError', `dev-api did not upgrade (${ opened.status })`));
+    return opened.body ? answer(opened.status, opened.body, opened.headers) : answer(502, uiAggStatus(502, 'InternalError', `dev-api did not upgrade (${ opened.status })`));
   }
   const up = opened.socket;
   const { response } = opened;
@@ -282,8 +284,8 @@ export async function uiAggStreamGet({
     target, method: req.method, upgrade: req.headers.upgrade || '', devApi,
   }),
 }) {
-  const reply = (status, body) => {
-    res.writeHead(status, { 'content-type': 'application/json', ...(body?.[UI_AGG_ANSWERED_BY] === 'dev-api' ? { [UI_AGG_ANSWERED_HEADER]: 'dev-api' } : {}) });
+  const reply = (status, body, headers = {}) => {
+    res.writeHead(status, { ...headers, 'content-type': 'application/json', ...(body?.[UI_AGG_ANSWERED_BY] === 'dev-api' ? { [UI_AGG_ANSWERED_HEADER]: 'dev-api' } : {}) });
     res.end(JSON.stringify(body));
 
     return status;
@@ -297,7 +299,7 @@ export async function uiAggStreamGet({
   if (!opened.response || opened.status === 101) {
     opened.socket?.destroy();
 
-    return reply(opened.body ? opened.status : 502, opened.body || uiAggStatus(502, 'InternalError', 'dev-api upgraded a GET'));
+    return reply(opened.body ? opened.status : 502, opened.body || uiAggStatus(502, 'InternalError', 'dev-api upgraded a GET'), opened.headers);
   }
   const up = opened.response;
 

@@ -4,6 +4,25 @@
 // `finishedAt`, `error`). Pure, for node tests; components/WorkspaceSetupStage.vue draws it.
 
 import { formatSpacedDuration } from './time-format.mjs';
+import { updateWords, RAW_WORDS } from './chat-state.mjs';
+
+/**
+ * Words written for logs and agents, never for the page (CC-5): dev-api's UP-0 (`Workbench is updating. … until 14:05
+ * UTC at the latest.`), and any error with a clock time in UTC, which is not the person's time and is drawn as a quote.
+ */
+const NOT_FOR_THE_PAGE = /^Workbench is updating\b|\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|GMT|Z)\b/i;
+
+/**
+ * The setup note while a first message waits on agents-api with no known end (UP-3n): a rollout, a refused connection.
+ * W5 keeps the message on the setup (`pending`), which sends it by itself; a hold has its own words (UP-3). The agent is
+ * the message's, else the CLI the caller says is the person's default.
+ */
+export function firstWaitsWords(setup, cli = '') {
+  const pending = Array.isArray(setup?.pending) ? setup.pending : [];
+  const which = pending.find((p) => p?.cli)?.cli || cli;
+
+  return `waiting for ${ which === 'agy' ? 'Antigravity' : 'Claude' } to be ready, then the first message sends by itself`;
+}
 
 /** dev-api's steps, grouped into the four a person is shown. */
 export const SETUP_STAGE_ROWS = [
@@ -123,7 +142,7 @@ function setupStageFailed(id, repo) {
  * knows, for the estimate.
  */
 export function setupStageView(record, {
-  repo = '', kind = 'fix', history = [], now = Date.now(),
+  repo = '', kind = 'fix', history = [], now = Date.now(), cli = '',
 } = {}) {
   if (!record || record.state === 'done') {
     return null;
@@ -134,6 +153,16 @@ export function setupStageView(record, {
   const current = SETUP_STAGE_ROWS.findIndex((row) => row.steps.includes(record.step));
   const failed = record.state === 'failed';
   const waiting = record.state === 'waiting';
+  // A step waiting on a held restart (CC-5): it goes on by itself, by `until` at the latest. Said in the person's own
+  // time (UP-2 waiting, UP-3 working) from `busy` and `until` alone, never as slow, and never dev-api's words.
+  const held = record.held && typeof record.held === 'object' ? record.held : null;
+  const quote = NOT_FOR_THE_PAGE.test(String(record.error || '')) ? '' : String(record.error || '').slice(0, 400);
+  // First messages the setup keeps for agents-api (W5). Their wait is timed from when the first was kept: a finished
+  // workspace's setup taken back to its conversation step would otherwise be slow from the moment it opens.
+  const pending = Array.isArray(record.pending) ? record.pending : [];
+  const keptAt = Math.min(...pending.map((p) => Date.parse(p?.at || '')));
+  // While dev-api is still giving one (its `until`, the give's own patience), the step is not slow: it is trying by itself.
+  const patient = Number(now) < Math.max(...pending.map((p) => Date.parse(p?.until || '')).filter(Number.isFinite));
   // A stopped setup's clock freezes where it stopped rather than ticking up for hours after it failed.
   const endAt = failed ? (Date.parse(record.finishedAt || record.updatedAt || '') || Number(now)) : Number(now);
   let from = t0;
@@ -152,9 +181,9 @@ export function setupStageView(record, {
       };
     }
     if (i === current) {
-      const elapsed = Math.max(0, (endAt - from) / 1000);
+      const elapsed = Math.max(0, (endAt - (Number.isFinite(keptAt) ? Math.max(from, keptAt) : from)) / 1000);
 
-      slow = !failed && !waiting && elapsed > 2 * usual.rows[row.id];
+      slow = !failed && !waiting && !held && !patient && elapsed > 2 * usual.rows[row.id];
 
       return {
         id:    row.id,
@@ -171,18 +200,41 @@ export function setupStageView(record, {
   const after = kind === 'review' ? 'when the findings are ready' : 'when your agent needs you or when the fix is ready';
   const estimate = setupStageEstimate(usual.total);
   const at = SETUP_STAGE_ROWS[current] || SETUP_STAGE_ROWS[0];
-  const problem = failed
-    ? { sentence: `Workbench could not ${ setupStageFailed(at.id, repo || record.repo) }.`, quote: String(record.error || '').slice(0, 400) }
-    : (waiting ? { sentence: 'Setup is waiting on something before it can go on.', quote: String(record.error || '').slice(0, 400) } : null);
+  // UP-3n: nothing gone wrong, and nothing to press; past twice the usual it is slow, with a Retry, as any step is. A hold
+  // and a failure are said before it.
+  const firstWaits = pending.length > 0 && !waiting && !slow;
+  let problem = null;
+
+  if (failed) {
+    problem = { sentence: `Workbench could not ${ setupStageFailed(at.id, repo || record.repo) }.`, quote };
+  } else if (waiting && (held || NOT_FOR_THE_PAGE.test(String(record.error || '')))) {
+    problem = { sentence: updateWords('banner', held || {}), quote: '' };
+  } else if (waiting) {
+    problem = { sentence: 'Setup is waiting on something before it can go on.', quote };
+  } else if (quote && !held && !firstWaits && !RAW_WORDS.some((re) => re.test(quote))) {
+    // A step that failed and is tried again stays working. dev-api's sentence says why (D20: a first message the agent
+    // did not get) when it is written for a person; anything raw is left out, as the chat leaves it out (M6).
+    problem = { sentence: quote, quote: '' };
+  }
+  let line = `${ slow ? 'This is taking longer than usual.' : `${ estimate }.` } You can close this. Next up shows it ${ after }.`;
+
+  if (failed) {
+    line = 'Setup stopped. Retry it, or open a terminal to look.';
+  } else if (held && !waiting) {
+    line = `Setting up: ${ updateWords('note', held) }. You can close this. Next up shows it ${ after }.`;
+  } else if (firstWaits) {
+    line = `Setting up: ${ firstWaitsWords(record, cli) }. You can close this. Next up shows it ${ after }.`;
+  }
 
   return {
     heading:  'Setting up the workspace',
-    line:     failed ? 'Setup stopped. Retry it, or open a terminal to look.' : `${ slow ? 'This is taking longer than usual.' : `${ estimate }.` } You can close this. Next up shows it ${ after }.`,
+    line,
     rows,
     estimate,
     slow,
     problem,
-    retry:    failed || waiting || slow,
+    // Held is a wait with an end UP-2 says, not a step that went wrong: nothing to retry until it is over.
+    retry:    failed || (waiting && !held) || slow,
     measured: usual.measured,
     elapsed:  Math.max(0, Math.round((endAt - t0) / 1000)),
     all:      SETUP_STAGE_ALL,

@@ -1108,6 +1108,17 @@ async function ensureSourceConfigMap(base: string, namespace: string, name: stri
     return false;
   }
   const changed = Object.keys(data).some((key) => (existing.data || {})[key] !== data[key]) || Object.keys(existing.data || {}).some((key) => !(key in data));
+  // This release's source over `over`, what was read. Stamped with the label the slim read above looks for, and
+  // stripped of the `last-applied-configuration` annotation: kubectl wrote that once and every PUT since has carried
+  // it forward, so the object has been storing a 204KB copy of itself in its own metadata - paid for on every read,
+  // and twice over in etcd.
+  const put = (over: any) => {
+    const metadata = { ...over.metadata, labels: { ...(over.metadata?.labels || {}), ...labels, [VERSION_LABEL]: OUR_VERSION } };
+
+    delete (metadata.annotations || {})['kubectl.kubernetes.io/last-applied-configuration'];
+
+    return devFetch(url, { method: 'PUT', body: JSON.stringify({ ...over, metadata, data }) });
+  };
 
   // Under a pin naming this release, a later release's stamp over this release's own keys is put right too: the label
   // is what the runner's checks and every other tab read, and nothing else would ever move it back.
@@ -1115,27 +1126,61 @@ async function ensureSourceConfigMap(base: string, namespace: string, name: stri
     // Key by key: the apiserver hands the keys back sorted, so comparing the two objects as
     // JSON said "changed" on every load - and deleted the pod every time, which is where the
     // minute of "no endpoints available" after every dashboard load came from.
-    // Stamped with the label the slim read above looks for, and stripped of the
-    // `last-applied-configuration` annotation: kubectl wrote that once and every PUT since has
-    // carried it forward, so the object has been storing a 204KB copy of itself in its own
-    // metadata - paid for on every read, and twice over in etcd.
-    const metadata = { ...existing.metadata, labels: { ...(existing.metadata?.labels || {}), ...labels, [VERSION_LABEL]: OUR_VERSION } };
-
-    delete (metadata.annotations || {})['kubectl.kubernetes.io/last-applied-configuration'];
     // Held once written, the label alone included (rollOntoSource sees to the pods); taken back if the write fails.
     sourcesHeld.add(sourceKey(base, namespace, name));
-    const written = await devFetch(url, { method: 'PUT', body: JSON.stringify({ ...existing, metadata, data }) }).then(() => true).catch((e: Error) => {
-      sourcesHeld.delete(sourceKey(base, namespace, name));
-      // Said, and nothing rolled: a write that failed left the old source in place, and rolling
-      // dev-api onto it again on every load is a restart a page for nothing. 0.3.766's source
-      // was over the 1 MiB Rancher's proxy accepts and did exactly that, silently.
-      console.error(`[dev] ${ name }'s source for ${ OUR_VERSION } could not be written, so ${ name } was left as it is: ${ e?.message || e }`); // eslint-disable-line no-console
+    const written = await put(existing).then(() => true).catch(async(e: any) => {
+      if (e?.status === 409) {
+        return afterConflict();
+      }
 
-      return false;
+      return notWritten(e);
     });
 
     // The label alone put right is no new source, so nothing is rolled for it.
     return written && changed;
+  }
+
+  /**
+   * Another tab wrote it between this one's read and its write (409): six tabs on a new release load at once (N=2).
+   * Read again. Already this release's, or a later one's: nothing to do, and that tab rolls the pods. Else one more
+   * write, over what is there now. A conflict is the tabs taking turns, never a failure: never said as one.
+   */
+  async function afterConflict(): Promise<boolean> {
+    const now = await devFetch(url).catch(() => null);
+    const there = String(now?.metadata?.labels?.[VERSION_LABEL] || '');
+
+    if (now && (there === OUR_VERSION || (laterThan(there, OUR_VERSION) && !pinnedHere()))) {
+      if (there !== OUR_VERSION) {
+        sourcesHeld.delete(sourceKey(base, namespace, name));
+      }
+
+      return false;
+    }
+    if (!now) {
+      sourcesHeld.delete(sourceKey(base, namespace, name));
+
+      return false;
+    }
+
+    return put(now).then(() => true).catch((e: any) => {
+      if (e?.status === 409) {
+        sourcesHeld.delete(sourceKey(base, namespace, name));
+
+        return false;
+      }
+
+      return notWritten(e);
+    });
+  }
+
+  function notWritten(e: any): boolean {
+    sourcesHeld.delete(sourceKey(base, namespace, name));
+    // Said, and nothing rolled: a write that failed left the old source in place, and rolling
+    // dev-api onto it again on every load is a restart a page for nothing. 0.3.766's source
+    // was over the 1 MiB Rancher's proxy accepts and did exactly that, silently.
+    console.error(`[dev] ${ name }'s source for ${ OUR_VERSION } could not be written, so ${ name } was left as it is: ${ e?.message || e }`); // eslint-disable-line no-console
+
+    return false;
   }
 
   return false;

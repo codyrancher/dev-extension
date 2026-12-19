@@ -30,7 +30,8 @@ import { linkPaths, renderMarkdown, thumbHtml } from '../chat';
 import { hasWorkbenchFence, parseChatBlocks } from '../chat-blocks.mjs';
 import { hasActiveChatHooks } from '../hooks/loader';
 import { readLook } from '../look';
-import { heldBadge, toolGroup } from '../chat-state.mjs';
+import { heldBadge, toolGroup, updateWords } from '../chat-state.mjs';
+import { startHeldOf, releaseStart } from '../start-holds.mjs';
 import { conversationLaunch } from '../conversations';
 import { thoughtPreview } from '../chat-format.mjs';
 import { useImageFont } from '../draft-images.mjs';
@@ -427,13 +428,25 @@ export default {
 
       return this.reconnecting ? 'Reconnecting…' : 'Connecting…';
     },
-    /** What a structured chat that is not running says (ST-6), or why it is not, when agents-api said (ST-7: agy's alone). */
+    /**
+     * What a structured chat that is not running says (ST-6), or why it is not, when agents-api said: ST-7 (agy's alone),
+     * or ST-9 for a warm that failed, whether agents-api left it at rest or gone.
+     */
     goneWords() {
       if (this.state.closedReason === 'resume-failed' || this.warmFailed?.code === 'resume-failed') {
         return 'Antigravity could not reopen this conversation.';
       }
+      if (this.warmFailed) {
+        return `${ this.agentName } did not start. Sending a message tries again.`;
+      }
 
       return `${ this.agentName } is not running. Sending a message starts it.`;
+    },
+    /** A fork whose pane start met the hold on restarts (start-holds.mjs): when it starts (UP-4), until it does. */
+    startsLaterWords() {
+      const held = startHeldOf(this.session);
+
+      return held ? updateWords('start', held) : '';
     },
     /** Made by this tab a moment ago: there is nothing to read yet, so the chat does not say it is reading. */
     madeHere() {
@@ -450,7 +463,7 @@ export default {
     /** At rest, said otherwise than ST-4: why a warm did not start it (ST-9, or ST-7 for agy), or a viewer's line (ST-4v). */
     restingWords() {
       if (this.warmFailed) {
-        return this.warmFailed.code === 'resume-failed' ? this.goneWords : `${ this.agentName } did not start. Sending a message tries again.`;
+        return this.goneWords;
       }
 
       return this.viewer ? `${ this.agentName } is resting.` : '';
@@ -523,6 +536,13 @@ export default {
     // Another conversation in this pane: if it was the one asked for, it takes the cursor too.
     paneId() {
       this.takeFocus();
+    },
+
+    // A held fork's pane started by itself: its hold is over, and a later rest is an ordinary one.
+    'state.phase'(phase) {
+      if (['idle', 'working', 'waiting', 'question', 'permission'].includes(phase)) {
+        releaseStart(this.session);
+      }
     },
 
     // A new name being typed starts the menu at the top again, and un-dismisses it: Escape
@@ -627,6 +647,11 @@ export default {
         }
       });
       this.logObserver.observe(logNode);
+      // And what is in it: a bubble that grows (BTN-1's row on a message not sent) changes no size but its own, and
+      // at the bottom it would grow under the jump row, out of sight (N=2, on a phone).
+      for (const child of logNode.children) {
+        this.logObserver.observe(child);
+      }
     }
     // Escape in a subagent's transcript goes back to the main one, unless something open above it takes it.
     this.onEscape = (event) => {
@@ -923,10 +948,28 @@ export default {
       });
     },
 
+    /**
+     * Only the reader's own scroll up leaves the bottom. One the layout made while the log was there (a bubble or a row
+     * under the log that grew) is followed down again, so what grew stays in sight and no jump is offered for it.
+     */
     onScroll() {
       const el = this.logEl();
 
-      this.atBottom = !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+      if (!el) {
+        this.atBottom = false;
+
+        return;
+      }
+      const near = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+      const up = el.scrollTop < (this.lastLogTop || 0);
+
+      this.lastLogTop = el.scrollTop;
+      if (!near && this.atBottom && !up) {
+        this.scrollToEnd(true);
+
+        return;
+      }
+      this.atBottom = near;
     },
 
     /**
@@ -2517,6 +2560,30 @@ export default {
                       :title="connectionWords"
                     >
                       {{ connectionWords }}
+                    </UiText>
+                  </Row>
+                  <!--
+                    A fork whose own start is held (UP-4, the designer's one status-row exception): it replaces the
+                    resting line, whose "Sending a message wakes it" is not true while a message cannot start it sooner.
+                    The disc and the word in the waiting token, still.
+                  -->
+                  <Row
+                    v-else-if="(restingShown || goneShown) && startsLaterWords"
+                    gap="2"
+                    align="center"
+                    data-testid="chat-starts-later"
+                  >
+                    <UiDot
+                      tone="waiting"
+                      size="sm"
+                    />
+                    <UiText
+                      size="sm"
+                      tone="waiting"
+                      truncate
+                      :title="startsLaterWords"
+                    >
+                      {{ startsLaterWords }}
                     </UiText>
                   </Row>
                   <!--

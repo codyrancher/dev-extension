@@ -1,0 +1,52 @@
+{
+ "phase": "idle",
+ "error": "",
+ "errorCode": "",
+ "mode": "bypassPermissions",
+ "turns": [
+  {
+   "role": "user",
+   "status": "",
+   "text": "Reply with one word: alpha.",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "alpha",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "user",
+   "status": "",
+   "text": "/compact",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "user",
+   "status": "",
+   "text": "Reply with one word: omega.",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "omega",
+   "thought": "",
+   "toolCalls": []
+  }
+ ],
+ "requests": [],
+ "queued": 0
+}

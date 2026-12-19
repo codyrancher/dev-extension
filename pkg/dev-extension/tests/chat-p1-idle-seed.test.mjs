@@ -28,7 +28,8 @@ const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'b51e'.repeat(16);
 const PROJ = '-workspace-conversations';
 const IDLE = 3_000;
-const PASS = IDLE / 6;
+/** How long an idle test waits for a rest: what a loaded run needs. A rest is bounded below by agents-api's own times. */
+const SLOW = 30_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /* ── The decision ──────────────────────────────────────────────────────────────────────────────── */
@@ -168,7 +169,15 @@ function fakeProc({ take = () => {} } = {}) {
         const line = buf.slice(0, i);
 
         buf = buf.slice(i + 1);
-        take(JSON.parse(line), (o) => proc.stdout.write(`${ JSON.stringify(o) }\n`));
+        const msg = JSON.parse(line);
+        const say = (o) => proc.stdout.write(`${ JSON.stringify(o) }\n`);
+
+        // claude's answer to the start's initialize (claude-stream-adapter.mjs, _answered).
+        if (msg.type === 'control_request' && msg.request?.subtype === 'initialize') {
+          say({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: {} } });
+        } else {
+          take(msg, say);
+        }
       }
       setImmediate(done);
     },
@@ -309,7 +318,8 @@ function freePort() {
   });
 }
 
-async function until(check, what, ms = 8_000) {
+// As long as a loaded run (the full suite, six at once) needs for what is coming: a wait is never the thing tested.
+async function until(check, what, ms = 30_000) {
   const end = Date.now() + ms;
 
   for (;;) {
@@ -325,17 +335,33 @@ async function until(check, what, ms = 8_000) {
   }
 }
 
-/** A fake `claude` for stream-json: it logs each start and each user line it reads to `<log>/<id>.claude.log`. */
+/**
+ * A fake `claude` for stream-json: it logs each start and each user line it reads to `<log>/<id>.claude.log`.
+ * `<log>/<id>.mode` `exits` exits 1 at its start with words of its own, answering nothing; `slow-init` answers the
+ * start's initialize in 800 ms.
+ */
 const FAKE_CLAUDE = `#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 const id = process.env.MC_SESSION || 'none';
 const log = (o) => fs.appendFileSync(path.join(process.env.FAKE_LOG_DIR, id + '.claude.log'), JSON.stringify(o) + '\\n');
+let mode = 'normal';
+try { mode = fs.readFileSync(path.join(process.env.FAKE_LOG_DIR, id + '.mode'), 'utf8').trim(); } catch {}
 log({ spawn: process.argv.slice(2) });
+if (mode === 'exits') {
+  process.stderr.write('FAKE claude: no way to start here\\n');
+  process.exit(1);
+}
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line) => {
   let msg; try { msg = JSON.parse(line); } catch { return; }
+  // claude answers the start's initialize (claude-stream-adapter.mjs, _answered) before any message.
+  if (msg.type === 'control_request' && msg.request && msg.request.subtype === 'initialize') {
+    const answer = () => { log({ answered: 'initialize' }); send({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: {} } }); };
+    if (mode === 'slow-init') setTimeout(answer, 800); else answer();
+    return;
+  }
   if (msg.type !== 'user') return;
   const text = (msg.message.content || []).map((b) => b.text || '').join('');
   log({ said: text });
@@ -388,9 +414,12 @@ const SEED_MODULES = [
 let tmp;
 let api;
 
-/** agents-api over the test's folder, started again by `relaunch` over the same folder. */
-async function startAgents() {
-  const root = path.join(tmp, 'agents');
+/**
+ * agents-api over the test's folder, started again by `relaunch` over the same folder. `idle` is its idle clock: IDLE
+ * for the tests of the clock, and an hour for the rest, which no idle pass may race however loaded the run is.
+ */
+async function startAgents({ name = 'agents', idle = IDLE } = {}) {
+  const root = path.join(tmp, name);
   const seed = path.join(root, 'seed');
   const w = path.join(root, 'agent');
   const home = path.join(w, '.home');
@@ -435,7 +464,7 @@ async function startAgents() {
         STATE_API_AGENT_ROOT:          w,
         STATE_API_WORKSPACES:          path.join(root, 'workspaces'),
         STATE_API_PROC:                path.join(root, 'proc'),
-        STATE_API_STRUCTURED_IDLE_MS:  String(IDLE),
+        STATE_API_STRUCTURED_IDLE_MS:  String(idle),
       },
       stdio: ['ignore', 'ignore', 'pipe'],
     });
@@ -526,24 +555,30 @@ async function startAgents() {
   return agents;
 }
 
-const resting = (id) => fs.existsSync(path.join(api.w, 'sessions', `${ id }.resting`));
-const registered = (id) => {
+const resting = (id, a = api) => fs.existsSync(path.join(a.w, 'sessions', `${ id }.resting`));
+/** When agents-api rested it, by its own clock (`.resting` holds the time): what the idle tests bound, not a wall race. */
+const restedAt = (id, a = api) => Date.parse(fs.readFileSync(path.join(a.w, 'sessions', `${ id }.resting`), 'utf8').trim());
+const registered = (id, a = api) => {
   try {
-    return id in JSON.parse(fs.readFileSync(path.join(api.w, 'sessions', '.structured-active.json'), 'utf8')).sessions;
+    return id in JSON.parse(fs.readFileSync(path.join(a.w, 'sessions', '.structured-active.json'), 'utf8')).sessions;
   } catch {
     return false;
   }
 };
-const listedResting = async(id) => (await api.get(`/conversations/one?id=${ id }`)).body.conversation?.resting === true;
+const listedResting = async(id, a = api) => (await a.get(`/conversations/one?id=${ id }`)).body.conversation?.resting === true;
+// The agents-api of the tests that are not about the idle clock.
+let calm;
 
 before(async() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-p1-idle-'));
   fs.chmodSync(tmp, 0o755);
   api = await startAgents();
+  calm = await startAgents({ name: 'calm', idle: 3_600_000 });
 });
 
 after(async() => {
   await api?.stop();
+  await calm?.stop();
   await sleep(100);
   fs.rmSync(tmp, { recursive: true, force: true });
 });
@@ -562,11 +597,11 @@ test('an idle agent is rested: its chat says idle, `.resting` is written, the li
   const asking = setInterval(() => chat.ws.readyState === 1 && chat.send({ ask: ++n }), 200);
 
   try {
-    await until(() => resting(id), 'the idle pass to rest it', IDLE + PASS + 3_000);
+    await until(() => resting(id), 'the idle pass to rest it', SLOW);
   } finally {
     clearInterval(asking);
   }
-  assert.ok(Date.now() - startedAt >= IDLE, 'not before its thirty minutes');
+  assert.ok(restedAt(id) - startedAt >= IDLE, 'not before its thirty minutes');
   const rested = await chat.find((f) => f.kind === 'adapter_state' && f.state.resting, 'the rested state');
 
   assert.deepEqual([rested.state.phase, rested.state.closedReason], ['gone', 'idle']);
@@ -588,6 +623,8 @@ test('an idle agent is rested: its chat says idle, `.resting` is written, the li
 });
 
 test('`/conversations/rest` on a structured conversation rests it with the reason `rest`', async() => {
+  const api = calm;
+
   const id = await api.made({ adapter: 'stream-json' });
   const chat = api.chat(id);
 
@@ -596,13 +633,15 @@ test('`/conversations/rest` on a structured conversation rests it with the reaso
   const rested = await chat.find((f) => f.kind === 'adapter_state' && f.state.resting, 'the rested state');
 
   assert.equal(rested.state.closedReason, 'rest');
-  assert.ok(resting(id));
+  assert.ok(resting(id, api));
   assert.match(api.stderr, new RegExp(`RESTED ${ id } stream-json rest`));
   chat.ws.close();
   // Mutation: drop the reason - no `resting` in the state.
 });
 
 test('a socket on a resting chat shows its transcript and starts nothing; interrupt is idle; a send starts it once', async() => {
+  const api = calm;
+
   const id = await api.restingClaude();
   const chat = api.chat(id);
   const first = await chat.find((f) => f.kind === 'adapter_state', 'its state');
@@ -615,7 +654,7 @@ test('a socket on a resting chat shows its transcript and starts nothing; interr
   assert.deepEqual([stopped.ok, stopped.idle], [true, true]);
   await sleep(400);
   assert.deepEqual(api.log(id, 'claude'), [], 'no claude for opening it, or for a stop');
-  assert.ok(resting(id));
+  assert.ok(resting(id, api));
   chat.send({ cmd: 'send_turn', cmdId: 's-1', text: 'FAKE after the rest' });
   assert.equal((await chat.ack('s-1')).ok, true);
   await until(() => api.log(id, 'claude').some((l) => l.said === 'FAKE after the rest'), 'claude to read it');
@@ -625,7 +664,7 @@ test('a socket on a resting chat shows its transcript and starts nothing; interr
   assert.equal(log.filter((l) => l.spawn).length, 1, 'one claude');
   assert.match(log.find((l) => l.spawn).spawn.join(' '), new RegExp(`--resume FAKE-sid-${ id }\\b`), 'its own session');
   assert.equal(log.filter((l) => l.said).length, 1, 'said once');
-  assert.equal(resting(id), false, 'not resting now');
+  assert.equal(resting(id, api), false, 'not resting now');
   // What the page gates `warm` on: the first frame says it, and so does every state; nothing else carries it.
   const FEATURES = ['adapter-at-birth', 'warm'];
 
@@ -639,6 +678,8 @@ test('a socket on a resting chat shows its transcript and starts nothing; interr
 });
 
 test('warm starts a resting chat with no turn: resting, waking, then its own state, and the queue untouched', async() => {
+  const api = calm;
+
   const id = await api.restingClaude();
 
   write(path.join(api.w, '.queue', id), 'FAKE queued first message', 0o644);
@@ -660,7 +701,7 @@ test('warm starts a resting chat with no turn: resting, waking, then its own sta
   assert.ok(after.length && after.every((s) => s.waking === undefined), 'its own state, with no waking');
   assert.equal(after.at(-1).phase, 'idle');
   assert.equal(after.at(-1).turns.length, 2, 'with its history');
-  assert.equal(resting(id), false);
+  assert.equal(resting(id, api), false);
   await until(() => api.log(id, 'claude').some((l) => l.spawn), 'claude to start');
   chat.send({ cmd: 'warm', cmdId: 'w-2' });
   assert.deepEqual([(await chat.ack('w-2')).ok, (await chat.ack('w-2')).already], [true, true]);
@@ -674,6 +715,8 @@ test('warm starts a resting chat with no turn: resting, waking, then its own sta
 });
 
 test('a send 50 ms after a warm waits on the same start: one claude, one turn, one preparation', async(t) => {
+  const api = calm;
+
   const id = await api.restingClaude();
   const chat = api.chat(id);
 
@@ -701,6 +744,8 @@ test('a send 50 ms after a warm waits on the same start: one claude, one turn, o
 });
 
 test('a send while another start is attaching waits on that start, and prepares nothing of its own', async() => {
+  const api = calm;
+
   const id = await api.made({ adapter: 'acp' });
 
   write(path.join(api.w, 'sessions', `${ id }.id`), 'acp-old-1\n', 0o644);
@@ -724,7 +769,69 @@ test('a send while another start is attaching waits on that start, and prepares 
   // Mutation: wake without `starting()` - it takes the adapter before its session is open, or prepares a second time.
 });
 
+test('ST-9: a claude that exits at its start acks the warm start-failed with its words, after a resting state, never idle', async() => {
+  const api = calm;
+
+  const id = await api.restingClaude();
+
+  write(path.join(api.logs, `${ id }.mode`), 'exits', 0o644);
+  const chat = api.chat(id);
+
+  await chat.find((f) => f.kind === 'adapter_state', 'its resting state');
+  chat.send({ cmd: 'warm', cmdId: 'w-x' });
+  const acked = await chat.ack('w-x');
+
+  assert.deepEqual([acked.ok, acked.code], [false, 'start-failed']);
+  assert.match(acked.error, /FAKE claude: no way to start here/, 'claude\'s own words, for the log');
+  const states = chat.frames.slice(0, chat.frames.indexOf(acked)).filter((f) => f.kind === 'adapter_state').map((f) => f.state);
+  const waking = states.findIndex((s) => s.waking === true);
+
+  assert.ok(waking > 0, 'waking');
+  assert.equal(states.slice(waking).some((s) => s.phase === 'idle'), false, 'never said to be up');
+  assert.deepEqual([states.at(-1).resting, states.at(-1).waking], [true, undefined], 'resting again before the ack');
+  assert.ok(resting(id, api), '`.resting` stays');
+  assert.equal(chat.frames.some((f) => f.kind === 'adapter_event' && f.event?.type === 'error'), false, 'no error line: the status row says it');
+  // A warm again is another start, and fails the same way: nothing is left half-started.
+  chat.send({ cmd: 'warm', cmdId: 'w-y' });
+  assert.deepEqual([(await chat.ack('w-y')).ok, api.log(id, 'claude').filter((l) => l.spawn).length], [false, 2]);
+  chat.ws.close();
+  // Mutations: idle before the answer; no start-failed code; no state before the ack - each fails.
+});
+
+test('a warm is acked once claude has answered its start, and an ask meanwhile is answered with no state', async() => {
+  const api = calm;
+
+  const id = await api.restingClaude();
+
+  write(path.join(api.logs, `${ id }.mode`), 'slow-init', 0o644);
+  const chat = api.chat(id);
+
+  await chat.find((f) => f.kind === 'adapter_state', 'its resting state');
+  const sentAt = Date.now();
+
+  chat.send({ cmd: 'warm', cmdId: 'w-s' });
+  await until(() => api.log(id, 'claude').some((l) => l.spawn), 'claude to start');
+  chat.send({ ask: 41 });
+  const asked = await chat.find((f) => f.asked === 41, 'the answer to ask 41');
+  const acked = await chat.ack('w-s');
+  const answeredAt = Date.now();
+
+  assert.equal(acked.ok, true, acked.error);
+  assert.equal(asked.kind, 'same', 'not the state it was made with');
+  assert.ok(answeredAt - sentAt >= 800, `acked ${ answeredAt - sentAt } ms after the warm, claude answering in 800`);
+  assert.deepEqual(api.log(id, 'claude').map((l) => Object.keys(l)[0]), ['spawn', 'answered']);
+  const states = chat.frames.slice(0, chat.frames.indexOf(acked)).filter((f) => f.kind === 'adapter_state').map((f) => f.state);
+  const idle = states.findIndex((s) => s.phase === 'idle');
+
+  assert.ok(idle > states.findIndex((s) => s.waking === true), 'idle after waking');
+  assert.ok(chat.frames.indexOf(asked) < chat.frames.findIndex((f) => f.kind === 'adapter_state' && f.state.phase === 'idle'), 'the ask came while it started');
+  chat.ws.close();
+  // Mutations: ack before the answer; answer the ask with the snapshot - each fails.
+});
+
 test('a failed agy warm acks resume-failed, and the chat is resting again', async() => {
+  const api = calm;
+
   const id = await api.made({ adapter: 'acp' });
 
   write(path.join(api.w, 'sessions', `${ id }.id`), 'acp-gone-1\n', 0o644);
@@ -740,13 +847,15 @@ test('a failed agy warm acks resume-failed, and the chat is resting again', asyn
   const last = chat.frames.slice(0, chat.frames.indexOf(acked)).filter((f) => f.kind === 'adapter_state').at(-1).state;
 
   assert.deepEqual([last.resting, last.closedReason, last.waking], [true, 'rest', undefined]);
-  assert.ok(resting(id), '`.resting` stays');
+  assert.ok(resting(id, api), '`.resting` stays');
   assert.equal(api.log(id, 'agy').some((l) => l.method === 'session/new'), false);
   chat.ws.close();
   // Mutation: no resting state on failure - the last state is agy's own, with no `resting`.
 });
 
 test('B-1: an ask on a structured chat is answered with `asked`, and the send\'s ack and the states after it say so too', async() => {
+  const api = calm;
+
   const id = await api.made({ adapter: 'stream-json' });
   const chat = api.chat(id);
 
@@ -774,6 +883,8 @@ test('B-1: an ask on a structured chat is answered with `asked`, and the send\'s
 });
 
 test('ruling 8.4: the owner\'s Chat/Terminal switch may change the flag; a socket\'s ask and a start after it may not', async() => {
+  const api = calm;
+
   const id = await api.made({ adapter: 'tmux' });
   const flag = () => (api.file(`sessions/${ id }.adapter`) || '').trim();
 
@@ -811,13 +922,15 @@ test('a warmed agent that gets no message rests again thirty minutes after the w
   const chat = api.chat(id);
 
   await chat.find((f) => f.kind === 'adapter_state', 'its resting state');
-  chat.send({ cmd: 'warm', cmdId: 'w-5' });
-  const warmedAt = (await chat.ack('w-5')).at;
+  // Before the warm is sent, so before agents-api's clock starts: a bound however late anything arrives.
+  const sentAt = Date.now();
 
+  chat.send({ cmd: 'warm', cmdId: 'w-5' });
+  await chat.ack('w-5');
   assert.equal(resting(id), false);
-  await sleep(Math.max(0, warmedAt + IDLE - 600 - Date.now()));
-  assert.equal(resting(id), false, 'not before');
-  await until(() => resting(id), 'it to rest again', PASS + 2_500);
+  await until(() => resting(id), 'it to rest again', SLOW);
+  // agents-api's own time for the rest (its mark) against the warm's send: a loaded run cannot make it early.
+  assert.ok(restedAt(id) - sentAt >= IDLE, 'not before');
   // Logged once the close is done, which is after `.resting` and the chat's state.
   await until(() => new RegExp(`RESTED ${ id } stream-json idle`).test(api.stderr), 'its RESTED line');
   chat.ws.close();
@@ -828,19 +941,22 @@ test('a warm on a running agent is activity: it moves the clock though it starts
   const chat = api.chat(id);
 
   await chat.find((f) => f.kind === 'adapter_state' && f.state.phase === 'idle', 'the chat to attach');
-  const attachedAt = Date.now();
-
   await sleep(1_800);
+  // Before the warm is sent: agents-api moves its clock after this, however loaded the run is.
+  const sentAt = Date.now();
+
   chat.send({ cmd: 'warm', cmdId: 'w-6' });
   assert.equal((await chat.ack('w-6')).already, true);
-  await sleep(Math.max(0, attachedAt + IDLE + 800 - Date.now()));
-  assert.equal(resting(id), false, 'held by the warm, not by its start');
-  await until(() => resting(id), 'it to rest', IDLE + 1_500);
+  await until(() => resting(id), 'it to rest', SLOW);
+  // agents-api's own time for the rest against the warm's send, 1.8 s after the start: held by the warm.
+  assert.ok(restedAt(id) - sentAt >= IDLE, 'held by the warm, not by its start');
   chat.ws.close();
   // Mutation: leave `warm` out of the activity clock - it rests a pass after its start's thirty minutes.
 });
 
 test('the chat socket keeps the start\'s rule: the page cannot turn a conversation that has run into another runtime', async() => {
+  const api = calm;
+
   const flagged = await api.made({ adapter: 'tmux' });
   const ran = await api.made();
   const agy = await api.made({ adapter: 'acp' });

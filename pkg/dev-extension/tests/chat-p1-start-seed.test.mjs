@@ -88,13 +88,24 @@ const log = (o) => fs.appendFileSync(path.join(dir, id + '.claude.log'), JSON.st
 let mode = 'normal';
 try { mode = fs.readFileSync(path.join(dir, id + '.mode'), 'utf8').trim(); } catch {}
 log({ spawn: process.argv.slice(2), mode });
-if (mode === 'deaf') {
+if (mode === 'mute') {
+  // Exits at its start with its own words, answering nothing, as claude given an option it does not know does.
+  process.stderr.write('FAKE claude: cannot start here\\n');
+  setTimeout(() => process.exit(1), 50);
+} else if (mode === 'deaf') {
+  // Up (it answers the start's initialize), then gone before it takes any message.
+  readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line) => {
+    let msg; try { msg = JSON.parse(line); } catch { return; }
+    if (msg.type === 'control_request' && msg.request && msg.request.subtype === 'initialize') process.stdout.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: {} } }) + '\\n');
+  });
   setTimeout(() => process.exit(0), 600);
 } else {
   const send = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
   const queueFile = path.join(process.env.FAKE_QUEUE_DIR, id);
   readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line) => {
     let msg; try { msg = JSON.parse(line); } catch { return; }
+    // claude answers the start's initialize (claude-stream-adapter.mjs, _answered) before any message.
+    if (msg.type === 'control_request' && msg.request && msg.request.subtype === 'initialize') { send({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: {} } }); return; }
     if (msg.type !== 'user') return;
     let queued = null; try { queued = fs.readFileSync(queueFile, 'utf8'); } catch {}
     const text = (msg.message.content || []).map((b) => b.text || '').join('');
@@ -373,7 +384,7 @@ test('one whose runtime does not start keeps the runtime it was started with', a
   assert.equal(started.status, 500, JSON.stringify(started.body));
   assert.equal(started.body.adapter, 'acp');
   assert.equal(started.body.first, 'none');
-  assert.equal(started.body.code, undefined);
+  assert.equal(started.body.code, 'start-failed');
   assert.equal(api.file(`sessions/${ id }.adapter`), 'acp\n', 'it is an agy conversation that has not started');
   assert.equal(api.shellRan(id), false);
 });
@@ -602,7 +613,7 @@ test('its chat says resume-failed in its state, its error frame and a send_turn\
   chat.ws.close();
 });
 
-test('a failure with no name answers no code', async() => {
+test('a start agy refuses with an error of its own answers start-failed and its words, never its JSON-RPC code', async() => {
   const id = await api.made({ adapter: 'acp' });
 
   write(path.join(api.logs, `${ id }.mode`), 'fail-new', 0o644);
@@ -610,7 +621,7 @@ test('a failure with no name answers no code', async() => {
 
   assert.equal(typed.status, 500, JSON.stringify(typed.body));
   assert.match(typed.body.error, /FAKE internal error/);
-  assert.equal(typed.body.code, undefined, 'agy\'s own JSON-RPC code is not one the page knows');
+  assert.equal(typed.body.code, 'start-failed', 'agy\'s own JSON-RPC code is not one the page knows');
 });
 
 test('an agy conversation with no session yet gets a new one', async() => {
@@ -637,6 +648,14 @@ function fakeProc({ take = () => {}, fail = false, hold = false } = {}) {
   proc.pid = 4242;
   proc.stdin = new Writable({
     write(chunk, enc, done) {
+      const first = JSON.parse(chunk.toString('utf8').split('\n')[0] || '{}');
+
+      // claude's answer to the start's initialize (claude-stream-adapter.mjs, _answered), whatever its turns' writes do.
+      if (first.type === 'control_request' && first.request?.subtype === 'initialize') {
+        setImmediate(() => proc.stdout.write(`${ JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: first.request_id, response: {} } }) }\n`));
+
+        return done();
+      }
       if (fail) {
         return done(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
       }

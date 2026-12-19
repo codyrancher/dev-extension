@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   agentsApiSupervisor, agentsApiStructuredBusy, agentsApiRestartWaits, agentsApiHeldWords, agentsApiHeldUntil, AGENTS_API_VERSION, AGENTS_API_RESTART_HOLD_MS,
-  AGENTS_API_BACKOFF_MS,
+  AGENTS_API_BACKOFF_MS, AGENTS_API_HOLD_LOOK_MS,
 } from '../dev-api/agents-api.mjs';
 import { AGENTS_LISTING_FLOOR_MS, agentsListingApply, agentsListingEmpty } from '../dev-api/agents-listing.mjs';
 import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
@@ -61,7 +61,7 @@ const working = (adapter) => ({ id: 'agent-1', state: 'working', ...(adapter ? {
  * the clock, and `onExec` and `onSleep` let the pod change as a real one would.
  */
 function rig({
-  records = [], busy = null, answer = {}, onExec = () => {}, onSleep = () => {},
+  records = [], busy = null, answer = {}, onExec = () => {}, onSleep = () => {}, clockSleeps = false,
 } = {}) {
   const t = { now: T0 };
   const pod = {
@@ -71,12 +71,17 @@ function rig({
     records,
   };
   const execs = [];
+  const execAt = [];
   const lines = [];
   const sleeps = [];
+  // The supervisor's own timers (its held restart's looks), run only by passTo, at their times on the fake clock.
+  const timers = [];
   let busyAsked = 0;
+  let asked = 0;
   const fetchFn = async() => {
     const a = pod.answer;
 
+    asked++;
     if (!a.status) {
       throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED', message: 'refused' } });
     }
@@ -96,14 +101,20 @@ function rig({
 
       return busy ? busy() : agentsApiStructuredBusy(pod.records);
     },
-    exec: async(verb) => {
+    timer: (fn, ms) => timers.push({ fn, at: t.now + ms }),
+    exec:  async(verb) => {
       execs.push(verb);
+      execAt.push(t.now);
       onExec(verb, pod);
 
       return { out: 'state-api started (2) on 8111\ntoken 0123456789abcdef', pod: 'agent-x' };
     },
+    // `clockSleeps`: a sleep is one of the timers passTo runs, so something else may end it first.
     sleep: async(ms) => {
       sleeps.push(ms);
+      if (clockSleeps) {
+        return new Promise((resolve) => timers.push({ fn: resolve, at: t.now + ms }));
+      }
       t.now += ms;
       onSleep(sleeps.length, pod);
     },
@@ -116,8 +127,29 @@ function rig({
     await client.held.running;
   }
 
+  /** The clock moved on to `minutes` past T0 with nothing asking, each of the supervisor's timers run at its time. */
+  async function passTo(minutes) {
+    const end = T0 + minutes * MIN;
+
+    for (;;) {
+      timers.sort((a, b) => a.at - b.at);
+      if (!timers.length || timers[0].at > end) {
+        break;
+      }
+      const due = timers.shift();
+
+      t.now = due.at;
+      due.fn();
+      for (let i = 0; i < 6; i++) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      await client.held.running;
+    }
+    t.now = end;
+  }
+
   return {
-    client, pod, execs, lines, sleeps, readAt, t, busyAsked: () => busyAsked,
+    client, pod, execs, execAt, lines, sleeps, readAt, passTo, t, timers, busyAsked: () => busyAsked, asked: () => asked,
   };
 }
 
@@ -139,6 +171,148 @@ test('a working structured turn holds a stale seed\'s restart, said once, until 
   assert.ok(r.lines.includes('the structured turns ended after 90s of holding; restarting it'), r.lines.join('\n'));
   assert.equal(r.client.report().restartHeld, null);
   // Mutation: ignore the listing (never wait) - execs is ['restart'] at 0.
+});
+
+test('W3: the restart follows the last turn\'s end within a few seconds, with nothing asking', async() => {
+  const r = rig({ records: [working('stream-json')] });
+
+  await r.readAt(0);
+  // A second held answer while a look is set sets no second one.
+  await r.readAt(0.6);
+  assert.equal(r.timers.length, 1, 'one look at a time');
+  r.t.now = T0;
+  const askedAtHold = r.asked();
+
+  await r.passTo(0.5);
+  assert.equal(r.busyAsked(), 2 + 30_000 / AGENTS_API_HOLD_LOOK_MS, 'counted at each held answer, and again every look');
+  assert.deepEqual(r.execs, [], 'still held');
+  await r.passTo(1.5);
+  r.pod.records = [{ ...working('stream-json'), state: 'idle' }];
+  const ended = r.t.now;
+
+  await r.passTo(1.5 + 5 / 60);
+  assert.deepEqual(r.execs, ['restart']);
+  assert.ok(r.execAt[0] - ended <= AGENTS_API_HOLD_LOOK_MS, `restarted ${ (r.execAt[0] - ended) / 1000 }s after the turn ended`);
+  assert.ok(AGENTS_API_HOLD_LOOK_MS <= 5_000, 'a few seconds');
+  assert.equal(r.asked(), askedAtHold, 'nothing asked agents-api meanwhile');
+  assert.ok(r.lines.some((l) => /^the structured turns ended after \d+s of holding; restarting it$/.test(l)), r.lines.join('\n'));
+  assert.equal(r.client.report().restartHeld, null);
+  assert.equal(r.timers.length, 0, 'and no look is left set');
+});
+
+test('W3: at the hold\'s end the restart runs on its own, the turn still running', async() => {
+  const r = rig({ records: [working('acp')] });
+
+  await r.readAt(0);
+  await r.passTo(10 - 3 / 60);
+  assert.deepEqual(r.execs, [], 'held to the end');
+  assert.equal(r.client.report().restartHeld.busy, 1);
+  await r.passTo(10 + 3 / 60);
+  assert.deepEqual(r.execs, ['restart']);
+  assert.ok(r.execAt[0] >= T0 + AGENTS_API_RESTART_HOLD_MS && r.execAt[0] - (T0 + AGENTS_API_RESTART_HOLD_MS) <= AGENTS_API_HOLD_LOOK_MS, `at ${ (r.execAt[0] - T0) / 1000 }s`);
+  assert.ok(r.lines.includes('restarting it anyway after 10 minutes of holding: 1 structured turn running'), r.lines.join('\n'));
+});
+
+test('W3: a patient caller asleep on the hold asks again as soon as a look restarts it, not at its own next try', async() => {
+  const r = rig({
+    records:     [working('stream-json')],
+    answer:      { seed: '..a', status: 404 },
+    clockSleeps: true,
+    onExec:      (verb, pod) => {
+      pod.answer = { ...pod.answer, status: 200, pid: 50 };
+    },
+  });
+  let doneAt = 0;
+
+  r.t.now = T0;
+  const typed = r.client.patiently('/conversations/type', () => r.client.write('/conversations/type', { id: 'agent-1', text: 'FAKE hi' })).then((v) => {
+    doneAt = r.t.now;
+
+    return v;
+  });
+
+  for (let i = 0; i < 10 && !r.sleeps.length; i++) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.deepEqual(r.sleeps, [31_000], 'asleep to its own next try');
+  await r.passTo(10 / 60);
+  assert.equal(doneAt, 0);
+  r.pod.records = [];
+  await r.passTo(20 / 60);
+  assert.deepEqual(r.execs, ['restart']);
+  assert.ok(doneAt && doneAt - (T0 + 10_000) <= AGENTS_API_HOLD_LOOK_MS, `asked again ${ (doneAt - T0) / 1000 }s in, the turn having ended at 10s`);
+  assert.deepEqual(await typed, { version: AGENTS_API_VERSION, ok: true, service: { pid: 50 } });
+  assert.equal(r.client.held.holdSleepers.size, 0, 'and nobody left asleep on it');
+  // Mutations: holdOver never called after the exec (asked at 31s); sleepOnHold not used (the same); the sleeper not
+  // taken out of the set when its own sleep ends.
+});
+
+test('W3: a look keeps the hold\'s count current, and stops for a hold that is over or not this process\'s', async() => {
+  const counts = rig({ records: [working('acp'), working('stream-json')] });
+
+  await counts.readAt(0);
+  counts.pod.records = [working('acp')];
+  await counts.passTo(0.1);
+  assert.equal(counts.client.report().restartHeld.busy, 1, 'what GET /system/health says moves with the turns');
+
+  // Replaced meanwhile: the answer from a new pid ends the hold, and the next look does nothing.
+  const replaced = rig({ records: [working('acp')] });
+
+  await replaced.readAt(0);
+  replaced.pod.answer = { ...replaced.pod.answer, pid: 77, seed: '..b' };
+  await replaced.readAt(0.01);
+  assert.equal(replaced.client.report().restartHeld, null);
+  await replaced.passTo(1);
+  assert.deepEqual(replaced.execs, []);
+  assert.equal(replaced.timers.length, 0);
+
+  // A stopped pod is not restarted by a look, and nor is one this process no longer holds the lease for.
+  // And a hold that ends while a look counts its turns (an answer from a new pid) is left ended.
+  for (const lose of ['stopped', 'lease', 'ended while counting']) {
+    const t = { now: T0 };
+    const timers = [];
+    const execs = [];
+    let up = true;
+    let lease = true;
+    let counted = 0;
+    let client = null;
+
+    client = agentsApiSupervisor({
+      url:     'http://agents-api.fake',
+      fetch:   async() => new Response(JSON.stringify({ version: AGENTS_API_VERSION, ok: true, service: { pid: 41 } }), { status: 200, headers: { 'x-state-api': String(AGENTS_API_VERSION), 'x-state-seed': 'stale ..a ..b' } }),
+      holder:  () => lease,
+      running: () => up,
+      now:     () => t.now,
+      busy:    async() => {
+        counted++;
+        if (lose === 'ended while counting' && counted > 1) {
+          client.held.restartHeld = null;
+        }
+
+        return 1;
+      },
+      timer:   (fn, ms) => timers.push({ fn, at: t.now + ms }),
+      exec:    async(verb) => (execs.push(verb), { out: 'token 0123456789abcdef' }),
+    });
+
+    await client.call('/healthz').catch(() => {});
+    await client.held.running;
+    assert.ok(client.report().restartHeld, lose);
+    if (lose === 'stopped') {
+      up = false;
+    } else if (lose === 'lease') {
+      lease = false;
+    }
+    t.now = T0 + AGENTS_API_RESTART_HOLD_MS + 1;
+    timers.shift().fn();
+    for (let i = 0; i < 4; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    await client.held.running;
+    assert.deepEqual([execs, timers.length], [[], 0], lose);
+    assert.equal(!!client.report().restartHeld, lose !== 'ended while counting', `${ lose }: the hold left as it was`);
+    assert.equal(counted, lose === 'ended while counting' ? 2 : 1, `${ lose }: its turns are not counted for nothing`);
+  }
 });
 
 test('a tmux pane does not hold it: it outlives the restart', async() => {
@@ -429,6 +603,7 @@ test('a patient caller waits a held restart out to the hold\'s next look, and gi
   await assert.rejects(r.client.patiently('/conversations/type', type, { boundMs: 60_000 }), (e) => e.notYet === 'held'
     && e.message === `Workbench is updating. It waits for 1 reply to finish first, ${ UNTIL }.`);
   assert.deepEqual(r.sleeps, [31_000, 29_000], 'to the hold\'s next look, then what was left of its budget');
+  assert.equal(r.client.held.holdSleepers.size, 0, 'each sleep on the hold, ended by itself, leaves nobody to wake');
   assert.deepEqual(r.execs, []);
   assert.ok(r.lines.includes('holds its restart for structured turns; waiting to ask /conversations/type'), r.lines.join('\n'));
   assert.ok(r.lines.includes('still holding its restart before /conversations/type; giving up after 60s of waiting'), r.lines.join('\n'));

@@ -1348,6 +1348,7 @@ const conversationFold = {
  * Overlay a live structured adapter's state onto the tmux-based `facts` entry for `id`.
  * Conversations running on `acp` or `stream-json` have no tmux pane, so without this
  * `/conversations` would report `alive: false` and show the resting "Open conversation" screen.
+ * A closed one's row is the listing's, as a pane's is (I1).
  */
 function adapterFactOverlay(id, baseFact) {
   const adapter = adapterManager?.sessions?.get(id);
@@ -2208,7 +2209,7 @@ const LOCATION = /^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$/;
 const ADAPTER_MODE = /^(tmux|acp|stream-json)$/;
 /** Failures answered by name (`code`), for the page to word: agy-acp-adapter.mjs's RESUME_FAILED. */
 // `not-sent`: claude exited before taking the message, on its start and on one more (the stream-json adapter's).
-const FAILURE_CODES = new Set(['resume-failed', 'not-sent']);
+const FAILURE_CODES = new Set(['resume-failed', 'not-sent', 'start-failed']);
 
 function failureCode(e) {
   return FAILURE_CODES.has(e?.code) ? { code: e.code } : {};
@@ -4544,9 +4545,10 @@ function openAdapterChat(socket, head, {
         try {
           send(shared.chatSocketAdapterState(id, (await live()).snapshot()));
         } catch (e) {
-          if (fs.existsSync(restingFile)) {
-            send(await restState());
-          }
+          // A state before the ack, so the chat's last is not the waking one: at rest still, or gone.
+          send(fs.existsSync(restingFile) ? await restState() : shared.chatSocketAdapterState(id, {
+            id, adapter: activeMode, phase: 'gone', error: String(e?.message || e),
+          }));
           throw e;
         }
 
@@ -4678,7 +4680,8 @@ function openAdapterChat(socket, head, {
         commandAt.set(id, Date.now());
         handleCommand(got);
       } else if (got.ask) {
-        const snap = mgr?.getSnapshot(id);
+        // Not while it starts: its state then is the one it was made with, not one its CLI has said (ST-9).
+        const snap = mgr && !mgr.starting(id) && !wakes.has(id) ? mgr.getSnapshot(id) : null;
 
         askedTo = Math.max(askedTo, got.ask);
         send(snap ? shared.chatSocketAdapterState(id, snap) : { kind: 'same', asked: got.ask });

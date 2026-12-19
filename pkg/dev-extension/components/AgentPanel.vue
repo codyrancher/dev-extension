@@ -1487,6 +1487,7 @@ export default {
             label="New conversation"
             :value="defaultCli"
             :options="NEW_CONVERSATION_CHOICES"
+            :disabled="!!startHeld"
             @pick="startNew"
           >
             <SIcon
@@ -1495,6 +1496,16 @@ export default {
             />
           </SplitButton>
         </Box>
+        <!-- A start held for running replies, from the + as from the dialog: when it goes (UP-4). -->
+        <UiText
+          v-if="agentOwn && !narrow && startHeld"
+          size="sm"
+          tone="muted"
+          truncate
+          data-testid="agent-start-held"
+        >
+          {{ startHeld }}
+        </UiText>
         <Spacer />
         <Row
           gap="2"

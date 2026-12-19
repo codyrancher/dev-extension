@@ -1,0 +1,30 @@
+{
+ "phase": "idle",
+ "error": "",
+ "errorCode": "",
+ "mode": "default",
+ "turns": [
+  {
+   "role": "user",
+   "status": "",
+   "text": "Run exactly this shell command with the Bash tool: echo corpus > note.txt. If it is refused, reply with one word: refused.",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "refused",
+   "thought": "",
+   "toolCalls": [
+    {
+     "title": "Bash",
+     "status": "error",
+     "output": "<44 chars>"
+    }
+   ]
+  }
+ ],
+ "requests": [],
+ "queued": 0
+}

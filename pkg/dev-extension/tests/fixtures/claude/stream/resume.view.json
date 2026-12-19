@@ -1,0 +1,24 @@
+{
+ "phase": "idle",
+ "error": "",
+ "errorCode": "",
+ "mode": "bypassPermissions",
+ "turns": [
+  {
+   "role": "user",
+   "status": "",
+   "text": "In one short sentence, what happened to the command you were running?",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "The `sleep 25; echo slept` command was cut off when the session ended, so I never got its result and don't know whether it finished.",
+   "thought": "",
+   "toolCalls": []
+  }
+ ],
+ "requests": [],
+ "queued": 0
+}

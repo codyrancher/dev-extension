@@ -53,7 +53,7 @@ function notSent(mod) {
   assert.deepEqual([mod.error.value, mod.draft.value], ['', '']);
 }
 
-test('N=2 0.3.10005: turn, forget, then the not-sent ack: the copy hides, shows again, and is BD-4 with Send again', async(t) => {
+test('N=2 0.3.10005: turn, forget, then the not-sent ack: the copy hides, shows again, and is BD-4 with Send again', { timeout: 30_000 }, async(t) => {
   const mod = await sentOne(t);
 
   await say(mod, withTurn());
@@ -72,7 +72,7 @@ test('N=2 0.3.10005: turn, forget, then the not-sent ack: the copy hides, shows 
   assert.deepEqual(mod.pending.value, [], 'taken: its ack said so');
 });
 
-test('turn, not-sent ack, then forget: hidden while the turn is there, BD-4 once it goes', async(t) => {
+test('turn, not-sent ack, then forget: hidden while the turn is there, BD-4 once it goes', { timeout: 30_000 }, async(t) => {
   const mod = await sentOne(t);
 
   await say(mod, withTurn());
@@ -84,7 +84,7 @@ test('turn, not-sent ack, then forget: hidden while the turn is there, BD-4 once
   notSent(mod);
 });
 
-test('a not-sent ack with no turn at all: BD-4 at once, and the next state leaves it so', async(t) => {
+test('a not-sent ack with no turn at all: BD-4 at once, and the next state leaves it so', { timeout: 30_000 }, async(t) => {
   const mod = await sentOne(t);
 
   ack(mod, NOT_SENT);
@@ -94,7 +94,7 @@ test('a not-sent ack with no turn at all: BD-4 at once, and the next state leave
   notSent(mod);
 });
 
-test('an ok ack settles it, before or after its turn, and a forget after it brings nothing back', async(t) => {
+test('an ok ack settles it, before or after its turn, and a forget after it brings nothing back', { timeout: 30_000 }, async(t) => {
   const before = await sentOne(t);
 
   await say(before, withTurn());
@@ -114,7 +114,7 @@ test('an ok ack settles it, before or after its turn, and a forget after it brin
   assert.deepEqual(first.pending.value, []);
 });
 
-test('a lost ack whose turn had come: not sent twice, hidden while the turn is there, BD-4 with Send again if it goes', async(t) => {
+test('a lost ack whose turn had come: not sent twice, hidden while the turn is there, BD-4 with Send again if it goes', { timeout: 30_000 }, async(t) => {
   const mod = await sentOne(t);
 
   await say(mod, withTurn());
@@ -147,7 +147,7 @@ test('a lost ack whose turn had come: not sent twice, hidden while the turn is t
   assert.deepEqual(mod.pending.value, []);
 });
 
-test('a lost ack whose turn went before the open: sent again on the open, as any held message (M4), not BD-4', async(t) => {
+test('a lost ack whose turn went before the open: sent again on the open, as any held message (M4), not BD-4', { timeout: 30_000 }, async(t) => {
   const mod = await sentOne(t);
 
   await say(mod, withTurn());
@@ -164,7 +164,7 @@ test('a lost ack whose turn went before the open: sent again on the open, as any
   assert.deepEqual(mod.pending.value, []);
 });
 
-test('a terminal copy in a chat that became structured is still taken off by its turn: only the ack rule changed', async(t) => {
+test('a terminal copy in a chat that became structured is still taken off by its turn: only the ack rule changed', { timeout: 30_000 }, async(t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const mod = await makeRig({ adapter: 'stream-json', cliName: 'claude' });
 
@@ -174,7 +174,7 @@ test('a terminal copy in a chat that became structured is still taken off by its
   assert.deepEqual(mod.pending.value.map((p) => p.key), ['tmux-2']);
 });
 
-test('a kept copy is not waiting: the restart\'s count, InlineChat\'s "waiting to go in" and the transcript skip it', () => {
+test('a kept copy is not waiting: the restart\'s count, InlineChat\'s "waiting to go in" and the transcript skip it', { timeout: 30_000 }, () => {
   const chat = read('chat-conversation.ts');
 
   assert.match(chat, /return !hiddenByTurn\(p\) && \(!pk \|\| !queuedKeys\.some\(/, 'the transcript draws the turn, not the copy too');
@@ -182,7 +182,7 @@ test('a kept copy is not waiting: the restart\'s count, InlineChat\'s "waiting t
   assert.match(read('components/chat/InlineChat.vue'), /const waitingCount = computed\(\(\) => pending\.value\.filter\(\(p\) => !chat\.hiddenByTurn\(p\)\)\.length \+/);
 });
 
-test('hiddenByTurn: a structured copy that went, while a turn with its words has come since it went; nothing else', async(t) => {
+test('hiddenByTurn: a structured copy that went, while a turn with its words has come since it went; nothing else', { timeout: 30_000 }, async(t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const mod = await makeRig({ adapter: 'stream-json', cliName: 'claude' });
 

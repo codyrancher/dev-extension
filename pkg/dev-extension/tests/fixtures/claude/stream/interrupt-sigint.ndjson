@@ -1,0 +1,28 @@
+{"k":"start","argv":["--print","--input-format","stream-json","--output-format","stream-json","--include-partial-messages","--verbose","--replay-user-messages","--dangerously-skip-permissions","--permission-prompt-tool","stdio"]}
+{"k":"in","f":{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Run exactly this with the Bash tool: sleep 30; echo slept. Then reply with one word: done."}]}}}
+{"k":"out","f":{"type":"system","subtype":"hook_started","session_id":"07411afb-ccec-4b04-863c-b75c288c3121"}}
+{"k":"out","f":{"type":"system","subtype":"hook_response","session_id":"07411afb-ccec-4b04-863c-b75c288c3121"}}
+{"k":"out","f":{"type":"system","subtype":"init","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","model":"claude-opus-5-5","permissionMode":"bypassPermissions"}}
+{"k":"out","f":{"type":"system","subtype":"status","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","status":"requesting"}}
+{"k":"out","f":{"type":"user","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","isReplay":true,"parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"text","text":"Run exactly this with the Bash tool: sleep 30; echo slept. Then reply with one word: done."}]}}}
+{"k":"out","f":{"type":"stream_event","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","parent_tool_use_id":null,"event":{"type":"message_start"}}}
+{"k":"out","f":{"type":"stream_event","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","parent_tool_use_id":null,"event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_016rcLEsxgaWH2jqW8Efdu3F","name":"Bash","input":{}}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta"}}}}
+{"k":"out","f":{"type":"assistant","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_016rcLEsxgaWH2jqW8Efdu3F","name":"Bash","input":{"command":"sleep 30; echo slept","description":"Sleep 30 seconds then print slept"}}]}}}
+{"k":"out","f":{"type":"stream_event","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","parent_tool_use_id":null,"event":{"type":"content_block_stop","index":0}}}
+{"k":"out","f":{"type":"stream_event","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","parent_tool_use_id":null,"event":{"type":"message_delta","delta":{}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","parent_tool_use_id":null,"event":{"type":"message_stop"}}}
+{"k":"out","f":{"type":"rate_limit_event","session_id":"07411afb-ccec-4b04-863c-b75c288c3121"}}
+{"k":"out","f":{"type":"system","subtype":"task_started","session_id":"07411afb-ccec-4b04-863c-b75c288c3121"}}
+{"k":"sig","sig":"SIGINT"}
+{"k":"out","f":{"type":"system","subtype":"task_notification","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","status":"stopped"}}
+{"k":"out","f":{"type":"user","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_016rcLEsxgaWH2jqW8Efdu3F","content":"The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.","is_error":true}]}}}
+{"k":"out","f":{"type":"user","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}}
+{"k":"out","f":{"type":"result","subtype":"error_during_execution","session_id":"07411afb-ccec-4b04-863c-b75c288c3121","is_error":true,"errors":["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"],"terminal_reason":"aborted_tools","stop_reason":"tool_use","total_cost_usd":0.127459,"duration_ms":6401,"usage":{"input_tokens":2,"output_tokens":90}}}
+{"k":"exit","code":0,"signal":null}

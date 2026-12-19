@@ -167,7 +167,13 @@ test('ST-4v, ST-9 and ST-7 at rest: restingWords says them, in their own muted r
 
   assert.equal(computedOf('restingWords', self({})), '', 'the owner and a collaborator see ST-4');
   assert.equal(computedOf('restingWords', self({ viewer: true })), 'Claude is resting.', 'ST-4v');
-  assert.equal(computedOf('restingWords', self({ warmFailed: { code: 'start-failed' } })), 'Claude did not start. Sending a message tries again.', 'ST-9');
+  const unstarted = self({ warmFailed: { code: 'start-failed' } });
+
+  unstarted.goneWords = gone(unstarted);
+  assert.equal(computedOf('restingWords', unstarted), 'Claude did not start. Sending a message tries again.', 'ST-9');
+  // A claude that fails at start (A's `start-failed`) and is left gone rather than at rest says ST-9 there too.
+  assert.equal(gone(unstarted), 'Claude did not start. Sending a message tries again.', 'ST-9 when gone');
+  assert.equal(gone(self({ warmFailed: { code: 'start-failed' }, agentName: 'Antigravity' })), 'Antigravity did not start. Sending a message tries again.');
   const agy = self({ agentName: 'Antigravity', warmFailed: { code: 'resume-failed' } });
 
   agy.goneWords = gone(agy);

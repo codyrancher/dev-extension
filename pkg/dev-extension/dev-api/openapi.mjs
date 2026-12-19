@@ -138,6 +138,12 @@ export const OPENAPI = {
           '',
           '`?wait=<seconds>` (at most 1500) answers once the setup has settled - done, waiting or',
           'failed - and `note` then says how it ended: what an automation\'s script prints.',
+          '',
+          'A message agents-api cannot take yet (its restart held for running replies, or a route it does not serve yet:',
+          'what is a 503 with `notYet` elsewhere) is never a 503 here, since the workspace is made or found: the answer has',
+          '`deferred: true` and `conversation: null`, the setup keeps it (`setup.pending`: `{ title, id?, at }` each, `id`',
+          'when its conversation was made already) with `setup.held` while it is held, and its `conversation` step gives',
+          'it once agents-api can take it. A request that waits (`?wait=`) is answered with the conversation it went to.',
         ].join('\n'),
         requestBody: {
           content: {
@@ -1244,11 +1250,12 @@ export const OPENAPI = {
           'conversation driven by keys (the sign-in\'s); any other value is a 400.',
           '',
           'One refused its context or its message is ended again, so asking again makes one conversation.',
-          'One whose pane did not start is kept, and the 502 says so. Unlike POST /workspaces this routes',
-          'nothing by title: it always makes a new conversation.',
+          'One whose start agents-api cannot take yet (its restart held for running replies: the 503 with `notYet`) is',
+          'ended again too, and the 503 is the answer. One whose pane did not start otherwise is kept, and the 502 says so.',
+          'Unlike POST /workspaces this routes nothing by title: it always makes a new conversation.',
         ].join('\n'),
         responses:   {
-          200: { description: '`{ id, title, workspace, cli, model, effort, mode, adapter, started, prepared?, queued? }`; `adapter` is the runtime the agent pod wrote for it (\'\' when it wrote none), and `queued` all that is waiting for its pane.' },
+          200: { description: '`{ id, title, workspace, cli, model, effort, mode, adapter, started, prepared?, queued? }`; `adapter` is the runtime its start ran when it was started, else the one the agent pod wrote for it (\'\' when it wrote none), with `fallback` when that start fell back to the terminal; and `queued` all that is waiting for its pane.' },
           400: { description: 'A field that is not what it should be.' },
           409: { description: 'The workspace is being deleted.' },
           502: { description: 'It was made, but its pane did not start.' },
@@ -1367,7 +1374,7 @@ export const OPENAPI = {
         operationId: 'startConversationPane',
         summary:     'Start its pane detached, so its agent runs (and reads what is queued) with nobody attached.',
         description: '`{ cli }` (`claude` or `agy`) for a conversation that has never run; otherwise its pane\'s own record says. A workspace\'s pane runs in the workspace\'s checkout with its commands tunnelled into the workspace\'s pod.',
-        responses:   { 200: { description: '`{ id, started: true }`' }, 400: { description: 'Not a CLI.' }, 502: { description: 'The pane did not start.' }, 503: { description: 'The agent pod is still installing the pane\'s tools (GET /system/agent-tools says how far): start it again when that is done.' } },
+        responses:   { 200: { description: '`{ id, started: true, adapter?, fallback? }`: `adapter` is what agents-api started (`tmux`, `stream-json` or `acp`), absent from one too old to say; `fallback` when a structured start fell back to the terminal.' }, 400: { description: 'Not a CLI.' }, 502: { description: 'The pane did not start.' }, 503: { description: 'The agent pod is still installing the pane\'s tools (GET /system/agent-tools says how far): start it again when that is done.' } },
       },
     },
     '/conversations/{id}/rest': {
@@ -1387,9 +1394,9 @@ export const OPENAPI = {
       post: {
         operationId: 'forkConversation',
         summary:     'Fork it: a new conversation beside it that opens with its history, its pane started.',
-        description: 'Made in the same workspace (or the drawer), its transcript copied under a new id in the agent pod, then its pane started on the CLI the original is held with. `{ title, cli, by }` are optional. A conversation that has said nothing yet has no history to fork (409), and the conversation made for a fork that failed is ended again.',
+        description: 'Made in the same workspace (or the drawer), its transcript copied under a new id in the agent pod, then its pane started on the CLI the original is held with. `{ title, cli, by }` are optional. A conversation that has said nothing yet has no history to fork (409), and the conversation made for a fork that failed is ended again. A pane start agents-api cannot take yet (a restart held for running replies), after the transcript was copied, keeps the fork: it is answered `started: false` and `startsLater: { note, held? }` (`held` the hold\'s `{ busy, until }`, only for a hold), and started as soon as it can be.',
         responses:   {
-          200: { description: '`{ id, title, source, workspace, cli }`: the fork.' },
+          200: { description: '`{ id, title, source, workspace, cli, started?, startsLater? }`: the fork.' },
           409: { description: 'Nothing to fork: it has not said anything yet, or its transcript is gone.' },
           502: { description: 'The fork has the history, but its pane did not start.' },
         },

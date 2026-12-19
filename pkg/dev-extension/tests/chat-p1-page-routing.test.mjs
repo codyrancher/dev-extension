@@ -248,6 +248,94 @@ test('M6: no error the adapters write reaches the page as it is; an exit is the 
   assert.equal(mod.adapterErrorLine('The message was not sent: Claude exited before taking it (Claude stream process exited (code=1, signal=null)).', 'Claude'), '');
 });
 
+/** ChatPane's own computed, run over a state: what its warning box under the transcript says. */
+function chatPaneLine(name, self) {
+  const pane = fs.readFileSync(path.join(PKG, 'components/ChatPane.vue'), 'utf8');
+  const at = pane.indexOf(`    ${ name }() {`);
+
+  assert.ok(at >= 0, `ChatPane has ${ name }`);
+  // eslint-disable-next-line no-new-func
+  return new Function(`return function ${ pane.slice(at + 4, pane.indexOf('\n    },', at) + 6) }`)().call(self);
+}
+
+/** Text the page never draws as it is (N=2: agy's "Session not found: <uuid>" in a warning box beside ST-7). */
+const RAW = [
+  'Session not found: eb5e0553-1c2d-4e5f-8a9b-0c1d2e3f4a5b',
+  'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+  'TypeError: fake.read is not a function\n    at readIt (/opt/fake/index.js:1:2)',
+  'TypeError: fake.read is not a function\n    at readIt (index.js:1:2)',
+  'Could not read /workspace/.home/.claude/projects/fake/session.jsonl',
+  'spawn agy ENOENT',
+  'Request failed (code=1)',
+  'No session 4f0a9c1e2b3d4e5f6a7b8c9d0e1f2a3b',
+];
+
+test('M6, every surface: no adapter or CLI plumbing reaches the red line, the warning box, a status row, a bubble or a toast', async(t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ER4 = (agent) => `Something went wrong reaching ${ agent }. Try again in a moment.`;
+
+  for (const [cliName, adapter, agent] of [['claude', 'stream-json', 'Claude'], ['agy', 'acp', 'Antigravity']]) {
+    const mod = await makeRig({ adapter, cliName });
+
+    await connected(mod);
+    mod.cli.value = cliName;
+    const drawn = () => {
+      const self = { state: mod.state.value, agentName: agent, warmFailed: mod.warmFailed?.value || null, viewer: false };
+
+      return [
+        mod.error.value, chatPaneLine('statusLine', self), chatPaneLine('goneWords', self), chatPaneLine('restingWords', self),
+        ...mod.messages.value.flatMap((m) => [m.text, ...(m.tools || []).map((x) => x.result || '')]), ...mod.pending.value.map((p) => p.text),
+      ].join('\n');
+    };
+    const raws = [...adapterErrors().map((e) => e.text), ...RAW];
+
+    for (const text of raws) {
+      for (const where of ['state', 'event']) {
+        socketOf(mod).say(stateFrame());
+        if (where === 'state') {
+          socketOf(mod).say({ ...stateFrame({ error: text }), adapter });
+        } else {
+          socketOf(mod).say({ kind: 'adapter_event', adapter, event: { type: 'error', error: text } });
+        }
+        await flush();
+        assert.ok(!drawn().includes(text), `${ cliName }, ${ where }: "${ text }" is drawn somewhere`);
+        assert.ok([ER4(agent), ''].includes(mod.error.value), `${ cliName }, ${ where }: "${ text }" is ER-4 or nothing`);
+      }
+    }
+    // The CLI's own plain words (a rate limit, an API error with no body) still stand: M6.
+    socketOf(mod).say({ ...stateFrame({ error: 'FAKE quota exceeded, try again later.' }), adapter });
+    await flush();
+    assert.deepEqual([mod.error.value, mod.state.value.error], ['FAKE quota exceeded, try again later.', 'FAKE quota exceeded, try again later.']);
+    assert.equal(chatPaneLine('statusLine', { state: mod.state.value, agentName: agent }), 'FAKE quota exceeded, try again later.');
+
+    // Beside a status row that says why (ST-7: a failed reopen; ST-9: a failed warm), no words of anyone's, plain or not.
+    for (const said of [{ phase: 'gone', closedReason: 'resume-failed' }, { phase: 'absent', resting: true }]) {
+      for (const text of ['FAKE plain words of a reopen that failed.', RAW[0]]) {
+        socketOf(mod).say({ ...stateFrame({ ...said, error: text }), adapter });
+        await flush();
+        assert.deepEqual([mod.error.value, mod.state.value.error], ['', ''], `${ JSON.stringify(said) }: "${ text }"`);
+        assert.equal(chatPaneLine('statusLine', { state: mod.state.value, agentName: agent }), '');
+        // An error event on that state: the same.
+        socketOf(mod).say({ kind: 'adapter_event', adapter, event: { type: 'error', error: text } });
+        await flush();
+        assert.deepEqual([mod.error.value, mod.state.value.error], ['', ''], `${ JSON.stringify(said) }, event: "${ text }"`);
+        assert.ok(!drawn().includes(text));
+      }
+    }
+    assert.ok(mod.rig.notes.some((n) => String(n[2] || '').includes(RAW[0])), 'the words go to the log');
+  }
+
+  // Where adapter words could otherwise be drawn: the chat's templates bind only the mapped lines, and nothing toasts.
+  for (const file of ['components/ChatPane.vue', 'components/chat/InlineChat.vue']) {
+    const template = fs.readFileSync(path.join(PKG, file), 'utf8').split('<script')[0];
+
+    assert.doesNotMatch(template, /\{\{[^}]*\b(?:state|snap|frame|ack|ev|event)\??\.(?:error|message|detail|reason)\b[^}]*\}\}/, `${ file }: raw words bound`);
+  }
+  for (const file of ['chat-conversation.ts', 'components/ChatPane.vue', 'components/chat/InlineChat.vue']) {
+    assert.doesNotMatch(fs.readFileSync(path.join(PKG, file), 'utf8'), /growl|\$toast|toast\(/i, `${ file } toasts`);
+  }
+});
+
 test('a message the CLI exited before taking is not sent (BD-4), whatever the code; the red line says nothing', async(t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const refusal of [
@@ -706,12 +794,13 @@ test('readAgain keeps a structured conversation structured; another conversation
     ...names.map((n) => `const ${ n } = ref<any>(${ n === 'state' ? '{}' : n === 'restarted' ? '0' : 'null' });`),
     'const from = ref<any>({ adapter: undefined });',
     'const adapterMode = ref<any>("acp");',
-    'let heldFor = "conv-fake-1"; let trouble: any = null; let checkingNow = ""; let seekingModelIn = ""; let adapterSnapshot: any = null; let pendingHandoff = ""; let attempts = 0; let refusedFor = "";',
+    'let heldFor = "conv-fake-1"; let trouble: any = null; let checkingNow = ""; let seekingModelIn = ""; let adapterSnapshot: any = null; let pendingHandoff = ""; let attempts = 0; let refusedFor = ""; let sendAfter = false; let enterOnEmpty = 0;',
     'const leanMemo = new Map(); const checkAgain = new Map();',
     'const keepNow = () => {}; const chatTroubleNone = () => null; const readPending = () => []; const noOptions = () => ({}); const noModelEvidence = () => ({});',
     'const resetConnecting = () => {}; const unfollow = () => {}; const startReading = () => {};',
     innerFn(chatSource, '  function adapterAtStart('),
     innerFn(chatSource, '  function readAgain('),
+    'export const pressed = (o?: any) => { if (o) { sendAfter = o.sendAfter; enterOnEmpty = o.enterOnEmpty; } return { sendAfter, enterOnEmpty }; };',
     'export { readAgain, adapterMode, from };',
   ].join('\n'));
   const mod = await import(pathToFileURL(file).href);
@@ -725,6 +814,10 @@ test('readAgain keeps a structured conversation structured; another conversation
   mod.from.value = { adapter: undefined };
   mod.readAgain('conv-fake-3');
   assert.equal(mod.adapterMode.value, 'tmux', 'another conversation the host says nothing of is a terminal until it says');
+  // An Enter pressed in the last conversation is not this one's (D22).
+  mod.pressed({ sendAfter: true, enterOnEmpty: 1 });
+  mod.readAgain('conv-fake-4');
+  assert.deepEqual(mod.pressed(), { sendAfter: false, enterOnEmpty: 0 });
 });
 
 test('after a reload a structured message is held again, its "seen" kept so the drain knows whether it arrived', async(t) => {

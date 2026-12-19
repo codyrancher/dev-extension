@@ -35,5 +35,5 @@ test('a resting conversation says so over its history, and how to wake it; the c
   assert.match(chat, /restingShown\(\) \{\n(?:\s*\/\/.*\n)?\s*return !!\(this\.polledAt && this\.cliKnown && this\.state\.phase === 'absent' && \(this\.messages\.length \|\| this\.structured\)\) && this\.restart\.step !== 'restarting';/);
   assert.match(chat, /<template v-if="!attached && !polledAt(?: && !\(structured && madeHere\))?">\s+Reading this conversation…/);
   // Sending is what wakes it (chat-conversation.ts, send): a read first, then the wake.
-  assert.match(read('chat-conversation.ts'), /if \(!attached\.value\) \{\s+await wake\(\);/);
+  assert.match(read('chat-conversation.ts'), /if \(!attached\.value\) \{\s+if \(await wake\(\)\) \{/);
 });

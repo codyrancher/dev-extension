@@ -55,8 +55,17 @@ const sid = resume || named || crypto.randomUUID();
 const refused = resume && !fs.existsSync(file(resume));
 // The session named as claude starts, before any message (its startup hooks say it).
 if (!refused) send({ type: 'system', subtype: 'hook_response', session_id: sid });
+// As 2.1.353 does, measured: a resume of a session it has none of is refused as it starts, message or none, and the
+// start's \`initialize\` is never answered.
+if (refused) {
+  send({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 0, session_id: sid, errors: ['No conversation found with session ID: ' + sid], startup_failure_reason: 'resume_target_not_found' });
+  process.stderr.write('No conversation found with session ID: ' + sid + '\\n');
+  setTimeout(() => process.exit(1), 20);
+}
 readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line) => {
   let msg; try { msg = JSON.parse(line); } catch { return; }
+  // claude answers the start's \`initialize\` (claude-stream-adapter.mjs, _answered) before any message.
+  if (!refused && msg.type === 'control_request' && msg.request && msg.request.subtype === 'initialize') { send({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: {} } }); return; }
   if (msg.type !== 'user') return;
   if (refused) {
     send({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 0, session_id: sid, errors: ['No conversation found with session ID: ' + sid], startup_failure_reason: 'resume_target_not_found' });
@@ -289,8 +298,9 @@ test('(2) a message claude never takes, on its start and on one more, is not sen
 
 /**
  * A claude in this process, for what a real one does too rarely to catch: `epipe`, one whose stdin fails every write
- * (it has gone, and its exit is not in yet); `mute`, one that exits on its first message without reading it; `taking`,
- * one that says each message back and answers it; `crashing`, one that says it back and then exits.
+ * after its start (it has gone, and its exit is not in yet); `mute`, one that exits on its first message without
+ * reading it; `taking`, one that says each message back and answers it; `crashing`, one that says it back and then
+ * exits. Each answers its start's initialize (claude-stream-adapter.mjs, _answered): each is up before it fails.
  */
 function inProcess(kind) {
   const proc = new EventEmitter();
@@ -311,12 +321,26 @@ function inProcess(kind) {
     }
   };
   proc.kill = (signal) => proc.exit(null, signal);
+  const answered = (line) => {
+    const msg = JSON.parse(line);
+
+    if (msg.type !== 'control_request' || msg.request?.subtype !== 'initialize') {
+      return false;
+    }
+    setImmediate(() => proc.stdout.write(`${ JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: {} } }) }\n`));
+
+    return true;
+  };
+
   if (kind === 'epipe') {
-    proc.stdin = new Writable({ write: (chunk, enc, done) => done(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })) });
+    proc.stdin = new Writable({ write: (chunk, enc, done) => (answered(chunk.toString('utf8').trim()) ? done() : done(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))) });
   } else {
     proc.stdin = new PassThrough();
     proc.stdin.on('data', (chunk) => {
       for (const line of chunk.toString('utf8').split('\n').filter(Boolean)) {
+        if (answered(line)) {
+          continue;
+        }
         const msg = JSON.parse(line);
 
         if (kind === 'mute') {

@@ -307,8 +307,8 @@ test('ST-8, NT-3 and BD-1w: waking is said at once; a message sent meanwhile goe
   assert.deepEqual(turnsOf(mod), ['first while waking'], 'the first goes at once; the second waits its turn');
   const first = mod.pending.value[0];
 
-  assert.equal(first.waking, true);
-  assert.deepEqual(heldBadge(first, 'Antigravity', { waking: !!first.waking }), { word: 'queued', tone: 'waiting', title: 'Sends once Antigravity is ready' });
+  assert.equal(mod.waitsOnWake(first), true);
+  assert.deepEqual(heldBadge(first, 'Antigravity', { waking: mod.waitsOnWake(first) }), { word: 'queued', tone: 'waiting', title: 'Sends once Antigravity is ready' });
   assert.equal(mod.wakingCount.value, 1);
   assert.equal(mod.heldNote.value, '1 message will send once Antigravity is ready.');
 
@@ -316,8 +316,8 @@ test('ST-8, NT-3 and BD-1w: waking is said at once; a message sent meanwhile goe
   await flush();
   assert.equal(mod.wakingCount.value, 0, 'ready: the count drops');
   assert.equal(mod.heldNote.value, '');
-  assert.equal(mod.pending.value[0].waking, false, 'BD-2 now');
-  assert.equal(heldBadge(mod.pending.value[0], 'Antigravity', { waking: !!mod.pending.value[0].waking }).word, 'sending');
+  assert.equal(mod.waitsOnWake(mod.pending.value[0]), false, 'BD-2 now');
+  assert.equal(heldBadge(mod.pending.value[0], 'Antigravity', { waking: mod.waitsOnWake(mod.pending.value[0]) }).word, 'sending');
 });
 
 test('NT-3 counts every message sent while waking', async(t) => {
@@ -329,7 +329,7 @@ test('NT-3 counts every message sent while waking', async(t) => {
   socketOf(mod).say(waking());
   await flush();
   await typed(mod, 'one');
-  mod.pending.value = [...mod.pending.value, { key: 'p-fake-2', structured: true, queued: true, waking: true, text: 'two' }];
+  mod.pending.value = [...mod.pending.value, { key: 'p-fake-2', structured: true, queued: true, text: 'two' }];
   assert.equal(mod.heldNote.value, '2 messages will send once Antigravity is ready.');
 });
 
@@ -387,6 +387,68 @@ test('ST-5: a send to a resting chat says it is waking from the send to its ack,
   closed.begin();
   await typed(closed, 'held first');
   assert.equal(closed.pasting.value, '', 'with no socket, connecting is said first (ST-1), not waking');
+});
+
+test('ST-8s: never "Woke" before the CLI has the message: a new adapter\'s idle state is not it, and a start that fails says nothing', async(t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+  const sentOf = (mod) => mod.rig.frames.find((f) => f.cmd === 'send_turn');
+
+  // N=2 on 0.3.10006: the start failed, and "Woke in 1s" stood beside the not-sent bubble.
+  for (const [how, fail] of [
+    ['an ack that says no', (mod) => socketOf(mod).say({ kind: 'adapter_ack', cmd: 'send_turn', cmdId: sentOf(mod).cmdId, ok: false, code: 'cli-exited', error: 'Claude exited before it took the message' })],
+    ['the CLI gone first, then the ack', (mod) => {
+      socketOf(mod).say(frame({ phase: 'gone', error: 'Claude stream process exited (code=1, signal=null)' }));
+      socketOf(mod).say({ kind: 'adapter_ack', cmd: 'send_turn', cmdId: sentOf(mod).cmdId, ok: false, code: 'cli-exited' });
+    }],
+  ]) {
+    const mod = await atRest({ noWarm: true });
+
+    mod.rig.answer = (msg) => (msg.cmd === 'send_turn' ? null : { ok: true });
+    await typed(mod, 'wake up');
+    socketOf(mod).say(waking());
+    await flush();
+    t.mock.timers.tick(1_000);
+    // The adapter's own first state: idle before its CLI has said anything.
+    socketOf(mod).say(live());
+    await flush();
+    assert.equal(mod.pasting.value, 'Waking this conversation…', `${ how }: still waking, the CLI has not answered`);
+    fail(mod);
+    await flush();
+    assert.equal(mod.pending.value[0]?.failed, true, `${ how }: not sent`);
+    assert.equal(mod.pasting.value, '', `${ how }: no "Woke"`);
+    t.mock.timers.tick(8_000);
+    assert.doesNotMatch(mod.pasting.value, /Woke/);
+  }
+
+  // Waking straight to gone, the message's ack not in yet: the row clears, and no "Woke".
+  const gone = await atRest({ noWarm: true });
+
+  gone.rig.answer = (msg) => (msg.cmd === 'send_turn' ? null : { ok: true });
+  await typed(gone, 'wake up');
+  socketOf(gone).say(waking());
+  await flush();
+  socketOf(gone).say(frame({ phase: 'gone', error: 'Claude stream process exited (code=1, signal=null)' }));
+  await flush();
+  assert.equal(gone.pasting.value, '', 'not "Waking", not "Woke": the status row says it is not running');
+
+  // And when the CLI has it: its ack after the idle state says the wake is over.
+  const woke = await atRest({ noWarm: true });
+
+  woke.rig.answer = (msg) => (msg.cmd === 'send_turn' ? null : { ok: true });
+  await typed(woke, 'wake up');
+  socketOf(woke).say(waking());
+  t.mock.timers.tick(3_000);
+  socketOf(woke).say(live());
+  await flush();
+  assert.equal(woke.pasting.value, 'Waking this conversation…');
+  socketOf(woke).say({ kind: 'adapter_ack', cmd: 'send_turn', cmdId: sentOf(woke).cmdId, ok: true });
+  await flush();
+  assert.equal(woke.pasting.value, 'Woke in 3s');
+  // The CLI took it and then exited: that was no wake, and its line goes.
+  t.mock.timers.tick(1_000);
+  socketOf(woke).say(frame({ phase: 'gone', error: 'Claude stream process exited (code=1, signal=null)' }));
+  await flush();
+  assert.equal(woke.pasting.value, '');
 });
 
 test('ST-9 and ST-7: a warm that fails sets no error, keeps its code, and the next send clears it', async(t) => {

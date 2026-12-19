@@ -8,6 +8,7 @@
 import { devApi, devApiUrl } from './http';
 import { DEFAULT_LEASE_MINUTES, TOOL_KINDS, ToolKind } from './config/constants';
 import { SHARED_BROWSER_USE } from './browser-session.mjs';
+import type { WorkspaceRequest } from './workspace-service';
 
 export type { ToolKind };
 
@@ -251,11 +252,13 @@ export const WORKSPACE_TOOL: WorkspaceAsTool = {
   multitenant: true,
 };
 
-/** Make a workspace. The leased App unless something says otherwise. */
+/** Make a workspace. The leased App unless something says otherwise. Asked as every page asks (askWorkspace). */
 export async function createWorkspaceTool(name: string, app?: string, cluster = 'local'): Promise<{ name: string; namespace: string }> {
-  return devApi('/workspaces', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, app, cluster }),
-  });
+  const { askWorkspace } = await import('./workspace-service');
+  // dev-api's answer, which names the namespace too; `cluster` is one more field of the request than pages send.
+  const answer: unknown = await askWorkspace({ name, app, cluster } as WorkspaceRequest);
+
+  return answer as { name: string; namespace: string };
 }
 
 /** Give it back. Releases the tools; the tree and its artifacts stay until a person deletes the workspace from the page. */

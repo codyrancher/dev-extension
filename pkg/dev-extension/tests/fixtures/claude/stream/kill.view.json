@@ -1,0 +1,30 @@
+{
+ "phase": "gone",
+ "error": "Claude stream process exited (code=null, signal=SIGKILL)",
+ "errorCode": "",
+ "mode": "bypassPermissions",
+ "turns": [
+  {
+   "role": "user",
+   "status": "",
+   "text": "Run exactly this with the Bash tool: sleep 25; echo slept. Then reply with one word: done.",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "error",
+   "text": "",
+   "thought": "",
+   "toolCalls": [
+    {
+     "title": "Bash",
+     "status": "error",
+     "output": ""
+    }
+   ]
+  }
+ ],
+ "requests": [],
+ "queued": 0
+}

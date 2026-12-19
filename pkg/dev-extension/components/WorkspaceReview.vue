@@ -47,7 +47,7 @@ import { useNarrow } from '../design/narrow';
 import { listConversations } from '../conversations';
 import type { ProjectConversation } from '../conversations';
 import { readInWorkspace } from '../workspace-tools';
-import { requestWorkspace, deepenReviewVia } from '../workspace-service';
+import { askWorkspace, deepenReviewVia } from '../workspace-service';
 import { everyWhileShown } from '../read-pacing.mjs';
 import { workspaceRepo } from '../workspace-status';
 import { workspaceWorkdir } from '../config/constants';
@@ -741,7 +741,7 @@ async function sendToWorking() {
       body,
     ].join('\n');
 
-    await requestWorkspace({ name: props.workspace.name, create: false, message: { conversation: target.id, prompt } });
+    await askWorkspace({ name: props.workspace.name, create: false, message: { conversation: target.id, prompt } });
     toast(`Sent to "${ target.title }". Its answer is in that conversation, on the workspace page.`);
     draft.value = '';
     composing.value = false;
@@ -865,7 +865,7 @@ function openTalk(at: DiscussionPlace, message: string, lines: Lines | null = nu
       };
     }
     if (message) {
-      requestWorkspace({ name: props.workspace.name, create: false, message: { conversation: existing.id, prompt: message } })
+      askWorkspace({ name: props.workspace.name, create: false, message: { conversation: existing.id, prompt: message } })
         .catch((e: Json) => toast(e?.message || String(e), 'error'));
     }
 

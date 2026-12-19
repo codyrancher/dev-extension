@@ -1,0 +1,30 @@
+{
+ "phase": "idle",
+ "error": "",
+ "errorCode": "",
+ "mode": "default",
+ "turns": [
+  {
+   "role": "user",
+   "status": "",
+   "text": "Run exactly this shell command with the Bash tool: echo corpus > note.txt && cat note.txt. Then reply with one word: done.",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "done",
+   "thought": "",
+   "toolCalls": [
+    {
+     "title": "Bash",
+     "status": "completed",
+     "output": "<6 chars>"
+    }
+   ]
+  }
+ ],
+ "requests": [],
+ "queued": 0
+}

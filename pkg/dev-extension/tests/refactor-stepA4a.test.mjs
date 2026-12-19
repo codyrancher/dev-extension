@@ -36,6 +36,8 @@ import { serverPods, serverPodsListing } from './server-pods-rig.mjs';
 import { isDiscussion, pickConversation } from '../conversation-pick.mjs';
 import { locationSlug } from '../conversation-id.mjs';
 import { addConversation, newSetup, setupRequest } from '../dev-api/workspace-setup.mjs';
+// What /seed holds for a source file: an .mjs without its comments (scripts/seed-strip.mjs).
+import { seedCopyOf } from '../../../scripts/seed-strip.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -948,7 +950,7 @@ function lifecycleRig() {
     AGENT_DIR:         '/workspace',
     console:           { error: () => {}, log: () => {} },
   };
-  const code = `${ helperCode('wsConversation') }\n${ pods.code }`;
+  const code = `${ helperCode('wsConversation', 'wsConversationGiven') }\n${ pods.code }`;
 
   return {
     ...built(stubs, code, ['wsConversation', 'firstMessageState', 'heldConversations', 'endHeldConversation', 'paneOf', 'unqueueMessage']),
@@ -1051,7 +1053,8 @@ test('dev-api execs none of a conversation\'s lifecycle, and since A5a neither i
   const agent = run.slice(run.indexOf('const prompt = fillTemplate('), run.indexOf("updateAutoRun(def.name, run.id, { state: 'running', note: '' });", run.indexOf('const prompt = fillTemplate(')));
 
   assert.match(agent, /newConversation\(\{ location: `auto-\$\{ def\.name \}`, title:/);
-  assert.match(agent, /await queueFirstMessage\(id, prompt\);\n\s+await markOrigin\(id, 'api'\);\n\s+await conversationPaneStart\(id, '', \{ patient: true \}\);/);
+  // Each waiting a held restart out (chats P1 W5), all of it.
+  assert.match(agent, /await patiently\('\/conversations\/queue', \(\) => queueFirstMessage\(id, prompt\)\);\n\s+await patiently\('\/conversations\/origin', \(\) => markOrigin\(id, 'api'\)\);\n\s+await conversationPaneStart\(id, '', \{ patient: patience \}\);/);
   assert.equal([...agent.matchAll(/podExec\(|inAgent\(|\/seed\/shell\.sh/g)].length, 0);
   // What still execs in the agent pod, and nothing else: agents-api's own start, an automation's
   // script and its person's credential, the tree removal, plan usage and housekeeping. None of it is a lifecycle verb, a pane
@@ -1455,7 +1458,7 @@ test('a refusal, a timeout or an outage is the error it was, and nothing is done
 
 // ── What must not move ──────────────────────────────────────────────────────────────────────
 
-test('new routes, not a new version: VERSION and both readers stay 3, and the pod template\'s hash is untouched', () => {
+test('new routes, not a new version: VERSION and both readers stay 3, and the pod template\'s hash is untouched', async() => {
   assert.equal(Number(/^const VERSION = (\d+);$/m.exec(service)[1]), 3);
   assert.equal(Number(/^const WANT_VERSION = (\d+);$/m.exec(read('pod-state.ts'))[1]), 3);
   assert.equal(AGENTS_API_VERSION, 3);
@@ -1474,7 +1477,7 @@ test('new routes, not a new version: VERSION and both readers stay 3, and the po
 
   for (const [name, file] of [['state-api.mjs', 'seed/agent/state-api.mjs'], ['sessions.sh', 'seed/agent/sessions.sh'], ['claude-session.sh', 'seed/claude-session.sh'],
     ['agy-session.sh', 'seed/agy-session.sh'], ['chat-hook.mjs', 'seed/chat-hook.mjs'], ['agent-conversations.mjs', 'agent-conversations.mjs']]) {
-    assert.equal(files[name], read(file), `the seed carries this ${ name }`);
+    assert.equal(files[name], await seedCopyOf(name, read(file)), `the seed carries this ${ name }`);
   }
   assert.doesNotMatch(read('agent.ts'), /containerPort/);
 });

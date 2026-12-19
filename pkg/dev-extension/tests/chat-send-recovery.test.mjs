@@ -138,6 +138,8 @@ async function makeSendRig(opts = {}) {
     fnOf(chatSource, 'export function dialogRefusalError('),
     fnOf(chatSource, 'export function isDialogRefusalError('),
     'let forceNextSend = false;',
+    'let sendAfter = false;',
+    'let enterOnEmpty = 0;',
     innerFn(chatSource, '  function forceSend('),
     innerFn(chatSource, '  async function say('),
     innerFn(chatSource, '  async function typeText('),

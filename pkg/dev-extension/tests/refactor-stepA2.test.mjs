@@ -21,6 +21,8 @@ import {
 } from '../dev-api/agents-listing.mjs';
 import { agentsApiSupervisor, agentsApiFrames, AGENTS_API_VERSION } from '../dev-api/agents-api.mjs';
 import { serverPods, serverPodsBlock, serverPodsListing } from './server-pods-rig.mjs';
+// What /seed holds for a source file: an .mjs without its comments (scripts/seed-strip.mjs).
+import { seedCopyOf } from '../../../scripts/seed-strip.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -809,7 +811,7 @@ test('nothing in dev-api execs states-all; the listing reads agents-api and foll
   assert.doesNotMatch(server, /function agentsApiTick\(|function rowOf\(|let agentSeen\b|const LISTING_MS\b/);
 });
 
-test('agents-api\'s new route is a new path, so its version and the two that want it stay as they were', () => {
+test('agents-api\'s new route is a new path, so its version and the two that want it stay as they were', async() => {
   const service = read('seed/agent/state-api.mjs');
 
   assert.match(service, /\['\/conversations\/now', async\(url\) => \{/);
@@ -819,7 +821,7 @@ test('agents-api\'s new route is a new path, so its version and the two that wan
   const generated = read('seed.generated.ts');
   const files = Function(`return ${ generated.slice(generated.indexOf('{'), generated.lastIndexOf('}') + 1) }`)();
 
-  assert.ok(files['state-api.mjs'].includes("['/conversations/now', async(url) => {"), 'the seed carries it');
+  assert.equal(files['state-api.mjs'], await seedCopyOf('state-api.mjs', service), 'the seed carries it');
 });
 
 test('/system/agents-api says what the stream and the listing hold, and the OpenAPI document says so too', () => {

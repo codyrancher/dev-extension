@@ -212,7 +212,11 @@ async function until(check, what, ms = 8_000) {
 
 const FAKE_CLAUDE = `#!/usr/bin/env node
 require('node:fs').appendFileSync(require('node:path').join(process.env.FAKE_LOG_DIR, (process.env.MC_SESSION || 'none') + '.claude.log'), JSON.stringify({ spawn: process.cwd() }) + '\\n');
-process.stdin.resume();
+// claude answers the start's \`initialize\` (claude-stream-adapter.mjs, _answered), and nothing else here.
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  if (msg.type === 'control_request' && msg.request && msg.request.subtype === 'initialize') process.stdout.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: {} } }) + '\\n');
+});
 `;
 
 const SEED_MODULES = [

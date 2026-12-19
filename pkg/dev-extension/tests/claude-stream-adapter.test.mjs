@@ -70,6 +70,14 @@ function createMockClaudeProcess(handlers = {}) {
       if (line) {
         const msg = JSON.parse(line);
 
+        // claude answers the start's `initialize` (_answered) before anything else; `silent` is one that never does.
+        if (msg.type === 'control_request' && msg.request?.subtype === 'initialize') {
+          if (!handlers.silent) {
+            setImmediate(() => send({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: {} } }));
+          }
+          idx = buf.indexOf('\n');
+          continue;
+        }
         received.push(msg);
         if (handlers.onMessage) {
           handlers.onMessage(msg, { send, exit, proc });

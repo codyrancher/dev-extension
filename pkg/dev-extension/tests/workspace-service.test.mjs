@@ -306,7 +306,7 @@ function conversationIn(existing = []) {
     CONV_ID_PATTERN,
     PANE_SEND_FAILURE: {},
   };
-  const code = [line('const CONVERSATION_ID ='), slice('failure'), slice('conversationsIn'), slice('wsConversation')].join('\n');
+  const code = [line('const CONVERSATION_ID ='), slice('failure'), slice('conversationsIn'), slice('wsConversation'), slice('wsConversationGiven')].join('\n');
   const wsConversation = built(stubs, code, 'wsConversation');
 
   return { done, list, say: (workspace, m) => wsConversation(workspace, setupRequest({ name: workspace, message: m }).message) };
@@ -772,7 +772,7 @@ test('the page makes, deletes and starts workspaces only through dev-api, and st
   const api = read('api-workspaces.ts');
   const body = (name) => api.slice(api.indexOf(`export async function ${ name }(`), api.indexOf('\n}\n', api.indexOf(`export async function ${ name }(`)));
 
-  assert.match(body('createWorkspace'), /requestWorkspace\(/);
+  assert.match(body('createWorkspace'), /askWorkspace\(/);
   assert.doesNotMatch(body('createWorkspace'), /management\/create|createWorkspaceInstance/);
   assert.match(body('deleteWorkspace'), /deleteWorkspaceVia\(name, true, reason\)/);
   // Step C2 / Phase 5: a stop without an admin reason is made as the person (refactor-stepC2.test.mjs); dev-api's route is its fallback (and used when an admin reason is supplied).
@@ -797,7 +797,7 @@ test('every button that starts work starts it through dev-api, with its first me
     assert.match(fn, /prompt: /, `${ name } says something`);
     assert.doesNotMatch(fn, /startConversation\(|queuePrompt\(|startPaneDetached\(/, name);
   }
-  assert.match(reviews.slice(reviews.indexOf('async function startWork(')), /requestWorkspace\(/);
+  assert.match(reviews.slice(reviews.indexOf('async function startWork(')), /askWorkspace\(/);
 });
 
 test('a stopped conversation sent something is resumed with it, not without it', () => {

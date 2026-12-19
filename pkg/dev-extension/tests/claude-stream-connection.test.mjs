@@ -144,7 +144,15 @@ case " $* " in
     mkdir -p "$proj"
     [ -f "$proj/$sid.jsonl" ] || printf '{}\\n' > "$proj/$sid.jsonl"
     printf '{"type":"system","subtype":"init","session_id":"%s","model":"opus"}\\n' "$sid"
-    cat > /dev/null
+    # Its answer to the start's initialize (claude-stream-adapter.mjs, _answered); nothing else is answered here.
+    while IFS= read -r line; do
+      case "$line" in
+        *'"subtype":"initialize"'*)
+          rid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\\([^"]*\\)".*/\\1/p')
+          printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\\n' "$rid"
+          ;;
+      esac
+    done
     ;;
   *) kill -TERM $PPID ;;
 esac

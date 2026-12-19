@@ -34,6 +34,8 @@ export const ACP_PROTOCOL_VERSION = 1;
  * `closedReason`, and the error's `code`, which agents-api passes on as `code` wherever the failure is answered.
  */
 export const RESUME_FAILED = 'resume-failed';
+/** A start agy did not answer (it exited, or an RPC of the start failed): agents-api acks a warm with it (ST-9). */
+export const START_FAILED = 'start-failed';
 const DEFAULT_RPC_TIMEOUT_MS = 30_000;
 const DEFAULT_CLOSE_RPC_TIMEOUT_MS = 2_000;
 const DEFAULT_EXIT_GRACE_MS = 2_500;
@@ -330,7 +332,6 @@ export class AgyAcpAdapter extends ProviderAdapter {
     this._exited = false;
     this._exitPromise = null;
     this._resolveExit = null;
-    this._flushingQueue = false;
   }
 
   _buildArgs(opts = {}) {
@@ -412,6 +413,9 @@ export class AgyAcpAdapter extends ProviderAdapter {
     }
 
     this._attachProcessListeners(this.proc);
+    // Until the start is over, an exit is its failure (the catch below), not a chat that went.
+    this._starting = true;
+    this.stderrChunks = [];
 
     try {
       const initResult = await this._sendRpc('initialize', {
@@ -541,6 +545,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
       }
 
       this.started = true;
+      this._starting = false;
       // Open again: whatever closed it last is over.
       patch.closedReason = null;
       this.updateState(patch);
@@ -563,15 +568,20 @@ export class AgyAcpAdapter extends ProviderAdapter {
         state:        this.snapshot(),
       };
     } catch (err) {
+      this._starting = false;
+      // agy's last words, if it said any; a session it cannot reopen says why in its answer (CC-2).
+      const words = err?.code === RESUME_FAILED ? '' : this.stderrChunks.join('').trim().split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 400);
+      const failed = err?.code === RESUME_FAILED ? err : Object.assign(new Error(words || err?.message || String(err)), { code: START_FAILED, cause: err });
+
       this.updateState({
-        error: err?.message || String(err),
+        error: failed.message,
         phase: 'gone',
         ...(err?.code === RESUME_FAILED ? { closedReason: RESUME_FAILED } : {}),
       });
       // The exit that follows is this one's doing, not news: the reason the start failed stays the state's error.
       this._shuttingDown = true;
       await this._terminateProcess();
-      throw err;
+      throw failed;
     }
   }
 
@@ -1192,32 +1202,10 @@ export class AgyAcpAdapter extends ProviderAdapter {
     }
   }
 
-  _scheduleQueueFlush() {
-    if (this._flushingQueue || this.paused || this.closed || this._exited) {
-      return;
-    }
-    if (this._activePrompt || this.state.queuedFollowUps.length === 0) {
-      return;
-    }
-    this._flushingQueue = true;
-    queueMicrotask(async() => {
-      try {
-        if (this.paused || this.closed || this._exited || this._activePrompt) {
-          return;
-        }
-        const next = this.dequeueFollowUp();
-
-        if (!next) {
-          return;
-        }
-        await this.sendTurn(next.text, next.attachments);
-      } catch {
-        // Error is already recorded on state and emitted as an error event.
-      } finally {
-        this._flushingQueue = false;
-      }
-    });
+  turnRunning() {
+    return Boolean(this._activePrompt);
   }
+
 
   /**
    * Interrupt the active turn via `session/cancel` notification.
@@ -1511,7 +1499,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
 
     this._rejectAllPending(new Error(reason));
 
-    if (!this._shuttingDown) {
+    if (!this._shuttingDown && !this._starting) {
       this._activePrompt = null;
       this._currentTurn = null;
       this.updateState({
