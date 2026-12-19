@@ -786,6 +786,8 @@ test('a send while another start is attaching waits on that start, and prepares 
 
   assert.equal(sent.ok, true, sent.error);
   assert.equal((await start).status, 200);
+  // The ack says agents-api wrote the turn; the fake logs it once it has read it, which load can put after the ack.
+  await until(() => api.log(id, 'agy').some((l) => l.method === 'session/prompt'), 'agy to read the turn');
   assert.deepEqual(api.log(id, 'agy').map((l) => l.method), ['initialize', 'session/load', 'session/prompt'], 'one agy, the turn after its session');
   assert.equal(api.credentials() - prepared, 1, 'the start\'s preparation only');
   chat.ws.close();
