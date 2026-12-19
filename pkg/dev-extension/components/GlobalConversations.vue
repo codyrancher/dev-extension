@@ -37,6 +37,8 @@ import {
   agentSessions, panelSessions, startAgentSession, renameAgentSession, endAgentSession, forkAgentSession,
 } from '../agent';
 import { conversationLabel } from '../conversation-id.mjs';
+import { whileHeld } from '../conversations';
+import { updateWords } from '../chat-state.mjs';
 import { ensureAgentCredential } from '../credential';
 import { requireSetup } from '../setup-status';
 import { arrange, readDrawerState } from '../drawer';
@@ -85,6 +87,8 @@ export default {
       /** The new-conversation dialog, open (NewConversationModal). */
       choosing:   false,
       starting:   false,
+      /** A start held for running replies: when it goes, beside the dialog's Start (UP-4). */
+      startHeld:  '',
       /** The conversation being forked, by id, while its copy is being made. */
       forking:    '',
       /** The conversation being renamed in its row, and the text so far. */
@@ -445,7 +449,10 @@ export default {
       this.error = '';
       try {
         // Made once the agent's pod answers: while it starts, its start state is drawn above the list and the press waits.
-        const id = await whenAgentUp(() => startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' }));
+        // One that meets the hold on restarts waits for it, saying when beside Start (UP-4).
+        const id = await whenAgentUp(() => whileHeld(() => startAgentSession('panel', '', { ...launch, cli: typeof cli === 'string' ? cli : '' }), (held) => {
+          this.startHeld = held ? updateWords('start', held) : '';
+        }));
         const session = {
           id, title: conversationLabel(id), state: 'none', cli: cli === 'claude' ? '' : cli
         };
@@ -719,6 +726,7 @@ export default {
     v-if="choosing"
     :initial-cli="defaultCli"
     :busy="starting"
+    :held="startHeld"
     @start="(asked) => startNew(asked.cli, asked)"
     @close="choosing = false"
   />

@@ -39,6 +39,7 @@ import { socketAskSegment } from './socket-ask.mjs';
 import { uiAggStreamUrl } from './ui-aggregator-stream.mjs';
 import { watch as watchPath, pushed } from './events';
 import { LAUNCH_CLIS, launchOptionsOf } from './launch-options.mjs';
+import { updateWords } from './chat-state.mjs';
 
 /** How to open a terminal on one conversation, and what it is: the workspace and the id. */
 export interface Attachment {
@@ -151,7 +152,13 @@ export interface ConversationLaunch {
   model: string;
   effort: string;
   mode: string;
+  /** How it runs: `acp` or `stream-json` (structured), `tmux`, or '' when nothing has said. */
+  adapter?: string;
 }
+
+/** The ways a conversation can run, as agents-api writes them (`<id>.adapter`). */
+const ADAPTERS = ['tmux', 'acp', 'stream-json'];
+const adapterOf = (value: unknown): string => (ADAPTERS.includes(String(value || '')) ? String(value) : '');
 
 /** Look now, for a caller that has just changed something. One call, best effort. */
 export function refreshConversations(): Promise<void> {
@@ -192,8 +199,47 @@ export async function conversationApi(path: string, init: RequestInit & { timeou
     return answer;
   } catch (e) {
     const said = (e as Error)?.message || String(e);
+    const why = e as { status?: number; notYet?: string; busy?: number | null; until?: string; retryAfter?: number };
 
-    throw new Error(said === 'No such path.' ? 'dev-api cannot do this yet: it is still being replaced with this release\'s. Try again in a minute.' : said);
+    // A restart held for running replies (CC-5): said in the designer's words (UP-1) wherever this is shown, never as
+    // the body's own error, with when it goes kept for a caller that says it otherwise (UP-2 to UP-4).
+    if (why?.notYet === 'held') {
+      const held = { busy: why.busy ?? null, until: why.until || '' };
+
+      throw Object.assign(new Error(updateWords('error', held)), {
+        status: why.status, notYet: 'held', ...held, retryAfter: why.retryAfter || 0,
+      });
+    }
+
+    throw Object.assign(new Error(said === 'No such path.' ? 'dev-api cannot do this yet: it is still being replaced with this release\'s. Try again in a minute.' : said), why?.status ? { status: why.status } : {});
+  }
+}
+
+/** When a held start goes: how many replies it waits on (null when not known) and the latest it goes (CC-5). */
+export type HeldStart = { busy: number | null; until: string };
+
+/**
+ * A start that met the hold on restarts (CC-5), tried again until it goes on: `onHeld` hears when it will, for the line
+ * beside the busy control (UP-4), and null once it has started or failed. A minute past `until` it is failed as any is.
+ */
+export async function whileHeld<T>(run: () => Promise<T>, onHeld: (held: HeldStart | null) => void): Promise<T> {
+  for (;;) {
+    try {
+      const done = await run();
+
+      onHeld(null);
+
+      return done;
+    } catch (e: any) {
+      const late = Date.parse(e?.until || '') + 60_000;
+
+      if (e?.notYet !== 'held' || !(late > Date.now())) {
+        onHeld(null);
+        throw e;
+      }
+      onHeld({ busy: e.busy ?? null, until: e.until });
+      await new Promise((resolve) => setTimeout(resolve, Math.min((Number(e.retryAfter) || 5) * 1000, late - Date.now())));
+    }
   }
 }
 
@@ -284,6 +330,11 @@ export interface ConversationAsk {
   start?: boolean;
   /** With `start`: start a stopped workspace, and prepare it if its pod is up. */
   prepare?: boolean;
+  /**
+   * Only `tmux`, for the sign-in conversation, whose pane has to be a terminal; anything else is the owner's
+   * Settings, which dev-api decides (it refuses any other value).
+   */
+  adapter?: 'tmux';
 }
 
 /**
@@ -293,30 +344,35 @@ export interface ConversationAsk {
  */
 const launchesMade = new Map<string, ConversationLaunch & { at: number }>();
 
-/** What a conversation was started with, from the document's record or from this tab's own making of it; null when neither says. */
+/**
+ * What a conversation was started with, from the document's record or from this tab's own making of it; null when neither says.
+ *
+ * The adapter is the record's when it names one, else the one dev-api answered when this tab made it: the chat has to
+ * know it is structured on its first frame, before the listing has the row (a terminal it never offers, flashed).
+ */
 export function conversationLaunch(id: string, record?: Json): ConversationLaunch | null {
   const listed = record?.launch;
+  const made = launchesMade.get(id);
+  // An id ended and handed out again is another conversation: born well after this tab made the one it knew.
+  const ours = made && !(Date.parse(record?.born || '') > made.at + 120_000) ? made : null;
+  const adapter = adapterOf(record?.adapter) || ours?.adapter || '';
 
   if (listed && typeof listed === 'object') {
     const cli = LAUNCH_CLIS.includes(listed.cli) ? listed.cli : '';
 
-    return { cli, ...launchOptionsOf(cli || 'claude', listed) };
+    return { cli, ...launchOptionsOf(cli || 'claude', listed), adapter };
   }
-
-  const made = launchesMade.get(id);
-
-  // An id ended and handed out again is another conversation: born well after this tab made the one it knew.
-  if (!made || Date.parse(record?.born || '') > made.at + 120_000) {
+  if (!ours) {
     return null;
   }
 
   return {
-    cli: made.cli, model: made.model, effort: made.effort, mode: made.mode,
+    cli: ours.cli, model: ours.model, effort: ours.effort, mode: ours.mode, adapter,
   };
 }
 
-/** A new conversation, made by dev-api in one call: `{ id, title, cli, started }`. */
-export async function createConversation(ask: ConversationAsk): Promise<{ id: string; title: string; cli: string; started: boolean; queued?: string }> {
+/** A new conversation, made by dev-api in one call: `{ id, title, cli, started, adapter }`. */
+export async function createConversation(ask: ConversationAsk): Promise<{ id: string; title: string; cli: string; started: boolean; queued?: string; adapter?: string }> {
   const made = await conversationApi('/conversations', {
     method:    'POST',
     // Slugged here rather than sent as an object: the same string either way, and one shape on the wire.
@@ -329,7 +385,9 @@ export async function createConversation(ask: ConversationAsk): Promise<{ id: st
     throw new Error(`dev-api answered "${ String(made?.id || '').slice(0, 80) }" when asked for a conversation.`);
   }
   if (LAUNCH_CLIS.includes(made.cli)) {
-    launchesMade.set(made.id, { cli: made.cli, ...launchOptionsOf(made.cli, made), at: Date.now() });
+    launchesMade.set(made.id, {
+      cli: made.cli, ...launchOptionsOf(made.cli, made), adapter: adapterOf(made.adapter), at: Date.now(),
+    });
   }
 
   return made;
@@ -561,16 +619,24 @@ export async function sendToPane(id: string, text: string, woken = false): Promi
     return;
   }
   // Idle ones are closed after half an hour (seed/agent/rest-idle.mjs), so no pane is ordinary now:
-  // start it, wait until it can take the message, and send once more.
+  // start it, wait until it can take the message, and send once more. Not a structured conversation's, which has no
+  // pane to wait a minute for: agents-api brings its agent back for `/type` itself (C6).
   const workspace = conversationProject(id);
 
-  if (said === 'NOPANE' && !woken && workspace) {
+  if (said === 'NOPANE' && !woken && workspace && !(typeof structuredRow === 'function' && structuredRow(id))) {
     await startConversationPane(id);
     await conversationReady(id);
 
     return sendToPane(id, text, true);
   }
   throw new Error(SEND_FAILURE[said] || `The message could not be sent to ${ id }: ${ said || 'the agent did not answer' }`);
+}
+
+/** Whether the person's listing says this conversation runs on a structured adapter rather than a tmux pane. */
+function structuredRow(id: string): boolean {
+  const row = (conversationsHeard.answer?.conversations || []).find((c: any) => c?.id === id);
+
+  return adapterOf(row?.adapter) === 'acp' || adapterOf(row?.adapter) === 'stream-json';
 }
 
 /** What each thing the send script can end with means, said the way the rail shows it: in plain words (C8). */

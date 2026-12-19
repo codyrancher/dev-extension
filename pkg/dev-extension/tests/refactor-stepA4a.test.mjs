@@ -478,14 +478,15 @@ test('POST /conversations/new makes one, named, and the id is the pod\'s', async
 
   assert.equal(made.status, 200);
   assert.equal(made.version, String(AGENTS_API_VERSION));
+  // `adapter`: the runtime it was given, written as its flag; '' when none was (chats P1, plan 1.1).
   assert.deepEqual(made.answer, {
-    version: AGENTS_API_VERSION, ok: true, error: '', id: 'p-one_review-1', title: 'Review #9',
+    version: AGENTS_API_VERSION, ok: true, error: '', id: 'p-one_review-1', title: 'Review #9', adapter: '',
   });
   assert.equal(fs.readFileSync(inW('sessions/p-one_review-1/.title'), 'utf8'), 'Review #9\n', 'as sessions.sh rename writes it');
   assert.ok(bornStamp(fs.readFileSync(inW('sessions/p-one_review-1/.born'), 'utf8')));
   assert.deepEqual((await post('/conversations/new', { workspace: 'one' })).answer.id, 'p-one-2', 'counted across the base');
   assert.deepEqual((await post('/conversations/new', {})).answer, {
-    version: AGENTS_API_VERSION, ok: true, error: '', id: 'agent-1', title: '',
+    version: AGENTS_API_VERSION, ok: true, error: '', id: 'agent-1', title: '', adapter: '',
   });
 });
 
@@ -898,7 +899,9 @@ test('a write\'s own refusal comes back with its status and words, and the servi
  * that an exec one of them made would be recorded rather than missing.
  */
 const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'newConversation', 'conversationsIn', 'paneOf', 'paneAlive', 'stageContext',
-  'queueFirstMessage', 'unqueueMessage', 'markOrigin', 'firstMessageState', 'heldConversations', 'endHeldConversation'];
+  'queueFirstMessage', 'unqueueMessage', 'markOrigin', 'firstMessageState', 'heldConversations', 'endHeldConversation',
+  // Chats P1 (B1): a new conversation's runtime, its owner's setting; nobody acts here, so it is the default's.
+  'conversationAdapterFor', 'preferredAdapterFor'];
 /** The nine that each call one of agents-api's routes, and the route. */
 const LIFECYCLE = [['newConversation', '/conversations/new'], ['conversationsIn', '/project-sessions/now'], ['paneOf', '/conversations/pane'],
   ['stageContext', '/conversations/context'], ['queueFirstMessage', '/conversations/queue'], ['unqueueMessage', '/conversations/unqueue'],
@@ -960,7 +963,7 @@ test('dev-api makes, names, queues and ends a conversation through agents-api, a
   const made = await say({ title: 'Fix #10', prompt: 'Fix it.', context: 'Lines 1-2', from: 'fix' });
 
   assert.deepEqual(made, {
-    id: 'p-ten_fix-1', title: 'Fix #10', reused: false, delivery: 'queued', queued: 'Fix it.',
+    id: 'p-ten_fix-1', title: 'Fix #10', adapter: 'stream-json', reused: false, delivery: 'queued', queued: 'Fix it.',
   });
   assert.equal(fs.readFileSync(inW('sessions/p-ten_fix-1/.title'), 'utf8'), 'Fix #10\n');
   assert.equal(fs.readFileSync(inW('sessions/p-ten_fix-1.context.md'), 'utf8'), 'Lines 1-2');
@@ -1076,7 +1079,7 @@ test('dev-api execs none of a conversation\'s lifecycle, and since A5a neither i
     personPodTools:          ['share-tools.sh'],
   });
   assert.match(slice('typeIntoPane'), /await paneWrite\('\/conversations\/type', \{ id, text \}, \{\}, patient\)/);
-  assert.match(slice('wsStartPane'), /await paneWrite\('\/conversations\/start', \{ id, cli(?:, \.\.\.\(adapter \? \{ adapter \} : \{\}\))? \}, \{ timeoutMs: PANE_START_WAIT_MS \}, patient\)/);
+  assert.match(slice('wsStartPane'), /return paneWrite\('\/conversations\/start', \{ id, cli, \.\.\.\(runs \? \{ adapter: runs \} : \{\}\) \}, \{ timeoutMs: PANE_START_WAIT_MS \}, patient\)/);
   assert.match(slice('paneWrite'), /const write = \(\) => agentsApiWrite\(route, payload, opts\);/);
   // The setup's typed-in first message comes out of the queue through agents-api too.
   const steps = server.slice(server.indexOf('const WS_STEPS = {'), server.indexOf('\n};\n', server.indexOf('const WS_STEPS = {')));

@@ -39,12 +39,12 @@ export const IDLE_MS = 30 * 60_000;
 const TAIL_BYTES = 1024 * 1024;
 /** Something in the background that never reported back has died with a claude before now. */
 const BACKGROUND_LIMIT_MS = 24 * 3600_000;
-const CRON_LIFETIME_MS = 7 * 24 * 3600_000;
+export const CRON_LIFETIME_MS = 7 * 24 * 3600_000;
 /** Time for a wake-up to fire and be written down, past when it was due. */
 const WAKE_MARGIN_MS = 10 * 60_000;
 const BACKGROUND_TOOLS = new Set(['Workflow', 'Monitor']);
 /** The children every idle claude has. Anything else under it may be somebody's job. */
-const QUIET_CHILD = /mcp|\[MainThread\]/i;
+export const QUIET_CHILD = /mcp|\[MainThread\]/i;
 /** A bound on a mistake: the next pass takes the next few. */
 const CLOSES_PER_PASS = 20;
 
@@ -327,7 +327,7 @@ function mtimeOf(file) {
   }
 }
 
-function tailOf(file) {
+export function tailOf(file) {
   let fd;
 
   try {
@@ -353,7 +353,7 @@ function countOf(text, name) {
 }
 
 /** Whole, unlike the tail: a cron set long ago still fires. Only asked of what is otherwise idle. */
-function cronsIn(file) {
+export function cronsIn(file) {
   try {
     const text = fs.readFileSync(file, 'utf8');
 
@@ -363,7 +363,7 @@ function cronsIn(file) {
   }
 }
 
-function processes() {
+export function processes() {
   return execFileSync('ps', ['-eo', 'pid=,ppid=,comm=,args='], { encoding: 'utf8', maxBuffer: 1e8 }).split('\n').map((line) => {
     const row = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
 
@@ -373,7 +373,7 @@ function processes() {
   }).filter(Boolean);
 }
 
-function underneath(all, pid) {
+export function underneath(all, pid) {
   const found = [];
   const stack = [pid];
 

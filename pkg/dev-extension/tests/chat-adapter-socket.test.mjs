@@ -372,6 +372,8 @@ before(async() => {
     "    if (held) { held = false; send({ type: 'result', subtype: 'interrupted', session_id: 'claude-sess-1' }); }",
     '    return;',
     '  }',
+    // As claude does with --replay-user-messages: the message said back once it has read it.
+    "  if (msg.type === 'user' && process.argv.includes('--replay-user-messages')) send({ ...msg, isReplay: true });",
     "  const text = msg?.message?.content?.[0]?.text || msg?.message?.content || '';",
     "  if (String(text).includes('HOLD_TURN')) { held = true; return; }",
     "  if (String(text).includes('DUMP_ENV')) {",
@@ -659,7 +661,7 @@ test('state-api.mjs: HTTP /conversations/type lazily attaches structured adapter
   assert.equal(res.status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.said, 'SENT');
-  assert.ok(elapsed < 2000, `expected prompt 25ms fast-path ack, got ${ elapsed }ms`);
+  assert.ok(elapsed < 2000, `expected SENT once claude has the turn, not at its end, got ${ elapsed }ms`);
 });
 
 test('state-api.mjs: structured attach enforces workspace env parity, strips KUBERNETES_SERVICE_*, and respects .launch', async() => {

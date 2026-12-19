@@ -121,10 +121,23 @@ test('buildClaudeContentBlocks builds text, base64 image, and resource blocks', 
   assert.deepEqual(blocks[2], { type: 'text', text: 'extra context' });
 });
 
+/** A scratch home where claude has written `sessionId`'s transcript (at its first message): a session to resume. */
+function spokenHome(sessionId, cwd = '/workspaces/demo/dashboard') {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-spoken-'));
+
+  if (sessionId) {
+    fs.mkdirSync(path.join(home, '.claude/projects', cwd.replace(/\//g, '-')), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude/projects', cwd.replace(/\//g, '-'), `${ sessionId }.jsonl`), '{}\n');
+  }
+
+  return { home, cwd };
+}
+
 test('ClaudeStreamAdapter spawns with expected stream-json and resume flags without disabling persistence', async() => {
   const mock = createMockClaudeProcess();
   const adapter = new ClaudeStreamAdapter({
     id:             'conv-flags',
+    ...spokenHome('claude-sess-123'),
     sessionId:      'claude-sess-123',
     model:          'claude-sonnet-4-6',
     effort:         'high',
@@ -142,6 +155,7 @@ test('ClaudeStreamAdapter spawns with expected stream-json and resume flags with
     '--output-format', 'stream-json',
     '--include-partial-messages',
     '--verbose',
+    '--replay-user-messages',
     '--resume', 'claude-sess-123',
     '--model', 'claude-sonnet-4-6',
     '--effort', 'high',
@@ -418,6 +432,8 @@ test('ClaudeStreamAdapter surfaces error results and recovers from unexpected pr
       if (text === 'bad') {
         send({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'API rate limit' });
       } else if (text === 'crash') {
+        // Taken (said back), then gone: a turn claude had is not sent again.
+        send({ ...msg, isReplay: true });
         setTimeout(() => exit(1, null), 10);
       }
     },
@@ -456,6 +472,8 @@ test('ClaudeStreamAdapter pause() ends stdin, waits for exit, and resumes with -
 
   const adapter = new ClaudeStreamAdapter({
     id:          'conv-handoff',
+    // claude has written the transcript by the time the turn below has run.
+    ...spokenHome('persisted-uuid-9'),
     spawn:       spawnFactory,
     exitGraceMs: 40,
     killGraceMs: 100,

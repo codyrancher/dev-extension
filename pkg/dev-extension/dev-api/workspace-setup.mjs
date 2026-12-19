@@ -566,6 +566,7 @@ export function setupAdvance(record, step, now = Date.now()) {
   record.retryAt = 0;
   record.error = '';
   record.needs = '';
+  delete record.held;
   setupClaimLet(record);
   const next = setupStepAfter(step);
 
@@ -614,6 +615,41 @@ export function setupNoted(record, note, now = Date.now()) {
 }
 
 /**
+ * A patient step waiting on a restart of agents-api that is held for running replies (CC-5), or no longer waiting.
+ * `hold` is `{ busy, until, note }` from the 503: `busy` the replies waited for (null when they cannot be listed),
+ * `until` the latest it waits, and `note` its words for agents (UP-0), the record's note meanwhile. The record keeps
+ * `held: { busy, until }`; once the wait is over the note is the step's own again. Says whether anything changed.
+ */
+export function setupOnHold(record, hold, now = Date.now()) {
+  if (!hold) {
+    if (!record.held) {
+      return false;
+    }
+    delete record.held;
+    record.note = STEP_NOTES[record.step] || record.note;
+    setupTouch(record, now);
+
+    return true;
+  }
+  const held = setupHeldOf(hold);
+  const note = String(hold.note || record.note || '');
+
+  if (record.held?.busy === held.busy && record.held?.until === held.until && record.note === note) {
+    return false;
+  }
+  record.held = held;
+  record.note = note;
+  setupTouch(record, now);
+
+  return true;
+}
+
+/** A hold's facts as the record keeps them: `busy` a count or null (not counted), `until` an ISO time. */
+function setupHeldOf(facts) {
+  return { busy: Number.isInteger(facts.busy) ? facts.busy : null, until: String(facts.until || '') };
+}
+
+/**
  * A step failed. It is tried again on the schedule, until MAX_ATTEMPTS, and then the setup stops
  * and waits for somebody to retry it. `needs` names what would unblock it - 'rancher-token' is
  * waited for without counting against the attempts, since what it waits on is a dashboard opening.
@@ -622,6 +658,12 @@ export function setupNoted(record, note, now = Date.now()) {
 export function setupFailed(record, error, now = Date.now(), { needs = '', final = false } = {}) {
   record.error = String(error?.message || error || 'it failed').replace(/\s+/g, ' ').trim().slice(0, 400);
   record.needs = needs;
+  // Failed on a held restart, it waits on it (CC-5); failed for anything else, it does not.
+  if (error?.notYet === 'held') {
+    record.held = setupHeldOf(error);
+  } else {
+    delete record.held;
+  }
   // Waiting again for the same thing is the same wait, and keeps its claim; anything else ends it.
   if (needs !== 'rancher-token') {
     setupClaimLet(record);
@@ -650,6 +692,7 @@ export function setupResumed(record, now = Date.now()) {
   record.attempts = 0;
   record.retryAt = 0;
   record.needs = '';
+  delete record.held;
   setupClaimLet(record);
   record.finishedAt = null;
   record.note = STEP_NOTES[record.step] || record.note;
@@ -740,6 +783,8 @@ export function setupSummary(record) {
     note:         record.note || '',
     error:        record.error || '',
     needs:        record.needs || '',
+    // A restart of agents-api it waits on (CC-5): what the page says, in the person's own time.
+    ...(record.held ? { held: record.held } : {}),
     attempts:     record.attempts || 0,
     retryAt:      record.retryAt ? new Date(record.retryAt).toISOString() : null,
     done:         record.done || {},

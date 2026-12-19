@@ -49,6 +49,8 @@ function paneRig(t, { guide = false } = {}) {
   fs.mkdirSync(log);
   write(path.join(seed, 'terminal-tools.sh'), '#!/bin/sh\nexit 0\n');
   write(path.join(seed, 'claude-credentials.mjs'), '');
+  // shell.sh's guide rules live here since chats P1 (A5); without the template it writes nothing.
+  write(path.join(seed, 'session-guide.sh'), read('seed/agent/session-guide.sh'));
   // The guide and its renderer, standing for the pod's: which copy was written where, and when, is what is asked.
   if (guide) {
     write(path.join(seed, 'session-claude.md'), '# guide\n');

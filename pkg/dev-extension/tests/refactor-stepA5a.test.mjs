@@ -443,7 +443,7 @@ test('POST /conversations/start: shell.sh with the arguments dev-api exec\'d it 
 
     assert.equal(r.status, 200, r.answer.error);
     assert.deepEqual(r.answer, {
-      version: AGENTS_API_VERSION, ok: true, error: '', id, started: true,
+      version: AGENTS_API_VERSION, ok: true, error: '', id, started: true, adapter: 'tmux', first: 'none',
     });
   }
   assert.deepEqual(shellRuns().slice(from), [
@@ -674,6 +674,8 @@ async function devApiRig(t, { agentsFetch = null, clock = null } = {}) {
     conversationText,
     conversationProject,
     conversationsRing: () => {},
+    // Which runtime a start asks for is chats P1's (B2, its own tests): here, what it was before, none.
+    paneStartAdapter:  async(id, cli, adapter) => adapter || '',
     AGENT_CONTAINER: 'agent',
     CONV_ID_PATTERN,
     convRoute,
@@ -922,8 +924,9 @@ test('a background pane start gives up after two minutes with the 503 a page wou
   // The setup's pane starts and its typing wait; the automation's start waits; the page's do not.
   const steps = server.slice(server.indexOf('const WS_STEPS = {'), server.indexOf('\n};\n', server.indexOf('const WS_STEPS = {')));
 
-  assert.equal([...steps.matchAll(/await wsStartPane\(record\.name, c\.id, c\.cli, \{ patient: true \}\);/g)].length, 2);
-  assert.match(steps, /await typeIntoPane\(c\.id, c\.prompt \|\| '', \{ patient: true \}\);/);
+  // `onHold || true`: chats P1's B3 hands the hold through, and the start still waits.
+  assert.equal([...steps.matchAll(/await wsStartPane\(record\.name, c\.id, c\.cli, \{ patient: (onHold \|\| )?true \}\)/g)].length, 2);
+  assert.match(steps, /await typeIntoPane\(c\.id, c\.prompt \|\| '', \{ patient: (onHold \|\| )?true \}\)/);
   assert.match(slice('startAutoRun'), /await conversationPaneStart\(id, '', \{ patient: true \}\);/);
   for (const name of ['conversationCreate', 'conversationStart', 'conversationFork', 'conversationType']) {
     assert.doesNotMatch(slice(name), /patient/, `${ name } is a page's: it does not wait`);

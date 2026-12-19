@@ -204,6 +204,12 @@ export default {
   inject: { conversationHead: { from: CONVERSATION_HEAD, default: null } },
 
   props: {
+    /** Someone else's conversation, shared to view: handed to the chat, which then never warms it (ST-4v). */
+    viewer: {
+      type:    Boolean,
+      default: false,
+    },
+
     /** Handed to the chat: a name for a different look. See ChatPane's `skin`. */
     skin: {
       type:    String,
@@ -297,12 +303,17 @@ export default {
   },
 
   data() {
+    // Structured from its first frame when this tab made it (conversationLaunch has dev-api's answer): before the
+    // listing is read, the chat would otherwise start on tmux and draw the Chat/Terminal switch, then take it away.
+    const born = conversationLaunch(this.session)?.adapter;
+    const structured = born === 'acp' || born === 'stream-json' ? born : '';
+
     return {
       VIEWS: CONVERSATION_VIEWS,
       /** Which CLI this person holds conversations with, when the caller did not say. */
       prefCli: '',
       /** Structured adapter preference (`'acp'` | `'stream-json'`) for terminal <-> chat hand-off. */
-      prefAdapter: '',
+      prefAdapter: structured,
       KEY_BAR,
       // 'waiting' (no pod yet) | 'connecting' | 'open' | 'closed'
       state:        'waiting',
@@ -320,6 +331,10 @@ export default {
       error:        '',
       // A conversation's terminal that is being asked for again: what it last said, shown until it opens.
       notice:       '',
+      // A Chat/Terminal switch waiting on the chat's connection (the view asked for), and why the last one did not
+      // open (ER-5), said over the terminal it left the person in.
+      switching:    '',
+      switchFailed: '',
       // The last Status the socket sent on channel 3, which says how it ended (afterTerminalClose).
       heard:        null,
       // A spell of asking again: when it began, how many asks, the next one's timer, and whether
@@ -345,8 +360,8 @@ export default {
       showKeyBar:   false,
       ctrlArmed:    false,
       dprTimer:     null,
-      // The terminal, or the chat drawn over the same session. See ChatPane.
-      view:         rememberedView(this.session),
+      // The terminal, or the chat drawn over the same session. See ChatPane. A structured one has no terminal.
+      view:         structured ? 'chat' : rememberedView(this.session),
     };
   },
 
@@ -376,11 +391,19 @@ export default {
     },
 
     statusText() {
-      return {
+      return this.switchWords || {
         waiting:    this.waitingText,
         connecting: 'Connecting',
         closed:     'Disconnected',
       }[this.state] || '';
+    },
+
+    /**
+     * Over the terminal while a switch to the chat waits, the chat's own ST-1 (its connection is new, made for the
+     * switch), then ER-5 if it did not open.
+     */
+    switchWords() {
+      return this.switching === 'chat' ? 'Connecting…' : this.switchFailed;
     },
 
     /** Structured conversations stream directly over ACP / stream-json with no tmux view needed. */
@@ -530,7 +553,8 @@ export default {
     onChatAdapter(mode) {
       if (mode === 'acp' || mode === 'stream-json') {
         this.prefAdapter = mode;
-        if (this.view === 'terminal') {
+        // Not the chat mounted out of sight for a switch: the switch moves the view once it is done.
+        if (this.view === 'terminal' && !this.switching) {
           this.view = 'chat';
         }
       } else if (mode === 'tmux') {
@@ -538,16 +562,59 @@ export default {
       }
     },
 
-    /** Terminal or chat: two faces of one tmux session; the choice is kept per conversation. */
-    setView(view) {
+    /**
+     * Terminal or chat: two faces of one tmux session; the choice is kept per conversation. A structured conversation's
+     * switch hands it over first, on the chat's connection: the view changes only once that is done, and stays when it
+     * cannot be (ER-5). Inert while it waits, so a second press does nothing.
+     */
+    async setView(view) {
       const prev = this.view;
 
+      if (this.switching) {
+        return;
+      }
+      this.switchFailed = '';
       if (view === 'terminal' && prev !== 'terminal') {
         const adapter = this.structuredAdapter();
 
         if (adapter) {
+          this.switching = 'terminal';
+          const handed = await this.$refs.chat?.handoffToTmux?.()?.catch?.(() => false);
+
+          this.switching = '';
+          // The chat stays, saying why on its error line.
+          if (!handed) {
+            return;
+          }
           this.prefAdapter = adapter;
-          this.$refs.chat?.handoffToTmux?.()?.catch?.(() => {});
+        }
+      } else if (prev === 'terminal' && view === 'chat') {
+        const adapter = this.structuredAdapter();
+
+        if (adapter) {
+          // The chat is mounted out of sight to hand it over on its own connection, with the terminal still in front.
+          this.switching = 'chat';
+          await this.$nextTick();
+          const handed = await this.$refs.chat?.handoffToAdapter?.(adapter)?.catch?.(() => false);
+
+          if (!handed) {
+            // Read before the hidden chat goes, which takes its error line with it.
+            this.switchFailed = this.$refs.chat?.error || '';
+            this.switching = '';
+
+            return;
+          }
+          this.switching = '';
+          this.detachClient();
+          const leaving = this.socket;
+
+          if (leaving) {
+            leaving.devLeaving = true;
+            leaving.disconnect();
+          }
+          this.socket = null;
+          this.attachAsked = false;
+          this.state = 'closed';
         }
       }
       this.view = view;
@@ -561,24 +628,6 @@ export default {
           this.scheduleFit?.();
           this.terminal?.focus?.();
         });
-      } else if (prev === 'terminal' && view === 'chat') {
-        const adapter = this.structuredAdapter();
-
-        if (adapter) {
-          this.detachClient();
-          const leaving = this.socket;
-
-          if (leaving) {
-            leaving.devLeaving = true;
-            leaving.disconnect();
-          }
-          this.socket = null;
-          this.attachAsked = false;
-          this.state = 'closed';
-          this.$nextTick(() => {
-            this.$refs.chat?.handoffToAdapter?.(adapter)?.catch?.(() => {});
-          });
-        }
       }
     },
 
@@ -1609,11 +1658,14 @@ export default {
       </Row>
     </Box>
     <ChatPane
-      v-if="view === 'chat'"
+      v-if="view === 'chat' || switching === 'chat'"
+      v-show="view === 'chat'"
       ref="chat"
       :skin="skin"
       :session="session"
       :mode="chatMode"
+      :adapter="prefAdapter"
+      :viewer="viewer"
       :command="command"
       :find-pod="findPod"
       :namespace="namespace"
@@ -1707,7 +1759,7 @@ export default {
       composer; the chat says what it is doing in its own rows.
     -->
     <Box
-      v-if="state !== 'open' && view === 'terminal'"
+      v-if="(state !== 'open' || switchWords) && view === 'terminal'"
       anchor="bottom-right"
       pad="2"
       tone="surface"

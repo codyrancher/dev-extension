@@ -42,7 +42,7 @@ import {
 import {
   ago, deriveState, foldModel, noModelEvidence, parseEntries, reconcilePending, unwrapPasted,
   questionStep, isPreviewQuestion, chatAboutKey, paneAsk, isCliText, promptKey, matchesPromptKey, sentSeen,
-  sentVerdict, storedPending, sentCheckWait, resendPlan, SENT_SLACK_MS,
+  sentVerdict, storedPending, sentCheckWait, resendPlan, SENT_SLACK_MS, updateWords,
 } from './chat-state.mjs';
 import {
   dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen, composerDraft, paneHasComposer, chatRowOnScreen, onLastRow,
@@ -71,7 +71,7 @@ import {
   chatCacheKey, chatCacheSnapshot, chatCacheJoins, chatCacheFits, chatCacheHeld, chatCacheHold, chatCacheLetGo, chatCacheStore,
 } from './chat-cache.mjs';
 import {
-  chatSocketQuery, chatSocketRetry, CHAT_SOCKET_CLOSE_RESTART, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS,
+  chatSocketQuery, chatSocketRetry, CHAT_SOCKET_BEAT_MS, CHAT_SOCKET_CLOSE_RESTART, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS,
 } from './chat-socket.mjs';
 import { wasStable } from './events-retry.mjs';
 import {
@@ -107,6 +107,7 @@ import { currentOwner, DEV_API, devFetch } from './api';
 import { taskDone } from './task-done';
 import { connectionLooksSecret } from './connections.mjs';
 import { chatSignedOut } from './agent-signin.mjs';
+import { note as devNote } from './dev-log.mjs';
 import { askAgentSignin, SIGNIN_PREVIEW } from './agent-signin';
 import type { SessionMode } from './agent';
 
@@ -159,6 +160,10 @@ export interface ConversationTurn extends ChatMessage {
   failed: boolean;
   /** Older than the wait and nothing read so far records it, but no complete read has said it is not there. */
   unconfirmed?: boolean;
+  /** Sent from a structured chat: its state is the socket's (held, sent, refused), which heldBadge says in both skins. */
+  structured?: boolean;
+  /** Held on this page until the socket can take it. */
+  held?: boolean;
   toolRows: (ChatToolCall & { summary: string; summaryHtml: string })[];
 }
 
@@ -415,9 +420,14 @@ export function projectAdapterState(
   const src = snap && typeof snap === 'object' ? snap : {};
   const dialog = dialogFromAdapterRequests(src.activeRequests, cli);
   const rawPhase = String(src.phase || (dialog ? 'question' : 'idle'));
-  const phase = rawPhase === 'running' || rawPhase === 'busy'
+  let phase = rawPhase === 'running' || rawPhase === 'busy'
     ? 'working'
     : (rawPhase === 'ready' ? 'idle' : rawPhase);
+
+  // At rest, or being woken from it (CC-1, CC-4): not running, as a pane at rest is `absent`, and not gone.
+  if (src.resting || src.waking) {
+    phase = 'absent';
+  }
   const rawQueue = Array.isArray(src.queuedFollowUps)
     ? src.queuedFollowUps
     : (Array.isArray(src.queue) ? src.queue : []);
@@ -438,7 +448,12 @@ export function projectAdapterState(
     effort:   String(src.effort || ''),
     mode:     String(src.mode || ''),
     cost:     src.usage && typeof src.usage === 'object' ? src.usage : (src.cost || null),
-    error:    src.error ? String(src.error) : '',
+    error:    adapterErrorLine(src.error, cli === 'agy' ? 'Antigravity' : 'Claude'),
+
+    // Why it is gone, when agents-api says: agy's `resume-failed` (CC-2) is said as such, not as "not running".
+    closedReason: src.closedReason ? String(src.closedReason) : '',
+    resting:      !!src.resting,
+    waking:       !!src.waking,
   };
   const pane = {
     busy,
@@ -455,6 +470,73 @@ export function projectAdapterState(
     : null;
 
   return { state, pane, turns };
+}
+
+/**
+ * What a structured chat says when one of its roads failed (the designer's ER-1 to ER-4), never the socket's or
+ * agents-api's own words, which go to the log. `kind` is what did not happen because no socket opened in time -
+ * `stop`, `answer`, `model`, `effort` or `mode` - and '' for any other failure.
+ */
+export function adapterTroubleLine(kind: string, agent: string): string {
+  switch (kind) {
+  case 'stop':
+    return `Not connected, so ${ agent } did not stop. Try again in a moment.`;
+  case 'answer':
+    return 'Not connected, so your answer was not sent. Try again in a moment.';
+  case 'model':
+  case 'effort':
+  case 'mode':
+    return `Not connected, so the ${ kind } did not change. Try again in a moment.`;
+  case 'terminal':
+  case 'chat':
+    return `Not connected, so the ${ kind } did not open. Try again in a moment.`;
+  default:
+    return `Something went wrong reaching ${ agent }. Try again in a moment.`;
+  }
+}
+
+/*
+ * The words the adapters write themselves into a state's or an event's `error` (seed/agent), as against the CLI's own
+ * (a rate limit, an API error), which are shown as they are (M6). The first list is a CLI that exited, never started
+ * or is no longer there: the status row already says so (ST-6, or ST-9 after a failed warm), so the red line is empty.
+ * The second is any other failure of the adapter's own, said as ER-4. tests/chat-p1-page-routing.test.mjs reads every
+ * error the adapters can write and fails on one that is in neither list.
+ */
+export const ADAPTER_EXIT_WORDS: RegExp[] = [
+  /^(Claude stream|ACP) process (exited|error)\b/,
+  /^(Claude stream|ACP) session (paused|closed)$/,
+  /^(Claude stream-json|ACP transport) stdin is not writable$/,
+  /^(Claude stream-json|ACP) session is not active$/,
+  /^Cannot send ACP RPC ".*": process is not running$/,
+  // A message the CLI exited before taking: its bubble says "not sent" (BD-4).
+  /^The message was not sent: \w+ exited before taking it\b/,
+];
+export const ADAPTER_OWN_WORDS: RegExp[] = [
+  /^Claude stream turn failed$/,
+  /^ACP RPC error \(.*\)$/,
+  /^ACP RPC ".*" timed out after \d+ms$/,
+  /^Cannot send an empty turn$/,
+  /^Could not open a fresh session after hitting the 24 MB inline media limit$/,
+  /^No active (user-input )?request with id ".*"$/,
+  /^No active adapter session for conversation ".*"$/,
+  /^No adapter factory registered for mode ".*"$/,
+  /^Factory for adapter ".*" must be a function$/,
+  /^Unsupported adapter mode: /,
+  /^Invalid canonical phase: /,
+  /^Invalid conversation id for (adapter flag|session id file): /,
+  /^sessionsDir is required$/,
+  /^\w+\.\w+\(\) is not implemented$/,
+];
+
+/** What the chat says for a state's or an event's `error` (M6): the CLI's own words, ER-4, or nothing (an exit). */
+export function adapterErrorLine(raw: unknown, agent: string): string {
+  const text = String(raw || '').trim();
+
+  if (!text || ADAPTER_EXIT_WORDS.some((re) => re.test(text))) {
+    return '';
+  }
+
+  return ADAPTER_OWN_WORDS.some((re) => re.test(text)) ? adapterTroubleLine('', agent) : text;
 }
 
 export function escapeText(text: unknown): string {
@@ -528,6 +610,17 @@ export function terminalOnly(text: string): boolean {
  */
 const PENDING_KEY = 'mc-chat.pending';
 
+/** The verifier's switch, for a comparison with and without the warm (CC-4): `dev-chat-no-warm` set to '1'. */
+export function noWarmIn(store: { getItem(key: string): string | null } | undefined): boolean {
+  try {
+    return store?.getItem('dev-chat-no-warm') === '1';
+  } catch {
+    return false;
+  }
+}
+/** Read once, when the page loads: it changes nothing else, and a tab already open keeps what it had. */
+const noWarmAtLoad = noWarmIn(typeof localStorage === 'undefined' ? undefined : localStorage);
+
 /** How many pages back seekModel will read for a reply: a megabyte, on top of the first read's. */
 const MODEL_SEEK_PAGES = 4;
 
@@ -541,9 +634,18 @@ const NOTICE_MS = 10_000;
 function readPending(paneId: string): any[] {
   try {
     const all = JSON.parse(localStorage.getItem(PENDING_KEY) || '{}');
+    const kept = Array.isArray(all[paneId]) ? all[paneId] : [];
 
-    // Not one of them `failed` from where it was kept: only this view's own check says that (storedPending).
-    return storedPending(all[paneId]);
+    // Not one of them `failed` from where it was kept: only this view's own check says that (storedPending). A
+    // structured one's is its ack's, and stands; one that was on its way goes again after the open, unless the
+    // conversation has it by then (drainHeld).
+    return kept.flatMap((p: any) => {
+      if (!p?.structured) {
+        return storedPending([p]);
+      }
+
+      return typeof p.text === 'string' ? [p.failed ? p : { ...p, held: true }] : [];
+    });
   } catch {
     return [];
   }
@@ -1190,7 +1292,7 @@ export function useConversation(source: () => ConversationSource) {
     const remainingPending = pending.value.filter((p: any) => {
       const pk = promptKey(p?.text || '');
 
-      return !pk || !queuedKeys.some((qk: string) => matchesPromptKey(qk, pk));
+      return !hiddenByTurn(p) && (!pk || !queuedKeys.some((qk: string) => matchesPromptKey(qk, pk)));
     });
 
     const extra = [...echoes.value, ...queued, ...remainingPending];
@@ -1288,7 +1390,35 @@ export function useConversation(source: () => ConversationSource) {
     }), draftImages.value) }\n`;
   });
 
-  const canSend = computed(() => !!draft.value.trim() && !sending.value && !reconnecting.value);
+  /** Structured (a socket to agents-api's adapter) rather than tmux: what every road below asks before it goes. */
+  const structured = computed(() => isStructuredConversation());
+  /**
+   * A structured chat takes a message whatever its socket is doing: one sent while it connects or reconnects is held
+   * here and goes once it can (drainHeld). A tmux one still waits for its reconnect, which is where its send goes.
+   */
+  const canSend = computed(() => !!draft.value.trim() && !sending.value && (!reconnecting.value || structured.value));
+  /** The messages held on this page for the socket, which the note counts (NT-1). */
+  const heldCount = computed(() => pending.value.filter((p: any) => p?.structured && p.held && !p.failed).length);
+  /** Connecting (M3): no state heard since this chat began, said a second in, or at once when a message is held. */
+  /** A send waiting to learn which road it takes (C6): connecting too, as it waits on the same socket. */
+  const roadWait = ref(false);
+  /** A Chat/Terminal switch waiting for the socket (plan 8.7): connecting too, as the commands' wait is busy at once. */
+  const handingOff = ref(false);
+  const connecting = computed(() => (structured.value && !stateHeard.value && (connectDue.value || heldCount.value > 0)) || roadWait.value || handingOff.value);
+  /** The held messages, said while the socket is not there (NT-1): one sentence for both skins. */
+  /** Sent while the agent wakes, waiting on its start (BD-1w): counted in the note until it is ready (NT-3). */
+  const wakingCount = computed(() => pending.value.filter((p: any) => p?.structured && p.waking && !p.held && !p.failed).length);
+  const heldNote = computed(() => {
+    if (heldCount.value && (connecting.value || reconnecting.value)) {
+      return heldCount.value === 1 ? '1 message will send once connected.' : `${ heldCount.value } messages will send once connected.`;
+    }
+    if (!wakingCount.value || !state.value?.waking) {
+      return '';
+    }
+    const agent = typeof agentWord === 'function' ? agentWord() : 'the agent';
+
+    return wakingCount.value === 1 ? `1 message will send once ${ agent } is ready.` : `${ wakingCount.value } messages will send once ${ agent } is ready.`;
+  });
   /** True only when the last send was refused by a dialog/question guard, enabling "Send anyway". */
   const canForceSend = ref(false);
   /** True while a forced send is in flight so the recovery button keeps its busy state. */
@@ -1331,8 +1461,10 @@ export function useConversation(source: () => ConversationSource) {
    * done` - is none of them: not busy, because it says done, and not idle, because the prompt
    * row is not empty. So the warning fired on ordinary completed work, repeatedly, and told the
    * person their conversation was broken when it was not.
+   *
+   * Never for a structured chat, which has no terminal for a picker to take: what would open one is not offered there.
    */
-  const takenOver = computed(() => attached.value && !pane.value.gone && (!!pane.value.picker || (!!manager.value && !pane.value.dialog)));
+  const takenOver = computed(() => !structured.value && attached.value && !pane.value.gone && (!!pane.value.picker || (!!manager.value && !pane.value.dialog)));
 
   /** The last few lines of it, so what has taken the pane over is at least legible: the picker's own words when it was recognised. */
   const paneTail = computed(() => pane.value.picker?.prompt || paneText.value.split('\n').filter((l) => l.trim()).slice(-6).join('\n'));
@@ -1451,8 +1583,17 @@ export function useConversation(source: () => ConversationSource) {
     return out;
   }
 
-  /** Keys into the pane: a name tmux knows (Enter, Escape) or a literal string. */
+  /**
+   * Keys into the pane: a name tmux knows (Enter, Escape) or a literal string.
+   *
+   * Never into a structured chat's, which has no terminal (P1): every road above takes the socket first, and this, with
+   * say, typeText, start, wake, screenNow and questionOnScreen, is the floor under them, so that a road added later
+   * cannot reach a pane by mistake.
+   */
   async function keys(...args: string[]): Promise<void> {
+    if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+      return;
+    }
     if (inAgentPod.value) {
       await pressConversationKeys(paneId.value, args.map(String));
 
@@ -1477,7 +1618,7 @@ export function useConversation(source: () => ConversationSource) {
    * dev-api with nothing read before it: the message is what a person is waiting on.
    */
   async function say(text: string): Promise<void> {
-    if (!text.trim()) {
+    if (!text.trim() || (typeof isStructuredConversation === 'function' && isStructuredConversation())) {
       return;
     }
     if (typeof forcing !== 'undefined' && forcing.value) {
@@ -1559,6 +1700,9 @@ export function useConversation(source: () => ConversationSource) {
    * pane anywhere else is still started by exec in its own pod.
    */
   async function start(): Promise<void> {
+    if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+      return;
+    }
     if (inAgentPod.value) {
       await startConversationPane(paneId.value, { cli: cli.value === 'agy' ? 'agy' : '' });
     } else {
@@ -1583,6 +1727,9 @@ export function useConversation(source: () => ConversationSource) {
    * ordinary part of sending now, and it should be seen rather than look like a hang.
    */
   async function wake(): Promise<void> {
+    if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+      return;
+    }
     const began = Date.now();
 
     pasting.value = 'Waking this conversation…';
@@ -1655,13 +1802,15 @@ export function useConversation(source: () => ConversationSource) {
     if (!enabled.value || !inView()) {
       return;
     }
-    if (socket && socket.readyState === 1) {
-      return askPush();
-    }
+    // Before the socket's ask: an adapter's socket pushes every change and answers no ask, so one would only be
+    // waited out (10 s) by whatever read after a send.
     if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
       follow();
 
       return;
+    }
+    if (socket && socket.readyState === 1) {
+      return askPush();
     }
 
     return readByAsking();
@@ -2307,6 +2456,12 @@ export function useConversation(source: () => ConversationSource) {
     let failed = false;
 
     try {
+      // Which road it takes, waited for when nothing has said yet (C6): never the pane's by default, which for a
+      // structured conversation is a wake that waits a minute for a pane that never comes. Before the text is read,
+      // as the uploads are.
+      if (typeof roadKnown === 'function') {
+        await roadKnown();
+      }
       // The pictures are in the message; the bytes may still be going. Waited for here rather than
       // at the paste, which is the whole point: an upload that finished while the sentence was
       // being typed costs nothing at all.
@@ -2322,6 +2477,9 @@ export function useConversation(source: () => ConversationSource) {
       // (/mcp) - none of them is ever recorded as a prompt, so one tracked here would read "not
       // delivered" twenty seconds after doing exactly what it should.
       const isCommand = /^\//.test(text);
+      // A structured chat's message goes by the socket alone, held here until it can (holdTurn): a command too,
+      // which a chat connecting would otherwise drop without a word.
+      const onSocket = typeof isStructuredConversation === 'function' && isStructuredConversation();
 
       /*
        * Out of the box and into the log the moment Enter is pressed (2026-11-20), as the CLIs' own boxes do.
@@ -2331,7 +2489,7 @@ export function useConversation(source: () => ConversationSource) {
        * something new has been typed since, which is the person's and is not written over.
        */
       const held = { draft: draft.value, images: draftImages.value };
-      const entry = isCommand ? null : {
+      const entry = isCommand && !onSocket ? null : {
         key:      `pending-${ Date.now().toString(36) }-${ pending.value.length }`,
         role:     'user',
         text,
@@ -2345,6 +2503,7 @@ export function useConversation(source: () => ConversationSource) {
         // after it, so the check of whether it arrived reads from here and needs no clock (sentVerdict).
         sentFile:   file.value,
         sentOffset: file.value ? offset.value : null,
+        ...(onSocket ? { structured: true, held: true } : {}),
       };
 
       draft.value = '';
@@ -2370,22 +2529,30 @@ export function useConversation(source: () => ConversationSource) {
         }
       };
 
-      if (typeof adapterMode !== 'undefined' && adapterMode.value !== 'tmux' && typeof sendAdapterTurn === 'function') {
-        const handled = await sendAdapterTurn(text, { isCommand });
+      if (onSocket && entry && typeof holdTurn === 'function') {
+        const dialog = pane.value?.dialog;
 
-        if (handled) {
-          if (entry) {
-            pending.value = pending.value.filter((x) => x.key !== entry.key);
+        // An open question that takes words is answered by what is typed, as its own Other row would be.
+        if (!isCommand && dialog?.press === 'adapter' && dialog.reply === 'other') {
+          if (await adapterChoose(dialog, { key: 'other', label: text, action: 'other', text } as DialogOption) !== 'sent') {
+            unsent();
+
+            return;
           }
+          pending.value = pending.value.filter((x) => x.key !== entry.key);
           releaseImages(held.images);
           canForceSend.value = false;
-          error.value = '';
-          if (!isCommand) {
-            taskDone({ conversation: paneId.value, task: 'replied' });
-          }
+          taskDone({ conversation: paneId.value, task: 'answered' });
 
           return;
         }
+        // Held, and on its way as soon as the socket can take it; the box is free for the next one at once. Whether it
+        // arrived is its ack's to say, on its bubble, never put back in the box.
+        holdTurn();
+        releaseImages(held.images);
+        canForceSend.value = false;
+
+        return;
       }
 
       // Routed on a read of the pane, not on none: a view that has not read it yet (just opened)
@@ -2532,6 +2699,18 @@ export function useConversation(source: () => ConversationSource) {
   async function resend(p: any): Promise<void> {
     const copy = pending.value.find((x: any) => x.key === p.key) || p;
 
+    if (copy.structured) {
+      // Its ack said the agent does not have it, so nothing is asked of the transcript (askSent), where an earlier
+      // message in the same words would read as this one arrived. Held again, in its place, and sent on the socket.
+      pending.value = pending.value.map((x: any) => (x.key === copy.key ? {
+        ...x, held: true, failed: false, code: '', seen: undefined,
+      } : x));
+      if (typeof holdTurn === 'function') {
+        holdTurn();
+      }
+
+      return;
+    }
     if (checkingNow === copy.key || sending.value) {
       return;
     }
@@ -2604,6 +2783,9 @@ export function useConversation(source: () => ConversationSource) {
    * read off the screen is decided against a fresh look.
    */
   async function screenNow(): Promise<string> {
+    if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+      return paneText.value;
+    }
     try {
       const text = inAgentPod.value
         ? (await readConversationPlace(paneId.value, 'screen')).text
@@ -2632,7 +2814,7 @@ export function useConversation(source: () => ConversationSource) {
   async function typeText(text: string): Promise<void> {
     const flat = String(text || '').replace(/[\r\n]+/g, ' ').trim();
 
-    if (!flat) {
+    if (!flat || (typeof isStructuredConversation === 'function' && isStructuredConversation())) {
       return;
     }
     if (inAgentPod.value) {
@@ -2684,6 +2866,16 @@ export function useConversation(source: () => ConversationSource) {
     // Whether the choice reached the pane: then the question is answered (or dismissed), and Next up hears it.
     let pressed = false;
 
+    if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+      // Over the socket whatever the row is, Other, Deny and Escape included: there is no screen to press keys on.
+      if (dialog && await adapterChoose(dialog, chosen) === 'sent') {
+        taskDone({ conversation: paneId.value, task: 'answered' });
+        canForceSend.value = false;
+        error.value = '';
+      }
+
+      return;
+    }
     try {
       if (chosen.action === 'other') {
         await answerOther(chosen.text || '');
@@ -2704,27 +2896,6 @@ export function useConversation(source: () => ConversationSource) {
         return;
       }
       if (!dialog) {
-        return;
-      }
-      if (dialog.press === 'adapter' && typeof sendAdapterCommand === 'function' && typeof hasOpenSocket === 'function' && hasOpenSocket()) {
-        const requestId = dialog.requestId || dialog.id || '';
-
-        if (dialog.type === 'permission') {
-          await sendAdapterCommand('respond_request', {
-            requestId,
-            decision: chosen.key,
-            label:    chosen.label,
-          });
-        } else {
-          await sendAdapterCommand('respond_input', {
-            requestId,
-            key:     chosen.key,
-            answer:  chosen.text || chosen.label || chosen.key,
-            answers: { [requestId || 'answer']: chosen.text || chosen.label || chosen.key },
-          });
-        }
-        pressed = true;
-
         return;
       }
       if (dialog.press === 'agy') {
@@ -2866,14 +3037,11 @@ export function useConversation(source: () => ConversationSource) {
     if (!dialog) {
       throw new Error('the question is no longer open');
     }
-    if (dialog.press === 'adapter' && typeof sendAdapterCommand === 'function' && typeof hasOpenSocket === 'function' && hasOpenSocket()) {
-      const requestId = dialog.requestId || dialog.id || '';
-
-      await sendAdapterCommand('respond_input', {
-        requestId,
-        answer:  words,
-        answers: { [requestId || 'answer']: words },
-      });
+    if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+      // Said on the socket (adapterChoose), whose line is already in `error` when it did not go.
+      if (await adapterChoose(dialog, { key: 'other', label: words, action: 'other', text: words } as DialogOption) === 'failed') {
+        throw new Error(error.value);
+      }
 
       return;
     }
@@ -2947,6 +3115,9 @@ export function useConversation(source: () => ConversationSource) {
    * the last read, twice before saying no.
    */
   async function questionOnScreen(): Promise<boolean> {
+    if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+      return false;
+    }
     const card = pane.value.dialog;
     const looks = (text: string) => {
       const question = state.value.question;
@@ -2988,6 +3159,10 @@ export function useConversation(source: () => ConversationSource) {
 
   /** A multi-select's Next, or Submit on the last question: the dialog's Tabs binding. */
   async function nextQuestion(): Promise<void> {
+    // A structured question takes its answers whole (respond_input): there is no Next to press.
+    if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+      return;
+    }
     try {
       const dialog = pane.value.dialog;
 
@@ -3120,7 +3295,8 @@ export function useConversation(source: () => ConversationSource) {
   async function submitCode(): Promise<void> {
     const text = code.value.trim();
 
-    if (!text) {
+    // A login code is typed into the CLI's own screen, which a structured chat does not have.
+    if (!text || (typeof isStructuredConversation === 'function' && isStructuredConversation())) {
       return;
     }
     try {
@@ -3151,15 +3327,9 @@ export function useConversation(source: () => ConversationSource) {
    * actually stopped.
    */
   async function stop(): Promise<void> {
-    if (typeof adapterMode !== 'undefined' && adapterMode.value !== 'tmux' && typeof sendAdapterCommand === 'function' && typeof hasOpenSocket === 'function' && hasOpenSocket()) {
-      try {
-        await sendAdapterCommand('interrupt');
-        error.value = '';
-      } catch (e: any) {
-        error.value = e.message || String(e);
-      }
-
-      return;
+    // Interrupted on the socket, waiting for one to open if it must: never Escape typed at a terminal it does not have.
+    if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+      return adapterStop();
     }
     try {
       await keys('Escape');
@@ -3186,6 +3356,9 @@ export function useConversation(source: () => ConversationSource) {
    * has cancelled.
    */
   async function cancelResume(): Promise<void> {
+    if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+      return;
+    }
     try {
       await keys('Escape');
     } catch (e: any) {
@@ -3196,6 +3369,10 @@ export function useConversation(source: () => ConversationSource) {
 
   /** Escape, from a pane a chat cannot draw. The one way out that always exists. */
   async function escapePane(): Promise<void> {
+    // Escape is a key for a terminal, which a structured chat does not have; nothing there is a picker to leave.
+    if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+      return;
+    }
     // Cleared optimistically: Escape is what closes a picker, and leaving the warning up until
     // the next poll agrees would be the same "says something untrue" problem in miniature.
     manager.value = '';
@@ -3224,7 +3401,7 @@ export function useConversation(source: () => ConversationSource) {
   /** What restarting now would drop (restartDrops): unrecorded messages, running background work, a typed box. */
   const restartWouldDrop = computed<string[]>(() => restartDrops({
     queued:  (state.value.queue || []).length,
-    pending: pending.value.filter((p: any) => p && !p.failed).length,
+    pending: pending.value.filter((p: any) => p && !p.failed && !hiddenByTurn(p)).length,
     tasks:   subagents.value.filter((r: any) => r && isLive(r)).length,
     draft:   composerDraft(paneText.value),
   }));
@@ -3253,16 +3430,23 @@ export function useConversation(source: () => ConversationSource) {
       ...RESTART_NONE, step: 'restarting', at: Date.now(),
     };
     try {
-      await restConversation(id);
-      await startConversationPane(id);
-      await conversationReady(id);
+      if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+        // Ready is its first state on the socket, not a prompt read off a screen it does not have.
+        await restConversation(id);
+        await startConversationPane(id);
+      } else {
+        await restConversation(id);
+        await startConversationPane(id);
+        await conversationReady(id);
+      }
       if (paneId.value === id && restart.value.step === 'restarting') {
         restart.value = { ...restart.value, readyAt: Date.now() };
       }
     } catch (e: any) {
       if (paneId.value === id) {
         restart.value = {
-          ...RESTART_NONE, step: 'failed', at: Date.now(), error: restartFailure(e?.message || String(e)),
+          // A held restart's own line (UP-1), whole: not the second half of "Restart failed".
+          ...RESTART_NONE, step: 'failed', at: Date.now(), error: e?.notYet === 'held' ? updateWords('error', e) : restartFailure(e?.message || String(e)),
         };
       }
     }
@@ -3475,6 +3659,10 @@ export function useConversation(source: () => ConversationSource) {
    * screen, or medium), `/effort <level>`, and Shift+Tab round its modes to the one asked for.
    */
   async function applyAgyOption(kind: 'model' | 'effort' | 'mode', value: string): Promise<void> {
+    // agy's own commands typed into its screen: a structured agy changes these on the socket (applyOption).
+    if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+      return;
+    }
     const conversation = paneId.value;
     const now: any = agyNow.value;
     const family = agyFamilies.value.find((f) => f.name === value);
@@ -3518,47 +3706,9 @@ export function useConversation(source: () => ConversationSource) {
   }
 
   async function applyOption(kind: 'model' | 'effort' | 'mode', value: string): Promise<void> {
-    if (typeof adapterMode !== 'undefined' && adapterMode.value !== 'tmux' && typeof sendAdapterCommand === 'function' && typeof hasOpenSocket === 'function' && hasOpenSocket()) {
-      const family = cli.value === 'agy' && kind === 'model' ? agyFamilies.value.find((f) => f.name === value) : null;
-      const resolvedModel = family ? agyModelId(family, state.value.effort || agyPicked.value.effort || '') : value;
-
-      if (kind !== 'mode' && !isSafeOptionValue(resolvedModel)) {
-        error.value = `${ value } is not a value this can send`;
-
-        return;
-      }
-      optionBusy.value = kind;
-      const conversation = paneId.value;
-
-      try {
-        if (kind === 'mode') {
-          await sendAdapterCommand('set_mode', { mode: value });
-          state.value = { ...state.value, mode: value };
-        } else if (kind === 'model') {
-          await sendAdapterCommand('set_model', {
-            model: resolvedModel,
-            ...(state.value.effort ? { effort: state.value.effort } : {}),
-          });
-          state.value = { ...state.value, model: resolvedModel };
-        } else if (kind === 'effort') {
-          await sendAdapterCommand('set_model', {
-            model:  state.value.model || '',
-            effort: value,
-          });
-          state.value = { ...state.value, effort: value };
-        }
-        if (paneId.value === conversation) {
-          error.value = '';
-        }
-      } catch (e: any) {
-        if (paneId.value === conversation) {
-          error.value = e.message || String(e);
-        }
-      } finally {
-        optionBusy.value = '';
-      }
-
-      return;
+    // set_model and set_mode on the socket (adapterOption), never `/model` typed in.
+    if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+      return adapterOption(kind, value);
     }
     if (cli.value === 'agy') {
       return applyAgyOption(kind, value);
@@ -3611,6 +3761,11 @@ export function useConversation(source: () => ConversationSource) {
    * after this resolves is to put the person where it can be used, which is the terminal.
    */
   async function openManager(command: string): Promise<void> {
+    // A manager is a terminal's full-screen picker, and a structured chat has no terminal to open it in (P6 brings
+    // Customize back for it).
+    if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+      return;
+    }
     optionBusy.value = command;
 
     try {
@@ -4047,11 +4202,8 @@ export function useConversation(source: () => ConversationSource) {
    * conversation that has run since it started had none and showed no cost, and the rest showed an
    * old one. agents-api keeps each pane's running total from claude's status line, which dev-api's
    * document carries; the chat shows the larger of the two, since both are this session's and a
-   * session's cost only grows.
+   * session's cost only grows. The list itself is heard at the end of the setup (onConversations, below).
    */
-  const unhear = onConversations((answer) => {
-    heardList.value = answer;
-  });
   let costFloorPane = '';
   let costFloorUsd = 0;
   const sessionCost = computed<number | null>(() => {
@@ -4109,10 +4261,56 @@ export function useConversation(source: () => ConversationSource) {
   const reconnectFailed = ref(false);
   const RECONNECT_FAIL_MS = 10_000;
   let reconnectFailTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Active transport mode for this conversation: `'tmux'` (default legacy) or a structured adapter (`'acp'` / `'stream-json'`). */
-  const adapterMode = ref<'tmux' | 'acp' | 'stream-json'>('tmux');
+  /**
+   * Whether a state has been heard since this chat began reading: until then a structured chat is connecting (M3),
+   * said a second in (`connectDue`) so a socket that opens at once never flashes the word.
+   */
+  const stateHeard = ref(false);
+  const connectDue = ref(false);
+  const CONNECTING_SHOWN_MS = 1_000;
+  let connectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** How long a structured Stop, answer or model change waits for a socket before it says it is not connected. */
+  const COMMAND_SOCKET_MS = 10_000;
+  /**
+   * How long a message on the socket waits for its ack. Not the 10 s every other command has: the ack comes once the CLI
+   * has the turn, which after an idle close is a start, and agy's load alone can take 25 s. Past this the socket is
+   * taken for lost, and the message goes again after the next open.
+   */
+  const SEND_TURN_ACK_MS = 45_000;
+  /** A structured Stop, or an answer, waiting on the socket: what its control shows at once, and what a second press finds. */
+  const stopping = ref(false);
+  const answering = ref(false);
+  /** The held messages going out, one at a time, and whether this socket has said where the conversation is yet. */
+  let draining = false;
+  let stateSinceOpen = false;
+  /** Commands waiting for the socket to open (socketWithin). */
+  const socketWaiters = new Set<() => void>();
+  /** Sends waiting to learn the road (roadKnown), and whether this conversation's socket has sent a pane's read. */
+  const roadWaiters = new Set<() => void>();
+  let readHeard = false;
+  /** What the agents-api behind this socket says it does (`features` on its frames): a warm only for one that says `warm`. */
+  let socketFeatures = new Set<string>();
+  /**
+   * A resting chat warmed for its owner (CC-4): at most once a rest, wanted again after an open while the box has focus
+   * or text, and why it did not start (ST-9, or ST-7 for agy's failed reopen), which is never an error line.
+   */
+  let warmedThisRest = false;
+  let warmWanted = false;
+  let composerFocused = false;
+  let liveSinceRest = false;
+  const warmFailed = ref<{ code: string } | null>(null);
+  /** A warm's ack: a cold agy start with a long transcript to load is well past the 10 s other commands get. */
+  const WARM_ACK_MS = 60_000;
+  /** When waking this conversation began (a warm, or a message to it at rest), and whether a message waited on it (ST-5, ST-8s). */
+  let wakeSince = 0;
+  let wokeWithMessage = false;
+  const WAKING_WORDS = 'Waking this conversation…';
+  /**
+   * Active transport mode for this conversation: `'tmux'` (default legacy) or a structured adapter (`'acp'` / `'stream-json'`).
+   * Structured from the start when the host knows it is: a chat that began on tmux would draw the terminal switch first.
+   */
+  const adapterMode = ref<'tmux' | 'acp' | 'stream-json'>(adapterAtStart());
   let adapterSnapshot: any = null;
-  let pendingHandoff: '' | 'acp' | 'stream-json' = '';
   const adapterAcks = new Map<string, { resolve: (frame: any) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   let socket: WebSocket | null = null;
   /** The last ask sent over the push, and what waits on each one's answer. */
@@ -4140,6 +4338,29 @@ export function useConversation(source: () => ConversationSource) {
   /** Asking why a push through the aggregator did not open: nothing else is opened meanwhile. */
   let probing = false;
 
+  /** The adapter the host says this conversation runs on, or tmux when it says none. */
+  function adapterAtStart(): 'tmux' | 'acp' | 'stream-json' {
+    const given = typeof from !== 'undefined' ? from.value?.adapter : '';
+
+    return given === 'acp' || given === 'stream-json' ? given : 'tmux';
+  }
+
+  /**
+   * The adapter the conversation itself was written with (`<id>.adapter`), as the page knows it: the listing's row,
+   * which names it when it is structured, else the answer dev-api gave when this tab made it. Never what the page would
+   * prefer: agents-api takes the socket's word over the flag, and a word that differed would turn a conversation that
+   * has run in tmux into a structured one. '' when the page does not know, and agents-api reads the flag itself.
+   */
+  function ownAdapter(id: string): string {
+    const row = typeof heardList !== 'undefined' ? (heardList.value?.conversations || []).find((c: any) => c?.id === id) : null;
+
+    if (row) {
+      return String(row.adapter || '');
+    }
+
+    return (typeof conversationLaunch === 'function' && conversationLaunch(id)?.adapter) || '';
+  }
+
   /** Whether this conversation runs over a structured adapter rather than tmux scraping. */
   function isStructuredConversation(): boolean {
     if (adapterMode.value !== 'tmux') {
@@ -4150,29 +4371,81 @@ export function useConversation(source: () => ConversationSource) {
     if (fromAdapter && fromAdapter !== 'tmux') {
       return true;
     }
-    const listAdapter = typeof heardList !== 'undefined'
-      ? (heardList.value?.conversations || []).find((c: any) => c?.id === paneId.value)?.adapter
-      : '';
+    // The listing's flag, else the one this tab made it with: a send before either the listing or the first frame
+    // arrives must not take the pane's road (a wake that waits a minute for a pane that never comes).
+    const own = typeof ownAdapter === 'function' ? ownAdapter(paneId.value) : '';
 
-    return Boolean(listAdapter && listAdapter !== 'tmux');
+    return Boolean(own && own !== 'tmux');
   }
 
   /** Mark a previously-live conversation as transiently reconnecting and arm the 10s stalled notice. */
   function startReconnecting(): void {
     reconnecting.value = true;
+    armStalled();
+  }
+
+  /** The 10 s after which connecting or reconnecting is said as still connecting (ST-3), with Retry now. */
+  function armStalled(): void {
     if (!reconnectFailTimer) {
       reconnectFailTimer = setTimeout(() => {
         reconnectFailTimer = null;
-        if (reconnecting.value) {
+        if (reconnecting.value || stillConnecting()) {
           reconnectFailed.value = true;
         }
       }, RECONNECT_FAIL_MS);
     }
   }
 
-  /** Clear reconnecting indicators once a live frame arrives or the view unfollows. */
+  /** A structured chat that has heard no state yet: connecting, whatever the socket's frames before it say. */
+  function stillConnecting(): boolean {
+    return !stateHeard.value && isStructuredConversation();
+  }
+
+  /** A structured chat begins connecting: said a second from now, and still connecting ten seconds on. */
+  function startConnecting(): void {
+    if (!stillConnecting()) {
+      return;
+    }
+    if (!connectDue.value && !connectTimer) {
+      connectTimer = setTimeout(() => {
+        connectTimer = null;
+        connectDue.value = true;
+      }, CONNECTING_SHOWN_MS);
+    }
+    armStalled();
+  }
+
+  /** Another conversation in this view: nothing heard of it yet, nothing said about connecting to it, nothing warmed. */
+  function resetConnecting(): void {
+    readHeard = false;
+    warmedThisRest = false;
+    warmWanted = false;
+    liveSinceRest = false;
+    warmFailed.value = null;
+    wakeSince = 0;
+    wokeWithMessage = false;
+    stateHeard.value = false;
+    connectDue.value = false;
+    if (connectTimer) {
+      clearTimeout(connectTimer);
+      connectTimer = null;
+    }
+    reconnectFailed.value = false;
+    if (reconnectFailTimer) {
+      clearTimeout(reconnectFailTimer);
+      reconnectFailTimer = null;
+    }
+  }
+
+  /**
+   * Clear reconnecting indicators once a live frame arrives or the view unfollows. A chat still connecting keeps its
+   * stall clock: a beat says the socket is open, not that the conversation has said where it is.
+   */
   function clearReconnecting(): void {
     reconnecting.value = false;
+    if (stillConnecting() && inView()) {
+      return;
+    }
     reconnectFailed.value = false;
     if (reconnectFailTimer) {
       clearTimeout(reconnectFailTimer);
@@ -4195,6 +4468,8 @@ export function useConversation(source: () => ConversationSource) {
     }
     if (reconnecting.value) {
       startReconnecting();
+    } else {
+      startConnecting();
     }
     follow();
   }
@@ -4222,15 +4497,13 @@ export function useConversation(source: () => ConversationSource) {
     road = 'ui-aggregator-api';
     roadWhy = '';
     try {
-      const preferredAdapter = (typeof from !== 'undefined' && from.value?.adapter)
-        || (typeof heardList !== 'undefined' && (heardList.value?.conversations || []).find((c: any) => c?.id === forPane)?.adapter)
-        || (adapterMode.value !== 'tmux' ? adapterMode.value : '');
+      const own = ownAdapter(forPane);
       const queryArgs: Record<string, any> = {
         off: offset.value, soff: sub.value.offset, sub: view.value === 'main' ? '' : view.value, proj: projectKey(workdir.value), home: paneHome.value, cli: cli.value,
       };
 
-      if (preferredAdapter && preferredAdapter !== 'tmux') {
-        queryArgs.adapter = preferredAdapter;
+      if (own === 'acp' || own === 'stream-json') {
+        queryArgs.adapter = own;
       }
       url = conversationChatUrl(forPane, chatSocketQuery(queryArgs as any), on);
     } catch {
@@ -4242,6 +4515,8 @@ export function useConversation(source: () => ConversationSource) {
     const ws = new WebSocket(url);
 
     socket = ws;
+    stateSinceOpen = false;
+    socketFeatures = new Set();
     socketRoad = on;
     socketUrl = url;
     socketOpened = false;
@@ -4254,15 +4529,8 @@ export function useConversation(source: () => ConversationSource) {
         notePageStream({
           stream: 'chat', path: on, status: 101, why: because, at: new Date().toISOString(),
         });
-        if (pendingHandoff) {
-          const target = pendingHandoff;
-
-          pendingHandoff = '';
-          sendAdapterCommand('handoff_to_adapter', { adapter: target }).then((ack: any) => {
-            if (ack?.ok !== false) {
-              adapterMode.value = (ack?.adapter || target) as 'tmux' | 'acp' | 'stream-json';
-            }
-          }).catch(() => {});
+        for (const waiting of [...socketWaiters]) {
+          waiting();
         }
       }
     };
@@ -4310,6 +4578,7 @@ export function useConversation(source: () => ConversationSource) {
     resyncing = 0;
     settle(Infinity);
     settleAdapterAcks('Chat connection lost');
+    roadMaybeKnown();
     if (forPane !== paneId.value || !pushable()) {
       if (typeof clearReconnecting === 'function') {
         clearReconnecting();
@@ -4350,10 +4619,12 @@ export function useConversation(source: () => ConversationSource) {
     // A socket that was up for a while starts the count again; one that never was, or dropped at once, adds to it.
     attempts = was && wasStable(openedAt, Date.now()) ? 1 : attempts + 1;
     const restartFast = typeof CHAT_SOCKET_CLOSE_RESTART !== 'undefined' && closeCode === CHAT_SOCKET_CLOSE_RESTART && attempts <= 1 && !refused;
-    const wait = restartFast ? 500 : chatSocketRetry({ attempt: attempts, refused });
+    // Someone is looking: no wait past 5 s, unless agents-api asked for longer (a refusal's own wait).
+    const wait = restartFast ? 500 : chatSocketRetry({ attempt: attempts, refused, visible: inView() });
 
     if (wait < 0) {
       refusedFor = forPane;
+      roadMaybeKnown();
       if (typeof clearReconnecting === 'function') {
         clearReconnecting();
       }
@@ -4385,8 +4656,12 @@ export function useConversation(source: () => ConversationSource) {
       pushed.value = true;
       openedAt = Date.now();
     }
+    heardFeatures(frame?.features ?? frame?.state?.features);
     if ((frame?.kind !== 'adapter_state' || frame?.state?.phase !== 'reconnecting') && typeof clearReconnecting === 'function') {
       clearReconnecting();
+    }
+    if (frame?.kind === 'read' || frame?.kind === 'same') {
+      readHeard = true;
     }
     if (frame?.kind === 'read') {
       takePushed(frame);
@@ -4396,6 +4671,8 @@ export function useConversation(source: () => ConversationSource) {
       applyAdapterEvent(frame);
     } else if (frame?.kind === 'adapter_ack') {
       applyAdapterAck(frame);
+    } else if (frame?.kind === 'error' && isStructuredConversation()) {
+      adapterFailed(frame);
     } else if (frame?.kind === 'error') {
       // agents-api's read failed: the same rule as one by asking, said only if it goes on (chat-quiet.mjs).
       readFailed(String(frame.error || 'agents-api could not read it'));
@@ -4405,6 +4682,7 @@ export function useConversation(source: () => ConversationSource) {
     }
     // A beat says only that the socket is there, which `heardAt` has taken.
     settle(Number(frame?.asked) || 0);
+    roadMaybeKnown();
   }
 
   /** A pushed read folded in as an asked one is, and the push asked to read from here if it did not join. */
@@ -4441,69 +4719,564 @@ export function useConversation(source: () => ConversationSource) {
     for (const [id, entry] of [...adapterAcks]) {
       adapterAcks.delete(id);
       clearTimeout(entry.timer);
-      entry.reject(new Error(reason));
+      entry.reject(Object.assign(new Error(reason), { notConnected: true }));
     }
   }
 
-  /** Send a structured adapter command over the chat WebSocket and await its `adapter_ack`. */
-  function sendAdapterCommand(command: string, payload: Record<string, unknown> = {}): Promise<any> {
+  /**
+   * Send a structured adapter command over the chat WebSocket and await its `adapter_ack`.
+   *
+   * What it rejects with says which way it failed, for the line the person reads (adapterTrouble): `notConnected` for
+   * a socket that was not there or went, `timedOut` for an ack that did not come, and `ack` (with its `code`) for one
+   * that said no.
+   */
+  function sendAdapterCommand(command: string, payload: Record<string, unknown> = {}, { waitMs = PUSH_ASK_MS }: { waitMs?: number } = {}): Promise<any> {
     if (!hasOpenSocket()) {
-      return Promise.reject(new Error('Chat socket is not connected'));
+      return Promise.reject(Object.assign(new Error('Chat socket is not connected'), { notConnected: true }));
     }
     const cmdId = `cmd-${ ++asked }`;
 
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         adapterAcks.delete(cmdId);
-        reject(new Error(`Adapter command "${ command }" timed out`));
-      }, PUSH_ASK_MS);
+        reject(Object.assign(new Error(`Adapter command "${ command }" timed out`), { timedOut: true }));
+      }, waitMs);
 
       adapterAcks.set(cmdId, { resolve, reject, timer });
       if (!tell({ cmd: command, cmdId, ...payload })) {
         adapterAcks.delete(cmdId);
         clearTimeout(timer);
-        reject(new Error('Failed to send adapter command'));
+        reject(Object.assign(new Error('Failed to send adapter command'), { notConnected: true }));
       }
     });
   }
 
-  /** Route a user turn through the structured adapter WebSocket; returns false to fall back to tmux `say()`. */
-  async function sendAdapterTurn(text: string, opts: { isCommand?: boolean } = {}): Promise<boolean> {
-    if (adapterMode.value === 'tmux' || !hasOpenSocket()) {
+  /** Who the conversation is with, as a person reads it. */
+  function agentWord(): string {
+    return cli.value === 'agy' ? 'Antigravity' : 'Claude';
+  }
+
+  /**
+   * A structured road's failure as the person reads it (ER-1 to ER-4): what did not happen for want of a socket, or
+   * that something went wrong. The socket's and agents-api's own words go to the log, for whoever looks into it.
+   */
+  function adapterTrouble(e: any, kind: '' | 'stop' | 'answer' | 'model' | 'effort' | 'mode' = ''): string {
+    devNote('chat', `${ paneId.value }: ${ kind || 'a structured command' } failed`, e);
+    // Held for running replies before anything else (CC-5): never "something went wrong" (ER-4), whatever `busy` is.
+    if (e?.notYet === 'held') {
+      return updateWords('error', e);
+    }
+
+    return adapterTroubleLine(e?.notConnected ? kind : '', agentWord());
+  }
+
+  /**
+   * agents-api could not open the conversation's adapter (an `error` frame). agy's failed resume (CC-2) is said as
+   * the status it is (ST-7), and the chat stops saying it is connecting; anything else is one line, its words logged.
+   */
+  function adapterFailed(frame: any): void {
+    if (frame?.code === 'resume-failed') {
+      devNote('chat', `${ paneId.value }: the conversation could not be reopened`, frame.error || '');
+      closedFor('resume-failed');
+
+      return;
+    }
+    error.value = adapterTrouble(new Error(String(frame?.error || 'agents-api could not open the conversation')));
+  }
+
+  /** The conversation is gone, and why: the state as agents-api would have said it, for the status row. */
+  function closedFor(reason: string): void {
+    state.value = { ...state.value, phase: 'gone', closedReason: reason };
+    pane.value = {
+      ...pane.value, busy: false, idle: false, gone: true, dialog: null, picker: null,
+    };
+    attached.value = false;
+    alive.value = false;
+    stateHeard.value = true;
+    clearReconnecting();
+    polledAt.value = new Date().toISOString();
+  }
+
+  /** The socket opened now if a retry was waiting for it: what a person pressed is worth not sitting out the back-off. */
+  function openNow(): void {
+    if (socket) {
+      return;
+    }
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    follow();
+  }
+
+  /** When the network last went (`offline`): a socket that has heard nothing since only looks open. */
+  let offlineAt = 0;
+  const wentOffline = () => {
+    offlineAt = Date.now();
+  };
+
+  /**
+   * The network back, or the page or its window looked at again (C7): a push waiting out its back-off opens now, counted
+   * from the first attempt again, and one that only looks open (nothing heard since the network went, or for longer than
+   * a beat) is opened again. Not one agents-api refused, whose wait is its own; never a second socket beside one. A 400,
+   * or a hidden tab, leaves no retry waiting and no socket, so there is nothing here to do for either.
+   */
+  function reconnectNow(why: 'online' | 'focus' | 'visible'): void {
+    if (refused) {
+      return;
+    }
+    if (socket) {
+      // Nothing since the network went, or past a beat and 10 s more (agents-api beats every 25 s).
+      const silent = why === 'online' ? offlineAt > 0 && heardAt < offlineAt : Date.now() - heardAt > CHAT_SOCKET_BEAT_MS + 10_000;
+
+      if (!socketOpened || !silent) {
+        return;
+      }
+      const ws = socket;
+
+      lost(ws, paneId.value);
+      try {
+        ws.close(4000, 'silent');
+      } catch { /* already closed */ }
+    }
+    if (retryTimer) {
+      attempts = 0;
+      openNow();
+    }
+  }
+  const onlineNow = () => reconnectNow('online');
+  const focusNow = () => reconnectNow('focus');
+
+  /** True once the socket is open, waiting up to `ms` for it (openNow); false when it did not open in time. */
+  function socketWithin(ms: number): Promise<boolean> {
+    if (hasOpenSocket()) {
+      return Promise.resolve(true);
+    }
+    openNow();
+
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const done = (ok: boolean) => {
+        if (timer) {
+          clearTimeout(timer);
+        }
+        socketWaiters.delete(opened);
+        resolve(ok);
+      };
+      const opened = () => done(true);
+
+      socketWaiters.add(opened);
+      timer = setTimeout(() => done(hasOpenSocket()), ms);
+    });
+  }
+
+  /** How many of the conversation's own turns are the person's with these words. */
+  function userTurns(text: string): number {
+    const key = promptKey(String(text || ''));
+
+    return (typeof messages === 'undefined' ? [] : messages.value).filter((m: any) => m?.role === 'user' && promptKey(String(m.text || '')) === key).length;
+  }
+
+  /**
+   * A structured message the conversation has as a turn now: sent (`seen` is how many turns had its words then) and a
+   * turn with them has come since. Hidden while that turn is there, never taken off for it: the adapter draws the turn
+   * before the agent takes it, and takes it out again if the agent exits first (forgetTurns), whose ack then says
+   * `not-sent` to a copy that has to still be here to say it (0.3.10005).
+   */
+  function hiddenByTurn(p: any): boolean {
+    return !!p?.structured && typeof p.seen === 'number' && userTurns(p.text) > p.seen;
+  }
+
+  /**
+   * Take off the log what the conversation now has as a turn: a tmux message, whose turn is all the word it gets. A
+   * structured one lives until its own ack settles it (drainHeld), whatever turns come and go.
+   */
+  function pruneDelivered(): void {
+    if (typeof pending === 'undefined' || !pending.value.length) {
+      return;
+    }
+    const left = pending.value.filter((p: any) => p?.structured || !userTurns(p?.text));
+
+    if (left.length !== pending.value.length) {
+      pending.value = left;
+    }
+  }
+
+  /** One held message, changed in place, if it is still on the log. */
+  function heldAs(key: string, change: Record<string, unknown>): void {
+    pending.value = pending.value.map((p: any) => (p.key === key ? { ...p, ...change } : p));
+  }
+
+  /** A message was held (send, Send again): on its way at once if the socket can take it, and the chat says it waits. */
+  function holdTurn(): void {
+    // The next send tries again (ST-9).
+    warmFailed.value = null;
+    startConnecting();
+    openNow();
+    sendHeld();
+  }
+
+  /** What is held, sent now if it can be (drainHeld); nothing waits on it. */
+  function sendHeld(): void {
+    drainHeld().catch((e) => devNote('chat', `${ paneId.value }: the held messages did not go`, e));
+  }
+
+  /**
+   * The held messages, in order, once the socket is open and has said where the conversation is: one at a time, each
+   * on its ack, so a message sent meanwhile goes after them, never ahead. Only an ack that says no makes one "not sent";
+   * a drop, or an ack that does not come, holds it again for the next open - never back in the box, never in red.
+   */
+  async function drainHeld(): Promise<void> {
+    if (draining || typeof pending === 'undefined') {
+      return;
+    }
+    draining = true;
+    try {
+      while (hasOpenSocket() && stateSinceOpen) {
+        const next = pending.value.find((p: any) => p?.structured && p.held && !p.failed);
+
+        if (!next) {
+          break;
+        }
+        // On its way before a drop or a reload, and a turn with its words has come since: its ack is lost, and the
+        // agent has it unless that turn goes again. Not sent twice: settled as "not sent" (BD-4), which shows only
+        // if the turn goes, with Send again and its words kept.
+        if (hiddenByTurn(next)) {
+          heldAs(next.key, { held: false, waking: false });
+          settleCopy(next.key, 'unrecorded');
+          continue;
+        }
+        // Sent while the agent wakes: it waits for the start, which its badge and the note say (BD-1w, NT-3).
+        heldAs(next.key, { held: false, seen: userTurns(next.text), ...(state.value?.waking ? { waking: true } : {}) });
+        // Sent to a conversation at rest, or waking: what it waits on, said from here to its ack (ST-5), which a
+        // chat with no socket said as connecting first.
+        if (state.value?.resting || state.value?.waking) {
+          wokeWithMessage = true;
+          if (!wakeSince) {
+            wakeSince = Date.now();
+            pasting.value = WAKING_WORDS;
+          }
+        }
+        let ack: any;
+
+        try {
+          ack = await sendAdapterCommand('send_turn', { text: next.text, attachments: [] }, { waitMs: SEND_TURN_ACK_MS });
+        } catch (e: any) {
+          if (e?.ack) {
+            // The agent said it does not have it: "not sent" on its bubble, with Send again (settleCopy's one rule).
+            devNote('chat', `${ paneId.value }: a message was refused`, e);
+            heldAs(next.key, { code: String(e.code || ''), waking: false });
+            settleCopy(next.key, 'unrecorded');
+            if (wakeSince && !state.value?.waking) {
+              wakeDone(false);
+            }
+            if (e.code === 'resume-failed') {
+              closedFor('resume-failed');
+            }
+            continue;
+          }
+          heldAs(next.key, { held: true });
+          if (e?.timedOut && socket) {
+            // Silent past the wait: the socket is taken for lost, and opened again for the message to go on.
+            const ws = socket;
+
+            lost(ws, paneId.value);
+            try {
+              ws.close(4000, 'no ack');
+            } catch { /* already closed */ }
+          }
+          break;
+        }
+        if (ack?.queued && Array.isArray(state.value?.queue) && !state.value.queue.includes(next.text)) {
+          state.value = { ...state.value, queue: [...state.value.queue, next.text] };
+        }
+        pending.value = pending.value.filter((p: any) => p.key !== next.key);
+        // A message to a conversation at rest: the wake is over when the agent has it, if no waking state said so first.
+        if (wakeSince && wokeWithMessage && !state.value?.waking) {
+          wakeDone(true);
+        }
+        if (!/^\//.test(next.text)) {
+          taskDone({ conversation: paneId.value, task: 'replied' });
+        }
+      }
+    } finally {
+      draining = false;
+    }
+  }
+
+  /**
+   * Nothing has said which road this conversation takes (C6): not the host, not a launch from this tab, not its
+   * listing row, and no frame on a socket that could say. A chat with no socket to ask takes the pane's road, as ever.
+   */
+  function roadUnknown(): boolean {
+    if (isStructuredConversation() || stateHeard.value || readHeard || !pushable()) {
       return false;
     }
-    const dialog = pane.value?.dialog;
+    const listed = (heardList.value?.conversations || []).some((c: any) => c?.id === paneId.value);
 
-    if (!opts.isCommand && dialog?.press === 'adapter' && dialog.reply === 'other') {
-      const requestId = dialog.requestId || dialog.id || '';
-      const ack = await sendAdapterCommand('respond_input', {
-        requestId,
-        answer:  text,
-        answers: { [requestId || 'answer']: text },
-      });
+    return !from.value?.adapter && !conversationLaunch(paneId.value) && !listed;
+  }
 
-      if (ack?.ok === false) {
-        throw new Error(ack.error || 'Failed to answer question');
+  /** Until the road is known: the listing, or the socket's first frame (an `adapter_state` is structured, a read is not). */
+  function roadKnown(): Promise<void> {
+    if (!roadUnknown()) {
+      return Promise.resolve();
+    }
+    roadWait.value = true;
+    startConnecting();
+    openNow();
+
+    return new Promise((resolve) => {
+      const check = () => {
+        if (!roadUnknown()) {
+          roadWaiters.delete(check);
+          roadWait.value = roadWaiters.size > 0;
+          resolve();
+        }
+      };
+
+      roadWaiters.add(check);
+    });
+  }
+
+  /** Something that may say the road came: a frame, the listing, or a socket that is not to be. */
+  function roadMaybeKnown(): void {
+    for (const check of [...roadWaiters]) {
+      check();
+    }
+  }
+
+  /** The features the socket's frames name (an array, or a comma- or space-separated string); none said leaves them. */
+  function heardFeatures(given: unknown): void {
+    const list = Array.isArray(given) ? given : (typeof given === 'string' ? given.split(/[\s,]+/) : null);
+
+    if (list) {
+      socketFeatures = new Set(list.map(String).filter(Boolean));
+    }
+  }
+
+  /** The person's own conversation: its row is in their listing, and not another owner's (`readOnly`, CC-4). */
+  function ownRow(): boolean {
+    const row = typeof heardList !== 'undefined' ? (heardList.value?.conversations || []).find((c: any) => c?.id === paneId.value) : null;
+
+    return !!row && !row.readOnly;
+  }
+
+  /**
+   * Start a resting chat's agent for its owner before the first message (CC-4): on the composer's focus or the draft's
+   * first character, once a rest, and only of an agents-api that says it can. With no socket, or none that has said
+   * where the conversation is yet, it goes after the open, if the box still has focus or text then.
+   */
+  function warm(): void {
+    if (noWarmAtLoad || warmedThisRest || !isStructuredConversation() || !ownRow()) {
+      return;
+    }
+    if (!hasOpenSocket() || !stateSinceOpen) {
+      warmWanted = true;
+
+      return;
+    }
+    warmWanted = false;
+    if (!state.value?.resting || state.value?.waking || !socketFeatures.has('warm')) {
+      return;
+    }
+    warmedThisRest = true;
+    sendAdapterCommand('warm', {}, { waitMs: WARM_ACK_MS }).catch((e: any) => {
+      devNote('chat', `${ paneId.value }: the warm did not start the agent`, e);
+      if (e?.ack) {
+        // Said in the status row, muted (ST-9, ST-7): the next send tries again.
+        warmFailed.value = { code: String(e.code || '') };
+      } else if (e?.notConnected) {
+        warmedThisRest = false;
+        warmWanted = true;
+      }
+    });
+  }
+
+  /**
+   * The composer's focus: a warm wanted before the open goes after it only while the box has it. Focus alone warms
+   * nothing, since a chat opened on the desktop takes the cursor itself, and opening one is not writing in it (CC-4).
+   */
+  function composerFocus(on: boolean): void {
+    composerFocused = on;
+  }
+
+  /** A click or tap into the box: its owner means to write, which warms a resting chat, as a keystroke does (CC-4). */
+  function composerPress(): void {
+    composerFocused = true;
+    warm();
+  }
+
+  /**
+   * What a state says about resting and waking. A rest that follows a live agent is a new rest: warmed again on the next
+   * focus, its failed warm forgotten. Waking says so in the status row (ST-8); its end says how long it took when a
+   * message waited on it (ST-8s), and nothing when none did (ST-8r).
+   */
+  function restChanged(before: any, now: any): void {
+    if (!now.resting && !now.waking && now.phase !== 'gone' && now.phase !== 'absent') {
+      liveSinceRest = true;
+      warmFailed.value = null;
+    } else if (now.resting && liveSinceRest) {
+      liveSinceRest = false;
+      warmedThisRest = false;
+      warmFailed.value = null;
+    }
+    if (now.waking && !before?.waking) {
+      wakeSince = wakeSince || Date.now();
+      pasting.value = WAKING_WORDS;
+    } else if (before?.waking && !now.waking) {
+      if (typeof pending !== 'undefined' && pending.value.some((p: any) => p?.waking)) {
+        pending.value = pending.value.map((p: any) => (p?.waking ? { ...p, waking: false } : p));
+      }
+      wakeDone(!now.resting && wokeWithMessage);
+    }
+  }
+
+  /** Waking is over: `Woke in {n}s` for 8 s when a message waited on it (ST-5, ST-8s), else the row clears (ST-8r). */
+  function wakeDone(said: boolean): void {
+    const began = wakeSince;
+
+    wakeSince = 0;
+    wokeWithMessage = false;
+    if (!said || !began) {
+      if (pasting.value === WAKING_WORDS) {
+        pasting.value = '';
       }
 
-      return true;
+      return;
     }
-    const ack = await sendAdapterCommand('send_turn', { text, attachments: [] });
+    const words = `Woke in ${ Math.round((Date.now() - began) / 1000) }s`;
 
-    if (ack?.ok === false) {
-      throw new Error(ack.error || 'Failed to send message');
-    }
-    if (ack?.queued && Array.isArray(state.value?.queue) && !state.value.queue.includes(text)) {
-      state.value = { ...state.value, queue: [...state.value.queue, text] };
-    }
+    pasting.value = words;
+    setTimeout(() => {
+      if (pasting.value === words) {
+        pasting.value = '';
+      }
+    }, 8000);
+  }
 
-    return true;
+  /** Interrupt a structured turn: busy at once, on the socket when it opens, and said plainly when it does not. */
+  async function adapterStop(): Promise<void> {
+    if (stopping.value) {
+      return;
+    }
+    stopping.value = true;
+    try {
+      if (!await socketWithin(COMMAND_SOCKET_MS)) {
+        error.value = adapterTroubleLine('stop', agentWord());
+
+        return;
+      }
+      await sendAdapterCommand('interrupt');
+      error.value = '';
+    } catch (e: any) {
+      error.value = adapterTrouble(e, 'stop');
+    } finally {
+      stopping.value = false;
+    }
+  }
+
+  /**
+   * Answer a structured question or permission on the socket: a permission's decision, a choice, or the person's own
+   * words for Other. `sent`, `failed` (its line in `error`), or `busy` for a second press while one waits.
+   */
+  async function adapterChoose(dialog: ConversationDialog, chosen: DialogOption): Promise<'sent' | 'failed' | 'busy'> {
+    if (answering.value) {
+      return 'busy';
+    }
+    const requestId = dialog.requestId || dialog.id || '';
+    const words = chosen.action === 'other' ? String(chosen.text || '').trim() : (chosen.text || chosen.label || chosen.key);
+
+    if (!words) {
+      error.value = 'Type the answer first.';
+
+      return 'failed';
+    }
+    const permission = dialog.type === 'permission' && chosen.action !== 'other';
+    const payload: Record<string, unknown> = permission ? { requestId, decision: chosen.key, label: chosen.label } : {
+      requestId, ...(chosen.action === 'other' ? {} : { key: chosen.key }), answer: words, answers: { [requestId || 'answer']: words },
+    };
+
+    answering.value = true;
+    try {
+      if (!await socketWithin(COMMAND_SOCKET_MS)) {
+        error.value = adapterTroubleLine('answer', agentWord());
+
+        return 'failed';
+      }
+      await sendAdapterCommand(permission ? 'respond_request' : 'respond_input', payload);
+      error.value = '';
+
+      return 'sent';
+    } catch (e: any) {
+      error.value = adapterTrouble(e, 'answer');
+
+      return 'failed';
+    } finally {
+      answering.value = false;
+    }
+  }
+
+  /** A structured model, effort or mode change: set_model or set_mode on the socket, the chip busy while it waits. */
+  async function adapterOption(kind: 'model' | 'effort' | 'mode', value: string): Promise<void> {
+    if (optionBusy.value) {
+      return;
+    }
+    const family = cli.value === 'agy' && kind === 'model' ? agyFamilies.value.find((f) => f.name === value) : null;
+    const resolvedModel = family ? agyModelId(family, state.value.effort || agyPicked.value.effort || '') : value;
+
+    if (kind !== 'mode' && !isSafeOptionValue(resolvedModel)) {
+      error.value = `${ value } is not a value this can send`;
+
+      return;
+    }
+    optionBusy.value = kind;
+    const conversation = paneId.value;
+
+    try {
+      if (!await socketWithin(COMMAND_SOCKET_MS)) {
+        if (paneId.value === conversation) {
+          error.value = adapterTroubleLine(kind, agentWord());
+        }
+
+        return;
+      }
+      if (kind === 'mode') {
+        await sendAdapterCommand('set_mode', { mode: value });
+        state.value = { ...state.value, mode: value };
+      } else if (kind === 'model') {
+        await sendAdapterCommand('set_model', {
+          model: resolvedModel,
+          ...(state.value.effort ? { effort: state.value.effort } : {}),
+        });
+        state.value = { ...state.value, model: resolvedModel };
+      } else {
+        await sendAdapterCommand('set_model', {
+          model:  state.value.model || '',
+          effort: value,
+        });
+        state.value = { ...state.value, effort: value };
+      }
+      if (paneId.value === conversation) {
+        error.value = '';
+      }
+    } catch (e: any) {
+      if (paneId.value === conversation) {
+        error.value = adapterTrouble(e, kind);
+      }
+    } finally {
+      optionBusy.value = '';
+    }
   }
 
   /** Apply a canonical `adapter_state` frame directly into `state`, `pane`, and `messages` without screen scraping. */
   function applyAdapterState(frame: any): void {
     const snap = frame?.state && typeof frame.state === 'object' ? frame.state : frame;
     const mode = snap?.adapter || frame?.adapter;
+
+    // Where the conversation is, said: connecting is over, and what was held can go.
+    stateHeard.value = true;
+    stateSinceOpen = true;
 
     if (mode === 'acp' || mode === 'stream-json' || mode === 'tmux') {
       adapterMode.value = mode;
@@ -4516,12 +5289,18 @@ export function useConversation(source: () => ConversationSource) {
       ...(adapterSnapshot || {}),
       ...snap,
       activeRequests: snap?.activeRequests !== undefined ? snap.activeRequests : (adapterSnapshot?.activeRequests || []),
+      // Each snapshot's own: `waking` comes on the waking frame alone, and the adapter's state after it says nothing.
+      resting:        !!snap?.resting,
+      waking:         !!snap?.waking,
+      closedReason:   snap?.closedReason || '',
     };
     if (typeof projectAdapterState === 'function') {
       const projected = projectAdapterState(adapterSnapshot, cli.value);
       const prevLen = messages.value.length;
+      const before = state.value;
 
       state.value = projected.state;
+      restChanged(before, projected.state);
       pane.value = projected.pane;
       if (projected.state.phase === 'reconnecting') {
         startReconnecting();
@@ -4551,14 +5330,7 @@ export function useConversation(source: () => ConversationSource) {
           const first = !prevLen && mergedTurns.length > 0;
 
           messages.value = mergedTurns;
-          if (pending.value.length) {
-            const seenUserTexts = new Set(mergedTurns.filter((t: any) => t?.role === 'user').map((t: any) => promptKey(String(t?.text || ''))));
-            const nextPending = pending.value.filter((p: any) => !seenUserTexts.has(promptKey(String(p?.text || ''))));
-
-            if (nextPending.length !== pending.value.length) {
-              pending.value = nextPending;
-            }
-          }
+          pruneDelivered();
           if (first) {
             restarted.value++;
           }
@@ -4566,14 +5338,24 @@ export function useConversation(source: () => ConversationSource) {
         }
       }
     }
-    if (snap?.error) {
-      error.value = String(snap.error);
+    const said = adapterErrorLine(snap?.error, agentWord());
+
+    if (snap?.error && said !== String(snap.error).trim()) {
+      devNote('chat', `${ paneId.value }: the adapter said`, String(snap.error));
+    }
+    if (said && snap?.closedReason !== 'resume-failed' && !snap?.resting) {
+      // The CLI's own words, or ER-4; not agy's failed reopen, or a failed warm, which the status row says (ST-7, ST-9).
+      error.value = said;
     } else if (typeof canForceSend === 'undefined' || (!canForceSend.value && !forcing.value)) {
       error.value = '';
     }
     readOk();
     clock.value = Date.now();
     polledAt.value = new Date().toISOString();
+    sendHeld();
+    if (warmWanted && (composerFocused || (typeof draft !== 'undefined' && draft.value.trim()))) {
+      warm();
+    }
   }
 
   /** Apply an incremental canonical `adapter_event` frame onto the projected state without screen scraping. */
@@ -4675,13 +5457,8 @@ export function useConversation(source: () => ConversationSource) {
         } else {
           messages.value = [...messages.value, turn];
         }
-        if (turn.role === 'user' && pending.value.length) {
-          const turnKey = promptKey(String(turn.text || ''));
-          const nextPending = pending.value.filter((p: any) => promptKey(String(p?.text || '')) !== turnKey);
-
-          if (nextPending.length !== pending.value.length) {
-            pending.value = nextPending;
-          }
+        if (turn.role === 'user') {
+          pruneDelivered();
         }
         grew.value++;
       }
@@ -4775,7 +5552,15 @@ export function useConversation(source: () => ConversationSource) {
         snap.usage = ev.usage;
       }
     } else if (type === 'error' || type === 'turn_error') {
-      snap.error = String(ev.error || ev.message || 'Adapter error');
+      if (ev.failure === 'not-sent' || ev.failure === 'cli-exited') {
+        // The CLI exited: its message's bubble says "not sent" (BD-4), the status row that it is not running (ST-6).
+        devNote('chat', `${ paneId.value }: the adapter said`, String(ev.error || ev.failure));
+        snap.error = '';
+        error.value = '';
+      } else {
+        // The CLI's own words when it has some (a rate limit, an API error); never a word about adapters when it has none.
+        snap.error = String(ev.error || ev.message || adapterTroubleLine('', agentWord()));
+      }
       if (ev.phase !== undefined) {
         snap.phase = ev.phase;
       }
@@ -4797,7 +5582,11 @@ export function useConversation(source: () => ConversationSource) {
       alive.value = !projected.pane.gone;
     }
     if (snap.error) {
-      error.value = String(snap.error);
+      // An exit is said by the status row, not the red line (M6); the adapter's own words go to the log.
+      error.value = adapterErrorLine(snap.error, agentWord());
+      if (error.value !== String(snap.error).trim()) {
+        devNote('chat', `${ paneId.value }: the adapter said`, String(snap.error));
+      }
     }
     readOk();
     clock.value = Date.now();
@@ -4814,7 +5603,7 @@ export function useConversation(source: () => ConversationSource) {
       adapterAcks.delete(id);
       clearTimeout(pendingAck.timer);
       if (frame?.ok === false) {
-        pendingAck.reject(new Error(String(frame?.error || 'Adapter command failed')));
+        pendingAck.reject(Object.assign(new Error(String(frame?.error || 'Adapter command failed')), { ack: frame, code: String(frame?.code || '') }));
       } else {
         pendingAck.resolve(frame);
       }
@@ -4824,46 +5613,88 @@ export function useConversation(source: () => ConversationSource) {
     }
   }
 
-  /** Hand a conversation back from tmux to its structured adapter (e.g. when returning from Terminal to Chat). */
-  async function handoffToAdapter(target?: 'acp' | 'stream-json'): Promise<boolean> {
-    const next: 'acp' | 'stream-json' = target
-      || (adapterMode.value !== 'tmux' ? adapterMode.value : (cli.value === 'agy' ? 'acp' : 'stream-json'));
+  /**
+   * The socket for a Chat/Terminal switch. A switch is a command, so it takes the commands' rule (M8, plan 8.7): at most
+   * 10 s, then ER-5 for the view asked for, and forgotten. Never kept for a later open, which minutes on would convert a
+   * conversation long after the person switched.
+   */
+  async function switchSocket(view: 'chat' | 'terminal'): Promise<boolean> {
+    const forPane = paneId.value;
+    const opened = await socketWithin(COMMAND_SOCKET_MS);
 
-    if (!hasOpenSocket()) {
-      pendingHandoff = next;
-      adapterMode.value = next;
-      follow();
-
-      return true;
+    // The view moved meanwhile: the socket now open is another conversation's, which nobody switched.
+    if (paneId.value !== forPane) {
+      return false;
     }
-    pendingHandoff = '';
-    const ack = await sendAdapterCommand('handoff_to_adapter', { adapter: next });
+    if (!opened) {
+      error.value = adapterTroubleLine(view, agentWord());
 
-    if (ack?.ok === false) {
-      throw new Error(String(ack.error || 'Could not resume structured adapter'));
+      return false;
     }
-    adapterMode.value = (ack?.adapter || next) as 'tmux' | 'acp' | 'stream-json';
 
     return true;
   }
 
+  /** Hand a conversation back from tmux to its structured adapter (e.g. when returning from Terminal to Chat). */
+  async function handoffToAdapter(target?: 'acp' | 'stream-json'): Promise<boolean> {
+    // The owner's Chat/Terminal switch alone may change what runs (plan 8.4): never another person's conversation.
+    if (!ownRow()) {
+      return false;
+    }
+    // A second press while one waits sends nothing more.
+    if (handingOff.value) {
+      return false;
+    }
+    const next: 'acp' | 'stream-json' = target
+      || (adapterMode.value !== 'tmux' ? adapterMode.value : (cli.value === 'agy' ? 'acp' : 'stream-json'));
+
+    handingOff.value = true;
+    try {
+      if (!await switchSocket('chat')) {
+        return false;
+      }
+      const ack = await sendAdapterCommand('handoff_to_adapter', { adapter: next });
+
+      if (ack?.ok === false) {
+        throw new Error(String(ack.error || 'Could not resume structured adapter'));
+      }
+      adapterMode.value = (ack?.adapter || next) as 'tmux' | 'acp' | 'stream-json';
+
+      return true;
+    } finally {
+      handingOff.value = false;
+    }
+  }
+
   /** Cleanly hand a structured adapter conversation back to tmux before interactive terminal takeover. */
   async function handoffToTmux(): Promise<boolean> {
-    pendingHandoff = '';
+    if (!ownRow()) {
+      return false;
+    }
     if (adapterMode.value === 'tmux') {
       return true;
     }
-    if (hasOpenSocket()) {
+    // A second press while one waits sends nothing more.
+    if (handingOff.value) {
+      return false;
+    }
+    handingOff.value = true;
+    try {
+      if (!await switchSocket('terminal')) {
+        return false;
+      }
       const ack = await sendAdapterCommand('handoff_to_tmux');
 
       if (ack?.ok === false) {
         throw new Error(String(ack.error || 'Could not hand off to terminal'));
       }
-    }
-    adapterMode.value = 'tmux';
-    adapterSnapshot = null;
+      adapterMode.value = 'tmux';
+      adapterSnapshot = null;
 
-    return true;
+      return true;
+    } finally {
+      handingOff.value = false;
+    }
   }
 
   /** One message to agents-api over the push; false when there is no socket to say it on. */
@@ -4968,6 +5799,7 @@ export function useConversation(source: () => ConversationSource) {
 
   /** Start reading: the push where it can be had, else a read by asking, which the tick goes on with. */
   function begin(): void {
+    startConnecting();
     follow();
     if (!socket && !isStructuredConversation()) {
       readByAsking();
@@ -4984,6 +5816,7 @@ export function useConversation(source: () => ConversationSource) {
       // What failed before the tab was put away is not a run of failures now: it starts again from here.
       trouble = chatTroubleNone();
       sayTrouble();
+      reconnectNow('visible');
       begin();
     }
   }
@@ -5056,6 +5889,11 @@ export function useConversation(source: () => ConversationSource) {
   /** Look for a kept copy, then read: the push, or by asking; and the menus' reads, which need no transcript. */
   function startReading(): void {
     const pane = paneId.value;
+
+    // From the moment the chat is on screen, not from when the kept copy has been looked for.
+    if (typeof startConnecting === 'function') {
+      startConnecting();
+    }
     const looking: Promise<void> = restore(pane).catch(() => {}).then(() => {
       if (restoring === looking) {
         restoring = null;
@@ -5141,6 +5979,16 @@ export function useConversation(source: () => ConversationSource) {
   const keepDraft = (pane: string) => writeDraft(pane, expandImages(draft.value, draftImages.value));
   const draftSaving = draftSaver(() => keepDraft(paneId.value));
 
+  // A keystroke warms a resting chat for its owner (CC-4), in whichever box it was typed: any change that leaves text,
+  // since warm() itself sends one a rest. Heard as it happens (sync), so the draft another conversation brings back
+  // when the view moves to it is told apart (draftMoving): that is opening it, which warms nothing (CC-3).
+  let draftMoving = false;
+
+  watch(draft, (text) => {
+    if (text.trim() && !draftMoving) {
+      warm();
+    }
+  }, { flush: 'sync' });
   watch(draft, (text) => {
     if (text.trim()) {
       draftSaving.schedule();
@@ -5172,6 +6020,8 @@ export function useConversation(source: () => ConversationSource) {
    * view, or this one's CLI found to be another (its transcript is somewhere else and reads differently).
    */
   function readAgain(now: string): void {
+    const another = heldFor !== now;
+
     // The conversation being left, kept as it was; not this one under another CLI, whose transcript is elsewhere.
     if (heldFor !== now) {
       keepNow();
@@ -5211,9 +6061,13 @@ export function useConversation(source: () => ConversationSource) {
     canForceSend.value = false;
     forcing.value = false;
     error.value = '';
-    adapterMode.value = 'tmux';
+    // The same conversation stays on the road it is on (its CLI learned late is not a reason to type into it);
+    // another starts from what its host says.
+    if (another || adapterMode.value === 'tmux') {
+      adapterMode.value = adapterAtStart();
+    }
     adapterSnapshot = null;
-    pendingHandoff = '';
+    resetConnecting();
     restarted.value++;
     // The push was this conversation's: closed, and the next one opened from nothing.
     unfollow();
@@ -5237,13 +6091,26 @@ export function useConversation(source: () => ConversationSource) {
     // Each conversation its own draft: the one being left keeps what was typed in it, and this one gets
     // back its own. From no conversation at all to one (a box typed into before its conversation is
     // made), what was typed was for this one, and stays in the box.
+    draftMoving = true;
     draftSaving.cancel();
     if (before) {
       keepDraft(before);
       draft.value = readDraft(now);
       draftImages.value = {};
     }
+    draftMoving = false;
     readAgain(now);
+  });
+
+  /*
+   * dev-api's conversations document, heard from here on. At the end of the setup, after every declaration: a list
+   * already loaded is handed to the listener at once, inside this call, and a listener that ran earlier in the setup
+   * reached state not yet declared (`roadWaiters`), which threw and left every chat blank (0.3.10002). What can call
+   * back at once, this and the immediate watcher below, goes after every `const` and `let` of the setup.
+   */
+  const unhear = onConversations((answer) => {
+    heardList.value = answer;
+    roadMaybeKnown();
   });
 
   /**
@@ -5267,6 +6134,9 @@ export function useConversation(source: () => ConversationSource) {
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', onVisibility);
       window.addEventListener('pagehide', keepNow);
+      window.addEventListener('offline', wentOffline);
+      window.addEventListener('online', onlineNow);
+      window.addEventListener('focus', focusNow);
     }
   });
 
@@ -5283,9 +6153,13 @@ export function useConversation(source: () => ConversationSource) {
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', keepNow);
+      window.removeEventListener('offline', wentOffline);
+      window.removeEventListener('online', onlineNow);
+      window.removeEventListener('focus', focusNow);
     }
     // Kept for the next time this conversation is opened in this tab: the drawer closed, or the page left.
     keepNow();
+    resetConnecting();
     unhear();
     unfollow();
   });
@@ -5320,6 +6194,15 @@ export function useConversation(source: () => ConversationSource) {
     reconnectFailed,
     retryReconnect,
     adapterMode,
+    structured,
+    connecting,
+    heldCount,
+    heldNote,
+    warm,
+    composerFocus,
+    composerPress,
+    hiddenByTurn,
+    warmFailed,
     clock,
     error,
     stale,
@@ -5347,6 +6230,8 @@ export function useConversation(source: () => ConversationSource) {
     canForceSend,
     forcing,
     working,
+    stopping,
+    answering,
     pasting,
     pending,
     code,

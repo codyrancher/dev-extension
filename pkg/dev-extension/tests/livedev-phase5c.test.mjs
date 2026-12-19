@@ -1261,9 +1261,10 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5c\'s piece
   const shipped = JSON.parse(generated.slice(generated.indexOf('= "') + 2, generated.lastIndexOf('";') + 1));
 
   assert.ok(JSON.stringify({ 'server.mjs': shipped, version: '0.0.0' }).length < 96_000, 'ui-aggregator-api as the PUT carries it');
-  // Phase 5c changed none of these. What came after it did (tests/after-p5b-share.mjs: the aggregator's secret store
-  // owner, external-services-api's review threads, the agent seed's chat read and live guide), and the last one held to
-  // Phase 5b's copy, agent-seed.generated.ts, changed for the e2e runner (CLAUDE.dev.md, 2026-11-18), so none is now.
+  // Phase 5c changed none of these. What came after it did (the aggregator's secret store owner, external-services-api's
+  // review threads, the agent seed's chat read and live guide), and the last one held to Phase 5b's copy,
+  // agent-seed.generated.ts, changed for the e2e runner (CLAUDE.dev.md, 2026-11-18), so none is now. The file that kept
+  // that account, tests/after-p5b-share.mjs, is gone (a336b2dca7): dev-api's account is the log below.
   assert.ok(devApiAsSent() < 900_000, `dev-api is ${ devApiAsSent() } as the PUT carries it`);
   // About 412,700 since P1 put the settings, a tool's own password and the aggregator's names in (2026-11-28).
   // About 420,000 since Next up's links, milestones and board rule (2026-12-01): its line moved to 425,000.
@@ -1283,6 +1284,9 @@ test('the sizes: dev-api as sent under its budget and grown by Phase 5c\'s piece
   // validator, rate limiter, private hooks workspace, and guide put dev-api near 710,000 as sent: its line moved to 760,000.
   // About 688,000 with the Workbench's 0.3.87615 merged in (2026-12-15): Claude Platform on AWS, the shared browser kept
   // up, GitHub's React uploader and merged backports leaving My Work, about 12,900 of it, within its line.
+  // About 695,000 with chats P1 (2026-12-16): a conversation's runtime decided as it is made and asked for on its first
+  // start, a restart of agents-api held for running replies, and a setup's first message said as it went, about 4,800
+  // over 0.3.1013's 690,300, within its line.
   // The budget is 900,000.
   assert.ok(devApiAsSent() < 760_000, `about 358,600, about 376,300 since the browser contexts and the GitHub sign-in (2026-11-19), about 392,400 since the CLI launch options (2026-11-20), and about 400,100 since the workspace ordering & needs-reviewer stage (2026-11-24), and about 430,000 since the Assistant, its feed and its suggested work (2026-12-02), and about 438,400 since the Releases page (2026-12-04), and about 447,300 since a workspace's start (2026-12-09), about 515,700 before multi-user phase 2, about 581,000 after it (${ devApiAsSent() })`);
   const devSource = devApiSource();

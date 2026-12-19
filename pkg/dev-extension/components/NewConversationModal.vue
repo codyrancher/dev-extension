@@ -31,6 +31,11 @@ export default {
       type:    Boolean,
       default: false,
     },
+    /** A start that met the hold on restarts: when it will go, said beside the busy Start until it does (UP-4). */
+    held: {
+      type:    String,
+      default: '',
+    },
   },
 
   emits: ['start', 'close'],
@@ -131,6 +136,14 @@ export default {
       </UiText>
     </Stack>
     <template #footer>
+      <UiText
+        v-if="held"
+        size="sm"
+        tone="muted"
+        data-testid="newconv-held"
+      >
+        {{ held }}
+      </UiText>
       <UiButton
         variant="primary"
         :disabled="busy"

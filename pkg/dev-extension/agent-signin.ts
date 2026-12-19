@@ -82,8 +82,9 @@ async function pageIo(): Promise<Json> {
     // install is done (signinStart), on the conversation already made. The drawer's, so the pane it starts has its tab
     // there while it lives (U1's dry run: a sign-in kept waiting, N4, was a live pane the drawer did not list).
     create: async() => {
+      // A terminal whatever the person's Settings say: the sign-in is the CLI's own screen, typed into (P-20).
       const made = await c.createConversation({
-        title: SIGNIN_TITLE, cli: 'claude', by: 'panel', start: false,
+        title: SIGNIN_TITLE, cli: 'claude', by: 'panel', start: false, adapter: 'tmux',
       });
 
       writeKept(LEFT_KEY, made.id);

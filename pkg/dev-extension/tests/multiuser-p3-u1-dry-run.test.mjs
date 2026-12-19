@@ -412,10 +412,10 @@ test('whenAgentUp: every New conversation and ask in the drawer and the phone\'s
   const panel = read('components/AgentPanel.vue');
   const phone = read('components/GlobalConversations.vue');
 
-  assert.match(panel, /async startNew\(cli = '', launch = \{\}\) \{[\s\S]*?const id = await whenAgentUp\(\(\) => startAgentSession\('panel', '', \{ \.\.\.launch, cli: typeof cli === 'string' \? cli : '' \}\)\);/);
+  assert.match(panel, /async startNew\(cli = '', launch = \{\}\) \{[\s\S]*?const id = await whenAgentUp\(\(\) => whileHeld\(\(\) => startAgentSession\('panel', '', \{ \.\.\.launch, cli: typeof cli === 'string' \? cli : '' \}\), \(held\) => \{\n\s+this\.startHeld = held \? updateWords\('start', held\) : '';\n\s+\}\)\);/);
   assert.match(panel, /async pickPrompt\(prompt\) \{[\s\S]*?const id = await whenAgentUp\(\(\) => startAgentSession\('panel', 'first-prompt'\)\);/);
   assert.match(panel, /async askAssistant\(ask\) \{[\s\S]*?const made = await whenAgentUp\(\(\) => createConversation\(\{/);
-  assert.match(phone, /async startNew\(cli = '', launch = \{\}\) \{[\s\S]*?const id = await whenAgentUp\(\(\) => startAgentSession\('panel', '', \{ \.\.\.launch, cli: typeof cli === 'string' \? cli : '' \}\)\);/);
+  assert.match(phone, /async startNew\(cli = '', launch = \{\}\) \{[\s\S]*?const id = await whenAgentUp\(\(\) => whileHeld\(\(\) => startAgentSession\('panel', '', \{ \.\.\.launch, cli: typeof cli === 'string' \? cli : '' \}\), \(held\) => \{\n\s+this\.startHeld = held \? updateWords\('start', held\) : '';\n\s+\}\)\);/);
   // What it throws is shown where the press was made.
   assert.match(panel, /this\.show\(id\);\n\s+\} catch \(e\) \{\n\s+this\.error = e\?\.message \|\| String\(e\);/);
   assert.match(phone, /this\.open\(session\);\n\s+\} catch \(e\) \{\n\s+this\.error = e\?\.message \|\| String\(e\);/);

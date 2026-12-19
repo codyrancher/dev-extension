@@ -105,7 +105,7 @@ import { locationSlug, conversationProject } from '../conversation-id.mjs';
 import { POD_SETTLE_MS, hookAsks } from '../agent-activity.mjs';
 import {
   agentsApiSupervisor, agentsApiPassRoute, agentsApiReason, agentsApiLacking, AGENTS_API_URL, AGENTS_API_PASS_READS, AGENTS_API_PASS_STREAMS,
-  agentsApiPods,
+  agentsApiPods, agentsApiStructuredBusy,
 } from './agents-api.mjs';
 import {
   AGENTS_LISTING_FLOOR_MS, agentsListingEmpty, agentsListingRow, agentsListingState, agentsListingApply, agentsListingDue, agentsListingRetry, agentsListingUnseen,
@@ -113,7 +113,7 @@ import {
 } from './agents-listing.mjs';
 import {
   SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, setupPlace, newSetup, addConversation, setupToStart, setupToConfirm,
-  setupAdvance, setupNoted, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, terminalsToRepair, terminalRepairOutcome, conversationRequest, conversationText,
+  setupAdvance, setupNoted, setupOnHold, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, terminalsToRepair, terminalRepairOutcome, conversationRequest, conversationText,
   CONVERSATION_TITLE_MAX, SETUP_CLAIMANT, setupTokenClaim,
 } from './workspace-setup.mjs';
 import { forkTitle } from '../pane-fork.mjs';
@@ -7784,6 +7784,25 @@ function send(res, status, body) {
   res.end(text);
 }
 
+/**
+ * A route's thrown error as its answer. A restart of agents-api held for structured turns (agents-api.mjs, plan 8.2)
+ * also says when to ask again, `Retry-After`, and CC-5's facts: `notYet`, `busy`, `until` and `retryAfter`.
+ */
+function sendFailure(res, e) {
+  if (e.retryAfter) {
+    res.setHeader('retry-after', String(e.retryAfter));
+  }
+
+  return send(res, e.status || 500, {
+    error: e.message,
+    ...(e.status === 409 && e.finish ? { finish: e.finish } : {}),
+    ...(e.status === 409 && e.reason ? { reason: e.reason } : {}),
+    ...(e.notYet === 'held' ? {
+      notYet: 'held', busy: e.busy ?? null, until: e.until, retryAfter: e.retryAfter,
+    } : {}),
+  });
+}
+
 function readBody(req) {
   // A route of ROUTES_TEXT's takes any body that is not said to be JSON as `{ text }`.
   const parse = (text) => (req.devText && !/json/i.test(String(req.headers?.['content-type'] || '')) ? { text } : (text ? JSON.parse(text) : {}));
@@ -7897,6 +7916,8 @@ const CONVERSATION_ID = new RegExp(`^${ CONV_ID_PATTERN }$`);
 let agentsHeld = agentsListingEmpty();
 /** When this process last asked agents-api for the whole list, answered or not: the floor's clock. */
 let listingReadAt = 0;
+/** When it last had the whole list from it: how old agentsHeld is, for a restart that waits on what it lists. */
+let agentsHeldReadAt = 0;
 /** What the next listing reads; see `listingTick`. `pods`: a person's own pod's asks, the same three, by owner (P3.4). */
 const listingWants = {
   read: false, fresh: false, ones: new Set(), pods: new Map(),
@@ -8107,6 +8128,7 @@ const agentsApiClient = agentsApiSupervisor({
   },
   holder: () => auto.holder,
   log:    (line) => console.log(`[dev-api] agents-api: ${ line }`),
+  busy:   () => agentsApiBusyOf(''),
   exec:   async(verb) => {
     const pod = await agentPod();
 
@@ -8201,6 +8223,7 @@ const agentsApiOwn = agentsApiPods({
     holder:  () => auto.holder,
     log:     (line) => console.log(`[dev-api] agents-api (${ namespace }): ${ line }`),
     running: () => personPodRunningNow(namespace),
+    busy:    () => agentsApiBusyOf(person),
     exec:    async(verb) => {
       const pod = await agentPodIn(namespace);
 
@@ -8212,6 +8235,28 @@ const agentsApiOwn = agentsApiPods({
     },
   }),
 });
+
+/**
+ * How many structured turns a restart of a pod's agents-api would cut (agents-api.mjs agentsApiStructuredBusy), from its
+ * list as the listing last had it: `owner`'s own pod's, or the adopted pod's for ''. Null, which holds the restart, for a
+ * list never had or not had for three floors, as personPodConversations does.
+ */
+function agentsApiBusyOf(owner) {
+  const had = owner ? agentsHeldPods.get(owner) : { held: agentsHeld, readAt: agentsHeldReadAt };
+
+  return had?.held.rev && Date.now() - had.readAt < 3 * AGENTS_LISTING_FLOOR_MS ? agentsApiStructuredBusy(had.held.conversations.values()) : null;
+}
+
+/**
+ * The restarts of agents-api held for structured turns (chat-one-interface B3), for GET /system/health: the earliest of
+ * any pod's, `{ since, busy }`, with how many pods' are held, or null while none is. Only the lease holder holds one.
+ */
+function agentsApiRestartHeld() {
+  const holds = [agentsApiClient, ...agentsApiOwn.each().map((p) => p.client)].map((c) => c.report().restartHeld).filter(Boolean);
+  const first = holds.sort((a, b) => a.since.localeCompare(b.since))[0];
+
+  return first ? { ...first, pods: holds.length } : null;
+}
 
 /**
  * The agents-api `person`'s conversations are in: their own pod's, or the adopted pod's (agentsApiClient) only for the
@@ -8864,6 +8909,7 @@ async function listingWork() {
       return listingFailed(`agents-api has no list to give (${ answer?.error || 'it did not say why' })`, started);
     }
     agentsHeld = agentsListingApply(agentsHeld, { ...answer, full: true }).held;
+    agentsHeldReadAt = Date.now();
   }
 
   // A frame that arrived before any list did: there is nothing to fold yet.
@@ -18437,16 +18483,23 @@ function agentsApiWrite(path, payload, opts) {
 }
 
 /**
- * A new conversation, its id allocated in the agent pod and its title written: `{ id, title }`. With
+ * A new conversation, its id allocated in the agent pod and its title written: `{ id, title, adapter, asked }`. With
  * `launch` (launchOfAsk) what its CLI starts with goes beside it, for every start of its pane; one that
  * could not be written leaves the CLI's own defaults, which is said and is not a reason to fail.
+ *
+ * Its runtime is decided here, for every way one is made (chat-one-interface B1). `asked` is the acting person's
+ * Structured chat setting for `cli`, the launch's by default (conversationAdapterFor), or `adapter: 'tmux'` for the one
+ * conversation that must be a terminal, the sign-in's (P-20). agents-api writes it as the conversation's flag, so the
+ * conversation is listed with it before anything is sent, and its first start runs it. `adapter` is the flag agents-api
+ * says it wrote: '' from one older than adapter-at-birth, which leaves the conversation flagless until its first start.
  */
 async function newConversation({
-  workspace = '', location = '', title = '', launch = null, own = '',
+  workspace = '', location = '', title = '', launch = null, own = '', cli = launch?.cli || '', adapter = '',
 } = {}) {
+  const asked = adapter === 'tmux' ? 'tmux' : await conversationAdapterFor(cli);
   // `private` only when asked: an agents-api from before it ignores the field, which the id below catches.
   const made = await agentsApiWrite('/conversations/new', {
-    workspace, location, title, ...(own ? { private: own } : {}),
+    adapter: asked, workspace, location, title, ...(own ? { private: own } : {}),
   });
 
   if (!CONVERSATION_ID.test(String(made?.id || ''))) {
@@ -18464,8 +18517,28 @@ async function newConversation({
     await agentsApiWrite('/conversations/launch', { id: made.id, ...launch })
       .catch((e) => console.error(`[dev-api] conversation ${ made.id }: what it starts with was not written: ${ e.message || e }`));
   }
+  const written = ['tmux', 'acp', 'stream-json'].includes(made.adapter) ? made.adapter : '';
 
-  return { id: made.id, title: made.title || '' };
+  if (written !== asked) {
+    console.log(`[dev-api] conversation ${ made.id }: made ${ asked }, and agents-api ${ typeof made.adapter === 'string' ? `wrote "${ written }"` : 'did not hear adapter-at-birth' }, so its first start decides`);
+  }
+
+  return {
+    id: made.id, title: made.title || '', adapter: written, asked,
+  };
+}
+
+/**
+ * The runtime a conversation `person` makes runs on: their own Structured chat setting (Settings, `prefs.chatAdapter`)
+ * for `cli`, read on every call, so a change applies to the next one. `person` is whom the code acts for, whose pod
+ * agentsApiWrite reaches, so the setting read is the conversation's owner's. One that cannot be read is unset, which
+ * is structured.
+ */
+async function conversationAdapterFor(cli, person = partsPerson()) {
+  const owner = String(person?.owner || '');
+  const prefs = owner ? (await prefsWrites.read(owner).catch(() => null))?.prefs : null;
+
+  return preferredAdapterFor(cli, prefs?.chatAdapter);
 }
 
 /**
@@ -18560,6 +18633,9 @@ async function markOrigin(id, by) {
   }
 }
 
+/** The runtimes whose agent runs inside agents-api, as `<id>.adapter` names them. */
+const ADAPTERS_STRUCTURED = new Set(['acp', 'stream-json']);
+
 /** What each end of pane-send.mjs's script means, said the way a page shows it, in plain words. agents-api says the word. */
 const PANE_SEND_FAILURE = {
   NOAGENT:  'its agent isn\'t running, so nothing was sent',
@@ -18567,6 +18643,8 @@ const PANE_SEND_FAILURE = {
   NOPANE:   'it stopped while the message was being sent',
   STUCK:    'the message is still in the agent\'s message box, unsent',
   NOTTYPED: 'the agent didn\'t take the message; it may have been tidying up the conversation',
+  // A structured agent that did not get it: agents-api's 500 for `/conversations/type` (A2), said so by dev-api.
+  NOTGIVEN: 'the agent didn\'t get the message',
 };
 
 /**
@@ -18590,12 +18668,13 @@ async function typeIntoPane(id, text, { patient = false } = {}) {
  * setup, an automation - which waits out the window after a rollout in which the running service
  * does not serve the route yet (agentsApiClient.patiently, two minutes at most) rather than failing
  * a run that nobody would see fail until they went to look. A page's call is not patient: a person is
- * waiting on it, and is told at once, with the 503 that says why.
+ * waiting on it, and is told at once, with the 503 that says why. A function for `patient` is patient, and is told
+ * of a restart held for structured turns as it waits on one, and of its end (CC-5: the setup record's `held`).
  */
 function paneWrite(route, payload, opts, patient) {
   const write = () => agentsApiWrite(route, payload, opts);
 
-  return patient ? agentsApiHere().patiently(route, write) : write();
+  return patient ? agentsApiHere().patiently(route, write, typeof patient === 'function' ? { onHold: patient } : {}) : write();
 }
 
 /**
@@ -18623,7 +18702,28 @@ async function wsStartPane(workspace, id, cli = '', { patient = false, adapter =
   if (!CONVERSATION_ID.test(id) || !['', 'agy'].includes(cli) || conversationProject(id) !== workspace) {
     throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation to start.`);
   }
-  await paneWrite('/conversations/start', { id, cli, ...(adapter ? { adapter } : {}) }, { timeoutMs: PANE_START_WAIT_MS }, patient);
+  const runs = await paneStartAdapter(id, cli, adapter);
+
+  return paneWrite('/conversations/start', { id, cli, ...(runs ? { adapter: runs } : {}) }, { timeoutMs: PANE_START_WAIT_MS }, patient);
+}
+
+/**
+ * The runtime a start asks agents-api for (chats P1 B2). `adapter`, given for a conversation this request has just
+ * made, goes as it is. Otherwise its owner's setting for the CLI asked, or for the one its listing row holds
+ * (conversationAdapterFor), but only to an agents-api that says `adapter-at-birth`: that one gives an asked runtime to
+ * a conversation that has never run and to nothing else. An older one gives it to any, one that ran in the terminal
+ * too, so it is asked for none, as before.
+ */
+async function paneStartAdapter(id, cli, adapter) {
+  if (adapter) {
+    return adapter;
+  }
+  if (!agentsApiHere().hasFeature('adapter-at-birth')) {
+    return '';
+  }
+  const listed = cli ? '' : agentsHeldFor(partsPerson()).conversations.get(id)?.cli;
+
+  return conversationAdapterFor(cli || listed || 'claude');
 }
 
 /** Whether a queued first message has been read: taken, waiting (still queued) or nopane. */
@@ -18691,7 +18791,8 @@ async function wsConversation(workspace, message) {
       if (!message.prompt) {
         return { ...chosen, reused: true, delivery: 'none' };
       }
-      const state = (await conversationDoc(true).catch(() => null))?.items?.[chosen.id]?.state || '';
+      const row = (await conversationDoc(true).catch(() => null))?.items?.[chosen.id] || {};
+      const state = row.state || '';
 
       if (state === 'input') {
         throw failure(409, `${ title } is waiting on your answer, so nothing was typed into it. Answer it first, then ask again.`);
@@ -18701,11 +18802,14 @@ async function wsConversation(workspace, message) {
       }
       /*
        * Not typed while agents-api does not serve typing yet - the window after a rollout, before the
-       * kubelet has synced its seed - but queued below, as for a pane that stopped: the setup types it
-       * in once it is seen waiting (WS_STEPS.delivered), and waits out that window, where this request,
-       * which an automation's run is waiting on, would only have failed.
+       * kubelet has synced its seed, or while its restart waits for structured turns (plan 8.2) - but
+       * queued below, as for a pane that stopped: the setup types it in once it is seen waiting
+       * (WS_STEPS.delivered), and waits out that window, where this request, which an automation's run
+       * is waiting on, would only have failed.
        */
-      const said = await typeIntoPane(chosen.id, message.prompt).catch((e) => (e?.notYet === 'lacking' ? 'NOTYET' : Promise.reject(e)));
+      // agents-api's 500 for a structured conversation is its agent not getting it (A2), said in Workbench's words.
+      const said = await typeIntoPane(chosen.id, message.prompt).catch((e) => (e?.notYet === 'lacking' || e?.notYet === 'held' ? 'NOTYET'
+        : e?.status === 500 && ADAPTERS_STRUCTURED.has(row.adapter) ? 'NOTGIVEN' : Promise.reject(e)));
 
       if (said === 'SENT') {
         return { ...chosen, reused: true, delivery: 'typed' };
@@ -18736,7 +18840,7 @@ async function wsConversation(workspace, message) {
 
   // Made and named in one request: agents-api allocates the id and writes the title.
   const launch = await launchOfAsk(message.cli, message.launch);
-  const { id, title } = await newConversation({
+  const { id, title, adapter } = await newConversation({
     workspace, location: locationSlug(message.from), title: message.newTitle || message.title || '', launch,
   });
 
@@ -18746,7 +18850,7 @@ async function wsConversation(workspace, message) {
   const queued = message.prompt ? await queueFirstMessage(id, message.prompt) : '';
 
   return {
-    id, title, ...(launch.cli ? { cli: launch.cli } : {}), reused: false, delivery: message.prompt ? 'queued' : 'none', ...(queued ? { queued } : {}),
+    id, title, ...(launch.cli ? { cli: launch.cli } : {}), adapter, reused: false, delivery: message.prompt ? 'queued' : 'none', ...(queued ? { queued } : {}),
   };
 }
 
@@ -18805,13 +18909,6 @@ function conversationCli(body) {
   return cli;
 }
 
-/**
- * A conversation's pane, started detached, so its agent begins without anybody attached: a
- * workspace's in that workspace's checkout with its commands tunnelled into the workspace's pod
- * (wsStartPane), the drawer's in the directory every drawer conversation shares. `cli` is the
- * program to hold one that has never run; '' leaves it to the pane's own record. `patient` for an
- * automation's: see paneWrite.
- */
 /** Which runtime a new conversation starts on: structured (`acp` / `stream-json`) unless the person opted out to `tmux`. */
 function preferredAdapterFor(cli, chatAdapter) {
   if (chatAdapter === 'tmux') {
@@ -18821,19 +18918,26 @@ function preferredAdapterFor(cli, chatAdapter) {
   return cli === 'agy' ? 'acp' : 'stream-json';
 }
 
+/**
+ * A conversation's pane, started detached, so its agent begins without anybody attached: a
+ * workspace's in that workspace's checkout with its commands tunnelled into the workspace's pod
+ * (wsStartPane), the drawer's in the directory every drawer conversation shares. `cli` is the
+ * program to hold one that has never run; '' leaves it to the pane's own record. `patient` for an
+ * automation's: see paneWrite. Answers agents-api's start: what runs, and where its first message is.
+ */
 async function conversationPaneStart(id, cli = '', { patient = false, adapter = '' } = {}) {
   const workspace = conversationProject(id);
 
   if (workspace) {
-    await wsStartPane(workspace, id, cli === 'agy' ? 'agy' : '', { patient, adapter });
-
-    return;
+    return wsStartPane(workspace, id, cli === 'agy' ? 'agy' : '', { patient, adapter });
   }
   if (!CONVERSATION_ID.test(id) || !['', 'claude', 'agy'].includes(cli)) {
     throw new Error(`"${ String(id).slice(0, 60) }" is not a conversation to start.`);
   }
+  const runs = await paneStartAdapter(id, cli, adapter);
+
   // agents-api leaves shell.sh's tunnel argument empty for the drawer's, which have none.
-  await paneWrite('/conversations/start', { id, cli, ...(adapter ? { adapter } : {}) }, { timeoutMs: PANE_START_WAIT_MS }, patient);
+  return paneWrite('/conversations/start', { id, cli, ...(runs ? { adapter: runs } : {}) }, { timeoutMs: PANE_START_WAIT_MS }, patient);
 }
 
 /**
@@ -18870,6 +18974,12 @@ async function conversationCreate(body, req) {
   const ask = conversationRequest(body);
   // A private workspace's (P3.10, plan 2.9): in the caller's own pod, in its tree there, and theirs alone.
   const own = ask.private || '';
+
+  // Only the sign-in conversation names its runtime (P-20): it drives the CLI's own sign-in screen by keys. Any other is
+  // made on its owner's setting (newConversation), so a caller cannot make one structured for someone who opted out.
+  if (body?.adapter != null && body.adapter !== 'tmux') {
+    throw failure(400, '"adapter" is "tmux" or absent: a conversation runs on its owner\'s Structured chat setting.');
+  }
 
   if (ask.workspace && wsDeletingNames().has(ask.workspace)) {
     throw failure(409, `${ ask.workspace } is being deleted, so nothing is started in it.`);
@@ -18924,9 +19034,10 @@ async function conversationCreate(body, req) {
   // A workspace the caller's running pod does not mount yet (plan 2.1 rev 1): made, kept waiting with its first
   // message, and started once the pod has restarted with its tree, never now.
   const waits = !!ask.workspace && await conversationWaits(person);
-  const { id, title } = await newConversation({
-    workspace: ask.workspace, location: locationSlug(ask.from), title: ask.title, launch, own,
+  const born = await newConversation({
+    adapter: body?.adapter || '', workspace: ask.workspace, location: locationSlug(ask.from), title: ask.title, launch, own,
   });
+  const { id, title } = born;
 
   if (asked) {
     assistantAskMade(id);
@@ -18958,10 +19069,8 @@ async function conversationCreate(body, req) {
   const prepared = ask.start && !waiting && ask.prepare && ask.workspace ? await conversationPrepare(ask.workspace) : undefined;
 
   if (ask.start && !waiting) {
-    const ownerPrefs = person?.owner && typeof prefsWrites !== 'undefined' ? (await prefsWrites.read(person.owner).catch(() => null))?.prefs : null;
-    const adapter = typeof preferredAdapterFor === 'function'
-      ? preferredAdapterFor(launch.cli, ownerPrefs?.chatAdapter)
-      : (ownerPrefs?.chatAdapter === 'tmux' ? 'tmux' : (launch.cli === 'agy' ? 'acp' : 'stream-json'));
+    // What it was made with, so an agents-api from before adapter-at-birth still starts it on its owner's setting.
+    const adapter = born.asked;
 
     await conversationPaneStart(id, launch.cli, { adapter }).catch((e) => {
       conversationsRing(id);
@@ -18982,6 +19091,8 @@ async function conversationCreate(body, req) {
     ...(own ? { private: own } : {}),
     cli:       launch.cli,
     ...Object.fromEntries(['model', 'effort', 'mode'].filter((k) => launch[k]).map((k) => [k, launch[k]])),
+    // Its flag as agents-api wrote it ('' for none): the page routes it by this until the listing has its row.
+    adapter:   born.adapter || '',
     started:   ask.start && !waiting,
     ...(waiting ? { waiting: true } : {}),
     ...(prepared === undefined ? {} : { prepared }),
@@ -19114,7 +19225,9 @@ async function conversationFork(id, body) {
   const by = body?.by === 'api' ? 'api' : 'panel';
   const workspace = conversationProject(id);
   const title = conversationText(body, 'title', CONVERSATION_TITLE_MAX).replace(/\s+/g, ' ').trim() || forkTitle(held?.title || '');
-  const made = await newConversation({ workspace, location: 'fork', title });
+  const made = await newConversation({
+    workspace, location: 'fork', title, cli: cli === 'agy' ? 'agy' : 'claude',
+  });
 
   if (!workspace) {
     await markOrigin(made.id, by).catch((e) => console.error(`[dev-api] conversation ${ made.id }: who started it was not written: ${ e.message || e }`));
@@ -20354,6 +20467,24 @@ async function wsPrepare(target, workspace, { context = null, rancherUrl = '' } 
 
 // -- The steps ---------------------------------------------------------------------------------
 
+/** Said of a conversation whose agent did not get its first message, which is still queued for it (B4's words). */
+function wsFirstMissed(c) {
+  return `${ c.title || c.id } did not get its first message, so it is still waiting.`;
+}
+
+/**
+ * A setup's start of one of its conversations that agents-api refused. One that did not attach and left its first
+ * message queued (A2's 500, `first: 'failed'`) is said as that; what it runs is kept on its entry for the words a later
+ * failure is said in.
+ */
+function wsStartRefused(c, e) {
+  if (e?.answer?.adapter) {
+    c.adapter = e.answer.adapter;
+  }
+
+  return e?.answer?.first === 'failed' ? new Error(wsFirstMissed(c)) : e;
+}
+
 const WS_STEPS = {
   // Forced: a setup checks the Bundle is there whatever the stamp says, and writes it only when it differs.
   async bundle(record) {
@@ -20373,12 +20504,21 @@ const WS_STEPS = {
   },
 
   // Until there are none left: a request that comes in while one starts adds to the list.
-  async conversation(record, say) {
+  async conversation(record, say, onHold) {
     for (let c = setupToStart(record)[0]; c; c = setupToStart(record)[0]) {
       say(`starting ${ c.title || c.id }`);
-      // Nobody is watching a setup: a rollout's window is waited out rather than failed (paneWrite).
-      await wsStartPane(record.name, c.id, c.cli, { patient: true });
+      // Nobody is watching a setup: a rollout's window or a held restart is waited out rather than failed (paneWrite).
+      const started = await wsStartPane(record.name, c.id, c.cli, { patient: onHold || true }).catch((e) => Promise.reject(wsStartRefused(c, e)));
+
+      // What it runs, for the words a failure is said in.
+      if (started?.adapter) {
+        c.adapter = started.adapter;
+      }
       c.startedAt = new Date().toISOString();
+      // Started, but its agent did not get the message it opens with (A2): still queued, for `delivered` to see to.
+      if (started?.first === 'failed') {
+        say(wsFirstMissed(c).replace(/\.$/, ''));
+      }
     }
   },
 
@@ -20388,7 +20528,7 @@ const WS_STEPS = {
    * never will, because claude reads the queue only when it starts; the message is typed into it
    * instead, and the queue file removed so a later restart does not say it twice.
    */
-  async delivered(record, say) {
+  async delivered(record, say, onHold) {
     const pending = setupToConfirm(record);
 
     if (!pending.length) {
@@ -20411,13 +20551,23 @@ const WS_STEPS = {
         if (state === 'nopane') {
           // Its pane went before it read the queue: started again, it reads it as it starts.
           if (++restarts > 3) {
-            throw new Error(`${ name }'s pane will not stay up, so its first message is still waiting.`);
+            throw new Error(ADAPTERS_STRUCTURED.has(c.adapter)
+              ? `${ name } will not stay running, so its first message is still waiting.`
+              : `${ name }'s pane will not stay up, so its first message is still waiting.`);
           }
-          await wsStartPane(record.name, c.id, c.cli, { patient: true });
+          const started = await wsStartPane(record.name, c.id, c.cli, { patient: onHold || true }).catch((e) => Promise.reject(wsStartRefused(c, e)));
+
+          if (started?.adapter) {
+            c.adapter = started.adapter;
+          }
         } else if (Date.now() >= until) {
           say(`${ name } started without reading its first message; typing it in`);
-          const said = await typeIntoPane(c.id, c.prompt || '', { patient: true });
+          // agents-api's 500 is an agent that did not get it (A2), so the message is still queued.
+          const said = await typeIntoPane(c.id, c.prompt || '', { patient: onHold || true }).catch((e) => (e?.status === 500 ? 'NOTGIVEN' : Promise.reject(e)));
 
+          if (said === 'NOTGIVEN') {
+            throw new Error(wsFirstMissed(c));
+          }
           if (said !== 'SENT') {
             throw new Error(`${ name } never took its first message, and sending it again failed: ${ PANE_SEND_FAILURE[said] || said || 'the agent did not answer' }.`);
           }
@@ -20444,9 +20594,15 @@ async function wsSetupRun(name) {
         wsSetupSave(record);
       }
     };
+    // A patient step waiting on a held restart (CC-5): its facts on the record, and its words as the note meanwhile.
+    const onHold = (e) => {
+      if (wsSetup.records.get(name) === record && setupOnHold(record, e ? { busy: e.busy, until: e.until, note: e.message } : null)) {
+        wsSetupSave(record);
+      }
+    };
 
     try {
-      await WS_STEPS[step](record, say);
+      await WS_STEPS[step](record, say, onHold);
       if (wsSetup.records.get(name) !== record) {
         return;
       }
@@ -20864,7 +21020,14 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
       app:          instance?.spec?.app || asked.app || LTE_APP,
       repo,
       conversation: conversation ? {
-        id: conversation.id, title: conversation.title || '', ...(conversation.cli ? { cli: conversation.cli } : {}), reused: !!conversation.reused, delivery: conversation.delivery,
+        id:       conversation.id,
+        title:    conversation.title || '',
+        ...(conversation.cli ? { cli: conversation.cli } : {}),
+        // The flag agents-api wrote for one this request made (newConversation), which the page draws it on before the
+        // listing has it; '' for none written (an older agents-api) and for one found, whose flag is on its listing row.
+        adapter:  conversation.adapter || '',
+        reused:   !!conversation.reused,
+        delivery: conversation.delivery,
       } : null,
       setup:        setupSummary(now),
       waiting:      now?.state === 'waiting' || undefined,
@@ -22540,7 +22703,7 @@ const server = http.createServer(async(req, res) => {
 
     return send(res, 404, { error: 'No such path.' });
   } catch (e) {
-    return send(res, e.status || 500, { error: e.message, ...(e.status === 409 && e.finish ? { finish: e.finish } : {}), ...(e.status === 409 && e.reason ? { reason: e.reason } : {}) });
+    return sendFailure(res, e);
   }
 });
 
@@ -22762,7 +22925,7 @@ async function readSystemHealth() {
     maybe(Promise.resolve(kubeList('instances') || k8s(INSTANCES)).then((l) => l.items || [])),
   ]);
 
-  return systemHealthOf({
+  const health = systemHealthOf({
     at:          new Date().toISOString(),
     release:     releaseCopyState.release,
     deployments: systemDeployments && systemDeployments.filter((d) => SYSTEM_HEALTH_DEPLOYMENTS.some((s) => s.id === d.metadata?.name)),
@@ -22785,6 +22948,8 @@ async function readSystemHealth() {
     instances,
     workspaceApp: LTE_APP,
   });
+
+  return { ...health, agentsApi: { restartHeld: agentsApiRestartHeld() } };
 }
 
 /**

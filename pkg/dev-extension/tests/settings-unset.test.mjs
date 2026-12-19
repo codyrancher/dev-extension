@@ -238,7 +238,8 @@ test('the agent session\'s guides are templates: a person\'s values where theirs
   assert.equal(sha('seed/tmux.conf'), '83dcb71db9ace93ae97854d30091623eb0c4de08c14509f7ad3013e350bc3d31');
   // A pane renders it after the credential is written, and without node takes the markers out.
   // Into the pane's directory, or a private workspace's folder beside its tree (multi-user P3.10, GUIDE_DIR).
-  assert.match(read('seed/shell.sh'), /node \/seed\/session-render\.mjs \/seed\/session-claude\.md > "\$GUIDE_DIR\/CLAUDE\.md\.new"/);
+  // session-guide.sh, which shell.sh and agents-api's structured starts both run (chats P1, A5).
+  assert.match(read('seed/agent/session-guide.sh'), /"\$SEED\/session-render\.mjs" "\$SEED\/session-claude\.md" > "\$GUIDE_DIR\/CLAUDE\.md\.new"/);
 });
 
 test('a Rancher tool\'s admin password: made for each tool, at least 20 characters, never a literal, and read back from its Secret', () => {

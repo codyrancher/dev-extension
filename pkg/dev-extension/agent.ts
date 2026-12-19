@@ -517,7 +517,8 @@ function sessionLine(line: string): { id: string; title: string; cli: string } {
   const id = fields[0] || line;
   const last = fields.length > 2 ? fields[fields.length - 1] : '';
   const cli = /^[a-z]{2,16}$/.test(last) ? last : '';
-  const title = fields.slice(1, cli ? -1 : undefined).join('\t');
+  // An empty third field is "no CLI recorded" (a structured chat has no pane), not a tab at the end of the title.
+  const title = fields.slice(1, cli || (fields.length > 2 && !last) ? -1 : undefined).join('\t');
 
   return { id, title: title || id, cli };
 }
