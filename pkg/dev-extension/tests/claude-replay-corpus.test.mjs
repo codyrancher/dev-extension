@@ -9,8 +9,13 @@
 //   - D's `agy-a` and `agy-b`: an agy replay (the same harness over AgyAcpAdapter) is still to be written; P2's.
 //   - D's golden views: P2's adapter made them. Here the view is P1's, which differs only in the mode label (`manual`
 //     against `default`, and the plan mode claude leaves), P2's mode work.
-//   - The known gaps COVERAGE lists (subagent frames, slash-command output, compaction, task frames, rate limits):
-//     ruled into phases by the pm, and listed by the last test so a new one is seen.
+//   - The known gaps COVERAGE lists (slash-command output, compaction, rate limits, redacted thinking): ruled into
+//     phases by the pm, and listed by the last test so a new one is seen.
+//
+// `subagent-background` and `subagent-background-ask` are the real claude 2.1.353 binary's own stream (bypass, and the
+// default mode, where each subagent asks for its Bash) against a stand-in Messages API on localhost: two background
+// subagents, a main turn that ends while they run, and the turn claude starts by itself at each one's notification.
+// `background-command` is the same for one Bash run in the background (its prompt's words put in after).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -23,10 +28,11 @@ const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 
 const RECORDINGS = fs.readdirSync(DIR).filter((f) => f.endsWith('.ndjson')).sort();
 const run = (name) => replay(path.join(DIR, `${ name }.ndjson`), ClaudeStreamAdapter);
 
-test('the corpus is there: every scenario D recorded for claude but the probe', () => {
+test('the corpus is there: every scenario D recorded for claude but the probe, and the background work', () => {
   assert.deepEqual(RECORDINGS.map((f) => f.replace(/\.ndjson$/, '')).sort(), [
     'ask', 'compact', 'interrupt-control', 'interrupt-sigint', 'interrupt-sigint-2', 'kill', 'long-output', 'max-turns',
-    'permission', 'permission-deny', 'plan', 'resume', 'subagent',
+    'permission', 'permission-deny', 'plan', 'resume', 'subagent', 'subagent-background', 'subagent-background-ask',
+    'background-command',
   ].sort());
 });
 
@@ -97,10 +103,8 @@ test('the known gaps, by name: a new one is a pm\'s ruling, not a surprise', asy
     }
   }
   assert.deepEqual([...gaps].sort(), [
-    'assistant/subagent', 'rate_limit_event', 'system/compact_boundary', 'system/status', 'system/task_notification',
-    'system/task_progress', 'system/task_started', 'system/task_updated', 'system/thinking_tokens', 'user/local-command',
-    'user/subagent',
-  ].filter((k) => COVERAGE[k]?.startsWith('gap:')));
+    'rate_limit_event', 'system/compact_boundary', 'system/thinking_tokens', 'user/local-command',
+  ]);
 });
 
 /** A claude the test speaks for: started over a FakeTransport, its frames sent by `say`, a tick after each. */

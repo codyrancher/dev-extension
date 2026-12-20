@@ -1,0 +1,51 @@
+{
+ "phase": "idle",
+ "error": "",
+ "errorCode": "",
+ "mode": "bypassPermissions",
+ "turns": [
+  {
+   "role": "user",
+   "status": "",
+   "text": "Run a command in the background, then say it is running.",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "The command is running.",
+   "thought": "",
+   "toolCalls": [
+    {
+     "title": "Bash",
+     "status": "completed",
+     "output": "<248 chars>"
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "The command finished.",
+   "thought": "",
+   "toolCalls": []
+  }
+ ],
+ "requests": [],
+ "queued": 0,
+ "subagents": [
+  {
+   "id": "b2cwylmfb",
+   "launchId": "toolu_main_bash_bg",
+   "name": "Wait, then say done",
+   "type": "shell",
+   "state": "done",
+   "startedAt": "2026-12-20T20:31:26.027Z",
+   "endedAt": "2026-12-20T20:31:29.082Z",
+   "toolUses": 0,
+   "tokens": 0,
+   "result": "Background command \"Wait, then say done\" completed (exit code 0)"
+  }
+ ]
+}
