@@ -1,3 +1,4 @@
+0.3.1030 2026-12-20 On My Work, a background subagent asking permission is titled "A subagent asks to run Bash" (or its tool), not whatever claude said last.
 0.3.1029 2026-12-20 The notification bell, the Assistant button and the phone's menu button pulse while something is unseen, a failing hook included; the bell no longer has an item for Live being ahead.
 0.3.1028 2026-12-20 Create workspace puts "Create a workspace to fix " in the box with the cursor after it, for the person to name the issue, and on a phone it opens the keyboard there too.
 0.3.1027 2026-12-20 Chats no longer keep a whole CPU core busy when the agent pod cannot write its log, as on a full disk; Workbench's tests no longer leave chat servers running behind them.

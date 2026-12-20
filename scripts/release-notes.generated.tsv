@@ -1,1 +1,1 @@
-0.3.1029	19c4e946b44b0aed	The notification bell, the Assistant button and the phone's menu button pulse while something is unseen, a failing hook included; the bell no longer has an item for Live being ahead.
+0.3.1030	19c4e946b44b0aed	On My Work, a background subagent asking permission is titled "A subagent asks to run Bash" (or its tool), not whatever claude said last.
