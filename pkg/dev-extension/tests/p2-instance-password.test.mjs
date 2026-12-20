@@ -79,5 +79,5 @@ test('the card copies and never draws the password, and nothing sets one: no sha
     assert.doesNotMatch(text, /setNewInstancePassword|instanceSetNewPassword|instancePasswordScript|keepInstancePassword|shared default password|'set'/, `${ name }: no Set a new password`);
   }
   assert.doesNotMatch(page, /method:/, 'the page side only reads');
-  assert.match(read('components/DevSidebar.vue'), /<RancherAccess\n\s+v-if="card\.item\.kind === 'instance' && card\.item\.phase === 'ready'"/);
+  assert.match(read('components/DevSidebar.vue'), /<RancherAccess\n\s+v-if="row\.rancher\.kind === 'instance' && row\.rancher\.phase === 'ready'"/);
 });

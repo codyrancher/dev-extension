@@ -15,7 +15,8 @@ import {
   SHARED_BROWSER_STARTS_MAX, SHARED_BROWSER_START_EVERY_MS, SHARED_BROWSER_SILENT_MS, SHARED_BROWSER_STEADY_MS, SHARED_BROWSER_LOOK_MS, SHARED_BROWSER_ANSWER_S, SHARED_BROWSER_EXEC_MS,
 } from '../dev-api/shared-browser.mjs';
 import { systemHealthOf } from '../dev-api/system-health.mjs';
-import { sharedBrowserOf, sharedBrowserSaid, sharedBrowserRow } from '../shared-browser-status.mjs';
+import { sharedBrowserOf, sharedBrowserRow } from '../shared-browser-status.mjs';
+import { browserStatus } from '../footer-status.mjs';
 import {
   SHARED_BROWSER_PROBES, SHARED_BROWSER_QUIET_MS, SHARED_BROWSER_CONFIRM_MS, SHARED_BROWSER_RETRY_MS, sharedBrowserDeploymentNext, sharedBrowserInUse, sharedBrowserTurn,
 } from '../shared-browser-install.mjs';
@@ -308,11 +309,12 @@ test('health has the browser\'s three states, counts only a reported one, and sa
 });
 
 test('the footer, the setup page\'s row and the bell say it', () => {
-  assert.deepEqual([up, starting, down].map((b) => sharedBrowserSaid(healthOf(b)).text), ['Answering', 'Not answering', 'Not answering']);
-  assert.deepEqual([up, starting, down].map((b) => sharedBrowserSaid(healthOf(b)).tone), ['done', 'attention', 'error']);
-  assert.equal(sharedBrowserSaid(healthOf(starting)).title, 'The shared browser: Not answering · starting it again');
-  assert.equal(sharedBrowserSaid(null), null, 'nothing before dev-api has said');
-  assert.match(read('pages/DevShell.vue'), /#footer\n\s+>[\s\S]{0,200}<SharedBrowserStatus \/>/);
+  // The footer's list (2026-12-20, footer-status.mjs): no word while it answers, its soft green disc says so.
+  assert.deepEqual([up, starting, down].map((b) => browserStatus(healthOf(b)).word), ['', 'Starting', 'Not answering']);
+  assert.deepEqual([up, starting, down].map((b) => browserStatus(healthOf(b)).tone), ['done', 'waiting', 'error']);
+  assert.equal(browserStatus(healthOf(down)).detail, 'could not start it in 3 tries: Missing X server', 'why, as the row\'s detail line');
+  assert.equal(browserStatus(null), null, 'nothing before dev-api has said');
+  assert.doesNotMatch(read('pages/DevShell.vue'), /SharedBrowserStatus/, 'one item for it and the Ranchers, drawn by the sidebar');
 
   const row = { id: 'browser', status: 'ready', resourceLabel: 'deployment/github-browser', startedAt: 5 };
 

@@ -37,6 +37,15 @@ export default {
       type:     Object,
       required: true,
     },
+
+    /**
+     * `cascade`: the card off a row of a hover list (UiPopover's `hover="cascade"`), opened and kept by the popover
+     * from the row in the `trigger` slot rather than by hover-card.js, with no `anchor`, and 4px from the row.
+     */
+    hover: {
+      type:    [Boolean, String],
+      default: false,
+    },
   },
 
   /** `keep` and `hide` are the pointer arriving and leaving; `drop` is Escape, a press elsewhere or a scroll. */
@@ -68,16 +77,24 @@ export default {
 
 <template>
   <UiPopover
-    open
+    :open="!hover"
+    :hover="hover"
     :side="card.side || 'right'"
     role="dialog"
     :aria-label="card.label || card.title || 'Details'"
     :anchor="card.anchor"
     pointer
+    :gap="hover ? 4 : null"
     @close="$emit('drop')"
     @mouseenter="$emit('keep')"
     @mouseleave="$emit('hide')"
   >
+    <template #trigger="{ attrs }">
+      <slot
+        name="trigger"
+        :attrs="attrs"
+      />
+    </template>
     <Box
       ref="card"
       pad="3"

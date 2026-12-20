@@ -1,6 +1,7 @@
 // The shared browser's state in a person's words, from GET /system/health's `shared-browser` service (dev-api's
-// shared-browser.mjs): the page's footer, the setup page's row and the inbox read it from here. Its pod being Running
-// says nothing of its Chromium: on 2026-12-15 one ran for five hours without it and every page stayed green.
+// shared-browser.mjs): the page's footer (footer-status.mjs), the setup page's row and the inbox read it from here.
+// Its pod being Running says nothing of its Chromium: on 2026-12-15 one ran for five hours without it and every page
+// stayed green.
 // Pure, for node tests.
 
 /** The service's line in a health document, or null while there is none, or nothing is known of it yet. */
@@ -8,24 +9,6 @@ export function sharedBrowserOf(health) {
   const service = (health?.services || []).find((s) => s?.id === 'shared-browser');
 
   return service && ['ready', 'starting', 'down'].includes(service.state) ? service : null;
-}
-
-/** What the footer draws: `{ state, tone, text, title }`, or null for nothing. */
-export function sharedBrowserSaid(health) {
-  const service = sharedBrowserOf(health);
-
-  if (!service) {
-    return null;
-  }
-  if (service.state === 'ready') {
-    return {
-      state: 'ready', tone: 'done', text: 'Answering', title: 'The shared browser is answering',
-    };
-  }
-
-  return {
-    state: service.state, tone: service.state === 'down' ? 'error' : 'attention', text: 'Not answering', title: `The shared browser: Not answering · ${ service.reason }`,
-  };
 }
 
 /**

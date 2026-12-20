@@ -70,6 +70,12 @@ export default {
       type:    [String, Number],
       default: '',
     },
+
+    /** The name's widest (e.g. '240px'), past which it is cut short with an ellipsis: a bar item whose words vary. */
+    nameMax: {
+      type:    String,
+      default: '',
+    },
   },
 
   computed: {
@@ -141,7 +147,10 @@ export default {
       <slot name="glyph" />
     </span>
     <span class="ui-nav-item__body">
-      <span class="ui-nav-item__name">
+      <span
+        class="ui-nav-item__name"
+        :style="nameMax ? { maxWidth: nameMax } : undefined"
+      >
         <slot name="name" />
       </span>
       <span
