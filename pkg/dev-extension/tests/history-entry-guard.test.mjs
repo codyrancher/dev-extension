@@ -11,7 +11,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   HISTORY_ENTRY_BACK_MS, historyEntryBack, historyEntryBacksAway, historyEntryDepth, historyEntryIs,
-  historyEntryLandsHere, historyEntryMark, historyEntryState, historyEntryTop, historyEntryWhenStill,
+  historyEntryLandsHere, historyEntryMark, historyEntryOnlyOwn, historyEntryOwner, historyEntryState, historyEntryStepOff,
+  historyEntryTop, historyEntryWhenStill,
 } from '../history-entry.mjs';
 
 /** A window: listeners in the order a browser calls them at the target (capture first), and its popstate. */
@@ -29,6 +30,10 @@ function fakeWindow(navigation = null) {
       if (at >= 0) {
         listeners.splice(at, 1);
       }
+    },
+    /** How many listeners of `type` it has. */
+    count(type) {
+      return listeners.filter((l) => l.type === type).length;
     },
     pop() {
       for (const l of [...listeners.filter((x) => x.capture), ...listeners.filter((x) => !x.capture)]) {
@@ -216,6 +221,30 @@ test('a layer that opens while Backs are on their way pushes once they have land
   assert.equal(historyEntryDepth(history.state), 1);
 });
 
+test('what waits for a Back waits for one a pop\'s own listener starts as well (a step off an entry nobody owns)', async() => {
+  const { win, history, env } = page(3);
+  const order = [];
+  let stepped = false;
+
+  historyEntryBack(env);
+  win.addEventListener('popstate', () => {
+    order.push(`pop ${ history.above }`);
+    if (!stepped) {
+      stepped = true;
+      historyEntryBack(env);
+    }
+  });
+  assert.equal(historyEntryWhenStill(() => {
+    order.push(`push ${ history.above }`);
+    history.pushState(historyEntryState(history.state, 'drawer', 'drawer:2'));
+  }, env), false);
+  for (let i = 0; i < 6; i++) {
+    await task();
+  }
+  assert.deepEqual(order, ['pop 2', 'pop 1', 'push 1'], 'after the step off has landed too');
+  assert.equal(history.above, 2);
+});
+
 test('no Workbench code goes back through history but through the guard, and every entry it pushes is counted', async() => {
   const fs = await import('node:fs');
   const path = await import('node:path');
@@ -261,3 +290,87 @@ test('no Workbench code goes back through history but through the guard, and eve
   assert.deepEqual(backs, [], 'every Back is historyEntryBack');
   assert.deepEqual(pushes, [], 'every entry is historyEntryState\'s, so it counts the layer entries under it');
 });
+
+test('an entry only its own layer takes: another layer\'s Back through it is refused, and its own is taken', async() => {
+  // The phone's nav goes in on the press over the layers the press closes; one of those going back through the nav's
+  // entry took it, and the nav with it.
+  historyEntryOnlyOwn('guardNav');
+  const { history, env } = page(1);
+
+  history.pushState(historyEntryState(history.state, 'guardNav', historyEntryMark('nav')));
+  assert.equal(historyEntryBack(env), false, 'the layer under it closes without a Back');
+  assert.equal(historyEntryBack({ ...env, key: 'layer0' }), false, 'whichever layer asks');
+  await task();
+  assert.equal(history.backs, 0);
+  assert.equal(history.above, 2, 'its entry is left under the nav\'s');
+  assert.equal(historyEntryBack({ ...env, key: 'guardNav' }), true, 'the nav\'s own Back');
+  await task();
+  assert.equal(history.above, 1);
+  assert.equal(historyEntryBack(env), true, 'and an entry that is not the nav\'s, as before');
+  await task();
+  assert.equal(history.above, 0);
+  assert.equal(history.left, false);
+});
+
+test('a pop that lands on a layer\'s entry nobody up holds steps off it; one held, or of a key with no owner, stays', async() => {
+  const { win, history, env } = page(0);
+  const held = new Set();
+
+  historyEntryOwner('guardList', (m) => held.has(m), env);
+  const listening = win.count('popstate');
+
+  historyEntryOwner('guardList', (m) => held.has(m), env);
+  historyEntryOwner('guardOwnerless', () => false, env);
+  assert.equal(win.count('popstate'), listening, 'pops heard once for the history, however many owners');
+  const list = historyEntryMark('list');
+
+  history.pushState(historyEntryState(history.state, 'guardList', list));
+  held.add(list);
+  history.pushState(historyEntryState(history.state, 'guardOther', historyEntryMark('other')));
+  history.pushState(historyEntryState(history.state, 'guardList', historyEntryMark('list')));
+  history.pushState(historyEntryState(history.state, 'guardOther', historyEntryMark('other')));
+  assert.equal(history.above, 4);
+  assert.equal(historyEntryStepOff(env), false, 'a key no layer owns is left to its own step off');
+
+  // Back lands on a list entry nobody holds: off it, once, onto the next.
+  history.back();
+  await task();
+  await task();
+  assert.equal(history.above, 2, 'stepped off the one nobody holds');
+  assert.equal(history.backs, 2, 'the Back, and one step off');
+  // Back again lands on the held one: it stays.
+  history.back();
+  await task();
+  await task();
+  assert.equal(history.above, 1);
+  assert.equal(history.backs, 3, 'nothing more: the list is up');
+  assert.equal(historyEntryStepOff(env), false);
+  held.delete(list);
+  assert.equal(historyEntryStepOff(env), true, 'and once its list has gone, off it');
+  await task();
+  assert.equal(history.above, 0);
+  assert.equal(history.left, false);
+});
+
+test('a step off waits for a Back on its way, and is taken from where it lands', async() => {
+  const { history, env } = page(0);
+  const held = new Set();
+  const list = historyEntryMark('held');
+
+  historyEntryOwner('guardHeld', (m) => held.has(m), env);
+  history.pushState(historyEntryState(history.state, 'guardHeld', list));
+  held.add(list);
+  history.pushState(historyEntryState(history.state, 'guardHeld', historyEntryMark('stale')));
+  history.pushState(historyEntryState(history.state, 'guardHeld', historyEntryMark('stale')));
+  // Two Backs of a layer's in one tick: the first lands on an entry nobody holds, the second goes on to the held one. A
+  // step off from the first landing would have gone on past it too.
+  assert.equal(historyEntryBack(env), true);
+  assert.equal(historyEntryBack(env), true);
+  for (let i = 0; i < 6; i++) {
+    await task();
+  }
+  assert.equal(history.backs, 2, 'the two Backs, and no step off: they landed on the held one');
+  assert.equal(history.above, 1);
+  assert.equal(history.left, false);
+});
+

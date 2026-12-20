@@ -23,6 +23,11 @@ export interface Layer {
   onOutside?: (event: PointerEvent) => void;
   /** Whether a press landed in it: its panel, and the control that opened it. */
   contains?: (node: Node) => boolean;
+  /**
+   * ☰ on a phone: close it, as a press outside would. Menus, popovers and action sheets have it; a dialog leaves it
+   * out, because ☰ closes dialogs through their hosts, top first (dialog-stack.mjs).
+   */
+  dismiss?: () => void;
 }
 
 const stack: Layer[] = [];
@@ -35,6 +40,13 @@ let pressedOn: Layer | null = null;
  * select options and tooltips. A press in one is a press in whatever opened it.
  */
 const FOREIGN = '.vs__dropdown-menu, .v-popper__popper';
+
+/*
+ * A control that dismisses every layer itself, on its click: a phone's ☰ (DevShell's toggleDrawer). A press on it is
+ * not a press outside, or the menu over it would close on the press, ahead of the click: the inbox's sheet sent its
+ * Back then, and the nav's entry waited for it, so a Back pressed meanwhile left Workbench (2026-12-19).
+ */
+export const DISMISSES_LAYERS = '[data-dismisses-layers]';
 
 function onKey(event: KeyboardEvent) {
   for (let i = stack.length - 1; i >= 0; i--) {
@@ -52,7 +64,7 @@ function onPress(event: PointerEvent) {
   if (!top?.onOutside || !target) {
     return;
   }
-  if (top.contains?.(target) || target.closest?.(FOREIGN)) {
+  if (top.contains?.(target) || target.closest?.(FOREIGN) || target.closest?.(DISMISSES_LAYERS)) {
     return;
   }
   top.onOutside(event);
@@ -88,6 +100,15 @@ export function openLayer(layer: Layer): () => void {
       window.removeEventListener('pointerdown', onPress, true);
     }
   };
+}
+
+/** ☰ on a phone: every menu, popover and action sheet up closes, the top one first. Answers how many were asked to. */
+export function dismissLayers(): number {
+  const open = stack.filter((layer) => typeof layer.dismiss === 'function').reverse();
+
+  open.forEach((layer) => layer.dismiss?.());
+
+  return open.length;
 }
 
 /** How many layers are under this one: what a dialog adds to its z-index. */

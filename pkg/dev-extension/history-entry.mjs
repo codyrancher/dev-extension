@@ -84,13 +84,19 @@ function historyEntryTrack({ win, history }) {
   let track = historyEntryAway.get(history);
 
   if (!track) {
-    track = { away: 0, timer: null, waiting: [] };
+    track = {
+      away: 0, timer: null, waiting: [], ours: false, ahead: 0, aheadTimer: null,
+    };
     historyEntryAway.set(history, track);
     // Capture, and before a layer's own listener (each pushes through historyEntryWhenStill before it listens): a layer
     // that goes back again from a pop then counts right.
     win?.addEventListener?.('popstate', () => {
+      track.ours = track.away > 0 || track.ahead > 0;
       if (track.away > 0) {
         track.away -= 1;
+        historyEntryLanded(track);
+      } else if (track.ahead > 0) {
+        track.ahead -= 1;
         historyEntryLanded(track);
       }
     }, true);
@@ -99,17 +105,28 @@ function historyEntryTrack({ win, history }) {
   return track;
 }
 
-/** Once no Back is on its way: what waited for that, after the pop's own listeners have run. */
+/**
+ * Once no Back is on its way: what waited for that, after the pop's own listeners have run. One of those may go back
+ * again (a step off an entry nobody owns), and what waited then waits for that Back too.
+ */
 function historyEntryLanded(track) {
-  if (track.away > 0) {
+  if (track.away > 0 || track.ahead > 0) {
     return;
   }
   clearTimeout(track.timer);
+  clearTimeout(track.aheadTimer);
   track.timer = null;
+  track.aheadTimer = null;
   const waiting = track.waiting.splice(0);
 
   if (waiting.length) {
-    setTimeout(() => waiting.forEach((fn) => fn()), 0);
+    setTimeout(() => waiting.forEach((fn) => {
+      if (track.away > 0 || track.ahead > 0) {
+        track.waiting.push(fn);
+      } else {
+        fn();
+      }
+    }), 0);
   }
 }
 
@@ -135,9 +152,23 @@ export function historyEntryLandsHere(win, away = 0) {
   return !!entry && (entry.sameDocument === true || (!!entry.url && entry.url === nav.currentEntry.url));
 }
 
+/** The layers whose entries only they take (historyEntryOnlyOwn). */
+const historyEntryOwnOnly = new Set();
+
+/**
+ * Only the layer `key` takes its entries. The phone's nav puts its entry in on the press, over the layers the press
+ * closes, which then go without a Back of their own: one taken through the nav's entry takes it, and the nav with it.
+ * Their entries are left under the nav's, and stepped off when Back lands there (historyEntryOwner, and each layer's
+ * own step off).
+ */
+export function historyEntryOnlyOwn(key) {
+  historyEntryOwnOnly.add(String(key));
+}
+
 /**
  * A layer's Back: taken, and true, only while the entry history is on stands on more layer entries than the Backs already
- * on their way, and lands on this page; false, and nothing done, otherwise, and the layer closes without one.
+ * on their way, lands on this page, and is not an entry only its own layer takes (`key`: the layer asking); false, and
+ * nothing done, otherwise, and the layer closes without one.
  */
 export function historyEntryBack(env = {}) {
   const { win, history } = historyEntryEnv(env);
@@ -146,7 +177,11 @@ export function historyEntryBack(env = {}) {
     return false;
   }
   const track = historyEntryTrack({ win, history });
+  const top = historyEntryTop(history.state);
 
+  if (historyEntryOwnOnly.has(top) && env.key !== top) {
+    return false;
+  }
   if (historyEntryDepth(history.state) - track.away < 1 || !historyEntryLandsHere(win, track.away)) {
     return false;
   }
@@ -163,14 +198,49 @@ export function historyEntryBack(env = {}) {
 }
 
 /**
- * Run `fn` (a layer pushing its entry) now, or once the Backs on their way have landed: an entry pushed before then is
- * the one they take, and the layer that pushed it closes as it opens. Answers whether it ran now.
+ * A layer's Forward, onto the entry a Back has just left: for a layer that takes that entry over (an ask a dialog's host
+ * put up in answer to the Back, which takes the dialog's entry). A traversal adds no entry, so the browser never takes
+ * it for a page trapping its Back, press or none. Taken, and true, only where the entry after this one is this page
+ * (where the browser can say, the Navigation API); false, and nothing done, otherwise.
+ */
+export function historyEntryForward(env = {}) {
+  const { win, history } = historyEntryEnv(env);
+
+  if (!history || typeof history.forward !== 'function') {
+    return false;
+  }
+  const nav = win?.navigation;
+
+  if (nav && typeof nav.entries === 'function' && nav.currentEntry && Number.isInteger(Number(nav.currentEntry.index))) {
+    const next = nav.entries()[Number(nav.currentEntry.index) + 1];
+
+    if (!next || !(next.sameDocument === true || (!!next.url && next.url === nav.currentEntry.url))) {
+      return false;
+    }
+  }
+  const track = historyEntryTrack({ win, history });
+
+  track.ahead += 1;
+  clearTimeout(track.aheadTimer);
+  // A Forward that never lands stops counting after a while, as a Back does.
+  track.aheadTimer = setTimeout(() => {
+    track.ahead = 0;
+    historyEntryLanded(track);
+  }, HISTORY_ENTRY_BACK_MS);
+  history.forward();
+
+  return true;
+}
+
+/**
+ * Run `fn` (a layer pushing its entry) now, or once the Backs (and Forwards) on their way have landed: an entry pushed
+ * before then is the one they take, and the layer that pushed it closes as it opens. Answers whether it ran now.
  */
 export function historyEntryWhenStill(fn, env = {}) {
   const { win, history } = historyEntryEnv(env);
   const track = history ? historyEntryTrack({ win, history }) : null;
 
-  if (!track || track.away < 1) {
+  if (!track || (track.away < 1 && !(track.ahead > 0))) {
     fn();
 
     return true;
@@ -178,6 +248,62 @@ export function historyEntryWhenStill(fn, env = {}) {
   track.waiting.push(fn);
 
   return false;
+}
+
+/**
+ * Whether the pop being handled was a layer's own Back or Forward (historyEntryBack's, historyEntryForward's), rather
+ * than the browser's Back or Forward, a gesture, or another script's. Read it in a popstate listener added after historyEntryBacksAway.
+ */
+export function historyEntryPopWasOurs(env = {}) {
+  const { win, history } = historyEntryEnv(env);
+
+  return history ? historyEntryTrack({ win, history }).ours : false;
+}
+
+/** Who holds the entries of each layer key (historyEntryOwner), and the histories whose pops are heard for them. */
+const historyEntryOwners = new Map();
+const historyEntryOwnersHeard = new WeakSet();
+
+/**
+ * Off the entry history is on when it is a layer `key`'s that no layer up holds: `owns(mark)` says whether one does. A
+ * layer the nav closed under its entry left its own there, and so does a reload or a Forward; the entry under it is the
+ * same page, so stepping back changes nothing on screen, and Back never does nothing. Once no Back is on its way, or a
+ * step off would be taken from where that Back lands. Answers whether it stepped off now.
+ */
+export function historyEntryStepOff(env = {}) {
+  const { history } = historyEntryEnv(env);
+  const state = history?.state;
+  const top = historyEntryTop(state);
+  const owns = top ? historyEntryOwners.get(top) : null;
+
+  if (!owns || owns(state[top])) {
+    return false;
+  }
+
+  return historyEntryBack(env);
+}
+
+/**
+ * A layer that puts entries in under `key` says which are held (`owns(mark)`: its layer is up), so that a pop landing on
+ * one nobody holds steps off it (historyEntryStepOff). Once per key; the pops are heard once per history.
+ */
+export function historyEntryOwner(key, owns, env = {}) {
+  const { win, history } = historyEntryEnv(env);
+
+  historyEntryOwners.set(String(key), owns);
+  if (!history || !win?.addEventListener || historyEntryOwnersHeard.has(history)) {
+    return;
+  }
+  historyEntryOwnersHeard.add(history);
+  // Counted first (a capture listener), so a pop is counted against the Backs on their way before this reads them.
+  historyEntryTrack({ win, history });
+  win.addEventListener('popstate', () => {
+    // The page's history, while it is still the one the page has (a test's tab is replaced by the next one's).
+    if (!env.history && globalThis.history !== history) {
+      return;
+    }
+    historyEntryWhenStill(() => historyEntryStepOff({ win, history }), { win, history });
+  });
 }
 
 /**

@@ -10,6 +10,11 @@ export const modalStack = reactive({
   inPage: 0,
   /** Every DevModal open, of any size: a busy button under one draws idle (`behindDialog`). */
   dialogs: 0,
+  /**
+   * A phone's nav is open (AppShell), drawn over every dialog already up: those are inert under it, so its keys, its
+   * focus and a screen reader are the nav's. A dialog opened while it is open is drawn over it.
+   */
+  navOpen: false,
 });
 
 /**

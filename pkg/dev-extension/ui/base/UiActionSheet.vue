@@ -89,6 +89,7 @@ export default {
   mounted() {
     this.layer = {
       contains: (node) => !!this.$refs.panel?.contains(node),
+      dismiss:  () => this.$emit('close', 'menu'),
       onKey:    (e) => {
         if (e.key === 'Escape') {
           e.stopPropagation();
@@ -339,6 +340,11 @@ export default {
   align-items:     flex-end;
   justify-content: center;
   background:      var(--dev-veil);
+}
+
+// A phone's top bar stays in reach, as it does over a dialog (DevModal's `belowHeader`): ☰ opens the nav whatever is up.
+@media (max-width: 760px) {
+  .ui-action-sheet { top: var(--header-height, 55px); }
 }
 
 .ui-action-sheet__panel {

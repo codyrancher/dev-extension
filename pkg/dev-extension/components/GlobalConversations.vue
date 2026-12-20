@@ -44,7 +44,7 @@ import { requireSetup } from '../setup-status';
 import { arrange, readDrawerState } from '../drawer';
 import { readKept, writeKept } from '../page-memory.mjs';
 import {
-  historyEntryBack, historyEntryIs, historyEntryMark, historyEntryState, historyEntryWhenStill,
+  historyEntryBack, historyEntryIs, historyEntryMark, historyEntryOwner, historyEntryState, historyEntryWhenStill,
 } from '../history-entry.mjs';
 
 /** How often the dots re-read what each conversation is doing; the drawer's own beat. */
@@ -52,6 +52,9 @@ const STATES_POLL_MS = 12_000;
 
 /** The marker this component's history entries carry, so a pop can tell they are its own. */
 const HISTORY_KEY = 'devConversations';
+
+/** The marks of the lists' entries while their lists are up: one left under the phone's nav is stepped off. */
+const held = new Set();
 
 export default {
   name: 'GlobalConversations',
@@ -209,6 +212,7 @@ export default {
   },
 
   mounted() {
+    historyEntryOwner(HISTORY_KEY, (m) => held.has(m));
     readPrefs().then((prefs) => {
       this.defaultCli = prefs.cli || '';
     }).catch(() => {});
@@ -220,6 +224,7 @@ export default {
 
   beforeUnmount() {
     this.gone = true;
+    held.delete(this.entryMark);
     window.removeEventListener('popstate', this.onPop);
     clearInterval(this.timer);
     if (this.entries >= 1 && !this.leaving && historyEntryIs(history.state, HISTORY_KEY, this.entryMark)) {
@@ -258,6 +263,7 @@ export default {
 
           history.pushState(historyEntryState(history.state, HISTORY_KEY, mark), '');
           this.entryMark = mark;
+          held.add(mark);
           this.entries += 1;
         } catch {
           // No entry: the layer still opens, and closes by its button and Escape alone.
@@ -540,6 +546,7 @@ export default {
     below-header
     hide-close
     title="Conversations"
+    :history-entry="false"
     @close="back"
   >
     <Stack gap="3">

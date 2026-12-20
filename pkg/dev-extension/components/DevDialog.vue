@@ -142,17 +142,29 @@ export default {
 }
 
 /*
- * Red, for a confirmation that destroys something. RcButton has no such variant, so its primary is
- * recoloured: from its own class down, which outranks the variant's scoped rules.
+ * A confirmation that destroys something, drawn as the library draws a danger button (UiButton `danger`): never filled,
+ * the error color's label and border on the dialog's own surface, 4.5:1 or more in both themes, and an error tint under
+ * a pointer and while focused. RcButton has no such variant, and its primary has no border of its own to color, so
+ * the border is drawn here, as the secondary's (solid 1px). Its primary is redrawn from its own class down, which
+ * outranks the variant's scoped rules; focused as well, because the dialog focuses this button when it opens and the
+ * variant's :focus rule outranks a plain one. The focus ring stays the variant's.
  */
 .dev-dialog__ok--danger.rc-button,
-.dev-dialog__ok--danger.rc-button:hover {
-  background:   var(--error);
-  border-color: var(--error);
-  color:        var(--error-text);
+.dev-dialog__ok--danger.rc-button:hover,
+.dev-dialog__ok--danger.rc-button:focus,
+.dev-dialog__ok--danger.rc-button.focused,
+.dev-dialog__ok--danger.rc-button._hover {
+  background: transparent;
+  border:     solid 1px var(--status-error, var(--error));
+  color:      var(--status-error, var(--error));
 }
 
-.dev-dialog__ok--danger.rc-button:hover { filter: brightness(1.08); }
+.dev-dialog__ok--danger.rc-button:hover,
+.dev-dialog__ok--danger.rc-button:focus,
+.dev-dialog__ok--danger.rc-button.focused,
+.dev-dialog__ok--danger.rc-button._hover {
+  background: color-mix(in srgb, var(--status-error, var(--error)) 10%, transparent);
+}
 
 @media (max-width: 760px) {
   .dev-dialog__ok.rc-button {

@@ -248,7 +248,8 @@ test('AppShell, which every Dev page is drawn in, moves the page\'s scroller wit
   assert.match(shell, /scroller\.scrollTo\(\{ top, behavior: still \? 'auto' : 'smooth' \}\);/);
   assert.match(shell, /<header\n\s+v-if="[^"]+"\n\s+ref="header"/);
   assert.match(shell, /<aside\n\s+v-if="[^"]+"\n\s+ref="nav"/);
-  assert.match(shell, /<main\n\s+ref="main"\n\s+class="main-layout ui-shell__main"\n\s+>/);
+  // Inert only while a phone's nav is open over it (the nav's own tests): the keys move it otherwise.
+  assert.match(shell, /<main\n\s+ref="main"\n\s+class="main-layout ui-shell__main"\n\s+:inert="\(lifted && drawerOpen\) \|\| null"\n\s+>/);
   // Nothing takes focus to make this work: no tabindex, no focus() on the page.
   assert.doesNotMatch(shell, /tabindex|\.focus\(/);
 });
