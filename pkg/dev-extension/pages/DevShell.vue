@@ -963,11 +963,13 @@ export default {
     :drawer-open="drawer"
     @close-drawer="drawer = false"
   >
+    <!-- A phone's Workbench menu: it breathes as the desktop's button does, for the same things (brandPulse). -->
     <template #mobile-toggle>
       <UiIconButton
         :icon="drawer ? 'icon-close' : 'icon-menu'"
         size="bar"
         :pulse="brandPulse && !drawer"
+        bar-pulse
         :aria-label="brandPulse ? switcherLabel : 'Workbench\'s pages'"
         :aria-expanded="drawer ? 'true' : 'false'"
         data-testid="dev-drawer-toggle"

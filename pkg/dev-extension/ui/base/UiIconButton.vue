@@ -104,6 +104,15 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /**
+     * At `size="bar"` a pulse is still, as the bar's buttons have no box, unless the button stands for the Workbench
+     * menu button (UiBrandButton), which breathes for what its menu holds: a phone's ☰, the menu's place there.
+     */
+    barPulse: {
+      type:    Boolean,
+      default: false,
+    },
   },
 
   computed: {
@@ -136,7 +145,7 @@ export default {
     :rel="tag === 'a' ? 'noopener noreferrer' : undefined"
     :type="tag === 'button' ? 'button' : undefined"
     class="ui-icon-btn"
-    :class="[`ui-icon-btn--${ size }`, `ui-icon-btn--tone-${ tone }`, { 'ui-icon-btn--active': active, 'ui-icon-btn--bleed': bleed, 'ui-icon-btn--pulse': pulse, 'ui-icon-btn--labeled': !!label }]"
+    :class="[`ui-icon-btn--${ size }`, `ui-icon-btn--tone-${ tone }`, { 'ui-icon-btn--active': active, 'ui-icon-btn--bleed': bleed, 'ui-icon-btn--pulse': pulse, 'ui-icon-btn--bar-pulse': barPulse, 'ui-icon-btn--labeled': !!label }]"
     :aria-label="ariaLabel || (label ? undefined : title || undefined)"
     v-clean-tooltip="tip()"
     :disabled="tag === 'button' ? disabled : undefined"
@@ -247,7 +256,8 @@ export default {
     color: var(--dev-accent);
   }
 
-  &--bar {
+  // Nothing is drawn behind a bar button, except the breathing tint of a pulse it asks for (`barPulse`).
+  &--bar:not(.ui-icon-btn--bar-pulse) {
     background: transparent !important;
   }
 
@@ -281,7 +291,7 @@ export default {
     animation: dev-unseen-bar 2.4s ease-in-out var(--dev-unseen-cycles);
   }
 
-  &--bar.ui-icon-btn--pulse:not(:disabled) {
+  &--bar.ui-icon-btn--pulse:not(:disabled):not(.ui-icon-btn--bar-pulse) {
     color:     var(--muted);
     animation: none;
   }
