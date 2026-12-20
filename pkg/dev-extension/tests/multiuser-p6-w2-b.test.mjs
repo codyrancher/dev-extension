@@ -150,7 +150,9 @@ test('P6.7 Shared views: WorkspacesPage, WorkspacesWidget, WorkspaceRail N2.12, 
   assert.ok(wsPage.includes('Your chats'));
   assert.ok(wsPage.includes('markWorkspaceSeen'));
   assert.ok(wsPage.includes('MembersSheet'));
-  assert.ok(wsPage.includes(':badge="membersBadge"'), 'Members button uses G2 badge');
+  // The header's Members button gave way to Create workspace (2026-12-20); the inbox's Open Members still opens the sheet.
+  assert.ok(!wsPage.includes('membersBadge'), 'no Members button, so no badge on one');
+  assert.ok(wsPage.includes("this.$route?.query?.open === 'members'"), 'the sheet still opens from the inbox');
   assert.ok(wsPage.includes('pulse: this.hasUnseenShared'), 'Shared with me tab uses G1 pulse');
   assert.ok(wsPage.includes("'s pass") && wsPage.includes("'s review"), 'F18.7 owner-named stage words');
 
@@ -199,8 +201,7 @@ test('N=59 fixes: UiSplitButton default slots, MembersSheet @select + username, 
 
     assert.equal(selfClosing.length, 0, `${ name } must not have self-closing <UiSplitButton /> without slot text`);
   }
-  assert.ok(wsPage.includes('testid="dev-workspaces-members-btn"'), 'WorkspacesPage Members button passes testid');
-  assert.ok(/testid="dev-workspaces-members-btn"[\s\S]*?>\s*Members\s*<\/UiSplitButton>/.test(wsPage), 'WorkspacesPage Members button renders Members in default slot');
+  assert.ok(!wsPage.includes('dev-workspaces-members-btn'), 'WorkspacesPage has no Members button in its header (2026-12-20)');
   assert.ok(/testid="members-add-button"[\s\S]*?>\s*\{\{\s*addFaceLabel\s*\}\}\s*<\/UiSplitButton>/.test(sheet), 'MembersSheet footer button renders addFaceLabel in default slot');
   assert.ok(/\{\{\s*rowSplitOptions\(m\)\[0\]\.label\s*\}\}\s*<\/UiSplitButton>/.test(sheet), 'MembersSheet row action button renders rowSplitOptions label in default slot');
 
