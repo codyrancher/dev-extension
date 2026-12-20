@@ -579,6 +579,13 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
 
   _handleSystemEvent(msg) {
     if (msg.subtype !== 'init') {
+      // claude says its mode as it changes (system/status: a plan approved, set_permission_mode), and only then: its
+      // next init would say it a turn later. The chat follows at once, said as setMode says it.
+      if (msg.permissionMode && String(msg.permissionMode) !== this.state.mode) {
+        this.updateState({ mode: String(msg.permissionMode) });
+        this.emitEvent(ADAPTER_EVENT_TYPES.MODEL_CHANGED, { model: this.state.model, effort: this.state.effort, mode: this.state.mode });
+      }
+
       return;
     }
     const patch = {};
