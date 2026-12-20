@@ -155,10 +155,16 @@ function fakeRouter(tab) {
       return () => after.splice(after.indexOf(fn), 1);
     },
     isReady: () => Promise.resolve(),
-    /** A link pressed: `same` for the page it is on, which pushes nothing. */
-    async push({ load = 0, same = false } = {}) {
+    /**
+     * A link pressed: `same` for the page it is on, which pushes nothing. `guards`: the tasks Rancher's own guards, which
+     * run before the drawer's, wait on the store.
+     */
+    async push({ load = 0, same = false, guards = 0 } = {}) {
       await Promise.resolve();
       await Promise.resolve();
+      for (let i = 0; i < guards; i++) {
+        await task();
+      }
       before.forEach((fn) => fn());
       for (let i = 0; i < load; i++) {
         await task();
@@ -340,12 +346,14 @@ async function openPage(tab, { sessions = [{ id: 'one', title: 'One' }, { id: 't
     }),
     methods: {
       toggleDrawer:       shell.default.methods.toggleDrawer,
+      openDrawer:         shell.default.methods.openDrawer,
       askDev:             shell.default.methods.askDev,
       openConversations:  shell.default.methods.openConversations,
       onKey:              shell.default.methods.onKey,
       startDrawerHistory: shell.default.methods.startDrawerHistory,
       stopDrawerHistory:  shell.default.methods.stopDrawerHistory,
       drawerMoved:        shell.default.methods.drawerMoved,
+      onNavigate:         shell.default.methods.onNavigate,
     },
     // DevShell's: its drawer watcher hands each move to drawerMoved, and its mount and unmount start and stop the rest.
     watch: {
@@ -407,6 +415,23 @@ function heldPage(tab, what) {
   assert.equal(tab.left, false, `${ what }: went back past Workbench's first entry, onto the login page under it`);
 }
 
+/**
+ * The phone's nav is up on its own entry, put in on the press over the entries of the `stale` layers the press closed,
+ * which went without a Back of their own; Back closes the nav, and history steps off each of theirs onto the page.
+ */
+async function navOverThenBack(tab, page, stale, what) {
+  assert.equal(historyEntry.historyEntryTop(tab.state), drawerHistoryModule.DRAWER_HISTORY_KEY, `${ what }: the nav's entry is on top`);
+  assert.equal(tab.above, stale + 1, `${ what }: over the entries of the ${ stale } layers it closed`);
+  const backs = tab.calls.back;
+
+  tab.gesture();
+  await tab.settle();
+  heldPage(tab, `${ what }, then Back`);
+  assert.equal(page.vm.drawer, false, `${ what }: Back closes the nav`);
+  assert.equal(tab.above, 0, `${ what }: and history steps off what the nav closed, onto the page`);
+  assert.equal(tab.calls.back - backs, stale, `${ what }: one step off each`);
+}
+
 /** The phone's drawer is up on its own entry, right over the page's, and nothing else is. */
 function drawerOver(tab, what) {
   assert.equal(tab.above, 1, `${ what }: one entry over the page`);
@@ -459,7 +484,7 @@ test('only the mark an entry was pushed with is its own: not a copy of another, 
   assert.equal(historyEntryIs(null, CONVERSATION, 'conversation:b'), false);
 });
 
-test('☰ with a conversation open over the list goes back once for each of their two entries, and stays on the page', async() => {
+test('☰ with a conversation open over the list: the nav\'s entry on the press, theirs left under it, and Back steps off both', async() => {
   const tab = tabHistory();
   const page = await openPage(tab);
 
@@ -477,14 +502,16 @@ test('☰ with a conversation open over the list goes back once for each of thei
     return requestClose.apply(this, args);
   };
   page.vm.toggleDrawer();
+  assert.equal(page.vm.drawer, true, 'the nav, on the press');
+  assert.equal(historyEntry.historyEntryTop(tab.state), drawerHistoryModule.DRAWER_HISTORY_KEY, 'and its entry, in the press\'s own task');
   await tab.settle();
   heldPage(tab, '☰');
   assert.deepEqual(asked, [], 'the list takes its own conversation with it: nothing closes it a second way');
-  assert.equal(tab.calls.back, 2, 'both entries are gone, and only they');
-  drawerOver(tab, 'the drawer\'s own entry, pushed once they had gone');
+  assert.equal(tab.calls.back, 0, 'neither goes back through the nav\'s entry');
   assert.equal(page.vm.drawer, true);
   assert.equal(page.list, null);
   assert.equal(page.dialog, null);
+  await navOverThenBack(tab, page, 2, '☰ over the list and its conversation');
   page.unload();
 });
 
@@ -498,8 +525,8 @@ test('☰ with the list alone, with a page\'s conversation alone, and with the l
   page.vm.toggleDrawer();
   await tab.settle();
   heldPage(tab, '☰ over the list');
-  drawerOver(tab, '☰ over the list');
-  assert.equal(tab.calls.back, 1);
+  assert.equal(tab.calls.back, 0);
+  await navOverThenBack(tab, page, 1, '☰ over the list');
   page.unload();
 
   tab = tabHistory();
@@ -511,8 +538,8 @@ test('☰ with the list alone, with a page\'s conversation alone, and with the l
   await tab.settle();
   heldPage(tab, '☰ over a page\'s conversation');
   assert.equal(page.vm.pageChat, '', 'the page\'s conversation closes, so the drawer is not under it');
-  drawerOver(tab, '☰ over a page\'s conversation');
-  assert.equal(tab.calls.back, 1);
+  assert.equal(tab.calls.back, 0);
+  await navOverThenBack(tab, page, 1, '☰ over a page\'s conversation');
   page.unload();
 
   tab = tabHistory();
@@ -527,8 +554,8 @@ test('☰ with the list alone, with a page\'s conversation alone, and with the l
   heldPage(tab, '☰ over the list over a page\'s conversation');
   assert.equal(page.list, null);
   assert.equal(page.vm.pageChat, '', 'the page\'s conversation under the list closes too, once the list has gone');
-  drawerOver(tab, '☰ over the list over a page\'s conversation');
-  assert.equal(tab.calls.back, 2);
+  assert.equal(tab.calls.back, 0);
+  await navOverThenBack(tab, page, 2, '☰ over the list over a page\'s conversation');
   page.unload();
 });
 
@@ -550,7 +577,7 @@ test('Back with the phone\'s drawer open closes the drawer and stays on the page
   page.unload();
 });
 
-test('☰, the veil and Escape close the drawer back through its entry, once each, and a quick ☰☰ pushes nothing', async() => {
+test('☰, the veil and Escape close the drawer back through its entry, once each, and a quick ☰☰ takes back the one it put in', async() => {
   const veil = (vm) => {
     vm.drawer = false;
   };
@@ -580,8 +607,9 @@ test('☰, the veil and Escape close the drawer back through its entry, once eac
   page.vm.toggleDrawer();
   page.vm.toggleDrawer();
   await tab.settle();
+  heldPage(tab, '☰☰');
   assert.equal(tab.above, 0);
-  assert.equal(tab.calls.back, 0);
+  assert.equal(tab.calls.back, 1, 'the entry the first press put in, and only it');
   page.unload();
 });
 
@@ -647,6 +675,48 @@ test('a page opened from the drawer is not undone by its entry, and Back from it
   assert.equal(again.above, 0);
   assert.equal(again.calls.back, 1);
   same.unload();
+});
+
+test('a page picked while Rancher\'s own guards still wait on the store is not undone by the drawer\'s entry', async() => {
+  // The router runs Rancher's guards (authentication, clusters) before the drawer's beforeEach, and they await the store:
+  // the close came first, saw no navigation started, and its Back went back off the new page as it landed (2026-12-19).
+  for (const guards of [1, 3]) {
+    const tab = tabHistory();
+    const page = await openPage(tab);
+
+    page.vm.toggleDrawer();
+    await tab.settle();
+    const went = page.router.push({ guards, load: 1 });
+
+    page.vm.onNavigate();
+    assert.equal(page.vm.drawer, false, 'the drawer closes on the press');
+    await went;
+    await tab.settle();
+    heldPage(tab, `a link in the drawer, past ${ guards } task(s) of Rancher's guards`);
+    assert.equal(tab.calls.back, 0, 'nothing went back while the page was on its way');
+    assert.equal(tab.above, 2, 'the new page, over the drawer\'s entry');
+    tab.gesture();
+    await tab.settle();
+    assert.equal(tab.above, 0, 'Back from it steps off the drawer\'s entry onto the page\'s own');
+    page.unload();
+  }
+  // A link to the page it is on, past the guards too: the entry goes once the router has said so.
+  const tab = tabHistory();
+  const page = await openPage(tab);
+
+  page.vm.toggleDrawer();
+  await tab.settle();
+  const stayed = page.router.push({ same: true, guards: 2 });
+
+  page.vm.onNavigate();
+  await stayed;
+  await tab.settle();
+  heldPage(tab, 'a link to the page it is on, past the guards');
+  assert.equal(tab.above, 0);
+  assert.equal(tab.calls.back, 1);
+  page.unload();
+  // DevShell's nav says a page was picked before it closes the drawer.
+  assert.match(source('pages/DevShell.vue'), /@navigate="onNavigate"/);
 });
 
 test('a reload with the drawer up steps off its entry, and on a desktop the drawer has none', async() => {
@@ -834,7 +904,7 @@ test('a conversation opened over another takes its entry, and every way out stil
   page.vm.toggleDrawer();
   await tab.settle();
   heldPage(tab, '☰ after one conversation took another\'s place');
-  drawerOver(tab, '☰ after one conversation took another\'s place');
+  await navOverThenBack(tab, page, 2, '☰ after one conversation took another\'s place');
   page.unload();
 
   // Another row picked from the list over the one that was open.
@@ -1160,7 +1230,8 @@ test('a layer opened while a Back is on its way pushes its entry once it lands, 
 });
 
 test('a layer closed before its waiting entry went in pushes nothing', async() => {
-  // The drawer: ☰ over the list waits for the list's Back to land, and ☰ again before it does closes the drawer.
+  // The drawer: ☰ over the list puts its entry in at once, over the list's, and ☰ again as the list goes takes it; the
+  // list's, left under it, is stepped off.
   let tab = tabHistory();
   let page = await openPage(tab, { sessions: [] });
 
@@ -1173,9 +1244,32 @@ test('a layer closed before its waiting entry went in pushes nothing', async() =
   await tab.settle();
   heldPage(tab, '☰☰ over the list');
   assert.equal(page.vm.drawer, false);
-  assert.equal(tab.above, 0, 'no entry for a drawer that had closed');
-  assert.equal(tab.calls.back, 1);
+  assert.equal(tab.above, 0, 'no entry left for a drawer that had closed, or for the list');
+  assert.equal(tab.calls.back, 2, 'the drawer\'s own, and the step off the list\'s');
   page.unload();
+
+  // A Back on its way at the press (a conversation's × just before ☰): the nav waits for it, and is drawn with its
+  // entry once it lands; ☰ again before then drops it, and nothing is pushed.
+  for (const again of [false, true]) {
+    tab = tabHistory();
+    page = await openPage(tab);
+    page.vm.pageChat = 'A workspace\'s';
+    await tab.settle();
+    page.dialog.requestClose('button');
+    page.vm.toggleDrawer();
+    assert.equal(page.vm.drawer, false, 'not drawn before its entry can go in');
+    if (again) {
+      page.vm.toggleDrawer();
+    }
+    await tab.settle();
+    heldPage(tab, again ? '× then ☰☰' : '× then ☰');
+    assert.equal(page.vm.drawer, !again);
+    assert.equal(tab.above, again ? 0 : 1);
+    if (!again) {
+      drawerOver(tab, '× then ☰');
+    }
+    page.unload();
+  }
 
   // The list, closed while its entry waited for a conversation's Back.
   tab = tabHistory();
@@ -1198,8 +1292,31 @@ test('DevShell hands every move of its drawer to the drawer\'s history, from its
 
   assert.match(shell, /^import \{ drawerHistory \} from '\.\.\/drawer-history\.mjs';$/m);
   assert.match(shell, /\n {4}drawer\(open\) \{\n {6}this\.drawerMoved\(open\);/, 'the drawer watcher, first thing');
-  assert.match(shell, /document\.addEventListener\('keydown', this\.onKey\);\n\s+this\.startDrawerHistory\(\);/, 'mounted');
+  const mounted = shell.slice(shell.indexOf('  async mounted() {'), shell.indexOf('  beforeUnmount() {'));
+  const beforeAwait = mounted.slice(0, mounted.indexOf('await '));
+
+  // Before anything is awaited, for everybody: ☰ is pressed on a page still loading, and an administrator's answer comes
+  // after the page is drawn, a non-administrator's never gets this far down.
+  assert.match(beforeAwait, /\n {4}this\.startDrawerHistory\(\);\n {4}dialogHistoryStart\(this\.\$router\);\n/, 'mounted, before any await');
+  assert.equal(mounted.match(/this\.startDrawerHistory\(\)/g).length, 1, 'once');
+  assert.equal(mounted.match(/dialogHistoryStart\(/g).length, 1, 'once');
   assert.match(shell, /document\.removeEventListener\('keydown', this\.onKey\);\n\s+this\.stopDrawerHistory\(\);\n {2}\},/, 'beforeUnmount');
   assert.match(shell, /narrow: \(\) => this\.narrow,\n\s+router: this\.\$router,/);
   assert.match(shell, /\.then\(\(\) => setTimeout\(\(\) => this\.drawerEntry\?\.stepOff\(\), 0\)\);/, 'off a reload\'s stale entry once the router is up');
+});
+
+test('every layer the nav can close under its entry holds its own, so one left there is stepped off when Back lands on it', () => {
+  assert.match(source('components/ConversationModal.vue'), /historyEntryOwner\(CONVERSATION_MODAL_HISTORY_KEY, \(m\) => registry\.entry && registry\.mark === m\);/);
+  const list = source('components/GlobalConversations.vue');
+
+  assert.match(list, /historyEntryOwner\(HISTORY_KEY, \(m\) => held\.has\(m\)\);/);
+  assert.match(list, /this\.entryMark = mark;\n\s+held\.add\(mark\);/, 'held from its push');
+  assert.match(list, /this\.gone = true;\n\s+held\.delete\(this\.entryMark\);/, 'until it goes');
+  const workspace = source('components/WorkspaceModal.vue');
+
+  assert.match(workspace, /held\.add\(this\.token\);\n\s+historyEntryOwner\('workspaceModal', \(token\) => held\.has\(token\)\);/);
+  assert.match(workspace, /this\.gone = true;\n\s+held\.delete\(this\.token\);/);
+  // The dialogs, the inbox's sheet and the nav step off their own entries.
+  assert.match(source('inbox.ts'), /window\.addEventListener\('popstate', onStaleSheetEntry\);/);
+  assert.match(source('drawer-history.mjs'), /^historyEntryOnlyOwn\(DRAWER_HISTORY_KEY\);$/m, 'and only the nav takes its entry');
 });

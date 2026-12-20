@@ -509,6 +509,13 @@ export default {
   },
 
   async mounted() {
+    // A phone's history first, for everybody, before anything is awaited: ☰ is drawn, and pressed, before the answers
+    // below come in (a page still loading on a slow phone). A nav opened before its history had started put no entry
+    // in, so the Back that closed it left Workbench (2026-12-18), and a page that never got past them (not an
+    // administrator) never started it at all. The dialogs count navigations from the start, and step off an entry a
+    // reload came back on (dialog-history.mjs).
+    this.startDrawerHistory();
+    dialogHistoryStart(this.$router);
     // Someone who is not an administrator may have no road to Workbench (design review R4-M1): their page waits for
     // dev-api's answer (the gate's checking state) and, refused, starts nothing, so nothing is read after that answer.
     // An administrator's starts at once, as before.
@@ -555,10 +562,6 @@ export default {
     window.addEventListener('storage', this.onSwitcherSeen);
     document.addEventListener('visibilitychange', this.onVisibility);
     document.addEventListener('keydown', this.onKey);
-    this.startDrawerHistory();
-    // A phone's dialogs keep an entry each (dialog-history.mjs): count navigations from the start, and step off one a
-    // reload came back on.
-    dialogHistoryStart(this.$router);
     // Hold dev-api pollers, hub watches, and hooks loader until Cluster Setup is ready so pre-setup and setup screens
     // do not fire 404/401/WS storms.
     this.stopSetupHold = whenSetupReleased(async() => {
@@ -841,25 +844,35 @@ export default {
 
     /**
      * Toggle the mobile nav drawer. It opens on the press whatever is up, drawn over it (AppShell), because the nav shows
-     * no matter what else is open (the person, 2026-12-17). What closes without asking goes as it opens: menus and
-     * sheets at once, then the dialogs, the top one first, each through its host (closeDialogs, why 'menu'). One that
-     * would ask, or will not close (something typed, a busy ask), stays up under the nav as it was, and so does
-     * everything under it. Then any open conversation: the list goes first and takes its conversation with it, each
-     * through its own history entry; only a page's conversation still up once they are gone is closed after. Closing
-     * the list's conversation as well went back a third time for two entries, past Workbench's first, onto the Rancher
-     * login page a sign-in leaves under it (2026-12-16); then the dialogs that were under a conversation. The drawer's
-     * own entry goes in once all of that has gone.
+     * no matter what else is open (the person, 2026-12-17). Its history entry goes in first, on the press, before
+     * anything else moves or is awaited (openDrawer): the nav is never up without it, so the Back that closes it never
+     * leaves Workbench. Its entry waited before for what ☰ closes, and a Back in the meantime went past Workbench's first
+     * entry onto the Rancher login page a sign-in leaves under it, which read as being logged out (2026-12-18, a slow
+     * phone). What closes without asking goes after: menus and sheets at once, then the dialogs, the top one first, each
+     * through its host (closeDialogs, why 'menu'). One that would ask, or will not close (something typed, a busy ask),
+     * stays up under the nav as it was, and so does everything under it. Then any open conversation: the list, which
+     * takes its conversation with it; only a page's conversation still up once they are gone is closed after; then the
+     * dialogs that were under a conversation. None of them goes back through history: only the nav takes its entry
+     * (historyEntryOnlyOwn), so theirs are left under it, and stepped off when Back lands there.
      */
     toggleDrawer() {
       if (this.drawer) {
         this.drawer = false;
+        // Its entry too, now: ☰☰ in one task leaves the watcher nothing changed to see.
+        this.drawerEntry?.closed();
 
         return;
       }
+      if (this.drawerEntry?.opening) {
+        this.drawerEntry.cancel();
+
+        return;
+      }
+      this.openDrawer();
       dismissLayers();
       const closing = closeDialogs();
 
-      this.drawerAfter = (async() => {
+      this.drawerClosing = (async() => {
         if (closing && !await closing) {
           return;
         }
@@ -872,13 +885,27 @@ export default {
         // Dialogs that were under a conversation (opened before it) are on top now.
         await closeDialogs();
       })();
-      this.drawer = true;
+    },
+
+    /**
+     * The nav, with its entry: both now, in the press's own task, or both once a Back already on its way at the press has
+     * landed (a layer closed just before), which would take an entry pushed before then (drawer-history.mjs).
+     */
+    openDrawer() {
+      const show = () => {
+        this.drawer = true;
+      };
+
+      if (this.drawerEntry) {
+        this.drawerEntry.open(show);
+      } else {
+        show();
+      }
     },
 
     /** The phone's drawer keeps an entry in history while it is up, so Back closes it (drawer-history.mjs). */
     startDrawerHistory() {
       this.drawerEntry = drawerHistory({
-        isOpen: () => this.drawer,
         shut:   () => {
           this.drawer = false;
         },
@@ -898,19 +925,23 @@ export default {
       }
     },
 
-    /** The drawer opened or closed, any way: its history entry goes in or comes out with it. */
+    /** A page picked in the drawer: it closes, and its entry waits for that page from the press (drawer-history.mjs). */
+    onNavigate() {
+      this.drawerEntry?.routing();
+      this.drawer = false;
+    },
+
+    /** The drawer closed, any way: its history entry comes out with it. Its entry went in as it opened (openDrawer). */
     drawerMoved(open) {
-      if (open) {
-        this.drawerEntry?.opened(this.drawerAfter);
-        this.drawerAfter = null;
-      } else {
+      if (!open) {
         this.drawerEntry?.closed();
       }
     },
 
-    /** Escape shuts the phone's drawer. The wordmark menu is a DevPopover, which shuts itself. */
+    /** Escape shuts the phone's drawer, or drops one still opening. The wordmark menu is a DevPopover, which shuts itself. */
     onKey(event) {
       if (event.key === 'Escape') {
+        this.drawerEntry?.cancel();
         this.drawer = false;
       }
     },
@@ -957,6 +988,7 @@ export default {
         :aria-label="brandPulse ? switcherLabel : 'Workbench\'s pages'"
         :aria-expanded="drawer ? 'true' : 'false'"
         data-testid="dev-drawer-toggle"
+        data-dismisses-layers
         @click="toggleDrawer"
       />
     </template>
@@ -1186,7 +1218,7 @@ export default {
       <DevSidebar
         mode="drawer"
         @conversations="openConversations"
-        @navigate="drawer = false"
+        @navigate="onNavigate"
       >
         <template #drawer-extra>
           <Box

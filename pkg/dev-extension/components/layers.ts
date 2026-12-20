@@ -41,6 +41,13 @@ let pressedOn: Layer | null = null;
  */
 const FOREIGN = '.vs__dropdown-menu, .v-popper__popper';
 
+/*
+ * A control that dismisses every layer itself, on its click: a phone's ☰ (DevShell's toggleDrawer). A press on it is
+ * not a press outside, or the menu over it would close on the press, ahead of the click: the inbox's sheet sent its
+ * Back then, and the nav's entry waited for it, so a Back pressed meanwhile left Workbench (2026-12-19).
+ */
+export const DISMISSES_LAYERS = '[data-dismisses-layers]';
+
 function onKey(event: KeyboardEvent) {
   for (let i = stack.length - 1; i >= 0; i--) {
     if (stack[i]?.onKey?.(event)) {
@@ -57,7 +64,7 @@ function onPress(event: PointerEvent) {
   if (!top?.onOutside || !target) {
     return;
   }
-  if (top.contains?.(target) || target.closest?.(FOREIGN)) {
+  if (top.contains?.(target) || target.closest?.(FOREIGN) || target.closest?.(DISMISSES_LAYERS)) {
     return;
   }
   top.onOutside(event);

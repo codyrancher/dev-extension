@@ -406,15 +406,17 @@ export default {
     z-index: calc(var(--dev-z-modal, 1200) + 50);
   }
 
+  // The screen's width and height (vw, dvh), as DevModal's, not the layout viewport's that `right: 0` and `bottom: 0`
+  // follow: a page under the nav a few pixels too wide widens that viewport (innerWidth 399 on a 390 phone), and the
+  // nav ran 9px past the screen's right edge, its usage figures cut off (over the conversations, 2026-12-19).
   .ui-shell__nav {
     position:                   fixed;
     top:                        var(--header-height, 55px);
-    right:                      0;
-    bottom:                     0;
     left:                       0;
     z-index:                    calc(var(--dev-z-panel, 400) + 2);
-    width:                      100%;
-    height:                     auto;
+    width:                      100vw;
+    height:                     calc(100vh - var(--header-height, 55px));
+    height:                     calc(100dvh - var(--header-height, 55px));
     border-right:               0;
     padding-bottom:             env(safe-area-inset-bottom, 0px);
     overflow-y:                 auto;

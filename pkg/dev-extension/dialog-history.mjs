@@ -20,7 +20,12 @@
  * - Back took the entry: the dialog asks its host to close, with why 'back'.
  * - A host that keeps it up and asks over it (discard what you typed?): the ask takes the entry that Back left, by going
  *   forward onto it, which adds no entry and needs no press. So Back with the ask up is Keep editing and stays on the
- *   page, and once the ask is gone the dialog under it takes the entry back the same way.
+ *   page, and once the ask is gone the dialog under it takes the entry back the same way. An ask closed with its entry
+ *   (☰ closes it and keeps the sheet) gives the entry back to the dialog it took it from, where it is: that dialog's
+ *   own entry again, under the nav's. It went back through it before, or stayed under the nav's for a step off, and
+ *   left the sheet up with no entry under it, so the Back after the nav's left Workbench (2026-12-19, a busy phone).
+ * - Not while the nav covers it (☰ opened the nav over it): its entry would go over the nav's, so Back would take it
+ *   and ask before the nav closed. It waits for the next press.
  * - Closed by its own ×, Escape, veil or ‹: it goes back through its entry first, and asks its host to close once the
  *   Back has landed. So a host whose close changes the address (router.replace) changes the page's own entry, not the
  *   dialog's.
@@ -271,6 +276,8 @@ export function dialogHistory({
   /** Where its entry was pushed: the address, vue-router's position, and the layers it stood on. */
   let at = { href: '', position: NaN, depth: 0, top: '' };
   let timer = null;
+  /** The dialog it took its entry from (`adopt`): an ask's, from the dialog it asks over. */
+  let from = null;
 
   const dialog = {
     owns: (m) => !!m && (m === mark || m === left),
@@ -290,8 +297,8 @@ export function dialogHistory({
         if (gone || mark) {
           return;
         }
-        // The activation ran out while it waited (a slow page): the next press.
-        if (!dialogActive()) {
+        // The activation ran out while it waited (a slow page), or the nav opened over it meanwhile: the next press.
+        if (!dialogActive() || !isTop()) {
           dialog.arm();
 
           return;
@@ -341,6 +348,7 @@ export function dialogHistory({
       }
       mark = freed.mark;
       at = freed.at;
+      from = freed.by;
       clearTimeout(timer);
       // A Forward the browser dropped: no entry after all, so the next press.
       timer = setTimeout(() => {
@@ -349,6 +357,25 @@ export function dialogHistory({
           dialog.arm();
         }
       }, HISTORY_ENTRY_BACK_MS + 100);
+
+      return true;
+    },
+
+    /**
+     * Its entry again, from the dialog that took it (`adopt`) and is going with it: where it is, the current entry or
+     * one under the nav's, at this address. Answers whether it took it.
+     */
+    takeBack(m, where) {
+      if (gone || mark || leaving || !narrow() || !m || (globalThis.location?.href || '') !== where.href) {
+        return false;
+      }
+      if (!dialogHistoryMarks(globalThis.history?.state).includes(m)) {
+        return false;
+      }
+      mark = m;
+      at = where;
+      dialogsArmed.delete(dialog);
+      clearTimeout(timer);
 
       return true;
     },
@@ -428,6 +455,12 @@ export function dialogHistory({
       clearTimeout(timer);
       if (!mark || leaving) {
         // No entry, or the Back that takes it is on its way.
+        return;
+      }
+      // An ask's entry, for the dialog it asks over, which stays.
+      if (from?.takeBack(mark, at)) {
+        mark = '';
+
         return;
       }
       left = mark;

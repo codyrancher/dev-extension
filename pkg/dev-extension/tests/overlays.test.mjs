@@ -40,7 +40,9 @@ function vueFiles(dir = root, out = []) {
 // The pile listens on the window; a bare EventTarget is enough of one for it.
 globalThis.window = globalThis.window || new EventTarget();
 
-const { openLayer, depthOf, pressBegan, dismissLayers } = await import('../components/layers.ts');
+const {
+  openLayer, depthOf, pressBegan, dismissLayers, DISMISSES_LAYERS
+} = await import('../components/layers.ts');
 
 const key = (name) => Object.assign(new Event('keydown', { cancelable: true }), { key: name });
 const press = (target) => {
@@ -103,6 +105,28 @@ test('a press outside goes to the top layer alone, and the dialog under it knows
   window.dispatchEvent(press(veil));
   assert.equal(pressBegan(dialog), true);
   shutDialog();
+});
+
+test('a press on ☰ is not a press outside: the menu over it waits for the click, which dismisses it', () => {
+  const outside = [];
+  const toggle = { name: 'toggle', closest: (selector) => (selector === DISMISSES_LAYERS ? toggle : null) };
+  const inToggle = { name: 'icon', closest: (selector) => (selector === DISMISSES_LAYERS ? toggle : null) };
+  const menu = { contains: () => false, onOutside: () => outside.push('menu') };
+  const shut = openLayer(menu);
+
+  window.dispatchEvent(press(toggle));
+  window.dispatchEvent(press(inToggle));
+  assert.deepEqual(outside, [], 'the inbox\'s sheet sent its Back on the press, ahead of the nav\'s entry');
+  assert.equal(pressBegan(menu), true, 'the press still began on it');
+  window.dispatchEvent(press(node('header')));
+  assert.deepEqual(outside, ['menu'], 'anywhere else outside closes it, as before');
+  shut();
+  // The control that says so is the one whose click dismisses them.
+  const shell = source('pages/DevShell.vue');
+
+  assert.match(shell, /data-testid="dev-drawer-toggle"\n\s+data-dismisses-layers\n\s+@click="toggleDrawer"/);
+  assert.match(shell, /toggleDrawer\(\) \{[\s\S]*?this\.openDrawer\(\);\n\s+dismissLayers\(\);/);
+  assert.equal(DISMISSES_LAYERS, '[data-dismisses-layers]');
 });
 
 /* ── The components ────────────────────────────────────────────────────────────────────────── */
@@ -267,4 +291,19 @@ test('every kind of layer is one ☰ closes or covers: each on the pile says whi
     }
   }
   assert.deepEqual(askers.sort(), ['components/connect/ConnectSheet.vue', 'components/pr/ArtifactViewer.vue']);
+});
+
+test('a phone\'s open nav is the screen\'s size, not the layout viewport\'s, as a phone\'s dialog is', () => {
+  // Over the conversations the layout viewport grew past the screen (innerWidth 399 on a 390 phone), and the nav, held
+  // to it by `right: 0` and `bottom: 0`, ran 9px off the right edge, its usage figures cut off (2026-12-19).
+  const shell = source('ui/layout/AppShell.vue');
+  const phone = shell.slice(shell.indexOf('@media (max-width: 760px)'));
+  const nav = phone.slice(phone.indexOf('.ui-shell__nav {'), phone.indexOf('&--open', phone.indexOf('.ui-shell__nav {')));
+
+  assert.match(nav, /\n\s+left:\s+0;\n/);
+  assert.match(nav, /\n\s+width:\s+100vw;\n/);
+  assert.match(nav, /\n\s+height:\s+calc\(100vh - var\(--header-height, 55px\)\);\n\s+height:\s+calc\(100dvh - var\(--header-height, 55px\)\);\n/, 'the dynamic viewport where there is one');
+  assert.doesNotMatch(nav, /\n\s+(right|bottom):/, 'nothing holds it to the layout viewport\'s edges');
+  assert.doesNotMatch(nav, /width:\s+100%/);
+  assert.match(source('components/DevModal.vue'), /width:\s+100vw;\n\s+height:\s+100vh;\n\s+height:\s+100dvh;/, 'as DevModal sizes a phone\'s dialog');
 });

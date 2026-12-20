@@ -14,10 +14,13 @@ import { UiButton, UiModal, UiText } from '../ui';
 import { workspaceRoute } from '../home/run-action';
 import { modalStack } from './modal-stack';
 import {
-  historyEntryBack, historyEntryForward, historyEntryState, historyEntryWhenStill,
+  historyEntryBack, historyEntryForward, historyEntryOwner, historyEntryState, historyEntryWhenStill,
 } from '../history-entry.mjs';
 import PrViewLoading from './pr/PrViewLoading.vue';
 import { prTabs, focusTab } from './pr/pr-view.mjs';
+
+/** The workspace dialogs up, by the token their entries carry: one's entry left under the phone's nav is stepped off. */
+const held = new Set();
 
 const WorkspaceDetail = defineAsyncComponent(() => import('../pages/WorkspaceDetail.vue'));
 /** Until its code is here, the pull request view's own loading picture, on the tab the link names (PrViewLoading). */
@@ -170,6 +173,8 @@ export default {
   },
 
   mounted() {
+    held.add(this.token);
+    historyEntryOwner('workspaceModal', (token) => held.has(token));
     // One history entry, the same URL: Back (a phone's back gesture) closes this and stays on the page. Its layer is 0
     // whatever the entry under it says: a reload with a dialog up stays on that dialog's entry, `workspaceLayer: 1`.
     // Once the Backs on their way have landed, or they would take this entry and close it as it opens.
@@ -190,6 +195,7 @@ export default {
 
   beforeUnmount() {
     this.gone = true;
+    held.delete(this.token);
     clearInterval(this.titleTimer);
     window.removeEventListener('popstate', this.onPop);
     // Closed by × or Escape: take the entry away again, so none pile up. Not after a route change, which it would undo.

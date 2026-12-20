@@ -783,7 +783,8 @@ test('a dialog opened while a Back is on its way pushes its entry once it lands,
 
   // Another layer's entry, closed in the same tick the dialog opens (the drawer, as a tap in it opens a dialog).
   tab.pushState(historyEntryState(tab.state, 'devDrawer', historyEntryMark('drawer')), '');
-  historyEntryBack();
+  // The drawer's own Back: only the drawer takes its entry (historyEntryOnlyOwn).
+  historyEntryBack({ key: 'devDrawer' });
   await page.open('one');
   heldPage(tab, 'opened as a Back was on its way');
   dialogOver(tab, 1, 'its entry over the page\'s, not taken by the Back');
@@ -1303,12 +1304,11 @@ test('☰\'s closeDialogs: the top one first, each through its host with why \'m
   await page.unload();
 });
 
-test('☰ on a phone: the drawer opens on the press whatever is up; what closes goes first, then the conversations, and its entry waits for all of it', async() => {
+test('☰ on a phone: the nav and its entry on the press, before anything else moves; what closes goes after, then the conversations', async() => {
   reset();
   const tab = tabHistory();
   const page = await openPage(tab);
   const calls = [];
-  let dismissed = 0;
   const shell = sfc('pages/DevShell.vue', (name) => ({
     closeDialogs:           () => {
       calls.push('dialogs');
@@ -1316,7 +1316,7 @@ test('☰ on a phone: the drawer opens on the press whatever is up; what closes 
       return page.closeDialogs();
     },
     dismissLayers:          () => {
-      dismissed += 1;
+      calls.push('menus');
 
       return 0;
     },
@@ -1324,42 +1324,54 @@ test('☰ on a phone: the drawer opens on the press whatever is up; what closes 
       calls.push('conversation');
     },
   }[name] || (() => undefined)), { template: false });
-  const entries = [];
   const vm = createApp({
     data:    () => ({ drawer: false, conversations: false }),
-    methods: { toggleDrawer: shell.methods.toggleDrawer, drawerMoved: shell.methods.drawerMoved },
+    methods: {
+      toggleDrawer: shell.methods.toggleDrawer, openDrawer: shell.methods.openDrawer, drawerMoved: shell.methods.drawerMoved, onKey: shell.methods.onKey,
+    },
     render:  () => null,
   }).mount(document.createElement('div'));
-  const handed = [];
+  let waiting = null;
 
   vm.drawerEntry = {
-    opened: (after) => handed.push(after),
-    closed: () => undefined,
-  };
-  const opened = async() => {
-    const after = vm.drawerAfter;
-
-    entries.push(after);
-    await after;
+    open: (show) => {
+      calls.push('entry');
+      if (waiting) {
+        waiting.push(show);
+      } else {
+        show();
+      }
+    },
+    get opening() {
+      return !!waiting?.length;
+    },
+    cancel: () => {
+      calls.push('cancel');
+      waiting = null;
+    },
+    closed: () => calls.push('closed'),
   };
 
   vm.toggleDrawer();
   assert.equal(vm.drawer, true, 'nothing up: at once');
-  assert.equal(dismissed, 1, 'menus and sheets first');
-  await opened();
-  assert.deepEqual(calls, ['dialogs', 'conversation', 'dialogs'], 'a page\'s conversation, as before');
+  assert.deepEqual(calls.slice(0, 3), ['entry', 'menus', 'dialogs'], 'its entry first, then menus and sheets, then the dialogs');
+  await vm.drawerClosing;
+  assert.deepEqual(calls.slice(3), ['conversation', 'dialogs'], 'a page\'s conversation, as before');
+  calls.length = 0;
   vm.toggleDrawer();
   assert.equal(vm.drawer, false);
+  assert.deepEqual(calls, ['closed'], '☰ again takes its entry at once, whatever the watcher sees');
 
   calls.length = 0;
   await page.open('one');
   vm.toggleDrawer();
   assert.equal(vm.drawer, true, 'on the press, with the dialog still going');
+  assert.equal(calls[0], 'entry');
   assert.ok(dialogStack.shown.length > 0, 'the dialog has not gone yet');
-  await opened();
+  await vm.drawerClosing;
   await tab.settle();
   assert.deepEqual(page.up(), []);
-  assert.deepEqual(calls, ['dialogs', 'conversation', 'dialogs'], 'the conversation once the dialogs have gone');
+  assert.deepEqual(calls, ['entry', 'menus', 'dialogs', 'conversation', 'dialogs'], 'the conversation once the dialogs have gone');
   vm.drawer = false;
 
   // Something typed: the sheet stays up under the drawer, and the conversations under it are left as they are.
@@ -1369,12 +1381,12 @@ test('☰ on a phone: the drawer opens on the press whatever is up; what closes 
   await page.open('sheet');
   vm.toggleDrawer();
   assert.equal(vm.drawer, true, 'the drawer opens over what stays');
-  await opened();
+  await vm.drawerClosing;
   await tab.settle();
   assert.deepEqual(page.up(), ['sheet'], 'no ask, and the sheet stays');
   assert.equal(vm.drawer, true, 'and the drawer stays open over it');
   assert.equal(vm.conversations, true, 'what is under the sheet stays');
-  assert.deepEqual(calls, ['dialogs']);
+  assert.deepEqual(calls, ['entry', 'menus', 'dialogs']);
   heldPage(tab, '☰ with something typed');
   vm.drawer = false;
   page.vm.asks = {};
@@ -1389,53 +1401,68 @@ test('☰ on a phone: the drawer opens on the press whatever is up; what closes 
   vm.toggleDrawer();
   // The list going takes its conversation with it.
   page.take('chat');
-  await opened();
+  await vm.drawerClosing;
   await tab.settle();
   assert.equal(vm.conversations, false);
   assert.deepEqual(page.up(), [], 'the dialog under the conversations went too');
-  assert.deepEqual(calls, ['dialogs', 'conversation', 'dialogs']);
-  assert.equal(entries.length, 4, 'the drawer\'s entry is handed what it waits for, each time');
-  // As the drawer opens, its entry is handed what it waits for, once.
+  assert.deepEqual(calls, ['entry', 'menus', 'dialogs', 'conversation', 'dialogs']);
   vm.drawer = false;
-  vm.drawerAfter = null;
+
+  // An open still waiting for a Back on its way: not drawn yet, and ☰ again drops it, closing nothing.
+  calls.length = 0;
+  waiting = [];
   vm.toggleDrawer();
-  const after = vm.drawerAfter;
-
-  assert.ok(after instanceof Promise);
-
-  vm.drawerMoved(true);
-  assert.deepEqual(handed, [after]);
-  assert.equal(vm.drawerAfter, null);
-  await after;
+  assert.equal(vm.drawer, false, 'not drawn before its entry is in');
+  vm.toggleDrawer();
+  assert.deepEqual(calls.filter((c) => c === 'entry' || c === 'cancel'), ['entry', 'cancel']);
+  assert.equal(vm.drawer, false);
+  waiting = [];
+  vm.toggleDrawer();
+  calls.length = 0;
+  vm.onKey({ key: 'Escape' });
+  assert.deepEqual(calls, ['cancel'], 'and so does Escape');
+  waiting = [];
+  vm.toggleDrawer();
+  waiting.splice(0).forEach((show) => show());
+  assert.equal(vm.drawer, true, 'drawn with its entry once that Back has landed');
+  await vm.drawerClosing;
+  waiting = null;
+  vm.drawer = false;
   await page.unload();
 });
 
-test('☰ over a dialog: the nav\'s entry goes in once what ☰ closed has gone and its Back has landed, over what stayed', async() => {
+test('☰ over a dialog: the nav\'s entry goes in on the press, over the dialogs\' it closes and over what stays; Back steps off theirs', async() => {
   reset();
   const tab = tabHistory();
   const page = await openPage(tab);
   const { drawerHistory, DRAWER_HISTORY_KEY } = drawerHistoryModule;
   let open = false;
   const drawer = drawerHistory({
-    isOpen: () => open,
-    shut:   () => {
+    shut: () => {
       open = false;
     },
   });
   const onPop = () => drawer.onPop();
   const menu = () => {
     window.dispatchEvent(new window.Event('pointerup'));
-    const closing = page.closeDialogs();
+    const backs = tab.calls.back;
 
-    open = true;
-    drawer.opened(closing);
+    drawer.open(() => {
+      open = true;
+    });
+    assert.equal(open, true, 'the nav, on the press');
+    assert.equal(historyEntryTop(tab.state), DRAWER_HISTORY_KEY, 'and its entry, in the press\'s own task');
 
-    return closing;
+    return page.closeDialogs().then((clear) => {
+      assert.equal(tab.calls.back, backs, 'nothing went back through the nav\'s entry');
+
+      return clear;
+    });
   };
 
   window.addEventListener('popstate', onPop);
   try {
-    // One that goes: its Back first, and the nav's entry on the page's.
+    // Two that go: their entries are left under the nav's, and Back steps off both onto the page.
     await page.open('one');
     await page.open('two');
     assert.equal(await menu(), true);
@@ -1443,13 +1470,14 @@ test('☰ over a dialog: the nav\'s entry goes in once what ☰ closed has gone 
     await task();
     assert.deepEqual(page.up(), []);
     assert.equal(historyEntryTop(tab.state), DRAWER_HISTORY_KEY, 'the nav\'s entry is on top');
-    assert.equal(tab.above, 1, 'over the page\'s: the dialogs took theirs first');
+    assert.equal(tab.above, 3, 'over the two dialogs\' entries');
     tab.gesture();
     await tab.settle();
     assert.equal(open, false, 'Back closes the nav');
+    assert.equal(tab.above, 0, 'and steps off what the nav closed');
     heldPage(tab, 'Back after ☰ over two dialogs');
 
-    // One alone: its entry is taken before the nav's goes in, not left under it.
+    // One alone.
     await page.open('one');
     const pushes = tab.calls.pushes;
 
@@ -1457,11 +1485,12 @@ test('☰ over a dialog: the nav\'s entry goes in once what ☰ closed has gone 
     await tab.settle();
     await task();
     assert.equal(historyEntryTop(tab.state), DRAWER_HISTORY_KEY);
-    assert.equal(tab.above, 1, 'the nav\'s entry where the dialog\'s was');
+    assert.equal(tab.above, 2, 'the nav\'s entry over the dialog\'s');
     assert.equal(tab.calls.pushes, pushes + 1);
     tab.gesture();
     await tab.settle();
     assert.equal(open, false);
+    assert.equal(tab.above, 0);
     heldPage(tab, 'Back after ☰ over one dialog');
 
     // One that stays (something typed): the nav's entry over its, Back closes the nav, and the next Back is its own.
@@ -1481,6 +1510,203 @@ test('☰ over a dialog: the nav\'s entry goes in once what ☰ closed has gone 
     await tab.settle();
     assert.deepEqual(page.up(), ['sheet', 'ask'], 'its own Back asks');
     assert.equal(tab.left, false);
+  } finally {
+    window.removeEventListener('popstate', onPop);
+    drawer.off();
+  }
+  await page.unload();
+});
+
+test('☰ over the discard ask over a typed sheet: the ask gives the sheet its entry back under the nav\'s, nothing goes over the nav\'s, Back closes the nav onto the sheet, and the next Back asks again', async() => {
+  const { drawerHistory, DRAWER_HISTORY_KEY } = drawerHistoryModule;
+  const { modalStack } = modalStackModule;
+
+  // `early`: Back lands on the sheet's entry before the ask has gone (a busy phone), then its host takes the ask away.
+  for (const early of [false, true]) {
+    reset();
+    const tab = tabHistory();
+    const page = await openPage(tab);
+    let open = false;
+    const drawer = drawerHistory({
+      shut: () => {
+        open = false;
+        modalStack.navOpen = false;
+      },
+    });
+    const onPop = () => drawer.onPop();
+
+    window.addEventListener('popstate', onPop);
+    try {
+      page.vm.asks = { sheet: 'ask' };
+      await page.open('sheet');
+      screen.active = false;
+      tab.gesture();
+      await tab.settle();
+      assert.deepEqual(page.up(), ['sheet', 'ask'], 'Back over the typed sheet asks');
+      dialogOver(tab, 1, 'the ask, on the sheet\'s entry');
+      const backs = tab.calls.back;
+      const pushes = tab.calls.pushes;
+
+      // ☰, a tap: the nav and its entry in the click's task (the shell covers the dialogs), then what closes.
+      screen.active = true;
+      window.dispatchEvent(new window.Event('pointerdown'));
+      window.dispatchEvent(new window.Event('pointerup'));
+      drawer.open(() => {
+        open = true;
+        modalStack.navOpen = true;
+      });
+      window.dispatchEvent(new window.Event('click'));
+      if (early) {
+        tab.gesture();
+        await tab.settle();
+        assert.equal(open, false, 'Back closed the nav');
+        assert.deepEqual(page.up(), ['sheet', 'ask'], 'with the ask still up');
+        page.take('ask');
+      } else {
+        assert.equal(await page.closeDialogs(), false, 'the sheet stays');
+      }
+      await tab.settle();
+      await task();
+      if (!early) {
+        assert.deepEqual(page.up(), ['sheet'], 'the ask went, the sheet stayed');
+        assert.equal(historyEntryTop(tab.state), DRAWER_HISTORY_KEY, 'the nav\'s entry is on top');
+        assert.equal(tab.above, 2, 'over the sheet\'s');
+        assert.equal(tab.calls.pushes, pushes + 1, 'the nav\'s alone went in: the sheet, under the nav, pushed nothing over it');
+        tab.gesture();
+        await tab.settle();
+        assert.equal(open, false, 'Back closed the nav');
+      }
+      heldPage(tab, `Back after ☰ over the ask${ early ? ', before it went' : '' }`);
+      assert.deepEqual(page.up(), ['sheet'], 'the sheet, as it was');
+      dialogOver(tab, 1, 'on its own entry again');
+      assert.equal(tab.calls.back, backs, 'nothing went back through the sheet\'s entry');
+      tab.gesture();
+      await tab.settle();
+      heldPage(tab, 'the sheet\'s own Back');
+      assert.deepEqual(page.up(), ['sheet', 'ask'], 'it asks again, rather than leaving Workbench');
+      dialogOver(tab, 1, 'the ask once more');
+    } finally {
+      window.removeEventListener('popstate', onPop);
+      drawer.off();
+      modalStack.navOpen = false;
+    }
+    await page.unload();
+  }
+});
+
+test('a dialog the nav covers pushes no entry over the nav\'s, at a press or once a wait is over, and takes one at the press after the nav', async() => {
+  const { modalStack } = modalStackModule;
+
+  // One that opened with no press: its entry would come at the next press, which is the one that opened the nav.
+  reset();
+  let tab = tabHistory();
+  let page = await openPage(tab);
+
+  screen.active = false;
+  await page.open('one');
+  assert.equal(tab.above, 0, 'no entry without a press');
+  screen.active = true;
+  tab.pushState(historyEntryState(tab.state, 'devDrawer', historyEntryMark('drawer')), '');
+  modalStack.navOpen = true;
+  try {
+    await press(tab);
+    assert.equal(tab.above, 1, 'the nav\'s entry alone: nothing went over it');
+    assert.equal(historyEntryTop(tab.state), 'devDrawer');
+  } finally {
+    modalStack.navOpen = false;
+  }
+  historyEntryBack({ key: 'devDrawer' });
+  await tab.settle();
+  assert.equal(tab.above, 0, 'the nav gone with its entry');
+  await press(tab);
+  dialogOver(tab, 1, 'the press after the nav');
+  await page.unload();
+
+  // One whose entry waits for a Back on its way, and the nav opens over it meanwhile: it waits for the next press.
+  reset();
+  tab = tabHistory({ slow: 3 });
+  page = await openPage(tab);
+  tab.pushState(historyEntryState(tab.state, 'guardLayer', historyEntryMark('layer')), '');
+  assert.equal(historyEntryBack(), true);
+  window.dispatchEvent(new window.Event('pointerup'));
+  page.vm.dialogs = [{ name: 'two', props: {} }];
+  await task();
+  modalStack.navOpen = true;
+  try {
+    await tab.settle();
+    assert.equal(tab.above, 0, 'the Back landed, and nothing was pushed under the nav');
+  } finally {
+    modalStack.navOpen = false;
+  }
+  await press(tab);
+  dialogOver(tab, 1, 'the press after the nav');
+  heldPage(tab, 'a covered dialog');
+  await page.unload();
+});
+
+test('a dialog takes an entry back only where it is: in history now, at its address, with none of its own', async() => {
+  reset();
+  const tab = tabHistory();
+  const page = await openPage(tab);
+  const dialog = dialogHistoryModule.dialogHistory({ narrow: () => true });
+  const here = { href: tab.url, position: NaN, depth: 0, top: '' };
+  const m = historyEntryMark('dialog');
+
+  assert.equal(dialog.takeBack(m, here), false, 'not in history');
+  assert.equal(dialog.owns(m), false);
+  tab.pushState(historyEntryState(tab.state, DIALOG_HISTORY_KEY, [m]), '');
+  assert.equal(dialog.takeBack(m, { ...here, href: `${ tab.url }#elsewhere` }), false, 'another address');
+  assert.equal(dialog.takeBack(m, here), true, 'there, here');
+  assert.equal(dialog.owns(m), true);
+  assert.equal(dialog.takeBack(historyEntryMark('dialog'), here), false, 'it has one already');
+  dialog.close();
+  await page.unload();
+});
+
+test('the nav waiting for a Back on its way opens nothing if the person\'s own Back comes first: it answered the ☰', async() => {
+  reset();
+  const tab = tabHistory();
+  const page = await openPage(tab);
+  const { drawerHistory, DRAWER_HISTORY_KEY } = drawerHistoryModule;
+  let open = false;
+  const drawer = drawerHistory({
+    shut: () => {
+      open = false;
+    },
+  });
+  const onPop = () => drawer.onPop();
+
+  window.addEventListener('popstate', onPop);
+  try {
+    tab.pushState(historyEntryState(tab.state, 'devTestLayer', historyEntryMark('a')), '');
+    tab.pushState(historyEntryState(tab.state, 'devTestLayer', historyEntryMark('b')), '');
+    // A layer's Back on its way (closed just before ☰), then the person's own.
+    assert.equal(historyEntryBack(), true);
+    drawer.open(() => {
+      open = true;
+    });
+    assert.equal(drawer.opening, true);
+    assert.equal(open, false, 'not drawn before its entry is in');
+    tab.gesture();
+    await tab.settle();
+    await task();
+    heldPage(tab, 'a Back of the person\'s as the nav waited');
+    assert.equal(open, false, 'nothing opened');
+    assert.notEqual(historyEntryTop(tab.state), DRAWER_HISTORY_KEY, 'and no entry for it');
+    assert.equal(tab.above, 0);
+    assert.equal(drawer.opening, false);
+
+    // Its own Back landing alone: the nav opens on its entry.
+    tab.pushState(historyEntryState(tab.state, 'devTestLayer', historyEntryMark('c')), '');
+    assert.equal(historyEntryBack(), true);
+    drawer.open(() => {
+      open = true;
+    });
+    await tab.settle();
+    await task();
+    assert.equal(open, true);
+    assert.equal(historyEntryTop(tab.state), DRAWER_HISTORY_KEY);
+    assert.equal(tab.above, 1);
   } finally {
     window.removeEventListener('popstate', onPop);
     drawer.off();

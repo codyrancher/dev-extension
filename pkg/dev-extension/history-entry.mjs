@@ -152,9 +152,23 @@ export function historyEntryLandsHere(win, away = 0) {
   return !!entry && (entry.sameDocument === true || (!!entry.url && entry.url === nav.currentEntry.url));
 }
 
+/** The layers whose entries only they take (historyEntryOnlyOwn). */
+const historyEntryOwnOnly = new Set();
+
+/**
+ * Only the layer `key` takes its entries. The phone's nav puts its entry in on the press, over the layers the press
+ * closes, which then go without a Back of their own: one taken through the nav's entry takes it, and the nav with it.
+ * Their entries are left under the nav's, and stepped off when Back lands there (historyEntryOwner, and each layer's
+ * own step off).
+ */
+export function historyEntryOnlyOwn(key) {
+  historyEntryOwnOnly.add(String(key));
+}
+
 /**
  * A layer's Back: taken, and true, only while the entry history is on stands on more layer entries than the Backs already
- * on their way, and lands on this page; false, and nothing done, otherwise, and the layer closes without one.
+ * on their way, lands on this page, and is not an entry only its own layer takes (`key`: the layer asking); false, and
+ * nothing done, otherwise, and the layer closes without one.
  */
 export function historyEntryBack(env = {}) {
   const { win, history } = historyEntryEnv(env);
@@ -163,7 +177,11 @@ export function historyEntryBack(env = {}) {
     return false;
   }
   const track = historyEntryTrack({ win, history });
+  const top = historyEntryTop(history.state);
 
+  if (historyEntryOwnOnly.has(top) && env.key !== top) {
+    return false;
+  }
   if (historyEntryDepth(history.state) - track.away < 1 || !historyEntryLandsHere(win, track.away)) {
     return false;
   }
@@ -240,6 +258,52 @@ export function historyEntryPopWasOurs(env = {}) {
   const { win, history } = historyEntryEnv(env);
 
   return history ? historyEntryTrack({ win, history }).ours : false;
+}
+
+/** Who holds the entries of each layer key (historyEntryOwner), and the histories whose pops are heard for them. */
+const historyEntryOwners = new Map();
+const historyEntryOwnersHeard = new WeakSet();
+
+/**
+ * Off the entry history is on when it is a layer `key`'s that no layer up holds: `owns(mark)` says whether one does. A
+ * layer the nav closed under its entry left its own there, and so does a reload or a Forward; the entry under it is the
+ * same page, so stepping back changes nothing on screen, and Back never does nothing. Once no Back is on its way, or a
+ * step off would be taken from where that Back lands. Answers whether it stepped off now.
+ */
+export function historyEntryStepOff(env = {}) {
+  const { history } = historyEntryEnv(env);
+  const state = history?.state;
+  const top = historyEntryTop(state);
+  const owns = top ? historyEntryOwners.get(top) : null;
+
+  if (!owns || owns(state[top])) {
+    return false;
+  }
+
+  return historyEntryBack(env);
+}
+
+/**
+ * A layer that puts entries in under `key` says which are held (`owns(mark)`: its layer is up), so that a pop landing on
+ * one nobody holds steps off it (historyEntryStepOff). Once per key; the pops are heard once per history.
+ */
+export function historyEntryOwner(key, owns, env = {}) {
+  const { win, history } = historyEntryEnv(env);
+
+  historyEntryOwners.set(String(key), owns);
+  if (!history || !win?.addEventListener || historyEntryOwnersHeard.has(history)) {
+    return;
+  }
+  historyEntryOwnersHeard.add(history);
+  // Counted first (a capture listener), so a pop is counted against the Backs on their way before this reads them.
+  historyEntryTrack({ win, history });
+  win.addEventListener('popstate', () => {
+    // The page's history, while it is still the one the page has (a test's tab is replaced by the next one's).
+    if (!env.history && globalThis.history !== history) {
+      return;
+    }
+    historyEntryWhenStill(() => historyEntryStepOff({ win, history }), { win, history });
+  });
 }
 
 /**

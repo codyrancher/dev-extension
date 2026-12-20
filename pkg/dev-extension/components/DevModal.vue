@@ -400,7 +400,8 @@ export default {
       this.backEntry = dialogHistory({
         shut:   (why) => this.$emit('close', why),
         narrow: isNarrow,
-        isTop:  () => shown[shown.length - 1] === this,
+        // Not while the nav covers it: an entry then would go over the nav's (dialog-history.mjs).
+        isTop:  () => shown[shown.length - 1] === this && !this.covered,
         router: this.$router || null,
       });
       this.backEntry.open();

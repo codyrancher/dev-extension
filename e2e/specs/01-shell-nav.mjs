@@ -81,7 +81,7 @@ const COUNT_BACKS = `(() => {
  * Opens Connect GitHub as connect.ts's ask('github') does, through the reactive askState DevShell draws ConnectSheet
  * from (a production build keeps no app._instance; the container's _vnode is the mounted tree).
  */
-const OPEN_CONNECT = `(() => {
+export const OPEN_CONNECT = `(() => {
   const seen = new Set();
   const walk = (vnode) => {
     if (!vnode || typeof vnode !== 'object' || seen.has(vnode)) return null;
@@ -143,20 +143,24 @@ const BUSY_ASK = `(() => {
 })()`;
 
 /** How many of the nav's, a dialog's, a menu's or a sheet's transitions are running. */
-const MOVING = `document.getAnimations().filter((a) => a.playState === 'running' && a.constructor.name === 'CSSTransition' && !!(a.effect && a.effect.target && a.effect.target.closest && a.effect.target.closest('.ui-shell__nav, .dev-modal, .dev-popover, .dev-popover-scrim, .ui-action-sheet'))).length`;
+export const MOVING = `document.getAnimations().filter((a) => a.playState === 'running' && a.constructor.name === 'CSSTransition' && !!(a.effect && a.effect.target && a.effect.target.closest && a.effect.target.closest('.ui-shell__nav, .dev-modal, .dev-popover, .dev-popover-scrim, .ui-action-sheet'))).length`;
 
 /**
  * What a phone's nav is over: whether it is open and settled, what is on top at the center of each of its rows in view
  * and of its toggle, the dialogs up with whether each is inert, and the menus and sheets still up or still leaving.
  */
-const LAYERS = `(() => {
+export const LAYERS = `(() => {
   const nav = document.querySelector('.ui-shell__nav');
   const toggle = document.querySelector('[data-testid="dev-drawer-toggle"]');
   const top = (el) => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); };
   const rows = [...nav.querySelectorAll('a[href], button')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; });
   const t = getComputedStyle(nav).transform;
+  const box = nav.getBoundingClientRect();
   return {
     open:    toggle.getAttribute('aria-expanded') === 'true',
+    right:   Math.round(box.right * 10) / 10,
+    bottom:  Math.round(box.bottom * 10) / 10,
+    width:   innerWidth,
     rows:    rows.length,
     under:   rows.filter((el) => !nav.contains(top(el))).map((el) => el.textContent.trim().slice(0, 24)),
     toggle:  toggle.contains(top(toggle)),
@@ -298,12 +302,13 @@ async function layersKeepThePage(ctx) {
     }
   };
   const scenarios = [
-    // Both go, and the drawer opens on an entry of its own over the page's, so Back closes it too.
-    ['☰ with them up', async({ before }) => {
+    // Both go, and the drawer opens on an entry of its own, put in on the press over theirs (left under it for the step
+    // off), so Back closes it too.
+    ['☰ with them up', async({ before, layers }) => {
       await page.click('[data-testid="dev-drawer-toggle"]');
       await settled();
 
-      return before + 1;
+      return before + layers + 1;
     }],
     ['the back gesture, one per layer', ({ layers }) => times(layers, gesture)],
     ['Escape, one per layer', ({ layers }) => times(layers, escape)],
@@ -431,13 +436,14 @@ async function layersKeepThePage(ctx) {
 
         return first;
       }],
-      // ☰ over a dialog closes the dialog first, as Back does, and then opens the drawer: its entry where the dialog's
-      // was. Back then closes the drawer and stays on the page (the design review of Phase 5, ruling 1).
+      // ☰ over a dialog closes the dialog and opens the drawer, its entry put in on the press over the dialog's, which
+      // is left under it. Back then closes the drawer, steps off the dialog's, and stays on the page (the design review
+      // of Phase 5, ruling 1).
       ['a dialog, then ☰ and the back gesture', '', async(first) => {
         await sheet(first);
         await drawer();
         assert.equal(await sheetUp(), false, '☰ left the dialog up');
-        assert.equal((await nav()).index, first + 1, 'the drawer\'s entry where the dialog\'s was');
+        assert.equal((await nav()).index, first + 2, 'the drawer\'s entry over the dialog\'s');
         await ctx.snap('p6-dialog-phone-menu');
         await gesture();
         assert.equal(await drawerUp(), false, 'Back left the drawer up');
@@ -538,8 +544,14 @@ async function overEveryLayer(ctx, {
   };
   const TOKEN = 'ghp_exampleNotARealToken0000000000000';
   const typed = () => page.eval('(document.querySelector(\'[data-testid="connect-sheet-github"] input\') || {}).value?.length ?? -1');
+  // Opened once the shell is up to open it: a fresh page can answer 'no askState' for a moment after ☰ is drawn.
   const connect = async() => {
-    assert.equal(await pressEval(OPEN_CONNECT), 'opened github', 'Connect GitHub did not open');
+    let said = '';
+
+    for (let i = 0; i < 20 && (said = await pressEval(OPEN_CONNECT)) === 'no askState'; i++) {
+      await sleep(500);
+    }
+    assert.equal(said, 'opened github', 'Connect GitHub did not open');
     await page.waitFor('[data-testid="connect-sheet-github"]');
     await settled();
   };
@@ -737,6 +749,8 @@ async function overEveryLayer(ctx, {
       assert.equal(s.shown, true, 'the nav is half-open');
       assert.equal(s.moving + s.leaving, 0, 'a layer is half-open or half-closed');
       assert.equal(s.menus, 0, 'a menu or sheet is still up');
+      // The screen's size, whatever the layout viewport grew to under it (innerWidth 399 over the conversations).
+      assert.ok(s.right <= 390 && s.bottom <= 844, `the nav runs off the screen: right ${ s.right }, bottom ${ s.bottom } (innerWidth ${ s.width })`);
       assert.deepEqual(names(s), want.stays, 'what stayed under the nav');
       assert.ok(s.up.every((d) => d.inert), 'a layer under the nav is live');
       await ctx.snap(`p7-over-${ name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() }`);
@@ -761,7 +775,8 @@ async function overEveryLayer(ctx, {
       assert.equal(now.index, at, `history is ${ now.index - at } entries from where it should be`);
       await want.last?.();
       assert.equal(skips() - marked, 0, 'Chrome marked an entry skippable for Back');
-      ran.push(`☰ over ${ name } (${ want.stays.length ? `${ want.stays.length } stayed` : 'closed' })`);
+      ran.push(`☰ over ${ name } (${ want.stays.length ? `${ want.stays.length } stayed` : 'closed' }; the nav's right edge ${ s.right }, bottom ${ s.bottom }, innerWidth ${ s.width })`);
+      await ctx.step(`☰ over ${ name }: the nav's right edge ${ s.right }, bottom ${ s.bottom }, innerWidth ${ s.width }`);
     } catch (e) {
       failures.push(`☰ over ${ name }: ${ e.message.split('\n')[0] }`);
     }

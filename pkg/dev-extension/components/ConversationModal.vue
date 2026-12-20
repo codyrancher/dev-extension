@@ -23,7 +23,7 @@ import ConversationViewSwitch from './ConversationViewSwitch.vue';
 import { CONVERSATION_HEAD, createConversationHead } from '../conversation-head';
 import { CONVERSATION_MODAL_HISTORY_KEY, conversationModalRegistry } from '../conversation-modal.mjs';
 import {
-  historyEntryBack, historyEntryIs, historyEntryMark, historyEntryState, historyEntryWhenStill,
+  historyEntryBack, historyEntryIs, historyEntryMark, historyEntryOwner, historyEntryState, historyEntryWhenStill,
 } from '../history-entry.mjs';
 
 /** Which conversation dialog is up, page-wide: the drawer is an app of its own, the same module. */
@@ -142,6 +142,8 @@ export default {
   },
 
   mounted() {
+    // Its entry is held while it is up; one left under the phone's nav when ☰ closed it is stepped off.
+    historyEntryOwner(CONVERSATION_MODAL_HISTORY_KEY, (m) => registry.entry && registry.mark === m);
     const { replaced, push } = registry.open(this.token);
 
     mounted.set(this.token, this);
