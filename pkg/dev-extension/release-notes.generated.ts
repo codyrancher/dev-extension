@@ -9,9 +9,9 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
-    "version": "0.3.1020",
+    "version": "0.3.1021",
     "date": "2026-12-20",
-    "summary": "A terminal chat no longer shows another conversation's history or reopens it, and the ones that already did are put back from their own record."
+    "summary": "On a phone the menu opens at once and Back stays in Workbench; a terminal chat never shows another chat's history; No on a permission refuses it; the Claude meter no longer says login."
   },
   {
     "version": "0.3.1018",
