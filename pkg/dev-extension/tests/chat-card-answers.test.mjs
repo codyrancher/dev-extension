@@ -183,8 +183,8 @@ function mount(dialog) {
     card,
     picked,
     rows:    () => [...host.querySelectorAll('[data-testid="chat-dialog-option"]')],
-    // Each row's number or box, as drawn at its front.
-    marks:   () => [...host.querySelectorAll('[data-testid="chat-dialog-option"], [data-field]')].map((r) => r.querySelector(':scope > [data-mono]')?.textContent.trim() || ''),
+    // Each row's number or box, as drawn at its front: a box row's beside its box.
+    marks:   () => [...host.querySelectorAll('[data-testid="chat-dialog-option"], [data-field]')].map((r) => (r.matches('[data-field]') ? r.querySelector('input').parentElement : r).querySelector(':scope > [data-mono]')?.textContent.trim() || ''),
     press:   async(key, on = card, mods = {}) => {
       on.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...mods }));
       await nextTick();
