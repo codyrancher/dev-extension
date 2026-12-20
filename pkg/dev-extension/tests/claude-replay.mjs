@@ -14,10 +14,10 @@ import fs from 'node:fs';
  */
 export const COVERAGE = {
   'assistant':                        'handled',
-  'assistant/subagent':               'gap: medium: a subagent\'s tool calls are merged flat into the main turn',
+  'assistant/subagent':               'handled: a subagent\'s own frames make its row (state.subagents), not the main turn',
   'user':                             'handled',
   'user/replay':                      'handled',
-  'user/subagent':                    'gap: medium: a subagent\'s tool results land on the main turn',
+  'user/subagent':                    'handled: as assistant/subagent',
   'user/local-command':               'gap: medium: a slash command\'s output (/compact, /cost) is not shown',
   'user/synthetic':                   'ignored: claude\'s notes to itself (the interrupt marker, a compact summary)',
   'result':                           'handled',
@@ -32,18 +32,18 @@ export const COVERAGE = {
   'control_cancel_request':           'handled',
   'keep_alive':                       'ignored: transport heartbeat',
   'system/init':                      'handled',
-  'system/status':                    'gap: low: a mode claude changes itself (plan mode left) is not followed until P2',
+  'system/status':                    'handled: the mode claude changes itself (a plan approved, set_permission_mode)',
   'system/compact_boundary':          'gap: medium: nothing marks that earlier turns were summarized',
   'system/api_retry':                 'gap: medium: retries (overload, 5xx, up to minutes) look like a hung turn',
   'system/hook_started':              'ignored: hooks are the chat-hook doorbell, not chat content',
   'system/hook_progress':             'ignored: as hook_started',
   'system/hook_response':             'ignored: as hook_started',
   'system/thinking_tokens':           'gap: low: redacted thinking shows nothing while it runs',
-  'system/task_started':              'gap: low: subagents and background commands are not tracked',
-  'system/task_progress':             'gap: low: as task_started',
-  'system/task_updated':              'gap: low: as task_started',
-  'system/task_notification':         'gap: low: as task_started',
-  'system/background_tasks_changed':  'gap: low: as task_started',
+  'system/task_started':              'handled: a subagent\'s row starts; a background command\'s gets its id',
+  'system/task_progress':             'ignored: a subagent\'s own frames say what it is doing',
+  'system/task_updated':              'ignored: task_notification says the same end, with its usage',
+  'system/task_notification':         'handled: a subagent\'s or a background command\'s end, with its usage',
+  'system/background_tasks_changed':  'ignored: task_started and task_notification say it task by task',
   'system/permission_denied':         'gap: low: an auto-denied tool is not said',
   'system/local_command_output':      'gap: medium: as user/local-command',
   'system/notification':              'gap: low: claude\'s own banners are dropped',
@@ -119,6 +119,12 @@ export const view = (s) => ({
   })),
   requests: (s.activeRequests || []).map((r) => ({ kind: r.kind, title: r.title })),
   queued:   (s.queuedFollowUps || []).length,
+  // The subagent rows, once a chat has one: what the list says of each, in claude's own times.
+  ...(s.subagents ? {
+    subagents: s.subagents.rows.map((r) => ({
+      id: r.id, launchId: r.launchId, name: r.name, type: r.type, state: r.state, startedAt: r.startedAt, endedAt: r.endedAt, toolUses: r.toolUses, tokens: r.tokens, result: r.result?.summary || '',
+    })),
+  } : {}),
 });
 
 /** claude's process as the adapter sees it: what it writes kept, its signals kept, its stdout and exit the test's. */

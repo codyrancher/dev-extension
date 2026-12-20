@@ -1,0 +1,75 @@
+{
+ "phase": "idle",
+ "error": "",
+ "errorCode": "",
+ "mode": "default",
+ "turns": [
+  {
+   "role": "user",
+   "status": "",
+   "text": "Start two background subagents, then say they are running.",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "Both subagents are still running.",
+   "thought": "",
+   "toolCalls": [
+    {
+     "title": "Agent",
+     "status": "completed",
+     "output": "<1025 chars>"
+    },
+    {
+     "title": "Agent",
+     "status": "completed",
+     "output": "<1025 chars>"
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "A subagent reported back.",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "A subagent reported back.",
+   "thought": "",
+   "toolCalls": []
+  }
+ ],
+ "requests": [],
+ "queued": 0,
+ "subagents": [
+  {
+   "id": "ad6642a0a159b0571",
+   "launchId": "toolu_main_agent_one",
+   "name": "Echo one",
+   "type": "general-purpose",
+   "state": "done",
+   "startedAt": "2026-12-20T20:17:51.270Z",
+   "endedAt": "2026-12-20T20:17:54.754Z",
+   "toolUses": 1,
+   "tokens": 22,
+   "result": "Subagent one is finished: from-one."
+  },
+  {
+   "id": "a97c296fe7caeda73",
+   "launchId": "toolu_main_agent_two",
+   "name": "Echo two",
+   "type": "general-purpose",
+   "state": "done",
+   "startedAt": "2026-12-20T20:17:51.289Z",
+   "endedAt": "2026-12-20T20:17:56.731Z",
+   "toolUses": 1,
+   "tokens": 22,
+   "result": "Subagent two is finished: from-two."
+  }
+ ]
+}

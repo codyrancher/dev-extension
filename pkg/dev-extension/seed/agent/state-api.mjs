@@ -706,11 +706,6 @@ const subagentIo = {
   },
 };
 
-/** A row as it goes on the wire: a report's whole text is the page's to fold, and is cut to a few lines here. */
-function subagentWireRow(row) {
-  return row.result ? { ...row, result: { ...row.result, full: row.result.full.slice(0, 1500) } } : row;
-}
-
 async function withSubagents(text, nonce, cli) {
   if (typeof text !== 'string') {
     return text;
@@ -730,7 +725,7 @@ async function withSubagents(text, nonce, cli) {
   }
   try {
     const rows = await subagentFollower.rows(file, { cli: cli === 'agy' ? 'agy' : 'claude' });
-    const block = JSON.stringify({ rows: rows.map(subagentWireRow), turnAt: subagentFollower.turnAt(file) });
+    const block = JSON.stringify({ rows: rows.map(lib.wireRow), turnAt: subagentFollower.turnAt(file) });
 
     return `${ text.slice(0, pane) }@@SUBAGENTS-${ nonce }\n${ block }\n@@ENDSUBAGENTS-${ nonce }\n${ text.slice(pane) }`;
   } catch {
