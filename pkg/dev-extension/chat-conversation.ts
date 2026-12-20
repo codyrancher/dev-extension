@@ -371,9 +371,11 @@ export function dialogFromAdapterRequests(activeRequests: any, cli: 'claude' | '
   const isPermission = req.kind === 'permission' || req.type === 'permission' || req.kind === 'approval' || req.type === 'approval';
   const type = isPermission ? 'permission' : String(req.type || req.kind || 'question');
   const rawOptions = Array.isArray(req.options) ? req.options : (Array.isArray(req.choices) ? req.choices : []);
+  // `optionId` is how both adapters name a choice, and what each takes back as the decision: a row's number in its
+  // place sent claude "2" for Deny, which it read as an allow, and agy an option it never offered.
   const options: DialogOption[] = rawOptions.length
     ? rawOptions.map((o: any, i: number) => ({
-      key:         String(o?.key ?? o?.id ?? o?.value ?? (i + 1)),
+      key:         String(o?.key ?? o?.optionId ?? o?.id ?? o?.value ?? (i + 1)),
       label:       String(o?.label ?? o?.title ?? o?.name ?? o?.key ?? ''),
       description: o?.description ? String(o.description) : undefined,
       selected:    Boolean(o?.selected || (i === 0 && !rawOptions.some((x: any) => x?.selected))),
@@ -387,7 +389,19 @@ export function dialogFromAdapterRequests(activeRequests: any, cli: 'claude' | '
         { key: 'deny', label: 'Deny', selected: false },
       ]
       : []);
-  const otherOpt = options.find((o) => o.action === 'other' || o.input);
+  /*
+   * claude's No takes the person's words to it with the denial (its control_response `message`), so its Deny row has
+   * the card's box for them, as the terminal's "No, and tell Claude what to do instead" has. agy's answer is an option
+   * alone (ACP's outcome has no words), so its rows stay as they are.
+   */
+  const denyAt = isPermission && cli === 'claude' ? rawOptions.findIndex((o: any) => /^reject/.test(String(o?.kind || ''))) : -1;
+  const deny = denyAt >= 0 ? options[denyAt] : (isPermission && cli === 'claude' ? options.find((o) => o.key === 'deny') : undefined);
+
+  if (deny) {
+    Object.assign(deny, { input: true, action: 'deny' });
+  }
+  // Not the Deny row's box: a message from the composer never answers a permission.
+  const otherOpt = options.find((o) => o.action === 'other' || (o.input && o.action !== 'deny'));
   const reply = req.reply || (req.allowOther || otherOpt ? 'other' : undefined);
 
   return {
@@ -5298,7 +5312,10 @@ export function useConversation(source: () => ConversationSource) {
       return 'failed';
     }
     const permission = dialog.type === 'permission' && chosen.action !== 'other';
-    const payload: Record<string, unknown> = permission ? { requestId, decision: chosen.key, label: chosen.label } : {
+    const note = chosen.action === 'deny' ? String(chosen.text || '').trim() : '';
+    // claude's No, with the words from its row's box as the denial's `message`.
+    const decision = chosen.action === 'deny' ? { optionId: chosen.key, behavior: 'deny', ...(note ? { message: note } : {}) } : chosen.key;
+    const payload: Record<string, unknown> = permission ? { requestId, decision, label: chosen.label } : {
       requestId, ...(chosen.action === 'other' ? {} : { key: chosen.key }), answer: words, answers: { [requestId || 'answer']: words },
     };
 
