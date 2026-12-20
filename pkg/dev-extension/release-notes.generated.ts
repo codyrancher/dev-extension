@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1029",
+    "date": "2026-12-20",
+    "summary": "The notification bell, the Assistant button and the phone's menu button pulse while something is unseen, a failing hook included; the bell no longer has an item for Live being ahead."
+  },
+  {
     "version": "0.3.1028",
     "date": "2026-12-20",
     "summary": "Create workspace puts \"Create a workspace to fix \" in the box with the cursor after it, for the person to name the issue, and on a phone it opens the keyboard there too."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.998",
     "date": "2026-12-16",
     "summary": "Acknowledged structured chat turns immediately so pending messages clear right away, hid the Terminal toggle on structured chats, and fixed stale CLI records on reused conversation IDs."
-  },
-  {
-    "version": "0.3.997",
-    "date": "2026-12-16",
-    "summary": "Marked idle structured conversations as started instead of unopened and treated running conversations as live in workspace rails so workspace chats open immediately."
   }
 ];
 

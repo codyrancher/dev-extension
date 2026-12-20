@@ -1,1 +1,1 @@
-0.3.1028	19c4e946b44b0aed	Create workspace puts "Create a workspace to fix " in the box with the cursor after it, for the person to name the issue, and on a phone it opens the keyboard there too.
+0.3.1029	19c4e946b44b0aed	The notification bell, the Assistant button and the phone's menu button pulse while something is unseen, a failing hook included; the bell no longer has an item for Live being ahead.

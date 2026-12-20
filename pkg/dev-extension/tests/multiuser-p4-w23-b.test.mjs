@@ -28,7 +28,7 @@ const read = (rel) => fs.readFileSync(path.join(PKG, rel), 'utf8');
 
 // ── P4.8: Announcements audience, per-person playedTours, Filesystem admin gate ──────────────────────
 
-test('P4.8 inbox-items honors audience: admins on announcements and gates VPN/live-differs to admins', () => {
+test('P4.8 inbox-items honors audience: admins on announcements and gates VPN to admins', () => {
   const announcements = [
     { id: 'everyone-note', title: 'Hello everyone', body: 'Body', since: '0.3.917', audience: 'everyone', action: { label: 'Open', route: 'home' } },
     { id: 'admins-note', title: 'Admins only note', body: 'Admin body', since: '0.3.917', audience: 'admins', action: { label: 'Open', route: 'settings' } },
@@ -44,12 +44,12 @@ test('P4.8 inbox-items honors audience: admins on announcements and gates VPN/li
   assert.ok(forAdmin.some((i) => i.id === 'announcement-everyone-note'));
   assert.ok(forAdmin.some((i) => i.id === 'announcement-admins-note'), 'audience: admins shown for admin');
 
-  // Phase 4: browser signin is per person with an agent; VPN and live-differs are admin-only.
+  // Phase 4: browser signin is per person with an agent; VPN is admin-only. Live having changes is not an item at all
+  // since 2026-12-20 (inbox-no-live.test.mjs): the menu button's pulse says it.
   assert.deepEqual(INBOX_AGENT_ONLY, ['cli', 'github-signin', 'ask-github-signin']);
   assert.deepEqual(INBOX_ADOPTED_ONLY, []);
   assert.ok(INBOX_ADMIN_ONLY.test('vpn'));
   assert.ok(INBOX_ADMIN_ONLY.test('ask-vpn'));
-  assert.ok(INBOX_ADMIN_ONLY.test('live-differs'));
 
   const bellNonAdmin = inboxItems({
     install:  { admin: false },
@@ -57,12 +57,9 @@ test('P4.8 inbox-items honors audience: admins on announcements and gates VPN/li
     adopted:  false,
     vpn:      { at: '2026-12-12T10:00:00Z', reason: 'lab' },
     signin:   { at: '2026-12-12T10:01:00Z' },
-    live:     false,
-    liveDiff: { differs: true, why: 'new build' },
   });
 
   assert.ok(!bellNonAdmin.some((i) => i.id === 'vpn'), 'VPN bell hidden for non-admin');
-  assert.ok(!bellNonAdmin.some((i) => i.id === 'live-differs'), 'live-differs hidden for non-admin');
   const ghItem = bellNonAdmin.find((i) => i.id === 'github-signin');
 
   assert.ok(ghItem, 'non-adopted user with own agent sees github-signin bell');

@@ -10,7 +10,7 @@
 //
 // Item ids are stable: dev-api, apiservice, service-<id>, setup-<row>, github, github-default, cli, credential,
 // ask-<service>, vpn, github-signin, github-scope, dev-version (onboarding P5: every state of Dev's version, in one
-// slot, replacing release, release-next, release-failed, release-rollback, pin and upgrading), live-differs,
+// slot, replacing release, release-next, release-failed, release-rollback, pin and upgrading), and
 // announcement-<id>. Which items exist is inbox-items.mjs's; what was read and dismissed is inbox-state.mjs's, kept in
 // the person's preferences (`prefs.inbox`) and in this browser until dev-api keeps that field.
 import { reactive, watch as vueWatch } from 'vue';
@@ -45,7 +45,6 @@ import { LIVE_FEED_EVERY_MS } from './live-feed.mjs';
 import { VPN_PATH } from './vpn';
 import { GITHUB_SIGNIN_PATH } from './github-signin';
 import { ANNOUNCEMENTS } from './announcements.generated';
-import { CHANNEL, openLiveTab } from './channel';
 import { dashboardApp } from './dashboard-app';
 import { DEV_PRODUCT, BLANK_CLUSTER, SETUP_ROUTE } from './config/constants';
 
@@ -120,7 +119,7 @@ function shippedAnnouncements(): Json[] {
   return ANNOUNCEMENTS.filter((a) => !inboxLater(a.since, newest));
 }
 
-/** The live build against the installed release (live-differs.mjs), for the pulse, the menu and the item. */
+/** The live build against the installed release (live-differs.mjs), for the menu button's pulse and the menu's Live row. */
 export function liveDiffNow(): { differs: boolean; why: string; fp: string } {
   return src.live ? liveDiffers(src.live, installedVersion()) : { differs: false, why: '', fp: '' };
 }
@@ -170,8 +169,6 @@ function recompute(): void {
     signin:        signinAsk && !src.signinStatus?.signedIn ? signinAsk : null,
     pin:           src.pin,
     releaseNews:   src.releaseNews,
-    live:          CHANNEL === 'live',
-    liveDiff:      liveDiffNow(),
     announcements: shippedAnnouncements(),
     version:       versionItem(),
     me:            PREVIEW?.me || meNow.record,
@@ -625,10 +622,6 @@ export async function runInboxAction(item: Json): Promise<boolean> {
     return askConnect('browser');
   case 'reload':
     window.location.reload();
-
-    return true;
-  case 'open-live':
-    openLiveTab();
 
     return true;
   case 'route':

@@ -962,11 +962,13 @@ export default {
     :drawer-open="drawer"
     @close-drawer="drawer = false"
   >
+    <!-- A phone's Workbench menu: it breathes as the desktop's button does, for the same things (brandPulse). -->
     <template #mobile-toggle>
       <UiIconButton
         :icon="drawer ? 'icon-close' : 'icon-menu'"
         size="bar"
         :pulse="brandPulse && !drawer"
+        bar-pulse
         :aria-label="brandPulse ? switcherLabel : 'Workbench\'s pages'"
         :aria-expanded="drawer ? 'true' : 'false'"
         data-testid="dev-drawer-toggle"
@@ -1178,6 +1180,7 @@ export default {
           :badge="narrow ? '' : (assistantBadge.count || '')"
           :badge-tone="assistantBadge.tone"
           :pulse="!narrow && assistantBadge.pulse"
+          bar-pulse
           aria-keyshortcuts="Control+Shift+Backquote"
           :aria-expanded="(narrow ? conversations : drawerLive.open) ? 'true' : 'false'"
           :active="narrow ? conversations : drawerLive.open"
