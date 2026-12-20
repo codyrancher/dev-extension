@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1019",
+    "date": "2026-12-20",
+    "summary": "A terminal chat no longer shows another conversation's history or reopens it, and the ones that already did are put back from their own record."
+  },
+  {
     "version": "0.3.1018",
     "date": "2026-12-19",
     "summary": "Stop ends a claude reply at once and follow-ups go in order; a workspace made during an update keeps its first message and sends it after; a chat's errors say what to do next."
@@ -150,11 +155,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   },
   {
     "version": "0.3.990",
-    "date": "2026-12-16",
-    "summary": "Kept mobile modals below the title bar everywhere, added structured Antigravity ACP and Claude stream-json chat modes, Send anyway recovery, My Work ask chips, and 32MB media viewer."
-  },
-  {
-    "version": "0.3.989",
     "date": "2026-12-16",
     "summary": "Kept mobile modals below the title bar everywhere, added structured Antigravity ACP and Claude stream-json chat modes, Send anyway recovery, My Work ask chips, and 32MB media viewer."
   }

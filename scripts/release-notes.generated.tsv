@@ -1,1 +1,1 @@
-0.3.1018	19c4e946b44b0aed	Stop ends a claude reply at once and follow-ups go in order; a workspace made during an update keeps its first message and sends it after; a chat's errors say what to do next.
+0.3.1019	19c4e946b44b0aed	A terminal chat no longer shows another conversation's history or reopens it, and the ones that already did are put back from their own record.

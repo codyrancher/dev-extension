@@ -108,22 +108,42 @@ transcripts() {
 }
 
 BEFORE=$(mktemp)
-AFTER=$(mktemp)
-trap 'rm -f "$BEFORE" "$AFTER"' EXIT
+trap 'rm -f "$BEFORE"' EXIT
 
-# Only when exactly one transcript appeared. If another pane opened a conversation in the same
-# moment there is no way to tell them apart, and no id is better than the wrong one: no id
-# starts fresh, the wrong one resumes a stranger's conversation.
-remember_conversation() {
+# Whether another conversation's id file names session $1: then its transcript is that one's.
+claimed() {
+  local f
+  for f in "${ID_FILE%/*}"/*.id; do
+    [ "$f" != "$ID_FILE" ] && [ "$(cat "$f" 2>/dev/null)" = "$1" ] && return 0
+  done
+  return 1
+}
+
+# The one rule for an id learned from a transcript seen appearing, at exit and while claude runs: it
+# is the fallback for the hook, which names the session the moment claude starts (chat-hook.mjs,
+# SessionStart) and is never second-guessed. So only into an empty id file, and only when exactly one
+# new transcript is no other conversation's. A claude not yet spoken to has no transcript of its own,
+# so the one new file was often another conversation's, written over the id the hook had given this
+# one (Surprise 9). No id starts fresh; the wrong one resumes a stranger's conversation.
+# Returns 0 once there is nothing left to learn: an id is there, or has just been written.
+record_seen() {
   [ -n "$ID_FILE" ] || return 0
+  [ -s "$ID_FILE" ] && return 0
+  local f found='' n=0
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    claimed "$(basename "$f" .jsonl)" && continue
+    found=$(basename "$f" .jsonl)
+    n=$((n + 1))
+  done < <(comm -13 "$BEFORE" <(transcripts) 2>/dev/null)
+  [ "$n" = 1 ] || return 1
+  # Looked at again right before the write, so a SessionStart meanwhile wins: the window is this line.
+  [ -s "$ID_FILE" ] || printf '%s\n' "$found" > "$ID_FILE"
+  return 0
+}
 
-  transcripts > "$AFTER"
-
-  new=$(comm -13 "$BEFORE" "$AFTER")
-
-  if [ "$(printf '%s' "$new" | grep -c .)" = "1" ]; then
-    basename "$new" .jsonl > "$ID_FILE"
-  fi
+remember_conversation() {
+  record_seen || true
 }
 
 FAILS=0
@@ -222,11 +242,7 @@ while true; do
     (
       for _ in $(seq 1 150); do
         sleep 2
-        new=$(comm -13 "$BEFORE" <(transcripts) 2>/dev/null)
-        if [ "$(printf '%s' "$new" | grep -c .)" = "1" ]; then
-          basename "$new" .jsonl > "$ID_FILE"
-          break
-        fi
+        record_seen && break
       done
     ) &
   fi
@@ -264,6 +280,9 @@ while true; do
     rc=0
     claude "${LAUNCH[@]}" --resume "$CONVERSATION" "${OPEN[@]}" 2>/dev/null || rc=$?
     if [ "$rc" != 0 ] && [ $(( $(date +%s) - tried )) -lt 10 ]; then
+      # The fresh one is this pane's now: an id still naming the one that would not resume is let go,
+      # so the fresh one's can be learned where the hook does not name it.
+      [ "$(cat "$ID_FILE" 2>/dev/null)" = "$CONVERSATION" ] && : > "$ID_FILE"
       claude "${LAUNCH[@]}" "${OPEN[@]}"
     fi
   elif [ -n "$ID_FILE" ]; then
