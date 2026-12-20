@@ -634,7 +634,8 @@ export default {
 
     /**
      * The window's header: a discussion's place ("Discussing: <file>:<line>", conversation-modal.mjs) when it is one and
-     * the place is known, else the conversation's name; the workspace under it.
+     * the place is known, else the conversation's name; under it the workspace's title, as the phone's dialog and the
+     * page heading name it, never its internal name.
      */
     poppedHeading() {
       const anchor = this.windowAnchor && this.windowAnchor.id === this.currentConversation ? this.windowAnchor.anchor : null;
@@ -643,10 +644,10 @@ export default {
       if (anchor?.path) {
         const { title } = conversationModalDiscussionHeading(`${ anchor.path }${ anchor.line ? `:${ anchor.line }` : '' }`);
 
-        return { title, about: `${ anchor.path } · ${ this.workspace.name }` };
+        return { title, about: `${ anchor.path } · ${ this.title }` };
       }
 
-      return { title: name, about: this.workspace.name };
+      return { title: name, about: this.title };
     },
 
     /** The repository these workspaces are of. One, for now, as everywhere else here. */
@@ -3426,10 +3427,12 @@ export default {
       }
     },
 
-    /** The larger view, on the conversation the panel is showing rather than the select's. */
-    popLive() {
-      if (this.shownLive) {
-        this.currentConversation = this.shownLive.id;
+    /** The larger view, on the tab whose menu opened it, else the conversation the panel is showing. */
+    popLive(conversation = null) {
+      const shown = conversation || this.shownLive;
+
+      if (shown) {
+        this.currentConversation = shown.id;
       }
       this.popped = true;
     },
@@ -4829,7 +4832,7 @@ export default {
               :actions="tabActions(byTab(tab.name))"
               keeps-on-close
               @rename="renameLive(byTab(tab.name), $event)"
-              @popout="popLive"
+              @popout="popLive(byTab(tab.name))"
               @fork="forkLive(byTab(tab.name))"
               @stop="stopLive(byTab(tab.name))"
               @close="closeLive(byTab(tab.name))"

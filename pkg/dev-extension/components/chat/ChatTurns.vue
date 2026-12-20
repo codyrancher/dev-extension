@@ -26,6 +26,7 @@ import {
 } from '../../ui';
 import { thumbHtml } from '../../chat';
 import { isNarrow } from '../../design/narrow';
+import { askTop, followsGrowth } from '../../chat-ask-pin.mjs';
 import type { ConversationTurn } from '../../chat-conversation';
 
 const props = defineProps<{
@@ -57,6 +58,8 @@ const props = defineProps<{
    * afford: it would be nothing at all (see linkPaths in chat.ts).
    */
   thumb?: (path: string) => Promise<string>;
+  /** A question is up: the host's card (`#ask`) is drawn as the last of the history, and followed like it. */
+  asking?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -69,12 +72,42 @@ const emit = defineEmits<{
 }>();
 
 const log = ref<HTMLElement | { $el?: HTMLElement } | null>(null);
+const ask = ref<HTMLElement | { $el?: HTMLElement } | null>(null);
 const atBottom = ref(true);
 
 function logEl(): HTMLElement | null {
   const v = log.value;
 
   return v && '$el' in v ? (v.$el ?? null) : v;
+}
+
+/** The open card's box, at the end of the log, or null. */
+function askEl(): HTMLElement | null {
+  const v = ask.value;
+
+  return v && '$el' in v ? (v.$el ?? null) : v;
+}
+
+/**
+ * The open card brought into view (chat-ask-pin.mjs `askTop`): whole at the end when it fits, else from its top. `user`
+ * for the person's own press, which may move a phone's card to it as `toNewest` does; an arrival never moves that.
+ */
+function showAsk(user = false): void {
+  const el = logEl();
+  const top = askTop(el, askEl());
+
+  if (top === null || !el) {
+    if (user) {
+      toNewest();
+    } else {
+      scrollToEnd(true);
+    }
+
+    return;
+  }
+  // Off the bottom first, so the scroll this makes is not followed back down (onScroll).
+  atBottom.value = false;
+  el.scrollTop = top;
 }
 
 /**
@@ -259,6 +292,8 @@ watch(() => props.turns.length, (now, before) => {
 });
 // The working row is one more row at the bottom, and it arrives between polls too.
 watch(() => props.working, (now) => now && nextTick(() => scrollToEnd()));
+// A question arriving is brought into view when the log is at the bottom, and never moved to while reading back.
+watch(() => props.asking, (now) => now && nextTick(() => atBottom.value && showAsk()));
 
 let logObserver: ResizeObserver | null = null;
 
@@ -266,8 +301,14 @@ onMounted(() => {
   const el = logEl();
 
   if (typeof ResizeObserver !== 'undefined' && el) {
+    const sizes = {};
+
     logObserver = new ResizeObserver(() => {
-      if (atBottom.value) {
+      const card = askEl();
+      // What the history drew is followed; what an open card drew inside itself is not (chat-ask-pin.mjs).
+      const follow = followsGrowth(sizes, (el.firstElementChild as HTMLElement | null)?.offsetHeight || 0, card, card?.offsetHeight || 0);
+
+      if (atBottom.value && follow) {
         scrollToEnd(true);
       }
     });
@@ -322,6 +363,14 @@ defineExpose({ scrollToEnd, atBottom });
 
         <!-- One unified working indicator for the conversation and all of its subagents (SubagentStrip). -->
         <SubagentStrip v-if="working || subagents?.length" :rows="subagents || []" :working="working" :turn-at="turnAt" listed @stop="emit('stop')" @all="emit('subagents', $event)" />
+
+        <!-- What the conversation is waiting on, last: nothing drawn after it can push it out of view. -->
+        <Box
+          v-if="asking"
+          ref="ask"
+        >
+          <slot name="ask" />
+        </Box>
       </Stack>
     </Box>
 
@@ -342,14 +391,16 @@ defineExpose({ scrollToEnd, atBottom });
           <UiChip size="xs" title="Your next message" @click="stepMine(1)">↓ mine</UiChip>
         </template>
         <Transition name="turns-jump">
+          <!-- With no status row outside the log here, the jump is what says a question is waiting below. -->
           <UiChip
             v-if="!atBottom"
             size="xs"
             tone="accent"
-            title="Jump to the newest"
-            @click="toNewest"
+            :title="asking ? 'Jump to the question waiting for your answer' : 'Jump to the newest'"
+            data-testid="chat-turns-newest"
+            @click="asking ? showAsk(true) : toNewest()"
           >
-            ↓ newest
+            {{ asking ? '↓ question waiting' : '↓ newest' }}
           </UiChip>
         </Transition>
       </Row>

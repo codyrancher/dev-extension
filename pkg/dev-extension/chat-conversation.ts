@@ -109,6 +109,9 @@ import { connectionLooksSecret } from './connections.mjs';
 import { chatSignedOut } from './agent-signin.mjs';
 import { note as devNote } from './dev-log.mjs';
 import { askAgentSignin, SIGNIN_PREVIEW } from './agent-signin';
+import {
+  ASKING_TOOLS, askRecord, decisionOf, looseRecord, permissionMark, planKey,
+} from './chat-ask-record.mjs';
 import type { SessionMode } from './agent';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -166,7 +169,45 @@ export interface ConversationTurn extends ChatMessage {
   held?: boolean;
   /** Sent, and the agent rests or wakes: its badge says it goes once the agent is ready (BD-1w). */
   waking?: boolean;
-  toolRows: (ChatToolCall & { summary: string; summaryHtml: string })[];
+  toolRows: (ChatToolCall & { summary: string; summaryHtml: string; decided?: AskMark | null })[];
+  /** What an answered question, plan or subagent's permission left here, drawn after the tool rows (QH3). */
+  records?: AskRecord[];
+}
+
+/** A permission's row, as what this page chose for it says at its end and under it (chat-ask-record.mjs). */
+export interface AskMark {
+  word: string;
+  tone: string;
+  check: boolean;
+  label: string;
+  lines: string[];
+}
+
+/** A record in the history in place of a card (chat-ask-record.mjs): a question's pairs, or a plan's or a permission's line. */
+export interface AskRecord {
+  kind: 'question' | 'plan' | 'permission';
+  key: string;
+  pairs?: { asked: string; said: string; quiet: boolean }[];
+  title?: string;
+  tone?: string;
+  label?: string;
+  lines?: string[];
+  plan?: string;
+  command?: string;
+}
+
+/** What this page knew of one permission or plan it put up, by its call: asked, and what was chosen. */
+interface AskMemo {
+  asked?: boolean;
+  decision?: 'allow' | 'deny';
+  label?: string;
+  words?: string;
+  stopped?: boolean;
+  agent?: string;
+  description?: string;
+  command?: string;
+  /** The last turn when it was answered: where a record with no row here of its own is drawn. */
+  turnKey?: string;
 }
 
 /** A command this pane can be sent: claude's own, or a file in the pod. */
@@ -257,6 +298,8 @@ export interface ConversationDialog {
   onScreen?: boolean;
   /** The question tool call's id, so a host's own state about it can reset when it changes. */
   id?: string;
+  /** The call a structured permission is about, as its adapter names it (`toolCall.toolCallId`). */
+  callId?: string;
   /** Read off the pane rather than the transcript: it is on screen by construction. See paneAsk. */
   fromPane?: boolean;
   /** The key of the dialog's "Chat about this" row, when it was read off the pane. */
@@ -371,9 +414,11 @@ export function dialogFromAdapterRequests(activeRequests: any, cli: 'claude' | '
   const isPermission = req.kind === 'permission' || req.type === 'permission' || req.kind === 'approval' || req.type === 'approval';
   const type = isPermission ? 'permission' : String(req.type || req.kind || 'question');
   const rawOptions = Array.isArray(req.options) ? req.options : (Array.isArray(req.choices) ? req.choices : []);
+  // `optionId` is how both adapters name a choice, and what each takes back as the decision: a row's number in its
+  // place sent claude "2" for Deny, which it read as an allow, and agy an option it never offered.
   const options: DialogOption[] = rawOptions.length
     ? rawOptions.map((o: any, i: number) => ({
-      key:         String(o?.key ?? o?.id ?? o?.value ?? (i + 1)),
+      key:         String(o?.key ?? o?.optionId ?? o?.id ?? o?.value ?? (i + 1)),
       label:       String(o?.label ?? o?.title ?? o?.name ?? o?.key ?? ''),
       description: o?.description ? String(o.description) : undefined,
       selected:    Boolean(o?.selected || (i === 0 && !rawOptions.some((x: any) => x?.selected))),
@@ -387,7 +432,19 @@ export function dialogFromAdapterRequests(activeRequests: any, cli: 'claude' | '
         { key: 'deny', label: 'Deny', selected: false },
       ]
       : []);
-  const otherOpt = options.find((o) => o.action === 'other' || o.input);
+  /*
+   * claude's No takes the person's words to it with the denial (its control_response `message`), so its Deny row has
+   * the card's box for them, as the terminal's "No, and tell Claude what to do instead" has. agy's answer is an option
+   * alone (ACP's outcome has no words), so its rows stay as they are.
+   */
+  const denyAt = isPermission && cli === 'claude' ? rawOptions.findIndex((o: any) => /^reject/.test(String(o?.kind || ''))) : -1;
+  const deny = denyAt >= 0 ? options[denyAt] : (isPermission && cli === 'claude' ? options.find((o) => o.key === 'deny') : undefined);
+
+  if (deny) {
+    Object.assign(deny, { input: true, action: 'deny' });
+  }
+  // Not the Deny row's box: a message from the composer never answers a permission.
+  const otherOpt = options.find((o) => o.action === 'other' || (o.input && o.action !== 'deny'));
   const reply = req.reply || (req.allowOther || otherOpt ? 'other' : undefined);
 
   return {
@@ -407,6 +464,7 @@ export function dialogFromAdapterRequests(activeRequests: any, cli: 'claude' | '
     ...(otherOpt ? { otherKey: otherOpt.key } : {}),
     ...(req.detail && typeof req.detail === 'object' ? { detail: req.detail } : {}),
     ...(req.warning ? { warning: String(req.warning) } : {}),
+    ...(req.toolCall?.toolCallId ? { callId: String(req.toolCall.toolCallId) } : {}),
   };
 }
 
@@ -948,6 +1006,59 @@ export function useConversation(source: () => ConversationSource) {
     busy: false, idle: false, dialog: null, picker: null, gone: false, status: '',
   });
   /**
+   * The permissions and plans this page put up, by their call, and what was chosen (QH3). A permission leaves nothing
+   * in the transcript of its own, so this is its record, for as long as the page is open: no store of its own.
+   */
+  const asks = ref<Record<string, AskMemo>>({});
+
+  /** The call a permission or plan card is about: its adapter's, its hook's, or for a plan without one, what it says. */
+  function askCall(dialog: ConversationDialog | null): string {
+    if (!dialog || (dialog.type !== 'permission' && dialog.type !== 'plan')) {
+      return '';
+    }
+    // A plan's own id is its call's when the hook named it (hookQuestion's `asked:` is a stand-in for one).
+    const planId = dialog.type === 'plan' && dialog.id && !dialog.id.startsWith('asked:') ? dialog.id : '';
+    const id = dialog.callId || dialog.detail?.id || planId;
+
+    return id || (dialog.type === 'plan' ? planKey(dialog.prompt) : '');
+  }
+
+  watch(() => askCall(pane.value.dialog), (call) => {
+    const d = pane.value.dialog;
+
+    if (call && d?.type === 'permission' && !asks.value[call]) {
+      asks.value = {
+        ...asks.value,
+        [call]: {
+          asked: true, agent: d.detail?.agent || '', description: d.detail?.description || d.detail?.title || d.prompt || '', command: d.detail?.command || '',
+        },
+      };
+    }
+  });
+
+  /** What was chosen on a permission or plan card, remembered by its call for the record. */
+  function noteAnswer(dialog: ConversationDialog | null, chosen: DialogOption): void {
+    const call = askCall(dialog);
+
+    if (!call || !dialog) {
+      return;
+    }
+    const decision = decisionOf(chosen);
+    const last = messages.value[messages.value.length - 1];
+
+    asks.value = {
+      ...asks.value,
+      [call]: {
+        ...(asks.value[call] || {}),
+        asked:   true,
+        decision,
+        label:   chosen.label || '',
+        words:   decision === 'deny' ? String(chosen.text || '').trim() : '',
+        turnKey: asks.value[call]?.turnKey || last?.key || '',
+      },
+    };
+  }
+  /**
    * When the view was last known to be current, as ISO: a read landing, or the tick of a push that
    * is live. One that stops moving is a view that stopped being true.
    */
@@ -1348,7 +1459,10 @@ export function useConversation(source: () => ConversationSource) {
     } : {};
   }
 
-  const turns = computed<ConversationTurn[]>(() => shown.value.map((m) => ({
+  /** The calls drawn in this transcript, so a remembered permission with none of its own is drawn where it was answered. */
+  const drawnCalls = computed(() => new Set(shown.value.flatMap((m) => (m.tools || []).map((t: ChatToolCall) => t.id))));
+
+  const turns = computed<ConversationTurn[]>(() => shown.value.map((m, at) => ({
     ...m,
     ...agyReportNote(m),
     html:     m.role === 'user' ? renderPlain(m.text, m.parts) : linkPaths(renderMarkdown(m.text)),
@@ -1361,17 +1475,41 @@ export function useConversation(source: () => ConversationSource) {
     // vocabulary its CLI writes, and leaves with the badge and the one-line summary the view
     // draws, keyed on what the call DID. See chat-format.mjs - this is the one place a message
     // becomes something drawable, so it is the one place that has to do it.
-    toolRows: m.tools.map((t: ChatToolCall) => {
+    // A question or a plan answered is its record, in place of its row; still waiting, it is the card at the end.
+    toolRows: m.tools.filter((t: ChatToolCall) => !recordOf(t) && !(ASKING_TOOLS.has(t.name) && t.result === undefined && pane.value.dialog)).map((t: ChatToolCall) => {
       const call = canonicalTool(t);
       // The images a tool read in agy's transcript are named (`media`), not carried: drawn once read.
       const read = (Array.isArray((t as any).media) ? (t as any).media : []).map((one: any) => thumbs.value[one?.path]).filter((d: string) => d && d.startsWith('data:'));
 
       // A backgrounded command's output file (agy's `outputFile`), as a path the log opens like any other.
       const output = typeof (t as any).outputFile === 'string' && (t as any).outputFile ? ` · output ${ escapeText((t as any).outputFile) }` : '';
+      const decided = permissionMark(t, asks.value[t.id] || null, agentWord());
 
-      return { ...call, ...(read.length && !call.images?.length ? { images: read } : {}), summaryHtml: linkPaths(`${ escapeText(call.summary) }${ output }`) };
+      // Turned down, or stopped while it asked, is the person's doing: muted, never in the error tone of a call that failed.
+      const quiet = decided && (decided.word === 'Denied' || !decided.word) ? { resultIsError: false } : {};
+
+      return {
+        ...call, ...(read.length && !call.images?.length ? { images: read } : {}), summaryHtml: linkPaths(`${ escapeText(call.summary) }${ output }`), ...(decided ? { decided, ...quiet } : {}),
+      };
     }),
+    records: [
+      ...m.tools.map((t: ChatToolCall) => recordOf(t)).filter(Boolean),
+      ...Object.entries(asks.value)
+        .filter(([call, memo]) => !drawnCalls.value.has(call) && !call.startsWith('plan:') && (memo.turnKey === m.key || (at === shown.value.length - 1 && !shown.value.some((x) => x.key === memo.turnKey))))
+        .map(([call, memo]) => looseRecord(memo, call))
+        .filter(Boolean),
+    ] as AskRecord[],
   })));
+
+  /** The record a question or plan call has once answered, with what this page chose for it when it did. */
+  function recordOf(t: ChatToolCall): AskRecord | null {
+    if (!ASKING_TOOLS.has(t?.name)) {
+      return null;
+    }
+    const memo = asks.value[t.id] || (t.name === 'ExitPlanMode' ? asks.value[planKey((t.input as any)?.plan)] : undefined);
+
+    return askRecord(t, agentWord(), memo || null) as AskRecord | null;
+  }
 
   /** Every command that could be typed here: claude's own, then this pod's own. */
   const commands = computed<ChatCommand[]>(() => [...builtinCommandsFor(cli.value), ...custom.value]);
@@ -2958,6 +3096,7 @@ export function useConversation(source: () => ConversationSource) {
     if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
       // Over the socket whatever the row is, Other, Deny and Escape included: there is no screen to press keys on.
       if (dialog && await adapterChoose(dialog, chosen) === 'sent') {
+        noteAnswer(dialog, chosen);
         taskDone({ conversation: paneId.value, task: 'answered' });
         canForceSend.value = false;
         error.value = '';
@@ -2974,6 +3113,7 @@ export function useConversation(source: () => ConversationSource) {
       }
       if (chosen.action === 'deny') {
         await denyAndSay(chosen.text || '');
+        noteAnswer(dialog, chosen);
         pressed = true;
 
         return;
@@ -3002,6 +3142,7 @@ export function useConversation(source: () => ConversationSource) {
       }
       if (dialog.press === 'keys' || dialog.press === 'arrows') {
         await pressChoice(dialog, chosen);
+        noteAnswer(dialog, chosen);
         pressed = true;
 
         return;
@@ -3021,6 +3162,7 @@ export function useConversation(source: () => ConversationSource) {
         await wait(250);
         await keys('Enter');
         notePick(dialog, chosen, false);
+        noteAnswer(dialog, chosen);
       } else if (dialog.press === 'pick') {
         if (chosen.input) {
           // "No, keep planning" wants to be told what to change, and the box is where words go.
@@ -3035,6 +3177,7 @@ export function useConversation(source: () => ConversationSource) {
         }
         await keys(chosen.key);
         notePick(dialog, chosen, false);
+        noteAnswer(dialog, chosen);
       }
       pressed = true;
     } catch (e: any) {
@@ -3416,6 +3559,12 @@ export function useConversation(source: () => ConversationSource) {
    * actually stopped.
    */
   async function stop(): Promise<void> {
+    const waiting = pane.value.dialog?.type === 'permission' ? askCall(pane.value.dialog) : '';
+
+    // Stopped while it asked: its record says so, not that it was answered somewhere else.
+    if (waiting && !asks.value[waiting]?.decision) {
+      asks.value = { ...asks.value, [waiting]: { ...(asks.value[waiting] || {}), asked: true, stopped: true } };
+    }
     // Interrupted on the socket, waiting for one to open if it must: never Escape typed at a terminal it does not have.
     if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
       return adapterStop();
@@ -5298,7 +5447,10 @@ export function useConversation(source: () => ConversationSource) {
       return 'failed';
     }
     const permission = dialog.type === 'permission' && chosen.action !== 'other';
-    const payload: Record<string, unknown> = permission ? { requestId, decision: chosen.key, label: chosen.label } : {
+    const note = chosen.action === 'deny' ? String(chosen.text || '').trim() : '';
+    // claude's No, with the words from its row's box as the denial's `message`.
+    const decision = chosen.action === 'deny' ? { optionId: chosen.key, behavior: 'deny', ...(note ? { message: note } : {}) } : chosen.key;
+    const payload: Record<string, unknown> = permission ? { requestId, decision, label: chosen.label } : {
       requestId, ...(chosen.action === 'other' ? {} : { key: chosen.key }), answer: words, answers: { [requestId || 'answer']: words },
     };
 

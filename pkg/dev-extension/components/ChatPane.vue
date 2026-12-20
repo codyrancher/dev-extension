@@ -38,12 +38,14 @@ import { useImageFont } from '../draft-images.mjs';
 import { AGY_MODES } from '../agy-model.mjs';
 import { readDraft } from '../page-memory.mjs';
 import { takeConversationFocus, onConversationFocus, focusUnlessBusy } from '../chat-focus';
-import { scrollHeld } from '../design/attention';
+import { announce, scrollHeld } from '../design/attention';
+import { askTop, followsGrowth } from '../chat-ask-pin.mjs';
 import PodFileViewer from './PodFileViewer.vue';
 import DevDialog from './DevDialog.vue';
 import { UiModal as DevModal } from '../ui'; // ── workspace design ── the library's modal from its index, never by file
 import MediaViewer from './media/MediaViewer.vue';
 import ChatQuestion from './chat/ChatQuestion.vue';
+import ChatAskRecord from './chat/ChatAskRecord.vue';
 import ChatHookBlock from './chat/ChatHookBlock.vue';
 import ChatHookModalHost from './chat/ChatHookModalHost.vue';
 import SubagentStrip from './chat/SubagentStrip.vue';
@@ -76,7 +78,7 @@ export default {
   name: 'ChatPane',
 
   components: {
-    Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, ChatHookBlock, ChatHookModalHost, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait
+    Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, ChatAskRecord, ChatHookBlock, ChatHookModalHost, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait
   },
 
   mixins: [ask],
@@ -267,6 +269,8 @@ export default {
       mineNoteTimer:  null,
       hydrating:      false,
       atBottom:       true,
+      /** The open card has been on screen once: the status row's disc stops pulsing for it. */
+      askSeen:        false,
       mineIndex:      -1,
       /** A "mine" button is reading earlier pages for a message of yours. */
       seekingMine:    false,
@@ -417,8 +421,13 @@ export default {
       return showLabel(this.subagents, this.stripOpen);
     },
     /** Whether the status row's left has anything to say; without, the cost and the controls hold the row alone. */
+    /** A card open for this person to answer: a viewer's row keeps to the work word, since it is not theirs to answer. */
+    asksYou() {
+      return !!this.pane.dialog && !this.viewer;
+    },
+
     statusLeft() {
-      return !!((this.view === 'main' && this.anyWorking) || (this.signedOut && this.isClaude) || this.pasting || this.reconnecting || this.connecting || this.restingShown || this.goneShown);
+      return !!((this.view === 'main' && (this.anyWorking || this.asksYou)) || (this.signedOut && this.isClaude) || this.pasting || this.reconnecting || this.connecting || this.restingShown || this.goneShown);
     },
     /** The socket's one word (ST-1 to ST-3): connecting at first, reconnecting after a drop, and still connecting past 10 s. */
     connectionWords() {
@@ -588,6 +597,27 @@ export default {
     },
 
     /**
+     * A question put up at the end of the history: brought into view when the log is at the bottom (showAsk), and
+     * left where it is when the person has read back, where the status row says it waits. Redrawn (the next of
+     * several, a picker's rows), it moves nothing.
+     */
+    'pane.dialog'(now, before) {
+      if (!now || before) {
+        return;
+      }
+      if (!this.viewer) {
+        this.askSeen = false;
+        announce(`${ this.agentName } is waiting for your answer.`, this.$el);
+      }
+      this.$nextTick(() => {
+        if (this.atBottom) {
+          this.showAsk();
+        }
+        this.watchAsk();
+      });
+    },
+
+    /**
      * A message just sent, which is drawn the moment it is sent rather than when the transcript
      * catches up with it. It goes to the bottom wherever the person was reading, without waiting
      * for the poll that `grew` counts - that is half a second behind the message.
@@ -641,8 +671,13 @@ export default {
     const logNode = this.logEl();
 
     if (typeof ResizeObserver !== 'undefined' && logNode) {
+      this.askSizes = {};
       this.logObserver = new ResizeObserver(() => {
-        if (this.atBottom) {
+        const card = this.askEl();
+        // What the history drew is followed; what an open card drew inside itself is not (chat-ask-pin.mjs).
+        const follow = followsGrowth(this.askSizes, logNode.firstElementChild?.offsetHeight || 0, card, card?.offsetHeight || 0);
+
+        if (this.atBottom && follow) {
           this.scrollToEnd(true);
         }
       });
@@ -670,6 +705,7 @@ export default {
     clearTimeout(this.mineNoteTimer);
     clearTimeout(this.restoreTimer);
     this.logObserver?.disconnect();
+    this.askObserver?.disconnect();
     this.stopFocus?.();
     this.$el?.removeEventListener?.('keydown', this.onEscape);
   },
@@ -704,7 +740,7 @@ export default {
     /**
      * The status line's list at most 200 pixels, and less when the chat has not the room: what is left
      * of it after the composer, the row above it, the line itself and the few lines of history kept
-     * (the log's 120). A 200-pixel list in a 420-pixel drawer pushed the composer off the bottom.
+     * (120 pixels). A 200-pixel list in a 420-pixel drawer pushed the composer off the bottom.
      */
     sizeStripList() {
       const root = this.$el;
@@ -714,8 +750,7 @@ export default {
       if (!root || !log || !strip) {
         return;
       }
-      const dialog = root.querySelector('[data-testid="chat-dialog-box"]');
-      const fixed = [...root.children].filter((c) => c !== log && c !== strip && c !== dialog).reduce((n, c) => n + c.getBoundingClientRect().height, 0);
+      const fixed = [...root.children].filter((c) => c !== log && c !== strip).reduce((n, c) => n + c.getBoundingClientRect().height, 0);
       // The link to the whole panel under the list; the status row is with the rest of what is fixed.
       const room = root.clientHeight - fixed - 120 - 28;
 
@@ -911,6 +946,57 @@ export default {
         el.scrollTop = el.scrollHeight;
         this.atBottom = true;
       }
+    },
+
+    /** The open card, at the end of the log, or null. */
+    askEl() {
+      return this.logEl()?.querySelector?.('[data-testid="chat-dialog-box"]') || null;
+    },
+
+    /**
+     * The open card brought into view (chat-ask-pin.mjs `askTop`): whole at the end when it fits, else from its top
+     * with its answer row held at the bottom. `user` for the person's own press, which a landing gives way to.
+     */
+    showAsk(user = false) {
+      const log = this.logEl();
+      const top = askTop(log, this.askEl());
+
+      if (top === null) {
+        this.scrollToEnd(true, user);
+
+        return;
+      }
+      if (!user && scrollHeld(log)) {
+        return;
+      }
+      // Off the bottom first, so the scroll this makes is not followed back down (onScroll).
+      this.atBottom = false;
+      log.scrollTop = top;
+    },
+
+    /** Until the open card has been in the log's view once, which is what stops the status row's disc pulsing. */
+    watchAsk() {
+      const log = this.logEl();
+      const card = this.askEl();
+
+      if (this.askSeen || !card || card === this.askWatched || typeof IntersectionObserver === 'undefined') {
+        return;
+      }
+      this.askObserver?.disconnect();
+      this.askWatched = card;
+      this.askObserver = new IntersectionObserver((seen) => {
+        if (seen.some((e) => e.isIntersecting)) {
+          this.askSeen = true;
+          this.askObserver?.disconnect();
+        }
+      }, { root: log });
+      this.askObserver.observe(card);
+    },
+
+    /** The status row's word, pressed: the card in view, and the keyboard on its first answer. */
+    toQuestion() {
+      this.showAsk(true);
+      this.askEl()?.querySelector?.('button, [role="radio"], input, textarea')?.focus?.({ preventScroll: true });
     },
 
     /** A click or tap into the box: the owner's starts a resting chat's agent (CC-4); a viewer's never does. */
@@ -1457,12 +1543,10 @@ export default {
       :working="working"
       :status="pane.status"
     >
-      <!-- At least a few lines of history while a question is up: the card gives way and scrolls first. -->
       <Box
         ref="log"
         scroll="y"
         fill
-        :min-height="pane.dialog ? '120px' : ''"
         gutter="transcript"
         inset-top
         @click="onLogClick"
@@ -1892,6 +1976,22 @@ export default {
                                 inline
                                 :html="t.summaryHtml"
                               />
+                              <template v-if="t.decided && t.decided.word">
+                                <UiIcon
+                                  v-if="t.decided.check"
+                                  name="icon-checkmark"
+                                  size="xs"
+                                  :tone="t.decided.tone"
+                                />
+                                <UiText
+                                  size="xs"
+                                  :tone="t.decided.tone"
+                                  nowrap
+                                  data-testid="chat-tool-decided"
+                                >
+                                  {{ t.decided.word }}
+                                </UiText>
+                              </template>
                             </template>
                             <Stack gap="1">
                               <UiText
@@ -1928,6 +2028,21 @@ export default {
                               </UiCode>
                             </Stack>
                           </UiDisclosure>
+                          <UiText
+                            v-if="t.decided && t.decided.label"
+                            size="xs"
+                            tone="muted"
+                          >
+                            {{ t.decided.label }}
+                          </UiText>
+                          <UiText
+                            v-for="line in (t.decided ? t.decided.lines : [])"
+                            :key="line"
+                            size="sm"
+                            :tone="/^You said:/.test(line) ? 'default' : 'muted'"
+                          >
+                            {{ line }}
+                          </UiText>
                           <Row
                             v-if="t.images && t.images.length"
                             gap="2"
@@ -1992,6 +2107,22 @@ export default {
                               inline
                               :html="t.summaryHtml"
                             />
+                            <template v-if="t.decided && t.decided.word">
+                              <UiIcon
+                                v-if="t.decided.check"
+                                name="icon-checkmark"
+                                size="xs"
+                                :tone="t.decided.tone"
+                              />
+                              <UiText
+                                size="xs"
+                                :tone="t.decided.tone"
+                                nowrap
+                                data-testid="chat-tool-decided"
+                              >
+                                {{ t.decided.word }}
+                              </UiText>
+                            </template>
                           </template>
                           <Stack gap="1">
                             <UiText
@@ -2028,6 +2159,21 @@ export default {
                             </UiCode>
                           </Stack>
                         </UiDisclosure>
+                        <UiText
+                          v-if="t.decided && t.decided.label"
+                          size="xs"
+                          tone="muted"
+                        >
+                          {{ t.decided.label }}
+                        </UiText>
+                        <UiText
+                          v-for="line in (t.decided ? t.decided.lines : [])"
+                          :key="line"
+                          size="sm"
+                          :tone="/^You said:/.test(line) ? 'default' : 'muted'"
+                        >
+                          {{ line }}
+                        </UiText>
                         <Row
                           v-if="t.images && t.images.length"
                           gap="2"
@@ -2045,6 +2191,12 @@ export default {
                       </template>
                     </Stack>
                   </Stack>
+                  <!-- What an answered question or plan left, in place of its row; a subagent's permission, where it was answered. -->
+                  <ChatAskRecord
+                    v-for="record in m.records || []"
+                    :key="record.key"
+                    :record="record"
+                  />
                   <!-- The subagents this message started, each said where it was started and kept live (SubagentLaunch). -->
                   <SubagentLaunch
                     v-for="l in launchesIn(m)"
@@ -2249,6 +2401,23 @@ export default {
               Close
             </UiButton>
           </Row>
+          <!--
+            What the pane is asking, as the last of the history so it scrolls with it: one renderer for every dialog,
+            an inline chat's and this drawer's (components/chat/ChatQuestion.vue). What a choice presses is the
+            conversation's business.
+          -->
+          <Box
+            v-if="pane.dialog"
+            data-testid="chat-dialog-box"
+          >
+            <ChatQuestion
+              :dialog="pane.dialog"
+              :agent="agentName"
+              @choose="choose"
+              @next="nextQuestion"
+              @code="(text) => { code = text; submitCode(); }"
+            />
+          </Box>
         </Stack>
       </Box>
     </slot>
@@ -2392,27 +2561,6 @@ export default {
     </Box>
 
     <!--
-      What the pane is asking: one renderer for every dialog, an inline chat's and this drawer's
-      (components/chat/ChatQuestion.vue). What a choice presses is the conversation's business.
-    -->
-    <Box
-      v-if="pane.dialog"
-      gutter="transcript"
-      pad="2"
-      scroll="y"
-      max-height="50%"
-      data-testid="chat-dialog-box"
-    >
-      <ChatQuestion
-        :dialog="pane.dialog"
-        :agent="agentName"
-        @choose="choose"
-        @next="nextQuestion"
-        @code="(text) => { code = text; submitCode(); }"
-      />
-    </Box>
-
-    <!--
       What is running beside the conversation, opened: its list, directly above the status row that
       says it (components/chat/SubagentStrip.vue, drawn here without its own line). Kept while a
       subagent's transcript is shown, so the View that opened it is there to take the focus back.
@@ -2469,8 +2617,33 @@ export default {
             align="center"
             data-testid="chat-status-row"
           >
+            <!-- What waits for the person, in the work word's place: a press goes to it. -->
             <Row
-              v-if="view === 'main' && anyWorking"
+              v-if="view === 'main' && asksYou"
+              gap="2"
+              align="center"
+              data-testid="chat-status-asking"
+            >
+              <UiDot
+                tone="asking"
+                :pulse="!askSeen"
+              />
+              <UiButton
+                variant="link"
+                size="xs"
+                data-testid="chat-status-ask"
+                @click="toQuestion"
+              >
+                <UiText
+                  size="sm"
+                  tone="asking"
+                >
+                  Waiting for your answer
+                </UiText>
+              </UiButton>
+            </Row>
+            <Row
+              v-else-if="view === 'main' && anyWorking"
               gap="2"
               align="center"
               role="status"

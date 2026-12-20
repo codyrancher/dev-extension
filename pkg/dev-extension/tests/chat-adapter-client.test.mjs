@@ -78,6 +78,7 @@ async function makeAdapterRig() {
     `import { chatTroubleNone, chatTroubleFailed, chatTroubleDue, chatTroubleLine } from ${ JSON.stringify(chatQuietImport) };`,
     `import { formatToolOutput } from ${ JSON.stringify(chatFormatImport) };`,
     `import { promptKey, RAW_WORDS } from ${ JSON.stringify(chatStateImport) };`,
+    `import { decisionOf, planKey } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-ask-record.mjs')).href) };`,
     'type ChatMessage = any;',
     'type ChatToolCall = any;',
     'type ConversationDialog = any;',
@@ -148,6 +149,10 @@ async function makeAdapterRig() {
     'const agyStatus = ref<any>(null);',
     'const state = ref<any>({ phase: "absent", status: "", queue: [], question: null, login: null, model: "", effort: "", cost: null });',
     'const pane = ref<any>({ busy: false, idle: false, gone: false, dialog: null, picker: null, status: "" });',
+    // What the page remembers of a permission or plan it put up (QH3): choose and stop write it. Its watch, which marks
+    // a card seen, is chat-ask-record.test.mjs's to run.
+    'const watch = () => {};',
+    chatSource.slice(chatSource.indexOf('  const asks = ref<'), chatSource.indexOf('  /**\n   * When the view was last known to be current')),
     'const polledAt = ref("");',
     'const clock = ref(Date.now());',
     'const grew = ref(0);',

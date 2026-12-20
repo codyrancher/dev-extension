@@ -221,11 +221,22 @@ function onCode(text: string): void {
           :grew="grew"
           :restarted="restarted"
           :thumb="chat.thumbFor"
+          :asking="!!pane.dialog"
           @resend="chat.resend($event)"
           @discard="chat.discard($event)"
           @stop="chat.stop()"
           @subagents="openSubagents"
-        />
+        >
+          <template #ask>
+            <ChatQuestion
+              v-if="pane.dialog"
+              :dialog="pane.dialog"
+              @choose="onChoose($event)"
+              @next="chat.nextQuestion()"
+              @code="onCode"
+            />
+          </template>
+        </ChatTurns>
         <SubagentPanel
           :open="subagentsOpen"
           :anchor="subagentsAt"
@@ -236,9 +247,9 @@ function onCode(text: string): void {
         />
       </Box>
 
-      <!-- What it is waiting on, above the box so it cannot scroll away. -->
+      <!-- Only the answer: with no history to draw it in, what it is waiting on is above the box. -->
       <ChatQuestion
-        v-if="pane.dialog"
+        v-if="pane.dialog && compact"
         :dialog="pane.dialog"
         @choose="onChoose($event)"
         @next="chat.nextQuestion()"

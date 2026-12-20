@@ -16,6 +16,7 @@
 import { computed, ref } from 'vue';
 import { ago, fullTime, heldBadge, toolGroup } from '../../chat-state.mjs';
 import ChatToolRow from './ChatToolRow.vue';
+import ChatAskRecord from './ChatAskRecord.vue';
 import ChatHookBlock from './ChatHookBlock.vue';
 import SubagentLaunch from './SubagentLaunch.vue';
 import CredentialWait from './CredentialWait.vue';
@@ -292,6 +293,8 @@ const hookSegments = computed(() => {
         :call="call"
         :tool-io="toolIo"
       />
+      <!-- What an answered question or plan left, in place of its row; a subagent's permission, where it was answered. -->
+      <ChatAskRecord v-for="record in turn.records || []" :key="record.key" :record="record" />
       <!-- The subagents this turn started, said where they were started and kept live (SubagentLaunch). -->
       <SubagentLaunch v-for="l in launches" :key="`launch-${ l.call.id }`" :row="l.row" :data-launch="l.call.id" />
       <CredentialWait v-for="w in waits" :key="`wait-${ w.service }`" :wait="w" :latest="latest" />

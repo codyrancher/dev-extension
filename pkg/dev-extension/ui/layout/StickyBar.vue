@@ -36,11 +36,13 @@ export default {
     /**
      * The ground it sits on: '' the page's or a dialog's, 'raised' a raised box's (`--dev-card-bg`), so a tracker's
      * head stuck at the top of its scroller is the color of the box it heads, not of the page under the box.
+     * 'accent' and 'warning' are those Cards' own, drawn opaque over the ground under the card (`--dev-ground`, which a
+     * terminal-toned Box sets), so a chat's question card has one color under its answer row while the row is stuck.
      */
     tone: {
       type:      String,
       default:   '',
-      validator: (v) => ['', 'raised'].includes(v),
+      validator: (v) => ['', 'raised', 'accent', 'warning'].includes(v),
     },
     /** Which edge of its scroller it sticks to: 'top' (a heading) or 'bottom' (an action bar). */
     edge: {
@@ -137,7 +139,7 @@ export default {
   />
   <div
     class="sticky-bar"
-    :class="{ 'sticky-bar--sticky': sticky, 'sticky-bar--stuck': sticky && stuck, 'sticky-bar--controls': controls, 'sticky-bar--raised': tone === 'raised', 'sticky-bar--bottom': edge === 'bottom' }"
+    :class="{ 'sticky-bar--sticky': sticky, 'sticky-bar--stuck': sticky && stuck, 'sticky-bar--controls': controls, 'sticky-bar--raised': tone === 'raised', 'sticky-bar--accent': tone === 'accent', 'sticky-bar--warning': tone === 'warning', 'sticky-bar--bottom': edge === 'bottom' }"
     :style="inset ? { [edge === 'bottom' ? 'bottom' : 'top']: `${ -inset }px` } : undefined"
     v-bind="$attrs"
   >
@@ -195,6 +197,15 @@ export default {
 /* After the rules above, so it wins over both grounds they paint. */
 .sticky-bar--raised {
   background: var(--dev-card-bg);
+}
+
+/* Card's accent and warning tones (ui/layout/Card.vue), the translucent one composed over the ground it sits on. */
+.sticky-bar--accent {
+  background: color-mix(in srgb, var(--dev-accent) 6%, var(--dev-ground, var(--body-bg)));
+}
+
+.sticky-bar--warning {
+  background: var(--warning-banner-bg);
 }
 
 /* An action bar: its content at full width, and its rule above it while something passes under it. */

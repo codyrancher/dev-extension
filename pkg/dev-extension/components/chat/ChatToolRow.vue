@@ -4,7 +4,7 @@
  */
 import { ref } from 'vue';
 import {
-  Row, Stack, UiCode, UiDisclosure, UiImage, UiRichText, UiText,
+  Row, Stack, UiCode, UiDisclosure, UiIcon, UiImage, UiRichText, UiText,
 } from '../../ui';
 import type { ConversationTurn } from '../../chat-conversation';
 
@@ -41,12 +41,29 @@ const CUT = 6000;
         :html="call.summaryHtml"
       />
       <UiText
-        v-if="call.result === undefined"
+        v-if="call.result === undefined && !(call.decided && call.decided.word)"
         size="xs"
         tone="accent"
       >
         …
       </UiText>
+      <!-- What the person chose when it asked, at its end (QH3): a permission leaves no record of its own. -->
+      <template v-if="call.decided && call.decided.word">
+        <UiIcon
+          v-if="call.decided.check"
+          name="icon-checkmark"
+          size="xs"
+          :tone="call.decided.tone"
+        />
+        <UiText
+          size="xs"
+          :tone="call.decided.tone"
+          nowrap
+          data-testid="chat-tool-decided"
+        >
+          {{ call.decided.word }}
+        </UiText>
+      </template>
     </template>
     <Stack gap="1">
       <UiText size="xs" weight="semibold" tone="muted">IN</UiText>
@@ -58,6 +75,21 @@ const CUT = 6000;
     </Stack>
   </UiDisclosure>
 
+  <UiText
+    v-if="call.decided && call.decided.label"
+    size="xs"
+    tone="muted"
+  >
+    {{ call.decided.label }}
+  </UiText>
+  <UiText
+    v-for="line in (call.decided ? call.decided.lines : [])"
+    :key="line"
+    size="sm"
+    :tone="/^You said:/.test(line) ? 'default' : 'muted'"
+  >
+    {{ line }}
+  </UiText>
   <!-- An image the tool returned is worth seeing without opening the row. -->
   <Row v-if="call.images && call.images.length" gap="2" wrap>
     <UiImage

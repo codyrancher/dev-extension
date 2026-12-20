@@ -10,9 +10,10 @@
  * only passes a choice on. Rows that want words - an answer of one's own, "No, and tell Claude what
  * to do instead" - have a field of their own here and send their words with the choice.
  *
- * It is drawn above the composer rather than in the log, because it is not something that was
- * said - it is the conversation waiting on you, and a question that scrolled away with the
- * transcript was a conversation that looked idle while it was blocked.
+ * Its host draws it as the last of the history (a compact inline chat, which has none, above its
+ * box), so the history is the one thing that scrolls: a long command or plan is drawn in full
+ * rather than in a scroller of its own. The host follows it at the bottom and, read back, says a
+ * question is waiting rather than moving the log.
  *
  * The drawer's ChatPane draws its card with this too, so there is one renderer for the dialog.
  */
@@ -21,7 +22,7 @@ import {
 } from 'vue';
 import { useNow } from '../../now';
 import {
-  Card, Row, Stack, UiButton, UiChip, UiCode, UiDisclosure, UiInput, UiLink, UiSplitButton, UiText,
+  Card, Row, Stack, StickyBar, UiButton, UiChip, UiCode, UiDisclosure, UiInput, UiLink, UiSplitButton, UiText,
 } from '../../ui';
 import type { ConversationDialog, DialogOption } from '../../chat-conversation';
 import { askState, askedByItself } from '../../connect';
@@ -67,6 +68,11 @@ function mark(option: DialogOption): string {
 }
 const fields = computed(() => props.dialog.options.filter((o) => o.input && o.action));
 const previews = computed(() => props.dialog.options.filter((o) => o.preview));
+/** The card's tone, which its answer row's ground is too while that row is stuck. */
+const tone = computed(() => (props.dialog.type === 'permission' && props.dialog.warning ? 'warning' : 'accent'));
+/** Whether there is an answer row to hold at the bottom: what the template under it draws, any of it. */
+const answering = computed(() => !!(props.dialog.next || fields.value.length || props.dialog.kind === 'picker'
+  || (!listed.value && chips.value.length) || (!chips.value.length && props.dialog.kind === 'options')));
 
 /** The countdown the CLI is running, counted down here from when it was read. */
 const left = computed(() => {
@@ -165,7 +171,7 @@ async function signIn(): Promise<void> {
 <template>
   <Card
     as="section"
-    :tone="dialog.type === 'permission' && dialog.warning ? 'warning' : 'accent'"
+    :tone="tone"
     pad="3"
     gap="2"
     data-testid="chat-dialog"
@@ -224,7 +230,8 @@ async function signIn(): Promise<void> {
         v-if="detail.command"
         block
         wrap
-        max-height="260px"
+        :copy="detail.command"
+        copy-label="Copy command"
       >
         {{ detail.command }}
       </UiCode>
@@ -232,7 +239,6 @@ async function signIn(): Promise<void> {
         v-if="detail.diff"
         block
         wrap
-        max-height="260px"
       >
         {{ detail.diff }}
       </UiCode>
@@ -297,7 +303,6 @@ async function signIn(): Promise<void> {
       v-else-if="dialog.prompt"
       block
       wrap
-      max-height="220px"
     >
       {{ dialog.prompt }}
     </UiCode>
@@ -380,72 +385,7 @@ async function signIn(): Promise<void> {
         </Stack>
       </Card>
     </Stack>
-    <Row
-      v-if="listed && dialog.next"
-      justify="end"
-    >
-      <UiButton
-        variant="primary"
-        size="small"
-        data-testid="chat-dialog-next"
-        @click="emit('next')"
-      >
-        {{ dialog.next }}
-      </UiButton>
-    </Row>
-    <Row
-      v-if="!listed && (chips.length || dialog.next)"
-      gap="2"
-      wrap
-    >
-      <UiChip
-        v-for="option in chips"
-        :key="option.key"
-        size="md"
-        :selected="!!option.selected"
-        :title="option.description || ''"
-        :aria-pressed="dialog.press === 'toggle' ? String(option.selected) : undefined"
-        data-testid="chat-dialog-option"
-        @click="emit('choose', option)"
-      >
-        <UiText
-          v-if="dialog.kind !== 'review' && /^\d+$/.test(option.key)"
-          size="xs"
-          tone="muted"
-          mono
-        >
-          {{ dialog.press === 'toggle' ? (option.selected ? '☑' : '☐') : option.key }}
-        </UiText>
-        <UiText size="sm">
-          {{ option.label }}
-        </UiText>
-        <UiText
-          v-if="option.description"
-          size="xs"
-          tone="muted"
-        >
-          {{ option.description }}
-        </UiText>
-      </UiChip>
-      <UiChip
-        v-if="dialog.next"
-        size="md"
-        tone="accent"
-        @click="emit('next')"
-      >
-        {{ dialog.next }} →
-      </UiChip>
-    </Row>
-    <UiText
-      v-else-if="!chips.length && !dialog.next && dialog.kind === 'options' && !fields.length"
-      as="p"
-      size="xs"
-      tone="muted"
-    >
-      The choices are in the terminal; they show here once they are on its screen.
-    </UiText>
-
-    <!-- Each answer's preview, which is what a preview question is asking about. -->
+    <!-- Each answer's preview, which is what a preview question is asking about: read above its answers, not held with them. -->
     <Stack
       v-if="previews.length"
       gap="1"
@@ -467,52 +407,128 @@ async function signIn(): Promise<void> {
         <UiCode
           block
           wrap
-          max-height="260px"
         >
           {{ option.preview }}
         </UiCode>
       </UiDisclosure>
     </Stack>
-
-    <!-- Rows that want words: an answer of one's own, a "no" with what to do instead. -->
-    <Row
-      v-for="option in fields"
-      :key="`field-${ option.key }`"
-      gap="2"
-      align="center"
-      wrap
+    <!--
+      The answers, held at the bottom of the view while the card is in it: a card taller than the view is shown from
+      its top, and its long command or plan scrolls under them (spec QH2). Its own scroller is the history's.
+    -->
+    <StickyBar
+      v-if="answering"
+      edge="bottom"
+      :tone="tone"
+      data-testid="chat-dialog-answers"
     >
-      <UiInput
-        v-model="words[option.key]"
-        type="text"
-        :placeholder="option.action === 'deny' ? 'What should it do instead? (optional)' : 'Your answer'"
-        :aria-label="option.label"
-        @keydown.enter.prevent="chooseWith(option)"
-      />
-      <UiButton
-        :variant="option.action === 'deny' ? 'secondary' : 'primary'"
-        size="small"
-        :disabled="option.action === 'other' && !String(words[option.key] || '').trim()"
-        data-testid="chat-dialog-field"
-        @click="chooseWith(option)"
-      >
-        {{ option.label }}
-      </UiButton>
-    </Row>
+      <Stack gap="2">
+        <Row
+          v-if="listed && dialog.next"
+          justify="end"
+        >
+          <UiButton
+            variant="primary"
+            size="small"
+            data-testid="chat-dialog-next"
+            @click="emit('next')"
+          >
+            {{ dialog.next }}
+          </UiButton>
+        </Row>
+        <Row
+          v-if="!listed && (chips.length || dialog.next)"
+          gap="2"
+          wrap
+        >
+          <UiChip
+            v-for="option in chips"
+            :key="option.key"
+            size="md"
+            :selected="!!option.selected"
+            :title="option.description || ''"
+            :aria-pressed="dialog.press === 'toggle' ? String(option.selected) : undefined"
+            data-testid="chat-dialog-option"
+            @click="emit('choose', option)"
+          >
+            <UiText
+              v-if="dialog.kind !== 'review' && /^\d+$/.test(option.key)"
+              size="xs"
+              tone="muted"
+              mono
+            >
+              {{ dialog.press === 'toggle' ? (option.selected ? '☑' : '☐') : option.key }}
+            </UiText>
+            <UiText size="sm">
+              {{ option.label }}
+            </UiText>
+            <UiText
+              v-if="option.description"
+              size="xs"
+              tone="muted"
+            >
+              {{ option.description }}
+            </UiText>
+          </UiChip>
+          <UiChip
+            v-if="dialog.next"
+            size="md"
+            tone="accent"
+            @click="emit('next')"
+          >
+            {{ dialog.next }} →
+          </UiChip>
+        </Row>
+        <UiText
+          v-else-if="!chips.length && !dialog.next && dialog.kind === 'options' && !fields.length"
+          as="p"
+          size="xs"
+          tone="muted"
+        >
+          The choices are in the terminal; they show here once they are on its screen.
+        </UiText>
 
-    <Row
-      v-if="dialog.kind === 'picker'"
-      gap="2"
-      align="center"
-    >
-      <UiChip
-        size="md"
-        title="Send Escape to close it"
-        @click="emit('choose', { key: 'escape', action: 'escape' })"
-      >
-        Escape
-      </UiChip>
-    </Row>
+        <!-- Rows that want words: an answer of one's own, a "no" with what to do instead. -->
+        <Row
+          v-for="option in fields"
+          :key="`field-${ option.key }`"
+          gap="2"
+          align="center"
+          wrap
+        >
+          <UiInput
+            v-model="words[option.key]"
+            type="text"
+            :placeholder="option.action === 'deny' ? 'What should it do instead? (optional)' : 'Your answer'"
+            :aria-label="option.label"
+            @keydown.enter.prevent="chooseWith(option)"
+          />
+          <UiButton
+            :variant="option.action === 'deny' ? 'secondary' : 'primary'"
+            size="small"
+            :disabled="option.action === 'other' && !String(words[option.key] || '').trim()"
+            data-testid="chat-dialog-field"
+            @click="chooseWith(option)"
+          >
+            {{ option.label }}
+          </UiButton>
+        </Row>
+
+        <Row
+          v-if="dialog.kind === 'picker'"
+          gap="2"
+          align="center"
+        >
+          <UiChip
+            size="md"
+            title="Send Escape to close it"
+            @click="emit('choose', { key: 'escape', action: 'escape' })"
+          >
+            Escape
+          </UiChip>
+        </Row>
+      </Stack>
+    </StickyBar>
 
     <UiText
       v-if="hint"
