@@ -195,19 +195,20 @@ test('workspace spec 8: one status row, one control row tall, role="status": the
 
   // One unified working indicator for all agents/subagents in the status row, a link when subagents are working, Stop beside it.
   // First an open card's own word, which takes the work word's place (chat-ask-inline.test.mjs), else the work word.
-  assert.match(pane, /data-testid="chat-status-row"\n\s*>\n\s*<!--[^\n]*-->\n\s*<Row\n\s*v-if="view === 'main' && asksYou"[\s\S]*?<\/Row>\n\s*<Row\n\s*v-else-if="view === 'main' && anyWorking"\n\s*gap="2"\n\s*align="center"\n\s*role="status"/);
-  assert.ok(pane.indexOf('data-testid="subagent-strip-open"') < pane.indexOf('data-testid="chat-status-state"'), 'the working link before the resting or error words');
+  assert.match(pane, /data-testid="chat-status-row"\n\s*>\n\s*<!--[^\n]*-->\n\s*<Row\n\s*v-if="view === 'main' && asksYou"[\s\S]*?<\/Row>\n\s*<!--[\s\S]*?-->\n\s*<UiWorking\n\s*v-else-if="view === 'main' && anyWorking"/);
+  assert.ok(pane.indexOf('data-testid="chat-status-work"') < pane.indexOf('data-testid="chat-status-state"'), 'the working link before the resting or error words');
   assert.match(pane, /role="status"\n\s*data-testid="chat-status-state"/);
-  const status = pane.slice(pane.indexOf('data-testid="chat-status-row"'), pane.indexOf('data-testid="subagent-strip-open"'));
+  const status = pane.slice(pane.indexOf('data-testid="chat-status-row"'), pane.indexOf('data-testid="chat-status-work"'));
 
   assert.doesNotMatch(status, /sessionCost/, 'the cost is not news to read out');
   assert.match(pane, /<UiText\n\s*v-if="sessionCost"\n\s*size="xs"\n\s*tone="muted"\n\s*tabular\n\s*nowrap/, 'tabular, not mono, beside the model chip');
   assert.match(pane, /:aria-label="showName"\n\s*:aria-expanded="String\(stripOpen\)"/);
   assert.match(pane, /<Box\n\s*gutter="transcript"\n\s*pad="3"\n\s*compact\n\s*>/, '6 above and below: 36');
-  assert.match(row, /\{\{ workingWords \}\}/);
+  assert.match(row, /:label="workingWords"/);
   assert.match(row, /data-testid="chat-resting"/);
   assert.ok(pane.indexOf('v-if="sessionCost"') > pane.indexOf("@click=\"toggleMenu('model')\""), 'the cost after the model chip');
-  assert.match(pane, /data-testid="subagent-strip-open"\n\s*@click="toggleStrip"/);
+  assert.match(pane, /data-testid="chat-status-work"\n\s*@press="toggleStrip"/);
+  assert.match(pane, /querySelector\?\.\('\[data-testid="chat-status-work"\] \[data-ui-working-press\]'\)/, 'Escape gives the focus back to the words');
   assert.doesNotMatch(source('components/chat/SubagentAnnouncer.vue'), /role="status"/);
   // The strip's line is not a live region: its words tick every second. UiWorking says once that the work began.
   assert.doesNotMatch(source('components/chat/SubagentStrip.vue'), /role="status"/);

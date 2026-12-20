@@ -266,6 +266,20 @@ test('a running command group: the mark before the running tool\'s name, which s
   assert.match(read('components/chat/ChatTurns.vue'), /<SubagentStrip [^>]*:agent="agent \|\| 'Claude'"/, 'the run log names its agent');
 });
 
+test('ChatPane, which the drawer, the Conversations page, the rail and the phone draw: the status row and every running item', () => {
+  const pane = read('components/ChatPane.vue');
+
+  assert.match(pane, /<UiWorking\n\s*v-else-if="view === 'main' && anyWorking"\n\s*:label="workingWords"\n\s*:pressable="hasWorkingSubagents"\n\s*:announce="`\$\{ agentName \} is working\.`"\n\s*:aria-label="showName"\n\s*:aria-expanded="String\(stripOpen\)"\n\s*:aria-controls="stripListId"\n\s*data-testid="chat-status-work"\n\s*@press="toggleStrip"\n\s*\/>/);
+  assert.match(pane, /stripToggleEl\(\) \{\n\s*return this\.\$el\?\.querySelector\?\.\('\[data-testid="chat-status-work"\] \[data-ui-working-press\]'\) \|\| null;/, 'Escape gives the focus back to the words');
+  assert.match(pane, /<template v-if="isThinkingLive\(m\)">\n\s*<UiWorking size="sm" \/>/, 'a live thought');
+  assert.match(pane, /<template v-if="g\.running && !groupOpen\(m\.key\)">\n\s*<UiWorking size="sm" \/>/, 'a running tool group');
+  assert.equal(pane.match(/<UiWorking\n\s*v-if="t\.result === undefined"\n\s*size="sm"\n\s*\/>/g)?.length, 2, 'a running tool row, in a group and alone');
+  assert.equal(pane.match(/<UiWorking\b/g).length, 5, 'the row and the four running items, nothing else');
+  assert.doesNotMatch(pane, /<UiDot\n\s*tone="working"/, 'no still working disc left');
+  assert.match(pane, /<UiDot\n\s*tone="asking"\n\s*:pulse="!askSeen"\n\s*\/>/, 'a question keeps its own disc: something unseen, not work');
+  assert.match(pane, /UiTextarea, UiWorking,\n\} from '\.\.\/ui';/);
+});
+
 test('the motion: bars rise and fall in turn on transform alone, the words shimmer toward the body text', () => {
   const bar = block(style, '\n  &__bar {');
 
