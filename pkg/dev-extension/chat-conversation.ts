@@ -45,7 +45,7 @@ import {
   sentVerdict, storedPending, sentCheckWait, resendPlan, SENT_SLACK_MS, updateWords, RAW_WORDS,
 } from './chat-state.mjs';
 import {
-  dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen, composerDraft, paneHasComposer, chatRowOnScreen, onLastRow,
+  dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen, composerDraft, paneHasComposer, chatRowOnScreen, onLastRow, permissionDetail,
 } from './chat-dialog.mjs';
 import {
   RESTART_NONE, inTurn, restartDrops, restartFailure, restartLook, updateLine,
@@ -112,6 +112,9 @@ import { askAgentSignin, SIGNIN_PREVIEW } from './agent-signin';
 import {
   ASKING_TOOLS, askRecord, decisionOf, looseRecord, permissionMark, planKey,
 } from './chat-ask-record.mjs';
+import {
+  freshSteps, stepChoose, stepDialog, stepQuestions,
+} from './chat-ask-steps.mjs';
 import type { SessionMode } from './agent';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -240,7 +243,7 @@ export interface DialogOption {
   input?: boolean;
   /** A preview the question offers beside this answer (AskUserQuestion's `preview`). */
   preview?: string;
-  action?: 'other' | 'deny' | 'dismiss' | 'escape';
+  action?: 'other' | 'deny' | 'dismiss' | 'escape' | 'next';
   /** The words an `input` row was given, when it is chosen. */
   text?: string;
 }
@@ -300,6 +303,10 @@ export interface ConversationDialog {
   id?: string;
   /** The call a structured permission is about, as its adapter names it (`toolCall.toolCallId`). */
   callId?: string;
+  /** Every question a structured claude question asks, as its tool was given them (chat-ask-steps.mjs). */
+  questions?: any[];
+  /** Drawn on the step the person is on, from `questions`: what is chosen on it is this page's until the last. */
+  stepped?: boolean;
   /** Read off the pane rather than the transcript: it is on screen by construction. See paneAsk. */
   fromPane?: boolean;
   /** The key of the dialog's "Chat about this" row, when it was read off the pane. */
@@ -443,16 +450,47 @@ export function dialogFromAdapterRequests(activeRequests: any, cli: 'claude' | '
   if (deny) {
     Object.assign(deny, { input: true, action: 'deny' });
   }
+  /*
+   * claude's ExitPlanMode asks as a permission, the plan in the call's input: the plan card the terminal's road draws
+   * (chat-dialog.mjs planDialog). Its Allow approves the plan, and its Deny, with the words, keeps claude planning.
+   */
+  const plan = isPermission && cli === 'claude' && req.toolCall?.title === 'ExitPlanMode' ? String(req.toolCall?.rawInput?.plan || '') : null;
+
+  if (plan !== null) {
+    options.forEach((o, i) => {
+      if (o === deny) {
+        o.label = 'No, keep planning';
+      } else if (/^allow/.test(String(rawOptions[i]?.kind || '')) || o.key === 'allow') {
+        o.label = 'Approve';
+      }
+    });
+  }
+  /*
+   * What a claude permission is about, from the call's own input, as the terminal's card has it from claude's record
+   * (chat-dialog.mjs permissionDetail): the command, with Copy, or the file and its change. The request's own words are
+   * the model's one line about the call, which go under it rather than in its place.
+   */
+  const tool = String(req.toolCall?.title || '');
+  const input = req.toolCall?.rawInput;
+  const said = String(req.prompt || req.question || req.message || '');
+  const about = isPermission && cli === 'claude' && plan === null && tool && input && typeof input === 'object' && !req.detail
+    ? { ...permissionDetail(tool, input), ...(req.toolCall?.toolCallId ? { id: String(req.toolCall.toolCallId) } : {}) } : null;
+
+  if (about && !about.description && said && said !== tool) {
+    about.description = said.slice(0, 300);
+  }
   // Not the Deny row's box: a message from the composer never answers a permission.
   const otherOpt = options.find((o) => o.action === 'other' || (o.input && o.action !== 'deny'));
-  const reply = req.reply || (req.allowOther || otherOpt ? 'other' : undefined);
+  // A plan is a permission: a message typed below never answers it, and waits (unlike the terminal's plan, which takes it).
+  const reply = plan !== null ? undefined : req.reply || (req.allowOther || otherOpt ? 'other' : undefined);
+  const questions = type === 'question' && Array.isArray(req.questions) && req.questions.length ? req.questions : null;
 
   return {
-    kind:      String(req.kind || type),
-    type,
+    kind:      plan !== null ? 'options' : String(req.kind || type),
+    type:      plan !== null ? 'plan' : type,
     cli,
-    header:    req.header ? String(req.header) : (req.title ? String(req.title) : undefined),
-    prompt:    String(req.prompt || req.question || req.message || ''),
+    header:    plan !== null ? 'Plan ready' : (req.header ? String(req.header) : (req.title ? String(req.title) : undefined)),
+    prompt:    plan ?? (about ? '' : said),
     options,
     url:       String(req.url || ''),
     press:     'adapter',
@@ -462,9 +500,10 @@ export function dialogFromAdapterRequests(activeRequests: any, cli: 'claude' | '
     fromPane:  false,
     ...(reply ? { reply } : {}),
     ...(otherOpt ? { otherKey: otherOpt.key } : {}),
-    ...(req.detail && typeof req.detail === 'object' ? { detail: req.detail } : {}),
+    ...(about ? { detail: about } : (req.detail && typeof req.detail === 'object' ? { detail: req.detail } : {})),
     ...(req.warning ? { warning: String(req.warning) } : {}),
     ...(req.toolCall?.toolCallId ? { callId: String(req.toolCall.toolCallId) } : {}),
+    ...(questions ? { questions } : {}),
   };
 }
 
@@ -1035,6 +1074,59 @@ export function useConversation(source: () => ConversationSource) {
       };
     }
   });
+
+  /*
+   * Where the person is in a structured claude question's several questions, by its request (chat-ask-steps.mjs), and
+   * the request's card as the adapter gave it, under the step drawn from it.
+   */
+  const steps = ref<any>(freshSteps());
+  let stepBase: ConversationDialog | null = null;
+
+  /** A pane from the adapter's state, its question card drawn on the step the person is on. */
+  function withSteps<T extends { dialog: ConversationDialog | null }>(p: T): T {
+    const d = p.dialog;
+
+    if (!d || !stepQuestions(d).length) {
+      stepBase = null;
+
+      return p;
+    }
+    if (steps.value.id !== (d.requestId || '')) {
+      steps.value = freshSteps(d.requestId || '');
+    }
+    stepBase = d;
+
+    return { ...p, dialog: stepDialog(d, steps.value) as ConversationDialog };
+  }
+
+  /**
+   * A choice on a stepped card: the next step drawn here, or once nothing is left to ask, every answer sent in one
+   * respond_input, by its question's text. 'stepped' when nothing went.
+   */
+  async function stepAnswer(chosen: DialogOption | { key: string; action?: string; text?: string }): Promise<'sent' | 'failed' | 'busy' | 'stepped'> {
+    const base = stepBase;
+
+    if (!base) {
+      return 'failed';
+    }
+    const out = stepChoose(base, steps.value, chosen);
+
+    if (out.error) {
+      error.value = out.error;
+
+      return 'failed';
+    }
+    if (!out.send) {
+      steps.value = out.steps;
+      pane.value = { ...pane.value, dialog: stepDialog(base, out.steps) as ConversationDialog };
+      error.value = '';
+
+      return 'stepped';
+    }
+    const first = Object.values(out.send)[0] || '';
+
+    return adapterChoose(base, { key: 'submit', label: first } as DialogOption, out.send);
+  }
 
   /** What was chosen on a permission or plan card, remembered by its call for the record. */
   function noteAnswer(dialog: ConversationDialog | null, chosen: DialogOption): void {
@@ -2698,6 +2790,13 @@ export function useConversation(source: () => ConversationSource) {
        * something new has been typed since, which is the person's and is not written over.
        */
       const held = { draft: draft.value, images: draftImages.value };
+      const card = onSocket ? pane.value?.dialog : null;
+      /*
+       * An open structured question that takes words is answered by what is typed, as its own Other row would be, and
+       * that answer is all the message is: never held, so no drain while the answer is on its way (an adapter state
+       * comes as the request resolves) also sends it as a turn (surprise 12).
+       */
+      const answersCard = !isCommand && card?.press === 'adapter' && card.reply === 'other';
       const entry = isCommand && !onSocket ? null : {
         key:      `pending-${ Date.now().toString(36) }-${ pending.value.length }`,
         role:     'user',
@@ -2712,7 +2811,7 @@ export function useConversation(source: () => ConversationSource) {
         // after it, so the check of whether it arrived reads from here and needs no clock (sentVerdict).
         sentFile:   file.value,
         sentOffset: file.value ? offset.value : null,
-        ...(onSocket ? { structured: true, held: true } : {}),
+        ...(onSocket ? { structured: true, held: !answersCard } : {}),
       };
 
       draft.value = '';
@@ -2739,11 +2838,11 @@ export function useConversation(source: () => ConversationSource) {
       };
 
       if (onSocket && entry && typeof holdTurn === 'function') {
-        const dialog = pane.value?.dialog;
+        if (card && answersCard) {
+          const chosen = { key: 'other', label: text, action: 'other', text } as DialogOption;
+          const went = await (card.stepped ? stepAnswer(chosen) : adapterChoose(card, chosen));
 
-        // An open question that takes words is answered by what is typed, as its own Other row would be.
-        if (!isCommand && dialog?.press === 'adapter' && dialog.reply === 'other') {
-          if (await adapterChoose(dialog, { key: 'other', label: text, action: 'other', text } as DialogOption) !== 'sent') {
+          if (went !== 'sent' && went !== 'stepped') {
             unsent();
 
             return;
@@ -2751,7 +2850,9 @@ export function useConversation(source: () => ConversationSource) {
           pending.value = pending.value.filter((x) => x.key !== entry.key);
           releaseImages(held.images);
           canForceSend.value = false;
-          taskDone({ conversation: paneId.value, task: 'answered' });
+          if (went === 'sent') {
+            taskDone({ conversation: paneId.value, task: 'answered' });
+          }
 
           return;
         }
@@ -3095,7 +3196,7 @@ export function useConversation(source: () => ConversationSource) {
 
     if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
       // Over the socket whatever the row is, Other, Deny and Escape included: there is no screen to press keys on.
-      if (dialog && await adapterChoose(dialog, chosen) === 'sent') {
+      if (dialog && await (dialog.stepped ? stepAnswer(chosen) : adapterChoose(dialog, chosen)) === 'sent') {
         noteAnswer(dialog, chosen);
         taskDone({ conversation: paneId.value, task: 'answered' });
         canForceSend.value = false;
@@ -3391,8 +3492,14 @@ export function useConversation(source: () => ConversationSource) {
 
   /** A multi-select's Next, or Submit on the last question: the dialog's Tabs binding. */
   async function nextQuestion(): Promise<void> {
-    // A structured question takes its answers whole (respond_input): there is no Next to press.
+    // A structured question's Next is this page's: its answers go once, after the last (stepAnswer).
     if (typeof isStructuredConversation === 'function' && isStructuredConversation()) {
+      if (pane.value.dialog?.stepped && pane.value.dialog.next) {
+        await choose({
+          key: 'next', label: '', selected: false, action: 'next',
+        });
+      }
+
       return;
     }
     try {
@@ -5434,7 +5541,7 @@ export function useConversation(source: () => ConversationSource) {
    * Answer a structured question or permission on the socket: a permission's decision, a choice, or the person's own
    * words for Other. `sent`, `failed` (its line in `error`), or `busy` for a second press while one waits.
    */
-  async function adapterChoose(dialog: ConversationDialog, chosen: DialogOption): Promise<'sent' | 'failed' | 'busy'> {
+  async function adapterChoose(dialog: ConversationDialog, chosen: DialogOption, answers?: Record<string, string>): Promise<'sent' | 'failed' | 'busy'> {
     if (answering.value) {
       return 'busy';
     }
@@ -5446,12 +5553,13 @@ export function useConversation(source: () => ConversationSource) {
 
       return 'failed';
     }
-    const permission = dialog.type === 'permission' && chosen.action !== 'other';
+    // A plan is claude's permission for ExitPlanMode: approved or denied, never answered with words alone.
+    const permission = (dialog.type === 'permission' || dialog.type === 'plan') && chosen.action !== 'other';
     const note = chosen.action === 'deny' ? String(chosen.text || '').trim() : '';
     // claude's No, with the words from its row's box as the denial's `message`.
     const decision = chosen.action === 'deny' ? { optionId: chosen.key, behavior: 'deny', ...(note ? { message: note } : {}) } : chosen.key;
     const payload: Record<string, unknown> = permission ? { requestId, decision, label: chosen.label } : {
-      requestId, ...(chosen.action === 'other' ? {} : { key: chosen.key }), answer: words, answers: { [requestId || 'answer']: words },
+      requestId, ...(chosen.action === 'other' ? {} : { key: chosen.key }), answer: words, answers: answers || { [requestId || 'answer']: words },
     };
 
     answering.value = true;
@@ -5558,7 +5666,7 @@ export function useConversation(source: () => ConversationSource) {
 
       state.value = projected.state;
       restChanged(before, projected.state);
-      pane.value = projected.pane;
+      pane.value = withSteps(projected.pane);
       if (projected.state.phase === 'reconnecting') {
         startReconnecting();
       } else {
@@ -5842,7 +5950,7 @@ export function useConversation(source: () => ConversationSource) {
       const projected = projectAdapterState(adapterSnapshot, cli.value);
 
       state.value = projected.state;
-      pane.value = projected.pane;
+      pane.value = withSteps(projected.pane);
       attached.value = !projected.pane.gone;
       alive.value = !projected.pane.gone;
     }

@@ -72,13 +72,14 @@ async function makeAdapterRig() {
   const push = chatSource.slice(chatSource.indexOf('  const pushed = ref(false);'), chatSource.indexOf('  /* ── Kept by this browser'));
 
   return tsModule([
-    `import { sendRoute } from ${ JSON.stringify(sendRouteImport) };`,
+    `import { sendRoute, permissionDetail } from ${ JSON.stringify(sendRouteImport) };`,
     `import { readFrames, readSpan, isFramed, frameNonce } from ${ JSON.stringify(chatFramesImport) };`,
     `import { chatSocketQuery, chatSocketRetry, CHAT_SOCKET_CLOSE_RESTART, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS } from ${ JSON.stringify(chatSocketImport) };`,
     `import { chatTroubleNone, chatTroubleFailed, chatTroubleDue, chatTroubleLine } from ${ JSON.stringify(chatQuietImport) };`,
     `import { formatToolOutput } from ${ JSON.stringify(chatFormatImport) };`,
     `import { promptKey, RAW_WORDS } from ${ JSON.stringify(chatStateImport) };`,
     `import { decisionOf, planKey } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-ask-record.mjs')).href) };`,
+    `import { freshSteps, stepChoose, stepDialog, stepQuestions } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-ask-steps.mjs')).href) };`,
     'type ChatMessage = any;',
     'type ChatToolCall = any;',
     'type ConversationDialog = any;',
