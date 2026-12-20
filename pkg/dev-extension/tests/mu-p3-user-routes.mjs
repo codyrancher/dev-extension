@@ -662,8 +662,9 @@ export const MU_P3_USER_ROUTES = [
     call: 'GET /system/health', now: 'a', where: 'drawer and conversations; every page: load; Settings and setup', decision: 'admin',
     from: [
       'agent-signin.ts:signinHealthRead', 'api-bootstrap.ts:probeDevApiHealth', 'setup-status.ts:watchHealth (hub)',
-      // The Workbench's: the connection the footer names, the shared browser's footer item and its setup row (2026-12-15).
-      'components/UsageMeters.vue:mounted (hub)', 'components/SharedBrowserStatus.vue:mounted (hub)', 'components/setup/ClusterSetup.vue:mounted (hub)',
+      // The Workbench's: the connection the footer names, the shared browser's row in the footer's list (2026-12-20) and
+      // its setup row (2026-12-15).
+      'components/UsageMeters.vue:mounted (hub)', 'components/DevSidebar.vue:mounted (hub)', 'components/setup/ClusterSetup.vue:mounted (hub)',
     ],
   },
   {

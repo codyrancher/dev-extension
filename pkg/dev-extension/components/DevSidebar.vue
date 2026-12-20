@@ -9,6 +9,10 @@
 // The rows themselves are DevList, which is also the conversation list inside a workspace. What
 // is left here is what is particular to the nav: which sections there are, what a row links to,
 // and the strip of everything that is not a workspace along the foot.
+//
+// On the desktop that strip is one item at the footer's right end (the person, 2026-12-20: "collapse this into a
+// tooltip"), its list the shared browser, the Ranchers and any setup stuck on its Rancher token (footer-status.mjs).
+import { defineAsyncComponent } from 'vue';
 import { everyWhileShown } from '../read-pacing.mjs';
 import { formatElapsedMinutes } from '../time-format.mjs';
 import {
@@ -19,13 +23,17 @@ import {
   listApps, reconcileUnrendered, releaseTerminating, ensureDefaultApp, RANCHER_SHARE_APP
 } from '../apps';
 import {
-  LABEL_CLUSTER, APP_INSTANCE
+  LABEL_CLUSTER, APP_INSTANCE, DEV_PRODUCT, BLANK_CLUSTER, TOOLS_ROUTE
 } from '../config/constants';
 import { readPrefs } from '../prefs';
 import {
   listRanchers, setDefaultRancher, deleteRancherInstance, ensureRancherHosts, RANCHER_STEPS
 } from '../ranchers';
 import { watchSetups, handRancherToken } from '../workspace-service';
+import {
+  footerStatus, nextStuckAt, stuckSetups, tokenWaits, unseenProblems
+} from '../footer-status.mjs';
+import { whenAdminKnown } from '../install-gate';
 import { workspaceStatuses } from '../workspace-status';
 import { ensureCertControllers } from '../certs';
 import DevDestinations from './DevDestinations.vue';
@@ -40,7 +48,7 @@ import { NarrowMixin } from '../design/narrow';
 import { headingPromptNow, refreshPromptFacts } from '../drawer-prompts';
 import { promptAgentWith } from '../overlay';
 import {
-  Box, Divider, Row, Spacer, Stack, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiLink, UiNavItem, UiProgressBar, UiSpinner, UiText
+  Box, Divider, Spacer, Stack, UiBanner, UiCopyText, UiDot, UiIconButton, UiLink, UiNavItem, UiPopover, UiProgressBar, UiSpinner, UiText
 } from '../ui';
 import { watch } from '../events';
 import { requireSetup } from '../setup-status';
@@ -145,11 +153,20 @@ function rememberCache() {
 // Whether this page load has already asked for the default App; see refresh().
 let seeded = false;
 
+/*
+ * The footer's problems the person has opened its list on (footer-status.mjs's `problemKey`), for this page load: the
+ * item's disc pulses until the list has been opened since a problem appeared, however often the footer is redrawn.
+ */
+let seenProblems = '';
+
+// A workspace's own page in its large dialog, for a setup the footer says is stuck; loaded only when one is opened.
+const WorkspaceModal = defineAsyncComponent(() => import('./WorkspaceModal.vue'));
+
 export default {
   name: 'DevSidebar',
 
   components: {
-    Box, Divider, DevDestinations, UsageMeters, Spacer, Stack, Row, DevDialog, RancherPicker, HoverCard, RancherAccess, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiLink, UiNavItem, UiProgressBar, UiSpinner, UiText
+    Box, Divider, DevDestinations, UsageMeters, Spacer, Stack, DevDialog, RancherPicker, HoverCard, RancherAccess, UiBanner, UiCopyText, UiDot, UiIconButton, UiLink, UiNavItem, UiPopover, UiProgressBar, UiSpinner, UiText, WorkspaceModal
   },
 
   mixins: [hoverCard, NarrowMixin],
@@ -159,8 +176,8 @@ export default {
      * Where it is drawn:
      *
      * - `drawer`: the phone's drawer: Dev's pages and the meters, and the chores.
-     * - `footer`: the desktop footer's Ranchers, each its health, name and address with its card on hover, and the
-     *   chores.
+     * - `footer`: the desktop footer's status item, its list on hover or focus (the shared browser, each Rancher with
+     *   its card, a stuck setup), and the chores.
      */
     mode: {
       type:      String,
@@ -192,10 +209,50 @@ export default {
       refreshTimer: null,
       // The event socket's unwatch for the workspace registrar.
       stopRegistrar: null,
+      /** GET /system/health, for the shared browser's row: an administrator's read, so null for anyone else. */
+      health:       null,
+      admin:        false,
+      /** The setups waiting on a Rancher token, by workspace: since when this page saw each, and whether its hand-off failed. */
+      waits:        {},
+      /** The clock the waits are judged by, moved on when the next one is due (armStuckClock). */
+      now:          Date.now(),
+      /** The footer's list is open, and the problems it was last opened on. */
+      listOpen:     false,
+      seen:         seenProblems,
+      /** What the polite live region last said: a problem's words, once. */
+      announced:    '',
+      /** The stuck setup whose workspace is open in its dialog, `{ name, title }`, or null. */
+      openSetup:    null,
     };
   },
 
   computed: {
+    /** The footer's item and list, or null while nothing is known (footer-status.mjs). */
+    status() {
+      return footerStatus({
+        ranchers:      this.rancherRows,
+        health:        this.health,
+        admin:         this.admin,
+        stuck:         stuckSetups(this.waits, this.now),
+        // The list always holds this Rancher's own cluster: without it, the list was never read.
+        clustersKnown: this.clusters.some((cluster) => cluster.id === 'local'),
+        steps:         RANCHER_STEPS.length,
+      });
+    },
+
+    problemKey() {
+      return this.status?.problemKey || '';
+    },
+
+    /** A problem the list has not been opened on since it appeared: the disc pulses (UiDot's own) until it is. */
+    pulsing() {
+      return unseenProblems(this.problemKey, this.seen);
+    },
+
+    toolsTo() {
+      return { name: TOOLS_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } };
+    },
+
     /**
      * The Ranchers a workspace can point at, with the starred one marked, and the room on the
      * cluster each of them runs on.
@@ -237,6 +294,18 @@ export default {
     },
   },
 
+  watch: {
+    problemKey(now, before) {
+      if (this.listOpen) {
+        this.markSeen();
+      }
+      // Said once when a problem appears, never on a read that changed nothing (reviews/footer-status-design.md).
+      if (unseenProblems(now, before)) {
+        this.announce(this.status.words);
+      }
+    },
+  },
+
   async fetch() {
     await this.refresh();
   },
@@ -251,18 +320,37 @@ export default {
      * does for a workspace's setup now.
      */
     this.stopSetups = watchSetups((setups) => {
+      // Which waits are this page's to report once they outlast its hand-off (footer-status.mjs, TOKEN_GRACE_MS).
+      this.waits = tokenWaits(this.waits, setups, Date.now());
       for (const setup of setups.filter((s) => s.state === 'waiting' && s.needs === 'rancher-token')) {
-        handRancherToken(setup.name).catch(() => {});
+        handRancherToken(setup.name).catch(() => this.tokenFailed(setup.name));
       }
+      this.armStuckClock();
     });
     // Only while the tab is seen: a background tab's sweep is for no one (everyWhileShown).
     this.refreshTimer = everyWhileShown(() => this.refresh(), SWEEP_MS);
+    // The shared browser is the cluster's, and GET /system/health an administrator's read (multi-user decision 17): the
+    // footer's row for it is drawn once the shell says this is an administrator. One read in dev-api for every watcher.
+    if (this.mode === 'footer') {
+      whenAdminKnown().then((admin) => {
+        if (!admin || this.gone) {
+          return;
+        }
+        this.admin = true;
+        this.stopHealth = watch('/system/health', (seen) => {
+          this.health = seen || null;
+        }, { every: 30000 });
+      }).catch(() => undefined);
+    }
   },
 
   beforeUnmount() {
+    this.gone = true;
     this.stopRegistrar?.();
     this.stopSetups?.();
     this.refreshTimer?.();
+    this.stopHealth?.();
+    clearTimeout(this.stuckTimer);
   },
 
   methods: {
@@ -362,18 +450,69 @@ export default {
      * cluster's own utilisation, and the bar moves with the number beside it.
      */
     /**
-     * Open the card for a Rancher row.
+     * The card off a Rancher's row in the footer's list, to the list's left as a cascading menu's.
      *
      * The lines are the address and whatever is tight about the cluster's room; the meters and
      * the actions are the card's slots (see the markup). Every row gets one, including a
      * Rancher still being made - its card is where its actions are.
      */
-    showRancher(rancher, event) {
+    rancherCard(rancher) {
       // The address is the card's link (its body slot); a Rancher with none yet says where it is instead.
       const lines = [rancher.url ? '' : rancher.detail, rancher.room?.summary].filter(Boolean);
 
-      // In the footer the card goes up from the row: beside it, it ran off the bottom of the window.
-      this.openCard(rancher, event, { title: rancher.name, lines, side: this.mode === 'footer' ? 'above' : 'right' });
+      return {
+        title: rancher.name, label: rancher.name, lines, side: 'left',
+      };
+    },
+
+    /** The list opened or closed: opened, what is up in it is seen, and the disc stops pulsing. */
+    statusToggled(open) {
+      this.listOpen = open;
+      if (open) {
+        this.markSeen();
+      }
+    },
+
+    markSeen() {
+      seenProblems = this.problemKey;
+      this.seen = seenProblems;
+    },
+
+    /** The live region says the words, emptied first so the same words said again are heard again. */
+    announce(words) {
+      this.announced = '';
+      this.$nextTick(() => {
+        this.announced = words || '';
+      });
+    },
+
+    /** A row was chosen: the list goes, so the page it opens is not under it. */
+    chose() {
+      this.$refs.statusList?.dismiss?.('chose');
+    },
+
+    /** A stuck setup's row: its workspace in its large dialog, which opens at the setup the rail is on. */
+    openStuck(row) {
+      this.chose();
+      this.openSetup = { name: row.workspace, title: row.name };
+    },
+
+    /** This page's hand-off of a Rancher token failed: the footer says the setup is stuck now rather than in a minute. */
+    tokenFailed(name) {
+      if (this.waits[name]) {
+        this.waits = { ...this.waits, [name]: { ...this.waits[name], failed: true } };
+      }
+    },
+
+    /** The clock moved on to now, and again when the next wait outlasts the grace (footer-status.mjs). */
+    armStuckClock() {
+      clearTimeout(this.stuckTimer);
+      this.now = Date.now();
+      const at = nextStuckAt(this.waits);
+
+      if (at !== null && at > this.now) {
+        this.stuckTimer = setTimeout(() => this.armStuckClock(), at - this.now);
+      }
     },
 
     /** "19 GiB / 62 GiB" used of total, or "unknown" when the total is not known. */
@@ -519,57 +658,242 @@ export default {
       @navigate="$emit('navigate')"
     />
 
-    <!-- The footer's Ranchers (the person, 2026-11-30): each its health and its name; its address and the rest are its card. -->
-    <Row
-      v-if="mode === 'footer' && rancherRows.length"
-      gap="2"
-      align="center"
-      data-testid="dev-footer-ranchers"
+    <!--
+      The footer's one item (the person, 2026-12-20: "collapse this into a tooltip"): the first of its states that
+      applies, and above it the list of the shared browser, each Rancher with its card to the left, and any stuck setup.
+    -->
+    <UiPopover
+      v-if="mode === 'footer' && status"
+      ref="statusList"
+      hover
+      side="above"
+      align="end"
+      role="group"
+      :aria-label="status.group"
+      data-testid="dev-footer-status-list"
+      @toggle="statusToggled"
     >
+      <template #trigger="{ attrs }">
+        <UiNavItem
+          v-bind="attrs"
+          bar
+          as="button"
+          name-max="240px"
+          :aria-label="status.label"
+          :data-state="status.state"
+          data-testid="dev-footer-status"
+        >
+          <template #glyph>
+            <UiSpinner
+              v-if="status.glyph === 'spinner'"
+              size="sm"
+            />
+            <UiDot
+              v-else
+              :tone="status.tone"
+              :pulse="pulsing"
+            />
+          </template>
+          <template #name>
+            <UiText
+              size="sm"
+              :tone="status.tone"
+            >
+              {{ status.words }}
+            </UiText>
+          </template>
+        </UiNavItem>
+      </template>
       <Box
-        v-clean-tooltip="{ content: 'Ranchers', placement: 'top' }"
-        role="img"
-        aria-label="Ranchers"
+        pad="1"
+        min-width="260px"
+        max-width="420px"
       >
-        <UiIcon
-          name="icon-longhorn"
-          size="xl"
-          tone="muted"
-        />
+        <Stack gap="1">
+          <template
+            v-for="row in status.rows"
+            :key="row.id"
+          >
+            <template v-if="row.kind === 'browser'">
+              <UiNavItem
+                :to="toolsTo"
+                :aria-label="row.label"
+                :data-state="row.level"
+                data-testid="dev-footer-row-browser"
+                @click="chose"
+              >
+                <template #glyph>
+                  <UiDot :tone="row.tone" />
+                </template>
+                <template #name>
+                  {{ row.name }}
+                </template>
+                <template
+                  v-if="row.detail"
+                  #detail
+                >
+                  {{ row.detail }}
+                </template>
+                <template
+                  v-if="row.word"
+                  #trail
+                >
+                  <UiText
+                    size="sm"
+                    :tone="row.tone"
+                  >
+                    {{ row.word }}
+                  </UiText>
+                </template>
+              </UiNavItem>
+              <Divider v-if="status.rows.length > 1" />
+            </template>
+            <!-- Its card (memory, disk, address, copy, delete, access) to the list's left; Enter or ArrowLeft goes into it. -->
+            <HoverCard
+              v-else-if="row.kind === 'rancher'"
+              hover="cascade"
+              :card="rancherCard(row.rancher)"
+            >
+              <template #trigger="{ attrs }">
+                <UiNavItem
+                  v-bind="attrs"
+                  as="button"
+                  :aria-label="row.label"
+                  :data-rancher="row.rancher.id"
+                  :data-state="row.level"
+                >
+                  <template #glyph>
+                    <UiSpinner
+                      v-if="row.glyph === 'spinner'"
+                      size="sm"
+                    />
+                    <UiDot
+                      v-else
+                      :tone="row.tone"
+                    />
+                  </template>
+                  <template #name>
+                    {{ row.name }}
+                  </template>
+                  <template
+                    v-if="row.detail"
+                    #detail
+                  >
+                    {{ row.detail }}
+                  </template>
+                  <template
+                    v-if="row.word"
+                    #trail
+                  >
+                    <UiText
+                      size="sm"
+                      :tone="row.tone"
+                    >
+                      {{ row.word }}
+                    </UiText>
+                  </template>
+                </UiNavItem>
+              </template>
+              <template
+                v-if="row.rancher.room || row.rancher.url"
+                #body
+              >
+                <Stack gap="1">
+                  <template v-if="row.rancher.room">
+                    <UiProgressBar
+                      label="MEM"
+                      :value="Math.max(0, (row.rancher.room.memoryTotal || 0) - (row.rancher.room.memoryFree || 0))"
+                      :max="row.rancher.room.memoryTotal || 100"
+                      :value-text="amount(row.rancher.room.memoryFree, row.rancher.room.memoryTotal)"
+                      value-width="96px"
+                    />
+                    <UiProgressBar
+                      label="DISK"
+                      :value="Math.max(0, (row.rancher.room.diskTotal || 0) - (row.rancher.room.diskFree || 0))"
+                      :max="row.rancher.room.diskTotal || 100"
+                      :value-text="amount(row.rancher.room.diskFree, row.rancher.room.diskTotal)"
+                      value-width="96px"
+                    />
+                  </template>
+                  <UiText
+                    v-if="row.rancher.url"
+                    size="sm"
+                    truncate
+                  >
+                    <UiLink
+                      :href="row.rancher.url"
+                      external
+                      data-testid="dev-rancher-url"
+                    >
+                      {{ row.rancher.url }}
+                    </UiLink>
+                  </UiText>
+                  <!-- Signing in to a Rancher Dev made: its own admin password, copied, never drawn (P2's design section 3). -->
+                  <RancherAccess
+                    v-if="row.rancher.kind === 'instance' && row.rancher.phase === 'ready'"
+                    :key="row.rancher.id"
+                    :rancher="row.rancher"
+                  />
+                </Stack>
+              </template>
+              <template #actions>
+                <UiIconButton
+                  v-if="row.rancher.url"
+                  :icon="copied[row.rancher.id] ? 'icon-checkmark' : 'icon-copy'"
+                  :aria-label="copied[row.rancher.id] ? 'Copied' : 'Copy the address'"
+                  size="sm"
+                  bleed
+                  data-testid="dev-rancher-copy"
+                  @click="copyRancher(row.rancher)"
+                />
+                <UiIconButton
+                  v-if="row.rancher.kind !== 'host' && row.rancher.phase !== 'removing'"
+                  icon="icon-delete"
+                  aria-label="Delete this Rancher, with its cluster and node"
+                  tone="error"
+                  size="sm"
+                  bleed
+                  data-testid="dev-rancher-delete"
+                  @click="askDeleteRancher(row.rancher)"
+                />
+              </template>
+            </HoverCard>
+            <UiNavItem
+              v-else
+              as="button"
+              :aria-label="row.label"
+              :data-state="row.level"
+              :data-setup="row.workspace"
+              @click="openStuck(row)"
+            >
+              <template #glyph>
+                <UiDot :tone="row.tone" />
+              </template>
+              <template #name>
+                {{ row.name }}
+              </template>
+              <template #trail>
+                <UiText
+                  size="sm"
+                  :tone="row.tone"
+                >
+                  {{ row.word }}
+                </UiText>
+              </template>
+            </UiNavItem>
+          </template>
+        </Stack>
       </Box>
-      <UiNavItem
-        v-for="rancher in rancherRows"
-        :key="rancher.id"
-        bar
-        as="div"
-        tabindex="0"
-        :data-rancher="rancher.id"
-        @mouseenter="showRancher(rancher, $event)"
-        @mouseleave="hideCard"
-        @focus="showRancher(rancher, $event)"
-        @blur="hideCard"
-      >
-        <template #glyph>
-          <UiDot
-            v-if="rancher.room"
-            :tone="rancher.room.health === 'error' ? 'error' : rancher.room.health === 'warn' ? 'attention' : 'done'"
-          />
-          <UiSpinner
-            v-else-if="rancher.phase !== 'error' && rancher.kind !== 'host'"
-            size="sm"
-          />
-          <UiIcon
-            v-else-if="rancher.phase === 'error'"
-            name="icon-warning"
-            size="xs"
-            tone="error"
-          />
-        </template>
-        <template #name>
-          {{ rancher.name }}
-        </template>
-      </UiNavItem>
-    </Row>
+    </UiPopover>
+    <!-- Said once when the item's state becomes a problem: the disc alone says nothing to a screen reader. -->
+    <UiText
+      v-if="mode === 'footer'"
+      sr-only
+      role="status"
+      data-testid="dev-footer-status-said"
+    >
+      {{ announced }}
+    </UiText>
 
     <HoverCard
       v-if="card"
@@ -602,72 +926,6 @@ export default {
           />
         </Stack>
       </template>
-      <template
-        v-else-if="card.item.room || card.item.url"
-        #body
-      >
-        <Stack gap="1">
-          <template v-if="card.item.room">
-          <UiProgressBar
-            label="MEM"
-            :value="Math.max(0, (card.item.room.memoryTotal || 0) - (card.item.room.memoryFree || 0))"
-            :max="card.item.room.memoryTotal || 100"
-            :value-text="amount(card.item.room.memoryFree, card.item.room.memoryTotal)"
-            value-width="96px"
-          />
-          <UiProgressBar
-            label="DISK"
-            :value="Math.max(0, (card.item.room.diskTotal || 0) - (card.item.room.diskFree || 0))"
-            :max="card.item.room.diskTotal || 100"
-            :value-text="amount(card.item.room.diskFree, card.item.room.diskTotal)"
-            value-width="96px"
-          />
-          </template>
-          <UiText
-            v-if="card.item.url"
-            size="sm"
-            truncate
-          >
-            <UiLink
-              :href="card.item.url"
-              external
-              data-testid="dev-rancher-url"
-            >
-              {{ card.item.url }}
-            </UiLink>
-          </UiText>
-          <!-- Signing in to a Rancher Dev made: its own admin password, copied, never drawn (P2's design section 3). -->
-          <RancherAccess
-            v-if="card.item.kind === 'instance' && card.item.phase === 'ready'"
-            :key="card.item.id"
-            :rancher="card.item"
-          />
-        </Stack>
-      </template>
-      <template
-        v-if="!card.item.make"
-        #actions
-      >
-        <UiIconButton
-          v-if="card.item.url"
-          :icon="copied[card.item.id] ? 'icon-checkmark' : 'icon-copy'"
-          :aria-label="copied[card.item.id] ? 'Copied' : 'Copy the address'"
-          size="sm"
-          bleed
-          data-testid="dev-rancher-copy"
-          @click="copyRancher(card.item)"
-        />
-        <UiIconButton
-          v-if="card.item.kind !== 'host' && card.item.phase !== 'removing'"
-          icon="icon-delete"
-          aria-label="Delete this Rancher, with its cluster and node"
-          tone="error"
-          size="sm"
-          bleed
-          data-testid="dev-rancher-delete"
-          @click="askDeleteRancher(card.item)"
-        />
-      </template>
     </HoverCard>
 
     <DevDialog
@@ -684,6 +942,13 @@ export default {
       v-if="error"
       color="error"
       :label="error"
+    />
+
+    <WorkspaceModal
+      v-if="openSetup"
+      :name="openSetup.name"
+      :title="openSetup.title"
+      @close="openSetup = null"
     />
 
     <template v-if="mode === 'drawer'">

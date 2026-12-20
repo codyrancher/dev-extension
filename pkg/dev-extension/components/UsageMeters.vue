@@ -17,10 +17,12 @@ import { watch } from '../events';
 import { meNow, readMe, devFetch, DEV_API } from '../api';
 import { meRecordAgentOwn } from '../me-record.mjs';
 import {
-  Box, CliMark, Row, Stack, UiIcon, UiLink, UiProgressBar, UiText
+  Box, CliMark, Row, Stack, UiButton, UiIcon, UiLink, UiProgressBar, UiText
 } from '../ui';
 import { cliMark } from '../agent-clis.mjs';
-import { claudeConnectionMeterName } from '../claude-connection.mjs';
+import { claudeConnectionMeterName, claudeConnectionMeterTitle, claudeConnectionMeterLabel } from '../claude-connection.mjs';
+import { SIGNIN_CHAT } from '../agent-signin.mjs';
+import { askAgentSignin } from '../agent-signin';
 import { DEV_PRODUCT, BLANK_CLUSTER, SETTINGS_ROUTE } from '../config/constants';
 
 /** A value kept in this browser, or null where storage is off or holds nothing usable. */
@@ -51,7 +53,7 @@ export default {
   name: 'UsageMeters',
 
   components: {
-    Box, CliMark, Row, Stack, UiIcon, UiLink, UiProgressBar, UiText
+    Box, CliMark, Row, Stack, UiButton, UiIcon, UiLink, UiProgressBar, UiText
   },
 
   props: {
@@ -77,6 +79,11 @@ export default {
        * the plan's limit is not shown at all) or `login`.
        */
       via:   kept('dev.claudeVia') === 'aws' ? 'aws' : 'login',
+      /**
+       * The chat's words for a Claude Code that is not signed in, and its button (agent-signin.mjs); the button's
+       * accessible name starts with what it shows: "Sign in: you're not signed in to Claude Code".
+       */
+      signin: { ...SIGNIN_CHAT, label: `${ SIGNIN_CHAT.action }: ${ SIGNIN_CHAT.line.charAt(0).toLowerCase() }${ SIGNIN_CHAT.line.slice(1) }` },
     };
   },
 
@@ -91,9 +98,19 @@ export default {
       return this.via === 'aws' && this.agentOwn;
     },
 
-    /** What the bottom names the connection: the AWS line, or the login limit's label (claude-connection.mjs). */
+    /** What the bottom names Claude by: the AWS line, or the login limit's label (claude-connection.mjs). */
     claudeName() {
       return claudeConnectionMeterName(this.via);
+    },
+
+    /** Its tooltip: which connection new conversations use. */
+    claudeTitle() {
+      return claudeConnectionMeterTitle(this.via);
+    },
+
+    /** Its link's accessible name: the name it shows, then the tooltip's words. */
+    claudeLabel() {
+      return claudeConnectionMeterLabel(this.via);
     },
 
     /** Settings → Agent CLI, where the choice is made. */
@@ -205,11 +222,12 @@ export default {
       };
       const tone = (p) => (p > 80 ? 'error' : 'accent');
       const plan = (id, name, u, weekTitle) => {
-        // Signed out, or never signed in to Claude: "Signed out" in the bar's place. Antigravity never signed in is
-        // absent; one whose login expired says so as Claude's does (design review of phase 3, 6.3).
+        // Signed out, or never signed in to Claude: Claude's Sign in in the bars' place, with the chat's words as its
+        // tooltip (2026-12-20). Antigravity never signed in is absent; one whose login expired says "Signed out"
+        // (design review of phase 3, 6.3).
         if (usageSignedOut(u) && (id === 'claude' || /expired/i.test(u.error))) {
           return {
-            id, name, mark: cliMark(id), signedOut: true, title: `${ name }: you're not signed in`, rows: [],
+            id, name, mark: cliMark(id), signedOut: true, title: id === 'claude' ? SIGNIN_CHAT.line : `${ name }: you're not signed in`, rows: [],
           };
         }
         if (!u?.week || usageSignedOut(u)) {
@@ -318,6 +336,11 @@ export default {
   },
 
   methods: {
+    /** Claude Code's sign-in sheet, the one the chat's Sign in opens (agent-signin.ts). */
+    signIn() {
+      askAgentSignin().catch(() => undefined);
+    },
+
     /** Bytes the way the harness wrote them, so the numbers read the same. */
     bytes(n) {
       if (n >= 1e9) {
@@ -350,6 +373,8 @@ export default {
       v-if="onAws"
       :to="cliTo"
       tone="muted"
+      :title="claudeTitle"
+      :aria-label="claudeLabel"
       data-testid="dev-usage-claude-connection"
     >
       <UiText size="sm">
@@ -368,15 +393,15 @@ export default {
         align="center"
       >
         <!--
-          The footer's tooltips open above it, as the whole strip sits at the window's foot. Claude's mark and its label,
-          which names the connection as the stacked layout does, open Agent CLI; a narrow strip cuts the label short.
+          The footer's tooltips open above it, as the whole strip sits at the window's foot. Claude's mark and its name,
+          whose tooltip says which connection new conversations use, open Agent CLI; a narrow strip cuts the name short.
         -->
         <UiLink
           v-if="group.id === 'claude'"
           :to="cliTo"
           tone="muted"
-          :title="group.name"
-          :aria-label="group.name"
+          :title="claudeTitle"
+          :aria-label="claudeLabel"
           data-testid="dev-usage-claude-connection"
         >
           <Row
@@ -427,8 +452,19 @@ export default {
         max-width="200px"
         :shrink="false"
       >
+        <UiButton
+          v-if="group.signedOut && group.id === 'claude'"
+          variant="link"
+          size="small"
+          :title="group.title"
+          :aria-label="signin.label"
+          data-testid="dev-usage-signin"
+          @click="signIn"
+        >
+          {{ signin.action }}
+        </UiButton>
         <UiText
-          v-if="group.signedOut"
+          v-else-if="group.signedOut"
           v-clean-tooltip="{ content: group.title, placement: 'top' }"
           size="sm"
           tone="muted"
@@ -468,11 +504,13 @@ export default {
     gap="3"
     data-testid="dev-usage-meters"
   >
-    <!-- Which connection new conversations use, named in words: the AWS line, or over the login's limit. -->
+    <!-- Claude named in words, its tooltip which connection new conversations use: the AWS line, or over the login's limit. -->
     <UiLink
       v-if="onAws || groups.some((group) => group.id === 'claude')"
       :to="cliTo"
       tone="muted"
+      :title="claudeTitle"
+      :aria-label="claudeLabel"
       data-testid="dev-usage-claude-connection"
     >
       <UiText size="sm">
@@ -507,8 +545,19 @@ export default {
         />
       </Box>
       <Box fill>
+        <UiButton
+          v-if="group.signedOut && group.id === 'claude'"
+          variant="link"
+          size="small"
+          :title="group.title"
+          :aria-label="signin.label"
+          data-testid="dev-usage-signin"
+          @click="signIn"
+        >
+          {{ signin.action }}
+        </UiButton>
         <UiText
-          v-if="group.signedOut"
+          v-else-if="group.signedOut"
           size="sm"
           tone="muted"
           :title="group.title"

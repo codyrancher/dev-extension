@@ -381,8 +381,8 @@
     },
     "UiPopover": {
       "source": "components/DevPopover.vue",
-      "purpose": "Anchored floating popover; `width` fixes its width (never past the window), `gap` its distance from the anchor; `sheet` is a phone's bottom sheet with a scrim (a tap closes), a grabber (a swipe down closes) and rounded top corners",
-      "props": ["open", "anchor", "pointer", "width", "gap", "sheet"],
+      "purpose": "Anchored floating popover; `width` fixes its width (never past the window), `gap` its distance from the anchor; `sheet` is a phone's bottom sheet with a scrim (a tap closes), a grabber (a swipe down closes) and rounded top corners; `hover` opens it from the control in its `trigger` slot (`{ attrs }` to bind on it) when the pointer rests on it or the focus is on it, pins it on a click, Enter or the arrow toward it, and moves through its rows with the arrows (`toggle` says each change); `hover=\"cascade\"` is a card off a row of a hover panel, beside it (`side` left or right), opened by the pointer or by Enter or the arrow toward it",
+      "props": ["open", "anchor", "pointer", "width", "gap", "sheet", "side", "hover"],
       "replaces": ["div.popover"]
     },
     "UiSplitButton": {
@@ -393,8 +393,8 @@
     },
     "UiNavItem": {
       "source": "ui/base/UiNavItem.vue",
-      "purpose": "Borderless navigation or list row with glyph, name, optional detail line, and trailing slot",
-      "props": ["as", "to", "tall", "current", "hint", "compact", "pulse", "listRow"],
+      "purpose": "Borderless navigation or list row with glyph, name, optional detail line, and trailing slot; `nameMax` caps the name's width, cut short with an ellipsis",
+      "props": ["as", "to", "tall", "current", "hint", "compact", "pulse", "listRow", "nameMax"],
       "slots": ["glyph", "name", "detail", "trail"],
       "replaces": ["a.nav-row", "button.nav-row", "div.nav-row"]
     },

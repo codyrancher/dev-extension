@@ -139,3 +139,16 @@ test('side right: pushed up off the bottom, and capped when taller than the wind
   assert.equal(tall.top, EDGE);
   assert.equal(tall.maxHeight, view.height - 2 * EDGE);
 });
+
+test('side left: beside the control on its left, top-aligned with it, and to its right only when the left has no room', () => {
+  // A cascade off a row of the footer's status list, which sits against the window's right edge (2026-12-20).
+  const at = placeMenu(caret(900, 500), menu(300, 120), view, { side: 'left' });
+
+  assert.deepEqual(at, {
+    top: 500, left: 900 - GAP - 300, maxHeight: 0, above: false,
+  });
+  assert.equal(placeMenu(caret(100, 500), menu(300, 120), view, { side: 'left' }).left, 122 + GAP, 'no room on the left');
+  assert.equal(placeMenu(caret(900, 700), menu(300, 120), view, { side: 'left' }).top, view.height - EDGE - 120, 'pushed up off the bottom');
+  assert.equal(placeMenu(caret(500, 500), menu(300, 120), view, { side: 'left' }).left, 500 - GAP - 300, 'the left first where both fit');
+  assert.equal(placeMenu(caret(500, 500), menu(300, 120), view, { side: 'right' }).left, 522 + GAP, 'and right still the right first');
+});

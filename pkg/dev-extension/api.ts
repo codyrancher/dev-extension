@@ -96,6 +96,8 @@ export interface DevCluster {
   health: ClusterHealth;
   /** What is short, worst first; empty when there is room. */
   issues: string[];
+  /** The same, as the footer's status words it (footer-status.mjs): which, how much is free, and how short. */
+  tight?: { what: 'memory' | 'disk'; free: string; health: 'warn' | 'error' }[];
   /** Bytes not asked for by anything, or 0 where the cluster does not say. */
   memoryFree: number;
   /** What the cluster has in all, so what is free can be drawn as a share of it. */
@@ -296,10 +298,11 @@ const LOW = {
 /** Below this share, or this floor, it is not "getting low" any more. */
 const CRITICAL = 0.45;
 
-function roomHealth(cluster: Pick<DevCluster, 'memoryFree' | 'memoryTotal' | 'diskFree' | 'diskTotal'>): { health: ClusterHealth; issues: string[] } {
+function roomHealth(cluster: Pick<DevCluster, 'memoryFree' | 'memoryTotal' | 'diskFree' | 'diskTotal'>): { health: ClusterHealth; issues: string[]; tight: NonNullable<DevCluster['tight']> } {
   const issues: string[] = [];
+  const tight: NonNullable<DevCluster['tight']> = [];
   let health: ClusterHealth = 'ok';
-  const look = (free: number, total: number, low: { share: number; floor: number }, what: string) => {
+  const look = (free: number, total: number, low: { share: number; floor: number }, what: 'memory' | 'disk') => {
     // A cluster that does not say what it has is not a cluster with nothing left.
     if (!total || !free) {
       return;
@@ -312,16 +315,18 @@ function roomHealth(cluster: Pick<DevCluster, 'memoryFree' | 'memoryTotal' | 'di
     if (critical) {
       health = 'error';
       issues.unshift(`${ what }: ${ readableBytes(free) } free`);
+      tight.unshift({ what, free: readableBytes(free), health: 'error' });
     } else if (scarce) {
       health = health === 'error' ? health : 'warn';
       issues.push(`low on ${ what }: ${ readableBytes(free) } free`);
+      tight.push({ what, free: readableBytes(free), health: 'warn' });
     }
   };
 
   look(cluster.memoryFree, cluster.memoryTotal, LOW.memory, 'memory');
   look(cluster.diskFree, cluster.diskTotal, LOW.disk, 'disk');
 
-  return { health, issues };
+  return { health, issues, tight };
 }
 
 /** A byte count as a person reads it, which is one number and one unit. */

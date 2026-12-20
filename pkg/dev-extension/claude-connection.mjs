@@ -122,9 +122,27 @@ export function claudeConnectionLine({ workspace = '', region = '' } = {}) {
   return ['Claude Platform on AWS', claudeConnectionShort(workspace), region].filter(Boolean).join(' · ');
 }
 
-/** What the bottom of the sidebar names the connection: on AWS its only line, on the login the limit's label. */
+/**
+ * What the footer and the drawer name Claude by: on AWS its only line, on the login the limit's label. Not "login",
+ * which read as a sign-in to do while it was signed in (the person, 2026-12-20); the tooltip says which connection.
+ */
 export function claudeConnectionMeterName(via) {
-  return via === 'aws' ? 'Claude · Platform on AWS' : 'Claude · login';
+  return via === 'aws' ? 'Claude on AWS' : 'Claude';
+}
+
+/** That name's tooltip: which connection new conversations use. */
+export function claudeConnectionMeterTitle(via) {
+  return via === 'aws' ? 'New conversations use Claude Platform on AWS' : 'New conversations use your Claude plan';
+}
+
+/**
+ * Its link's accessible name: the words it shows, then the tooltip's, so what a person sees is what they can say to
+ * speech input (label in name): "Claude: new conversations use your Claude plan".
+ */
+export function claudeConnectionMeterLabel(via) {
+  const title = claudeConnectionMeterTitle(via);
+
+  return `${ claudeConnectionMeterName(via) }: ${ title.charAt(0).toLowerCase() }${ title.slice(1) }`;
 }
 
 /** The card's note under the choice: how many conversations the agent pod holds on each connection; '' when unknown. */

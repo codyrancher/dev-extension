@@ -248,8 +248,10 @@ test('review 6.3: each person\'s own plan from GET /me/usage: "your" plan, signe
   assert.match(meters, /return `, as of \$\{ clock\(this\.usage\.staleSince\) \}, while your agent is stopped`;/);
   assert.match(meters, /`, as of \$\{ clock\(block\.staleSince\) \}; newer numbers couldn't be read`/);
   assert.doesNotMatch(meters, /claude\.error \|\||agy\.error \|\|/, 'the raw error is not printed');
-  assert.match(meters, /title: `\$\{ name \}: you're not signed in`/);
+  // Claude's in the chat's words, on its Sign in (2026-12-20); Antigravity's expired login as before.
+  assert.match(meters, /title: id === 'claude' \? SIGNIN_CHAT\.line : `\$\{ name \}: you're not signed in`/);
   assert.equal((meters.match(/data-testid="dev-usage-signed-out"/g) || []).length, 2, 'footer and phone');
+  assert.equal((meters.match(/v-if="group\.signedOut && group\.id === 'claude'"[\s\S]{0,160}data-testid="dev-usage-signin"\n\s+@click="signIn"/g) || []).length, 2, 'Sign in, in both');
   // Antigravity never signed in is absent; Claude signed out keeps its column.
   assert.match(meters, /if \(usageSignedOut\(u\) && \(id === 'claude' \|\| \/expired\/i\.test\(u\.error\)\)\) \{/);
 });
