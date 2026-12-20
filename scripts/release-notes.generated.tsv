@@ -1,1 +1,1 @@
-0.3.1025	19c4e946b44b0aed	A structured chat says how long it has been working; the review of several answers has Back and Submit answers on the right, and Back and Next sit after the Other box.
+0.3.1026	19c4e946b44b0aed	The Hooks switch moves from the bar into the Workbench menu under Live, and failing hooks pulse the menu button; a structured claude chat shows its background subagents and commands.

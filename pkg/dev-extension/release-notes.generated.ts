@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1026",
+    "date": "2026-12-20",
+    "summary": "The Hooks switch moves from the bar into the Workbench menu under Live, and failing hooks pulse the menu button; a structured claude chat shows its background subagents and commands."
+  },
+  {
     "version": "0.3.1025",
     "date": "2026-12-20",
     "summary": "A structured chat says how long it has been working; the review of several answers has Back and Submit answers on the right, and Back and Next sit after the Other box."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.995",
     "date": "2026-12-16",
     "summary": "Ran structured chat agent processes as the workspace user instead of root and derived the CLI type for structured conversations without a terminal record."
-  },
-  {
-    "version": "0.3.994",
-    "date": "2026-12-16",
-    "summary": "Reported active structured chat conversations as running so newly created conversations open directly instead of showing the resting screen."
   }
 ];
 

@@ -25,7 +25,7 @@ import {
 } from '../hooks/runtime.ts';
 import {
   hooksMenuView,
-  hooksBarPillView,
+  hooksSwitchView,
   hookFailureBarView,
   hookUpdateToastMessage,
 } from '../hooks/ui-state.mjs';
@@ -338,14 +338,14 @@ test('LH2.6: HooksMenu H0-H9, bar UiBarPill precedence, HookFailureBar, and UiTo
   assert.equal(h9Csp.code, 'H9');
   assert.equal(h9Csp.statusLine.text, 'Hooks cannot run on this Rancher: its security policy blocks them.');
 
-  // Bar pill precedence
-  assert.equal(hooksBarPillView({ hooks: [] }), null);
-  assert.equal(hooksBarPillView({ hooks: [pageHook], tabState: 'on', clusterEnabled: true, statuses: { 'my-work': { state: 'failed', version: 4 } } })?.label, '1 hook failing');
-  assert.equal(hooksBarPillView({ hooks: [pageHook], tabState: 'off', tabSource: 'hung', clusterEnabled: true })?.tone, 'attention');
-  assert.equal(hooksBarPillView({ hooks: [pageHook], tabState: 'off', tabSource: 'query', clusterEnabled: true })?.label, 'Hooks off');
-  assert.equal(hooksBarPillView({ hooks: [pageHook], tabState: 'on', clusterEnabled: false })?.tone, 'idle');
-  assert.equal(hooksBarPillView({ hooks: [pageHook], tabState: 'on', clusterEnabled: true }, { hook: pageHook, showingOriginal: true, replaces: true })?.label, 'Original page');
-  assert.equal(hooksBarPillView({ hooks: [pageHook], tabState: 'on', clusterEnabled: true }, { hook: pageHook, showingOriginal: false, replaces: true })?.label, 'Custom page');
+  // What the bar's pill said, now beside the menu's Hooks switch (2026-12-20)
+  assert.equal(hooksSwitchView({ hooks: [] }), null);
+  assert.equal(hooksSwitchView({ hooks: [pageHook], tabState: 'on', clusterEnabled: true, statuses: { 'my-work': { state: 'failed', version: 4 } } })?.failing?.label, '1 hook failing');
+  assert.equal(hooksSwitchView({ hooks: [pageHook], tabState: 'off', tabSource: 'hung', clusterEnabled: true })?.note?.tone, 'attention');
+  assert.equal(hooksSwitchView({ hooks: [pageHook], tabState: 'off', tabSource: 'query', clusterEnabled: true })?.on, false);
+  assert.equal(hooksSwitchView({ hooks: [pageHook], tabState: 'on', clusterEnabled: false })?.disabled, true);
+  assert.equal(hooksSwitchView({ hooks: [pageHook], tabState: 'on', clusterEnabled: true }, { hook: pageHook, showingOriginal: true, replaces: true })?.note?.text, 'This page is Workbench\'s own here, not your hook.');
+  assert.equal(hooksSwitchView({ hooks: [pageHook], tabState: 'on', clusterEnabled: true }, { hook: pageHook, showingOriginal: false, replaces: true })?.note?.text, 'This page is your hook.');
 
   // HookFailureBar (Phase 3 promotes "Edit" to primary face with "Edit with your agent" in caret)
   const fbOlder = hookFailureBarView(pageHook, { state: 'failed', version: 4, showingVersion: 3, error: 'Line 12: bad' });

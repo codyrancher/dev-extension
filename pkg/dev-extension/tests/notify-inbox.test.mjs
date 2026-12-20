@@ -408,7 +408,7 @@ test('a live tab reads "workbench" over "rancher dev · live" in its own colour,
 
   assert.match(shell, /label="workbench"\n\s+:parts="\['work', 'bench'\]"\n\s+sub="rancher dev"\n\s+brand\n\s+:live="liveTab"/);
   assert.match(shell, /pulse\(\) \{\n\s+return this\.install\.admin === true && this\.switcherSeen !== null && switcherPulses\(this\.liveDiff, \{ liveTab: this\.liveTab, seenFp: this\.switcherSeen, menuOpen: this\.menu \}\);/);
-  assert.match(shell, /switcherLabel\(\) \{\n\s+return workbenchMenuLabel\(\{ liveTab: this\.liveTab,/);
+  assert.match(shell, /switcherLabel\(\) \{\n\s+const label = workbenchMenuLabel\(\{ liveTab: this\.liveTab,/);
   assert.match(read('whats-new.mjs'), /const name = liveTab \? 'Workbench menu, Live build' : 'Workbench menu';/);
   const brand = read('ui/base/UiBrandButton.vue');
 
