@@ -259,7 +259,7 @@ test('the page hooks: the rules\' install, with this tab\'s note and the 760px q
   for (const write of [/prefs\/set/, /dispatch\(/, /localStorage/, /userpreferences/]) {
     assert.doesNotMatch(ts + mjs, write, `${ write }: the account's landing page and every other preference stay as the person set them`);
   }
-  // One request, a read: the timed-out login page asks Rancher whether its session is live (login-stale-return.test.mjs).
+  // One request, a read: a stale login page asks Rancher whether its session is live (login-stale-return.test.mjs).
   assert.deepEqual(ts.match(/\bfetch\(/g), ['fetch('], 'one request');
   assert.match(ts, /fetch\('\/v3\/users\?me=true', \{ credentials: 'same-origin', cache: 'no-store', headers: \{ accept: 'application\/json' \} \}\)/);
   assert.doesNotMatch(ts + mjs, /\bmethod:|\bbody:/, 'and nothing sent');

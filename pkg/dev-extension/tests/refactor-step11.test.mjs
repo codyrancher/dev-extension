@@ -550,7 +550,8 @@ test('retargeted: the Bundle goes to its cluster\'s Fleet workspace and the old 
   c.change('preview-x', (i) => {
     i.spec.targets = [{ clusterName: 'alpha' }];
   });
-  await sleep(150);
+  // Waited for, not slept: on a loaded machine 150 ms was not always enough for the failed render to be counted.
+  await until(() => r.renderReport().counts.failed === 1, 3_000, 'the failed render to be counted');
   assert.deepEqual(c.writes(), [], 'no guess at the workspace, and the one that works is not pruned');
   assert.ok(bundleAt(c, 'fleet-local', 'preview-x'));
   assert.equal(r.renderReport().counts.failed, 1);

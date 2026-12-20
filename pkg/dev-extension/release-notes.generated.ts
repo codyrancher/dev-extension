@@ -9,6 +9,31 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1020",
+    "date": "2026-12-20",
+    "summary": "A terminal chat no longer shows another conversation's history or reopens it, and the ones that already did are put back from their own record."
+  },
+  {
+    "version": "0.3.1018",
+    "date": "2026-12-19",
+    "summary": "Stop ends a claude reply at once and follow-ups go in order; a workspace made during an update keeps its first message and sends it after; a chat's errors say what to do next."
+  },
+  {
+    "version": "0.3.1017",
+    "date": "2026-12-19",
+    "summary": "New chats start structured everywhere when Structured chat is on, the drawer's + included; chats connect at once, and a message sent before then goes once connected."
+  },
+  {
+    "version": "0.3.1016",
+    "date": "2026-12-17",
+    "summary": "0.3.1015 again, which a slow install rolled back: on a phone, Back closes the menu drawer and never leaves Workbench for the login page."
+  },
+  {
+    "version": "0.3.1015",
+    "date": "2026-12-17",
+    "summary": "On a phone, the back gesture closes the menu drawer instead of leaving Workbench, and a login page reached while you are still signed in returns you to Workbench."
+  },
+  {
     "version": "0.3.1014",
     "date": "2026-12-16",
     "summary": "On a phone, the menu button no longer drops you on the login page as if you had been signed out, and a login page left behind in your history takes you back to Workbench while you are still signed in."
@@ -132,31 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.990",
     "date": "2026-12-16",
     "summary": "Kept mobile modals below the title bar everywhere, added structured Antigravity ACP and Claude stream-json chat modes, Send anyway recovery, My Work ask chips, and 32MB media viewer."
-  },
-  {
-    "version": "0.3.989",
-    "date": "2026-12-16",
-    "summary": "Kept mobile modals below the title bar everywhere, added structured Antigravity ACP and Claude stream-json chat modes, Send anyway recovery, My Work ask chips, and 32MB media viewer."
-  },
-  {
-    "version": "0.3.988",
-    "date": "2026-12-16",
-    "summary": "Added structured Antigravity ACP and Claude stream-json chat modes with Terminal switching, Send anyway recovery, My Work ask chips, and 32MB media viewer."
-  },
-  {
-    "version": "0.3.987",
-    "date": "2026-12-16",
-    "summary": "Added structured Antigravity ACP chat mode with Terminal switching, Send anyway chat recovery, My Work ask chips, and 32MB media viewer."
-  },
-  {
-    "version": "0.3.986",
-    "date": "2026-12-15",
-    "summary": "Hardened chat against false Antigravity dialog blocks with Send anyway recovery, fixed Antigravity Claude sign-in flashes, added My Work ask chips, and raised media viewer limit to 32MB."
-  },
-  {
-    "version": "0.3.985",
-    "date": "2026-12-15",
-    "summary": "Fixed mobile chat scrolling the page behind the keyboard by locking AppShell scroll and overscroll chaining, and ensured mobile nav clicks always close the drawer."
   }
 ];
 

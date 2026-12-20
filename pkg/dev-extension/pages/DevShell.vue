@@ -23,6 +23,8 @@ import DevDestinations from '../components/DevDestinations.vue';
 import UsageMeters from '../components/UsageMeters.vue';
 import GlobalConversations from '../components/GlobalConversations.vue';
 import { closeConversationModal } from '../components/ConversationModal.vue';
+import { drawerHistory } from '../drawer-history.mjs';
+import { dialogHistoryStart } from '../dialog-history.mjs';
 import { readKept, writeKept } from '../page-memory.mjs';
 import VpnLogin from '../components/VpnLogin.vue';
 import GithubSignin from '../components/GithubSignin.vue';
@@ -68,7 +70,8 @@ import WorkbenchCards from '../components/assistant/WorkbenchCards.vue';
 import SharedBrowserStatus from '../components/SharedBrowserStatus.vue';
 import { switcherPulses, SWITCHER_SEEN_MS } from '../live-differs.mjs';
 import {
-  AppShell, Box, ChatMark, ClaudeLogo, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
+  AppShell, Box, ChatMark, ClaudeLogo, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast,
+  closeDialogs, dismissLayers,
 } from '../ui';
 import { createWorkspaceAsk, closeCreateWorkspace } from '../create-workspace';
 import { promptForSecret } from '../secret-prompt';
@@ -434,6 +437,7 @@ export default {
 
     /** On mobile, Live lives in the nav drawer: open 800ms clears the nav-menu pulse just as the desktop menu does. */
     drawer(open) {
+      this.drawerMoved(open);
       if (open) {
         this.readLab();
       }
@@ -505,6 +509,13 @@ export default {
   },
 
   async mounted() {
+    // A phone's history first, for everybody, before anything is awaited: ☰ is drawn, and pressed, before the answers
+    // below come in (a page still loading on a slow phone). A nav opened before its history had started put no entry
+    // in, so the Back that closed it left Workbench (2026-12-18), and a page that never got past them (not an
+    // administrator) never started it at all. The dialogs count navigations from the start, and step off an entry a
+    // reload came back on (dialog-history.mjs).
+    this.startDrawerHistory();
+    dialogHistoryStart(this.$router);
     // Someone who is not an administrator may have no road to Workbench (design review R4-M1): their page waits for
     // dev-api's answer (the gate's checking state) and, refused, starts nothing, so nothing is read after that answer.
     // An administrator's starts at once, as before.
@@ -666,6 +677,7 @@ export default {
     this.hookPreviousTitle = '';
     this.hookAppliedTitle = '';
     document.removeEventListener('keydown', this.onKey);
+    this.stopDrawerHistory();
   },
 
   methods: {
@@ -831,28 +843,105 @@ export default {
     },
 
     /**
-     * Toggle the mobile nav drawer, closing any open conversation so the drawer is never hidden behind it. The list goes
-     * first and takes its conversation with it, each through its own history entry; only a page's conversation still
-     * up once they are gone is closed after. Closing the list's conversation as well went back a third time for two
-     * entries, past Workbench's first, onto the Rancher login page a sign-in leaves under it (2026-12-16).
+     * Toggle the mobile nav drawer. It opens on the press whatever is up, drawn over it (AppShell), because the nav shows
+     * no matter what else is open (the person, 2026-12-17). Its history entry goes in first, on the press, before
+     * anything else moves or is awaited (openDrawer): the nav is never up without it, so the Back that closes it never
+     * leaves Workbench. Its entry waited before for what ☰ closes, and a Back in the meantime went past Workbench's first
+     * entry onto the Rancher login page a sign-in leaves under it, which read as being logged out (2026-12-18, a slow
+     * phone). What closes without asking goes after: menus and sheets at once, then the dialogs, the top one first, each
+     * through its host (closeDialogs, why 'menu'). One that would ask, or will not close (something typed, a busy ask),
+     * stays up under the nav as it was, and so does everything under it. Then any open conversation: the list, which
+     * takes its conversation with it; only a page's conversation still up once they are gone is closed after; then the
+     * dialogs that were under a conversation. None of them goes back through history: only the nav takes its entry
+     * (historyEntryOnlyOwn), so theirs are left under it, and stepped off when Back lands there.
      */
     toggleDrawer() {
-      this.drawer = !this.drawer;
-      if (!this.drawer) {
-        return;
-      }
-      if (!this.conversations) {
-        closeConversationModal();
+      if (this.drawer) {
+        this.drawer = false;
+        // Its entry too, now: ☰☰ in one task leaves the watcher nothing changed to see.
+        this.drawerEntry?.closed();
 
         return;
       }
-      this.conversations = false;
-      this.$nextTick(() => closeConversationModal());
+      if (this.drawerEntry?.opening) {
+        this.drawerEntry.cancel();
+
+        return;
+      }
+      this.openDrawer();
+      dismissLayers();
+      const closing = closeDialogs();
+
+      this.drawerClosing = (async() => {
+        if (closing && !await closing) {
+          return;
+        }
+        if (this.conversations) {
+          this.conversations = false;
+          await this.$nextTick();
+        }
+        closeConversationModal();
+        await this.$nextTick();
+        // Dialogs that were under a conversation (opened before it) are on top now.
+        await closeDialogs();
+      })();
     },
 
-    /** Escape shuts the phone's drawer. The wordmark menu is a DevPopover, which shuts itself. */
+    /**
+     * The nav, with its entry: both now, in the press's own task, or both once a Back already on its way at the press has
+     * landed (a layer closed just before), which would take an entry pushed before then (drawer-history.mjs).
+     */
+    openDrawer() {
+      const show = () => {
+        this.drawer = true;
+      };
+
+      if (this.drawerEntry) {
+        this.drawerEntry.open(show);
+      } else {
+        show();
+      }
+    },
+
+    /** The phone's drawer keeps an entry in history while it is up, so Back closes it (drawer-history.mjs). */
+    startDrawerHistory() {
+      this.drawerEntry = drawerHistory({
+        shut:   () => {
+          this.drawer = false;
+        },
+        narrow: () => this.narrow,
+        router: this.$router,
+      });
+      window.addEventListener('popstate', this.drawerEntry.onPop);
+      // A reload with the drawer up comes back on its entry: off it once the router is up, so Back leaves the page.
+      Promise.resolve(this.$router?.isReady?.()).catch(() => undefined).then(() => setTimeout(() => this.drawerEntry?.stepOff(), 0));
+    },
+
+    stopDrawerHistory() {
+      if (this.drawerEntry) {
+        window.removeEventListener('popstate', this.drawerEntry.onPop);
+        this.drawerEntry.off();
+        this.drawerEntry = null;
+      }
+    },
+
+    /** A page picked in the drawer: it closes, and its entry waits for that page from the press (drawer-history.mjs). */
+    onNavigate() {
+      this.drawerEntry?.routing();
+      this.drawer = false;
+    },
+
+    /** The drawer closed, any way: its history entry comes out with it. Its entry went in as it opened (openDrawer). */
+    drawerMoved(open) {
+      if (!open) {
+        this.drawerEntry?.closed();
+      }
+    },
+
+    /** Escape shuts the phone's drawer, or drops one still opening. The wordmark menu is a DevPopover, which shuts itself. */
     onKey(event) {
       if (event.key === 'Escape') {
+        this.drawerEntry?.cancel();
         this.drawer = false;
       }
     },
@@ -899,6 +988,7 @@ export default {
         :aria-label="brandPulse ? switcherLabel : 'Workbench\'s pages'"
         :aria-expanded="drawer ? 'true' : 'false'"
         data-testid="dev-drawer-toggle"
+        data-dismisses-layers
         @click="toggleDrawer"
       />
     </template>
@@ -1128,7 +1218,7 @@ export default {
       <DevSidebar
         mode="drawer"
         @conversations="openConversations"
-        @navigate="drawer = false"
+        @navigate="onNavigate"
       >
         <template #drawer-extra>
           <Box

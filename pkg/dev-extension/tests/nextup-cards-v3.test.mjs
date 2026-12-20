@@ -331,10 +331,11 @@ test('the workspace modal: Back closes one layer at a time, each layer inside wi
   // DevModal counts the dialogs opened over a page modal; the workspace modal gives each one an entry.
   assert.match(dev, /\} else if \(modalStack\.pages > 0 && this\.depth > 0\) \{\n\s+this\.inPage = true;\n\s+modalStack\.inPage \+= 1;/);
   assert.match(modal, /'modalStack\.inPage'\(now, was\) \{/);
-  assert.match(modal, /window\.history\.pushState\(\{ \.\.\.\(window\.history\.state \|\| \{\}\), workspaceModal: this\.token, workspaceLayer: this\.layers \}, ''\);/);
+  // Each entry counted as a layer's (history-entry.mjs), so no Back of the modal's goes below the page's own entry.
+  assert.match(modal, /window\.history\.pushState\(\{ \.\.\.historyEntryState\(window\.history\.state, 'workspaceModal', this\.token\), workspaceLayer: this\.layers \}, ''\);/);
   // Back over a layer's entry closes the top layer, as Escape does; a layer Escape closed takes its entry away.
   assert.match(modal, /window\.dispatchEvent\(new KeyboardEvent\('keydown', \{ key: 'Escape', bubbles: true \}\)\);/);
-  assert.match(modal, /this\.consuming \+= 1;\n\s+window\.history\.back\(\);/);
+  assert.match(modal, /> this\.layers && historyEntryBack\(\)\) \{\n\s+this\.consuming \+= 1;/);
   // The dialog is named by the workspace's own title, the rail's h1 (§1.3).
   assert.match(modal, /return `\$\{ this\.railTitle \|\| this\.title/);
 });

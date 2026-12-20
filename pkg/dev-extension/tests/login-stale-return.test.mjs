@@ -1,16 +1,18 @@
-// Rancher's "Log in again to continue." page with a session Rancher still answers for (login-landing.mjs,
-// login-landing.ts). A GitHub sign-in leaves that page in history right under the first page after it, and the page
-// says "Log in again" from its `?timed-out` alone, so a Back onto it read as a logout: on 2026-12-16 a phone signed in
-// five times in four hours and no session had ended. The page now asks Rancher once and goes back into the tab when
-// Rancher answers for the session, and only then: not on any other login page, not on a refused or unanswered
-// session, and not twice within LOGIN_STALE_GAP_MS.
+// Rancher's login page with a session Rancher still answers for (login-landing.mjs, login-landing.ts). A GitHub sign-in
+// leaves the login page in history right under the first page after it, and the page shows its form without asking
+// whether the session ended, so a Back onto it read as a logout: on 2026-12-16 a phone signed in five times in four
+// hours and no session had ended. The first fix asked on `?timed-out` alone; on 2026-12-17 the same phone landed on the
+// plain `/auth/login` a tab opened at Rancher's root is sent to, and stayed. Now any login page but an error's asks
+// Rancher once in a tab Workbench was in (the timed-out one in any tab), and goes back into the tab when Rancher answers
+// for the session, and only then: not on a refused or unanswered session, and not twice within LOGIN_STALE_GAP_MS.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  LOGIN_STALE_GAP_MS, LOGIN_STALE_KEY, installStaleLoginReturn, loginSessionLive, loginStaleReturn, loginTimedOutOnly,
+  LOGIN_STALE_GAP_MS, LOGIN_STALE_KEY, installStaleLoginReturn, loginPageNotError, loginSessionLive, loginStaleCanReturn,
+  loginStaleReturn, loginTimedOutOnly,
 } from '../login-landing.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -59,8 +61,31 @@ test('where a stale login page goes: the tab\'s page, else Rancher\'s dispatcher
   assert.equal(loginStaleReturn({ ...at, answer: { status: 401, cattleAuth: 'false' }, back: BACK }), null, 'a dead session stays');
   assert.equal(loginStaleReturn({ ...at, answer: { status: 200, cattleAuth: 'false' }, back: BACK }), null);
   assert.equal(loginStaleReturn({ ...at, answer: null, back: BACK }), null, 'no answer stays');
-  assert.equal(loginStaleReturn({ ...at, search: '?logged-out', answer: LIVE, back: BACK }), null, 'a logout stays');
   assert.equal(loginStaleReturn({ ...at, pathname: '/dashboard/dev/c/_/home', answer: LIVE, back: BACK }), null, 'the tab left the login page');
+});
+
+test('any login page but an error\'s goes back into the tab Workbench was in, with a live session', () => {
+  const at = { pathname: LOGIN, now: NOW, answer: LIVE };
+
+  // The plain page a tab opened at Rancher's root is sent to, and the ones a logout leaves once signed in again.
+  for (const search of ['', '?logged-out', '?logged-out&is-sso', '?timed-out&is-sso', '?logged-out&is-session-idle', '?local']) {
+    assert.deepEqual(loginStaleReturn({ ...at, search, back: BACK }), { path: BACK }, `${ search || 'plain' } goes back`);
+    assert.equal(loginStaleReturn({ ...at, search, back: '' }), null, `${ search || 'plain' } in a tab Workbench was not in stays`);
+    assert.equal(loginStaleReturn({ ...at, search, back: '/dev/c/_/home' }), null, 'the landing is no page of the tab\'s');
+    assert.equal(loginStaleReturn({ ...at, search, back: BACK, answer: { status: 401, cattleAuth: 'false' } }), null, 'a logout that ended the session stays');
+  }
+  assert.equal(loginStaleReturn({ ...at, search: '?err=Unauthorized', back: BACK }), null, 'why a sign-in failed stays to be read');
+  assert.equal(loginStaleReturn({ ...at, search: '?logged-out&err=x', back: BACK }), null);
+  assert.equal(loginStaleReturn({ ...at, pathname: '/dashboard/auth/logout', search: '', back: BACK }), null, 'the logout page is not the login page');
+  assert.equal(loginStaleReturn({ ...at, pathname: '/dashboard/auth/verify', search: '', back: BACK }), null);
+
+  assert.equal(loginPageNotError(`${ LOGIN }/`, ''), true);
+  assert.equal(loginPageNotError('/auth/login', 'local'), true, 'a router path, without the base');
+  assert.equal(loginPageNotError(LOGIN, '?err='), false);
+  assert.equal(loginPageNotError('/dashboard/auth/login-other', ''), false);
+  assert.equal(loginStaleCanReturn({ pathname: LOGIN, search: '?timed-out' }), true, 'the timed-out page, in any tab');
+  assert.equal(loginStaleCanReturn({ pathname: LOGIN, search: '' }), false);
+  assert.equal(loginStaleCanReturn({ pathname: LOGIN, search: '', back: BACK }), true);
 });
 
 test('a second return within the gap stays on the login page, and one after it goes', () => {
@@ -148,14 +173,31 @@ test('a dead or unanswered session stays on the login page', async() => {
   }
 });
 
-test('nothing is asked anywhere but the timed-out login page', async() => {
-  for (const location of [{ pathname: '/dashboard/dev/c/_/home', search: '' }, { pathname: LOGIN, search: '?logged-out' }, { pathname: LOGIN, search: '' }]) {
-    const r = rig({ location });
+test('nothing is asked off the login page, on an error, or on a plain login page in a tab Workbench was not in', async() => {
+  for (const [location, back] of [
+    [{ pathname: '/dashboard/dev/c/_/home', search: '' }, BACK],
+    [{ pathname: LOGIN, search: '?err=Unauthorized' }, BACK],
+    [{ pathname: LOGIN, search: '' }, ''],
+    [{ pathname: LOGIN, search: '?logged-out' }, ''],
+  ]) {
+    const r = rig({ location, back });
 
     installStaleLoginReturn(r.router, r.env);
     await settle();
     assert.deepEqual(r.asked, [], `not asked on ${ location.pathname }${ location.search }`);
     assert.deepEqual(r.went, []);
+  }
+});
+
+test('the plain login page under Workbench\'s first entry asks once and goes back into the tab, replacing itself', async() => {
+  for (const search of ['', '?logged-out&is-sso']) {
+    const r = rig({ location: { pathname: LOGIN, search } });
+
+    installStaleLoginReturn(r.router, r.env);
+    await settle();
+    assert.equal(r.asked.length, 1, `asked once on ${ search || 'plain' }`);
+    assert.equal(r.went.length, 1, `went back from ${ search || 'plain' }`);
+    assert.match(r.went[0], /lte-issue-1/);
   }
 });
 

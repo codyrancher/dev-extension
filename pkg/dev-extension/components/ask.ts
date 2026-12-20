@@ -34,6 +34,11 @@ export interface AskQuestion {
   message?: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  /**
+   * The name of the dialog's × (its label and tooltip), which is how a question is answered no: what no means here,
+   * such as "Keep editing". DevDialog has no Cancel button of its own.
+   */
+  closeLabel?: string;
   /** A destructive confirmation: the confirm button is red. */
   danger?: boolean;
   /** Ask for a line of text as well as a yes. `askText` reads it back; `askQuestion` ignores it. */

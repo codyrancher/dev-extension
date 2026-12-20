@@ -22,6 +22,7 @@ import { JSDOM } from 'jsdom';
 import { parse, compileTemplate } from '@vue/compiler-sfc';
 import * as historyEntry from '../history-entry.mjs';
 import * as conversationModal from '../conversation-modal.mjs';
+import * as drawerHistoryModule from '../drawer-history.mjs';
 
 const { historyEntryIs, historyEntryMark, historyEntryState } = historyEntry;
 const { CONVERSATION_MODAL_HISTORY_KEY: CONVERSATION, conversationModalRegistry } = conversationModal;
@@ -129,6 +130,49 @@ function tabHistory() {
         }
       }
       throw new Error('history never settled');
+    },
+  };
+}
+
+/**
+ * vue-router as far as the drawer uses it: its guards, and a navigation the way a link starts one. The guards run in the
+ * microtasks after the click, the entry is pushed when the page's code is in (`load` tasks later: a lazy page), and
+ * afterEach runs then.
+ */
+function fakeRouter(tab) {
+  const before = [];
+  const after = [];
+
+  return {
+    beforeEach(fn) {
+      before.push(fn);
+
+      return () => before.splice(before.indexOf(fn), 1);
+    },
+    afterEach(fn) {
+      after.push(fn);
+
+      return () => after.splice(after.indexOf(fn), 1);
+    },
+    isReady: () => Promise.resolve(),
+    /**
+     * A link pressed: `same` for the page it is on, which pushes nothing. `guards`: the tasks Rancher's own guards, which
+     * run before the drawer's, wait on the store.
+     */
+    async push({ load = 0, same = false, guards = 0 } = {}) {
+      await Promise.resolve();
+      await Promise.resolve();
+      for (let i = 0; i < guards; i++) {
+        await task();
+      }
+      before.forEach((fn) => fn());
+      for (let i = 0; i < load; i++) {
+        await task();
+      }
+      if (!same) {
+        tab.route();
+      }
+      after.forEach((fn) => fn());
     },
   };
 }
@@ -275,7 +319,14 @@ async function openPage(tab, { sessions = [{ id: 'one', title: 'One' }, { id: 't
 
     return ui(name, from) || (() => Promise.resolve({}));
   });
-  const shell = sfc('pages/DevShell.vue', (name) => (name === 'closeConversationModal' ? modal.closeConversationModal : () => undefined), { template: false });
+  const shell = sfc('pages/DevShell.vue', (name, from) => {
+    if (name === 'closeConversationModal') {
+      return modal.closeConversationModal;
+    }
+
+    return from.endsWith('drawer-history.mjs') ? drawerHistoryModule[name] : () => undefined;
+  }, { template: false });
+  const router = fakeRouter(tab);
 
   watchInstances(modal.default, dialogs);
   watchInstances(list.default, lists);
@@ -294,9 +345,27 @@ async function openPage(tab, { sessions = [{ id: 'one', title: 'One' }, { id: 't
       narrow, drawer: false, conversations, conversationsResume: false, pageChat: '',
     }),
     methods: {
-      toggleDrawer:      shell.default.methods.toggleDrawer,
-      askDev:            shell.default.methods.askDev,
-      openConversations: shell.default.methods.openConversations,
+      toggleDrawer:       shell.default.methods.toggleDrawer,
+      openDrawer:         shell.default.methods.openDrawer,
+      askDev:             shell.default.methods.askDev,
+      openConversations:  shell.default.methods.openConversations,
+      onKey:              shell.default.methods.onKey,
+      startDrawerHistory: shell.default.methods.startDrawerHistory,
+      stopDrawerHistory:  shell.default.methods.stopDrawerHistory,
+      drawerMoved:        shell.default.methods.drawerMoved,
+      onNavigate:         shell.default.methods.onNavigate,
+    },
+    // DevShell's: its drawer watcher hands each move to drawerMoved, and its mount and unmount start and stop the rest.
+    watch: {
+      drawer(open) {
+        this.drawerMoved(open);
+      },
+    },
+    mounted() {
+      this.startDrawerHistory();
+    },
+    beforeUnmount() {
+      this.stopDrawerHistory();
     },
     // eslint-disable-next-line no-new-func
     render: new Function('Vue', code)(Vue),
@@ -305,6 +374,8 @@ async function openPage(tab, { sessions = [{ id: 'one', title: 'One' }, { id: 't
 
   document.body.appendChild(el);
   const app = createApp(host);
+
+  app.config.globalProperties.$router = router;
   const vm = app.mount(el);
 
   await tab.settle();
@@ -314,6 +385,7 @@ async function openPage(tab, { sessions = [{ id: 'one', title: 'One' }, { id: 't
     dialogs,
     lists,
     memory,
+    router,
     closeConversationModal: modal.closeConversationModal,
     get dialog() {
       return dialogs[dialogs.length - 1] || null;
@@ -341,6 +413,30 @@ async function openPage(tab, { sessions = [{ id: 'one', title: 'One' }, { id: 't
 /** The rule every way out keeps: Workbench never goes back past its own first entry. */
 function heldPage(tab, what) {
   assert.equal(tab.left, false, `${ what }: went back past Workbench's first entry, onto the login page under it`);
+}
+
+/**
+ * The phone's nav is up on its own entry, put in on the press over the entries of the `stale` layers the press closed,
+ * which went without a Back of their own; Back closes the nav, and history steps off each of theirs onto the page.
+ */
+async function navOverThenBack(tab, page, stale, what) {
+  assert.equal(historyEntry.historyEntryTop(tab.state), drawerHistoryModule.DRAWER_HISTORY_KEY, `${ what }: the nav's entry is on top`);
+  assert.equal(tab.above, stale + 1, `${ what }: over the entries of the ${ stale } layers it closed`);
+  const backs = tab.calls.back;
+
+  tab.gesture();
+  await tab.settle();
+  heldPage(tab, `${ what }, then Back`);
+  assert.equal(page.vm.drawer, false, `${ what }: Back closes the nav`);
+  assert.equal(tab.above, 0, `${ what }: and history steps off what the nav closed, onto the page`);
+  assert.equal(tab.calls.back - backs, stale, `${ what }: one step off each`);
+}
+
+/** The phone's drawer is up on its own entry, right over the page's, and nothing else is. */
+function drawerOver(tab, what) {
+  assert.equal(tab.above, 1, `${ what }: one entry over the page`);
+  assert.equal(historyEntry.historyEntryTop(tab.state), drawerHistoryModule.DRAWER_HISTORY_KEY, `${ what }: the drawer's`);
+  assert.equal(historyEntry.historyEntryDepth(tab.state), 1, `${ what }: standing on the page's own entry`);
 }
 
 test('the fake history is a browser\'s: a Back is a task, and history.state is the entry it leaves until it lands', async() => {
@@ -371,9 +467,13 @@ test('an entry keeps the state under it, vue-router\'s position and the marks of
   const under = { position: 3, [LIST]: 'conversations:a' };
   const state = historyEntryState(under, CONVERSATION, 'conversation:b');
 
-  assert.deepEqual(state, { position: 3, [LIST]: 'conversations:a', [CONVERSATION]: 'conversation:b' });
+  // And one more layer entry than the entry under it (the list's, which a test's state leaves uncounted), and whose it is.
+  assert.deepEqual(state, {
+    position: 3, [LIST]: 'conversations:a', [CONVERSATION]: 'conversation:b', devLayers: 1, devLayerTop: CONVERSATION,
+  });
   assert.deepEqual(under, { position: 3, [LIST]: 'conversations:a' }, 'the state under it is not changed');
-  assert.deepEqual(historyEntryState(null, LIST, 'm'), { [LIST]: 'm' });
+  assert.deepEqual(historyEntryState(null, LIST, 'm'), { [LIST]: 'm', devLayers: 1, devLayerTop: LIST });
+  assert.equal(historyEntryState(state, LIST, 'n').devLayers, 2);
 });
 
 test('only the mark an entry was pushed with is its own: not a copy of another, and not a kind', () => {
@@ -384,7 +484,7 @@ test('only the mark an entry was pushed with is its own: not a copy of another, 
   assert.equal(historyEntryIs(null, CONVERSATION, 'conversation:b'), false);
 });
 
-test('☰ with a conversation open over the list goes back once for each of their two entries, and stays on the page', async() => {
+test('☰ with a conversation open over the list: the nav\'s entry on the press, theirs left under it, and Back steps off both', async() => {
   const tab = tabHistory();
   const page = await openPage(tab);
 
@@ -402,14 +502,16 @@ test('☰ with a conversation open over the list goes back once for each of thei
     return requestClose.apply(this, args);
   };
   page.vm.toggleDrawer();
+  assert.equal(page.vm.drawer, true, 'the nav, on the press');
+  assert.equal(historyEntry.historyEntryTop(tab.state), drawerHistoryModule.DRAWER_HISTORY_KEY, 'and its entry, in the press\'s own task');
   await tab.settle();
   heldPage(tab, '☰');
   assert.deepEqual(asked, [], 'the list takes its own conversation with it: nothing closes it a second way');
-  assert.equal(tab.above, 0, 'both entries are gone, and only they');
-  assert.equal(tab.calls.back, 2);
+  assert.equal(tab.calls.back, 0, 'neither goes back through the nav\'s entry');
   assert.equal(page.vm.drawer, true);
   assert.equal(page.list, null);
   assert.equal(page.dialog, null);
+  await navOverThenBack(tab, page, 2, '☰ over the list and its conversation');
   page.unload();
 });
 
@@ -423,8 +525,8 @@ test('☰ with the list alone, with a page\'s conversation alone, and with the l
   page.vm.toggleDrawer();
   await tab.settle();
   heldPage(tab, '☰ over the list');
-  assert.equal(tab.above, 0);
-  assert.equal(tab.calls.back, 1);
+  assert.equal(tab.calls.back, 0);
+  await navOverThenBack(tab, page, 1, '☰ over the list');
   page.unload();
 
   tab = tabHistory();
@@ -436,8 +538,8 @@ test('☰ with the list alone, with a page\'s conversation alone, and with the l
   await tab.settle();
   heldPage(tab, '☰ over a page\'s conversation');
   assert.equal(page.vm.pageChat, '', 'the page\'s conversation closes, so the drawer is not under it');
-  assert.equal(tab.above, 0);
-  assert.equal(tab.calls.back, 1);
+  assert.equal(tab.calls.back, 0);
+  await navOverThenBack(tab, page, 1, '☰ over a page\'s conversation');
   page.unload();
 
   tab = tabHistory();
@@ -452,9 +554,196 @@ test('☰ with the list alone, with a page\'s conversation alone, and with the l
   heldPage(tab, '☰ over the list over a page\'s conversation');
   assert.equal(page.list, null);
   assert.equal(page.vm.pageChat, '', 'the page\'s conversation under the list closes too, once the list has gone');
-  assert.equal(tab.above, 0);
-  assert.equal(tab.calls.back, 2);
+  assert.equal(tab.calls.back, 0);
+  await navOverThenBack(tab, page, 2, '☰ over the list over a page\'s conversation');
   page.unload();
+});
+
+test('Back with the phone\'s drawer open closes the drawer and stays on the page', async() => {
+  // 2026-12-17: the drawer had no entry, so the back gesture that closes it went back from Workbench's first entry onto
+  // the login page under it, which said "Log in again to continue." with the session live.
+  const tab = tabHistory();
+  const page = await openPage(tab);
+
+  page.vm.toggleDrawer();
+  await tab.settle();
+  drawerOver(tab, '☰');
+  tab.gesture();
+  await tab.settle();
+  heldPage(tab, 'Back with the drawer open');
+  assert.equal(page.vm.drawer, false);
+  assert.equal(tab.above, 0);
+  assert.equal(tab.calls.back, 0, 'the gesture took the entry: nothing more was asked for');
+  page.unload();
+});
+
+test('☰, the veil and Escape close the drawer back through its entry, once each, and a quick ☰☰ takes back the one it put in', async() => {
+  const veil = (vm) => {
+    vm.drawer = false;
+  };
+  const escape = (vm) => vm.onKey({ key: 'Escape' });
+
+  for (const close of [(vm) => vm.toggleDrawer(), veil, escape, (vm) => {
+    veil(vm);
+    escape(vm);
+  }]) {
+    const tab = tabHistory();
+    const page = await openPage(tab);
+
+    page.vm.toggleDrawer();
+    await tab.settle();
+    drawerOver(tab, 'open');
+    close(page.vm);
+    await tab.settle();
+    heldPage(tab, 'closed');
+    assert.equal(page.vm.drawer, false);
+    assert.equal(tab.above, 0);
+    assert.equal(tab.calls.back, 1, 'its entry, and only it');
+    page.unload();
+  }
+  const tab = tabHistory();
+  const page = await openPage(tab);
+
+  page.vm.toggleDrawer();
+  page.vm.toggleDrawer();
+  await tab.settle();
+  heldPage(tab, '☰☰');
+  assert.equal(tab.above, 0);
+  assert.equal(tab.calls.back, 1, 'the entry the first press put in, and only it');
+  page.unload();
+});
+
+test('Conversations from the open drawer: the list over it, and one Back closes the list on the page', async() => {
+  for (const open of ['askDev', 'openConversations']) {
+    const tab = tabHistory();
+    const page = await openPage(tab, { sessions: [] });
+
+    page.vm.toggleDrawer();
+    await tab.settle();
+    page.vm[open]();
+    await tab.settle();
+    heldPage(tab, open);
+    assert.ok(page.list, `${ open }: the list is up`);
+    assert.equal(page.vm.drawer, false);
+    assert.equal(historyEntry.historyEntryTop(tab.state), LIST, `${ open }: on the list's entry`);
+    assert.equal(tab.calls.back, 0, 'the drawer\'s entry is left under the list, not taken from under it');
+    tab.gesture();
+    await tab.settle();
+    heldPage(tab, `${ open }, Back`);
+    assert.equal(page.list, null);
+    assert.equal(tab.above, 0, 'and stepped off once the list has gone: the next Back leaves the page');
+    page.unload();
+  }
+});
+
+test('a page opened from the drawer is not undone by its entry, and Back from it lands on the page it was opened over', async() => {
+  // A link closes the drawer as vue-router starts the navigation; a Back for the drawer's entry asked for then lands
+  // after the new page's entry is pushed, and goes back off it. So the drawer's close waits for the router.
+  const tab = tabHistory();
+  const page = await openPage(tab);
+
+  page.vm.toggleDrawer();
+  await tab.settle();
+  const went = page.router.push({ load: 3 });
+
+  page.vm.drawer = false;
+  await went;
+  await tab.settle();
+  heldPage(tab, 'a link in the drawer');
+  assert.equal(tab.calls.back, 0, 'nothing went back over the new page');
+  assert.equal(tab.above, 2, 'the new page, over the drawer\'s entry');
+  assert.equal(historyEntry.historyEntryDepth(tab.state), 0, 'on the new page\'s own entry');
+  tab.gesture();
+  await tab.settle();
+  heldPage(tab, 'Back from the page the drawer opened');
+  assert.equal(tab.above, 0, 'stepped off the drawer\'s entry onto the page\'s own: one Back, one page');
+  assert.equal(tab.calls.back, 1);
+  page.unload();
+
+  // A link to the page it is on pushes nothing: the drawer's entry goes once the router has said so.
+  const again = tabHistory();
+  const same = await openPage(again);
+
+  same.vm.toggleDrawer();
+  await again.settle();
+  const stayed = same.router.push({ same: true, load: 2 });
+
+  same.vm.drawer = false;
+  await stayed;
+  await again.settle();
+  heldPage(again, 'a link to the page it is on');
+  assert.equal(again.above, 0);
+  assert.equal(again.calls.back, 1);
+  same.unload();
+});
+
+test('a page picked while Rancher\'s own guards still wait on the store is not undone by the drawer\'s entry', async() => {
+  // The router runs Rancher's guards (authentication, clusters) before the drawer's beforeEach, and they await the store:
+  // the close came first, saw no navigation started, and its Back went back off the new page as it landed (2026-12-19).
+  for (const guards of [1, 3]) {
+    const tab = tabHistory();
+    const page = await openPage(tab);
+
+    page.vm.toggleDrawer();
+    await tab.settle();
+    const went = page.router.push({ guards, load: 1 });
+
+    page.vm.onNavigate();
+    assert.equal(page.vm.drawer, false, 'the drawer closes on the press');
+    await went;
+    await tab.settle();
+    heldPage(tab, `a link in the drawer, past ${ guards } task(s) of Rancher's guards`);
+    assert.equal(tab.calls.back, 0, 'nothing went back while the page was on its way');
+    assert.equal(tab.above, 2, 'the new page, over the drawer\'s entry');
+    tab.gesture();
+    await tab.settle();
+    assert.equal(tab.above, 0, 'Back from it steps off the drawer\'s entry onto the page\'s own');
+    page.unload();
+  }
+  // A link to the page it is on, past the guards too: the entry goes once the router has said so.
+  const tab = tabHistory();
+  const page = await openPage(tab);
+
+  page.vm.toggleDrawer();
+  await tab.settle();
+  const stayed = page.router.push({ same: true, guards: 2 });
+
+  page.vm.onNavigate();
+  await stayed;
+  await tab.settle();
+  heldPage(tab, 'a link to the page it is on, past the guards');
+  assert.equal(tab.above, 0);
+  assert.equal(tab.calls.back, 1);
+  page.unload();
+  // DevShell's nav says a page was picked before it closes the drawer.
+  assert.match(source('pages/DevShell.vue'), /@navigate="onNavigate"/);
+});
+
+test('a reload with the drawer up steps off its entry, and on a desktop the drawer has none', async() => {
+  const tab = tabHistory();
+  let page = await openPage(tab);
+
+  page.vm.toggleDrawer();
+  await tab.settle();
+  drawerOver(tab, 'before the reload');
+  page.unload();
+  page = await openPage(tab);
+  await tab.settle();
+  heldPage(tab, 'reload');
+  assert.equal(tab.above, 0, 'the next Back leaves the page, as it should');
+  assert.equal(tab.calls.back, 1);
+  page.unload();
+
+  const wide = tabHistory();
+  const desk = await openPage(wide, { narrow: false });
+
+  desk.vm.toggleDrawer();
+  await wide.settle();
+  assert.equal(wide.above, 0);
+  desk.vm.toggleDrawer();
+  await wide.settle();
+  assert.equal(wide.calls.back, 0);
+  desk.unload();
 });
 
 test('a conversation closed and taken away in one tick goes back once for its entry', async() => {
@@ -615,7 +904,7 @@ test('a conversation opened over another takes its entry, and every way out stil
   page.vm.toggleDrawer();
   await tab.settle();
   heldPage(tab, '☰ after one conversation took another\'s place');
-  assert.equal(tab.above, 0);
+  await navOverThenBack(tab, page, 2, '☰ after one conversation took another\'s place');
   page.unload();
 
   // Another row picked from the list over the one that was open.
@@ -790,5 +1079,244 @@ test('the registry keeps the mark of the entry it pushed until back or closing t
 test('the workspace modal\'s own entry is at layer 0, whatever layer the entry under it was at', () => {
   // A reload with a dialog open inside the workspace modal stays on that dialog's entry, `workspaceLayer: 1`; copied
   // into the next modal's own entry, a Back onto it read as one layer still open, and closed nothing.
-  assert.match(source('components/WorkspaceModal.vue'), /window\.history\.pushState\(\{ \.\.\.\(window\.history\.state \|\| \{\}\), workspaceModal: this\.token, workspaceLayer: 0 \}, ''\);/);
+  assert.match(source('components/WorkspaceModal.vue'), /window\.history\.pushState\(\{ \.\.\.historyEntryState\(window\.history\.state, 'workspaceModal', this\.token\), workspaceLayer: 0 \}, ''\);/);
+});
+
+/** The real WorkspaceModal, as My Work's rows open it, over the page: `open` is its parent's v-if. */
+async function openWorkspaceModal(tab, { route = reactive({ fullPath: '/dev/c/_/my-work' }) } = {}) {
+  globalThis.history = tab;
+  // It reads `window.history`, which a browser's `history` is.
+  Object.defineProperty(window, 'history', { configurable: true, get: () => globalThis.history });
+  const modals = [];
+  const ws = sfc('components/WorkspaceModal.vue', (name, from) => {
+    if (from === 'vue') {
+      return name === 'defineAsyncComponent' ? () => blank('Async') : Vue[name];
+    }
+    if (from.endsWith('history-entry.mjs')) {
+      return historyEntry[name];
+    }
+    if (from.endsWith('modal-stack')) {
+      return reactive({ inPage: 0 });
+    }
+    if (/\/ui$/.test(from)) {
+      return primitive(name);
+    }
+
+    return /\.vue$/.test(from) ? blank(name) : () => [];
+  });
+
+  watchInstances(ws.default, modals);
+  const host = {
+    data: () => ({ open: true, closes: [] }),
+    render() {
+      return this.open ? h(ws.default, {
+        name:    'lte-issue-1',
+        onClose: (why) => {
+          this.closes.push(why);
+          this.open = false;
+        },
+      }) : null;
+    },
+  };
+  const el = document.createElement('div');
+
+  document.body.appendChild(el);
+  const app = createApp(host);
+
+  app.config.globalProperties.$route = route;
+  const vm = app.mount(el);
+
+  return {
+    vm,
+    route,
+    get modal() {
+      return modals[modals.length - 1] || null;
+    },
+    unmount() {
+      app.unmount();
+      el.remove();
+    },
+  };
+}
+
+test('the workspace modal: × and Back each take its one entry, and nothing more', async() => {
+  let tab = tabHistory();
+  let page = await openWorkspaceModal(tab);
+
+  await tab.settle();
+  assert.equal(tab.above, 1);
+  assert.equal(historyEntry.historyEntryTop(tab.state), 'workspaceModal');
+  page.modal.close('button');
+  page.modal?.close('escape');
+  await tab.settle();
+  heldPage(tab, 'the workspace modal\'s ×');
+  assert.equal(page.vm.open, false);
+  assert.equal(tab.above, 0);
+  assert.equal(tab.calls.back, 1);
+  page.unmount();
+
+  tab = tabHistory();
+  page = await openWorkspaceModal(tab);
+  await tab.settle();
+  tab.gesture();
+  await tab.settle();
+  heldPage(tab, 'Back over the workspace modal');
+  assert.deepEqual(page.vm.closes, ['back']);
+  assert.equal(tab.above, 0);
+  assert.equal(tab.calls.back, 0);
+  page.unmount();
+});
+
+test('the workspace modal opened while a Back is on its way pushes its entry after it lands, and stays open', async() => {
+  // A sheet closing as the modal opens (the bell's sheet, a dialog's ×): pushed at once, its entry was the one the Back
+  // took, and the modal closed as it opened.
+  const tab = tabHistory();
+
+  globalThis.history = tab;
+  tab.pushState(historyEntryState(tab.state, 'devInboxSheet', historyEntryMark('inbox')));
+  assert.equal(historyEntry.historyEntryBack(), true);
+  const page = await openWorkspaceModal(tab);
+
+  await tab.settle();
+  heldPage(tab, 'opened as a sheet closed');
+  assert.equal(page.vm.open, true, 'still open');
+  assert.equal(tab.above, 1, 'its entry over the page\'s own');
+  assert.equal(historyEntry.historyEntryTop(tab.state), 'workspaceModal');
+  page.modal.close('button');
+  await tab.settle();
+  heldPage(tab, 'its × after');
+  assert.equal(tab.above, 0);
+  page.unmount();
+});
+
+test('a layer opened while a Back is on its way pushes its entry once it lands, and stays open', async() => {
+  // The list, as a page's conversation closes in the same tick (its × then Conversations): pushed at once, its entry was
+  // the one the conversation's Back took, and the list closed as it opened.
+  let tab = tabHistory();
+  let page = await openPage(tab, { sessions: [] });
+
+  page.vm.pageChat = 'A workspace\'s';
+  await tab.settle();
+  assert.equal(tab.above, 1);
+  page.dialog.requestClose('button');
+  page.vm.openConversations();
+  await tab.settle();
+  heldPage(tab, 'the list as a conversation closed');
+  assert.equal(page.vm.pageChat, '');
+  assert.ok(page.list, 'the list stayed open');
+  assert.equal(tab.above, 1, 'its entry over the page\'s own, not over the conversation\'s');
+  assert.equal(historyEntry.historyEntryTop(tab.state), LIST);
+  tab.gesture();
+  await tab.settle();
+  heldPage(tab, 'its Back');
+  assert.equal(page.list, null);
+  assert.equal(tab.above, 0);
+  page.unload();
+
+  // A conversation, as the list closes in the same tick.
+  tab = tabHistory();
+  page = await openPage(tab, { sessions: [] });
+  page.vm.openConversations();
+  await tab.settle();
+  page.list.back();
+  page.vm.pageChat = 'A workspace\'s';
+  await tab.settle();
+  heldPage(tab, 'a conversation as the list closed');
+  assert.equal(page.list, null);
+  assert.equal(page.vm.pageChat, 'A workspace\'s', 'the conversation stayed open');
+  assert.equal(tab.above, 1);
+  assert.equal(historyEntry.historyEntryTop(tab.state), CONVERSATION);
+  page.unload();
+});
+
+test('a layer closed before its waiting entry went in pushes nothing', async() => {
+  // The drawer: ☰ over the list puts its entry in at once, over the list's, and ☰ again as the list goes takes it; the
+  // list's, left under it, is stepped off.
+  let tab = tabHistory();
+  let page = await openPage(tab, { sessions: [] });
+
+  page.vm.askDev();
+  await tab.settle();
+  page.vm.toggleDrawer();
+  await Vue.nextTick();
+  await Promise.resolve();
+  page.vm.toggleDrawer();
+  await tab.settle();
+  heldPage(tab, '☰☰ over the list');
+  assert.equal(page.vm.drawer, false);
+  assert.equal(tab.above, 0, 'no entry left for a drawer that had closed, or for the list');
+  assert.equal(tab.calls.back, 2, 'the drawer\'s own, and the step off the list\'s');
+  page.unload();
+
+  // A Back on its way at the press (a conversation's × just before ☰): the nav waits for it, and is drawn with its
+  // entry once it lands; ☰ again before then drops it, and nothing is pushed.
+  for (const again of [false, true]) {
+    tab = tabHistory();
+    page = await openPage(tab);
+    page.vm.pageChat = 'A workspace\'s';
+    await tab.settle();
+    page.dialog.requestClose('button');
+    page.vm.toggleDrawer();
+    assert.equal(page.vm.drawer, false, 'not drawn before its entry can go in');
+    if (again) {
+      page.vm.toggleDrawer();
+    }
+    await tab.settle();
+    heldPage(tab, again ? '× then ☰☰' : '× then ☰');
+    assert.equal(page.vm.drawer, !again);
+    assert.equal(tab.above, again ? 0 : 1);
+    if (!again) {
+      drawerOver(tab, '× then ☰');
+    }
+    page.unload();
+  }
+
+  // The list, closed while its entry waited for a conversation's Back.
+  tab = tabHistory();
+  page = await openPage(tab, { sessions: [] });
+  page.vm.pageChat = 'A workspace\'s';
+  await tab.settle();
+  page.dialog.requestClose('button');
+  page.vm.openConversations();
+  await Vue.nextTick();
+  page.vm.conversations = false;
+  await tab.settle();
+  heldPage(tab, 'the list closed as it waited');
+  assert.equal(page.list, null);
+  assert.equal(tab.above, 0, 'no entry for a list that had gone');
+  page.unload();
+});
+
+test('DevShell hands every move of its drawer to the drawer\'s history, from its mount to its unmount', () => {
+  const shell = source('pages/DevShell.vue');
+
+  assert.match(shell, /^import \{ drawerHistory \} from '\.\.\/drawer-history\.mjs';$/m);
+  assert.match(shell, /\n {4}drawer\(open\) \{\n {6}this\.drawerMoved\(open\);/, 'the drawer watcher, first thing');
+  const mounted = shell.slice(shell.indexOf('  async mounted() {'), shell.indexOf('  beforeUnmount() {'));
+  const beforeAwait = mounted.slice(0, mounted.indexOf('await '));
+
+  // Before anything is awaited, for everybody: ☰ is pressed on a page still loading, and an administrator's answer comes
+  // after the page is drawn, a non-administrator's never gets this far down.
+  assert.match(beforeAwait, /\n {4}this\.startDrawerHistory\(\);\n {4}dialogHistoryStart\(this\.\$router\);\n/, 'mounted, before any await');
+  assert.equal(mounted.match(/this\.startDrawerHistory\(\)/g).length, 1, 'once');
+  assert.equal(mounted.match(/dialogHistoryStart\(/g).length, 1, 'once');
+  assert.match(shell, /document\.removeEventListener\('keydown', this\.onKey\);\n\s+this\.stopDrawerHistory\(\);\n {2}\},/, 'beforeUnmount');
+  assert.match(shell, /narrow: \(\) => this\.narrow,\n\s+router: this\.\$router,/);
+  assert.match(shell, /\.then\(\(\) => setTimeout\(\(\) => this\.drawerEntry\?\.stepOff\(\), 0\)\);/, 'off a reload\'s stale entry once the router is up');
+});
+
+test('every layer the nav can close under its entry holds its own, so one left there is stepped off when Back lands on it', () => {
+  assert.match(source('components/ConversationModal.vue'), /historyEntryOwner\(CONVERSATION_MODAL_HISTORY_KEY, \(m\) => registry\.entry && registry\.mark === m\);/);
+  const list = source('components/GlobalConversations.vue');
+
+  assert.match(list, /historyEntryOwner\(HISTORY_KEY, \(m\) => held\.has\(m\)\);/);
+  assert.match(list, /this\.entryMark = mark;\n\s+held\.add\(mark\);/, 'held from its push');
+  assert.match(list, /this\.gone = true;\n\s+held\.delete\(this\.entryMark\);/, 'until it goes');
+  const workspace = source('components/WorkspaceModal.vue');
+
+  assert.match(workspace, /held\.add\(this\.token\);\n\s+historyEntryOwner\('workspaceModal', \(token\) => held\.has\(token\)\);/);
+  assert.match(workspace, /this\.gone = true;\n\s+held\.delete\(this\.token\);/);
+  // The dialogs, the inbox's sheet and the nav step off their own entries.
+  assert.match(source('inbox.ts'), /window\.addEventListener\('popstate', onStaleSheetEntry\);/);
+  assert.match(source('drawer-history.mjs'), /^historyEntryOnlyOwn\(DRAWER_HISTORY_KEY\);$/m, 'and only the nav takes its entry');
 });

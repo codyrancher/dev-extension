@@ -325,8 +325,9 @@ export default {
       await this.load();
     },
 
-    async close() {
-      if (this.dirty && !await this.askDiscard()) {
+    /** Every way out of the viewer. With changes it asks first, except ☰ (why 'menu'), which leaves it up under the nav. */
+    async close(why) {
+      if (this.dirty && (why === 'menu' || !await this.askDiscard())) {
         return;
       }
       this.$emit('close');
@@ -334,7 +335,7 @@ export default {
 
     askDiscard() {
       return this.askQuestion({
-        title: `Discard your changes to ${ this.baseName }?`, confirmLabel: 'Discard', danger: true
+        title: `Discard your changes to ${ this.baseName }?`, message: 'It is not saved yet.', confirmLabel: 'Discard', danger: true, closeLabel: 'Keep editing',
       });
     },
 

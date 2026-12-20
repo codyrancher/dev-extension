@@ -173,13 +173,20 @@ test('the panel closes by Escape, a press outside, the bell, the sheet\'s close,
   }
   // The phone's Back closes the sheet and stays on the page (criterion 57): one same-URL entry while it is up, taken
   // away again by any other close before a fix navigates.
-  assert.match(store, /window\.history\.pushState\(\{ \.\.\.\(window\.history\.state \|\| \{\}\), devInboxSheet: true \}, ''\);/);
-  assert.match(store, /if \(sheetEntry && !window\.history\.state\?\.devInboxSheet\) \{\n\s+sheetEntry = false;\n\s+window\.removeEventListener\('popstate', onSheetPop\);\n\s+inboxState\.open = false;/);
+  // Its entry is marked with an id of its own, counted as a layer's, and pushed once no Back is on its way
+  // (history-entry.mjs; tests/history-entry-guard.test.mjs).
+  assert.match(store, /const SHEET_KEY = 'devInboxSheet';/);
+  assert.match(store, /historyEntryWhenStill\(\(\) => \{\n\s+sheetPending = false;\n\s+if \(sheetMark \|\| !inboxState\.open\) \{\n\s+return;\n\s+\}\n\s+try \{\n\s+const mark = historyEntryMark\('inbox'\);\n\n\s+window\.history\.pushState\(historyEntryState\(window\.history\.state, SHEET_KEY, mark\), ''\);\n\s+sheetMark = mark;/);
+  assert.match(store, /if \(sheetMark && !historyEntryIs\(window\.history\.state, SHEET_KEY, sheetMark\)\) \{\n\s+sheetMark = '';\n\s+window\.removeEventListener\('popstate', onSheetPop\);\n\s+inboxState\.open = false;/);
+  assert.match(store, /if \(!historyEntryIs\(window\.history\.state, SHEET_KEY, mark\)\) \{\n\s+return Promise\.resolve\(\);\n\s+\}/);
+  assert.match(store, /window\.addEventListener\('popstate', done\);\n\s+if \(!historyEntryBack\(\)\) \{\n\s+done\(\);/, 'a Back the guard refuses closes it at once');
+  assert.doesNotMatch(store, /history\.back\(\)/, 'every Back through the guard');
   assert.match(store, /export function closeInbox\(\): Promise<void> \{\n\s+inboxState\.open = false;\n\s+inboxState\.focusId = '';\n\n\s+return dropSheetEntry\(\);/);
   assert.match(bell, /if \(this\.narrow\) \{\n\s+inboxSheetShown\(\);/);
   // A reload with the sheet up, or Forward after Back closed it, lands on its entry with no sheet: stepped off at
   // once, so the next Back leaves the page instead of doing nothing.
-  assert.match(store, /if \(!sheetEntry && !inboxState\.open && window\.history\.state\?\.devInboxSheet\) \{\n\s+window\.history\.back\(\);/);
+  // Its own entry only, never one pushed over it that copied its mark.
+  assert.match(store, /if \(!sheetMark && !sheetPending && !inboxState\.open && historyEntryTop\(window\.history\.state\) === SHEET_KEY\) \{\n\s+historyEntryBack\(\);/);
   assert.match(store, /window\.addEventListener\('popstate', onStaleSheetEntry\);/);
   assert.match(store, /Promise\.resolve\(router\(\)\?\.isReady\?\.\(\)\)\.catch\(\(\) => undefined\)\.then\(\(\) => setTimeout\(onStaleSheetEntry, 0\)\);/);
 });

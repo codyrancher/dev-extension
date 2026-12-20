@@ -15,7 +15,7 @@ import * as shared from '../claude-connection.mjs';
 import * as server from '../dev-api/claude-connection.mjs';
 import { devSettingsFrom } from '../dev-settings.mjs';
 import { systemHealthOf } from '../dev-api/system-health.mjs';
-import { signinNeeded, agentSigninRow } from '../agent-signin.mjs';
+import { signinNeeded, agentSigninRow, SIGNIN_CHAT } from '../agent-signin.mjs';
 import { setupStatusOf } from '../setup-status.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -428,11 +428,11 @@ globalThis.SVGElement = dom.window.SVGElement;
 globalThis.localStorage = dom.window.localStorage;
 const Vue = await import('vue');
 
-function meters(watched) {
+function meters(watched, signins = []) {
   const { descriptor } = parse(read('components/UsageMeters.vue'), { filename: 'UsageMeters.vue' });
   const script = descriptor.script.content.replace(/^import[\s\S]*?from '[^']+';$/gm, '').replace('export default', 'return');
   const stub = (name) => ({ name, render() { return Vue.h('div', { 'data-stub': name, ...this.$attrs }, this.$slots.default?.()); } });
-  const ui = Object.fromEntries(['Box', 'Row', 'Stack', 'UiIcon', 'UiLink', 'UiProgressBar', 'UiText', 'CliMark'].map((n) => [n, stub(n)]));
+  const ui = Object.fromEntries(['Box', 'Row', 'Stack', 'UiButton', 'UiIcon', 'UiLink', 'UiProgressBar', 'UiText', 'CliMark'].map((n) => [n, stub(n)]));
   const watch = (p, cb) => {
     watched[p] = cb;
 
@@ -445,7 +445,15 @@ function meters(watched) {
     watch,
     ...ui,
     cliMark:                   (id) => id,
-    claudeConnectionMeterName: shared.claudeConnectionMeterName,
+    claudeConnectionMeterName:  shared.claudeConnectionMeterName,
+    claudeConnectionMeterTitle: shared.claudeConnectionMeterTitle,
+    claudeConnectionMeterLabel: shared.claudeConnectionMeterLabel,
+    SIGNIN_CHAT,
+    askAgentSignin:             async(attach) => {
+      signins.push(attach ?? null);
+
+      return true;
+    },
     DEV_PRODUCT:               'dev',
     BLANK_CLUSTER:             '_',
     SETTINGS_ROUTE:            'settings',
@@ -465,17 +473,17 @@ function meters(watched) {
   return component;
 }
 
-async function mountMeters(layout, via) {
+async function mountMeters(layout, via, { usage = null, signins = [] } = {}) {
   localStorage.clear();
   const watched = {};
   const host = document.createElement('div');
 
   document.body.appendChild(host);
-  const app = Vue.createApp({ render: () => Vue.h(meters(watched), { layout }) });
+  const app = Vue.createApp({ render: () => Vue.h(meters(watched, signins), { layout }) });
 
   app.directive('clean-tooltip', {});
   app.mount(host);
-  watched['/me/usage']({ claude: { week: { percent: 40, resetsAt: '' }, session: { percent: 10 }, plan: 'Max' }, agy: { week: { percent: 20 } } });
+  watched['/me/usage'](usage || { claude: { week: { percent: 40, resetsAt: '' }, session: { percent: 10 }, plan: 'Max' }, agy: { week: { percent: 20 } } });
   // The health watch starts once whenAdminKnown has answered.
   await new Promise((r) => setImmediate(r));
   watched['/system/health']({ cli: { claude: { connection: { via } } } });
@@ -489,7 +497,11 @@ for (const layout of ['footer', 'stack']) {
     const aws = await mountMeters(layout, 'aws');
     const text = aws.host.textContent;
 
-    assert.match(text, /Claude · Platform on AWS/);
+    assert.match(text, /Claude on AWS/);
+    const awsLink = aws.host.querySelector('[data-testid="dev-usage-claude-connection"]');
+
+    assert.equal(awsLink.getAttribute('title'), 'New conversations use Claude Platform on AWS', 'its tooltip says which connection');
+    assert.equal(awsLink.getAttribute('aria-label'), 'Claude on AWS: new conversations use Claude Platform on AWS', 'its name starts with what it shows');
     assert.ok(!aws.host.querySelector('[label="CLD"], [data-meter-group="claude"]'), 'no Claude bar');
     assert.ok(!/40%/.test(aws.host.innerHTML) && !/Max/.test(aws.host.innerHTML), 'no percentage, no plan');
     assert.ok(aws.host.querySelector('[label="AGY"], [data-meter-group="agy"]'), 'Antigravity unchanged');
@@ -498,20 +510,47 @@ for (const layout of ['footer', 'stack']) {
     const login = await mountMeters(layout, 'login');
 
     assert.ok(login.host.querySelector('[label="CLD"], [data-meter-group="claude"]'), 'the limit as today');
-    // Visible text in both layouts, not only the mark's tooltip and name (review finding 10, Marcelo's call, 2026-12-15).
-    assert.match(login.host.textContent, /Claude · login/);
+    // Visible text in both layouts, not only the mark's tooltip and name (review finding 10, 2026-12-15), and not
+    // "login", which read as a sign-in to do while it was signed in (2026-12-20).
+    assert.doesNotMatch(login.host.textContent, /login/i);
     const link = login.host.querySelector('[data-testid="dev-usage-claude-connection"]');
 
+    assert.equal(link.textContent.trim(), 'Claude');
+    assert.equal(link.getAttribute('title'), 'New conversations use your Claude plan', 'the tooltip says which connection');
+    assert.equal(link.getAttribute('aria-label'), 'Claude: new conversations use your Claude plan', 'and the accessible name, after what it shows');
     if (layout === 'footer') {
-      assert.equal(link.getAttribute('title'), 'Claude · login', 'the tooltip kept');
-      assert.equal(link.getAttribute('aria-label'), 'Claude · login', 'and the accessible name');
-      assert.equal(link.querySelector('[data-testid="dev-usage-claude-label"]').textContent.trim(), 'Claude · login');
+      assert.equal(link.querySelector('[data-testid="dev-usage-claude-label"]').textContent.trim(), 'Claude');
       assert.ok(link.querySelector('[data-testid="dev-usage-claude-label"]').hasAttribute('truncate'), 'cut short with an ellipsis when the strip is narrow');
       assert.ok(link.closest('[data-meter-group="claude"]').querySelector('[label="5 hr"]'), 'beside the limit');
       assert.match(read('components/UsageMeters.vue'), /v-if="group\.id === 'claude'"\n\s+:to="cliTo"/, 'still opening Agent CLI');
     }
     assert.ok(!/Platform on AWS/.test(login.host.innerHTML.replace(/<!--[\s\S]*?-->/g, '')));
     login.unmount();
+  });
+
+  test(`the sidebar's bottom (${ layout }): Claude signed out has Sign in in its bars' place, the chat's sheet; Antigravity's expired login says Signed out`, async() => {
+    const signins = [];
+    const out = await mountMeters(layout, 'login', {
+      signins,
+      usage: { claude: { error: 'Claude Code is not signed in' }, agy: { error: 'The Antigravity login has expired' } },
+    });
+    const signin = out.host.querySelector('[data-testid="dev-usage-signin"]');
+
+    assert.ok(signin, 'Sign in');
+    assert.equal(signin.textContent.trim(), 'Sign in');
+    assert.equal(signin.getAttribute('variant'), 'link');
+    assert.equal(signin.getAttribute('title'), 'You\'re not signed in to Claude Code', 'the chat\'s line');
+    assert.equal(signin.getAttribute('aria-label'), 'Sign in: you\'re not signed in to Claude Code', 'its name starts with what it shows');
+    assert.ok(!out.host.querySelector('[data-meter-group="claude"] [label="5 hr"]'), 'no bars');
+    assert.equal(out.host.querySelector('[data-testid="dev-usage-claude-connection"]').textContent.trim(), 'Claude', 'the name stays');
+    signin.click();
+    await Vue.nextTick();
+    assert.deepEqual(signins, [null], 'the sign-in sheet of its own, as the chat\'s Sign in without a pane opens it');
+    const agy = out.host.querySelector('[data-meter-group="agy"] [data-testid="dev-usage-signed-out"]');
+
+    assert.equal(agy?.textContent.trim(), 'Signed out', 'Antigravity keeps its words');
+    assert.equal(out.host.querySelectorAll('[data-testid="dev-usage-signin"]').length, 1, 'only Claude is offered the sign-in');
+    out.unmount();
   });
 }
 

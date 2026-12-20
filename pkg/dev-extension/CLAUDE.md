@@ -390,6 +390,9 @@ from before it the raw `plugin` branch, `--legacy-plugin-base`; the newest versi
 credential; any file in the catalog but the index, the icon and the chart archives (a bundle above all), a catalog over
 2 MB, and a plugin tree that does not hold exactly the listed versions' bundles and an empty `.nojekyll` (which a
 `*.github.io` plugin base must have). The sites' own addresses are excused only as whole URLs in the chart and index.
+A release whose image Job published the workspace image names it in the bundle, `ghcr.io/<owner>/dev-workspace` by
+digest (0.3.1014 was the first): the guard excuses exactly that package by digest, in the bundle only, `<owner>` being
+the `--github` repository's (lower case), so another owner's image or the login anywhere else is still refused.
 The newest 20 versions are kept on both, each tree one commit on its branch, left in `--site` and `--plugin-site` with
 the commit it replaces fetched in (`refs/published`), so the push sends only the new version; helm is `$HELM`, `helm`,
 or v3.16.3 fetched and checked against its sha256. It never touches this repository's `charts`, dev-release or the
@@ -421,6 +424,7 @@ answer 200 with the script served as JavaScript, and gives up after ten minutes:
 cd /workspaces/lte-live/dashboard && /workspaces/lte-live/bin/dev-shell '
 set -e
 V=<version>
+set -o pipefail
 U=$(git remote get-url public); PUB=${U#https://github.com/}; PUB=${PUB%.git}; GH=https://github.com/$PUB.git
 RAW=https://raw.githubusercontent.com/$PUB
 PAGES=https://$(printf %s "${PUB%/*}" | tr "[:upper:]" "[:lower:]").github.io/${PUB#*/}
@@ -430,6 +434,7 @@ OLD=$(git -C "$SITE" rev-parse HEAD)
 POLD=$(git ls-remote --heads "$GH" plugin | cut -f1)
 if [ -n "$POLD" ]; then git clone -q --branch plugin --single-branch --depth 1 "$GH" "$PSITE"; FRESH=; else FRESH=--fresh; fi
 node scripts/promote-release.mjs --version "$V" --site "$SITE" --plugin-site "$PSITE" --github "$PUB" --skills-repo "${PUB%/*}/ai-skills" $FRESH
+grep -q "\"state\": \"promoted\"" "$W/promotion.json"
 node scripts/publish-guard.mjs --site "$SITE" --base "$RAW/charts" --plugin-site "$PSITE" --plugin-base "$PAGES" --legacy-plugin-base "$RAW/plugin" --allow-site "$RAW/charts" --allow-site "$PAGES" --allow-site "$RAW/plugin" --allow-value "${PUB%/*}/ai-skills"
 grep -E "^ +(icon|version):|^ +- " "$SITE/index.yaml"
 tar -xzOf "$SITE/assets/dev-extension/dev-extension-$V.tgz" dev-extension/values.yaml | grep -E "ndpoint|default-skills"
@@ -440,8 +445,10 @@ git -C "$SITE" push --force-with-lease=charts:"$OLD" "$GH" charts:charts
 '
 ```
 
-The bundles go first, and the catalog only once Pages serves them, so the catalog never lists a version whose bundle is
-not served. If the wait gives up, `charts` is not pushed and nothing lists the new bundle: say so, check the repository's
+The block stops at its first failure: `set -e`, `pipefail` for the commands piped into `grep`, and nothing pushed unless
+`promotion.json` says `promoted`. Run it as it is: piped through `tail` or `head`, a refused promotion once went on to
+both pushes (0.3.1014's, which pushed nothing new only because the trees had not changed). The bundles go first, and
+the catalog only once Pages serves them, so the catalog never lists a version whose bundle is not served. If the wait gives up, `charts` is not pushed and nothing lists the new bundle: say so, check the repository's
 "pages build and deployment" run, and run the block again once Pages serves. A script served with any type but
 JavaScript stops the wait at once, since waiting does not change it. Each push replaces a branch of one commit, so it is
 always a force-push; the lease is the sha the clone saw (empty: the branch must not exist yet), so a branch that moved

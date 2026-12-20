@@ -84,6 +84,8 @@ export { default as UiPager } from './UiPager.vue';
 export { default as UiFacts } from '../../components/ui/Facts.vue';
 export { default as UiMenu } from '../../components/ui/SMenu.vue';
 export { default as UiModal } from '../../components/DevModal.vue';
+export { closeDialogs } from '../../components/dialog-stack.mjs';
+export { dismissLayers } from '../../components/layers';
 export { default as UiDialog } from '../../components/DevDialog.vue';
 export { default as UiPopover } from '../../components/DevPopover.vue';
 export { default as UiSplitButton } from '../../components/SplitButton.vue';
