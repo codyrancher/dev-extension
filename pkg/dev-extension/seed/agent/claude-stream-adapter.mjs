@@ -26,7 +26,7 @@ import {
   truncateToolOutput,
   writeSessionId,
 } from './provider-adapter.mjs';
-import { claudeTranscriptPath, hydrateClaudeTurns } from './adapter-history.mjs';
+import { claudeTranscriptPath, hydrateClaudeTurns, richerToolInput } from './adapter-history.mjs';
 
 const DEFAULT_EXIT_GRACE_MS = 2_500;
 const DEFAULT_KILL_GRACE_MS = 1_500;
@@ -728,11 +728,13 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
           let changed = false;
 
           if (block.input !== undefined) {
+            // A repeat that says less (ExitPlanMode's `{}` after its result) keeps what the call already had.
+            const next = richerToolInput(existing.rawInput, block.input);
             const prevJson = existing.rawInput === null || existing.rawInput === undefined ? '' : JSON.stringify(existing.rawInput);
-            const nextJson = block.input === null ? '' : JSON.stringify(block.input);
+            const nextJson = next === null ? '' : JSON.stringify(next);
 
             if (nextJson !== prevJson) {
-              existing.rawInput = block.input;
+              existing.rawInput = next;
               changed = true;
             }
           }
