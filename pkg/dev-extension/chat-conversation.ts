@@ -245,8 +245,8 @@ export interface DialogOption {
   input?: boolean;
   /** A preview the question offers beside this answer (AskUserQuestion's `preview`). */
   preview?: string;
-  action?: 'other' | 'deny' | 'dismiss' | 'escape' | 'next';
-  /** The words an `input` row was given, when it is chosen. */
+  action?: 'other' | 'deny' | 'dismiss' | 'escape' | 'next' | 'back';
+  /** The words an `input` row was given, when it is chosen; drawn, what it was answered with on a question gone back to. */
   text?: string;
 }
 
@@ -281,6 +281,8 @@ export interface ConversationDialog {
   step?: { at: number; of: number };
   /** A multi-select's button: Next, or Submit on the last question. */
   next?: string;
+  /** A stepped question after the first has a Back to the one before it (chat-ask-steps.mjs). */
+  back?: boolean;
   /** What was answered, on the review screen. */
   answers?: { question: string; answer: string }[];
   /**
