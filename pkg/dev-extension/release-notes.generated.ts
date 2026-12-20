@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1031",
+    "date": "2026-12-20",
+    "summary": "On My Work, a background subagent asking permission is titled \"A subagent asks to run Bash\" (or its tool), not whatever claude said last."
+  },
+  {
     "version": "0.3.1030",
     "date": "2026-12-20",
     "summary": "On My Work, a background subagent asking permission is titled \"A subagent asks to run Bash\" (or its tool), not whatever claude said last."
@@ -150,11 +155,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   },
   {
     "version": "0.3.1000",
-    "date": "2026-12-16",
-    "summary": "Improved realtime structured chat streaming (thought deltas, tool calls, live prompts, instant turn acks, no blank placeholders) and hid the Terminal toggle on structured chats."
-  },
-  {
-    "version": "0.3.999",
     "date": "2026-12-16",
     "summary": "Improved realtime structured chat streaming (thought deltas, tool calls, live prompts, instant turn acks, no blank placeholders) and hid the Terminal toggle on structured chats."
   }
