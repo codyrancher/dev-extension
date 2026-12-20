@@ -93,7 +93,7 @@ test('ChatPane\'s row: one unified working indicator for the conversation and it
 test('the strip\'s own line, in the inline chats, says the same unified working indicator', () => {
   const strip = source('components/chat/SubagentStrip.vue');
 
-  assert.match(strip, /<Row gap="2" align="center" role="status" data-testid="subagent-strip-summary">\n\s*<UiDot tone="working" pulse \/>\n\s*<UiButton\n\s*v-if="hasWorkingSubagents"\n\s*ref="toggle"/);
+  assert.match(strip, /<UiWorking\n\s*ref="toggle"\n\s*:label="workingWords"\n\s*:pressable="hasWorkingSubagents"/);
   assert.doesNotMatch(strip, /stripLine|waiting\?: boolean/, 'no counts on the line, and nothing left to say about the CLI waiting');
   assert.match(strip, /const showName = computed\(\(\) => showLabel\(props\.rows, open\.value\)\);/);
 });

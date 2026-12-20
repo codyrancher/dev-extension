@@ -4,7 +4,7 @@
  */
 import { ref } from 'vue';
 import {
-  Row, Stack, UiCode, UiDisclosure, UiIcon, UiImage, UiRichText, UiText,
+  Row, Stack, UiCode, UiDisclosure, UiIcon, UiImage, UiRichText, UiText, UiWorking,
 } from '../../ui';
 import type { ConversationTurn } from '../../chat-conversation';
 
@@ -40,13 +40,12 @@ const CUT = 6000;
         inline
         :html="call.summaryHtml"
       />
-      <UiText
+      <!-- Still running: the mark that moves while something works, where a still "…" was. -->
+      <UiWorking
         v-if="call.result === undefined && !(call.decided && call.decided.word)"
-        size="xs"
-        tone="accent"
-      >
-        …
-      </UiText>
+        size="sm"
+        data-testid="chat-tool-running"
+      />
       <!-- What the person chose when it asked, at its end (QH3): a permission leaves no record of its own. -->
       <template v-if="call.decided && call.decided.word">
         <UiIcon

@@ -17,7 +17,7 @@ import {
 } from 'vue';
 import { useNow } from '../../now';
 import {
-  Box, Row, Stack, UiButton, UiDot, UiIcon, UiText,
+  Box, Row, Stack, UiButton, UiIcon, UiText, UiWorking,
 } from '../../ui';
 import {
   STATE_LOOK, STATE_WORD, isLive, rowDetail, stripList,
@@ -30,6 +30,8 @@ const props = defineProps<{
   rows: any[];
   /** Whether the main agent is currently working. */
   working?: boolean;
+  /** Whose conversation it is, for what a screen reader is told once when the work starts: "Claude is working.". */
+  agent?: string;
   /** A host that can show a subagent's own transcript: each row gets a View. */
   viewable?: boolean;
   /** A host with the panel: the list's foot opens it. */
@@ -99,7 +101,7 @@ function close() {
     return;
   }
   setOpen(false);
-  nextTick(() => (toggle.value?.$el || toggle.value)?.focus?.({ preventScroll: true }));
+  nextTick(() => toggle.value?.focus?.({ preventScroll: true }));
 }
 </script>
 
@@ -147,23 +149,21 @@ function close() {
     -->
     <Box v-if="!lineless && anyWorking" min-height="24px" data-testid="subagent-strip-summary-row">
       <Row gap="3" align="center">
-        <Row gap="2" align="center" role="status" data-testid="subagent-strip-summary">
-          <UiDot tone="working" pulse />
-          <UiButton
-            v-if="hasWorkingSubagents"
-            ref="toggle"
-            variant="link"
-            size="xs"
-            :aria-label="showName"
-            :aria-expanded="String(open)"
-            :aria-controls="listId"
-            data-testid="subagent-strip-open"
-            @click="setOpen(!open)"
-          >
-            {{ workingWords }}
-          </UiButton>
-          <UiText v-else size="sm" tone="muted">{{ workingWords }}</UiText>
-        </Row>
+        <!--
+          Moving while it works (the person, 2026-12-20: "it feels better when you see something moving"). Its words are a
+          timer, read when asked rather than every second, and a screen reader is told once that the work began.
+        -->
+        <UiWorking
+          ref="toggle"
+          :label="workingWords"
+          :pressable="hasWorkingSubagents"
+          :announce="`${ agent || 'The agent' } is working.`"
+          :aria-label="showName"
+          :aria-expanded="String(open)"
+          :aria-controls="listId"
+          data-testid="subagent-strip-summary"
+          @press="setOpen(!open)"
+        />
         <UiButton
           v-if="working"
           variant="link"

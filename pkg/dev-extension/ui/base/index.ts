@@ -10,6 +10,7 @@ export { default as UiCopyText } from './UiCopyText.vue';
 export { default as UiCopyButton } from './UiCopyButton.vue';
 export { default as UiZoomStage } from './UiZoomStage.vue';
 export { default as UiSpinner } from './UiSpinner.vue';
+export { default as UiWorking } from './UiWorking.vue';
 export { default as UiLoading } from './UiLoading.vue';
 export { default as UiBanner } from './UiBanner.vue';
 export { default as UiEmptyState } from './UiEmptyState.vue';

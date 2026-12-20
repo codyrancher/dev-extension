@@ -40,7 +40,7 @@ test('D1, design 6: one status line, directly above the composer, says what is r
 
   const turns = source('components/chat/ChatTurns.vue');
 
-  assert.match(turns, /<SubagentStrip v-if="working \|\| subagents\?\.length" :rows="subagents \|\| \[\]" :working="working" :turn-at="turnAt" listed @stop="emit\('stop'\)" @all="emit\('subagents', \$event\)" \/>/);
+  assert.match(turns, /<SubagentStrip v-if="working \|\| subagents\?\.length" :rows="subagents \|\| \[\]" :working="working" :agent="agent \|\| 'Claude'" :turn-at="turnAt" listed @stop="emit\('stop'\)" @all="emit\('subagents', \$event\)" \/>/);
   for (const file of ['components/chat/InlineChat.vue']) {
     const text = source(file);
 
@@ -57,10 +57,10 @@ test('design 6: the line is 24 pixels with Working for <duration>; opened, a lis
 
   assert.match(strip, /const workingWords = computed\(\(\) => workingLabel\(\{ since: props\.turnAt \|\| '', rows: props\.rows, now: now\.value \}\)\);/);
   // One unified working indicator for the conversation and its subagents, a link when subagents are working.
-  assert.match(strip, /<Box v-if="!lineless && anyWorking" min-height="24px" data-testid="subagent-strip-summary-row">\n\s+<Row gap="3" align="center">\n\s+<Row gap="2" align="center" role="status" data-testid="subagent-strip-summary">/);
+  assert.match(strip, /<Box v-if="!lineless && anyWorking" min-height="24px" data-testid="subagent-strip-summary-row">\n\s+<Row gap="3" align="center">\n\s+<!--[\s\S]*?-->\n\s+<UiWorking\n\s+ref="toggle"/);
   assert.match(strip, /:aria-label="showName"/);
   assert.match(strip, /max-width="var\(--dev-prose-max\)"\n\s+data-testid="subagent-strip-list"/, 'the opened list at most 720 wide');
-  assert.match(strip, /<UiDot tone="working" pulse \/>/);
+  assert.match(strip, /:label="workingWords"\n\s*:pressable="hasWorkingSubagents"/, 'the moving mark and its words (working-motion-design.md)');
   assert.match(strip, /:aria-expanded="String\(open\)"\n\s*:aria-controls="listId"/);
   assert.match(strip, /tone="subtle"\n\s*radius="xs"\n\s*pad="2"\n\s*scroll="y"\n\s*:max-height="maxList \|\| '200px'"/);
   const pane = source('components/ChatPane.vue');
@@ -182,7 +182,8 @@ test('workspace spec 8, 26: the status line is one control row (24) and its link
   const strip = source('components/chat/SubagentStrip.vue');
 
   assert.doesNotMatch(strip, /size="small"/, 'small is 28 now: the line would be 28');
-  assert.match(strip, /ref="toggle"\n\s*variant="link"\n\s*size="xs"/);
+  assert.match(strip, /<UiWorking\n\s*ref="toggle"/);
+  assert.match(source('ui/base/UiWorking.vue'), /&__press \{[^}]*min-height: {4}24px;/, 'its press is a control row tall');
   assert.match(source('ui/base/UiDisclosure.vue'), /min-height: {4}var\(--dev-control-row\);/, '"▸ Thinking" and "▸ N commands" at least 24');
   assert.match(source('components/PodTerminal.vue'), /v-if="\(state !== 'open' \|\| switchWords\) && view === 'terminal'"\n\s*anchor="bottom-right"/);
 });
@@ -207,7 +208,8 @@ test('workspace spec 8: one status row, one control row tall, role="status": the
   assert.ok(pane.indexOf('v-if="sessionCost"') > pane.indexOf("@click=\"toggleMenu('model')\""), 'the cost after the model chip');
   assert.match(pane, /data-testid="subagent-strip-open"\n\s*@click="toggleStrip"/);
   assert.doesNotMatch(source('components/chat/SubagentAnnouncer.vue'), /role="status"/);
-  assert.match(source('components/chat/SubagentStrip.vue'), /<Row gap="2" align="center" role="status" data-testid="subagent-strip-summary">/);
+  // The strip's line is not a live region: its words tick every second. UiWorking says once that the work began.
+  assert.doesNotMatch(source('components/chat/SubagentStrip.vue'), /role="status"/);
 });
 
 test('one inset around the whole conversation: no bleed, the scroller gives back its scrollbar (workspace-roomier.md, one inset)', () => {
