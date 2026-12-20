@@ -2,7 +2,7 @@
  "phase": "idle",
  "error": "",
  "errorCode": "",
- "mode": "plan",
+ "mode": "default",
  "turns": [
   {
    "role": "user",

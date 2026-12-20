@@ -26,7 +26,7 @@ import {
   truncateToolOutput,
   writeSessionId,
 } from './provider-adapter.mjs';
-import { claudeTranscriptPath, hydrateClaudeTurns } from './adapter-history.mjs';
+import { claudeTranscriptPath, hydrateClaudeTurns, richerToolInput } from './adapter-history.mjs';
 
 const DEFAULT_EXIT_GRACE_MS = 2_500;
 const DEFAULT_KILL_GRACE_MS = 1_500;
@@ -136,6 +136,33 @@ function extractToolResultText(content) {
   }
 
   return '';
+}
+
+/**
+ * The answers to an AskUserQuestion as claude takes them: by each question's text. The page sends one answer keyed by
+ * the request (chat-conversation.ts, adapterChoose); an answer keyed by a question's text is kept as it is, and any
+ * other goes to the first question not yet answered.
+ */
+export function claudeAnswers(questions, answers) {
+  const texts = (Array.isArray(questions) ? questions : []).map((q) => String(q?.question || '')).filter(Boolean);
+  const given = answers && typeof answers === 'object' ? answers : {};
+  const out = {};
+  const rest = [];
+
+  for (const [key, value] of Object.entries(given)) {
+    if (texts.includes(key)) {
+      out[key] = value;
+    } else {
+      rest.push(value);
+    }
+  }
+  for (const text of texts) {
+    if (!(text in out) && rest.length) {
+      out[text] = rest.shift();
+    }
+  }
+
+  return texts.length ? out : given;
 }
 
 export class ClaudeStreamAdapter extends ProviderAdapter {
@@ -252,6 +279,12 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     } else if (merged.allowDangerouslySkipPermissions) {
       args.push('--allow-dangerously-skip-permissions');
     }
+    // The page is where claude's asks are answered, as the terminal is a pane's. With --print, claude (2.1.353) asks
+    // only a host it is told of: this is how the Agent SDK's own transport says it is one. Without it, anything that
+    // would ask is refused ("needs approval") and AskUserQuestion and ExitPlanMode are not offered at all. In bypass
+    // mode claude asks no permission, so this changes nothing there but its questions, which reach the page as the
+    // terminal's do.
+    args.push('--permission-prompt-tool', 'stdio');
     if (merged.permissionPrompts) {
       args.push('--permission-prompts', String(merged.permissionPrompts));
     }
@@ -546,6 +579,13 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
 
   _handleSystemEvent(msg) {
     if (msg.subtype !== 'init') {
+      // claude says its mode as it changes (system/status: a plan approved, set_permission_mode), and only then: its
+      // next init would say it a turn later. The chat follows at once, said as setMode says it.
+      if (msg.permissionMode && String(msg.permissionMode) !== this.state.mode) {
+        this.updateState({ mode: String(msg.permissionMode) });
+        this.emitEvent(ADAPTER_EVENT_TYPES.MODEL_CHANGED, { model: this.state.model, effort: this.state.effort, mode: this.state.mode });
+      }
+
       return;
     }
     const patch = {};
@@ -688,11 +728,13 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
           let changed = false;
 
           if (block.input !== undefined) {
+            // A repeat that says less (ExitPlanMode's `{}` after its result) keeps what the call already had.
+            const next = richerToolInput(existing.rawInput, block.input);
             const prevJson = existing.rawInput === null || existing.rawInput === undefined ? '' : JSON.stringify(existing.rawInput);
-            const nextJson = block.input === null ? '' : JSON.stringify(block.input);
+            const nextJson = next === null ? '' : JSON.stringify(next);
 
             if (nextJson !== prevJson) {
-              existing.rawInput = block.input;
+              existing.rawInput = next;
               changed = true;
             }
           }
@@ -778,18 +820,25 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     const body = msg.request || {};
     const subtype = body.subtype || '';
     const isQuestion = subtype === 'ask_user_question' || body.tool_name === 'AskUserQuestion';
+    const questions = Array.isArray(body.questions) ? body.questions : (Array.isArray(body.input?.questions) ? body.input.questions : []);
+    // AskUserQuestion comes as can_use_tool, the tool and its input: the card is its first question, with that
+    // question's answers and one in the person's own words, as the terminal offers. Its answer is respondToUserInput's.
+    const asked = isQuestion && !Array.isArray(body.options) && Array.isArray(questions[0]?.options) ? questions[0] : null;
 
     const req = {
       requestId,
       kind:      isQuestion ? 'question' : 'permission',
       method:    subtype || 'control_request',
-      title:     body.title || body.tool_name || (isQuestion ? 'Question' : 'Permission requested'),
-      prompt:    body.prompt || body.message || body.description || body.tool_name || '',
-      options:   Array.isArray(body.options) ? body.options : [
+      title:     body.title || asked?.header || body.tool_name || (isQuestion ? 'Question' : 'Permission requested'),
+      prompt:    body.prompt || body.message || asked?.question || body.description || body.tool_name || '',
+      options:   Array.isArray(body.options) ? body.options : (asked ? [
+        ...asked.options.map((o) => ({ optionId: String(o.label), name: String(o.label), ...(o.description ? { description: String(o.description) } : {}) })),
+        { optionId: 'other', name: 'Other', input: true, action: 'other' },
+      ] : [
         { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
         { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
-      ],
-      questions: Array.isArray(body.questions) ? body.questions : (Array.isArray(body.input?.questions) ? body.input.questions : []),
+      ]),
+      questions,
       toolCall:  body.tool_name ? { toolCallId: body.tool_use_id || requestId, title: body.tool_name, rawInput: body.input ?? null } : null,
       createdAt: Date.now(),
     };
@@ -1198,10 +1247,13 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       throw new Error(`No active user-input request with id "${ key }"`);
     }
     const req = this.state.activeRequests[idx];
+    const byQuestion = claudeAnswers(req.questions, answers);
+    // claude checks the input it is given back against the tool's own: the questions as asked, with the answers.
+    const input = req.toolCall?.rawInput && typeof req.toolCall.rawInput === 'object' ? req.toolCall.rawInput : {};
     const payload = {
       behavior:     'allow',
-      updatedInput: { answers: answers ?? {} },
-      answers:      answers ?? {},
+      updatedInput: { ...(Array.isArray(req.questions) && req.questions.length ? { questions: req.questions } : {}), ...input, answers: byQuestion },
+      answers:      byQuestion,
     };
 
     this._writeJson({

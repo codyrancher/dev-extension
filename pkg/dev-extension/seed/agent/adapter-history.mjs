@@ -251,6 +251,19 @@ function inferAgyToolKind(name) {
  * @param {number} [opts.maxTurns]
  * @returns {Array<object>}
  */
+/**
+ * A tool call's input when its id comes again: the one already held, if the repeat says less. claude's transcript has
+ * an ExitPlanMode a second time after its result, the same id with `input: {}` (the verifier on 10024), and taken
+ * as it came it left the plan's record with no plan. Less is fewer keys, every one of them already there.
+ */
+export function richerToolInput(held, next) {
+  const keys = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v) : null);
+  const had = keys(held);
+  const now = keys(next);
+
+  return had && now && now.length < had.length && now.every((k) => had.includes(k)) ? held : next;
+}
+
 export function hydrateClaudeTurns(sessionId, opts = {}) {
   try {
     const filePath = opts.filePath || claudeTranscriptPath(sessionId, opts);
@@ -411,7 +424,7 @@ export function hydrateClaudeTurns(sessionId, opts = {}) {
                 call.title = block.name;
               }
               if (block.input !== undefined) {
-                call.rawInput = block.input;
+                call.rawInput = richerToolInput(call.rawInput, block.input);
               }
               toolCallsById.set(toolCallId, call);
               toolCalls.push(call);

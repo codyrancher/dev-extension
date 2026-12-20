@@ -65,13 +65,14 @@ test('ChatPane\'s row: one unified working indicator for the conversation and it
   assert.equal(workingLabel({ since: '2026-11-29T21:00:00Z', now: Date.parse('2026-11-29T21:02:04Z') }), 'Working for 2m 04s');
   assert.equal(workingLabel({ since: '', rows: [{ state: 'working', startedAt: '2026-11-29T21:01:30Z' }], now: Date.parse('2026-11-29T21:02:00Z') }), 'Working for 30s');
   assert.equal(workingLabel({ since: '', rows: [] }), 'Working');
-  assert.match(row, /<Row\n\s*v-if="view === 'main' && anyWorking"\n\s*gap="2"\n\s*align="center"\n\s*role="status"\n\s*data-testid="chat-status-work"\n\s*>\n\s*<UiDot\n\s*tone="working"\n\s*pulse\n\s*\/>\n\s*<UiButton\n\s*v-if="hasWorkingSubagents"\n\s*variant="link"\n\s*size="xs"\n\s*:aria-label="showName"\n\s*:aria-expanded="String\(stripOpen\)"\n\s*:aria-controls="stripListId"\n\s*data-testid="subagent-strip-open"\n\s*@click="toggleStrip"\n\s*>\n\s*\{\{ workingWords \}\}\n\s*<\/UiButton>\n\s*<UiText\n\s*v-else\n\s*size="sm"\n\s*tone="muted"\n\s*data-testid="subagent-strip-summary"\n\s*>\n\s*\{\{ workingWords \}\}\n\s*<\/UiText>\n\s*<\/Row>/);
+  // `v-else`: a question's own word takes the work word's place while it is open (chat-ask-inline.test.mjs).
+  assert.match(row, /<Row\n\s*v-else-if="view === 'main' && anyWorking"\n\s*gap="2"\n\s*align="center"\n\s*role="status"\n\s*data-testid="chat-status-work"\n\s*>\n\s*<UiDot\n\s*tone="working"\n\s*pulse\n\s*\/>\n\s*<UiButton\n\s*v-if="hasWorkingSubagents"\n\s*variant="link"\n\s*size="xs"\n\s*:aria-label="showName"\n\s*:aria-expanded="String\(stripOpen\)"\n\s*:aria-controls="stripListId"\n\s*data-testid="subagent-strip-open"\n\s*@click="toggleStrip"\n\s*>\n\s*\{\{ workingWords \}\}\n\s*<\/UiButton>\n\s*<UiText\n\s*v-else\n\s*size="sm"\n\s*tone="muted"\n\s*data-testid="subagent-strip-summary"\n\s*>\n\s*\{\{ workingWords \}\}\n\s*<\/UiText>\n\s*<\/Row>/);
   assert.ok(row.indexOf('data-testid="chat-status-work"') < row.indexOf('data-testid="chat-stop"'), 'the working indicator, then Stop');
   assert.ok(row.indexOf('data-testid="chat-stop"') < row.indexOf('data-testid="chat-status-state"'), 'then what the conversation itself is doing');
   assert.doesNotMatch(row, /stripLine|stripWords|\.text \}\}/, 'no counts or titles in the row');
   assert.doesNotMatch(pane, /open the terminal\s*</, 'the Terminal/Chat switch is the way to the terminal');
   assert.doesNotMatch(pane, /title="Answer it in the terminal"/);
-  assert.doesNotMatch(pane.slice(pane.indexOf('statusLeft() {'), pane.indexOf('viewedRow() {')), /'waiting'/, 'a question no longer puts anything in the row');
+  assert.doesNotMatch(pane.slice(pane.indexOf('statusLeft() {'), pane.indexOf('viewedRow() {')), /'waiting'/, 'the waiting phase puts nothing in the row: an open card does, with its own word');
   assert.match(pane, /workingWords\(\) \{\n\s*return workingLabel\(/);
   // What is left of the line takes the rest of the left and truncates, its whole words in the title; an error is a note under it.
   assert.match(row, /<Box\n\s*v-if="\(signedOut && isClaude\) \|\| pasting \|\| (?:reconnecting \|\| )?(?:connecting \|\| )?restingShown \|\| goneShown"\n\s*fill\n\s*>/);

@@ -24,11 +24,27 @@
 // The panel is the surface - the edge, the background, the shadow - and the slot is what is in
 // it. A caller styles its own content rather than this element: a slot's elements carry the
 // caller's scope, and this element carries this file's.
+//
+// `hover` is the one mode that owns its own opening, because what opens it is the pointer and the
+// focus on its control, which only this file sees together: the footer's status item (2026-12-20),
+// and `hover="cascade"` for a card off one of its rows. Every other caller keeps `open`.
 import { placeMenu } from '../menu-place.mjs';
 import { depthOf, openLayer } from './layers';
+import { hoverOpen } from './hover-open';
 
 /** Room between the anchor and a panel with a pointer, for the point to sit in. */
 const POINT_GAP = 10;
+
+/** What a key can move to in a hover panel: its controls, in the order they are drawn. */
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** The roles `aria-haspopup` can name; a `group` is none of them, so its control says only that it expands. */
+const HASPOPUP = ['menu', 'listbox', 'tree', 'grid', 'dialog'];
+
+/** Where the arrow keys stop meaning "move": an arrow in a field moves its caret. */
+const TYPING = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+
+let popovers = 0;
 
 /**
  * The pointer for a panel placed beside its anchor: on the edge facing the anchor, level with the
@@ -70,7 +86,7 @@ export default {
       default: 'end',
     },
 
-    /** The side tried first: `below`, `above`, or `right` for beside the anchor. */
+    /** The side tried first: `below`, `above`, or `right` or `left` for beside the anchor. */
     side: {
       type:    String,
       default: 'below',
@@ -108,10 +124,32 @@ export default {
       type:    Number,
       default: null,
     },
+
+    /**
+     * Opened by its own control, drawn in the `trigger` slot (`{ attrs }` to bind on it), rather than by `open`:
+     *
+     * - `hover`: the pointer resting on the control or the panel, or the focus on either, opens it (hover-open.ts's
+     *   delays); a click pins it; Enter, Space or the arrow toward the panel pin it and move into its rows, where the
+     *   arrows move between them. Escape closes it back to the control, and Tab past its last row closes it and goes
+     *   on to the control after it.
+     * - `cascade`: a card off a row of a hover panel, beside the row (`side="left"` or `right`). The pointer opens it
+     *   and keeps both it and the panel it came from open; focus on the row alone does not, so the arrows can run down
+     *   the rows. Enter or the arrow toward it opens it on its first control; Escape or the arrow away goes back.
+     *
+     * A touch is not a hover: a tap pins it, and a tap elsewhere closes it.
+     */
+    hover: {
+      type:      [Boolean, String],
+      default:   false,
+      validator: (v) => [true, false, 'cascade'].includes(v),
+    },
   },
 
-  /** `close`, with why: 'escape' or 'outside'. Opening and closing are the caller's state. */
-  emits: ['close'],
+  /**
+   * `close`, with why: 'escape' or 'outside'. Opening and closing are the caller's state, but for `hover`, which says
+   * each change as `toggle` (true open, false shut) and closes on its own.
+   */
+  emits: ['close', 'toggle'],
 
   data() {
     return {
@@ -127,10 +165,49 @@ export default {
       overToast: false,
       /** A sheet being dragged down by its grabber: how far, in px. */
       dragY:  0,
+      /** `hover`: whether it is open, and whether a click or a key pinned it open past the pointer and the focus. */
+      shown:  false,
+      pinned: false,
     };
   },
 
+  provide() {
+    // A cascade drawn in this panel tells it when the pointer is on the cascade's own panel, which is outside this one.
+    return { devPopoverParent: this };
+  },
+
+  inject: { devPopoverParent: { default: null } },
+
   computed: {
+    hoverMode() {
+      return this.hover === 'cascade' ? 'cascade' : this.hover ? 'hover' : '';
+    },
+
+    /** The caller's `open`, or for `hover` its own. */
+    isOpen() {
+      return this.hoverMode ? this.shown : this.open;
+    },
+
+    panelId() {
+      return this.$attrs.id || `dev-popover-${ this.uid }`;
+    },
+
+    /** What the `trigger` slot binds on its control: its state for assistive technology, and what opens it. */
+    triggerAttrs() {
+      return {
+        'aria-expanded': this.isOpen ? 'true' : 'false',
+        // Only while the panel is there to point at: an IDREF to nothing is dropped from the accessibility tree.
+        'aria-controls': this.isOpen ? this.panelId : undefined,
+        'aria-haspopup': HASPOPUP.includes(this.role) ? this.role : undefined,
+        onPointerenter:  this.triggerEnter,
+        onPointerleave:  this.triggerLeave,
+        onFocusin:       this.triggerFocus,
+        onFocusout:      this.sync,
+        onClick:         this.triggerClick,
+        onKeydown:       this.triggerKey,
+      };
+    },
+
     placement() {
       const z = `calc(var(${ this.overToast ? '--dev-z-toast' : '--dev-z-popover' }) + ${ this.depth + (this.overToast ? 1 : 0) })`;
 
@@ -151,7 +228,11 @@ export default {
   },
 
   watch: {
-    open(now) {
+    isOpen(now) {
+      if (this.hoverMode) {
+        this.$emit('toggle', now);
+      }
+
       return now ? this.show() : this.hide();
     },
 
@@ -163,13 +244,40 @@ export default {
     },
   },
 
+  created() {
+    this.uid = ++popovers;
+    // Not reactive: what the pointer is on ('trigger', 'panel', a cascade's uid) and the cascades drawn in this panel.
+    this.pointerOn = new Set();
+    this.cascades = new Set();
+    // `quiet`: closed by hand, so the focus left on its control does not open it again. `refocusing`: that focus is ours.
+    this.quiet = false;
+    this.refocusing = false;
+    this.focusOnPlace = false;
+    this.triggerEl = null;
+    // Any popover opened from inside this one's panel: focus in it is still focus in this one.
+    this.parentPopover = this.devPopoverParent;
+    this.parentPopover?.cascades.add(this);
+    this.hoverTimer = hoverOpen(() => {
+      if (this.wanted()) {
+        this.shown = true;
+      }
+    }, () => {
+      if (!this.wanted()) {
+        this.shown = false;
+      }
+    });
+  },
+
   mounted() {
-    if (this.open) {
+    if (this.isOpen) {
       this.show();
     }
   },
 
   beforeUnmount() {
+    this.hoverTimer.cancel();
+    this.parentPopover?.cascades.delete(this);
+    this.parentPopover?.cascadePointer(this, false);
     this.hide();
   },
 
@@ -182,9 +290,23 @@ export default {
       this.layer = {
         // The sheet's scrim is its own: a tap there closes it on the click, so the click lands on nothing underneath.
         contains:  (node) => !!(this.$refs.panel?.contains(node) || this.anchorEl()?.contains(node) || this.$refs.scrim?.contains(node)),
-        onOutside: () => this.$emit('close', 'outside'),
+        onOutside: (event) => {
+          if (!this.hoverMode) {
+            this.$emit('close', 'outside');
+
+            return;
+          }
+          this.dismiss('outside');
+          // A press outside a cascade and the panel it came from closes both, as a press outside a menu closes its submenus.
+          if (this.parentPopover?.closeLayer && !(event?.target instanceof Node && this.parentPopover.holds(event.target))) {
+            this.parentPopover.layer.onOutside(event);
+          }
+        },
         dismiss:   () => this.$emit('close', 'menu'),
         onKey:     (event) => {
+          if (this.hoverMode) {
+            return this.hoverKey(event);
+          }
           // Tab from inside closes it back to its control, as a menu does: the dialog under it
           // would otherwise take the key and pull focus out of a list it cannot see into.
           if (event.key === 'Tab' && this.$refs.panel?.contains(document.activeElement)) {
@@ -220,6 +342,250 @@ export default {
       this.$nextTick(this.place);
     },
 
+    /**
+     * Whether a `hover` panel should be open now: pinned, the pointer on its control, its panel or a cascade off it, or
+     * the focus in any of them - but on a cascade's row alone, and not after it was closed by hand until the focus
+     * comes to the control again.
+     */
+    wanted() {
+      if (this.pinned || this.pointerOn.size) {
+        return true;
+      }
+      const active = typeof document === 'undefined' ? null : document.activeElement;
+
+      if (this.quiet || !active || active === document.body) {
+        return false;
+      }
+
+      return this.panelHolds(active) || (this.hoverMode === 'hover' && !!this.triggerEl?.contains(active));
+    },
+
+    /** Open or shut after hover-open.ts's delay, as `wanted` now says: and as it says then, which is asked again. */
+    sync() {
+      if (!this.hoverMode || this.wanted() === this.shown) {
+        return;
+      }
+      if (this.shown) {
+        this.hoverTimer.leave();
+      } else {
+        this.hoverTimer.enter();
+      }
+    },
+
+    /** The panel, or a cascade's panel off it. */
+    panelHolds(node) {
+      if (this.$refs.panel?.contains(node)) {
+        return true;
+      }
+      for (const cascade of this.cascades) {
+        if (cascade.panelHolds(node)) {
+          return true;
+        }
+      }
+
+      return false;
+    },
+
+    /** The control, the panel or a cascade off it: where a press or the focus still belongs to this popover. */
+    holds(node) {
+      return !!this.triggerEl?.contains(node) || this.panelHolds(node);
+    },
+
+    /** A cascade's panel has the pointer, or has lost it: the panel the cascade came from stays while it does. */
+    cascadePointer(cascade, on) {
+      if (on) {
+        this.pointerOn.add(cascade.uid);
+      } else {
+        this.pointerOn.delete(cascade.uid);
+      }
+      this.sync();
+    },
+
+    triggerEnter(event) {
+      if (event?.pointerType === 'touch') {
+        return;
+      }
+      this.triggerEl = event.currentTarget;
+      this.pointerOn.add('trigger');
+      this.sync();
+    },
+
+    triggerLeave(event) {
+      if (event?.pointerType === 'touch') {
+        return;
+      }
+      this.pointerOn.delete('trigger');
+      this.sync();
+    },
+
+    triggerFocus(event) {
+      this.triggerEl = event.currentTarget;
+      // The focus handed back by `dismiss` is not the person coming to the control again.
+      if (this.refocusing) {
+        return;
+      }
+      this.quiet = false;
+      this.sync();
+    },
+
+    /**
+     * A click from the pointer pins it or, pinned, closes it. Enter and Space click a button with no `detail`: they pin
+     * it and move into it.
+     */
+    triggerClick(event) {
+      this.triggerEl = event.currentTarget;
+      if (!event.detail) {
+        this.pin(true);
+      } else if (this.pinned && this.shown) {
+        this.dismiss('toggle');
+      } else {
+        this.pin(false);
+      }
+    },
+
+    /** The arrow toward the panel: up to a panel above its control, down to one below, sideways to a cascade. */
+    triggerKey(event) {
+      this.triggerEl = event.currentTarget;
+      const toward = this.hoverMode === 'cascade' ? (this.side === 'left' ? 'ArrowLeft' : 'ArrowRight') : (this.side === 'above' ? 'ArrowUp' : 'ArrowDown');
+
+      if (event.key === toward) {
+        event.preventDefault();
+        this.pin(true);
+      }
+    },
+
+    panelPointer(on) {
+      if (!this.hoverMode) {
+        return;
+      }
+      if (on) {
+        this.pointerOn.add('panel');
+      } else {
+        this.pointerOn.delete('panel');
+      }
+      this.parentPopover?.cascadePointer(this, on);
+      this.sync();
+    },
+
+    /** Open now and stay open; `into` puts the focus on its first control once it is drawn where it goes. */
+    pin(into) {
+      this.pinned = true;
+      this.quiet = false;
+      this.hoverTimer.cancel();
+      this.shown = true;
+      if (into) {
+        this.focusOnPlace = true;
+        if (this.placed && this.closeLayer) {
+          this.$nextTick(this.focusFirst);
+        }
+      }
+    },
+
+    focusFirst() {
+      this.focusOnPlace = false;
+      this.controls()[0]?.focus?.({ preventScroll: true });
+    },
+
+    /** Its controls, in the order a key moves through them. */
+    controls() {
+      return [...(this.$refs.panel?.querySelectorAll(FOCUSABLE) || [])];
+    },
+
+    /**
+     * Close a `hover` panel by hand: from a key, a press elsewhere, a second click, or its caller (a row that was chosen).
+     * `refocus` hands the focus back to its control. Until that control is come to again, its focus does not reopen it.
+     */
+    dismiss(why = 'closed', refocus = false) {
+      const trigger = this.triggerEl;
+
+      this.pinned = false;
+      this.quiet = true;
+      this.pointerOn.clear();
+      this.hoverTimer.cancel();
+      this.shown = false;
+      this.$emit('close', why);
+      if (refocus && trigger?.focus) {
+        this.refocusing = true;
+        try {
+          trigger.focus({ preventScroll: true });
+        } finally {
+          this.refocusing = false;
+        }
+      }
+    },
+
+    /**
+     * The keys of an open `hover` panel, from the pile (layers.ts), so a cascade on top hears them first.
+     *
+     * Escape closes it, back to its control when the focus was in it. In it, the arrows move between its controls (and
+     * from a cascade the arrow away goes back to its row), and Tab off either end closes it: past the last control of a
+     * list to the control after the list's own (the focus goes back to the control and the browser's Tab moves on from
+     * there), before the first back to its control; a cascade both ways back to its row.
+     */
+    hoverKey(event) {
+      const active = document.activeElement;
+      const inside = !!this.$refs.panel?.contains(active);
+
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        this.dismiss('escape', inside);
+
+        return true;
+      }
+      if (!inside) {
+        return false;
+      }
+      const controls = this.controls();
+      const at = controls.indexOf(active);
+
+      if (event.key === 'Tab') {
+        const last = at === controls.length - 1;
+        const first = at <= 0;
+
+        if (this.hoverMode === 'cascade' && (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          this.dismiss('tab', true);
+
+          return true;
+        }
+        if (!event.shiftKey && last) {
+          // No preventDefault: the browser's Tab goes on from the control the focus is handed back to.
+          this.dismiss('tab', true);
+
+          return true;
+        }
+        if (event.shiftKey && first) {
+          event.preventDefault();
+          this.pinned = false;
+          this.triggerEl?.focus?.({ preventScroll: true });
+
+          return true;
+        }
+
+        return false;
+      }
+      if (active?.matches?.(TYPING)) {
+        return false;
+      }
+      if (this.hoverMode === 'cascade' && event.key === (this.side === 'left' ? 'ArrowRight' : 'ArrowLeft')) {
+        event.preventDefault();
+        this.dismiss('back', true);
+
+        return true;
+      }
+      const to = {
+        ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: controls.length - 1,
+      }[event.key];
+
+      if (to === undefined || !controls.length) {
+        return false;
+      }
+      event.preventDefault();
+      controls[(to + controls.length) % controls.length].focus({ preventScroll: true });
+
+      return true;
+    },
+
     hide() {
       if (!this.closeLayer) {
         return;
@@ -231,7 +597,7 @@ export default {
     },
 
     anchorEl() {
-      return this.anchor instanceof Element ? this.anchor : null;
+      return this.anchor instanceof Element ? this.anchor : this.hoverMode && this.triggerEl instanceof Element ? this.triggerEl : null;
     },
 
     /** The sheet's grabber: drag it down past 64px and the sheet closes, as a phone's sheets do. */
@@ -284,7 +650,7 @@ export default {
      * scroll - a panel that grew and shrank as the page moved.
      */
     place() {
-      if (!this.open || this.sheet) {
+      if (!this.isOpen || this.sheet) {
         this.placed = true;
 
         return;
@@ -306,12 +672,21 @@ export default {
       });
       this.point = this.pointer && this.side === 'right' ? pointAt(anchor, this.at, box.width, this.at.maxHeight || height) : { edge: '', y: 0 };
       this.placed = true;
+      // Focused once it is where it goes and seen: a control under `visibility: hidden` takes no focus.
+      if (this.focusOnPlace) {
+        this.$nextTick(this.focusFirst);
+      }
     },
   },
 };
 </script>
 
 <template>
+  <slot
+    v-if="hoverMode"
+    name="trigger"
+    :attrs="triggerAttrs"
+  />
   <Teleport to="body">
     <!-- A sheet's scrim: the page under it is out of reach until the sheet goes, and a tap on it closes the sheet. -->
     <div
@@ -323,7 +698,8 @@ export default {
       @click="$emit('close', 'scrim')"
     />
     <div
-      v-if="open"
+      v-if="isOpen"
+      :id="hoverMode ? panelId : undefined"
       ref="panel"
       v-bind="$attrs"
       class="dev-popover"
@@ -335,6 +711,9 @@ export default {
       }"
       :role="role"
       :style="placement"
+      @pointerenter="$event.pointerType !== 'touch' && panelPointer(true)"
+      @pointerleave="$event.pointerType !== 'touch' && panelPointer(false)"
+      @focusout="sync"
     >
       <div
         v-if="sheet"

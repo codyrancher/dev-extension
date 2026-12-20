@@ -51,16 +51,19 @@ test('every hover card points at its row, carries its actions in its title row, 
   assert.match(card, /justify="between"\n\s*>\n\s*<UiText\n\s*v-if="card\.title"[\s\S]*?<slot name="actions" \/>/, 'the actions end the title row');
   assert.ok(card.indexOf('<slot name="actions" />') < card.indexOf('v-for="link in card.links"'), 'not a footer');
   for (const what of ['memory', 'disk']) {
-    assert.match(sidebar, new RegExp(`:value-text="amount\\(card\\.item\\.room\\.${ what }Free, card\\.item\\.room\\.${ what }Total\\)"\\n\\s*value-width="96px"`));
+    assert.match(sidebar, new RegExp(`:value-text="amount\\(row\\.rancher\\.room\\.${ what }Free, row\\.rancher\\.room\\.${ what }Total\\)"\\n\\s*value-width="96px"`));
   }
-  // The same size, the glyphs on the edge; muted, but for delete, which is the error color.
-  const actions = sidebar.slice(sidebar.indexOf('v-if="!card.item.make"'), sidebar.indexOf('</HoverCard>'));
+  // The same size, the glyphs on the edge; muted, but for delete, which is the error color. The Rancher card is the
+  // cascade off its row in the footer's list since 2026-12-20, and still a HoverCard.
+  const actions = sidebar.slice(sidebar.indexOf('<template #actions>'), sidebar.indexOf('</HoverCard>'));
+
+  assert.ok(sidebar.indexOf('hover="cascade"') < sidebar.indexOf('<template #actions>'), 'the cascade\'s');
 
   assert.deepEqual(actions.match(/tone="[a-z]+"/g), ['tone="error"']);
   assert.doesNotMatch(actions, /<UiLink/);
   assert.equal((actions.match(/size="sm"\n\s*bleed/g) || []).length, 2, 'copy and delete; the address is the link');
   assert.doesNotMatch(actions, /aria-label="Open it"/);
-  assert.match(sidebar, /<UiLink\n\s*:href="card\.item\.url"\n\s*external\n\s*data-testid="dev-rancher-url"\n\s*>\n\s*\{\{ card\.item\.url \}\}/);
+  assert.match(sidebar, /<UiLink\n\s*:href="row\.rancher\.url"\n\s*external\n\s*data-testid="dev-rancher-url"\n\s*>\n\s*\{\{ row\.rancher\.url \}\}/);
   assert.match(sidebar, /const lines = \[rancher\.url \? '' : rancher\.detail, rancher\.room\?\.summary\]\.filter\(Boolean\);/, 'the address is not also a line');
   assert.match(actions, /aria-label="Delete this Rancher, with its cluster and node"\n\s*tone="error"/);
   assert.match(list, /icon="icon-delete"\n\s*:aria-label="`Delete \$\{ card\.item\.label \}`"\n\s*tone="error"\n\s*size="sm"\n\s*bleed/);

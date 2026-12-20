@@ -50,7 +50,7 @@
     },
     "StickyBar": {
       "source": "ui/layout/StickyBar.vue",
-      "purpose": "A heading row that stays at the top of its scroller while its section scrolls under it, with a rule under it only while stuck (sticky group headers); sticky=false is a plain row; `controls` a row of controls (no inset, 32 tall, 44 on a phone, on the surface it is on); `tone=\"raised\"` paints a raised box's ground (`--dev-card-bg`), for a head stuck inside one; `edge=\"bottom\"` a card's action bar kept in view at the bottom of the screen on a phone, its content at full width",
+      "purpose": "A heading row that stays at the top of its scroller while its section scrolls under it, with a rule under it only while stuck (sticky group headers); sticky=false is a plain row; `controls` a row of controls (no inset, 32 tall, 44 on a phone, on the surface it is on); `tone=\"raised\"` paints a raised box's ground (`--dev-card-bg`), for a head stuck inside one; `tone=\"accent\"` or `\"warning\"` an accent or warning Card's own, opaque over `--dev-ground`, for a bar stuck inside one (a chat's question card); `edge=\"bottom\"` a card's action bar kept in view at the bottom of its scroller, its content at full width",
       "props": ["sticky", "controls", "tone", "edge"],
       "replaces": ["div (position: sticky)"]
     },
@@ -381,8 +381,8 @@
     },
     "UiPopover": {
       "source": "components/DevPopover.vue",
-      "purpose": "Anchored floating popover; `width` fixes its width (never past the window), `gap` its distance from the anchor; `sheet` is a phone's bottom sheet with a scrim (a tap closes), a grabber (a swipe down closes) and rounded top corners",
-      "props": ["open", "anchor", "pointer", "width", "gap", "sheet"],
+      "purpose": "Anchored floating popover; `width` fixes its width (never past the window), `gap` its distance from the anchor; `sheet` is a phone's bottom sheet with a scrim (a tap closes), a grabber (a swipe down closes) and rounded top corners; `hover` opens it from the control in its `trigger` slot (`{ attrs }` to bind on it) when the pointer rests on it or the focus is on it, pins it on a click, Enter or the arrow toward it, and moves through its rows with the arrows (`toggle` says each change); `hover=\"cascade\"` is a card off a row of a hover panel, beside it (`side` left or right), opened by the pointer or by Enter or the arrow toward it",
+      "props": ["open", "anchor", "pointer", "width", "gap", "sheet", "side", "hover"],
       "replaces": ["div.popover"]
     },
     "UiSplitButton": {
@@ -393,8 +393,8 @@
     },
     "UiNavItem": {
       "source": "ui/base/UiNavItem.vue",
-      "purpose": "Borderless navigation or list row with glyph, name, optional detail line, and trailing slot",
-      "props": ["as", "to", "tall", "current", "hint", "compact", "pulse", "listRow"],
+      "purpose": "Borderless navigation or list row with glyph, name, optional detail line, and trailing slot; `nameMax` caps the name's width, cut short with an ellipsis",
+      "props": ["as", "to", "tall", "current", "hint", "compact", "pulse", "listRow", "nameMax"],
       "slots": ["glyph", "name", "detail", "trail"],
       "replaces": ["a.nav-row", "button.nav-row", "div.nav-row"]
     },

@@ -59,13 +59,15 @@ export async function makeRig({
   const file = path.join(dir, 'rig.ts');
 
   fs.writeFileSync(file, [
-    `import { sendRoute } from ${ url('chat-dialog.mjs') };`,
+    `import { sendRoute, permissionDetail } from ${ url('chat-dialog.mjs') };`,
     `import { readFrames, readSpan, isFramed, frameNonce } from ${ url('chat-frames.mjs') };`,
     `import { chatSocketQuery, chatSocketRetry, CHAT_SOCKET_BEAT_MS, CHAT_SOCKET_CLOSE_RESTART, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS } from ${ url('chat-socket.mjs') };`,
     `import { chatTroubleNone, chatTroubleFailed, chatTroubleDue, chatTroubleLine } from ${ url('chat-quiet.mjs') };`,
     `import { formatToolOutput } from ${ url('chat-format.mjs') };`,
     `import { promptKey, resendPlan, updateWords, RAW_WORDS } from ${ url('chat-state.mjs') };`,
     `import { RESTART_NONE, inTurn, restartFailure } from ${ url('chat-restart.mjs') };`,
+    `import { decisionOf, planKey } from ${ url('chat-ask-record.mjs') };`,
+    `import { freshSteps, stepChoose, stepDialog, stepQuestions } from ${ url('chat-ask-steps.mjs') };`,
     'type ChatMessage = any;',
     'type ChatToolCall = any;',
     'type ConversationDialog = any;',
@@ -130,6 +132,8 @@ export async function makeRig({
     'const agyStatus = ref<any>(null);',
     'const state = ref<any>({ phase: "idle", status: "", queue: [], question: null, login: null, model: "", effort: "", cost: null });',
     'const pane = ref<any>({ busy: false, idle: true, gone: false, dialog: null, picker: null, status: "" });',
+    // What the page remembers of a permission or plan it put up (QH3): choose and stop write it.
+    chatSource.slice(chatSource.indexOf('  const asks = ref<'), chatSource.indexOf('  /**\n   * When the view was last known to be current')),
     'const polledAt = ref("");',
     'const clock = ref(Date.now());',
     'const grew = ref(0);',
@@ -278,7 +282,7 @@ export async function makeRig({
     'export const read = () => ({ socket, stateSinceOpen, attempts, retryTimer, refused, refusedFor });',
     'export const set = (o: any) => { if ("refused" in o) { refused = o.refused; } if ("refusedFor" in o) { refusedFor = o.refusedFor; } };',
     'export {',
-    '  cli, from, heardList, adapterMode, state, pane, paneText, messages, draft, pending, error, attached, alive, polledAt, canSend, structured, connecting, heldCount, heldNote,',
+    '  asks, steps, cli, from, heardList, adapterMode, state, pane, paneText, messages, draft, pending, error, attached, alive, polledAt, canSend, structured, connecting, heldCount, heldNote,',
     '  takenOver, manager, code, optionBusy, stopping, answering, reconnecting, reconnectFailed, restart,',
     '  follow, unfollow, heard, begin, send, resend, discard, choose, answerOther, stop, applyOption, restartNow, login, retryReconnect,',
     '  warm, composerFocus, composerPress, hiddenByTurn, warmFailed, pasting, wakingCount, waitsOnWake, roadWait, reconnectNow, wentOffline, handoffToAdapter, handoffToTmux, poll, askPush, sending, adapterTrouble, paneId,',

@@ -60,7 +60,7 @@ test('UiPager: a box whose discussion asks the person carries the asking dot ove
 test('StickyBar: tone="raised" paints a raised box\'s ground, after the other grounds', () => {
   const sticky = read('ui/layout/StickyBar.vue');
 
-  assert.match(sticky, /tone: \{\n\s+type: {6}String,\n\s+default: {3}'',\n\s+validator: \(v\) => \['', 'raised'\]\.includes\(v\),/);
+  assert.match(sticky, /tone: \{\n\s+type: {6}String,\n\s+default: {3}'',\n\s+validator: \(v\) => \['', 'raised', 'accent', 'warning'\]\.includes\(v\),/);
   assert.match(sticky, /'sticky-bar--raised': tone === 'raised'/);
   assert.ok(sticky.indexOf('.sticky-bar--raised {\n  background: var(--dev-card-bg);') > sticky.indexOf('.sticky-bar--controls {'));
 });

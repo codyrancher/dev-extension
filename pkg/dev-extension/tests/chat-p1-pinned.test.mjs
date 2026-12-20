@@ -90,8 +90,8 @@ test('the reader\'s own scroll up leaves the bottom, and one back down to it is 
 
 test('the log\'s observer watches what is in the log, not the log\'s own box alone', () => {
   assert.match(pane, /this\.logObserver\.observe\(logNode\);[\s\S]{0,400}for \(const child of logNode\.children\) \{\n\s+this\.logObserver\.observe\(child\);/);
-  // What it does on a change: back to the bottom only when it was there.
-  assert.match(pane, /new ResizeObserver\(\(\) => \{\n\s+if \(this\.atBottom\) \{\n\s+this\.scrollToEnd\(true\);/);
+  // What it does on a change: back to the bottom only when it was there, and not for an open card's own changes.
+  assert.match(pane, /new ResizeObserver\(\(\) => \{[\s\S]{0,400}const follow = followsGrowth\([^\n]+\n\n\s+if \(this\.atBottom && follow\) \{\n\s+this\.scrollToEnd\(true\);/);
 });
 
 /** InlineChat's transcript (ChatTurns.vue, `<script setup>`): its own onScroll, on a stand-in log, as a pane$ is. */
@@ -141,5 +141,5 @@ test('InlineChat\'s transcript (ChatTurns) keeps to the same rule: layout follow
 
 test('ChatTurns\' observer watches what is in the log too, and acts only at the bottom', () => {
   assert.match(turns, /logObserver\.observe\(el\);[\s\S]{0,400}for \(const child of el\.children\) \{\n\s+logObserver\.observe\(child\);/);
-  assert.match(turns, /new ResizeObserver\(\(\) => \{\n\s+if \(atBottom\.value\) \{\n\s+scrollToEnd\(true\);/);
+  assert.match(turns, /new ResizeObserver\(\(\) => \{[\s\S]{0,400}const follow = followsGrowth\([^\n]+\n\n\s+if \(atBottom\.value && follow\) \{\n\s+scrollToEnd\(true\);/);
 });

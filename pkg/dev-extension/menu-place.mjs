@@ -34,7 +34,8 @@ export const GAP = 4;
  * control's, `start` its left edge on the control's left - a popover under a badge at the start
  * of a line of facts reads from where the badge is. `side` is the side tried first: `below`,
  * `above` - a card's footer menu, which opening down would put over the next card - or `right`,
- * beside the control rather than under it, which is where a row's hover card goes.
+ * beside the control rather than under it, which is where a row's hover card goes, or `left`, beside it on the other
+ * side: a cascade off a row of a list at the window's right edge.
  */
 export function placeMenu(anchor, menu, view, {
   edge = EDGE, gap = GAP, align = 'end', side = 'below',
@@ -50,8 +51,8 @@ export function placeMenu(anchor, menu, view, {
     right:  Number(anchor?.right) || 0,
   };
 
-  if (side === 'right') {
-    return beside(a, width, height, viewW, viewH, edge, gap);
+  if (side === 'right' || side === 'left') {
+    return beside(a, width, height, viewW, viewH, edge, gap, side);
   }
 
   // Lined up with the control - right edges for a caret's menu, so the button is at the menu's
@@ -105,18 +106,22 @@ export function placeMenu(anchor, menu, view, {
 }
 
 /**
- * Beside the control: to its right if that fits, to its left if that does, else against the
- * right edge. Top-aligned with the control, and pushed up as far as it has to be to end above
+ * Beside the control: on the side asked for if that fits, on the other if that does, else against
+ * the right edge. Top-aligned with the control, and pushed up as far as it has to be to end above
  * the window's bottom - capped, like the rest, when it is taller than the window.
  */
-function beside(a, width, height, viewW, viewH, edge, gap) {
+function beside(a, width, height, viewW, viewH, edge, gap, side = 'right') {
   const right = a.right + gap;
   const left = a.left - gap - width;
+  const fitsRight = right + width <= viewW - edge;
+  const fitsLeft = left >= edge;
   let x;
 
-  if (right + width <= viewW - edge) {
+  if (side === 'left' && fitsLeft) {
+    x = left;
+  } else if (fitsRight) {
     x = right;
-  } else if (left >= edge) {
+  } else if (fitsLeft) {
     x = left;
   } else {
     x = Math.max(edge, viewW - width - edge);

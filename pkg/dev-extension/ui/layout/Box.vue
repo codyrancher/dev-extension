@@ -457,7 +457,8 @@ export default {
    * `!important` takes it away.
    */
   &--tone-band        { background: transparent; padding: 0 !important; }
-  &--tone-terminal    { background: var(--terminal-bg, var(--body-bg)); }
+  // The ground for what is drawn opaque inside it over a translucent card (StickyBar's accent tone).
+  &--tone-terminal    { background: var(--terminal-bg, var(--body-bg)); --dev-ground: var(--terminal-bg, var(--body-bg)); }
   &--tone-accent      { background: color-mix(in srgb, var(--dev-accent) 12%, transparent); }
   &--tone-subtle      { background: color-mix(in srgb, var(--body-text) 4%, transparent); }
   &--tone-warning     { background: color-mix(in srgb, var(--warning) 8%, transparent); }

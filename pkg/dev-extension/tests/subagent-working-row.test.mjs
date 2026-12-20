@@ -148,11 +148,11 @@ test('27: the subagents are counted once, in the status row, and never in a tab\
   assert.match(source('design/tokens.css'), /--dev-conversation-tab-row: 42px;\n\s+--dev-conversation-tab-pad: 16px;/);
 });
 
-test('the history keeps its room: a question card is at most half the chat, and the panel never covers the composer', () => {
+test('the history keeps its room: a question card is in it (chat-ask-inline.test.mjs), and the panel never covers the composer', () => {
   const pane = source('components/ChatPane.vue');
 
-  assert.match(pane, /v-if="pane\.dialog"\n\s*gutter="transcript"\n\s*pad="2"\n\s*scroll="y"\n\s*max-height="50%"/, 'and not compact: it gives way before the history does');
-  assert.match(pane, /ref="log"\n\s*scroll="y"\n\s*fill\n\s*:min-height="pane\.dialog \? '120px' : ''"/);
+  assert.match(pane, /<Box\n\s*v-if="pane\.dialog"\n\s*data-testid="chat-dialog-box"\n\s*>\n\s*<ChatQuestion/, 'no box of its own beside the log');
+  assert.match(pane, /ref="log"\n\s*scroll="y"\n\s*fill\n\s*gutter="transcript"/);
   assert.match(pane, /<SubagentPanel[\s\S]{0,400}:sheet="false"/, 'under the chip on a phone too: a sheet along the bottom covered the composer');
 });
 
@@ -192,7 +192,8 @@ test('workspace spec 8: one status row, one control row tall, role="status": the
   const row = pane.slice(pane.indexOf('data-testid="chat-status-row"'), pane.indexOf('@click="login"'));
 
   // One unified working indicator for all agents/subagents in the status row, a link when subagents are working, Stop beside it.
-  assert.match(pane, /data-testid="chat-status-row"\n\s*>\n\s*<Row\n\s*v-if="view === 'main' && anyWorking"\n\s*gap="2"\n\s*align="center"\n\s*role="status"/);
+  // First an open card's own word, which takes the work word's place (chat-ask-inline.test.mjs), else the work word.
+  assert.match(pane, /data-testid="chat-status-row"\n\s*>\n\s*<!--[^\n]*-->\n\s*<Row\n\s*v-if="view === 'main' && asksYou"[\s\S]*?<\/Row>\n\s*<Row\n\s*v-else-if="view === 'main' && anyWorking"\n\s*gap="2"\n\s*align="center"\n\s*role="status"/);
   assert.ok(pane.indexOf('data-testid="subagent-strip-open"') < pane.indexOf('data-testid="chat-status-state"'), 'the working link before the resting or error words');
   assert.match(pane, /role="status"\n\s*data-testid="chat-status-state"/);
   const status = pane.slice(pane.indexOf('data-testid="chat-status-row"'), pane.indexOf('data-testid="subagent-strip-open"'));
