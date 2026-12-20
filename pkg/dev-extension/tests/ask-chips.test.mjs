@@ -3,8 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { asksFromConversations, askDestination, conversationQuestion } from '../ask-chips.mjs';
+import {
+  asksFromConversations, askDestination, asksToRun, conversationQuestion,
+} from '../ask-chips.mjs';
 import { agentTitle } from '../next-up.mjs';
+import {
+  Vue, compile, stub, mount,
+} from './sfc-mount-rig.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -69,8 +74,8 @@ test('a chip names its conversation by its own title, else by what it asks, as N
   ]).map((a) => a.title);
 
   assert.deepEqual(chips.slice(0, 6), [
-    'Badge colors', QUESTION, QUESTION, QUESTION, '127', 'Color',
-  ], 'its title; its question; a structured chat\'s open question; its number is no title; a command is no name; the header last');
+    'Badge colors', QUESTION, QUESTION, QUESTION, 'Claude asks to run Bash', 'Color',
+  ], 'its title; its question; a structured chat\'s open question; its number is no title; a permission as its card names it, not its command; the header last');
   assert.equal(chips[6].length, 80, 'a long question cut for a chip');
   assert.ok(chips[6].endsWith('…'));
 
@@ -78,4 +83,42 @@ test('a chip names its conversation by its own title, else by what it asks, as N
   for (const c of [{ id: 'agent-124', question: { questions: [{ question: QUESTION }] } }, { id: 'agent-125', ask: { tool: 'AskUserQuestion', text: QUESTION } }]) {
     assert.equal(agentTitle(c, { drawer: true }), conversationQuestion(c));
   }
+});
+
+test('a permission\'s chip is named as its card is, by whose it is, and says no more; a plan\'s and a question\'s say they need an answer', () => {
+  const asking = (c) => ({ state: 'input', alive: true, workspace: '', ...c });
+  const [bash, agy, plan, titled, wordless] = asksFromConversations([
+    asking({ id: 'agent-153', cli: 'claude', ask: { tool: 'Bash', text: 'yarn lint' } }),
+    asking({ id: 'agent-154', cli: 'agy', ask: { tool: 'Write', text: 'Badge.vue' } }),
+    asking({ id: 'agent-155', ask: { tool: 'ExitPlanMode', text: 'Plan ready' }, question: { tool: 'AskUserQuestion', header: 'Color' } }),
+    asking({ id: 'agent-156', title: 'Badge colors', ask: { tool: 'Bash', text: 'yarn lint' } }),
+    asking({ id: 'agent-157', ask: { tool: 'AskUserQuestion', text: '' } }),
+  ]);
+
+  assert.deepEqual([bash.title, bash.sentence], ['Claude asks to run Bash', true]);
+  assert.deepEqual([agy.title, agy.sentence], ['Antigravity asks to run Write', true]);
+  assert.deepEqual([plan.title, plan.sentence], ['A plan to approve', false], 'the open request, not a question read before it');
+  assert.deepEqual([titled.title, titled.sentence], ['Badge colors', false], 'its own title first, which does not say it asks');
+  assert.deepEqual([wordless.title, wordless.sentence], ['157', false], 'a question with no words is no permission: its number');
+  assert.equal(asksToRun('', 'Claude'), 'Claude asks for permission', 'no tool known');
+  assert.equal(asksToRun('Bash'), 'Claude asks to run Bash');
+  assert.equal(conversationQuestion({ ask: { tool: 'Write', text: 'x' }, question: { tool: 'ExitPlanMode', header: 'A plan to approve' } }), '', 'a permission asks nothing, whatever was read before it');
+  assert.equal(conversationQuestion({ ask: { tool: 'AskUserQuestion', text: '  Which\n size? ' }, question: { header: 'Color' } }), 'Which size?');
+
+  const Chips = compile('components/ConversationAskChips.vue', {
+    Row:                   stub('Row'),
+    UiChip:                stub('UiChip', { tag: 'button' }),
+    UiIcon:                stub('UiIcon'),
+    UiText:                stub('UiText', { tag: 'span' }),
+    asksFromConversations,
+    askDestination,
+    onConversations:       () => () => {},
+    workspaceRoute:        () => ({}),
+    openAgentPanel:        async() => {},
+  });
+  const view = mount(() => Vue.h(Chips, { asks: [bash, plan, { id: 'agent-9', title: 'Handed in' }] }));
+  const words = [...view.host.querySelectorAll('[data-testid="conversation-ask-chips-item"]')].map((n) => [...n.querySelectorAll('[data-stub="UiText"]')].map((t) => t.textContent.trim()).join(' '));
+
+  assert.deepEqual(words, ['Claude asks to run Bash', 'A plan to approve needs an answer', 'Handed in needs an answer'], 'a list handed in without `sentence` says it');
+  view.unmount();
 });

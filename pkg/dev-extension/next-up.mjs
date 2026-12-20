@@ -429,7 +429,9 @@ export function agentItems(conversations = [], {
       continue;
     }
     const stage = statuses[c.workspace]?.stage || '';
-    const tool = c.question?.tool || c.ask?.tool || '';
+    // A structured chat's open request first: it is what it waits on now, where `question` was read when it began
+    // waiting and may be the request before it (a plan approved, then claude's Write asks).
+    const tool = c.ask?.tool || c.question?.tool || '';
     const note = String(c.notification || c.note || '');
     let task = '';
 

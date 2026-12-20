@@ -103,6 +103,11 @@ export default {
       return claudeConnectionMeterName(this.via);
     },
 
+    /** Claude's mark, for the footer's AWS line, which has no limit's group to take it from. */
+    claudeMark() {
+      return cliMark('claude');
+    },
+
     /** Its tooltip: which connection new conversations use. */
     claudeTitle() {
       return claudeConnectionMeterTitle(this.via);
@@ -368,7 +373,10 @@ export default {
     wrap
     data-testid="dev-usage-meters"
   >
-    <!-- Claude Platform on AWS: no limit to show, only which connection new conversations use. -->
+    <!--
+      Claude Platform on AWS: no limit to show, only which connection new conversations use, in the tooltip of Claude's
+      mark. The mark alone, as Antigravity's is (the person, 2026-12-20: "We don't need the text label for claude").
+    -->
     <UiLink
       v-if="onAws"
       :to="cliTo"
@@ -377,9 +385,11 @@ export default {
       :aria-label="claudeLabel"
       data-testid="dev-usage-claude-connection"
     >
-      <UiText size="sm">
-        {{ claudeName }}
-      </UiText>
+      <CliMark
+        :mark="claudeMark"
+        :size="16"
+        untitled
+      />
     </UiLink>
     <Row
       v-for="group in groups"
@@ -393,8 +403,9 @@ export default {
         align="center"
       >
         <!--
-          The footer's tooltips open above it, as the whole strip sits at the window's foot. Claude's mark and its name,
-          whose tooltip says which connection new conversations use, open Agent CLI; a narrow strip cuts the name short.
+          The footer's tooltips open above it, as the whole strip sits at the window's foot. Claude's mark, whose tooltip
+          says which connection new conversations use, opens Agent CLI. The mark alone, as Antigravity's is (the
+          person, 2026-12-20: "We don't need the text label for claude"), named by its name and then the tooltip's words.
         -->
         <UiLink
           v-if="group.id === 'claude'"
@@ -404,28 +415,11 @@ export default {
           :aria-label="claudeLabel"
           data-testid="dev-usage-claude-connection"
         >
-          <Row
-            gap="1"
-            align="center"
-          >
-            <CliMark
-              :mark="group.mark"
-              :size="16"
-              untitled
-            />
-            <Box
-              max-width="96px"
-              min-width="0"
-            >
-              <UiText
-                size="sm"
-                truncate
-                data-testid="dev-usage-claude-label"
-              >
-                {{ group.name }}
-              </UiText>
-            </Box>
-          </Row>
+          <CliMark
+            :mark="group.mark"
+            :size="16"
+            untitled
+          />
         </UiLink>
         <Box
           v-else

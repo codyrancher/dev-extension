@@ -4,16 +4,43 @@ import { conversationLabel } from './conversation-id.mjs';
 /** The most of a question a chip carries; the whole of it is in the conversation. */
 const CHIP_QUESTION_MAX = 80;
 
+/** What a plan asks, in the words dev-api's `question` gives it (server.mjs detailOf's header). */
+const PLAN_ASKS = 'A plan to approve';
+
 /**
- * What a waiting conversation asks, in its own words, or '': its question's text (dev-api's `question`), else a
- * structured chat's open question (`ask`, agent-conversations.mjs adapterAsk), else the question's header. Next up's
- * card title (next-up.mjs agentTitle) and the ask chip both name a conversation with no title of its own by it.
+ * What a waiting conversation asks, in its own words, or '': a structured chat's open request (`ask`,
+ * agent-conversations.mjs adapterAsk) when it has one, which is what it waits on now, where `question` was read when it
+ * began waiting and may be the request before it (a plan approved, then claude's Write asks); a permission asks
+ * nothing. Else its question's text (dev-api's `question`), else the question's header. Next up's card title
+ * (next-up.mjs agentTitle) and the ask chip both name a conversation with no title of its own by it.
  */
 export function conversationQuestion(c) {
-  const q = c?.question || {};
-  const open = c?.ask?.tool === 'AskUserQuestion' ? c.ask.text : '';
+  const ask = c?.ask;
 
-  return String(q.questions?.[0]?.question || q.question || q.text || open || q.header || '').replace(/\s+/g, ' ').trim();
+  if (ask?.tool) {
+    return ask.tool === 'AskUserQuestion' ? String(ask.text || '').replace(/\s+/g, ' ').trim() : ask.tool === 'ExitPlanMode' ? PLAN_ASKS : '';
+  }
+  const q = c?.question || {};
+
+  return String(q.questions?.[0]?.question || q.question || q.text || q.header || '').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * A permission's name, as the chat's card gives it to a screen reader (ChatQuestion.vue cardName): "Claude asks to run
+ * Bash", or "Claude asks for permission" when the tool is not known.
+ */
+export function asksToRun(tool, who = 'Claude') {
+  return tool ? `${ who } asks to run ${ tool }` : `${ who } asks for permission`;
+}
+
+/**
+ * A structured chat's open request named as a permission (asksToRun), or '' for a question, which is not one even
+ * with no words. A plan never comes to this: what it asks names it first (conversationQuestion).
+ */
+function permissionOf(c) {
+  const tool = String(c?.ask?.tool || '');
+
+  return tool && tool !== 'AskUserQuestion' ? asksToRun(tool, c.cli === 'agy' ? 'Antigravity' : 'Claude') : '';
 }
 
 /**
@@ -34,16 +61,20 @@ export function asksFromConversations(source, { workspace = '' } = {}) {
     if (wantWs && ws !== wantWs) {
       continue;
     }
-    // Its own title where its source has one (dev-api's document has none), else what it asks, else its number.
+    // Its own title where its source has one (dev-api's document has none), else what it asks, else the permission it
+    // waits on, else its number.
     const own = String(c.title || '').trim();
     const asked = conversationQuestion(c);
+    const permission = permissionOf(c);
     const title = (own && own !== conversationLabel(c.id) ? own : '') ||
       (asked.length > CHIP_QUESTION_MAX ? `${ asked.slice(0, CHIP_QUESTION_MAX - 1).trimEnd() }…` : asked) ||
-      conversationLabel(c.id);
+      permission || conversationLabel(c.id);
 
     out.push({
       id:        String(c.id),
       title,
+      // A permission's name says it asks already ("Claude asks to run Bash"): no "needs an answer" after it.
+      sentence:  title === permission,
       workspace: ws,
       kind:      String(c.kind || (ws ? 'workspace' : 'drawer')),
       comment:   '',
