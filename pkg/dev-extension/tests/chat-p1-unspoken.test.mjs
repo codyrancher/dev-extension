@@ -25,6 +25,7 @@ import { chatSocketQuery } from '../chat-socket.mjs';
 import { ADAPTER_EVENT_TYPES } from '../seed/agent/provider-adapter.mjs';
 import { ClaudeStreamAdapter, NOT_SENT } from '../seed/agent/claude-stream-adapter.mjs';
 import { IDLE_MS, decideStructured, readStructured } from '../seed/agent/structured-idle.mjs';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'c1e9'.repeat(16);
@@ -532,7 +533,7 @@ async function startAgents() {
   for (const k of Object.keys(env).filter((k) => k.startsWith('KUBERNETES_'))) {
     delete env[k];
   }
-  const child = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+  const child = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
       ...env,
       PATH:                 `${ tools }:${ process.env.PATH }`,

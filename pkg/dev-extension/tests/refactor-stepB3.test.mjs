@@ -50,6 +50,7 @@ import {
 import {
   credentialScript, credentialHelperSource, ghWrapperSource, credentialHelperWanted, CREDENTIAL_HELPER_LABEL, CREDENTIAL_HELPER_VALUE, CREDENTIAL_HELPER_NAME,
 } from '../workspace-credential.mjs';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -809,7 +810,7 @@ test('the agent pod\'s ready check takes the helper for `.git-credentials`, and 
   fs.copyFileSync(path.join(PKG, 'agent-reads.mjs'), path.join(seed, 'agent-reads.mjs'));
   fs.writeFileSync(path.join(dir, 'token'), TOKEN);
   fs.writeFileSync(path.join(dir, 'mountinfo'), '36 35 98:0 / / rw,noatime master:1 - ext4 /dev/root rw\n');
-  const child = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+  const child = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
       ...process.env, STATE_API_PORT: String(port), STATE_API_SEED: seed, STATE_API_TOKEN_FILE: path.join(dir, 'token'), STATE_API_WORKSPACES: trees, STATE_API_MOUNT_TABLE: path.join(dir, 'mountinfo'),
     },

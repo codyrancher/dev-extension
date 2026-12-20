@@ -214,6 +214,15 @@ function say(message) {
   } catch { /* a closed stderr is not a reason to stop serving */ }
 }
 
+/*
+ * A write stderr refuses (its pipe's reader gone, or a full disk under the log file) fails as an
+ * 'error' event, which the try above never sees. Unheard, it would reach the uncaught handler
+ * below, whose say() fails the same way, and the two would feed each other at a whole core
+ * (2026-12-19: test agents-api orphaned by a killed run spun at 97% for 27 hours). Node puts
+ * stderr back after every error, so each later say() costs one failed write and no more.
+ */
+process.stderr.on('error', () => {});
+
 /* ── Who may ask ─────────────────────────────────────────────────────────────────────────────
  *
  * A pod IP is reachable from anywhere in the cluster, and what this serves - titles, what each

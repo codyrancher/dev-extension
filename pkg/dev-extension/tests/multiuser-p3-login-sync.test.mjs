@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'mu-p3-login-'));
 const HOME = path.join(DIR, 'home');
@@ -179,7 +180,7 @@ test('R2: agents-api /healthz no longer reports loginSync or panesAddress', asyn
     fs.copyFileSync(path.join(import.meta.dirname, '..', file), path.join(seed, path.basename(file)));
   }
   fs.writeFileSync(path.join(DIR, 'token'), token, { mode: 0o600 });
-  const service = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+  const service = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
       ...process.env, STATE_API_PORT: String(port), STATE_API_SEED: seed, STATE_API_TOKEN_FILE: path.join(DIR, 'token'), STATE_API_AGENT_ROOT: root,
     },

@@ -12,6 +12,7 @@ import {
   commandsScript, earlierScript, optionsHelpScript, optionsScript, optionsStateScript,
   originsScript, thinkingScript
 } from '../agent-reads.mjs';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'a'.repeat(64);
@@ -72,7 +73,7 @@ before(async() => {
   write(path.join(dir, 'token'), TOKEN, 0o600);
   execFileSync('chmod', ['-R', 'a+rX', home]);
 
-  child = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+  child = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
       ...process.env,
       STATE_API_PORT:       String(PORT),
