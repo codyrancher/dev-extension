@@ -168,6 +168,8 @@ test('ClaudeStreamAdapter spawns with expected stream-json and resume flags with
     '--model', 'claude-sonnet-4-6',
     '--effort', 'high',
     '--permission-mode', 'acceptEdits',
+    // The page answers claude's asks (Surprise 10, claude-stream-asks.test.mjs).
+    '--permission-prompt-tool', 'stdio',
   ]);
   assert.equal(args.includes('--no-session-persistence'), false);
 
