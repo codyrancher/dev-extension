@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { parseToolsState, readAgentTools } from '../seed/agent/agent-tools.mjs';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'b'.repeat(64);
@@ -148,7 +149,7 @@ before(async() => {
   ].join('\n'));
   write(path.join(dir, 'token'), TOKEN, 0o600);
   fs.mkdirSync(path.join(dir, 'root', 'sessions'), { recursive: true });
-  child = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+  child = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
       ...process.env,
       STATE_API_PORT:       String(PORT),

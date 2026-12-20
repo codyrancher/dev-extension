@@ -21,6 +21,7 @@ import {
 } from '../subagents.mjs';
 import { foldConversation } from '../agent-conversations.mjs';
 import { reactive } from 'vue';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -739,7 +740,7 @@ before(async() => {
   writeFile(path.join(tmp, 'proc/stat'), `cpu 1 2 3\nbtime ${ nowS - 3600 }\n`);
   writeFile(path.join(tmp, 'token'), TOKEN, 0o600);
   execFileSync('chmod', ['-R', 'a+rX', root]);
-  child = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+  child = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
       ...process.env,
       STATE_API_PORT:       String(PORT),

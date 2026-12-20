@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1027",
+    "date": "2026-12-20",
+    "summary": "Chats no longer keep a whole CPU core busy when the agent pod cannot write its log, as on a full disk; Workbench's tests no longer leave chat servers running behind them."
+  },
+  {
     "version": "0.3.1026",
     "date": "2026-12-20",
     "summary": "The Hooks switch moves from the bar into the Workbench menu under Live, and failing hooks pulse the menu button; a structured claude chat shows its background subagents and commands."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.996",
     "date": "2026-12-16",
     "summary": "Bumped conversation revision when running or resting state changes and refreshed the listing on start so newly started structured chats open immediately."
-  },
-  {
-    "version": "0.3.995",
-    "date": "2026-12-16",
-    "summary": "Ran structured chat agent processes as the workspace user instead of root and derived the CLI type for structured conversations without a terminal record."
   }
 ];
 

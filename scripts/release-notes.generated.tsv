@@ -1,1 +1,1 @@
-0.3.1026	19c4e946b44b0aed	The Hooks switch moves from the bar into the Workbench menu under Live, and failing hooks pulse the menu button; a structured claude chat shows its background subagents and commands.
+0.3.1027	19c4e946b44b0aed	Chats no longer keep a whole CPU core busy when the agent pod cannot write its log, as on a full disk; Workbench's tests no longer leave chat servers running behind them.

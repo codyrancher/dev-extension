@@ -23,6 +23,7 @@ import { ClaudeStreamAdapter } from '../seed/agent/claude-stream-adapter.mjs';
 import { AgyAcpAdapter } from '../seed/agent/agy-acp-adapter.mjs';
 import { IDLE_MS, PASS_MS, decideStructured, readStructured } from '../seed/agent/structured-idle.mjs';
 import { projectKey } from '../seed/agent/adapter-history.mjs';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'b51e'.repeat(16);
@@ -457,7 +458,7 @@ async function startAgents({ name = 'agents', idle = IDLE } = {}) {
 
   agents.launch = async() => {
     const port = await freePort();
-    const child = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+    const child = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
       env: {
         ...process.env,
         PATH:                          `${ bin }:${ process.env.PATH }`,

@@ -34,6 +34,7 @@ import {
   readSessionValues,
 } from '../seed/agent/session-render.mjs';
 import { hooksCliRun } from '../seed/hooks-cli.mjs';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.resolve(here, '..');
@@ -430,7 +431,7 @@ test('state-api: POST /conversations/image supports single-shot, multi-chunk up 
     srv.on('error', reject);
   });
 
-  const child = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+  const child = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
       ...process.env,
       STATE_API_PORT:       String(port),
