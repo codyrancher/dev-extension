@@ -1,1 +1,1 @@
-0.3.1027	19c4e946b44b0aed	Chats no longer keep a whole CPU core busy when the agent pod cannot write its log, as on a full disk; Workbench's tests no longer leave chat servers running behind them.
+0.3.1028	19c4e946b44b0aed	Create workspace puts "Create a workspace to fix " in the box with the cursor after it, for the person to name the issue, and on a phone it opens the keyboard there too.

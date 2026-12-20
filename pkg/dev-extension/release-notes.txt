@@ -1,3 +1,4 @@
+0.3.1028 2026-12-20 Create workspace puts "Create a workspace to fix " in the box with the cursor after it, for the person to name the issue, and on a phone it opens the keyboard there too.
 0.3.1027 2026-12-20 Chats no longer keep a whole CPU core busy when the agent pod cannot write its log, as on a full disk; Workbench's tests no longer leave chat servers running behind them.
 0.3.1026 2026-12-20 The Hooks switch moves from the bar into the Workbench menu under Live, and failing hooks pulse the menu button; a structured claude chat shows its background subagents and commands.
 0.3.1025 2026-12-20 A structured chat says how long it has been working; the review of several answers has Back and Submit answers on the right, and Back and Next sit after the Other box.

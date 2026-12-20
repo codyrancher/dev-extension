@@ -110,7 +110,7 @@ test('setup-gate.ts is removed and promptAgentWith gates every agent prompt call
   const overlay = read('overlay.ts');
 
   assert.match(overlay, /export async function promptAgentWith\([\s\S]*?requireSetup\(\['agent'\], why\)/);
-  assert.match(overlay, /return startAgentConversationWith\(prompt, from\);/);
+  assert.match(overlay, /return startAgentConversationWith\(prompt, from, \{ typing \}\);/);
 
   for (const file of [
     'pages/MyWork.vue',

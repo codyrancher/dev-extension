@@ -15,7 +15,7 @@ import {
 } from '../ui';
 import ask from '../components/ask';
 import MembersSheet from '../components/MembersSheet.vue';
-import { headingPromptNow, refreshPromptFacts } from '../drawer-prompts';
+import { CREATE_WORKSPACE_PROMPT } from '../make-prompts.mjs';
 import { promptAgentWith } from '../overlay';
 import { NarrowMixin } from '../design/narrow';
 import { subscribeNow } from '../now';
@@ -440,9 +440,9 @@ export default {
     },
 
     /**
-     * Create workspace: a new conversation in the agent panel with the side menu's prompt for one in its box, unsent
-     * (make-prompts.mjs, by way of the Workspaces heading's "prompting an agent", DevSidebar promptAgent). It names the
-     * person's top assigned issue once My Work's data has been read, else the default repository.
+     * Create workspace: a new conversation in the agent panel with "Create a workspace to fix " in its box, unsent, the
+     * cursor after it for the person to type the issue, on a phone too (`typing`; make-prompts.mjs,
+     * CREATE_WORKSPACE_PROMPT). It names no issue itself, as the person asked.
      */
     async createWorkspace() {
       if (this.creating) {
@@ -451,8 +451,7 @@ export default {
       this.creating = true;
       this.error = '';
       try {
-        await refreshPromptFacts();
-        await promptAgentWith(headingPromptNow('workspace').prompt, 'new-workspace', 'Prompting an agent starts your coding agent.');
+        await promptAgentWith(CREATE_WORKSPACE_PROMPT, 'new-workspace', 'Prompting an agent starts your coding agent.', { typing: true });
       } catch (e) {
         this.error = e?.message || String(e);
       } finally {

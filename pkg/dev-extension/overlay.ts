@@ -227,9 +227,11 @@ export function toggleAgentPanel(): void {
  * A new conversation in the panel with `prompt` waiting in its box, unsent: the cursor is in the
  * box (the panel's `show`), so Enter sends it and anything else edits it first. The prompt is the
  * conversation's draft (page-memory.mjs) before its chat is drawn, which is where the chat reads
- * its box from. `from` names it, as startAgentSession's does. Answers the conversation's id.
+ * its box from. `from` names it, as startAgentSession's does. `typing` when the prompt is words for
+ * the person to finish: the box then takes the cursor on a touch screen too, its caret at the end.
+ * Answers the conversation's id.
  */
-export async function startAgentConversationWith(prompt: string, from = ''): Promise<string> {
+export async function startAgentConversationWith(prompt: string, from = '', { typing = false }: { typing?: boolean } = {}): Promise<string> {
   const instance = panelInstance();
   const wasOpen = !!instance.open;
 
@@ -241,21 +243,21 @@ export async function startAgentConversationWith(prompt: string, from = ''): Pro
   writeDraft(id, prompt);
   instance.setOpen?.(true);
   await instance.refresh?.().catch?.(() => {});
-  instance.openAsked?.(id, { wasOpen, focus: true });
+  instance.openAsked?.(id, { wasOpen, focus: true, typing });
 
   return id;
 }
 
 /**
  * Gate on the coding agent being set up, then open a new conversation in the panel with `prompt`
- * waiting in its box. Returns null when the person cancels setup.
+ * waiting in its box (`typing` as startAgentConversationWith's). Returns null when the person cancels setup.
  */
-export async function promptAgentWith(prompt: string, from: string, why: string): Promise<string | null> {
+export async function promptAgentWith(prompt: string, from: string, why: string, { typing = false }: { typing?: boolean } = {}): Promise<string | null> {
   if (!await requireSetup(['agent'], why)) {
     return null;
   }
 
-  return startAgentConversationWith(prompt, from);
+  return startAgentConversationWith(prompt, from, { typing });
 }
 
 /**

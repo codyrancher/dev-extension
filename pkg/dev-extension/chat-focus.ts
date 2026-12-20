@@ -9,11 +9,14 @@
 /** How long an ask waits for its view: a pane started from nothing can take most of this to come up. */
 const WAIT_MS = 60_000;
 
-let wanted = { id: '', until: 0 };
+let wanted = { id: '', until: 0, typing: false };
 const listeners = new Set<(id: string) => void>();
 
-/** Ask for `id`'s view to take the cursor, now if it is drawn, else when it is. */
-export function focusConversation(id: string): void {
+/**
+ * Ask for `id`'s view to take the cursor, now if it is drawn, else when it is. `typing` when the opener left words in
+ * its box for the person to finish, so the box takes it on a touch screen too (ChatPane takeFocus).
+ */
+export function focusConversation(id: string, { typing = false }: { typing?: boolean } = {}): void {
   if (!id) {
     return;
   }
@@ -24,20 +27,27 @@ export function focusConversation(id: string): void {
       active.blur?.();
     }
   }
-  wanted = { id, until: Date.now() + WAIT_MS };
+  wanted = { id, until: Date.now() + WAIT_MS, typing };
   for (const listener of [...listeners]) {
     listener(id);
   }
 }
 
-/** Whether `id` was asked for and still is: the first view to say so takes it, and the ask is spent. */
-export function takeConversationFocus(id: string): boolean {
+/** The ask for `id`, when it was asked for and still is: the first view to take it spends it. */
+export function takeConversationAsk(id: string): { typing: boolean } | null {
   if (!id || wanted.id !== id || Date.now() > wanted.until) {
-    return false;
+    return null;
   }
-  wanted = { id: '', until: 0 };
+  const { typing } = wanted;
 
-  return true;
+  wanted = { id: '', until: 0, typing: false };
+
+  return { typing };
+}
+
+/** Whether `id` was asked for and still is, for a view that takes the cursor the same way either way. */
+export function takeConversationFocus(id: string): boolean {
+  return !!takeConversationAsk(id);
 }
 
 /** Hear every ask, for a view already drawn when its conversation is asked for. */
