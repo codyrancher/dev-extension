@@ -75,6 +75,11 @@ export const PERSON_ROUTES = [
   'PUT /my-work/pr/{x}/{x}/{x}/comments/{x}', 'PUT /my-work/pr/{x}/{x}/{x}/reply-drafts/{x}',
   'PUT /prefs/{x}/layout', 'PUT /strata/labels/{x}', 'PUT /strata/notes/{x}', 'PUT /workspaces/{x}/role',
   'PUT /workspaces/{x}/stage',
+  // The person's machines (designs/machines/p1-plan.md, steps B1 and B2), every one of them p:me.
+  'GET /me/machines', 'POST /me/machines', 'POST /me/machines/{x}/scan', 'POST /me/machines/{x}/pin', 'POST /me/machines/{x}/password',
+  'POST /me/machines/{x}/check', 'POST /me/machines/{x}/use-key', 'DELETE /me/machines/{x}', 'POST /me/machines/{x}/workspaces',
+  'GET /me/machine-workspaces/{x}', 'DELETE /me/machine-workspaces/{x}', 'POST /me/machine-workspaces/{x}/terminals',
+  'PATCH /me/machine-workspaces/{x}/terminals/{x}', 'DELETE /me/machine-workspaces/{x}/terminals/{x}', 'GET /me/machine-workspaces/{x}/terminals/{x}/terminal',
 ];
 
 /** dev-api's words for an administrator's route, which a refusal here repeats. */

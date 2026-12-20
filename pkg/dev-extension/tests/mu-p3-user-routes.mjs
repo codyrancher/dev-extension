@@ -720,6 +720,67 @@ export const MU_P3_USER_ROUTES = [
     call: 'GET /me/ranchers/ec2', now: 'p:me', where: 'Tools and Ranchers', decision: 'own',
     from: ['ranchers.ts:ec2Ranchers'],
   },
+  // The person's machines (designs/machines/p1-plan.md, steps B1 and B2): the caller's own, p:me, from machines-api.ts.
+  {
+    call: 'GET /me/machines', now: 'p:me', where: 'the footer\'s machines and the Workspaces page', decision: 'own',
+    from: ['machines-api.ts:listMachines'],
+  },
+  {
+    call: 'POST /me/machines', now: 'p:me', where: 'the footer\'s machines and the Workspaces page', decision: 'own',
+    from: ['machines-api.ts:addMachine'],
+  },
+  {
+    call: 'POST /me/machines/{x}/scan', now: 'p:me', where: 'the footer\'s machines and the Workspaces page', decision: 'own',
+    from: ['machines-api.ts:scanMachine'],
+  },
+  {
+    call: 'POST /me/machines/{x}/pin', now: 'p:me', where: 'the footer\'s machines and the Workspaces page', decision: 'own',
+    from: ['machines-api.ts:pinMachine'],
+  },
+  {
+    call: 'POST /me/machines/{x}/password', now: 'p:me', where: 'the footer\'s machines and the Workspaces page', decision: 'own',
+    from: ['machines-api.ts:setMachinePassword'],
+  },
+  {
+    call: 'POST /me/machines/{x}/check', now: 'p:me', where: 'the footer\'s machines and the Workspaces page', decision: 'own',
+    from: ['machines-api.ts:checkMachine'],
+  },
+  {
+    call: 'POST /me/machines/{x}/use-key', now: 'p:me', where: 'the footer\'s machines and the Workspaces page', decision: 'own',
+    from: ['machines-api.ts:useKeyOnMachine'],
+  },
+  {
+    call: 'DELETE /me/machines/{x}', now: 'p:me', where: 'the footer\'s machines and the Workspaces page', decision: 'own',
+    from: ['machines-api.ts:removeMachine'],
+  },
+  {
+    call: 'POST /me/machines/{x}/workspaces', now: 'p:me', where: 'the footer\'s machines and the Workspaces page', decision: 'own',
+    from: ['machines-api.ts:addMachineWorkspace'],
+  },
+  {
+    call: 'GET /me/machine-workspaces/{x}', now: 'p:me', where: 'a machine workspace\'s page', decision: 'own',
+    from: ['machines-api.ts:readMachineWorkspace'],
+  },
+  {
+    call: 'DELETE /me/machine-workspaces/{x}', now: 'p:me', where: 'the footer\'s machines and the Workspaces page', decision: 'own',
+    from: ['machines-api.ts:removeMachineWorkspace'],
+  },
+  {
+    call: 'POST /me/machine-workspaces/{x}/terminals', now: 'p:me', where: 'a machine workspace\'s page', decision: 'own',
+    from: ['machines-api.ts:addMachineTerminal'],
+  },
+  {
+    call: 'PATCH /me/machine-workspaces/{x}/terminals/{x}', now: 'p:me', where: 'a machine workspace\'s page', decision: 'own',
+    from: ['machines-api.ts:renameMachineTerminal'],
+  },
+  {
+    call: 'DELETE /me/machine-workspaces/{x}/terminals/{x}', now: 'p:me', where: 'a machine workspace\'s page', decision: 'own',
+    from: ['machines-api.ts:removeMachineTerminal'],
+  },
+  {
+    call: 'GET /me/machine-workspaces/{x}/terminals/{x}/terminal', now: 'p:me', where: 'a machine workspace\'s page', decision: 'own',
+    from: ['machines-api.ts:machineTerminalRoute'],
+  },
   {
     call: 'GET /settings', now: 'p:me', where: 'Settings and setup', decision: 'own',
     from: ['settings-source.ts:SETTINGS_PATH'],

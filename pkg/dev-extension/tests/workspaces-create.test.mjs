@@ -59,6 +59,13 @@ function page({ facts = { issue: null, defaultRepo: '' }, start } = {}) {
     meRecordKeeps,
     listApps:            async() => [],
     watch:               () => () => {},
+    // Its machines (designs/machines): none here, so Create workspace is the plain button.
+    makePrompt,
+    nudge:                          () => {},
+    machinesIn:                     () => [],
+    machineWorkspacePath:           (name) => `/dev/c/_/machine-workspaces/${ name }`,
+    removeMachineWorkspace:         async() => ({ removed: true }),
+    machineWorkspaceRemoveQuestion: () => ({}),
     onConversations:     () => () => {},
     restConversation:    async() => {},
     workspaceStatuses:   async() => {},

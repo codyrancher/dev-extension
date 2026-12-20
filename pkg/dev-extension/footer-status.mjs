@@ -1,7 +1,9 @@
 // The desktop footer's one status item and the list it opens (the person, 2026-12-20: "collapse this into a tooltip";
-// reviews/footer-status-design.md): the shared browser, the Ranchers and any setup stuck on its Rancher token, said as
-// the first of four states that applies. Pure, for node tests; DevSidebar draws it.
+// reviews/footer-status-design.md): the shared browser, the Ranchers, any setup stuck on its Rancher token and the
+// person's machines (designs/machines/screens-s1.md, section 2), said as the first of four states that applies. Pure,
+// for node tests; DevSidebar draws it.
 import { sharedBrowserOf } from './shared-browser-status.mjs';
+import { machineLabel, machineStatus } from './machine-words.mjs';
 
 /**
  * How long a setup may wait on a Rancher token before the footer calls it stuck. Until then the hand-off is this page's
@@ -138,31 +140,45 @@ export function nextStuckAt(waits) {
   return due.length ? Math.min(...due) : null;
 }
 
+/**
+ * One of the person's machines: its row in machine-words.mjs's words, and its problem's `code` its state, so the
+ * problemKey names it as `machine:<id>:<state>` and a machine moving from one refusal to another is a new problem.
+ */
+export function machineRow(machine) {
+  const status = machineStatus(machine);
+
+  return {
+    kind: 'machine', id: `machine:${ machine.id }`, machine, name: machine.name, ...status, code: status.level === 'problem' ? machine.state : '', label: machineLabel(machine),
+  };
+}
+
 /** A row's accessible name: its name, with its word and detail when it is not up ("demo, low on disk: 3 GiB free"). */
 function labeled(row) {
-  return { ...row, label: row.word ? `${ row.name }, ${ lower(row.word) }${ row.detail ? `, ${ row.detail }` : '' }` : row.name };
+  return row.label ? row : { ...row, label: row.word ? `${ row.name }, ${ lower(row.word) }${ row.detail ? `, ${ row.detail }` : '' }` : row.name };
 }
 
 /**
  * The item and its list, or null when nothing is known yet (no item, as before).
  *
  * `admin`: the shared browser is the cluster's, and only an administrator's page reads it; everyone else's list is
- * their Ranchers alone, and the item's name says so.
+ * their Ranchers and machines, and the item's name says so. `machines` are the person's own, in the order they were
+ * added, after the Ranchers; the list ends with Add a machine, which is DevSidebar's and no row here.
  */
 export function footerStatus({
-  ranchers = [], health = null, admin = false, stuck = [], clustersKnown = true, steps = 4,
+  ranchers = [], health = null, admin = false, stuck = [], clustersKnown = true, steps = 4, machines = [],
 } = {}) {
   const browser = admin ? browserStatus(health) : null;
   const rows = [
     ...(browser ? [browser] : []),
     ...ranchers.map((rancher) => rancherStatus(rancher, { clustersKnown, steps })),
     ...stuck.map(setupStatus),
+    ...machines.map(machineRow),
   ].map(labeled);
 
   if (!rows.length) {
     return null;
   }
-  const group = admin ? 'Ranchers and the shared browser' : 'Ranchers';
+  const group = admin ? 'Ranchers, machines and the shared browser' : 'Ranchers and machines';
   const at = (level) => rows.filter((row) => row.level === level);
   const problems = at('problem');
   const one = (list, many) => (list.length === 1 ? list[0].says : `${ list.length } ${ many }`);
@@ -173,8 +189,9 @@ export function footerStatus({
       state: 'problem', glyph: 'dot', tone: 'error', words: one(problems, 'problems'),
     };
   } else if (at('low').length) {
+    // A machine not set up or not answering is no shortage of room: the plural says so once one is among them.
     said = {
-      state: 'low', glyph: 'dot', tone: 'attention', words: one(at('low'), 'low on room'),
+      state: 'low', glyph: 'dot', tone: 'attention', words: one(at('low'), at('low').some((row) => row.kind === 'machine') ? 'need a look' : 'low on room'),
     };
   } else if (at('working').length) {
     said = {

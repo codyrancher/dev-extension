@@ -1,0 +1,337 @@
+// A machine's state in words (designs/machines/screens-s1.md, section 1), once, for every place that says it: the
+// footer's row and item, the machine's card and sheet, the Workspaces page's row and the machine workspace page. Two
+// places that each spelled "Not answering" would drift, and a disc and its word must share one token. Pure, for node
+// tests, and for the page.
+//
+// A machine is GET /me/machines's `{ id, name, host, port, user, signIn, publicKey?, pinned, state, detail, tools,
+// workspaces }`. Its `detail` is what the state needs said (designs/machines/p1-plan.md, section 3): `why`
+// (`timeout`, `name` or `refused`, agents-api's machine-ssh.mjs) when it is not answering, `prompt` when what asked was not a password prompt, and
+// `offered`, the fingerprint it offers now, when its host key changed.
+
+export const MACHINE_STATES = ['new', 'connecting', 'connected', 'key-refused', 'password-refused', 'host-key-changed', 'unreachable'];
+
+/** How long a sign-in prompt is quoted, as the machine sent it. */
+export const MACHINE_PROMPT_MAX = 60;
+
+const lower = (text) => text.charAt(0).toLowerCase() + text.slice(1);
+
+/** What asked for more than a password, cut at MACHINE_PROMPT_MAX, or '' when the refusal was a password's. */
+export function machinePrompt(machine) {
+  const prompt = machine?.state === 'password-refused' ? String(machine.detail?.prompt || '').replace(/\s+/g, ' ').trim() : '';
+
+  return prompt.length > MACHINE_PROMPT_MAX ? `${ prompt.slice(0, MACHINE_PROMPT_MAX - 1) }…` : prompt;
+}
+
+/** Why a machine is not answering, as a row's detail: `Timed out`, `Name not found`, `Connection refused`, or ''. */
+const UNREACHABLE = { timeout: 'Timed out', name: 'Name not found', refused: 'Connection refused' };
+
+/** The unreachable state in a sentence (`No answer from home.lan: timed out.`), naming the address, not the name. */
+export function machineUnreachableSentence(machine) {
+  const host = machine?.host || machine?.name || 'the machine';
+  const reason = machine?.detail?.why;
+
+  if (reason === 'name') {
+    return `${ host } was not found.`;
+  }
+  if (reason === 'refused') {
+    return `${ host } refused the connection on port ${ Number(machine?.port) || 22 }.`;
+  }
+
+  return reason === 'timeout' ? `No answer from ${ host }: timed out.` : `No answer from ${ host }.`;
+}
+
+/**
+ * A machine's state as a status: the `level` the footer ranks it at (footer-status.mjs's FOOTER_LEVELS, or `unknown`),
+ * the `tone` its disc and word share, its `glyph`, the row's `word` and `detail` (none when connected: its soft green
+ * disc says it), and what the footer's item `says` of it alone.
+ */
+export function machineStatus(machine) {
+  const name = machine?.name || '';
+  const base = {
+    level: 'up', tone: 'done', glyph: 'dot', word: '', detail: '', says: '',
+  };
+
+  switch (machine?.state) {
+  case 'connected':
+    return base;
+  case 'new':
+    return {
+      ...base, level: 'low', tone: 'attention', word: 'Not set up', says: `${ name } is not set up`,
+    };
+  case 'connecting':
+    return {
+      ...base, level: 'working', tone: 'waiting', glyph: 'spinner', word: 'Connecting', says: `Connecting to ${ name }`,
+    };
+  case 'key-refused':
+    return {
+      ...base, level: 'problem', tone: 'error', word: 'Key refused', says: `${ name } refused the key`,
+    };
+  case 'password-refused': {
+    const prompt = machinePrompt(machine);
+
+    return prompt ? {
+      ...base, level: 'problem', tone: 'error', word: 'Asks for more than a password', detail: `It asked "${ prompt }"`, says: `${ name } asks for more than a password`,
+    } : {
+      ...base, level: 'problem', tone: 'error', word: 'Password refused', says: `${ name } refused the password`,
+    };
+  }
+  case 'host-key-changed':
+    return {
+      ...base, level: 'problem', tone: 'error', word: 'Host key changed', says: `${ name }'s host key changed`,
+    };
+  case 'unreachable':
+    return {
+      ...base, level: 'low', tone: 'attention', word: 'Not answering', detail: UNREACHABLE[machine.detail?.why] || '', says: `${ name } is not answering`,
+    };
+  default:
+    // A state this page does not know (a newer dev-api's): said as nothing rather than guessed at.
+    return { ...base, level: 'unknown', tone: 'muted' };
+  }
+}
+
+/** A machine row's accessible name: `home, key refused`, `home, not answering, timed out`, `home` when connected. */
+export function machineLabel(machine) {
+  const { word, detail } = machineStatus(machine);
+
+  return word ? `${ machine.name }, ${ lower(word) }${ detail ? `, ${ lower(detail) }` : '' }` : machine.name;
+}
+
+/** The card's state line, one or two sentences, and the token they are in; none when connected. */
+export function machineStateLines(machine) {
+  const { name } = machine;
+  const { tone } = machineStatus(machine);
+
+  switch (machine.state) {
+  case 'new':
+    return { tone, lines: ['Not set up yet.'] };
+  case 'connecting':
+    return { tone, lines: ['Connecting…'], spinner: true };
+  case 'key-refused':
+    return { tone, lines: [`${ name } refused the key.`] };
+  case 'password-refused': {
+    const prompt = machinePrompt(machine);
+
+    return prompt
+      ? { tone, lines: [`${ name } asked "${ prompt }", which is not a password.`, 'Workbench can sign in with a password or a key only.'] }
+      : { tone, lines: [`${ name } refused the password.`, 'What is open keeps working.'] };
+  }
+  case 'host-key-changed':
+    return { tone, lines: [`${ name }'s host key changed.`, 'Trust the new one only if you changed it yourself.'] };
+  case 'unreachable':
+    return { tone, lines: [machineUnreachableSentence(machine), 'Workbench keeps trying.'] };
+  default:
+    return { tone, lines: [] };
+  }
+}
+
+/** Where it is: `<user>@<host>`, with `:<port>` only when the port is not 22. */
+export function machineWhere(machine) {
+  const port = Number(machine?.port) || 22;
+
+  return `${ machine.user }@${ machine.host }${ port === 22 ? '' : `:${ port }` }`;
+}
+
+/** A fingerprint cut in the middle (`SHA256:9fK2…Wq1c`), for a strip; the whole goes in its title. */
+export function machineFingerprintShort(fingerprint) {
+  const text = String(fingerprint || '');
+  const [kind, hash = ''] = text.includes(':') ? [text.slice(0, text.indexOf(':')), text.slice(text.indexOf(':') + 1)] : ['', text];
+
+  return hash.length > 10 ? `${ kind ? `${ kind }:` : '' }${ hash.slice(0, 4) }…${ hash.slice(-4) }` : text;
+}
+
+/**
+ * A host key's type as the sheet says it (`ssh-ed25519` is `ED25519`, `ecdsa-sha2-nistp256` is `ECDSA`), and as its
+ * file on the machine is named (`/etc/ssh/ssh_host_ed25519_key.pub`), for the command that checks it.
+ */
+export function machineKeyKind(type) {
+  const kind = String(type || '').replace(/^ssh-/, '').replace(/-.*$/, '').toLowerCase();
+
+  return { shown: kind.toUpperCase(), file: /^[a-z0-9]+$/.test(kind) ? kind : 'ed25519' };
+}
+
+/** The comment that ends the authorized_keys line Workbench added (`workbench-<id>`), or ''. */
+export function machineKeyComment(machine) {
+  return String(machine?.publicKey || '').trim().split(/\s+/)[2] || '';
+}
+
+/**
+ * A password machine that has a key line kept was given one by "Use a key instead", and refused it (dev-api keeps the
+ * line either way, and moves the machine to the key only when the key alone was taken).
+ */
+export function machineRefusesKeys(machine) {
+  return machine?.signIn === 'password' && !!machine.publicKey;
+}
+
+/** How it signs in, as the strip says it. */
+export function machineSignInWords(machine) {
+  if (machine?.signIn === 'key') {
+    return 'a key';
+  }
+
+  return machineRefusesKeys(machine) ? `a password (${ machine.name } does not take keys)` : 'a password';
+}
+
+/** The tools it was found to have, as UiFacts rows: a version, `Not found`, or nothing before the first check. */
+export function machineToolRows(tools, { explainTmux = false } = {}) {
+  const said = (value, missing = 'Not found') => (value === false ? missing : (typeof value === 'string' ? value : ''));
+
+  return [
+    { k: 'tmux', v: said(tools?.tmux, explainTmux ? 'Not found: a terminal ends if the connection drops.' : 'Not found') },
+    { k: 'Claude Code', v: said(tools?.claude) },
+    { k: 'Antigravity', v: said(tools?.agy) },
+  ].filter((row) => row.v);
+}
+
+/**
+ * A folder in the user's home with `~` for the home (`~/home-server`), as the rows show it. The folder is as the machine
+ * resolved it, which does not say where the home is, so the usual homes are taken for it: `/root` for root, else
+ * `/home/<user>` or macOS's `/Users/<user>`. Any other folder is shown whole.
+ */
+export function machineFolderShown(folder, machine) {
+  const text = String(folder || '');
+  const user = String(machine?.user || '');
+  const homes = user === 'root' ? ['/root'] : [`/home/${ user }`, `/Users/${ user }`];
+  const home = user && homes.find((h) => text === h || text.startsWith(`${ h }/`));
+
+  return home ? `~${ text.slice(home.length) }` : text;
+}
+
+/**
+ * The card's (and the sheet's) one split button for the state: its face, whether only the face is disabled and why,
+ * and the caret's rows. `sheet` is the machine sheet, where a new password is typed: its face saves it.
+ */
+export function machineActions(machine, { sheet = false } = {}) {
+  const { name } = machine;
+  const remove = { id: 'remove', label: `Remove ${ name }…`, danger: true };
+  const check = { id: 'check', label: 'Check again' };
+  const newWorkspace = { id: 'new-workspace', label: 'New workspace' };
+
+  switch (machine.state) {
+  case 'new':
+    return { face: { id: 'finish', label: 'Finish adding' }, caret: [remove] };
+  case 'connecting':
+    return {
+      face: newWorkspace, faceDisabled: true, faceTitle: `Waits until ${ name } is connected`, caret: [remove],
+    };
+  case 'connected':
+    return {
+      face:  newWorkspace,
+      caret: [
+        check,
+        machine.signIn === 'key' ? { id: 'copy-key', label: 'Copy the key line' } : { id: 'use-key', label: 'Use a key instead' },
+        { id: 'divider', divider: true },
+        remove,
+      ],
+    };
+  case 'password-refused':
+    if (machinePrompt(machine)) {
+      return { face: check, caret: [remove] };
+    }
+
+    return sheet ? { face: { id: 'save', label: 'Check and save' }, caret: [check, remove] } : { face: { id: 'password', label: 'Enter the new password' }, caret: [check, remove] };
+  case 'host-key-changed':
+    return { face: { id: 'trust', label: 'Trust the new key…' }, caret: [remove] };
+  case 'key-refused':
+  case 'unreachable':
+    return { face: check, caret: [remove] };
+  default:
+    return { face: check, caret: [remove] };
+  }
+}
+
+/** `a, b and c`; with more than three, the first three and `and {n} more`. */
+function names(list) {
+  const shown = list.length > 3 ? list.slice(0, 3) : list;
+  const more = list.length - shown.length;
+
+  if (more) {
+    return `${ shown.join(', ') } and ${ more } more`;
+  }
+
+  return shown.length > 1 ? `${ shown.slice(0, -1).join(', ') } and ${ shown[shown.length - 1] }` : shown.join('');
+}
+
+/** The confirmation for removing a machine (M9): what goes, what stays, and the authorized_keys line left to the person. */
+export function machineRemoveQuestion(machine) {
+  const { name } = machine;
+  const workspaces = (machine.workspaces || []).map((w) => w.name);
+  const comment = machineKeyComment(machine);
+
+  return {
+    title:        `Remove ${ name }?`,
+    message:      workspaces.length
+      ? `Its workspaces go too: ${ names(workspaces) }. Their terminals and chats stop. The folders and files on ${ name } stay as they are.`
+      : `Its terminals and chats stop. Nothing on ${ name } is deleted.`,
+    note:         comment ? `Workbench does not edit authorized_keys. Remove the line that ends in ${ comment } from ~/.ssh/authorized_keys on ${ name } yourself.` : '',
+    confirmLabel: 'Remove',
+    danger:       true,
+  };
+}
+
+/** The confirmation for removing one machine workspace (W6): its terminals stop, its folder stays. */
+export function machineWorkspaceRemoveQuestion(workspace, machine) {
+  const where = machine?.name || 'the machine';
+
+  return {
+    title:        `Remove the workspace ${ workspace.name }?`,
+    message:      `Its terminals and chats on ${ where } stop. The folder ${ machineFolderShown(workspace.folder, machine) } and its files stay as they are.`,
+    confirmLabel: 'Remove',
+    danger:       true,
+  };
+}
+
+/** The confirmation for trusting a changed host key, with both fingerprints whole. */
+export function machineTrustQuestion(machine) {
+  const { name } = machine;
+
+  return {
+    title:        `Trust ${ name }'s new host key?`,
+    message:      `Workbench knew ${ name } by ${ machine.pinned?.fingerprint || 'its old key' }. It now offers ${ machine.detail?.offered || 'another key' }. Trust it only if you changed ${ name }'s host key yourself, for example by reinstalling it. Otherwise another computer may be answering as ${ name }.`,
+    confirmLabel: 'Trust the new key',
+    danger:       true,
+  };
+}
+
+/** The confirmation for "Use a key instead". */
+export function machineUseKeyQuestion(machine) {
+  const { name, user } = machine;
+
+  return {
+    title:        `Sign in to ${ name } with a key?`,
+    message:      `Workbench adds one line to ~/.ssh/authorized_keys for ${ user } on ${ name }, then tries the key. If ${ name } takes it, it signs in with the key from now on and no longer needs the password.`,
+    confirmLabel: 'Use a key',
+  };
+}
+
+/** What "Use a key instead" came to, as the card's result line. */
+export function machineUseKeyResult(machine, accepted) {
+  const comment = machineKeyComment(machine);
+
+  return accepted
+    ? { tone: 'done', text: `${ machine.name } now signs in with a key.` }
+    : { tone: 'attention', text: `${ machine.name } does not take keys, so it still signs in with the password.${ comment ? ` The line Workbench added ends in ${ comment }. You can remove it.` : '' }` };
+}
+
+/**
+ * A machine workspace's State column on the Workspaces page: `Connected` in the default tone, `Connecting` muted, the
+ * row word in its token otherwise, and `Removing` while it goes; the title is the detail as a sentence.
+ */
+export function machineWorkspaceState(machine, { removing = false } = {}) {
+  if (removing) {
+    return { word: 'Removing', tone: 'error', title: '' };
+  }
+  if (!machine) {
+    return { word: 'Machine removed', tone: 'muted', title: '' };
+  }
+  const status = machineStatus(machine);
+  const title = machineStateLines(machine).lines[0] || '';
+
+  if (machine.state === 'connected') {
+    return { word: 'Connected', tone: 'default', title: '' };
+  }
+  if (machine.state === 'connecting') {
+    return { word: 'Connecting', tone: 'muted', title };
+  }
+
+  return { word: status.word || machine.state, tone: status.tone, title };
+}

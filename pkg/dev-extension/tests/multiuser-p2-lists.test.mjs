@@ -99,7 +99,7 @@ test('the Workspaces page keeps the viewer\'s own and unowned rows once finished
     page.meNow.record = record;
     // A preview App is not a workspace row whoever owns it: the existing rule still holds beside the new one.
     const self = {
-      workspaces: [...ROWS, { name: 'share-x', owner: ME, app: 'preview' }], apps: [{ id: 'preview', workspace: false }, { id: 'lte-workspace', workspace: true }], heard: null, rowOf: (w) => w,
+      workspaces: [...ROWS, { name: 'share-x', owner: ME, app: 'preview' }], apps: [{ id: 'preview', workspace: false }, { id: 'lte-workspace', workspace: true }], heard: null, rowOf: (w) => w, machineRows: [],
     };
 
     assert.deepEqual(names(page.computed.mineRows.call(self)), kept, why);

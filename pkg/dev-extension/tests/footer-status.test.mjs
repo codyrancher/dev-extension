@@ -118,15 +118,15 @@ test('the rows, in today\'s order, named with their words; who sees the shared b
     ['rancher', 'beta, failed, Provisioning failed'],
     ['setup', 'Fix the tabs, setup is stuck'],
   ]);
-  assert.equal(status.group, 'Ranchers and the shared browser');
-  assert.equal(status.label, 'Ranchers and the shared browser: 3 problems');
+  assert.equal(status.group, 'Ranchers, machines and the shared browser');
+  assert.equal(status.label, 'Ranchers, machines and the shared browser: 3 problems');
   assert.equal(status.problemKey, 'browser:down rancher:local/beta:failed setup:lte-issue-7:stuck');
   assert.equal(status.browser, true);
 
   const theirs = footerStatus({ admin: false, health: health('down'), ranchers: [host()] });
 
   assert.deepEqual(theirs.rows.map((row) => row.kind), ['rancher'], 'no shared browser for anyone but an administrator');
-  assert.equal(theirs.label, 'Ranchers: All up');
+  assert.equal(theirs.label, 'Ranchers and machines: All up');
   assert.equal(theirs.browser, false);
 
   // Which problems, not how bad each is today: a disk's figure moving is no new problem; another kind of one is.
@@ -214,12 +214,63 @@ const HoverCard = compile('components/HoverCard.vue', {
 
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
 
+/**
+ * MachineCard as DevSidebar draws it: its row (the trigger slot), what it was handed, and a button per event it can send,
+ * so a test presses the card's fixes as the card would send them (the card's own tests are tests/machines-b2-ui).
+ */
+const machineCard = {
+  name:         'MachineCard',
+  inheritAttrs: false,
+  props:        ['machine', 'mode', 'working', 'said'],
+  emits:        ['act', 'changed', 'chose', 'close'],
+  render() {
+    return Vue.h('div', {
+      'data-stub': 'MachineCard', 'data-mode': this.mode || 'card', 'data-machine': this.machine?.id, 'data-working': this.working || '', 'data-said': this.said?.text || '',
+    }, [
+      ...(this.$slots.trigger?.({ attrs: {} }) || []),
+      ...['finish', 'password', 'trust', 'use-key', 'remove'].map((id) => Vue.h('button', { 'data-act': id, onClick: () => this.$emit('act', id) })),
+      Vue.h('button', { 'data-changed': '', onClick: () => this.$emit('changed') }),
+      Vue.h('button', { 'data-close': '', onClick: () => this.$emit('close') }),
+    ]);
+  },
+};
+
+/** RemoveMachine's questions, answered yes at once and recorded: `useKey` answers its result line. */
+function removeMachine(calls) {
+  return {
+    name:    'RemoveMachine',
+    emits:   ['changed'],
+    methods: {
+      async removeMachine(machine) {
+        calls.asked.push(['remove', machine.id]);
+
+        return true;
+      },
+      async trust(machine) {
+        calls.asked.push(['trust', machine.id]);
+
+        return true;
+      },
+      async useKey(machine) {
+        calls.asked.push(['use-key', machine.id]);
+        await calls.useKeyGate;
+        if (calls.useKeyFails) {
+          throw new Error('The agent pod did not answer.');
+        }
+
+        return { tone: 'done', text: `${ machine.name } now signs in with a key.` };
+      },
+    },
+    render: () => Vue.h('div', { 'data-stub': 'RemoveMachine' }),
+  };
+}
+
 /** DevSidebar with everything it imports recorded: its chores, its reads, and the footer's item. */
 function sidebar({
   mode = 'footer', admin = true, ranchers = [host(), instance('alpha')], clusters = [{ id: 'local' }, { id: 'c-alpha' }], handFails = false, component = null,
 } = {}) {
   const calls = {
-    watched: {}, sweeps: [], picker: 0, setups: null, handed: [], reads: [], stops: [], due: 0,
+    watched: {}, sweeps: [], picker: 0, setups: null, handed: [], reads: [], stops: [], due: 0, nudged: [], asked: [], useKeyFails: false,
   };
   const deps = {
     ...footerModule,
@@ -317,8 +368,22 @@ function sidebar({
     },
     requireSetup:       async() => true,
     WorkspaceModalStub: stub('WorkspaceModal'),
+    // The machines (designs/machines): read on their own path, each row its card, the fixes drawn outside the list.
+    machinesIn:         (doc) => (Array.isArray(doc?.machines) ? doc.machines : []),
+    nudge:              (p, opts) => calls.nudged.push([p, opts]),
+    MachineCard:        machineCard,
+    RemoveMachine:      removeMachine(calls),
+    // Add a machine, saying which machine it was opened for: none, or the one Finish adding names.
+    AddMachineSheetStub: {
+      name: 'AddMachineSheet', props: ['machine'], render() {
+        return Vue.h('div', { 'data-stub': 'AddMachineSheet', 'data-machine': this.machine?.id ?? 'none' });
+      },
+    },
+    UiIcon:             stub('UiIcon', { tag: 'span' }),
   };
-  const source = read('components/DevSidebar.vue').replace("defineAsyncComponent(() => import('./WorkspaceModal.vue'))", 'WorkspaceModalStub');
+  const source = read('components/DevSidebar.vue')
+    .replace("defineAsyncComponent(() => import('./WorkspaceModal.vue'))", 'WorkspaceModalStub')
+    .replace("defineAsyncComponent(() => import('./machines/AddMachineSheet.vue'))", 'AddMachineSheetStub');
 
   // What the last page load drew, which the column draws before its first read (the module reads it as it loads).
   localStorage.setItem('dev-extension.nav', JSON.stringify({
@@ -384,7 +449,7 @@ test('the item: its words and name, the list on hover with each row, and the sha
   await flush();
   const item = side.item();
 
-  assert.equal(item.getAttribute('aria-label'), 'Ranchers and the shared browser: alpha is low on disk');
+  assert.equal(item.getAttribute('aria-label'), 'Ranchers, machines and the shared browser: alpha is low on disk');
   assert.equal(item.getAttribute('data-state'), 'low');
   assert.equal(item.getAttribute('name-max'), '240px', 'cut short at 240px, the words whole in its name');
   assert.equal(item.getAttribute('aria-expanded'), 'false');
@@ -403,10 +468,10 @@ test('the item: its words and name, the list on hover with each row, and the sha
   assert.ok(list, 'open on hover');
   assert.ok(parseFloat(list.style.top) < 300, `above the item (${ list.style.top })`);
   assert.equal(list.getAttribute('role'), 'group');
-  assert.equal(list.getAttribute('aria-label'), 'Ranchers and the shared browser', 'the group has the item\'s name');
+  assert.equal(list.getAttribute('aria-label'), 'Ranchers, machines and the shared browser', 'the group has the item\'s name');
   assert.deepEqual([...list.querySelectorAll('[aria-label]')].filter((el) => el.matches('button, [data-testid="dev-footer-row-browser"]')).map((el) => el.getAttribute('aria-label')),
-    ['Shared browser', 'This Rancher', 'alpha, low on disk: 3 GiB free']);
-  assert.ok(list.querySelector('[data-stub="Divider"]'), 'a rule after the shared browser');
+    ['Shared browser', 'This Rancher', 'alpha, low on disk: 3 GiB free', 'Add a machine'], 'and Add a machine last, with no machines yet (R2)');
+  assert.equal(list.querySelectorAll('[data-stub="Divider"]').length, 2, 'a rule after the shared browser, and one before the machines');
   assert.equal(list.querySelector('[data-testid="dev-footer-row-browser"]').getAttribute('to') !== null, true, 'the shared browser goes to Tools');
   click(list.querySelector('[data-testid="dev-footer-row-browser"]'));
   await flush();
@@ -422,14 +487,14 @@ test('the item: its words and name, the list on hover with each row, and the sha
   click(alone.item());
   await flush();
   assert.ok(listPanel());
-  assert.equal(listPanel().querySelector('[data-stub="Divider"]'), null, 'no rule under the shared browser with nothing after it');
+  assert.equal(listPanel().querySelectorAll('[data-stub="Divider"]').length, 1, 'no rule of its own under the shared browser with only the machines after it: theirs');
   alone.unmount();
 
   const theirs = sidebar({ admin: false });
 
   t.after(() => theirs.unmount());
   await flush();
-  assert.equal(theirs.item().getAttribute('aria-label'), 'Ranchers: All up');
+  assert.equal(theirs.item().getAttribute('aria-label'), 'Ranchers and machines: All up');
   assert.equal(theirs.calls.watched['/system/health'], undefined, 'no administrator\'s read for anyone else');
 });
 
@@ -554,7 +619,7 @@ test('a token setup is stuck after a minute, or at once when this page\'s hand-o
   assert.equal(side.item().getAttribute('data-state'), 'up', 'the page\'s own chore for a minute: nothing said');
   mock.timers.tick(1);
   await flush();
-  assert.equal(side.item().getAttribute('aria-label'), 'Ranchers and the shared browser: Fix the tabs setup is stuck');
+  assert.equal(side.item().getAttribute('aria-label'), 'Ranchers, machines and the shared browser: Fix the tabs setup is stuck');
   click(side.item());
   await flush();
   const row = listPanel().querySelector('[data-setup="ws-a"]');
@@ -636,4 +701,128 @@ test('the shell: one footer item drawn by the sidebar, and the phone\'s drawer a
   assert.ok(!fs.existsSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'components', 'SharedBrowserStatus.vue')));
   assert.match(shell, /<template\n\s+v-if="narrow"\n\s+#nav\n\s+>\n\s+<DevSidebar\n\s+mode="drawer"/);
   assert.doesNotMatch(read('components/DevSidebar.vue'), /dev-footer-ranchers|showRancher|icon-longhorn/, 'the row of Ranchers is gone');
+});
+
+// ── The machines (designs/machines/screens-s1.md, section 2) ─────────────────────────────────────────────────────
+
+const machineOf = (name, extra = {}) => ({
+  id: `${ name }000000`.slice(0, 10), name, host: `${ name }.lan`, port: 22, user: 'dev', signIn: 'key', publicKey: `ssh-ed25519 AAAA workbench-${ name }`, pinned: null, state: 'connected', detail: {}, tools: {}, made: '', workspaces: [], ...extra,
+});
+
+test('the footer reads the person\'s machines on their own topic, every 15 s with no socket; the drawer reads none', async(t) => {
+  const side = sidebar();
+
+  t.after(() => side.unmount());
+  await flush();
+  assert.equal(side.calls.watched['/me/machines']?.every, 15_000);
+  side.unmount();
+  assert.ok(side.calls.stops.includes('/me/machines'), 'and stops when it goes');
+  const drawer = sidebar({ mode: 'drawer' });
+
+  t.after(() => drawer.unmount());
+  await flush();
+  assert.equal(drawer.calls.watched['/me/machines'], undefined, 'a phone has no footer: its machines are on their workspaces\' pages');
+  assert.equal(drawer.host.querySelector('[data-stub="RemoveMachine"]'), null, 'nor their dialogs');
+});
+
+test('each machine is a row after a rule under the Ranchers, its card off it, in the item\'s words, and Add a machine last', async(t) => {
+  const side = sidebar({ admin: false });
+
+  t.after(() => side.unmount());
+  await flush();
+  side.calls.watched['/me/machines'].cb({
+    machines: [machineOf('home'), machineOf('lab', { state: 'connecting' }), machineOf('box', { state: 'unreachable', detail: { why: 'timeout' } })],
+  });
+  await flush();
+  assert.equal(side.item().getAttribute('aria-label'), 'Ranchers and machines: box is not answering', 'a low machine is the item\'s words');
+  assert.equal(side.host.querySelector('[data-stub="Box"]').getAttribute('aria-label'), 'Ranchers and machines', 'the footer is named for both');
+  click(side.item());
+  await flush();
+  const list = listPanel();
+  const cards = [...list.querySelectorAll('[data-stub="MachineCard"]')];
+
+  assert.deepEqual(cards.map((c) => c.dataset.machine), ['home000000', 'lab000000', 'box000000'], 'in the order they were added');
+  assert.deepEqual(cards.map((c) => c.dataset.mode), ['card', 'card', 'card']);
+  const rows = cards.map((c) => c.querySelector('[data-machine]'));
+
+  assert.deepEqual(rows.map((r) => [r.getAttribute('aria-label'), r.dataset.state]), [['home', 'up'], ['lab, connecting', 'working'], ['box, not answering, timed out', 'low']]);
+  for (const r of rows) {
+    assert.equal(list.querySelectorAll(`[aria-label="${ r.getAttribute('aria-label') }"]`).length, 1, 'a machine is its card\'s row only, not a Rancher\'s too');
+  }
+  assert.ok(rows[1].querySelector('[data-stub="UiSpinner"]'), 'connecting spins');
+  assert.equal(rows[0].querySelector('[data-stub="UiDot"]').getAttribute('tone'), 'done', 'connected is its soft green disc');
+  assert.equal(rows[0].querySelector('[data-stub="UiText"]'), null, 'and no word');
+  assert.equal(rows[2].querySelector('[data-stub="UiText"]').textContent.trim(), 'Not answering');
+  const order = [...list.querySelectorAll('[data-stub="Divider"], [data-stub="MachineCard"], [data-testid="dev-footer-add-machine"], [data-testid^="dev-footer-row"]')]
+    .map((el) => el.dataset.testid || el.dataset.stub);
+
+  assert.deepEqual(order.slice(-5), ['Divider', 'MachineCard', 'MachineCard', 'MachineCard', 'dev-footer-add-machine'], 'a rule, the machines, then Add a machine');
+  assert.equal(list.querySelector('[data-testid="dev-footer-add-machine"] [data-stub="UiIcon"]').getAttribute('name'), 'icon-plus');
+  assert.equal(document.querySelector('[data-stub="AddMachineSheet"]'), null);
+  click(list.querySelector('[data-testid="dev-footer-add-machine"]'));
+  await flush();
+  assert.equal(listPanel(), null, 'Add a machine puts the list away');
+  const sheet = document.querySelector('[data-stub="AddMachineSheet"]');
+
+  assert.ok(sheet, 'and opens its sheet');
+  assert.equal(sheet.dataset.machine, 'none', 'for a new machine');
+});
+
+test('a card\'s fixes are run outside the list: Finish adding, the sheet, and the questions; a write reads the machines again', async(t) => {
+  const side = sidebar();
+
+  t.after(() => side.unmount());
+  await flush();
+  const fresh = machineOf('home', { state: 'new' });
+  const refused = machineOf('lab', { state: 'password-refused', signIn: 'password' });
+
+  side.calls.watched['/me/machines'].cb({ machines: [fresh, refused] });
+  await flush();
+  const open = async() => {
+    click(side.item());
+    await flush();
+
+    return (id) => listPanel().querySelector(`[data-stub="MachineCard"][data-machine="${ id }"]`);
+  };
+  const press = async(card, what) => {
+    click(card.querySelector(what));
+    await flush();
+  };
+
+  await press((await open())(fresh.id), '[data-act="finish"]');
+  assert.equal(listPanel(), null, 'the list goes');
+  assert.equal(document.querySelector('[data-stub="AddMachineSheet"]')?.dataset.machine, fresh.id, 'Finish adding opens Add a machine at it');
+  await press((await open())(refused.id), '[data-act="password"]');
+  const sheet = () => document.querySelector('[data-stub="MachineCard"][data-mode="sheet"]');
+
+  assert.equal(sheet()?.dataset.machine, refused.id, 'Enter the new password opens its sheet');
+  await press(sheet(), '[data-close]');
+  assert.equal(sheet(), null, 'and its × shuts it');
+  await press((await open())(refused.id), '[data-act="remove"]');
+  await press((await open())(refused.id), '[data-act="trust"]');
+  await press((await open())(refused.id), '[data-act="use-key"]');
+  assert.deepEqual(side.calls.asked, [['remove', refused.id], ['trust', refused.id], ['use-key', refused.id]], 'each asked by the page\'s RemoveMachine');
+  const card = (await open())(refused.id);
+
+  assert.equal(card.dataset.said, 'lab now signs in with a key.', 'Use a key instead\'s result, on its card');
+  assert.equal(card.dataset.working, '', 'and nothing runs on it now');
+  let letGo;
+
+  side.calls.useKeyGate = new Promise((resolve) => {
+    letGo = resolve;
+  });
+  await press(card, '[data-act="use-key"]');
+  assert.equal((await open())(refused.id).dataset.working, 'use-key', 'its card spins while it runs');
+  letGo();
+  await flush();
+  side.calls.useKeyGate = null;
+  const done = listPanel().querySelector(`[data-stub="MachineCard"][data-machine="${ refused.id }"]`);
+
+  assert.equal(done.dataset.working, '', 'and nothing once it is done');
+  side.calls.useKeyFails = true;
+  await press(done, '[data-act="use-key"]');
+  assert.equal(side.host.querySelector('[data-stub="UiBanner"]')?.getAttribute('label'), 'lab: The agent pod did not answer.', 'a fix that fails says so on the page');
+  assert.deepEqual(side.calls.nudged, [], 'the stubbed questions wrote nothing');
+  await press((await open())(refused.id), '[data-changed]');
+  assert.deepEqual(side.calls.nudged, [['/me/machines', { force: true }]], 'a card\'s write reads the machines again, now');
 });

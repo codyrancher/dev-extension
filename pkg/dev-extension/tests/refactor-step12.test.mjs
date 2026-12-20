@@ -1197,6 +1197,10 @@ const WRITES = [
   ['DELETE /me/machines/k3x9q2m7ab', true],
   ['POST /me/machines/k3x9q2m7ab/workspaces', true],
   ['DELETE /me/machine-workspaces/home-server', true],
+  // Step B2: a machine workspace's terminal tabs, kept in its record.
+  ['POST /me/machine-workspaces/home-server/terminals', true],
+  ['PATCH /me/machine-workspaces/home-server/terminals/t1', true],
+  ['DELETE /me/machine-workspaces/home-server/terminals/t1', true],
 ];
 
 test('the static list of the writes the holder makes, against every write route server.mjs serves', () => {

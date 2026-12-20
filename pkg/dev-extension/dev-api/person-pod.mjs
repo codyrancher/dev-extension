@@ -30,6 +30,11 @@ export const PERSON_POD_SEED = 'agent-seed';
 /** agents-api, as the adopted pod's Service names it (agent.ts). */
 export const PERSON_POD_SERVICE = 'agents-api';
 export const PERSON_POD_PORT = 8111;
+/**
+ * The person's machine keys and passwords, which their pod keeps here beside its disk copy (seed/agent/machine-ssh.mjs).
+ * Made empty with the pod: its Role grants `get` and `patch` on it by name, and a `create` cannot be held to one name.
+ */
+export const PERSON_POD_MACHINES_SECRET = 'machine-credentials';
 export const PERSON_POD_IMAGE = 'node:24';
 /** Where the pod sees its home and the shared CLI tools (D2). */
 export const PERSON_POD_MOUNTS = { home: '/workspace', tools: '/opt/dev-tools', seed: '/seed', trees: '/workspaces' };
@@ -228,10 +233,11 @@ export function personPodObjects({
         apiVersion: 'rbac.authorization.k8s.io/v1',
         kind:       'Role',
         metadata:   meta(PERSON_POD_NAME),
-        // By name, and only these: the person's agent credential and store, and the login the sync keeps (2.6).
+        // By name, and only these: the person's agent credential and store, the login the sync keeps (2.6), and their
+        // machines' keys and passwords.
         rules:      [
           { apiGroups: [''], resources: ['secrets'], resourceNames: [AGENT_PLACES_NAMES.credential, PERSON_ID_STORE_SECRET], verbs: ['get'] },
-          { apiGroups: [''], resources: ['secrets'], resourceNames: [AGENT_PLACES_NAMES.login], verbs: ['get', 'patch'] },
+          { apiGroups: [''], resources: ['secrets'], resourceNames: [AGENT_PLACES_NAMES.login, PERSON_POD_MACHINES_SECRET], verbs: ['get', 'patch'] },
         ],
       },
     },
@@ -244,10 +250,16 @@ export function personPodObjects({
         subjects:   [{ kind: 'ServiceAccount', name: PERSON_POD_NAME, namespace }],
       },
     },
-    // Empty, so the sync's first push is a `patch` the Role allows rather than a `create` it does not.
+    // Empty, so the sync's first push is a `patch` the Role allows rather than a `create` it does not; and so the first
+    // machine's key, for the same reason.
     {
       key: 'login', collection: `${ core }/secrets`, body: {
         apiVersion: 'v1', kind: 'Secret', type: 'Opaque', metadata: meta(AGENT_PLACES_NAMES.login), data: {},
+      },
+    },
+    {
+      key: 'machines', collection: `${ core }/secrets`, body: {
+        apiVersion: 'v1', kind: 'Secret', type: 'Opaque', metadata: meta(PERSON_POD_MACHINES_SECRET), data: {},
       },
     },
     { key: 'seed', collection: `${ core }/configmaps`, body: personPodSeed(namespace, seed) },
@@ -425,11 +437,16 @@ export function personPodRestart({ live, want, busy }) {
   return { pending, workspaces: pending ? drift.add : [], busy: pending ? busy?.items || [] : [] };
 }
 
+/** A Role's rules as text to compare, whatever order the apiserver gives each rule's fields in. */
+function personPodRules(rules) {
+  return JSON.stringify((Array.isArray(rules) ? rules : []).map((r) => ['apiGroups', 'resources', 'resourceNames', 'verbs'].map((k) => r?.[k] || [])));
+}
+
 /**
  * What to send for `person`'s pod, `[{ method, path, body, why }]`, in order. `want` is personPodObjects' answer;
- * `have` is `{ exists, deployment, seed }`: the keys of the objects that are there, the live Deployment (or null) and
- * the live seed copy (or null). `start` scales it to 1, making what is missing (POST /me/agent/start); without it a
- * person who never started one is left alone. `busy` is personPodBusy's answer, `idle` personPodIdle's, `restart` the
+ * `have` is `{ exists, deployment, seed, role }`: the keys of the objects that are there, the live Deployment (or null),
+ * the live seed copy (or null) and the live Role (or null, when it was not read). `start` scales it to 1, making what
+ * is missing (POST /me/agent/start); without it a person who never started one is left alone. `busy` is personPodBusy's answer, `idle` personPodIdle's, `restart` the
  * person's word to restart though something runs (POST /me/agent/restart), `state` personPodState's, `at` the time
  * now as ISO.
  *
@@ -456,6 +473,14 @@ export function personPodActions({
         method: 'POST', path: o.collection, body: o.body, why: `make ${ o.body.kind } ${ o.name }`,
       });
     }
+  }
+  // A Role an older dev-api made is put right: a rule added since (the machines' Secret) is otherwise never granted.
+  const roleOf = want.objects.find((o) => o.key === 'role');
+
+  if (exists.has('role') && have.role && personPodRules(have.role.rules) !== personPodRules(roleOf.body.rules)) {
+    actions.push({
+      method: 'PUT', path: `${ roleOf.collection }/${ roleOf.name }`, body: { ...roleOf.body, metadata: { ...roleOf.body.metadata, resourceVersion: have.role.metadata.resourceVersion } }, why: 'put its Role right',
+    });
   }
   // A ConfigMap volume follows its source without a restart.
   const seedHash = seedOf.body.metadata.annotations[PERSON_POD_ANNOTATIONS.seed];

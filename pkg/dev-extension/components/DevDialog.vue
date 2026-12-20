@@ -18,6 +18,8 @@ export default {
   props: {
     title:        { type: String, required: true },
     message:      { type: String, default: '' },
+    /** A second paragraph under the message, for what the person has to do themselves afterwards (removing a machine). */
+    note:         { type: String, default: '' },
     /** Ask for text: the box, its placeholder and its starting value. */
     input:        { type: Boolean, default: false },
     /**
@@ -87,6 +89,13 @@ export default {
       class="dev-dialog__message"
     >
       {{ message }}
+    </p>
+    <p
+      v-if="note"
+      class="dev-dialog__message"
+      data-testid="dev-dialog-note"
+    >
+      {{ note }}
     </p>
     <UiField
       v-if="input"

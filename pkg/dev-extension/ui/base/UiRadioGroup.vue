@@ -9,7 +9,10 @@ export default {
       default: '',
     },
 
-    /** Array of `{ value: string, label: string, disabled?: boolean }`. */
+    /**
+     * Array of `{ value: string, label: string, description?: string, disabled?: boolean }`. `description` is a muted
+     * second line under the label, in the same row and the same press (Add a machine's sign-in choice).
+     */
     options: {
       type:     Array,
       required: true,
@@ -36,7 +39,7 @@ export default {
       v-for="opt in options"
       :key="opt.value"
       class="ui-radio-group__option"
-      :class="{ 'ui-radio-group__option--disabled': opt.disabled }"
+      :class="{ 'ui-radio-group__option--disabled': opt.disabled, 'ui-radio-group__option--described': !!opt.description }"
     >
       <input
         type="radio"
@@ -46,7 +49,14 @@ export default {
         :disabled="!!opt.disabled"
         @change="$emit('update:modelValue', opt.value)"
       >
-      <span>{{ opt.label }}</span>
+      <span
+        v-if="opt.description"
+        class="ui-radio-group__words"
+      >
+        <span>{{ opt.label }}</span>
+        <span class="ui-radio-group__description">{{ opt.description }}</span>
+      </span>
+      <span v-else>{{ opt.label }}</span>
     </label>
   </div>
 </template>
@@ -77,6 +87,22 @@ export default {
     }
   }
 
+  // A choice with a description: the radio beside the label's line, the description under the label.
+  &__option--described { align-items: flex-start; }
+
+  &__option--described &__input { margin-top: 1px; }
+
+  &__words {
+    display:        flex;
+    flex-direction: column;
+    gap:            2px;
+  }
+
+  &__description {
+    font-size: 12px;
+    color:     var(--muted);
+  }
+
   // The theme's color, not the browser's blue, and the ring the other inputs show for the keyboard (the designer's
   // captures review, S1).
   &__input {
@@ -99,6 +125,9 @@ export default {
 
     &__option,
     &--row &__option { min-height: 44px; }
+
+    // Two lines are taller than 44px already; the padding keeps them off the next choice's.
+    &__option--described { padding: var(--dev-space-1) 0; }
   }
 }
 </style>

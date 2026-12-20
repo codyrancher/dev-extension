@@ -513,7 +513,7 @@ test('discovery: streams is a parent with its kind and no verbs, streams/proxy s
 // ── The path form ───────────────────────────────────────────────────────────────────────────────
 
 test('the path: streams/<kind>/proxy then dev-api\'s own route, each kind its one route, the ask in the path', () => {
-  assert.deepEqual(Object.keys(UI_AGG_STREAM_ROUTES), ['hub', 'chat', 'terminal', 'agents']);
+  assert.deepEqual(Object.keys(UI_AGG_STREAM_ROUTES), ['hub', 'chat', 'terminal', 'agents', 'machine-terminal']);
   assert.deepEqual(UI_AGG_STREAM_KINDS, Object.keys(UI_AGG_STREAM_ROUTES), 'the page opens the kinds the process serves');
   assert.deepEqual(uiAggStreamTarget(`${ STREAMS }/terminal/proxy${ terminalRoute }`), { namespace: NS, kind: 'terminal', path: terminalRoute });
   assert.deepEqual(uiAggStreamTarget(`${ STREAMS }/hub/proxy/events`), { namespace: NS, kind: 'hub', path: '/events' });

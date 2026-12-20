@@ -191,7 +191,7 @@ test('the page calls every route; the agent pod lists, makes and reads a machine
 });
 
 test('server.mjs serves each machine route once, under its op and class p:me, and no machine route the list does not name', () => {
-  const sample = (p) => p.replace('{id}', 'k3x9q2m7ab').replace('{name}', 'home-server');
+  const sample = (p) => p.replace('{id}', 'k3x9q2m7ab').replace('{name}', 'home-server').replace('{tab}', 't1');
   const entries = [...server.matchAll(/^ {2}\['(GET|POST|PUT|PATCH|DELETE)', \/(\^[^\n]*?\$)\/, async\(m, url, body, req\) => machinesRun\(req, '(\w+)'([^\n]*)\), '([^']+)'\],$/gm)]
     .map(([, method, pattern, op, args, cls]) => ({
       method, pattern: new RegExp(pattern), op, args, cls,
@@ -205,7 +205,7 @@ test('server.mjs serves each machine route once, under its op and class p:me, an
     assert.equal(serving[0].op, route.op, `${ route.method } ${ route.path } runs ${ route.op }`);
     assert.equal(serving[0].cls, 'p:me', 'the caller\'s own');
     // The id or name the path names, and the body for the routes that take one.
-    assert.equal(serving[0].args, `${ /\{/.test(route.path) ? ', m[1]' : '' }${ ['add', 'pin', 'password', 'workspaceAdd'].includes(route.op) ? ', body' : '' }`, route.op);
+    assert.equal(serving[0].args, `${ /\{(id|name)\}/.test(route.path) ? ', m[1]' : '' }${ /\{tab\}/.test(route.path) ? ', m[2]' : '' }${ ['add', 'pin', 'password', 'workspaceAdd', 'terminalAdd', 'terminalRename'].includes(route.op) ? ', body' : '' }`, route.op);
   }
   // The service's every route has a row, so nothing it can do is unguarded.
   assert.deepEqual(Object.keys(machinesService({ k8s: async() => ({}), randomId: nextId })).sort(), MACHINES_ROUTES.map((r) => r.op).sort());
@@ -457,7 +457,7 @@ test('"Use a key instead" makes the key, keeps its line, and moves the machine t
   const { machine } = await r.service.add(r.who(A), { ...ADD, signIn: 'password' });
 
   await r.service.pin(r.who(A), machine.id, { fingerprint: FP });
-  assert.deepEqual(await r.service.useKey(r.who(A), machine.id), { signIn: 'password', accepted: false });
+  assert.deepEqual(await r.service.useKey(r.who(A), machine.id), { signIn: 'password', accepted: false, publicKey: PUBLIC(machine.id) }, 'with the line it appended');
   let [listed] = (await r.service.list(r.who(A))).machines;
 
   assert.deepEqual([listed.signIn, listed.publicKey], ['password', PUBLIC(machine.id)], 'stays on the password, and the card names the line');
@@ -466,9 +466,9 @@ test('"Use a key instead" makes the key, keeps its line, and moves the machine t
   const write = r.pods[A].agents().write;
 
   r.pods[A].agents().write = async(p, body) => (p === '/machines/use-key' ? {} : write(p, body));
-  assert.deepEqual(await r.service.useKey(r.who(A), machine.id), { signIn: 'password', accepted: false });
+  assert.deepEqual(await r.service.useKey(r.who(A), machine.id), { signIn: 'password', accepted: false, publicKey: PUBLIC(machine.id) });
   r.pods[A].agents().write = async(p, body) => (p === '/machines/use-key' ? { accepted: true } : { publicKey: PUBLIC(body.id) });
-  assert.deepEqual(await r.service.useKey(r.who(A), machine.id), { signIn: 'key', accepted: true });
+  assert.deepEqual(await r.service.useKey(r.who(A), machine.id), { signIn: 'key', accepted: true, publicKey: PUBLIC(machine.id) });
   [listed] = (await r.service.list(r.who(A))).machines;
   assert.equal(listed.signIn, 'key');
   await refused(r.service.useKey(r.who(A), machine.id), 409, /already signs in with a key/);
@@ -615,7 +615,7 @@ test('an address, user and port that ssh could read as an option, or that are no
 // ── The aggregator, the spec, the status, the secret key ────────────────────────────────────────────────────────
 
 test('the aggregator forwards each of the page\'s machine writes and nothing more', () => {
-  const sample = (p) => p.replace('{id}', 'k3x9q2m7ab').replace('{name}', 'home-server');
+  const sample = (p) => p.replace('{id}', 'k3x9q2m7ab').replace('{name}', 'home-server').replace('{tab}', 't1');
 
   for (const route of MACHINES_ROUTES.filter((r) => r.method !== 'GET')) {
     assert.ok(uiAggDevApiAllowed(route.method, sample(route.path)), `${ route.method } ${ route.path }`);

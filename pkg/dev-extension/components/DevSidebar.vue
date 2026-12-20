@@ -11,7 +11,8 @@
 // and the strip of everything that is not a workspace along the foot.
 //
 // On the desktop that strip is one item at the footer's right end (the person, 2026-12-20: "collapse this into a
-// tooltip"), its list the shared browser, the Ranchers and any setup stuck on its Rancher token (footer-status.mjs).
+// tooltip"), its list the shared browser, the Ranchers, any setup stuck on its Rancher token (footer-status.mjs), and the
+// person's machines with Add a machine under them (designs/machines/screens-s1.md, section 2).
 import { defineAsyncComponent } from 'vue';
 import { everyWhileShown } from '../read-pacing.mjs';
 import { formatElapsedMinutes } from '../time-format.mjs';
@@ -41,6 +42,8 @@ import UsageMeters from './UsageMeters.vue';
 import DevDialog from './DevDialog.vue';
 import { DEFAULT_RANCHER_VERSION } from '../apps-rancher';
 import HoverCard from './HoverCard.vue';
+import MachineCard from './machines/MachineCard.vue';
+import RemoveMachine from './machines/RemoveMachine.vue';
 import RancherAccess from './rancher/RancherAccess.vue';
 import hoverCard from './hover-card';
 import RancherPicker from './RancherPicker.vue';
@@ -48,9 +51,10 @@ import { NarrowMixin } from '../design/narrow';
 import { headingPromptNow, refreshPromptFacts } from '../drawer-prompts';
 import { promptAgentWith } from '../overlay';
 import {
-  Box, Divider, Spacer, Stack, UiBanner, UiCopyText, UiDot, UiIconButton, UiLink, UiNavItem, UiPopover, UiProgressBar, UiSpinner, UiText
+  Box, Divider, Spacer, Stack, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiLink, UiNavItem, UiPopover, UiProgressBar, UiSpinner, UiText
 } from '../ui';
-import { watch } from '../events';
+import { watch, nudge } from '../events';
+import { machinesIn } from '../machines-api';
 import { requireSetup } from '../setup-status';
 
 const REFRESH_MS = 5000;
@@ -162,11 +166,17 @@ let seenProblems = '';
 // A workspace's own page in its large dialog, for a setup the footer says is stuck; loaded only when one is opened.
 const WorkspaceModal = defineAsyncComponent(() => import('./WorkspaceModal.vue'));
 
+// Add a machine, loaded when it is first opened.
+const AddMachineSheet = defineAsyncComponent(() => import('./machines/AddMachineSheet.vue'));
+
+/** How often the machines are read with no socket to hear them on: well inside M11's 30 s (dev-api's hub reads them every 15). */
+const MACHINES_MS = 15_000;
+
 export default {
   name: 'DevSidebar',
 
   components: {
-    Box, Divider, DevDestinations, UsageMeters, Spacer, Stack, DevDialog, RancherPicker, HoverCard, RancherAccess, UiBanner, UiCopyText, UiDot, UiIconButton, UiLink, UiNavItem, UiPopover, UiProgressBar, UiSpinner, UiText, WorkspaceModal
+    AddMachineSheet, Box, Divider, DevDestinations, UsageMeters, Spacer, Stack, DevDialog, RancherPicker, HoverCard, MachineCard, RancherAccess, RemoveMachine, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiLink, UiNavItem, UiPopover, UiProgressBar, UiSpinner, UiText, WorkspaceModal
   },
 
   mixins: [hoverCard, NarrowMixin],
@@ -223,6 +233,15 @@ export default {
       announced:    '',
       /** The stuck setup whose workspace is open in its dialog, `{ name, title }`, or null. */
       openSetup:    null,
+      /** The person's machines (GET /me/machines), in the order they were added; the footer's alone reads them. */
+      machines:     [],
+      /** The machine whose sheet is open (its new password), by id, or ''. */
+      machineSheet: '',
+      /** Add a machine is open: `{ machine }`, the one to finish adding or null for a new one; or null when shut. */
+      addingMachine: null,
+      /** Machine id -> what runs on it from here (`use-key`), and what it came to, for its card. */
+      machineWorking: {},
+      machineSaid:    {},
     };
   },
 
@@ -230,6 +249,7 @@ export default {
     /** The footer's item and list, or null while nothing is known (footer-status.mjs). */
     status() {
       return footerStatus({
+        machines:      this.machines,
         ranchers:      this.rancherRows,
         health:        this.health,
         admin:         this.admin,
@@ -242,6 +262,19 @@ export default {
 
     problemKey() {
       return this.status?.problemKey || '';
+    },
+
+    /** The list's rows above the machines', and the machines' (after a rule, with Add a machine under them). */
+    statusRows() {
+      return (this.status?.rows || []).filter((row) => row.kind !== 'machine');
+    },
+
+    machineRows() {
+      return (this.status?.rows || []).filter((row) => row.kind === 'machine');
+    },
+
+    sheetMachine() {
+      return this.machines.find((m) => m.id === this.machineSheet) || null;
     },
 
     /** A problem the list has not been opened on since it appeared: the disc pulses (UiDot's own) until it is. */
@@ -341,6 +374,10 @@ export default {
           this.health = seen || null;
         }, { every: 30000 });
       }).catch(() => undefined);
+      // The person's own machines, on the hub's topic (M11): a state agents-api noticed reaches the row unasked.
+      this.stopMachines = watch('/me/machines', (doc) => {
+        this.machines = machinesIn(doc);
+      }, { every: MACHINES_MS });
     }
   },
 
@@ -350,6 +387,7 @@ export default {
     this.stopSetups?.();
     this.refreshTimer?.();
     this.stopHealth?.();
+    this.stopMachines?.();
     clearTimeout(this.stuckTimer);
   },
 
@@ -551,6 +589,54 @@ export default {
       }
     },
 
+    /** Something was written to a machine: the list is read again now, not at the next poll. */
+    machinesChanged() {
+      nudge('/me/machines', { force: true });
+    },
+
+    /** Add a machine: a new one, or `machine` (not set up) at the step it stopped at. The list goes. */
+    openAddMachine(machine = null) {
+      this.chose();
+      this.addingMachine = { machine };
+    },
+
+    /**
+     * A machine card's fix that the card cannot run itself (MachineCard.vue, `act`): a sheet, or a question, which are
+     * drawn here because a card goes when the pointer leaves it.
+     */
+    async machineAct(machine, id) {
+      if (id === 'finish') {
+        return this.openAddMachine(machine);
+      }
+      if (id === 'password') {
+        this.chose();
+        this.machineSheet = machine.id;
+
+        return;
+      }
+      const ask = this.$refs.machineAsk;
+
+      this.chose();
+      try {
+        if (id === 'remove') {
+          await ask?.removeMachine(machine);
+        } else if (id === 'trust') {
+          await ask?.trust(machine);
+        } else if (id === 'use-key') {
+          this.machineWorking = { ...this.machineWorking, [machine.id]: 'use-key' };
+          const said = await ask?.useKey(machine);
+
+          if (said) {
+            this.machineSaid = { ...this.machineSaid, [machine.id]: said };
+          }
+        }
+      } catch (e) {
+        this.error = `${ machine.name }: ${ e?.message || e }`;
+      } finally {
+        this.machineWorking = Object.fromEntries(Object.entries(this.machineWorking).filter(([key]) => key !== machine.id));
+      }
+    },
+
     /** The icon says it happened: a tick for a moment, where the copy icon was. */
     async copyRancher(rancher) {
       try {
@@ -644,7 +730,7 @@ export default {
 <template>
   <Box
     :as="mode === 'footer' ? 'section' : 'nav'"
-    :aria-label="mode === 'footer' ? 'Ranchers' : undefined"
+    :aria-label="mode === 'footer' ? (status ? status.group : 'Ranchers and machines') : undefined"
     :fill="mode === 'drawer'"
     :compact="narrow && mode !== 'drawer'"
     :scroll="mode === 'drawer' ? 'y' : 'none'"
@@ -660,7 +746,8 @@ export default {
 
     <!--
       The footer's one item (the person, 2026-12-20: "collapse this into a tooltip"): the first of its states that
-      applies, and above it the list of the shared browser, each Rancher with its card to the left, and any stuck setup.
+      applies, and above it the list of the shared browser, each Rancher with its card to the left, any stuck setup, and
+      after a rule the person's machines, each with its card, then Add a machine.
     -->
     <UiPopover
       v-if="mode === 'footer' && status"
@@ -711,7 +798,7 @@ export default {
       >
         <Stack gap="1">
           <template
-            v-for="row in status.rows"
+            v-for="row in statusRows"
             :key="row.id"
           >
             <template v-if="row.kind === 'browser'">
@@ -746,7 +833,7 @@ export default {
                   </UiText>
                 </template>
               </UiNavItem>
-              <Divider v-if="status.rows.length > 1" />
+              <Divider v-if="statusRows.length > 1" />
             </template>
             <!-- Its card (memory, disk, address, copy, delete, access) to the list's left; Enter or ArrowLeft goes into it. -->
             <HoverCard
@@ -882,6 +969,76 @@ export default {
               </template>
             </UiNavItem>
           </template>
+          <Divider />
+          <!-- Each machine with its card to the list's left, as a Rancher's; its fixes that ask first are drawn below. -->
+          <MachineCard
+            v-for="row in machineRows"
+            :key="row.id"
+            :machine="row.machine"
+            :working="machineWorking[row.machine.id] || ''"
+            :said="machineSaid[row.machine.id] || null"
+            @act="(id) => machineAct(row.machine, id)"
+            @changed="machinesChanged"
+            @chose="chose"
+          >
+            <template #trigger="{ attrs }">
+              <UiNavItem
+                v-bind="attrs"
+                as="button"
+                :aria-label="row.label"
+                :data-machine="row.machine.id"
+                :data-state="row.level"
+              >
+                <template #glyph>
+                  <UiSpinner
+                    v-if="row.glyph === 'spinner'"
+                    size="sm"
+                  />
+                  <UiDot
+                    v-else
+                    :tone="row.tone"
+                  />
+                </template>
+                <template #name>
+                  {{ row.name }}
+                </template>
+                <template
+                  v-if="row.detail"
+                  #detail
+                >
+                  {{ row.detail }}
+                </template>
+                <template
+                  v-if="row.word"
+                  #trail
+                >
+                  <UiText
+                    size="sm"
+                    :tone="row.tone"
+                  >
+                    {{ row.word }}
+                  </UiText>
+                </template>
+              </UiNavItem>
+            </template>
+          </MachineCard>
+          <UiNavItem
+            as="button"
+            aria-label="Add a machine"
+            data-testid="dev-footer-add-machine"
+            @click="openAddMachine()"
+          >
+            <template #glyph>
+              <UiIcon
+                name="icon-plus"
+                size="sm"
+                tone="muted"
+              />
+            </template>
+            <template #name>
+              Add a machine
+            </template>
+          </UiNavItem>
         </Stack>
       </Box>
     </UiPopover>
@@ -950,6 +1107,29 @@ export default {
       :title="openSetup.title"
       @close="openSetup = null"
     />
+
+    <template v-if="mode === 'footer'">
+      <!-- A machine's fixes, outside the list: a card or the list would take a dialog or a sheet with it as it went. -->
+      <RemoveMachine
+        ref="machineAsk"
+        @changed="machinesChanged"
+      />
+      <MachineCard
+        v-if="sheetMachine"
+        mode="sheet"
+        :machine="sheetMachine"
+        @act="(id) => machineAct(sheetMachine, id)"
+        @changed="machinesChanged"
+        @close="machineSheet = ''"
+      />
+      <AddMachineSheet
+        v-if="addingMachine"
+        :machine="addingMachine.machine"
+        :machines="machines"
+        @changed="machinesChanged"
+        @close="addingMachine = null"
+      />
+    </template>
 
     <template v-if="mode === 'drawer'">
       <!-- A phone's drawer keeps the mode options and meters at its foot, however few pages are above them (the person, 2026-12-07). -->

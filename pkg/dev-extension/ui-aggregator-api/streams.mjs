@@ -28,7 +28,9 @@
 //   - `chat`: `/conversations/<id>/chat/<ask>`, an open chat's push (WebSocket);
 //   - `terminal`: `/conversations/<id>/terminal/<ask>`, a conversation's terminal (WebSocket);
 //   - `agents`: `/agents-api/stream?watch=...`, the agent pod's pushed reads (an event stream: a plain GET,
-//     whose query arrives, so its ask stays where dev-api reads it).
+//     whose query arrives, so its ask stays where dev-api reads it);
+//   - `machine-terminal`: `/me/machine-workspaces/<name>/terminals/<tab>/terminal/<ask>`, a machine workspace's
+//     terminal tab (WebSocket; designs/machines/p1-plan.md, step B2), whose being the caller's is dev-api's to say.
 //
 // Bytes, not frames: once dev-api has answered the upgrade, its answer goes back as it came and the two
 // connections are piped to each other, never decoded or re-encoded here. Nagle is off on both, and either
@@ -57,6 +59,7 @@ export const UI_AGG_STREAM_ROUTES = {
   chat:     { socket: true, route: new RegExp(`^/conversations/${ UI_AGG_STREAM_ID }/chat${ UI_AGG_STREAM_ASK }$`) },
   terminal: { socket: true, route: new RegExp(`^/conversations/${ UI_AGG_STREAM_ID }/terminal${ UI_AGG_STREAM_ASK }$`) },
   agents:   { socket: false, route: /^\/agents-api\/stream$/ },
+  'machine-terminal': { socket: true, route: new RegExp(`^/me/machine-workspaces/[a-z0-9][a-z0-9-]{0,62}/terminals/[a-z0-9]{1,16}/terminal${ UI_AGG_STREAM_ASK }$`) },
 };
 
 const UI_AGG_STREAM_PATH = new RegExp(`^/apis/${ UI_AGG_GROUP.replace(/\./g, '\\.') }/${ UI_AGG_VERSION }/namespaces/([^/]+)/${ UI_AGG_STREAMS }/([a-z0-9][a-z0-9-]*)/${ UI_AGG_PROXY }(/.*)?$`);

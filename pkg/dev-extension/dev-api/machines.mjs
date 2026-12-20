@@ -11,16 +11,21 @@
 // Only its person reaches one, as with a private workspace (private-workspaces.mjs): every record is read in the
 // caller's own namespace, whoever the caller is, so another person's machine is a 404 and an administrator's lists hold
 // none of anybody else's (D7). The key, the password and the connections are the person's agent pod's (agents-api,
-// seed/agent/machines.mjs); this sends it the address with each call and keeps none of their secrets. A password
+// seed/agent/machine-ssh.mjs); this sends it the address with each call and keeps none of their secrets. A password
 // passes through once, in the body of the page's own request, and is in no answer, log line or error said here.
 //
 // Who may call what (spec 5.4): the person's own agent pod lists the machines, reads a machine workspace and makes
-// one; everything else that writes a machine is the page's alone. A workspace's pod reaches none of it, with a proof or
-// without: a member's command would act on the person's machine with their key or password.
+// one; everything else that writes a machine is the page's alone, its terminal tabs too. A workspace's pod reaches none
+// of it, with a proof or without: a member's command would act on the person's machine with their key or password.
+//
+// A machine's state is what its last check said, or what agents-api noticed since on its own (a master dropping, a
+// retry that got through: `GET /machines/states`), whichever is newer (plan step B2, spec M11). The list reads both;
+// it never connects.
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name starts with `machines` or `MACHINES_`.
 import { personIdNamespace } from '../person-id.mjs';
 import { ROUTE_STATUS } from './route-status.mjs';
+import { machineUnreachableSentence } from '../machine-words.mjs';
 
 /** The labels that list each kind of record. */
 export const MACHINES_KIND = { key: 'dev.rancher.io/kind', value: 'machine' };
@@ -51,7 +56,32 @@ export const MACHINES_ROUTES = [
   { method: 'POST', path: '/me/machines/{id}/workspaces', op: 'workspaceAdd', agent: true },
   { method: 'GET', path: '/me/machine-workspaces/{name}', op: 'workspaceGet', agent: true },
   { method: 'DELETE', path: '/me/machine-workspaces/{name}', op: 'workspaceRemove' },
+  { method: 'POST', path: '/me/machine-workspaces/{name}/terminals', op: 'terminalAdd' },
+  { method: 'PATCH', path: '/me/machine-workspaces/{name}/terminals/{tab}', op: 'terminalRename' },
+  { method: 'DELETE', path: '/me/machine-workspaces/{name}/terminals/{tab}', op: 'terminalRemove' },
+  // A WebSocket (server.mjs, serveMachineTerminal); as a plain GET it is a 426 once the tab is found to be the caller's.
+  { method: 'GET', path: '/me/machine-workspaces/{name}/terminals/{tab}/terminal', op: 'terminal' },
 ];
+
+/** What agents-api says in `X-State-Features` once it serves `/machines/*` (seed/agent/state-api.mjs, step A1). */
+export const MACHINES_FEATURE = 'machines';
+
+/**
+ * How long dev-api waits on each of agents-api's machine writes: the time agents-api gives the route
+ * (seed/agent/state-api.mjs's table) and 5 s more, so a machine that is slow to answer over SSH is agents-api's
+ * `unreachable` rather than a 503 from here. A route it gives no time of its own is under agents-api.mjs's default.
+ */
+export const MACHINES_AGENT_MS = {
+  '/machines/scan':         35_000,
+  '/machines/check':        45_000,
+  '/machines/use-key':      55_000,
+  '/machines/folder':       45_000,
+  '/machines/remove':       55_000,
+  '/machines/terminal-end': 45_000,
+};
+
+/** How many terminal tabs one machine workspace keeps: each is a tmux session on the person's machine, kept running. */
+export const MACHINES_TERMINALS_MAX = 40;
 
 /** Random and short: ten of [a-z0-9], so `wb-<id>-<tab>` and the pod's control socket path stay short. */
 const MACHINES_ID = /^[a-z0-9]{10}$/;
@@ -265,7 +295,9 @@ function machinesRecord(c) {
     user:      String(d.user || ''),
     signIn:    d.signIn === 'password' ? 'password' : 'key',
     publicKey: String(d.publicKey || ''),
-    pinned:    pinned && MACHINES_FINGERPRINT.test(String(pinned.fingerprint || '')) ? { type: String(pinned.type || ''), key: String(pinned.key || ''), fingerprint: String(pinned.fingerprint) } : null,
+    pinned:    pinned && MACHINES_FINGERPRINT.test(String(pinned.fingerprint || '')) ? {
+      type: String(pinned.type || ''), key: String(pinned.key || ''), fingerprint: String(pinned.fingerprint), at: String(pinned.at || ''),
+    } : null,
     check:     machinesJson(d.check),
     made:      String(d.made || ''),
   };
@@ -291,19 +323,28 @@ function machinesWorkspaceRecord(c) {
   };
 }
 
+/** When `text` was, in ms, or 0 for none. */
+const machinesWhen = (text) => Date.parse(String(text || '')) || 0;
+
 /**
  * A machine's state now (plan section 3): `new` until its host key is pinned, then what its last check said, and
- * `connecting` before the first. A GET never connects: a refusal is the person's to try again (R5).
+ * `connecting` before the first. `live` is what agents-api says of it now (`GET /machines/states`, `{ state, detail,
+ * since }`), which is used when it began after that check and after the pin: a state about an older key or an older
+ * check is not this machine's now. A GET never connects: a refusal is the person's to try again (R5).
  */
-export function machinesState(machine) {
+export function machinesState(machine, live = null) {
   if (!machine?.pinned) {
     return { state: 'new', detail: {} };
   }
   const check = machine.check;
+  const known = check && MACHINES_STATES.includes(check.state) && check.state !== 'new';
+  const since = machinesWhen(live?.since);
 
-  return check && MACHINES_STATES.includes(check.state) && check.state !== 'new'
-    ? { state: check.state, detail: machinesDetail(check.detail) }
-    : { state: 'connecting', detail: {} };
+  if (MACHINES_STATES.includes(live?.state) && live.state !== 'new' && since > Math.max(known ? machinesWhen(check.at) : 0, machinesWhen(machine.pinned.at))) {
+    return { state: live.state, detail: machinesDetail(live.detail) };
+  }
+
+  return known ? { state: check.state, detail: machinesDetail(check.detail) } : { state: 'connecting', detail: {} };
 }
 
 /** A machine workspace as it is answered. */
@@ -314,8 +355,8 @@ function machinesWorkspaceView(w) {
 }
 
 /** A machine as it is answered: no secret of any kind, and the pinned host key by its type and fingerprint alone. */
-function machinesView(machine, workspaces = []) {
-  const { state, detail } = machinesState(machine);
+function machinesView(machine, workspaces = [], live = null) {
+  const { state, detail } = machinesState(machine, live);
 
   return {
     id:        machine.id,
@@ -329,6 +370,8 @@ function machinesView(machine, workspaces = []) {
     state,
     detail,
     tools:     machinesTools(machine.check?.tools),
+    // When it was added: the footer lists machines in that order (designs/machines/screens-s1.md, section 2).
+    made:      machine.made,
     workspaces: workspaces.filter((w) => w.machine === machine.id).map(({
       name, folder, made,
     }) => ({
@@ -337,16 +380,22 @@ function machinesView(machine, workspaces = []) {
   };
 }
 
+/** Whether `items` holds a record of `userId`'s machines at all: the states are asked for only then. */
+function machinesAny(items, userId) {
+  return machinesOwnRecords(items, userId, MACHINES_KIND).some((c) => machinesRecord(c));
+}
+
 /**
  * `userId`'s machines, by name, each with its workspaces, from the two lists of ConfigMaps. Only records in their own
- * namespace with their kind's label, named for what they hold.
+ * namespace with their kind's label, named for what they hold. `states` is agents-api's, by machine id.
  */
-export function machinesList(items, workspaceItems, userId) {
+export function machinesList(items, workspaceItems, userId, states = {}) {
   const workspaces = machinesWorkspaceList(workspaceItems, userId);
+  const live = states && typeof states === 'object' ? states : {};
 
   return machinesOwnRecords(items, userId, MACHINES_KIND).map(machinesRecord).filter(Boolean)
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-    .map((machine) => machinesView(machine, workspaces));
+    .map((machine) => machinesView(machine, workspaces, Object.hasOwn(live, machine.id) ? live[machine.id] : null));
 }
 
 /** `userId`'s machine workspaces, by name, `[{ name, machine, folder, made, terminals }]`. */
@@ -384,6 +433,8 @@ export function machinesRight(callerClass, op) {
  */
 export function machinesService({ k8s, randomId, now = () => new Date().toISOString() }) {
   const absent = (e) => (e?.status === 404 ? null : Promise.reject(e));
+  /** One of agents-api's machine writes, waited on as long as MACHINES_AGENT_MS says. */
+  const agent = (who, route, body) => who.agents().write(route, body, MACHINES_AGENT_MS[route] ? { timeoutMs: MACHINES_AGENT_MS[route] } : undefined);
 
   async function records(who, kind) {
     const listPath = machinesListPath(who.userId, kind);
@@ -405,19 +456,22 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
     return machine;
   }
 
-  /** The caller's machine workspace `name`, or a 404. */
-  async function workspaceOf(who, name) {
+  /** The caller's machine workspace `name` with the record it was read from (`raw`, for its resourceVersion), or a 404. */
+  async function workspaceRawOf(who, name) {
     const own = machinesWorkspaceName(name);
     const at = own && machinesRecordPath(who.userId, `${ MACHINES_WORKSPACE_PREFIX }${ own }`);
-    const found = at ? await k8s(at).catch(absent) : null;
-    const workspace = found ? machinesWorkspaceList([found], who.userId)[0] : null;
+    const raw = at ? await k8s(at).catch(absent) : null;
+    const workspace = raw ? machinesWorkspaceList([raw], who.userId)[0] : null;
 
     if (!workspace) {
       throw machinesFail(404, `You have no machine workspace called ${ String(name ?? '').slice(0, 40) }.`);
     }
 
-    return workspace;
+    return { raw, workspace };
   }
+
+  /** The caller's machine workspace `name`, or a 404. */
+  const workspaceOf = async(who, name) => (await workspaceRawOf(who, name)).workspace;
 
   /** The record's data changed by `data`, as a merge patch (server.mjs's k8s sends a PATCH as one). */
   function patch(who, machine, data) {
@@ -440,6 +494,90 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
     return machinesWorkspaceList(await records(who, MACHINES_WORKSPACE_KIND), who.userId).filter((w) => w.machine === machine.id);
   }
 
+  /**
+   * What agents-api says of each machine now, by id, or {} when it cannot say: a list answers from the records then,
+   * as before the overlay, rather than failing. Asked for briefly, since the footer reads the list every few seconds.
+   * Only of an agents-api that says it has machines (its `X-State-Features`): one without the route answers 404, which
+   * agents-api.mjs takes as a stale process to restart, and a list read every few seconds would keep restarting it.
+   */
+  async function statesOf(who) {
+    const client = who.agents();
+
+    if (!client.hasFeature?.(MACHINES_FEATURE)) {
+      return {};
+    }
+    try {
+      const said = await client.call('/machines/states', { timeoutMs: 3_000 });
+
+      return said?.states && typeof said.states === 'object' ? said.states : {};
+    } catch {
+      return {};
+    }
+  }
+
+  /** The caller's machine workspace `name` as its ConfigMap (for its resourceVersion) and as a record, or a 404. */
+  /**
+   * The host key `machine` offers now (agents-api's /machines/scan). One the agent pod could not reach (its 422 with
+   * `unreachable`) is a 502 in section 1's words, "No answer from home.lan: timed out.", which Add a machine says as
+   * it is: the page's error carries a message and its status, not the pod's `why`.
+   */
+  async function offeredBy(who, machine) {
+    let offered;
+
+    try {
+      offered = await agent(who, '/machines/scan', { id: machine.id, host: machine.host, port: machine.port });
+    } catch (e) {
+      if (e?.answer?.unreachable === true) {
+        throw machinesFail(502, machineUnreachableSentence({ ...machine, detail: { why: String(e.answer.why || '') } }));
+      }
+      throw e;
+    }
+    if (!MACHINES_FINGERPRINT.test(String(offered?.fingerprint || '')) || !offered?.type || !offered?.key) {
+      throw machinesFail(502, `${ machine.host } offered no host key the agent pod could read.`);
+    }
+
+    return offered;
+  }
+
+  /**
+   * The workspace's terminal tabs changed by `change(terminals, raw)`, which answers the new list and anything to say
+   * back; written only over the record it read (its resourceVersion), and read again when another write got in first,
+   * so two tabs opened at once are both kept.
+   */
+  async function terminalsChanged(who, name, change) {
+    for (let tries = 0; ; tries++) {
+      const { raw, workspace } = await workspaceRawOf(who, name);
+      const { terminals, data = {}, answer } = await change(workspace, raw);
+
+      try {
+        await k8s(machinesRecordPath(who.userId, `${ MACHINES_WORKSPACE_PREFIX }${ workspace.name }`), {
+          method: 'PATCH',
+          body:   JSON.stringify({ metadata: { resourceVersion: raw.metadata?.resourceVersion }, data: { ...data, terminals: JSON.stringify(terminals) } }),
+        });
+
+        return answer;
+      } catch (e) {
+        if (e?.status !== 409 || tries >= 4) {
+          throw e;
+        }
+      }
+    }
+  }
+
+  /** A terminal tab's title as given: one line, short; '' for none. */
+  const titled = (title) => String(title ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 80);
+
+  /** The caller's tab `tab` of workspace `workspace`, or a 404. */
+  function tabOf(workspace, tab) {
+    const found = workspace.terminals.find((t) => t.tab === String(tab ?? ''));
+
+    if (!found) {
+      throw machinesFail(404, `${ workspace.name } has no terminal ${ String(tab ?? '').slice(0, 16) }.`);
+    }
+
+    return found;
+  }
+
   function view(machine, workspaces = []) {
     return machinesView(machine, workspaces);
   }
@@ -447,8 +585,10 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
   return {
     async list(who) {
       const [items, workspaceItems] = await Promise.all([records(who, MACHINES_KIND), records(who, MACHINES_WORKSPACE_KIND)]);
+      // A person with no machine has nothing for agents-api to say: their pod is not asked.
+      const states = machinesAny(items, who.userId) ? await statesOf(who) : {};
 
-      return { machines: machinesList(items, workspaceItems, who.userId) };
+      return { machines: machinesList(items, workspaceItems, who.userId, states) };
     },
 
     async add(who, body) {
@@ -458,10 +598,16 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       if (!id || !personIdNamespace(String(who.userId || ''))) {
         throw machinesFail(500, 'No machine id could be made.');
       }
+      // Its name is what the person, the footer and the agent call it by: two of one name could not be told apart.
+      const taken = machinesOwnRecords(await records(who, MACHINES_KIND), who.userId, MACHINES_KIND).some((c) => machinesRecord(c)?.name === asked.name);
+
+      if (taken) {
+        throw machinesFail(409, `You already have a machine called ${ asked.name }.`);
+      }
       let publicKey = '';
 
       if (asked.signIn === 'key') {
-        publicKey = String((await who.agents().write('/machines/key', { id, name: asked.name }))?.publicKey || '');
+        publicKey = String((await agent(who, '/machines/key', { id, name: asked.name }))?.publicKey || '');
         // One line, an OpenSSH public key: anything else would be a line the person cannot paste into authorized_keys.
         if (!/^ssh-[a-z0-9-]+ [A-Za-z0-9+/=]+ \S+$/.test(publicKey) || publicKey.length > 2000) {
           throw machinesFail(502, 'The agent pod made no key that reads as a public key.');
@@ -475,12 +621,7 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
     },
 
     async scan(who, id) {
-      const machine = await machineOf(who, id);
-      const offered = await who.agents().write('/machines/scan', { id: machine.id, host: machine.host, port: machine.port });
-
-      if (!MACHINES_FINGERPRINT.test(String(offered?.fingerprint || '')) || !offered?.type || !offered?.key) {
-        throw machinesFail(502, `${ machine.host } offered no host key the agent pod could read.`);
-      }
+      const offered = await offeredBy(who, await machineOf(who, id));
 
       return { type: String(offered.type), fingerprint: String(offered.fingerprint) };
     },
@@ -489,17 +630,14 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
     async pin(who, id, body) {
       const machine = await machineOf(who, id);
       const confirmed = String(body?.fingerprint ?? '');
-      const offered = await who.agents().write('/machines/scan', { id: machine.id, host: machine.host, port: machine.port });
+      const offered = await offeredBy(who, machine);
 
-      if (!MACHINES_FINGERPRINT.test(String(offered?.fingerprint || '')) || !offered?.type || !offered?.key) {
-        throw machinesFail(502, `${ machine.host } offered no host key the agent pod could read.`);
-      }
       if (offered.fingerprint !== confirmed) {
         throw machinesFail(409, `${ machine.name } now offers ${ offered.fingerprint }, not the fingerprint you confirmed: compare them again before you trust it.`);
       }
       const pinned = { type: String(offered.type), key: String(offered.key), fingerprint: String(offered.fingerprint) };
 
-      await who.agents().write('/machines/pin', {
+      await agent(who, '/machines/pin', {
         id: machine.id, host: machine.host, port: machine.port, type: pinned.type, key: pinned.key,
       });
       // A new pin is a new machine as far as signing in goes: what the last check said was about the old key.
@@ -525,7 +663,7 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
         throw machinesFail(400, 'A password is one line of up to 4096 characters.');
       }
       try {
-        await who.agents().write('/machines/password', { id: machine.id, password });
+        await agent(who, '/machines/password', { id: machine.id, password });
       } catch (e) {
         throw machinesFail(Number(e?.status) || 502, String(e?.message || 'The agent pod did not keep the password.').split(password).join('[password]'));
       }
@@ -537,7 +675,7 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       const machine = await machineOf(who, id);
 
       pinnedFirst(machine);
-      const said = await who.agents().write('/machines/check', where(machine));
+      const said = await agent(who, '/machines/check', where(machine));
 
       if (!MACHINES_STATES.includes(said?.state) || said.state === 'new') {
         throw machinesFail(502, `The agent pod's check of ${ machine.name } answered no state Workbench knows.`);
@@ -559,14 +697,14 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       if (machine.signIn !== 'password') {
         throw machinesFail(409, `${ machine.name } already signs in with a key.`);
       }
-      const publicKey = String((await who.agents().write('/machines/key', { id: machine.id, name: machine.name }))?.publicKey || '');
+      const publicKey = String((await agent(who, '/machines/key', { id: machine.id, name: machine.name }))?.publicKey || '');
 
       if (!/^ssh-[a-z0-9-]+ [A-Za-z0-9+/=]+ \S+$/.test(publicKey) || publicKey.length > 2000) {
         throw machinesFail(502, 'The agent pod made no key that reads as a public key.');
       }
       // Kept whether the machine takes it or not: the card names the line that was appended (M-P5).
       await patch(who, machine, { publicKey });
-      const tried = await who.agents().write('/machines/use-key', {
+      const tried = await agent(who, '/machines/use-key', {
         id: machine.id, host: machine.host, port: machine.port, user: machine.user,
       });
       const accepted = tried?.accepted === true;
@@ -575,7 +713,8 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
         await patch(who, machine, { signIn: 'key', check: '' });
       }
 
-      return { signIn: accepted ? 'key' : 'password', accepted };
+      // With the line, so a refusal can name the one to take out of authorized_keys again.
+      return { signIn: accepted ? 'key' : 'password', accepted, publicKey };
     },
 
     /**
@@ -587,7 +726,7 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       const machine = await machineOf(who, id);
       const workspaces = await workspacesOf(who, machine);
 
-      await who.agents().write('/machines/remove', {
+      await agent(who, '/machines/remove', {
         id:            machine.id,
         terminals:     workspaces.flatMap((w) => w.terminals.map((t) => `wb-${ machine.id }-${ t.tab }`)),
         // A machine chat's id (`m-<workspace>`) comes with P1b's chats (plan step B3); until then there are none.
@@ -626,7 +765,7 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       let resolved;
 
       try {
-        resolved = String((await who.agents().write('/machines/folder', { ...where(machine), folder }))?.folder || '');
+        resolved = String((await agent(who, '/machines/folder', { ...where(machine), folder }))?.folder || '');
       } catch (e) {
         // agents-api's own refusal of a folder that is not there, or not a directory (its 422).
         if (e?.status === 422 || e?.answer?.missing === true) {
@@ -648,7 +787,8 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
     async workspaceGet(who, name) {
       const workspace = await workspaceOf(who, name);
       const machine = await machineOf(who, workspace.machine).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
-      const { state, detail } = machine ? machinesState(machine) : { state: '', detail: {} };
+      const states = machine ? await statesOf(who) : {};
+      const { state, detail } = machine ? machinesState(machine, Object.hasOwn(states, machine.id) ? states[machine.id] : null) : { state: '', detail: {} };
 
       return {
         workspace: machinesWorkspaceView(workspace),
@@ -668,11 +808,81 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       const machine = await machineOf(who, workspace.machine).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
 
       for (const t of machine ? workspace.terminals : []) {
-        await who.agents().write('/machines/terminal-end', { id: machine.id, session: `wb-${ machine.id }-${ t.tab }` });
+        await agent(who, '/machines/terminal-end', { id: machine.id, session: `wb-${ machine.id }-${ t.tab }` });
       }
       await k8s(machinesRecordPath(who.userId, `${ MACHINES_WORKSPACE_PREFIX }${ workspace.name }`), { method: 'DELETE' }).catch(absent);
 
       return { removed: true };
+    },
+
+    /**
+     * A terminal tab (T1, T6): kept in the workspace's record, so every browser and every reload has the same tabs.
+     * Titled `Terminal <n>`, numbered in the order they were made, unless the person titled it. Nothing connects here:
+     * the tab's socket does, and agents-api's session `wb-<machine id>-<tab>` is made when it first opens.
+     */
+    async terminalAdd(who, name, body) {
+      const title = titled(body?.title);
+      const tab = machinesId(randomId());
+
+      if (!tab) {
+        throw machinesFail(500, 'No terminal id could be made.');
+      }
+      const terminal = await terminalsChanged(who, name, (workspace, raw) => {
+        if (workspace.terminals.length >= MACHINES_TERMINALS_MAX) {
+          throw machinesFail(409, `${ MACHINES_TERMINALS_MAX } terminals are open. Close one to open another.`);
+        }
+        const n = Math.max(Number(raw.data?.terminalsMade) || 0, workspace.terminals.length) + 1;
+        const made = { tab, title: title || `Terminal ${ n }`, made: now() };
+
+        return { terminals: [...workspace.terminals, made], data: { terminalsMade: String(n) }, answer: made };
+      });
+
+      return machinesAnswer(201, { terminal });
+    },
+
+    /** A tab's new title, for every browser (its caret's Rename). */
+    async terminalRename(who, name, tab, body) {
+      const title = titled(body?.title);
+
+      if (!title) {
+        throw machinesFail(400, 'A terminal\'s title is up to 80 characters on one line.');
+      }
+
+      return terminalsChanged(who, name, (workspace) => {
+        const was = tabOf(workspace, tab);
+        const renamed = { ...was, title };
+
+        return { terminals: workspace.terminals.map((t) => (t.tab === was.tab ? renamed : t)), answer: { terminal: renamed } };
+      });
+    },
+
+    /** Closing a tab (T5): its tmux session ended by its exact name, then the tab gone from the record. */
+    async terminalRemove(who, name, tab) {
+      const { workspace } = await workspaceRawOf(who, name);
+      const closing = tabOf(workspace, tab);
+      const machine = await machineOf(who, workspace.machine).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+
+      if (machine) {
+        await agent(who, '/machines/terminal-end', { id: machine.id, session: `wb-${ machine.id }-${ closing.tab }` });
+      }
+
+      return terminalsChanged(who, name, (current) => ({ terminals: current.terminals.filter((t) => t.tab !== closing.tab), answer: { removed: true } }));
+    },
+
+    /**
+     * Where a tab's socket goes (server.mjs, serveMachineTerminal): the machine, the tmux session and the folder,
+     * once the workspace, the tab and the machine are all the caller's. As a plain GET, a 426 after the same checks.
+     */
+    async terminal(who, name, tab, upgrade = false) {
+      const workspace = await workspaceOf(who, name);
+      const open = tabOf(workspace, tab);
+      const machine = await machineOf(who, workspace.machine);
+
+      if (upgrade !== true) {
+        throw machinesFail(426, 'A machine terminal is a WebSocket: open it with an Upgrade.');
+      }
+
+      return { machine: machine.id, session: `wb-${ machine.id }-${ open.tab }`, folder: workspace.folder };
     },
   };
 }

@@ -11,6 +11,7 @@
 // Pure, so `node --test` loads it: tests/workspace-inventory.test.mjs.
 import { identityOf } from './workspace-identity.mjs';
 import { attentionRank, ATTENTION_RANK } from './stage-derive.mjs';
+import { machineFolderShown, machineStatus, machineWorkspaceState } from './machine-words.mjs';
 
 /** What a row says after its stage, the status line's own copy of the stage taken off the front so it is said once. */
 export function wordsAfterStage(words, stage) {
@@ -259,4 +260,52 @@ export function runSummary(states) {
   }
 
   return Object.keys(RUN_STATES).filter((state) => counts.get(state)).map((state) => `${ counts.get(state) } ${ RUN_STATES[state].label.toLowerCase() }`).join(' · ');
+}
+
+/**
+ * The person's machine workspaces as the page's rows (designs/machines/screens-s1.md, section 7), from GET
+ * /me/machines: each machine's workspaces, each naming its machine and its folder (`home · ~/home-server`). Mine only
+ * (R1): another person's machine is none of the page's. A machine has no stages, and P1a no chats, so the Stage column
+ * is empty and the row is in the rest; its State is the machine's, in its token, and its disc is the problem's while
+ * there is one. `removing` holds the names whose remove was asked for, drawn as going until the list drops them.
+ */
+export function machineWorkspaceRows(machines, { removing = {} } = {}) {
+  return (machines || []).flatMap((machine) => (machine?.workspaces || []).map((workspace) => {
+    const going = !!removing[workspace.name];
+    const state = machineWorkspaceState(machine, { removing: going });
+    const problem = machineStatus(machine).level === 'problem';
+    const movedAt = Date.parse(workspace.made || '') || 0;
+
+    return {
+      key:       `machine:${ workspace.name }`,
+      kind:      'machine',
+      name:      workspace.name,
+      title:     workspace.name,
+      machine,
+      workspace: { name: workspace.name, title: '', folder: workspace.folder, machine: machine.id },
+      status:    null,
+      where:     `${ machine.name } · ${ machineFolderShown(workspace.folder, machine) }`,
+      // The phone says the machine's state only when it is not connected; the desktop's State column always does.
+      phoneState: machine.state === 'connected' ? null : state,
+      stage:     '',
+      next:      '',
+      isMine:    true,
+      tone:      going || problem ? 'error' : 'muted',
+      dotTitle:  state.title,
+      signal:    null,
+      fresh:     false,
+      refs:      [],
+      cluster:   '',
+      role:      '',
+      group:     'rest',
+      rank:      attentionRank(null),
+      run:       { state: going ? 'removing' : 'machine', live: [] },
+      runLabel:  state.word,
+      runTone:   state.tone,
+      runWhat:   state.title,
+      movedAt,
+      cost:      '',
+      actions:   going ? [] : [{ id: 'remove-machine-workspace', label: 'Remove the workspace…', danger: true }],
+    };
+  }));
 }

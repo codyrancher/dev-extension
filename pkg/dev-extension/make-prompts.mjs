@@ -8,14 +8,16 @@
  */
 
 /**
- * The card for `kind` ('workspace' or 'rancher'), or null for any other kind: `what` it makes, for
+ * The card for `kind` ('workspace', 'rancher' or 'machine'), or null for any other kind: `what` it makes, for
  * "To create a new <what> you can try prompting an agent with:", and the `prompt`. "prompting an
  * agent" opens a new conversation with the prompt in its box; the prompt itself copies.
  *
  * Nothing in a prompt is a literal of anybody's (onboarding P4, R16): a workspace's names the person's own top open
  * issue (`issue`, `{ repo, number }`) when there is one, else the default repository, read at run time.
  */
-export function makePrompt(kind, { rancherVersion = '', issue = null, defaultRepo = '' } = {}) {
+export function makePrompt(kind, {
+  rancherVersion = '', issue = null, defaultRepo = '', machine = null,
+} = {}) {
   if (kind === 'workspace') {
     if (issue?.repo && Number(issue.number) > 0) {
       return { what: 'workspace', prompt: `Create a workspace to fix ${ issue.repo }#${ Number(issue.number) }` };
@@ -25,6 +27,11 @@ export function makePrompt(kind, { rancherVersion = '', issue = null, defaultRep
   }
   if (kind === 'rancher') {
     return { what: 'Rancher', prompt: `Create a Rancher called demo on ${ rancherVersion || 'the latest release' }` };
+  }
+  // A workspace on one of the person's machines (designs/machines/screens-s1.md, section 7): its home folder, for the
+  // person to finish with the folder they mean before sending.
+  if (kind === 'machine' && machine?.name) {
+    return { what: 'workspace', prompt: `Create a workspace on ${ machine.name } in ~/` };
   }
 
   return null;

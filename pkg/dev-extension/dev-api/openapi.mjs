@@ -850,8 +850,8 @@ export const OPENAPI = {
     '/me/machines': {
       get: {
         operationId: 'listMyMachines',
-        summary:     'The caller\'s machines: `{ machines: [{ id, name, host, port, user, signIn, publicKey?, pinned, state, detail, tools, workspaces }] }`.',
-        description: 'No secret of any kind. `state` is `new` (not pinned), `connecting`, `connected`, `key-refused`, `password-refused`, `host-key-changed` or `unreachable`, as the last check said; `tools` has `tmux`, `claude` and `agy`, each its version, false when not found, or null before a check. `workspaces` are `[{ name, folder, made, url }]`. Only the caller\'s, whoever the caller is. The agent pod may call this.',
+        summary:     'The caller\'s machines: `{ machines: [{ id, name, host, port, user, signIn, publicKey?, pinned, state, detail, tools, made, workspaces }] }`.',
+        description: 'No secret of any kind. `state` is `new` (not pinned), `connecting`, `connected`, `key-refused`, `password-refused`, `host-key-changed` or `unreachable`, as the last check said or as the agent pod noticed since, whichever is newer; `tools` has `tmux`, `claude` and `agy`, each its version, false when not found, or null before a check. `workspaces` are `[{ name, folder, made, url }]`. Only the caller\'s, whoever the caller is. The agent pod may call this.',
         responses:   { 200: { description: 'The caller\'s.' } },
       },
       post: {
@@ -899,7 +899,7 @@ export const OPENAPI = {
       post: {
         operationId: 'useKeyOnMyMachine',
         summary:     'On a password machine, append Workbench\'s key to the user\'s authorized_keys and try it alone. The page\'s only.',
-        responses:   { 200: { description: '`{ signIn, accepted }`: on true the machine signs in with the key and its password is deleted.' }, 409: { description: 'Before the pin, or a key machine.' } },
+        responses:   { 200: { description: '`{ signIn, accepted, publicKey }`: on true the machine signs in with the key and its password is deleted. `publicKey` is the line appended to authorized_keys either way.' }, 409: { description: 'Before the pin, or a key machine.' } },
       },
     },
     '/me/machines/{id}/workspaces': {
@@ -925,6 +925,33 @@ export const OPENAPI = {
         operationId: 'removeMyMachineWorkspace',
         summary:     'Remove a machine workspace: its terminals end and its record goes; the folder stays as it was. The page\'s only.',
         responses:   { 200: { description: '`{ removed: true }`.' }, 404: { description: 'Not one of the caller\'s.' } },
+      },
+    },
+    '/me/machine-workspaces/{name}/terminals': {
+      post: {
+        operationId: 'addMyMachineTerminal',
+        summary:     'Open a terminal tab in a machine workspace: `{ title? }`, `Terminal <n>` unless titled. Every browser has the same tabs. The page\'s only.',
+        responses:   { 201: { description: '`{ terminal: { tab, title, made } }`.' }, 404: { description: 'Not one of the caller\'s.' }, 409: { description: 'As many tabs as one workspace keeps are open.' } },
+      },
+    },
+    '/me/machine-workspaces/{name}/terminals/{tab}': {
+      patch: {
+        operationId: 'renameMyMachineTerminal',
+        summary:     'Retitle a terminal tab: `{ title }`, one line of up to 80 characters. The page\'s only.',
+        responses:   { 200: { description: '`{ terminal }`.' }, 400: { description: 'No title.' }, 404: { description: 'Not one of the caller\'s, or no such tab.' } },
+      },
+      delete: {
+        operationId: 'closeMyMachineTerminal',
+        summary:     'Close a terminal tab: its tmux session on the machine ends by its exact name, and the tab goes. The page\'s only.',
+        responses:   { 200: { description: '`{ removed: true }`.' }, 404: { description: 'Not one of the caller\'s, or no such tab.' } },
+      },
+    },
+    '/me/machine-workspaces/{name}/terminals/{tab}/terminal': {
+      get: {
+        operationId: 'openMyMachineTerminal',
+        summary:     'A terminal tab\'s WebSocket, in the protocol of a conversation\'s terminal (`/conversations/{id}/terminal`), run on the machine in tmux. The page\'s only.',
+        description: 'The ask (`cols`, `rows`) is the path\'s last segment, as a conversation terminal\'s is. A refusal is a Status on channel 3 and a close. The aggregator\'s stream kind is `machine-terminal`.',
+        responses:   { 101: { description: 'Switching protocols.' }, 426: { description: 'Not an upgrade.' }, 404: { description: 'Not one of the caller\'s, or no such tab.' } },
       },
     },
     '/me/hooks': {

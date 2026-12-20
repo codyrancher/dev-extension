@@ -1222,6 +1222,9 @@ async function personPodBusyOf(person) {
   return personPodBusy({ conversations, runs });
 }
 
+/** The person pods' namespaces whose every object this dev-api has read and put right (personPodApply). */
+const personPodReadWhole = new Set();
+
 /** Read one object of a pod's, null when absent. dev-api may make a Role it cannot read: unreadable is taken as absent, and its create's 409 says otherwise. */
 function personPodRead(at) {
   return k8s(at).catch((e) => ([404, 403].includes(e?.status) ? null : Promise.reject(e)));
@@ -1265,9 +1268,15 @@ async function personPodApply(person, {
   const want = personPodObjects({
     person, ...roots, trees, seed,
   });
-  const read = await Promise.all(want.objects.map((o) => (tend && !['seed', 'deployment'].includes(o.key) ? true : personPodRead(`${ o.collection }/${ o.name }`))));
+  // The minute's loop reads everything once in each dev-api's life, so what an older one never made or granted (the
+  // machines' Secret, its Role's rule) is put right without a start; after that, only the seed and the Deployment.
+  const whole = !tend || !personPodReadWhole.has(want.namespace);
+  const read = await Promise.all(want.objects.map((o) => (!whole && !['seed', 'deployment'].includes(o.key) ? true : personPodRead(`${ o.collection }/${ o.name }`))));
   const at = (key) => read[want.objects.findIndex((o) => o.key === key)];
-  const have = { exists: want.objects.filter((o, i) => read[i]).map((o) => o.key), deployment: at('deployment'), seed: at('seed') };
+  const role = at('role');
+  const have = {
+    exists: want.objects.filter((o, i) => read[i]).map((o) => o.key), deployment: at('deployment'), seed: at('seed'), role: role === true ? null : role,
+  };
   const actions = personPodActions({
     person, want, have, start, restart, idle, state, busy: busy || (have.deployment ? await personPodBusyOf(person) : null), version: releaseCopyState.release,
   });
@@ -1282,6 +1291,9 @@ async function personPodApply(person, {
   }
   if (actions.length) {
     console.log(`[dev-api] agent pod of ${ person.owner }: ${ actions.map((a) => a.why).join('; ') }.`);
+  }
+  if (have.deployment) {
+    personPodReadWhole.add(want.namespace);
   }
 
   return actions;
@@ -8516,6 +8528,73 @@ async function serveTerminal(req, socket, head, id, url, segment = '') {
   relayTerminal(id, socket, up.socket);
 }
 
+/** A machine terminal tab's socket: the workspace's name, the tab and the ask (socket-ask.mjs), as the GET route's path. */
+const MACHINE_TERMINAL_SOCKET = /^\/me\/machine-workspaces\/([a-z0-9][a-z0-9-]{0,62})\/terminals\/([a-z0-9]{1,16})\/terminal(?:\/([A-Za-z0-9_-]{1,2048}))?$/;
+
+/**
+ * A machine workspace's terminal tab (spec T1-T6): the same protocol as a conversation's terminal, relayed to the
+ * person's own agents-api, which runs it on the machine in tmux session `wb-<machine id>-<tab>`. Whose the tab is, is
+ * machines.mjs's to say (its `terminal` op, the GET route's): a refusal is a Status and a close, as any terminal's.
+ */
+async function serveMachineTerminal(req, socket, head, [, name, tab, segment], url) {
+  socket.setNoDelay(true);
+  socket.on('error', () => {});
+  const key = String(req.headers['sec-websocket-key'] || '');
+
+  if (!key || String(req.headers.upgrade || '').toLowerCase() !== 'websocket') {
+    socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+
+    return;
+  }
+  const protocols = terminalProtocols(req.headers['sec-websocket-protocol']);
+  const params = socketAskParams(url, segment || '');
+  const ask = params ? terminalAsk(params) : { bad: 'The ask in the path is not one.' };
+
+  if (ask.bad) {
+    refuseTerminal(socket, key, protocols[0], { status: 400, error: ask.bad });
+
+    return;
+  }
+  let to;
+
+  try {
+    to = await machinesRun(req, 'terminal', name, tab, true);
+  } catch (e) {
+    refuseTerminal(socket, key, protocols[0], { status: Number(e?.status) || 500, error: String(e?.message || e) });
+
+    return;
+  }
+  const person = await personHere(req);
+  const query = new URLSearchParams({
+    machine: to.machine, session: to.session, folder: to.folder, cols: String(ask.cols), rows: String(ask.rows),
+  });
+
+  await personPodKnown(person);
+  const up = await agentsApiFor(person).upgrade(`/machines/terminal?${ query }`, { protocols });
+
+  if (socket.destroyed) {
+    up.socket?.destroy();
+
+    return;
+  }
+  if (up.status !== 101) {
+    refuseTerminal(socket, key, protocols[0], {
+      status: up.status, error: up.status ? up.error || agentsApiReason(up) : up.code || up.error || '', lacking: agentsApiLacking(up),
+    });
+
+    return;
+  }
+  socket.write(handshakeResponse(key, terminalAccept, { 'Sec-WebSocket-Protocol': up.protocol }));
+  if (up.head?.length) {
+    socket.write(up.head);
+  }
+  if (head?.length) {
+    up.socket.write(head);
+  }
+  socket.on('close', personPodStream(person));
+  relayTerminal(to.session, socket, up.socket);
+}
+
 /** The page's upgrade answered, then why there is no terminal: a Status on channel 3 and a close with its code. */
 function refuseTerminal(socket, key, protocol, answer) {
   const refusal = terminalRefusal(answer);
@@ -11219,6 +11298,10 @@ const routes = [
   ['POST', /^\/me\/machines\/([a-z0-9][a-z0-9-]{0,62})\/workspaces$/, async(m, url, body, req) => machinesRun(req, 'workspaceAdd', m[1], body), 'p:me'],
   ['GET', /^\/me\/machine-workspaces\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => machinesRun(req, 'workspaceGet', m[1]), 'p:me'],
   ['DELETE', /^\/me\/machine-workspaces\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => machinesRun(req, 'workspaceRemove', m[1]), 'p:me'],
+  ['POST', /^\/me\/machine-workspaces\/([a-z0-9][a-z0-9-]{0,62})\/terminals$/, async(m, url, body, req) => machinesRun(req, 'terminalAdd', m[1], body), 'p:me'],
+  ['PATCH', /^\/me\/machine-workspaces\/([a-z0-9][a-z0-9-]{0,62})\/terminals\/([a-z0-9]{1,16})$/, async(m, url, body, req) => machinesRun(req, 'terminalRename', m[1], m[2], body), 'p:me'],
+  ['DELETE', /^\/me\/machine-workspaces\/([a-z0-9][a-z0-9-]{0,62})\/terminals\/([a-z0-9]{1,16})$/, async(m, url, body, req) => machinesRun(req, 'terminalRemove', m[1], m[2]), 'p:me'],
+  ['GET', /^\/me\/machine-workspaces\/([a-z0-9][a-z0-9-]{0,62})\/terminals\/([a-z0-9]{1,16})\/terminal(?:\/[A-Za-z0-9_-]{1,2048})?$/, async(m, url, body, req) => machinesRun(req, 'terminal', m[1], m[2]), 'p:me'],
   // Live Hooks (LH2.1, LH2.2, LH4.0): per-person `/me/hooks*` and `/hooks/*` routes for all Workbench users.
   ['GET', /^\/me\/hooks$/, async(m, url, body, req) => hooksStore.list(await hooksCallerOf(req)), 'p:me'],
   ['GET', /^\/me\/hooks\/status$/, async(m, url, body, req) => hooksStore.statusSummary(await hooksCallerOf(req)), 'p:me'],
@@ -14631,6 +14714,9 @@ const WATCHABLE = [
   [/^\/me\/hooks\/status$/, 15_000],
   [/^\/me\/hook-events$/, 15_000],
   [/^\/me\/session-asks$/, 30_000],
+  // The person's machines (machines.mjs): each read carries what agents-api noticed on its own since the last check,
+  // so a state that changed with nobody pressing anything reaches the footer within this (spec M11's 30 s).
+  [/^\/me\/machines$/, 15_000],
 ];
 
 /** How often a page may ask for the same path, at most, whatever it says it wants. */
@@ -23060,6 +23146,7 @@ server.on('upgrade', async(req, socket, head) => {
   const wantsTerminal = convRoute('/terminal(?:/([A-Za-z0-9_-]+))?').exec(url.pathname);
   const wantsChat = convRoute('/chat(?:/([A-Za-z0-9_-]+))?').exec(url.pathname);
   const wantsCdpWs = /^\/browser\/cdp(?:\/.*)?$/.exec(url.pathname);
+  const wantsMachineTerminal = MACHINE_TERMINAL_SOCKET.exec(url.pathname);
 
   if (!(await upgradeGuarded(req, socket, url))) {
     return;
@@ -23068,6 +23155,8 @@ server.on('upgrade', async(req, socket, head) => {
     serveEvents(req, socket, head).catch(() => socket.destroy());
   } else if (wantsTerminal) {
     serveTerminal(req, socket, head, wantsTerminal[1], url, wantsTerminal[2]).catch(() => socket.destroy());
+  } else if (wantsMachineTerminal) {
+    serveMachineTerminal(req, socket, head, wantsMachineTerminal, url).catch(() => socket.destroy());
   } else if (wantsChat) {
     serveChat(req, socket, head, wantsChat[1], url, wantsChat[2]).catch(() => socket.destroy());
   } else if (wantsCdpWs) {

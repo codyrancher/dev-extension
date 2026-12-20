@@ -96,7 +96,10 @@ test('a row\'s actions are one split button, Open on its face, the old table\'s 
 
   assert.match(page, /<UiSplitButton\n\s+v-else\n\s+variant="secondary"\n\s+small\n\s+:options="\[\{ id: 'open', label: 'Open' \}\]"/);
   assert.match(page, /:menu="row\.actions"/);
-  assert.match(page, /more-sheet[\s\S]{0,700}@more="sheetFor = row\.name"/, 'a phone opens the caret as a sheet');
+  // By the row's key, which is its name for a pod workspace and `machine:<name>` for a machine one (designs/machines).
+  assert.match(page, /more-sheet[\s\S]{0,700}@more="sheetFor = row\.key"/, 'a phone opens the caret as a sheet');
+  assert.match(page, /return this\.sheetFor \? this\.rows\.find\(\(row\) => row\.key === this\.sheetFor\) \|\| null : null;/);
+  assert.match(page, /key: {10}name,\n\s+name,/, 'a pod row\'s key is its name');
   assert.match(page, /<UiActionSheet\n\s+v-if="sheetRow"/);
   assert.match(page, /return this\.run\(row, \(\) => setWorkspaceRunning\(row\.name, id === 'start'\)\);/, 'stop and start as the old table did');
   assert.match(page, /await this\.askQuestion\(\{ \.\.\.deleteQuestion\(row\.name\), work: \(\) => deleteWorkspace\(this\.\$store, row\.name\) \}\)/);

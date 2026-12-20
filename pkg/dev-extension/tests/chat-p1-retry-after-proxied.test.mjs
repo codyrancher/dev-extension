@@ -274,7 +274,9 @@ test('a read, the agents event stream, and every WebSocket\'s upgrade: refused w
 
   assert.deepEqual([events.status, events.headers['retry-after']], [503, '17'], 'the agents stream');
 
-  const sockets = { hub: '/events', chat: '/conversations/agent-3/chat', terminal: '/conversations/agent-3/terminal' };
+  const sockets = {
+    hub: '/events', chat: '/conversations/agent-3/chat', terminal: '/conversations/agent-3/terminal', 'machine-terminal': '/me/machine-workspaces/home-server/terminals/t1/terminal',
+  };
 
   assert.deepEqual(Object.keys(sockets), Object.entries(UI_AGG_STREAM_ROUTES).filter(([, kind]) => kind.socket).map(([name]) => name), 'every socket kind');
   for (const [kind, route] of Object.entries(sockets)) {
@@ -286,5 +288,5 @@ test('a read, the agents event stream, and every WebSocket\'s upgrade: refused w
 
     assert.deepEqual([refused.status, refused.headers['retry-after']], [503, '17'], kind);
   }
-  assert.deepEqual(dev.seen.filter((s) => s.startsWith('UPGRADE')).length, 3);
+  assert.deepEqual(dev.seen.filter((s) => s.startsWith('UPGRADE')).length, Object.keys(sockets).length);
 });

@@ -26,7 +26,10 @@ import {
 import { installState } from '../install-state';
 import { meRecordKeeps } from '../me-record.mjs';
 import { listApps } from '../apps';
-import { watch } from '../events';
+import { watch, nudge } from '../events';
+import { machinesIn, machineWorkspacePath, removeMachineWorkspace } from '../machines-api';
+import { makePrompt } from '../make-prompts.mjs';
+import { machineWorkspaceRemoveQuestion } from '../machine-words.mjs';
 import { onConversations, restConversation } from '../conversations';
 import {
   workspaceStatuses, knownStatus, statusLine, stageName, attentionTone, attentionReason, workspaceTitle, unread, loadSeen,
@@ -39,7 +42,7 @@ import { ago } from '../chat-state.mjs';
 import { FIRST_RUN_EMPTY } from '../first-run-copy.mjs';
 import {
   INVENTORY_GROUPS, RUN_STATES, wordsAfterStage, isWorkspaceRow, workspaceHits, inventoryGroup, runStateOf, runStateWhat,
-  lastMovedAt, workRefs, inventoryOrder, inventoryActions, deleteQuestion, runSummary,
+  lastMovedAt, workRefs, inventoryOrder, inventoryActions, deleteQuestion, runSummary, machineWorkspaceRows,
 } from '../workspace-inventory.mjs';
 import { attentionRank } from '../stage-derive.mjs';
 import {
@@ -51,6 +54,9 @@ const REFRESH_MS = 5000;
 
 /** How often "3m ago" is worked out again. */
 const CLOCK_MS = 60_000;
+
+/** How often the machines are read with no socket to hear them on, as the footer reads them. */
+const MACHINES_MS = 15_000;
 
 /** A workspace's status tone as the soft palette's tone (UiDot and UiText): one color for its disc and its stage. */
 const TONE = {
@@ -110,6 +116,10 @@ export default {
       now:          Date.now(),
       /** SETTLE_WAIT_MS has passed: draw the rows with what there is. */
       waited:       false,
+      /** The person's machines (GET /me/machines), whose workspaces are rows of Mine and who Create workspace offers. */
+      machines:     [],
+      /** Machine workspace names whose remove was asked for, drawn as going until the list drops them. */
+      machineRemoving: {},
     };
   },
 
@@ -160,9 +170,42 @@ export default {
       const apps = new Map(this.apps.map((app) => [app.id, app]));
       const conversations = this.heard ? (this.heard.conversations || []) : null;
 
-      return this.workspaces
-        .filter((workspace) => meRecordKeeps(meNow.record, workspace.owner, this.install?.admin !== false) && isWorkspaceRow(workspace, apps, LEGACY_WORKSPACE_APPS))
-        .map((workspace) => this.rowOf(workspace, conversations, false));
+      return [
+        ...this.workspaces
+          .filter((workspace) => meRecordKeeps(meNow.record, workspace.owner, this.install?.admin !== false) && isWorkspaceRow(workspace, apps, LEGACY_WORKSPACE_APPS))
+          .map((workspace) => this.rowOf(workspace, conversations, false)),
+        ...this.machineRows,
+      ];
+    },
+
+    /** The machine workspaces, in Mine only: no one else's machine is on this page (R1). */
+    machineRows() {
+      return machineWorkspaceRows(this.machines, { removing: this.machineRemoving }).map((row) => ({
+        ...row,
+        moved:   row.movedAt ? ago(new Date(Math.min(row.movedAt, this.now)).toISOString()) : '',
+        movedOn: row.movedAt ? new Date(row.movedAt).toLocaleString() : '',
+        to:      machineWorkspacePath(row.name),
+      }));
+    },
+
+    /**
+     * Create workspace's caret, once the person has a machine: one row per machine, each prompting for a workspace on
+     * it; one not connected is drawn and refused, as the agent's route would refuse it (409).
+     */
+    createMenu() {
+      if (!this.machines.length) {
+        return [];
+      }
+
+      return [
+        { id: 'on-a-machine', caption: 'On a machine' },
+        ...this.machines.map((machine) => ({
+          id:          `machine:${ machine.id }`,
+          label:       `Create a workspace on ${ machine.name }`,
+          disabled:    machine.state !== 'connected',
+          description: machine.state === 'connected' ? '' : `${ machine.name } is not connected`,
+        })),
+      ];
     },
 
     allRows() {
@@ -330,7 +373,14 @@ export default {
     },
 
     sheetRow() {
-      return this.sheetFor ? this.rows.find((row) => row.name === this.sheetFor) || null : null;
+      if (this.sheetFor === 'create') {
+        // The phone's sheet names the group on its first row, as UiActionSheet draws a caption.
+        const rows = this.createMenu.filter((item) => !item.caption);
+
+        return { key: 'create', title: 'Create workspace', actions: rows.map((item, i) => (i ? item : { ...item, caption: 'On a machine' })) };
+      }
+
+      return this.sheetFor ? this.rows.find((row) => row.key === this.sheetFor) || null : null;
     },
   },
 
@@ -361,6 +411,7 @@ export default {
     });
     // The list arrives on the event socket; with none, the same path is read every five seconds.
     this.stopRegistrar = watch('/registrar', (doc) => this.takeList(doc), { every: REFRESH_MS });
+    this.stopMachines = watch('/me/machines', (doc) => this.takeMachines(doc), { every: MACHINES_MS });
     this.read();
     this.readShared();
     listApps(this.$store).then((apps) => {
@@ -380,6 +431,7 @@ export default {
     clearTimeout(this.settleTimer);
     this.stopHeard?.();
     this.stopRegistrar?.();
+    this.stopMachines?.();
     this.stopClock?.();
   },
 
@@ -391,6 +443,14 @@ export default {
       if (rows) {
         this.take(rows);
       }
+    },
+
+    /** A /me/machines frame: the machines, and a removed workspace that has left the list is no longer going. */
+    takeMachines(doc) {
+      this.machines = machinesIn(doc);
+      const names = new Set(this.machines.flatMap((m) => (m.workspaces || []).map((w) => w.name)));
+
+      this.machineRemoving = Object.fromEntries(Object.entries(this.machineRemoving).filter(([name]) => names.has(name)));
     },
 
     take(rows) {
@@ -457,6 +517,42 @@ export default {
         this.error = e?.message || String(e);
       } finally {
         this.creating = false;
+      }
+    },
+
+    /** Create workspace's caret: a machine's row prompts for a workspace on it, the caret after the folder, unsent. */
+    async createPicked(id) {
+      const machine = this.machines.find((m) => `machine:${ m.id }` === id);
+
+      if (id === 'create') {
+        return this.createWorkspace();
+      }
+      if (!machine || machine.state !== 'connected' || this.creating) {
+        return;
+      }
+      this.creating = true;
+      this.error = '';
+      try {
+        await promptAgentWith(makePrompt('machine', { machine }).prompt, 'new-machine', 'Prompting an agent starts your coding agent.', { typing: true });
+      } catch (e) {
+        this.error = e?.message || String(e);
+      } finally {
+        this.creating = false;
+      }
+    },
+
+    /** Remove a machine workspace from its row, asked first: its terminals and chats stop, its folder stays (W6). */
+    async removeMachineWorkspace(row) {
+      this.error = '';
+      try {
+        const gone = await this.askQuestion({ ...machineWorkspaceRemoveQuestion(row.workspace, row.machine), work: () => removeMachineWorkspace(row.name) });
+
+        if (gone) {
+          this.machineRemoving = { ...this.machineRemoving, [row.name]: true };
+          nudge('/me/machines', { force: true });
+        }
+      } catch (e) {
+        this.error = `Could not remove ${ row.name }: ${ e?.message || e }`;
       }
     },
 
@@ -559,8 +655,12 @@ export default {
       };
     },
 
-    /** The phone's quiet line: what it is about, whether it holds memory, when it moved. */
+    /** The phone's quiet line: what it is about, whether it holds memory, when it moved; a machine's, where it is. */
     metaOf(row) {
+      if (row.kind === 'machine') {
+        return [row.where, row.moved].filter(Boolean).join(' · ');
+      }
+
       return [row.refs[0]?.label, row.cluster, row.runLabel, row.moved].filter(Boolean).join(' · ');
     },
 
@@ -583,8 +683,14 @@ export default {
 
     pick(row, id) {
       this.sheetFor = '';
+      if (row.key === 'create') {
+        return this.createPicked(id);
+      }
       if (id === 'open') {
         return this.open(row);
+      }
+      if (id === 'remove-machine-workspace') {
+        return this.removeMachineWorkspace(row);
       }
       if (id === 'rest') {
         return this.rest(row);
@@ -718,7 +824,26 @@ export default {
       just have the same pattern of opening an agent with a prefilled prompt"). A workspace's own members are its rail's.
     -->
     <template #actions>
+      <!-- With a machine, the caret offers a workspace on each (designs/machines/screens-s1.md, section 7). -->
+      <UiSplitButton
+        v-if="createMenu.length"
+        variant="primary"
+        :options="[{ id: 'create', label: 'Create workspace' }]"
+        value="create"
+        :menu="createMenu"
+        label="Create workspace"
+        more-label="Create a workspace on a machine"
+        :busy="creating"
+        :block="narrow"
+        :more-sheet="narrow"
+        testid="dev-workspaces-create"
+        @pick="createPicked"
+        @more="sheetFor = 'create'"
+      >
+        Create workspace
+      </UiSplitButton>
       <UiButton
+        v-else
         variant="primary"
         :busy="creating"
         data-testid="dev-workspaces-create"
@@ -971,6 +1096,14 @@ export default {
                   </UiText>
                   <!-- A phone: the stage and the next thing, then one quiet line with the actions at its end. -->
                   <template v-if="narrow">
+                    <UiText
+                      v-if="row.phoneState"
+                      size="sm"
+                      :tone="row.phoneState.tone"
+                      :title="row.phoneState.title"
+                    >
+                      {{ row.phoneState.word }}
+                    </UiText>
                     <Row
                       v-if="row.stage || row.signal"
                       gap="1"
@@ -1024,12 +1157,21 @@ export default {
                         :pulse="row.fresh"
                         :testid="`dev-workspaces-actions-${ row.name }`"
                         @pick="(id) => pick(row, id)"
-                        @more="sheetFor = row.name"
+                        @more="sheetFor = row.key"
                       >
                         Open
                       </UiSplitButton>
                     </Row>
                   </template>
+                  <!-- A machine workspace: its machine and its folder. -->
+                  <UiText
+                    v-else-if="row.where"
+                    size="xs"
+                    tone="muted"
+                    :data-testid="`dev-workspaces-where-${ row.name }`"
+                  >
+                    {{ row.where }}
+                  </UiText>
                   <Row
                     v-else-if="row.refs.length || row.cluster"
                     gap="2"

@@ -478,6 +478,8 @@ function cluster({ trees = ['ws-one'], liveTrees = ['ws-one'], since = Date.now(
     AGENT_NAMESPACE:    'dev-agents',
     AGENT_SEED_MAP:     'agent-seed',
     personPodRead:      async(at) => (at.endsWith('/deployments/agent') ? live : at.endsWith('/configmaps/agent-seed') ? seedCopy : null),
+    // C's pod was read whole already (its first minute), so the tick reads the seed and the Deployment, as here.
+    personPodReadWhole: new Set([NS_C]),
     releaseCopyState:   { release: '0.0.0-fake' },
     k8s:                async(at, init) => {
       if (init?.method) {

@@ -46,8 +46,8 @@ export const UI_AGG_STREAM_DEV_API = '/k8s/clusters/local/api/v1/namespaces/dev-
 export const uiAggStreamGroupKnown = uiAggGroupChosen;
 export const uiAggStreamGroupReady = uiAggGroupReady;
 
-/** The page's four streams, as the aggregator names them (ui-aggregator-api/streams.mjs). */
-export const UI_AGG_STREAM_KINDS = ['hub', 'chat', 'terminal', 'agents'];
+/** The page's streams, as the aggregator names them (ui-aggregator-api/streams.mjs). */
+export const UI_AGG_STREAM_KINDS = ['hub', 'chat', 'terminal', 'agents', 'machine-terminal'];
 
 /**
  * A stream's address on a road: `kind` (one of UI_AGG_STREAM_KINDS) and dev-api's `route` for it, its

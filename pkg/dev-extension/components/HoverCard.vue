@@ -13,7 +13,9 @@
 // on the card itself, which is what makes what is in it usable rather than just readable - the
 // links, and the row's actions, which is where they belong: a control that is only there while
 // the pointer is on the row is a control you have to chase. The actions sit at the end of the
-// title, all the same size, the last glyph on the text's right edge, with no rule in the card.
+// title, all the same size, the last glyph on the text's right edge, with no rule in the card;
+// a card whose actions are one split button puts it in the `foot` slot instead, drawn last and
+// right-aligned (a machine's card).
 //
 // When it comes and goes is hover-card.js, which the lists mix in.
 import {
@@ -160,6 +162,14 @@ export default {
               </UiText>
             </Row>
           </UiLink>
+        </Row>
+        <!-- The card's one control, last and at its right edge (designs/machines/screens-s1.md, section 3). -->
+        <Row
+          v-if="$slots.foot"
+          justify="end"
+          data-testid="hover-card-foot"
+        >
+          <slot name="foot" />
         </Row>
       </Stack>
     </Box>

@@ -52,7 +52,7 @@ function live(trees, { replicas = 1, began = 'start', since = ago(60_000) } = {}
   return body;
 }
 
-const everything = ['account', 'role', 'binding', 'login', 'seed', 'service', 'policy'];
+const everything = ['account', 'role', 'binding', 'login', 'machines', 'seed', 'service', 'policy'];
 const haveRunning = (trees) => ({ exists: everything, deployment: live(trees), seed: want(trees).objects.find((o) => o.key === 'seed').body });
 const patches = (actions) => actions.filter((a) => a.method === 'PATCH');
 
@@ -66,7 +66,7 @@ test('the new pod\'s body: unprivileged, no host network, its own account, no Cl
   assert.deepEqual([spec.hostNetwork, container.securityContext], [false, { privileged: false, allowPrivilegeEscalation: false }]);
   assert.equal(spec.serviceAccountName, 'agent');
   assert.equal(objects.find((o) => o.key === 'account').body.metadata.namespace, namespace);
-  assert.deepEqual(objects.map((o) => o.body.kind), ['ServiceAccount', 'Role', 'RoleBinding', 'Secret', 'ConfigMap', 'Service', 'NetworkPolicy', 'Deployment']);
+  assert.deepEqual(objects.map((o) => o.body.kind), ['ServiceAccount', 'Role', 'RoleBinding', 'Secret', 'Secret', 'ConfigMap', 'Service', 'NetworkPolicy', 'Deployment']);
   assert.ok(objects.every((o) => o.body.metadata.namespace === namespace && o.collection.includes(`/namespaces/${ namespace }/`)), 'everything in its own namespace');
   assert.deepEqual(spec.volumes.map((v) => [v.name, v.hostPath?.path || v.configMap?.name]), [
     ['seed', 'agent-seed'],
@@ -99,13 +99,13 @@ test('tree volumes are Directory: a pod never makes a folder on the node (rev 1)
   // Mutation: `type: 'DirectoryOrCreate'` for a tree - fails.
 });
 
-test('the Role names only the three Secrets, by name, and patch only the login', () => {
+test('the Role names only the four Secrets, by name, and patch only the login and the machines\' (tests/machines-b2-pod.test.mjs)', () => {
   const role = want().objects.find((o) => o.key === 'role').body;
   const binding = want().objects.find((o) => o.key === 'binding').body;
 
   assert.ok(role.rules.every((r) => Array.isArray(r.resourceNames) && r.resourceNames.length && r.resources.join() === 'secrets'), 'every rule by name');
-  assert.deepEqual([...new Set(role.rules.flatMap((r) => r.resourceNames))].sort(), ['agent-credential', 'claude-login', 'secrets']);
-  assert.deepEqual(role.rules.filter((r) => r.verbs.includes('patch')).flatMap((r) => r.resourceNames), ['claude-login']);
+  assert.deepEqual([...new Set(role.rules.flatMap((r) => r.resourceNames))].sort(), ['agent-credential', 'claude-login', 'machine-credentials', 'secrets']);
+  assert.deepEqual(role.rules.filter((r) => r.verbs.includes('patch')).flatMap((r) => r.resourceNames), ['claude-login', 'machine-credentials']);
   assert.deepEqual([binding.roleRef, binding.subjects], [
     { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'agent' }, [{ kind: 'ServiceAccount', name: 'agent', namespace: 'dev-u-u-b' }],
   ]);
@@ -226,7 +226,7 @@ test('a new person\'s first start makes what is missing, then the Deployment at 
     person: B, want: want(['ws-one']), have: { exists: [], deployment: null, seed: null }, start: true, at: '2026-12-11T12:00:00.000Z',
   });
 
-  assert.deepEqual(first.map((a) => `${ a.method } ${ a.body.kind }`), ['POST ServiceAccount', 'POST Role', 'POST RoleBinding', 'POST Secret', 'POST ConfigMap', 'POST Service', 'POST NetworkPolicy', 'POST Deployment']);
+  assert.deepEqual(first.map((a) => `${ a.method } ${ a.body.kind }`), ['POST ServiceAccount', 'POST Role', 'POST RoleBinding', 'POST Secret', 'POST Secret', 'POST ConfigMap', 'POST Service', 'POST NetworkPolicy', 'POST Deployment']);
   assert.deepEqual([first.at(-1).body.spec.replicas, first.at(-1).body.metadata.annotations[PERSON_POD_ANNOTATIONS.since]], [1, '2026-12-11T12:00:00.000Z']);
   assert.deepEqual(first.find((a) => a.body.kind === 'Secret').body.data, {}, 'the login, empty, so the sync patches it');
   assert.deepEqual(personPodActions({ person: B, want: want(['ws-one']), have: { exists: [], deployment: null, seed: null } }), []);
