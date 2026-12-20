@@ -24,6 +24,7 @@ import { docsWorkRepoFor, docsWorkCodeRepoOf } from './docs-work.mjs';
 import { STAGE_LABELS } from './stage-derive.mjs';
 import { meRecordKeeps } from './me-record.mjs';
 import { conversationPrivate } from './conversation-id.mjs';
+import { conversationQuestion } from './ask-chips.mjs';
 import { plural } from './format.mjs';
 
 export { workClassOf, workspaceClass, devRepos, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
@@ -362,10 +363,8 @@ export function agentTitle(c, { status = null, row = null, drawer = false } = {}
   if (subject) {
     return subject;
   }
-  const q = c?.question || {};
-  // A structured chat's open question (agent-conversations.mjs adapterAsk), which its transcript does not have yet.
-  const open = c?.ask?.tool === 'AskUserQuestion' ? c.ask.text : '';
-  const asked = plainLine(q.questions?.[0]?.question || q.question || q.text || open || q.header || '');
+  // What it asks (ask-chips.mjs, which the ask chip names it by too): a structured chat's open question included.
+  const asked = plainLine(conversationQuestion(c));
 
   if (asked) {
     return asked.slice(0, 160);

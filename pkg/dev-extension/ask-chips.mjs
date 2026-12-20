@@ -1,6 +1,21 @@
 // Pure helpers for ConversationAskChips: finding conversations waiting for an answer and deciding where a click goes.
 import { conversationLabel } from './conversation-id.mjs';
 
+/** The most of a question a chip carries; the whole of it is in the conversation. */
+const CHIP_QUESTION_MAX = 80;
+
+/**
+ * What a waiting conversation asks, in its own words, or '': its question's text (dev-api's `question`), else a
+ * structured chat's open question (`ask`, agent-conversations.mjs adapterAsk), else the question's header. Next up's
+ * card title (next-up.mjs agentTitle) and the ask chip both name a conversation with no title of its own by it.
+ */
+export function conversationQuestion(c) {
+  const q = c?.question || {};
+  const open = c?.ask?.tool === 'AskUserQuestion' ? c.ask.text : '';
+
+  return String(q.questions?.[0]?.question || q.question || q.text || open || q.header || '').replace(/\s+/g, ' ').trim();
+}
+
 /**
  * Extract conversations currently waiting on the person (`state === 'input'`) from a `/conversations` payload or array.
  * Optionally filter to one workspace name.
@@ -19,7 +34,12 @@ export function asksFromConversations(source, { workspace = '' } = {}) {
     if (wantWs && ws !== wantWs) {
       continue;
     }
-    const title = String(c.title || '').trim() || conversationLabel(c.id);
+    // Its own title where its source has one (dev-api's document has none), else what it asks, else its number.
+    const own = String(c.title || '').trim();
+    const asked = conversationQuestion(c);
+    const title = (own && own !== conversationLabel(c.id) ? own : '') ||
+      (asked.length > CHIP_QUESTION_MAX ? `${ asked.slice(0, CHIP_QUESTION_MAX - 1).trimEnd() }…` : asked) ||
+      conversationLabel(c.id);
 
     out.push({
       id:        String(c.id),
