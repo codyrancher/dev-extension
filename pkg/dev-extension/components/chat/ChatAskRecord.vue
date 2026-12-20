@@ -5,7 +5,7 @@
  * permission's open to show what was approved or allowed, and that is all. Both skins draw it after the tool rows of
  * the turn its call is in.
  */
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import {
   Box, Stack, UiCode, UiDisclosure, UiRichText, UiText,
 } from '../../ui';
@@ -15,6 +15,8 @@ import type { AskRecord } from '../../chat-conversation';
 const props = defineProps<{ record: AskRecord }>();
 
 const planHtml = computed(() => (props.record.plan ? renderMarkdown(props.record.plan) : ''));
+/** Whether its plan or command is showing: each record's own, shut until its head is pressed (UiDisclosure only asks). */
+const open = ref(false);
 </script>
 
 <template>
@@ -53,7 +55,11 @@ const planHtml = computed(() => (props.record.plan ? renderMarkdown(props.record
     data-testid="chat-ask-record"
     :data-record="record.kind"
   >
-    <UiDisclosure bordered>
+    <UiDisclosure
+      bordered
+      :open="open"
+      @update:open="(value: boolean) => (open = value)"
+    >
       <template #summary>
         <UiText
           size="sm"

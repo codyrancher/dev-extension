@@ -37,6 +37,23 @@ async function ask(url, token = TOKEN) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
+ * An option read, asked again while agents-api says claude has not answered yet or its read ran out of time, as the page
+ * does: on a loaded machine `claude --help` or the state script can outlast agents-api's wait, and that answer is the
+ * fallback working, not the read failing.
+ */
+async function askAnswered(url, ms = 15_000) {
+  const until = Date.now() + ms;
+  let got = await ask(url);
+
+  while (!got.answer?.ok && /claude has not answered yet|did not finish in/.test(got.answer?.error || '') && Date.now() < until) {
+    await sleep(200);
+    got = await ask(url);
+  }
+
+  return got;
+}
+
+/**
  * agent-reads.mjs's scripts read the agent pod's `/workspace` (its sessions' `*.by` markers, its queue), which on a
  * machine that is an agent pod has real ones in it. So the tests point them at a folder of their own (`root`): what a
  * script answers then depends on the test alone (phase2-verify, P3.0).
@@ -252,7 +269,7 @@ test('nothing streamed runs a one-off read every couple of seconds', () => {
 test('/options answers what readOptions\' exec answers, with the help kept and the rest fresh', async() => {
   const exec = bash(optionsScript(), { HOME: home, PATH: `${ home }/.local/bin:${ process.env.PATH }`, ANTHROPIC_MODEL: '' });
   const url = `/options?${ new URLSearchParams({ home }) }`;
-  const { answer } = await ask(url);
+  const { answer } = await askAnswered(url);
 
   assert.equal(answer.ok, true, answer.error);
   assert.equal(answer.text.replace(/@@ENV\n[\s\S]*?@@FILES/, ''), exec.replace(/@@ENV\n[\s\S]*?@@FILES/, ''));
@@ -263,7 +280,7 @@ test('/options answers what readOptions\' exec answers, with the help kept and t
   write(path.join(home, '.claude/settings.json'), '{"model":"m2"}', 0o644);
   write(path.join(home, '.local/bin/claude'), '#!/bin/sh\necho "changed help"\n');
 
-  const again = (await ask(url)).answer.text;
+  const again = (await askAnswered(url)).answer.text;
 
   assert.match(again, /@@FILES\nm2\n/);
   assert.match(again, /Usage: claude/);
@@ -279,7 +296,7 @@ test('/options refuses when claude says nothing, rather than remembering that fo
 
   assert.equal((await ask(url)).answer.ok, false);
   write(path.join(silent, '.local/bin/claude'), '#!/bin/sh\necho later\n');
-  assert.match((await ask(url)).answer.text, /later/);
+  assert.match((await askAnswered(url)).answer.text, /later/);
 });
 
 test('/thinking and /commands answer what their scripts answer', async() => {

@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { ClaudeStreamAdapter, claudeAnswers } from '../seed/agent/claude-stream-adapter.mjs';
+import { hydrateClaudeTurns, richerToolInput } from '../seed/agent/adapter-history.mjs';
 import { ADAPTER_EVENT_TYPES } from '../seed/agent/provider-adapter.mjs';
 import { makeRig, flush, socketOf, connected } from './chat-p1-page-rig.mjs';
 
@@ -75,6 +76,10 @@ async function turn(text) {
         send({ type: 'system', subtype: 'status', status: null, permissionMode: current, session_id: 'fake-session' });
         result(id, 'User has approved exiting plan mode.');
       }
+      // As claude's transcript had it on 10024: the call again after its result, the same id with an empty input.
+      if (tool === 'ExitPlanMode') {
+        send({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: tool, input: {} }] } });
+      }
     }
   }
   send({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] } });
@@ -136,7 +141,9 @@ async function chat(t, { mode, say, answer, onEvent }) {
   await adapter.sendTurn(say.replace('MARKER', marker));
   const asked = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
 
-  return { opened, results, ran: fs.existsSync(marker), asked, args: adapter.spawnArgs, mode: adapter.state.mode };
+  const calls = adapter.state.turns.flatMap((turn) => turn.toolCalls || []);
+
+  return { opened, results, ran: fs.existsSync(marker), asked, args: adapter.spawnArgs, mode: adapter.state.mode, calls };
 }
 
 const allow = (adapter, req) => adapter.respondToRequest(req.requestId, 'allow');
@@ -269,4 +276,47 @@ test('a plan approved: the mode claude says it is in now is the chat\'s at once,
 
   assert.equal(kept.mode, 'plan', 'a plan turned down stays in plan mode');
   // Mutation: system/status not read - the mode is still plan until the next turn's init.
+});
+
+const PLAN_INPUT = { plan: '1. Make a file.', planFilePath: '/nonexistent/plan.md' };
+
+test('ExitPlanMode again after its result, with an empty input: the call keeps its plan, approved or turned down', async(t) => {
+  for (const answer of [allow, denyWith('not yet')]) {
+    const r = await chat(t, { mode: 'plan', say: 'ExitPlanMode', answer });
+
+    assert.deepEqual(r.calls.filter((c) => c.title === 'ExitPlanMode').map((c) => c.rawInput), [PLAN_INPUT], 'one call, with its plan');
+  }
+  // Mutations: the stream's repeat taken as it comes; richerToolInput giving the repeat back - the plan is {}.
+});
+
+test('a transcript with 10024\'s sequence: the call, its result, the call again with {}: history keeps the plan', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-plan-history-'));
+  const file = path.join(dir, 'transcript.jsonl');
+
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // The repeat as a message of its own and as one more line of the call's own message: the evidence says neither.
+  for (const repeatId of ['m-2', 'm-1']) {
+    const row = (n, type, message) => JSON.stringify({ uuid: `u-${ n }`, timestamp: `2026-12-20T10:00:0${ n }.000Z`, sessionId: 'S', type, message });
+
+    fs.writeFileSync(file, `${ [
+      row(1, 'user', { role: 'user', content: 'Make a short plan.' }),
+      row(2, 'assistant', { id: 'm-1', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_plan', name: 'ExitPlanMode', input: PLAN_INPUT }] }),
+      row(3, 'user', { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_plan', content: 'User has approved your plan.' }] }),
+      row(4, 'assistant', { id: repeatId, role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_plan', name: 'ExitPlanMode', input: {} }] }),
+      row(5, 'assistant', { id: 'm-3', role: 'assistant', content: [{ type: 'text', text: 'done' }] }),
+    ].join('\n') }\n`);
+    const calls = hydrateClaudeTurns('S', { filePath: file }).flatMap((turn) => turn.toolCalls || []);
+
+    assert.deepEqual(calls.filter((c) => c.title === 'ExitPlanMode').map((c) => c.rawInput), [PLAN_INPUT], repeatId);
+  }
+  // Mutation: hydration's repeat taken as it comes - the plan is {}.
+});
+
+test('richerToolInput: a repeat with fewer keys, all held already, keeps what is held; anything else is the repeat', () => {
+  assert.deepEqual(richerToolInput(PLAN_INPUT, {}), PLAN_INPUT);
+  assert.deepEqual(richerToolInput(PLAN_INPUT, { plan: 'other' }), PLAN_INPUT);
+  assert.deepEqual(richerToolInput({}, PLAN_INPUT), PLAN_INPUT, 'a stream\'s {} before the whole input');
+  assert.deepEqual(richerToolInput({ a: 1 }, { b: 2 }), { b: 2 }, 'other keys: the repeat');
+  assert.deepEqual(richerToolInput({ a: 1, b: 2 }, { c: 3 }), { c: 3 }, 'fewer keys, but one not held: the repeat');
+  assert.equal(richerToolInput(null, null), null);
 });

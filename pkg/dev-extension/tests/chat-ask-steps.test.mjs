@@ -117,7 +117,7 @@ test('the review: every answer, Back to the last question, Submit sends them all
 
   assert.deepEqual([review.kind, review.header, review.step, review.unanswered, review.reply, review.next], ['review', 'Review your answers', { at: 3, of: 3 }, true, undefined, undefined]);
   assert.deepEqual(review.answers, [{ question: 'Which color?', answer: 'Red' }, { question: 'Which sizes?', answer: '' }, { question: 'Which shape?', answer: 'Round' }]);
-  assert.deepEqual(rows(review), [['submit', 'Submit answers', true, ''], ['back', 'Back', false, '']]);
+  assert.deepEqual(rows(review), [['submit', 'Submit answers', false, ''], ['back', 'Back', false, '']]);
   const back = stepChoose(BASE, steps, { key: 'back', label: 'Back' });
 
   assert.deepEqual([back.send, back.steps.review, back.steps.at], [null, false, 2]);

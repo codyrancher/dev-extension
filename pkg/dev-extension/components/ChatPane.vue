@@ -300,10 +300,24 @@ export default {
       focused:        false,
       /** A touch screen, which is the only place the caret keys are worth the room. */
       coarse:         typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches,
+      /** Whether the focus was last in the open card (noteCardFocus). */
+      cardFocus:      false,
     };
   },
 
   computed: {
+    /** The open card is drawn in the turn whose question or plan it is (the conversation's `asking`), not after the list. */
+    cardInTurn() {
+      return !!this.pane.dialog && this.rendered.some((m) => m.asking);
+    },
+
+    /** What makes the open card another one: answered, the next of several questions, or gone. */
+    cardShape() {
+      const d = this.pane.dialog;
+
+      return d ? `${ d.requestId || d.id || '' }:${ d.kind || '' }:${ d.step?.at || '' }:${ d.prompt || '' }` : '';
+    },
+
     /**
      * The first of the agent's turns the person has not read (conversation-unread.md): the first after the time the
      * host provides, which is their read mark or, without one, how far back unread goes for that conversation
@@ -597,6 +611,25 @@ export default {
     },
 
     /**
+     * Answered from inside the card, the focus is not left on the page's body where the card's button was: it goes to
+     * the next card's first answer, else to the message box (not on a touch screen, where that is a keyboard).
+     */
+    cardShape() {
+      if (!this.cardFocus) {
+        return;
+      }
+      this.$nextTick(() => {
+        const next = this.askEl()?.querySelector?.('[data-testid="chat-dialog-option"], [data-field] input, [data-testid="chat-dialog-field"]');
+
+        if (next) {
+          next.focus({ preventScroll: true });
+        } else if (!this.coarse) {
+          this.boxEl()?.focus?.({ preventScroll: true });
+        }
+      });
+    },
+
+    /**
      * A question put up at the end of the history: brought into view when the log is at the bottom (showAsk), and
      * left where it is when the person has read back, where the status row says it waits. Redrawn (the next of
      * several, a picker's rows), it moves nothing.
@@ -695,6 +728,7 @@ export default {
       }
     };
     this.$el?.addEventListener?.('keydown', this.onEscape);
+    document.addEventListener('focusin', this.noteCardFocus, true);
   },
 
   updated() {
@@ -708,9 +742,18 @@ export default {
     this.askObserver?.disconnect();
     this.stopFocus?.();
     this.$el?.removeEventListener?.('keydown', this.onEscape);
+    document.removeEventListener('focusin', this.noteCardFocus, true);
   },
 
   methods: {
+    /**
+     * Whether the focus is in the open card, which an answer replaces or takes away (the `cardShape` watcher). A
+     * focused button removed with its card moves nothing, so the last place it was is what counts.
+     */
+    noteCardFocus(event) {
+      this.cardFocus = !!this.askEl()?.contains?.(event.target);
+    },
+
     /**
      * The update line's one action (chat-restart.mjs). A restart now asks first only when it would drop something -
      * a message not yet in the conversation, background work still running, words typed in the terminal - and a
@@ -2197,6 +2240,19 @@ export default {
                     :key="record.key"
                     :record="record"
                   />
+                  <!-- This turn's question or plan, open: where its record goes once it is answered (cardInTurn). -->
+                  <Box
+                    v-if="m.asking && pane.dialog"
+                    data-testid="chat-dialog-box"
+                  >
+                    <ChatQuestion
+                      :dialog="pane.dialog"
+                      :agent="agentName"
+                      @choose="choose"
+                      @next="nextQuestion"
+                      @code="(text) => { code = text; submitCode(); }"
+                    />
+                  </Box>
                   <!-- The subagents this message started, each said where it was started and kept live (SubagentLaunch). -->
                   <SubagentLaunch
                     v-for="l in launchesIn(m)"
@@ -2404,10 +2460,10 @@ export default {
           <!--
             What the pane is asking, as the last of the history so it scrolls with it: one renderer for every dialog,
             an inline chat's and this drawer's (components/chat/ChatQuestion.vue). What a choice presses is the
-            conversation's business.
+            conversation's business. A question or plan whose call is in the newest turn is drawn in that turn instead.
           -->
           <Box
-            v-if="pane.dialog"
+            v-if="pane.dialog && !cardInTurn"
             data-testid="chat-dialog-box"
           >
             <ChatQuestion
