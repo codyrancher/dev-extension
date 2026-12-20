@@ -517,8 +517,11 @@ export function connectionSuseLabOn(setting = '', connected = []) {
 /** The secret kinds: every field of one of these is a masked UiSecretInput (S-1). */
 export const CONNECTION_SECRET_KINDS = ['token', 'password', 'code', 'pem'];
 
-/** Every store key that holds a secret: lint-ui and the tests refuse a plain input bound to one. */
-export const CONNECTION_SECRET_KEYS = ['GH_TOKEN', 'JIRA_TOKEN', 'CONFLUENCE_TOKEN', 'FIGMA_API_KEY', 'VPN_PASSWORD', 'VPN_CA', 'VPN_TLS_AUTH', 'PRIME_REGISTRY_PASSWORD', 'RANCHER_PASSWORD', 'AWS_SECRET_ACCESS_KEY', 'GITHUB_OAUTH_CLIENT_SECRET'];
+/**
+ * Every key that holds a secret: lint-ui and the tests refuse a plain input bound to one. Each is a store key but
+ * MACHINE_PASSWORD, the Add a machine sheet's password, which only the person's agent pod keeps (designs/machines).
+ */
+export const CONNECTION_SECRET_KEYS = ['GH_TOKEN', 'JIRA_TOKEN', 'CONFLUENCE_TOKEN', 'FIGMA_API_KEY', 'VPN_PASSWORD', 'VPN_CA', 'VPN_TLS_AUTH', 'PRIME_REGISTRY_PASSWORD', 'RANCHER_PASSWORD', 'AWS_SECRET_ACCESS_KEY', 'GITHUB_OAUTH_CLIENT_SECRET', 'MACHINE_PASSWORD'];
 
 /** One connection, with its `<host>` filled from the cluster's settings; null for an id that is not one. */
 export function connectionOf(id, ctx = {}) {

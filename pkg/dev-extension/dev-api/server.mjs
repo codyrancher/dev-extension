@@ -205,6 +205,8 @@ import { objectOwnerFor } from './object-owner.mjs';
 import {
   privateWorkspaceBody, privateWorkspaceList, privateWorkspaceListPath, privateWorkspaceOwnsId, privateWorkspaceTree, PRIVATE_WORKSPACE_HOOKS, PRIVATE_WORKSPACE_PREFIX,
 } from './private-workspaces.mjs';
+import { machinesRight, machinesService } from './machines.mjs';
+import { routeStatusOf } from './route-status.mjs';
 import {
   HOOKS_GUIDE_VERSION, hooksGuideMarkdown, hooksGuideStock,
 } from './hooks-guide.mjs';
@@ -7776,6 +7778,12 @@ function sendBytes(req, res, headers, size, read) {
 }
 
 function send(res, status, body) {
+  // No Content is no body: a length the answer does not have would leave a proxy waiting for it.
+  if (status === 204) {
+    res.writeHead(204, { 'access-control-allow-origin': '*' });
+
+    return res.end();
+  }
   const text = JSON.stringify(body);
 
   res.writeHead(status, {
@@ -7797,6 +7805,8 @@ function sendFailure(res, e) {
     error: e.message,
     ...(e.status === 409 && e.finish ? { finish: e.finish } : {}),
     ...(e.status === 409 && e.reason ? { reason: e.reason } : {}),
+    // A machine that is not connected says which state it is in (machines.mjs, workspaceAdd).
+    ...(e.status === 409 && e.state ? { state: e.state } : {}),
     ...(e.notYet === 'held' ? {
       notYet: 'held', busy: e.busy ?? null, until: e.until, retryAfter: e.retryAfter,
     } : {}),
@@ -8746,6 +8756,23 @@ async function privateMine(req) {
   const listed = await k8s(privateWorkspaceListPath(userId));
 
   return { workspaces: privateWorkspaceList(listed?.items, userId) };
+}
+
+// -- Machines (designs/machines/spec.md; machines.mjs) -------------------------------------------------------------
+
+/** The machine routes, over this cluster. A machine's id is random and never its name (spec 5.1). */
+const machines = machinesService({ k8s, randomId: () => [...crypto.randomBytes(10)].map((b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('') });
+
+/**
+ * One machine route for `req`'s caller: refused by its class before anything is read (machinesRight: a workspace's pod
+ * never, the person's agent pod on its three routes), then run as the person, in their namespace, with their own pod's
+ * agents-api.
+ */
+async function machinesRun(req, op, ...args) {
+  machinesRight((await routeGuard.caller(req))?.class, op);
+  const person = await personHere(req);
+
+  return machines[op]({ userId: String(person.userId || personIdOf(person.owner) || ''), agents: () => agentsApiFor(person) }, ...args);
 }
 
 /** That `person` has private workspace `name`, or a 404: a conversation is started only in one of the caller's own. */
@@ -11180,6 +11207,18 @@ const routes = [
   // The caller's own agent pod (multi-user phase 3): which, its state, and where its credential and login are.
   ['GET', /^\/me\/agent$/, async(m, url, body, req) => personAgentAnswer(req), 'p:me'],
   ['GET', /^\/me\/private-workspaces$/, async(m, url, body, req) => privateMine(req), 'p:me'],
+  // Machines (machines.mjs): each route's rights per caller are machinesRight's, the agent pod on three of them.
+  ['GET', /^\/me\/machines$/, async(m, url, body, req) => machinesRun(req, 'list'), 'p:me'],
+  ['POST', /^\/me\/machines$/, async(m, url, body, req) => machinesRun(req, 'add', body), 'p:me'],
+  ['POST', /^\/me\/machines\/([a-z0-9][a-z0-9-]{0,62})\/scan$/, async(m, url, body, req) => machinesRun(req, 'scan', m[1]), 'p:me'],
+  ['POST', /^\/me\/machines\/([a-z0-9][a-z0-9-]{0,62})\/pin$/, async(m, url, body, req) => machinesRun(req, 'pin', m[1], body), 'p:me'],
+  ['POST', /^\/me\/machines\/([a-z0-9][a-z0-9-]{0,62})\/password$/, async(m, url, body, req) => machinesRun(req, 'password', m[1], body), 'p:me'],
+  ['POST', /^\/me\/machines\/([a-z0-9][a-z0-9-]{0,62})\/check$/, async(m, url, body, req) => machinesRun(req, 'check', m[1]), 'p:me'],
+  ['POST', /^\/me\/machines\/([a-z0-9][a-z0-9-]{0,62})\/use-key$/, async(m, url, body, req) => machinesRun(req, 'useKey', m[1]), 'p:me'],
+  ['DELETE', /^\/me\/machines\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => machinesRun(req, 'remove', m[1]), 'p:me'],
+  ['POST', /^\/me\/machines\/([a-z0-9][a-z0-9-]{0,62})\/workspaces$/, async(m, url, body, req) => machinesRun(req, 'workspaceAdd', m[1], body), 'p:me'],
+  ['GET', /^\/me\/machine-workspaces\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => machinesRun(req, 'workspaceGet', m[1]), 'p:me'],
+  ['DELETE', /^\/me\/machine-workspaces\/([a-z0-9][a-z0-9-]{0,62})$/, async(m, url, body, req) => machinesRun(req, 'workspaceRemove', m[1]), 'p:me'],
   // Live Hooks (LH2.1, LH2.2, LH4.0): per-person `/me/hooks*` and `/hooks/*` routes for all Workbench users.
   ['GET', /^\/me\/hooks$/, async(m, url, body, req) => hooksStore.list(await hooksCallerOf(req)), 'p:me'],
   ['GET', /^\/me\/hooks\/status$/, async(m, url, body, req) => hooksStore.statusSummary(await hooksCallerOf(req)), 'p:me'],
@@ -22936,8 +22975,8 @@ const server = http.createServer(async(req, res) => {
         await partsPersonOf(req);
         const answer = await callerRequest.run(req, () => handler(m, url, body, req));
 
-        // A write the holder makes says which process made it, and whether it came passed on (step 12).
-        return send(res, 200, writeForwardWanted(method, url.pathname) ? writeForwardServed(answer, { pod: AUTO_HOST, holder: auto.holder, hop: req.headers[WRITE_FORWARD_HOP] }) : answer);
+        // A write the holder makes says which process made it, and whether it came passed on (step 12); route-status.mjs's own status.
+        return send(res, routeStatusOf(answer), writeForwardWanted(method, url.pathname) ? writeForwardServed(answer, { pod: AUTO_HOST, holder: auto.holder, hop: req.headers[WRITE_FORWARD_HOP] }) : answer);
       }
     }
 

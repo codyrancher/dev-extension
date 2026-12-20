@@ -123,6 +123,8 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
 
   assert.deepEqual(own.sort(), [
     'DELETE \\/browser\\/tabs\\/([A-Za-z0-9]+)',
+    'DELETE \\/me\\/machine-workspaces\\/([a-z0-9][a-z0-9-]{0,62})',
+    'DELETE \\/me\\/machines\\/([a-z0-9][a-z0-9-]{0,62})',
     'DELETE \\/tools\\/me\\/([a-z0-9-]+)',
     'GET \\/assistant',
     'GET \\/browser\\/contexts',
@@ -137,6 +139,8 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
     'GET \\/me\\/hooks\\/([a-z0-9][a-z0-9-]{0,62})\\/versions',
     'GET \\/me\\/hooks\\/repo',
     'GET \\/me\\/hooks\\/status',
+    'GET \\/me\\/machine-workspaces\\/([a-z0-9][a-z0-9-]{0,62})',
+    'GET \\/me\\/machines',
     'GET \\/me\\/private-workspaces',
     'GET \\/me\\/ranchers\\/ec2',
     'GET \\/me\\/session-asks',
@@ -157,6 +161,13 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
     'POST \\/me\\/hooks\\/repo\\/pull',
     'POST \\/me\\/hooks\\/repo\\/push',
     'POST \\/me\\/hooks\\/workspace',
+    'POST \\/me\\/machines',
+    'POST \\/me\\/machines\\/([a-z0-9][a-z0-9-]{0,62})\\/check',
+    'POST \\/me\\/machines\\/([a-z0-9][a-z0-9-]{0,62})\\/password',
+    'POST \\/me\\/machines\\/([a-z0-9][a-z0-9-]{0,62})\\/pin',
+    'POST \\/me\\/machines\\/([a-z0-9][a-z0-9-]{0,62})\\/scan',
+    'POST \\/me\\/machines\\/([a-z0-9][a-z0-9-]{0,62})\\/use-key',
+    'POST \\/me\\/machines\\/([a-z0-9][a-z0-9-]{0,62})\\/workspaces',
     'POST \\/tools\\/me\\/([a-z0-9-]+)',
     'PUT \\/me\\/agent-credential',
     'PUT \\/me\\/hooks\\/repo',
@@ -186,7 +197,8 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
   // Live Hooks Phase 4 (LH4.0) opened 16 `/me/hooks*`, `/hooks/guide`, and `/hooks/stock/:path` routes to `p:me` (43 + 16 = 59),
   // Conversation Hooks Phase 1 added `GET /me/hooks/context` (+1 = 60), Hook Primitives v1.2 added 10 `/me/hook-events`,
   // `/me/session-asks*`, and `/tools/me*` routes (+10 = 70), and hooks private repo sync added 4 `/me/hooks/repo*` routes (+4 = 74).
-  assert.equal((server.match(/'p:me'/g) || []).length, 74, 'and no other');
+  // Machines (step B1) added 11 `/me/machines*` and `/me/machine-workspaces/:name` routes (+11 = 85).
+  assert.equal((server.match(/'p:me'/g) || []).length, 85, 'and no other');
 });
 
 /** personHere as server.mjs has it: `person` with no record yet, `caller` as the guard classified them. */

@@ -1029,7 +1029,8 @@ test('the aggregator forwards a review\'s keyed writes and its submit, and still
   // Live hooks phase 2 added 3 entries (`/me/hooks/workspace`, `/me/hooks/:id`, `/me/hooks/:id/(enable|disable|restore|revert|state|status|storage)`).
   // Live hooks phase 4 added 1 entry (`/people/:id/hooks(/:a)?/(disable|enable)`).
   // Hook Primitives v1.2 added 1 entry (`DELETE /me/session-asks/:id`).
-  assert.equal(UI_AGG_DEV_API_WRITES.length, 56, 'no entry added by step 14: two widened (+7 in phase 5, +1 in phase 6, +3 in live hooks phase 2, +1 in live hooks phase 4, -1 retired migrations, +1 fresh-install /system/adopt, +1 Hook Primitives v1.2)');
+  // Machines (step B1) added 1 (`POST /me/machines/:a/(scan|pin|password|check|use-key|workspaces)`) and widened two.
+  assert.equal(UI_AGG_DEV_API_WRITES.length, 57, 'no entry added by step 14: two widened (+7 in phase 5, +1 in phase 6, +3 in live hooks phase 2, +1 in live hooks phase 4, -1 retired migrations, +1 fresh-install /system/adopt, +1 Hook Primitives v1.2, +1 machines)');
 });
 
 test('the sizes: dev-api as sent under its budget and grown by step 14\'s pieces; the aggregator by its one part and one alternative', () => {

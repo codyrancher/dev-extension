@@ -217,7 +217,7 @@ const WRITES = [
   ['POST', '/tools/lte-x/notes'], ['DELETE', '/tools/lte-x/notes'], ['POST', '/tools/lte-x/notes/renew'], ['POST', '/vpn/login'], ['POST', '/github/signin/dismiss'],
   ['POST', '/connections/check'], ['DELETE', '/browser/tabs/t1'], ['PUT', '/rancher-master'], ['DELETE', '/defaults/layout'],
   ['PUT', '/tours/start'], ['POST', '/skills/fix/reset'], ['PUT', '/me/actions'], ['DELETE', '/prompts/p1'], ['PATCH', '/settings'],
-  ['POST', '/me/agent/start'], ['DELETE', '/me/session-asks/s1'], ['PUT', '/me/agent-credential'],
+  ['POST', '/me/agent/start'], ['DELETE', '/me/session-asks/s1'], ['PUT', '/me/agent-credential'], ['POST', '/me/machines/k3x9q2m7ab/scan'],
   ['POST', '/me/hooks/workspace'], ['PUT', '/me/hooks/h1'], ['DELETE', '/me/hooks/h1'], ['POST', '/me/hooks/h1/enable'],
   ['POST', '/access/users'], ['DELETE', '/access/groups/g1'],
   ['POST', '/system/adopt'],

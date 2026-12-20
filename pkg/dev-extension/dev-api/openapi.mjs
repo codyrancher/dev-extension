@@ -845,6 +845,88 @@ export const OPENAPI = {
         responses:   { 200: { description: 'The caller\'s.' }, 409: { description: 'Workbench\'s update is not finished.' } },
       },
     },
+    // Machines (designs/machines/spec.md): the person's SSH machines and the workspaces on their folders. The agent pod
+    // may list them and make and read a machine workspace; everything else here is the page's (403 to the agent pod).
+    '/me/machines': {
+      get: {
+        operationId: 'listMyMachines',
+        summary:     'The caller\'s machines: `{ machines: [{ id, name, host, port, user, signIn, publicKey?, pinned, state, detail, tools, workspaces }] }`.',
+        description: 'No secret of any kind. `state` is `new` (not pinned), `connecting`, `connected`, `key-refused`, `password-refused`, `host-key-changed` or `unreachable`, as the last check said; `tools` has `tmux`, `claude` and `agy`, each its version, false when not found, or null before a check. `workspaces` are `[{ name, folder, made, url }]`. Only the caller\'s, whoever the caller is. The agent pod may call this.',
+        responses:   { 200: { description: 'The caller\'s.' } },
+      },
+      post: {
+        operationId: 'addMyMachine',
+        summary:     'Add a machine: `{ name, host, port?, user, signIn: "key" | "password" }`, the port 22 unless given. The page\'s only.',
+        responses:   { 201: { description: '`{ machine }`, `state: "new"`, with `publicKey` (`ssh-ed25519 … workbench-<id>`) for a key.' }, 400: { description: 'A field that is not what it should be.' }, 403: { description: 'Not the person\'s page.' } },
+      },
+    },
+    '/me/machines/{id}': {
+      delete: {
+        operationId: 'removeMyMachine',
+        summary:     'Remove a machine: what runs there stops, its key, password, pin and records are deleted. The page\'s only.',
+        responses:   { 200: { description: '`{ removed: true, authorizedKeysComment }`: the comment of the authorized_keys line to take out by hand.' }, 404: { description: 'Not one of the caller\'s.' } },
+      },
+    },
+    '/me/machines/{id}/scan': {
+      post: {
+        operationId: 'scanMyMachine',
+        summary:     'The host key the machine offers now, `{ type, fingerprint }`, for the person to compare before it is pinned. The page\'s only.',
+        responses:   { 200: { description: '`{ type, fingerprint }`, the fingerprint `SHA256:…`.' }, 404: { description: 'Not one of the caller\'s.' } },
+      },
+    },
+    '/me/machines/{id}/pin': {
+      post: {
+        operationId: 'pinMyMachine',
+        summary:     'Pin the host key: `{ fingerprint }`, the one the person confirmed. The page\'s only.',
+        responses:   { 200: { description: '`{ machine }`.' }, 409: { description: 'The machine offers another key now; nothing is pinned.' } },
+      },
+    },
+    '/me/machines/{id}/password': {
+      post: {
+        operationId: 'setMyMachinePassword',
+        summary:     'Keep a password machine\'s password in the caller\'s agent pod: `{ password }`. It is in no answer or log. The page\'s only.',
+        responses:   { 204: { description: 'Kept.' }, 400: { description: 'Not one line of up to 4096 characters.' }, 409: { description: 'Before the pin, or a key machine.' } },
+      },
+    },
+    '/me/machines/{id}/check': {
+      post: {
+        operationId: 'checkMyMachine',
+        summary:     'Connect once and say how it went: `{ state, detail, tools, at }`. The page\'s only.',
+        responses:   { 200: { description: '`{ state, detail, tools, at }`.' }, 409: { description: 'Before the pin.' } },
+      },
+    },
+    '/me/machines/{id}/use-key': {
+      post: {
+        operationId: 'useKeyOnMyMachine',
+        summary:     'On a password machine, append Workbench\'s key to the user\'s authorized_keys and try it alone. The page\'s only.',
+        responses:   { 200: { description: '`{ signIn, accepted }`: on true the machine signs in with the key and its password is deleted.' }, 409: { description: 'Before the pin, or a key machine.' } },
+      },
+    },
+    '/me/machines/{id}/workspaces': {
+      post: {
+        operationId: 'createMachineWorkspace',
+        summary:     'Make a workspace on a folder of one of the caller\'s machines: `{ name, folder }`. The agent pod may call this.',
+        description: '`folder` is absolute or from `~/`, and must already be a folder on the machine. Name the workspace for the folder, unless that name is taken. The answer\'s `url` is the workspace\'s page.',
+        responses:   {
+          201: { description: '`{ workspace: { name, machine, folder, made, url } }`, the folder as the machine resolved it.' },
+          400: { description: '"No folder <path> on <machine>", or a name or folder that cannot be one.' },
+          404: { description: 'Not one of the caller\'s machines.' },
+          409: { description: 'The name is taken, or the machine is not connected (`state` says which it is).' },
+        },
+      },
+    },
+    '/me/machine-workspaces/{name}': {
+      get: {
+        operationId: 'readMyMachineWorkspace',
+        summary:     'A machine workspace: `{ workspace, machine: { id, name, state, detail, tools, signIn }, terminals }`. The agent pod may call this.',
+        responses:   { 200: { description: 'The workspace.' }, 404: { description: 'Not one of the caller\'s.' } },
+      },
+      delete: {
+        operationId: 'removeMyMachineWorkspace',
+        summary:     'Remove a machine workspace: its terminals end and its record goes; the folder stays as it was. The page\'s only.',
+        responses:   { 200: { description: '`{ removed: true }`.' }, 404: { description: 'Not one of the caller\'s.' } },
+      },
+    },
     '/me/hooks': {
       get: {
         operationId: 'listMyHooks',

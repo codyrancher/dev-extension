@@ -73,6 +73,9 @@ const UI_AGG_ROUTE_PARTS = {
  *
  * Since multi-user phase 3, the caller's own agent: its start and restart (P3.2), and its Rancher token (P3.5); and the
  * Review tab's deepening, which dev-api runs under a setup proof (`/workspaces/<name>/review/deepen`).
+ *
+ * Since machines (designs/machines/p1-plan.md, step B1), the caller's own machines and the workspaces on them: add,
+ * scan, pin, password, check, use a key, remove, and a workspace made or removed, each widened in place where it could be.
  */
 export const UI_AGG_DEV_API_WRITES = [
   'POST /conversations', 'POST /conversations/refresh', 'PATCH|DELETE /conversations/:c', 'POST /conversations/:c/(start|rest|type|keys|thinking|image|fork|queue|context)', 'DELETE /conversations/:c/queue',
@@ -85,7 +88,8 @@ export const UI_AGG_DEV_API_WRITES = [
   'POST /automations/events/poll', 'PUT /automations/(mutes|team)', 'PUT /((me/)?comment-style|me/agent-defaults)', 'POST /automations/runs/:r/stop', 'POST /automations/(:o/)?:a/run', 'DELETE /automations/(:o/)?:a/runs', 'PUT|DELETE /automations/(:o/)?:a',
   'POST|DELETE /tools/:w/:a', 'POST /tools/:w/:a/(renew|stop)', 'POST /vpn/(login|logout|dismiss)', 'POST /github/signin/(dismiss|login|otp|cancel|signout)', 'POST /(connections/check|claude/connection)', 'DELETE /browser/(contexts|tabs)/:id(/:id)?', 'PUT|DELETE /(rancher-master|defaults/layout)',
   'PUT /((me/)?skills|tours)/:a', 'POST /(me/)?skills/:a/reset', 'PUT|DELETE /(me/)?(prompts/:id|actions)', 'PATCH /(prefs/:o|me/secrets|settings)',
-  'POST /me/(agent/(start|restart)|browser/start|hook-events|session-asks)', 'DELETE /me/session-asks/:id', 'PUT /me/(agent-credential|ranchers/ec2)',
+  'POST /me/(agent/(start|restart)|browser/start|hook-events|session-asks|machines)', 'DELETE /me/(session-asks/:id|machines/:a|machine-workspaces/:a)',
+  'POST /me/machines/:a/(scan|pin|password|check|use-key|workspaces)', 'PUT /me/(agent-credential|ranchers/ec2)',
   'POST /me/hooks/(workspace|repo/(push|pull))', 'PUT|DELETE /me/hooks/:id', 'POST /me/hooks/:id/(enable|disable|restore|revert|state|status|storage)',
   'POST /access/(users|groups)', 'DELETE /access/(users|groups)/:id',
   'POST /system/adopt',

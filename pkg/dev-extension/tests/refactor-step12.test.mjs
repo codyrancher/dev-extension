@@ -1187,6 +1187,16 @@ const WRITES = [
   ['POST /me/hooks/repo/pull', true],
   // How new conversations connect (2026-12-15): the choice and the AWS values, written by the holder like every setting.
   ['POST /claude/connection', true],
+  // Machines (designs/machines, step B1): the person's machines and machine workspaces, each record written by the holder.
+  ['POST /me/machines', true],
+  ['POST /me/machines/k3x9q2m7ab/scan', true],
+  ['POST /me/machines/k3x9q2m7ab/pin', true],
+  ['POST /me/machines/k3x9q2m7ab/password', true],
+  ['POST /me/machines/k3x9q2m7ab/check', true],
+  ['POST /me/machines/k3x9q2m7ab/use-key', true],
+  ['DELETE /me/machines/k3x9q2m7ab', true],
+  ['POST /me/machines/k3x9q2m7ab/workspaces', true],
+  ['DELETE /me/machine-workspaces/home-server', true],
 ];
 
 test('the static list of the writes the holder makes, against every write route server.mjs serves', () => {
@@ -1235,7 +1245,7 @@ test('server.mjs: the pod on every answer, the gate, then the hook before every 
   for (const later of ['const eventStream = ', 'const agentsApiPath = ', "if (url.pathname.startsWith('/jira/')", 'const conversationImageTo = ', 'for (const [method, pattern, handler] of routes)']) {
     assert.ok(hook < at(later), `the hook before ${ later }`);
   }
-  assert.match(handler, /const answer = await callerRequest\.run\(req, \(\) => handler\(m, url, body, req\)\);\n\n\s+\/\/[^\n]+\n\s+return send\(res, 200, writeForwardWanted\(method, url\.pathname\) \? writeForwardServed\(answer, \{ pod: AUTO_HOST, holder: auto\.holder, hop: req\.headers\[WRITE_FORWARD_HOP\] \}\) : answer\);/);
+  assert.match(handler, /const answer = await callerRequest\.run\(req, \(\) => handler\(m, url, body, req\)\);\n\n\s+\/\/[^\n]+\n\s+return send\(res, routeStatusOf\(answer\), writeForwardWanted\(method, url\.pathname\) \? writeForwardServed\(answer, \{ pod: AUTO_HOST, holder: auto\.holder, hop: req\.headers\[WRITE_FORWARD_HOP\] \}\) : answer\);/);
   // Streams stay where they land: the upgrade has no hook.
   assert.ok(!server.slice(server.indexOf("server.on('upgrade',")).includes('holderWrite('));
   assert.match(fnOf(server, 'function readBody(req) {'), /if \(req\.devBody\) \{/);
