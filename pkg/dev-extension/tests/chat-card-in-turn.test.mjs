@@ -194,6 +194,15 @@ test('answered from inside the card, the focus goes to the next card\'s first an
   assert.equal(document.activeElement.textContent, 'Small');
 });
 
+test('the next card\'s face takes the focus when it names one: a review\'s Submit answers, after its Back', () => {
+  const self = drawer(ROWS);
+
+  self.cardFocus = true;
+  self.askEl().innerHTML = '<section data-testid="chat-dialog"><button data-testid="chat-dialog-option">Back</button><button data-testid="chat-dialog-option" data-card-face>Submit answers</button></section>';
+  afterAnswer.call(self);
+  assert.equal(document.activeElement.textContent, 'Submit answers');
+});
+
 test('a next card with only a box to type in takes the focus into the box', () => {
   const self = drawer(ROWS);
 

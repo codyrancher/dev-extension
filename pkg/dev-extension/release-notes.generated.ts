@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1025",
+    "date": "2026-12-20",
+    "summary": "A structured chat says how long it has been working; the review of several answers has Back and Submit answers on the right, and Back and Next sit after the Other box."
+  },
+  {
     "version": "0.3.1024",
     "date": "2026-12-20",
     "summary": "On the Workspaces page, Create workspace replaces Members and opens an agent with the workspace prompt ready to send; the small working mark is moving from its first frame."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.994",
     "date": "2026-12-16",
     "summary": "Reported active structured chat conversations as running so newly created conversations open directly instead of showing the resting screen."
-  },
-  {
-    "version": "0.3.993",
-    "date": "2026-12-16",
-    "summary": "Enabled structured chat by default for new Antigravity and Claude Code conversations, with a Settings toggle for legacy tmux and full streaming parity."
   }
 ];
 
