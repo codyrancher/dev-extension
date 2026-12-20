@@ -1,4 +1,4 @@
-0.3.1019 2026-12-20 A terminal chat no longer shows another conversation's history or reopens it, and the ones that already did are put back from their own record.
+0.3.1020 2026-12-20 A terminal chat no longer shows another conversation's history or reopens it, and the ones that already did are put back from their own record.
 0.3.1018 2026-12-19 Stop ends a claude reply at once and follow-ups go in order; a workspace made during an update keeps its first message and sends it after; a chat's errors say what to do next.
 0.3.1017 2026-12-19 New chats start structured everywhere when Structured chat is on, the drawer's + included; chats connect at once, and a message sent before then goes once connected.
 0.3.1016 2026-12-17 0.3.1015 again, which a slow install rolled back: on a phone, Back closes the menu drawer and never leaves Workbench for the login page.

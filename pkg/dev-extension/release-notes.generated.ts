@@ -9,7 +9,7 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
-    "version": "0.3.1019",
+    "version": "0.3.1020",
     "date": "2026-12-20",
     "summary": "A terminal chat no longer shows another conversation's history or reopens it, and the ones that already did are put back from their own record."
   },
