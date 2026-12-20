@@ -20,6 +20,8 @@ const readline = require('node:readline');
 const argv = process.argv.slice(2);
 const flag = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : '');
 const mode = argv.includes('--dangerously-skip-permissions') ? 'bypassPermissions' : (flag('--permission-mode') || 'default');
+// What claude's mode is now. It says a change as system/status, and each turn's init says the mode as it is then.
+let current = mode;
 const host = flag('--permission-prompt-tool') === 'stdio';
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 const waiting = new Map();
@@ -35,16 +37,22 @@ async function turn(text) {
   const [tool, arg] = text.split(' ');
   const id = 'toolu_' + tool;
   const QUESTIONS = [{ question: 'Which color?', header: 'Color', multiSelect: false, options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: 'cool' }] }];
+  if (arg === 'three') {
+    QUESTIONS.push(
+      { question: 'Which shape?', header: 'Shape', multiSelect: false, options: [{ label: 'Round', description: 'r', preview: '( )' }, { label: 'Square', description: 's', preview: '[ ]' }] },
+      { question: 'Which sizes?', header: 'Sizes', multiSelect: true, options: [{ label: 'Small', description: 's' }, { label: 'Large', description: 'l' }] },
+    );
+  }
   const input = tool === 'Bash' ? { command: 'touch ' + arg, description: 'make a file' }
     : tool === 'AskUserQuestion' ? { questions: QUESTIONS } : { plan: '1. Make a file.', planFilePath: '/nonexistent/plan.md' };
   const offered = host || tool === 'Bash';
 
-  send({ type: 'system', subtype: 'init', session_id: 'fake-session', model: 'fake-model', permissionMode: mode });
+  send({ type: 'system', subtype: 'init', session_id: 'fake-session', model: 'fake-model', permissionMode: current });
   if (!offered) {
     result(id, '<tool_use_error>Error: No such tool available: ' + tool + '</tool_use_error>', true);
   } else {
     send({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: tool, input }] } });
-    const asks = tool === 'Bash' ? mode !== 'bypassPermissions' : tool === 'AskUserQuestion' || mode === 'plan';
+    const asks = tool === 'Bash' ? current !== 'bypassPermissions' : tool === 'AskUserQuestion' || current === 'plan';
 
     if (asks && !host) {
       result(id, 'touch in ' + arg + ' needs approval.', true);
@@ -62,6 +70,9 @@ async function turn(text) {
       } else if (tool === 'AskUserQuestion') {
         result(id, 'Your questions have been answered: ' + JSON.stringify(answer.updatedInput.answers));
       } else {
+        // As claude 2.1.353 does once a plan is approved: its new mode, before the tool's result.
+        current = 'default';
+        send({ type: 'system', subtype: 'status', status: null, permissionMode: current, session_id: 'fake-session' });
         result(id, 'User has approved exiting plan mode.');
       }
     }
@@ -88,7 +99,7 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line
  * A chat on the fake claude, in `mode` as agents-api gives it (state-api.mjs, buildStructuredAttachOpts): bypass is
  * `dangerouslySkipPermissions`, any other mode `--permission-mode` with bypass allowed. `answer(req)` answers each ask.
  */
-async function chat(t, { mode, say, answer }) {
+async function chat(t, { mode, say, answer, onEvent }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-asks-'));
   const bin = path.join(dir, 'claude');
   const log = path.join(dir, 'asked.log');
@@ -109,6 +120,7 @@ async function chat(t, { mode, say, answer }) {
 
   adapter.on('error', () => {});
   adapter.on('event', (e) => {
+    onEvent?.(e, adapter);
     if (e.type === ADAPTER_EVENT_TYPES.REQUEST_OPEN) {
       opened.push(e.request);
       // As the page does: on the request it was shown, once the state has it.
@@ -124,7 +136,7 @@ async function chat(t, { mode, say, answer }) {
   await adapter.sendTurn(say.replace('MARKER', marker));
   const asked = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
 
-  return { opened, results, ran: fs.existsSync(marker), asked, args: adapter.spawnArgs };
+  return { opened, results, ran: fs.existsSync(marker), asked, args: adapter.spawnArgs, mode: adapter.state.mode };
 }
 
 const allow = (adapter, req) => adapter.respondToRequest(req.requestId, 'allow');
@@ -217,4 +229,44 @@ test('claudeAnswers keeps answers given by question, and gives the others to the
   assert.deepEqual(claudeAnswers(qs, { 'cr-1': 'a' }), { 'A?': 'a' });
   assert.deepEqual(claudeAnswers(qs, { 'B?': 'b', 'cr-1': 'a' }), { 'B?': 'b', 'A?': 'a' });
   assert.deepEqual(claudeAnswers([], { x: 'y' }), { x: 'y' }, 'no questions known: as given');
+});
+
+test('several questions: the request carries them all, whole and in order, and one answer to them all reaches claude by question', async(t) => {
+  // The page steps through them and answers once at the end, by question text (C's ChatQuestion): a multi-select's
+  // ticks joined with ", ", a question left blank left out, which claude takes as unanswered.
+  const r = await chat(t, {
+    mode:   'manual',
+    say:    'AskUserQuestion three',
+    answer: (adapter, req) => adapter.respondToUserInput(req.requestId, { 'Which color?': 'Blue', 'Which sizes?': 'Small, Large' }),
+  });
+  const [card] = r.opened;
+
+  assert.deepEqual(card.questions.map((q) => [q.question, q.multiSelect, q.options.map((o) => o.preview || o.label)]), [
+    ['Which color?', false, ['Red', 'Blue']],
+    ['Which shape?', false, ['( )', '[ ]']],
+    ['Which sizes?', true, ['Small', 'Large']],
+  ]);
+  assert.deepEqual(r.asked.map((a) => a.answer.updatedInput.answers), [{ 'Which color?': 'Blue', 'Which sizes?': 'Small, Large' }], 'one answer, by question');
+  assert.equal(r.asked[0].answer.updatedInput.questions.length, 3, 'with the questions as asked');
+  assert.deepEqual(r.results.map((c) => c.status), ['completed']);
+  // Mutations: the request with the first question only; an answer by question taken as one for the next unanswered -
+  // "Small, Large" goes to the shape.
+});
+
+test('a plan approved: the mode claude says it is in now is the chat\'s at once, not at its next turn', async(t) => {
+  const changes = [];
+  const r = await chat(t, {
+    mode:    'plan',
+    say:     'ExitPlanMode',
+    answer:  allow,
+    onEvent: (e, adapter) => e.type === ADAPTER_EVENT_TYPES.MODEL_CHANGED && changes.push([e.mode, adapter.state.mode]),
+  });
+
+  assert.equal(r.mode, 'default', 'the turn is over, and no init has come since the approval');
+  assert.deepEqual(changes, [['default', 'default']], 'said once, with the state');
+
+  const kept = await chat(t, { mode: 'plan', say: 'ExitPlanMode', answer: denyWith('not yet') });
+
+  assert.equal(kept.mode, 'plan', 'a plan turned down stays in plan mode');
+  // Mutation: system/status not read - the mode is still plan until the next turn's init.
 });
