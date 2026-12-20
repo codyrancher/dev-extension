@@ -157,6 +157,17 @@ const chatHookRenderKeys = new Map<string, { sig: string; key: number }>();
 const widgetHooksById = new Map<string, CompiledWidgetHookEntry>();
 const lastWorkingWidgetHooks = new Map<string, CompiledWidgetHookEntry>();
 const widgetHookRenderKeys = new Map<string, { sig: string; key: number }>();
+/**
+ * Each page hook's compiled component and what it was compiled from. A snapshot that changes neither keeps the same
+ * component, so DevShell patches the page rather than mounting it again: a page that throws in setup is mounted once
+ * per version, not once per push of /me/hooks.
+ */
+const compiledPages = new Map<string, { sig: string; compiled: { component: Record<string, unknown>; scopedCss: string; unstable: boolean } }>();
+/**
+ * What this tab last told dev-api of each hook. Every status POST makes dev-api publish /me/hooks, which every open tab
+ * applies, so telling it the same failure again was a loop (10031: about 1,680 POSTs in 25 s on a failing page).
+ */
+const reportedStatus = new Map<string, string>();
 
 /** Lazily load the `@vue/compiler-dom` runtime chunk (`R-1`). */
 function loadRuntimeChunk(): Promise<typeof import('./runtime')> {
@@ -305,6 +316,8 @@ export function clearHooksCache(): void {
   hooksState.adminNotices = [];
   hooksState.toast = null;
   appliedVersions.clear();
+  compiledPages.clear();
+  reportedStatus.clear();
   pendingRecords = null;
   if (deferTimer) {
     clearTimeout(deferTimer);
@@ -318,6 +331,81 @@ export function clearHooksCache(): void {
     }
   }
   hooksState.versionBump++;
+}
+
+/** What a hook was compiled from: its version and its whole source. */
+function hookSig(h: HookRecord): string {
+  const source = String(h.source || '');
+  let hash = 0x811c9dc5;
+
+  for (let i = 0; i < source.length; i++) {
+    hash = Math.imul(hash ^ source.charCodeAt(i), 0x01000193) >>> 0;
+  }
+
+  return `${ Number(h.version || 1) }:${ Number(h.apiVersion || 1) }:${ source.length }:${ hash.toString(36) }`;
+}
+
+/** Tell dev-api a hook's status unless it is what this tab last told it: a repeat would only publish /me/hooks again. */
+function reportStatusOnce(id: string, status: { state: string; version?: number; error?: string }): void {
+  const said = JSON.stringify([status.state, Number(status.version || 1), status.error || '']);
+
+  if (reportedStatus.get(id) === said) {
+    return;
+  }
+  reportedStatus.set(id, said);
+  reportMyHookStatus(id, status).catch(() => {
+    // Not said after all: the next snapshot may say it.
+    if (reportedStatus.get(id) === said) {
+      reportedStatus.delete(id);
+    }
+  });
+}
+
+/**
+ * Write a hook's failure. The same failure as the one already written (state, version and words) keeps whether it was
+ * seen and dismissed: the person has seen it until the hook's version or its error changes.
+ */
+function setFailure(id: string, next: HookRuntimeStatus): void {
+  const prev = hooksState.statuses[id];
+
+  if (prev && prev.state === next.state && prev.version === next.version
+    && (prev.error || prev.runtimeError || '') === (next.error || next.runtimeError || '')) {
+    next.seenFailure = Boolean(prev.seenFailure);
+    if (prev.dismissed !== undefined) {
+      next.dismissed = prev.dismissed;
+    }
+  }
+  hooksState.statuses[id] = next;
+}
+
+/**
+ * A hook's error after it mounted. A new one is written unseen and told to dev-api; the same error from the same
+ * version again (a page drawn again, a chat block re-rendered) changes nothing, so a seen failure stays seen.
+ */
+function noteRuntimeError(h: HookRecord, err: Error): void {
+  const version = Number(h.version || 1);
+  const message = err.message || String(err);
+  const prev = hooksState.statuses[h.id];
+
+  if (prev && prev.state === 'runtime-error' && prev.version === version && prev.runtimeError === message) {
+    return;
+  }
+  hooksState.statuses[h.id] = {
+    state: 'runtime-error', version, runtimeError: message, dismissed: false, seenFailure: false,
+  };
+  hooksState.versionBump++;
+  reportStatusOnce(h.id, { state: 'runtime-error', version: h.version, error: message });
+}
+
+/**
+ * A hook that compiled: ok, unless this version already failed after it mounted. Compiling it again does not undo
+ * that, so its failure is still counted, and still pulses until seen, on every page and not only its own.
+ */
+function compiledStatus(h: HookRecord): HookRuntimeStatus {
+  const version = Number(h.version || 1);
+  const prev = hooksState.statuses[h.id];
+
+  return prev && prev.state === 'runtime-error' && prev.version === version ? prev : { state: 'ok', version };
 }
 
 /** Mark failing hook rows or hung state as seen (stops pill / row pulse). */
@@ -600,7 +688,7 @@ export async function applyHooksSnapshot(
       } catch (err) {
         const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number; reason?: string; missingModule?: string };
 
-        hooksState.statuses[h.id] = {
+        setFailure(h.id, {
           state:              'failed',
           version:            Number(h.version || 1),
           error:              e.message || String(err),
@@ -610,7 +698,7 @@ export async function applyHooksSnapshot(
           missingModule:      e.missingModule || '',
           workbenchVersion:   OUR_VERSION,
           seenFailure:        false,
-        };
+        });
       }
     }
 
@@ -634,7 +722,7 @@ export async function applyHooksSnapshot(
         const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number; reason?: string; missingModule?: string };
 
         registerNavHook(null);
-        hooksState.statuses[navHook.id] = {
+        setFailure(navHook.id, {
           state:              'failed',
           version:            Number(navHook.version || 1),
           error:              e.message || String(err),
@@ -644,39 +732,30 @@ export async function applyHooksSnapshot(
           missingModule:      e.missingModule || '',
           workbenchVersion:   OUR_VERSION,
           seenFailure:        false,
-        };
-        reportMyHookStatus(navHook.id, { state: 'failed', version: navHook.version, error: e.message }).catch(() => undefined);
+        });
+        reportStatusOnce(navHook.id, { state: 'failed', version: navHook.version, error: e.message });
       }
     } else {
       registerNavHook(null);
     }
 
-    // Compile page hooks.
+    // Compile page hooks. A page may import any module, so a module that changed compiles every page again.
     clearHookPages();
+    const modulesSig = enabled.filter((h) => h.kind === 'module').map((h) => `${ h.id }@${ hookSig(h) }`).sort().join(',');
+
     for (const h of enabled) {
       if (h.kind !== 'page' || !h.path) {
         continue;
       }
       try {
-        const compiled = runtime.compileHookPage(h, {
+        const sig = `${ hookSig(h) }|${ modulesSig }`;
+        const kept = compiledPages.get(h.id);
+        const compiled = kept && kept.sig === sig ? kept.compiled : runtime.compileHookPage(h, {
           ...ctxBase,
-          onError: (runtimeErr: Error) => {
-            hooksState.statuses[h.id] = {
-              state:        'runtime-error',
-              version:      Number(h.version || 1),
-              runtimeError: runtimeErr.message || String(runtimeErr),
-              dismissed:    false,
-              seenFailure:  false,
-            };
-            hooksState.versionBump++;
-            reportMyHookStatus(h.id, {
-              state:   'runtime-error',
-              version: h.version,
-              error:   runtimeErr.message || String(runtimeErr),
-            }).catch(() => undefined);
-          },
+          onError: (runtimeErr: Error) => noteRuntimeError(h, runtimeErr),
         });
 
+        compiledPages.set(h.id, { sig, compiled });
         h.unstable = compiled.unstable;
         runtime.injectHookStyle(h.id, compiled.scopedCss);
         registerHookPage(h.path, {
@@ -686,7 +765,7 @@ export async function applyHooksSnapshot(
           replaces:  Boolean(h.replaces),
           component: compiled.component,
         });
-        hooksState.statuses[h.id] = { state: 'ok', version: Number(h.version || 1) };
+        hooksState.statuses[h.id] = compiledStatus(h);
         const prevVer = appliedVersions.get(h.id);
 
         if (opts.isLiveUpdate && prevVer !== undefined && prevVer !== Number(h.version || 1)) {
@@ -697,7 +776,7 @@ export async function applyHooksSnapshot(
         const e = err as Error & { apiVersionMismatch?: boolean; requiredApiVersion?: number; reason?: string; missingModule?: string };
 
         runtime.removeHookStyle(h.id);
-        hooksState.statuses[h.id] = {
+        setFailure(h.id, {
           state:              'failed',
           version:            Number(h.version || 1),
           error:              e.message || String(err),
@@ -707,8 +786,8 @@ export async function applyHooksSnapshot(
           missingModule:      e.missingModule || '',
           workbenchVersion:   OUR_VERSION,
           seenFailure:        false,
-        };
-        reportMyHookStatus(h.id, { state: 'failed', version: h.version, error: e.message }).catch(() => undefined);
+        });
+        reportStatusOnce(h.id, { state: 'failed', version: h.version, error: e.message });
       }
     }
 
@@ -723,21 +802,7 @@ export async function applyHooksSnapshot(
       try {
         const compiled = runtime.compileHookChat(h, {
           ...ctxBase,
-          onError: (runtimeErr: Error) => {
-            hooksState.statuses[h.id] = {
-              state:        'runtime-error',
-              version:      Number(h.version || 1),
-              runtimeError: runtimeErr.message || String(runtimeErr),
-              dismissed:    false,
-              seenFailure:  false,
-            };
-            hooksState.versionBump++;
-            reportMyHookStatus(h.id, {
-              state:   'runtime-error',
-              version: h.version,
-              error:   runtimeErr.message || String(runtimeErr),
-            }).catch(() => undefined);
-          },
+          onError: (runtimeErr: Error) => noteRuntimeError(h, runtimeErr),
         });
 
         h.unstable = compiled.unstable;
@@ -762,7 +827,7 @@ export async function applyHooksSnapshot(
 
         chatHooksBySigil.set(sigil, entry);
         lastWorkingChatHooks.set(h.id, entry);
-        hooksState.statuses[h.id] = { state: 'ok', version: Number(h.version || 1) };
+        hooksState.statuses[h.id] = compiledStatus(h);
         const prevVer = appliedVersions.get(h.id);
 
         if (opts.isLiveUpdate && prevVer !== undefined && prevVer !== Number(h.version || 1)) {
@@ -778,7 +843,7 @@ export async function applyHooksSnapshot(
         } else {
           runtime.removeHookStyle(h.id);
         }
-        hooksState.statuses[h.id] = {
+        setFailure(h.id, {
           state:              'failed',
           version:            Number(h.version || 1),
           showingVersion:     fallback ? fallback.version : undefined,
@@ -789,8 +854,8 @@ export async function applyHooksSnapshot(
           missingModule:      e.missingModule || '',
           workbenchVersion:   OUR_VERSION,
           seenFailure:        false,
-        };
-        reportMyHookStatus(h.id, { state: 'failed', version: h.version, error: e.message }).catch(() => undefined);
+        });
+        reportStatusOnce(h.id, { state: 'failed', version: h.version, error: e.message });
       }
     }
 
@@ -803,21 +868,7 @@ export async function applyHooksSnapshot(
       try {
         const compiled = runtime.compileHookWidget(h, {
           ...ctxBase,
-          onError: (runtimeErr: Error) => {
-            hooksState.statuses[h.id] = {
-              state:        'runtime-error',
-              version:      Number(h.version || 1),
-              runtimeError: runtimeErr.message || String(runtimeErr),
-              dismissed:    false,
-              seenFailure:  false,
-            };
-            hooksState.versionBump++;
-            reportMyHookStatus(h.id, {
-              state:   'runtime-error',
-              version: h.version,
-              error:   runtimeErr.message || String(runtimeErr),
-            }).catch(() => undefined);
-          },
+          onError: (runtimeErr: Error) => noteRuntimeError(h, runtimeErr),
         });
 
         h.unstable = compiled.unstable;
@@ -840,7 +891,7 @@ export async function applyHooksSnapshot(
 
         widgetHooksById.set(h.id, entry);
         lastWorkingWidgetHooks.set(h.id, entry);
-        hooksState.statuses[h.id] = { state: 'ok', version: Number(h.version || 1) };
+        hooksState.statuses[h.id] = compiledStatus(h);
         const prevVer = appliedVersions.get(h.id);
 
         if (opts.isLiveUpdate && prevVer !== undefined && prevVer !== Number(h.version || 1)) {
@@ -856,7 +907,7 @@ export async function applyHooksSnapshot(
         } else {
           runtime.removeHookStyle(h.id);
         }
-        hooksState.statuses[h.id] = {
+        setFailure(h.id, {
           state:              'failed',
           version:            Number(h.version || 1),
           showingVersion:     fallback ? fallback.version : undefined,
@@ -867,8 +918,8 @@ export async function applyHooksSnapshot(
           missingModule:      e.missingModule || '',
           workbenchVersion:   OUR_VERSION,
           seenFailure:        false,
-        };
-        reportMyHookStatus(h.id, { state: 'failed', version: h.version, error: e.message }).catch(() => undefined);
+        });
+        reportStatusOnce(h.id, { state: 'failed', version: h.version, error: e.message });
       }
     }
 

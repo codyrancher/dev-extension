@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1032",
+    "date": "2026-12-20",
+    "summary": "A page hook that fails no longer reloads its page in a loop or keeps telling Workbench it failed; once seen, its failure stays seen, and an unseen one pulses on every page."
+  },
+  {
     "version": "0.3.1031",
     "date": "2026-12-20",
     "summary": "On My Work, a background subagent asking permission is titled \"A subagent asks to run Bash\" (or its tool), not whatever claude said last."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1001",
     "date": "2026-12-16",
     "summary": "Kept the top header fixed in place on mobile so page scrolling and focus changes cannot push it out of view."
-  },
-  {
-    "version": "0.3.1000",
-    "date": "2026-12-16",
-    "summary": "Improved realtime structured chat streaming (thought deltas, tool calls, live prompts, instant turn acks, no blank placeholders) and hid the Terminal toggle on structured chats."
   }
 ];
 
