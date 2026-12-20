@@ -1,1 +1,1 @@
-0.3.1020	19c4e946b44b0aed	A terminal chat no longer shows another conversation's history or reopens it, and the ones that already did are put back from their own record.
+0.3.1022	19c4e946b44b0aed	The footer's Ranchers and shared browser are one status item; a chat's questions, permissions and plans sit in its history, plans shown in full and several questions asked one at a time.

@@ -9,9 +9,14 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
-    "version": "0.3.1020",
+    "version": "0.3.1022",
     "date": "2026-12-20",
-    "summary": "A terminal chat no longer shows another conversation's history or reopens it, and the ones that already did are put back from their own record."
+    "summary": "The footer's Ranchers and shared browser are one status item; a chat's questions, permissions and plans sit in its history, plans shown in full and several questions asked one at a time."
+  },
+  {
+    "version": "0.3.1021",
+    "date": "2026-12-20",
+    "summary": "On a phone the menu opens at once and Back stays in Workbench; a terminal chat never shows another chat's history; No on a permission refuses it; the Claude meter no longer says login."
   },
   {
     "version": "0.3.1018",
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.991",
     "date": "2026-12-16",
     "summary": "Enabled structured chat by default for new Antigravity and Claude Code conversations, with a Settings toggle for legacy tmux and full streaming parity."
-  },
-  {
-    "version": "0.3.990",
-    "date": "2026-12-16",
-    "summary": "Kept mobile modals below the title bar everywhere, added structured Antigravity ACP and Claude stream-json chat modes, Send anyway recovery, My Work ask chips, and 32MB media viewer."
   }
 ];
 
