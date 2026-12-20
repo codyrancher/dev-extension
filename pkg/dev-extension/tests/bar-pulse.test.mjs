@@ -1,9 +1,10 @@
 // A phone's ☰ (dev-drawer-toggle) is the Workbench menu button there, and it did not breathe when a hook failed
 // (10030's surprise 16): DevShell asked it to pulse and named why, but UiIconButton stills every pulse at
-// `size="bar"`, since the bar's buttons have no box. It now breathes as the desktop's menu button does when it asks
-// to (`barPulse`), and the bar's other pulsing buttons, the bell and Ask, stay as they were. The rules are read as the
-// cascade has them: UiIconButton's own scoped SCSS, compiled, applied to the button it renders for each of the bar's
-// call sites, at a phone's width, with and without reduced motion.
+// `size="bar"`, since the bar's buttons have no box, and that had stilled the bell and the Assistant too. All three
+// now ask to breathe (`barPulse`) as the desktop's menu button does (the person, 2026-12-20: "Both pulse again"), each
+// still once what it opens is open, and the bell's and the Assistant's 800ms "seen" rules end it. The rules are read
+// as the cascade has them: UiIconButton's own scoped SCSS, compiled, applied to the button it renders for each of the
+// bar's call sites, at a phone's and a desktop's width, with and without reduced motion.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,6 +13,9 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { parse, compileScript, compileStyle, compileTemplate } from '@vue/compiler-sfc';
+
+import { inboxView } from '../inbox-items.mjs';
+import { inboxStateMark } from '../inbox-state.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(PKG, rel), 'utf8');
@@ -188,9 +192,13 @@ function barPulsers() {
   return out.sort();
 }
 
-test('the bar\'s pulsing buttons are the bell, Ask and a phone\'s ☰, and only the ☰ asks to breathe there', () => {
-  assert.deepEqual(barPulsers(), [['dev-ask', false], ['dev-drawer-toggle', true], ['dev-inbox-bell', false]]);
-  assert.match(read('pages/DevShell.vue'), /<UiIconButton\n\s+:icon="drawer \? 'icon-close' : 'icon-menu'"\n\s+size="bar"\n\s+:pulse="brandPulse && !drawer"\n\s+bar-pulse\n/, 'while what the menu holds is unseen, until the drawer is opened');
+test('the bar\'s pulsing buttons are the bell, Ask and a phone\'s ☰, and each asks to breathe there', () => {
+  assert.deepEqual(barPulsers(), [['dev-ask', true], ['dev-drawer-toggle', true], ['dev-inbox-bell', true]]);
+  const shell = read('pages/DevShell.vue');
+
+  assert.match(shell, /<UiIconButton\n\s+:icon="drawer \? 'icon-close' : 'icon-menu'"\n\s+size="bar"\n\s+:pulse="brandPulse && !drawer"\n\s+bar-pulse\n/, 'while what the menu holds is unseen, until the drawer is opened');
+  assert.match(shell, /\s+:pulse="!narrow && assistantBadge\.pulse"\n\s+bar-pulse\n[\s\S]{0,200}:aria-expanded="\(narrow \? conversations : drawerLive\.open\) \? 'true' : 'false'"[\s\S]{0,120}data-testid="dev-ask"/, 'the Assistant, on a desktop, while a message is unseen');
+  assert.match(read('components/InboxBell.vue'), /\s+:pulse="pulse"\n\s+bar-pulse\n[\s\S]{0,120}:aria-expanded="inbox\.open \? 'true' : 'false'"[\s\S]{0,80}data-testid="dev-inbox-bell"/, 'the bell, while an item is unseen');
 });
 
 test('a phone\'s ☰ breathes as the desktop\'s menu button does: the tint and halo, its glyph in the accent', () => {
@@ -223,19 +231,97 @@ test('under reduced motion the ☰ is a still tint with an accent edge, as the d
   assert.equal(won['box-shadow'].value, 'inset 0 0 0 1px var(--dev-accent)');
 });
 
-test('the bell and Ask stay still on the bar while they pulse, as before, and a pulse off the bar still breathes', () => {
-  for (const props of [{ icon: 'icon-notify-bell', 'aria-expanded': 'false' }, { tone: 'muted', active: false, 'aria-expanded': 'false' }]) {
-    const button = rendered({ ...props, size: 'bar', pulse: true });
+test('the bell and Ask breathe as the ☰ does, each still once what it opens is open; a bar button that does not ask stays still', () => {
+  const DESKTOP = { ...PHONE, width: 1440 };
 
-    assert.deepEqual(pulseOf(button, PHONE), { animation: 'none', tint: false, color: 'var(--muted)' });
-    assert.deepEqual(pulseOf(button, { ...PHONE, width: 1440 }), { animation: 'none', tint: false, color: 'var(--muted)' }, 'on a desktop too');
+  for (const [name, props] of [['the bell', { icon: 'icon-notify-bell', badge: 2 }], ['Ask', { tone: 'muted' }]]) {
+    const closed = rendered({
+      ...props, size: 'bar', pulse: true, barPulse: true, active: false, 'aria-expanded': 'false',
+    });
+
+    assert.deepEqual(pulseOf(closed, DESKTOP), { animation: BREATHES, tint: true, color: 'var(--dev-accent)' }, `${ name } breathes`);
+    const open = rendered({
+      ...props, size: 'bar', pulse: true, barPulse: true, active: true, 'aria-expanded': 'true',
+    });
+
+    assert.equal(pulseOf(open, DESKTOP).animation, 'none', `${ name } open is a button in its normal state`);
   }
-  assert.equal(pulseOf(rendered({ icon: 'icon-x', size: 'md', pulse: true }), PHONE).animation, BREATHES);
+  assert.deepEqual(pulseOf(rendered({ icon: 'icon-x', size: 'bar', pulse: true, 'aria-expanded': 'false' }), DESKTOP), { animation: 'none', tint: false, color: 'var(--muted)' }, 'one that does not ask');
+  assert.equal(pulseOf(rendered({ icon: 'icon-x', size: 'md', pulse: true }), PHONE).animation, BREATHES, 'a pulse off the bar breathes, as ever');
+});
+
+/** One of a component's own members (a computed, watcher or method from `head`), with `names` given to it. */
+function member(file, head, names = {}) {
+  const src = read(file);
+  const at = src.indexOf(`\n    ${ head }`);
+
+  assert.ok(at >= 0, `${ file } has ${ head }`);
+  const body = src.slice(src.indexOf('(', at), src.indexOf('\n    },', at) + 6);
+
+  // eslint-disable-next-line no-new-func
+  return new Function(...Object.keys(names), `return function ${ body }`)(...Object.values(names));
+}
+
+test('the bell breathes until its panel has been open 800ms; open, it is still, and a stray press leaves it breathing', () => {
+  const items = [{ id: 'credential', group: 'needs', fp: 'a', title: 'Renew' }, { id: 'announcement-x', group: 'fyi', fp: 'x:1', title: 'News' }];
+  let marks = {};
+  const timers = [];
+  const names = {
+    setTimeout: (fn, ms) => timers.push([fn, ms]), clearTimeout: () => undefined, inboxSheetShown: () => undefined, document: { activeElement: null },
+    // What markInboxRead keeps for what the open panel shows (inbox.ts): each item seen at its fingerprint.
+    markInboxRead: () => {
+      marks = Object.fromEntries(items.map((item) => [item.id, inboxStateMark(marks[item.id], item, 'seen', 1)]));
+    },
+  };
+  const pulse = member('components/InboxBell.vue', 'pulse() {');
+  const opened = member('components/InboxBell.vue', '\'inbox.open\'(open) {', names);
+  const bell = {
+    inbox: { ready: true, open: false }, get view() { return inboxView(items, marks); }, narrow: false, measureGap: () => undefined, $refs: {},
+  };
+  const drawn = () => pulseOf(rendered({
+    icon: 'icon-notify-bell', size: 'bar', pulse: pulse.call(bell), barPulse: true, active: bell.inbox.open, 'aria-expanded': bell.inbox.open ? 'true' : 'false',
+  }), { ...PHONE, width: 1440 }).animation;
+
+  assert.equal(drawn(), BREATHES, 'two unseen');
+  // A stray press: open and shut before 800ms, so nothing is seen.
+  bell.inbox.open = true;
+  opened.call(bell, true);
+  assert.equal(drawn(), 'none', 'open, still');
+  bell.inbox.open = false;
+  opened.call(bell, false);
+  timers.filter(([, ms]) => ms === 800).forEach(([fn]) => fn());
+  assert.equal(drawn(), BREATHES, 'shut too soon: still unseen');
+  timers.length = 0;
+  // Open 800ms: seen, and it does not breathe again once closed.
+  bell.inbox.open = true;
+  opened.call(bell, true);
+  assert.deepEqual(timers.map(([, ms]) => ms), [800]);
+  timers[0][0]();
+  bell.inbox.open = false;
+  opened.call(bell, false);
+  assert.equal(drawn(), 'none', 'seen');
+  items.push({ id: 'vpn', group: 'needs', fp: 'v', title: 'Sign in' });
+  assert.equal(drawn(), BREATHES, 'something new');
+});
+
+test('the Assistant\'s feed is seen once it has been in front of the person 800ms, which ends its pulse', () => {
+  const timers = [];
+  const seen = [];
+  const feedSeen = member('components/AgentPanel.vue', 'feedSeen(now) {', {
+    setTimeout: (fn, ms) => timers.push([fn, ms]), clearTimeout: () => undefined, markAssistantSeen: (shown) => seen.push(shown),
+  });
+  const panel = { freshKeys: {}, feedView: { shown: ['m1'] } };
+
+  feedSeen.call(panel, 'm1');
+  assert.deepEqual(timers.map(([, ms]) => ms), [800]);
+  timers[0][0]();
+  assert.deepEqual(seen, [['m1']]);
+  assert.match(read('assistant-feed.mjs'), /pulse: visible\.some\(\(m\) => m\.unseen && !m\.resolvedAt\)/, 'and the badge pulses only while one is unseen');
 });
 
 test('the catalog says what barPulse is for, as it says of every prop', () => {
   const entry = JSON.parse(read('ui/catalog.json')).base.UiIconButton;
 
   assert.ok(entry.props.includes('barPulse'));
-  assert.match(entry.purpose, /still at `size="bar"` unless `barPulse` \(a phone's Workbench menu button\)/);
+  assert.match(entry.purpose, /still at `size="bar"` unless `barPulse` \(the bell, the Assistant, a phone's Workbench menu button\)/);
 });

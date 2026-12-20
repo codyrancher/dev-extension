@@ -1181,6 +1181,7 @@ export default {
           :badge="narrow ? '' : (assistantBadge.count || '')"
           :badge-tone="assistantBadge.tone"
           :pulse="!narrow && assistantBadge.pulse"
+          bar-pulse
           aria-keyshortcuts="Control+Shift+Backquote"
           :aria-expanded="(narrow ? conversations : drawerLive.open) ? 'true' : 'false'"
           :active="narrow ? conversations : drawerLive.open"

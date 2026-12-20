@@ -31,9 +31,9 @@ const INBOX_SERVICE_NAMES = {
 
 /**
  * The items only an administrator can act on (multi-user P2.13 part 2, P4.3, P4.8): the services, setting Workbench up,
- * its version, the VPN (until per-person VPNs in F22.4), live-differs, and unreadable person stores.
+ * its version, the VPN (until per-person VPNs in F22.4), and unreadable person stores.
  */
-export const INBOX_ADMIN_ONLY = /^(service-|setup-|apiservice$|dev-version$|cli$|people-|vpn$|ask-vpn$|live-differs$)/;
+export const INBOX_ADMIN_ONLY = /^(service-|setup-|apiservice$|dev-version$|cli$|people-|vpn$|ask-vpn$)/;
 
 /** The items that exist only for an agent of one's own (design B3, P4.9): Claude Code and the person's agents' browser. */
 export const INBOX_AGENT_ONLY = ['cli', 'github-signin', 'ask-github-signin'];
@@ -135,8 +135,6 @@ export function inboxShort(text, max) {
  *   signin        a shared-browser GitHub sign-in asked for and not made: `{ at, reason }`, or null
  *   pin           the release pin's line when it holds Dev back, or ''
  *   releaseNews   what this tab's release hand-off said (release-install.ts): `[{ key, kind, title, message, at }]`
- *   live          this tab runs the live build
- *   liveDiff      live-differs.mjs's `{ differs, why }`
  *   announcements announcements.generated.ts's list: `[{ id, title, body, since, until, action }]`
  *   me            GET /me's answer, or null: its `finishedBy` is the FYI that someone else finished the update (S9)
  *   agentOwn      whether the person has an agent of their own (setup-status `agentOwn`): anything but true leaves
@@ -329,11 +327,8 @@ export function inboxItems(src) {
       at: '', details: '', notes: '', action: null, menu: [], ...v, why: '', dismissible: v.dismissible !== false && v.group !== 'blocking',
     });
   }
-  if (!s.live && s.liveDiff?.differs) {
-    add({
-      id: 'live-differs', group: 'fyi', title: 'Live has changes stable doesn\'t, so a stable tab runs older code than live.', details: String(s.liveDiff.why || ''), action: { id: 'open-live', label: 'Open Workbench Live' }, fp: s.liveDiff.why,
-    });
-  }
+  // Live having changes stable does not is said by the Workbench menu button's pulse and its Live row, not here (the
+  // person, 2026-12-20: "With the pulse of the title I don't think we need this live notification under the bell").
   const nonAdmin = s.isAdmin === false || install.admin === false;
 
   for (const a of s.announcements || []) {

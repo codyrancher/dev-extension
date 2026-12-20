@@ -106,8 +106,9 @@ export default {
     },
 
     /**
-     * At `size="bar"` a pulse is still, as the bar's buttons have no box, unless the button stands for the Workbench
-     * menu button (UiBrandButton), which breathes for what its menu holds: a phone's ☰, the menu's place there.
+     * At `size="bar"` a pulse is still, as the bar's buttons have no box, unless the button asks to breathe there as
+     * the Workbench menu button (UiBrandButton) does: the bell, the Assistant and a phone's ☰, each while what it opens
+     * holds something unseen (the person, 2026-12-20).
      */
     barPulse: {
       type:    Boolean,
