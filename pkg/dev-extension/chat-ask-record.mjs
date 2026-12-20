@@ -13,6 +13,8 @@ const REJECTED = /^The user doesn't want to proceed with this tool use\b/;
 /** A countdown that ran out on a permission: the CLI decided it (chat-dialog.mjs countdownFrom). */
 const SAFETY = /^Permission for this command was denied by a built-in Claude Code safety check/;
 const SAID = 'the user said:\n';
+/** What the adapter sends claude for a structured No without words (claude-stream-adapter.mjs respondToRequest). */
+export const NO_WORDS = 'Denied by user';
 
 /** The words a rejection carries ("To tell you how to proceed, the user said:\n{words}"), or ''. */
 export function saidIn(result) {
@@ -88,10 +90,14 @@ export function askRecord(row, agent, memo = null) {
     return null;
   }
   const result = String(row.result || '');
-  const turnedDown = REJECTED.test(result);
+  // A structured chat's No comes back as the call's error with the denial's own words (claude-stream-adapter.mjs
+  // respondToRequest), never as the terminal's sentence.
+  const turnedDown = REJECTED.test(result) || memo?.decision === 'deny' || (!!row.resultIsError && memo?.decision !== 'allow');
 
   if (row.name === 'ExitPlanMode') {
-    const said = turnedDown ? (memo?.words || saidIn(result)) : '';
+    // A structured No's result is the words themselves, unless they are the adapter's own or claude's error.
+    const own = !REJECTED.test(result) && row.resultIsError && result.trim() !== NO_WORDS && !/^<tool_use_error>/.test(result) ? result.trim() : '';
+    const said = turnedDown ? (memo?.words || saidIn(result) || own) : '';
 
     return {
       kind:  'plan',

@@ -594,6 +594,9 @@ const ChatQuestion = setupComponent('components/chat/ChatQuestion.vue', (from) =
   if (from === '../../agent-signin') {
     return { askAgentSignin: async() => {}, signinAsk: { open: false } };
   }
+  if (from === '../../chat') {
+    return { renderMarkdown: (t) => `<p>${ t }</p>` };
+  }
   throw new Error(`ChatQuestion imports ${ from }`);
 });
 
