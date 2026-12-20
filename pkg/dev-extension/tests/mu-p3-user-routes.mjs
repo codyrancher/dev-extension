@@ -749,7 +749,8 @@ export const MU_P3_USER_ROUTES = [
   },
   {
     call: 'POST /workspaces', now: 'p', where: 'Tools and Ranchers; the sidebar, Workspaces and a workspace', decision: 'own',
-    from: ['tools.ts:createWorkspaceTool', 'workspace-service.ts:requestWorkspace'],
+    // Every page's, the Tools page's included, through askWorkspace (W5): it says what a deferred or held answer came to.
+    from: ['workspace-service.ts:requestWorkspace'],
   },
   {
     call: 'DELETE /workspaces/{x}', now: 'p:ws1', where: 'Tools and Ranchers; the sidebar, Workspaces and a workspace', decision: 'own',

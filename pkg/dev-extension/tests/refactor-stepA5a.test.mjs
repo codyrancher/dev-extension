@@ -31,6 +31,8 @@ import { conversationProject } from '../conversation-id.mjs';
 import { paneSendScript, paneReadyScript, PANE_SEND_RESULTS } from '../pane-send.mjs';
 import { expandImages } from '../draft-images.mjs';
 import { serverPods } from './server-pods-rig.mjs';
+// What /seed holds for a source file: an .mjs without its comments (scripts/seed-strip.mjs).
+import { seedCopyOf } from '../../../scripts/seed-strip.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -597,7 +599,7 @@ test('every pane route is behind the token, and an unknown path is still the 404
 
 /** What dev-api's pane calls are made of, as they ship. */
 const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'paneWrite', 'paneStartStatus', 'typeIntoPane', 'wsStartPane', 'conversationPaneStart', 'conversationType', 'conversationKeys',
-  'conversationRead', 'conversationThinking', 'conversationImage', 'readBytes', 'conversationCli', 'conversationStart'];
+  'conversationRead', 'conversationThinking', 'conversationImage', 'readBytes', 'conversationCli', 'conversationStartedAdapter', 'conversationStart'];
 
 /** The A5a block of the route table, as it ships, and the page's start beside it. */
 function routeTable() {
@@ -927,7 +929,9 @@ test('a background pane start gives up after two minutes with the 503 a page wou
   // `onHold || true`: chats P1's B3 hands the hold through, and the start still waits.
   assert.equal([...steps.matchAll(/await wsStartPane\(record\.name, c\.id, c\.cli, \{ patient: (onHold \|\| )?true \}\)/g)].length, 2);
   assert.match(steps, /await typeIntoPane\(c\.id, c\.prompt \|\| '', \{ patient: (onHold \|\| )?true \}\)/);
-  assert.match(slice('startAutoRun'), /await conversationPaneStart\(id, '', \{ patient: true \}\);/);
+  // An automation's run waits a held restart out, all of it (chats P1 W5): tests/chat-p1-held-create.test.mjs.
+  assert.match(slice('startAutoRun'), /await conversationPaneStart\(id, '', \{ patient: patience \}\);/);
+  assert.match(slice('startAutoRun'), /const patience = \{\n\s+boundMs: AGENTS_API_HOLD_PATIENCE_MS,/);
   for (const name of ['conversationCreate', 'conversationStart', 'conversationFork', 'conversationType']) {
     assert.doesNotMatch(slice(name), /patient/, `${ name } is a page's: it does not wait`);
   }
@@ -1066,6 +1070,10 @@ async function pageRig() {
     lineOf(conversationsSource, 'const CONVERSATION_CALL_MS'),
     lineOf(conversationsSource, 'const PANE_CALL_MS'),
     lineOf(conversationsSource, 'const PANE_READ_CALL_MS'),
+    // What a start ran, as its answer says (chats B3).
+    lineOf(conversationsSource, 'const ADAPTERS'),
+    lineOf(conversationsSource, 'const adapterOf = '),
+    lineOf(conversationsSource, 'const startedAs = '),
     fnOf(conversationsSource, 'const SEND_FAILURE'),
     ...['export async function conversationApi(', 'export function conversationPath(', 'export async function startConversationPane(', 'export async function sendToPane(',
       'export async function typeIntoConversation(', 'export async function pressConversationKeys(', 'export async function readConversationPlace(',
@@ -1293,7 +1301,7 @@ test('the chat\'s send, stop, escape and attach controls carry stable test ids',
 
 // ── Rollout ─────────────────────────────────────────────────────────────────────────────────
 
-test('new routes, not a new version, the seed carries pane-send.mjs, and nothing the agent pod\'s template hashes moved', () => {
+test('new routes, not a new version, the seed carries pane-send.mjs, and nothing the agent pod\'s template hashes moved', async() => {
   assert.equal(Number(/^const VERSION = (\d+);$/m.exec(service)[1]), 3);
   assert.equal(Number(/^const WANT_VERSION = (\d+);$/m.exec(read('pod-state.ts'))[1]), 3);
   assert.equal(AGENTS_API_VERSION, 3);
@@ -1304,7 +1312,7 @@ test('new routes, not a new version, the seed carries pane-send.mjs, and nothing
   const files = Function(`return ${ generated.slice(generated.indexOf('{'), generated.lastIndexOf('}') + 1) }`)();
 
   for (const [name, file] of [['state-api.mjs', 'seed/agent/state-api.mjs'], ['pane-send.mjs', 'pane-send.mjs']]) {
-    assert.equal(files[name], read(file), `the seed carries this ${ name }`);
+    assert.equal(files[name], await seedCopyOf(name, read(file)), `the seed carries this ${ name }`);
   }
   assert.match(service, /function seedModule\(name\) \{\s+return seedImport\(name, /, 'loaded when wanted, through the mount, not at the top');
   assert.doesNotMatch(service, /^import .*pane-send/m);

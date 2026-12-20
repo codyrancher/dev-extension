@@ -20,7 +20,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { minify } from 'terser';
+import { seedCopyOf } from './seed-strip.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SEED = path.join(here, '..', 'pkg', 'dev-extension', 'seed');
@@ -45,15 +45,6 @@ const OUT = path.join(here, '..', 'pkg', 'dev-extension', 'seed.generated.ts');
 // literal. A leftover token is an error rather than a file that half works: see below.
 const SUBSTITUTIONS = { __PATH_SEPARATOR__: '__' };
 
-const STRIP_MJS = new Set([
-  'agy-acp-adapter.mjs',
-  'claude-stream-adapter.mjs',
-  'provider-adapter.mjs',
-  'tmux-legacy-adapter.mjs',
-  'adapter-history.mjs',
-  'rancher-ec2.mjs',
-]);
-
 async function podFile(file) {
   let contents = fs.readFileSync(file, 'utf8');
 
@@ -67,22 +58,8 @@ async function podFile(file) {
     throw new Error(`${ path.basename(file) } still has ${ leftover[0] } in it; add it to SUBSTITUTIONS.`);
   }
 
-  if (STRIP_MJS.has(path.basename(file))) {
-    const shebang = contents.startsWith('#!') ? contents.slice(0, contents.indexOf('\n') + 1) : '';
-    const source = shebang ? contents.slice(shebang.length) : contents;
-    const stripped = await minify(source, {
-      module:   true,
-      compress: false,
-      mangle:   false,
-      format:   { comments: false, beautify: false },
-    });
-
-    if (stripped?.code) {
-      contents = `${ shebang }${ stripped.code }\n`;
-    }
-  }
-
-  return contents;
+  // Every .mjs without its comments (seed-strip.mjs), which keeps the agent ConfigMap well under the proxy's 1 MiB.
+  return seedCopyOf(path.basename(file), contents);
 }
 
 /**

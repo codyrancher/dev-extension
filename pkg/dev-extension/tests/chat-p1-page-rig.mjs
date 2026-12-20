@@ -64,7 +64,7 @@ export async function makeRig({
     `import { chatSocketQuery, chatSocketRetry, CHAT_SOCKET_BEAT_MS, CHAT_SOCKET_CLOSE_RESTART, CHAT_SOCKET_OPEN_MS, CHAT_SOCKET_SILENCE_MS } from ${ url('chat-socket.mjs') };`,
     `import { chatTroubleNone, chatTroubleFailed, chatTroubleDue, chatTroubleLine } from ${ url('chat-quiet.mjs') };`,
     `import { formatToolOutput } from ${ url('chat-format.mjs') };`,
-    `import { promptKey, resendPlan, updateWords } from ${ url('chat-state.mjs') };`,
+    `import { promptKey, resendPlan, updateWords, RAW_WORDS } from ${ url('chat-state.mjs') };`,
     `import { RESTART_NONE, inTurn, restartFailure } from ${ url('chat-restart.mjs') };`,
     'type ChatMessage = any;',
     'type ChatToolCall = any;',
@@ -72,6 +72,8 @@ export async function makeRig({
     'type DialogOption = any;',
     'const ref = <T>(value: T) => ({ value });',
     'const computed = <T>(fn: () => T) => ({ get value() { return fn(); } });',
+    // After the draw, as Vue's: a microtask here, which `flush` runs.
+    'const nextTick = (fn?: any) => Promise.resolve().then(fn);',
     'export const rig: any = { floor: [] as string[], requests: [] as any[], frames: [] as any[], notes: [] as any[], calls: [] as any[], sockets: [] as any[], answer: null as any, hidden: false, watchers: [] as any[] };',
     'const req = (...r: any[]) => { rig.requests.push(r); };',
     // The socket: closed until the test opens it, and each command answered as `rig.answer` says (ok by default; null holds the ack back).
@@ -152,12 +154,16 @@ export async function makeRig({
     lineOf(chatSource, '  const roadWait = ref('),
     lineOf(chatSource, '  const handingOff = ref('),
     lineOf(chatSource, '  const connecting = computed('),
+    innerFn(chatSource, '  function waitsOnWake('),
     lineOf(chatSource, '  const wakingCount = computed('),
     chatSource.slice(chatSource.indexOf('  const heldNote = computed('), chatSource.indexOf('\n  });\n', chatSource.indexOf('  const heldNote = computed(')) + 7),
     lineOf(chatSource, '  const takenOver = computed('),
     'const canForceSend = ref(false);',
     'const forcing = ref(false);',
     'let forceNextSend = false;',
+    lineOf(chatSource, '  let sendAfter = '),
+    lineOf(chatSource, '  let enterOnEmpty = '),
+    lineOf(chatSource, '  const ENTER_LANDS_MS = '),
     'const tails = ref<any>({});',
     'const picks = ref<any>({});',
     'const picked = ref<any>({ model: null, effort: null });',
@@ -180,8 +186,12 @@ export async function makeRig({
     'const sentCheckWait = () => 5000;',
     // What reaches the pod: recorded, and answered as agents-api would.
     'const pressConversationKeys = async(id: string, k: string[]) => req("keys", id, k);',
-    'const typeIntoConversation = async(id: string, t: string) => { req("type", id, t); if (rig.fails?.type) { throw rig.fails.type; } return { ok: true }; };',
-    'const startConversationPane = async(id: string, o?: any) => req("start", id);',
+    // `rig.holdType`, a promise, keeps a tmux send on its way until the test settles it.
+    'const typeIntoConversation = async(id: string, t: string) => { req("type", id, t); if (rig.holdType) { await rig.holdType; } if (rig.fails?.type) { throw rig.fails.type; } return { ok: true }; };',
+    // A start answers what it ran as dev-api does (`rig.started`, chats P1 B3), kept as conversations.ts keeps it.
+    'const startedAs = new Map<string, string>();',
+    'const startedAdapter = (id: string) => startedAs.get(id) || "";',
+    'const startConversationPane = async(id: string, o?: any) => { req("start", id); const ran = rig.started || ""; if (ran) { startedAs.set(id, ran); } return ran; };',
     'const conversationReady = async(id: string) => req("ready", id);',
     'const restConversation = async(id: string) => { req("rest", id); if (rig.fails?.rest) { throw rig.fails.rest; } };',
     'const readConversationPlace = async(id: string, what: string) => { req("read", id, what); return { text: "", ready: true }; };',
@@ -237,6 +247,8 @@ export async function makeRig({
     fnOf(chatSource, 'export function dialogFromAdapterRequests('),
     // The adapters' own words in a state's error (M6), with the function that says them.
     fnOf(chatSource, 'export const ADAPTER_EXIT_WORDS'),
+    fnOf(chatSource, 'export function saidByStatusRow('),
+    fnOf(chatSource, 'export function adapterErrorOf('),
     fnOf(chatSource, 'export function projectAdapterState('),
     fnOf(chatSource, 'export function adapterTroubleLine('),
     innerFn(chatSource, '  function settleCopy('),
@@ -269,7 +281,7 @@ export async function makeRig({
     '  cli, from, heardList, adapterMode, state, pane, paneText, messages, draft, pending, error, attached, alive, polledAt, canSend, structured, connecting, heldCount, heldNote,',
     '  takenOver, manager, code, optionBusy, stopping, answering, reconnecting, reconnectFailed, restart,',
     '  follow, unfollow, heard, begin, send, resend, discard, choose, answerOther, stop, applyOption, restartNow, login, retryReconnect,',
-    '  warm, composerFocus, composerPress, hiddenByTurn, warmFailed, pasting, wakingCount, roadWait, reconnectNow, wentOffline, handoffToAdapter, handoffToTmux, poll, askPush, sending, adapterTrouble, paneId,',
+    '  warm, composerFocus, composerPress, hiddenByTurn, warmFailed, pasting, wakingCount, waitsOnWake, roadWait, reconnectNow, wentOffline, handoffToAdapter, handoffToTmux, poll, askPush, sending, adapterTrouble, paneId,',
     `  ${ [...FLOOR, ...NO_TMUX].join(', ') },`,
     '};',
   ].join('\n'));

@@ -20,13 +20,13 @@ import { fileURLToPath } from 'node:url';
 
 import {
   agentsApiSupervisor, agentsApiStructuredBusy, agentsApiRestartWaits, agentsApiHeldWords, agentsApiHeldUntil, AGENTS_API_VERSION, AGENTS_API_RESTART_HOLD_MS,
-  AGENTS_API_BACKOFF_MS,
+  AGENTS_API_BACKOFF_MS, AGENTS_API_HOLD_LOOK_MS, AGENTS_API_PATIENCE_MS,
 } from '../dev-api/agents-api.mjs';
 import { AGENTS_LISTING_FLOOR_MS, agentsListingApply, agentsListingEmpty } from '../dev-api/agents-listing.mjs';
 import { CONV_ID_PATTERN } from '../dev-api/conv-route.mjs';
 import {
   newSetup, setupRequest, addConversation, setupDue, setupNoted, setupOnHold, setupAdvance, setupFailed, setupResumed, setupSummary, setupToStart,
-  setupToConfirm, STEP_NOTES,
+  setupToConfirm, STEP_NOTES, setupWoken, SETUP_RETRY_MS, SETUP_PENDING_MS,
 } from '../dev-api/workspace-setup.mjs';
 import { conversationProject } from '../conversation-id.mjs';
 
@@ -61,7 +61,7 @@ const working = (adapter) => ({ id: 'agent-1', state: 'working', ...(adapter ? {
  * the clock, and `onExec` and `onSleep` let the pod change as a real one would.
  */
 function rig({
-  records = [], busy = null, answer = {}, onExec = () => {}, onSleep = () => {},
+  records = [], busy = null, answer = {}, onExec = () => {}, onSleep = () => {}, clockSleeps = false,
 } = {}) {
   const t = { now: T0 };
   const pod = {
@@ -71,12 +71,19 @@ function rig({
     records,
   };
   const execs = [];
+  const execAt = [];
   const lines = [];
   const sleeps = [];
+  // The supervisor's own timers (its held restart's looks), run only by passTo, at their times on the fake clock.
+  const timers = [];
   let busyAsked = 0;
+  let asked = 0;
+  // Who is told agents-api may be asked again (onAskable): the setup's wake, once setupRig has one.
+  const hooks = { askable: () => {}, told: 0 };
   const fetchFn = async() => {
     const a = pod.answer;
 
+    asked++;
     if (!a.status) {
       throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED', message: 'refused' } });
     }
@@ -96,14 +103,24 @@ function rig({
 
       return busy ? busy() : agentsApiStructuredBusy(pod.records);
     },
-    exec: async(verb) => {
+    timer:     (fn, ms) => timers.push({ fn, at: t.now + ms }),
+    onAskable: () => {
+      hooks.told++;
+      hooks.askable();
+    },
+    exec:  async(verb) => {
       execs.push(verb);
+      execAt.push(t.now);
       onExec(verb, pod);
 
       return { out: 'state-api started (2) on 8111\ntoken 0123456789abcdef', pod: 'agent-x' };
     },
+    // `clockSleeps`: a sleep is one of the timers passTo runs, so something else may end it first.
     sleep: async(ms) => {
       sleeps.push(ms);
+      if (clockSleeps) {
+        return new Promise((resolve) => timers.push({ fn: resolve, at: t.now + ms }));
+      }
       t.now += ms;
       onSleep(sleeps.length, pod);
     },
@@ -116,8 +133,29 @@ function rig({
     await client.held.running;
   }
 
+  /** The clock moved on to `minutes` past T0 with nothing asking, each of the supervisor's timers run at its time. */
+  async function passTo(minutes) {
+    const end = T0 + minutes * MIN;
+
+    for (;;) {
+      timers.sort((a, b) => a.at - b.at);
+      if (!timers.length || timers[0].at > end) {
+        break;
+      }
+      const due = timers.shift();
+
+      t.now = due.at;
+      due.fn();
+      for (let i = 0; i < 6; i++) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      await client.held.running;
+    }
+    t.now = end;
+  }
+
   return {
-    client, pod, execs, lines, sleeps, readAt, t, busyAsked: () => busyAsked,
+    client, pod, execs, execAt, lines, sleeps, readAt, passTo, t, timers, hooks, busyAsked: () => busyAsked, asked: () => asked,
   };
 }
 
@@ -139,6 +177,148 @@ test('a working structured turn holds a stale seed\'s restart, said once, until 
   assert.ok(r.lines.includes('the structured turns ended after 90s of holding; restarting it'), r.lines.join('\n'));
   assert.equal(r.client.report().restartHeld, null);
   // Mutation: ignore the listing (never wait) - execs is ['restart'] at 0.
+});
+
+test('W3: the restart follows the last turn\'s end within a few seconds, with nothing asking', async() => {
+  const r = rig({ records: [working('stream-json')] });
+
+  await r.readAt(0);
+  // A second held answer while a look is set sets no second one.
+  await r.readAt(0.6);
+  assert.equal(r.timers.length, 1, 'one look at a time');
+  r.t.now = T0;
+  const askedAtHold = r.asked();
+
+  await r.passTo(0.5);
+  assert.equal(r.busyAsked(), 2 + 30_000 / AGENTS_API_HOLD_LOOK_MS, 'counted at each held answer, and again every look');
+  assert.deepEqual(r.execs, [], 'still held');
+  await r.passTo(1.5);
+  r.pod.records = [{ ...working('stream-json'), state: 'idle' }];
+  const ended = r.t.now;
+
+  await r.passTo(1.5 + 5 / 60);
+  assert.deepEqual(r.execs, ['restart']);
+  assert.ok(r.execAt[0] - ended <= AGENTS_API_HOLD_LOOK_MS, `restarted ${ (r.execAt[0] - ended) / 1000 }s after the turn ended`);
+  assert.ok(AGENTS_API_HOLD_LOOK_MS <= 5_000, 'a few seconds');
+  assert.equal(r.asked(), askedAtHold, 'nothing asked agents-api meanwhile');
+  assert.ok(r.lines.some((l) => /^the structured turns ended after \d+s of holding; restarting it$/.test(l)), r.lines.join('\n'));
+  assert.equal(r.client.report().restartHeld, null);
+  assert.equal(r.timers.length, 0, 'and no look is left set');
+});
+
+test('W3: at the hold\'s end the restart runs on its own, the turn still running', async() => {
+  const r = rig({ records: [working('acp')] });
+
+  await r.readAt(0);
+  await r.passTo(10 - 3 / 60);
+  assert.deepEqual(r.execs, [], 'held to the end');
+  assert.equal(r.client.report().restartHeld.busy, 1);
+  await r.passTo(10 + 3 / 60);
+  assert.deepEqual(r.execs, ['restart']);
+  assert.ok(r.execAt[0] >= T0 + AGENTS_API_RESTART_HOLD_MS && r.execAt[0] - (T0 + AGENTS_API_RESTART_HOLD_MS) <= AGENTS_API_HOLD_LOOK_MS, `at ${ (r.execAt[0] - T0) / 1000 }s`);
+  assert.ok(r.lines.includes('restarting it anyway after 10 minutes of holding: 1 structured turn running'), r.lines.join('\n'));
+});
+
+test('W3: a patient caller asleep on the hold asks again as soon as a look restarts it, not at its own next try', async() => {
+  const r = rig({
+    records:     [working('stream-json')],
+    answer:      { seed: '..a', status: 404 },
+    clockSleeps: true,
+    onExec:      (verb, pod) => {
+      pod.answer = { ...pod.answer, status: 200, pid: 50 };
+    },
+  });
+  let doneAt = 0;
+
+  r.t.now = T0;
+  const typed = r.client.patiently('/conversations/type', () => r.client.write('/conversations/type', { id: 'agent-1', text: 'FAKE hi' })).then((v) => {
+    doneAt = r.t.now;
+
+    return v;
+  });
+
+  for (let i = 0; i < 10 && !r.sleeps.length; i++) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.deepEqual(r.sleeps, [31_000], 'asleep to its own next try');
+  await r.passTo(10 / 60);
+  assert.equal(doneAt, 0);
+  r.pod.records = [];
+  await r.passTo(20 / 60);
+  assert.deepEqual(r.execs, ['restart']);
+  assert.ok(doneAt && doneAt - (T0 + 10_000) <= AGENTS_API_HOLD_LOOK_MS, `asked again ${ (doneAt - T0) / 1000 }s in, the turn having ended at 10s`);
+  assert.deepEqual(await typed, { version: AGENTS_API_VERSION, ok: true, service: { pid: 50 } });
+  assert.equal(r.client.held.holdSleepers.size, 0, 'and nobody left asleep on it');
+  // Mutations: holdOver never called after the exec (asked at 31s); sleepOnHold not used (the same); the sleeper not
+  // taken out of the set when its own sleep ends.
+});
+
+test('W3: a look keeps the hold\'s count current, and stops for a hold that is over or not this process\'s', async() => {
+  const counts = rig({ records: [working('acp'), working('stream-json')] });
+
+  await counts.readAt(0);
+  counts.pod.records = [working('acp')];
+  await counts.passTo(0.1);
+  assert.equal(counts.client.report().restartHeld.busy, 1, 'what GET /system/health says moves with the turns');
+
+  // Replaced meanwhile: the answer from a new pid ends the hold, and the next look does nothing.
+  const replaced = rig({ records: [working('acp')] });
+
+  await replaced.readAt(0);
+  replaced.pod.answer = { ...replaced.pod.answer, pid: 77, seed: '..b' };
+  await replaced.readAt(0.01);
+  assert.equal(replaced.client.report().restartHeld, null);
+  await replaced.passTo(1);
+  assert.deepEqual(replaced.execs, []);
+  assert.equal(replaced.timers.length, 0);
+
+  // A stopped pod is not restarted by a look, and nor is one this process no longer holds the lease for.
+  // And a hold that ends while a look counts its turns (an answer from a new pid) is left ended.
+  for (const lose of ['stopped', 'lease', 'ended while counting']) {
+    const t = { now: T0 };
+    const timers = [];
+    const execs = [];
+    let up = true;
+    let lease = true;
+    let counted = 0;
+    let client = null;
+
+    client = agentsApiSupervisor({
+      url:     'http://agents-api.fake',
+      fetch:   async() => new Response(JSON.stringify({ version: AGENTS_API_VERSION, ok: true, service: { pid: 41 } }), { status: 200, headers: { 'x-state-api': String(AGENTS_API_VERSION), 'x-state-seed': 'stale ..a ..b' } }),
+      holder:  () => lease,
+      running: () => up,
+      now:     () => t.now,
+      busy:    async() => {
+        counted++;
+        if (lose === 'ended while counting' && counted > 1) {
+          client.held.restartHeld = null;
+        }
+
+        return 1;
+      },
+      timer:   (fn, ms) => timers.push({ fn, at: t.now + ms }),
+      exec:    async(verb) => (execs.push(verb), { out: 'token 0123456789abcdef' }),
+    });
+
+    await client.call('/healthz').catch(() => {});
+    await client.held.running;
+    assert.ok(client.report().restartHeld, lose);
+    if (lose === 'stopped') {
+      up = false;
+    } else if (lose === 'lease') {
+      lease = false;
+    }
+    t.now = T0 + AGENTS_API_RESTART_HOLD_MS + 1;
+    timers.shift().fn();
+    for (let i = 0; i < 4; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    await client.held.running;
+    assert.deepEqual([execs, timers.length], [[], 0], lose);
+    assert.equal(!!client.report().restartHeld, lose !== 'ended while counting', `${ lose }: the hold left as it was`);
+    assert.equal(counted, lose === 'ended while counting' ? 2 : 1, `${ lose }: its turns are not counted for nothing`);
+  }
 });
 
 test('a tmux pane does not hold it: it outlives the restart', async() => {
@@ -429,6 +609,7 @@ test('a patient caller waits a held restart out to the hold\'s next look, and gi
   await assert.rejects(r.client.patiently('/conversations/type', type, { boundMs: 60_000 }), (e) => e.notYet === 'held'
     && e.message === `Workbench is updating. It waits for 1 reply to finish first, ${ UNTIL }.`);
   assert.deepEqual(r.sleeps, [31_000, 29_000], 'to the hold\'s next look, then what was left of its budget');
+  assert.equal(r.client.held.holdSleepers.size, 0, 'each sleep on the hold, ended by itself, leaves nobody to wake');
   assert.deepEqual(r.execs, []);
   assert.ok(r.lines.includes('holds its restart for structured turns; waiting to ask /conversations/type'), r.lines.join('\n'));
   assert.ok(r.lines.includes('still holding its restart before /conversations/type; giving up after 60s of waiting'), r.lines.join('\n'));
@@ -575,10 +756,25 @@ test('UP-0 says the replies by their count, or any when they cannot be counted, 
  */
 function setupRig(r, record) {
   const saves = [];
-  const wsSetup = { records: new Map([[record.name, record]]) };
+  const kicked = [];
+  const wsSetup = { records: new Map([[record.name, record]]), running: new Set() };
   const stubs = {
     wsSetup,
     setupDue,
+    setupWoken,
+    auto:         { holder: true },
+    wsSetupLoad:  () => {},
+    wsSetupTick:  async() => kicked.push('tick'),
+    // The supervisor's clock, for the setup's retry times too.
+    Date:         class extends Date {
+      constructor(...a) {
+        super(...(a.length ? a : [r.t.now]));
+      }
+
+      static now() {
+        return r.t.now;
+      }
+    },
     setupNoted,
     setupOnHold,
     setupAdvance,
@@ -603,11 +799,15 @@ function setupRig(r, record) {
   const steps = server.slice(server.indexOf('const WS_STEPS = {'), server.indexOf('\n};\n', server.indexOf('const WS_STEPS = {')) + 4);
   const code = [
     line('const CONVERSATION_ID ='), line('const PANE_START_WAIT_MS ='), line('const ADAPTERS_STRUCTURED ='), 'const PANE_SEND_FAILURE = {};',
-    ...['paneWrite', 'wsStartPane', 'paneStartAdapter', 'wsStartRefused', 'wsFirstMissed', 'wsSetupRun'].map(slice), steps,
+    ...['paneWrite', 'wsStartPane', 'paneStartAdapter', 'wsStartRefused', 'wsFirstMissed', 'saidError', 'wsSetupRun', 'wsSetupWakeAgents'].map(slice), steps,
   ].join('\n');
-  const { wsSetupRun } = built({ ...stubs, CONV_ID_PATTERN }, code, ['wsSetupRun']);
+  const { wsSetupRun, wsSetupWakeAgents } = built({ ...stubs, CONV_ID_PATTERN }, code, ['wsSetupRun', 'wsSetupWakeAgents']);
 
-  return { saves, run: () => wsSetupRun(record.name) };
+  r.hooks.askable = wsSetupWakeAgents;
+
+  return {
+    saves, kicked, wsSetup, run: () => wsSetupRun(record.name),
+  };
 }
 
 function setupOnConversation() {
@@ -662,7 +862,7 @@ test('a setup that gives up on the hold waits with its facts, and loses them on 
   r.t.now = T0;
   await s.run();
   assert.deepEqual(r.execs, [], 'the hold never ended within the setup\'s two minutes');
-  assert.deepEqual([record.state, record.attempts, record.retryAt > 0], ['working', 1, true], 'to be tried again on the schedule');
+  assert.deepEqual([record.state, record.attempts, record.retryAt], ['working', 0, r.t.now + SETUP_RETRY_MS[0]], 'waited for, not an attempt (finding 6 of 10012), and tried again soon');
   assert.equal(record.error, `Workbench is updating. It waits for 2 replies to finish first, ${ UNTIL }.`);
   assert.deepEqual(record.held, { busy: 2, until: UNTIL_ISO });
   assert.deepEqual(setupSummary(record).held, { busy: 2, until: UNTIL_ISO }, 'what the page reads');
@@ -689,6 +889,136 @@ test('a setup that gives up on the hold waits with its facts, and loses them on 
   assert.match(openapi, /has `held: \{ busy, until \}`, the same facts/);
   // Mutations: setupFailed keeps `held` for another failure, or sets none for the hold's; setupResumed or setupAdvance
   // keeps it; setupSummary drops it; `busy` null read as 0.
+});
+
+test('finding 6 of 10012: a setup that gave up on the hold goes on when the hold ends, not at its retry time', async() => {
+  const r = rig({
+    records: [working('acp')],
+    answer:  { seed: '..a', status: 404 },
+    onExec:  (verb, pod) => {
+      pod.answer = { ...pod.answer, status: 200, pid: 50 };
+    },
+  });
+  const record = setupOnConversation();
+  const s = setupRig(r, record);
+
+  r.t.now = T0;
+  await s.run();
+  const gaveUp = r.t.now;
+
+  assert.deepEqual([record.state, record.attempts, record.held?.busy, r.execs], ['working', 0, 1, []], 'gave up on the hold, waiting');
+  assert.equal(record.retryAt, gaveUp + SETUP_RETRY_MS[0]);
+  // The turn ends; the hold's own look restarts agents-api with nothing asking, and the setup is told.
+  r.pod.records = [];
+  await r.passTo((gaveUp - T0) / MIN + 0.1);
+  assert.deepEqual(r.execs, ['restart']);
+  assert.ok(r.t.now < gaveUp + SETUP_RETRY_MS[0], 'before its retry time');
+  assert.deepEqual([record.retryAt, record.held, record.note, s.kicked], [0, undefined, STEP_NOTES.conversation, ['tick']], 'woken: due now, and not held');
+  assert.ok(setupDue(record, r.t.now));
+  await s.run();
+  assert.equal(record.state, 'done');
+
+  // Told again with nothing waiting: nothing changes. One running is woken by the supervisor itself, not here.
+  const kicks = s.kicked.length;
+
+  r.hooks.askable();
+  assert.equal(s.kicked.length, kicks);
+  const waiting = setupOnConversation();
+  const w = setupRig(r, waiting);
+
+  setupFailed(waiting, Object.assign(new Error('FAKE held'), { notYet: 'held', busy: 1, until: UNTIL_ISO }), r.t.now);
+  w.wsSetup.running.add(waiting.name);
+  r.hooks.askable();
+  assert.deepEqual([waiting.retryAt > 0, w.kicked], [true, []], 'running: left to patiently');
+  w.wsSetup.running.clear();
+  r.hooks.askable();
+  assert.deepEqual([waiting.retryAt, w.kicked], [0, ['tick']]);
+  // Mutations: onAskable never called on holdOver; setupWoken keeps `held` or the retry time; the wake skips none
+  // running; a wait counted as an attempt.
+});
+
+test('finding 6 of 10012: the supervisor tells its waiters when it answers again after failing, and their failure is not the caller\'s', async() => {
+  const r = rig({ answer: { status: 0 } });
+
+  r.hooks.askable = () => {
+    throw new Error('FAKE waiter');
+  };
+  await r.readAt(0);
+  assert.equal(r.hooks.told, 1, 'the start it ran');
+  r.pod.answer = { ...r.pod.answer, status: 200, seed: '..a' };
+  const told = r.hooks.told;
+  const body = await r.client.call('/healthz');
+
+  assert.equal(body.ok, true, 'answered all the same');
+  assert.equal(r.hooks.told, told + 1, 'answering again');
+  await r.client.call('/healthz');
+  assert.equal(r.hooks.told, told + 1, 'and not for every answer');
+  assert.ok(r.lines.some((l) => /telling its waiters failed: FAKE waiter/.test(l)));
+  // Mutations: fine() tells nobody; tells them on every answer; onAskable's failure thrown to the caller.
+});
+
+test('finding 6 of 10012: agents-api waits are not attempts, and fifteen minutes of them fail the setup', async() => {
+  // A rollout whose seed never lands: every replacement lacks the route the start asks for.
+  const r = rig({ answer: { seed: '..a', status: 404 } });
+  const record = setupOnConversation();
+  const s = setupRig(r, record);
+  const tries = [];
+
+  r.t.now = T0;
+  for (let i = 0; i < 40 && record.state === 'working'; i++) {
+    r.t.now = Math.max(r.t.now, record.retryAt);
+    await s.run();
+    tries.push({ at: r.t.now, attempts: record.attempts, state: record.state });
+  }
+  const first = tries[0].at;
+  const last = tries.at(-1);
+
+  assert.ok(tries.length > 4, `tried ${ tries.length } times`);
+  assert.ok(tries.slice(0, -1).every((t) => t.attempts === 0 && t.state === 'working'), JSON.stringify(tries));
+  assert.equal(last.state, 'failed');
+  assert.ok(last.at - first >= SETUP_PENDING_MS && tries.at(-2).at - first < SETUP_PENDING_MS, 'failed at the first give-up past fifteen minutes of waiting');
+  assert.ok(r.execs.length > 1, 'replaced again and again');
+  // A failure of another kind between is not the same wait: the fifteen minutes start again from the next.
+  const again = setupOnConversation();
+
+  setupFailed(again, Object.assign(new Error('FAKE lacking'), { notYet: 'lacking' }), T0);
+  setupFailed(again, new Error('FAKE its pod is gone'), T0 + 14 * MIN);
+  setupFailed(again, Object.assign(new Error('FAKE lacking'), { notYet: 'lacking' }), T0 + 16 * MIN);
+  assert.deepEqual([again.state, again.attempts, again.agentsWait], ['working', 1, T0 + 16 * MIN]);
+  // A refused connection (a replacement binding its port) is waited for too; a pod stopped is not.
+  setupFailed(again, Object.assign(new Error('FAKE refused'), { notYet: 'refused' }), T0 + 17 * MIN);
+  assert.equal(again.attempts, 1);
+  setupFailed(again, Object.assign(new Error('FAKE stopped'), { notYet: 'stopped' }), T0 + 18 * MIN);
+  assert.deepEqual([again.attempts, again.agentsWait], [2, undefined]);
+  // The step going on, a Retry, or a failed setup given a conversation: the next wait has fifteen minutes of its own.
+  const lacking = () => Object.assign(new Error('FAKE lacking'), { notYet: 'lacking' });
+
+  for (const [what, between] of [
+    ['advance', (rec) => setupAdvance(rec, rec.step, T0 + 14 * MIN)],
+    ['Retry', (rec) => setupResumed(rec, T0 + 14 * MIN)],
+    ['a conversation', (rec) => {
+      Object.assign(rec, { state: 'failed' });
+      addConversation(rec, { id: 'p-ws-one-2', title: 'Review #2', delivery: 'queued' }, { prompt: 'FAKE' }, T0 + 14 * MIN);
+    }],
+  ]) {
+    const rec = setupOnConversation();
+
+    setupFailed(rec, lacking(), T0);
+    between(rec);
+    setupFailed(rec, lacking(), T0 + 16 * MIN);
+    assert.deepEqual([rec.state, rec.agentsWait], ['working', T0 + 16 * MIN], what);
+  }
+  // Woken once is woken: told again, nothing changes.
+  const woken = setupOnConversation();
+
+  setupFailed(woken, lacking(), T0);
+  assert.equal(setupWoken(woken, T0 + 1), true);
+  const rev = woken.rev;
+
+  assert.equal(setupWoken(woken, T0 + 2), false);
+  assert.equal(woken.rev, rev);
+  // Mutations: waits counted; the limit from each failure, not the first; `stopped` waited for; the limit not final;
+  // the wait kept over an advance, a Retry or a new conversation; a woken one woken again.
 });
 
 test('setupOnHold says whether it changed anything, and gives the step its own note back when the hold ends', () => {

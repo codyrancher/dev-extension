@@ -514,10 +514,11 @@ async function readBotVerdicts(): Promise<void> {
       continue;
     }
     const conversations = await listConversations(review.workspace).catch(() => []);
-    const conversation = conversations.find((c: Json) => c.id === review.conversation);
+    // One started while agents-api could not take its message (W5) has no id yet, and is the conversation of its title.
+    const conversation = conversations.find((c: Json) => (review.conversation ? c.id === review.conversation : !!review.title && c.title === review.title));
 
     if (conversation) {
-      const next = await refreshDependabotReview(review, conversation.attach).catch(() => review);
+      const next = await refreshDependabotReview({ ...review, conversation: conversation.id }, conversation.attach).catch(() => review);
 
       home.botReviews = { ...home.botReviews, [String(review.pr)]: next };
     }

@@ -42,6 +42,7 @@ import { AGENT_FILES } from './seed.generated';
 // What a fork is called, the one copy the workspace pages and dev-api use too. The copy itself is
 // agents-api's since step A4b; see pane-fork.mjs for the order its three steps have to happen in.
 import { forkTitle } from './pane-fork.mjs';
+import { holdForkStart } from './start-holds.mjs';
 import { MCP_GUIDANCE, mcpSeedFiles, withMcpBoot } from './agent-mcp';
 import { OUR_VERSION, VERSION_LABEL } from './api';
 // One name, from the module that owns the Secret; credential.ts imports nothing from here, so
@@ -869,7 +870,8 @@ export async function sessionPane(id: string, lines = 60): Promise<{ text: strin
  * conversations.ts, which is the other caller.
  *
  * Nothing is sent into the fork. It comes up at a prompt with the history above it, which is
- * what makes it a place to take the conversation somewhere else from.
+ * what makes it a place to take the conversation somewhere else from. One whose pane start met the hold on restarts
+ * is kept for its chat to say when it starts (start-holds.mjs, UP-4).
  */
 export async function forkAgentSession(source: AgentSession): Promise<string> {
   const forked = await conversationApi(conversationPath(source.id, '/fork'), {
@@ -878,6 +880,8 @@ export async function forkAgentSession(source: AgentSession): Promise<string> {
     // A transcript can be tens of megabytes, and dev-api waits for its copy.
     timeoutMs: 180_000,
   });
+
+  holdForkStart(forked);
 
   return String(forked.id);
 }

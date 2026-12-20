@@ -17,6 +17,8 @@ import type { DevApiInit } from './http';
 import { watch } from './events';
 import type { ConversationOrigin } from './agent';
 import { versionedStore } from './versioned-store.mjs';
+import { whileHeld } from './conversations';
+import type { HeldStart } from './conversations';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
@@ -94,6 +96,10 @@ export interface WorkspaceSetup {
   rev: number;
   /** When it was requested: a setup made again for the same workspace starts its revs over. */
   gen: string;
+  /** First messages agents-api could not take yet (W5), sent by the setup itself: what they are for, never what they say. */
+  pending?: { title: string; id?: string; cli?: string; at: string }[];
+  /** The held restart a step waits on (CC-5), only for a hold. */
+  held?: HeldStart;
 }
 
 export interface WorkspaceAnswer {
@@ -102,6 +108,8 @@ export interface WorkspaceAnswer {
   app: string;
   repo: string;
   conversation: { id: string; title: string; cli?: string; reused: boolean; delivery: SetupConversation['delivery'] } | null;
+  /** W5: agents-api could not take the first message yet, so the setup keeps it (`setup.pending`) and sends it itself. */
+  deferred?: boolean;
   setup: WorkspaceSetup;
 }
 
@@ -120,9 +128,9 @@ function call(path: string, init?: DevApiInit): Promise<Json> {
 }
 
 /**
- * Make a workspace, or start work in one: the workspace made if it is not there, and the
- * conversation registered with its first message queued (or typed into it, if it is running).
- * Answers in a second or two; the setup carries on in dev-api, and `watchSetup` hears it move.
+ * The request itself: the workspace made if it is not there, and the conversation registered with its first message
+ * queued (or typed into it, if it is running). Answers in a second or two; the setup carries on in dev-api, and
+ * `watchSetup` hears it move. Pages call askWorkspace, which says what the answer came to.
  */
 export async function requestWorkspace(request: WorkspaceRequest): Promise<WorkspaceAnswer> {
   const answer: WorkspaceAnswer = await call('/workspaces', { method: 'POST', body: JSON.stringify(request), timeoutMs: 120_000 });
@@ -132,6 +140,19 @@ export async function requestWorkspace(request: WorkspaceRequest): Promise<Works
   }
 
   return answer;
+}
+
+/**
+ * Make a workspace, or start work in one: what every page that does calls, so each meets dev-api's three answers one way.
+ * - Made or found, with the conversation its message went to.
+ * - Deferred (W5): agents-api could not take the message yet, so the workspace is made and the setup sends it by itself.
+ *   There is no conversation to open yet: `conversation` is null, and the workspace's page says what waits (UP-3, UP-3n).
+ * - A held restart from a dev-api from before W5 (a 503): asked again until it goes, `onHeld` saying when (UP-4).
+ */
+export async function askWorkspace(request: WorkspaceRequest, onHeld: (held: HeldStart | null) => void = () => {}): Promise<WorkspaceAnswer & { deferred: boolean }> {
+  const answer = await whileHeld(() => requestWorkspace(request), onHeld);
+
+  return { ...answer, conversation: answer?.conversation || null, deferred: !answer?.conversation && !!answer?.deferred };
 }
 
 /** A workspace's setup, as dev-api holds it now; null when there is none. */

@@ -1,0 +1,44 @@
+{
+ "phase": "idle",
+ "error": "",
+ "errorCode": "",
+ "mode": "bypassPermissions",
+ "turns": [
+  {
+   "role": "user",
+   "status": "",
+   "text": "Run exactly this with the Bash tool: sleep 30; echo slept. Then reply with one word: done.",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "cancelled",
+   "text": "",
+   "thought": "",
+   "toolCalls": [
+    {
+     "title": "Bash",
+     "status": "cancelled",
+     "output": "<611 chars>"
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "status": "",
+   "text": "Reply with one word: back.",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "back",
+   "thought": "",
+   "toolCalls": []
+  }
+ ],
+ "requests": [],
+ "queued": 0
+}

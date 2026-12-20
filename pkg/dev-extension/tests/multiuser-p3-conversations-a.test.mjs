@@ -380,7 +380,7 @@ test('a waiting conversation is made in its person\'s pod, listed `waiting` in t
     conversationsListFresh: async() => {},
     conversationOwnersSet:  async(owners) => stamped.push(owners),
     failure,
-  }, [slice('agentPodNamespaceOf'), slice('conversationWaits'), slice('conversationCreate')].join('\n'), 'conversationCreate');
+  }, [slice('agentPodNamespaceOf'), slice('conversationWaits'), slice('conversationStartedAdapter'), slice('conversationCreate')].join('\n'), 'conversationCreate');
 
   const answer = await create(C)({ workspace: 'ws-two', prompt: 'FAKE set it up' }, {});
 

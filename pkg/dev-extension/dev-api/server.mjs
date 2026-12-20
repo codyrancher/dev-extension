@@ -105,16 +105,16 @@ import { locationSlug, conversationProject } from '../conversation-id.mjs';
 import { POD_SETTLE_MS, hookAsks } from '../agent-activity.mjs';
 import {
   agentsApiSupervisor, agentsApiPassRoute, agentsApiReason, agentsApiLacking, AGENTS_API_URL, AGENTS_API_PASS_READS, AGENTS_API_PASS_STREAMS,
-  agentsApiPods, agentsApiStructuredBusy,
+  agentsApiPods, agentsApiStructuredBusy, AGENTS_API_HOLD_PATIENCE_MS,
 } from './agents-api.mjs';
 import {
   AGENTS_LISTING_FLOOR_MS, agentsListingEmpty, agentsListingRow, agentsListingState, agentsListingApply, agentsListingDue, agentsListingRetry, agentsListingUnseen,
   agentsListingOne, agentsListingReborn, agentsListingKey, agentsListingMerge, agentsListingTurns,
 } from './agents-listing.mjs';
 import {
-  SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, setupPlace, newSetup, addConversation, setupToStart, setupToConfirm,
+  SETUP_STEPS, WORKSPACE_NAME, DELIVERY_WAIT_MS, MESSAGE_TEMPLATES, setupRequest, resolveName, setupPlace, newSetup, addConversation, addPending, setupToStart, setupToConfirm,
   setupAdvance, setupNoted, setupOnHold, setupFailed, setupResumed, setupDue, setupExpired, setupSummary, terminalsToRepair, terminalRepairOutcome, conversationRequest, conversationText,
-  CONVERSATION_TITLE_MAX, SETUP_CLAIMANT, setupTokenClaim,
+  CONVERSATION_TITLE_MAX, SETUP_CLAIMANT, setupTokenClaim, setupGiving, SETUP_PENDING_MS, SETUP_SAID, setupWoken,
 } from './workspace-setup.mjs';
 import { forkTitle } from '../pane-fork.mjs';
 import { withoutReviewAction } from '../automation-scripts.mjs';
@@ -8129,6 +8129,8 @@ const agentsApiClient = agentsApiSupervisor({
   holder: () => auto.holder,
   log:    (line) => console.log(`[dev-api] agents-api: ${ line }`),
   busy:   () => agentsApiBusyOf(''),
+  // Whatever a setup gave up waiting on may be over: it goes on now (finding 6 of 10012).
+  onAskable: () => wsSetupWakeAgents(),
   exec:   async(verb) => {
     const pod = await agentPod();
 
@@ -8224,6 +8226,7 @@ const agentsApiOwn = agentsApiPods({
     log:     (line) => console.log(`[dev-api] agents-api (${ namespace }): ${ line }`),
     running: () => personPodRunningNow(namespace),
     busy:    () => agentsApiBusyOf(person),
+    onAskable: () => wsSetupWakeAgents(),
     exec:    async(verb) => {
       const pod = await agentPodIn(namespace);
 
@@ -15888,14 +15891,20 @@ async function startAutoRun(def, run, event = null, context = null) {
 
     fs.writeFileSync(path.join(dir, 'prompt'), prompt);
     chownTree(dir, 1000, 1000);
-    // Made, named, given its prompt, marked as the API's and its pane started, all by agents-api;
-    // the start waits out a rollout's window, since nobody is watching this run to press it again.
-    const { id } = await newConversation({ location: `auto-${ def.name }`, title: `${ def.name } · ${ event ? event.subject : run.trigger }` });
+    // Made, named, given its prompt, marked as the API's and its pane started, all by agents-api. Each waits out a
+    // rollout's window and a restart held for structured turns (W5), all of it, saying so on the run's row: nobody is
+    // watching this run to press it again, and failing would leave a conversation made with no prompt.
+    const patience = {
+      boundMs: AGENTS_API_HOLD_PATIENCE_MS,
+      onHold:  (e) => updateAutoRun(def.name, run.id, { note: e ? e.message : 'starting the conversation' }),
+    };
+    const patiently = (what, fn) => agentsApiHere().patiently(what, fn, patience);
+    const { id } = await patiently('/conversations/new', () => newConversation({ location: `auto-${ def.name }`, title: `${ def.name } · ${ event ? event.subject : run.trigger }` }));
 
     updateAutoRun(def.name, run.id, { conversation: id, note: 'starting the conversation' });
-    await queueFirstMessage(id, prompt);
-    await markOrigin(id, 'api');
-    await conversationPaneStart(id, '', { patient: true });
+    await patiently('/conversations/queue', () => queueFirstMessage(id, prompt));
+    await patiently('/conversations/origin', () => markOrigin(id, 'api'));
+    await conversationPaneStart(id, '', { patient: patience });
     updateAutoRun(def.name, run.id, { state: 'running', note: '' });
   } catch (e) {
     updateAutoRun(def.name, run.id, { state: 'failed', note: String(e?.message || e).slice(0, 300), endedAt: new Date().toISOString() });
@@ -18336,6 +18345,14 @@ const WS_AUTOMATION_WAIT_MS = 8 * 60_000;
 /** A step that cannot go on until a dashboard gives it something: a Rancher token. */
 class NeedsDashboard extends Error {}
 
+/**
+ * A step's failure with a sentence for the person (`said`, which the setup stage quotes: setupFailed keeps it through
+ * setupSaid), apart from `raw`, what logs and agents read, which is the sentence unless given.
+ */
+function saidError(said, { raw = said, final = false } = {}) {
+  return Object.assign(new Error(raw), { said }, final ? { final } : {});
+}
+
 /** A failure no retry could change: the setup stops at once. */
 function finalFailure(message) {
   const error = new Error(message);
@@ -18673,8 +18690,10 @@ async function typeIntoPane(id, text, { patient = false } = {}) {
  */
 function paneWrite(route, payload, opts, patient) {
   const write = () => agentsApiWrite(route, payload, opts);
+  // `patient`: true, the setup's onHold, or patiently's own options (an automation's run: its note and the hold's length).
+  const how = typeof patient === 'function' ? { onHold: patient } : patient && typeof patient === 'object' ? patient : {};
 
-  return patient ? agentsApiHere().patiently(route, write, typeof patient === 'function' ? { onHold: patient } : {}) : write();
+  return patient ? agentsApiHere().patiently(route, write, how) : write();
 }
 
 /**
@@ -18740,8 +18759,15 @@ async function firstMessageState(id) {
  * found (or `find: 'none'`). A found one whose pane is running is typed into (`open: 'send'`), left
  * alone (`'leave'`) or stepped round with a new one (`'new'`). A running one waiting on the person's
  * answer is never typed into: the message would land as the answer.
+ *
+ * `made`: the one an earlier try made before agents-api refused the rest (its error's `made`), given the message now
+ * instead of looked for or made again (W5). An error that certainly did nothing more (`notYet`) after this made one
+ * carries it as `made`.
  */
-async function wsConversation(workspace, message) {
+async function wsConversation(workspace, message, made = null) {
+  if (made) {
+    return wsConversationGiven(made, message);
+  }
   const listed = message.find === 'none' && !message.conversation ? [] : await conversationsIn(workspace);
   let chosen = null;
 
@@ -18844,14 +18870,35 @@ async function wsConversation(workspace, message) {
     workspace, location: locationSlug(message.from), title: message.newTitle || message.title || '', launch,
   });
 
-  if (message.context) {
-    await stageContext(id, message.context);
-  }
-  const queued = message.prompt ? await queueFirstMessage(id, message.prompt) : '';
+  return wsConversationGiven({
+    id, title, ...(launch.cli ? { cli: launch.cli } : {}), adapter, staged: false,
+  }, message);
+}
 
-  return {
-    id, title, ...(launch.cli ? { cli: launch.cli } : {}), adapter, reused: false, delivery: message.prompt ? 'queued' : 'none', ...(queued ? { queued } : {}),
-  };
+/**
+ * A conversation wsConversation made, given its context and message. Refused by agents-api for now (`notYet`), the
+ * error carries it as `made`, so the next try gives the message to this one; `staged` once its context is written.
+ */
+async function wsConversationGiven(made, message) {
+  const born = { ...made };
+
+  try {
+    if (message.context && !born.staged) {
+      await stageContext(born.id, message.context);
+    }
+    born.staged = true;
+    const queued = message.prompt ? await queueFirstMessage(born.id, message.prompt) : '';
+    const { staged, ...conversation } = born;
+
+    return {
+      ...conversation, reused: false, delivery: message.prompt ? 'queued' : 'none', ...(queued ? { queued } : {}),
+    };
+  } catch (e) {
+    if (e?.notYet) {
+      e.made = born;
+    }
+    throw e;
+  }
 }
 
 // -- A conversation's lifecycle, for the page (refactor step A4b) ---------------------------
@@ -19067,12 +19114,20 @@ async function conversationCreate(body, req) {
     personPodApply(person).catch((e) => console.error(`[dev-api] agent pod of ${ person.owner }: ${ e?.message || e }`));
   }
   const prepared = ask.start && !waiting && ask.prepare && ask.workspace ? await conversationPrepare(ask.workspace) : undefined;
+  let started = null;
 
   if (ask.start && !waiting) {
     // What it was made with, so an agents-api from before adapter-at-birth still starts it on its owner's setting.
     const adapter = born.asked;
 
-    await conversationPaneStart(id, launch.cli, { adapter }).catch((e) => {
+    started = await conversationPaneStart(id, launch.cli, { adapter }).catch(async(e) => {
+      // Not started yet (a held restart, a route agents-api does not serve yet): ended again, as one whose message was
+      // refused is, so the answer is CC-5's 503 with its Retry-After, which leaves nothing behind (W5's ruling).
+      if (e?.notYet) {
+        await endHeldConversation(id).catch(() => false);
+        conversationsRing(id, { ended: true });
+        throw e;
+      }
       conversationsRing(id);
       throw failure(paneStartStatus(e), `${ id } was made, but its pane did not start: ${ e.message || e }`);
     });
@@ -19091,8 +19146,10 @@ async function conversationCreate(body, req) {
     ...(own ? { private: own } : {}),
     cli:       launch.cli,
     ...Object.fromEntries(['model', 'effort', 'mode'].filter((k) => launch[k]).map((k) => [k, launch[k]])),
-    // Its flag as agents-api wrote it ('' for none): the page routes it by this until the listing has its row.
+    // What its start ran, else its flag as agents-api wrote it ('' for none): the page routes it by this until the
+    // listing has its row. They differ when a structured start fell back to the terminal (chats B3).
     adapter:   born.adapter || '',
+    ...conversationStartedAdapter(started),
     started:   ask.start && !waiting,
     ...(waiting ? { waiting: true } : {}),
     ...(prepared === undefined ? {} : { prepared }),
@@ -19194,19 +19251,35 @@ async function conversationContext(id, body) {
   return { id, staged: true };
 }
 
+/**
+ * What runs a conversation agents-api just started, for the start's answer (chats B3): `adapter`, the runtime it
+ * started ('tmux', 'stream-json' or 'acp'), so the page takes the socket road or the pane's without waiting for the
+ * listing; and `fallback` when a structured start fell back to the terminal. Nothing from an agents-api older than
+ * adapter-at-birth, which does not say, and which the page takes as not knowing.
+ */
+function conversationStartedAdapter(started) {
+  const adapter = String(started?.adapter || '');
+
+  if (!['tmux', 'stream-json', 'acp'].includes(adapter)) {
+    return {};
+  }
+
+  return { adapter, ...(started?.fallback ? { fallback: String(started.fallback) } : {}) };
+}
+
 /** `POST /conversations/{id}/start`: its pane, started detached; `{ cli }` for one that has never run. */
 async function conversationStart(id, body) {
   const cli = conversationCli(body);
-
-  await conversationPaneStart(id, cli).catch((e) => {
+  const started = await conversationPaneStart(id, cli).catch((e) => {
     throw failure(paneStartStatus(e), `${ id }'s pane did not start: ${ e.message || e }`);
   });
+
   conversationsRing(id);
   if (typeof conversationsListFresh === 'function') {
     await conversationsListFresh(id);
   }
 
-  return { id, started: true };
+  return { id, started: true, ...conversationStartedAdapter(started) };
 }
 
 /**
@@ -19241,7 +19314,15 @@ async function conversationFork(id, body) {
   }
   // The drawer's pane is told claude outright: a conversation that has never run has no pane record
   // for shell.sh to read it off, and the drawer has no tunnel argument to leave it after.
-  await conversationPaneStart(made.id, cli === 'agy' ? 'agy' : workspace ? '' : 'claude').catch((e) => {
+  const startCli = cli === 'agy' ? 'agy' : workspace ? '' : 'claude';
+  let later = null;
+
+  await conversationPaneStart(made.id, startCli).catch((e) => {
+    if (e?.notYet) {
+      later = paneStartLater(made.id, startCli, e);
+
+      return;
+    }
     conversationsRing(made.id);
     throw failure(paneStartStatus(e), `${ made.id } has ${ id }'s history, but its pane did not start: ${ e.message || e }`);
   });
@@ -19249,8 +19330,24 @@ async function conversationFork(id, body) {
   await conversationsListFresh(made.id);
 
   return {
-    id: made.id, title: made.title, source: id, workspace, cli: cli === 'agy' ? 'agy' : '',
+    id: made.id, title: made.title, source: id, workspace, cli: cli === 'agy' ? 'agy' : '', ...(later ? { started: false, startsLater: later } : {}),
   };
+}
+
+/**
+ * A fork's pane start agents-api refused for now (`notYet`: its restart held for structured turns, a route it does not
+ * serve yet), after the fork copied its transcript (W5): what it wrote is kept, so a 503 would say "not yet" of
+ * something half done. The pane is started once agents-api can start it, waiting the hold out, all of it, in the
+ * background, and the answer says so: `{ note, held? }`, `held` the hold's `{ busy, until }`, there only for a hold.
+ */
+function paneStartLater(id, cli, e, { adapter = '' } = {}) {
+  console.log(`[dev-api] conversation ${ id }: made, and its pane starts once agents-api can start it (${ e.message || e })`);
+  conversationPaneStart(id, cli, { adapter, patient: { boundMs: AGENTS_API_HOLD_PATIENCE_MS } })
+    .then(() => console.log(`[dev-api] conversation ${ id }: its pane started after the wait`))
+    .catch((failed) => console.error(`[dev-api] conversation ${ id }: its pane did not start after the wait: ${ failed?.message || failed }`))
+    .finally(() => conversationsRing(id));
+
+  return { note: String(e.message || e), ...(e.notYet === 'held' ? { held: { busy: Number.isInteger(e.busy) ? e.busy : null, until: String(e.until || '') } } : {}) };
 }
 
 /** `GET /conversations/{id}/screen?lines=`: what its pane shows, as printable text, from agents-api. */
@@ -20482,7 +20579,7 @@ function wsStartRefused(c, e) {
     c.adapter = e.answer.adapter;
   }
 
-  return e?.answer?.first === 'failed' ? new Error(wsFirstMissed(c)) : e;
+  return e?.answer?.first === 'failed' ? saidError(wsFirstMissed(c)) : e;
 }
 
 const WS_STEPS = {
@@ -20503,8 +20600,12 @@ const WS_STEPS = {
     await wsPrepareOnce(await wsPodReady(record.name, say, 60_000), record.name, record, say, { fresh: record.created });
   },
 
-  // Until there are none left: a request that comes in while one starts adds to the list.
+  // Until there are none left: a request that comes in while one starts adds to the list. A message its request could
+  // not give yet (addPending) is given first, so its conversation is started with the rest.
   async conversation(record, say, onHold) {
+    for (let p = record.pending?.[0]; p; p = record.pending?.[0]) {
+      await wsGivePending(record, p, say, onHold);
+    }
     for (let c = setupToStart(record)[0]; c; c = setupToStart(record)[0]) {
       say(`starting ${ c.title || c.id }`);
       // Nobody is watching a setup: a rollout's window or a held restart is waited out rather than failed (paneWrite).
@@ -20551,7 +20652,7 @@ const WS_STEPS = {
         if (state === 'nopane') {
           // Its pane went before it read the queue: started again, it reads it as it starts.
           if (++restarts > 3) {
-            throw new Error(ADAPTERS_STRUCTURED.has(c.adapter)
+            throw saidError(ADAPTERS_STRUCTURED.has(c.adapter)
               ? `${ name } will not stay running, so its first message is still waiting.`
               : `${ name }'s pane will not stay up, so its first message is still waiting.`);
           }
@@ -20566,10 +20667,13 @@ const WS_STEPS = {
           const said = await typeIntoPane(c.id, c.prompt || '', { patient: onHold || true }).catch((e) => (e?.status === 500 ? 'NOTGIVEN' : Promise.reject(e)));
 
           if (said === 'NOTGIVEN') {
-            throw new Error(wsFirstMissed(c));
+            throw saidError(wsFirstMissed(c));
           }
           if (said !== 'SENT') {
-            throw new Error(`${ name } never took its first message, and sending it again failed: ${ PANE_SEND_FAILURE[said] || said || 'the agent did not answer' }.`);
+            const failed = (why) => `${ name } never took its first message, and sending it again failed: ${ why }.`;
+
+            // What the pane answered is for the log; the person is told only in words.
+            throw saidError(failed(PANE_SEND_FAILURE[said] || 'the agent did not answer'), { raw: failed(PANE_SEND_FAILURE[said] || said || 'the agent did not answer') });
           }
           await unqueueMessage(c.id, c.prompt || '').catch(() => {});
           c.delivery = 'typed';
@@ -20583,11 +20687,58 @@ const WS_STEPS = {
   },
 };
 
+/**
+ * A message a request kept on the setup (W5), given its conversation now: waited for while agents-api holds its restart
+ * or lacks the route, with `held` on the record (paneWrite's patience), and given to the conversation the request had
+ * made already, if it got that far (`made`), which each refused try keeps. Then it is one of the setup's conversations,
+ * and a request still waiting is told which (`given`).
+ */
+async function wsGivePending(record, p, say, onHold) {
+  // Tried until its limit (`until` on the page's summary), as one patient give: the page says it is sending till then.
+  const left = setupGiving(record, p, Date.now());
+  const limit = Date.now() + left;
+  const title = p.made?.title || p.message?.newTitle || p.message?.title || '';
+
+  wsSetupSave(record);
+  say(`sending the message for ${ title || 'its conversation' }`);
+  const conversation = await agentsApiHere().patiently(`the message kept for ${ record.name }`, async() => {
+    try {
+      return await wsConversation(record.name, p.message, p.made);
+    } catch (e) {
+      if (e?.made) {
+        p.made = e.made;
+        wsSetupSave(record);
+      }
+      throw e;
+    }
+  }, { onHold, boundMs: left }).catch((e) => {
+    // No give is under way: one the request refused is tried again on the setup's schedule, until the limit; past it,
+    // whatever stopped it, the setup fails, keeping the message for Retry.
+    delete p.until;
+    if (Date.now() < limit) {
+      throw e;
+    }
+    throw saidError(SETUP_SAID.overdue(title), {
+      raw:   `the message kept for ${ title || 'its conversation' } was not given in ${ SETUP_PENDING_MS / 60_000 } minutes: ${ e?.message || e }`,
+      final: true,
+    });
+  });
+
+  record.pending = (record.pending || []).filter((x) => x !== p);
+  addConversation(record, conversation, p.message);
+  wsSetupSave(record);
+  p.given = conversation;
+  console.log(`[dev-api] workspace ${ record.name }: the message kept for it went to ${ conversation.title || conversation.id } (${ conversation.delivery })`);
+  if (p.message.once && conversation.delivery !== 'left') {
+    wsOnceWrite(p.message.once, { name: record.name, conversation: conversation.id, title: conversation.title || '' });
+  }
+}
+
 /** Carry one setup from the step it is on, until it is done, waiting, or due again later. */
 async function wsSetupRun(name) {
   const record = wsSetup.records.get(name);
 
-  while (record && setupDue(record) && wsSetup.records.get(name) === record) {
+  while (record && setupDue(record, Date.now()) && wsSetup.records.get(name) === record) {
     const step = record.step;
     const say = (note) => {
       if (wsSetup.records.get(name) === record && setupNoted(record, note)) {
@@ -20623,6 +20774,30 @@ async function wsSetupRun(name) {
     }
     wsSetupSave(record);
     workspaceMoved(name);
+  }
+}
+
+/**
+ * agents-api may be asked again (onAskable): every setup that gave up waiting on it, and is not running, is due now
+ * (setupWoken), and the tick starts them as many at a time as it starts any. One that is running is waiting in
+ * `patiently`, which the supervisor wakes itself.
+ */
+function wsSetupWakeAgents() {
+  if (!auto.holder) {
+    return;
+  }
+  wsSetupLoad();
+  let woken = false;
+
+  for (const [name, record] of wsSetup.records) {
+    if (!wsSetup.running.has(name) && setupWoken(record, Date.now())) {
+      wsSetupSave(record);
+      workspaceMoved(name);
+      woken = true;
+    }
+  }
+  if (woken) {
+    wsSetupTick().catch((e) => console.error('[dev-api] workspace setup tick failed:', e.message || e));
   }
 }
 
@@ -20843,6 +21018,14 @@ function requestNote(name, conversation, record, settled) {
   return `${ what } is not started: setting the workspace up stopped at "${ record.step }": ${ record.error } Retry it from the workspace's page.`;
 }
 
+/** Said of a request whose message the setup keeps until agents-api can take it (W5). */
+function requestDeferredNote(name, record) {
+  // The hold's words (setupOnHold puts them in the note), else a route agents-api does not serve yet.
+  const why = record?.held && record.note ? record.note : 'Workbench is updating.';
+
+  return `${ name } is there, and its message is kept for it: ${ why.replace(/\s*$/, '') } dev-api sends it then, and the workspace's page shows how far it has got.`;
+}
+
 /**
  * `POST /workspaces`: the workspace, made if it is not there, and the conversation with its first
  * message, registered - then the setup that carries the rest. See setupRequest for the body.
@@ -20948,6 +21131,10 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
       for (const c of setupToConfirm(before)) {
         record.conversations.push(c);
       }
+      // And a message one kept for agents-api (W5), which a setup that stopped never gave.
+      if (before.pending?.length) {
+        record.pending = [...before.pending];
+      }
     }
     if (live && asked.title && !record.title) {
       record.title = asked.title;
@@ -20967,14 +21154,39 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
         }),
       }
       : asked.message;
-    const conversation = message ? await wsConversation(name, message) : null;
+    /*
+     * agents-api refusing it for now (its restart held for structured turns, a route it does not serve yet: `notYet`)
+     * is not this request's failure (W5): the workspace is made, and a 503 would say "not yet" of something half done
+     * and lose the message. It goes on the setup, which sends it once agents-api can be asked (WS_STEPS.conversation).
+     */
+    let deferred = null;
+    const conversation = message ? await wsConversation(name, message).catch((e) => {
+      if (!e?.notYet) {
+        throw e;
+      }
+      deferred = e;
+
+      return null;
+    }) : null;
 
     if (conversation) {
       addConversation(record, conversation, message);
       wsSetupSave(record);
       wsSetupKick(name);
     }
-    console.log(`[dev-api] workspace ${ name }: ${ created ? 'made' : 'asked for' }${ conversation ? `, ${ conversation.title || conversation.id } ${ conversation.delivery }` : '' }`);
+    // The setup's entry for it, which says what it was given once the setup sent it (`given`), for a request that waits.
+    let kept = null;
+
+    if (deferred) {
+      addPending(record, message, deferred.made, Date.now());
+      kept = record.pending.at(-1);
+      if (deferred.notYet === 'held') {
+        setupOnHold(record, { busy: deferred.busy, until: deferred.until, note: deferred.message });
+      }
+      wsSetupSave(record);
+      wsSetupKick(name);
+    }
+    console.log(`[dev-api] workspace ${ name }: ${ created ? 'made' : 'asked for' }${ conversation ? `, ${ conversation.title || conversation.id } ${ conversation.delivery }` : '' }${ deferred ? `, its message kept for the setup (${ deferred.message })` : '' }`);
 
     const pr = message?.pr || identity.pr;
     const issue = message?.issue || identity.issue;
@@ -20988,7 +21200,7 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
 
     // A review started is a review starting, on the record the review stage reads, until the
     // agent's own skill reports where it is.
-    if (message?.template === 'review' && pr && (conversation.delivery === 'queued' || conversation.delivery === 'typed')) {
+    if (message?.template === 'review' && pr && (deferred || conversation.delivery === 'queued' || conversation.delivery === 'typed')) {
       const previous = (await readReview(repo, pr, 'run.json').catch(() => null)) || {};
 
       await writeReview(repo, pr, 'run.json', {
@@ -20996,13 +21208,18 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
       }).catch(() => {});
       rememberReviewWorkspace(pr, { project: name });
     }
-    if (message?.once && conversation && conversation.delivery !== 'left') {
-      wsOnceWrite(message.once, { name, conversation: conversation.id, title: conversation.title || '' });
+    // A message kept for the setup is as good as sent: the same one asked for again is not kept twice.
+    if (message?.once && ((conversation && conversation.delivery !== 'left') || deferred)) {
+      wsOnceWrite(message.once, {
+        name, conversation: conversation?.id || deferred.made?.id || '', title: conversation ? conversation.title || '' : deferred.made?.title || message.newTitle || message.title || '',
+      });
     }
 
-    return { name, created, conversation, record, repo, instance };
+    return {
+      name, created, conversation, record, repo, instance, kept,
+    };
   }).then(async({
-    name, created, conversation, record, repo, instance, sentBefore,
+    name, created, conversation: answered, record, repo, instance, sentBefore, kept,
   }) => {
     if (sentBefore) {
       return {
@@ -21012,6 +21229,8 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
     // Out of the lock: waiting for the setup must not hold back the next request for this workspace.
     const settled = wait > 0 ? await wsSetupSettled(name, Math.min(wait, 1500) * 1000) : null;
     const now = settled || wsSetup.records.get(name) || record;
+    // A message kept for the setup is said as the conversation it went to, once it has gone.
+    const conversation = answered || kept?.given || null;
 
     return {
       name,
@@ -21031,7 +21250,9 @@ async function workspaceRequest(body, req, { wait = 0, person = '' } = {}) {
       } : null,
       setup:        setupSummary(now),
       waiting:      now?.state === 'waiting' || undefined,
-      note:         requestNote(name, conversation, now, !!settled),
+      // Its message on the setup, for agents-api to be able to take it (W5): `setup.held` says until when, if held.
+      ...(kept && !conversation ? { deferred: true } : {}),
+      note:         kept && !conversation ? requestDeferredNote(name, now) : requestNote(name, conversation, now, !!settled),
     };
   });
 }

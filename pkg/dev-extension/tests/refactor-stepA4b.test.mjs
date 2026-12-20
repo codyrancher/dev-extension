@@ -32,6 +32,8 @@ import { execCallKey } from '../call-counter.mjs';
 import { agentPlacesAdopted } from '../dev-api/agent-places.mjs';
 import { agentsListingEmpty } from '../dev-api/agents-listing.mjs';
 import { serverPods } from './server-pods-rig.mjs';
+// What /seed holds for a source file: an .mjs without its comments (scripts/seed-strip.mjs).
+import { seedCopyOf } from '../../../scripts/seed-strip.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -416,7 +418,7 @@ test('a fork with nothing to copy is a 409 that says so; one elsewhere or onto i
 const HELPERS = ['agentsApi', 'agentsApiWrite', 'inAgent', 'newConversation', 'conversationsIn', 'paneOf', 'paneAlive', 'stageContext', 'queueFirstMessage',
   'unqueueMessage', 'markOrigin', 'heldConversations', 'endHeldConversation', 'paneWrite', 'paneStartStatus', 'wsStartPane',
   'conversationsRing', 'conversationsListFresh', 'conversationCli', 'conversationPaneStart', 'conversationPrepare', 'conversationCreate', 'conversationRename', 'conversationEnd',
-  'conversationQueue', 'conversationUnqueue', 'conversationContext', 'conversationStart', 'conversationFork', 'conversationScreen',
+  'conversationQueue', 'conversationUnqueue', 'conversationContext', 'conversationStartedAdapter', 'conversationStart', 'conversationFork', 'conversationScreen',
   // Multi-user P3.4: whose pod a conversation is in, and what waits for that pod to restart.
   'agentsHeldFor', 'conversationWaits', 'conversationUnwait',
   // Chats P1 (B1): a new conversation's runtime, its owner's setting; nobody acts here, so it is the default's.
@@ -600,6 +602,9 @@ const paneArgv = (id, workspace, ...rest) => (workspace
   ? ['/bin/sh', '/seed/shell.sh', id, `/workspaces/${ workspace }/dashboard`, '/workspace/.home', 'start', `/workspaces/${ workspace }/bin/dev-shell`, ...rest]
   : ['/bin/sh', '/seed/shell.sh', id, '/workspace/conversations', '/workspace/.home', 'start', ...rest]);
 
+/** agents-api's reason a structured start ran in the terminal, where nothing registered an adapter (state-api.mjs paneStart). */
+const NO_ADAPTERS = 'this pod has no structured chat adapters';
+
 test('POST /conversations: made by agents-api, named, its context staged and its message queued, and the document rung', async(t) => {
   const rig = await devApiRig(t);
   const made = await rig.ask('POST', '/conversations', {
@@ -622,8 +627,9 @@ test('POST /conversations: made by agents-api, named, its context staged and its
   });
 
   assert.equal(plus.status, 200, plus.answer.error);
+  // Made acp, and started in the terminal, since this agents-api has no adapters: the answer is what runs (chats B3).
   assert.deepEqual(plus.answer, {
-    id: 'p-cr-2', title: '', workspace: 'cr', cli: 'agy', adapter: 'acp', started: true, prepared: true,
+    id: 'p-cr-2', title: '', workspace: 'cr', cli: 'agy', adapter: 'tmux', fallback: NO_ADAPTERS, started: true, prepared: true,
   });
   assert.deepEqual(rig.panes(), [paneArgv('p-cr-2', 'cr', 'agy')]);
   assert.deepEqual(rig.woken, [{ name: 'cr', waitMs: 0, wake: true }], 'a stopped workspace started, and not waited for');
@@ -738,12 +744,18 @@ test('POST /conversations/{id}/context and /start: staged through agents-api, an
   assert.equal((await rig.ask('POST', '/conversations/p-st-77/context', { text: 'x' })).status, 409);
 
   rig.rings.length = 0;
-  assert.deepEqual(await rig.ask('POST', `/conversations/${ id }/start`, {}), { status: 200, answer: { id, started: true } });
-  assert.deepEqual(await rig.ask('POST', `/conversations/${ id }/start`, { cli: 'agy' }), { status: 200, answer: { id, started: true } });
+  // Each says what it started (chats B3). Made structured, the first fell back to the terminal, since this agents-api has
+  // no adapters, and wrote the flag tmux; so the second is a terminal's start with nothing to fall back from.
+  assert.deepEqual(await rig.ask('POST', `/conversations/${ id }/start`, {}), { status: 200, answer: { id, started: true, adapter: 'tmux', fallback: NO_ADAPTERS } });
+  assert.deepEqual(await rig.ask('POST', `/conversations/${ id }/start`, { cli: 'agy' }), { status: 200, answer: { id, started: true, adapter: 'tmux' } });
   assert.deepEqual(rig.panes(), [paneArgv(id, 'st'), paneArgv(id, 'st', 'agy')], 'in the checkout, with the tunnel the page\'s own start left out');
   assert.deepEqual(rig.rings, [{ read: false, one: id, pod: '' }, { read: false, one: id, pod: '' }]);
   assert.deepEqual(await rig.ask('POST', `/conversations/${ id }/start`, { cli: 'gpt' }), { status: 400, answer: { error: '"cli" is "", "claude" or "agy".' } });
-  assert.deepEqual(await rig.ask('POST', '/conversations/agent-41/start', { cli: 'claude' }), { status: 200, answer: { id: 'agent-41', started: true } });
+  assert.deepEqual(await rig.ask('POST', '/conversations/agent-41/start', { cli: 'claude' }), {
+    status: 200, answer: {
+      id: 'agent-41', started: true, adapter: 'tmux', fallback: NO_ADAPTERS,
+    },
+  });
   assert.deepEqual(rig.panes().at(-1), paneArgv('agent-41', '', '', 'claude'), 'the drawer\'s: no tunnel, then the CLI');
 });
 
@@ -934,6 +946,8 @@ async function pageRig() {
   const mod = await tsModule([
     `import { isConversationId, isDrawerConversationId, isProjectConversationId, locationSlug } from '${ pathToFileURL(path.join(PKG, 'conversation-id.mjs')).href }';`,
     `import { forkTitle } from '${ pathToFileURL(path.join(PKG, 'pane-fork.mjs')).href }';`,
+    // W5: a fork whose pane start was held is kept for its chat (start-holds.mjs).
+    `import { holdForkStart } from '${ pathToFileURL(path.join(PKG, 'start-holds.mjs')).href }';`,
     `import { LAUNCH_CLIS, launchOptionsOf } from '${ pathToFileURL(path.join(PKG, 'launch-options.mjs')).href }';`,
     'type Json = any;',
     'type ConversationLaunch = any;',
@@ -1233,7 +1247,7 @@ test('the call counter: a conversation\'s event log is not a .js file, and a scr
 
 // ── Rollout ─────────────────────────────────────────────────────────────────────────────────
 
-test('new routes, not a new version, and nothing the agent pod\'s template hashes', () => {
+test('new routes, not a new version, and nothing the agent pod\'s template hashes', async() => {
   assert.equal(Number(/^const VERSION = (\d+);$/m.exec(service)[1]), 3);
   assert.equal(Number(/^const WANT_VERSION = (\d+);$/m.exec(read('pod-state.ts'))[1]), 3);
   assert.equal(AGENTS_API_VERSION, 3);
@@ -1244,7 +1258,7 @@ test('new routes, not a new version, and nothing the agent pod\'s template hashe
   const files = Function(`return ${ generated.slice(generated.indexOf('{'), generated.lastIndexOf('}') + 1) }`)();
 
   for (const [name, file] of [['state-api.mjs', 'seed/agent/state-api.mjs'], ['sessions.sh', 'seed/agent/sessions.sh'], ['pane-fork.mjs', 'pane-fork.mjs']]) {
-    assert.equal(files[name], read(file), `the seed carries this ${ name }`);
+    assert.equal(files[name], await seedCopyOf(name, read(file)), `the seed carries this ${ name }`);
   }
   assert.match(service, /await Promise\.all\(\[seedImport\('pane-fork\.mjs'[^)]*\), seedImport\('conversation-id\.mjs'\)\]\)/, 'loaded when wanted, through the mount, not at the top');
   assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'tmux\.conf'\]/);

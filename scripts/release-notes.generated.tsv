@@ -1,1 +1,1 @@
-0.3.1017	19c4e946b44b0aed	New chats start structured everywhere when Structured chat is on, the drawer's + included; chats connect at once, and a message sent before then goes once connected.
+0.3.1018	19c4e946b44b0aed	Stop ends a claude reply at once and follow-ups go in order; a workspace made during an update keeps its first message and sends it after; a chat's errors say what to do next.

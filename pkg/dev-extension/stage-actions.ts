@@ -21,7 +21,7 @@ import { pickConversation, isDiscussion } from './conversation-pick.mjs';
 import { isProjectConversationId } from './conversation-id.mjs';
 import { listConversations, conversationHandle } from './conversations';
 import type { ProjectConversation } from './conversations';
-import { requestWorkspace } from './workspace-service';
+import { askWorkspace } from './workspace-service';
 
 /** One button: what it says, and the action it runs - a rail method, by name. */
 export interface StageButton {
@@ -320,16 +320,17 @@ export function stageRow(s: WorkspaceStatus | any, stage: string, issue = 0): St
  * the action is about (`current`, then the one named for the PR), then the newest of the
  * workspace's own - never a discussion. dev-api says it (workspace-service.ts): a running pane is
  * typed into, a stopped one is resumed with it, and the workspace is woken and prepared on the way.
- * `reuse` false - an action that names a conversation of its own - starts a new one with the prompt.
+ * `reuse` false - an action that names a conversation of its own - starts a new one with the prompt. A new one whose
+ * prompt waits on agents-api (W5's `deferred`) is no conversation yet: the workspace's setup sends it, and says so.
  */
 export async function sayInWorkspace(workspace: string, title: string, text: string, {
   reuse = !title, from = title, focused = '', current = '', pr = 0,
-}: { reuse?: boolean; from?: string; focused?: string; current?: string; pr?: number } = {}): Promise<{ conversation: ProjectConversation; running: boolean; started: boolean }> {
+}: { reuse?: boolean; from?: string; focused?: string; current?: string; pr?: number } = {}): Promise<{ conversation: ProjectConversation | null; running: boolean; started: boolean; deferred: boolean }> {
   const own = reuse ? (await listConversations(workspace).catch(() => [] as ProjectConversation[]))
     .filter((c) => isProjectConversationId(workspace, c.id))
     .filter((c) => !isDiscussion(c.title)) : [];
   const newest = reuse ? pickConversation(own, { focused, current, pr }) as ProjectConversation | null : null;
-  const answer = await requestWorkspace({
+  const answer = await askWorkspace({
     name:    workspace,
     create:  false,
     message: newest ? { conversation: newest.id, prompt: text } : {
@@ -338,13 +339,10 @@ export async function sayInWorkspace(workspace: string, title: string, text: str
   });
   const c = answer.conversation;
 
-  if (!c) {
-    throw new Error(`dev-api registered no conversation in ${ workspace }.`);
-  }
-
   return {
-    conversation: newest || await conversationHandle(answer.name, c.id, c.title),
-    running:      c.delivery === 'typed',
+    conversation: newest || (c ? await conversationHandle(answer.name, c.id, c.title) : null),
+    running:      c?.delivery === 'typed',
     started:      !newest,
+    deferred:     answer.deferred,
   };
 }

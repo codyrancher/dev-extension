@@ -25,7 +25,7 @@ import {
 } from './conversations';
 import type { ConversationOrigin } from './agent';
 import { sessionPane } from './agent';
-import { requestWorkspace, prepareWorkspaceNow } from './workspace-service';
+import { askWorkspace, prepareWorkspaceNow } from './workspace-service';
 import type { WorkspaceAnswer, WorkspaceRequest } from './workspace-service';
 import { ciFromRest } from './ci-runs.mjs';
 import {
@@ -747,19 +747,22 @@ export async function ensureWorkspace(store: Store, name: string, title = '', re
   const request: WorkspaceRequest = {
     name, title, repo, ...(context ? { context } : {}), ...more,
   };
-  const answer = await requestWorkspace({ ...request, ...(await creationValues(store, request, ask)) });
+  const answer = await askWorkspace({ ...request, ...(await creationValues(store, request, ask)) });
 
   // The name dev-api made or found it under (step 17): another repository's workspace of the same
   // number means a name of its own, so the name asked for is not always the one there is.
   return answer.name || name;
 }
 
-/** A started conversation, as the page holds one: what dev-api answered, ready to show in a pane. */
-async function handleOf(answer: WorkspaceAnswer, cli = ''): Promise<ProjectConversation> {
+/**
+ * A started conversation, as the page holds one: what dev-api answered, ready to show in a pane. None when its first
+ * message waits on agents-api (W5's `deferred`): the workspace's page says that, and there is nothing to open yet.
+ */
+async function handleOf(answer: WorkspaceAnswer, cli = ''): Promise<ProjectConversation | null> {
   const c = answer.conversation;
 
   if (!c) {
-    throw new Error(`dev-api made ${ answer.name } but registered no conversation in it.`);
+    return null;
   }
 
   // The CLI dev-api made it with (Settings' default, when nobody said), over the one the caller assumed.
@@ -773,14 +776,14 @@ async function handleOf(answer: WorkspaceAnswer, cli = ''): Promise<ProjectConve
  * started, the message seen taken. Nothing here waits for any of that, so a page closed the moment
  * after the button was pressed loses nothing.
  */
-async function startWork(store: Store | undefined, request: WorkspaceRequest & { ask?: boolean }): Promise<{ workspace: string; conversation: ProjectConversation; created: boolean; reused: boolean }> {
+async function startWork(store: Store | undefined, request: WorkspaceRequest & { ask?: boolean }): Promise<{ workspace: string; conversation: ProjectConversation | null; created: boolean; reused: boolean; deferred: boolean }> {
   const { ask = true, ...asked } = request;
-  const answer = await requestWorkspace({
+  const answer = await askWorkspace({
     ...asked, ...(asked.create === false ? {} : await creationValues(store, asked, ask)),
   });
 
   return {
-    workspace: answer.name, conversation: await handleOf(answer, asked.message?.cli || ''), created: answer.created, reused: !!answer.conversation?.reused,
+    workspace: answer.name, conversation: await handleOf(answer, asked.message?.cli || ''), created: answer.created, reused: !!answer.conversation?.reused, deferred: answer.deferred,
   };
 }
 
@@ -790,7 +793,7 @@ async function startWork(store: Store | undefined, request: WorkspaceRequest & {
  * rather than an empty black rectangle, and never mints a new empty conversation in a workspace
  * that has one. Not the review's own by default: a general question does not belong mid-pass.
  */
-export async function openConversation(workspace: string, title = 'Conversation', onNote?: (note: string) => void, from: ConversationOrigin = ''): Promise<ProjectConversation> {
+export async function openConversation(workspace: string, title = 'Conversation', onNote?: (note: string) => void, from: ConversationOrigin = ''): Promise<ProjectConversation | null> {
   void onNote;
 
   return (await startWork(undefined, {
@@ -802,8 +805,10 @@ export async function openConversation(workspace: string, title = 'Conversation'
 
 export interface Started {
   workspace: string;
-  conversation: ProjectConversation;
+  /** None yet while its first message waits on agents-api (W5): open the workspace, whose setup says so. */
+  conversation: ProjectConversation | null;
   created: boolean;
+  deferred?: boolean;
   /**
    * Start fix only: the issue's board status once starting moved it to Working (or found it
    * further along), null when it is on no board with a Working column, and `boardError` when
@@ -846,7 +851,7 @@ export async function startPrReview(store: Store, pr: { number: number; title?: 
     await setReviewRun(pr.number, 'starting', 'conversation opened; dev-api is setting up the workspace', started.workspace, repo).catch(() => {});
   }
 
-  return { workspace: started.workspace, conversation: started.conversation, created: started.created };
+  return { workspace: started.workspace, conversation: started.conversation, created: started.created, deferred: started.deferred };
 }
 
 /**
@@ -877,7 +882,7 @@ export async function startIssueFix(store: Store, issue: { number: number; title
   });
 
   return {
-    workspace: started.workspace, conversation: started.conversation, created: started.created, ...await boardSoon
+    workspace: started.workspace, conversation: started.conversation, created: started.created, deferred: started.deferred, ...await boardSoon
   };
 }
 
@@ -902,7 +907,7 @@ export async function startIssueDocs(store: Store, issue: { number: number; titl
     },
   });
 
-  return { workspace: started.workspace, conversation: started.conversation, created: started.created };
+  return { workspace: started.workspace, conversation: started.conversation, created: started.created, deferred: started.deferred };
 }
 
 /**
@@ -943,7 +948,7 @@ export async function startJiraTriage(store: Store, bug: { key: string; summary?
     }).catch(() => {});
   }
 
-  return { workspace: started.workspace, conversation: started.conversation, created: started.created };
+  return { workspace: started.workspace, conversation: started.conversation, created: started.created, deferred: started.deferred };
 }
 
 /**
@@ -983,27 +988,29 @@ export async function startAlertFix(store: Store, group: Json, repo = DEFAULT_RE
     message: { title: `Fix ${ group.packages[0] || group.slug }`, prompt: alertPrompt, from: `alert-${ group.slug || group.packages?.[0] || '' }-fix` },
   });
 
-  return { workspace: started.workspace, conversation: started.conversation, created: started.created };
+  return { workspace: started.workspace, conversation: started.conversation, created: started.created, deferred: started.deferred };
 }
 
 /** Review a Dependabot PR: the harness's merge checklist, ending in MERGE or STOP. The skill named in prose, as above. */
 export async function startDependabotReview(store: Store, pr: { number: number }, repo = DEFAULT_REPO, prompt = ''): Promise<Started> {
   const reviewText = prompt || storedPrompt('bot-review', { ...prVarsOf(pr.number, repo), bump: `$CLAUDE_HARNESS_API/my-work/dependabot/pr/${ pr.number }/review-context` }) || `Use the my-dependabot-review skill to review ${ repo } PR #${ pr.number } — a dependabot bump. Its full context: curl -s "$CLAUDE_HARNESS_API/my-work/dependabot/pr/${ pr.number }/review-context". Finish with MERGE or STOP alone on the last line.`;
+  const title = `Dependabot review #${ pr.number }`;
   const started = await startWork(store, {
     name:    `pr-${ pr.number }`,
     repo,
     context: { pr: pr.number },
-    message: { title: `Dependabot review #${ pr.number }`, prompt: reviewText, from: `dependabot-pr-${ pr.number }-review` },
+    message: { title, prompt: reviewText, from: `dependabot-pr-${ pr.number }-review` },
   });
 
+  // The title too: a review whose first message waits on agents-api (W5) has no conversation yet, and is found by it.
   await api(`/my-work/dependabot/reviews/${ pr.number }`, {
     method: 'PUT',
     body:   JSON.stringify({
-      workspace: started.workspace, conversation: started.conversation.id, state: started.reused ? 'running' : 'starting', verdict: null, reason: '', startedAt: new Date().toISOString(),
+      workspace: started.workspace, conversation: started.conversation?.id || '', title, state: started.reused ? 'running' : 'starting', verdict: null, reason: '', startedAt: new Date().toISOString(),
     }),
   }).catch(() => {});
 
-  return { workspace: started.workspace, conversation: started.conversation, created: started.created };
+  return { workspace: started.workspace, conversation: started.conversation, created: started.created, deferred: started.deferred };
 }
 
 /**
@@ -1047,7 +1054,7 @@ export async function startCiTriage(store: Store, pr: { number: number; title?: 
     },
   });
 
-  return { workspace: started.workspace, conversation: started.conversation, created: started.created };
+  return { workspace: started.workspace, conversation: started.conversation, created: started.created, deferred: started.deferred };
 }
 
 /** The opening prompt of a discussion about one pending comment: the harness's, with this API in it. */
@@ -1195,7 +1202,7 @@ export function conclusionPrompt(key: string, rec: { action?: string; reason?: s
  * as the opening prompt and is all the chat shows of the start. With no message the conversation
  * waits for one, and the context goes with it.
  */
-export async function startDiscussion(workspace: string, title: string, context: string, from: ConversationOrigin = '', message = ''): Promise<ProjectConversation> {
+export async function startDiscussion(workspace: string, title: string, context: string, from: ConversationOrigin = '', message = ''): Promise<ProjectConversation | null> {
   return (await startWork(undefined, {
     name: workspace, create: false, message: {
       title, prompt: message.trim(), context, from, find: 'none',
@@ -1279,6 +1286,7 @@ export interface BotReview {
   pr: number;
   workspace: string;
   conversation: string;
+  title?: string;
   state: 'starting' | 'running' | 'done' | 'ended';
   verdict: 'merge' | 'stop' | null;
   reason: string;

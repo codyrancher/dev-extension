@@ -37,6 +37,8 @@ import {
 import { socketAskParams, socketAskOf } from '../socket-ask.mjs';
 import { UI_AGG_GROUP } from '../ui-aggregator-api/names.mjs';
 import { serverPods } from './server-pods-rig.mjs';
+// What /seed holds for a source file: an .mjs without its comments (scripts/seed-strip.mjs).
+import { seedCopyOf } from '../../../scripts/seed-strip.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -966,7 +968,7 @@ test('the browser opens no exec into the agent pod for a conversation\'s termina
   assert.doesNotMatch(pinned, /agentShellUrl: \['execUrl'\]|'components\/PodTerminal\.vue': \{ connect:/);
 });
 
-test('rollout: new paths, not a new version; the seed carries the relay and the framing, loaded when wanted; nothing the pod template hashes moved', () => {
+test('rollout: new paths, not a new version; the seed carries the relay and the framing, loaded when wanted; nothing the pod template hashes moved', async() => {
   assert.equal(Number(/^const VERSION = (\d+);$/m.exec(service)[1]), 3);
   assert.equal(Number(/^const WANT_VERSION = (\d+);$/m.exec(read('pod-state.ts'))[1]), 3);
   assert.equal(AGENTS_API_VERSION, 3);
@@ -978,7 +980,7 @@ test('rollout: new paths, not a new version; the seed carries the relay and the 
   const files = Function(`return ${ generated.slice(generated.indexOf('{'), generated.lastIndexOf('}') + 1) }`)();
 
   for (const [name, file] of [['state-api.mjs', 'seed/agent/state-api.mjs'], ['pty-relay.py', 'seed/agent/pty-relay.py'], ['ws-frame.mjs', 'dev-api/ws-frame.mjs'], ['terminal-socket.mjs', 'terminal-socket.mjs']]) {
-    assert.equal(files[name], read(file), `the seed carries this ${ name }`);
+    assert.equal(files[name], await seedCopyOf(name, read(file)), `the seed carries this ${ name }`);
   }
   // The relay runs from the seed as python3 with nothing of the environment's: no site, no PYTHON* settings.
   assert.match(service, /spawn\('python3', \['-I', '-S', PTY_RELAY, String\(cols\), String\(rows\), '--', '\/bin\/sh', `\$\{ SEED \}\/shell\.sh`, id, \.\.\.places\]/);

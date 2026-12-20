@@ -1,0 +1,30 @@
+{
+ "phase": "idle",
+ "error": "",
+ "errorCode": "",
+ "mode": "bypassPermissions",
+ "turns": [
+  {
+   "role": "user",
+   "status": "",
+   "text": "Use the AskUserQuestion tool once, with two questions: \"Which color?\" (header Color, options red and blue) and \"Which sizes?\" (header Sizes, multiSelect true, options small, medium, large). Then reply with one line repeating my answers.",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "You picked blue, in the small and large sizes.",
+   "thought": "",
+   "toolCalls": [
+    {
+     "title": "AskUserQuestion",
+     "status": "completed",
+     "output": "<137 chars>"
+    }
+   ]
+  }
+ ],
+ "requests": [],
+ "queued": 0
+}

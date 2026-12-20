@@ -348,28 +348,30 @@ case "$VERB" in
       GLOB="$SESSIONS/$BASE"*.state.json
     fi
 
+    # Whether this id is one of the kind this run is listing.
+    #
+    # With a base, what follows it must be the ordinal, or a location and the ordinal - the
+    # base is a glob, and a glob for project `foo` also matches project `foo-bar`. With no
+    # base both kinds are being listed at once, so the shape itself is the test: `agent-<n>`
+    # or `agent_<where>-<n>`, and `p-<project>-<n>` whose project may itself contain dashes.
+    listed() {
+      if [ "$VERB" = states-all ]; then
+        case "$1" in
+          agent-*|agent_*-*|p-*-*|h-*-*) case "${1##*-}" in ''|*[!0-9]*) return 1 ;; esac ;;
+          *) return 1 ;;
+        esac
+      elif [ "$VERB" = state ]; then
+        [ "$1" = "$ID" ]
+      else
+        under_base "$1"
+      fi
+    }
+
     for state in $GLOB; do
       [ -f "$state" ] || continue
 
       id=$(basename "$state" .state.json)
-
-      # Whether this id is one of the kind this run is listing.
-      #
-      # With a base, what follows it must be the ordinal, or a location and the ordinal - the
-      # base is a glob, and a glob for project `foo` also matches project `foo-bar`. With no
-      # base both kinds are being listed at once, so the shape itself is the test: `agent-<n>`
-      # or `agent_<where>-<n>`, and `p-<project>-<n>` whose project may itself contain dashes.
-      if [ "$VERB" = states-all ]; then
-        case "$id" in
-          agent-*|agent_*-*) case "${id##*-}" in ''|*[!0-9]*) continue ;; esac ;;
-          p-*-*|h-*-*)       case "${id##*-}" in ''|*[!0-9]*) continue ;; esac ;;
-          *) continue ;;
-        esac
-      elif [ "$VERB" = state ]; then
-        [ "$id" = "$ID" ] || continue
-      else
-        under_base "$id" || continue
-      fi
+      listed "$id" || continue
 
       alive=no
       tmux has-session -t "mc-$id" 2>/dev/null && alive=yes
@@ -485,6 +487,20 @@ case "$VERB" in
         printf '%s\t%s\t%s\t%s\n' "$id" "$alive" "$wrote" "$(head -c 800 "$state" | tr -d '\n\t')"
       fi
     done
+
+    # Resting with no state file (an agy agent from before writeStartedState): a line all the same, not
+    # "never opened" (I1). Not on `states`, which stays as it was, nor while its pane runs.
+    if [ "$VERB" != states ]; then
+      for mark in ${GLOB%.state.json}.resting; do
+        [ -f "$mark" ] || continue
+
+        id=$(basename "$mark" .resting)
+        [ -f "$SESSIONS/$id.state.json" ] && continue
+        listed "$id" || continue
+        tmux has-session -t "mc-$id" 2>/dev/null && continue
+        printf '%s\trest\t-1\t\n' "$id"
+      done
+    fi
 
     # The sentinel, and only on `states-all` and `state`.
     #

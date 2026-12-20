@@ -166,7 +166,7 @@ test('every service the page installs from a source finishes an interrupted roll
   const source = api.slice(api.indexOf('async function ensureSourceConfigMap('), api.indexOf('\n}\n', api.indexOf('async function ensureSourceConfigMap(')));
 
   assert.equal((source.match(/sourcesHeld\.add\(sourceKey\(base, namespace, name\)\)/g) || []).length, 3);
-  assert.match(source, /\.catch\(\(e: Error\) => \{\n\s+sourcesHeld\.delete\(sourceKey\(base, namespace, name\)\);/);
+  assert.match(source, /function notWritten\(e: any\): boolean \{\n\s+sourcesHeld\.delete\(sourceKey\(base, namespace, name\)\);/);
 });
 
 test('held is per cluster: a source held on one cluster rolls nothing on another, where this load held none', async() => {

@@ -1,0 +1,32 @@
+{"k":"start","argv":["--print","--input-format","stream-json","--output-format","stream-json","--include-partial-messages","--verbose","--replay-user-messages","--resume","e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","--dangerously-skip-permissions","--permission-prompt-tool","stdio"]}
+{"k":"in","f":{"type":"user","message":{"role":"user","content":[{"type":"text","text":"In one short sentence, what happened to the command you were running?"}]}}}
+{"k":"out","f":{"type":"system","subtype":"hook_started","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61"}}
+{"k":"out","f":{"type":"system","subtype":"hook_response","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61"}}
+{"k":"out","f":{"type":"system","subtype":"init","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","model":"claude-opus-5-5","permissionMode":"bypassPermissions"}}
+{"k":"out","f":{"type":"system","subtype":"status","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","status":"requesting"}}
+{"k":"out","f":{"type":"user","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","isReplay":true,"parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"text","text":"In one short sentence, what happened to the command you were running?"}]}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"message_start"}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":""}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta"}}}}
+{"k":"out","f":{"type":"assistant","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"thinking","thinking":""}]}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_stop","index":0}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"The"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" `"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"sleep 25; echo"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" slept` command was cut off"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" when"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" the session ended,"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" so I never"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" got"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" its result and don't know whether"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" it finished."}}}}
+{"k":"out","f":{"type":"assistant","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"text","text":"The `sleep 25; echo slept` command was cut off when the session ended, so I never got its result and don't know whether it finished."}]}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_stop","index":1}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"message_delta","delta":{}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"message_stop"}}}
+{"k":"out","f":{"type":"rate_limit_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61"}}
+{"k":"out","f":{"type":"result","subtype":"success","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","is_error":false,"result":"The `sleep 25; echo slept` command was cut off when the session ended, so I never got its result and don't know whether it finished.","terminal_reason":"completed","stop_reason":"end_turn","total_cost_usd":0.0085992,"duration_ms":2324,"usage":{"input_tokens":4,"output_tokens":71}}}
+{"k":"eof"}
+{"k":"exit","code":0,"signal":null}

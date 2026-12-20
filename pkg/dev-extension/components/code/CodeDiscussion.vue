@@ -195,6 +195,12 @@ async function start(message = props.initialMessage || '') {
     const existing = props.reuse ? (await listConversations(props.workspace).catch(() => [])).find((c) => c.title === title) : undefined;
     const conversation = existing || await startDiscussion(props.workspace, title, props.context, props.from, message);
 
+    // None yet when agents-api could not take the message (W5): the workspace's setup keeps and sends it, and says so.
+    if (!conversation) {
+      draft.value = '';
+
+      return;
+    }
     current.value = conversation.id;
     draft.value = '';
     // Kept as it is now, once: the comment or the code may change or go before the discussion is read again.

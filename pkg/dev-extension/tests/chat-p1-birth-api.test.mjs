@@ -60,7 +60,9 @@ const EXPECT = {
  * server.mjs's four makers of a conversation and newConversation, built as one, with agents-api, the settings and the
  * rest of the pod faked. `wrote` is what agents-api answers to `/conversations/new` for the payload it was sent.
  */
-function rig({ acting = { person: WITH_RECORD }, settings = new Map(), wrote = (payload) => payload.adapter, held = new Map() } = {}) {
+function rig({
+  acting = { person: WITH_RECORD }, settings = new Map(), wrote = (payload) => payload.adapter, held = new Map(), startAnswer = () => undefined,
+} = {}) {
   const sent = [];
   const started = [];
   const runs = [];
@@ -115,7 +117,12 @@ function rig({ acting = { person: WITH_RECORD }, settings = new Map(), wrote = (
     queueFirstMessage:      async(id, text) => text,
     markOrigin:             async() => {},
     conversationPrepare:    async() => true,
-    conversationPaneStart:  async(id, cli, opts = {}) => started.push([id, cli, opts.adapter]),
+    // agents-api's `/conversations/start` answer, as `startAnswer` says (nothing: one too old to say what it ran).
+    conversationPaneStart:  async(id, cli, opts = {}) => {
+      started.push([id, cli, opts.adapter]);
+
+      return startAnswer(id, cli, opts);
+    },
     paneStartStatus:        () => 502,
     conversationsRing:      () => {},
     conversationsListFresh: async() => {},
@@ -143,9 +150,13 @@ function rig({ acting = { person: WITH_RECORD }, settings = new Map(), wrote = (
     CONVERSATION_TITLE_MAX,
     forkTitle:              (title) => `Fork of ${ title }`,
     CONVERSATION_FORK_MS:   150_000,
+    // An automation's run is patient (chats P1 W5): here, nothing makes it wait.
+    agentsApiHere:          () => ({ patiently: (what, fn) => fn() }),
+    AGENTS_API_HOLD_PATIENCE_MS: 0,
   };
-  const made = built(stubs, ['newConversation', 'conversationAdapterFor', 'preferredAdapterFor', 'conversationCli', 'conversationCreate', 'wsConversation',
-    'startAutoRun', 'conversationFork'].map(slice).join('\n'), ['newConversation', 'conversationCreate', 'wsConversation', 'startAutoRun', 'conversationFork']);
+  const made = built(stubs, ['newConversation', 'conversationAdapterFor', 'preferredAdapterFor', 'conversationCli', 'conversationStartedAdapter', 'conversationCreate',
+    'conversationStart', 'wsConversation', 'wsConversationGiven', 'startAutoRun', 'conversationFork'].map(slice).join('\n'), ['newConversation', 'conversationCreate', 'conversationStart', 'wsConversation',
+    'startAutoRun', 'conversationFork']);
   const asked = () => sent.filter(([route]) => route === '/conversations/new').map(([, payload]) => payload.adapter);
 
   return {
@@ -261,7 +272,7 @@ test('the create and workspace answers carry the flag agents-api wrote, and an o
   // on its listing row) or none written.
   assert.match(slice('workspaceRequest'), /\n {8}adapter: {2}conversation\.adapter \|\| '',\n/);
   // C's own test pins the start's call (chat-adapter-client.test.mjs).
-  assert.match(slice('conversationCreate'), /const adapter = born\.asked;\n\n {4}await conversationPaneStart\(id, launch\.cli, \{ adapter \}\)/);
+  assert.match(slice('conversationCreate'), /const adapter = born\.asked;\n\n {4}started = await conversationPaneStart\(id, launch\.cli, \{ adapter \}\)/);
   // And the spec says both.
   assert.match(openapi, /`\{ id, title, workspace, cli, model, effort, mode, adapter, started, prepared\?, queued\? \}`/);
   assert.match(openapi, /conversation: \{id, title, cli\?, adapter, reused, delivery\}/);
@@ -314,6 +325,7 @@ function startRig({
   };
   const stubs = {
     agentsApiHere:  () => client,
+    AGENTS_API_HOLD_PATIENCE_MS: 0,
     agentsApiWrite: async(route, payload) => {
       writes.push([route, payload]);
       if (route === '/conversations/new') {
@@ -402,8 +414,8 @@ function startRig({
   const code = [
     block('const PANE_START_WAIT_MS ='), block('const ADAPTERS_STRUCTURED ='), block('const PANE_SEND_FAILURE = {'),
     ...['paneWrite', 'wsStartPane', 'paneStartAdapter', 'preferredAdapterFor', 'conversationAdapterFor', 'conversationPaneStart', 'conversationCli',
-      'conversationStart', 'personPodConversationStart', 'startAutoRun', 'newConversation', 'conversationFork', 'typeIntoPane', 'paneOf', 'firstMessageState',
-      'wsStartRefused', 'wsFirstMissed'].map(slice),
+      'conversationStartedAdapter', 'conversationStart', 'personPodConversationStart', 'startAutoRun', 'newConversation', 'conversationFork', 'typeIntoPane', 'paneOf', 'firstMessageState',
+      'wsStartRefused', 'wsFirstMissed', 'saidError'].map(slice),
     block('const WS_STEPS = {'),
   ].join('\n');
   const made = built(stubs, code, ['conversationStart', 'conversationPaneStart', 'personPodConversationStart', 'startAutoRun', 'conversationFork', 'WS_STEPS']);
@@ -458,8 +470,11 @@ test('every start asks for its owner\'s runtime, and only of an agents-api that 
     ].map(([id, adapter]) => [id, heard ? adapter : undefined]), `${ features || 'none said' }: ${ JSON.stringify(got) }`);
     // Asked of none at all, not as '', when it is not heard: an older agents-api reads a key as the ask.
     assert.ok(heard || [...r.started(), ...looks.started()].every((p) => !('adapter' in p)), features);
-    // The background starts still wait out a rollout's window: the person's pod's, the automation's and the setup's two.
-    assert.deepEqual(r.patient.map(([what]) => what), Array(4).fill('/conversations/start'));
+    // The background starts still wait out a rollout's window: the person's pod's, the automation's and the setup's two;
+    // and since chats P1 W5 the automation's making, queueing and marking as well.
+    assert.deepEqual(r.patient.map(([what]) => what), [
+      '/conversations/start', '/conversations/new', '/conversations/queue', '/conversations/origin', ...Array(3).fill('/conversations/start'),
+    ]);
   }
   // Mutations: pass it regardless of the feature (the unheard runs get adapters); read the feature off a substring
   // ('adapter-at-death' passes); drop the listing row's CLI (p-ws-one-7 is stream-json); `cli || 'claude'` before the
@@ -651,7 +666,8 @@ test('a setup says a first message its agent did not get in the designer\'s word
   });
   const refused = fresh();
 
-  await assert.rejects(startRig({ starts: () => refusal }).WS_STEPS.conversation(refused, () => {}), (e) => e.message === MISSED);
+  // Said for the person as well as for logs (surprise 5): the stage quotes `said`, never `error`.
+  await assert.rejects(startRig({ starts: () => refusal }).WS_STEPS.conversation(refused, () => {}), (e) => e.message === MISSED && e.said === MISSED);
   assert.equal(refused.conversations[0].startedAt, null, 'not started: started again on the retry');
   assert.equal(refused.conversations[0].adapter, 'stream-json');
   // Any other refusal is said as it was.
@@ -667,7 +683,7 @@ test('a setup says a first message its agent did not get in the designer\'s word
   });
 
   await t.WS_STEPS.conversation(typed, () => {});
-  await assert.rejects(t.WS_STEPS.delivered(typed, () => {}), (e) => e.message === MISSED);
+  await assert.rejects(t.WS_STEPS.delivered(typed, () => {}), (e) => e.message === MISSED && e.said === MISSED);
   assert.ok(!t.writes.some(([route]) => route === 'unqueue'), 'left queued');
   assert.equal(typed.conversations[0].delivery, 'queued');
   // A held restart or a rollout is not that: it stays the error it was, for the setup to wait out.
@@ -676,7 +692,14 @@ test('a setup says a first message its agent did not get in the designer\'s word
   const holding = fresh();
 
   await h.WS_STEPS.conversation(holding, () => {});
-  await assert.rejects(h.WS_STEPS.delivered(holding, () => {}), (e) => e === holdErr);
+  await assert.rejects(h.WS_STEPS.delivered(holding, () => {}), (e) => e === holdErr && e.said === undefined);
+  // Typed in and refused some other way: the pane's own answer is for the log, and the person is told in words.
+  const odd = fresh();
+  const o = startRig({ panes: Array.from({ length: 60 }, () => ({ alive: true, queued: true })), types: () => ({ ok: true, said: 'FAKE-CODE' }) });
+
+  await o.WS_STEPS.conversation(odd, () => {});
+  await assert.rejects(o.WS_STEPS.delivered(odd, () => {}), (e) => e.message === 'Review #1 never took its first message, and sending it again failed: FAKE-CODE.'
+    && e.said === 'Review #1 never took its first message, and sending it again failed: the agent did not answer.');
 
   // Its agent keeps stopping before it reads the message: a structured conversation will not stay running, a terminal's
   // pane will not stay up.
@@ -689,7 +712,7 @@ test('a setup says a first message its agent did not get in the designer\'s word
     const d = startRig({ starts: () => ({ ok: true, started: true, adapter, first: 'none' }), panes: Array.from({ length: 10 }, () => ({ alive: false })) });
 
     await d.WS_STEPS.conversation(dying, () => {});
-    await assert.rejects(d.WS_STEPS.delivered(dying, () => {}), (e) => e.message === words, adapter);
+    await assert.rejects(d.WS_STEPS.delivered(dying, () => {}), (e) => e.message === words && e.said === words, adapter);
     assert.equal(d.started().length, 4, 'started, then again three times');
   }
   // An entry from before this (no `adapter` kept) is said as a terminal's, as it was; one restart that says its
@@ -732,4 +755,43 @@ test('a message for an open structured conversation that its agent did not get i
   }
   await assert.rejects(wsConversationFor('')('ws', send), (e) => e === failed, 'a terminal\'s 500 is agents-api\'s own words, as before');
   // Mutations: map every 500 (the terminal's becomes it); drop NOTGIVEN's words (the code is said).
+});
+
+test('B3: a start\'s answer says the runtime agents-api started, so the page takes its road without waiting for the listing', async() => {
+  const answers = {
+    'agent-1': { id: 'agent-1', started: true, adapter: 'stream-json', first: 'none' },
+    'agent-2': { id: 'agent-2', started: true, adapter: 'acp', first: 'none' },
+    'agent-3': { id: 'agent-3', started: true, adapter: 'tmux', first: 'none', fallback: 'this pod cannot run acp conversations' },
+    'agent-4': { id: 'agent-4', started: true, adapter: 'tmux', first: 'none' },
+    // From before adapter-at-birth: it does not say.
+    'agent-5': { id: 'agent-5', started: true },
+    'agent-6': { id: 'agent-6', started: true, adapter: 'FAKE-weird' },
+  };
+  const r = rig({ startAnswer: (id) => answers[id] });
+
+  assert.deepEqual(await r.conversationStart('agent-1', {}), { id: 'agent-1', started: true, adapter: 'stream-json' });
+  assert.deepEqual(await r.conversationStart('agent-2', { cli: 'agy' }), { id: 'agent-2', started: true, adapter: 'acp' });
+  assert.deepEqual(await r.conversationStart('agent-3', {}), {
+    id: 'agent-3', started: true, adapter: 'tmux', fallback: 'this pod cannot run acp conversations',
+  }, 'a structured start that fell back says so');
+  assert.deepEqual(await r.conversationStart('agent-4', {}), { id: 'agent-4', started: true, adapter: 'tmux' });
+  assert.deepEqual(await r.conversationStart('agent-5', {}), { id: 'agent-5', started: true }, 'not said is left out: the page keeps what it knew');
+  assert.deepEqual(await r.conversationStart('agent-6', {}), { id: 'agent-6', started: true }, 'nor anything that is not a runtime');
+});
+
+test('B3: a create that starts its conversation answers the runtime it started, which a fallback makes differ from the flag', async() => {
+  const fell = rig({ startAnswer: (id) => ({ id, started: true, adapter: 'tmux', fallback: 'FAKE no adapters' }) });
+  const made = await fell.conversationCreate({ start: true }, {});
+
+  assert.deepEqual([made.adapter, made.fallback, made.started], ['tmux', 'FAKE no adapters', true], 'the flag said stream-json');
+  const ran = rig({ startAnswer: (id) => ({ id, started: true, adapter: 'stream-json' }) });
+
+  assert.equal((await ran.conversationCreate({ start: true }, {})).adapter, 'stream-json');
+  const old = rig({ startAnswer: (id) => ({ id, started: true }) });
+
+  assert.equal((await old.conversationCreate({ start: true }, {})).adapter, 'stream-json', 'an older agents-api: the flag, as before');
+  const notStarted = rig({ startAnswer: () => assert.fail('not started') });
+  const unstarted = await notStarted.conversationCreate({}, {});
+
+  assert.deepEqual([unstarted.adapter, 'fallback' in unstarted, unstarted.started], ['stream-json', false, false]);
 });

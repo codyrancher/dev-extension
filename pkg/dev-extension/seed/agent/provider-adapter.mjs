@@ -186,6 +186,24 @@ export function readSessionId(sessionsDir, id) {
 }
 
 /**
+ * The state file a CLI's hook writes as it starts (`<sessions>/<id>.state.json`), written for an agent whose CLI fires
+ * no hooks: agy, as agy-session.sh's mark_started writes it for a pane, in the same shape. The listing is keyed on state
+ * files and claude's SessionStart hook writes one for stream-json, so without this an agy chat alone had no row: alive,
+ * closed and resting all read as never opened (review I1).
+ *
+ * @param {string} sessionsDir
+ * @param {string} id
+ * @param {{ cli?: string, sessionId?: string, cwd?: string, pid?: number }} [fields]
+ */
+export function writeStartedState(sessionsDir, id, {
+  cli = 'agy', sessionId = '', cwd = '', pid = 0,
+} = {}) {
+  writeFileAtomic(path.join(path.dirname(sessionIdFilePath(sessionsDir, id)), `${ id }.state.json`), JSON.stringify({
+    event: 'SessionStart', at: new Date().toISOString(), sessionId, transcript: '', cwd, pid: pid || 0, cli,
+  }));
+}
+
+/**
  * Persist a conversation's CLI session id to `${sessionsDir}/${id}.id` atomically.
  *
  * @param {string} sessionsDir
@@ -451,6 +469,14 @@ export class ProviderAdapter extends EventEmitter {
         this.state[key] = patch[key];
       }
     }
+    // A failure's code (claude's RESULT_CODES) goes with its words: set with them, and gone when they change.
+    if (patch.error !== undefined) {
+      if (patch.errorCode) {
+        this.state.errorCode = String(patch.errorCode);
+      } else {
+        delete this.state.errorCode;
+      }
+    }
     // Why a session that is gone went, by name (`resume-failed`): kept until a start opens it again, which takes it
     // off with null or ''. Absent from the state of one that never closed.
     if (patch.closedReason !== undefined) {
@@ -521,6 +547,29 @@ export class ProviderAdapter extends EventEmitter {
       queueId:  item.id,
       position: this.state.queuedFollowUps.length,
     };
+  }
+
+  /** Whether a turn runs now, which a follow-up waits for: each adapter's own. */
+  turnRunning() {
+    return false;
+  }
+
+  /**
+   * The next queued follow-up, sent once no turn runs. Each turn's end calls this again, so the queue drains in order,
+   * one at a time, until it is empty. No flag: sendTurn makes its turn the running one before it first waits, which is
+   * what keeps a second call from sending another meanwhile. A flag held until the sent turn ended was still held when
+   * that turn's own end called this, and the follow-up after it waited for some later turn to end.
+   */
+  _scheduleQueueFlush() {
+    queueMicrotask(() => {
+      if (this.paused || this.closed || this._exited || this.turnRunning() || this.state.queuedFollowUps.length === 0) {
+        return;
+      }
+      const next = this.dequeueFollowUp();
+
+      // A turn that fails is said on the state and as an ERROR event.
+      this.sendTurn(next.text, next.attachments).catch(() => {});
+    });
   }
 
   /**
@@ -885,20 +934,26 @@ export class ProviderAdapterManager {
   /**
    * Attach to (or create and start) a ProviderAdapter for conversation `id`.
    * Coalesces concurrent attach calls for the same conversation id.
+   * `opts.prepare` is what only a start needs (A5: the credential and the guide, written first): it is asked for when
+   * this starts or restarts the agent, never when the one running in that mode is handed back as it is.
    *
    * @param {string} id
-   * @param {object} [opts]
+   * @param {object} [given] `adapter` says the mode; `prepare()`, when given, answers the rest for a start
    * @returns {Promise<ProviderAdapter>}
    */
-  async attach(id, opts = {}) {
+  async attach(id, given = {}) {
     if (this._starting.has(id)) {
       return this._starting.get(id);
     }
-    const desiredMode = opts.adapter ? normalizeAdapterMode(opts.adapter) : this.getMode(id);
+    const { prepare, ...told } = given;
+    const desiredMode = told.adapter ? normalizeAdapterMode(told.adapter) : this.getMode(id);
     const existing = this.sessions.get(id);
+    const startOpts = async() => ({ ...told, ...(prepare ? await prepare() : {}) });
 
     if (existing && !existing.closed && existing.adapter === desiredMode) {
       if (existing.paused || existing._exited) {
+        const opts = await startOpts();
+
         await existing.startSession({
           ...(existing.opts || {}),
           ...opts,
@@ -911,6 +966,8 @@ export class ProviderAdapterManager {
     }
 
     const startPromise = (async() => {
+      const opts = await startOpts();
+
       if (existing && !existing.closed) {
         await existing.close();
         this.sessions.delete(id);
@@ -957,15 +1014,26 @@ export class ProviderAdapterManager {
           // The listing goes on saying resting; the next attach tries again.
         }
         const resolvedSessionId = adapter.state.sessionId || opts.sessionId || '';
+        const cli = opts.cli || (desiredMode === 'acp' ? 'agy' : 'claude');
 
         if (resolvedSessionId) {
           lastPersistedSessionId = resolvedSessionId;
           writeSessionId(this.sessionsDir, id, resolvedSessionId);
         }
+        // agy fires no hooks, so its state file is written here, as agy-session.sh writes a pane's.
+        if (cli === 'agy') {
+          try {
+            writeStartedState(this.sessionsDir, id, {
+              cli, sessionId: resolvedSessionId, cwd: opts.cwd || '', pid: adapter.proc?.pid,
+            });
+          } catch {
+            // Best-effort, as the flag above: the listing has no row for it until the next start writes one.
+          }
+        }
         this.registerActiveSession(id, {
           id,
           adapter:   desiredMode,
-          cli:       opts.cli || (desiredMode === 'acp' ? 'agy' : 'claude'),
+          cli,
           cwd:       opts.cwd || '',
           home:      opts.home || '',
           sessionId: resolvedSessionId,

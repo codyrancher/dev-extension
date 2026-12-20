@@ -367,6 +367,8 @@ before(async() => {
     "rl.on('line', (line) => {",
     '  if (!line.trim()) return;',
     '  let msg; try { msg = JSON.parse(line); } catch { return; }',
+    // claude's answer to the start's initialize (claude-stream-adapter.mjs, _answered).
+    "  if (msg.type === 'control_request' && msg.request?.subtype === 'initialize') { send({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: {} } }); return; }",
     "  if (msg.type === 'control_request' && msg.request?.subtype === 'interrupt') {",
     "    if (msg.request_id) send({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id } });",
     "    if (held) { held = false; send({ type: 'result', subtype: 'interrupted', session_id: 'claude-sess-1' }); }",

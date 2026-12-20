@@ -63,6 +63,7 @@ export function onConversations(listener) {
 }
 export const conversationLaunch = () => null;
 export const restConversation = async () => ({});
+export const startedAdapter = () => '';
 export const parseMcpList = () => [];
 export const isSafeOptionValue = () => true;
 export const noOptions = () => ({ read: false, failed: false, models: [], efforts: [], model: '', modelSource: '', effort: '', modelEfforts: {} });
@@ -231,4 +232,47 @@ test('what can call back during the setup comes after every const and let of it,
   const later = lines.slice(first + 1).filter((line) => /^ {2}(?:const|let|var|class) /.test(line));
 
   assert.deepEqual(later, [], `declared after the first thing that can call back (${ lines[first].trim() })`);
+});
+
+test('a held first message is drawn: in the turns the transcript walks, though not yet in `messages` (round 7c finding 1)', async() => {
+  const { mod, vue } = await load();
+  const realSet = globalThis.setTimeout;
+  const realInterval = globalThis.setInterval;
+  const realClear = globalThis.clearInterval;
+  let conversation = null;
+
+  globalThis.setTimeout = () => 0;
+  globalThis.setInterval = () => 0;
+  globalThis.clearInterval = () => {};
+  const host = document.createElement('div');
+  const app = vue.createApp({
+    setup() {
+      conversation = mod.useConversation(() => ({
+        session: 'conv-fake-1', namespace: 'dev-agents', container: 'agent', mode: 'claude', adapter: 'stream-json',
+      }));
+
+      return () => null;
+    },
+  });
+
+  app.config.warnHandler = () => {};
+  try {
+    document.body.appendChild(host);
+    app.mount(host);
+    await vue.nextTick();
+    assert.deepEqual(conversation.turns.value, [], 'nothing drawn: the empty line has its place');
+    // As send() keeps one the socket has not taken yet.
+    conversation.pending.value = [{
+      key: 'pending-fake-1', role: 'user', text: 'the first message', tools: [], thinking: '', images: [], at: new Date().toISOString(), queued: true, sentAt: Date.now(), structured: true, held: true,
+    }];
+    await vue.nextTick();
+    assert.equal(conversation.messages.value.length, 0, 'not a turn of the conversation yet');
+    assert.deepEqual(conversation.turns.value.map((t) => t.text), ['the first message'], 'but drawn, so the empty line is not');
+  } finally {
+    app.unmount();
+    host.remove();
+    globalThis.setTimeout = realSet;
+    globalThis.setInterval = realInterval;
+    globalThis.clearInterval = realClear;
+  }
 });

@@ -14,7 +14,7 @@ import { liveReleaseSha } from '../live-differs.mjs';
 import {
   liveTourRow, liveTourPrompt, liveTourTitle, liveTourWorkspace, liveTourWorthAsking
 } from '../live-tour.mjs';
-import { requestWorkspace } from '../workspace-service';
+import { askWorkspace } from '../workspace-service';
 import { releaseNotice } from '../release-notice';
 import { playTourById } from '../tour-play';
 import {
@@ -171,7 +171,7 @@ export default {
       this.asking = true;
       this.error = '';
       try {
-        await requestWorkspace({
+        await askWorkspace({
           name:    this.workspace,
           create:  false,
           message: {

@@ -143,7 +143,7 @@ test('a workspace conversation on a phone is the conversation dialog over the pa
   const box = source('ui/layout/Box.vue');
 
   // The dialog every conversation opens in (ConversationModal: UiModal `fill`, × and the Terminal/Chat switch in its header), taken to the body.
-  assert.match(rail, /<ConversationModal\n\s*v-if="narrow && phoneChat"\n\s*:title="phoneChatName"\n\s*:about="workspace\.name"\n\s*@close="closePhoneChat"/);
+  assert.match(rail, /<ConversationModal\n\s*v-if="narrow && phoneChat"\n\s*:title="phoneChatName"\n\s*:about="title"\n\s*@close="closePhoneChat"/);
   assert.match(rail, /<Box\n\s*fill\n\s*:data-conversation="phoneChat"\n\s*>/, 'a link lands in it (landOnConversation)');
   assert.match(box, /&--sheet \{\n\s*position:\s+fixed;\n\s*inset:\s+0;\n\s*z-index:\s+200;/, 'above the shell header (100), under the drawer and modals');
 });

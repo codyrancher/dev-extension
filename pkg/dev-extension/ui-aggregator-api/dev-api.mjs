@@ -67,6 +67,18 @@ export const UI_AGG_DEV_API_BODY_LIMIT = 16 * 1024 * 1024;
 /** The field dev-api's gate puts on its refusals (C4a): no handler ran, so the write never happened. */
 export const UI_AGG_CALLER_REFUSED = 'callerRefused';
 
+/**
+ * The headers of dev-api's answer that are the caller's to see as well (W4), passed back on every refusal it forwards
+ * (a write's, a read's, a stream's, an upgrade's): `Retry-After`, when a held or busy answer is worth asking again. dev-api's other headers are
+ * its own, and a read's are UI_AGG_GET_SAYS (streams.mjs).
+ */
+export const UI_AGG_DEV_API_SAYS = ['retry-after'];
+
+/** The headers of `headers` (a response's, lower-cased) named in UI_AGG_DEV_API_SAYS, as strings. */
+export function uiAggDevApiSaid(headers) {
+  return Object.fromEntries(UI_AGG_DEV_API_SAYS.filter((name) => headers?.[name] != null).map((name) => [name, String(headers[name])]));
+}
+
 /** The caller as the header carries it: the vouched identity's user, and nothing else. */
 export function uiAggCallerHeader(identity) {
   const { username, uid, groups, extra } = identity.user;
@@ -234,7 +246,7 @@ export function uiAggDevApiClient({
           if (status >= 200 && status < 300) {
             return resolve({ status, type: response.headers['content-type'] || 'application/json', text });
           }
-          resolve({ status, body: { ...(body && typeof body === 'object' && !Array.isArray(body) ? body : { error: text.slice(0, 2000) || `HTTP ${ status }` }), [UI_AGG_ANSWERED_BY]: 'dev-api' } });
+          resolve({ status, body: { ...(body && typeof body === 'object' && !Array.isArray(body) ? body : { error: text.slice(0, 2000) || `HTTP ${ status }` }), [UI_AGG_ANSWERED_BY]: 'dev-api' }, headers: uiAggDevApiSaid(response.headers) });
         });
       });
       // Connected within the read's timeout, or given up as never reached: a dev-api pod that is gone
@@ -353,7 +365,7 @@ export function uiAggDevApiClient({
 
             return settle({ status: 503, body: uiAggStatus(503, 'ServiceUnavailable', `dev-api would not take the caller from ui-aggregator-api, so it opened no stream: ${ body.error || response.statusCode }`) }, false);
           }
-          settle({ status: response.statusCode, body: { ...(body && typeof body === 'object' && !Array.isArray(body) ? body : { error: text || `HTTP ${ response.statusCode }` }), [UI_AGG_ANSWERED_BY]: 'dev-api' } });
+          settle({ status: response.statusCode, body: { ...(body && typeof body === 'object' && !Array.isArray(body) ? body : { error: text || `HTTP ${ response.statusCode }` }), [UI_AGG_ANSWERED_BY]: 'dev-api' }, headers: uiAggDevApiSaid(response.headers) });
         });
       });
       request.on('error', (e) => {

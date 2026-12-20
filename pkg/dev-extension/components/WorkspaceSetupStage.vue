@@ -25,6 +25,8 @@ export default {
     repo: { type: String, default: '' },
     /** The work: `fix` or `review`, for what Next up shows it for. */
     kind: { type: String, default: 'fix' },
+    /** The person's default CLI, for the agent a waiting first message names when it does not say its own (UP-3n). */
+    cli: { type: String, default: '' },
     retrying: { type: Boolean, default: false },
     readOnly: { type: Boolean, default: false },
   },
@@ -38,7 +40,7 @@ export default {
   computed: {
     view() {
       return setupStageView(this.setup, {
-        repo: this.repo, kind: this.kind, history: Object.values(workspaceSetups.byName || {}), now: this.now,
+        repo: this.repo, kind: this.kind, history: Object.values(workspaceSetups.byName || {}), now: this.now, cli: this.cli,
       });
     },
   },
@@ -111,10 +113,10 @@ export default {
     >
       {{ view.problem.sentence }}
       <template
-        v-if="view.problem.quote"
-        #quote
+        v-if="view.problem.fix"
+        #fix
       >
-        {{ view.problem.quote }}
+        {{ view.problem.fix }}
       </template>
     </UiStatusLine>
     <Row

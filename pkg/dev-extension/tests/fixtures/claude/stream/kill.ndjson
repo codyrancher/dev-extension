@@ -1,0 +1,23 @@
+{"k":"start","argv":["--print","--input-format","stream-json","--output-format","stream-json","--include-partial-messages","--verbose","--replay-user-messages","--dangerously-skip-permissions","--permission-prompt-tool","stdio"]}
+{"k":"in","f":{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Run exactly this with the Bash tool: sleep 25; echo slept. Then reply with one word: done."}]}}}
+{"k":"out","f":{"type":"system","subtype":"hook_started","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61"}}
+{"k":"out","f":{"type":"system","subtype":"hook_response","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61"}}
+{"k":"out","f":{"type":"system","subtype":"init","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","model":"claude-opus-5-5","permissionMode":"bypassPermissions"}}
+{"k":"out","f":{"type":"system","subtype":"status","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","status":"requesting"}}
+{"k":"out","f":{"type":"user","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","isReplay":true,"parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"text","text":"Run exactly this with the Bash tool: sleep 25; echo slept. Then reply with one word: done."}]}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"message_start"}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_0112JjFqGKh7E2e3Ce5tRnFN","name":"Bash","input":{}}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta"}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta"}}}}
+{"k":"out","f":{"type":"assistant","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_0112JjFqGKh7E2e3Ce5tRnFN","name":"Bash","input":{"command":"sleep 25; echo slept","description":"Sleep 25 seconds then print"}}]}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"content_block_stop","index":0}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"message_delta","delta":{}}}}
+{"k":"out","f":{"type":"stream_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61","parent_tool_use_id":null,"event":{"type":"message_stop"}}}
+{"k":"out","f":{"type":"rate_limit_event","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61"}}
+{"k":"out","f":{"type":"system","subtype":"task_started","session_id":"e2c00bda-55e9-4b8a-8ea5-b065a80a4c61"}}
+{"k":"exit","code":null,"signal":"SIGKILL"}

@@ -656,6 +656,15 @@ export default {
             </Row>
           </UiSplitButton>
         </Row>
+        <!-- A start held for running replies, from the + as from the dialog: when it goes (UP-4), above the busy +. -->
+        <UiText
+          v-if="startHeld"
+          size="sm"
+          tone="muted"
+          data-testid="conversations-start-held"
+        >
+          {{ startHeld }}
+        </UiText>
         <UiSplitButton
           variant="secondary"
           block

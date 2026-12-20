@@ -1,0 +1,30 @@
+{
+ "phase": "idle",
+ "error": "Claude stream turn failed",
+ "errorCode": "max-turns",
+ "mode": "bypassPermissions",
+ "turns": [
+  {
+   "role": "user",
+   "status": "",
+   "text": "Run exactly this with the Bash tool: echo one. Then reply with one word: done.",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "error",
+   "text": "",
+   "thought": "",
+   "toolCalls": [
+    {
+     "title": "Bash",
+     "status": "completed",
+     "output": "<3 chars>"
+    }
+   ]
+  }
+ ],
+ "requests": [],
+ "queued": 0
+}

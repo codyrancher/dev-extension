@@ -45,6 +45,35 @@ export const SESSION_IN_USE = 'session_id_in_use';
 export const NOT_SENT = 'not-sent';
 /** The ERROR event's `failure` when claude exits with nothing left untaken: the chat says so in words. */
 export const CLI_EXITED = 'cli-exited';
+/**
+ * The `code` of a turn claude ended in error, by its result's subtype, on the ERROR event and the state's `errorCode`:
+ * the page says each in its own words. claude's `errors[]` is its diagnostics, never shown (the event's `detail`, for the
+ * log). Any other failure is 'failed'.
+ */
+export const RESULT_CODES = {
+  error_max_turns:                     'max-turns',
+  error_max_budget_usd:                'max-budget',
+  error_max_structured_output_retries: 'output-retries',
+  error_during_execution:              'execution',
+};
+/** How long a Stop waits for claude's own end of the turn before it ends it here, with SIGINT (a claude that hangs). */
+const STOP_GRACE_MS = 5_000;
+/**
+ * A start claude never answered: it exited first, or said nothing for READY_MS. The start's failure `code`, which
+ * agents-api acks a warm with (the page's ST-9). Its message is claude's own last words on stderr.
+ */
+export const START_FAILED = 'start-failed';
+/** How long a start waits for claude's answer: under the 60 s the page waits for a warm's ack. */
+const READY_MS = 30_000;
+
+/** A turn's tool calls still running, ended as `status`: a turn that is over leaves none spinning. */
+function settleToolCalls(turn, status) {
+  for (const call of turn?.toolCalls || []) {
+    if (call.status === 'in_progress' || call.status === 'pending') {
+      call.status = status;
+    }
+  }
+}
 
 /**
  * Build Claude Messages API content blocks from text and optional attachments.
@@ -144,6 +173,10 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     this._persistedSessionId = '';
     this.exitGraceMs = Number.isFinite(opts.exitGraceMs) ? opts.exitGraceMs : DEFAULT_EXIT_GRACE_MS;
     this.killGraceMs = Number.isFinite(opts.killGraceMs) ? opts.killGraceMs : DEFAULT_KILL_GRACE_MS;
+    this.stopGraceMs = Number.isFinite(opts.stopGraceMs) ? opts.stopGraceMs : STOP_GRACE_MS;
+    this.readyMs = Number.isFinite(opts.readyMs) ? opts.readyMs : READY_MS;
+    // The start waiting on claude's answer (_answered): its request's id and how it ends.
+    this._ready = null;
 
     this.proc = null;
     this.spawnArgs = [];
@@ -156,7 +189,6 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     this._exited = false;
     this._exitPromise = null;
     this._resolveExit = null;
-    this._flushingQueue = false;
     // What claude refused the last start for (RESUME_NOT_FOUND, SESSION_IN_USE), for the start after it.
     this._startFailure = '';
   }
@@ -262,6 +294,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
 
     const cwd = opts.cwd || this.cwd;
 
+    // This start's own words, if it fails.
+    this.stderrChunks = [];
     if (opts.sessionsDir) {
       this.sessionsDir = opts.sessionsDir;
     }
@@ -303,6 +337,13 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     this._attachProcessListeners(this.proc);
 
     this.started = true;
+    // Idle once claude has answered, and not before: a claude that exits at its start was said to be up, and a warm
+    // acked as woken, before it went (ST-9).
+    try {
+      await this._answered();
+    } catch (err) {
+      return this._startFailed(err, opts);
+    }
     this.updateState({
       sessionId: opts.sessionId || this.state.sessionId || '',
       phase:     'idle',
@@ -314,6 +355,61 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       args:      [...this.spawnArgs],
       state:     this.snapshot(),
     };
+  }
+
+  /**
+   * claude up: its answer to `initialize`, the request the Agent SDK opens with. Until its first message claude says
+   * nothing else (system/init comes with that message), so this is the one sign that it started. Measured on 2.1.353:
+   * answered 260-300 ms after the spawn; a `--resume` claude has no session of, or a flag it does not know, exits 1
+   * without answering.
+   */
+  _answered() {
+    const requestId = `init-${ crypto.randomBytes(4).toString('hex') }`;
+
+    return new Promise((resolve, reject) => {
+      const done = (err) => {
+        if (this._ready?.requestId !== requestId) {
+          return;
+        }
+        clearTimeout(timer);
+        this._ready = null;
+        if (err) {
+          reject(err);
+        } else {
+          resolve();
+        }
+      };
+      const timer = setTimeout(() => done(new Error(`Claude stream process error: no answer within ${ Math.round(this.readyMs / 1000) } s of its start`)), this.readyMs);
+
+      timer.unref?.();
+      this._ready = { requestId, done };
+      try {
+        this._writeJson({ type: 'control_request', request_id: requestId, request: { subtype: 'initialize' } }, (err) => (err ? done(err) : null));
+      } catch (err) {
+        done(err);
+      }
+    });
+  }
+
+  /**
+   * A start claude did not answer. One it refused for a reason the next start's arguments answer (`--session-id` for a
+   * session it cannot find to resume, _sessionArgs) is made again, once. Otherwise claude is ended and the start fails
+   * with START_FAILED and claude's last words, the state gone before it, so the chat's last state is not a start.
+   */
+  async _startFailed(err, opts) {
+    const words = this.stderrChunks.join('').trim().split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 400) || err?.message || String(err);
+    const again = [RESUME_NOT_FOUND, SESSION_IN_USE].includes(this._startFailure) && !opts.startedAgain;
+
+    this._shuttingDown = true;
+    await this._terminateProcess();
+    this.proc = null;
+    if (again) {
+      return this.startSession({ ...opts, startedAgain: true });
+    }
+    this.started = false;
+    this.updateState({ phase: 'gone', error: words });
+
+    throw Object.assign(new Error(words), { code: START_FAILED });
   }
 
   _attachProcessListeners(proc) {
@@ -398,6 +494,11 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       return;
     }
     if (!msg || typeof msg !== 'object') {
+      return;
+    }
+    if (msg.type === 'control_response' && this._ready && msg.response?.request_id === this._ready.requestId) {
+      this._ready.done(null);
+
       return;
     }
     // A start claude refused: its answer to the first message, which it never took. The exit after it sends it again.
@@ -633,13 +734,21 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     if (!Array.isArray(content)) {
       return;
     }
-    const turn = this._ensureAssistantTurn();
 
     for (const block of content) {
       if (!block || block.type !== 'tool_result') {
         continue;
       }
       const toolCallId = block.tool_use_id || '';
+      // One after its turn ended (claude's answer to a Stop ended here) goes to the turn that holds its call, and one
+      // with none is dropped: never a new empty turn (D's phantom turns).
+      const turn = this._activeTurn
+        ? this._ensureAssistantTurn()
+        : this.state.turns.findLast((t) => t.role === 'assistant' && t.toolCalls?.some((c) => c.toolCallId === toolCallId));
+
+      if (!turn) {
+        continue;
+      }
       let call = turn.toolCalls.find((c) => c.toolCallId === toolCallId);
 
       if (!call) {
@@ -654,7 +763,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
         };
         turn.toolCalls.push(call);
       }
-      call.status = block.is_error ? 'error' : 'completed';
+      // A tool a Stop cut off is stopped, not failed: claude answers it as a rejected (error) result.
+      call.status = !block.is_error ? 'completed' : (this._activeTurn?.stopping || turn.status === 'cancelled' ? 'cancelled' : 'error');
       call.rawOutput = truncateToolOutput(extractToolResultText(block.content));
       this.emitEvent(ADAPTER_EVENT_TYPES.TOOL_RESULT, {
         turnId:   turn.id,
@@ -691,8 +801,10 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
 
   _handleResultEvent(msg) {
     const active = this._activeTurn;
-    const turn = active?.assistantTurn || this._ensureAssistantTurn();
-    const isError = Boolean(msg.is_error) || msg.subtype === 'error' || msg.subtype === 'error_during_execution';
+    const turn = active?.assistantTurn;
+    // A Stop's, claude's or ours: `aborted_tools` (or `aborted_streaming`) is how claude ends a turn it was told to stop.
+    const stopped = Boolean(active?.stopping) || /^aborted_/.test(String(msg.terminal_reason || ''));
+    const isError = !stopped && (Boolean(msg.is_error) || /^error/.test(String(msg.subtype || '')));
     const usage = msg.usage || msg.total_cost_usd !== undefined
       ? {
         ...(msg.usage || {}),
@@ -704,6 +816,15 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     if (usage) {
       this.state.usage = usage;
     }
+    // One for a turn that already ended (a Stop ended here): its end has been said, and no turn is made for it.
+    if (!turn) {
+      return;
+    }
+    if (stopped) {
+      this._endStopped(active);
+
+      return;
+    }
 
     // Strip internal tracking flags before publishing snapshots
     delete turn._streamedText;
@@ -714,17 +835,22 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     this._activeTurn = null;
 
     if (isError) {
-      const errMsg = typeof msg.error === 'string'
-        ? msg.error
-        : (typeof msg.result === 'string' && msg.result ? msg.result : 'Claude stream turn failed');
+      const code = RESULT_CODES[msg.subtype] || 'failed';
+      // claude's own words when its result has them (an API error, a rate limit), which the page shows or not (M6).
+      const errMsg = (typeof msg.result === 'string' && msg.result ? msg.result : 'Claude stream turn failed');
+      const detail = Array.isArray(msg.errors) && msg.errors.length ? String(msg.errors[0]) : '';
 
       turn.status = 'error';
+      settleToolCalls(turn, 'error');
       this.updateState({
-        phase:  this._exited ? 'gone' : 'idle',
-        turnId: null,
-        error:  errMsg,
+        phase:     this._exited ? 'gone' : 'idle',
+        turnId:    null,
+        error:     errMsg,
+        errorCode: code,
       });
-      this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, { turnId: turn.id, error: errMsg });
+      this.emitEvent(ADAPTER_EVENT_TYPES.ERROR, {
+        turnId: turn.id, error: errMsg, code, ...(detail ? { detail } : {}),
+      });
 
       if (active) {
         active.reject(new Error(errMsg));
@@ -905,35 +1031,17 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     active.reject(err instanceof Error ? err : new Error(message));
   }
 
-  _scheduleQueueFlush() {
-    if (this._flushingQueue || this.paused || this.closed || this._exited) {
-      return;
-    }
-    if (this._activeTurn || this.state.queuedFollowUps.length === 0) {
-      return;
-    }
-    this._flushingQueue = true;
-    queueMicrotask(async() => {
-      try {
-        if (this.paused || this.closed || this._exited || this._activeTurn) {
-          return;
-        }
-        const next = this.dequeueFollowUp();
-
-        if (!next) {
-          return;
-        }
-        await this.sendTurn(next.text, next.attachments);
-      } catch {
-        // Error already recorded on state and emitted via ERROR event.
-      } finally {
-        this._flushingQueue = false;
-      }
-    });
+  turnRunning() {
+    return Boolean(this._activeTurn);
   }
 
+
   /**
-   * Interrupt the active turn via SIGINT and cancel any open permission/question requests.
+   * Stop the active turn as the Agent SDK does, with claude's `interrupt` control request: claude ends the turn itself
+   * (its tool's result rejected, then a result with `terminal_reason: aborted_tools`) and stays up for the next
+   * message. SIGINT, which this sent before, ends claude too. Open permission and question requests are denied first,
+   * so it is not waiting on them. Answered once the request is written; the turn's end comes with claude's result, or
+   * after stopGraceMs here, with SIGINT, from a claude that does not answer it.
    */
   async interruptTurn() {
     if (!this.started || this.closed || this._exited) {
@@ -965,45 +1073,68 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       }
     }
 
-    if (this.proc && typeof this.proc.kill === 'function') {
-      try {
-        this.proc.kill('SIGINT');
-      } catch {
-        // Ignore if already exited.
-      }
-    }
+    const active = this._activeTurn;
 
-    if (this._activeTurn) {
-      const active = this._activeTurn;
-
+    if (active && !active.stopping) {
       // Stopped while its write was still on the way: it was sent, so its start comes before its end.
       this.turnHanded(active);
-      this._activeTurn = null;
-      active.assistantTurn.status = 'cancelled';
-      active.assistantTurn.stopReason = 'cancelled';
-      delete active.assistantTurn._streamedText;
-      delete active.assistantTurn._streamedThought;
-      delete active.assistantTurn._needsSeparator;
-      delete active.assistantTurn._needsThoughtSeparator;
-
-      this.updateState({ phase: this._exited ? 'gone' : 'idle', turnId: null });
-      this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {
-        turnId:     active.turnId,
-        stopReason: 'cancelled',
-        text:       active.assistantTurn.text,
-      });
-      active.resolve({
-        queued:     false,
-        turnId:     active.turnId,
-        stopReason: 'cancelled',
-        text:       active.assistantTurn.text,
-        state:      this.snapshot(),
-      });
-    } else if (open.length > 0) {
+      active.stopping = true;
+      try {
+        this._writeJson({ type: 'control_request', request_id: `stop-${ crypto.randomBytes(4).toString('hex') }`, request: { subtype: 'interrupt' } });
+        active.stopTimer = setTimeout(() => this._stopHere(active), this.stopGraceMs);
+        active.stopTimer.unref?.();
+      } catch {
+        this._stopHere(active);
+      }
+    } else if (!active && open.length > 0) {
       this.updateState({ phase: 'idle' });
     }
 
     return { interrupted: true };
+  }
+
+  /** A Stop claude did not answer: SIGINT, and the turn ended here. What claude says after it lands on this turn. */
+  _stopHere(active) {
+    if (this._activeTurn !== active) {
+      return;
+    }
+    try {
+      this.proc?.kill?.('SIGINT');
+    } catch {
+      // Already gone: its exit is on the way.
+    }
+    this._endStopped(active);
+  }
+
+  /** The stopped turn's end: cancelled, its running tools with it, and the chat idle (or on its next open request). */
+  _endStopped(active) {
+    clearTimeout(active.stopTimer);
+    if (this._activeTurn === active) {
+      this._activeTurn = null;
+    }
+    const turn = active.assistantTurn;
+
+    settleToolCalls(turn, 'cancelled');
+    turn.status = 'cancelled';
+    turn.stopReason = 'cancelled';
+    delete turn._streamedText;
+    delete turn._streamedThought;
+    delete turn._needsSeparator;
+    delete turn._needsThoughtSeparator;
+
+    this.updateState({ phase: this._exited ? 'gone' : (this.state.activeRequests[0]?.kind || 'idle'), turnId: null });
+    this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, {
+      turnId:     active.turnId,
+      stopReason: 'cancelled',
+      text:       turn.text,
+    });
+    active.resolve({
+      queued:     false,
+      turnId:     active.turnId,
+      stopReason: 'cancelled',
+      text:       turn.text,
+      state:      this.snapshot(),
+    });
   }
 
   /**
@@ -1133,6 +1264,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     if (this._activeTurn) {
       const active = this._activeTurn;
 
+      clearTimeout(active.stopTimer);
       this._activeTurn = null;
       if (!active.handed) {
         this.forgetTurns(active.userTurn, active.assistantTurn);
@@ -1199,13 +1331,25 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       ? `Claude stream process error: ${ err.message }`
       : `Claude stream process exited (code=${ code ?? 'null' }, signal=${ signal ?? 'null' })`;
 
+    // Gone before it answered: the start's to say (_startFailed), not a chat that went.
+    if (this._ready) {
+      this._ready.done(new Error(reason));
+
+      return;
+    }
+
     let notSent = null;
 
-    if (this._activeTurn) {
+    if (this._activeTurn?.stopping) {
+      // Gone while it was being stopped: stopped, and the chat is gone, said below.
+      this._endStopped(this._activeTurn);
+    } else if (this._activeTurn) {
       const active = this._activeTurn;
 
       this._activeTurn = null;
       active.assistantTurn.status = 'error';
+      // A crash mid-tool: its tool is over too (D's `kill`).
+      settleToolCalls(active.assistantTurn, 'error');
       // A claude that went before it had the turn never had it: the turn goes, as one whose write failed does.
       if (!active.handed) {
         this.forgetTurns(active.userTurn, active.assistantTurn);

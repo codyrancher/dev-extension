@@ -119,7 +119,8 @@ test('static: no secrets list and no .items[0] in agent-mcp.ts or the agent pod\
   }
   assert.match(templateOf(read('agent-mcp.ts'), 'FIGMA_MCP_WRAPPER'), /^KEY=\$\(node \/seed\/person-store\.mjs FIGMA_API_KEY 2>\/dev\/null \|\| true\)$/m);
   assert.match(templateOf(read('agent-mcp.ts'), 'MCP_REFRESH'), /import \{ personStoreValue \} from '\.\/person-store\.mjs';/);
-  assert.match(read('seed.generated.ts'), /"person-store\.mjs": "#!\/usr\/bin\/env node\\n\/\/ The secret store of the person this pod is/, 'it reaches /seed');
+  // It reaches /seed as an executable; its comments do not (scripts/seed-strip.mjs).
+  assert.match(read('seed.generated.ts'), /"person-store\.mjs": "#!\/usr\/bin\/env node\\n/, 'it reaches /seed');
 });
 
 test('the store GET /me names: none before the move (legacy, a stopped Finish), dev-u-<id>\'s after it', () => {

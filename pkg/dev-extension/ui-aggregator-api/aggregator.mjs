@@ -278,8 +278,9 @@ export function uiAggregator({
     });
   }
 
-  function reply(res, status, body, type = 'application/json') {
-    res.writeHead(status, { 'content-type': type });
+  // `headers`: what dev-api said that is the caller's too (uiAggDevApiSaid), on an answer forwarded from it.
+  function reply(res, status, body, type = 'application/json', headers = {}) {
+    res.writeHead(status, { ...headers, 'content-type': type });
     res.end(typeof body === 'string' ? body : JSON.stringify(body));
   }
 
@@ -391,7 +392,7 @@ export function uiAggregator({
     counts.lastWrite = { what, status: answer.status, at: new Date(now()).toISOString() };
     log(`for ${ identity.user.username }: ${ what } answered ${ answer.status } in ${ now() - started } ms`);
     if (!res.headersSent) {
-      reply(res, answer.status, answer.text ?? answer.body, answer.type);
+      reply(res, answer.status, answer.text ?? answer.body, answer.type, answer.headers);
     }
   }
 

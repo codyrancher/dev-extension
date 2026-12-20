@@ -1,0 +1,35 @@
+{
+ "phase": "idle",
+ "error": "",
+ "errorCode": "",
+ "mode": "bypassPermissions",
+ "turns": [
+  {
+   "role": "user",
+   "status": "",
+   "text": "Use the Agent tool (subagent_type general-purpose) with this prompt: \"Run the shell command echo from-sub with Bash and reply with its output and the words SUBAGENT SAYS HELLO\". Then reply with one line: main done.",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "main done",
+   "thought": "",
+   "toolCalls": [
+    {
+     "title": "Agent",
+     "status": "completed",
+     "output": "<833 chars>"
+    },
+    {
+     "title": "Bash",
+     "status": "completed",
+     "output": "<8 chars>"
+    }
+   ]
+  }
+ ],
+ "requests": [],
+ "queued": 0
+}

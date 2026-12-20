@@ -1,0 +1,50 @@
+{
+ "phase": "idle",
+ "error": "",
+ "errorCode": "",
+ "mode": "plan",
+ "turns": [
+  {
+   "role": "user",
+   "status": "",
+   "text": "Make a two-line plan to create hello.txt containing hi, then call ExitPlanMode with it. Once approved, do it and reply with one word: done.",
+   "thought": "",
+   "toolCalls": []
+  },
+  {
+   "role": "assistant",
+   "status": "completed",
+   "text": "done",
+   "thought": "",
+   "toolCalls": [
+    {
+     "title": "Write",
+     "status": "completed",
+     "output": "<200 chars>"
+    },
+    {
+     "title": "ToolSearch",
+     "status": "completed",
+     "output": ""
+    },
+    {
+     "title": "ExitPlanMode",
+     "status": "completed",
+     "output": "<409 chars>"
+    },
+    {
+     "title": "Write",
+     "status": "completed",
+     "output": "<111 chars>"
+    },
+    {
+     "title": "Read",
+     "status": "completed",
+     "output": "<7 chars>"
+    }
+   ]
+  }
+ ],
+ "requests": [],
+ "queued": 0
+}

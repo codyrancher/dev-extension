@@ -1250,7 +1250,8 @@ async function startReview() {
   try {
     const started = await startPrReview(store, { number: number.value, issue: props.issue ? { number: props.issue } : null }, repo.value, props.workspace.name, editedPrompt('full-review', prVars.value));
 
-    reviewSession.value = started.conversation.id;
+    // None yet while its first message waits on agents-api (W5): the workspace's setup says so, and starts it.
+    reviewSession.value = started.conversation?.id || null;
     await readRun();
     showReview(true);
   } catch (e: Json) {
@@ -1308,7 +1309,9 @@ async function triageCi() {
     const started = await startCiTriage(store, { number: number.value, issue: props.issue ? { number: props.issue } : null }, repo.value, props.workspace.name, editedTemplate('fix-ci', actionsDoc()), prVars.value);
 
     finished('agent-started', started?.conversation?.id || '');
-    toast(`Checks triage opened as "${ started.conversation.title }" in Conversations. It decides whether the failures are this PR's and fixes or re-runs accordingly.`);
+    if (started.conversation) {
+      toast(`Checks triage opened as "${ started.conversation.title }" in Conversations. It decides whether the failures are this PR's and fixes or re-runs accordingly.`);
+    }
   } catch (e: Json) {
     toast(`Could not start checks triage: ${ e?.message || e }`, 'error');
   } finally {

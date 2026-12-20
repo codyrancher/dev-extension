@@ -175,10 +175,30 @@ function stepMine(direction: number): void {
 /* A new message means the marked one is no longer where you left off. */
 watch(() => props.turns.length, () => { mineAt.value = -1; });
 
+let lastTop = 0;
+
+/**
+ * Only the reader's own scroll up leaves the bottom. One the layout made while the log was there (a bubble or a row
+ * under the log that grew) is followed down again, so what grew stays in sight and no jump is offered for it.
+ */
 function onScroll(): void {
   const el = logEl();
 
-  atBottom.value = !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  if (!el) {
+    atBottom.value = false;
+
+    return;
+  }
+  const near = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  const up = el.scrollTop < lastTop;
+
+  lastTop = el.scrollTop;
+  if (!near && atBottom.value && !up) {
+    scrollToEnd(true);
+
+    return;
+  }
+  atBottom.value = near;
 }
 
 /** A click anywhere in the log that landed on something with a path. */
@@ -252,6 +272,11 @@ onMounted(() => {
       }
     });
     logObserver.observe(el);
+    // And what is in it: a bubble that grows (BTN-1's row on a message not sent) changes no size but its own, and
+    // at the bottom it would grow under the jump row, out of sight (N=2, on a phone).
+    for (const child of el.children) {
+      logObserver.observe(child);
+    }
   }
 });
 

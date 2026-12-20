@@ -78,6 +78,8 @@ import {
   restConversation, conversationsHeard, whileHeld,
 } from '../conversations';
 import { updateWords } from '../chat-state.mjs';
+import { firstWaitsWords, keepsFirstMessage, setupNeedsWords } from '../setup-stage.mjs';
+import { startHeldOf } from '../start-holds.mjs';
 import {
   closedPreviewOf, closedOf, closeQuestion, stopQuestion, closedLine,
 } from '../conversation-close.mjs';
@@ -498,27 +500,35 @@ export default {
         return null;
       }
       const which = (setup.conversations || []).map((c) => c.title || c.id).filter(Boolean).join(', ');
+      // What dev-api says for a person (`said`), only when the page has no sentence of its own for what the setup needs; its
+      // `error` is for logs, and no line here draws it (setup-stage.mjs).
+      const own = setupNeedsWords(setup);
+      const said = own ? '' : String(setup.said || '');
 
       if (setup.state === 'failed') {
-        return { color: 'error', text: `Setting this workspace up stopped at "${ setup.step }": ${ setup.error }${ which ? ` ${ which } has not started.` : '' }`, retry: true };
+        return { color: 'error', text: `Setting this workspace up stopped at "${ setup.step }"${ said ? `: ${ said }` : '.' }${ which ? ` ${ which } has not started.` : '' }`, retry: true };
       }
       // A step waiting on the hold on restarts (CC-5): when it goes, in the designer's words (UP-2, UP-3), not the hold's.
       const held = setup.held || null;
+      // A first message waiting on agents-api with no known end (W5, UP-3n) sends by itself: setting up, in a try or
+      // between tries (UP-3n-slow), with no failed try said over it.
+      const waits = keepsFirstMessage(setup);
 
-      if (setup.state === 'waiting') {
-        const why = held ? updateWords('banner', held) : setup.error;
+      if (setup.state === 'waiting' && !waits) {
+        const why = held ? updateWords('banner', held) : said || 'Setup is waiting on something before it can go on.';
 
         return {
           color: 'warning',
-          text:  setup.needs === 'rancher-token' ? `Waiting for a Rancher token, which this page is handing over: ${ why }` : `Waiting: ${ why }`,
+          text:  !held && own ? own : `Waiting: ${ why }`,
           retry: true,
         };
       }
-      const failed = setup.error && !held ? ` (the last try failed: ${ setup.error }; trying again)` : '';
+      const failed = said && !held && !waits ? ` (the last try failed: ${ said.replace(/\.$/, '') }; trying again)` : '';
+      const note = held ? updateWords('note', held) : waits ? firstWaitsWords(setup, this.defaultCli) : setup.note;
 
       return {
         color: 'info',
-        text:  `Setting up: ${ held ? updateWords('note', held) : setup.note }${ failed }.${ which ? ` ${ which } starts by itself when it is ready.` : '' }`,
+        text:  `Setting up: ${ note }${ failed }.${ which ? ` ${ which } starts by itself when it is ready.` : '' }`,
         retry: false,
       };
     },
@@ -2793,8 +2803,11 @@ export default {
             this.notice = note;
           });
 
-          this.conversations = [...this.conversations, conversation];
-          this.currentConversation = conversation.id;
+          // None yet while agents-api cannot take it (W5): the setup banner says it starts by itself.
+          if (conversation) {
+            this.conversations = [...this.conversations, conversation];
+            this.currentConversation = conversation.id;
+          }
         } catch (e) {
           this.noteError(e);
           this.busy = '';
@@ -3443,6 +3456,10 @@ export default {
         // and asking again would interrupt somebody in the middle of their work.
         const forked = await forkConversation(conversation.workspace || this.workspace.name, conversation);
 
+        // Its pane start held (UP-4): its chat is kept on show, saying when it starts, rather than "not running".
+        if (startHeldOf(forked.id)) {
+          this.keptChats = { ...this.keptChats, [forked.id]: true };
+        }
         await this.loadConversations();
         this.showConversation(forked.id);
         focusConversation(forked.id);
@@ -3593,6 +3610,35 @@ export default {
     /** Its chat is mounted: running, held across a reattach (recentLive), or kept at rest (keptChats). */
     chatMounted(c) {
       return !!c && !!(c.alive || this.recentLive[c.id] || this.keptChats[c.id]);
+    },
+
+    /**
+     * Setup holds this conversation's first message: one kept for agents-api (W5 `pending`), or one queued for a pane it
+     * has not taken yet (W4). Opening it would start the agent without that message.
+     */
+    setupHolds(c) {
+      const setup = this.setup;
+
+      return !!c && !!setup && (
+        (setup.pending || []).some((p) => p?.id === c.id) ||
+        (setup.conversations || []).some((s) => s?.id === c.id && s.delivery === 'queued' && !s.takenAt)
+      );
+    },
+
+    /**
+     * A not-running conversation's body while setup has it: the setup's empty state, with no button, since the stage's Try
+     * again is the one action. Before a failure for any, after one for a conversation whose first message setup still
+     * holds (the designer's fix 3). '' when it is an ordinary one to open.
+     */
+    setupTabWords(c) {
+      if (!c || this.chatMounted(c) || !this.setupBanner) {
+        return '';
+      }
+      if (this.setup.state !== 'failed') {
+        return 'Your agent starts here once the workspace is set up.';
+      }
+
+      return this.setupHolds(c) ? 'This conversation starts once setup goes on. Its first message is kept.' : '';
     },
 
     /** Its agent is running: listed with a state, and not rested (resting is a stopped agent with its conversation kept). */
@@ -3781,6 +3827,12 @@ export default {
       });
 
       await this.loadConversations();
+      // A new conversation whose message waits on agents-api (W5) is not one yet: the setup banner says it sends by itself.
+      if (!conversation) {
+        this.notice = '';
+
+        return null;
+      }
       // Sent into a conversation closed from its tab: it is working again, so it is back in the strip.
       if (this.closedMarks[conversation.id]) {
         await this.reopenClosed(conversation.id);
@@ -3842,6 +3894,8 @@ export default {
 
       let board = null;
       let boardError = '';
+      // Its first message waiting on agents-api (W5): not running yet, and the setup banner says what it waits for.
+      let waits = false;
 
       if (edited) {
         // An edited prompt goes round startIssueFix, so the board move it makes is made here.
@@ -3851,13 +3905,13 @@ export default {
           return null;
         });
 
-        await this.say(`Fix #${ this.issue }`, expandPrompt(edited, this.varsNow()), true);
+        waits = !await this.say(`Fix #${ this.issue }`, expandPrompt(edited, this.varsNow()), true);
         board = await moved;
       } else {
-        ({ board = null, boardError = '' } = await startIssueFix(this.$store, { number: this.issue, title: this.workspace.title || '' }, this.repo));
+        ({ board = null, boardError = '', deferred: waits = false } = await startIssueFix(this.$store, { number: this.issue, title: this.workspace.title || '' }, this.repo));
       }
       this.notice = [
-        'The fix is running; it opens the PR when it is done.',
+        waits ? '' : 'The fix is running; it opens the PR when it is done.',
         board?.changed ? `#${ this.issue } is now ${ board.name } on ${ board.project || 'its board' }.` : '',
         boardError ? `Its board status could not be set to Working: ${ boardError }` : '',
       ].filter(Boolean).join(' ');
@@ -3904,14 +3958,14 @@ export default {
       // A docs repository's review is the docs review skill's, which startPrReview sends (docs-work.mjs).
       const editedReview = docsWorkPressPrompt('full-review', { repo: this.repo, pr: this.pr }) ? '' : this.prompts.startReview;
 
-      if (editedReview) {
-        await this.say(`Review #${ this.pr }`, expandPrompt(editedReview, this.varsNow()), true);
-      } else {
-        // This workspace's repository, not the product's: a review started on a pull request in
-        // another repository asked GitHub about rancher/dashboard and got somebody else's number.
-        await startPrReview(this.$store, { number: this.pr, title: this.workspace.title || '' }, this.repo, this.workspace.name);
-      }
-      this.notice = 'The review has started; its findings land on the left as it goes.';
+      // This workspace's repository, not the product's: a review started on a pull request in
+      // another repository asked GitHub about rancher/dashboard and got somebody else's number.
+      const waits = editedReview
+        ? !await this.say(`Review #${ this.pr }`, expandPrompt(editedReview, this.varsNow()), true)
+        : !!(await startPrReview(this.$store, { number: this.pr, title: this.workspace.title || '' }, this.repo, this.workspace.name)).deferred;
+
+      // Its first message waiting on agents-api (W5) has not started: the setup banner says so.
+      this.notice = waits ? '' : 'The review has started; its findings land on the left as it goes.';
       await this.loadConversations();
       await this.refreshStatus();
     },
@@ -3964,14 +4018,14 @@ export default {
       }
       const edited = this.prompts[JIRA_STEP_RUN[action]];
 
-      if (edited) {
-        // The person's own words, into a conversation named for the step - the same path
-        // startFix and startReview take when their prompt has been edited.
-        await this.say(`${ TRIAGE_ACTIONS[action].label } ${ this.bug }`, expandPrompt(edited, this.varsNow()), true);
-      } else {
-        await startJiraTriage(this.$store, { key: this.bug, summary: this.workspace.title || '' }, action, this.repo);
-      }
-      this.notice = `${ TRIAGE_ACTIONS[action].label } is running on ${ this.bug }; what it concludes comes back here for you to apply.`;
+      // The person's own words go into a conversation named for the step - the same path
+      // startFix and startReview take when their prompt has been edited.
+      const waits = edited
+        ? !await this.say(`${ TRIAGE_ACTIONS[action].label } ${ this.bug }`, expandPrompt(edited, this.varsNow()), true)
+        : !!(await startJiraTriage(this.$store, { key: this.bug, summary: this.workspace.title || '' }, action, this.repo)).deferred;
+
+      // Its first message waiting on agents-api (W5) is not running yet: the setup banner says so.
+      this.notice = waits ? '' : `${ TRIAGE_ACTIONS[action].label } is running on ${ this.bug }; what it concludes comes back here for you to apply.`;
       await this.loadConversations();
       await this.refreshStatus();
     },
@@ -4295,6 +4349,7 @@ export default {
       :setup="setup"
       :repo="repo"
       :kind="status && status.kind === 'review' ? 'review' : 'fix'"
+      :cli="defaultCli"
       :retrying="retryingSetup"
       :read-only="isViewer"
       data-testid="dev-setup-banner"
@@ -4657,6 +4712,15 @@ export default {
             <UiText>New conversation</UiText>
           </Row>
         </SplitButton>
+        <!-- A start held for running replies: when it goes (UP-4), under the busy +. -->
+        <UiText
+          v-if="!isViewer && starting && startHeld"
+          size="sm"
+          tone="muted"
+          data-testid="rail-start-held-phone"
+        >
+          {{ startHeld }}
+        </UiText>
       </Stack>
 
       <!-- ── workspace design ── on a phone the review links sit below conversations, followed by the sticky action bar (F18.8). -->
@@ -4796,6 +4860,16 @@ export default {
                 </UiText>
               </SplitButton>
             </Box>
+            <!-- A start held for running replies: when it goes (UP-4), beside the busy +. -->
+            <UiText
+              v-if="!isViewer && starting && startHeld"
+              size="sm"
+              tone="muted"
+              truncate
+              data-testid="rail-start-held"
+            >
+              {{ startHeld }}
+            </UiText>
             <!-- The conversations closed from their tab (W6): kept, and opened again from here, the newest first. -->
             <Box v-if="closedConversations.length && railConversations.length">
               <SplitButton
@@ -4848,8 +4922,9 @@ export default {
             />
             <!-- Setup starts this conversation itself: until it has, there is nothing to open (W4). -->
             <UiEmptyState
-              v-else-if="shownConversation && shownConversation.id === c.id && !chatMounted(c) && !!setupBanner && setup.state !== 'failed'"
-              description="Your agent starts here once the workspace is set up."
+              v-else-if="shownConversation && shownConversation.id === c.id && setupTabWords(c)"
+              :description="setupTabWords(c)"
+              data-testid="rail-setup-tab"
             />
             <UiEmptyState
               v-else-if="shownConversation && shownConversation.id === c.id && !chatMounted(c) && isViewer"
@@ -4913,6 +4988,15 @@ export default {
             >
               {{ starting ? 'Starting…' : 'New conversation' }}
             </UiButton>
+            <!-- A start held for running replies: when it goes (UP-4), under the busy button. -->
+            <UiText
+              v-if="!isViewer && starting && startHeld"
+              size="sm"
+              tone="muted"
+              data-testid="rail-start-held-first"
+            >
+              {{ startHeld }}
+            </UiText>
           </template>
         </UiEmptyState>
         <!-- Stage actions at the bottom of the Conversation tab too, driven by the current stage. -->
@@ -5504,7 +5588,7 @@ export default {
   <ConversationModal
     v-if="narrow && phoneChat"
     :title="phoneChatName"
-    :about="workspace.name"
+    :about="title"
     @close="closePhoneChat"
   >
     <Stack
@@ -5527,6 +5611,11 @@ export default {
           :session="phoneChat"
           :mode="phoneChatConversation.cli || ''"
           :command="phoneChatConversation.attach.command"
+        />
+        <UiEmptyState
+          v-else-if="phoneChatConversation && setupTabWords(phoneChatConversation)"
+          :description="setupTabWords(phoneChatConversation)"
+          data-testid="rail-setup-tab-phone"
         />
         <UiEmptyState
           v-else-if="phoneChatConversation"

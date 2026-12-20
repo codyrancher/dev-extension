@@ -209,6 +209,20 @@ export function agentsApiBackoff(previousMs) {
 export const AGENTS_API_RESTART_HOLD_MS = 10 * 60_000;
 
 /**
+ * How often a held restart counts its turns again on its own (W3), so the restart follows the last turn's end, or the
+ * hold's, by about this much. Before, it was looked at only on an answer that came after its retryAt, which put the
+ * restart tens of seconds after the turn ended, and nothing looked at the ten minutes at all.
+ */
+export const AGENTS_API_HOLD_LOOK_MS = 2_000;
+
+/**
+ * How long a caller that nobody waits on and that has no retry of its own (an automation's run) is patient for: a
+ * hold's whole length and a rollout's window after it, so a restart held for structured turns is waited out rather than
+ * failing what it had half done (W5).
+ */
+export const AGENTS_API_HOLD_PATIENCE_MS = AGENTS_API_RESTART_HOLD_MS + AGENTS_API_PATIENCE_MS;
+
+/**
  * How many turns a restart of agents-api would cut, from its listing's records: the structured ones (`acp`,
  * `stream-json`) working or asking. A tmux pane is not counted, since it outlives the restart. Null when the list
  * cannot be said, which holds the restart as a busy one does.
@@ -390,12 +404,14 @@ function agentsApiBase64(bytes) {
  *   opens a TCP socket (net.connect), for `upgrade`, told which kind of socket it is for. `running` is false while
  *   the pod is stopped (P3.4): then nothing is exec'd or asked, and every call is refused at once. `busy` says how
  *   many structured turns a restart would cut now (agentsApiStructuredBusy, null when it cannot be said): a restart
- *   waits for them, up to AGENTS_API_RESTART_HOLD_MS.
+ *   waits for them, up to AGENTS_API_RESTART_HOLD_MS. `onAskable` is told when what a caller that gave up waits on may
+ *   be over: a held restart ended, an exec ran, or the service answers again after failing (finding 6 of 10012: the
+ *   setups waiting on it go on then, not at their retry time).
  */
 export function agentsApiSupervisor({
   url = AGENTS_API_URL, want = AGENTS_API_VERSION, fetch: fetchFn, exec, holder = () => true,
   log = () => {}, now = () => Date.now(), readMs = AGENTS_API_READ_MS, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  dial = null, running = () => true, busy = () => 0,
+  dial = null, running = () => true, busy = () => 0, timer = (fn, ms) => setTimeout(fn, ms).unref?.(), onAskable = () => {},
 }) {
   const held = {
     token:      '',
@@ -421,6 +437,10 @@ export function agentsApiSupervisor({
     waiting:    new Map(),
     // A restart waiting for structured turns: `{ since, busy, pid }`, `pid` the process it would replace.
     restartHeld: null,
+    // Whether the held restart's own next look (lookHold) is set.
+    holdLook:    false,
+    // Patient callers asleep on a held restart (patiently), woken when it is over rather than at their next retryAt.
+    holdSleepers: new Set(),
     // The last answer's `X-State-Features`, space- or comma-separated (`adapter-at-birth`).
     features:    '',
   };
@@ -525,6 +545,51 @@ export function agentsApiSupervisor({
     return false;
   }
 
+  /** The held restart's next look, AGENTS_API_HOLD_LOOK_MS from now: one set at a time. */
+  function armHoldLook() {
+    if (held.holdLook || !held.restartHeld) {
+      return;
+    }
+    held.holdLook = true;
+    timer(() => {
+      held.holdLook = false;
+      lookHold().catch((e) => log(`looking at the held restart failed: ${ e?.message || e }`));
+    }, AGENTS_API_HOLD_LOOK_MS);
+  }
+
+  /**
+   * A held restart's own look (W3): its turns counted again, and the restart run once none is left or the hold is over,
+   * within AGENTS_API_HOLD_LOOK_MS of either, with nothing asking. Only the lease holder's, of a running pod: a hold
+   * replaced meanwhile, or ended, is not looked at again.
+   */
+  async function lookHold() {
+    const had = held.restartHeld;
+
+    if (!had || !holder() || stopped()) {
+      return;
+    }
+    if (held.running) {
+      await held.running.catch(() => {});
+      armHoldLook();
+
+      return;
+    }
+    const count = await Promise.resolve().then(busy).catch(() => null);
+    const turns = Number.isInteger(count) ? count : null;
+
+    if (held.restartHeld !== had) {
+      return;
+    }
+    if (agentsApiRestartWaits({ busy: turns, since: had.since, now: now() })) {
+      had.busy = turns;
+      armHoldLook();
+
+      return;
+    }
+    // supervise counts them once more and says how the hold ended; a turn begun meanwhile holds it again.
+    await supervise('restart', true);
+  }
+
   /**
    * Whether `answer` is one that waits on a held restart (plan 8.2): it asks for a restart (an older VERSION, a route
    * this VERSION lacks) while one is held, so a call never gets around the hold.
@@ -568,8 +633,10 @@ export function agentsApiSupervisor({
       held.running = (async() => {
         // Only a restart replaces a running process: a start finds none, and the token's `status` changes nothing.
         if (verb === 'restart' && await restartWaits()) {
-          // No exec, so no backoff of one: looked at again on the first answer after the base wait.
+          // No exec, so no backoff of one: looked at again on the first answer after the base wait, and on its own
+          // every few seconds (lookHold), whether or not anything asks.
           held.retryAt = now() + AGENTS_API_BACKOFF_MS;
+          armHoldLook();
 
           return;
         }
@@ -604,10 +671,47 @@ export function agentsApiSupervisor({
         }
       })().finally(() => {
         held.running = null;
+        // An exec ran (a restart the hold let go, or a start): whoever slept on the hold asks again now.
+        if (!held.restartHeld) {
+          holdOver();
+        }
       });
     }
 
     return held.running;
+  }
+
+  /** The hold is over: every patient caller asleep on it asks again now (W3), not up to the base wait later. */
+  function holdOver() {
+    for (const wake of held.holdSleepers) {
+      wake();
+    }
+    held.holdSleepers.clear();
+    askable();
+  }
+
+  /** Whoever gave up waiting on it is told it may be asked again (onAskable), which never fails the caller here. */
+  function askable() {
+    try {
+      onAskable();
+    } catch (e) {
+      log(`telling its waiters failed: ${ e?.message || e }`);
+    }
+  }
+
+  /** `sleep(ms)`, or less once the hold is over. */
+  async function sleepOnHold(ms) {
+    let wake;
+    const over = new Promise((resolve) => {
+      wake = resolve;
+    });
+
+    held.holdSleepers.add(wake);
+    try {
+      await Promise.race([sleep(ms), over]);
+    } finally {
+      held.holdSleepers.delete(wake);
+    }
   }
 
   function failed(answer) {
@@ -626,13 +730,18 @@ export function agentsApiSupervisor({
 
   /** A usable answer, whoever asked: the service is working again. */
   function fine(answer) {
-    if (!held.ok && held.lastError) {
+    const again = !held.ok && !!held.lastError;
+
+    if (again) {
       log(`answering again, version ${ answer.version }`);
     }
     held.ok = true;
     held.lastError = '';
     // Working again: the next failure waits out what is left of this backoff and no more.
     held.backoffMs = 0;
+    if (again) {
+      askable();
+    }
   }
 
   function used(answer) {
@@ -649,6 +758,7 @@ export function agentsApiSupervisor({
       } else if (held.restartHeld.pid !== held.pid) {
         log(`it was replaced meanwhile (pid ${ held.pid }), so the held restart is not needed`);
         held.restartHeld = null;
+        holdOver();
       }
     }
 
@@ -833,7 +943,9 @@ export function agentsApiSupervisor({
           held.waiting.set(what, now());
           log(e.notYet === 'lacking' ? `does not serve ${ what } yet; waiting for it (seed not synced?)` : e.notYet === 'held' ? `holds its restart for structured turns; waiting to ask ${ what }` : e.notYet === 'stopped' ? `is stopped; waiting for it to start to ask ${ what }` : `is not answering ${ what }; waiting for it (being replaced?)`);
         }
-        await sleep(Math.min(left, untilRetry ? Math.max(AGENTS_API_PATIENCE_STEP_MS, held.retryAt - now() + 1_000) : AGENTS_API_PATIENCE_STEP_MS));
+        const wait = Math.min(left, untilRetry ? Math.max(AGENTS_API_PATIENCE_STEP_MS, held.retryAt - now() + 1_000) : AGENTS_API_PATIENCE_STEP_MS);
+
+        await (e.notYet === 'held' ? sleepOnHold(wait) : sleep(wait));
       }
     }
   }

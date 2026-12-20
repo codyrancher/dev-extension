@@ -40,6 +40,7 @@ import { uiAggStreamUrl } from './ui-aggregator-stream.mjs';
 import { watch as watchPath, pushed } from './events';
 import { LAUNCH_CLIS, launchOptionsOf } from './launch-options.mjs';
 import { updateWords } from './chat-state.mjs';
+import { holdForkStart } from './start-holds.mjs';
 
 /** How to open a terminal on one conversation, and what it is: the workspace and the id. */
 export interface Attachment {
@@ -394,14 +395,34 @@ export async function createConversation(ask: ConversationAsk): Promise<{ id: st
 }
 
 /**
+ * What each conversation's start ran here, as dev-api answered (`adapter`: what agents-api started, chats P1 B3). A
+ * conversation made before P1 and never run has no flag and no adapter in its row until the listing hears its first
+ * start: its first send is started by the setting, and the chat takes the road of what runs, never a pane's for a
+ * structured one. '' when no start here said.
+ */
+const startedAs = new Map<string, string>();
+
+export function startedAdapter(id: string): string {
+  return startedAs.get(id) || '';
+}
+
+/**
  * Start a conversation's pane detached, so its agent runs - and reads what was queued for it - with
  * nobody attached. dev-api starts it in the workspace's checkout with its commands tunnelled into the
  * workspace's pod, or for the drawer's in the directory they share. `cli` is which program holds one
  * that has never run; '' leaves it to the pane's own record.
  */
-export async function startConversationPane(id: string, { cli = '' }: { cli?: string } = {}): Promise<void> {
-  await conversationApi(conversationPath(id, '/start'), { method: 'POST', body: JSON.stringify({ cli }) });
+export async function startConversationPane(id: string, { cli = '' }: { cli?: string } = {}): Promise<string> {
+  const answer = await conversationApi(conversationPath(id, '/start'), { method: 'POST', body: JSON.stringify({ cli }) });
+  const ran = adapterOf(answer?.adapter);
+
+  if (ran) {
+    startedAs.set(id, ran);
+  }
+
+  return ran;
 }
+
 
 // ── What each conversation is doing ───────────────────────────────────────────────────────────
 //
@@ -804,7 +825,8 @@ export async function endConversation(workspace: string, id: string): Promise<vo
  * agents-api allocates the new id, copies the transcript under a new uuid and claims it for the new
  * pane, and only then is the pane started. A fork that cannot copy the history is not a fork, and
  * dev-api ends what it made for it. Which CLI holds the original is `listConversations`' `cli`, the
- * pane's own record: a fork held with the other program would resume nothing.
+ * pane's own record: a fork held with the other program would resume nothing. A fork whose pane start met the hold
+ * on restarts (`started: false`) is kept for its chat to say when it starts (start-holds.mjs, UP-4).
  */
 export async function forkConversation(workspace: string, source: ProjectConversation, title = ''): Promise<ProjectConversation> {
   const forked = await conversationApi(conversationPath(source.id, '/fork'), {
@@ -813,6 +835,8 @@ export async function forkConversation(workspace: string, source: ProjectConvers
     // A transcript can be tens of megabytes, and dev-api waits for its copy.
     timeoutMs: 180_000,
   });
+
+  holdForkStart(forked);
 
   return conversationHandle(workspace, String(forked.id), forked.title || title || forkTitle(source.title), forked.cli || '');
 }
