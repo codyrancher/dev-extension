@@ -49,7 +49,7 @@ export function stepDialog(base, steps) {
       kind:       'review',
       header:     'Review your answers',
       prompt:     '',
-      options:    [{ key: 'submit', label: 'Submit answers', selected: true }, { key: 'back', label: 'Back', selected: false }],
+      options:    [{ key: 'submit', label: 'Submit answers', selected: false }, { key: 'back', label: 'Back', selected: false }],
       step:       { at: of, of },
       answers,
       unanswered: answers.some((a) => !a.answer),
