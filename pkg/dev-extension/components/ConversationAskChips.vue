@@ -18,7 +18,7 @@ export default {
   },
 
   props: {
-    /** Explicit list of `{ id, title, workspace?, comment? }`. When null, subscribes to live conversations. */
+    /** Explicit list of `{ id, title, workspace?, comment?, sentence? }` (`sentence`: the title says it asks, and nothing follows it). When null, subscribes to live conversations. */
     asks: {
       type:    Array,
       default: null,
@@ -140,7 +140,9 @@ export default {
       <UiText weight="medium">
         {{ ask.title }}
       </UiText>
+      <!-- A permission's name says it asks already ("Claude asks to run Bash"). -->
       <UiText
+        v-if="!ask.sentence"
         size="xs"
         tone="muted"
       >

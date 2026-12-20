@@ -136,8 +136,9 @@ export function claudeConnectionMeterTitle(via) {
 }
 
 /**
- * Its link's accessible name: the words it shows, then the tooltip's, so what a person sees is what they can say to
- * speech input (label in name): "Claude: new conversations use your Claude plan".
+ * Its link's accessible name: the name, then the tooltip's words, "Claude: new conversations use your Claude plan". The
+ * phone's drawer shows the name, so what a person sees is what they can say to speech input (label in name); the footer
+ * shows Claude's mark alone, named by it as Antigravity's mark is by its name.
  */
 export function claudeConnectionMeterLabel(via) {
   const title = claudeConnectionMeterTitle(via);
