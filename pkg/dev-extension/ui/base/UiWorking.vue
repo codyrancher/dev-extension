@@ -166,8 +166,11 @@ export default {
     transform-origin: center;
     animation:        ui-working-bar 840ms ease-in-out infinite;
 
-    &:nth-child(2) { animation-delay: 140ms; }
-    &:nth-child(3) { animation-delay: 280ms; }
+    // Below zero, so each bar starts part of the way through its cycle: the first frame is already the wave, where
+    // delays above zero held every bar at its lowest until its turn and the mark came up as three dots.
+    &:nth-child(1) { animation-delay: -420ms; }
+    &:nth-child(2) { animation-delay: -280ms; }
+    &:nth-child(3) { animation-delay: -140ms; }
   }
 
   &__press {
