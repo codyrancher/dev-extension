@@ -498,18 +498,23 @@ export default {
     gap="3"
     data-testid="dev-usage-meters"
   >
-    <!-- Claude named in words, its tooltip which connection new conversations use: the AWS line, or over the login's limit. -->
+    <!--
+      Claude Platform on AWS: no limit to show, Claude's mark alone, as on the footer. On the login, the mark beside its
+      limit is the link (below). As Antigravity's row is (the person, 2026-12-20: "just like we have for agy").
+    -->
     <UiLink
-      v-if="onAws || groups.some((group) => group.id === 'claude')"
+      v-if="onAws"
       :to="cliTo"
       tone="muted"
       :title="claudeTitle"
       :aria-label="claudeLabel"
       data-testid="dev-usage-claude-connection"
     >
-      <UiText size="sm">
-        {{ claudeName }}
-      </UiText>
+      <CliMark
+        :mark="claudeMark"
+        :size="16"
+        untitled
+      />
     </UiLink>
     <Row
       v-for="group in groups"
@@ -518,8 +523,31 @@ export default {
       align="center"
       :data-meter-group="group.id"
     >
-      <!-- One width for every mark, so the three groups' bars start in one column. -->
+      <!--
+        One width for every mark, so the three groups' bars start in one column. Claude's opens Agent CLI, named by its
+        name and then its tooltip's words (which connection new conversations use), as on the footer.
+      -->
       <Box
+        v-if="group.id === 'claude'"
+        min-width="16px"
+        :shrink="false"
+      >
+        <UiLink
+          :to="cliTo"
+          tone="muted"
+          :title="claudeTitle"
+          :aria-label="claudeLabel"
+          data-testid="dev-usage-claude-connection"
+        >
+          <CliMark
+            :mark="group.mark"
+            :size="16"
+            untitled
+          />
+        </UiLink>
+      </Box>
+      <Box
+        v-else
         role="img"
         :aria-label="group.name"
         min-width="16px"
