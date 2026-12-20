@@ -50,6 +50,8 @@ export default {
   data() {
     return {
       stages: {}, adding: '', addError: '', following: false, opened: {}, browsing: false,
+      // "Follow an issue", shut until it is opened: UiDisclosure is controlled, and draws its body only when told open.
+      followOpen: false,
     };
   },
 
@@ -328,7 +330,10 @@ export default {
         />
       </template>
     </WorkList>
-    <UiDisclosure v-if="config.source !== 'unassigned'">
+    <UiDisclosure
+      v-if="config.source !== 'unassigned'"
+      v-model:open="followOpen"
+    >
       <template #summary>
         <UiText size="sm">
           Follow an issue
