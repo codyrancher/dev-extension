@@ -15,10 +15,12 @@ import {
 } from '../ui';
 import ask from '../components/ask';
 import MembersSheet from '../components/MembersSheet.vue';
+import { headingPromptNow, refreshPromptFacts } from '../drawer-prompts';
+import { promptAgentWith } from '../overlay';
 import { NarrowMixin } from '../design/narrow';
 import { subscribeNow } from '../now';
 import {
-  listAllWorkspaces, listWorkspacesAll, listSharedWorkspaces, listMembers, markWorkspaceSeen,
+  listAllWorkspaces, listWorkspacesAll, listSharedWorkspaces, markWorkspaceSeen,
   takeRegistrar, registrarState, deleteWorkspace, setWorkspaceRunning, meNow, readMe,
 } from '../api';
 import { installState } from '../install-state';
@@ -86,8 +88,8 @@ export default {
       allLoaded:        false,
       scope:            'mine',
       membersOpen:      false,
-      memberCount:      0,
-      stockRoleCount:   0,
+      /** Create workspace is opening its agent: the button spins and takes no second press. */
+      creating:         false,
       install:          installState,
       listed:       !!registrarState.list,
       apps:         [],
@@ -139,29 +141,6 @@ export default {
       }
 
       return tabs;
-    },
-
-    membersBadge() {
-      if (this.stockRoleCount > 0) {
-        return this.stockRoleCount;
-      }
-
-      return this.memberCount > 0 ? this.memberCount : '';
-    },
-
-    membersBadgeTone() {
-      return this.stockRoleCount > 0 ? 'attention' : 'neutral';
-    },
-
-    membersAccessibleLabel() {
-      if (this.stockRoleCount === 1) {
-        return 'Members, 1 needs a fix';
-      }
-      if (this.stockRoleCount > 1) {
-        return `Members, ${ this.stockRoleCount } need a fix`;
-      }
-
-      return this.memberCount > 0 ? `Members, ${ this.memberCount }` : 'Members';
     },
 
     /**
@@ -384,7 +363,6 @@ export default {
     this.stopRegistrar = watch('/registrar', (doc) => this.takeList(doc), { every: REFRESH_MS });
     this.read();
     this.readShared();
-    this.readMembersSummary();
     listApps(this.$store).then((apps) => {
       this.apps = apps;
     }).catch(() => {}).finally(() => {
@@ -457,19 +435,29 @@ export default {
       } catch { /* keep last known list */ }
     },
 
-    async readMembersSummary() {
-      try {
-        const res = await listMembers();
-        const members = Array.isArray(res?.members) ? res.members : [];
-
-        this.memberCount = members.filter((m) => m.role === 'collaborator' || m.role === 'viewer').length;
-        this.stockRoleCount = members.filter((m) => Array.isArray(m.stockRoles) && m.stockRoles.length > 0).length;
-      } catch { /* ignore */ }
+    onMembersChanged() {
+      this.readShared();
     },
 
-    onMembersChanged() {
-      this.readMembersSummary();
-      this.readShared();
+    /**
+     * Create workspace: a new conversation in the agent panel with the side menu's prompt for one in its box, unsent
+     * (make-prompts.mjs, by way of the Workspaces heading's "prompting an agent", DevSidebar promptAgent). It names the
+     * person's top assigned issue once My Work's data has been read, else the default repository.
+     */
+    async createWorkspace() {
+      if (this.creating) {
+        return;
+      }
+      this.creating = true;
+      this.error = '';
+      try {
+        await refreshPromptFacts();
+        await promptAgentWith(headingPromptNow('workspace').prompt, 'new-workspace', 'Prompting an agent starts your coding agent.');
+      } catch (e) {
+        this.error = e?.message || String(e);
+      } finally {
+        this.creating = false;
+      }
     },
 
     /** One workspace as a row: what it is about, what it needs, what it holds, when it moved, what it cost. */
@@ -725,20 +713,19 @@ export default {
     :lede="lede"
     phone-actions="foot"
   >
+    <!--
+      Create workspace, where Members was (the person, 2026-12-20: "it should be a create workspace button and it should
+      just have the same pattern of opening an agent with a prefilled prompt"). A workspace's own members are its rail's.
+    -->
     <template #actions>
-      <UiSplitButton
-        variant="secondary"
-        :options="[{ id: 'members', label: 'Members' }]"
-        value="members"
-        :menu="[]"
-        :badge="membersBadge"
-        :badge-tone="membersBadgeTone"
-        :label="membersAccessibleLabel"
-        testid="dev-workspaces-members-btn"
-        @pick="membersOpen = true"
+      <UiButton
+        variant="primary"
+        :busy="creating"
+        data-testid="dev-workspaces-create"
+        @click="createWorkspace"
       >
-        Members
-      </UiSplitButton>
+        Create workspace
+      </UiButton>
     </template>
     <!-- Its line held while the list comes, so the page under it does not move down when the count lands. -->
     <template
@@ -1171,6 +1158,7 @@ export default {
       @cancel="asking.answer(false)"
     />
 
+    <!-- The inbox's Open Members lands here (`?open=members`), for a member whose roles need a fix. -->
     <MembersSheet
       v-if="membersOpen"
       @close="membersOpen = false"

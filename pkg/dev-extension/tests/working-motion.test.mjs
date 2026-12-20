@@ -280,14 +280,36 @@ test('ChatPane, which the drawer, the Conversations page, the rail and the phone
   assert.match(pane, /UiTextarea, UiWorking,\n\} from '\.\.\/ui';/);
 });
 
+test('the first frame is already the wave: no bar waits at its lowest, and each lags the one before by 140ms', () => {
+  // The designer's review (2026-12-20): with delays above zero every bar sat at rest until its turn, and the small mark
+  // came up as three dots. Where each bar is in its 840ms cycle at 0ms, and how tall that is on the keyframes' line.
+  const bar = block(style, '\n  &__bar {');
+  const CYCLE = 840;
+  const delays = [1, 2, 3].map((n) => {
+    const rule = new RegExp(`&:nth-child\\(${ n }\\) \\{ animation-delay: (-?\\d+)ms; \\}`).exec(bar);
+
+    assert.ok(rule, `bar ${ n } has a delay of its own`);
+
+    return Number(rule[1]);
+  });
+  const phase = (delay) => (((-delay) % CYCLE) + CYCLE) % CYCLE / CYCLE;
+  const scale = (at) => 0.33 + (1 - 0.33) * (1 - Math.abs(2 * at - 1));
+  const first = delays.map((delay) => scale(phase(delay)));
+
+  for (const [i, delay] of delays.entries()) {
+    assert.ok(delay <= 0, `bar ${ i + 1 } starts at once rather than waiting at rest`);
+    assert.ok(first[i] > 0.4, `bar ${ i + 1 } is part of the way up at 0ms, not at its lowest (${ first[i].toFixed(2) })`);
+  }
+  assert.equal(new Set(first.map((h) => h.toFixed(2))).size, 3, 'three heights, not one shape three times');
+  assert.deepEqual([delays[0] - delays[1], delays[1] - delays[2]], [-140, -140], 'each bar a step behind the one before it');
+});
+
 test('the motion: bars rise and fall in turn on transform alone, the words shimmer toward the body text', () => {
   const bar = block(style, '\n  &__bar {');
 
-  assert.match(bar, /transform: {8}scaleY\(0\.33\);/, 'at rest where the motion starts, so a waiting bar does not jump');
+  assert.match(bar, /transform: {8}scaleY\(0\.33\);/, 'at rest the shape of the cycle\'s 0%');
   assert.match(bar, /transform-origin: center;/);
   assert.match(bar, /animation: {8}ui-working-bar 840ms ease-in-out infinite;/);
-  assert.match(bar, /&:nth-child\(2\) \{ animation-delay: 140ms; \}/);
-  assert.match(bar, /&:nth-child\(3\) \{ animation-delay: 280ms; \}/);
   const keyframes = block(style, '@keyframes ui-working-bar');
 
   assert.match(keyframes, /0%,\n\s*100% \{ transform: scaleY\(0\.33\); \}\n\s*50% {2}\{ transform: scaleY\(1\); \}/);
