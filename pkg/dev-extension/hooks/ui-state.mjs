@@ -429,120 +429,44 @@ export function hooksMenuView(state = {}, currentPage = null, opts = {}) {
 }
 
 /**
- * Compute the bar UiBarPill props following the 9-row precedence table in `reviews/phase2-plan-design.md` §3.1.
- * Returns `null` when no pill should be shown (0 hooks or normal non-custom page).
+ * The Hooks switch, in the Workbench menu under Live and in a phone's drawer: the one place a tab's hooks are turned on
+ * and off, since the bar has no pill for them (the person, 2026-12-20). `null` when there is nothing to switch: no hooks,
+ * and on in this tab. What the pill said beyond on and off is said beside it: one `note` (why it cannot be switched,
+ * that the last load hung, a page a hook draws) and the hooks `failing`, which open Tools at Hooks. `pulse` is what has
+ * not been seen yet, a failure or a hang, which the Workbench menu button pulses for until the menu is opened, and `why`
+ * says it in the button's name.
  */
-export function hooksBarPillView(state = {}, currentPage = null) {
+export function hooksSwitchView(state = {}, currentPage = null, opts = {}) {
   const hooks = Array.isArray(state.hooks) ? state.hooks : [];
 
-  if (hooks.length === 0) {
+  if (hooks.length === 0 && state.tabState !== 'off') {
     return null;
   }
+  const blocked = state.clusterEnabled === false || Boolean(state.adminOffBy) || Boolean(state.cannotRun);
+  const on = state.tabState === 'on' && !blocked;
+  const failing = on ? failingHooksOf(state) : [];
+  const hung = !blocked && state.tabState === 'off' && state.tabSource === 'hung';
+  const page = on && currentPage?.hook && !currentPage.hook.adminDisabled ? currentPage : null;
+  const failingLabel = failing.length === 1 ? '1 hook failing' : `${ failing.length } hooks failing`;
+  let note = null;
 
-  const failing = failingHooksOf(state);
-
-  // 1. Failing (>= 1 hook)
-  if (failing.length > 0 && state.tabState !== 'off' && state.clusterEnabled !== false && !state.cannotRun && !state.adminOffBy) {
-    const n = failing.length;
-
-    return {
-      icon:       'icon-code',
-      label:      n === 1 ? '1 hook failing' : `${ n } hooks failing`,
-      shortLabel: `${ n } failing`,
-      tone:       'error',
-      pulse:      failing.some((f) => f.pulse),
-      hint:       'Opens the Workbench menu at your hooks.',
-    };
+  if (blocked) {
+    // The Hooks page's own words for the three (H7 to H9), so the menu and the page say it alike.
+    note = { tone: 'muted', text: hooksMenuView(state, currentPage, opts).statusLine?.text || 'Hooks cannot run on this Rancher.' };
+  } else if (hung) {
+    note = { tone: 'attention', text: 'Off in this tab: the last load stopped while they were starting.' };
+  } else if (page) {
+    note = { tone: 'muted', text: page.showingOriginal ? 'This page is Workbench\'s own here, not your hook.' : 'This page is your hook.' };
   }
 
-  // 2. Last load hung (F-6)
-  if (state.tabState === 'off' && state.tabSource === 'hung') {
-    return {
-      icon:       'icon-code',
-      label:      'Hooks off',
-      shortLabel: 'Hooks off',
-      tone:       'attention',
-      pulse:      !state.seenHung,
-      hint:       'Your hooks are off in this tab because the last load stopped while they were starting. Opens the Workbench menu to turn them back on.',
-    };
-  }
-
-  // 3. Off in this tab (switch / ?dev-hooks=off)
-  if (state.tabState === 'off') {
-    return {
-      icon:       'icon-code',
-      label:      'Hooks off',
-      shortLabel: 'Hooks off',
-      tone:       '',
-      pulse:      false,
-      hint:       'Your hooks are off in this tab. Opens the Workbench menu to turn them on.',
-    };
-  }
-
-  // 4. Off for everyone (S-11)
-  if (state.clusterEnabled === false) {
-    return {
-      icon:       'icon-code',
-      label:      'Hooks off',
-      shortLabel: 'Hooks off',
-      tone:       'idle',
-      pulse:      false,
-      hint:       'An administrator turned hooks off on this Rancher. Opens the Workbench menu.',
-    };
-  }
-
-  // 5. All off by admin (S-12, Phase 4)
-  if (state.adminOffBy) {
-    return {
-      icon:       'icon-code',
-      label:      'Hooks off',
-      shortLabel: 'Hooks off',
-      tone:       'idle',
-      pulse:      false,
-      hint:       `${ state.adminOffBy } turned your hooks off. Opens the Workbench menu.`,
-    };
-  }
-
-  // 6. Cannot run (F-7)
-  if (state.cannotRun === 'csp' || state.cannotRun === 'no-compiler') {
-    return {
-      icon:       'icon-code',
-      label:      'Hooks off',
-      shortLabel: 'Hooks off',
-      tone:       'idle',
-      pulse:      false,
-      hint:       'Hooks cannot run on this Rancher. Opens the Workbench menu.',
-    };
-  }
-
-  // 7. Showing original of replaced page (P-9)
-  if (currentPage?.hook && !currentPage.hook.adminDisabled && currentPage.showingOriginal) {
-    return {
-      icon:       'icon-code',
-      label:      'Original page',
-      shortLabel: 'Original',
-      tone:       '',
-      pulse:      false,
-      hint:       'Showing Workbench\'s original page in this tab. Opens the Workbench menu to show yours.',
-    };
-  }
-
-  // 8. On a custom page, working
-  if (currentPage?.hook && !currentPage.hook.adminDisabled) {
-    return {
-      icon:       'icon-code',
-      label:      'Custom page',
-      shortLabel: 'Custom',
-      tone:       '',
-      pulse:      false,
-      hint:       currentPage.replaces
-        ? 'This page is your hook. Opens the Workbench menu to edit it or show the original.'
-        : 'This page is your hook. Opens the Workbench menu to edit it.',
-    };
-  }
-
-  // 9. Anything else
-  return null;
+  return {
+    on,
+    disabled: blocked,
+    note,
+    failing:  failing.length ? { count: failing.length, label: failingLabel } : null,
+    pulse:    failing.some((f) => f.pulse) || (hung && !state.seenHung),
+    why:      failing.length ? failingLabel : (hung ? 'Hooks off in this tab: the last load stopped while they were starting' : ''),
+  };
 }
 
 /**

@@ -514,6 +514,23 @@ export function dialogFromAdapterRequests(activeRequests: any, cli: 'claude' | '
   };
 }
 
+/**
+ * When the running turn began, as ISO, for the status row's "Working for 22s": its own record's `createdAt` in the
+ * adapter's state, which names the running turn by `turnId`, else what this page kept from that turn's first frame
+ * (`turnSince`: a state with no record of it, or its `turn_start` event). '' while no turn runs. The adapter's clock.
+ */
+export function turnStart(src: any): string {
+  const id = String(src?.turnId || '');
+  const made = (Array.isArray(src?.turns) ? src.turns.find((t: any) => t?.id === id) : null)?.createdAt;
+  const at = typeof made === 'number' ? made : Date.parse(String(made || '')) || 0;
+
+  if (at > 0) {
+    return new Date(at).toISOString();
+  }
+
+  return src?.turnSince?.id === id ? String(src.turnSince.at || '') : '';
+}
+
 /** Project a canonical `adapter_state` snapshot directly into `state`, `pane`, and optional `turns` without screen scraping. */
 export function projectAdapterState(
   snap: any,
@@ -547,6 +564,7 @@ export function projectAdapterState(
   const state = {
     phase,
     status,
+    since:    turnStart(src),
     queue,
     question: dialog ? { id: dialog.id, requestId: dialog.requestId, prompt: dialog.prompt } : null,
     login:    null,
@@ -5683,6 +5701,16 @@ export function useConversation(source: () => ConversationSource) {
       waking:         !!snap?.waking,
       closedReason:   snap?.closedReason || '',
     };
+    // The running turn's start, kept with its id: the events after this state come without the turns it was read from.
+    const since = turnStart(adapterSnapshot);
+
+    if (since) {
+      adapterSnapshot.turnSince = { id: String(adapterSnapshot.turnId), at: since };
+    }
+    // claude's subagents, as agents-api sends a read's (subagents.mjs rows, and when the turn began): kept when absent.
+    if (snap?.subagents !== undefined) {
+      sentSubagents.value = snap.subagents;
+    }
     if (typeof projectAdapterState === 'function') {
       const projected = projectAdapterState(adapterSnapshot, cli.value);
       const prevLen = messages.value.length;
@@ -5858,6 +5886,13 @@ export function useConversation(source: () => ConversationSource) {
       } else if (rawTurn?.role === 'user' || type === 'turn_start' || type === 'turn_started') {
         snap.phase = 'working';
       }
+      const started = String(rawTurn?.turnId || ev.turnId || '');
+
+      // A turn the state has not named yet starts with its first event, by the adapter's time on it.
+      if ((type === 'turn_start' || type === 'turn_started') && started && snap.turnSince?.id !== started) {
+        snap.turnId = started;
+        snap.turnSince = { id: started, at: new Date(Number(ev.ts) || Date.now()).toISOString() };
+      }
     } else if (type === 'turn_delta' || type === 'text_delta' || type === 'content_delta' || type === 'assistant_delta' || type === 'message_delta' || type === 'assistant_partial' || type === 'partial' || type === 'thinking_delta') {
       const delta = String(ev.delta ?? ev.text ?? '');
       const isThought = type === 'thinking_delta' || ev.channel === 'thought' || ev.kind === 'thought';
@@ -5939,6 +5974,7 @@ export function useConversation(source: () => ConversationSource) {
       }
     } else if (type === 'turn_complete' || type === 'turn_done' || type === 'turn_end') {
       snap.phase = ev.phase || (requests.length ? 'question' : 'idle');
+      snap.turnId = null;
       if (ev.usage !== undefined) {
         snap.usage = ev.usage;
       }
