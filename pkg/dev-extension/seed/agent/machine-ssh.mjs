@@ -1,0 +1,805 @@
+// Machines in agents-api (designs/machines/spec.md revision 2, section 4; p1-plan.md step A1): the person's SSH
+// machines as their agent pod reaches them. agents-api serves this as `/machines/*` (state-api.mjs), and dev-api's
+// machines.mjs is its only caller.
+//
+// One master connection per machine (OpenSSH's ControlMaster), started here with no TTY, signs in once; every check,
+// terminal and chat is a client of it and never signs in itself. Each machine has a folder of its own,
+// `<agent root>/.machines/<id>/`, mode 0700 and owned by this process's user, so a pane (uid 1000, where agents-api is
+// root) reads none of it: the private key, the password, the pinned known_hosts, the ssh config and the control
+// sockets. The key and the password are also kept in the person's Secret `machine-credentials`, written through the
+// pod's own ServiceAccount as the Claude login is (claude-credentials.mjs), and a missing disk copy is pulled back
+// from it.
+//
+// A password never passes through an argument or the environment: the askpass helper (machine-askpass.sh) is given
+// the password file's path, and `cat` prints it to ssh alone. No authentication of any kind goes to a host whose key
+// has not been pinned (M3), and a refused sign-in is never tried again by itself (R5); only an unreachable machine is.
+//
+// Every byte of this file's code is in the agent ConfigMap, under a budget (tests/agent-configmap-size.test.mjs), so
+// the code is kept short and the reasons are kept here, in comments, which the seed's copy does not carry.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn as nodeSpawn } from 'node:child_process';
+
+const STATES = ['new', 'connecting', 'connected', 'key-refused', 'password-refused', 'host-key-changed', 'unreachable'];
+/** How many long-lived sessions (terminals, chats) one master takes: sshd's MaxSessions is 10, and checks need room. */
+export const MACHINES_TABS_PER_MASTER = 7;
+const ID = /^[a-z0-9]{10}$/;
+// Host and user as dev-api checks them (dev-api/machines.mjs): never a leading `-`, which ssh would read as an option,
+// and nothing that could end a line of the ssh config written here.
+const HOST = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})$/;
+const USER = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/;
+const BASE64 = /^[A-Za-z0-9+/]{16,8192}={0,2}$/;
+const FINGERPRINT = /SHA256:[A-Za-z0-9+/]{43}/;
+// The host key types a pin may name, best first, each with the algorithms that let ssh ask for it and no other.
+// OpenSSH since 8.8 signs with an RSA host key by SHA-2 only.
+const KEY_TYPES = { 'ssh-ed25519': 0, 'ecdsa-sha2-nistp256': 0, 'ecdsa-sha2-nistp384': 0, 'ecdsa-sha2-nistp521': 0, 'ssh-rsa': 'rsa-sha2-512,rsa-sha2-256' };
+const keyType = (type) => Object.hasOwn(KEY_TYPES, type);
+const o = (text) => text.split(' ').flatMap((opt) => ['-o', opt]);
+// What no connection uses: an agent, host-based or GSSAPI sign-in, forwarding.
+const NEVER = o('IdentityAgent=none HostbasedAuthentication=no GSSAPIAuthentication=no ForwardAgent=no ForwardX11=no');
+// A client of a master. If the master has gone, ssh would connect by itself, so a client has nothing to sign in with.
+const CLIENT = [...NEVER, ...o('ControlMaster=no BatchMode=yes PubkeyAuthentication=no PasswordAuthentication=no KbdInteractiveAuthentication=no')];
+const KEY_SIGN_IN = 'BatchMode=yes IdentitiesOnly=yes PubkeyAuthentication=yes PasswordAuthentication=no KbdInteractiveAuthentication=no PreferredAuthentications=publickey';
+// One try per method, so a wrong password costs one failed line in sshd's log, not three (M-P4).
+const PASSWORD_SIGN_IN = 'BatchMode=no PubkeyAuthentication=no PasswordAuthentication=yes KbdInteractiveAuthentication=yes PreferredAuthentications=keyboard-interactive,password NumberOfPasswordPrompts=1 IdentityFile=none';
+const NO_TOOLS = { tmux: null, claude: null, agy: null };
+
+/** `text` as one single-quoted word for a POSIX shell. */
+export function machinesQuote(text) {
+  return `'${ String(text).split('\'').join('\'\\\'\'') }'`;
+}
+
+/** A state's detail as dev-api takes it: flat, keys letters only, strings up to 300. */
+function detailOf(detail) {
+  return Object.fromEntries(Object.entries(detail || {}).filter(([k, v]) => /^[A-Za-z]{1,32}$/.test(k) && /^(string|boolean|number)$/.test(typeof v))
+    .map(([k, v]) => [k, typeof v === 'string' ? v.slice(0, 300) : v]));
+}
+
+/**
+ * What a failed connection was, from what ssh said: `{ state, detail }`. A refusal goes by the machine's own sign-in,
+ * since one that takes both methods refuses with both named (`Permission denied (publickey,password)`). `refused` is
+ * the prompt the askpass helper would not answer, if any.
+ */
+export function machinesFailure(text, { signIn = 'key', refused = '' } = {}) {
+  const all = String(text || '');
+  const said = (all.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('@')).pop() || '').slice(0, 300);
+  const denied = /Permission denied \(([^)]*)\)/.exec(all);
+
+  if (/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed|no matching host key type/i.test(all)) {
+    return { state: 'host-key-changed', detail: { offered: FINGERPRINT.exec(all)?.[0] || '', said } };
+  }
+  if (refused) {
+    return { state: 'password-refused', detail: { prompt: refused.trim().slice(0, 300), said } };
+  }
+  if (denied || /No more authentication methods/.test(all)) {
+    return { state: `${ signIn === 'password' ? 'password' : 'key' }-refused`, detail: { methods: denied?.[1] || '', said } };
+  }
+  const why = /resolve hostname|not known|name resolution/i.test(all) ? 'name' : /timed out|not responding/i.test(all) ? 'timeout' : 'refused';
+
+  return { state: 'unreachable', detail: { why, said } };
+}
+
+// The PATH a login shell on the machine has, then `~/.local/bin`, where claude's own installer puts claude (M8).
+const LOGIN_PATH = `L=$("\${SHELL:-/bin/sh}" -lc 'echo "@wb-path@$PATH"' </dev/null 2>/dev/null | sed -n 's/^@wb-path@//p' | tail -n 1)
+PATH="\${L:-$PATH}:$HOME/.local/bin"; export PATH
+`;
+// The tools a check looks for, read between marker lines, since a login shell may say anything first.
+const PROBE = `${ LOGIN_PATH }echo @wb-tools@
+for t in tmux claude agy; do
+  p=$(command -v "$t") || { echo "$t"; continue; }
+  [ "$t" = tmux ] && v=$("$p" -V </dev/null 2>&1) || v=$("$p" --version </dev/null 2>/dev/null)
+  v=$(echo "$v" | head -n 1)
+  echo "$t \${v:-found}"
+done
+echo @wb-end@
+`;
+// A folder on the machine as an absolute path: `~` is the home, and a relative one is from the home.
+const FOLDER = `f=$1
+case $f in "~") f=$HOME ;; "~/"*) f=$HOME/\${f#"~/"} ;; -*) f=./$f ;; esac
+cd "$f" 2>/dev/null && echo "@wb-folder@$(pwd -P)"
+`;
+// Each session by its exact name: `=` stops tmux taking the name as a prefix of another (M9).
+const KILL = `${ LOGIN_PATH }for s; do tmux kill-session -t "=$s" 2>/dev/null; done
+`;
+
+/** `{ tmux, claude, agy }` from the probe's output: each a version, or false for one not found. */
+export function machinesTools(stdout) {
+  const text = String(stdout || '');
+  const at = text.lastIndexOf('@wb-tools@\n');
+  const tools = { tmux: false, claude: false, agy: false };
+
+  for (const line of at < 0 || !text.includes('@wb-end@', at) ? [] : text.slice(at + 11, text.indexOf('@wb-end@', at)).split('\n')) {
+    const [name, ...version] = line.trim().split(' ');
+
+    if (Object.hasOwn(tools, name) && version.join(' ')) {
+      tools[name] = version.join(' ').slice(0, 100);
+    }
+  }
+
+  return tools;
+}
+
+/**
+ * Use a key instead (R4, M-P5): the key's one line appended to `~/.ssh/authorized_keys` once, however often it is
+ * asked. A last line with no newline gets one first, or the new line would be joined to it.
+ */
+export function machinesAppendKey(line) {
+  const q = machinesQuote(line);
+
+  return `umask 077; mkdir -p ~/.ssh; f=~/.ssh/authorized_keys; touch $f; [ -s $f ] && [ -n "$(tail -c 1 $f)" ] && echo >> $f; grep -qxF ${ q } $f || printf '%s\\n' ${ q } >> $f`;
+}
+
+const fail = (status, error, extra = {}) => ({ status, error, ...extra });
+
+function readOr(file, fallback = '') {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return fallback;
+  }
+}
+
+/** A file of this process's own, written whole at `mode`, so it is never briefly readable by anyone else. */
+function writeOwn(file, text, mode = 0o600) {
+  fs.writeFileSync(`${ file }.part`, text, { mode });
+  fs.chmodSync(`${ file }.part`, mode);
+  fs.renameSync(`${ file }.part`, file);
+}
+
+/**
+ * The person's Secret `machine-credentials`, through the pod's own ServiceAccount (claude-credentials.mjs's kubectl):
+ * `get(id)` is the machine's `{ key, password }`, `put(id, values)` and `drop(id, names)` change it. The values travel
+ * on kubectl's stdin, never its arguments. The namespace is the one dev-api names for the person's login (GET
+ * /me/agent's places, which claude-credentials.mjs keeps in `<agent root>/.agent-places`), else the pod's own.
+ */
+export function machinesSecretStore({ run, log = () => {}, agentRoot = '/workspace', fetchImpl = globalThis.fetch, api = process.env.CLAUDE_HARNESS_API || 'http://dev-api.dev-system.svc.cluster.local:8080' }) {
+  const valid = (ns) => (/^dev-u-[a-z0-9-]{1,57}$/.test(String(ns || '')) ? ns : '');
+  const env = { PATH: process.env.PATH || '/usr/bin:/bin', HOME: process.env.HOME || '/root', KUBECONFIG: fs.existsSync('/seed/pod-kubeconfig') ? '/seed/pod-kubeconfig' : '/dev/null' };
+  let held;
+
+  async function namespace() {
+    let ns = '';
+
+    try {
+      ns = valid(JSON.parse(readOr(path.join(agentRoot, '.agent-places'), '{}')).places?.login?.namespace);
+      ns ||= valid((await (await fetchImpl(`${ api }/me/agent`, { signal: AbortSignal.timeout(3_000) })).json()).places?.login?.namespace);
+    } catch {}
+
+    return ns || valid(readOr('/var/run/secrets/kubernetes.io/serviceaccount/namespace').trim());
+  }
+
+  async function kube(args, input) {
+    held ||= namespace();
+    const ns = await held;
+
+    // Asked again next time when nobody could say: dev-api may only have been away.
+    held = ns ? held : null;
+
+    return ns ? run('kubectl', ['-n', ns, ...args], { env, input }) : { code: 1, stderr: 'no namespace of the person\'s is known' };
+  }
+
+  async function patch(id, data) {
+    const got = await kube(['patch', 'secret', 'machine-credentials', '--type=merge', '--patch-file=/dev/stdin'], JSON.stringify({ data }));
+    const absent = /NotFound/.test(got.stderr);
+    const made = absent && Object.values(data).some((v) => v !== null)
+      ? await kube(['create', '-f', '-'], JSON.stringify({ apiVersion: 'v1', kind: 'Secret', metadata: { name: 'machine-credentials' }, data }))
+      : got;
+
+    if (made.code !== 0 && !(absent && made === got)) {
+      log(`machines: the Secret could not keep ${ id }'s copy: ${ String(made.stderr).trim().split('\n')[0] }`);
+    }
+
+    return made.code === 0;
+  }
+
+  return {
+    async get(id) {
+      const got = await kube(['get', 'secret', 'machine-credentials', '-o', 'json']);
+      let data = {};
+
+      try {
+        data = JSON.parse(got.stdout).data || {};
+      } catch {}
+      const value = (name) => Buffer.from(data[`${ id }.${ name }`] || '', 'base64').toString('utf8');
+
+      return { key: value('key'), password: value('password') };
+    },
+    put: (id, values) => patch(id, Object.fromEntries(Object.entries(values).map(([k, v]) => [`${ id }.${ k }`, Buffer.from(v).toString('base64')]))),
+    drop: (id, names = ['key', 'password']) => patch(id, Object.fromEntries(names.map((k) => [`${ id }.${ k }`, null]))),
+  };
+}
+
+/**
+ * The machines of this pod. `root` is `<agent root>/.machines`; `seed` is where machine-askpass.sh is. Everything that
+ * reaches outside is injectable: `spawn` (ssh, ssh-keyscan, ssh-keygen, kubectl), `store` (the Secret), the timers.
+ */
+export function machinesService({
+  root, seed, log = () => {}, spawn = nodeSpawn, store = null, now = Date.now,
+  timers = globalThis, pollMs = 100, connectMs = 15_000, clientMs = 10_000, watchMs = 10_000, backoffMs = [2e3, 4e3, 8e3, 16e3, 3e4],
+}) {
+  // Each machine this process knows: its state, its masters and its retry; one change at a time to each, since two
+  // checks at once would sign in twice.
+  const machines = new Map();
+  const turns = new Map();
+  const file = (id, name = '') => path.join(root, id, name);
+  const askpass = path.join(root, 'askpass');
+  // Nothing of this process's own reaches ssh: no agent socket, no display, no locale.
+  const env = (extra) => ({ PATH: process.env.PATH || '/usr/bin:/bin', HOME: process.env.HOME || '/root', ...extra });
+
+  function serial(id, fn) {
+    const mine = (turns.get(id) || Promise.resolve()).then(() => fn());
+
+    turns.set(id, mine.catch(() => {}));
+
+    return mine;
+  }
+
+  function run(cmd, args, { env: given = env(), input = '', timeoutMs = clientMs } = {}) {
+    return new Promise((resolve) => {
+      const got = { code: -1, stdout: '', stderr: '' };
+      const done = (code) => {
+        timers.clearTimeout(timer);
+        resolve({ ...got, code: got.code === -1 ? code : got.code });
+      };
+      let timer;
+
+      try {
+        const child = spawn(cmd, args, { env: given, stdio: ['pipe', 'pipe', 'pipe'] });
+
+        timer = timers.setTimeout(() => {
+          got.code = null;
+          child.kill('SIGKILL');
+        }, timeoutMs);
+        child.stdout.on('data', (d) => {
+          got.stdout += d;
+        });
+        child.stderr.on('data', (d) => {
+          got.stderr += d;
+        });
+        child.on('error', () => done(-1));
+        child.on('close', done);
+        child.stdin.on('error', () => {});
+        child.stdin.end(input);
+      } catch {
+        done(-1);
+      }
+    });
+  }
+
+  const secret = store || machinesSecretStore({ run, log, agentRoot: path.dirname(root) });
+  const of = (id) => machines.get(id) || machines.set(id, { id, state: '', detail: {}, since: 0, masters: [], tries: 0 }).get(id);
+  const pinned = (id) => readOr(file(id, 'known_hosts')).trim() !== '';
+  const live = (m) => m.masters.filter((x) => !x.gone);
+
+  function setState(m, state, detail = {}) {
+    detail = detailOf(detail);
+    if (m.state !== state || JSON.stringify(m.detail) !== JSON.stringify(detail)) {
+      m.since = m.state === state ? m.since : now();
+      Object.assign(m, { state, detail });
+      try {
+        writeOwn(file(m.id, 'state.json'), JSON.stringify({ state, detail, since: new Date(m.since).toISOString() }));
+      } catch {}
+    }
+  }
+
+  /**
+   * The machine's address and sign-in, as dev-api last sent them (it sends them with every call), and the ssh config
+   * (`-F`) they make: the pinned known_hosts and type only, and nothing of anyone's ~/.ssh.
+   */
+  function whereOf(id, sent = {}) {
+    let where = {};
+
+    try {
+      where = JSON.parse(readOr(file(id, 'where.json'), '{}'));
+    } catch {}
+    const was = JSON.stringify(where);
+
+    where = { ...where, ...sent };
+    delete where.id;
+    JSON.stringify(where) === was || writeOwn(file(id, 'where.json'), JSON.stringify(where));
+    if (where.host && where.user && where.signIn && (JSON.stringify(where) !== was || !fs.existsSync(file(id, 'config')))) {
+      const type = readOr(file(id, 'known_hosts')).split(' ')[1] || 'ssh-ed25519';
+
+      writeOwn(file(id, 'config'), `Host wb-${ id }
+HostName ${ where.host }
+Port ${ where.port || 22 }
+User ${ where.user }
+HostKeyAlias wb-${ id }
+UserKnownHostsFile ${ file(id, 'known_hosts') }
+GlobalKnownHostsFile /dev/null
+StrictHostKeyChecking yes
+UpdateHostKeys no
+CheckHostIP no
+HostKeyAlgorithms ${ (keyType(type) && KEY_TYPES[type]) || type }
+ConnectTimeout 8
+ServerAliveInterval 10
+ServerAliveCountMax 3
+ControlPath none
+ClearAllForwardings yes
+EscapeChar none
+LogLevel ERROR
+`);
+    }
+
+    return where;
+  }
+
+  // A silent drop is seen within 30 s: ServerAliveInterval 10 and ServerAliveCountMax 3 above (spec section 4, M11),
+  // set because BatchMode on Debian would make it 300. ConnectTimeout 8 has an unreachable machine said within 15 s (M7).
+
+  /** `{ id, host, port, user, signIn }` checked, those of them in `need`: `{ where }`, or `{ refusal }`. */
+  function asked(input, need) {
+    const where = { id: String(input?.id ?? '') };
+    const port = Number(input?.port ?? 22);
+    const bad = !ID.test(where.id) ? 'id is ten lower-case letters and digits.'
+      : need.includes('host') && !HOST.test(String(input.host)) ? 'host is a host name or an IP address.'
+        : need.includes('host') && !(Number.isInteger(port) && port > 0 && port < 65536) ? 'port is a number from 1 to 65535.'
+          : need.includes('user') && !USER.test(String(input.user)) ? 'user is a user name on the machine.'
+            : need.includes('signIn') && !['key', 'password'].includes(input.signIn) ? 'signIn is `key` or `password`.' : '';
+
+    if (bad) {
+      return { refusal: fail(400, bad) };
+    }
+    for (const k of need) {
+      where[k] = k === 'port' ? port : input[k];
+    }
+
+    return { where };
+  }
+
+  /** The machine's key or password on the disk, else pulled back from the Secret; false when there is none. */
+  async function have(id, name) {
+    if (fs.existsSync(file(id, name))) {
+      return true;
+    }
+    const value = (await secret.get(id))[name];
+
+    if (!value) {
+      return false;
+    }
+    fs.mkdirSync(file(id), { recursive: true, mode: 0o700 });
+    writeOwn(file(id, name), value);
+    if (name === 'key') {
+      const pub = (await run('ssh-keygen', ['-y', '-f', file(id, 'key')])).stdout.split(' ');
+
+      if (!pub[1]) {
+        fs.rmSync(file(id, 'key'));
+
+        return false;
+      }
+      writeOwn(file(id, 'key.pub'), `${ pub[0] } ${ pub[1].trim() } workbench-${ id }\n`, 0o644);
+    }
+    log(`machines: ${ id }'s ${ name } was pulled back from its Secret`);
+
+    return true;
+  }
+
+  function adopt(m, socket, proc = null, exited = null) {
+    const master = { socket, proc, exited, sessions: 0, gone: false };
+
+    // One this process did not start (from before a restart) is watched by asking it now and then.
+    if (!proc) {
+      master.watch = timers.setInterval(async() => !(await alive(m.id, socket)) && dropped(m, master), watchMs);
+      master.watch.unref?.();
+    }
+    m.masters.push(master);
+    m.tries = 0;
+    setState(m, 'connected');
+
+    return master;
+  }
+
+  async function alive(id, socket) {
+    return fs.existsSync(socket) && (await run('ssh', ['-F', file(id, 'config'), '-S', socket, '-O', 'check', `wb-${ id }`], { timeoutMs: 5_000 })).code === 0;
+  }
+
+  /** A master gone by itself: an unreachable machine is tried again; anything else waits for the person (R5). */
+  function dropped(m, master, said = 'not responding') {
+    if (master.gone) {
+      return;
+    }
+    master.gone = true;
+    timers.clearInterval(master.watch);
+    m.masters = m.masters.filter((x) => x !== master);
+    fs.rmSync(master.socket, { force: true });
+    if (!master.closing && !live(m).length) {
+      const { state, detail } = machinesFailure(said, { signIn: m.where?.signIn, refused: readOr(file(m.id, 'refused')) });
+
+      setState(m, state, detail);
+      log(`machines: ${ m.id }'s connection ended (${ state })`);
+      retryLater(m);
+    }
+  }
+
+  /** Tried again by itself only while it is unreachable, as it is when the time comes (R5). */
+  function retryLater(m) {
+    timers.clearTimeout(m.retry);
+    m.retry = timers.setTimeout(() => serial(m.id, () => m.state === 'unreachable' && connect(m)).catch(() => {}), backoffMs[Math.min(m.tries++, backoffMs.length - 1)]);
+    m.retry.unref?.();
+  }
+
+  /** One more master for `m`, signed in once with no TTY; null, with the state set to what went wrong. */
+  async function openMaster(m) {
+    const { id, where } = m;
+    const password = where.signIn === 'password';
+    let n = 0;
+
+    while (m.masters.some((x) => x.socket === file(id, `m${ n }`))) {
+      n++;
+    }
+    const socket = file(id, `m${ n }`);
+    const missing = !pinned(id) ? 'new' : !(await have(id, password ? 'password' : 'key')) ? `${ password ? 'password' : 'key' }-refused` : '';
+
+    // Nothing is sent to a host before its key is pinned (M3), and nothing without what it signs in with.
+    if (missing) {
+      setState(m, missing, missing === 'new' ? {} : { missing: true });
+
+      return null;
+    }
+    if (await alive(id, socket)) {
+      return adopt(m, socket);
+    }
+    // The askpass helper as this process's own 0700 copy: ssh executes it, and the seed's files are mode 0644.
+    if (password && readOr(askpass) !== readOr(path.join(seed, 'machine-askpass.sh'))) {
+      writeOwn(askpass, readOr(path.join(seed, 'machine-askpass.sh')), 0o700);
+    }
+    for (const name of [`m${ n }`, 'refused']) {
+      fs.rmSync(file(id, name), { force: true });
+    }
+    live(m).length || setState(m, 'connecting');
+    // Its stderr is a file of this process's, so a master that outlives a restart still says why it ended.
+    const logFile = file(id, `m${ n }.log`);
+    const fd = fs.openSync(logFile, 'w', 0o600);
+    const sign = password
+      ? [o(PASSWORD_SIGN_IN), env({ SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: 'force', MACHINE_PASSWORD_FILE: file(id, 'password'), MACHINE_REFUSED_FILE: file(id, 'refused') })]
+      : [[...o(KEY_SIGN_IN), '-o', `IdentityFile=${ file(id, 'key') }`], env()];
+    let ended = false;
+    let master = null;
+    let proc;
+
+    try {
+      proc = spawn('ssh', ['-F', file(id, 'config'), ...NEVER, ...sign[0], '-M', '-N', '-T', '-S', socket, '-o', 'ControlPersist=no', `wb-${ id }`], {
+        env: sign[1], stdio: ['ignore', 'ignore', fd], detached: true,
+      });
+    } finally {
+      fs.closeSync(fd);
+    }
+    proc.unref?.();
+    const exited = new Promise((resolve) => {
+      proc.on('error', () => {
+        ended = true;
+        resolve();
+      });
+      proc.on('exit', () => {
+        ended = true;
+        resolve();
+        master && dropped(m, master, readOr(logFile));
+      });
+    });
+
+    for (const end = now() + connectMs; !ended && !fs.existsSync(socket) && now() < end;) {
+      await new Promise((resolve) => timers.setTimeout(resolve, pollMs));
+    }
+    if (!ended && fs.existsSync(socket)) {
+      master = adopt(m, socket, proc, exited);
+
+      return master;
+    }
+    ended || proc.kill('SIGTERM');
+    const { state, detail } = ended ? machinesFailure(readOr(logFile), { signIn: where.signIn, refused: readOr(file(id, 'refused')) }) : { state: 'unreachable', detail: { why: 'timeout' } };
+
+    live(m).length || setState(m, state, state === 'host-key-changed' ? { ...detail, pinned: readOr(file(id, 'pinned')).trim() } : detail);
+
+    return null;
+  }
+
+  /** A live master for `m`, opening the first if there is none; an unreachable machine is then tried again later. */
+  async function connect(m) {
+    const up = live(m)[0];
+
+    if (up && await alive(m.id, up.socket)) {
+      return up;
+    }
+    up && dropped(m, up);
+    timers.clearTimeout(m.retry);
+    const master = await openMaster(m);
+
+    master || retryLater(m);
+
+    return master;
+  }
+
+  /** A script run by /bin/sh on the machine, over a master: `{ code, stdout, stderr }`, or null when none came up. */
+  async function onMachine(m, script, args = []) {
+    const master = await connect(m);
+
+    // The shell sshd runs a command with may be anything, so the command only hands the script to /bin/sh.
+    return master && run('ssh', ['-F', file(m.id, 'config'), ...CLIENT, '-S', master.socket, '-T', `wb-${ m.id }`, `exec /bin/sh -c ${ [script, 'sh', ...args].map(machinesQuote).join(' ') }`]);
+  }
+
+  /**
+   * Every master of `m` ended, and waited for: one from before a restart is asked to exit through its socket, which
+   * needs the config and the socket still there, so the folder is deleted only after this. A master left running with
+   * its socket gone would hold a connection to the machine that nothing here can reach again.
+   */
+  async function stopMasters(m) {
+    const masters = m.masters;
+
+    m.masters = [];
+    timers.clearTimeout(m.retry);
+    await Promise.all(masters.map((master) => {
+      Object.assign(master, { closing: true, gone: true });
+      timers.clearInterval(master.watch);
+      if (!master.proc) {
+        return run('ssh', ['-F', file(m.id, 'config'), '-S', master.socket, '-O', 'exit', `wb-${ m.id }`], { timeoutMs: 5_000 });
+      }
+      master.proc.kill('SIGTERM');
+
+      return Promise.race([master.exited, new Promise((resolve) => timers.setTimeout(resolve, 3_000))]);
+    }));
+  }
+
+  /** The machine's folder gone, all of it: a master's socket going at the same moment can stop one rmSync early. */
+  function removeFolder(id) {
+    for (let i = 0; i < 3 && fs.existsSync(file(id)); i++) {
+      fs.rmSync(file(id), { recursive: true, force: true });
+    }
+  }
+
+  async function fingerprintOf(type, key) {
+    return FINGERPRINT.exec((await run('ssh-keygen', ['-l', '-f', '-'], { input: `${ type } ${ key }\n` })).stdout)?.[0] || '';
+  }
+
+  /**
+   * A route about one machine: its fields checked, then `verb(m, where)` in the machine's turn. `known` needs the
+   * machine pinned here already, and a machine this process has no file of is 422 `{ unknown: true }`, never a 404.
+   */
+  function about(need, verb, { known = true } = {}) {
+    return (input) => {
+      const { where, refusal } = asked(input, need);
+
+      if (refusal) {
+        return refusal;
+      }
+      if (known && !pinned(where.id)) {
+        return fail(422, 'That machine has no pinned host key here: scan and pin it first.', { unknown: true });
+      }
+
+      return serial(where.id, () => {
+        const m = of(where.id);
+
+        fs.mkdirSync(file(where.id), { recursive: true, mode: 0o700 });
+        fs.chmodSync(root, 0o700);
+        m.where = whereOf(where.id, Object.fromEntries(Object.entries(where).filter(([k]) => k !== 'id')));
+
+        return verb(m, input);
+      });
+    };
+  }
+
+  /** What a route that needs a reachable machine answers when it is not: its state, as a 409. */
+  const away = (m) => fail(409, `The machine is ${ m.state || 'not connected' }.`, { state: m.state, detail: m.detail });
+
+  return {
+    /** POST /machines/key `{ id, name }`: `{ publicKey }`, the same key's line however often it is asked (M1, M2). */
+    key: about([], async(m) => {
+      if (!(await have(m.id, 'key'))) {
+        const made = file(m.id, 'key.new');
+
+        fs.rmSync(made, { force: true });
+        fs.rmSync(`${ made }.pub`, { force: true });
+        if ((await run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', `workbench-${ m.id }`, '-f', made])).code !== 0) {
+          return fail(422, 'ssh-keygen made no key.');
+        }
+        fs.renameSync(`${ made }.pub`, file(m.id, 'key.pub'));
+        fs.renameSync(made, file(m.id, 'key'));
+        await secret.put(m.id, { key: readOr(file(m.id, 'key')) });
+      }
+
+      return { status: 200, publicKey: readOr(file(m.id, 'key.pub')).trim() };
+    }, { known: false }),
+
+    /** POST /machines/password `{ id, password }`: the pod's 0600 copy and the Secret's, and said nowhere. */
+    password: (input) => {
+      const { password } = input || {};
+
+      // One line: a line break would end the askpass helper's answer early.
+      return typeof password !== 'string' || !password || password.length > 4096 || /[\r\n\0]/.test(password)
+        ? fail(400, 'A password is one line of up to 4096 characters.')
+        : about([], async(m) => {
+          writeOwn(file(m.id, 'password'), password);
+          await secret.put(m.id, { password });
+
+          return { status: 200, kept: true };
+        }, { known: false })(input);
+    },
+
+    /** POST /machines/scan `{ id, host, port }`: the host key the machine offers now, `{ type, key, fingerprint }`. */
+    async scan(input) {
+      const { where, refusal } = asked(input, ['host', 'port']);
+
+      if (refusal) {
+        return refusal;
+      }
+      const got = await run('ssh-keyscan', ['-T', '8', '-p', String(where.port), '-t', 'ed25519,ecdsa,rsa', where.host], { timeoutMs: 12_000 });
+      const [, type, key] = got.stdout.split('\n').map((l) => l.trim().split(' ')).filter((f) => keyType(f[1]) && BASE64.test(f[2]))
+        .sort((a, b) => Object.keys(KEY_TYPES).indexOf(a[1]) - Object.keys(KEY_TYPES).indexOf(b[1]))[0] || [];
+      const fingerprint = type && await fingerprintOf(type, key);
+
+      if (!fingerprint) {
+        const { detail } = machinesFailure(got.stderr || 'timed out');
+
+        return fail(422, `${ where.host }:${ where.port } offered no host key.`, { unreachable: true, why: detail.why });
+      }
+
+      return { status: 200, type, key, fingerprint };
+    },
+
+    /** POST /machines/pin `{ id, host, port, type, key }`: the machine's own known_hosts, which every connection checks. */
+    pin: (input) => (!keyType(input?.type) || !BASE64.test(String(input?.key)) ? fail(400, 'type and key are a host key as /machines/scan answers it.') : about(['host', 'port'], async(m) => {
+      const fingerprint = await fingerprintOf(input.type, input.key);
+
+      if (!fingerprint) {
+        return fail(400, 'ssh-keygen could not read that host key.');
+      }
+      // A new pin is a new machine as far as signing in goes: what was connected was connected to the old key.
+      await stopMasters(m);
+      writeOwn(file(m.id, 'known_hosts'), `wb-${ m.id } ${ input.type } ${ input.key }\n`);
+      writeOwn(file(m.id, 'pinned'), fingerprint);
+      fs.rmSync(file(m.id, 'config'), { force: true });
+      fs.rmSync(file(m.id, 'state.json'), { force: true });
+      machines.delete(m.id);
+      whereOf(m.id);
+
+      return { status: 200, pinned: true };
+    }, { known: false })(input)),
+
+    /** POST /machines/check `{ id, host, port, user, signIn }`: `{ state, detail, tools }` (M5-M8). Asked by the person. */
+    check: about(['host', 'port', 'user', 'signIn'], async(m) => {
+      m.tries = 0;
+      const probe = await onMachine(m, PROBE);
+
+      if (probe?.stdout.includes('@wb-end@')) {
+        return { status: 200, state: 'connected', detail: {}, tools: machinesTools(probe.stdout) };
+      }
+      // Connected, and the tools not read: a login shell that never finished, or the master going under it.
+      const up = probe && live(m)[0];
+
+      if (up && await alive(m.id, up.socket)) {
+        return { status: 200, state: 'connected', detail: { said: 'The tools could not be read.' }, tools: NO_TOOLS };
+      }
+      up && dropped(m, up, probe.stderr);
+
+      return { status: 200, state: m.state, detail: m.detail, tools: NO_TOOLS };
+    }),
+
+    /**
+     * POST /machines/use-key `{ id, host, port, user }`: the key's line appended over the master that signed in with
+     * the password, then a fresh connection with the key alone. Asked of a password machine (dev-api's useKey), so that
+     * is how it signs in until the key is taken; once it is, the password's copies go, and the master that signed in
+     * with it goes on (R6).
+     */
+    useKey: (input) => about(['host', 'port', 'user'], async(m) => {
+      m.where = whereOf(m.id, { signIn: m.where.signIn || 'password' });
+      if (!(await have(m.id, 'key'))) {
+        return fail(409, 'The machine has no key yet.');
+      }
+      const appended = await onMachine(m, machinesAppendKey(readOr(file(m.id, 'key.pub')).trim()));
+
+      if (!appended) {
+        return away(m);
+      }
+      if (appended.code !== 0) {
+        return fail(409, `The key could not be added to ~/.ssh/authorized_keys: exit ${ appended.code }.`);
+      }
+      const tried = await run('ssh', [
+        '-F', file(m.id, 'config'), ...NEVER, ...o(`${ KEY_SIGN_IN } ControlMaster=no ControlPath=none`), '-o', `IdentityFile=${ file(m.id, 'key') }`, '-T', `wb-${ m.id }`, 'true',
+      ], { timeoutMs: 10_000 });
+
+      if (tried.code !== 0) {
+        return { status: 200, accepted: false, detail: detailOf(machinesFailure(tried.stderr).detail) };
+      }
+      fs.rmSync(file(m.id, 'password'), { force: true });
+      await secret.drop(m.id, ['password']);
+      m.where = whereOf(m.id, { signIn: 'key' });
+
+      return { status: 200, accepted: true };
+    })(input),
+
+    /** POST /machines/folder `{ id, host, port, user, signIn, folder }`: `{ folder }` absolute, or 422 `{ missing: true }`. */
+    folder: (input) => (typeof input?.folder !== 'string' || !input.folder || input.folder.length > 4096 || /[\x00-\x1f\x7f]/.test(input.folder)
+      ? fail(400, 'folder is a path on the machine.')
+      : about(['host', 'port', 'user', 'signIn'], async(m) => {
+        const got = await onMachine(m, FOLDER, [input.folder]);
+        const folder = got?.stdout.split('@wb-folder@')[1]?.trim() || '';
+
+        return !got ? away(m) : folder.startsWith('/') ? { status: 200, folder } : fail(422, `No folder ${ input.folder } on the machine.`, { missing: true });
+      })(input)),
+
+    /**
+     * POST /machines/remove `{ id, terminals, conversations }` (M9): the recorded tmux sessions ended by their exact
+     * names and `~/.workbench/<id>` deleted, when the machine can be reached, then every copy here and in the Secret.
+     * authorized_keys is the person's to edit.
+     */
+    remove: (input) => {
+      const id = String(input?.id ?? '');
+      const terminals = input?.terminals ?? [];
+
+      return !ID.test(id) || !Array.isArray(terminals) || !terminals.every((t) => new RegExp(`^wb-${ id }-[a-z0-9]{1,16}$`).test(t)) || !Array.isArray(input.conversations ?? [])
+        ? fail(400, `terminals are this machine's tmux sessions, each wb-${ id }-<tab>.`)
+        : about([], async(m) => {
+          const got = pinned(m.id) && m.where.host ? await onMachine(m, `${ KILL }rm -rf -- "$HOME/.workbench/${ m.id }"`, terminals) : null;
+
+          await stopMasters(m);
+          machines.delete(m.id);
+          removeFolder(m.id);
+          await secret.drop(m.id);
+
+          return { status: 200, removed: true, reached: got?.code === 0 };
+        }, { known: false })(input);
+    },
+
+    /** POST /machines/terminal-end `{ id, session }`: one tmux session ended by its exact name. */
+    terminalEnd: (input) => (!ID.test(String(input?.id)) || !new RegExp(`^wb-${ input.id }-[a-z0-9]{1,16}$`).test(String(input.session))
+      ? fail(400, 'session is one of this machine\'s tmux sessions, wb-<id>-<tab>.')
+      : about([], async(m) => ({ status: 200, ended: (await onMachine(m, `${ KILL }exit 0`, [input.session]))?.code === 0 }))(input)),
+
+    /** GET /machines/states: each machine's state as this process knows it now, from memory, so a read connects nothing. */
+    states: () => ({
+      states: Object.fromEntries([...machines.values()].filter((m) => STATES.includes(m.state)).map((m) => [m.id, { state: m.state, detail: m.detail, since: new Date(m.since).toISOString() }])),
+    }),
+
+    /**
+     * A session's place on a master, for the terminals and chats (steps A2 and P1b): a master holds
+     * MACHINES_TABS_PER_MASTER, and the next opens another, which signs in once more (M-P2). `{ socket, release }`.
+     */
+    acquire: (id) => serial(id, async() => {
+      const m = of(id);
+
+      m.where ||= whereOf(id);
+      const master = live(m).find((x) => x.sessions < MACHINES_TABS_PER_MASTER) || (live(m).length ? await openMaster(m) : await connect(m));
+
+      if (!master) {
+        return away(m);
+      }
+      let held = true;
+
+      master.sessions++;
+
+      return { status: 200, socket: master.socket, release: () => held && (held = false, master.sessions--) };
+    }),
+
+    /**
+     * After a restart: each machine's last state, its masters still running kept (their tabs are still on them), and
+     * one that was connected or unreachable reached again. A refusal stays as it was, for the person (R5).
+     */
+    async restore() {
+      for (const id of readdir(root).filter((n) => ID.test(n) && pinned(n))) {
+        serial(id, async() => {
+          const m = of(id);
+          let last = {};
+
+          try {
+            last = JSON.parse(readOr(file(id, 'state.json'), '{}'));
+          } catch {}
+          m.where = whereOf(id);
+          if (STATES.includes(last.state)) {
+            Object.assign(m, { state: last.state, detail: detailOf(last.detail), since: Date.parse(last.since) || now() });
+          }
+          for (const name of readdir(file(id)).filter((n) => /^m\d+$/.test(n)).sort()) {
+            await alive(id, file(id, name)) ? adopt(m, file(id, name)) : fs.rmSync(file(id, name), { force: true });
+          }
+          live(m).length || !/^(connected|connecting|unreachable)$/.test(m.state) || !m.where.host || await connect(m);
+        }).catch((e) => log(`machines: ${ id }'s restore: ${ e?.message || e }`));
+      }
+    },
+  };
+}
+
+function readdir(dir) {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+}

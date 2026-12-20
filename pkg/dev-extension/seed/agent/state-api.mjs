@@ -71,7 +71,9 @@ const VERSION = 3;
  * and every `adapter_state` carry FEATURES (`withFeatures`).
  */
 const FEATURES = ['adapter-at-birth', 'warm'];
-const STATE_FEATURES = FEATURES.join(',');
+// `machines`: the `/machines/*` routes (machine-ssh.mjs). In the header only: it is this service's, not a chat socket's,
+// and dev-api asks for a machine's state only of a process that says it (dev-api/machines.mjs, statesOf).
+const STATE_FEATURES = [...FEATURES, 'machines'].join(',');
 const withFeatures = (value, first) => (first || value?.kind === 'adapter_state' ? { ...value, features: FEATURES } : value);
 
 const PORT = Number(process.env.STATE_API_PORT || 8111);
@@ -1782,6 +1784,8 @@ async function readyStamp(workspace) {
 }
 
 const ROUTES = [
+  // Every machine's state as this process knows it now (machine-ssh.mjs), read by dev-api's machine list.
+  ['/machines/states', async() => ({ version: VERSION, ok: true, ...((await machinesOf())?.states() || { states: {} }) })],
   ['/healthz', async() => ({
     version: VERSION,
     ok:      true,
@@ -2572,7 +2576,53 @@ const WRITES = [
   ['/conversations/start', paneStart, { timeoutMs: PANE_START_MS + 5_000 }],
   ['/conversations/image', paneImage, { raw: IMAGE_MAX }],
   ['/conversations/thinking', paneThinking],
+  /*
+   * The person's machines (designs/machines, step A1): machine-ssh.mjs's, each refused with 400, 409 or 422 and never
+   * 401, 404 or 405, which dev-api would read as a token to mint or a process to replace (agentsApiDecision).
+   */
+  ['/machines/key', machineWrite('key')],
+  ['/machines/password', machineWrite('password')],
+  ['/machines/scan', machineWrite('scan'), { timeoutMs: 30_000 }],
+  ['/machines/pin', machineWrite('pin')],
+  ['/machines/check', machineWrite('check'), { timeoutMs: 40_000 }],
+  ['/machines/use-key', machineWrite('useKey'), { timeoutMs: 50_000 }],
+  ['/machines/folder', machineWrite('folder'), { timeoutMs: 40_000 }],
+  ['/machines/remove', machineWrite('remove'), { timeoutMs: 50_000 }],
+  ['/machines/terminal-end', machineWrite('terminalEnd'), { timeoutMs: 40_000 }],
 ];
+
+/* ── The person's machines ──────────────────────────────────────────────────────────────────── */
+
+/** machine-ssh.mjs's service for this pod's `<agent root>/.machines`, made once, when first wanted; null when the seed lacks it. */
+let machinesServed = null;
+
+function machinesOf() {
+  machinesServed ||= seedModule('machine-ssh.mjs').then((lib) => {
+    if (!lib) {
+      machinesServed = null;
+
+      return null;
+    }
+
+    return lib.machinesService({ root: `${ AGENT_ROOT }/.machines`, seed: SEED, log: say });
+  });
+
+  return machinesServed;
+}
+
+/** A `/machines/*` write: the service's answer, its status kept to the ones dev-api reads as a refusal. */
+function machineWrite(verb) {
+  return async(input) => {
+    const service = await machinesOf();
+
+    if (!service) {
+      return { status: 422, error: 'This agent pod\'s seed has no machine-ssh.mjs.' };
+    }
+    const { status = 200, ...answer } = await service[verb](input);
+
+    return { ...answer, status: [401, 404, 405].includes(status) ? 422 : status };
+  };
+}
 
 /** pane-fork.mjs and the id grammar it is used with, loaded when first wanted. See chatReader. */
 async function paneForks() {
@@ -5440,6 +5490,7 @@ watchdog();
 server.listen(PORT, '0.0.0.0', () => {
   say(`version ${ VERSION } listening on ${ PORT }${ token ? '' : ' (no token yet; serving nothing until one appears)' }`);
   restoreStructuredSessions().catch((e) => say(`restore structured: ${ e?.message || e }`));
+  machinesOf().then((service) => service?.restore()).catch((e) => say(`restore machines: ${ e?.message || e }`));
   seedModule('structured-idle.mjs').then((lib) => lib && setInterval(() => {
     restIdleStructured(lib).catch((e) => say(`idle pass: ${ e?.message || e }`));
   }, lib.PASS_MS).unref?.());

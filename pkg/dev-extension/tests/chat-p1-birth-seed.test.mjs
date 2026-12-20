@@ -15,8 +15,9 @@ import { fileURLToPath } from 'node:url';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'c4f1'.repeat(16);
-// Comma-separated in a header; a chat socket's frames carry the list (chat-p1-idle-seed.test.mjs pins those).
-const FEATURES = 'adapter-at-birth,warm';
+// Comma-separated in a header; a chat socket's frames carry the list without `machines`, which is the HTTP service's
+// (the /machines/* routes, designs/machines step A1), not a chat's (chat-p1-idle-seed.test.mjs pins those).
+const FEATURES = 'adapter-at-birth,warm,machines';
 
 let tmp;
 let w;
