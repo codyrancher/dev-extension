@@ -67,22 +67,27 @@ test('QH1: the drawer\'s card is the last of the log, which is the only scroller
   assert.ok(log && !more.length, 'one log');
   const cards = byTag(root, 'ChatQuestion');
 
-  assert.equal(cards.length, 1, 'one card in the drawer');
-  assert.ok(cards[0].under.includes(log.node), 'inside the log, not above the composer');
+  // After the history, or in the newest turn when it is that turn's question or plan (chat-card-in-turn.test.mjs).
+  assert.equal(cards.length, 2, 'two places for the card, one drawn at a time');
+  assert.ok(cards.every((c) => c.under.includes(log.node)), 'inside the log, not above the composer');
   const [stack] = kids(log.node);
   const last = kids(stack).at(-1);
 
   assert.equal(stack.tag, 'Stack');
   assert.equal(attr(last, 'data-testid'), 'chat-dialog-box', 'the last of the history: what the ask chip lands on');
-  assert.equal(vIf(last), 'pane.dialog');
+  assert.equal(vIf(last), 'pane.dialog && !cardInTurn');
   assert.equal(kids(last)[0].tag, 'ChatQuestion');
-  // Its own box takes no height of its own and scrolls nothing: the log is the one scroller.
-  for (const name of ['scroll', 'max-height', 'min-height', 'fill']) {
-    assert.ok(!has(last, name), `the card's box has no ${ name }`);
+  const boxes = byTestid(root, 'chat-dialog-box');
+
+  assert.equal(boxes.length, 2);
+  // Neither box takes a height of its own or scrolls anything: the log is the one scroller.
+  for (const { node } of boxes) {
+    for (const name of ['scroll', 'max-height', 'min-height', 'fill']) {
+      assert.ok(!has(node, name), `the card's box has no ${ name }`);
+    }
   }
   // The log was held at 120 pixels while the card scrolled first; with the card in it, it is never sized for one.
   assert.ok(!has(log.node, 'min-height'), 'the log has no height for a question');
-  assert.equal(byTestid(root, 'chat-dialog-box').length, 1);
 });
 
 test('QH1: nothing the drawer measures leaves room for a card outside the log', () => {

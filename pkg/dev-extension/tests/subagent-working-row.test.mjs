@@ -151,7 +151,8 @@ test('27: the subagents are counted once, in the status row, and never in a tab\
 test('the history keeps its room: a question card is in it (chat-ask-inline.test.mjs), and the panel never covers the composer', () => {
   const pane = source('components/ChatPane.vue');
 
-  assert.match(pane, /<Box\n\s*v-if="pane\.dialog"\n\s*data-testid="chat-dialog-box"\n\s*>\n\s*<ChatQuestion/, 'no box of its own beside the log');
+  assert.match(pane, /<Box\n\s*v-if="pane\.dialog && !cardInTurn"\n\s*data-testid="chat-dialog-box"\n\s*>\n\s*<ChatQuestion/, 'no box of its own beside the log');
+  assert.match(pane, /<Box\n\s*v-if="m\.asking && pane\.dialog"\n\s*data-testid="chat-dialog-box"\n\s*>\n\s*<ChatQuestion/, 'nor in its turn');
   assert.match(pane, /ref="log"\n\s*scroll="y"\n\s*fill\n\s*gutter="transcript"/);
   assert.match(pane, /<SubagentPanel[\s\S]{0,400}:sheet="false"/, 'under the chip on a phone too: a sheet along the bottom covered the composer');
 });
