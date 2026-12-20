@@ -81,12 +81,20 @@ function logEl(): HTMLElement | null {
   return v && '$el' in v ? (v.$el ?? null) : v;
 }
 
-/** The open card's box, at the end of the log, or null. */
+/** The open card's box, at the end of the log or in its turn, or null. */
 function askEl(): HTMLElement | null {
   const v = ask.value;
 
   return v && '$el' in v ? (v.$el ?? null) : v;
 }
+
+/** The card's box, in whichever of its two places it is drawn: a function, as the one in a turn is inside the turns' loop. */
+function setAsk(el: HTMLElement | { $el?: HTMLElement } | null): void {
+  ask.value = el;
+}
+
+/** The card is drawn in the turn whose question or plan it is (the conversation's `asking`), else after the list. */
+const inTurn = computed(() => !!props.asking && props.turns.some((turn) => turn.asking));
 
 /**
  * The open card brought into view (chat-ask-pin.mjs `askTop`): whole at the end when it fits, else from its top. `user`
@@ -359,15 +367,22 @@ defineExpose({ scrollToEnd, atBottom });
           :subagents="subagents"
           @resend="emit('resend', $event)"
           @discard="emit('discard', $event)"
-        />
+        >
+          <!-- This turn's question or plan, open: where its record goes once it is answered. -->
+          <template v-if="asking && turn.asking" #ask>
+            <Box :ref="setAsk">
+              <slot name="ask" />
+            </Box>
+          </template>
+        </ChatTurn>
 
         <!-- One unified working indicator for the conversation and all of its subagents (SubagentStrip). -->
         <SubagentStrip v-if="working || subagents?.length" :rows="subagents || []" :working="working" :turn-at="turnAt" listed @stop="emit('stop')" @all="emit('subagents', $event)" />
 
         <!-- What the conversation is waiting on, last: nothing drawn after it can push it out of view. -->
         <Box
-          v-if="asking"
-          ref="ask"
+          v-if="asking && !inTurn"
+          :ref="setAsk"
         >
           <slot name="ask" />
         </Box>

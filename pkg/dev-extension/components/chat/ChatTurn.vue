@@ -295,6 +295,8 @@ const hookSegments = computed(() => {
       />
       <!-- What an answered question or plan left, in place of its row; a subagent's permission, where it was answered. -->
       <ChatAskRecord v-for="record in turn.records || []" :key="record.key" :record="record" />
+      <!-- The open card, when it is this turn's question or plan (ChatTurns passes it): where its record goes. -->
+      <slot name="ask" />
       <!-- The subagents this turn started, said where they were started and kept live (SubagentLaunch). -->
       <SubagentLaunch v-for="l in launches" :key="`launch-${ l.call.id }`" :row="l.row" :data-launch="l.call.id" />
       <CredentialWait v-for="w in waits" :key="`wait-${ w.service }`" :wait="w" :latest="latest" />
