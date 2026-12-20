@@ -619,7 +619,9 @@ export default {
         return;
       }
       this.$nextTick(() => {
-        const next = this.askEl()?.querySelector?.('[data-testid="chat-dialog-option"], [data-field] input, [data-testid="chat-dialog-field"]');
+        // The card's face when it names one (a review's Submit answers), else its first answer, else its box.
+        const card = this.askEl();
+        const next = card?.querySelector?.('[data-card-face]') || card?.querySelector?.('[data-testid="chat-dialog-option"], [data-field] input, [data-testid="chat-dialog-field"]');
 
         if (next) {
           next.focus({ preventScroll: true });

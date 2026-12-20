@@ -638,7 +638,7 @@ test('a question\'s rows are what is asked, so they are not held; its Next and i
     options: [OPTION('1', 'One', { description: 'the first' }), OPTION('2', 'Two'), OPTION('3', 'Type something', { input: true, action: 'other' })],
   });
 
-  assert.deepEqual(held.bar.ids, ['chat-dialog-next', 'chat-dialog-field']);
+  assert.deepEqual(held.bar.ids, ['chat-dialog-field', 'chat-dialog-next'], 'its own answer, then what moves it on (10027)');
   assert.deepEqual(held.outside.filter((id) => id === 'chat-dialog-option'), ['chat-dialog-option', 'chat-dialog-option'], 'the rows, above');
   // A single pick with nothing but its rows: no empty bar.
   assert.equal(heldRow({ type: 'question', kind: 'options', prompt: 'Which?', options: [OPTION('1', 'One'), OPTION('2', 'Two')] }).bar, null);
