@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1023",
+    "date": "2026-12-20",
+    "summary": "Answers survive Back and Next; question cards arrive numbered and named inside claude's turn; a moving mark says working; My Work shows each chat's real question; the Claude meter is its icon."
+  },
+  {
     "version": "0.3.1022",
     "date": "2026-12-20",
     "summary": "The footer's Ranchers and shared browser are one status item; a chat's questions, permissions and plans sit in its history, plans shown in full and several questions asked one at a time."
@@ -150,11 +155,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   },
   {
     "version": "0.3.992",
-    "date": "2026-12-16",
-    "summary": "Enabled structured chat by default for new Antigravity and Claude Code conversations, with a Settings toggle for legacy tmux and full streaming parity."
-  },
-  {
-    "version": "0.3.991",
     "date": "2026-12-16",
     "summary": "Enabled structured chat by default for new Antigravity and Claude Code conversations, with a Settings toggle for legacy tmux and full streaming parity."
   }

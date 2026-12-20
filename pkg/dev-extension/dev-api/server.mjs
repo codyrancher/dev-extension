@@ -9126,7 +9126,24 @@ async function absorb(records, pod, podStartedMs, started, unheard = () => '') {
     } : before;
     const next = foldOne(base, row, state, now);
 
-    if (SETTLED.has(state) && (!before || before.state !== state)) {
+    // A request answered: the row has no `ask`, and the one before it is not kept over that.
+    if (!row.ask) {
+      delete next.ask;
+    }
+    /*
+     * A new request while it still waits (a plan approved, then claude's Write asks, within one listing): a new ask,
+     * though the state never left `input`. It is counted once, it is news from now (a question's snooze is kept under
+     * its `changedAt`, next-up.mjs snoozeKeyOf), and what it says and asks is read again, since the read made when it
+     * began waiting was the earlier request's. Only over a request held before: one first seen by a dev-api that kept
+     * none is the ask already counted.
+     */
+    const askedAgain = !!row.ask && !!before?.ask && JSON.stringify(row.ask) !== JSON.stringify(before.ask);
+
+    if (askedAgain) {
+      next.asks = Math.max(next.asks, (before.asks || 0) + 1);
+      next.changedAt = now;
+    }
+    if ((SETTLED.has(state) && (!before || before.state !== state)) || askedAgain) {
       // What it last said, read once, here: the browser reading it costs up to five execs, and the
       // transcript is on this mount already.
       Object.assign(next, detailOf(row, agentRootOf(own), `${ agentRootOf(own) }/sessions`));
@@ -9134,7 +9151,9 @@ async function absorb(records, pod, podStartedMs, started, unheard = () => '') {
     changed = changed || !before || next.stops !== before.stops || next.asks !== before.asks ||
       next.state !== before.state || next.alive !== before.alive || next.born !== before.born ||
       // What it was started with, written just after it was made: the chat's pill waits on it.
-      JSON.stringify(next.launch || null) !== JSON.stringify(before.launch || null);
+      JSON.stringify(next.launch || null) !== JSON.stringify(before.launch || null) ||
+      // What a structured chat asks, which changes while it waits when a second request follows the first.
+      JSON.stringify(next.ask || null) !== JSON.stringify(before.ask || null);
     items[key] = next;
   }
 

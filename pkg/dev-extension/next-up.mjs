@@ -24,6 +24,7 @@ import { docsWorkRepoFor, docsWorkCodeRepoOf } from './docs-work.mjs';
 import { STAGE_LABELS } from './stage-derive.mjs';
 import { meRecordKeeps } from './me-record.mjs';
 import { conversationPrivate } from './conversation-id.mjs';
+import { conversationQuestion } from './ask-chips.mjs';
 import { plural } from './format.mjs';
 
 export { workClassOf, workspaceClass, devRepos, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
@@ -362,8 +363,8 @@ export function agentTitle(c, { status = null, row = null, drawer = false } = {}
   if (subject) {
     return subject;
   }
-  const q = c?.question || {};
-  const asked = plainLine(q.questions?.[0]?.question || q.question || q.text || q.header || '');
+  // What it asks (ask-chips.mjs, which the ask chip names it by too): a structured chat's open question included.
+  const asked = plainLine(conversationQuestion(c));
 
   if (asked) {
     return asked.slice(0, 160);
@@ -428,7 +429,9 @@ export function agentItems(conversations = [], {
       continue;
     }
     const stage = statuses[c.workspace]?.stage || '';
-    const tool = c.question?.tool || '';
+    // A structured chat's open request first: it is what it waits on now, where `question` was read when it began
+    // waiting and may be the request before it (a plan approved, then claude's Write asks).
+    const tool = c.ask?.tool || c.question?.tool || '';
     const note = String(c.notification || c.note || '');
     let task = '';
 
@@ -482,6 +485,8 @@ export function agentItems(conversations = [], {
       // `event` and `state` say a crash from a sign-in wall.
       data:         {
         question: c.question || null, said: c.said || '', seen: !!c.seen, notification: note, event: c.event || '', state: c.state || '',
+        // What a structured chat's open request asks, in the row's words (agent-conversations.mjs adapterAsk).
+        ask:      c.ask || null,
         // What a view's read mark is written as of (conversation-reads.ts), as the workspace writes it.
         convChangedAt: c.changedAt || '',
       },
@@ -1236,9 +1241,11 @@ const sinceLine = (since) => {
  * threads, approvals, the CI verdict), and answers `{ text, avatar?, login? }` or null.
  */
 export const PREP_LINE = {
-  'agent-question':    (item) => text(plainLine(item.data?.question?.header && item.data?.said ? item.data.said : (item.data?.said || item.data?.question?.header || ''))),
-  'agent-plan':        (item) => text(plainLine(String(item.data?.said || '').split('\n')[0])),
-  'agent-permission':  (item) => text(plainLine(item.data?.said || item.data?.question?.header || '')),
+  // A structured chat's open request first (data.ask): the question's text, the call's command or description, or
+  // "Plan ready". Its last words before the request are what it said, not what it asks.
+  'agent-question':    (item) => text(plainLine(item.data?.ask?.text || (item.data?.question?.header && item.data?.said ? item.data.said : (item.data?.said || item.data?.question?.header || '')))),
+  'agent-plan':        (item) => text(plainLine(item.data?.ask?.text || String(item.data?.said || '').split('\n')[0])),
+  'agent-permission':  (item) => text(plainLine(item.data?.ask?.text || item.data?.said || item.data?.question?.header || '')),
   'agent-stopped':     (item) => text(agentLine(item)),
   'agent-report':      (item) => text(agentLine(item)),
   'discussion-done':   (item) => text(agentLine(item, item.data?.discussion?.said || '')),

@@ -175,6 +175,8 @@ export interface ConversationTurn extends ChatMessage {
   toolRows: (ChatToolCall & { summary: string; summaryHtml: string; decided?: AskMark | null })[];
   /** What an answered question, plan or subagent's permission left here, drawn after the tool rows (QH3). */
   records?: AskRecord[];
+  /** The open card is this turn's question or plan, so it is drawn here, where its record goes once answered. */
+  asking?: boolean;
 }
 
 /** A permission's row, as what this page chose for it says at its end and under it (chat-ask-record.mjs). */
@@ -243,8 +245,8 @@ export interface DialogOption {
   input?: boolean;
   /** A preview the question offers beside this answer (AskUserQuestion's `preview`). */
   preview?: string;
-  action?: 'other' | 'deny' | 'dismiss' | 'escape' | 'next';
-  /** The words an `input` row was given, when it is chosen. */
+  action?: 'other' | 'deny' | 'dismiss' | 'escape' | 'next' | 'back';
+  /** The words an `input` row was given, when it is chosen; drawn, what it was answered with on a question gone back to. */
   text?: string;
 }
 
@@ -279,6 +281,8 @@ export interface ConversationDialog {
   step?: { at: number; of: number };
   /** A multi-select's button: Next, or Submit on the last question. */
   next?: string;
+  /** A stepped question after the first has a Back to the one before it (chat-ask-steps.mjs). */
+  back?: boolean;
   /** What was answered, on the review screen. */
   answers?: { question: string; answer: string }[];
   /**
@@ -421,21 +425,24 @@ export function dialogFromAdapterRequests(activeRequests: any, cli: 'claude' | '
   const isPermission = req.kind === 'permission' || req.type === 'permission' || req.kind === 'approval' || req.type === 'approval';
   const type = isPermission ? 'permission' : String(req.type || req.kind || 'question');
   const rawOptions = Array.isArray(req.options) ? req.options : (Array.isArray(req.choices) ? req.choices : []);
-  // `optionId` is how both adapters name a choice, and what each takes back as the decision: a row's number in its
-  // place sent claude "2" for Deny, which it read as an allow, and agy an option it never offered.
+  /*
+   * `optionId` is how both adapters name a choice, and what each takes back as the decision: a row's number in its
+   * place sent claude "2" for Deny, which it read as an allow, and agy an option it never offered. No row arrives
+   * chosen: a socket's card has no cursor on it as the terminal's has, so a first row drawn chosen looked answered.
+   */
   const options: DialogOption[] = rawOptions.length
     ? rawOptions.map((o: any, i: number) => ({
       key:         String(o?.key ?? o?.optionId ?? o?.id ?? o?.value ?? (i + 1)),
       label:       String(o?.label ?? o?.title ?? o?.name ?? o?.key ?? ''),
       description: o?.description ? String(o.description) : undefined,
-      selected:    Boolean(o?.selected || (i === 0 && !rawOptions.some((x: any) => x?.selected))),
+      selected:    Boolean(o?.selected),
       ...(o?.input ? { input: true } : {}),
       ...(o?.action ? { action: o.action } : {}),
       ...(o?.preview ? { preview: String(o.preview) } : {}),
     }))
     : (isPermission
       ? [
-        { key: 'allow', label: 'Allow', selected: true },
+        { key: 'allow', label: 'Allow', selected: false },
         { key: 'deny', label: 'Deny', selected: false },
       ]
       : []);
@@ -1554,9 +1561,26 @@ export function useConversation(source: () => ConversationSource) {
   /** The calls drawn in this transcript, so a remembered permission with none of its own is drawn where it was answered. */
   const drawnCalls = computed(() => new Set(shown.value.flatMap((m) => (m.tools || []).map((t: ChatToolCall) => t.id))));
 
+  /**
+   * The turn whose call the open card is: a question's or a plan's, which is hidden while it asks. The card is drawn in
+   * that turn, where its record goes once answered, so the turn is not an empty bubble over the card and the answer
+   * does not jump into it. Only the newest of claude's turns: a call an older turn left unanswered is not this card's.
+   * And only a turn with no words: they are drawn under its tool rows, and the card is the last of the chat.
+   */
+  const askingTurn = computed(() => {
+    const dialog = pane.value.dialog;
+    const tool = dialog?.type === 'question' ? 'AskUserQuestion' : (dialog?.type === 'plan' ? 'ExitPlanMode' : '');
+    // The card's own call, by its id when the card has one (a socket's card does; the terminal's does not).
+    const mine = (t: ChatToolCall) => t?.name === tool && t.result === undefined && (!dialog?.callId || t.id === dialog.callId);
+    const last = shown.value.filter((m) => m.role === 'assistant').at(-1);
+
+    return tool && last && !String(last.text || '').trim() && (last.tools || []).some(mine) ? last.key : '';
+  });
+
   const turns = computed<ConversationTurn[]>(() => shown.value.map((m, at) => ({
     ...m,
     ...agyReportNote(m),
+    ...(askingTurn.value && m.key === askingTurn.value ? { asking: true } : {}),
     html:     m.role === 'user' ? renderPlain(m.text, m.parts) : linkPaths(renderMarkdown(m.text)),
     queued:   !!m.queued,
     inQueue:  !!m.inQueue,

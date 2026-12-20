@@ -3,7 +3,7 @@
 All UI in `pkg/dev-extension` is composed from two layers inside `ui/`:
 
 - **`ui/layout/`** — Pure structural & spacing primitives (`Stack`, `Row`, `Grid`, `Box`, `Spacer`, `Divider`, `Page`, `PageHeader`, `Section`, `Card`).
-- **`ui/base/`** — General-purpose UI primitives (`UiText`, `UiHeading`, `UiLink`, `UiButton`, `UiIconButton`, `UiBadge`, `UiDot`, `UiIcon`, `UiSpinner`, `UiLoading`, `UiBanner`, `UiEmptyState`, `UiCode`, `UiField`, `UiInput`, `UiTextarea`, `UiCheckbox`, `UiTabs`, `UiTab`, `UiTable`, `UiPager`, `UiFacts`, `UiMenu`, `UiModal`, `UiDialog`, `UiPopover`, `UiSplitButton`).
+- **`ui/base/`** — General-purpose UI primitives (`UiText`, `UiHeading`, `UiLink`, `UiButton`, `UiIconButton`, `UiBadge`, `UiDot`, `UiIcon`, `UiSpinner`, `UiWorking`, `UiLoading`, `UiBanner`, `UiEmptyState`, `UiCode`, `UiField`, `UiInput`, `UiTextarea`, `UiCheckbox`, `UiTabs`, `UiTab`, `UiTable`, `UiPager`, `UiFacts`, `UiMenu`, `UiModal`, `UiDialog`, `UiPopover`, `UiSplitButton`).
 - **`ui/tokens/`** — Single source of truth for CSS custom properties (spacing, radii, status colors, control heights).
 
 Import everything from `../ui`:

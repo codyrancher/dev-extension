@@ -164,6 +164,12 @@
       "props": ["size", "label"],
       "replaces": ["i.icon-spinner"]
     },
+    "UiWorking": {
+      "source": "ui/base/UiWorking.vue",
+      "purpose": "Something at work right now: three moving bars and, given words, the words with a sweeping shimmer; still under reduced motion",
+      "props": ["label", "size", "pressable", "announce"],
+      "replaces": ["UiDot tone=\"working\" pulse", "a running \"…\""]
+    },
     "UiLoading": {
       "source": "ui/base/UiLoading.vue",
       "purpose": "Loading state for an area whose shape is not known yet: full-area (wrapping @shell/components/Loading), or inline at a reserved min-height",

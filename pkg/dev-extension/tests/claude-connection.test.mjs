@@ -496,12 +496,15 @@ for (const layout of ['footer', 'stack']) {
   test(`the sidebar's bottom (${ layout }): on AWS no Claude limit at all, one line naming it; on the login the limit, labeled`, async() => {
     const aws = await mountMeters(layout, 'aws');
     const text = aws.host.textContent;
-
-    assert.match(text, /Claude on AWS/);
     const awsLink = aws.host.querySelector('[data-testid="dev-usage-claude-connection"]');
 
+    // Claude's mark alone, in both, as Antigravity's is (the person, 2026-12-20: "We don't need the text label for
+    // claude", and on the phone's drawer "just like we have for agy").
+    assert.doesNotMatch(text, /Claude/);
+    assert.equal(awsLink.textContent.trim(), '');
+    assert.equal(awsLink.querySelector('[data-stub="CliMark"]')?.getAttribute('mark'), 'claude', 'Claude\'s mark');
     assert.equal(awsLink.getAttribute('title'), 'New conversations use Claude Platform on AWS', 'its tooltip says which connection');
-    assert.equal(awsLink.getAttribute('aria-label'), 'Claude on AWS: new conversations use Claude Platform on AWS', 'its name starts with what it shows');
+    assert.equal(awsLink.getAttribute('aria-label'), 'Claude on AWS: new conversations use Claude Platform on AWS', 'named, then the tooltip\'s words');
     assert.ok(!aws.host.querySelector('[label="CLD"], [data-meter-group="claude"]'), 'no Claude bar');
     assert.ok(!/40%/.test(aws.host.innerHTML) && !/Max/.test(aws.host.innerHTML), 'no percentage, no plan');
     assert.ok(aws.host.querySelector('[label="AGY"], [data-meter-group="agy"]'), 'Antigravity unchanged');
@@ -510,18 +513,24 @@ for (const layout of ['footer', 'stack']) {
     const login = await mountMeters(layout, 'login');
 
     assert.ok(login.host.querySelector('[label="CLD"], [data-meter-group="claude"]'), 'the limit as today');
-    // Visible text in both layouts, not only the mark's tooltip and name (review finding 10, 2026-12-15), and not
-    // "login", which read as a sign-in to do while it was signed in (2026-12-20).
+    // Never "login", which read as a sign-in to do while it was signed in (2026-12-20). Claude's mark alone in both, as
+    // Antigravity's is (2026-12-20), which replaces visible words on the phone's drawer (review finding 10, 2026-12-15).
     assert.doesNotMatch(login.host.textContent, /login/i);
-    const link = login.host.querySelector('[data-testid="dev-usage-claude-connection"]');
+    const links = login.host.querySelectorAll('[data-testid="dev-usage-claude-connection"]');
+    const [link] = links;
 
-    assert.equal(link.textContent.trim(), 'Claude');
+    assert.equal(links.length, 1, 'one link to Agent CLI');
+    assert.equal(link.textContent.trim(), '');
     assert.equal(link.getAttribute('title'), 'New conversations use your Claude plan', 'the tooltip says which connection');
-    assert.equal(link.getAttribute('aria-label'), 'Claude: new conversations use your Claude plan', 'and the accessible name, after what it shows');
+    assert.equal(link.getAttribute('aria-label'), 'Claude: new conversations use your Claude plan', 'named, then the tooltip\'s words');
+    assert.equal(link.querySelector('[data-stub="CliMark"]')?.getAttribute('mark'), 'claude', 'the mark, in the link');
+    assert.equal(login.host.querySelector('[data-testid="dev-usage-claude-label"]'), null, 'no words beside it');
+    assert.doesNotMatch(login.host.textContent, /Claude/, 'nor anywhere');
+    assert.ok(link.closest('[data-meter-group="claude"]').querySelector('[label="5 hr"]'), 'beside the limit');
+    // Named as Antigravity's mark is, by its name: Claude's first, then what its tooltip says.
+    assert.equal(login.host.querySelector('[data-meter-group="agy"] [role="img"]').getAttribute('aria-label'), 'Antigravity');
+    assert.equal(login.host.querySelector('[data-meter-group="claude"] [role="img"]'), null, 'Claude\'s mark is its link, not a picture beside one');
     if (layout === 'footer') {
-      assert.equal(link.querySelector('[data-testid="dev-usage-claude-label"]').textContent.trim(), 'Claude');
-      assert.ok(link.querySelector('[data-testid="dev-usage-claude-label"]').hasAttribute('truncate'), 'cut short with an ellipsis when the strip is narrow');
-      assert.ok(link.closest('[data-meter-group="claude"]').querySelector('[label="5 hr"]'), 'beside the limit');
       assert.match(read('components/UsageMeters.vue'), /v-if="group\.id === 'claude'"\n\s+:to="cliTo"/, 'still opening Agent CLI');
     }
     assert.ok(!/Platform on AWS/.test(login.host.innerHTML.replace(/<!--[\s\S]*?-->/g, '')));
@@ -542,7 +551,8 @@ for (const layout of ['footer', 'stack']) {
     assert.equal(signin.getAttribute('title'), 'You\'re not signed in to Claude Code', 'the chat\'s line');
     assert.equal(signin.getAttribute('aria-label'), 'Sign in: you\'re not signed in to Claude Code', 'its name starts with what it shows');
     assert.ok(!out.host.querySelector('[data-meter-group="claude"] [label="5 hr"]'), 'no bars');
-    assert.equal(out.host.querySelector('[data-testid="dev-usage-claude-connection"]').textContent.trim(), 'Claude', 'the name stays');
+    assert.equal(out.host.querySelector('[data-testid="dev-usage-claude-connection"] [data-stub="CliMark"]')?.getAttribute('mark'), 'claude', 'the mark stays');
+    assert.ok(out.host.querySelector('[data-testid="dev-usage-claude-connection"]').getAttribute('aria-label').startsWith('Claude: '));
     signin.click();
     await Vue.nextTick();
     assert.deepEqual(signins, [null], 'the sign-in sheet of its own, as the chat\'s Sign in without a pane opens it');

@@ -41,13 +41,15 @@ const emit = defineEmits<{
   (e: 'code', text: string): void;
 }>();
 
+/** What each row that wants words starts with: nothing, or on a question gone back to, what it was answered with. */
+const given = () => Object.fromEntries(props.dialog.options.filter((o) => o.input && o.text).map((o) => [o.key, String(o.text)]));
 /** What has been typed into each row that wants words, by the row's key. */
-const words = ref<Record<string, string>>({});
+const words = ref<Record<string, string>>(given());
 const openPreview = ref('');
 const now = useNow(1000);
-// A different question starts with nothing typed for it.
+// A different question starts with what it was answered with, else nothing typed for it.
 watch(() => `${ props.dialog.id || '' }:${ props.dialog.prompt }`, () => {
-  words.value = {};
+  words.value = given();
   openPreview.value = '';
 });
 
@@ -59,6 +61,23 @@ const chips = computed(() => props.dialog.options.filter((o) => !(o.input && o.a
  */
 const listed = computed(() => props.dialog.kind !== 'review' && (props.dialog.type === 'question' || chips.value.some((o) => o.description)));
 
+/**
+ * A row's number, which its digit key picks while focus is in the card: the terminal's own digit, else, on a socket's
+ * card (whose rows are keyed by their names), its place among the rows, as the terminal numbers them.
+ */
+function numberOf(option: DialogOption): string {
+  if (['review', 'login', 'code', 'picker'].includes(props.dialog.kind)) {
+    return '';
+  }
+  if (props.dialog.requestId) {
+    const at = props.dialog.options.indexOf(option);
+
+    return at >= 0 && at < 9 ? String(at + 1) : '';
+  }
+
+  return /^\d+$/.test(option.key) ? option.key : '';
+}
+
 /** What leads a row: its box in a multi-select, else its number. */
 function mark(option: DialogOption): string {
   if (props.dialog.kind === 'review') {
@@ -69,9 +88,58 @@ function mark(option: DialogOption): string {
     return option.selected ? '☑' : '☐';
   }
 
-  return /^\d+$/.test(option.key) ? option.key : '';
+  return numberOf(option);
 }
+
+/**
+ * A digit picks its row, as in the terminal, while focus is in the card and not in a box being typed into. A row that
+ * wants words takes the focus into its box instead, where Enter sends them.
+ */
+function onKey(event: KeyboardEvent): void {
+  const target = event.target as HTMLElement | null;
+
+  if (!/^[1-9]$/.test(event.key) || event.ctrlKey || event.metaKey || event.altKey || event.isComposing
+    || (target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable))) {
+    return;
+  }
+  const option = props.dialog.options.find((o) => numberOf(o) === event.key);
+
+  if (!option) {
+    return;
+  }
+  event.preventDefault();
+  if (option.input && option.action) {
+    (event.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>(`[data-field="${ CSS.escape(option.key) }"] input`)?.focus();
+
+    return;
+  }
+  emit('choose', option);
+}
+
+/** The card's name for a screen reader: who asks, and what it asks, or which tool it asks to run. */
+const cardName = computed(() => {
+  const d = props.dialog;
+  const who = `${ props.agent.charAt(0).toUpperCase() }${ props.agent.slice(1) }`;
+
+  if (d.type === 'permission') {
+    const tool = String(d.detail?.tool || (d.header && !/^(Permission|Safety check)$/.test(d.header) ? d.header : ''));
+
+    return tool ? `${ who } asks to run ${ tool }` : `${ who } asks for permission`;
+  }
+  if (d.type === 'plan') {
+    return `${ who } asks you to approve a plan`;
+  }
+  const what = String((d.kind === 'review' ? d.header : d.prompt || d.header) || '').replace(/\s+/g, ' ').trim();
+
+  return what ? `${ who } asks: ${ what.length > 140 ? `${ what.slice(0, 139) }…` : what }` : `${ who } asks`;
+});
 const fields = computed(() => props.dialog.options.filter((o) => o.input && o.action));
+/** The review's head: all of them only when every question has an answer. */
+const reviewHead = computed(() => {
+  const of = props.dialog.step?.of || 0;
+
+  return props.dialog.unanswered ? `${ (props.dialog.answers || []).filter((a) => a.answer).length } of ${ of } answered` : `All ${ of } answered`;
+});
 const previews = computed(() => props.dialog.options.filter((o) => o.preview));
 /** The card's tone, which its answer row's ground is too while that row is stuck. */
 const tone = computed(() => (props.dialog.type === 'permission' && props.dialog.warning ? 'warning' : 'accent'));
@@ -202,8 +270,11 @@ async function signIn(): Promise<void> {
     :tone="tone"
     pad="3"
     gap="2"
+    role="group"
+    :aria-label="cardName"
     data-testid="chat-dialog"
     :data-dialog-type="dialog.type || dialog.kind"
+    @keydown="onKey"
   >
     <Row
       v-if="dialog.header || dialog.step"
@@ -216,7 +287,7 @@ async function signIn(): Promise<void> {
         size="sm"
         tone="muted"
       >
-        {{ dialog.kind === 'review' ? `All ${ dialog.step.of } answered` : `Question ${ dialog.step.at } of ${ dialog.step.of }` }}
+        {{ dialog.kind === 'review' ? reviewHead : `Question ${ dialog.step.at } of ${ dialog.step.of }` }}
       </UiText>
       <UiText
         v-if="dialog.header"
@@ -368,7 +439,7 @@ async function signIn(): Promise<void> {
           size="sm"
           weight="semibold"
         >
-          {{ a.answer || 'answered in the terminal' }}
+          {{ a.answer || (dialog.requestId ? 'Not answered.' : 'answered in the terminal') }}
         </UiText>
       </Stack>
     </Stack>
@@ -391,6 +462,8 @@ async function signIn(): Promise<void> {
         gap="2"
         :selected="!!option.selected"
         :aria-pressed="dialog.press === 'toggle' ? String(!!option.selected) : undefined"
+        :aria-current="dialog.stepped && dialog.press !== 'toggle' && option.selected ? 'true' : undefined"
+        :aria-keyshortcuts="numberOf(option) || undefined"
         data-testid="chat-dialog-option"
         @click="emit('choose', option)"
       >
@@ -458,10 +531,22 @@ async function signIn(): Promise<void> {
     >
       <Stack gap="2">
         <Row
-          v-if="listed && dialog.next"
+          v-if="listed && (dialog.next || dialog.back)"
           justify="end"
+          gap="2"
         >
+          <!-- The question before this one, with what it was answered with. -->
           <UiButton
+            v-if="dialog.back"
+            variant="secondary"
+            size="small"
+            data-testid="chat-dialog-back"
+            @click="emit('choose', { key: 'back', action: 'back' })"
+          >
+            Back
+          </UiButton>
+          <UiButton
+            v-if="dialog.next"
             variant="primary"
             size="small"
             data-testid="chat-dialog-next"
@@ -482,16 +567,17 @@ async function signIn(): Promise<void> {
             :selected="!!option.selected"
             :title="option.description || ''"
             :aria-pressed="dialog.press === 'toggle' ? String(option.selected) : undefined"
+            :aria-keyshortcuts="numberOf(option) || undefined"
             data-testid="chat-dialog-option"
             @click="emit('choose', option)"
           >
             <UiText
-              v-if="dialog.kind !== 'review' && /^\d+$/.test(option.key)"
+              v-if="mark(option)"
               size="xs"
               tone="muted"
               mono
             >
-              {{ dialog.press === 'toggle' ? (option.selected ? '☑' : '☐') : option.key }}
+              {{ mark(option) }}
             </UiText>
             <UiText size="sm">
               {{ option.label }}
@@ -529,14 +615,29 @@ async function signIn(): Promise<void> {
           gap="2"
           align="center"
           wrap
+          :data-field="option.key"
         >
-          <UiInput
-            v-model="words[option.key]"
-            type="text"
-            :placeholder="placeholder(option)"
-            :aria-label="option.label"
-            @keydown.enter.prevent="chooseWith(option)"
-          />
+          <!-- The number and its box on one line, as a row's number is with its answer: the box alone fills a line. -->
+          <Row
+            gap="2"
+            fill
+          >
+            <UiText
+              v-if="numberOf(option)"
+              size="xs"
+              tone="muted"
+              mono
+            >
+              {{ numberOf(option) }}
+            </UiText>
+            <UiInput
+              v-model="words[option.key]"
+              type="text"
+              :placeholder="placeholder(option)"
+              :aria-label="option.label"
+              @keydown.enter.prevent="chooseWith(option)"
+            />
+          </Row>
           <UiButton
             :variant="option.action === 'deny' ? 'secondary' : 'primary'"
             size="small"

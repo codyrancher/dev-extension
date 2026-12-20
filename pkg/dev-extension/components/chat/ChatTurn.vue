@@ -26,7 +26,7 @@ import { hasActiveChatHooks } from '../../hooks/loader';
 import { credentialWaitsOf } from '../../chat-transcript.mjs';
 import { launchRow, LAUNCH_TOOLS } from '../../subagents.mjs';
 import {
-  Box, Row, Spacer, Stack, UiBadge, UiButton, UiCode, UiCopyButton, UiDisclosure, UiImage, UiRichText, UiSplitButton, UiText,
+  Box, Row, Spacer, Stack, UiBadge, UiButton, UiCode, UiCopyButton, UiDisclosure, UiImage, UiRichText, UiSplitButton, UiText, UiWorking,
 } from '../../ui';
 import type { ConversationTurn } from '../../chat-conversation';
 import type { HookConversationContext } from '../../hooks/surface';
@@ -262,9 +262,10 @@ const hookSegments = computed(() => {
         <template #summary>
           <UiText size="xs" tone="muted">{{ group.label }}</UiText>
           <UiText v-if="group.failed" size="xs" tone="error">{{ group.failed }} failed</UiText>
-          <UiText v-if="group.running && !cmdsOpen" size="xs" tone="accent" truncate>
-            {{ group.running.label || group.running.name }} …
-          </UiText>
+          <template v-if="group.running && !cmdsOpen">
+            <UiWorking size="sm" data-testid="chat-group-running" />
+            <UiText size="xs" tone="accent" truncate>{{ group.running.label || group.running.name }}</UiText>
+          </template>
         </template>
         <Stack gap="1">
           <ChatToolRow
@@ -295,6 +296,8 @@ const hookSegments = computed(() => {
       />
       <!-- What an answered question or plan left, in place of its row; a subagent's permission, where it was answered. -->
       <ChatAskRecord v-for="record in turn.records || []" :key="record.key" :record="record" />
+      <!-- The open card, when it is this turn's question or plan (ChatTurns passes it): where its record goes. -->
+      <slot name="ask" />
       <!-- The subagents this turn started, said where they were started and kept live (SubagentLaunch). -->
       <SubagentLaunch v-for="l in launches" :key="`launch-${ l.call.id }`" :row="l.row" :data-launch="l.call.id" />
       <CredentialWait v-for="w in waits" :key="`wait-${ w.service }`" :wait="w" :latest="latest" />
