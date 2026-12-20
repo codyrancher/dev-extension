@@ -377,7 +377,7 @@ defineExpose({ scrollToEnd, atBottom });
         </ChatTurn>
 
         <!-- One unified working indicator for the conversation and all of its subagents (SubagentStrip). -->
-        <SubagentStrip v-if="working || subagents?.length" :rows="subagents || []" :working="working" :turn-at="turnAt" listed @stop="emit('stop')" @all="emit('subagents', $event)" />
+        <SubagentStrip v-if="working || subagents?.length" :rows="subagents || []" :working="working" :agent="agent || 'Claude'" :turn-at="turnAt" listed @stop="emit('stop')" @all="emit('subagents', $event)" />
 
         <!-- What the conversation is waiting on, last: nothing drawn after it can push it out of view. -->
         <Box

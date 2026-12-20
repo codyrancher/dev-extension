@@ -26,7 +26,7 @@ import { hasActiveChatHooks } from '../../hooks/loader';
 import { credentialWaitsOf } from '../../chat-transcript.mjs';
 import { launchRow, LAUNCH_TOOLS } from '../../subagents.mjs';
 import {
-  Box, Row, Spacer, Stack, UiBadge, UiButton, UiCode, UiCopyButton, UiDisclosure, UiImage, UiRichText, UiSplitButton, UiText,
+  Box, Row, Spacer, Stack, UiBadge, UiButton, UiCode, UiCopyButton, UiDisclosure, UiImage, UiRichText, UiSplitButton, UiText, UiWorking,
 } from '../../ui';
 import type { ConversationTurn } from '../../chat-conversation';
 import type { HookConversationContext } from '../../hooks/surface';
@@ -262,9 +262,10 @@ const hookSegments = computed(() => {
         <template #summary>
           <UiText size="xs" tone="muted">{{ group.label }}</UiText>
           <UiText v-if="group.failed" size="xs" tone="error">{{ group.failed }} failed</UiText>
-          <UiText v-if="group.running && !cmdsOpen" size="xs" tone="accent" truncate>
-            {{ group.running.label || group.running.name }} …
-          </UiText>
+          <template v-if="group.running && !cmdsOpen">
+            <UiWorking size="sm" data-testid="chat-group-running" />
+            <UiText size="xs" tone="accent" truncate>{{ group.running.label || group.running.name }}</UiText>
+          </template>
         </template>
         <Stack gap="1">
           <ChatToolRow

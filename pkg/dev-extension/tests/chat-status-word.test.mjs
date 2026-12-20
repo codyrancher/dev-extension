@@ -66,7 +66,9 @@ test('ChatPane\'s row: one unified working indicator for the conversation and it
   assert.equal(workingLabel({ since: '', rows: [{ state: 'working', startedAt: '2026-11-29T21:01:30Z' }], now: Date.parse('2026-11-29T21:02:00Z') }), 'Working for 30s');
   assert.equal(workingLabel({ since: '', rows: [] }), 'Working');
   // `v-else`: a question's own word takes the work word's place while it is open (chat-ask-inline.test.mjs).
-  assert.match(row, /<Row\n\s*v-else-if="view === 'main' && anyWorking"\n\s*gap="2"\n\s*align="center"\n\s*role="status"\n\s*data-testid="chat-status-work"\n\s*>\n\s*<UiDot\n\s*tone="working"\n\s*pulse\n\s*\/>\n\s*<UiButton\n\s*v-if="hasWorkingSubagents"\n\s*variant="link"\n\s*size="xs"\n\s*:aria-label="showName"\n\s*:aria-expanded="String\(stripOpen\)"\n\s*:aria-controls="stripListId"\n\s*data-testid="subagent-strip-open"\n\s*@click="toggleStrip"\n\s*>\n\s*\{\{ workingWords \}\}\n\s*<\/UiButton>\n\s*<UiText\n\s*v-else\n\s*size="sm"\n\s*tone="muted"\n\s*data-testid="subagent-strip-summary"\n\s*>\n\s*\{\{ workingWords \}\}\n\s*<\/UiText>\n\s*<\/Row>/);
+  // The mark that moves and its words (working-motion-design.md), pressable when subagents are working.
+  assert.match(row, /<UiWorking\n\s*v-else-if="view === 'main' && anyWorking"\n\s*:label="workingWords"\n\s*:pressable="hasWorkingSubagents"\n\s*:announce="`\$\{ agentName \} is working\.`"\n\s*:aria-label="showName"\n\s*:aria-expanded="String\(stripOpen\)"\n\s*:aria-controls="stripListId"\n\s*data-testid="chat-status-work"\n\s*@press="toggleStrip"\n\s*\/>/);
+  assert.doesNotMatch(row, /<UiDot\n\s*tone="working"/, 'no still disc beside it');
   assert.ok(row.indexOf('data-testid="chat-status-work"') < row.indexOf('data-testid="chat-stop"'), 'the working indicator, then Stop');
   assert.ok(row.indexOf('data-testid="chat-stop"') < row.indexOf('data-testid="chat-status-state"'), 'then what the conversation itself is doing');
   assert.doesNotMatch(row, /stripLine|stripWords|\.text \}\}/, 'no counts or titles in the row');
@@ -93,7 +95,7 @@ test('ChatPane\'s row: one unified working indicator for the conversation and it
 test('the strip\'s own line, in the inline chats, says the same unified working indicator', () => {
   const strip = source('components/chat/SubagentStrip.vue');
 
-  assert.match(strip, /<Row gap="2" align="center" role="status" data-testid="subagent-strip-summary">\n\s*<UiDot tone="working" pulse \/>\n\s*<UiButton\n\s*v-if="hasWorkingSubagents"\n\s*ref="toggle"/);
+  assert.match(strip, /<UiWorking\n\s*ref="toggle"\n\s*:label="workingWords"\n\s*:pressable="hasWorkingSubagents"/);
   assert.doesNotMatch(strip, /stripLine|waiting\?: boolean/, 'no counts on the line, and nothing left to say about the CLI waiting');
   assert.match(strip, /const showName = computed\(\(\) => showLabel\(props\.rows, open\.value\)\);/);
 });

@@ -690,7 +690,7 @@ function drawn(component, props) {
 
   app.mount(host);
   const out = [...host.querySelectorAll('[data-ui]')]
-    .filter((n) => ['UiText', 'UiIcon', 'UiDisclosure', 'UiRichText', 'UiCode'].includes(n.dataset.ui))
+    .filter((n) => ['UiText', 'UiIcon', 'UiDisclosure', 'UiRichText', 'UiCode', 'UiWorking'].includes(n.dataset.ui))
     .map((n) => (n.dataset.ui === 'UiText' ? `UiText:${ n.textContent.trim() }` : n.dataset.ui));
 
   app.unmount();
@@ -751,7 +751,7 @@ test('a permission\'s row ends with what was chosen, its lasting choice and word
   assert.deepEqual(drawn(ChatToolRow, call({
     word: 'Allowed', tone: 'done', check: true, label: '', lines: [],
   }, { result: undefined })), ['UiDisclosure', 'UiText:Bash', 'UiRichText', 'UiIcon', 'UiText:Allowed', 'UiText:IN', 'UiCode'], 'allowed and running: the word, not the dots');
-  assert.deepEqual(drawn(ChatToolRow, call(null, { result: undefined })), ['UiDisclosure', 'UiText:Bash', 'UiRichText', 'UiText:…', 'UiText:IN', 'UiCode']);
+  assert.deepEqual(drawn(ChatToolRow, call(null, { result: undefined })), ['UiDisclosure', 'UiText:Bash', 'UiRichText', 'UiWorking', 'UiText:IN', 'UiCode'], 'running: the moving mark');
   const row = read('components/chat/ChatToolRow.vue');
 
   assert.match(row, /<UiIcon\n\s+v-if="call\.decided\.check"\n\s+name="icon-checkmark"\n\s+size="xs"\n\s+:tone="call\.decided\.tone"/);

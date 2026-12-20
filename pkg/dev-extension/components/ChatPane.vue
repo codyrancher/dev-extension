@@ -61,7 +61,7 @@ import {
 import ask from './ask';
 import './hljs-theme.scss';
 import {
-  Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea
+  Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, UiWorking,
 } from '../ui';
 import { CONNECTION_CHAT_WARNING } from '../connections.mjs';
 import { SIGNIN_CHAT } from '../agent-signin.mjs';
@@ -78,7 +78,7 @@ export default {
   name: 'ChatPane',
 
   components: {
-    Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, ChatAskRecord, ChatHookBlock, ChatHookModalHost, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait
+    Box, Divider, Row, Spacer, Stack, StatusBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiCopyButton, UiDisclosure, UiDot, UiIcon, UiIconButton, UiImage, UiInput, UiLink, UiMenuItem, UiNavItem, UiRichText, UiSplitButton, UiText, UiTextarea, UiWorking, PodFileViewer, DevDialog, DevModal, MediaViewer, ChatQuestion, ChatAskRecord, ChatHookBlock, ChatHookModalHost, SubagentStrip, SubagentPanel, SubagentLaunch, SubagentAnnouncer, CredentialWait
   },
 
   mixins: [ask],
@@ -817,7 +817,7 @@ export default {
 
     /** The status line's Show, which is where the focus goes when what opened something is gone. */
     stripToggleEl() {
-      return this.$el?.querySelector?.('[data-testid="subagent-strip-open"]') || null;
+      return this.$el?.querySelector?.('[data-testid="chat-status-work"] [data-ui-working-press]') || null;
     },
 
     /** The panel, at most 60% as tall as this chat. */
@@ -1870,11 +1870,7 @@ export default {
                   >
                     <template #summary>
                       <template v-if="isThinkingLive(m)">
-                        <UiDot
-                          tone="working"
-                          size="sm"
-                          pulse
-                        />
+                        <UiWorking size="sm" />
                         <UiText
                           size="xs"
                           tone="accent"
@@ -1930,11 +1926,7 @@ export default {
                     >
                       <template #summary>
                         <template v-if="g.running && !groupOpen(m.key)">
-                          <UiDot
-                            tone="working"
-                            size="sm"
-                            pulse
-                          />
+                          <UiWorking size="sm" />
                           <UiText
                             size="xs"
                             tone="muted"
@@ -2000,11 +1992,9 @@ export default {
                             @toggle="toggleTool(t.id)"
                           >
                             <template #summary>
-                              <UiDot
+                              <UiWorking
                                 v-if="t.result === undefined"
-                                tone="working"
                                 size="sm"
-                                pulse
                               />
                               <UiText
                                 size="xs"
@@ -2131,11 +2121,9 @@ export default {
                           @toggle="toggleTool(t.id)"
                         >
                           <template #summary>
-                            <UiDot
+                            <UiWorking
                               v-if="t.result === undefined"
-                              tone="working"
                               size="sm"
-                              pulse
                             />
                             <UiText
                               size="xs"
@@ -2698,38 +2686,21 @@ export default {
                 </UiText>
               </UiButton>
             </Row>
-            <Row
+            <!--
+              Moving while it works (working-motion-design.md): its words are a timer, read when asked rather than
+              every second, and a screen reader is told once that the work began.
+            -->
+            <UiWorking
               v-else-if="view === 'main' && anyWorking"
-              gap="2"
-              align="center"
-              role="status"
+              :label="workingWords"
+              :pressable="hasWorkingSubagents"
+              :announce="`${ agentName } is working.`"
+              :aria-label="showName"
+              :aria-expanded="String(stripOpen)"
+              :aria-controls="stripListId"
               data-testid="chat-status-work"
-            >
-              <UiDot
-                tone="working"
-                pulse
-              />
-              <UiButton
-                v-if="hasWorkingSubagents"
-                variant="link"
-                size="xs"
-                :aria-label="showName"
-                :aria-expanded="String(stripOpen)"
-                :aria-controls="stripListId"
-                data-testid="subagent-strip-open"
-                @click="toggleStrip"
-              >
-                {{ workingWords }}
-              </UiButton>
-              <UiText
-                v-else
-                size="sm"
-                tone="muted"
-                data-testid="subagent-strip-summary"
-              >
-                {{ workingWords }}
-              </UiText>
-            </Row>
+              @press="toggleStrip"
+            />
             <UiButton
               v-if="view === 'main' && working"
               variant="link"
