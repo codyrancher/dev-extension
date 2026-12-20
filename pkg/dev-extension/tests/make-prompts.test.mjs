@@ -33,7 +33,7 @@ test('"prompting an agent" makes a panel conversation with the prompt as its dra
   const overlay = source('overlay.ts');
   const fn = overlay.slice(overlay.indexOf('export async function startAgentConversationWith('), overlay.indexOf('export function registerAgentOverlay('));
   // `openAsked` shows it with the cursor in its box (the panel's `show`); on a phone, in the conversation dialog.
-  const order = ["startAgentSession('panel', from)", 'writeDraft(id, prompt)', 'instance.setOpen?.(true)', 'instance.refresh?.()', 'instance.openAsked?.(id, { wasOpen, focus: true })'].map((s) => fn.indexOf(s));
+  const order = ["startAgentSession('panel', from)", 'writeDraft(id, prompt)', 'instance.setOpen?.(true)', 'instance.refresh?.()', 'instance.openAsked?.(id, { wasOpen, focus: true, typing })'].map((s) => fn.indexOf(s));
 
   assert.ok(order.every((at) => at > 0), 'every step is there');
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'the draft is written before the chat is drawn, and shown after the panel has heard of it');

@@ -979,14 +979,15 @@ export default {
 
     /**
      * A conversation a page asked for (overlay.ts openAgentPanel, startAgentConversationWith): `wasOpen` whether the
-     * drawer was open before, so on a phone the drawer goes again with the dialog when it was opened for this alone.
+     * drawer was open before, so on a phone the drawer goes again with the dialog when it was opened for this alone;
+     * `typing` when its box holds words for the person to finish (chat-focus.ts).
      */
-    openAsked(id, { wasOpen = true, focus = false } = {}) {
+    openAsked(id, { wasOpen = true, focus = false, typing = false } = {}) {
       if (this.narrow) {
         this.phoneChatAlone = !wasOpen;
       }
       if (focus) {
-        this.show(id);
+        this.show(id, { typing });
       } else {
         this.select(id);
       }
@@ -1275,10 +1276,10 @@ export default {
       }
     },
 
-    show(id) {
+    show(id, { typing = false } = {}) {
       this.select(id);
       this.$nextTick(() => this.$refs.tabs?.select?.(id));
-      focusConversation(id);
+      focusConversation(id, { typing });
     },
 
     /**

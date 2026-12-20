@@ -5,9 +5,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  Vue, compile, stub, flush, click,
+  Vue, compile, stub, flush, click, read,
 } from './sfc-mount-rig.mjs';
-import { makePrompt } from '../make-prompts.mjs';
+import { CREATE_WORKSPACE_PROMPT } from '../make-prompts.mjs';
 import { meRecordKeeps } from '../me-record.mjs';
 import { workspaceCostIn } from '../conversation-cost.mjs';
 import { stopQuestion } from '../conversation-close.mjs';
@@ -22,24 +22,18 @@ const UI = [
   'UiInput', 'UiLink', 'UiRowTable', 'UiSkeleton', 'UiSplitButton', 'UiTabBar', 'UiText',
 ];
 
-/** The page with nothing listed, its agent path recorded: `facts` is what refreshPromptFacts reads in. */
-function page({ facts = { issue: null, defaultRepo: '' }, start } = {}) {
-  const calls = { refreshed: 0, prompts: [] };
-  let known = { issue: null, defaultRepo: '' };
+/** The page with nothing listed, its agent path recorded. */
+function page({ start } = {}) {
+  const calls = { prompts: [] };
   const deps = {
     ...Object.fromEntries(UI.map((name) => [name, stub(name, { slots: name === 'Page' ? ['actions'] : [] })])),
     Page:               stub('Page', { slots: ['actions'] }),
     UiButton:           stub('UiButton', { tag: 'button' }),
     ask:                { data: () => ({ asking: null }), methods: { askQuestion: async() => false } },
     MembersSheet:       stub('MembersSheet'),
-    // drawer-prompts.ts: the prompt is made from what was last read, so it has to be read first.
-    refreshPromptFacts: async() => {
-      calls.refreshed += 1;
-      known = facts;
-    },
-    headingPromptNow:    (kind) => makePrompt(kind, known),
-    promptAgentWith:     (prompt, from, why) => {
-      calls.prompts.push({ prompt, from, why });
+    CREATE_WORKSPACE_PROMPT,
+    promptAgentWith:     (prompt, from, why, options) => {
+      calls.prompts.push({ prompt, from, why, options });
 
       return start ? start() : Promise.resolve('conversation-1');
     },
@@ -130,32 +124,28 @@ test('the header offers Create workspace, as the page\'s primary action, and no 
   assert.equal(shown.host.querySelector('[data-stub="MembersSheet"]'), null, 'no sheet until it is asked for');
 });
 
-test('pressing it opens a new agent conversation with the workspace prompt in its box, read after the person\'s issue', async(t) => {
-  const { Page, calls } = page({ facts: { issue: { repo: 'example/app', number: 42 }, defaultRepo: 'example/app' } });
+test('pressing it opens a new agent conversation with "Create a workspace to fix " in its box: no issue, the space kept', async(t) => {
+  const { Page, calls } = page();
   const shown = mounted(Page);
 
   t.after(() => shown.unmount());
   await flush();
   click(shown.button());
   await flush();
-  assert.equal(calls.refreshed, 1, 'what the prompt names is read first');
   assert.deepEqual(calls.prompts, [{
-    prompt: 'Create a workspace to fix example/app#42',
-    from:   'new-workspace',
-    why:    'Prompting an agent starts your coding agent.',
-  }], 'the side menu\'s path, with the prompt it would offer');
+    prompt:  'Create a workspace to fix ',
+    from:    'new-workspace',
+    why:     'Prompting an agent starts your coding agent.',
+    options: { typing: true },
+  }], 'the side menu\'s path, with the words the person finishes, the box to take the cursor on a phone too');
+  assert.equal(CREATE_WORKSPACE_PROMPT, 'Create a workspace to fix ', 'the space after "fix" is where the person types the issue');
 });
 
-test('with no issue known, the prompt names the default repository', async(t) => {
-  const { Page, calls } = page({ facts: { issue: null, defaultRepo: 'example/app' } });
-  const shown = mounted(Page);
+test('the page reads nothing to make its prompt: no issue of My Work\'s, no repository', () => {
+  const source = read('pages/WorkspacesPage.vue');
 
-  t.after(() => shown.unmount());
-  await flush();
-  click(shown.button());
-  await flush();
-  assert.equal(calls.prompts[0].prompt, makePrompt('workspace', { defaultRepo: 'example/app' }).prompt);
-  assert.equal(calls.prompts[0].prompt, 'Create a workspace in example/app');
+  assert.doesNotMatch(source, /refreshPromptFacts|headingPromptNow|drawer-prompts/);
+  assert.match(source, /await promptAgentWith\(CREATE_WORKSPACE_PROMPT, 'new-workspace', 'Prompting an agent starts your coding agent\.', \{ typing: true \}\);/);
 });
 
 test('while the agent opens the button spins, and a second press starts nothing', async(t) => {
@@ -200,4 +190,59 @@ test('the inbox\'s Open Members (?open=members) still opens the members sheet he
   await flush();
   assert.ok(shown.host.querySelector('[data-stub="MembersSheet"]'), 'the sheet is open');
   assert.ok(shown.button(), 'and the header still offers Create workspace');
+});
+
+test('the prompt reaches the box as it is, trailing space and all, and the box takes the cursor at its end', async() => {
+  const { readDraft, writeDraft } = await import('../page-memory.mjs');
+  const kept = new Map();
+  const store = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) };
+
+  // startAgentConversationWith keeps it as the new conversation's draft (page-memory.mjs) ...
+  writeDraft('agent-7', CREATE_WORKSPACE_PROMPT, { store, now: 1_000, owner: 'u-a' });
+  assert.equal(readDraft('agent-7', { store, now: 2_000, owner: 'u-a' }), 'Create a workspace to fix ', 'the space after "fix" is kept');
+
+  // ... handed on untouched by promptAgentWith and startAgentConversationWith ...
+  const overlay = read('overlay.ts');
+  const start = overlay.slice(overlay.indexOf('export async function startAgentConversationWith('), overlay.indexOf('export function registerAgentOverlay('));
+
+  assert.match(start, /return startAgentConversationWith\(prompt, from, \{ typing \}\);/);
+  assert.match(start, /\n {2}writeDraft\(id, prompt\);\n/);
+  assert.match(start, /instance\.openAsked\?\.\(id, \{ wasOpen, focus: true, typing \}\);/, 'asked to take the cursor');
+  // ... and the box shows the draft as it was kept (chat-focus.test.mjs runs takeFocus and onBoxFocus themselves).
+  // In Chromium, at 1440x900 and at 390x844 with touch, a value set and a focus a second after a press leave the
+  // caret at the end, after the space.
+  const pane = read('components/ChatPane.vue');
+  const takeFocus = pane.slice(pane.indexOf('    takeFocus() {'), pane.indexOf('    logEl() {'));
+
+  assert.match(takeFocus, /const saved = readDraft\(this\.paneId\);\n\n {6}if \(saved && !this\.draft\) \{\n {8}this\.draft = saved;/);
+  assert.match(takeFocus, /focusUnlessBusy\(this\.boxEl\(\)\)/);
+  assert.match(read('chat-conversation.ts'), /const draft = ref\(readDraft\(paneId\.value\)\);/, 'a pane made after the draft starts with it');
+});
+
+test('the box (UiTextarea) given the prompt and focused has its caret at the end, after the space', async(t) => {
+  const UiTextarea = compile('ui/base/UiTextarea.vue', {});
+  const host = document.createElement('div');
+
+  document.body.appendChild(host);
+  const draft = Vue.ref('');
+  const app = Vue.createApp({ render: () => Vue.h(UiTextarea, { modelValue: draft.value, rows: 1 }) });
+
+  app.directive('clean-tooltip', {});
+  app.mount(host);
+  t.after(() => {
+    app.unmount();
+    host.remove();
+  });
+  const box = host.querySelector('textarea');
+
+  // The order ChatPane's takeFocus has: the kept draft into the box, then the cursor.
+  box.focus();
+  box.setSelectionRange(0, 0);
+  draft.value = CREATE_WORKSPACE_PROMPT;
+  await flush();
+  box.blur();
+  box.focus();
+  assert.equal(box.value, 'Create a workspace to fix ');
+  assert.deepEqual([box.selectionStart, box.selectionEnd], [box.value.length, box.value.length], 'the caret after the space');
+  assert.equal(document.activeElement, box);
 });
