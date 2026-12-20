@@ -363,7 +363,9 @@ export function agentTitle(c, { status = null, row = null, drawer = false } = {}
     return subject;
   }
   const q = c?.question || {};
-  const asked = plainLine(q.questions?.[0]?.question || q.question || q.text || q.header || '');
+  // A structured chat's open question (agent-conversations.mjs adapterAsk), which its transcript does not have yet.
+  const open = c?.ask?.tool === 'AskUserQuestion' ? c.ask.text : '';
+  const asked = plainLine(q.questions?.[0]?.question || q.question || q.text || open || q.header || '');
 
   if (asked) {
     return asked.slice(0, 160);
@@ -428,7 +430,7 @@ export function agentItems(conversations = [], {
       continue;
     }
     const stage = statuses[c.workspace]?.stage || '';
-    const tool = c.question?.tool || '';
+    const tool = c.question?.tool || c.ask?.tool || '';
     const note = String(c.notification || c.note || '');
     let task = '';
 
@@ -482,6 +484,8 @@ export function agentItems(conversations = [], {
       // `event` and `state` say a crash from a sign-in wall.
       data:         {
         question: c.question || null, said: c.said || '', seen: !!c.seen, notification: note, event: c.event || '', state: c.state || '',
+        // What a structured chat's open request asks, in the row's words (agent-conversations.mjs adapterAsk).
+        ask:      c.ask || null,
         // What a view's read mark is written as of (conversation-reads.ts), as the workspace writes it.
         convChangedAt: c.changedAt || '',
       },
@@ -1236,9 +1240,11 @@ const sinceLine = (since) => {
  * threads, approvals, the CI verdict), and answers `{ text, avatar?, login? }` or null.
  */
 export const PREP_LINE = {
-  'agent-question':    (item) => text(plainLine(item.data?.question?.header && item.data?.said ? item.data.said : (item.data?.said || item.data?.question?.header || ''))),
-  'agent-plan':        (item) => text(plainLine(String(item.data?.said || '').split('\n')[0])),
-  'agent-permission':  (item) => text(plainLine(item.data?.said || item.data?.question?.header || '')),
+  // A structured chat's open request first (data.ask): the question's text, the call's command or description, or
+  // "Plan ready". Its last words before the request are what it said, not what it asks.
+  'agent-question':    (item) => text(plainLine(item.data?.ask?.text || (item.data?.question?.header && item.data?.said ? item.data.said : (item.data?.said || item.data?.question?.header || '')))),
+  'agent-plan':        (item) => text(plainLine(item.data?.ask?.text || String(item.data?.said || '').split('\n')[0])),
+  'agent-permission':  (item) => text(plainLine(item.data?.ask?.text || item.data?.said || item.data?.question?.header || '')),
   'agent-stopped':     (item) => text(agentLine(item)),
   'agent-report':      (item) => text(agentLine(item)),
   'discussion-done':   (item) => text(agentLine(item, item.data?.discussion?.said || '')),

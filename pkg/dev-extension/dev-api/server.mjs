@@ -9126,6 +9126,10 @@ async function absorb(records, pod, podStartedMs, started, unheard = () => '') {
     } : before;
     const next = foldOne(base, row, state, now);
 
+    // A request answered: the row has no `ask`, and the one before it is not kept over that.
+    if (!row.ask) {
+      delete next.ask;
+    }
     if (SETTLED.has(state) && (!before || before.state !== state)) {
       // What it last said, read once, here: the browser reading it costs up to five execs, and the
       // transcript is on this mount already.
@@ -9134,7 +9138,9 @@ async function absorb(records, pod, podStartedMs, started, unheard = () => '') {
     changed = changed || !before || next.stops !== before.stops || next.asks !== before.asks ||
       next.state !== before.state || next.alive !== before.alive || next.born !== before.born ||
       // What it was started with, written just after it was made: the chat's pill waits on it.
-      JSON.stringify(next.launch || null) !== JSON.stringify(before.launch || null);
+      JSON.stringify(next.launch || null) !== JSON.stringify(before.launch || null) ||
+      // What a structured chat asks, which changes while it waits when a second request follows the first.
+      JSON.stringify(next.ask || null) !== JSON.stringify(before.ask || null);
     items[key] = next;
   }
 

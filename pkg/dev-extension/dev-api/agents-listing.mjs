@@ -83,7 +83,19 @@ export function agentsListingRow(record) {
     ...(record.adapter === 'acp' || record.adapter === 'stream-json' ? { adapter: record.adapter } : {}),
     // Whose pod it is in (agentsListingMerge); a row of the adopted pod keeps the owner it was stamped with.
     ...(record.owner ? { owner: String(record.owner) } : {}),
+    // What a structured chat's open request asks (agent-conversations.mjs adapterAsk): My Work's row says it.
+    ...(agentsListingAsk(record.ask) ? { ask: agentsListingAsk(record.ask) } : {}),
   };
+}
+
+/** A record's open request as agents-api read it, each field a string cut as it cut it; null for none, or one that is not. */
+function agentsListingAsk(ask) {
+  if (!ask || typeof ask !== 'object' || typeof ask.text !== 'string') {
+    return null;
+  }
+  const tool = String(ask.tool || '');
+
+  return /^[\w.:-]{0,64}$/.test(tool) ? { tool, text: ask.text.slice(0, 300) } : null;
 }
 
 /** A record's launch, each field checked as agents-api checked it; null for none, or for one that is not. */
