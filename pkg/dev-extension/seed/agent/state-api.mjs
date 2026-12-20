@@ -1414,6 +1414,9 @@ function adapterFactOverlay(id, baseFact) {
     at,
     stamp,
     transcript: baseFact?.transcript || '',
+    // What it asks, for the listing's `ask` (agent-conversations.mjs adapterAsk): its transcript has a question only once
+    // it is answered.
+    ...(phase === 'question' || phase === 'permission' ? { activeRequests: Array.isArray(st?.activeRequests) ? st.activeRequests : [] } : {}),
   };
 }
 

@@ -18,6 +18,46 @@ import { conversationProject, conversationPrivate, conversationLabel, isConversa
 const TITLE_MAX = 200;
 const MESSAGE_MAX = 500;
 const REASON_MAX = 80;
+/** What an open request's words may run to on its row (adapterAsk); the whole of it is in the chat's card. */
+const ASK_TEXT_MAX = 300;
+const clipTo = (value, max) => {
+  const text = String(value || '').trim();
+
+  return text.length > max ? `${ text.slice(0, max - 1).trimEnd() }…` : text;
+};
+
+/**
+ * What a structured chat's open request asks, `{ tool, text }`, or null with none open: what My Work's row says
+ * of a conversation waiting on its person (next-up.mjs PREP_LINE). Read from the adapter's request as the chat's card
+ * reads it (chat-conversation.ts dialogFromAdapterRequests): a question's own text, a permission's command or
+ * description from its call's input (`toolCall.rawInput`), and "Plan ready" for ExitPlanMode. A structured chat's
+ * question reaches its transcript only with its answer, and claude's last words before it are not what it asks.
+ *
+ * @param {object[]} activeRequests the adapter's `activeRequests`, the first of which its card shows
+ * @returns {{ tool: string, text: string } | null}
+ */
+export function adapterAsk(activeRequests) {
+  const req = (Array.isArray(activeRequests) ? activeRequests : []).find((r) => r && typeof r === 'object');
+
+  if (!req) {
+    return null;
+  }
+  const permission = ['permission', 'approval'].includes(req.kind) || ['permission', 'approval'].includes(req.type);
+  const tool = String(req.toolCall?.title || '');
+  const input = req.toolCall?.rawInput && typeof req.toolCall.rawInput === 'object' ? req.toolCall.rawInput : {};
+
+  if (permission && tool === 'ExitPlanMode') {
+    return { tool, text: 'Plan ready' };
+  }
+  if (permission) {
+    const said = [input.command, input.description, req.prompt, req.message, tool].find((one) => typeof one === 'string' && one.trim());
+
+    return { tool, text: clipTo(said, ASK_TEXT_MAX) };
+  }
+  const first = Array.isArray(req.questions) ? req.questions.find(Boolean) : null;
+
+  return { tool: tool || 'AskUserQuestion', text: clipTo(first?.question || req.prompt || req.question || req.message || '', ASK_TEXT_MAX) };
+}
 
 /**
  * The members of a state file's head that are whole, when the head is cut short.
@@ -426,11 +466,14 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
   const resting = !!fact?.resting;
   // What it was started with: written just after its directory, so a listing between the two has none yet.
   const launch = dir.launch ? JSON.stringify(dir.launch) : '';
-  const moved = !same || before.state !== state || before.title !== dir.title || (before.cost ?? null) !== cost || (before.subagents || 0) !== subagents || (before.launch || '') !== launch || !!before.background !== background || (!!bucket && (!!before.alive !== alive || !!before.resting !== resting));
+  // A structured chat's open request (state-api.mjs adapterFactOverlay): a second one while it waits moves it too.
+  const ask = adapterAsk(fact?.activeRequests);
+  const asked = ask ? JSON.stringify(ask) : '';
+  const moved = !same || before.state !== state || before.title !== dir.title || (before.cost ?? null) !== cost || (before.subagents || 0) !== subagents || (before.launch || '') !== launch || !!before.background !== background || (before.ask || '') !== asked || (!!bucket && (!!before.alive !== alive || !!before.resting !== resting));
   const rev = moved ? nextRev(before?.rev, now) : before.rev;
 
   held.set(dir.id, {
-    born: dir.born, state, title: dir.title, cost, rev, subagents, launch, background,
+    born: dir.born, state, title: dir.title, cost, rev, subagents, launch, background, ask: asked,
     alive: bucket ? alive : !!before?.alive, resting: bucket ? resting : !!before?.resting,
   });
 
@@ -469,6 +512,7 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
       // What its pane was started with (launchOfFile): the chat's model pill draws it until the CLI says.
       ...(dir.launch ? { launch: dir.launch } : {}),
       ...(dir.adapter ? { adapter: dir.adapter } : {}),
+      ...(ask ? { ask } : {}),
     },
   };
 }
