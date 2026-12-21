@@ -1,1 +1,1 @@
-0.3.1039	19c4e946b44b0aed	Review the new commits now runs on its own after you asked for changes or left comments, not only when you are asked again; an approval still stays quiet.
+0.3.1040	19c4e946b44b0aed	A conversation is no longer put to sleep for being idle while a helper agent it started is still working, so long checks are not cut off.

@@ -9,7 +9,8 @@
  *
  * In progress means: a turn with no end, a tool call with no result (which is also a question
  * waiting for its answer), something started in the background that has not reported back, a
- * wake-up still due, a cron not deleted, or any process under claude that is not an MCP server.
+ * subagent whose own transcript has no end, a wake-up still due, a cron not deleted, or any process
+ * under claude that is not an MCP server.
  *
  * An Antigravity conversation (agy-session.sh) closes with the same bias, read in agy's own terms.
  * Its pane resumes by the uuid in its `<id>.id` (follow_conversation keeps it), so one without a
@@ -37,8 +38,13 @@ import { pathToFileURL } from 'node:url';
 export const IDLE_MS = 30 * 60_000;
 /** How much of a transcript is read: many turns, and a line can be a pasted image. */
 const TAIL_BYTES = 1024 * 1024;
-/** Something in the background that never reported back has died with a claude before now. */
-const BACKGROUND_LIMIT_MS = 24 * 3600_000;
+/**
+ * Something in the background that never reported back has died with a claude before now. For a subagent it is a
+ * day of silence in its own transcript, which it writes at every step: a step is a tool call (ten minutes for a
+ * Bash, more only when one hangs, as a verifier's did for over an hour on 2026-12-21) or a nested agent, whose own
+ * transcript is read too. A subagent of an earlier claude is dead at once, by when this one started.
+ */
+export const BACKGROUND_LIMIT_MS = 24 * 3600_000;
 export const CRON_LIFETIME_MS = 7 * 24 * 3600_000;
 /** Time for a wake-up to fire and be written down, past when it was due. */
 const WAKE_MARGIN_MS = 10 * 60_000;
@@ -95,18 +101,41 @@ function textOf(entry) {
   return typeof content === 'string' ? content : contentOf(entry).map((block) => block?.text || '').join('\n');
 }
 
+function resultText(block) {
+  return typeof block?.content === 'string' ? block.content : (Array.isArray(block?.content) ? block.content : []).map((b) => b?.text || '').join('\n');
+}
+
+/**
+ * The ids a delivered `<task-notification>` names: its tool call's and its task's (a subagent's agent id). Only
+ * where one is delivered: the CLI's request logs carry every tool's description, which quotes the tag, and the ids of
+ * calls that have not reported.
+ */
+function notified(entry, line) {
+  if (!['user', 'attachment', 'queue-operation'].includes(entry.type)) {
+    return [];
+  }
+
+  return [...line.matchAll(/<task-notification>[\s\S]{0,4000}?<\/task-notification>/g)]
+    .flatMap(([block]) => [...block.matchAll(/<(task-id|tool-use-id)>([^<]{1,200})<\/\1>/g)].map((m) => m[2]));
+}
+
 /**
  * What the end of a transcript says is in progress, or '' when nothing is.
  *
  * @param {string} tail The transcript's last bytes. The first line may be cut, and is skipped.
  * @param {number} now The clock.
  * @param {number} wroteMs When the transcript last moved.
+ * @param {boolean} sidechains A subagent's own transcript, every line of which is a sidechain's.
  * @returns {string} Why this conversation must stay, or ''.
  */
-export function inProgress(tail, now, wroteMs) {
+export function inProgress(tail, now, wroteMs, sidechains = false) {
   const open = new Set();
-  const background = new Map();
-  let notices = '';
+  const named = new Map();
+  // What started in the background, by every id its notification may name, in order: a subagent resumed after it
+  // reported is pending again, and only a later notification ends that.
+  const background = [];
+  const pending = (name, ...ids) => background.find((b) => ids.some((id) => b.ids.has(id)))?.ids.add(ids.at(-1)) ||
+    background.push({ name, ids: new Set(ids) });
   let wake = null;
   let last = '';
 
@@ -119,16 +148,21 @@ export function inProgress(tail, now, wroteMs) {
       continue;
     }
 
-    // By line and not by entry type: one that lands mid-turn is an attachment, not a user message.
-    if (line.includes('<task-notification>')) {
-      notices += line;
+    // Of any entry that delivers one: one that lands mid-turn is an attachment, not a user message.
+    for (const id of notified(entry, line)) {
+      background.splice(0, background.length, ...background.filter((b) => !b.ids.has(id)));
     }
-    if (entry.type === 'assistant' && !entry.isSidechain) {
+    if (!sidechains && entry.isSidechain) {
+      continue;
+    }
+    if (entry.type === 'assistant') {
       for (const block of contentOf(entry)) {
         if (block?.type === 'tool_use') {
           open.add(block.id);
-          if (block.input?.run_in_background === true || BACKGROUND_TOOLS.has(block.name)) {
-            background.set(block.id, block.name);
+          named.set(block.id, block.name);
+          // The CLI has written it as a string.
+          if (String(block.input?.run_in_background) === 'true' || BACKGROUND_TOOLS.has(block.name)) {
+            pending(block.name, block.id);
           }
           if (block.name === 'ScheduleWakeup') {
             wake = block.input?.stop === true ? null : {
@@ -139,11 +173,25 @@ export function inProgress(tail, now, wroteMs) {
         }
       }
       last = entry.message?.stop_reason === 'end_turn' ? 'ended' : 'assistant';
-    } else if (entry.type === 'user' && !entry.isSidechain) {
+    } else if (entry.type === 'user') {
       const results = contentOf(entry).filter((block) => block?.type === 'tool_result');
       const text = textOf(entry);
 
-      results.forEach((block) => open.delete(block.tool_use_id));
+      for (const block of results) {
+        const said = resultText(block);
+        const agent = /agentId: ([\w-]{1,100})/.exec(said)?.[1];
+        const resumed = /"resumedAgentId":\s*"([\w-]{1,100})"/.exec(said)?.[1];
+
+        open.delete(block.tool_use_id);
+        // An Agent runs on after its call's result, which says so: one that ran in the call says nothing of the kind.
+        if (named.get(block.tool_use_id) === 'Agent' && agent && /Async agent launched|in the background/.test(said)) {
+          pending('Agent', block.tool_use_id, agent);
+        }
+        // A SendMessage that woke a finished subagent started it again, and its next notification is its end.
+        if (resumed) {
+          pending('A resumed subagent', resumed);
+        }
+      }
       if (/^\[Request interrupted by user/.test(text.trim())) {
         last = 'ended';
       } else if (!entry.isMeta && !results.length) {
@@ -165,15 +213,50 @@ export function inProgress(tail, now, wroteMs) {
   if (wake && now < wake.at + (wake.delay * 1000) + WAKE_MARGIN_MS) {
     return 'a wake-up is still due';
   }
-  if (now - wroteMs < BACKGROUND_LIMIT_MS) {
-    for (const [id, name] of background) {
-      if (!notices.includes(id)) {
-        return `${ name } in the background has not reported back`;
-      }
-    }
+  if (now - wroteMs < BACKGROUND_LIMIT_MS && background.length) {
+    return `${ background[0].name } in the background has not reported back`;
   }
 
   return '';
+}
+
+/** Whether a subagent's transcript, last written at `wroteMs`, may be one still running in the claude that started at `started`. */
+export function subagentMayRun(wroteMs, started, now) {
+  return !(wroteMs < started) && !(now - wroteMs >= BACKGROUND_LIMIT_MS);
+}
+
+/** When a process (processes()'s) started, at the earliest, since ps counts whole seconds; NaN with none. */
+export function startedOf(proc, now) {
+  return proc ? now - ((proc.elapsed + 1) * 1000) : NaN;
+}
+
+/**
+ * Why a conversation's subagents (subagentsOf's) keep it, or '': one that may still run in its claude, and dies when
+ * it closes, with no end in its own transcript.
+ */
+export function subagentWorking(subagents, started, now) {
+  const working = (subagents || []).find((s) => subagentMayRun(s.wroteMs, started, now) && (typeof s.tail !== 'string' || inProgress(s.tail, now, s.wroteMs, true)));
+
+  return working ? `subagent ${ working.id } is still working` : '';
+}
+
+/**
+ * The subagents beside a transcript, `<session>/subagents/agent-<id>.jsonl`: `{ id, wroteMs, tail }`, the tail read
+ * only of one that may still run (and null when it cannot be read). However long ago it was launched.
+ */
+export function subagentsOf(transcript, started, now) {
+  const dir = path.join(transcript.replace(/\.jsonl$/, ''), 'subagents');
+  let files = [];
+
+  try {
+    files = fs.readdirSync(dir).filter((file) => /^agent-[\w-]{1,100}\.jsonl$/.test(file));
+  } catch {}
+
+  return files.map((file) => {
+    const wroteMs = mtimeOf(path.join(dir, file));
+
+    return { id: file.slice(6, -6), wroteMs, tail: subagentMayRun(wroteMs, started, now) ? tailOf(path.join(dir, file)) : '' };
+  });
 }
 
 /**
@@ -189,6 +272,8 @@ export function inProgress(tail, now, wroteMs) {
  * @param {string|null} c.tail The end of its transcript, or null when it could not be read.
  * @param {number} c.crons CronCreate calls in the transcript beyond its CronDelete calls.
  * @param {number[]} c.activity Every time something touched it, in ms; a NaN means unknown.
+ * @param {number} c.started When its claude started, in ms, at the earliest; NaN when unknown.
+ * @param {object[]} c.subagents subagentsOf's: `{ id, wroteMs, tail }`.
  * @param {number} now The clock.
  * @returns {string} Why it must stay, or '' when it may close.
  */
@@ -224,8 +309,9 @@ export function decide(c, now) {
   if (c.crons > 0 && now - latest < CRON_LIFETIME_MS) {
     return 'a cron has not been deleted';
   }
+  const working = subagentWorking(c.subagents, c.started, now);
 
-  return inProgress(c.tail, now, latest);
+  return working || inProgress(c.tail, now, latest);
 }
 
 /**
@@ -364,11 +450,11 @@ export function cronsIn(file) {
 }
 
 export function processes() {
-  return execFileSync('ps', ['-eo', 'pid=,ppid=,comm=,args='], { encoding: 'utf8', maxBuffer: 1e8 }).split('\n').map((line) => {
-    const row = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+  return execFileSync('ps', ['-eo', 'pid=,ppid=,etimes=,comm=,args='], { encoding: 'utf8', maxBuffer: 1e8 }).split('\n').map((line) => {
+    const row = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
 
     return row && {
-      pid: Number(row[1]), parent: Number(row[2]), comm: row[3], args: row[4]
+      pid: Number(row[1]), parent: Number(row[2]), elapsed: Number(row[3]), comm: row[4], args: row[5]
     };
   }).filter(Boolean);
 }
@@ -407,9 +493,10 @@ function jsonOf(file) {
 }
 
 /** Everything `decide` needs, from the pod. */
-function readConversation(id, row, clients, all) {
+function readConversation(id, row, clients, all, now) {
   const pane = Number(row.pane);
   const claudes = all.filter((p) => p.parent === pane && p.comm === 'claude');
+  const started = startedOf(claudes.length === 1 && claudes[0], now);
   const conversation = conversationOf(id);
   let transcript = '';
   let hookMs = NaN;
@@ -440,6 +527,9 @@ function readConversation(id, row, clients, all) {
     conversation,
     queued:   fs.existsSync(path.join(path.dirname(SESSIONS), '.queue', id)),
     tail,
+    started,
+    // Not read for a pane decide keeps anyway: with no one claude, every subagent may be running.
+    subagents: transcript && claudes.length === 1 ? subagentsOf(transcript, started, now) : [],
     crons:    transcript ? cronsIn(transcript) : 1,
     activity: [Number(row.activity) * 1000, lastStampMs(tail), hookMs, ...subagents, ...(clients.get(`mc-${ id }`) || [])],
   };
@@ -527,7 +617,7 @@ function main(dryRun) {
       pane, windows, activity, command: command.join('|')
     };
     const read = /agy-session\.sh/.test(row.command) ? readAgyConversation : readConversation;
-    const why = decide(read(id, row, clients, all), now);
+    const why = decide(read(id, row, clients, all, now), now);
 
     if (why) {
       console.log(`KEEP ${ id }: ${ why }`);

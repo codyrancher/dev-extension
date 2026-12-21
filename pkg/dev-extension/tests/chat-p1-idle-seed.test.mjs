@@ -110,7 +110,7 @@ test('readStructured: what the adapter and agents-api know, and nothing read tha
   const read = readStructured(adapter, { queued: true, commandAt: NOW - 600, all });
 
   assert.deepEqual(read, {
-    cli: 'claude', running: false, requests: 1, followUps: 2, queued: true, children: ['node mcp', 'sleep 9'], activity: [NOW - 900, NOW - 700, NOW - 600], sessionId: 'FAKE-s', spoken: false, tail: null, crons: 1,
+    cli: 'claude', running: false, requests: 1, followUps: 2, queued: true, children: ['node mcp', 'sleep 9'], activity: [NOW - 900, NOW - 700, NOW - 600], sessionId: 'FAKE-s', spoken: false, tail: null, crons: 1, started: NaN, subagents: [],
   });
   // No turn and no transcript: never spoken to. A turn, or a transcript claude wrote, and it has been.
   assert.equal(readStructured({ ...adapter, state: { ...adapter.state, turns: [{ role: 'user' }] } }, { all }).spoken, true);
@@ -123,6 +123,53 @@ test('readStructured: what the adapter and agents-api know, and nothing read tha
   assert.equal(readStructured({ ...adapter, adapter: 'acp' }, { all }).cli, 'agy');
   assert.equal(readStructured({ ...adapter, adapter: 'acp' }, { all }).tail, null, 'agy\'s transcript is not read');
   // cronsIn answers 1 for a file it cannot read, as rest-idle.mjs does: a claude whose transcript is gone stays.
+});
+
+// A subagent's own transcript, beside the chat's: every line a sidechain's, as the CLI writes it.
+const sideLine = (o) => JSON.stringify({ isSidechain: true, agentId: 'FAKE-v1', timestamp: at(NOW - 3_000_000), ...o });
+const SUB_BUSY = [
+  sideLine({ type: 'user', message: { content: 'FAKE verify' } }),
+  sideLine({ type: 'assistant', message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'FAKE-b1', name: 'Bash', input: {} }] } }),
+].join('\n');
+const SUB_DONE = `${ SUB_BUSY }\n${ [
+  sideLine({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'FAKE-b1', content: 'ok' }] } }),
+  sideLine({ type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'FAKE done' }] } }),
+].join('\n') }`;
+
+test('decideStructured: a claude chat with a subagent still working stays, however quiet; one whose subagents are done, or died with an earlier claude, closes', () => {
+  const started = NOW - 7_200_000;
+  const chat = (...subagents) => decideStructured(quiet({ cli: 'claude', tail: ENDED, started, subagents }), NOW);
+
+  assert.equal(chat({ id: 'FAKE-v1', wroteMs: NOW - 3_000_000, tail: SUB_BUSY }), 'subagent FAKE-v1 is still working');
+  assert.equal(chat({ id: 'FAKE-v1', wroteMs: NOW - 3_000_000, tail: null }), 'subagent FAKE-v1 is still working', 'unread: kept');
+  assert.equal(chat({ id: 'FAKE-v1', wroteMs: NOW - 3_000_000, tail: SUB_DONE }), '');
+  assert.equal(chat({ id: 'FAKE-v1', wroteMs: started - 1_000, tail: SUB_BUSY }), '', 'an earlier claude\'s');
+  assert.equal(chat(), '');
+  // Mutation: the subagent check left out of decideStructured - the first row closes.
+});
+
+test('readStructured: the subagents beside the chat\'s transcript, against when its claude started by ps', (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'idle-sub-'));
+  const cwd = '/nowhere/conversations';
+  const sub = path.join(home, '.claude', 'projects', projectKey(cwd), 'FAKE-s', 'subagents');
+  const adapter = {
+    adapter: 'stream-json', updatedAt: NOW - 3_600_000, proc: { pid: 30 }, opts: { home, cwd }, state: { phase: 'idle', sessionId: 'FAKE-s', turns: [{ role: 'user' }] },
+  };
+  const all = [{ pid: 30, parent: 1, elapsed: 7_200, args: 'claude -p' }];
+
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(sub, '..', '..', 'FAKE-s.jsonl'), ENDED);
+  fs.writeFileSync(path.join(sub, 'agent-FAKE-v1.jsonl'), SUB_BUSY);
+  fs.utimesSync(path.join(sub, 'agent-FAKE-v1.jsonl'), (NOW - 3_000_000) / 1000, (NOW - 3_000_000) / 1000);
+  const read = readStructured(adapter, { all, now: NOW });
+
+  assert.equal(read.started, NOW - 7_201_000, 'at the earliest second');
+  assert.deepEqual(read.subagents.map((s) => [s.id, s.wroteMs, s.tail === SUB_BUSY]), [['FAKE-v1', NOW - 3_000_000, true]]);
+  assert.equal(decideStructured(read, NOW), 'subagent FAKE-v1 is still working');
+  assert.deepEqual(readStructured({ ...adapter, _exited: true }, { all, now: NOW }).subagents, [], 'an exited claude\'s went with it');
+  assert.deepEqual(readStructured(adapter, { all: null, now: NOW }).subagents, [], 'ps unread, which keeps it anyway');
+  // Mutations: started not from ps; subagents never read; an exited claude's read.
 });
 
 test('chatSocketMessage takes `warm` with an id and nothing else', () => {

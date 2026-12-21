@@ -2,7 +2,9 @@
 // its bias: anything that cannot be read keeps the agent. agents-api runs a pass every PASS_MS (chats P1, A3).
 import fs from 'node:fs';
 
-import { CRON_LIFETIME_MS, IDLE_MS as PANE_IDLE_MS, QUIET_CHILD, cronsIn, inProgress, processes, tailOf, underneath } from './rest-idle.mjs';
+import {
+  CRON_LIFETIME_MS, IDLE_MS as PANE_IDLE_MS, QUIET_CHILD, cronsIn, inProgress, processes, startedOf, subagentWorking, subagentsOf, tailOf, underneath,
+} from './rest-idle.mjs';
 import { claudeTranscriptPath } from './adapter-history.mjs';
 
 // Shorter only in tests.
@@ -52,7 +54,8 @@ export function decideStructured(c, now) {
     return 'a cron has not been deleted';
   }
 
-  return inProgress(c.tail, now, latest);
+  // A subagent runs inside this claude, as a pane's does, and resting the chat kills it (rest-idle.mjs).
+  return subagentWorking(c.subagents, c.started, now) || inProgress(c.tail, now, latest);
 }
 
 /** Every process, or null when ps cannot be read. */
@@ -76,12 +79,13 @@ function written(file) {
 }
 
 /** What decideStructured needs about one adapter. `all` is processesNow()'s; `commandAt` the socket's last, if any. */
-export function readStructured(adapter, { queued, commandAt, all }) {
+export function readStructured(adapter, { queued, commandAt, all, now = Date.now() }) {
   const st = adapter.state || {};
   const opts = adapter.opts || {};
   const cli = adapter.adapter === 'acp' ? 'agy' : 'claude';
   const pid = adapter._exited ? 0 : adapter.proc?.pid;
   const file = cli === 'claude' && st.sessionId ? claudeTranscriptPath(st.sessionId, { home: opts.home, cwd: opts.cwd }) : '';
+  const started = startedOf(all?.find((p) => p.pid === pid), now);
 
   return {
     cli,
@@ -96,5 +100,8 @@ export function readStructured(adapter, { queued, commandAt, all }) {
     spoken:    Boolean(st.turns?.length) || !file || written(file),
     tail:      file ? tailOf(file) : null,
     crons:     file ? cronsIn(file) : 0,
+    started,
+    // None of a CLI that has gone, nor with ps unread, which keeps it anyway: an exited claude's subagents went with it.
+    subagents: file && pid && all ? subagentsOf(file, started, now) : [],
   };
 }
