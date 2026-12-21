@@ -301,12 +301,19 @@ test('a machine chat is named by its first message, until a rename; one sent not
   const folder = path.join(machineHome(), 'proj');
   const id = (await post('/conversations/new', { machine: { id: MID, workspace: 'lab', folder }, adapter: 'stream-json' })).body.id;
   const title = async() => (await (await fetch(`http://127.0.0.1:${ port }/conversations/one?id=${ id }`, { headers: { 'x-state-token': TOKEN } })).json()).conversation?.title;
+  // What the page names its tab by, as it reads it: the cached list, not /now.
+  const tab = async() => (await (await fetch(`http://127.0.0.1:${ port }/project-sessions?project=machine:lab`, { headers: { 'x-state-token': TOKEN } })).json()).text
+    .split('\n').find((l) => l.startsWith(`${ id }\t`))?.split('\t')[1];
 
   fs.rmSync(path.join(machineHome(), 'signed-out'), { force: true });
   assert.equal((await post('/conversations/start', { id, cli: 'claude' })).status, 200);
   assert.equal(await title(), id.split('-').pop(), 'the ordinal while nothing has been sent');
+  assert.equal(await tab(), id.split('-').pop(), 'and on its tab, which the list now holds');
   assert.equal((await post('/conversations/type', { id, text: 'Why does the nightly job on this box stop at the backup step' })).status, 200);
   await until(async() => (await title()) === 'Why does the nightly job on this box stop at the backup step', 'named by its first message');
+  // On the tab at the next read, as a reload's: the list held is read again, where before it was given out once more
+  // (up to 55 s old) and only the read after had the name.
+  assert.equal(await tab(), 'Why does the nightly job on this box stop at the backup step', 'the tab named');
   assert.equal((await post('/conversations/rename', { id, title: 'Nightly job' })).status, 200);
   await until(async() => (await title()) === 'Nightly job', 'the rename first');
   assert.equal((await post('/conversations/end', { id })).status, 200);

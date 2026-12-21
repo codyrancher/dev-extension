@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1045",
+    "date": "2026-12-21",
+    "summary": "A chat started in a workspace now always gets its tab. Before, a new chat that reused a closed chat's number was hidden under closed conversations."
+  },
+  {
     "version": "0.3.1044",
     "date": "2026-12-21",
     "summary": "A Claude chat reopened after Workbench restarts its chat service shows every message, tool call and thought again, and its model, instead of only the last part of each reply."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1014",
     "date": "2026-12-16",
     "summary": "On a phone, the menu button no longer drops you on the login page as if you had been signed out, and a login page left behind in your history takes you back to Workbench while you are still signed in."
-  },
-  {
-    "version": "0.3.1013",
-    "date": "2026-12-16",
-    "summary": "New conversations can connect to Claude Platform on AWS, the shared browser restarts by itself, the Assistant shows the My Work cards, and a new workspace no longer waits forever for its pod."
   }
 ];
 

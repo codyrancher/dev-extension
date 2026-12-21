@@ -17,22 +17,66 @@ export function closedPreviewOf(search) {
 }
 
 /**
+ * When a conversation started, in ms, or 0 when nothing says: its `born` (the generation `sessions.sh new` stamped
+ * when its id was handed out), else its `bornAt` (when dev-api first saw that generation), as an ISO time or ms. A
+ * document row (dev-api's `/conversations`) is read first, for a list that carries no times of its own (the rail's).
+ */
+export function conversationStart(conversation, row = null) {
+  for (const value of [row?.born, row?.bornAt, conversation?.born, conversation?.bornAt]) {
+    const ms = typeof value === 'number' ? value : Date.parse(value || '');
+
+    if (ms > 0) {
+      return ms;
+    }
+  }
+
+  return 0;
+}
+
+/**
  * A workspace's conversations split by whether they were closed: `open` in their order, `closed` newest-closed first.
+ *
+ * A mark from before the conversation started is not its own. An id is handed out again once `end` frees it, so a
+ * conversation made under an ended one's id would otherwise inherit that one's Close, and start hidden. One whose
+ * start nothing says keeps its mark.
  *
  * @param {object[]} conversations the workspace's own, as the strip lists them
  * @param {Record<string, string>} marks the person's `closedConversations`
- * @param {{ preview?: boolean }} [o]
+ * @param {{ preview?: boolean, rows?: Record<string, object> | null }} [o] `rows`: the conversations document, by id
  */
-export function closedOf(conversations, marks, { preview = false } = {}) {
+export function closedOf(conversations, marks, { preview = false, rows = null } = {}) {
   const list = Array.isArray(conversations) ? conversations : [];
   const kept = marks && typeof marks === 'object' ? marks : {};
-  const isClosed = (c) => preview || Object.prototype.hasOwnProperty.call(kept, c?.id);
   const when = (c) => Date.parse(kept[c?.id] || '') || 0;
+  const marked = (c) => {
+    if (!Object.prototype.hasOwnProperty.call(kept, c?.id)) {
+      return false;
+    }
+    // No start (0) is never later than a mark, so it keeps it; nor is a mark with no time read as older.
+    return !(when(c) && when(c) < conversationStart(c, rows?.[c.id]));
+  };
+  const isClosed = (c) => preview || marked(c);
 
   return {
     open:   list.filter((c) => !isClosed(c)),
     closed: list.filter(isClosed).sort((a, b) => when(b) - when(a)),
   };
+}
+
+/**
+ * A conversation just made (+ New, a fork) under an id the person once closed: its mark dropped, so the preferences no
+ * longer hold an ended conversation's Close against it. `{ marks, ops }` (the marks without it, and the preferences'
+ * write), or null when it has none.
+ */
+export function unmarkMade(marks, id) {
+  if (!id || !marks || typeof marks !== 'object' || !Object.prototype.hasOwnProperty.call(marks, id)) {
+    return null;
+  }
+  const rest = { ...marks };
+
+  delete rest[id];
+
+  return { marks: rest, ops: [{ op: 'delete', path: `closedConversations.${ id }` }] };
 }
 
 /** "1 closed conversation", "3 closed conversations". */

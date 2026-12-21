@@ -11,7 +11,7 @@ import {
 } from '../machine-workspace-page.mjs';
 import { CLI_CHOICES, machineNewChoices, machineNewFace } from '../agent-clis.mjs';
 import {
-  closedOf, closedLine, closeQuestion, stopQuestion,
+  closedOf, closedLine, closeQuestion, stopQuestion, unmarkMade,
 } from '../conversation-close.mjs';
 
 const { h } = Vue;
@@ -360,6 +360,7 @@ export function machinePage({
       return run();
     },
     closedOf,
+    unmarkMade,
     closedLine,
     closeQuestion,
     stopQuestion,
