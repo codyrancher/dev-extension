@@ -898,6 +898,10 @@ export default {
       border: solid thin var(--border);
     }
 
+    .tab {
+      border-radius: 0;
+    }
+
     .tab.active {
       border-bottom: solid 2px var(--active, var(--primary));
     }
@@ -1157,6 +1161,7 @@ export default {
 }
 
 .tabbed-container .tabs.horizontal li.tab a {
+  border-radius: 0;
   min-height: var(--dev-conversation-tab-row);
   height:     var(--dev-conversation-tab-row);
   padding:    0 var(--dev-conversation-tab-pad);

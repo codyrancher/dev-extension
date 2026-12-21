@@ -243,6 +243,7 @@ export default {
   line-height:   18px;
   border:        0;
   border-bottom: 2px solid transparent;
+  border-radius: 0;
   background:    transparent;
   color:         var(--muted);
   font:          inherit;
@@ -266,7 +267,7 @@ export default {
 
   // Unseen content on an unselected tab (G1): accent tint and halo breathing like UiMenuItem's pulse.
   &--pulse {
-    border-radius:    var(--dev-r-ctl) var(--dev-r-ctl) 0 0;
+    border-radius:    0;
     background-color: color-mix(in srgb, var(--dev-accent) 8%, transparent);
     color:            var(--dev-accent);
     font-weight:      600;
