@@ -567,6 +567,22 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
   /** The chats of these machine workspaces in the caller's own pod's list (`who.conversations()`, their ids). */
   const chatsOf = (who, names) => (who.conversations?.() || []).filter((id) => names.some((name) => machinesOwnsId(name, id)));
 
+  /**
+   * Its chats ended by agents-api's own end (M9, W6), resting ones too, so nothing in the person's conversations names
+   * a workspace or a machine that is gone. One that will not end does not keep what is being removed: the answer names
+   * it, and it stays in their conversations to end there. The pages are told of the ones that went.
+   */
+  async function endChats(who, chats) {
+    const ended = await Promise.all(chats.map((id) => agent(who, '/conversations/end', { id }).then((said) => said?.ok === true, () => false)));
+    const kept = chats.filter((id, i) => !ended[i]);
+
+    who.ended?.(chats.filter((id, i) => ended[i]));
+
+    return kept.length ? {
+      notEnded: kept, said: `${ kept.length === 1 ? 'A chat' : `${ kept.length } chats` } could not be ended. ${ kept.length === 1 ? 'It stays' : 'They stay' } in your conversations: end ${ kept.length === 1 ? 'it' : 'them' } there.`,
+    } : {};
+  }
+
   /** The record's data changed by `data`, as a merge patch (server.mjs's k8s sends a PATCH as one). */
   function patch(who, machine, data) {
     return k8s(machinesRecordPath(who.userId, `${ MACHINES_PREFIX }${ machine.id }`), { method: 'PATCH', body: JSON.stringify({ data }) });
@@ -843,27 +859,28 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
     },
 
     /**
-     * Remove (M9): agents-api stops what runs there by its exact recorded names and deletes the key and the password,
-     * then the workspaces' records and the machine's go. authorized_keys is the person's to edit: the answer names the
-     * line by its comment.
+     * Remove (M9): its workspaces' chats end, agents-api stops what runs there by its exact recorded names and deletes
+     * the key and the password, then the workspaces' records and the machine's go. authorized_keys is the person's to
+     * edit: the answer names the line by its comment, and any chat that would not end.
      */
     async remove(who, id) {
       const machine = await machineOf(who, id);
       const workspaces = await workspacesOf(who, machine);
       const chats = chatsOf(who, workspaces.map((w) => w.name));
+      // Before the machine goes: ending a chat stops its CLI there, over the connection the removal closes.
+      const notEnded = await endChats(who, chats);
 
       await agent(who, '/machines/remove', {
         id:            machine.id,
         terminals:     workspaces.flatMap((w) => w.terminals.map((t) => `wb-${ machine.id }-${ t.tab }`)),
         conversations: chats,
       });
-      who.ended?.(chats);
       for (const w of workspaces) {
         await k8s(machinesRecordPath(who.userId, `${ MACHINES_WORKSPACE_PREFIX }${ w.name }`), { method: 'DELETE' }).catch(absent);
       }
       await k8s(machinesRecordPath(who.userId, `${ MACHINES_PREFIX }${ machine.id }`), { method: 'DELETE' }).catch(absent);
 
-      return { removed: true, authorizedKeysComment: machine.publicKey ? machine.publicKey.split(' ').pop() : '' };
+      return { removed: true, authorizedKeysComment: machine.publicKey ? machine.publicKey.split(' ').pop() : '', ...notEnded };
     },
 
     /**
@@ -949,27 +966,21 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
     },
 
     /**
-     * Remove a machine workspace (W6): its terminals' tmux sessions ended by their exact names, then its record. The
-     * folder and the CLIs' transcripts on the machine stay as they were.
+     * Remove a machine workspace (W6): its chats end, its terminals' tmux sessions end by their exact names, then its
+     * record goes. The folder and the CLIs' transcripts on the machine stay as they were.
      */
     async workspaceRemove(who, name) {
       const workspace = await workspaceOf(who, name);
       const machine = await machineOf(who, workspace.machine).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
-      const chats = chatsOf(who, [workspace.name]);
+      // Its chats first: ending one stops its CLI on the machine and keeps its transcript there (W6).
+      const notEnded = await endChats(who, chatsOf(who, [workspace.name]));
 
-      // Its chats' CLIs first, by their ids: ending one stops its CLI on the machine and keeps its transcript there (W6).
-      for (const chat of chats) {
-        if ((await agent(who, '/conversations/end', { id: chat }))?.ok !== true) {
-          throw machinesFail(502, `${ chat } could not be ended, so ${ workspace.name } is kept: ask again.`);
-        }
-      }
-      who.ended?.(chats);
       for (const t of machine ? workspace.terminals : []) {
         await agent(who, '/machines/terminal-end', { id: machine.id, session: `wb-${ machine.id }-${ t.tab }` });
       }
       await k8s(machinesRecordPath(who.userId, `${ MACHINES_WORKSPACE_PREFIX }${ workspace.name }`), { method: 'DELETE' }).catch(absent);
 
-      return { removed: true };
+      return { removed: true, ...notEnded };
     },
 
     /**

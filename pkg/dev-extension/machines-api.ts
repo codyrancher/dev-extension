@@ -117,8 +117,14 @@ export function useKeyOnMachine(id: string): Promise<{ signIn: 'key' | 'password
   return devFetch(`${ DEV_API }/me/machines/${ encodeURIComponent(id) }/use-key`, { method: 'POST', body: JSON.stringify({}), timeoutMs: 60_000 });
 }
 
+/** What a removal could not end: chats that stay in the person's conversations, by id, and the sentence that says so. */
+export interface NotEnded {
+  notEnded?: string[];
+  said?: string;
+}
+
 /** Remove one and its workspaces: `{ removed, authorizedKeysComment }`, the comment of the line to take out by hand. */
-export function removeMachine(id: string): Promise<{ removed: boolean; authorizedKeysComment?: string }> {
+export function removeMachine(id: string): Promise<{ removed: boolean; authorizedKeysComment?: string } & NotEnded> {
   return devFetch(`${ DEV_API }/me/machines/${ encodeURIComponent(id) }`, { method: 'DELETE', timeoutMs: 60_000 });
 }
 
@@ -132,8 +138,8 @@ export function readMachineWorkspace(name: string): Promise<MachineWorkspace> {
   return devFetch(`${ DEV_API }/me/machine-workspaces/${ encodeURIComponent(name) }`, { timeoutMs: 10_000 });
 }
 
-/** Remove a machine workspace: its terminals stop, the folder stays. */
-export function removeMachineWorkspace(name: string): Promise<{ removed: boolean }> {
+/** Remove a machine workspace: its chats and terminals stop, the folder stays. */
+export function removeMachineWorkspace(name: string): Promise<{ removed: boolean } & NotEnded> {
   return devFetch(`${ DEV_API }/me/machine-workspaces/${ encodeURIComponent(name) }`, { method: 'DELETE', timeoutMs: 60_000 });
 }
 
