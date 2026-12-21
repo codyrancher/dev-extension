@@ -421,7 +421,20 @@ export class ProviderAdapter extends EventEmitter {
       model:     opts.model || '',
       effort:    opts.effort || '',
       mode:      opts.mode || '',
+      // A machine chat's as an agents-api let go of it, a turn running included (C9).
+      ...opts.kept,
     });
+  }
+
+  /** What a machine chat keeps for the next agents-api when this one lets go of it (machine-transport.mjs; C9). */
+  _kept(more) {
+    const {
+      phase, turns, activeRequests, turnId, model, effort, mode, usage,
+    } = this.state;
+
+    return {
+      phase, turns, activeRequests, turnId, model, effort, mode, usage, ...more,
+    };
   }
 
   /**

@@ -1,0 +1,318 @@
+/**
+ * The restore rig for machine chats (C9): what a page is given for a machine's structured chat before agents-api
+ * restarts and after it, for claude (stream-json) and agy (ACP). On a machine the CLI goes on while agents-api is down,
+ * so a turn running at a restart is still running after it: the restored chat says so, takes the rest of it, and ends
+ * it, every step once. The machine is this test's own (a stand-in ssh runs its side here, as machines-a3-chat.test.mjs
+ * does), and its CLIs the restore rig's stand-ins (fixtures/restore-rig/), which write their transcripts as the real
+ * ones do.
+ *
+ * SIGTERM is a release's restart (state-api.sh): the chat keeps what it has drawn as of the byte it has had
+ * (machine-transport.mjs, detach) and the next agents-api goes on from both. SIGKILL keeps nothing: the chat is read
+ * back from the machine's transcript, and what it says after the byte it had comes in one turn that its end ends.
+ */
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { chatSocketQuery } from '../chat-socket.mjs';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
+
+const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const RIG = path.join(PKG, 'tests/fixtures/restore-rig');
+const TOKEN = 'c'.repeat(64);
+const MID = 'fghij67890';
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let dir;
+let port;
+let agents;
+
+// As machines-a3-chat.test.mjs's: a master makes its socket and stays while it is there; a client runs its command as
+// the config's User, in that user's home, with its own stdin.
+const FAKE_SSH = `#!/bin/sh
+for a; do last=$a; done
+sock=; op=; master=; cfg=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -S) sock=$2; shift ;;
+    -O) op=$2; shift ;;
+    -F) cfg=$2; shift ;;
+    -M) master=1 ;;
+    -o) shift ;;
+  esac
+  shift
+done
+if [ "$op" = check ]; then [ -e "$sock" ]; exit $?; fi
+if [ "$op" = exit ]; then rm -f "$sock"; exit 0; fi
+if [ -n "$master" ]; then : > "$sock"; while [ -e "$sock" ]; do sleep 0.1; done; exit 255; fi
+[ -e "$sock" ] || { echo 'user@host: Permission denied (publickey).' >&2; exit 255; }
+HOME=$HOME/$(sed -n 's/^User //p' "$cfg"); export HOME
+cd "$HOME" || exit 1
+exec /bin/sh -c "$last"
+`;
+
+// As long as a loaded run needs: a wait is never the thing tested.
+async function until(check, what, ms = 30_000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) {
+    const got = await check();
+
+    if (got) {
+      return got;
+    }
+  }
+  assert.fail(`timed out waiting for ${ what }`);
+}
+
+async function post(route, body) {
+  const res = await fetch(`http://127.0.0.1:${ port }${ route }`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-state-token': TOKEN }, body: JSON.stringify(body),
+  });
+
+  return { status: res.status, body: await res.json() };
+}
+
+const seedDir = () => path.join(dir, 'seed');
+const machineHome = () => path.join(dir, 'homes', 'dev');
+const holder = (conv) => path.join(machineHome(), '.workbench', MID, conv);
+const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+
+/** agents-api on the test's folders; resolves once it listens. */
+async function startAgents() {
+  agents = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seedDir(), 'state-api.mjs')], {
+    env: {
+      ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('TMUX'))),
+      PATH:                         `${ path.join(dir, 'bin') }:${ process.env.PATH }`,
+      HOME:                         path.join(dir, 'homes'),
+      CLAUDE_HARNESS_API:           'http://127.0.0.1:1',
+      STATE_API_PORT:               String(port),
+      STATE_API_SEED:               seedDir(),
+      STATE_API_TOKEN_FILE:         path.join(dir, 'token'),
+      STATE_API_AGENT_ROOT:         path.join(dir, 'agent'),
+      STATE_API_WORKSPACES:         path.join(dir, 'workspaces'),
+      STATE_API_PROC:               path.join(dir, 'proc'),
+      STATE_API_STRUCTURED_IDLE_MS: '3600000',
+    },
+    stdio: ['ignore', 'ignore', fs.openSync(path.join(dir, 'agents.log'), 'a')],
+  });
+  await until(() => fetch(`http://127.0.0.1:${ port }/served`).then((r) => r.ok, () => false), 'agents-api to listen');
+}
+
+/**
+ * SIGTERM is a release's restart; SIGKILL leaves agents-api no moment to keep anything. Up again either way, and on
+ * once chat `id` is attached again: a message typed before then is refused (as one is in the pod), so a check of what
+ * the page is given waits for the chat itself, not for what was kept of it.
+ */
+async function restart(id, signal = 'SIGTERM') {
+  const log = path.join(dir, 'agents.log');
+  const attached = () => read(log).split(`restored structured session ${ id } (`).length;
+  const had = attached();
+  const gone = new Promise((resolve) => agents.on('exit', resolve));
+
+  agents.kill(signal);
+  await gone;
+  await startAgents();
+  await until(() => attached() > had, `${ id } attached again`);
+}
+
+before(async() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'machines-c9-'));
+  const w = path.join(dir, 'agent');
+
+  for (const sub of ['seed', 'bin', 'agent/sessions', 'agent/conversations', 'agent/.home', 'workspaces', 'proc', 'homes/dev/proj', 'homes/dev/.local/bin']) {
+    fs.mkdirSync(path.join(dir, sub), { recursive: true });
+  }
+  for (const name of fs.readdirSync(path.join(PKG, 'seed/agent')).filter((n) => /\.(mjs|py)$/.test(n) || n === 'machine-askpass.sh')) {
+    fs.copyFileSync(path.join(PKG, 'seed/agent', name), path.join(seedDir(), name));
+  }
+  for (const shared of ['chat-read.mjs', 'chat-frames.mjs', 'chat-socket.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'agent-reads.mjs', 'terminal-socket.mjs', 'dev-api/ws-frame.mjs', 'agy-state.mjs']) {
+    fs.copyFileSync(path.join(PKG, shared), path.join(seedDir(), path.basename(shared)));
+  }
+  fs.writeFileSync(path.join(seedDir(), 'sessions.sh'), fs.readFileSync(path.join(PKG, 'seed/agent/sessions.sh'), 'utf8')
+    .replace(/^(SESSIONS|WORKDIR|AGENT_HOME|PANES|IMAGES)=\/workspace\//gm, `$1=${ w }/`)
+    .replace('/bin/sh /seed/sessions.sh', `/bin/sh ${ seedDir() }/sessions.sh`), { mode: 0o755 });
+  fs.writeFileSync(path.join(seedDir(), 'shell.sh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  for (const cli of ['claude', 'agy']) {
+    // Never here: a machine's CLI runs on the machine.
+    fs.writeFileSync(path.join(dir, 'bin', cli), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(machineHome(), '.local/bin', cli), `#!/bin/sh\nexec ${ process.execPath } ${ path.join(RIG, cli) } "$@"\n`, { mode: 0o755 });
+  }
+  fs.writeFileSync(path.join(dir, 'bin/tmux'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'bin/kubectl'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', '', '-f', path.join(dir, 'hostkey')]);
+  const hostLine = fs.readFileSync(path.join(dir, 'hostkey.pub'), 'utf8').trim().split(' ').slice(0, 2).join(' ');
+
+  fs.writeFileSync(path.join(dir, 'bin/ssh'), FAKE_SSH, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'bin/ssh-keyscan'), `#!/bin/sh\necho "host ${ hostLine }"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'proc/stat'), `cpu 1 2 3\nbtime ${ Math.floor(Date.now() / 1000) - 3600 }\n`);
+  fs.writeFileSync(path.join(dir, 'token'), TOKEN, { mode: 0o600 });
+  port = await new Promise((resolve) => {
+    const probe = net.createServer().listen(0, '127.0.0.1', () => {
+      const { port: free } = probe.address();
+
+      probe.close(() => resolve(free));
+    });
+  });
+  await startAgents();
+  assert.equal((await post('/machines/key', { id: MID, name: 'dev' })).status, 200);
+  const scanned = (await post('/machines/scan', { id: MID, host: 'host', port: 22 })).body;
+
+  assert.equal((await post('/machines/pin', { id: MID, host: 'host', port: 22, type: scanned.type, key: scanned.key })).status, 200);
+  assert.equal((await post('/machines/check', { id: MID, host: 'host', port: 22, user: 'dev', signIn: 'key' })).body.state, 'connected');
+});
+
+after(async() => {
+  agents?.kill('SIGKILL');
+  if (dir) {
+    for (const conv of fs.existsSync(path.join(machineHome(), '.workbench', MID)) ? fs.readdirSync(path.join(machineHome(), '.workbench', MID)) : []) {
+      for (const name of ['pid', 'tpid']) {
+        try {
+          process.kill(Number(read(path.join(holder(conv), name))), 'SIGKILL');
+        } catch {}
+      }
+    }
+    for (const sock of fs.existsSync(path.join(dir, 'agent/.machines', MID)) ? fs.readdirSync(path.join(dir, 'agent/.machines', MID)).filter((n) => /^m\d+$/.test(n)) : []) {
+      fs.rmSync(path.join(dir, 'agent/.machines', MID, sock), { force: true });
+    }
+    await sleep(300);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** The states a page opening the chat now is given, until `check` holds of one: a page load's. */
+async function pageState(id, cli, adapter, check, what) {
+  const url = `ws://127.0.0.1:${ port }/conversations/chat?id=${ id }&${ chatSocketQuery({
+    off: 0, soff: 0, sub: '', proj: '-workspace-conversations', home: path.join(dir, 'agent/.home'), cli, adapter,
+  }) }`;
+  const ws = new WebSocket(url, { headers: { 'x-state-token': TOKEN } });
+  const states = [];
+
+  ws.onmessage = (event) => {
+    const frame = JSON.parse(event.data);
+
+    frame.kind === 'adapter_state' && states.push(frame.state);
+  };
+  ws.onerror = () => {};
+  try {
+    return await until(() => states.findLast(check), what);
+  } finally {
+    ws.close();
+  }
+}
+
+const STEP = /Done \d+\.|All \d+ done\.|Reply: \w+/g;
+/** What the page draws of a chat: each turn's words (the steps, in order), its tool calls and how it ended. */
+const view = (state) => ({
+  phase: state.phase,
+  model: state.model,
+  // The turn running, which the page times ("working since"): none once it ends.
+  turn:  state.turnId || null,
+  turns: state.turns.map((t) => (t.role === 'user'
+    ? { role: 'user', text: t.text }
+    : {
+      role: 'assistant', said: t.text.match(STEP) || [], tools: (t.toolCalls || []).length, status: t.status,
+    })),
+});
+const said = (v) => v.turns.flatMap((t) => t.said || []);
+const done = (n) => (s) => s.phase === 'idle' && !s.turns.some((t) => t.status === 'working') && (s.turns.at(-1)?.text || '').includes(`All ${ n } done.`);
+const steps = (n) => [...Array.from({ length: n }, (_, i) => `Done ${ i + 1 }.`), `All ${ n } done.`];
+let made = 0;
+
+for (const [cli, adapter, model] of [['claude', 'stream-json', 'claude-stand-in-5'], ['agy', 'acp', 'agy-stand-in-model']]) {
+  /** A machine chat on the stand-in, started, and its holder's `out` on the machine. */
+  const begin = async() => {
+    const folder = path.join(machineHome(), 'proj');
+    const { body } = await post('/conversations/new', { machine: { id: MID, workspace: 'rig', folder }, adapter });
+
+    assert.equal(body.id, `m-rig-${ ++made }`, JSON.stringify(body));
+    assert.equal((await post('/conversations/start', { id: body.id, cli })).status, 200);
+
+    return { id: body.id, out: () => read(path.join(holder(body.id), 'out')) };
+  };
+  const type = async(id, text) => {
+    const typed = await post('/conversations/type', { id, text });
+
+    assert.equal(typed.status, 200, JSON.stringify(typed.body));
+  };
+
+  test(`machine ${ cli }: a restart after a turn of several steps gives the page the chat it had`, async() => {
+    const { id } = await begin();
+
+    await type(id, 'STEPS 4 40');
+    const was = view(await pageState(id, cli, adapter, done(4), 'the turn to end'));
+
+    assert.deepEqual(said(was), steps(4), 'the live chat itself');
+    assert.equal(was.model, model);
+    await restart(id);
+    // Every turn, every text once and in order, the tool calls, idle, and the model its replies ran on.
+    assert.deepEqual(view(await pageState(id, cli, adapter, done(4), 'the restored state')), was);
+    // Mutations: nothing kept at the detach, or the kept state not read - the history read back (agy's text joined,
+    // claude's model the launch's).
+  });
+
+  test(`machine ${ cli }: a restart in the middle of a turn says it is working, then takes the rest of it, every step once, a message sent meanwhile after it, and a restart after it changes nothing`, async() => {
+    const { id, out } = await begin();
+    let ended;
+
+    // Twice: a turn on its own, and one with a message sent while it runs, which waits for it as with no restart.
+    for (const [n, typed, said2, all, turns] of [[6, '', 1, steps(6), 2], [4, 'hello', 2, [...steps(6), ...steps(4), 'Reply: hello'], 6]]) {
+      await type(id, `STEPS ${ n } 2000`);
+      await until(() => (out().match(/Done 2\./g) || []).length === said2, 'two steps said on the machine');
+      await restart(id);
+      const running = view(await pageState(id, cli, adapter, (s) => s.turns.at(-1)?.role === 'assistant', 'the restored state'));
+
+      // Not "Interrupted before replying", not idle with Stop gone: the turn is running on the machine.
+      assert.equal(running.phase, 'working', JSON.stringify(running));
+      assert.equal(running.turns.at(-1).status, 'working');
+      typed && await type(id, typed);
+      ended = view(await pageState(id, cli, adapter, (s) => s.phase === 'idle' && s.turns.length === turns, 'the turns to end'));
+      assert.deepEqual(said(ended), all, 'each step once, in order, none lost');
+      const turn = ended.turns[ended.turns.length - (typed ? 3 : 1)];
+
+      assert.deepEqual([turn.tools, turn.status, ended.turn, ended.model], [n, 'completed', null, model]);
+    }
+    await restart(id);
+    assert.deepEqual(view(await pageState(id, cli, adapter, (s) => s.phase === 'idle' && s.turns.length === 6, 'the state after a restart')), ended);
+    // And it goes on.
+    await type(id, 'again');
+    const next = view(await pageState(id, cli, adapter, (s) => s.phase === 'idle' && s.turns.length === 8, 'the next turn'));
+
+    assert.deepEqual(said(next), [...said(ended), 'Reply: again']);
+    if (cli === 'agy') {
+      // One agy hears four agents-apis here: an answer still due to the last one must not be taken for one of this
+      // one's, so no request id is used twice in all it is sent.
+      const ids = read(path.join(holder(id), 'in')).split('\n').filter((l) => l.includes('"method"')).map((l) => JSON.parse(l).id).filter((n) => n !== undefined);
+
+      assert.ok(ids.length >= 7, ids.join());
+      assert.equal(new Set(ids).size, ids.length, `request ids: ${ ids.join() }`);
+    }
+    // Mutations: the running turn not taken back - its frames in a turn each, the text twice, working for ever; agy's
+    // ids from 1; the phase idle at the start's end; the kept turn's end leaving it working or running, or not sending
+    // what waited.
+  });
+}
+
+test('machine claude: an agents-api killed in the middle of a turn keeps nothing, and the rest of the turn comes in one turn that its end ends', async() => {
+  const cli = 'claude';
+  const adapter = 'stream-json';
+  const folder = path.join(machineHome(), 'proj');
+  const { body: { id } } = await post('/conversations/new', { machine: { id: MID, workspace: 'rig', folder }, adapter });
+
+  made += 1;
+  assert.equal((await post('/conversations/start', { id, cli })).status, 200);
+  await post('/conversations/type', { id, text: 'STEPS 6 1500' });
+  await until(() => read(path.join(holder(id), 'out')).includes('Done 2.'), 'two steps said on the machine');
+  await restart(id, 'SIGKILL');
+  const ended = view(await pageState(id, cli, adapter, done(6), 'the turn to end'));
+  const words = said(ended);
+
+  // Nothing stuck working, and nothing lost. What claude said between the byte the killed agents-api had and the
+  // restart can be both in the history read back and in the turn after it: that is what keeping the state is for.
+  assert.equal(ended.phase, 'idle');
+  assert.deepEqual([...new Set(words)], steps(6));
+  assert.equal(ended.model, 'claude-stand-in-5');
+  // Mutation: no turn of claude's own after an attach - a turn a frame, the last working for ever.
+});

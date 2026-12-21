@@ -135,7 +135,7 @@ export function machineChat(at, { folder, argv, offsetFile, retryMs = 2_000, tim
   const stderr = new EventEmitter();
   const queue = [];
   const sleep = () => new Promise((resolve) => timers.setTimeout(resolve, retryMs));
-  let offset = Number(fs.existsSync(offsetFile) && fs.readFileSync(offsetFile, 'utf8')) || 0;
+  let offset = parseInt(fs.existsSync(offsetFile) && fs.readFileSync(offsetFile, 'utf8')) || 0;
   let parts = [];
   let typed = '';
   let delivered = -1;
@@ -310,6 +310,8 @@ export function machineChat(at, { folder, argv, offsetFile, retryMs = 2_000, tim
     /** Let go of here, the CLI left running on the machine for the next agents-api to attach to. */
     detach() {
       reader?.kill('SIGKILL');
+      // With what the chat has drawn as of the byte it has had: the next goes on from both (C9).
+      proc.emit('keep', (state) => fs.writeFileSync(offsetFile, `${ offset }\n${ JSON.stringify(state) }`));
       exit(null);
     },
   });

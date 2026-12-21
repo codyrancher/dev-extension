@@ -72,6 +72,11 @@ const seedDir = () => path.join(dir, 'seed');
 const machineHome = () => path.join(dir, 'homes', 'dev');
 const holder = (conv) => path.join(machineHome(), '.workbench', MID, conv);
 const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+/** What of conversation `id` is in the pod: its records beside the sessions, its directory, and its history's copy. */
+const leftHere = (id) => [
+  ...fs.readdirSync(path.join(dir, 'agent/sessions')).filter((n) => n === id || n.startsWith(`${ id }.`)),
+  ...(fs.existsSync(path.join(dir, 'agent/.machine-cache', id)) ? ['.machine-cache'] : []),
+];
 const alive = (pid) => {
   try {
     process.kill(pid, 0);
@@ -198,12 +203,13 @@ test('a machine chat runs its CLI on the machine; agents-api stopping leaves it 
   agents.kill('SIGTERM');
   await stopped;
   assert.ok(alive(pid), 'the CLI goes on on the machine');
-  const had = Number(read(path.join(dir, 'agent/sessions', `${ id }.machine-offset`)));
+  // The byte it had, and on the line after it what the chat had drawn (C9's restore, machines-c9-restore.test.mjs).
+  const had = parseInt(read(path.join(dir, 'agent/sessions', `${ id }.machine-offset`)));
 
   assert.ok(had > 0 && had <= out().length, `the offset kept: ${ had }`);
   await startAgents();
   await until(() => out().includes('"result"') && out().includes('tick 10/10'), 'the turn to finish');
-  await until(() => Number(read(path.join(dir, 'agent/sessions', `${ id }.machine-offset`))) === fs.statSync(path.join(holder(id), 'out')).size, 'all of it read');
+  await until(() => parseInt(read(path.join(dir, 'agent/sessions', `${ id }.machine-offset`))) === fs.statSync(path.join(holder(id), 'out')).size, 'all of it read');
   assert.equal(Number(read(path.join(holder(id), 'pid'))), pid, 'attached to, not started again');
   // Its history, copied from the machine into the cache home before the attach.
   const cached = path.join(dir, 'agent/.machine-cache', id, '.claude/projects', fs.realpathSync(folder).replace(/\//g, '-'));
@@ -218,6 +224,7 @@ test('a machine chat runs its CLI on the machine; agents-api stopping leaves it 
   assert.equal((await post('/conversations/end', { id })).status, 200);
   await until(() => !alive(pid) && !fs.existsSync(holder(id)), 'the CLI ended and its files gone', 10_000);
   assert.ok(Date.now() - t0 < 10_000);
+  await until(() => leftHere(id).length === 0, `nothing of it here: ${ leftHere(id) }`);
   assert.equal(read(path.join(dir, 'pod-claude')), '', 'and nothing ran here at any point');
 
   // One made with the terminal asked for, as the sign-in's is: on a machine it still runs structured, on the machine.
@@ -228,8 +235,17 @@ test('a machine chat runs its CLI on the machine; agents-api stopping leaves it 
   await until(() => fs.existsSync(path.join(holder(other), 'pid')), 'its holder on the machine');
   assert.equal(read(path.join(dir, 'pod-pane')), '', 'never a pane here');
   assert.equal((await post('/conversations/end', { id: other })).status, 200);
+  // One never started, with the byte an end left when its machine could not be reached: ended, none of it stays.
+  const unstarted = (await post('/conversations/new', { machine: { id: MID, workspace: 'lab', folder }, adapter: 'stream-json' })).body.id;
+
+  fs.writeFileSync(path.join(dir, 'agent/sessions', `${ unstarted }.machine-offset`), '5');
+  fs.mkdirSync(path.join(dir, 'agent/.machine-cache', unstarted, '.claude'), { recursive: true });
+  assert.ok(leftHere(unstarted).length >= 3, leftHere(unstarted).join());
+  assert.equal((await post('/conversations/end', { id: unstarted })).status, 200);
+  await until(() => [other, unstarted].every((c) => leftHere(c).length === 0), `nothing of them here: ${ leftHere(other) } ${ leftHere(unstarted) }`);
   // Mutations: the detach on SIGTERM gone - the CLI ends with agents-api; machineOpts's spawn gone - claude runs here
-  // (pod-claude); `machine: true` gone - the pod's connection helper is asked; restore without the offset - ticks twice.
+  // (pod-claude); `machine: true` gone - the pod's connection helper is asked; restore without the offset - ticks twice;
+  // any of an end's machine records kept - it stays here.
 });
 
 

@@ -400,6 +400,14 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     this._attachProcessListeners(this.proc);
     // What a machine's transport still holds of the person's messages (machine-transport.mjs, `held`).
     this.proc.on?.('held', (texts) => this.updateState({ machineHeld: texts }));
+    this.proc.on?.('keep', (save) => save(this._kept()));
+    // A turn running when the last agents-api let go (C9): the frames after the kept byte are its. With none kept, they
+    // gather in one of claude's own, ended by its result, not a turn each.
+    this.opts.machine && (this.state.turnId
+      ? this._activeTurn ||= {
+        turnId: this.state.turnId, assistantTurn: this.state.turns.findLast((t) => t.id === this.state.turnId), handed: true, own: true, resolve() {}, reject() {},
+      }
+      : this._ownTurnNext = true);
 
     this.started = true;
     // Idle once claude has answered, and not before: a claude that exits at its start was said to be up, and a warm
@@ -411,7 +419,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     }
     this.updateState({
       sessionId: opts.sessionId || this.state.sessionId || '',
-      phase:     'idle',
+      phase:     this._activeTurn?.own ? this.state.phase : 'idle',
       error:     '',
     });
 
