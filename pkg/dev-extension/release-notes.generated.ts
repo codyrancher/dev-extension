@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1041",
+    "date": "2026-12-21",
+    "summary": "A discussion started as a structured Antigravity chat gets its finding again: the comment, file and line go to the agent with your first message, without showing in the chat."
+  },
+  {
     "version": "0.3.1040",
     "date": "2026-12-21",
     "summary": "A conversation is no longer put to sleep for being idle while a helper agent it started is still working, so long checks are not cut off."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1010",
     "date": "2026-12-16",
     "summary": "Fixed Antigravity transcript hydration so assistant replies are never swallowed by unmatched tool calls, and added an interrupted-turn notice with a Continue action when a turn is cut off mid-run."
-  },
-  {
-    "version": "0.3.1009",
-    "date": "2026-12-16",
-    "summary": "Automatically revived crashed structured chat processes on reconnect or send and capped stored turns and tool outputs so long conversations stay fast and stable."
   }
 ];
 

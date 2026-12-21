@@ -20,6 +20,11 @@ const AGY_ENVELOPE_LINES = /^(?:Created At|Completed At):[^\n]*\n?/gm;
 const AGY_EXIT_CODE = /Command exited with code (\d+)/;
 const AGY_USER_REQUEST = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/g;
 const AGY_USER_META_BLOCKS = /<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>[\s\S]*?<\/(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>/g;
+/**
+ * A discussion's context, sent after the person's words as an embedded resource (agy-acp-adapter.mjs, CONTEXT_URI): agy
+ * writes it into the message as `Content of <uri>:` and its text, and replays it so. The model's, never the drawn turn's.
+ */
+export const AGY_CONTEXT = /\s*Content of workbench:\/\/context:\n[\s\S]*$/;
 
 function unwrapAgyUserText(raw) {
   const str = String(raw || '');
@@ -29,7 +34,7 @@ function unwrapAgyUserText(raw) {
 
   AGY_USER_REQUEST.lastIndex = 0;
   while ((m = AGY_USER_REQUEST.exec(stripped)) !== null) {
-    const inner = m[1].trim();
+    const inner = m[1].replace(AGY_CONTEXT, '').trim();
 
     if (inner) {
       matches.push(inner);
