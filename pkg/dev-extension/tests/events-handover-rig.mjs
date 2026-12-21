@@ -136,7 +136,40 @@ try {
   globalThis.rigSlow.splice(0).forEach((answer) => answer());
   await wait(5);
   out.steps.push({ step: 'a slow read', heard: third });
+  globalThis.rigSlow = undefined;
+
+  // The footer, which watches the machines on every page, remounted by the navigation as well as the page (the
+  // verifier's "All up" on 0.3.10038): both let go and both watch again in one flush, and both hear one read.
+  const userOf = (d) => d?.machines?.[0]?.user || null;
+  const stopFooter = events.watch(PATH, () => {});
+
+  await wait(5);
+  reads = readsNow();
+  frames = subs().length;
+  const page = [];
+  const footer = [];
+
   stopThird();
+  stopFooter();
+  const stopFooterAgain = events.watch(PATH, (d) => footer.push(userOf(d)));
+  const stopPage = events.watch(PATH, (d) => page.push(userOf(d)));
+
+  await wait(20);
+  out.steps.push({
+    step: 'a remounted footer', footer, page, reads: (globalThis.rigReads || []).slice(reads), frames: subs().length - frames,
+  });
+
+  // The footer alone remounted, the page still watching: what was last heard, with nothing read.
+  reads = readsNow();
+  const footerAlone = [];
+
+  stopFooterAgain();
+  const stopFooterAlone = events.watch(PATH, (d) => footerAlone.push(userOf(d)));
+
+  await wait(20);
+  out.steps.push({ step: 'the footer alone remounted', heard: footerAlone, reads: readsNow() - reads });
+  stopFooterAlone();
+  stopPage();
   stopNew();
   stopOther();
 } catch (e) {

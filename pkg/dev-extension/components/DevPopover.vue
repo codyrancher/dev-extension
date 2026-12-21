@@ -134,7 +134,8 @@ export default {
      *   on to the control after it.
      * - `cascade`: a card off a row of a hover panel, beside the row (`side="left"` or `right`). The pointer opens it
      *   and keeps both it and the panel it came from open; focus on the row alone does not, so the arrows can run down
-     *   the rows. Enter or the arrow toward it opens it on its first control; Escape or the arrow away goes back.
+     *   the rows. Enter or the arrow toward it opens it on its first control; Escape or the arrow away goes back. One
+     *   cascade off a panel is open at a time.
      *
      * A touch is not a hover: a tap pins it, and a tap elsewhere closes it.
      */
@@ -232,6 +233,14 @@ export default {
       if (this.hoverMode) {
         this.$emit('toggle', now);
       }
+      // One card off a list at a time (M12): one its focus held stayed up under the next row's card.
+      if (now && this.hoverMode === 'cascade') {
+        for (const other of this.parentPopover?.cascades || []) {
+          if (other !== this && other.hoverMode === 'cascade' && other.shown) {
+            other.dismiss('another');
+          }
+        }
+      }
 
       return now ? this.show() : this.hide();
     },
@@ -328,6 +337,7 @@ export default {
           if (inside) {
             this.anchorEl()?.focus?.({ preventScroll: true });
           }
+          this.parentPopover?.letGo();
 
           return true;
         },
@@ -389,6 +399,18 @@ export default {
     /** The control, the panel or a cascade off it: where a press or the focus still belongs to this popover. */
     holds(node) {
       return !!this.triggerEl?.contains(node) || this.panelHolds(node);
+    },
+
+    /**
+     * A menu in this cascade's panel was shut by Escape (a machine card's caret, M12): the focus it hands back here
+     * does not keep the card up, so the pointer alone does, as after the pointer left it. A key pin still holds it.
+     */
+    letGo() {
+      if (this.hoverMode !== 'cascade' || !this.shown) {
+        return;
+      }
+      this.quiet = true;
+      this.sync();
     },
 
     /** A cascade's panel has the pointer, or has lost it: the panel the cascade came from stays while it does. */

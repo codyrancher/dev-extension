@@ -439,20 +439,39 @@ import { linkPaths } from './chat-links.mjs';
 /**
  * What goes into a media placeholder once its thumbnail has been read, for every host that draws
  * a log: the drawer's ChatPane and the bar's and the cards' ChatTurns. `data` is a data URL, or
- * `missing` / `large` from `thumbFor`.
+ * `missing` / `large` from `thumbFor`, or `broken` for one whose bytes did not draw (thumbInto).
+ *
+ * A picture that cannot be drawn says its name: an empty chip, or a broken image with no alt, left a hole in the
+ * sentence the path was in ("Look at   please.", M=2's C8 finding).
  */
 export function thumbHtml(path: string, kind: string, data: string): string {
+  const name = escapeHtml(path.split('/').pop() || path);
+
   if (kind === 'video') {
     return '<span class="mc-chat__chip" title="Open the recording">&#9654;</span>';
   }
   if (data === 'missing') {
-    return '<span class="mc-chat__chip mc-chat__chip--missing" title="Not in the workspace">&#10005;</span>';
+    return `<span class="mc-chat__chip mc-chat__chip--missing" title="Not in the workspace: ${ escapeHtml(path) }">&#10005; ${ name }</span>`;
   }
   if (data === 'large') {
-    return '<span class="mc-chat__chip" title="Open the image">&#128444;</span>';
+    return `<span class="mc-chat__chip" title="Open ${ escapeHtml(path) }">&#128444; ${ name }</span>`;
+  }
+  if (data === 'broken') {
+    return `<span class="mc-chat__chip" title="Not a picture this page can draw: ${ escapeHtml(path) }">&#128444; ${ name }</span>`;
   }
 
-  return `<img class="mc-chat__thumb" src="${ escapeHtml(data) }" alt="" title="Open ${ escapeHtml(path) }">`;
+  return `<img class="mc-chat__thumb" src="${ escapeHtml(data) }" alt="${ name }" title="Open ${ escapeHtml(path) }">`;
+}
+
+/**
+ * Fill a media placeholder with its thumbnail, and its name in place of it if the bytes do not draw (a file named .png
+ * that is not one): both hosts that draw a log hydrate through this, so neither leaves a hole.
+ */
+export function thumbInto(box: HTMLElement, path: string, kind: string, data: string): void {
+  box.innerHTML = thumbHtml(path, kind, data);
+  box.querySelector('img')?.addEventListener('error', () => {
+    box.innerHTML = thumbHtml(path, kind, 'broken');
+  }, { once: true });
 }
 
 /** A paste long enough that the input box folded it is worth folding here too. */

@@ -370,6 +370,8 @@ const hookSegments = computed(() => {
         </template>
       </Row>
 
+      <!-- Why it was not sent, in agents-api's words, when its ack gave any, as in the drawer. -->
+      <UiText v-if="turn.structured && turn.failed && turn.refused" size="sm" tone="error" data-testid="chat-turn-refused">{{ turn.refused }}</UiText>
       <!-- Not sent (BD-4): Send again, with Remove behind its caret, as in the drawer. -->
       <Row v-if="turn.structured && turn.failed" justify="end">
         <UiSplitButton

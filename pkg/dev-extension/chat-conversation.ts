@@ -170,6 +170,8 @@ export interface ConversationTurn extends ChatMessage {
   structured?: boolean;
   /** Held on this page until the socket can take it. */
   held?: boolean;
+  /** Why its ack refused it, said on its bubble under "not sent" (adapterErrorOf), or '' when that says nothing. */
+  refused?: string;
   /** Sent, and the agent rests or wakes: its badge says it goes once the agent is ready (BD-1w). */
   waking?: boolean;
   toolRows: (ChatToolCall & { summary: string; summaryHtml: string; decided?: AskMark | null })[];
@@ -3100,7 +3102,7 @@ export function useConversation(source: () => ConversationSource) {
       // Its ack said the agent does not have it, so nothing is asked of the transcript (askSent), where an earlier
       // message in the same words would read as this one arrived. Held again, in its place, and sent on the socket.
       pending.value = pending.value.map((x: any) => (x.key === copy.key ? {
-        ...x, held: true, failed: false, code: '', seen: undefined,
+        ...x, held: true, failed: false, code: '', refused: '', seen: undefined,
       } : x));
       if (typeof holdTurn === 'function') {
         holdTurn();
@@ -5384,9 +5386,13 @@ export function useConversation(source: () => ConversationSource) {
           ack = await sendAdapterCommand('send_turn', { text: next.text, attachments: [] }, { waitMs: SEND_TURN_ACK_MS });
         } catch (e: any) {
           if (e?.ack) {
-            // The agent said it does not have it: "not sent" on its bubble, with Send again (settleCopy's one rule).
+            // The agent said it does not have it: "not sent" on its bubble, with Send again (settleCopy's one rule), and
+            // why under it when agents-api said why in words a person reads (a picture too large, one no longer there),
+            // by the rule the red line has, so a code a machine's line says is not said twice.
             devNote('chat', `${ paneId.value }: a message was refused`, e);
-            heldAs(next.key, { code: String(e.code || '') });
+            const refused = adapterErrorOf({ error: e.ack?.error, errorCode: e.code }, agentWord(), onMachine.value);
+
+            heldAs(next.key, { code: String(e.code || ''), refused });
             settleCopy(next.key, 'unrecorded');
             wakeAwaitsAck = false;
             if (wakeSince && !state.value?.waking) {

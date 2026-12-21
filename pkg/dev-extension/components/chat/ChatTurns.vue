@@ -24,7 +24,7 @@ import SubagentStrip from './SubagentStrip.vue';
 import {
   Box, Row, Stack, UiButton, UiChip, UiSpinner, UiText,
 } from '../../ui';
-import { thumbHtml } from '../../chat';
+import { thumbInto } from '../../chat';
 import { isNarrow } from '../../design/narrow';
 import { askTop, followsGrowth } from '../../chat-ask-pin.mjs';
 import type { ConversationTurn } from '../../chat-conversation';
@@ -273,7 +273,7 @@ async function hydrate(): Promise<void> {
       const kind = box.dataset.kind || '';
 
       box.dataset.done = '1';
-      box.innerHTML = thumbHtml(path, kind, kind === 'video' ? '' : await props.thumb(path).catch(() => 'missing'));
+      thumbInto(box, path, kind, kind === 'video' ? '' : await props.thumb(path).catch(() => 'missing'));
     }
   } finally {
     hydrating = false;
