@@ -72,6 +72,26 @@ export const MACHINES_CHAT = { op: 'chat', agent: true };
 /** What agents-api says in `X-State-Features` once it serves `/machines/*` (seed/agent/state-api.mjs, step A1). */
 export const MACHINES_FEATURE = 'machines';
 
+/** What it says once it answers `/machines/terminal-panes`, what each terminal tab's panes are running (spec T5). */
+export const MACHINES_PANES_FEATURE = 'machine-panes';
+
+/** A pane's command that is the shell itself rather than something run in it; a login shell may say `-bash`. */
+const MACHINES_SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'mksh', 'tcsh', 'csh', 'ash']);
+
+/**
+ * Whether a terminal tab has something other than its shell running (spec T5, so Close asks first): `commands` is
+ * each of its tmux panes' current command, as agents-api reads them, by the program's name (any arguments or path
+ * after or before it are not the name). null when that says nothing: no tmux on the machine, no such session, or an
+ * answer that is not a list.
+ */
+export function machinesRunning(commands) {
+  if (!Array.isArray(commands) || !commands.length) {
+    return null;
+  }
+
+  return commands.some((command) => !MACHINES_SHELLS.has(String(command).trim().split(/\s+/)[0].split('/').pop().replace(/^-/, '')));
+}
+
 /**
  * How long dev-api waits on each of agents-api's machine writes: the time agents-api gives the route
  * (seed/agent/state-api.mjs's table) and 5 s more, so a machine that is slow to answer over SSH is agents-api's
@@ -85,6 +105,12 @@ export const MACHINES_AGENT_MS = {
   '/machines/remove':       55_000,
   '/machines/terminal-end': 45_000,
 };
+
+/**
+ * How long a check that began counts as running: dev-api waits no longer than this on agents-api's answer, so a check
+ * whose process went away before it wrote one is no longer `connecting` after it (designs/machines/checks.md, N2).
+ */
+const MACHINES_CHECKING_MS = MACHINES_AGENT_MS['/machines/check'] + 5_000;
 
 /** How many terminal tabs one machine workspace keeps: each is a tmux session on the person's machine, kept running. */
 export const MACHINES_TERMINALS_MAX = 40;
@@ -288,18 +314,23 @@ function machinesOwnRecords(items, userId, kind) {
   return namespace ? (items || []).filter((c) => c?.metadata?.namespace === namespace && c.metadata.labels?.[kind.key] === kind.value) : [];
 }
 
-/** What a check said about each tool: its version, false where it was not found, null before any check. */
+/**
+ * What a check said about each tool: its version, false where it looked and did not find it, and null where it did not
+ * look: before any check, and after one that never signed in (agents-api's NO_TOOLS), which the card must not say is
+ * "Not found".
+ */
 function machinesTools(raw) {
-  const tools = raw && typeof raw === 'object' ? raw : null;
-
   return Object.fromEntries(MACHINES_TOOLS.map((tool) => {
-    const value = tools?.[tool];
+    const value = raw?.[tool];
 
-    if (!tools) {
+    if (value === false) {
+      return [tool, false];
+    }
+    if (typeof value !== 'string') {
       return [tool, null];
     }
 
-    return [tool, typeof value === 'string' && value && !/^not found$/i.test(value) ? value.slice(0, 120) : false];
+    return [tool, value && !/^not found$/i.test(value) ? value.slice(0, 120) : false];
   }));
 }
 
@@ -338,6 +369,8 @@ function machinesRecord(c) {
       type: String(pinned.type || ''), key: String(pinned.key || ''), fingerprint: String(pinned.fingerprint), at: String(pinned.at || ''),
     } : null,
     check:     machinesJson(d.check),
+    // When a check began that has not answered yet, or ''.
+    checking:  String(d.checking || ''),
     made:      String(d.made || ''),
   };
 }
@@ -366,12 +399,14 @@ function machinesWorkspaceRecord(c) {
 const machinesWhen = (text) => Date.parse(String(text || '')) || 0;
 
 /**
- * A machine's state now (plan section 3): `new` until its host key is pinned, then what its last check said, and
- * `connecting` before the first. `live` is what agents-api says of it now (`GET /machines/states`, `{ state, detail,
+ * A machine's state now (plan section 3) at `at`: `new` until its host key is pinned, then what its last check said.
+ * Before the first, `connecting` only while a check is running; with none running it is still `new`, pin kept, so
+ * the card's Finish adding goes on at the sign-in rather than the machine waiting on a check nothing will start
+ * (an add sheet closed after the pin, or Use a key instead's record before its check). `live` is what agents-api says of it now (`GET /machines/states`, `{ state, detail,
  * since }`), which is used when it began after that check and after the pin: a state about an older key or an older
  * check is not this machine's now. A GET never connects: a refusal is the person's to try again (R5).
  */
-export function machinesState(machine, live = null) {
+export function machinesState(machine, live = null, at = Date.now()) {
   if (!machine?.pinned) {
     return { state: 'new', detail: {} };
   }
@@ -383,7 +418,11 @@ export function machinesState(machine, live = null) {
     return { state: live.state, detail: machinesDetail(live.detail) };
   }
 
-  return known ? { state: check.state, detail: machinesDetail(check.detail) } : { state: 'connecting', detail: {} };
+  if (known) {
+    return { state: check.state, detail: machinesDetail(check.detail) };
+  }
+
+  return { state: at - machinesWhen(machine.checking) < MACHINES_CHECKING_MS ? 'connecting' : 'new', detail: {} };
 }
 
 /** A machine workspace as it is answered. */
@@ -394,8 +433,8 @@ function machinesWorkspaceView(w) {
 }
 
 /** A machine as it is answered: no secret of any kind, and the pinned host key by its type and fingerprint alone. */
-function machinesView(machine, workspaces = [], live = null) {
-  const { state, detail } = machinesState(machine, live);
+function machinesView(machine, workspaces = [], live = null, at = Date.now()) {
+  const { state, detail } = machinesState(machine, live, at);
 
   return {
     id:        machine.id,
@@ -428,13 +467,13 @@ function machinesAny(items, userId) {
  * `userId`'s machines, by name, each with its workspaces, from the two lists of ConfigMaps. Only records in their own
  * namespace with their kind's label, named for what they hold. `states` is agents-api's, by machine id.
  */
-export function machinesList(items, workspaceItems, userId, states = {}) {
+export function machinesList(items, workspaceItems, userId, states = {}, at = Date.now()) {
   const workspaces = machinesWorkspaceList(workspaceItems, userId);
   const live = states && typeof states === 'object' ? states : {};
 
   return machinesOwnRecords(items, userId, MACHINES_KIND).map(machinesRecord).filter(Boolean)
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-    .map((machine) => machinesView(machine, workspaces, Object.hasOwn(live, machine.id) ? live[machine.id] : null));
+    .map((machine) => machinesView(machine, workspaces, Object.hasOwn(live, machine.id) ? live[machine.id] : null, at));
 }
 
 /** `userId`'s machine workspaces, by name, `[{ name, machine, folder, made, terminals }]`. */
@@ -556,6 +595,25 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
     }
   }
 
+  /**
+   * Each of `terminals`' tmux panes' commands, by session (agents-api's /machines/terminal-panes, spec T5): only of a
+   * connected machine, which agents-api asks over a connection it already holds, and only of an agents-api that says
+   * it can (an older one's 404 would read as a stale process to restart, every few seconds a page watches). {} when it
+   * cannot say, so the page reads as before rather than failing.
+   */
+  async function panesOf(who, machine, state, terminals) {
+    if (state !== 'connected' || !terminals.length || !who.agents().hasFeature?.(MACHINES_PANES_FEATURE)) {
+      return {};
+    }
+    try {
+      const said = await agent(who, '/machines/terminal-panes', { id: machine.id, sessions: terminals.map((t) => `wb-${ machine.id }-${ t.tab }`) });
+
+      return said?.panes || {};
+    } catch {
+      return {};
+    }
+  }
+
   /** The caller's machine workspace `name` as its ConfigMap (for its resourceVersion) and as a record, or a 404. */
   /**
    * The host key `machine` offers now (agents-api's /machines/scan). One the agent pod could not reach (its 422 with
@@ -629,7 +687,7 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       // A person with no machine has nothing for agents-api to say: their pod is not asked.
       const states = machinesAny(items, who.userId) ? await statesOf(who) : {};
 
-      return { machines: machinesList(items, workspaceItems, who.userId, states) };
+      return { machines: machinesList(items, workspaceItems, who.userId, states, machinesWhen(now())) };
     },
 
     async add(who, body) {
@@ -716,16 +774,24 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       const machine = await machineOf(who, id);
 
       pinnedFirst(machine);
-      const said = await agent(who, '/machines/check', where(machine));
+      // Recorded, so every reader (another tab, another dev-api) says `connecting` for as long as this one runs.
+      await patch(who, machine, { checking: now() });
+      let check;
 
-      if (!MACHINES_STATES.includes(said?.state) || said.state === 'new') {
-        throw machinesFail(502, `The agent pod's check of ${ machine.name } answered no state Workbench knows.`);
+      try {
+        const said = await agent(who, '/machines/check', where(machine));
+
+        if (!MACHINES_STATES.includes(said?.state) || said.state === 'new') {
+          throw machinesFail(502, `The agent pod's check of ${ machine.name } answered no state Workbench knows.`);
+        }
+        check = {
+          state: said.state, detail: machinesDetail(said.detail), tools: machinesTools(said.tools), at: now(),
+        };
+      } catch (e) {
+        await patch(who, machine, { checking: '' }).catch(() => {});
+        throw e;
       }
-      const check = {
-        state: said.state, detail: machinesDetail(said.detail), tools: machinesTools(said.tools), at: now(),
-      };
-
-      await patch(who, machine, { check: JSON.stringify(check) });
+      await patch(who, machine, { check: JSON.stringify(check), checking: '' });
 
       return check;
     },
@@ -750,8 +816,12 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       });
       const accepted = tried?.accepted === true;
 
+      // Its key alone just signed in, which is what a check would find: the record says so, with the tools the last
+      // check saw, rather than leaving the machine with no check for nothing to start (it would read as not set up).
       if (accepted) {
-        await patch(who, machine, { signIn: 'key', check: '' });
+        await patch(who, machine, {
+          signIn: 'key', check: JSON.stringify({ state: 'connected', detail: {}, tools: machinesTools(machine.check?.tools), at: now() }),
+        });
       }
 
       // With the line, so a refusal can name the one to take out of authorized_keys again.
@@ -847,13 +917,19 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       const machine = await machineOf(who, workspace.machine).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
       const states = machine ? await statesOf(who) : {};
       const { state, detail } = machine ? machinesState(machine, Object.hasOwn(states, machine.id) ? states[machine.id] : null) : { state: '', detail: {} };
+      const panes = machine ? await panesOf(who, machine, state, workspace.terminals) : {};
 
       return {
         workspace: machinesWorkspaceView(workspace),
         machine:   machine ? {
           id: machine.id, name: machine.name, state, detail, tools: machinesTools(machine.check?.tools), signIn: machine.signIn,
         } : null,
-        terminals: workspace.terminals,
+        // `running` only where agents-api said (T5): a tab it said nothing of closes as it did before.
+        terminals: workspace.terminals.map((t) => {
+          const running = machine ? machinesRunning(panes[`wb-${ machine.id }-${ t.tab }`]) : null;
+
+          return running === null ? t : { ...t, running };
+        }),
       };
     },
 

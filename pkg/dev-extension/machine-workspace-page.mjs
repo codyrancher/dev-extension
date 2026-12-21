@@ -1,8 +1,9 @@
 // What a machine workspace's page says and offers (designs/machines/screens-s1.md, sections 8 to 10), kept apart from
 // pages/MachineWorkspace.vue so it is tested without mounting one: the page's split button for its machine's state, its
-// empty state, and the box at a terminal tab's bottom right. The machine's own words are machine-words.mjs's, so the
-// footer, the card and this page say a state the same way.
+// empty state, the box at a terminal tab's bottom right, its chats and the line over a chat. The machine's own words are
+// machine-words.mjs's, so the footer, the card and this page say a state the same way.
 import { machinePrompt } from './machine-words.mjs';
+import { conversationMachine } from './conversation-id.mjs';
 
 /**
  * The page's one split button: its face, whether the face is a fix (drawn primary), and the caret's rows. Every face
@@ -36,8 +37,90 @@ export function machinePageActions(machine) {
 export function machinePageEmpty(machine, folderShown) {
   return {
     title: 'Nothing open yet',
-    text:  `Open a terminal on ${ machine?.name || 'the machine' }, in ${ folderShown }, from New.`,
+    text:  `Open a terminal or a chat on ${ machine?.name || 'the machine' }, in ${ folderShown }, from New.`,
   };
+}
+
+/**
+ * The workspace's chats in dev-api's conversations document (`answer`), oldest first: each `m-<name>` row as a tab
+ * reads it. `names` is the agent pod's list (conversations.ts, machineConversationNames), which alone has titles; null
+ * while it has not answered. `agent` is what its CLI is doing, for the tab's dot: '' when the document has no state.
+ */
+export function machineWorkspaceChats(answer, name, names = null) {
+  const rows = (Array.isArray(answer?.conversations) ? answer.conversations : []).filter((c) => name && conversationMachine(String(c?.id || '')) === name);
+  const born = (c) => Date.parse(c.born || c.bornAt || '') || 0;
+
+  return rows.sort((a, b) => born(a) - born(b)).map((c) => {
+    const named = names?.get(String(c.id));
+
+    return {
+      id:      String(c.id),
+      title:   named?.title || '',
+      cli:     c.cli || named?.cli || '',
+      agent:   ['working', 'input', 'idle', 'finished'].includes(c.state) ? c.state : '',
+      alive:   Boolean(c.alive),
+      resting: Boolean(c.resting),
+      born:    born(c),
+    };
+  });
+}
+
+/**
+ * The strip's tabs, terminals and chats together, in the order they were opened, so a new one of either kind is the
+ * last: `{ key, kind, title }` with the record itself as `terminal` or `chat`. One whose time is not known yet (a chat
+ * the document has not carried) goes last.
+ */
+export function machineTabs(terminals = [], chats = []) {
+  const last = Number.MAX_SAFE_INTEGER;
+
+  return [
+    ...terminals.map((t) => ({
+      key: t.tab, kind: 'terminal', title: t.title, at: Date.parse(t.made || '') || last, terminal: t,
+    })),
+    ...chats.map((c) => ({
+      key: c.id, kind: 'chat', title: c.title || 'Conversation', at: c.born || last, chat: c,
+    })),
+  ].sort((a, b) => a.at - b.at);
+}
+
+/**
+ * The line over a chat while its machine is not signed in (designs/machines/p1-plan.md, C2): `{ text, tone, spinner,
+ * button, action }`, or null while it is. A chat's CLI keeps running on the machine through a drop, and a message sent
+ * meanwhile waits for it (spec C8), so the line says that as well as the state; a sign-in the person has to mend has
+ * the machine card's fix as its button, which the page opens (`action` is machinePageActions' id).
+ */
+export function machineChatNotice(machine) {
+  const name = machine?.name || 'the machine';
+  const waits = 'Anything you send waits until it signs in again.';
+
+  switch (machine?.state) {
+  case 'new':
+    return {
+      text: `${ name } is not set up.`, tone: 'attention', button: 'Finish adding', action: 'open',
+    };
+  case 'connecting':
+    return { text: `Connecting to ${ name }…`, tone: 'waiting', spinner: true };
+  case 'unreachable':
+    return { text: `${ name } is not answering. Anything you send waits until it answers.`, tone: 'attention' };
+  case 'key-refused':
+    return {
+      text: `${ name } refused the key. ${ waits }`, tone: 'error', button: 'Add the key line', action: 'key',
+    };
+  case 'password-refused':
+    return machinePrompt(machine)
+      ? {
+        text: `${ name } asks for more than a password. ${ waits }`, tone: 'error', button: 'Check again', action: 'check',
+      }
+      : {
+        text: `${ name } refused the password. ${ waits }`, tone: 'error', button: 'Enter the new password', action: 'password',
+      };
+  case 'host-key-changed':
+    return {
+      text: `${ name }'s host key changed. ${ waits }`, tone: 'error', button: 'Compare the keys', action: 'compare',
+    };
+  default:
+    return null;
+  }
 }
 
 /** The exit code a Status carries (terminal-socket.mjs, terminalStatus), or null. */

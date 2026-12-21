@@ -5,9 +5,11 @@
 // smaller rail around the same strip (ConversationTabbed) instead, and a pod workspace's page is left as it was
 // (designs/machines/handoffs/c1.md says why).
 //
-// A tab is a record of dev-api's (GET /me/machine-workspaces/{name}), not a conversation, so a second browser sees the
-// same tabs (T6), and a terminal reattaches to its tmux session on the machine after a reload (T2). The machine's own
-// fixes are its sheet's (MachineCard, mode="sheet"), which the page opens; the questions it asks are RemoveMachine's.
+// A terminal tab is a record of dev-api's (GET /me/machine-workspaces/{name}), so a second browser sees the same tabs
+// (T6), and a terminal reattaches to its tmux session on the machine after a reload (T2). A chat tab is a conversation
+// whose id is the workspace's (`m-<name>-<n>`), as dev-api's conversations document lists it, and closes as a pod
+// workspace's does: rested, kept, and opened again from the closed ones (C10). The machine's own fixes are its sheet's
+// (MachineCard, mode="sheet"), which the page opens; the questions it asks are RemoveMachine's.
 import { defineAsyncComponent } from 'vue';
 import Tab from '@shell/components/Tabbed/Tab';
 import {
@@ -15,23 +17,37 @@ import {
   UiIconButton, UiInput, UiLoading, UiModal, UiSpinner, UiSplitButton, UiText,
 } from '../ui';
 import ConversationTabbed from '../components/tabbed/ConversationTabbed.vue';
+import ConversationTab from '../components/tabbed/ConversationTab.vue';
 import SMenu from '../components/ui/SMenu.vue';
 import MachineTerminal from '../components/machines/MachineTerminal.vue';
+import MachineChat from '../components/machines/MachineChat.vue';
+import NewConversationModal from '../components/NewConversationModal.vue';
 import MachineCard from '../components/machines/MachineCard.vue';
 import RemoveMachine from '../components/machines/RemoveMachine.vue';
 import ask from '../components/ask';
 import { NarrowMixin } from '../design/narrow';
 import { watch } from '../events';
-import { MACHINE_NEW_CHOICES } from '../agent-clis.mjs';
+import { readPrefs, onPrefs, patchPrefs } from '../prefs';
+import { focusConversation } from '../chat-focus';
+import { updateWords } from '../chat-state.mjs';
+import { CLI_CHOICES, machineNewChoices, machineNewFace } from '../agent-clis.mjs';
+import {
+  createConversation, machineConversationNames, onConversations, renameConversation, restConversation, whileHeld,
+} from '../conversations';
+import {
+  closedOf, closedLine, closeQuestion, stopQuestion,
+} from '../conversation-close.mjs';
 import {
   addMachineTerminal, checkMachine, machinesIn, readMachineWorkspace, removeMachineTerminal, renameMachineTerminal,
 } from '../machines-api';
 import { machineFolderShown, machineStatus } from '../machine-words.mjs';
-import { machinePageActions, machinePageEmpty, machineTerminalCloseQuestion } from '../machine-workspace-page.mjs';
+import {
+  machinePageActions, machinePageEmpty, machineTabs, machineTerminalCloseQuestion, machineWorkspaceChats,
+} from '../machine-workspace-page.mjs';
 import { BLANK_CLUSTER, DEV_PRODUCT, WORKSPACES_ROUTE } from '../config/constants';
 
-// How often the page reads its workspace again, for tabs opened, renamed or closed in another browser (T6): the
-// Workspaces list's own cadence. Not while the tab is hidden.
+// How often the page reads its workspace again when dev-api's socket is not pushing it, for tabs opened, renamed or
+// closed in another browser (T6): the hub's own cadence for the path, which pushes it at once on any machine write.
 const READ_MS = 5_000;
 // A refused terminal reads the machine again, at most this often, however many tabs were refused at once.
 const REREAD_MS = 3_000;
@@ -42,16 +58,15 @@ export default {
   name: 'MachineWorkspace',
 
   components: {
-    AddMachineSheet, Box, ConversationTabbed, MachineCard, MachineTerminal, RemoveMachine, Row, SMenu, Spacer, Stack,
-    StickyBar, Tab, UiActionSheet, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading, UiIcon, UiIconButton, UiInput,
-    UiLoading, UiModal, UiSpinner, UiSplitButton, UiText,
+    AddMachineSheet, Box, ConversationTab, ConversationTabbed, MachineCard, MachineChat, MachineTerminal, NewConversationModal,
+    RemoveMachine, Row, SMenu, Spacer, Stack, StickyBar, Tab, UiActionSheet, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState,
+    UiHeading, UiIcon, UiIconButton, UiInput, UiLoading, UiModal, UiSpinner, UiSplitButton, UiText,
   },
 
   mixins: [NarrowMixin, ask],
 
   data() {
     return {
-      MACHINE_NEW_CHOICES,
       TAB_MENU:  [{ id: 'rename', label: 'Rename' }, { id: 'close', label: 'Close' }],
       // GET /me/machine-workspaces/{name}'s answer: the workspace, its machine as it is now, and its terminal tabs.
       doc:       null,
@@ -63,6 +78,21 @@ export default {
       shown:     '',
       // The link's tab once it has been shown, so a later read does not take the person back to it.
       focused:   '',
+      // dev-api's conversations document as this tab last heard it, which says which chats the workspace has.
+      heard:     null,
+      // The agent pod's names for them (machineConversationNames), and the ids they were read for.
+      names:     null,
+      namedFor:  '',
+      // Chats made here that the document does not carry yet, and titles given here that no read has carried yet.
+      made:      [],
+      retitled:  {},
+      // The person's closed chats (`closedConversations`, id to when), and the CLI + New starts with (`cli`).
+      closedMarks: {},
+      defaultCli:  '',
+      // A chat's PodTerminal is mounted from the first time it is shown, as the drawer's are, and stays.
+      seen:      [],
+      choosing:  false,
+      stopping:  '',
       opening:   false,
       held:      '',
       renaming:  '',
@@ -104,6 +134,45 @@ export default {
       return this.doc?.terminals || [];
     },
 
+    /** The workspace's chats, oldest first: the document's, then any made here that it does not carry yet. */
+    chats() {
+      const listed = machineWorkspaceChats(this.heard, this.name, this.names);
+      const all = [...listed, ...this.made.filter((c) => !listed.some((l) => l.id === c.id))];
+
+      return all.map((c) => (this.retitled[c.id] ? { ...c, title: this.retitled[c.id] } : c));
+    },
+
+    closedChats() {
+      return closedOf(this.chats, this.closedMarks).closed;
+    },
+
+    /** The strip: terminals and the chats not closed, in the order they were opened. */
+    tabs() {
+      return machineTabs(this.terminals, closedOf(this.chats, this.closedMarks).open);
+    },
+
+    /** "2 closed conversations · Open", newest first, as a pod workspace's strip says them. */
+    closedWords() {
+      return closedLine(this.closedChats.length);
+    },
+
+    closedChoices() {
+      return this.closedChats.map((c) => ({ id: c.id, label: `Open ${ c.title || 'Conversation' }` }));
+    },
+
+    newChoices() {
+      return machineNewChoices(this.machine);
+    },
+
+    newFace() {
+      return machineNewFace(this.machine, this.defaultCli);
+    },
+
+    /** The dialog's CLIs: + New's own rows for them, so one not found on the machine is disabled there too (N3). */
+    newClis() {
+      return this.newChoices.filter((r) => CLI_CHOICES.some((c) => c.id === r.id));
+    },
+
     folder() {
       return machineFolderShown(this.workspace?.folder, this.machine);
     },
@@ -139,12 +208,8 @@ export default {
       return this.$route?.query?.open === 'conversation' ? String(this.$route.query.focus || '') : '';
     },
 
-    shownTab() {
-      return this.terminals.find((t) => t.tab === this.shown) || null;
-    },
-
     phoneOpen() {
-      return this.terminals.find((t) => t.tab === this.phoneTab) || null;
+      return this.tabs.find((t) => t.key === this.phoneTab) || null;
     },
   },
 
@@ -153,22 +218,31 @@ export default {
       this.doc = null;
       this.loaded = false;
       this.read();
+      this.watchDoc();
     },
 
-    terminals(list, old) {
-      if (this.focus && this.focus !== this.focused && list.some((t) => t.tab === this.focus)) {
+    tabs(list, old) {
+      if (this.focus && this.focus !== this.focused && list.some((t) => t.key === this.focus)) {
         this.focused = this.focus;
-        this.show(this.focus);
-      } else if (!list.some((t) => t.tab === this.shown)) {
+        this.open(this.focus);
+      } else if (!list.some((t) => t.key === this.shown)) {
         // The shown tab was closed, here or in another browser: the one that took its place, as a browser's tabs do.
-        const at = (old || []).findIndex((t) => t.tab === this.shown);
+        const at = (old || []).findIndex((t) => t.key === this.shown);
         const next = at >= 0 ? list[Math.min(at, list.length - 1)] : list[0];
 
-        this.shown = next ? next.tab : '';
+        this.shown = next ? next.key : '';
       }
-      if (this.phoneTab && !list.some((t) => t.tab === this.phoneTab)) {
+      if (this.phoneTab && !list.some((t) => t.key === this.phoneTab)) {
         this.phoneTab = '';
       }
+    },
+
+    shown(key) {
+      this.see(key);
+    },
+
+    phoneTab(key) {
+      this.see(key);
     },
   },
 
@@ -180,19 +254,52 @@ export default {
     this.stopMachines = watch('/me/machines', (doc) => {
       this.machines = machinesIn(doc);
     }, { every: 15_000 });
-    this.timer = setInterval(() => {
-      if (!document.hidden) {
-        this.read();
-      }
-    }, READ_MS);
+    this.stopChats = onConversations((answer) => {
+      this.heard = answer;
+      this.nameChats();
+    });
+    // The same preferences a pod workspace's strip reads, so + New and the closed chats mean the same thing here.
+    readPrefs().then((prefs) => {
+      this.defaultCli = prefs.cli || '';
+      this.closedMarks = prefs.closedConversations || {};
+    }).catch(() => undefined);
+    this.stopPrefs = onPrefs((prefs) => {
+      this.closedMarks = prefs?.closedConversations || {};
+    });
+    this.watchDoc();
   },
 
   beforeUnmount() {
     this.stopMachines?.();
-    clearInterval(this.timer);
+    this.stopChats?.();
+    this.stopPrefs?.();
+    this.stopDoc?.();
   },
 
   methods: {
+    /**
+     * The workspace as dev-api pushes it (`/me/machine-workspaces/<name>` is one of the hub's paths), and this page's
+     * own read where nothing pushes it. A path the hub cannot read (the workspace removed in another browser) is
+     * polled with that read, which says why: gone, not yours, or not answering.
+     */
+    watchDoc() {
+      this.stopDoc?.();
+      const name = this.name;
+
+      this.stopDoc = watch(`/me/machine-workspaces/${ encodeURIComponent(name) }`, (doc) => {
+        if (name === this.name && doc?.workspace) {
+          this.take(doc);
+        }
+      }, { every: READ_MS, read: () => this.read() });
+    },
+
+    take(doc) {
+      this.doc = doc;
+      this.missing = !doc?.workspace || !doc?.machine;
+      this.readError = '';
+      this.loaded = true;
+    },
+
     async read() {
       const name = this.name;
 
@@ -200,14 +307,14 @@ export default {
         const doc = await readMachineWorkspace(name);
 
         if (name !== this.name) {
-          return;
+          return null;
         }
-        this.doc = doc;
-        this.missing = !doc?.workspace || !doc?.machine;
-        this.readError = '';
+        this.take(doc);
+
+        return doc;
       } catch (e) {
         if (name !== this.name) {
-          return;
+          return null;
         }
         if ([403, 404].includes(Number(e?.status))) {
           this.missing = true;
@@ -219,6 +326,8 @@ export default {
       } finally {
         this.loaded = true;
       }
+
+      return null;
     },
 
     /** A terminal refused for the machine's sake: the machine the page holds is out of date, so read it again. */
@@ -237,6 +346,42 @@ export default {
       this.$nextTick(() => this.$refs.tabs?.select?.(tab));
     },
 
+    /** On a phone in its sheet, else on show in the strip. */
+    open(key) {
+      if (this.narrow) {
+        this.phoneTab = key;
+      } else {
+        this.show(key);
+      }
+    },
+
+    see(key) {
+      if (key && !this.seen.includes(key)) {
+        this.seen = [...this.seen, key];
+      }
+    },
+
+    /**
+     * The chats' names, read again only when the document lists a chat that was not there at the last read, or when
+     * asked (`again`), after one is made or renamed here. A read that fails keeps the names it had.
+     */
+    async nameChats(again = false) {
+      const ids = this.chats.map((c) => c.id).join(',');
+
+      if (!this.name || (!again && ids === this.namedFor)) {
+        return;
+      }
+      this.namedFor = ids;
+      const name = this.name;
+      const names = await machineConversationNames(name);
+
+      if (names && name === this.name) {
+        this.names = names;
+        // A title a read now carries is the record's again; one it does not is still this tab's to show.
+        this.retitled = Object.fromEntries(Object.entries(this.retitled).filter(([id, title]) => names.get(id)?.title !== title));
+      }
+    },
+
     onTab({ tab }) {
       if (tab?.name) {
         this.shown = tab.name;
@@ -245,6 +390,63 @@ export default {
 
     goToWorkspaces() {
       this.$router.push({ name: WORKSPACES_ROUTE, params: { product: DEV_PRODUCT, cluster: BLANK_CLUSTER } });
+    },
+
+    /** + New's rows: a terminal, a chat with a CLI on Settings' defaults, or the dialog that chooses them. */
+    pickNew(id) {
+      if (id === 'terminal') {
+        return this.newTerminal();
+      }
+      const row = this.newChoices.find((r) => r.id === id);
+
+      // A CLI the check did not find is offered only to say so (N3), and is not started.
+      if (!row || row.disabled) {
+        return;
+      }
+      if (id === 'choose') {
+        this.choosing = true;
+
+        return;
+      }
+
+      return this.newChat(id);
+    },
+
+    /**
+     * A chat on the machine: made by dev-api with the workspace's name, so agents-api starts its CLI on the machine in
+     * the workspace's folder, and shown. Never the pod's coding-agent setup (N2): the CLI and its sign-in are the
+     * machine's. `launch` is the dialog's model, effort and mode.
+     */
+    async newChat(cli, launch = {}) {
+      if (this.opening || !this.workspace) {
+        return;
+      }
+      this.opening = true;
+      this.held = '';
+      try {
+        // One that meets the hold on restarts waits for it, saying when beside + New (UP-4).
+        const made = await whileHeld(() => createConversation({
+          ...launch, machineWorkspace: this.workspace.name, cli, start: true,
+        }), (held) => {
+          this.held = held ? updateWords('start', held) : '';
+        });
+
+        this.held = '';
+        this.choosing = false;
+        if (!this.chats.some((c) => c.id === made.id)) {
+          this.made = [...this.made, {
+            id: made.id, title: made.title || '', cli: made.cli || cli, agent: '', alive: true, resting: false, born: Date.now(),
+          }];
+        }
+        this.open(made.id);
+        focusConversation(made.id);
+        this.nameChats(true);
+      } catch (e) {
+        this.held = '';
+        this.error = e?.message || String(e);
+      } finally {
+        this.opening = false;
+      }
     },
 
     /** + New: a terminal tab, opened whatever the machine's state, which its box then says (section 9). */
@@ -275,9 +477,9 @@ export default {
       }
     },
 
-    startRename(terminal) {
-      this.renaming = terminal.tab;
-      this.draft = terminal.title;
+    startRename(tab) {
+      this.renaming = tab.key;
+      this.draft = tab.title;
       this.$nextTick(() => {
         const input = this.$refs.renameInput;
 
@@ -285,16 +487,20 @@ export default {
       });
     },
 
-    async saveRename(terminal) {
-      if (this.renaming !== terminal.tab) {
+    async saveRename(tab) {
+      if (this.renaming !== tab.key) {
         return;
       }
       const title = this.draft.trim();
 
       this.renaming = '';
-      if (!title || title === terminal.title) {
+      if (!title || title === tab.title) {
         return;
       }
+      if (tab.kind === 'chat') {
+        return this.renameChat(tab.chat, title);
+      }
+      const terminal = tab.terminal;
       const was = terminal.title;
 
       this.retitle(terminal.tab, title);
@@ -310,12 +516,23 @@ export default {
       this.doc = { ...this.doc, terminals: this.terminals.map((t) => (t.tab === tab ? { ...t, title } : t)) };
     },
 
-    /** Close a tab: its tmux session ends. Asked first only when a program other than the shell runs in it (T5). */
+    /**
+     * Close a tab: its tmux session ends. Asked first only when a program other than the shell runs in it (T5), which
+     * the workspace is read again to know: what agents-api said at the last read may be from before it started.
+     */
     async close(terminal) {
       if (this.closing) {
         return;
       }
-      const question = machineTerminalCloseQuestion(terminal);
+      this.closing = terminal.tab;
+      await this.read();
+      const now = this.terminals.find((t) => t.tab === terminal.tab);
+
+      this.closing = '';
+      if (!now) {
+        return;
+      }
+      const question = machineTerminalCloseQuestion(now);
 
       if (question && !(await this.askQuestion(question))) {
         return;
@@ -331,17 +548,125 @@ export default {
       }
     },
 
-    termOf(tab) {
-      return this.terminals.find((t) => t.tab === tab) || null;
+    /** A chat's new title, on show at once and put back if the rename is refused. */
+    async renameChat(chat, title) {
+      const was = this.retitled;
+
+      this.retitled = { ...was, [chat.id]: title };
+      try {
+        await renameConversation('', chat.id, title);
+        this.nameChats(true);
+      } catch (e) {
+        this.retitled = was;
+        this.error = `${ chat.title || 'Conversation' }: ${ e?.message || e }`;
+      }
     },
 
-    onTabAction(terminal, id) {
+    /** Its CLI is running on the machine: listed alive, and not rested. */
+    chatRunning(chat) {
+      return Boolean(chat?.alive) && !chat?.resting;
+    },
+
+    /**
+     * Close a chat from its tab: its CLI on the machine stops (rested, so everything said in it is kept, C10) and the tab
+     * goes to the closed ones, asked first while it runs, as a pod workspace's does (conversation-close.mjs).
+     */
+    async closeChat(chat) {
+      if (this.stopping) {
+        return;
+      }
+      const running = this.chatRunning(chat);
+      const question = closeQuestion(chat, { alive: running, agent: chat.agent });
+
+      if (question && !(await this.askQuestion(question))) {
+        return;
+      }
+      this.stopping = chat.id;
+      const before = this.closedMarks;
+      const at = new Date().toISOString();
+
+      try {
+        if (running) {
+          await restConversation(chat.id);
+        }
+        this.closedMarks = { ...before, [chat.id]: at };
+        await patchPrefs([{ op: 'set', path: `closedConversations.${ chat.id }`, value: at }]);
+      } catch (e) {
+        this.closedMarks = before;
+        this.error = `${ chat.title || 'Conversation' }: ${ e?.message || e }`;
+      } finally {
+        this.stopping = '';
+      }
+    },
+
+    /** "Stop the agent": its CLI on the machine stops and the tab stays; a message starts it again where it was. */
+    async stopChat(chat) {
+      if (this.stopping) {
+        return;
+      }
+      const question = stopQuestion(chat, { agent: chat.agent });
+
+      if (question && !(await this.askQuestion(question))) {
+        return;
+      }
+      this.stopping = chat.id;
+      try {
+        await restConversation(chat.id);
+      } catch (e) {
+        this.error = `${ chat.title || 'Conversation' }: ${ e?.message || e }`;
+      } finally {
+        this.stopping = '';
+      }
+    },
+
+    /** A closed chat opened again: its tab back, and its history read from the machine when it shows (C10). */
+    async reopenChat(id) {
+      const before = this.closedMarks;
+      const rest = { ...before };
+
+      delete rest[id];
+      this.closedMarks = rest;
+      this.open(id);
+      try {
+        await patchPrefs([{ op: 'delete', path: `closedConversations.${ id }` }]);
+      } catch (e) {
+        this.closedMarks = before;
+        this.error = e?.message || String(e);
+      }
+    },
+
+    tabOf(key) {
+      return this.tabs.find((t) => t.key === key) || null;
+    },
+
+    termOf(key) {
+      return this.tabOf(key)?.terminal || null;
+    },
+
+    chatOf(key) {
+      return this.tabOf(key)?.chat || null;
+    },
+
+    /** A phone's row for a tab: Open on its face, then the tab's own caret, with Stop while a chat's CLI runs. */
+    phoneRows(tab) {
+      const stop = tab.kind === 'chat' && this.chatRunning(tab.chat) ? [{ id: 'stop', label: 'Stop the agent' }] : [];
+
+      return [{ id: 'open', label: tab.title }, ...stop, ...this.TAB_MENU];
+    },
+
+    onTabAction(tab, id) {
       if (id === 'rename') {
-        this.startRename(terminal);
+        this.startRename(tab);
       } else if (id === 'close') {
-        this.close(terminal);
+        if (tab.kind === 'chat') {
+          this.closeChat(tab.chat);
+        } else {
+          this.close(tab.terminal);
+        }
+      } else if (id === 'stop') {
+        this.stopChat(tab.chat);
       } else if (id === 'open') {
-        this.phoneTab = terminal.tab;
+        this.phoneTab = tab.key;
       }
     },
 
@@ -525,32 +850,32 @@ export default {
       </UiSplitButton>
     </Row>
 
-    <!-- A phone: the tabs are rows, each opening its terminal in a sheet, as a pod workspace's conversations are. -->
+    <!-- A phone: the tabs are rows, each opening its terminal or chat in a sheet, as a pod workspace's conversations are. -->
     <Stack
       v-if="narrow"
       gap="3"
       role="list"
-      aria-label="Terminals"
+      aria-label="Terminals and chats"
     >
       <Row
-        v-for="terminal in terminals"
-        :key="terminal.tab"
+        v-for="tab in tabs"
+        :key="tab.key"
         gap="2"
         align="center"
         role="listitem"
       >
-        <template v-if="renaming === terminal.tab">
+        <template v-if="renaming === tab.key">
           <UiInput
             ref="renameInput"
             v-model="draft"
             type="text"
-            :aria-label="`Rename ${ terminal.title }`"
-            @keyup.enter="saveRename(terminal)"
+            :aria-label="`Rename ${ tab.title }`"
+            @keyup.enter="saveRename(tab)"
             @keyup.esc="renaming = ''"
           />
           <UiButton
             variant="secondary"
-            @click="saveRename(terminal)"
+            @click="saveRename(tab)"
           >
             Save
           </UiButton>
@@ -559,12 +884,12 @@ export default {
           v-else
           variant="secondary"
           block
-          :label="terminal.title"
+          :label="tab.title"
           testid="machine-terminal-row-phone"
-          :options="[{ id: 'open', label: terminal.title }, ...TAB_MENU]"
-          :disabled="closing === terminal.tab"
+          :options="phoneRows(tab)"
+          :disabled="closing === tab.key || stopping === tab.key"
           value="open"
-          @pick="(id) => onTabAction(terminal, id)"
+          @pick="(id) => onTabAction(tab, id)"
         >
           <Row
             gap="2"
@@ -572,16 +897,16 @@ export default {
             fill
           >
             <UiIcon
-              name="icon-terminal"
+              :name="tab.kind === 'chat' ? 'icon-ai' : 'icon-terminal'"
               size="sm"
             />
             <UiText truncate>
-              {{ terminal.title }}
+              {{ tab.title }}
             </UiText>
             <Spacer />
             <UiIcon
-              :name="closing === terminal.tab ? 'icon-spinner' : 'icon-chevron-right'"
-              :spin="closing === terminal.tab"
+              :name="closing === tab.key || stopping === tab.key ? 'icon-spinner' : 'icon-chevron-right'"
+              :spin="closing === tab.key || stopping === tab.key"
               size="sm"
               tone="muted"
             />
@@ -591,11 +916,12 @@ export default {
       <UiSplitButton
         variant="secondary"
         block
-        label="New terminal"
+        :label="newFace === 'terminal' ? 'New terminal' : 'New conversation'"
         testid="machine-terminal-new-phone"
-        :options="MACHINE_NEW_CHOICES"
+        :options="newChoices"
+        :value="newFace"
         :disabled="opening"
-        @pick="newTerminal"
+        @pick="pickNew"
       >
         <Row
           gap="2"
@@ -606,8 +932,20 @@ export default {
             :spin="opening"
             size="sm"
           />
-          <UiText>New terminal</UiText>
+          <UiText>{{ newFace === 'terminal' ? 'New terminal' : 'New conversation' }}</UiText>
         </Row>
+      </UiSplitButton>
+      <UiSplitButton
+        v-if="closedChats.length"
+        variant="secondary"
+        block
+        :label="`${ closedWords }: open the newest`"
+        testid="machine-chat-closed-phone"
+        :options="closedChoices"
+        :value="closedChoices[0].id"
+        @pick="reopenChat"
+      >
+        {{ closedWords }} · Open
       </UiSplitButton>
       <UiText
         v-if="held"
@@ -628,7 +966,7 @@ export default {
       tone="raised"
       clip
       min-height="320px"
-      :aria-label="`Terminals on ${ machine.name }`"
+      :aria-label="`Terminals and chats on ${ machine.name }`"
     >
       <ConversationTabbed
         ref="tabs"
@@ -637,8 +975,24 @@ export default {
         @changed="onTab"
       >
         <template #tab-header="{ tab }">
+          <!-- A chat's tab is a pod workspace's: its CLI's mark, its dot, its title renamed in place, and its menu. -->
+          <ConversationTab
+            v-if="chatOf(tab.name)"
+            :conversation="chatOf(tab.name)"
+            :agent="chatOf(tab.name).agent"
+            :cli="chatOf(tab.name).cli"
+            :active="tab.active"
+            :busy="stopping === tab.name"
+            :actions="chatRunning(chatOf(tab.name)) ? ['stop'] : []"
+            keeps-on-close
+            data-testid="machine-chat-tab"
+            :data-tab="tab.name"
+            @rename="renameChat(chatOf(tab.name), $event)"
+            @stop="stopChat(chatOf(tab.name))"
+            @close="closeChat(chatOf(tab.name))"
+          />
           <Row
-            v-if="termOf(tab.name)"
+            v-else-if="termOf(tab.name)"
             gap="2"
             align="center"
             data-testid="machine-terminal-tab"
@@ -652,10 +1006,10 @@ export default {
               :aria-label="`Rename ${ termOf(tab.name).title }`"
               @click.stop
               @mousedown.stop
-              @keydown.enter.stop.prevent="saveRename(termOf(tab.name))"
+              @keydown.enter.stop.prevent="saveRename(tabOf(tab.name))"
               @keydown.esc.stop.prevent="renaming = ''"
               @keydown.stop
-              @focusout="saveRename(termOf(tab.name))"
+              @focusout="saveRename(tabOf(tab.name))"
             />
             <template v-else>
               <UiIcon
@@ -671,7 +1025,7 @@ export default {
               </UiText>
               <SMenu
                 :items="TAB_MENU"
-                @select="(id) => onTabAction(termOf(tab.name), id)"
+                @select="(id) => onTabAction(tabOf(tab.name), id)"
               >
                 <template #toggle="{ open, toggle }">
                   <UiIconButton
@@ -693,11 +1047,12 @@ export default {
         <template #tab-row-extras>
           <Box>
             <UiSplitButton
-              label="New terminal"
+              label="New"
               testid="machine-terminal-new"
-              :options="MACHINE_NEW_CHOICES"
+              :options="newChoices"
+              :value="newFace"
               :disabled="opening"
-              @pick="newTerminal"
+              @pick="pickNew"
             >
               <UiSpinner
                 v-if="opening"
@@ -722,32 +1077,73 @@ export default {
           >
             {{ held }}
           </UiText>
+          <!-- The chats closed from their tab: kept, and opened again from here, the newest first (C10). -->
+          <Box v-if="closedChats.length && tabs.length">
+            <UiSplitButton
+              :label="`${ closedWords }: open the newest`"
+              testid="machine-chat-closed"
+              :value="closedChoices[0].id"
+              :options="closedChoices"
+              @pick="reopenChat"
+            >
+              <UiText
+                size="md"
+                tone="secondary"
+              >
+                {{ closedWords }} · Open
+              </UiText>
+            </UiSplitButton>
+          </Box>
         </template>
         <Tab
-          v-for="(terminal, i) in terminals"
-          :key="terminal.tab"
-          :name="terminal.tab"
-          :label="terminal.title"
-          :weight="terminals.length - i"
+          v-for="(tab, i) in tabs"
+          :key="tab.key"
+          :name="tab.key"
+          :label="tab.title"
+          :weight="tabs.length - i"
         >
-          <!-- Every tab's terminal stays attached while another is on show, as a browser's tabs do. -->
+          <!-- Every tab's terminal stays attached while another is on show, as a browser's tabs do; a chat from the
+               first time it is shown. -->
           <MachineTerminal
+            v-if="tab.kind === 'terminal'"
             :workspace="workspace.name"
-            :tab="terminal.tab"
+            :tab="tab.key"
             :machine="machine"
             @fix="act"
             @refused="reread"
           />
+          <MachineChat
+            v-else-if="seen.includes(tab.key)"
+            :chat="tab.chat"
+            :machine="machine"
+            @fix="act"
+          />
         </Tab>
       </ConversationTabbed>
       <UiEmptyState
-        v-if="!terminals.length"
+        v-if="!tabs.length"
         icon="icon-terminal"
         :title="empty.title"
-        :description="empty.text"
+        :description="closedChats.length ? `${ closedWords }. Everything said in ${ closedChats.length === 1 ? 'it' : 'them' } is kept.` : empty.text"
         fill
         data-testid="machine-workspace-empty"
-      />
+      >
+        <template
+          v-if="closedChats.length"
+          #actions
+        >
+          <UiSplitButton
+            variant="primary"
+            label="Open"
+            testid="machine-chat-reopen"
+            :value="closedChoices[0].id"
+            :options="closedChoices"
+            @pick="reopenChat"
+          >
+            Open
+          </UiSplitButton>
+        </template>
+      </UiEmptyState>
     </Box>
 
     <!-- Takes the room the rows leave, so the bar is at the foot of the screen, as a phone's actions are. -->
@@ -790,13 +1186,29 @@ export default {
       @close="phoneTab = ''"
     >
       <MachineTerminal
+        v-if="phoneOpen.kind === 'terminal'"
         :workspace="workspace.name"
-        :tab="phoneOpen.tab"
+        :tab="phoneOpen.key"
         :machine="machine"
         @fix="act"
         @refused="reread"
       />
+      <MachineChat
+        v-else
+        :chat="phoneOpen.chat"
+        :machine="machine"
+        @fix="act"
+      />
     </UiModal>
+    <NewConversationModal
+      v-if="choosing"
+      :initial-cli="newFace === 'terminal' ? '' : newFace"
+      :clis="newClis"
+      :busy="opening"
+      :held="held"
+      @start="(asked) => newChat(asked.cli, asked)"
+      @close="choosing = false"
+    />
 
     <RemoveMachine
       ref="machineAsk"

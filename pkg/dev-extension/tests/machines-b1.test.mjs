@@ -14,6 +14,7 @@ import {
   machinesListPath, machinesState, machinesId, MACHINES_ROUTES, MACHINES_KIND, MACHINES_WORKSPACE_KIND, MACHINES_PAGE,
 } from '../dev-api/machines.mjs';
 import { ROUTE_STATUS, routeStatusOf } from '../dev-api/route-status.mjs';
+import { machineToolRows } from '../machine-words.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { OPENAPI } from '../dev-api/openapi.mjs';
 import { CONNECTION_SECRET_KEYS } from '../connections.mjs';
@@ -214,7 +215,7 @@ test('server.mjs serves each machine route once, under its op and class p:me, an
 
 test('machinesRun refuses by the caller\'s class before it reads the person, then runs the route as them with their own pod', async() => {
   const runs = [];
-  const make = (cls) => new Function('machinesRight', 'routeGuard', 'personHere', 'personIdOf', 'agentsApiFor', 'machines', 'agentsHeldFor', 'conversationsRing', `${ slice('machinesRun') }\n${ slice('machinesWho') }\nreturn machinesRun;`)(
+  const make = (cls) => new Function('machinesRight', 'routeGuard', 'personHere', 'personIdOf', 'agentsApiFor', 'machines', 'agentsHeldFor', 'conversationsRing', 'MACHINES_WRITE_OPS', 'hubPublish', `${ slice('machinesRun') }\n${ slice('machinesWho') }\nreturn machinesRun;`)(
     machinesRight,
     { caller: async() => ({ class: cls }) },
     async() => {
@@ -237,6 +238,8 @@ test('machinesRun refuses by the caller\'s class before it reads the person, the
       },
     },
     () => ({ conversations: new Map() }),
+    () => {},
+    new Set(['scan']),
     () => {},
   );
 
@@ -352,7 +355,7 @@ test('a pin with another fingerprint than the machine offers now is a 409, and p
   const pinned = await r.service.pin(r.who(A), machine.id, { fingerprint: OTHER_FP });
 
   assert.deepEqual(pinned.machine.pinned, { type: 'ssh-ed25519', fingerprint: OTHER_FP });
-  assert.equal(pinned.machine.state, 'connecting', 'pinned, before its first check');
+  assert.equal(pinned.machine.state, 'new', 'pinned, with no check run: still to finish, its pin kept (N2)');
   assert.deepEqual(r.pods[A].writes.at(-1), ['/machines/pin', {
     id: machine.id, host: ADD.host, port: 22, type: 'ssh-ed25519', key: 'AAAAC3NzaC1lZDI1NTE5AAAAIHost',
   }]);
@@ -361,7 +364,7 @@ test('a pin with another fingerprint than the machine offers now is a 409, and p
   await r.service.check(r.who(A), machine.id);
   assert.equal((await r.service.list(r.who(A))).machines[0].state, 'connected');
   await r.service.pin(r.who(A), machine.id, { fingerprint: OTHER_FP });
-  assert.equal((await r.service.list(r.who(A))).machines[0].state, 'connecting', 'the old check is gone with the old pin');
+  assert.equal((await r.service.list(r.who(A))).machines[0].state, 'new', 'the old check is gone with the old pin: still to finish (N2)');
 });
 
 test('before the pin, the password and the check are 409 and nothing reaches the machine (M3)', async() => {
@@ -449,8 +452,31 @@ test('the found tools: a version, false where not found', async() => {
 
   assert.equal(listed.id, machine.id);
   assert.deepEqual(listed.tools, { tmux: '3.3a', claude: '2.1.0', agy: false });
-  assert.deepEqual(machinesState({ pinned: { fingerprint: FP }, check: { state: 'new' } }), { state: 'connecting', detail: {} }, 'a pinned machine is never new again');
+  assert.deepEqual(machinesState({ pinned: { fingerprint: FP }, check: { state: 'new' } }), { state: 'new', detail: {} }, 'a check that said new said nothing: still to finish');
   assert.deepEqual(machinesState({ pinned: null, check: { state: 'connected' } }), { state: 'new', detail: {} }, 'not pinned is new, whatever was said');
+});
+
+test('a check that never read the tools keeps each one unknown, so the card says none is missing', async() => {
+  // agents-api's answer for a check that did not sign in, or signed in and could not read them.
+  const NO_TOOLS = { tmux: null, claude: null, agy: null };
+  const r = rig({ pod: { check: { state: 'key-refused', detail: {}, tools: NO_TOOLS } } });
+  const machine = await connected(r);
+  const [listed] = (await r.service.list(r.who(A))).machines;
+
+  assert.deepEqual([listed.state, listed.tools], ['key-refused', NO_TOOLS]);
+  assert.deepEqual(machineToolRows(listed.tools), [], 'no "Not found" row');
+  const write = r.pods[A].agents().write;
+  const said = async(tools) => {
+    r.pods[A].agents().write = async(p, body) => (p === '/machines/check' ? { state: 'connected', detail: {}, tools } : write(p, body));
+
+    return (await r.service.check(r.who(A), machine.id)).tools;
+  };
+
+  assert.deepEqual(await said({ tmux: false, claude: '2.1.0', agy: null }), { tmux: false, claude: '2.1.0', agy: null }, 'each as it was said');
+  assert.deepEqual(await said({ tmux: 'Not Found', claude: '', agy: true }), { tmux: false, claude: false, agy: null }, 'only false or no version is missing');
+  assert.deepEqual(await said({ tmux: 'x'.repeat(121) }), { tmux: 'x'.repeat(120), claude: null, agy: null }, 'a version is kept short');
+  assert.deepEqual(await said('3.3a'), NO_TOOLS, 'not an object: nothing read');
+  assert.deepEqual((await r.service.list(r.who(A))).machines[0].tools, NO_TOOLS, 'and the list says what the check kept');
 });
 
 // ── "Use a key instead" (R4, M-P5) ───────────────────────────────────────────────────────────────────────────────
@@ -470,10 +496,13 @@ test('"Use a key instead" makes the key, keeps its line, and moves the machine t
 
   r.pods[A].agents().write = async(p, body) => (p === '/machines/use-key' ? {} : write(p, body));
   assert.deepEqual(await r.service.useKey(r.who(A), machine.id), { signIn: 'password', accepted: false, publicKey: PUBLIC(machine.id) });
+  await r.service.check(r.who(A), machine.id);
   r.pods[A].agents().write = async(p, body) => (p === '/machines/use-key' ? { accepted: true } : { publicKey: PUBLIC(body.id) });
   assert.deepEqual(await r.service.useKey(r.who(A), machine.id), { signIn: 'key', accepted: true, publicKey: PUBLIC(machine.id) });
   [listed] = (await r.service.list(r.who(A))).machines;
   assert.equal(listed.signIn, 'key');
+  // Its key alone just signed in: connected, with the tools its last check saw, not waiting on a check nothing starts.
+  assert.deepEqual([listed.state, listed.tools], ['connected', { tmux: '3.3a', claude: '2.1.0', agy: false }]);
   await refused(r.service.useKey(r.who(A), machine.id), 409, /already signs in with a key/);
 });
 
@@ -550,7 +579,7 @@ test('a machine that is not connected makes no workspace: 409 with its state, sa
 
   await refused(r.service.workspaceAdd(r.who(A), machine.id, { name: 'x', folder: '~/' }), 409, /home-server is new, not connected/);
   await r.service.pin(r.who(A), machine.id, { fingerprint: FP });
-  await refused(r.service.workspaceAdd(r.who(A), machine.id, { name: 'x', folder: '~/' }), 409, /is connecting/);
+  await refused(r.service.workspaceAdd(r.who(A), machine.id, { name: 'x', folder: '~/' }), 409, /home-server is new, not connected/);
   await r.service.check(r.who(A), machine.id);
   await assert.rejects(r.service.workspaceAdd(r.who(A), machine.id, { name: 'x', folder: '~/' }), (e) => e.status === 409 && e.state === 'unreachable');
   assert.ok(!r.pods[A].writes.some(([p]) => p === '/machines/folder'), 'the machine is not asked');

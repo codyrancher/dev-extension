@@ -171,6 +171,7 @@ test('a machine from key to remove over the routes: states, a 422 missing folder
   assert.equal(key.status, 200);
   assert.match(key.body.publicKey, new RegExp(`^ssh-ed25519 \\S+ workbench-${ id }$`));
   assert.ok(key.features.split(',').includes('machines'), 'X-State-Features says machines');
+  assert.ok(key.features.split(',').includes('machine-panes'), 'and machine-panes, which dev-api asks before /machines/terminal-panes');
   const scanned = await post('/machines/scan', { id, host: 'host', port: 22 });
 
   assert.equal(scanned.status, 200);
@@ -192,6 +193,9 @@ test('a machine from key to remove over the routes: states, a 422 missing folder
   assert.equal(missing.body.missing, true);
   assert.equal(missing.body.ok, false);
   assert.deepEqual((await post('/machines/folder', { ...where, folder: '~/proj' })).body.folder, fs.realpathSync(path.join(home, 'proj')));
+  // Served, over the master up now: a session with no tmux there is left out.
+  assert.deepEqual((await post('/machines/terminal-panes', { id, sessions: [`wb-${ id }-t1`] })).body.panes, {});
+  assert.equal((await post('/machines/terminal-panes', { id, sessions: ['other'] })).status, 400);
   assert.deepEqual((await post('/machines/remove', { id, terminals: [], conversations: [] })).body.removed, true);
   assert.equal(fs.existsSync(path.join(dir, 'agent', '.machines', id)), false);
 });

@@ -36,14 +36,22 @@ export default {
       type:    String,
       default: '',
     },
+    /**
+     * The CLIs to choose from, as CLI_CHOICES has them. One with `disabled` is shown, not chosen, and its `description`
+     * says why: a machine workspace's are its check's (machineNewChoices), so one not found there is "Not found on
+     * <machine>" (machines spec N3). None given is every CLI, as anywhere the agent pod runs them.
+     */
+    clis: {
+      type:    Array,
+      default: null,
+    },
   },
 
   emits: ['start', 'close'],
 
   data() {
     return {
-      CLI_CHOICES,
-      cli:      this.initialCli || 'claude',
+      cli:      this.offer(this.initialCli || 'claude'),
       defaults: null,
       choices:  null,
       launch:   { model: '', effort: '', mode: '' },
@@ -56,7 +64,7 @@ export default {
     this.defaults = defaults;
     this.choices = choices;
     if (!this.initialCli && defaults.cli) {
-      this.cli = defaults.cli;
+      this.cli = this.offer(defaults.cli);
     }
   },
 
@@ -77,10 +85,29 @@ export default {
     cliLabel() {
       return CLI_CHOICES.find((c) => c.id === this.cli)?.label || this.cli;
     },
+
+    cliChoices() {
+      return this.clis || CLI_CHOICES;
+    },
+
+    /** Each CLI that is shown and not offered, with why: "Antigravity: Not found on home". */
+    unoffered() {
+      return this.cliChoices.filter((c) => c.disabled && c.description).map((c) => `${ c.label }: ${ c.description }`);
+    },
   },
 
   methods: {
+    /** `id` if it is offered, else the first that is, else '' (nothing to start, so Start is off). */
+    offer(id) {
+      const list = (this.clis || CLI_CHOICES).filter((c) => !c.disabled);
+
+      return list.some((c) => c.id === id) ? id : (list[0]?.id || '');
+    },
+
     pickCli(id) {
+      if (this.offer(id) !== id) {
+        return;
+      }
       // Another CLI's models, efforts and modes are not this one's.
       this.cli = id;
       this.launch = { model: '', effort: '', mode: '' };
@@ -109,18 +136,30 @@ export default {
         aria-label="CLI"
       >
         <UiChip
-          v-for="choice in CLI_CHOICES"
+          v-for="choice in cliChoices"
           :key="choice.id"
           role="radio"
           :aria-checked="cli === choice.id"
           :selected="cli === choice.id"
+          :disabled="!!choice.disabled"
           :data-testid="`newconv-cli-${ choice.id }`"
           @click="pickCli(choice.id)"
         >
           {{ choice.label }}
         </UiChip>
       </Row>
+      <UiText
+        v-for="why in unoffered"
+        :key="why"
+        as="p"
+        size="sm"
+        tone="muted"
+        data-testid="newconv-cli-why"
+      >
+        {{ why }}
+      </UiText>
       <LaunchFields
+        v-if="cli"
         :key="cli"
         v-model:value="launch"
         :cli="cli"
@@ -146,7 +185,7 @@ export default {
       </UiText>
       <UiButton
         variant="primary"
-        :disabled="busy"
+        :disabled="busy || !cli"
         data-testid="newconv-start"
         @click="start"
       >

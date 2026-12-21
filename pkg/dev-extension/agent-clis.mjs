@@ -93,15 +93,41 @@ export const NEW_CONVERSATION_CHOICES = [
   },
 ];
 
+/** A machine workspace's Terminal row (designs/machines/screens-s1.md, section 9), last in its + New. */
+export const MACHINE_TERMINAL_CHOICE = {
+  id: 'terminal', label: 'Terminal', icon: 'icon-terminal', what: 'A shell on the machine, in the workspace\'s folder.',
+};
+
 /**
- * A machine workspace's + New (designs/machines/screens-s1.md, section 9). P1a opens terminals only, so it is the one
- * row and the split draws no caret; P1b puts the CLIs above it.
+ * A machine workspace's + New (screens-s1.md, section 9, P1b): the CLIs, Choose model and effort…, a divider, then
+ * Terminal. A CLI runs on the machine, so one its check did not find stays in its place, disabled, saying why (N3);
+ * `tools` is the machine's check, a version for each found, false for each not, null before any check.
  */
-export const MACHINE_NEW_CHOICES = [
-  {
-    id: 'terminal', label: 'Terminal', icon: 'icon-terminal', what: 'A shell on the machine, in the workspace\'s folder.',
-  },
-];
+export function machineNewChoices(machine) {
+  const name = machine?.name || 'the machine';
+  const tools = machine?.tools || {};
+  const why = (id) => (tools[id] === false ? `Not found on ${ name }` : `Not checked on ${ name } yet`);
+  const found = CLI_CHOICES.filter((choice) => tools[choice.id]);
+
+  return [
+    ...NEW_CONVERSATION_CHOICES.map((choice) => {
+      if (choice.id === 'choose') {
+        return found.length ? choice : { ...choice, disabled: true };
+      }
+
+      return tools[choice.id] ? choice : { ...choice, disabled: true, description: why(choice.id) };
+    }),
+    { id: 'divider', divider: true },
+    MACHINE_TERMINAL_CHOICE,
+  ];
+}
+
+/** + New's face on a machine: Settings' CLI (`cli`, '' for claude) when the check found it there, else Terminal. */
+export function machineNewFace(machine, cli = '') {
+  const wanted = cli || 'claude';
+
+  return machine?.tools?.[wanted] ? wanted : MACHINE_TERMINAL_CHOICE.id;
+}
 
 /** A CLI's mark by id, for the places that have the id and not the choice. */
 export function cliMark(id) {

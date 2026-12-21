@@ -426,7 +426,7 @@ test('removing a machine workspace ends its chats first, then its terminals, the
   assert.deepEqual([who.userId, who.agents(), who.conversations()], ['u-a1', 'own pod', ['m-u-a1-1']]);
   who.ended(['m-lab-1']);
   assert.deepEqual(rung, [['m-lab-1', { ended: true }]]);
-  assert.match(slice('machinesRun'), /return machines\[op\]\(machinesWho\(person\), \.\.\.args\);/);
+  assert.match(slice('machinesRun'), /const answer = await machines\[op\]\(machinesWho\(person\), \.\.\.args\);/);
   // Mutations: the end loop dropped - the first deepEqual; its ok check dropped - the 502; `ended` not called - r.ended.
 });
 

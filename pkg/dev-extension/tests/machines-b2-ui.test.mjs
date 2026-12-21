@@ -82,10 +82,20 @@ test('a row\'s accessible name, the card\'s state lines and the unreachable sent
   assert.deepEqual(words.machineStateLines(machine({ state: 'new' })).lines, ['Not set up yet.']);
   assert.equal(words.machineStateLines(machine({ state: 'connecting' })).spinner, true);
   assert.deepEqual(words.machineStateLines(machine({ state: 'key-refused' })), { tone: 'error', lines: ['home refused the key.'] });
-  assert.deepEqual(words.machineStateLines(machine({ state: 'password-refused' })).lines, ['home refused the password.', 'What is open keeps working.']);
-  assert.deepEqual(words.machineStateLines(machine({ state: 'password-refused', detail: { prompt: 'Verification code:' } })).lines,
-    ['home asked "Verification code:", which is not a password.', 'Workbench can sign in with a password or a key only.']);
-  assert.deepEqual(words.machineStateLines(machine({ state: 'host-key-changed' })).lines, ['home\'s host key changed.', 'Trust the new one only if you changed it yourself.']);
+  assert.deepEqual(words.machineStateLines(machine({ state: 'password-refused' })).lines, ['home refused the password.']);
+  // M-P4: a refusal while signed-in masters still serve their tabs says so, and only then.
+  const open = { open: true };
+
+  assert.deepEqual(words.machineStateLines(machine({ state: 'key-refused', detail: open })), { tone: 'error', lines: ['home refused the key.', 'What is open keeps working.'] });
+  assert.deepEqual(words.machineStateLines(machine({ state: 'password-refused', detail: { methods: 'password', open: true } })).lines,
+    ['home refused the password.', 'What is open keeps working.']);
+  assert.deepEqual(words.machineStateLines(machine({ state: 'password-refused', detail: { open: false } })).lines, ['home refused the password.']);
+  assert.deepEqual(words.machineStateLines(machine({ state: 'password-refused', detail: { prompt: 'Verification code:', open: true } })).lines,
+    ['home asked "Verification code:", which is not a password.', 'Workbench can sign in with a password or a key only.'], 'a prompt says what it asked');
+  assert.deepEqual(words.machineStateLines(machine({ state: 'host-key-changed', detail: open })).lines, ['home\'s host key changed.', 'Trust the new one only if you changed it yourself.']);
+  assert.deepEqual(words.machineStateLines(machine({ state: 'unreachable', detail: { why: 'timeout', open: true } })).lines, ['No answer from home.invalid: timed out.', 'Workbench keeps trying.']);
+  assert.deepEqual(words.machineStateLines(machine({ state: 'connected', detail: open })).lines, [], 'connected says nothing');
+  assert.deepEqual(words.machineStateLines(machine({ state: 'key-refused', detail: undefined })).lines, ['home refused the key.'], 'no detail at all');
   assert.deepEqual(words.machineStateLines(machine({ state: 'unreachable', detail: { why: 'timeout' } })), { tone: 'attention', lines: ['No answer from home.invalid: timed out.', 'Workbench keeps trying.'] });
   assert.equal(words.machineUnreachableSentence(machine({ detail: { why: 'name' } })), 'home.invalid was not found.');
   assert.equal(words.machineUnreachableSentence(machine({ port: 2222, detail: { why: 'refused' } })), 'home.invalid refused the connection on port 2222.');
@@ -124,7 +134,8 @@ test('the card\'s one split button in each state: its face, whether only the fac
     return [a.face.id, a.face.label, !!a.faceDisabled, a.faceTitle || '', a.caret.map((r) => r.id)];
   };
 
-  assert.deepEqual(at(machine({ state: 'new' })), ['finish', 'Finish adding', false, '', ['remove']]);
+  assert.deepEqual(at(machine({ state: 'new', pinned: null })), ['finish', 'Finish adding', false, '', ['remove']], 'not pinned: nothing to check yet');
+  assert.deepEqual(at(machine({ state: 'new' })), ['finish', 'Finish adding', false, '', ['check', 'remove']], 'pinned (N2): Check signs in as it stands');
   assert.deepEqual(at(machine({ state: 'connecting' })), ['new-workspace', 'New workspace', true, 'Waits until home is connected', ['remove']]);
   assert.deepEqual(at(machine()), ['new-workspace', 'New workspace', false, '', ['check', 'copy-key', 'divider', 'remove']], 'a key machine copies its line');
   assert.deepEqual(at(machine({ signIn: 'password' })).at(-1), ['check', 'use-key', 'divider', 'remove'], 'a password machine can move to a key');
@@ -420,6 +431,10 @@ test('the card in each state that has a fix: its state line, the fix\'s content,
 
   assert.equal(said(refused.q('[data-testid="machine-state-line"]')), 'home refused the key.');
   assert.equal(refused.q('[data-testid="machine-state-line"] [data-stub="UiText"]').getAttribute('tone'), 'error');
+  const served = await at(machine({ state: 'key-refused', detail: { open: true } }));
+
+  assert.deepEqual([...served.host.querySelectorAll('[data-testid="machine-state-line"] [data-stub="UiText"]')].map(said),
+    ['home refused the key.', 'What is open keeps working.'], 'each line its own, while masters still serve the open tabs');
   assert.match(refused.text(), /Add this line to ~\/\.ssh\/authorized_keys for dev on home:/);
   assert.equal(said(refused.q('[data-testid="machine-key-line"]')), KEY);
   assert.equal(refused.q('[data-testid="machine-key-line"]').getAttribute('copy-label'), 'Copy the line');
@@ -794,6 +809,20 @@ test('Next makes the machine and asks it for its key; It matches pins exactly th
   await s.press();
   assert.equal(calls.added.length, 1, 'made once: Next again only asks for the key again');
   assert.equal(calls.scans, 2);
+});
+
+test('N2: Finish adding on a key machine closed after the pin opens at its sign-in, with the key line to copy and Check', async(t) => {
+  const { Sheet, calls } = adder({ checks: [{ state: 'connected', detail: {}, tools: { tmux: '3.3a', claude: false, agy: false } }] });
+  const s = sheet(Sheet, { machine: machine({ state: 'new' }) });
+
+  t.after(() => s.unmount());
+  await flush();
+  assert.equal(s.step(), 'sign-in', 'the pin is not asked again');
+  assert.equal(calls.scans, 0, 'nor is the machine scanned');
+  assert.equal(said(s.q('[data-testid="add-machine-key-line"]')), KEY);
+  assert.deepEqual([s.face().dataset.face, s.face().dataset.faceDisabled], ['check', 'false']);
+  await s.press();
+  assert.equal(calls.checks, 1);
 });
 
 test('a machine that offers another key at the pin is compared again; one that cannot be reached stays on step 1', async(t) => {

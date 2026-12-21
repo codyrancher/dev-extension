@@ -31,7 +31,7 @@ import type { SessionMode, ConversationOrigin, AgentActivity } from './agent';
 // One answer to every "which workspace is this id's" and "is this an id at all", shared with
 // agent.ts, the pod's sessions.sh and the in-cluster API. See conversation-id.mjs.
 import {
-  conversationProject, conversationLabel, isConversationId, locationSlug,
+  conversationProject, conversationLabel, conversationMachine, isConversationId, locationSlug,
 } from './conversation-id.mjs';
 import { podStateText, forgetPushedLists } from './pod-state';
 import { forkTitle } from './pane-fork.mjs';
@@ -106,6 +106,34 @@ export async function listConversations(workspace: string): Promise<ProjectConve
   return sessions.map((session) => ({
     id: session.id, title: session.title, cli: session.cli || '', attach: attachment(workspace, session.id, pod, session.cli === 'agy' ? 'agy' : 'claude'),
   }));
+}
+
+/**
+ * A machine workspace's chats as the agent pod lists them (`sessions.sh list machine:<name>`), by id: the title each tab
+ * shows and the CLI that holds it. Which chats there are is the conversations document's (each row's
+ * `machineWorkspace`); this only names them. null when it could not be read, which a page takes as "no names yet" and
+ * never as "no chats".
+ *
+ * A fetch of its own rather than podStateText: that read puts the route on the pod's feed, and a feed name agents-api
+ * does not know is not worth risking every other name on the same feed for.
+ */
+export async function machineConversationNames(name: string): Promise<Map<string, { title: string; cli: string }> | null> {
+  const answer = await devFetch(`${ DEV_API }/agents-api/project-sessions?project=${ encodeURIComponent(`machine:${ name }`) }`, { timeoutMs: 10_000 }).catch(() => null);
+
+  if (!answer?.ok || typeof answer.text !== 'string') {
+    return null;
+  }
+  const names = new Map<string, { title: string; cli: string }>();
+
+  for (const line of answer.text.split('\n')) {
+    const [id = '', title = '', cli = ''] = line.replace(/\r$/, '').split('\t');
+
+    if (conversationMachine(id) === name) {
+      names.set(id, { title: title.trim(), cli: cli === 'agy' || cli === 'claude' ? cli : '' });
+    }
+  }
+
+  return names;
 }
 
 export interface ConversationNow {
@@ -318,6 +346,11 @@ export function conversationChatUrl(id: string, query: string, road: 'ui-aggrega
 export interface ConversationAsk {
   /** The workspace it is in; none for the drawer's. */
   workspace?: string;
+  /**
+   * A machine workspace's chat (designs/machines/spec.md 5.1), by the workspace's name: its CLI runs on the machine, in
+   * the workspace's folder. Never with `workspace`, which dev-api refuses.
+   */
+  machineWorkspace?: string;
   title?: string;
   /** Where it was started, which the id carries. */
   from?: ConversationOrigin;

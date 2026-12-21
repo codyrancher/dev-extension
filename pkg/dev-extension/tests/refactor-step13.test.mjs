@@ -740,6 +740,10 @@ test('the page\'s seen marks: one PATCH per batch, a key per workspace; a push f
 
 test('every page site that writes the preferences makes one patchPrefs per save, by key; nothing writes them whole, and nothing through Steve', () => {
   const sites = {
+    'pages/MachineWorkspace.vue': [
+      /await patchPrefs\(\[\{ op: 'set', path: `closedConversations\.\$\{ chat\.id \}`, value: at \}\]\);/,
+      /await patchPrefs\(\[\{ op: 'delete', path: `closedConversations\.\$\{ id \}` \}\]\);/,
+    ],
     'ranchers.ts': [/export async function setDefaultRancher\(url: string\): Promise<void> \{\n\s+await patchPrefs\(\[\{ op: 'set', path: 'defaultRancher', value: url\.replace\(\/\\\/\$\/, ''\) \}\]\);\n\}/],
     'pages/Settings.vue': [
       /await patchPrefs\(\[\{ op: 'set', path: 'cli', value: id \}\]\)\.catch\(/,

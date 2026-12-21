@@ -10,9 +10,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  machinesService, machinesState, machinesList, MACHINES_ROUTES, MACHINES_FEATURE, MACHINES_TERMINALS_MAX, MACHINES_AGENT_MS,
+  machinesService, machinesState, machinesList, machinesRunning, MACHINES_ROUTES, MACHINES_FEATURE, MACHINES_PANES_FEATURE, MACHINES_TERMINALS_MAX,
+  MACHINES_AGENT_MS,
 } from '../dev-api/machines.mjs';
 import { AGENTS_API_WRITE_MS } from '../dev-api/agents-api.mjs';
+import { machineActions } from '../machine-words.mjs';
 import { routeStatusOf } from '../dev-api/route-status.mjs';
 import { uiAggDevApiAllowed } from '../ui-aggregator-api/dev-api-writes.mjs';
 import { UI_AGG_STREAM_ROUTES, uiAggStreamRefusal } from '../ui-aggregator-api/streams.mjs';
@@ -110,7 +112,9 @@ function cluster() {
 }
 
 /** A person's agents-api: `write`, `call` and `hasFeature`, as agents-api.mjs's client is used, recorded. */
-function pod({ features = [MACHINES_FEATURE], states = () => ({ states: {} }), check = { state: 'connected', detail: {}, tools: { tmux: '3.3a' } } } = {}) {
+function pod({
+  features = [MACHINES_FEATURE], states = () => ({ states: {} }), check = { state: 'connected', detail: {}, tools: { tmux: '3.3a' } }, panes = () => ({ panes: {} }),
+} = {}) {
   const writes = [];
   const reads = [];
   const client = {
@@ -135,6 +139,7 @@ function pod({ features = [MACHINES_FEATURE], states = () => ({ states: {} }), c
       case '/machines/folder': return { folder: body.folder.replace(/^~/, '/home/dev') };
       case '/machines/terminal-end': return { ended: true };
       case '/machines/remove': return { removed: true };
+      case '/machines/terminal-panes': return panes(body);
       default: throw new Error(`no ${ p }`);
       }
     },
@@ -253,7 +258,7 @@ test('dev-api waits on each machine write as long as agents-api gives it, and 5 
   assert.deepEqual(Object.keys(MACHINES_AGENT_MS).filter((route) => !(route in given)), [], 'no wait for a route agents-api does not serve');
 
   // Each write is made with its wait: every route the service calls, through its one helper.
-  const r = rig();
+  const r = rig({ pod: { features: [MACHINES_FEATURE, MACHINES_PANES_FEATURE] } });
   const client = r.pods[A].client;
   const write = client.write;
   const waited = [];
@@ -266,6 +271,7 @@ test('dev-api waits on each machine write as long as agents-api gives it, and 5 
   const machine = await connected(r);
   const { terminal } = await r.service.terminalAdd(r.who(A), ADD.name);
 
+  await r.service.workspaceGet(r.who(A), ADD.name);
   await r.service.terminalRemove(r.who(A), ADD.name, terminal.tab);
   const { machine: typed } = await r.service.add(r.who(A), { ...ADD, name: 'typed', signIn: 'password' });
 
@@ -335,7 +341,7 @@ test('the newer of the two wins: a state from before the last check, or before t
   r.tick(60_000);
   await r.service.pin(r.who(A), machine.id, { fingerprint: FP });
   live.said = { state: 'host-key-changed', detail: { offered: OFFERED }, since: iso(r, -1) };
-  assert.equal((await listed()).state, 'connecting', 'before the new pin: not said');
+  assert.equal((await listed()).state, 'new', 'before the new pin: not said, and the new pin is still to finish');
   live.said.since = iso(r, 1);
   assert.equal((await listed()).state, 'host-key-changed', 'after it');
 });
@@ -401,7 +407,7 @@ test('machinesList overlays by id and only its own machines', () => {
   const r = { metadata: { namespace: `dev-u-${ A }`, name: 'machine-k3x9q2m7ab', labels: { 'dev.rancher.io/kind': 'machine' } } };
 
   assert.ok(machinesState({ pinned: { at: '2026-12-20T12:00:00Z' }, check: null }, { state: 'connected', since: '2026-12-20T12:00:01Z' }).state === 'connected');
-  assert.equal(machinesState({ pinned: { at: '2026-12-20T12:00:00Z' }, check: null }, null).state, 'connecting');
+  assert.equal(machinesState({ pinned: { at: '2026-12-20T12:00:00Z' }, check: null }, null).state, 'new');
   assert.deepEqual(machinesList([], [], A, { k3x9q2m7ab: { state: 'unreachable' } }), []);
   assert.ok(r, 'a record shape for the reader');
 });
@@ -665,6 +671,208 @@ test('the upgrade dispatcher opens a machine terminal on its route, after the gu
     assert.ok(!UI_AGG_STREAM_ROUTES['machine-terminal'].route.test(p), `the aggregator refuses ${ p }`);
   }
   assert.equal(socketRe.exec('/me/machine-workspaces/home-server/terminals/t1/terminal/abc')[3], 'abc', 'the ask is the third group');
+});
+
+// ── N2: a machine pinned and not checked is never left Connecting… ───────────────────────────────────────────────
+
+test('N2: pinned with no check is new, pin kept, with Finish adding and Check on its card; connecting only while a check runs', async() => {
+  const r = rig();
+  const { machine } = await r.service.add(r.who(A), ADD);
+  const listed = async() => (await r.service.list(r.who(A))).machines[0];
+  const record = () => r.store.get(`dev-u-${ A }/machine-${ machine.id }`).data;
+
+  // The add sheet closed after It matches: no check has run, and none is running.
+  await r.service.pin(r.who(A), machine.id, { fingerprint: FP });
+  r.tick(120_000);
+  const stranded = await listed();
+
+  assert.deepEqual([stranded.state, stranded.pinned?.fingerprint], ['new', FP], 'not connecting: still to finish, and the pin is not asked again');
+  const actions = machineActions(stranded);
+
+  assert.deepEqual([actions.face.id, actions.caret.map((a) => a.id)], ['finish', ['check', 'remove']], 'its card finishes the add, or checks as it stands');
+  assert.equal((await r.service.workspaceGet(r.who(A), ADD.name).catch((e) => e.status)), 404, 'nothing to open yet');
+
+  // While a check runs, every reader says connecting; its answer is the state after it.
+  const client = r.pods[A].client;
+  const write = client.write.bind(client);
+  let release;
+
+  client.write = async(p, body) => (p === '/machines/check' ? new Promise((resolve) => {
+    release = () => resolve(write(p, body));
+  }) : write(p, body));
+  const checking = r.service.check(r.who(A), machine.id);
+
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal((await listed()).state, 'connecting', 'a check in flight');
+  release();
+  await checking;
+  assert.deepEqual([(await listed()).state, record().checking], ['connected', ''], 'answered, and no longer running');
+
+  // A check that fails leaves no `connecting` behind.
+  const { machine: two } = await r.service.add(r.who(A), { ...ADD, name: 'two' });
+
+  await r.service.pin(r.who(A), two.id, { fingerprint: FP });
+  client.write = async(p, body) => {
+    if (p === '/machines/check') {
+      throw Object.assign(new Error('agents-api went away'), { status: 503 });
+    }
+
+    return write(p, body);
+  };
+  await assert.rejects(r.service.check(r.who(A), two.id), (e) => e.status === 503);
+  const after = (await r.service.list(r.who(A))).machines.find((m) => m.id === two.id);
+
+  assert.deepEqual([after.state, r.store.get(`dev-u-${ A }/machine-${ two.id }`).data.checking], ['new', '']);
+
+  // One whose dev-api went away before it answered is connecting only as long as a check can run.
+  r.store.get(`dev-u-${ A }/machine-${ two.id }`).data.checking = iso(r);
+  const state = async() => (await r.service.list(r.who(A))).machines.find((m) => m.id === two.id).state;
+
+  r.tick(49_999);
+  assert.equal(await state(), 'connecting');
+  r.tick(1);
+  assert.equal(await state(), 'new', 'after the 45 s dev-api waits on a check and 5 s more');
+  // Mutation: machinesState answering `connecting` for any pinned machine with no check - the first deepEqual.
+});
+
+// ── T5: whether a terminal tab has something running, and the page's own topic ───────────────────────────────────
+
+test('T5: a tab runs something when any of its panes is not the shell itself', () => {
+  assert.equal(machinesRunning(['bash']), false);
+  assert.equal(machinesRunning(['-bash']), false, 'a login shell');
+  assert.equal(machinesRunning(['zsh', ' fish ']), false, 'every pane a shell');
+  assert.equal(machinesRunning(['bash', 'top']), true, 'one pane runs top');
+  assert.equal(machinesRunning(['vim']), true);
+  assert.equal(machinesRunning(['bash-it']), true, 'a shell\'s name only when it is the whole name');
+  assert.equal(machinesRunning(['top -b']), true, 'agents-api keeps a command\'s own spaces');
+  assert.equal(machinesRunning(['bash -l', '/bin/zsh']), false, 'the program\'s name, not its arguments or path');
+  for (const said of [[], undefined, null, 'bash', { 0: 'top' }]) {
+    assert.equal(machinesRunning(said), null, JSON.stringify(said));
+  }
+});
+
+test('T5: a machine workspace\'s terminals say whether something runs in them, as agents-api reads their panes', async() => {
+  let panes = () => ({ panes: {} });
+  let states = { states: {} };
+  const r = rig({ pod: { features: [MACHINES_FEATURE, MACHINES_PANES_FEATURE], panes: (body) => panes(body), states: () => states } });
+  const machine = await connected(r);
+  const one = (await r.service.terminalAdd(r.who(A), ADD.name)).terminal;
+  const two = (await r.service.terminalAdd(r.who(A), ADD.name)).terminal;
+  const three = (await r.service.terminalAdd(r.who(A), ADD.name)).terminal;
+  const session = (t) => `wb-${ machine.id }-${ t.tab }`;
+  const asked = () => r.pods[A].writes.filter(([p]) => p === '/machines/terminal-panes');
+
+  panes = () => ({ panes: { [session(one)]: ['bash', 'top'], [session(two)]: ['-zsh'] } });
+  const read = await r.service.workspaceGet(r.who(A), ADD.name);
+
+  assert.deepEqual(read.terminals.map((t) => [t.tab, t.running]), [[one.tab, true], [two.tab, false], [three.tab, undefined]]);
+  assert.equal('running' in read.terminals[2], false, 'a tab agents-api said nothing of has no field, and closes as before');
+  assert.deepEqual(asked().at(-1), ['/machines/terminal-panes', { id: machine.id, sessions: [one, two, three].map(session) }], 'its tabs\' exact sessions');
+
+  // Nothing that cannot say: no field, and the page reads as before.
+  const plain = (t) => t.map((x) => ('running' in x ? 'running' : x.tab));
+
+  for (const answer of [() => {
+    throw new Error('agents-api went away');
+  }, () => ({ panes: 'top' }), () => null]) {
+    panes = answer;
+    assert.deepEqual(plain((await r.service.workspaceGet(r.who(A), ADD.name)).terminals), [one.tab, two.tab, three.tab]);
+  }
+
+  // Asked only of a connected machine: one agents-api noticed is down is not asked over a connection it lacks.
+  const before = asked().length;
+
+  states = { states: { [machine.id]: { state: 'unreachable', detail: { why: 'timeout' }, since: iso(r, 5_000) } } };
+  panes = () => assert.fail('asked a machine that is not connected');
+  assert.deepEqual(plain((await r.service.workspaceGet(r.who(A), ADD.name)).terminals), [one.tab, two.tab, three.tab]);
+  assert.equal(asked().length, before);
+});
+
+test('T5: an agents-api that does not say machine-panes is not asked, nor is a workspace with no tabs', async() => {
+  const running = () => ({ panes: { any: ['top'] } });
+  const asked = (r) => r.pods[A].writes.filter(([p]) => p === '/machines/terminal-panes').length;
+  const old = rig({ pod: { panes: running } });
+
+  await connected(old);
+  await old.service.terminalAdd(old.who(A), ADD.name);
+  assert.equal('running' in (await old.service.workspaceGet(old.who(A), ADD.name)).terminals[0], false);
+  assert.equal(asked(old), 0, 'its 404 would read as a stale agents-api to restart');
+
+  const empty = rig({ pod: { features: [MACHINES_FEATURE, MACHINES_PANES_FEATURE], panes: running } });
+
+  await connected(empty);
+  assert.deepEqual((await empty.service.workspaceGet(empty.who(A), ADD.name)).terminals, []);
+  assert.equal(asked(empty), 0, 'nothing to ask of');
+});
+
+test('T5: agents-api serves /machines/terminal-panes, says machine-panes, and gives it a time of its own', () => {
+  const api = read('seed/agent/state-api.mjs');
+
+  assert.match(api, /^ {2}\['\/machines\/terminal-panes', machineWrite\('terminalPanes'\), \{ timeoutMs: [\d_]+ \}\],$/m);
+  assert.match(api, new RegExp(`^const STATE_FEATURES = .*'${ MACHINES_PANES_FEATURE }'`, 'm'), 'the word dev-api looks for');
+});
+
+test('/me/machine-workspaces/<name> is a hub topic at the page\'s own 5 s, and nothing under it is', () => {
+  const watchable = server.slice(server.indexOf('const WATCHABLE = ['), server.indexOf('\n];\n', server.indexOf('const WATCHABLE = [')));
+  const entries = [...watchable.matchAll(/^ {2}\[\/(.*)\/, ([\d_]+)\],$/gm)].map(([, pattern, every]) => [new RegExp(pattern), Number(every.replace(/_/g, ''))]);
+  const every = (p) => entries.find(([pattern]) => pattern.test(p))?.[1] || 0;
+
+  assert.equal(every('/me/machine-workspaces/home-server'), 5_000);
+  for (const p of ['/me/machine-workspaces/home-server/terminals', '/me/machine-workspaces/home-server/terminals/t1/terminal', '/me/machine-workspaces/-x', '/me/machine-workspaces/']) {
+    assert.equal(every(p), 0, p);
+  }
+});
+
+test('a machine write reads its own person\'s machine topics again at once, and nobody else\'s; a read publishes nothing', async() => {
+  const published = [];
+  const writeOps = new Function('MACHINES_ROUTES', `${ /^const MACHINES_WRITE_OPS = .*$/m.exec(server)[0] }\nreturn MACHINES_WRITE_OPS;`)(MACHINES_ROUTES);
+  const run = new Function('machinesRight', 'routeGuard', 'personHere', 'machinesWho', 'machines', 'MACHINES_WRITE_OPS', 'hubPublish', `${ slice('machinesRun') }\nreturn machinesRun;`)(
+    () => {},
+    { caller: async() => ({ class: 'person' }) },
+    async() => ({ owner: 'local---u-a1' }),
+    () => ({}),
+    new Proxy({}, {
+      get: (target, op) => async() => {
+        if (op === 'terminalRename') {
+          throw Object.assign(new Error('no such tab'), { status: 404 });
+        }
+
+        return { op };
+      },
+    }),
+    writeOps,
+    (test) => published.push(test),
+  );
+
+  assert.deepEqual([...writeOps].sort(), ['add', 'check', 'password', 'pin', 'remove', 'scan', 'terminalAdd', 'terminalRemove', 'terminalRename', 'useKey', 'workspaceAdd', 'workspaceRemove']);
+  for (const op of ['list', 'workspaceGet', 'terminal']) {
+    await run({}, op, 'home-server');
+  }
+  assert.equal(published.length, 0, 'a read');
+  await refused(run({}, 'terminalRename', 'home-server', 't1'), 404);
+  assert.equal(published.length, 0, 'a write that failed');
+  assert.deepEqual(await run({}, 'terminalAdd', 'home-server'), { op: 'terminalAdd' });
+  assert.equal(published.length, 1);
+
+  const [test] = published;
+  const key = (owner, p) => `${ owner }\u0000${ p }`;
+
+  for (const p of ['/me/machines', '/me/machine-workspaces/home-server', '/me/machine-workspaces/lab']) {
+    assert.equal(test(p, p, key('local---u-a1', p)), true, p);
+    assert.equal(test(p, p, key('local---u-b2', p)), false, `another person's ${ p }`);
+  }
+  for (const p of ['/me/machinesx', '/me/hooks', '/workspaces', '/me/machine']) {
+    assert.equal(test(p, p, key('local---u-a1', p)), false, p);
+  }
+
+  // hubPublish hands each watch's key to the test, so the test above is asked about the topic it would read.
+  const watches = new Map([
+    ['local---u-a1\u0000/me/machines', { path: '/me/machines', key: 'local---u-a1\u0000/me/machines', subs: new Set() }],
+    ['local---u-b2\u0000/me/machines', { path: '/me/machines', key: 'local---u-b2\u0000/me/machines', subs: new Set() }],
+  ]);
+
+  new Function('watches', 'outboundCalls', 'shapeOf', 'pump', `${ slice('hubPublish') }\nreturn hubPublish;`)(watches, { count: () => {} }, (p) => p, () => assert.fail('nobody is subscribed'))(test);
+  assert.deepEqual([...watches.values()].map((w) => !!w.stale), [true, false], 'only the writer\'s topic is read again');
 });
 
 test('/me/machines is a hub topic, read again well inside M11\'s 30 s', () => {

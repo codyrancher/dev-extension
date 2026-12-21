@@ -116,7 +116,7 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
   fs.writeFileSync(path.join(home, 'afile'), 'not a folder\n');
   const machine = {
     dir, home, root, accepts, password, prompt, reach: 'yes', key: hostKey(path.join(dir, 'keys'), 'host'),
-    calls: [], masters: new Set(), signIns: 0, failedSignIns: 0, accepted: 0,
+    calls: [], masters: new Set(), signIns: 0, failedSignIns: 0, accepted: 0, masterProcs: [],
   };
   const store = { data: {}, puts: [], drops: [] };
 
@@ -277,6 +277,7 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
 
       assert.deepEqual(opts.stdio.slice(0, 2), ['ignore', 'ignore'], 'a master has no TTY and no input');
       assert.equal(opts.detached, true);
+      machine.masterProcs.push(Object.assign(proc, { socket }));
       proc.drop = (words = 'Timeout, server host not responding.') => {
         machine.masters.delete(socket);
         fs.rmSync(socket, { force: true });
@@ -515,6 +516,7 @@ test('a key machine connects once its line is in authorized_keys, and the check 
 
   assert.equal(refused.state, 'key-refused');
   assert.equal(refused.detail.methods, 'publickey');
+  assert.deepEqual(refused.tools, { tmux: null, claude: null, agy: null }, 'never signed in, so not known: not "not found"');
   m.authorize(id);
   const checked = await m.svc.check(m.where(id));
 
@@ -865,6 +867,185 @@ test('a terminal is ended by its exact name only', async(t) => {
   assert.deepEqual(fs.readFileSync(path.join(m.dir, 'tmux.log'), 'utf8').trim().split('\n'), [`kill-session -t =wb-${ id }-t1`]);
 });
 
+test('a terminal\'s panes are read over a master already up, never by connecting, and only for its own sessions (T5)', async(t) => {
+  const m = rig(t);
+  const id = newId();
+  const [a, b] = [`wb-${ id }-a1`, `wb-${ id }-b2`];
+
+  await m.add(id);
+  m.authorize(id);
+  await m.svc.check(m.where(id));
+  // Its master ends, on something the service does not retry by itself: nothing is up, and this read must not start one.
+  m.lastMaster.drop('Host key verification failed.');
+  await until(() => m.svc.states().states[id]?.state === 'host-key-changed', 'the master gone');
+  const masters = m.masterCalls().length;
+
+  assert.deepEqual(await m.svc.terminalPanes({ id, sessions: [a] }), { status: 200, panes: {} }, 'no master: nothing read');
+  assert.equal(m.masterCalls().length, masters, 'and no connection made for it');
+  assert.equal((await m.svc.check(m.where(id))).state, 'connected');
+  // tmux on the machine has session `a` with two panes, and no session `b`.
+  fs.writeFileSync(path.join(m.dir, 'stubs', 'tmux'), `#!/bin/sh\n[ "$1" = -V ] && { echo 'tmux 3.3a'; exit 0; }\necho "$*" >> ${ m.dir }/tmux.log
+[ "$4" = "=${ a }" ] && printf '%s\\n' "${ a } bash" "${ a } top -b"\nexit 0\n`, { mode: 0o755 });
+  const signedIn = m.signIns;
+
+  assert.deepEqual(await m.svc.terminalPanes({ id, sessions: [a, b] }), { status: 200, panes: { [a]: ['bash', 'top -b'] } });
+  assert.equal(m.signIns, signedIn, 'over the master that is up');
+  assert.deepEqual(fs.readFileSync(path.join(m.dir, 'tmux.log'), 'utf8').trim().split('\n').slice(-2), [
+    `list-panes -s -t =${ a } -F ${ a } #{pane_current_command}`, `list-panes -s -t =${ b } -F ${ b } #{pane_current_command}`,
+  ], 'each by its exact name');
+  for (const sessions of [`wb-${ id }-a1`, [`wb-${ id }`], [`wb-${ newId() }-a1`], Array.from({ length: 41 }, (_, i) => `wb-${ id }-t${ i }`)]) {
+    assert.equal((await m.svc.terminalPanes({ id, sessions })).status, 400, JSON.stringify(sessions).slice(0, 60));
+  }
+  // Mutations: a connect when no master is up - the master count; `=` gone from the target - the log; `tabOf` or the
+  // 40 gone - the 400s.
+});
+
+/** Places held on `id`'s masters until `n` are held: two full masters at MACHINES_TABS_PER_MASTER = 7. */
+async function hold(svc, id, n) {
+  const held = [];
+
+  for (let i = 0; i < n; i++) {
+    const got = await svc.acquire(id);
+
+    assert.equal(got.status, 200, JSON.stringify(got));
+    held.push(got);
+  }
+
+  return held;
+}
+
+test('a password refused while two masters live is tried once, then never again from a tab, a chat, a timer or a restart, until a new one or Check (M-P4)', async(t) => {
+  const m = rig(t, { accepts: ['password'] });
+  const id = newId();
+  let clock = Date.now();
+
+  m.svc = m.service({ now: () => clock });
+  await m.add(id, 'password');
+  assert.equal((await m.svc.check(m.where(id, 'password'))).state, 'connected');
+  const held = await hold(m.svc, id, 2 * MACHINES_TABS_PER_MASTER);
+
+  assert.equal(m.masters.size, 2);
+  // The verifier's case: the password changed on the machine, and a tab needs a third master.
+  m.password = crypto.randomBytes(24).toString('base64url');
+  const tries = m.signIns;
+
+  assert.equal(m.svc.terminal({ machine: id, session: `wb-${ id }-t0` }).status, 503);
+  await until(() => m.svc.states().states[id]?.state === 'password-refused', 'the refusal said at once, though two masters live');
+  assert.equal(m.svc.states().states[id].detail.open, true, 'and that they still serve their tabs');
+  for (let i = 1; i < 20; i++) {
+    const tab = m.svc.terminal({ machine: id, session: `wb-${ id }-t${ i }` });
+
+    assert.deepEqual([tab.status, tab.state], [409, 'password-refused'], 'the page is told the state, and stops asking');
+    assert.equal((await m.svc.acquire(id)).status, 409, 'a chat gets no new master either');
+    clock += 30_000;
+  }
+  assert.equal(m.signIns - tries, 1, 'one try in ten minutes');
+  // The masters still up serve their tabs.
+  held.pop().release();
+  assert.equal(m.svc.terminal({ machine: id, session: `wb-${ id }-x1` }).status, 200);
+
+  // agents-api restarting while they live: it adopts them, and keeps the refusal, which its file says.
+  const later = m.service({ now: () => clock });
+
+  await later.restore();
+  await until(() => later.states().states[id], 'restored');
+  await sleep(100);
+  assert.equal(later.states().states[id].state, 'password-refused');
+  assert.equal(m.signIns - tries, 1, 'nor a try from a restart');
+
+  // Lost and found again: the backoff's tries ask nothing of the machine with the refused password.
+  m.reach = 'timeout';
+  m.masterProcs.filter((p) => m.masters.has(p.socket)).forEach((p) => p.drop());
+  await until(() => m.masters.size === 0, 'both masters gone');
+  await sleep(300);
+  m.reach = 'yes';
+  await sleep(600);
+  assert.equal(m.signIns - tries, 1, 'no try from a timer');
+  assert.equal(later.states().states[id].state, 'password-refused');
+  assert.equal((await later.acquire(id)).status, 409);
+
+  // A new password is tried once; a wrong one is then refused as the first was.
+  assert.equal((await later.password({ id, password: 'still-wrong' })).status, 200);
+  assert.equal((await later.check(m.where(id, 'password'))).state, 'password-refused');
+  assert.equal(m.signIns - tries, 2);
+  for (let i = 0; i < 10; i++) {
+    later.terminal({ machine: id, session: `wb-${ id }-y${ i }` });
+    await later.acquire(id);
+  }
+  assert.equal(m.signIns - tries, 2, 'and not again');
+  // Check again with nothing changed is the one try it allows; the right password then connects, once.
+  assert.equal((await later.check(m.where(id, 'password'))).state, 'password-refused');
+  assert.equal(m.signIns - tries, 3);
+  // The card hands over a new password, then checks with it (MachineCard): one sign-in.
+  assert.equal((await later.password({ id, password: m.password })).status, 200);
+  assert.equal((await later.check(m.where(id, 'password'))).state, 'connected');
+  assert.equal(m.signIns - tries, 4);
+  assert.equal((await later.acquire(id)).status, 200, 'and the chats have their places again');
+  assert.equal(fs.existsSync(path.join(m.root, id, 'refusal.json')), false);
+  // Mutations: the guard in openMaster gone - tries from the timer; the refusal not recorded - the same; the state left
+  // `connected` under live masters - not said at once; adopt clearing a refusal, or refusal.json not written - the
+  // restart says connected, and its timer tries.
+});
+
+test('a key refused while masters live is tried once, then only by Check, once each time (M-P4)', async(t) => {
+  const m = rig(t);
+  const id = newId();
+
+  await m.add(id);
+  m.authorize(id);
+  assert.equal((await m.svc.check(m.where(id))).state, 'connected');
+  await hold(m.svc, id, 2 * MACHINES_TABS_PER_MASTER);
+  // Its line taken out of authorized_keys on the machine.
+  fs.rmSync(path.join(m.home, '.ssh', 'authorized_keys'));
+  const tries = m.signIns;
+
+  for (let i = 0; i < 20; i++) {
+    m.svc.terminal({ machine: id, session: `wb-${ id }-t${ i }` });
+    await m.svc.acquire(id);
+  }
+  assert.equal(m.signIns - tries, 1);
+  assert.deepEqual([m.svc.states().states[id].state, m.svc.states().states[id].detail.open], ['key-refused', true]);
+  assert.equal((await m.svc.check(m.where(id))).state, 'key-refused', 'Check is a new sign-in, not a live master\'s word');
+  assert.equal(m.signIns - tries, 2);
+  for (let i = 0; i < 10; i++) {
+    await m.svc.acquire(id);
+  }
+  assert.equal(m.signIns - tries, 2);
+  m.authorize(id);
+  assert.equal((await m.svc.check(m.where(id))).state, 'connected');
+  assert.equal(m.signIns - tries, 3);
+  // Mutation: check without its one try - it answers from a live master and says connected.
+});
+
+test('a chat asks no new master of a machine the person has to look at, though one would sign in (M-P4)', async(t) => {
+  const m = rig(t);
+  const id = newId();
+
+  await m.add(id);
+  m.authorize(id);
+  assert.equal((await m.svc.check(m.where(id))).state, 'connected');
+  m.lastMaster.drop('Host key verification failed.');
+  await until(() => m.svc.states().states[id]?.state === 'host-key-changed', 'the drop seen');
+  const masters = m.masterCalls().length;
+
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await m.svc.acquire(id)).status, 409);
+  }
+  assert.equal(m.masterCalls().length, masters);
+  // Mutation: acquire opening a master whatever the state - one opens, and a place is given.
+});
+
+test('a new pin forgets a refusal: what was refused was refused by the machine of the old key', async(t) => {
+  const m = rig(t);
+  const id = newId();
+  const scanned = await m.add(id);
+
+  assert.equal((await m.svc.check(m.where(id))).state, 'key-refused');
+  assert.ok(fs.existsSync(path.join(m.root, id, 'refusal.json')));
+  assert.equal((await m.svc.pin({ id, host: 'host', port: 22, type: scanned.type, key: scanned.key })).status, 200);
+  assert.equal(fs.existsSync(path.join(m.root, id, 'refusal.json')), false);
+});
+
 /* ── The pieces ─────────────────────────────────────────────────────────────────────────────── */
 
 test('OpenSSH\'s words map to the states', () => {
@@ -900,7 +1081,7 @@ test('a quoted word survives the shell, quotes and all', () => {
   assert.ok(machinesAppendKey('ssh-ed25519 AAAA workbench-x').includes('grep -qxF'));
 });
 
-test('the Secret is written through kubectl\'s stdin, never its arguments, in the namespace dev-api names', async(t) => {
+test('the Secret is written in the namespace dev-api names, with no value in kubectl\'s arguments', async(t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'machines-store-'));
   const runs = [];
 
@@ -911,7 +1092,9 @@ test('the Secret is written through kubectl\'s stdin, never its arguments, in th
     agentRoot: dir,
     fetchImpl: null,
     run: async(cmd, args, { input }) => {
-      runs.push({ cmd, args, input });
+      const file = args.find((a) => a.startsWith('--patch-file='))?.slice('--patch-file='.length);
+
+      runs.push({ cmd, args, input, patch: file && fs.readFileSync(file, 'utf8') });
       if (args.includes('patch') && !made) {
         return { code: 1, stdout: '', stderr: 'Error from server (NotFound): secrets "machine-credentials" not found' };
       }
@@ -933,7 +1116,89 @@ test('the Secret is written through kubectl\'s stdin, never its arguments, in th
   assert.ok(runs.every((r) => r.args.includes('dev-u-abc12')), 'the person\'s namespace');
   assert.ok(!JSON.stringify(runs.map((r) => r.args)).includes(Buffer.from('s3cret-value').toString('base64')), 'no value in argv');
   assert.ok(runs.find((r) => r.args.includes('create')).input.includes(Buffer.from('s3cret-value').toString('base64')), 'made from stdin');
-  assert.deepEqual(JSON.parse(runs.at(-1).input), { data: { 'abcdefghij.key': null, 'abcdefghij.password': null } });
+  assert.deepEqual(JSON.parse(runs.at(-1).patch), { data: { 'abcdefghij.key': null, 'abcdefghij.password': null } });
+});
+
+test('the Secret is written by a real kubectl child: a change from a file it opens, a new Secret from its stdin, no value in argv or env (M-P3, M-P5)', async(t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'machines-kube-'));
+  const bin = path.join(dir, 'bin');
+  const PATH = process.env.PATH;
+
+  t.after(() => {
+    process.env.PATH = PATH;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(dir, '.agent-places'), JSON.stringify({ places: { login: { namespace: 'dev-u-abc12' } } }));
+  // kubectl as it reads its input: `--patch-file` by opening the path (os.ReadFile), `-f -` by reading fd 0. Node gives
+  // a child's piped stdin as a socket, so opening /dev/stdin there fails as kubectl's did (ENXIO).
+  fs.writeFileSync(path.join(bin, 'kubectl'), `#!${ process.execPath }
+const fs = require('node:fs');
+const path = require('node:path');
+const state = path.join(__dirname, '..', 'secret.json');
+const args = process.argv.slice(2);
+const flag = args.find((a) => a.startsWith('--patch-file='));
+const seen = { args, env: process.env, stdinSocket: fs.fstatSync(0).isSocket() };
+const say = (code, err) => (err && process.stderr.write(err + '\\n'), fs.appendFileSync(path.join(__dirname, '..', 'calls.log'), JSON.stringify(seen) + '\\n'), process.exit(code));
+const had = fs.existsSync(state) ? JSON.parse(fs.readFileSync(state, 'utf8')) : null;
+
+if (args.includes('get')) {
+  had ? process.stdout.write(JSON.stringify(had)) : say(1, 'Error from server (NotFound): secrets "machine-credentials" not found');
+  say(0);
+} else if (args.includes('patch')) {
+  const file = flag.slice('--patch-file='.length);
+  let text;
+
+  try {
+    seen.file = { mode: fs.statSync(file).mode & 0o777, dirMode: fs.statSync(path.dirname(file)).mode & 0o777, path: file };
+    text = fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    say(1, 'error: unable to read patch file: open ' + file + ': ' + e.code);
+  }
+  if (!had) {
+    say(1, 'Error from server (NotFound): secrets "machine-credentials" not found');
+  }
+  for (const [k, v] of Object.entries(JSON.parse(text).data)) {
+    v === null ? delete had.data[k] : (had.data[k] = v);
+  }
+  fs.writeFileSync(state, JSON.stringify(had));
+  say(0);
+} else if (args.includes('create')) {
+  const chunks = [];
+
+  process.stdin.on('data', (d) => chunks.push(d)).on('end', () => {
+    fs.writeFileSync(state, Buffer.concat(chunks).toString());
+    say(0);
+  });
+}
+`, { mode: 0o755 });
+  process.env.PATH = `${ bin }:${ PATH }`;
+  const logged = [];
+  const store = machinesSecretStore({ agentRoot: dir, fetchImpl: null, log: (l) => logged.push(l) });
+  const id = 'abcdefghij';
+  const secret = () => JSON.parse(fs.readFileSync(path.join(dir, 'secret.json'), 'utf8')).data;
+
+  assert.equal(await store.put(id, { password: 's3cret-value' }), true, logged.join('\n'));
+  assert.equal(await store.put(id, { key: 'KEYTEXT' }), true, logged.join('\n'));
+  assert.deepEqual(secret(), { [`${ id }.password`]: Buffer.from('s3cret-value').toString('base64'), [`${ id }.key`]: Buffer.from('KEYTEXT').toString('base64') });
+  assert.deepEqual(await store.get(id), { key: 'KEYTEXT', password: 's3cret-value' });
+  assert.equal(await store.drop(id), true);
+  assert.deepEqual(secret(), {});
+  assert.deepEqual(logged, []);
+  const calls = fs.readFileSync(path.join(dir, 'calls.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const verbs = calls.map((c) => c.args[2]);
+
+  assert.deepEqual(verbs, ['patch', 'create', 'patch', 'get', 'patch'], 'NotFound made it, then each change patched it');
+  assert.ok(calls.every((c) => c.stdinSocket), 'stdin was a socket, as kubectl gets it');
+  for (const c of calls.filter((x) => x.args[2] === 'patch')) {
+    assert.deepEqual([c.file.mode, c.file.dirMode], [0o600, 0o700], 'a file of its own, in a folder of its own');
+    assert.equal(fs.existsSync(path.dirname(c.file.path)), false, 'and gone after');
+  }
+  for (const value of ['s3cret-value', 'KEYTEXT'].flatMap((v) => [v, Buffer.from(v).toString('base64')])) {
+    assert.ok(!JSON.stringify(calls.map((c) => [c.args, c.env])).includes(value), 'no value in any argv or environment');
+  }
+  // Mutations: `--patch-file=/dev/stdin` with the JSON on stdin - ENXIO, every put false; no NotFound fallback - the
+  // first put false.
 });
 
 /* ── Terminals (step A2) ────────────────────────────────────────────────────────────────────── */

@@ -206,7 +206,7 @@ import {
   privateWorkspaceBody, privateWorkspaceList, privateWorkspaceListPath, privateWorkspaceOwnsId, privateWorkspaceTree, PRIVATE_WORKSPACE_HOOKS, PRIVATE_WORKSPACE_PREFIX,
 } from './private-workspaces.mjs';
 import {
-  machinesRight, machinesService, machinesOwnsId, MACHINES_CHAT,
+  machinesRight, machinesService, machinesOwnsId, MACHINES_CHAT, MACHINES_ROUTES,
 } from './machines.mjs';
 import { routeStatusOf } from './route-status.mjs';
 import {
@@ -8853,9 +8853,19 @@ const machines = machinesService({ k8s, randomId: () => [...crypto.randomBytes(1
 async function machinesRun(req, op, ...args) {
   machinesRight((await routeGuard.caller(req))?.class, op);
   const person = await personHere(req);
+  const answer = await machines[op](machinesWho(person), ...args);
 
-  return machines[op](machinesWho(person), ...args);
+  // A write moves what this person's footer and machine workspace pages show: their watches read again now, so a
+  // second browser has a new tab at once (spec T6) rather than at the next floor. Nobody else's are read.
+  if (MACHINES_WRITE_OPS.has(op)) {
+    hubPublish((p, path, key) => key.startsWith(`${ person.owner }\u0000`) && (p === '/me/machines' || p.startsWith('/me/machine-workspaces/')));
+  }
+
+  return answer;
 }
+
+/** The machine routes that change something (every one but a GET). */
+const MACHINES_WRITE_OPS = new Set(MACHINES_ROUTES.filter((route) => route.method !== 'GET').map((route) => route.op));
 
 /**
  * `who` for the machine routes: whose namespace the records are in, their own pod's agents-api, the conversations that
@@ -14733,6 +14743,9 @@ const WATCHABLE = [
   // The person's machines (machines.mjs): each read carries what agents-api noticed on its own since the last check,
   // so a state that changed with nobody pressing anything reaches the footer within this (spec M11's 30 s).
   [/^\/me\/machines$/, 15_000],
+  // A machine workspace's page: its tabs (pushed by every machine write, machinesRun) and, read over the connection
+  // agents-api holds, whether each has something running (T5). The page used to ask this often itself.
+  [/^\/me\/machine-workspaces\/[a-z0-9][a-z0-9-]{0,62}$/, 5_000],
 ];
 
 /** How often a page may ask for the same path, at most, whatever it says it wants. */
@@ -14871,7 +14884,8 @@ function scheduleWatch(watch, delay = watchDelay(watch)) {
  */
 function hubPublish(test) {
   for (const watch of watches.values()) {
-    if (!test(watch.path.split('?')[0], watch.path)) {
+    // The key too, for a write that moves only its own person's topics (hubKey).
+    if (!test(watch.path.split('?')[0], watch.path, watch.key)) {
       continue;
     }
     outboundCalls.count(`hub:publish ${ shapeOf(watch.path) }`);

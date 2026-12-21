@@ -16,7 +16,9 @@
 //
 // Every byte of this file's code is in the agent ConfigMap, under a budget (tests/agent-configmap-size.test.mjs), so
 // the code is kept short and the reasons are kept here, in comments, which the seed's copy does not carry.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn as nodeSpawn } from 'node:child_process';
 
@@ -81,7 +83,7 @@ export function machinesFailure(text, { signIn = 'key', refused = '' } = {}) {
 }
 
 // The PATH a login shell on the machine has, then `~/.local/bin`, where claude's own installer puts claude (M8).
-const LOGIN_PATH = `L=$("\${SHELL:-/bin/sh}" -lc 'echo "@wb-path@$PATH"' </dev/null 2>/dev/null | sed -n 's/^@wb-path@//p' | tail -n 1)
+export const LOGIN_PATH = `L=$("\${SHELL:-/bin/sh}" -lc 'echo "@wb-path@$PATH"' </dev/null 2>/dev/null | sed -n 's/^@wb-path@//p' | tail -n 1)
 PATH="\${L:-$PATH}:$HOME/.local/bin"; export PATH
 `;
 // The tools a check looks for, read between marker lines, since a login shell may say anything first.
@@ -95,7 +97,7 @@ done
 echo @wb-end@
 `;
 // Into a folder on the machine: `~` is the home, and a relative one is from the home.
-const CD = `f=$1
+export const CD = `f=$1
 case $f in "~") f=$HOME ;; "~/"*) f=$HOME/\${f#"~/"} ;; -*) f=./$f ;; esac
 cd "$f"`;
 // The folder as an absolute path.
@@ -115,6 +117,9 @@ const FIXES = {
   'password-refused': 'The machine refused its password: enter it again on its card.',
   'host-key-changed': 'The machine\'s host key has changed: compare the fingerprints on its card before trusting the new key.',
 };
+// Each tab's panes and what runs in them, `<session> <command>` a line (T5's "something is running").
+const PANES = `${ LOGIN_PATH }for s; do tmux list-panes -s -t "=$s" -F "$s #{pane_current_command}" 2>/dev/null; done; exit 0
+`;
 // Each session by its exact name: `=` stops tmux taking the name as a prefix of another (M9).
 const KILL = `${ LOGIN_PATH }for s; do tmux kill-session -t "=$s" 2>/dev/null; done
 `;
@@ -163,13 +168,47 @@ function writeOwn(file, text, mode = 0o600) {
   fs.renameSync(`${ file }.part`, file);
 }
 
+/** `cmd` to its end as `{ code, stdout, stderr }`, with `input` on its stdin; code null when killed at `timeoutMs`. */
+function runner(spawn, timers, env, clientMs) {
+  return (cmd, args, { env: given = env(), input = '', timeoutMs = clientMs } = {}) => new Promise((resolve) => {
+    const got = { code: -1, stdout: '', stderr: '' };
+    const done = (code) => {
+      timers.clearTimeout(timer);
+      resolve({ ...got, code: got.code === -1 ? code : got.code });
+    };
+    let timer;
+
+    try {
+      const child = spawn(cmd, args, { env: given, stdio: ['pipe', 'pipe', 'pipe'] });
+
+      timer = timers.setTimeout(() => {
+        got.code = null;
+        child.kill('SIGKILL');
+      }, timeoutMs);
+      child.stdout.on('data', (d) => {
+        got.stdout += d;
+      });
+      child.stderr.on('data', (d) => {
+        got.stderr += d;
+      });
+      child.on('error', () => done(-1));
+      child.on('close', done);
+      child.stdin.on('error', () => {});
+      child.stdin.end(input);
+    } catch {
+      done(-1);
+    }
+  });
+}
+
 /**
  * The person's Secret `machine-credentials`, through the pod's own ServiceAccount (claude-credentials.mjs's kubectl):
- * `get(id)` is the machine's `{ key, password }`, `put(id, values)` and `drop(id, names)` change it. The values travel
- * on kubectl's stdin, never its arguments. The namespace is the one dev-api names for the person's login (GET
- * /me/agent's places, which claude-credentials.mjs keeps in `<agent root>/.agent-places`), else the pod's own.
+ * `get(id)` is the machine's `{ key, password }`, `put(id, values)` and `drop(id, names)` change it. The values never
+ * go in kubectl's arguments or environment: a new Secret is made from its stdin, and a change is a file of this
+ * process's own, given by path. The namespace is the one dev-api names for the person's login (GET /me/agent's
+ * places, which claude-credentials.mjs keeps in `<agent root>/.agent-places`), else the pod's own.
  */
-export function machinesSecretStore({ run, log = () => {}, agentRoot = '/workspace', fetchImpl = globalThis.fetch, api = process.env.CLAUDE_HARNESS_API || 'http://dev-api.dev-system.svc.cluster.local:8080' }) {
+export function machinesSecretStore({ run = runner(nodeSpawn, globalThis, () => ({}), 10_000), log = () => {}, agentRoot = '/workspace', fetchImpl = globalThis.fetch, api = process.env.CLAUDE_HARNESS_API || 'http://dev-api.dev-system.svc.cluster.local:8080' }) {
   const valid = (ns) => (/^dev-u-[a-z0-9-]{1,57}$/.test(String(ns || '')) ? ns : '');
   const env = { PATH: process.env.PATH || '/usr/bin:/bin', HOME: process.env.HOME || '/root', KUBECONFIG: fs.existsSync('/seed/pod-kubeconfig') ? '/seed/pod-kubeconfig' : '/dev/null' };
   let held;
@@ -196,7 +235,17 @@ export function machinesSecretStore({ run, log = () => {}, agentRoot = '/workspa
   }
 
   async function patch(id, data) {
-    const got = await kube(['patch', 'secret', 'machine-credentials', '--type=merge', '--patch-file=/dev/stdin'], JSON.stringify({ data }));
+    // A file, not /dev/stdin: kubectl opens the path it is given, and a child's piped stdin is a socket, which open()
+    // refuses (ENXIO). mkdtemp's folder is 0700, and the file is 0600 and gone before this answers.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-secret-'));
+    let got;
+
+    try {
+      writeOwn(path.join(dir, 'patch.json'), JSON.stringify({ data }));
+      got = await kube(['patch', 'secret', 'machine-credentials', '--type=merge', `--patch-file=${ path.join(dir, 'patch.json') }`]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
     const absent = /NotFound/.test(got.stderr);
     const made = absent && Object.values(data).some((v) => v !== null)
       ? await kube(['create', '-f', '-'], JSON.stringify({ apiVersion: 'v1', kind: 'Secret', metadata: { name: 'machine-credentials' }, data }))
@@ -251,42 +300,22 @@ export function machinesService({
     return mine;
   }
 
-  function run(cmd, args, { env: given = env(), input = '', timeoutMs = clientMs } = {}) {
-    return new Promise((resolve) => {
-      const got = { code: -1, stdout: '', stderr: '' };
-      const done = (code) => {
-        timers.clearTimeout(timer);
-        resolve({ ...got, code: got.code === -1 ? code : got.code });
-      };
-      let timer;
-
-      try {
-        const child = spawn(cmd, args, { env: given, stdio: ['pipe', 'pipe', 'pipe'] });
-
-        timer = timers.setTimeout(() => {
-          got.code = null;
-          child.kill('SIGKILL');
-        }, timeoutMs);
-        child.stdout.on('data', (d) => {
-          got.stdout += d;
-        });
-        child.stderr.on('data', (d) => {
-          got.stderr += d;
-        });
-        child.on('error', () => done(-1));
-        child.on('close', done);
-        child.stdin.on('error', () => {});
-        child.stdin.end(input);
-      } catch {
-        done(-1);
-      }
-    });
-  }
-
+  const run = runner(spawn, timers, env, clientMs);
   const secret = store || machinesSecretStore({ run, log, agentRoot: path.dirname(root) });
   const of = (id) => machines.get(id) || machines.set(id, { id, state: '', detail: {}, since: 0, masters: [], tries: 0 }).get(id);
   const pinned = (id) => readOr(file(id, 'known_hosts')).trim() !== '';
   const live = (m) => m.masters.filter((x) => !x.gone);
+  // The sign-in a machine last refused, by the hash of what it signed in with, kept in refusal.json across restarts:
+  // no master signs in with that again until the person gives another or presses Check (M-P4), since sshd counts each
+  // try against the account, and a page asking again every few seconds would lock it.
+  const refusalOf = (m) => {
+    try {
+      m.refusal ??= JSON.parse(readOr(file(m.id, 'refusal.json'), 'null'));
+    } catch {}
+
+    return m.refusal;
+  };
+  const signedWith = (id, password) => crypto.createHash('sha256').update(readOr(file(id, password ? 'password' : 'key'))).digest('hex');
 
   function setState(m, state, detail = {}) {
     detail = detailOf(detail);
@@ -401,7 +430,12 @@ LogLevel ERROR
     }
     m.masters.push(master);
     m.tries = 0;
-    setState(m, 'connected');
+    // A master signed in now ends a refusal; one adopted from before (no sign-in) leaves it as it was.
+    if (proc || !refusalOf(m)) {
+      m.refusal = null;
+      fs.rmSync(file(m.id, 'refusal.json'), { force: true });
+      setState(m, 'connected');
+    }
 
     return master;
   }
@@ -456,6 +490,14 @@ LogLevel ERROR
     if (await alive(id, socket)) {
       return adopt(m, socket);
     }
+    const credential = signedWith(id, password);
+    const refused = refusalOf(m);
+
+    if (refused?.credential === credential && !m.once) {
+      setState(m, refused.state, { ...refused.detail, ...live(m).length && { open: true } });
+
+      return null;
+    }
     // The askpass helper as this process's own 0700 copy: ssh executes it, and the seed's files are mode 0644.
     if (password && readOr(askpass) !== readOr(path.join(seed, 'machine-askpass.sh'))) {
       writeOwn(askpass, readOr(path.join(seed, 'machine-askpass.sh')), 0o700);
@@ -505,7 +547,14 @@ LogLevel ERROR
     ended || proc.kill('SIGTERM');
     const { state, detail } = ended ? machinesFailure(readOr(logFile), { signIn: where.signIn, refused: readOr(file(id, 'refused')) }) : { state: 'unreachable', detail: { why: 'timeout' } };
 
-    live(m).length || setState(m, state, state === 'host-key-changed' ? { ...detail, pinned: readOr(file(id, 'pinned')).trim() } : detail);
+    if (state.endsWith('-refused')) {
+      m.refusal = { credential, state, detail };
+      writeOwn(file(id, 'refusal.json'), JSON.stringify(m.refusal));
+    }
+    // The person's to fix is said even while other masters serve their tabs, which go on (`open`); a loss is not.
+    (live(m).length && !FIXES[state]) || setState(m, state, {
+      ...detail, ...state === 'host-key-changed' && { pinned: readOr(file(id, 'pinned')).trim() }, ...live(m).length && { open: true },
+    });
 
     return null;
   }
@@ -682,8 +731,9 @@ LogLevel ERROR
       await stopMasters(m);
       writeOwn(file(m.id, 'known_hosts'), `wb-${ m.id } ${ input.type } ${ input.key }\n`);
       writeOwn(file(m.id, 'pinned'), fingerprint);
-      fs.rmSync(file(m.id, 'config'), { force: true });
-      fs.rmSync(file(m.id, 'state.json'), { force: true });
+      for (const name of ['config', 'state.json', 'refusal.json']) {
+        fs.rmSync(file(m.id, name), { force: true });
+      }
       machines.delete(m.id);
       whereOf(m.id);
 
@@ -693,6 +743,15 @@ LogLevel ERROR
     /** POST /machines/check `{ id, host, port, user, signIn }`: `{ state, detail, tools }` (M5-M8). Asked by the person. */
     check: about(['host', 'port', 'user', 'signIn'], async(m) => {
       m.tries = 0;
+      // Pressing Check is the one sign-in a refused machine is allowed: a new master, not a live one's word for it.
+      if (refusalOf(m)) {
+        m.once = true;
+        const fresh = await openMaster(m).finally(() => (m.once = false));
+
+        if (!fresh) {
+          return { status: 200, state: m.state, detail: m.detail, tools: NO_TOOLS };
+        }
+      }
       const probe = await onMachine(m, PROBE);
 
       if (probe?.stdout.includes('@wb-end@')) {
@@ -785,6 +844,32 @@ LogLevel ERROR
       ? fail(400, 'session is one of this machine\'s tmux sessions, wb-<id>-<tab>.')
       : about([], async(m) => ({ status: 200, ended: (await onMachine(m, `${ KILL }exit 0`, [input.session]))?.code === 0 }))(input)),
 
+    /**
+     * POST /machines/terminal-panes `{ id, sessions }`: `{ panes: { <session>: [commands] } }`, read over a master
+     * already up with room; with none, `{}`, since this is never a reason to connect or sign in. A session with no
+     * pane there is left out.
+     */
+    async terminalPanes({ id, sessions } = {}) {
+      if (!Array.isArray(sessions) || sessions.length > 40 || !sessions.every((s) => tabOf(id, s))) {
+        return fail(400, 'sessions are up to 40 of this machine\'s tmux sessions, each wb-<id>-<tab>.');
+      }
+      const placed = machines.has(id) && placeOn(of(id));
+      const panes = {};
+
+      if (placed) {
+        const got = await run('ssh', clientArgs(id, placed.socket, '-T', PANES, sessions), { timeoutMs: 4_000 });
+
+        placed.release();
+        for (const line of got.stdout.split('\n')) {
+          const at = line.indexOf(' ');
+
+          sessions.includes(line.slice(0, at)) && (panes[line.slice(0, at)] ||= []).push(line.slice(at + 1));
+        }
+      }
+
+      return { status: 200, panes };
+    },
+
     /** GET /machines/states: each machine's state as this process knows it now, from memory, so a read connects nothing. */
     states: () => ({
       states: Object.fromEntries([...machines.values()].filter((m) => STATES.includes(m.state)).map((m) => [m.id, { state: m.state, detail: m.detail, since: new Date(m.since).toISOString() }])),
@@ -798,10 +883,14 @@ LogLevel ERROR
       const m = of(id);
 
       m.where ||= whereOf(id);
-      const placed = placeOn(m) || ((live(m).length ? await openMaster(m) : await connect(m)) && placeOn(m));
+      // A refused machine is the person's, and a lost one its backoff's: neither opens a master for a place.
+      const placed = placeOn(m) || (!FIXES[m.state] && m.state !== 'unreachable' && (live(m).length ? await openMaster(m) : await connect(m)) && placeOn(m));
 
       return placed ? { status: 200, ...placed } : away(m);
     }),
+
+    /** ssh's `{ argv, env }` for `script` with `args` over the master at `socket`, held by acquire (a chat's, A3). */
+    client: (id, socket, script, args) => ({ argv: clientArgs(id, socket, '-T', script, args), env: env() }),
 
     /**
      * The upgrade /machines/terminal `{ machine, session, folder }` (step A2): `{ argv, env, tmux, release }`, ssh as a

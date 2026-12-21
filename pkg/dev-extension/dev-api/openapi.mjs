@@ -918,7 +918,7 @@ export const OPENAPI = {
     '/me/machine-workspaces/{name}': {
       get: {
         operationId: 'readMyMachineWorkspace',
-        summary:     'A machine workspace: `{ workspace, machine: { id, name, state, detail, tools, signIn }, terminals }`. The agent pod may call this.',
+        summary:     'A machine workspace: `{ workspace, machine: { id, name, state, detail, tools, signIn }, terminals }`. Each terminal is `{ tab, title, made }`, with `running` while its machine is connected: true when something other than the shell runs in it. The agent pod may call this.',
         responses:   { 200: { description: 'The workspace.' }, 404: { description: 'Not one of the caller\'s.' } },
       },
       delete: {

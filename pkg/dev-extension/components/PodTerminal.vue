@@ -43,7 +43,7 @@ import { agentPod, sessionCommand } from '../agent';
 import {
   writeConversationImage, conversationTerminalUrl, conversationLaunch, heardConversations
 } from '../conversations';
-import { isConversationId } from '../conversation-id.mjs';
+import { conversationMachine, isConversationId } from '../conversation-id.mjs';
 import { terminalRetry } from '../terminal-socket.mjs';
 import { uiAggStreamProbe } from '../ui-aggregator-stream.mjs';
 import { notePageStream } from '../page-calls';
@@ -337,7 +337,10 @@ export default {
     // Structured from its first frame when this tab made it (conversationLaunch has dev-api's answer): before the
     // listing is read, the chat would otherwise start on tmux and draw the Chat/Terminal switch, then take it away.
     const born = conversationLaunch(this.session)?.adapter;
-    const structured = born === 'acp' || born === 'stream-json' ? born : '';
+    // A machine chat is structured, whoever made it: agents-api starts no pane for one and refuses its terminal, so the
+    // tmux face a reloaded tab would otherwise start on is one it cannot have (designs/machines/spec.md C12).
+    const machine = conversationMachine(this.session) ? (this.mode === 'agy' ? 'acp' : 'stream-json') : '';
+    const structured = born === 'acp' || born === 'stream-json' ? born : machine;
 
     return {
       VIEWS: CONVERSATION_VIEWS,
@@ -446,6 +449,11 @@ export default {
     /** Structured conversations stream directly over ACP / stream-json with no tmux view needed; a host's socket has no chat. */
     showViewSwitch() {
       return !this.socketUrl && !this.structuredAdapter();
+    },
+
+    /** A machine workspace's chat: its CLI runs on the machine, with no pane here to show as a terminal. */
+    onMachine() {
+      return Boolean(conversationMachine(this.session));
     },
 
     report() {
@@ -600,7 +608,7 @@ export default {
         if (this.view === 'terminal' && !this.switching) {
           this.view = 'chat';
         }
-      } else if (mode === 'tmux') {
+      } else if (mode === 'tmux' && !this.onMachine) {
         this.prefAdapter = '';
       }
     },
@@ -617,6 +625,9 @@ export default {
         return;
       }
       this.switchFailed = '';
+      if (view === 'terminal' && this.onMachine) {
+        return;
+      }
       if (view === 'terminal' && prev !== 'terminal') {
         const adapter = this.structuredAdapter();
 
@@ -1162,7 +1173,9 @@ export default {
      * restart either.
      */
     reconnectIfDropped() {
-      if (this.unmounted || document.hidden || this.state !== 'closed') {
+      // A refusal (409) is final until what it was refused for is mended: asked again on every focus, a machine whose
+      // sign-in is refused would be refused on every focus too. A person's Reconnect still asks.
+      if (this.unmounted || document.hidden || this.state !== 'closed' || Number(this.heard?.code) === 409) {
         return;
       }
 

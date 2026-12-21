@@ -73,7 +73,7 @@ const VERSION = 3;
 const FEATURES = ['adapter-at-birth', 'warm'];
 // `machines`: the `/machines/*` routes (machine-ssh.mjs). In the header only: it is this service's, not a chat socket's,
 // and dev-api asks for a machine's state only of a process that says it (dev-api/machines.mjs, statesOf).
-const STATE_FEATURES = [...FEATURES, 'machines'].join(',');
+const STATE_FEATURES = [...FEATURES, 'machines', 'machine-panes'].join(',');
 const withFeatures = (value, first) => (first || value?.kind === 'adapter_state' ? { ...value, features: FEATURES } : value);
 
 const PORT = Number(process.env.STATE_API_PORT || 8111);
@@ -588,6 +588,8 @@ function body(held, extra = {}) {
  * quoted, because refusing is checkable and quoting is a thing to get wrong once.
  */
 const SAFE_NAME = /^[A-Za-z0-9_-]{1,120}$/;
+// A machine workspace's conversations, as sessions.sh lists them (`list machine:<name>`): the one other form taken.
+const MACHINE_LIST = /^machine:[a-z0-9](?:[a-z0-9-]{0,118}[a-z0-9])?$/;
 
 /**
  * A chat's read, run here instead of by a WebSocket from the browser.
@@ -1939,7 +1941,7 @@ const ROUTES = [
   ['/project-sessions', async(url) => {
     const project = url.searchParams.get('project') || '';
 
-    if (!project || !SAFE_NAME.test(project)) {
+    if (!SAFE_NAME.test(project) && !MACHINE_LIST.test(project)) {
       return { version: VERSION, ok: false, text: '', age: -1, stale: false, error: 'That is not a project name.' };
     }
 
@@ -2189,7 +2191,7 @@ const ROUTES = [
     const arrived = Date.now();
     const project = url.searchParams.get('project') || '';
 
-    if (!PROJECT.test(project)) {
+    if (!PROJECT.test(project) && !MACHINE_LIST.test(project)) {
       return refused('That is not a project name.');
     }
     const held = await since(`list:${ project }`, ['/bin/sh', `${ SEED }/sessions.sh`, 'list', project], arrived);
@@ -2609,6 +2611,7 @@ const WRITES = [
   ['/machines/folder', machineWrite('folder'), { timeoutMs: 40_000 }],
   ['/machines/remove', machineWrite('remove'), { timeoutMs: 50_000 }],
   ['/machines/terminal-end', machineWrite('terminalEnd'), { timeoutMs: 40_000 }],
+  ['/machines/terminal-panes', machineWrite('terminalPanes'), { timeoutMs: 5_000 }],
 ];
 
 /* ── The person's machines ──────────────────────────────────────────────────────────────────── */
@@ -4205,13 +4208,16 @@ async function prepareStructuredEnv({
  *  - sets `AGY_CLI_HIDE_ACCOUNT_INFO=1`, `CLAUDE_AFK_TIMEOUT_MS=86400000`, `MC_SESSION=<id>`
  */
 async function buildStructuredAttachOpts(id, opts = {}) {
-  const home = opts.home || PANE_HOME;
   const sessionsDir = opts.sessionsDir || SESSIONS_DIR;
+  // A machine workspace's runs on its machine (A3): where, as /conversations/new kept it; its home here is the history
+  // cache, and its cwd the folder there, which is where its transcript is named from.
+  const place = onMachine(id) ? JSON.parse(fs.readFileSync(`${ sessionsDir }/${ id }.machine`, 'utf8')) : null;
+  const home = place ? `${ AGENT_ROOT }/.machine-cache/${ id }` : opts.home || PANE_HOME;
   const ids = await seedModule('conversation-id.mjs');
   const project = opts.project !== undefined
     ? opts.project
     : (ids?.conversationProject ? (ids.conversationProject(id) || '') : '');
-  const cwd = opts.cwd || (await paneWorkdir(id)) || process.cwd();
+  const cwd = place?.folder || opts.cwd || (await paneWorkdir(id)) || process.cwd();
   const launch = await readValidLaunch(id, sessionsDir);
   const effectiveAdapter = opts.adapter || readAdapterFlag(id, sessionsDir);
   const effectiveCli = opts.cli || launch?.cli || (effectiveAdapter === 'acp' ? 'agy' : 'claude');
@@ -4261,10 +4267,12 @@ async function buildStructuredAttachOpts(id, opts = {}) {
     env.AGY_CLI_HIDE_ACCOUNT_INFO = '1';
   }
 
-  await prepareStructuredEnv({
+  const sessionId = readSessionId(id, sessionsDir);
+  const machine = place && await machineOpts(id, place, { cli: effectiveCli, home, sessionId, sessionsDir });
+
+  machine || await prepareStructuredEnv({
     cli: effectiveCli, cwd, home, prefix: env.CLAUDE_CODE_SHELL_PREFIX || '',
   });
-  const sessionId = readSessionId(id, sessionsDir);
 
   return {
     adapter:     effectiveAdapter,
@@ -4285,6 +4293,42 @@ async function buildStructuredAttachOpts(id, opts = {}) {
     allowDangerouslySkipPermissions,
     env,
     asPaneUser,
+    ...machine,
+  };
+}
+
+let machineChats = null;
+
+/**
+ * A machine chat's attach options (A3, spec D5 and C3): its CLI started or attached to on the machine through
+ * machine-transport.mjs, as a process made per start; no pod user, no shell prefix, no pod connection; its history
+ * copied into `home` first, and agy's lock asked of the machine.
+ */
+async function machineOpts(id, place, { cli, home, sessionId, sessionsDir }) {
+  const service = await machinesOf();
+
+  machineChats = await seedModule('machine-transport.mjs');
+  if (!service || !machineChats) {
+    throw new Error('This agent pod cannot reach machines: machine-ssh.mjs or machine-transport.mjs is not in its seed.');
+  }
+  const at = { service, machine: place.id, conv: id, spawn };
+  const logs = `.gemini/antigravity-cli/brain/${ sessionId }/.system_generated/logs`;
+
+  fs.mkdirSync(home, { recursive: true });
+  sessionId && await machineChats.machineHistory(at, home, cli === 'agy'
+    ? [`${ logs }/transcript_full.jsonl`, `${ logs }/transcript.jsonl`]
+    : [`.claude/projects/${ place.folder.replace(/\//g, '-') }/${ sessionId }.jsonl`]);
+
+  return {
+    machine:    true,
+    asPaneUser: null,
+    isLockHeld: (lock) => machineChats.machineLockHeld(at, lock.slice(home.length + 1)),
+    spawn:      (bin, args) => machineChats.machineChat(at, {
+      folder:     place.folder,
+      // What the pod's env gives the CLI, and nothing else of this pod's.
+      argv:       ['env', cli === 'agy' ? 'AGY_CLI_HIDE_ACCOUNT_INFO=1' : 'CLAUDE_AFK_TIMEOUT_MS=86400000', cli, ...args],
+      offsetFile: `${ sessionsDir }/${ id }.machine-offset`,
+    }),
   };
 }
 
@@ -5521,6 +5565,8 @@ process.on('unhandledRejection', (e) => say(`unhandled rejection: ${ e?.stack ||
 for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, () => {
     say(`${ signal }: closing`);
+    // Before the adapters close: a machine's CLI goes on there, for the next agents-api to attach to (C9).
+    machineChats?.machinesDetachChats();
     const closeAdapters = adapterManager?.closeAll
       ? adapterManager.closeAll({ preserveRegistry: true }).catch(() => {})
       : Promise.resolve();

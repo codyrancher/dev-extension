@@ -88,7 +88,7 @@ test('PodTerminal has the adapter in data(), before any await, and opens a struc
   const term = read('components/PodTerminal.vue');
   const data = cut(term, '  data() {', '    return {\n');
   // data()'s first lines, run as they are: what the component has on its first render.
-  const born = (launch) => new Function('conversationLaunch', `${ data.replace(/^ {2}data\(\) \{/, '').replace(/ {4}return \{\n$/, '') }; return structured;`).call({ session: 'p-fake-1' }, () => launch);
+  const born = (launch) => new Function('conversationLaunch', 'conversationMachine', `${ data.replace(/^ {2}data\(\) \{/, '').replace(/ {4}return \{\n$/, '') }; return structured;`).call({ session: 'p-fake-1' }, () => launch, () => '');
 
   assert.equal(born({ adapter: 'acp' }), 'acp');
   assert.equal(born({ adapter: 'stream-json' }), 'stream-json');
