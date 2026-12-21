@@ -32,9 +32,13 @@ const clipTo = (value, max) => {
  * reads it (chat-conversation.ts dialogFromAdapterRequests): a question's own text, a permission's command or
  * description from its call's input (`toolCall.rawInput`), and "Plan ready" for ExitPlanMode. A structured chat's
  * question reaches its transcript only with its answer, and claude's last words before it are not what it asks.
+ * `subagent: true` when a subagent asks (the adapter's `agentId`): a background one asks after claude's turn ended,
+ * so claude's last words are about something else (verifier's run, 2026-12-20). `options`, a question's or a plan's
+ * choices as the card names them (the first question's own, not its Other), for a row that answers in place; a
+ * permission has none.
  *
  * @param {object[]} activeRequests the adapter's `activeRequests`, the first of which its card shows
- * @returns {{ tool: string, text: string } | null}
+ * @returns {{ tool: string, text: string, options?: string[], subagent?: true } | null}
  */
 export function adapterAsk(activeRequests) {
   const req = (Array.isArray(activeRequests) ? activeRequests : []).find((r) => r && typeof r === 'object');
@@ -45,18 +49,25 @@ export function adapterAsk(activeRequests) {
   const permission = ['permission', 'approval'].includes(req.kind) || ['permission', 'approval'].includes(req.type);
   const tool = String(req.toolCall?.title || '');
   const input = req.toolCall?.rawInput && typeof req.toolCall.rawInput === 'object' ? req.toolCall.rawInput : {};
+  const by = req.agentId ? { subagent: true } : {};
 
   if (permission && tool === 'ExitPlanMode') {
-    return { tool, text: 'Plan ready' };
+    // Its Allow and Deny, as the card names them (chat-conversation.ts dialogFromAdapterRequests).
+    return {
+      tool, text: 'Plan ready', options: ['Approve', 'No, keep planning'], ...by,
+    };
   }
   if (permission) {
     const said = [input.command, input.description, req.prompt, req.message, tool].find((one) => typeof one === 'string' && one.trim());
 
-    return { tool, text: clipTo(said, ASK_TEXT_MAX) };
+    return { tool, text: clipTo(said, ASK_TEXT_MAX), ...by };
   }
   const first = Array.isArray(req.questions) ? req.questions.find(Boolean) : null;
+  const options = [].concat(first?.options || req.options || []).filter((o) => !o?.input).map((o) => String(o?.label ?? o?.name ?? '')).filter(Boolean);
 
-  return { tool: tool || 'AskUserQuestion', text: clipTo(first?.question || req.prompt || req.question || req.message || '', ASK_TEXT_MAX) };
+  return {
+    tool: tool || 'AskUserQuestion', text: clipTo(first?.question || req.prompt || req.question || req.message || '', ASK_TEXT_MAX), ...options.length && { options }, ...by,
+  };
 }
 
 /**

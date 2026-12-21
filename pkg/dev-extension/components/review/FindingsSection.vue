@@ -6,8 +6,8 @@
  * workspace's findings sheet drew this section too, a finding at a time with the decision in its footer, until it went
  * (the person, 2026-12-06: "We shouldn't need the findings modal any longer"): the view is its one host.
  *
- * - each finding with its own Mark good, Edit, Discuss and Delete (behind ⋯ on a desktop, a button of its own on a
- *   phone; it asks first); Mark good goes on to the next one to go, with Undo;
+ * - each finding with its own Mark good, Edit, Discuss and Delete (a button of its own at every size; it asks
+ *   first); Mark good goes on to the next one to go, with Undo;
  * - the findings "Ship it without comments" set aside, in a folded "Skipped (N)" row that restores them.
  *
  * The decision is the host's, its header's face: it calls `next()`, `step(by)`, `toGo()`, `goBox(i)`, `land(key)`,
@@ -45,7 +45,7 @@ import CommentDiscussion from '../pr/CommentDiscussion.vue';
 import DiscussButton from '../DiscussButton.vue';
 import { discussPress } from '../../discussion-button.mjs';
 import {
-  Box, Card, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiEmptyState, UiFeedRow, UiIconButton, UiMenu, UiSegmented, UiSkeleton,
+  Box, Card, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiEmptyState, UiFeedRow, UiIconButton, UiSegmented, UiSkeleton,
   UiText, UiTextarea, UiToast,
 } from '../../ui';
 
@@ -59,7 +59,7 @@ export default {
   name: 'FindingsSection',
 
   components: {
-    Box, Card, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiEmptyState, UiFeedRow, UiIconButton, UiMenu, UiSegmented, UiSkeleton,
+    Box, Card, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiEmptyState, UiFeedRow, UiIconButton, UiSegmented, UiSkeleton,
     UiText, UiTextarea, UiToast, ThreadCard, CommentDiscussion, DiscussButton,
   },
 
@@ -944,7 +944,7 @@ export default {
       this.cancelEdit();
     },
 
-    /** Delete, from ⋯ on a desktop or its own button on a phone: asked first, since it can't be undone. */
+    /** Delete, its own button at every size: asked first, since it can't be undone. */
     async deleteFinding(c) {
       if (!await this.askQuestion({
         title:        'Delete this finding?',
@@ -1393,7 +1393,7 @@ export default {
                 </Stack>
                 <!--
                   This finding's actions, on its text's left edge (inside the same 1px and 6 as the message): Mark good
-                  the one filled button while it is to go; Delete behind ⋯ on a desktop, its own button on a phone.
+                  the one filled button while it is to go; Delete its own button at every size.
                 -->
                 <Box
                   v-else-if="c.local && !c.answered"
@@ -1447,10 +1447,8 @@ export default {
                       data-testid="finding-discuss"
                       @click="pressDiscuss(c)"
                     />
-                    <!-- A phone: Delete in sight beside the others (the person, 2026-11-28); a desktop keeps it behind ⋯. -->
                     <UiButton
-                      v-if="narrow"
-                      size="large"
+                      :size="narrow ? 'large' : 'small'"
                       variant="danger"
                       :disabled="busy === c.id"
                       data-testid="finding-delete"
@@ -1458,25 +1456,6 @@ export default {
                     >
                       Delete
                     </UiButton>
-                    <UiMenu
-                      v-else
-                      :items="[{ id: 'delete', label: 'Delete finding', icon: 'icon-delete', danger: true, testid: 'finding-delete' }]"
-                      align="left"
-                      @select="(id) => id === 'delete' && deleteFinding(c)"
-                    >
-                      <template #toggle="{ open: menuOpen, toggle }">
-                        <UiIconButton
-                          icon="icon-actions"
-                          size="md"
-                          tone="default"
-                          aria-label="More for this finding"
-                          :aria-expanded="menuOpen ? 'true' : 'false'"
-                          aria-haspopup="menu"
-                          data-testid="finding-more"
-                          @click="toggle"
-                        />
-                      </template>
-                    </UiMenu>
                   </Row>
                   </Stack>
                 </Box>

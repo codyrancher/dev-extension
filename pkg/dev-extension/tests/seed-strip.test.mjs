@@ -18,6 +18,7 @@ import { parse } from 'acorn';
 
 import { KEEP_COMMENTS, programShape, seedCopyOf, stripModule } from '../../../scripts/seed-strip.mjs';
 import { chatSocketQuery } from '../chat-socket.mjs';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -260,7 +261,7 @@ test('agents-api from the seed as it ships starts a stream-json and an acp conve
     delete env[key];
   }
   const port = await freePort();
-  const child = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+  const child = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
       ...env,
       HOME:                 home,

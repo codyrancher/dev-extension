@@ -72,6 +72,14 @@ export default {
       return !this.liveTab && !this.errorLine && Boolean(this.liveDiff?.differs);
     },
 
+    /**
+     * Why Live is ahead, under the switch beside its dot. The bell no longer has an item for it, so without this the
+     * reason was only in the title button's name, which the eye never reads once the title has pulsed.
+     */
+    liveWhy() {
+      return this.liveAvailable ? String(this.liveDiff?.why || '') : '';
+    },
+
     errorLine() {
       if (this.view.tone === 'failed' && this.view.detail) {
         return this.view.detail;
@@ -126,6 +134,7 @@ export default {
         :model-value="liveTab"
         :disabled="switchDisabled"
         :aria-label="liveAvailable ? 'Live (changes ready)' : undefined"
+        :description="liveWhy"
         data-testid="dev-menu-live-switch"
         @update:model-value="toggleLive"
       >

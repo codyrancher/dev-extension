@@ -166,7 +166,7 @@ test('dev-api\'s listing takes a waiting question from the hook state, so Next u
 
   assert.ok(at > 0);
   // Since multi-user P3.4 a person's pod's hook files are under their own root, so both take its sessions folder.
-  assert.match(server, /function detailOf\(row, root = AGENT_ROOT, sessions = AGENT_SESSIONS\) \{[\s\S]*?return hookAsk\(row, detail, sessions\);[\s\S]*?return hookAsk\(row, detail, sessions\);\n\}/, 'both of detailOf\'s ordinary returns go through it');
+  assert.match(server, /function detailOf\(row, root = AGENT_ROOT, sessions = AGENT_SESSIONS\) \{[\s\S]*?return askedOf\(row, hookAsk\(row, detail, sessions\)\);[\s\S]*?return askedOf\(row, hookAsk\(row, detail, sessions\)\);\n\}/, 'both of detailOf\'s ordinary returns go through it, then a structured chat\'s open request');
   const dir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'hook-ask-'));
   // eslint-disable-next-line no-new-func
   const hookAsk = new Function('fs', 'AGENT_SESSIONS', 'QUESTION_TOOLS', `${ source }\nreturn hookAsk;`)(fsMod, dir, new Set(['AskUserQuestion', 'ExitPlanMode']));

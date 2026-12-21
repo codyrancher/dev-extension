@@ -823,6 +823,11 @@ export function subagentRows({ cli = 'claude', subs = [], ledger = newLedger(), 
   return nest(rows);
 }
 
+/** A row as it goes on the wire, a tmux read's or a structured chat's: a report's whole text is the page's to fold, cut to a few lines. */
+export function wireRow(row) {
+  return row.result ? { ...row, result: { ...row.result, full: String(row.result.full || '').slice(0, 1500) } } : row;
+}
+
 /**
  * Whether background work has had its time: a Monitor ends at its timeout; anything with no word for hours most likely
  * ended with its pane. One with no time of its own (known only from a record that replays it) cannot be dated, and has.

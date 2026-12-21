@@ -93,14 +93,20 @@ export function agentsListingRow(record) {
   };
 }
 
-/** A record's open request as agents-api read it, each field a string cut as it cut it; null for none, or one that is not. */
+/**
+ * A record's open request as agents-api read it, each field a string cut as it cut it; null for none, or one that is not.
+ * Its `options` are a question's or a plan's choice labels, up to the four the Assistant's row names (askingMessages).
+ */
 function agentsListingAsk(ask) {
   if (!ask || typeof ask !== 'object' || typeof ask.text !== 'string') {
     return null;
   }
   const tool = String(ask.tool || '');
+  const options = Array.isArray(ask.options) ? ask.options.filter((o) => typeof o === 'string' && o).slice(0, 4).map((o) => o.slice(0, 80)) : [];
 
-  return /^[\w.:-]{0,64}$/.test(tool) ? { tool, text: ask.text.slice(0, 300) } : null;
+  return /^[\w.:-]{0,64}$/.test(tool) ? {
+    tool, text: ask.text.slice(0, 300), ...(options.length ? { options } : {}), ...(ask.subagent === true ? { subagent: true } : {}),
+  } : null;
 }
 
 /** A record's launch, each field checked as agents-api checked it; null for none, or for one that is not. */

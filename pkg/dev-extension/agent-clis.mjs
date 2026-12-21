@@ -184,7 +184,8 @@ export function agyUserText(content) {
   const wrapped = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/.exec(content);
 
   if (wrapped) {
-    return wrapped[1];
+    // Less a discussion's context, which agy writes in after the words (seed/agent/adapter-history.mjs, AGY_CONTEXT).
+    return wrapped[1].replace(/\s*Content of workbench:\/\/context:\n[\s\S]*$/, '');
   }
 
   // No envelope, but possibly the metadata block on its own, which is agy's and not the

@@ -22,6 +22,7 @@ import {
   chatSocketAdapterAck,
   chatSocketIsAdapterFrame,
 } from '../chat-socket.mjs';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'b3e9'.repeat(16);
@@ -407,7 +408,7 @@ before(async() => {
   writeFile(path.join(tmp, 'token'), TOKEN, 0o600);
 
   port = await freePort();
-  const child = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+  const child = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
       ...process.env,
       AGY_BIN:              fakeAgy,
@@ -761,7 +762,7 @@ test('state-api.mjs: survives SIGTERM restart by preserving .structured-active.j
   const fakeAgy = path.join(home, '.local/bin/agy');
   const fakeClaude = path.join(home, '.local/bin/claude');
 
-  agents = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+  agents = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
       ...process.env,
       AGY_BIN:              fakeAgy,

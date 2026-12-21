@@ -9,6 +9,7 @@ import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 import * as liveTool from '../live-tool.mjs';
+import { WORKSPACE_REAPER } from '../workspace-reaper.mjs';
 import { renderSourceVolume } from '../render-core.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -45,6 +46,7 @@ function names() {
     WORKSPACE_VUE_CONFIG:     built({}, stripTypeScriptTypes(read('workspace-config.ts')).replace(/^export /gm, ''), 'WORKSPACE_VUE_CONFIG'),
     // What a release the image Job has not published one for ships; each App takes the image as an argument.
     WORKSPACE_IMAGE_RELEASED: '',
+    WORKSPACE_REAPER,
     // apps-vpn.ts's name, read by DEFAULT_APPS in the slice and by no App body.
     VPN_APP:                  one('VPN_APP', read('apps-vpn.ts')),
     ...liveTool,

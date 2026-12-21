@@ -51,6 +51,8 @@ export interface HookRecord {
   adminDisabledBy?:     string;
   adminDisabledReason?: string;
   adminDisabledAt?:     string;
+  /** When dev-api saved this write of the hook: what orders two snapshots of one version. */
+  updatedAt?:           string;
 }
 
 export interface HookCompileContext {

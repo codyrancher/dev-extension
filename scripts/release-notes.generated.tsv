@@ -1,1 +1,1 @@
-0.3.1024	19c4e946b44b0aed	On the Workspaces page, Create workspace replaces Members and opens an agent with the workspace prompt ready to send; the small working mark is moving from its first frame.
+0.3.1043	19c4e946b44b0aed	Workspace pods now clean up finished processes, so test runs no longer pile up leftover processes on the node; each workspace restarts once, when idle, to take it.

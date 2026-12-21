@@ -48,7 +48,6 @@ const ITEMS = inboxItems({
   credential:    null,
   asks:          [],
   connections:   { set: ['confluence'], meta: { confluence: { problem: 'refused' } } },
-  liveDiff:      { differs: false },
   announcements: [],
   now:           NOW,
 });

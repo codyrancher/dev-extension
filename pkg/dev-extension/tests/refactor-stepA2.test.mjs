@@ -23,6 +23,7 @@ import { agentsApiSupervisor, agentsApiFrames, AGENTS_API_VERSION } from '../dev
 import { serverPods, serverPodsBlock, serverPodsListing } from './server-pods-rig.mjs';
 // What /seed holds for a source file: an .mjs without its comments (scripts/seed-strip.mjs).
 import { seedCopyOf } from '../../../scripts/seed-strip.mjs';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -686,7 +687,7 @@ before(async() => {
   writeFile(path.join(tmp, 'token'), STATE_TOKEN, 0o600);
   execFileSync('chmod', ['-R', 'a+rX', root]);
 
-  child = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+  child = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
       ...process.env,
       STATE_API_PORT:       String(PORT),

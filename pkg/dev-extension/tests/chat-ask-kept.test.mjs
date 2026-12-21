@@ -50,6 +50,11 @@ function primitive(name) {
           attrs[`data-${ flag }`] = '';
         }
       }
+      for (const prop of ['variant', 'justify']) {
+        if (this.$attrs[prop]) {
+          attrs[`data-${ prop }`] = this.$attrs[prop];
+        }
+      }
       if (name === 'UiInput') {
         return h('input', {
           ...attrs, value: this.$attrs.modelValue ?? '', onInput: (e) => this.$attrs['onUpdate:modelValue']?.(e.target.value),
@@ -108,6 +113,11 @@ function seen(host) {
     back:    !!card.querySelector('[data-testid="chat-dialog-back"]'),
     // Its words in order, one text apart.
     text:    [...card.querySelectorAll('[data-ui="UiText"]')].map((n) => n.textContent.trim()).filter(Boolean).join(' '),
+    // What the answer bar holds, in order: a box row as `box`, a button as its words and its variant; its line's justify.
+    bar:     [...(card.querySelector('[data-testid="chat-dialog-answers"]')?.querySelectorAll('[data-field], [data-ui="UiButton"]') || [])]
+      .filter((n) => !n.closest('[data-field]') || n.matches('[data-field]'))
+      .map((n) => (n.matches('[data-field]') ? 'box' : `${ n.textContent.trim() }:${ n.dataset.variant }:${ n.parentElement.dataset.justify || 'start' }${ n.hasAttribute('data-card-face') ? ':face' : '' }`)),
+    chips:   card.querySelectorAll('[data-ui="UiChip"]').length,
   };
 }
 
@@ -225,9 +235,11 @@ test('every step keeps its answer through Back, Next and a repeated frame, and S
   // Forward: a single pick, Other's words, and ticks.
   await card.tap('blue');
   assert.deepEqual(at(), ['Question 2 of 3', [], [], '', true]);
+  assert.deepEqual(card.seen().bar, ['box', 'Back:secondary:end'], 'a pick\'s bar: its own answer, then Back at the right');
   await card.type('star');
   await card.other();
   assert.deepEqual(at(), ['Question 3 of 3', [], [], null, true]);
+  assert.deepEqual(card.seen().bar, ['Back:secondary:end', 'Next:primary:end'], 'a multi-select\'s: Back, then Next');
   await card.tap('border');
   await card.tap('label');
   await again(mod, request, card);
@@ -261,7 +273,8 @@ test('every step keeps its answer through Back, Next and a repeated frame, and S
   await card.other();
   assert.deepEqual(at(), ['Question 3 of 3', ['border', 'shadow, soft'], [], null, true], 'ticked before Back, kept as its answer');
   await card.next();
-  assert.match(card.seen().text, /^All 3 answered Review your answers .*? blue .*? starfish .*? border, shadow, soft Submit answers Back /);
+  assert.match(card.seen().text, /^All 3 answered Review your answers .*? blue .*? starfish .*? border, shadow, soft A message/);
+  assert.deepEqual([card.seen().bar, card.seen().chips], [['Back:secondary:end', 'Submit answers:primary:end:face'], 0], 'the review\'s bar is a step\'s');
   assert.deepEqual(answered(mod), [], 'nothing went before Submit');
   await card.tap('Submit answers');
 
@@ -309,14 +322,15 @@ function mountCard(dialog) {
   return { host, seen: () => seen(host), unmount: () => app.unmount() };
 }
 
-test('the review says how many are answered, and a blank one on a chat with no terminal is "Not answered."', () => {
+test('the review says how many are answered, once, and a blank one on a chat with no terminal is "Not answered."', () => {
   const base = {
     kind: 'question', type: 'question', cli: 'claude', press: 'adapter', requestId: 'cr-1', options: [], questions: [COLOR, SHAPE, EXTRAS],
   };
   const review = (answers) => mountCard(stepDialog(base, { ...freshSteps('cr-1'), review: true, answers }));
   const blank = review({ 'Which color should the marker use?': 'red', 'Which shape should it be?': 'round' });
 
-  assert.match(blank.seen().text, /^2 of 3 answered Review your answers Some questions are unanswered\. .*? red .*? round Which extras should it have\? Not answered\. Submit/);
+  assert.match(blank.seen().text, /^2 of 3 answered Review your answers Which color.*? red .*? round Which extras should it have\? Not answered\. A message/);
+  assert.doesNotMatch(blank.seen().text, /Some questions/, 'the head says it, and each blank');
   blank.unmount();
   const all = review({ 'Which color should the marker use?': 'red', 'Which shape should it be?': 'round', 'Which extras should it have?': 'label' });
 
@@ -331,11 +345,12 @@ test('the review says how many are answered, and a blank one on a chat with no t
   });
   const read = terminal(false);
 
-  assert.match(read.seen().text, /^All 2 answered .*? Which shape\? answered in the terminal Submit/);
+  assert.match(read.seen().text, /^All 2 answered .*? Which shape\? answered in the terminal Submit answers Back /);
+  assert.deepEqual([read.seen().chips, read.seen().bar], [2, []], 'the terminal\'s review keeps its chips, as its screen lists them');
   read.unmount();
   const skipped = terminal(true);
 
-  assert.match(skipped.seen().text, /^1 of 2 answered Review your answers Some questions are unanswered\./);
+  assert.match(skipped.seen().text, /^1 of 2 answered Review your answers Which color\? red/);
   skipped.unmount();
 });
 
@@ -355,6 +370,7 @@ test('a box row\'s number is on its box\'s line, Other\'s and a No\'s alike; a q
 
     assert.equal(mark?.textContent.trim(), number, `${ key }: its number beside its box`);
     assert.ok(!line.hasAttribute('data-wrap') && !line.querySelector('[data-testid="chat-dialog-field"]'), `${ key }: a line of its own that does not wrap`);
+    assert.equal(line.parentElement.dataset.justify, 'end', `${ key }: its button, wrapped under it, at the right`);
   }
   assert.equal(card.seen().other, 'teal', 'mounted on a question answered with its own words: they are in the box');
   card.unmount();

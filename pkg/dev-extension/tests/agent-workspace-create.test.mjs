@@ -121,7 +121,7 @@ test('DevShell pulses the mobile nav menu toggle instead of the title when Live 
 
   assert.match(shell, /:pulse="brandPulse && !drawer"[\s\S]{0,160}data-testid="dev-drawer-toggle"/);
   assert.match(shell, /:pulse="!narrow && brandPulse"[\s\S]{0,120}data-testid="dev-menu-toggle"/);
-  assert.match(shell, /drawer\(open\) \{[\s\S]{0,300}if \(this\.drawer && fp && fp !== this\.switcherSeen\)/);
+  assert.match(shell, /drawer\(open\) \{[\s\S]{0,360}if \(this\.drawer && fp && fp !== this\.switcherSeen\)/);
 });
 
 test('Live tour renders inline on the same line as the Live switch with clear Make/Play affordance and status note', () => {

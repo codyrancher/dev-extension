@@ -629,13 +629,14 @@ body.theme-light .mc-agent {
 
 .dev-root .tabs.horizontal li.tab {
   border:        0 !important;
+  border-radius: 0;
   padding:       0 !important;
   background:    transparent;
   margin-bottom: -1px;
 }
 
 .dev-root .tabs.horizontal li.tab a {
-  border-radius: var(--dev-r-ctl) var(--dev-r-ctl) 0 0;
+  border-radius: 0;
   padding:       10px 16px;
 }
 

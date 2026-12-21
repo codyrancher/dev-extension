@@ -21,15 +21,24 @@
      "title": "Agent",
      "status": "completed",
      "output": "<833 chars>"
-    },
-    {
-     "title": "Bash",
-     "status": "completed",
-     "output": "<8 chars>"
     }
    ]
   }
  ],
  "requests": [],
- "queued": 0
+ "queued": 0,
+ "subagents": [
+  {
+   "id": "af281f8569e18851b",
+   "launchId": "toolu_01FpWXDPkqcA9d5jrXPVQx5q",
+   "name": "Echo from subagent",
+   "type": "general-purpose",
+   "state": "done",
+   "startedAt": "2026-12-19T14:44:07.408Z",
+   "endedAt": "2026-12-19T14:44:11.181Z",
+   "toolUses": 1,
+   "tokens": 23868,
+   "result": "I ran echo from-sub with Bash. It printed:"
+  }
+ ]
 }

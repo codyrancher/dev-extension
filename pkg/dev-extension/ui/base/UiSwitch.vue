@@ -2,8 +2,19 @@
 // An on/off switch: a button with the `switch` role, its label, and "On" or "Off" in words beside the track, so
 // colour is never the only signal. Space and Enter toggle it, as a button does. It emits the new value and holds
 // no state of its own: the caller's store decides what it shows, and may say "Saving…" through `busy`.
+import UiText from './UiText.vue';
+
+// Each switch's description has an id of its own, so its aria-describedby cannot name another switch's.
+let described = 0;
+
 export default {
   name: 'UiSwitch',
+
+  components: { UiText },
+
+  // What the caller sets (a testid, a listener) lands on the switch itself, as it did before the description wrapped
+  // it: the button, or the row a split switch is.
+  inheritAttrs: false,
 
   props: {
     modelValue: {
@@ -27,9 +38,34 @@ export default {
       type:    Boolean,
       default: false,
     },
+
+    /**
+     * Why it is as it is, under the label at the label's inset and read with the switch through aria-describedby:
+     * "This page is your hook." Words, or `{ text, tone }` in a text tone (muted when none); several lines are a list.
+     * A line in the error tone is announced when it appears, as a failure to save is.
+     */
+    description: {
+      type:    [String, Object, Array],
+      default: '',
+    },
   },
 
   emits: ['update:modelValue'],
+
+  data() {
+    return { descriptionId: `ui-switch-description-${ ++described }` };
+  },
+
+  computed: {
+    lines() {
+      return [].concat(this.description || []).map((line) => (typeof line === 'string' ? { text: line } : line || {}))
+        .filter((line) => line.text).map((line) => ({ text: line.text, tone: line.tone || 'muted' }));
+    },
+
+    describedBy() {
+      return this.lines.length ? this.descriptionId : undefined;
+    },
+  },
 
   methods: {
     toggle() {
@@ -46,18 +82,58 @@ export default {
 </script>
 
 <template>
-  <div
-    v-if="$slots.action"
-    class="ui-switch-row"
-    :class="{ 'ui-switch--on': modelValue, 'ui-switch--busy': busy }"
-  >
+  <!-- Always drawn, so a description that appears (a failure to save) does not remake the switch under the focus. -->
+  <div class="ui-switch-field">
+    <div
+      v-if="$slots.action"
+      v-bind="$attrs"
+      class="ui-switch-row"
+      :class="{ 'ui-switch--on': modelValue, 'ui-switch--busy': busy }"
+    >
+      <button
+        ref="btn"
+        type="button"
+        role="switch"
+        class="ui-switch ui-switch--split"
+        :aria-checked="modelValue ? 'true' : 'false'"
+        :aria-busy="busy ? 'true' : undefined"
+        :aria-describedby="describedBy"
+        :disabled="disabled"
+        @click="toggle"
+      >
+        <span class="ui-switch__label">
+          {{ label }}
+          <slot name="indicator" />
+        </span>
+      </button>
+      <span class="ui-switch__action">
+        <slot name="action" />
+      </span>
+      <button
+        type="button"
+        class="ui-switch__control"
+        aria-hidden="true"
+        tabindex="-1"
+        :disabled="disabled"
+        @click="toggle"
+      >
+        <span class="ui-switch__track">
+          <span class="ui-switch__thumb" />
+        </span>
+        <span class="ui-switch__state">{{ busy ? 'Saving…' : (modelValue ? 'On' : 'Off') }}</span>
+      </button>
+    </div>
     <button
+      v-else
       ref="btn"
+      v-bind="$attrs"
       type="button"
       role="switch"
-      class="ui-switch ui-switch--split"
+      class="ui-switch"
+      :class="{ 'ui-switch--on': modelValue, 'ui-switch--busy': busy }"
       :aria-checked="modelValue ? 'true' : 'false'"
       :aria-busy="busy ? 'true' : undefined"
+      :aria-describedby="describedBy"
       :disabled="disabled"
       @click="toggle"
     >
@@ -65,51 +141,48 @@ export default {
         {{ label }}
         <slot name="indicator" />
       </span>
-    </button>
-    <span class="ui-switch__action">
-      <slot name="action" />
-    </span>
-    <button
-      type="button"
-      class="ui-switch__control"
-      aria-hidden="true"
-      tabindex="-1"
-      :disabled="disabled"
-      @click="toggle"
-    >
-      <span class="ui-switch__track">
+      <span
+        class="ui-switch__track"
+        aria-hidden="true"
+      >
         <span class="ui-switch__thumb" />
       </span>
       <span class="ui-switch__state">{{ busy ? 'Saving…' : (modelValue ? 'On' : 'Off') }}</span>
     </button>
-  </div>
-  <button
-    v-else
-    ref="btn"
-    type="button"
-    role="switch"
-    class="ui-switch"
-    :class="{ 'ui-switch--on': modelValue, 'ui-switch--busy': busy }"
-    :aria-checked="modelValue ? 'true' : 'false'"
-    :aria-busy="busy ? 'true' : undefined"
-    :disabled="disabled"
-    @click="toggle"
-  >
-    <span class="ui-switch__label">
-      {{ label }}
-      <slot name="indicator" />
-    </span>
     <span
-      class="ui-switch__track"
-      aria-hidden="true"
+      v-if="lines.length"
+      :id="descriptionId"
+      class="ui-switch__description"
     >
-      <span class="ui-switch__thumb" />
+      <UiText
+        v-for="(line, i) in lines"
+        :key="i"
+        size="xs"
+        :tone="line.tone"
+        :role="line.tone === 'error' ? 'alert' : undefined"
+      >
+        {{ line.text }}
+      </UiText>
     </span>
-    <span class="ui-switch__state">{{ busy ? 'Saving…' : (modelValue ? 'On' : 'Off') }}</span>
-  </button>
+  </div>
 </template>
 
 <style lang="scss" scoped>
+.ui-switch-field {
+  display:        flex;
+  flex-direction: column;
+  width:          100%;
+  min-width:      0;
+}
+
+// Under the label and at its inset, so it reads as the switch's own line rather than one beside it.
+.ui-switch__description {
+  display:        flex;
+  flex-direction: column;
+  gap:            var(--dev-space-1);
+  padding:        0 var(--dev-space-4) var(--dev-space-2);
+}
+
 .ui-switch-row {
   display:       flex;
   align-items:   center;

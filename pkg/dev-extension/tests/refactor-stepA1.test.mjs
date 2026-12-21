@@ -18,6 +18,7 @@ import {
   agentsApiDecision, agentsApiBackoff, agentsApiTokenOf, agentsApiSupervisor, agentsApiReason,
   AGENTS_API_VERSION, AGENTS_API_BACKOFF_MS, AGENTS_API_BACKOFF_MAX_MS, AGENTS_API_URL,
 } from '../dev-api/agents-api.mjs';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -542,7 +543,7 @@ before(async() => {
   writeFile(path.join(tmp, 'token'), STATE_TOKEN, 0o600);
   execFileSync('chmod', ['-R', 'a+rX', root]);
 
-  child = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+  child = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
       ...process.env,
       STATE_API_PORT:       String(PORT),

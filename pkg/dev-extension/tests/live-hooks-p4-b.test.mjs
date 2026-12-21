@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { buildStockMenuEntries, resolveWorkbenchMenu } from '../hooks/nav-surface.mjs';
 import {
   hooksMenuView,
-  hooksBarPillView,
+  hooksSwitchView,
   hookFailureBarView,
   hookAdminInboxItems,
 } from '../hooks/ui-state.mjs';
@@ -54,7 +54,7 @@ test('LH4.2: DevShell, startHooksLoader, HooksPage, and Settings Hooks link are 
   const toolsSrc = read('pages/Tools.vue');
 
   assert.doesNotMatch(devShellSrc, /<HooksMenu\b|import HooksMenu/, 'DevShell no longer mounts HooksMenu in Workbench dropdown');
-  assert.match(devShellSrc, /v-if="(?:!narrow && )?hooksPill"/, 'Bar hooks pill is shown for standard users');
+  assert.match(devShellSrc, /<HooksSwitchRow\n\s+v-if="hooksRow"/, 'the menu\'s Hooks switch is shown for standard users');
   assert.doesNotMatch(loaderSrc, /if \(!opts\.admin\)/, 'startHooksLoader runs for standard users');
   assert.match(loaderSrc, /watchApi\('\/settings'/, 'startHooksLoader watches /settings for live cluster toggle (S-11)');
 
@@ -178,10 +178,10 @@ test('LH4.4: hookFailureBarView renders idle admin-off bar and HookFailureBar us
 
   assert.match(barSrc, /:mono="view\.state !== 'idle'"/, 'HookFailureBar renders admin reason in proportional text');
 
-  // Admin-disabled page hook must not trigger "Custom page" pill or H2 menu state.
-  const pill = hooksBarPillView({ hooks: [hook], clusterEnabled: true, tabState: 'on' }, { hook, showingOriginal: false, replaces: true });
+  // Admin-disabled page hook must not trigger the Hooks switch's "This page is your hook." or H2 menu state.
+  const row = hooksSwitchView({ hooks: [hook], clusterEnabled: true, tabState: 'on' }, { hook, showingOriginal: false, replaces: true });
 
-  assert.equal(pill, null);
+  assert.equal(row.note, null);
   const menu = hooksMenuView({ hooks: [hook], clusterEnabled: true, tabState: 'on' }, { hook, showingOriginal: false, replaces: true });
 
   assert.equal(menu.code, 'H1');

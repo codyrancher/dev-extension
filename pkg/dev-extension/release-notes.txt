@@ -1,3 +1,22 @@
+0.3.1043 2026-12-21 Workspace pods now clean up finished processes, so test runs no longer pile up leftover processes on the node; each workspace restarts once, when idle, to take it.
+0.3.1042 2026-12-21 A structured chat waiting on your answer, including Antigravity chats and chats on a machine, shows in the Assistant as asking you again, with its choices.
+0.3.1041 2026-12-21 A discussion started as a structured Antigravity chat gets its finding again: the comment, file and line go to the agent with your first message, without showing in the chat.
+0.3.1040 2026-12-21 A conversation is no longer put to sleep for being idle while a helper agent it started is still working, so long checks are not cut off.
+0.3.1039 2026-12-21 Review the new commits now runs on its own after you asked for changes or left comments, not only when you are asked again; an approval still stays quiet.
+0.3.1038 2026-12-21 A Rancher outage or a slow network while your hooks load no longer turns hooks off in that tab as if a hook had hung.
+0.3.1037 2026-12-21 The menu button's spoken name no longer doubles a period when Live and a failing hook both need you.
+0.3.1036 2026-12-21 Tabs across Workbench now have flat square edges with a bottom line and no rounded or turned-up corners.
+0.3.1035 2026-12-21 The Hooks and Live switches say why in a line under them; the phone's menu button pulses like the bell; and a pull request's strip of boxes sits on its own row under the tabs.
+0.3.1034 2026-12-21 A failing page hook with more than one error is reported once and stays seen; an older copy of a hook can't replace a newer one; and a review finding's Delete is a button on desktop too.
+0.3.1033 2026-12-21 The Workspaces page now uses the same filter field and dropdown pickers as My Work, filtering by repository, role, and state alongside free text.
+0.3.1032 2026-12-20 A page hook that fails no longer reloads its page in a loop or keeps telling Workbench it failed; once seen, its failure stays seen, and an unseen one pulses on every page.
+0.3.1031 2026-12-20 On My Work, a background subagent asking permission is titled "A subagent asks to run Bash" (or its tool), not whatever claude said last.
+0.3.1030 2026-12-20 On My Work, a background subagent asking permission is titled "A subagent asks to run Bash" (or its tool), not whatever claude said last.
+0.3.1029 2026-12-20 The notification bell, the Assistant button and the phone's menu button pulse while something is unseen, a failing hook included; the bell no longer has an item for Live being ahead.
+0.3.1028 2026-12-20 Create workspace puts "Create a workspace to fix " in the box with the cursor after it, for the person to name the issue, and on a phone it opens the keyboard there too.
+0.3.1027 2026-12-20 Chats no longer keep a whole CPU core busy when the agent pod cannot write its log, as on a full disk; Workbench's tests no longer leave chat servers running behind them.
+0.3.1026 2026-12-20 The Hooks switch moves from the bar into the Workbench menu under Live, and failing hooks pulse the menu button; a structured claude chat shows its background subagents and commands.
+0.3.1025 2026-12-20 A structured chat says how long it has been working; the review of several answers has Back and Submit answers on the right, and Back and Next sit after the Other box.
 0.3.1024 2026-12-20 On the Workspaces page, Create workspace replaces Members and opens an agent with the workspace prompt ready to send; the small working mark is moving from its first frame.
 0.3.1023 2026-12-20 Answers survive Back and Next; question cards arrive numbered and named inside claude's turn; a moving mark says working; My Work shows each chat's real question; the Claude meter is its icon.
 0.3.1022 2026-12-20 The footer's Ranchers and shared browser are one status item; a chat's questions, permissions and plans sit in its history, plans shown in full and several questions asked one at a time.

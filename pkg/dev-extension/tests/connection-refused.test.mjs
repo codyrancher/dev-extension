@@ -178,7 +178,6 @@ test('end to end: Confluence in maintenance leaves no "stopped working" item, a 
       credential:    null,
       asks:          [],
       connections:   { set: ['confluence'], meta },
-      liveDiff:      { differs: false },
       announcements: [],
       now:           Date.parse('2026-12-03T06:15:00Z'),
     }).map((item) => item.id);

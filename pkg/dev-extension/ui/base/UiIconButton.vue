@@ -247,7 +247,8 @@ export default {
     color: var(--dev-accent);
   }
 
-  &--bar {
+  // Nothing is drawn behind a bar button but a pulse's breathing tint, which an important background would hide.
+  &--bar:not(.ui-icon-btn--pulse) {
     background: transparent !important;
   }
 
@@ -279,11 +280,6 @@ export default {
   &--pulse:not(:disabled) {
     color:     var(--dev-accent);
     animation: dev-unseen-bar 2.4s ease-in-out var(--dev-unseen-cycles);
-  }
-
-  &--bar.ui-icon-btn--pulse:not(:disabled) {
-    color:     var(--muted);
-    animation: none;
   }
 
   // Hovered, focused or pressed open, it is the control in its normal state.

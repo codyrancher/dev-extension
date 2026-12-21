@@ -45,6 +45,7 @@ import { UI_AGG_GROUP } from '../ui-aggregator-api/names.mjs';
 import { serverPods } from './server-pods-rig.mjs';
 // What /seed holds for a source file: an .mjs without its comments (scripts/seed-strip.mjs).
 import { seedCopyOf } from '../../../scripts/seed-strip.mjs';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -316,7 +317,7 @@ function fakeTmux(dir) {
 
 async function startAgents(env = {}) {
   const p = await freePort();
-  const child = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+  const child = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
       ...process.env,
       PATH:                 `${ path.join(tmp, 'bin') }:${ process.env.PATH }`,

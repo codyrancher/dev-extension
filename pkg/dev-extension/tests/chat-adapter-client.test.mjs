@@ -248,6 +248,7 @@ async function makeAdapterRig() {
     fnOf(chatSource, 'export const ADAPTER_EXIT_WORDS'),
     fnOf(chatSource, 'export function saidByStatusRow('),
     fnOf(chatSource, 'export function adapterErrorOf('),
+    fnOf(chatSource, 'export function turnStart('),
     fnOf(chatSource, 'export function projectAdapterState('),
     fnOf(chatSource, 'export function adapterTroubleLine('),
     innerFn(chatSource, '  function settleCopy('),

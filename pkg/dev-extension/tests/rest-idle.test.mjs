@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  decide, inProgress, lastStampMs, lastStepMs, IDLE_MS
+  decide, inProgress, lastStampMs, lastStepMs, processes, subagentsOf, BACKGROUND_LIMIT_MS, IDLE_MS
 } from '../seed/agent/rest-idle.mjs';
 import { activityBucket } from '../agent-activity.mjs';
 import { paneReadyScript } from '../pane-send.mjs';
@@ -99,6 +99,113 @@ test('something in the background stays until it has reported back', () => {
   assert.equal(inProgress([...started, reported, said(), ended].join('\n'), NOW, IDLE), '');
   assert.match(inProgress([prompt(), use('w', 'Workflow'), result('w'), said(), ended].join('\n'), NOW, IDLE), /background/);
   assert.equal(inProgress(started.join('\n'), NOW, NOW - (25 * 3600_000)), '', 'one that never came back in a day is not coming');
+});
+
+// A subagent's own transcript, as the CLI writes it beside the conversation's: every line a sidechain's.
+const side = (o) => JSON.stringify({ timestamp: at(IDLE), isSidechain: true, agentId: 'v1', ...o });
+const subagentRan = (...tail) => tail.join('\n');
+const sideAsked = side({ type: 'user', message: { content: 'Verify the build.' } });
+const sideUse = (id) => side({ type: 'assistant', message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'sleep 3600' } }] } });
+const sideResult = (id) => side({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } });
+const sideDone = side({ type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Verified.' }] } });
+// This claude started an hour before the conversation went idle; the verifier's last step was 50 minutes before that.
+const STARTED = IDLE - 3600_000;
+const quiet = IDLE - (50 * 60_000);
+
+test('a subagent still working keeps its conversation, however long ago it was launched and however quiet it is', () => {
+  // The launch is long out of the tail, the conversation's turn is over, and nothing has been written for 80 minutes.
+  const running = (tail, wroteMs = quiet) => decide(conversation({ started: STARTED, subagents: [{ id: 'v1', wroteMs, tail }] }), NOW);
+
+  assert.match(running(subagentRan(sideAsked, sideUse('x'))), /subagent v1 is still working/, 'a tool call with no result (2026-12-21)');
+  assert.match(running(subagentRan(sideAsked, sideUse('x'), sideResult('x'))), /subagent v1/, 'waiting for its model');
+  assert.match(running(subagentRan(sideAsked)), /subagent v1/, 'just asked');
+  assert.match(running(null), /subagent v1/, 'its transcript could not be read');
+  assert.match(running(subagentRan(sideAsked, sideUse('x')), STARTED + 1), /subagent v1/, 'written in the second this claude started');
+  assert.match(decide(conversation({ started: NaN, subagents: [{ id: 'v1', wroteMs: quiet, tail: sideUse('x') }] }), NOW), /subagent v1/,
+    'when the claude\'s start is unknown');
+  // Mutations: the subagent check gone, or a subagent's lines read as the conversation's own (skipped as sidechains).
+});
+
+test('a conversation whose subagents have all finished, or died with an earlier claude, closes as before', () => {
+  const closes = (...subagents) => decide(conversation({ started: STARTED, subagents }), NOW);
+  const finishedSub = subagentRan(sideAsked, sideUse('x'), sideResult('x'), sideDone);
+
+  assert.equal(closes(), '');
+  assert.equal(closes({ id: 'v1', wroteMs: quiet, tail: finishedSub }, { id: 'v2', wroteMs: quiet, tail: finishedSub }), '');
+  // The 15:04 one: mid-call when the pod restarted, so it is nobody's now, and stays mid-call in its transcript.
+  assert.equal(closes({ id: 'v3', wroteMs: STARTED - 1, tail: sideUse('x') }), '', 'a subagent of an earlier claude is dead');
+  // A claude up for two days, and its subagent silent for one: stuck, not working.
+  const longUp = (wroteMs) => decide(conversation({ started: NOW - (2 * BACKGROUND_LIMIT_MS), subagents: [{ id: 'v4', wroteMs, tail: sideUse('x') }] }), NOW);
+
+  assert.equal(longUp(NOW - BACKGROUND_LIMIT_MS), '', 'a day of silence');
+  assert.match(longUp(NOW - BACKGROUND_LIMIT_MS + 60_000), /subagent v4/);
+  // Mutations: an earlier claude's subagent counted, or no limit on silence.
+});
+
+test('the subagents are read from the transcript\'s own folder: each agent-<id>.jsonl, and only one that may still run', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rest-sub-'));
+  const transcript = path.join(dir, 'abc.jsonl');
+  const sub = path.join(dir, 'abc', 'subagents');
+  const touch = (file, text, ms) => {
+    fs.writeFileSync(file, text);
+    fs.utimesSync(file, ms / 1000, ms / 1000);
+  };
+
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(sub, 'model-calls'), { recursive: true });
+  touch(transcript, finished, IDLE);
+  touch(path.join(sub, 'agent-a1.jsonl'), subagentRan(sideAsked, sideDone), quiet);
+  touch(path.join(sub, 'agent-a1.meta.json'), '{"agentType":"general-purpose"}', quiet);
+  touch(path.join(sub, 'agent-a2.jsonl'), sideUse('x'), STARTED - 60_000);
+  const read = subagentsOf(transcript, STARTED, NOW).sort((x, y) => x.id.localeCompare(y.id));
+
+  assert.deepEqual(read.map((s) => [s.id, Math.round(s.wroteMs), s.tail === '' ? 'not read' : 'read']), [['a1', quiet, 'read'], ['a2', STARTED - 60_000, 'not read']]);
+  assert.equal(decide(conversation({ started: STARTED, subagents: read }), NOW), '');
+  fs.appendFileSync(path.join(sub, 'agent-a1.jsonl'), `\n${ sideUse('y') }`);
+  assert.match(decide(conversation({ started: STARTED, subagents: subagentsOf(transcript, STARTED, NOW) }), NOW), /subagent a1/);
+  assert.deepEqual(subagentsOf(path.join(dir, 'none.jsonl'), STARTED, NOW), []);
+  // Mutation: the meta file read as a subagent's transcript - it shows no finished turn, and keeps it.
+});
+
+test('ps says how long each process has run, which is how a subagent of an earlier claude is told from a live one', () => {
+  const me = processes().find((p) => p.pid === process.pid);
+
+  assert.ok(me && Number.isInteger(me.elapsed) && me.elapsed >= 0 && me.elapsed < 3600, JSON.stringify(me));
+  assert.match(me.args, /node/);
+});
+
+// The CLI's own forms (2026-12-21): an Agent's result, a SendMessage that woke a subagent, and the notification.
+const asyncLaunched = (id, agent) => line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: `Async agent launched successfully.\nagentId: ${ agent } (internal ID)\nThe agent is working in the background.` }] }] } });
+const resumedBy = (id, agent) => line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: JSON.stringify({ success: true, message: `Resuming agent ${ agent.slice(0, 7) }`, resumedAgentId: agent }) }] }] } });
+const notice = (agent, toolUse = 'toolu_x', type = 'queue-operation') => line({ type, operation: 'enqueue', content: `<task-notification>\n<task-id>${ agent }</task-id>\n<tool-use-id>${ toolUse }</tool-use-id>\n<status>completed</status>\n</task-notification>` });
+
+test('a subagent woken by SendMessage, or launched by an Agent call that did not say run_in_background, stays until it reports back', () => {
+  const ask = (...lines) => inProgress(lines.join('\n'), NOW, IDLE);
+  const resume = [prompt(), use('s', 'SendMessage', { to: 'v1', message: 'go on' }), resumedBy('s', 'v1'), said(), ended];
+  const launch = [prompt(), use('g', 'Agent', { prompt: 'verify' }), asyncLaunched('g', 'v2'), said(), ended];
+
+  assert.match(ask(...resume), /resumed subagent in the background has not reported back/);
+  // Its notification from before it was woken is not this run's end.
+  assert.match(ask(notice('v1'), ...resume), /resumed subagent/);
+  // The CLI's request logs quote the tag in tool descriptions, and carry ids that have not reported.
+  assert.match(ask(...resume, line({ type: 'api-request-blob', body: `<task-notification><task-id>v1</task-id></task-notification>` })), /resumed subagent/);
+  assert.match(ask(...launch), /Agent in the background/);
+  assert.match(ask(prompt(), use('h', 'Bash', { run_in_background: 'true' }), result('h'), said(), ended), /Bash in the background/, 'as a string');
+  // An Agent that ran in its call, whose result is its answer, has nothing more to report.
+  assert.equal(ask(prompt(), use('f', 'Agent', { prompt: 'look' }), result('f'), said(), ended), '');
+  // Mutations: resumes not counted; an Agent's async result not counted; a notification read from any line, or from
+  // anywhere in the tail whatever its order; run_in_background only as a boolean.
+});
+
+test('a woken or launched subagent with its notification closes', () => {
+  const ask = (...lines) => inProgress(lines.join('\n'), NOW, IDLE);
+
+  assert.equal(ask(prompt(), use('s', 'SendMessage', { to: 'v1' }), resumedBy('s', 'v1'), resumedBy('s', 'v1'), said(), ended, notice('v1'), said(), ended), '');
+  assert.equal(ask(prompt(), use('g', 'Agent', {}), asyncLaunched('g', 'v2'), said(), ended, notice('v2', 'g', 'attachment'), said(), ended), '');
+  assert.equal(ask(prompt(), use('g', 'Agent', {}), asyncLaunched('g', 'v2'), said(), ended, notice('v2', 'other', 'user'), said(), ended), '', 'by its agent id');
+  assert.equal(ask(prompt(), use('g', 'Agent', { run_in_background: true }), asyncLaunched('g', 'v2'), said(), ended, notice('v2', 'other'), said(), ended), '');
+  // A second wake after the first one's end is pending again, until its own.
+  assert.match(ask(prompt(), use('s', 'SendMessage', {}), resumedBy('s', 'v1'), said(), ended, notice('v1'), prompt(), use('t', 'SendMessage', {}), resumedBy('t', 'v1'), said(), ended), /resumed/);
 });
 
 test('a wake-up stays until it is overdue, and a stopped one does not count', () => {

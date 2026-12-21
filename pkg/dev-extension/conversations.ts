@@ -164,9 +164,10 @@ export interface ConversationNow {
   question: { tool: string; header: string; options: string[] } | null;
   /**
    * What a structured chat's open request asks (agent-conversations.mjs adapterAsk): the question's text, the call's
-   * command or description, or "Plan ready". Absent with none open, and from a dev-api older than the field.
+   * command or description, or "Plan ready"; `subagent` when one of claude's subagents asks. Absent with none open, and
+   * from a dev-api older than the field.
    */
-  ask?: { tool: string; text: string };
+  ask?: { tool: string; text: string; subagent?: true };
   /**
    * US dollars its session has cost so far, or null when nothing has said: the status line's running
    * total, or what its transcript last recorded (agent-conversations.mjs, conversationCost). Absent

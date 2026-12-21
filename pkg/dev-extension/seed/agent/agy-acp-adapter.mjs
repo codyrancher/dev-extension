@@ -26,9 +26,29 @@ import {
   truncateToolOutput,
   writeSessionId,
 } from './provider-adapter.mjs';
-import { hydrateAgyTurns } from './adapter-history.mjs';
+import { AGY_CONTEXT, hydrateAgyTurns } from './adapter-history.mjs';
 
 export const ACP_PROTOCOL_VERSION = 1;
+/** What a discussion's context is sent as (sendTurn): agy reads an embedded resource as part of the message (AGY_CONTEXT). */
+export const CONTEXT_URI = 'workbench://context';
+
+/**
+ * The context staged for a conversation's next message (agent.ts, stageSessionContext), or ''. Moved to
+ * `<id>.context.sent.md` before it is read, as chat-hook.mjs moves it for a terminal: whichever moves it first sends it,
+ * so it goes once. `back()` returns it for a message agy never got.
+ */
+function takeContext(dir, id) {
+  const staged = dir && id ? path.join(dir, `${ id }.context.md`) : '';
+  const sent = staged.replace(/md$/, 'sent.md');
+
+  try {
+    fs.renameSync(staged, sent);
+
+    return { text: fs.readFileSync(sent, 'utf8').trim(), back: () => !fs.existsSync(staged) && fs.renameSync(sent, staged) };
+  } catch {
+    return { text: '' };
+  }
+}
 /**
  * Why a conversation's agy stopped when it could not reopen the session the conversation is: the state's
  * `closedReason`, and the error's `code`, which agents-api passes on as `code` wherever the failure is answered.
@@ -803,7 +823,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
     }
 
     if (kind === 'user_message_chunk') {
-      const text = extractChunkText(update.content ?? update.text);
+      const text = extractChunkText(update.content ?? update.text).replace(AGY_CONTEXT, '');
 
       if (text) {
         this.state.turns.push({
@@ -998,6 +1018,11 @@ export class AgyAcpAdapter extends ProviderAdapter {
     if (this._activePrompt) {
       return this.enqueueFollowUp(text, attachments);
     }
+    // agy runs no hooks over ACP, so the context chat-hook.mjs hands a terminal's agy goes here, with whichever message
+    // is sent first after it was staged; the turn drawn is the person's words.
+    const context = takeContext(this.sessionsDir || this.opts?.sessionsDir, this.id);
+
+    context.text && blocks.push({ type: 'resource', resource: { uri: CONTEXT_URI, mimeType: 'text/markdown', text: context.text } });
 
     const turnId = `turn-${ crypto.randomBytes(6).toString('hex') }`;
     const userTurn = {
@@ -1097,9 +1122,10 @@ export class AgyAcpAdapter extends ProviderAdapter {
       if (!this._exited && !this._retryingRollover && isInlineMediaLimitError(err)) {
         return this._rolloverSessionForMediaLimit(turnId, userTurn, assistantTurn, blocks);
       }
-      // A prompt agy never got is no turn of the conversation's.
+      // A prompt agy never got is no turn of the conversation's, and its context is still the next one's.
       if (!active.handed) {
         this.forgetTurns(userTurn, assistantTurn);
+        context.back?.();
       }
 
       this.updateState({

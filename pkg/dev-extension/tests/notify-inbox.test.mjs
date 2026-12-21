@@ -28,7 +28,7 @@ const setup = (over = {}) => setupStatusOf({
   install: install(), keys: ['GH_TOKEN'], github: { fatal: false, login: 'octo', detail: '' }, prefs: { cli: 'claude' }, health: null, workspaces: [], owner: 'me', read: true, ...over,
 });
 const items = (over = {}) => inboxItems({
-  install: install(), setup: setup(), health: null, update: { ours: '0.3.900', installed: '0.3.900', release: null }, credential: null, asks: [], vpn: null, signin: null, pin: '', live: false, liveDiff: { differs: false }, announcements: [], now: NOW, ...over,
+  install: install(), setup: setup(), health: null, update: { ours: '0.3.900', installed: '0.3.900', release: null }, credential: null, asks: [], vpn: null, signin: null, pin: '', announcements: [], now: NOW, ...over,
 });
 
 /** Every state the items can be in, at once: what the copy rules are checked over. */
@@ -46,7 +46,6 @@ const everything = () => items({
     { key: 'failed release 0.3.901', kind: 'error', title: '0.3.901 was not installed', message: 'upgrade refused: 409. This Rancher stays on 0.3.900', at: '2026-11-27T11:58:00Z' },
     { key: 'rolled-back 0.3.901 0.3.900', kind: 'warning', title: 'Rolled back to 0.3.900', message: '', at: '2026-11-27T11:59:00Z' },
   ],
-  liveDiff:      { differs: true, why: 'Live has changes not in stable: its checkout has uncommitted changes.' },
   announcements: [{
     id: 'inbox', title: 'Dev\'s notifications are in one place now.', body: 'The bell lists what needs you.', since: '0.3.900', until: '', action: { label: 'Open My Work', route: 'dev-c-cluster-my-work' },
   }],
@@ -408,7 +407,7 @@ test('a live tab reads "workbench" over "rancher dev · live" in its own colour,
 
   assert.match(shell, /label="workbench"\n\s+:parts="\['work', 'bench'\]"\n\s+sub="rancher dev"\n\s+brand\n\s+:live="liveTab"/);
   assert.match(shell, /pulse\(\) \{\n\s+return this\.install\.admin === true && this\.switcherSeen !== null && switcherPulses\(this\.liveDiff, \{ liveTab: this\.liveTab, seenFp: this\.switcherSeen, menuOpen: this\.menu \}\);/);
-  assert.match(shell, /switcherLabel\(\) \{\n\s+return workbenchMenuLabel\(\{ liveTab: this\.liveTab,/);
+  assert.match(shell, /switcherLabel\(\) \{\n\s+const label = workbenchMenuLabel\(\{ liveTab: this\.liveTab,/);
   assert.match(read('whats-new.mjs'), /const name = liveTab \? 'Workbench menu, Live build' : 'Workbench menu';/);
   const brand = read('ui/base/UiBrandButton.vue');
 
