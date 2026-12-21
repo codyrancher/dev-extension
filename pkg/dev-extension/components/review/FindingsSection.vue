@@ -6,8 +6,8 @@
  * workspace's findings sheet drew this section too, a finding at a time with the decision in its footer, until it went
  * (the person, 2026-12-06: "We shouldn't need the findings modal any longer"): the view is its one host.
  *
- * - each finding with its own Mark good, Edit, Discuss and Delete (behind ⋯ on a desktop, a button of its own on a
- *   phone; it asks first); Mark good goes on to the next one to go, with Undo;
+ * - each finding with its own Mark good, Edit, Discuss and Delete (a button of its own at every size; it asks
+ *   first); Mark good goes on to the next one to go, with Undo;
  * - the findings "Ship it without comments" set aside, in a folded "Skipped (N)" row that restores them.
  *
  * The decision is the host's, its header's face: it calls `next()`, `step(by)`, `toGo()`, `goBox(i)`, `land(key)`,
@@ -944,7 +944,7 @@ export default {
       this.cancelEdit();
     },
 
-    /** Delete, from ⋯ on a desktop or its own button on a phone: asked first, since it can't be undone. */
+    /** Delete, its own button at every size: asked first, since it can't be undone. */
     async deleteFinding(c) {
       if (!await this.askQuestion({
         title:        'Delete this finding?',
@@ -1393,7 +1393,7 @@ export default {
                 </Stack>
                 <!--
                   This finding's actions, on its text's left edge (inside the same 1px and 6 as the message): Mark good
-                  the one filled button while it is to go; Delete behind ⋯ on a desktop, its own button on a phone.
+                  the one filled button while it is to go; Delete its own button at every size.
                 -->
                 <Box
                   v-else-if="c.local && !c.answered"

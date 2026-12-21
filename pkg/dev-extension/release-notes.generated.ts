@@ -9,6 +9,16 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1037",
+    "date": "2026-12-21",
+    "summary": "The menu button's spoken name no longer doubles a period when Live and a failing hook both need you."
+  },
+  {
+    "version": "0.3.1036",
+    "date": "2026-12-21",
+    "summary": "Tabs across Workbench now have flat square edges with a bottom line and no rounded or turned-up corners."
+  },
+  {
     "version": "0.3.1035",
     "date": "2026-12-21",
     "summary": "The Hooks and Live switches say why in a line under them; the phone's menu button pulses like the bell; and a pull request's strip of boxes sits on its own row under the tabs."
@@ -145,16 +155,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   },
   {
     "version": "0.3.1006",
-    "date": "2026-12-16",
-    "summary": "Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX."
-  },
-  {
-    "version": "0.3.1005",
-    "date": "2026-12-16",
-    "summary": "Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX."
-  },
-  {
-    "version": "0.3.1004",
     "date": "2026-12-16",
     "summary": "Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX."
   }
