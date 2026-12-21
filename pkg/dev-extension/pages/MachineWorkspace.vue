@@ -134,12 +134,9 @@ export default {
       return this.doc?.terminals || [];
     },
 
-    /** The workspace's chats, oldest first: the document's, then any made here that it does not carry yet. */
+    /** The workspace's chats, oldest first: the document's, then any made here that it does not carry yet; none ended. */
     chats() {
-      const listed = machineWorkspaceChats(this.heard, this.name, this.names);
-      const all = [...listed, ...this.made.filter((c) => !listed.some((l) => l.id === c.id))];
-
-      return all.map((c) => (this.retitled[c.id] ? { ...c, title: this.retitled[c.id] } : c));
+      return machineWorkspaceChats(this.heard, this.name, this.names, this.made).map((c) => (this.retitled[c.id] ? { ...c, title: this.retitled[c.id] } : c));
     },
 
     closedChats() {

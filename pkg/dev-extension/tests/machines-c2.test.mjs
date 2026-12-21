@@ -56,7 +56,8 @@ test('with nothing open, the body says a terminal or a chat opens from New', () 
 test('a workspace\'s chats are the document\'s rows with its name, oldest first, titled by the agent pod', () => {
   const answer = chats(
     chatRow(3, { cli: 'agy', state: 'working' }),
-    chatRow(1, { resting: true, alive: false, state: 'gone' }),
+    // Rested, with no state word (dev-api's `none`); an ended one (`gone`) is no chat at all (machines-gone-chats).
+    chatRow(1, { resting: true, alive: false, state: 'none' }),
     { ...chatRow(2), id: 'm-other-1', machineWorkspace: 'other' },
     { id: 'c-k3x9q2m7ab-4', kind: 'workspace', born: '2026-12-21T08:00:00.000Z' },
     { ...chatRow(5), id: 'm-home-server_loc-5', born: '', bornAt: '2026-12-21T09:05:00.000Z', cli: '' },
@@ -419,7 +420,7 @@ test('Close on a running chat asks, rests it and files it with the closed ones; 
   const p = machinePage({
     doc:           page(m, [terminal('a1', 'Terminal 1', { made: at(0) })]),
     machines:      [m],
-    conversations: chats(chatRow(1, { state: 'working' }), chatRow(3, { alive: false, resting: true, state: 'gone' })),
+    conversations: chats(chatRow(1, { state: 'working' }), chatRow(3, { alive: false, resting: true, state: 'none' })),
     prefs:         { closedConversations: {} },
   });
 
