@@ -268,7 +268,7 @@ export default {
     switcherLabel() {
       const label = workbenchMenuLabel({ liveTab: this.liveTab, liveWhy: this.pulse ? this.liveDiff.why : '', whatsNew: this.whatsNewPulse });
 
-      return this.hooksRow?.pulse ? `${ label || 'Workbench menu' }. ${ this.hooksRow.why }` : label;
+      return this.hooksRow?.pulse ? `${ (label || 'Workbench menu').replace(/\.+$/, '') }. ${ this.hooksRow.why }` : label;
     },
 
     /** The installed version has a tour that plays in this tab (whats-new.mjs): What's new is in the menu only then (lap 6's T3). */

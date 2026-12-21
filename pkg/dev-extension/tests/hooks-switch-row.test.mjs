@@ -286,6 +286,11 @@ test('the menu button pulses for a hook failing or a hang, says why in its name,
   assert.equal(label({ liveTab: true, hooksRow: { pulse: true, why: '1 hook failing' } }), 'Workbench menu, Live build. 1 hook failing');
   assert.equal(label({ hooksRow: { pulse: false, why: '1 hook failing' } }), undefined, 'seen: named by its words, as before');
   assert.equal(label({ liveTab: true }), 'Workbench menu, Live build');
+  // Live's reason ends in a period; the hooks' words follow after one, never two (N=10035, 2026-12-21).
+  const live = label({ pulse: true, liveDiff: { why: 'Live is 2 commits ahead, with uncommitted changes.' }, hooksRow: { pulse: true, why: '1 hook failing' } });
+
+  assert.doesNotMatch(live, /\.\./, live);
+  assert.match(live, /uncommitted changes\. 1 hook failing$/);
 
   for (const [watcher, open] of [['menu(open) {', 'menu'], ['drawer(open) {', 'drawer']]) {
     const seen = [];
