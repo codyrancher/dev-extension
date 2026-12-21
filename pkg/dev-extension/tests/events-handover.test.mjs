@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-test('the page a navigation reaches has a path the page it left was watching, read once; a new or returning path is the hub\'s', () => {
+test('the page a navigation reaches has a path the page it left was watching, read once, with the footer remounted too; a new or returning path is the hub\'s', () => {
   const run = spawnSync(process.execPath, ['--no-warnings', path.join(here, 'events-handover-rig.mjs')], { encoding: 'utf8', timeout: 60_000 });
   const out = JSON.parse(String(run.stdout || '').trim().split('\n').at(-1) || 'null');
 
@@ -29,5 +29,9 @@ test('the page a navigation reaches has a path the page it left was watching, re
       step: 'back later', reads: 0, frames: 1, named: true,
     },
     { step: 'a slow read', heard: ['fresh'] },
+    {
+      step: 'a remounted footer', footer: ['dev'], page: ['dev'], reads: ['/me/machines'], frames: 0,
+    },
+    { step: 'the footer alone remounted', heard: ['dev'], reads: 0 },
   ]);
 });

@@ -1,0 +1,112 @@
+#!/usr/bin/env node
+/*
+ * A stand-in for `agy acp`, for the restore rig (tests/restore-rig.test.mjs, C9): a turn of several steps, each a
+ * text and a command, said as ACP `session/update`s and written to the transcript as agy writes it
+ * (~/.gemini/antigravity-cli/brain/<session>/.system_generated/logs/transcript.jsonl: USER_INPUT, then a
+ * PLANNER_RESPONSE with its text and tool_calls, then the command's GENERIC output, per step).
+ *
+ *   STEPS <n> <ms>   n steps "Done <i>." with a command each, <ms> apart, then "All <n> done."
+ *   anything else    "Reply: <text>"
+ *
+ * As agy 1.6.1 answers: `session/resume` (which it offers, so the adapter takes it over `load`) of a session it has a
+ * transcript of, its model in `models.currentModelId` from `session/new` and `session/resume`. Its stdin closing or a
+ * SIGTERM ends it at once, mid-turn too.
+ *
+ * Node builtins only, CommonJS.
+ */
+'use strict';
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const readline = require('node:readline');
+
+const MODEL = 'agy-stand-in-model';
+const models = { currentModelId: MODEL, availableModels: [{ modelId: MODEL, name: 'Stand-in' }] };
+const logsOf = (id) => path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain', id, '.system_generated', 'logs');
+const transcriptOf = (id) => path.join(logsOf(id), 'transcript.jsonl');
+let sessionId = '';
+let steps = 0;
+
+const write = (frame) => process.stdout.write(`${ JSON.stringify({ jsonrpc: '2.0', ...frame }) }\n`);
+const update = (u) => write({ method: 'session/update', params: { sessionId, update: u } });
+const record = (entry) => {
+  fs.mkdirSync(logsOf(sessionId), { recursive: true });
+  fs.appendFileSync(transcriptOf(sessionId), `${ JSON.stringify({ step_index: steps++, status: 'DONE', created_at: new Date().toISOString(), ...entry }) }\n`);
+};
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const say = (text) => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+
+async function prompt(msg) {
+  const text = (msg.params?.prompt || []).filter((b) => b?.type === 'text').map((b) => b.text).join('');
+  const m = /STEPS\s+(\d+)\s+(\d+)/.exec(text);
+
+  record({ source: 'USER_EXPLICIT', type: 'USER_INPUT', content: `<USER_REQUEST>\n${ text }\n</USER_REQUEST>` });
+  if (m) {
+    const n = Number(m[1]);
+
+    for (let i = 1; i <= n; i++) {
+      const toolCallId = `call_rig_${ crypto.randomBytes(6).toString('hex') }`;
+      const args = { CommandLine: `echo step-${ i }` };
+
+      say(`Done ${ i }.`);
+      update({ sessionUpdate: 'tool_call', toolCallId, title: `echo step-${ i }`, kind: 'execute', status: 'in_progress', rawInput: args });
+      record({ source: 'MODEL', type: 'PLANNER_RESPONSE', model: MODEL, content: `Done ${ i }.`, tool_calls: [{ name: 'run_command', args }] });
+      await sleep(Number(m[2]));
+      update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', rawOutput: `step-${ i }` });
+      record({ source: 'MODEL', type: 'GENERIC', content: `Created At: ${ new Date().toISOString() }\nOutput:\nstep-${ i }` });
+    }
+  }
+  const said = m ? `All ${ m[1] } done.` : `Reply: ${ text }`;
+
+  say(said);
+  record({ source: 'MODEL', type: 'PLANNER_RESPONSE', model: MODEL, content: said });
+  write({ id: msg.id, result: { stopReason: 'end_turn' } });
+}
+
+let queue = Promise.resolve();
+
+process.on('SIGTERM', () => process.exit(0));
+readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
+  .on('line', (line) => {
+    let msg;
+
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return;
+    }
+    switch (msg.method) {
+    case 'initialize':
+      write({
+        id: msg.id,
+        result: {
+          protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: { image: true } }, sessionCapabilities: { resume: {}, load: {}, close: {} },
+        },
+      });
+      break;
+    case 'session/new':
+      sessionId = crypto.randomUUID();
+      write({ id: msg.id, result: { sessionId, models } });
+      break;
+    case 'session/resume':
+    case 'session/load':
+      if (!fs.existsSync(transcriptOf(msg.params?.sessionId || ''))) {
+        write({ id: msg.id, error: { code: -32002, message: 'Session not found' } });
+        break;
+      }
+      sessionId = msg.params.sessionId;
+      steps = fs.readFileSync(transcriptOf(sessionId), 'utf8').split('\n').filter(Boolean).length;
+      write({ id: msg.id, result: { models } });
+      break;
+    case 'session/prompt':
+      queue = queue.then(() => prompt(msg));
+      break;
+    default:
+      if (msg.id !== undefined && msg.method) {
+        write({ id: msg.id, result: {} });
+      }
+    }
+  })
+  .on('close', () => process.exit(0));

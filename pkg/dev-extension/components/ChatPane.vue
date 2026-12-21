@@ -26,7 +26,7 @@
 // a different shape overrides one of them rather than forking the file.
 import { markRaw, ref, watch } from 'vue';
 import { useConversation, customizeFor } from '../chat-conversation';
-import { linkPaths, renderMarkdown, thumbHtml } from '../chat';
+import { linkPaths, renderMarkdown, thumbInto } from '../chat';
 import { hasWorkbenchFence, parseChatBlocks } from '../chat-blocks.mjs';
 import { hasActiveChatHooks } from '../hooks/loader';
 import { readLook } from '../look';
@@ -1487,7 +1487,7 @@ export default {
           const kind = el.dataset.kind;
 
           el.dataset.done = '1';
-          el.innerHTML = thumbHtml(path, kind, kind === 'video' ? '' : await this.thumbFor(path));
+          thumbInto(el, path, kind, kind === 'video' ? '' : await this.thumbFor(path));
         }
       } finally {
         this.hydrating = false;
@@ -2388,6 +2388,15 @@ export default {
                       </UiText>
                     </Box>
                   </Row>
+                  <!-- Why it was not sent, in agents-api's words, when its ack gave any (adapterErrorOf). -->
+                  <UiText
+                    v-if="m.structured && m.failed && m.refused"
+                    size="sm"
+                    tone="error"
+                    data-testid="chat-turn-refused"
+                  >
+                    {{ m.refused }}
+                  </UiText>
                   <!-- Not sent (BD-4): the one way on is Send again, with Remove behind its caret. -->
                   <Row
                     v-if="m.structured && m.failed"

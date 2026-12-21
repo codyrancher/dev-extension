@@ -278,6 +278,34 @@ test('/conversations/new with a machine makes `m-<workspace>`, keeps where it ru
   // upgrade's refusal gone - the 409 (and pod-pane); `place` taken without its checks - a 400.
 });
 
+test('a structured chat\'s tab is named by its first message, on a machine and in the pod, after a rename and claude\'s own title (sessions.sh, title_of)', async() => {
+  const get = async(route) => (await fetch(`http://127.0.0.1:${ port }${ route }`, { headers: { 'x-state-token': TOKEN } })).json();
+  // What the page names its tabs by: the route's `<id>\t<title>\t<cli>` lines.
+  const titles = async(project) => Object.fromEntries(String((await get(`/project-sessions/now?project=${ project }`)).text || '')
+    .split('\n').filter(Boolean).map((l) => l.split('\t').slice(0, 2)));
+  const machine = { id: 'abcde12345', workspace: 'named', folder: '/home/dev/named' };
+  const onMachine = (await post('/conversations/new', { machine, adapter: 'stream-json' })).body.id;
+  const inPod = (await post('/conversations/new', { workspace: 'named', adapter: 'stream-json' })).body.id;
+
+  assert.deepEqual([onMachine, inPod], ['m-named-1', 'p-named-1']);
+  assert.deepEqual([(await titles('machine:named'))[onMachine], (await titles('named'))[inPod]], ['1', '1'], 'the ordinal before a message');
+  for (const id of [onMachine, inPod]) {
+    write(path.join(w, 'sessions', id, '.prompt-title'), 'FAKE first\tmessage', 0o644);
+  }
+  assert.deepEqual([(await titles('machine:named'))[onMachine], (await titles('named'))[inPod]], ['FAKE firstmessage', 'FAKE firstmessage'], 'its first message, its tab taken out');
+
+  // claude's own title, where sessions.sh reads it, comes first.
+  write(path.join(w, 'sessions', `${ inPod }.id`), 'FAKE-sid-named\n', 0o644);
+  write(path.join(w, '.home/.claude/projects', path.join(w, 'conversations').replace(/\//g, '-'), 'FAKE-sid-named.jsonl'),
+    `${ JSON.stringify({ type: 'ai-title', aiTitle: 'FAKE claude title' }) }\n`, 0o644);
+  assert.equal((await titles('named'))[inPod], 'FAKE claude title');
+  // And a rename before both.
+  assert.equal((await post('/conversations/rename', { id: onMachine, title: 'FAKE renamed' })).status, 200);
+  assert.equal((await titles('machine:named'))[onMachine], 'FAKE renamed');
+  // Mutations: title_of without .prompt-title - the ordinal; read before the ai-title - the first message; before the
+  // rename - the first message; without its control characters taken out - a tab in the title splits the line.
+});
+
 test('/project-sessions and /project-sessions/now list a machine workspace\'s by `machine:<name>`, and take no other punctuation', async() => {
   const get = async(route) => (await fetch(`http://127.0.0.1:${ port }${ route }`, { headers: { 'x-state-token': TOKEN } })).json();
   const ids = (text) => String(text || '').split('\n').map((l) => l.split('\t')[0]).filter(Boolean);

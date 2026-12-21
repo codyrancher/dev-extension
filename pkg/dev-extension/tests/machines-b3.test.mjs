@@ -23,6 +23,7 @@ import {
   agentsListingRow, agentsListingEmpty, agentsListingKey, agentsListingState,
 } from '../dev-api/agents-listing.mjs';
 import { assistantAnswer } from '../dev-api/assistant-messages.mjs';
+import { adapterAsk } from '../agent-conversations.mjs';
 import { routeGuardFor } from '../dev-api/route-guard.mjs';
 import { objectOwnerFor } from '../dev-api/object-owner.mjs';
 import { personPodNamespace } from '../dev-api/person-pod.mjs';
@@ -354,8 +355,11 @@ test('an answer that is not `m-<workspace>` (an agents-api from before machines)
 
 // ── Removing what holds chats (spec M9, W6) ──────────────────────────────────────────────────────────────────
 
-/** The service over the cluster above, and A's pod: its list of conversations, its writes, and the ids it said ended. */
-function remover({ list = [], endOk = true } = {}) {
+/**
+ * The service over the cluster above, and A's pod: its list of conversations, its writes, and the ids it said ended.
+ * `end` is agents-api's answer to ending one, or its refusal when it throws.
+ */
+function remover({ list = [], end = () => ({ ok: true }) } = {}) {
   const c = cluster(records());
   const writes = [];
   const ended = [];
@@ -363,7 +367,7 @@ function remover({ list = [], endOk = true } = {}) {
     write: async(p, body) => {
       writes.push([p, structuredClone(body)]);
 
-      return p === '/conversations/end' ? { ok: endOk, id: body.id } : { removed: true, ended: true };
+      return p === '/conversations/end' ? { ...end(body.id), id: body.id } : { removed: true, ended: true };
     },
   };
   const service = machinesService({ k8s: c.k8s, randomId: () => 'x', now: () => AT });
@@ -376,27 +380,50 @@ function remover({ list = [], endOk = true } = {}) {
   };
 }
 
+// Resting chats are in the list as any other is: agents-api lists a conversation until it is ended.
 const LIST = ['m-lab-1', 'm-lab_here-3', 'm-lab-2-1', 'p-lab-1', 'h-lab-1', 'agent-1', 'm-labx-1'];
 
-test('removing a machine stops its workspaces\' chats by their ids, each workspace\'s and no other', async() => {
+test('removing a machine ends its workspaces\' chats by their ids before the machine goes, each workspace\'s and no other', async() => {
   const r = remover({ list: LIST });
 
-  await r.service.remove(r.who, LAB);
-  const [route, body] = r.writes.find((w) => w[0] === '/machines/remove');
+  assert.deepEqual(await r.service.remove(r.who, LAB), { removed: true, authorizedKeysComment: '' });
+  assert.deepEqual(r.writes.map((w) => w[0]), ['/conversations/end', '/conversations/end', '/conversations/end', '/machines/remove'], 'its chats first, over the machine\'s connection');
+  assert.deepEqual(r.writes.filter((w) => w[0] === '/conversations/end').map((w) => w[1].id), ['m-lab-1', 'm-lab_here-3', 'm-lab-2-1'], 'lab\'s and lab-2\'s, by exact id');
+  const [, body] = r.writes.find((w) => w[0] === '/machines/remove');
 
-  assert.equal(route, '/machines/remove');
-  assert.deepEqual(body.conversations, ['m-lab-1', 'm-lab_here-3', 'm-lab-2-1'], 'lab\'s and lab-2\'s, by exact id');
+  assert.deepEqual(body.conversations, ['m-lab-1', 'm-lab_here-3', 'm-lab-2-1']);
   assert.deepEqual(body.terminals, [`wb-${ LAB }-t1`]);
-  assert.deepEqual(r.ended, body.conversations, 'and the pages are told they went');
+  assert.deepEqual(r.ended, ['m-lab-1', 'm-lab_here-3', 'm-lab-2-1'], 'and the pages are told they went');
+  assert.equal(r.store.has('dev-u-u-a1/machine-workspace-lab-2'), false);
 
   const none = remover({ list: [] });
 
   await none.service.remove(none.who, LAB);
-  assert.deepEqual(none.writes.find((w) => w[0] === '/machines/remove')[1].conversations, []);
-  // Mutations: `conversations: []` again - the first deepEqual; a prefix match on `m-lab` - m-labx-1 joins it.
+  assert.deepEqual(none.writes.map((w) => w[0]), ['/machines/remove'], 'nothing to end');
 });
 
-test('removing a machine workspace ends its chats first, then its terminals, then its record; the others stay', async() => {
+test('a chat that will not end does not keep the machine: it goes, and the answer says which chat stays', async() => {
+  const r = remover({
+    list: LIST,
+    end:  (id) => {
+      if (id === 'm-lab_here-3') {
+        throw Object.assign(new Error('sessions.sh end did not finish in 30s.'), { status: 500 });
+      }
+
+      return { ok: id !== 'm-lab-2-1' };
+    },
+  });
+
+  assert.deepEqual(await r.service.remove(r.who, LAB), {
+    removed: true, authorizedKeysComment: '', notEnded: ['m-lab_here-3', 'm-lab-2-1'], said: '2 chats could not be ended.',
+  });
+  assert.deepEqual(r.ended, ['m-lab-1'], 'only the one that went');
+  assert.ok(r.writes.some((w) => w[0] === '/machines/remove'));
+  assert.equal(r.store.has('dev-u-u-a1/machine-workspace-lab'), false);
+  assert.equal(r.store.has(`dev-u-u-a1/machine-${ LAB }`), false, 'the machine went too');
+});
+
+test('removing a machine workspace ends its chats, then its terminals, then its record; another workspace\'s stay', async() => {
   const r = remover({ list: LIST });
 
   assert.deepEqual(await r.service.workspaceRemove(r.who, 'lab'), { removed: true });
@@ -409,13 +436,15 @@ test('removing a machine workspace ends its chats first, then its terminals, the
   assert.equal(r.store.has('dev-u-u-a1/machine-workspace-lab'), false);
   assert.equal(r.store.has('dev-u-u-a1/machine-workspace-lab-2'), true);
 
-  // One its pod could not end: the workspace is kept, with its terminals, to be asked again.
-  const stuck = remover({ list: LIST, endOk: false });
+  // One its pod could not end: the workspace still goes, with its terminals, and the answer says the chat stays.
+  const stuck = remover({ list: LIST, end: (id) => ({ ok: id !== 'm-lab-1' }) });
 
-  await assert.rejects(stuck.service.workspaceRemove(stuck.who, 'lab'), (e) => e.status === 502 && /m-lab-1 could not be ended, so lab is kept/.test(e.message));
-  assert.deepEqual(stuck.writes.map((w) => w[0]), ['/conversations/end']);
-  assert.deepEqual(stuck.ended, []);
-  assert.equal(stuck.store.has('dev-u-u-a1/machine-workspace-lab'), true);
+  assert.deepEqual(await stuck.service.workspaceRemove(stuck.who, 'lab'), {
+    removed: true, notEnded: ['m-lab-1'], said: 'A chat could not be ended.',
+  });
+  assert.deepEqual(stuck.writes.map((w) => w[0]), ['/conversations/end', '/conversations/end', '/machines/terminal-end']);
+  assert.deepEqual(stuck.ended, ['m-lab_here-3']);
+  assert.equal(stuck.store.has('dev-u-u-a1/machine-workspace-lab'), false);
 
   // server.mjs hands the routes the caller's own pod's list, and rings each chat it ended.
   const who = built({
@@ -427,7 +456,6 @@ test('removing a machine workspace ends its chats first, then its terminals, the
   who.ended(['m-lab-1']);
   assert.deepEqual(rung, [['m-lab-1', { ended: true }]]);
   assert.match(slice('machinesRun'), /const answer = await machines\[op\]\(machinesWho\(person\), \.\.\.args\);/);
-  // Mutations: the end loop dropped - the first deepEqual; its ok check dropped - the 502; `ended` not called - r.ended.
 });
 
 // ── The conversations document, the Assistant, Next up and the Workspaces page (spec C11) ─────────────────────
@@ -445,19 +473,24 @@ test('a machine chat\'s row is its machine workspace\'s: not the drawer\'s, not 
   assert.equal(agentsListingRow({ id: 'x-lab-1' }), null);
 });
 
-/** A machine chat's agents-api record, through the listing, the fold and the hook's state file, as the document holds it. */
+/**
+ * A machine chat's agents-api record, through the listing and the fold, as the document holds it. It has nothing in the
+ * pod to read: no transcript, and no hook's state file in `dir`. What it asks is its adapter's open request, the
+ * listing's `ask` (agent-conversations.mjs adapterAsk), which dev-api's askedOf reads.
+ */
 function documented(dir, id = 'm-lab-1') {
+  const ask = adapterAsk([{
+    kind:      'question',
+    questions: [{ question: 'Which disk?', header: 'Disk', options: [{ label: 'sda' }, { label: 'sdb' }] }],
+    toolCall:  { title: 'AskUserQuestion', rawInput: {} },
+  }]);
   const record = {
-    id, rev: 2, state: 'input', alive: true, at: AT, transcript: '', born: AT, title: 'FAKE Check the backups', cli: 'claude', adapter: 'stream-json',
+    id, rev: 2, state: 'input', alive: true, at: AT, transcript: '', born: AT, title: 'FAKE Check the backups', cli: 'claude', adapter: 'stream-json', ask,
   };
   const row = agentsListingRow(record);
-
-  fs.writeFileSync(path.join(dir, `${ id }.state.json`), JSON.stringify({
-    event: 'PermissionRequest', permission: { tool: 'AskUserQuestion', input: { questions: [{ header: 'Which disk?', options: [{ label: 'sda' }, { label: 'sdb' }] }] } },
-  }));
   const { foldOne, detailOf } = built({
     SETTLED: new Set(['input', 'idle', 'finished']), QUESTION_TOOLS: new Set(['AskUserQuestion', 'ExitPlanMode']), AGENT_PREFIX: '/workspace/', AGENT_ROOT: '/nowhere', AGENT_SESSIONS: dir, fs,
-  }, [slice('foldOne'), slice('detailOf'), slice('hookAsk')].join('\n'), ['foldOne', 'detailOf']);
+  }, [slice('foldOne'), slice('detailOf'), slice('hookAsk'), slice('askedOf')].join('\n'), ['foldOne', 'detailOf']);
   const item = foldOne(null, row, agentsListingState(record), AT);
 
   return { ...Object.assign(item, detailOf(row, '/nowhere', dir)), title: 'FAKE Check the backups', owner: A.owner };

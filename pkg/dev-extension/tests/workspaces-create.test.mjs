@@ -62,6 +62,7 @@ function page({ start } = {}) {
     machineWorkspacePath:           (name) => `/dev/c/_/machine-workspaces/${ name }`,
     machineConversationRoute:       () => null,
     removeMachineWorkspace:         async() => ({ removed: true }),
+    showMachineNotice:              () => false,
     machineWorkspaceRemoveQuestion: () => ({}),
     onConversations:     () => () => {},
     restConversation:    async() => {},

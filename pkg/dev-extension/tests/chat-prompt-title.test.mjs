@@ -73,3 +73,16 @@ test('a 60-character word with no space in it is cut at 60, not dropped', async(
   await sleep(50);
   assert.equal(read(file), `${ 'x'.repeat(60) }…`);
 });
+
+test('a chat with a message before this one is not named by it: a chat read back from its history keeps its name', async(t) => {
+  const { manager, file } = await rig(t);
+
+  // What a restart reads back of a chat from before titles (C9): its first message is in its transcript, perhaps
+  // further back than the 200 turns read, so this is not it.
+  manager.get('FAKE-chat-1').state.turns = [{ role: 'user', text: 'An earlier message' }, { role: 'assistant', text: 'An answer' }];
+  await manager.sendTurn('FAKE-chat-1', 'Run these twelve commands');
+  await manager.submitTurn('FAKE-chat-1', 'And these');
+  await sleep(50);
+  assert.equal(read(file), null);
+  // Mutation: _titled without the earlier-message check - the file names it "Run these twelve commands".
+});

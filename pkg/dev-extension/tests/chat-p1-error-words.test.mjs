@@ -126,8 +126,8 @@ test('ER-6 to ER-8: a known code is the designer\'s words; any other code is sai
 test('the one rule: every road draws an adapter\'s `error` through adapterErrorOf', () => {
   const calls = (name) => [...chatSource.matchAll(new RegExp(`\\b${ name }\\(`, 'g'))].length;
 
-  // projectAdapterState, the state frame and the event path; and its own definition.
-  assert.equal(calls('adapterErrorOf'), 4);
+  // projectAdapterState, the state frame, the event path and a refused send's ack; and its own definition.
+  assert.equal(calls('adapterErrorOf'), 5);
   assert.equal(calls('adapterErrorLine'), 2, 'its definition, and adapterErrorOf');
   assert.equal(calls('saidByStatusRow'), 2, 'its definition, and adapterErrorOf');
   assert.doesNotMatch(chatSource, /error\.value = [^;\n]*(snap|src|ev)\??\.error\b/, 'no red line set from an adapter\'s words but through it');

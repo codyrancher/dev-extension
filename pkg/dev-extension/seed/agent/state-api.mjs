@@ -2464,11 +2464,14 @@ const WRITES = [
     if (done.status === 200) {
       conversationFold.newer.delete(id);
       cache.delete(`state:${ id }`);
-      // After the close, so nothing writes it back; a reused id must not inherit it.
+      // After the close, so nothing writes it back; a reused id must not inherit it. A machine chat's records here go
+      // too: where it ran, the byte it had (left when the machine could not be reached) and its history's copy.
       try {
-        fs.rmSync(`${ SESSIONS_DIR }/${ id }.adapter`, { force: true });
+        for (const f of [`sessions/${ id }.adapter`, `sessions/${ id }.machine`, `sessions/${ id }.machine-offset`, `.machine-cache/${ id }`]) {
+          fs.rmSync(`${ AGENT_ROOT }/${ f }`, { recursive: true, force: true });
+        }
       } catch (e) {
-        say(`end ${ id }: its runtime flag stays: ${ e?.message || e }`);
+        say(`end ${ id }: its records stay: ${ e?.message || e }`);
       }
     }
 
@@ -4339,6 +4342,13 @@ async function machineOpts(id, place, { cli, home, sessionId, sessionsDir }) {
   }
   const at = { service, machine: place.id, conv: id, spawn };
   const logs = `.gemini/antigravity-cli/brain/${ sessionId }/.system_generated/logs`;
+  const offsetFile = `${ sessionsDir }/${ id }.machine-offset`;
+  let kept;
+
+  try {
+    // What the chat had drawn when an agents-api let go of it, as of the byte beside it (machine-transport.mjs; C9).
+    kept = JSON.parse(fs.readFileSync(offsetFile, 'utf8').split('\n')[1]);
+  } catch {}
 
   fs.mkdirSync(home, { recursive: true });
   sessionId && await machineChats.machineHistory(at, home, cli === 'agy'
@@ -4347,6 +4357,7 @@ async function machineOpts(id, place, { cli, home, sessionId, sessionsDir }) {
 
   return {
     machine:    true,
+    kept,
     asPaneUser: null,
     isLockHeld: (lock) => machineChats.machineLockHeld(at, lock.slice(home.length + 1)),
     signedIn:   (yes) => service.signedIn(place.id, cli, yes),
@@ -4355,7 +4366,7 @@ async function machineOpts(id, place, { cli, home, sessionId, sessionsDir }) {
       folder:     place.folder,
       // What the pod's env gives the CLI, and nothing else of this pod's.
       argv:       ['env', cli === 'agy' ? 'AGY_CLI_HIDE_ACCOUNT_INFO=1' : 'CLAUDE_AFK_TIMEOUT_MS=86400000', cli, ...args],
-      offsetFile: `${ sessionsDir }/${ id }.machine-offset`,
+      offsetFile,
     }),
   };
 }

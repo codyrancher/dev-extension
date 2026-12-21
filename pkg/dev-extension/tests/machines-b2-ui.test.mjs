@@ -20,6 +20,7 @@ import { ago } from '../chat-state.mjs';
 import { FIRST_RUN_EMPTY } from '../first-run-copy.mjs';
 import { attentionRank } from '../stage-derive.mjs';
 import { machineConversationRoute } from './machines-b-rig.mjs';
+import { machineNotice, showMachineNotice, closeMachineNotice } from '../machine-notice.mjs';
 
 const FP = 'SHA256:9fK2bQ7nT0yLmZpW4sXa71mZcVq1Wq1c';
 const FP2 = 'SHA256:Xa71mZbQ7nT0yLpQ0eW4sXcVq1pQ0e';
@@ -966,12 +967,15 @@ test('step 3 signs in once per press and says each refusal in its words; connect
 
 const { default: ask } = await import('../components/ask.ts');
 
-function asker({ scanned = FP2, useKey = { signIn: 'key', accepted: true, publicKey: KEY }, fail = null } = {}) {
+function asker({
+  scanned = FP2, useKey = { signIn: 'key', accepted: true, publicKey: KEY }, fail = null, removed = { removed: true },
+} = {}) {
   const calls = [];
   const Ask = compile('components/machines/RemoveMachine.vue', {
     UiDialog:  stub('UiDialog'),
     ask,
     ...words,
+    showMachineNotice,
     checkMachine:           async(id) => calls.push(['check', id]),
     pinMachine:             async(id, fp) => calls.push(['pin', id, fp]),
     removeMachine:          async(id) => {
@@ -979,8 +983,14 @@ function asker({ scanned = FP2, useKey = { signIn: 'key', accepted: true, public
       if (fail) {
         throw new Error(fail);
       }
+
+      return removed;
     },
-    removeMachineWorkspace: async(name) => calls.push(['remove-workspace', name]),
+    removeMachineWorkspace: async(name) => {
+      calls.push(['remove-workspace', name]);
+
+      return removed;
+    },
     scanMachine:            async(id) => {
       calls.push(['scan', id]);
 
@@ -1119,9 +1129,9 @@ test('a removal that fails rejects with what it threw, for the page to say', asy
 // ── The Workspaces page (section 7, W5, W6) ──────────────────────────────────────────────────────────────────
 
 /** The Workspaces page with no pod workspace, its machines' path and its agent recorded. */
-function workspacesPage({ start = null, answer = true } = {}) {
+function workspacesPage({ start = null, answer = true, removedAnswer = { removed: true } } = {}) {
   const calls = {
-    watched: {}, stops: [], prompts: [], nudged: [], asked: [], removed: [], pushed: [],
+    watched: {}, stops: [], prompts: [], nudged: [], asked: [], removed: [], pushed: [], notices: [],
   };
   const deps = {
     ...Object.fromEntries(['Box', 'Row', 'Stack', 'UiActionSheet', 'UiBanner', 'UiChip', 'UiDialog', 'UiDot', 'UiEmptyState', 'UiHeading', 'UiInput', 'UiLink', 'UiRowTable', 'UiSkeleton', 'UiTabBar', 'UiText'].map((n) => [n, stub(n)])),
@@ -1181,7 +1191,12 @@ function workspacesPage({ start = null, answer = true } = {}) {
     machinesIn:             (doc) => doc?.machines || [],
     machineWorkspacePath:   (name) => `/dev/c/_/machine-workspaces/${ name }`,
     machineConversationRoute,
-    removeMachineWorkspace: async(name) => calls.removed.push(name),
+    removeMachineWorkspace: async(name) => {
+      calls.removed.push(name);
+
+      return removedAnswer;
+    },
+    showMachineNotice:      (said) => calls.notices.push(said),
     makePrompt,
     machineWorkspaceRemoveQuestion: words.machineWorkspaceRemoveQuestion,
     onConversations:      (cb) => {
@@ -1362,6 +1377,70 @@ test('B3: a machine workspace whose chat asks is in Needs you, and one whose cha
   vm.pick(asking, 'open');
   assert.deepEqual(p.calls.pushed, [asking.to]);
   // Mutations: the page not passing `conversations` - every machine workspace is in the rest; `to` without the query.
+});
+
+test('a removal that left chats hands dev-api\'s answer to the shell\'s notice, from either confirmation; one that ended them all, none', async(t) => {
+  const left = { removed: true, notEnded: ['m-lab-1'], said: 'A chat could not be ended.' };
+  const { Ask } = asker({ removed: left });
+  const d = dialogs(Ask);
+
+  t.after(() => {
+    d.unmount();
+    closeMachineNotice();
+  });
+  await flush();
+  closeMachineNotice();
+  const gone = d.vm().removeMachine(machine());
+
+  await flush();
+  assert.equal(machineNotice.toast, null, 'nothing before the answer');
+  await d.answer(true);
+  assert.equal(await gone, true);
+  assert.deepEqual([machineNotice.toast?.said, machineNotice.toast?.notEnded], ['A chat could not be ended.', ['m-lab-1']]);
+  closeMachineNotice();
+  const workspace = d.vm().removeWorkspace({ name: 'lab', folder: '/home/dev/lab' }, machine());
+
+  await flush();
+  await d.answer(true);
+  await workspace;
+  assert.deepEqual(machineNotice.toast?.notEnded, ['m-lab-1'], 'a workspace\'s too');
+  closeMachineNotice();
+
+  const kept = d.vm().removeMachine(machine());
+
+  await flush();
+  await d.answer(false);
+  assert.equal(await kept, false);
+  assert.equal(machineNotice.toast, null, 'a no ends nothing, and says nothing');
+
+  const all = dialogs(asker().Ask);
+
+  t.after(() => all.unmount());
+  await flush();
+  const clean = all.vm().removeMachine(machine());
+
+  await flush();
+  await all.answer(true);
+  await clean;
+  assert.equal(machineNotice.toast, null, 'every chat ended: no notice');
+
+  // The Workspaces page's Remove hands its answer up the same way.
+  const page = workspacesPage({ removedAnswer: left });
+
+  t.after(() => page.unmount());
+  await flush();
+  page.calls.watched['/me/machines'].cb({ machines: [machine()] });
+  await flush();
+  await page.vm().removeMachineWorkspace(page.vm().mineRows[0]);
+  assert.deepEqual(page.calls.notices, [left]);
+  const declined = workspacesPage({ answer: false, removedAnswer: left });
+
+  t.after(() => declined.unmount());
+  await flush();
+  declined.calls.watched['/me/machines'].cb({ machines: [machine()] });
+  await flush();
+  await declined.vm().removeMachineWorkspace(declined.vm().mineRows[0]);
+  assert.deepEqual(declined.calls.notices, [], 'a no hands nothing up');
 });
 
 test('a no removes nothing; a failed remove says why; a phone\'s sheets are found by key, Create workspace\'s with its caption', async(t) => {

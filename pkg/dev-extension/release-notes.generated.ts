@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1044",
+    "date": "2026-12-21",
+    "summary": "A Claude chat reopened after Workbench restarts its chat service shows every message, tool call and thought again, and its model, instead of only the last part of each reply."
+  },
+  {
     "version": "0.3.1043",
     "date": "2026-12-21",
     "summary": "Workspace pods now clean up finished processes, so test runs no longer pile up leftover processes on the node; each workspace restarts once, when idle, to take it."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1013",
     "date": "2026-12-16",
     "summary": "New conversations can connect to Claude Platform on AWS, the shared browser restarts by itself, the Assistant shows the My Work cards, and a new workspace no longer waits forever for its pod."
-  },
-  {
-    "version": "0.3.1012",
-    "date": "2026-12-16",
-    "summary": "Fixed Antigravity transcript hydration so assistant replies are never swallowed by unmatched tool calls, and added an interrupted-turn notice with a Continue action when a turn is cut off mid-run."
   }
 ];
 

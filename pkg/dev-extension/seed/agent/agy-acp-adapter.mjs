@@ -435,6 +435,28 @@ export class AgyAcpAdapter extends ProviderAdapter {
     this._attachProcessListeners(this.proc);
     // What a machine's transport still holds of the person's messages (machine-transport.mjs, `held`).
     this.proc.on?.('held', (texts) => this.updateState({ machineHeld: texts }));
+    this.proc.on?.('keep', (save) => save(this._kept({ rpc: this._nextRpcId, prompt: this._activePrompt?.rpc })));
+    // A prompt agy was answering when the last agents-api let go (C9): its turn takes the frames after the kept byte, and
+    // its answer ends it. Ids go on from the last one's, so none of its answers is taken for one of this one's.
+    const { rpc, prompt } = this.opts.kept || {};
+
+    rpc && (this._nextRpcId = rpc);
+    if (prompt && this.state.turnId && !this._activePrompt) {
+      const end = (r) => {
+        const turn = this._currentTurn;
+        const stopReason = r instanceof Error ? 'error' : r?.stopReason || 'end_turn';
+
+        turn && (turn.status = /^(error|cancelled)$/.test(stopReason) ? stopReason : 'completed');
+        this._activePrompt = this._currentTurn = null;
+        this.updateState({ phase: this.state.activeRequests[0]?.kind || 'idle', turnId: null });
+        this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, { turnId: turn?.id, stopReason, text: turn?.text });
+        this._scheduleQueueFlush();
+      };
+
+      this._currentTurn = this.state.turns.findLast((t) => t.id === this.state.turnId);
+      this._activePrompt = { turnId: this.state.turnId, handed: true, rpc: prompt };
+      this._pendingRpc.set(prompt, { method: 'session/prompt', resolve: end, reject: end });
+    }
     // Until the start is over, an exit is its failure (the catch below), not a chat that went.
     this._starting = true;
     this.stderrChunks = [];
@@ -551,7 +573,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
 
       const patch = {
         sessionId: resolvedSessionId,
-        phase:     'idle',
+        phase:     this._activePrompt ? this.state.phase : 'idle',
         error:     '',
       };
 
@@ -1048,7 +1070,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
 
     // Active before the write, so an answer read during it finds the turn it belongs to.
     const active = {
-      turnId, userTurn, handed: false, onHanded: handed,
+      turnId, userTurn, handed: false, onHanded: handed, rpc: this._nextRpcId,
     };
 
     this._activePrompt = active;
