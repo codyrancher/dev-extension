@@ -1,1 +1,1 @@
-0.3.1040	19c4e946b44b0aed	A conversation is no longer put to sleep for being idle while a helper agent it started is still working, so long checks are not cut off.
+0.3.1041	19c4e946b44b0aed	A discussion started as a structured Antigravity chat gets its finding again: the comment, file and line go to the agent with your first message, without showing in the chat.
