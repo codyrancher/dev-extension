@@ -269,6 +269,8 @@ title_of() {
   fi
 
   [ -n "$found" ] || found=$(ai_title_of "$1")
+  # Then a structured chat's first message, which agents-api keeps for it (provider-adapter.mjs, _titled).
+  [ -n "$found" ] || [ ! -f "$SESSIONS/$1/.prompt-title" ] || found=$(tr -d '\000-\037' < "$SESSIONS/$1/.prompt-title" | cut -c1-200)
 
   # Failing both, what the id itself says. The location when it carries one - that is what it
   # was put there for - and the ordinal otherwise, which is what the id ends in whichever kind

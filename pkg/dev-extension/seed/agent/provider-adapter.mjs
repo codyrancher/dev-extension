@@ -1076,20 +1076,21 @@ export class ProviderAdapterManager {
   async sendTurn(id, text, attachments = []) {
     const adapter = await this._live(id);
 
-    this._titled(id, text);
+    this._titled(adapter, id, text);
 
     return adapter.sendTurn(text, attachments);
   }
 
   /**
-   * A structured chat's first message, as its title (`<id>/.prompt-title`, readIdentity's after a rename and the CLI's
-   * own): claude names none in stream-json, and agy's names on a machine are there. Whitespace names nothing; the
-   * first that names it stays.
+   * A structured chat's first message, as its title (`<id>/.prompt-title`, read after a rename and the CLI's own):
+   * claude names none in stream-json, and agy's names on a machine are there. Whitespace names nothing; the first that
+   * names it stays. Only a first message: one with a message before it is named by what it has, since what it has read
+   * back is its transcript's last 200 turns, which need not reach its first.
    */
-  _titled(id, text) {
+  _titled(adapter, id, text) {
     const words = String(text || '').replace(/\s+/g, ' ').trim();
 
-    words && this.sessionsDir && fs.writeFile(`${ this.sessionsDir }/${ id }/.prompt-title`, words.length > 60 ? `${ words.slice(0, 60).replace(/ \S*$/, '') }…` : words, { flag: 'wx' }, () => {});
+    words && this.sessionsDir && !adapter.state.turns.some((t) => t.role === 'user') && fs.writeFile(`${ this.sessionsDir }/${ id }/.prompt-title`, words.length > 60 ? `${ words.slice(0, 60).replace(/ \S*$/, '') }…` : words, { flag: 'wx' }, () => {});
   }
 
   /**
@@ -1104,7 +1105,7 @@ export class ProviderAdapterManager {
   async submitTurn(id, text, attachments = []) {
     const adapter = await this._live(id);
 
-    this._titled(id, text);
+    this._titled(adapter, id, text);
 
     return new Promise((resolve, reject) => {
       let settled = false;
