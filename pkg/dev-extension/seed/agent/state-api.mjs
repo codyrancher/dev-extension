@@ -216,6 +216,15 @@ function say(message) {
   } catch { /* a closed stderr is not a reason to stop serving */ }
 }
 
+/*
+ * A write stderr refuses (its pipe's reader gone, or a full disk under the log file) fails as an
+ * 'error' event, which the try above never sees. Unheard, it would reach the uncaught handler
+ * below, whose say() fails the same way, and the two would feed each other at a whole core
+ * (2026-12-19: test agents-api orphaned by a killed run spun at 97% for 27 hours). Node puts
+ * stderr back after every error, so each later say() costs one failed write and no more.
+ */
+process.stderr.on('error', () => {});
+
 /* ── Who may ask ─────────────────────────────────────────────────────────────────────────────
  *
  * A pod IP is reachable from anywhere in the cluster, and what this serves - titles, what each
@@ -708,11 +717,6 @@ const subagentIo = {
   },
 };
 
-/** A row as it goes on the wire: a report's whole text is the page's to fold, and is cut to a few lines here. */
-function subagentWireRow(row) {
-  return row.result ? { ...row, result: { ...row.result, full: row.result.full.slice(0, 1500) } } : row;
-}
-
 async function withSubagents(text, nonce, cli) {
   if (typeof text !== 'string') {
     return text;
@@ -732,7 +736,7 @@ async function withSubagents(text, nonce, cli) {
   }
   try {
     const rows = await subagentFollower.rows(file, { cli: cli === 'agy' ? 'agy' : 'claude' });
-    const block = JSON.stringify({ rows: rows.map(subagentWireRow), turnAt: subagentFollower.turnAt(file) });
+    const block = JSON.stringify({ rows: rows.map(lib.wireRow), turnAt: subagentFollower.turnAt(file) });
 
     return `${ text.slice(0, pane) }@@SUBAGENTS-${ nonce }\n${ block }\n@@ENDSUBAGENTS-${ nonce }\n${ text.slice(pane) }`;
   } catch {

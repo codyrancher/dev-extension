@@ -34,6 +34,7 @@ import { agentsListingEmpty } from '../dev-api/agents-listing.mjs';
 import { serverPods } from './server-pods-rig.mjs';
 // What /seed holds for a source file: an .mjs without its comments (scripts/seed-strip.mjs).
 import { seedCopyOf } from '../../../scripts/seed-strip.mjs';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -292,7 +293,7 @@ before(async() => {
   execFileSync('chmod', ['-R', 'a+rX', w]);
   port = await freePort();
 
-  child = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+  child = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
       ...process.env,
       PATH:                 `${ bin }:${ process.env.PATH }`,

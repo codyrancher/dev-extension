@@ -10,12 +10,13 @@
 // what waits on somebody else. The stage, the tones and the rank are the nav's own (workspace-status.ts,
 // stage-derive.mjs); the layout's rules are workspace-inventory.mjs.
 import {
-  Box, Page, Row, Stack, UiActionSheet, UiBanner, UiButton, UiChip, UiDialog, UiDot, UiEmptyState, UiHeading, UiInput,
-  UiLink, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText,
+  Page, Row, Stack, UiActionSheet, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading,
+  UiLink, UiLinkAction, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText,
 } from '../ui';
 import ask from '../components/ask';
 import MembersSheet from '../components/MembersSheet.vue';
-import { headingPromptNow, refreshPromptFacts } from '../drawer-prompts';
+import WorkspacesFilterBar from '../components/WorkspacesFilterBar.vue';
+import { CREATE_WORKSPACE_PROMPT } from '../make-prompts.mjs';
 import { promptAgentWith } from '../overlay';
 import { NarrowMixin } from '../design/narrow';
 import { subscribeNow } from '../now';
@@ -39,13 +40,14 @@ import {
 } from '../workspace-status';
 import { workspaceCostIn } from '../conversation-cost.mjs';
 import { stopQuestion } from '../conversation-close.mjs';
-import { ROLES, roleOf } from '../workspace-roles.mjs';
+import { roleOf } from '../workspace-roles.mjs';
 import { ago } from '../chat-state.mjs';
 import { FIRST_RUN_EMPTY } from '../first-run-copy.mjs';
 import {
-  INVENTORY_GROUPS, RUN_STATES, wordsAfterStage, isWorkspaceRow, workspaceHits, inventoryGroup, runStateOf, runStateWhat,
+  INVENTORY_GROUPS, RUN_STATES, wordsAfterStage, isWorkspaceRow, inventoryGroup, runStateOf, runStateWhat,
   lastMovedAt, workRefs, inventoryOrder, inventoryActions, deleteQuestion, runSummary, machineWorkspaceRows,
 } from '../workspace-inventory.mjs';
+import { parseWorkspaceFilter, workspaceFilterMatches, workspaceRepoOf } from '../workspace-filter.mjs';
 import { attentionRank } from '../stage-derive.mjs';
 import {
   LEGACY_WORKSPACE_APPS, DEV_PRODUCT, BLANK_CLUSTER, WORKSPACE_ROUTE, MY_WORK_ROUTE,
@@ -81,8 +83,8 @@ export default {
   name: 'DevWorkspacesPage',
 
   components: {
-    Box, MembersSheet, Page, Row, Stack, UiActionSheet, UiBanner, UiButton, UiChip, UiDialog, UiDot, UiEmptyState, UiHeading, UiInput,
-    UiLink, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText,
+    MembersSheet, Page, Row, Stack, UiActionSheet, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading,
+    UiLink, UiLinkAction, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText, WorkspacesFilterBar,
   },
 
   mixins: [ask, NarrowMixin],
@@ -106,8 +108,6 @@ export default {
       heard:        null,
       seenLoaded:   false,
       search:       '',
-      /** `running`: only what holds memory now; `role`: one part you play ('' for every one). */
-      only:         { running: false, role: '' },
       /** Workspace name -> the action in flight on it, so its button spins and cannot be pressed twice. */
       busy:         {},
       /** Names whose delete was asked for, drawn as deleting until the list drops them. */
@@ -248,21 +248,13 @@ export default {
       return this.isAdmin && this.scope === 'all' ? this.allRows : this.mineRows;
     },
 
-    /** What is shown: the search and the chips applied. */
+    parsedFilter() {
+      return parseWorkspaceFilter(this.search);
+    },
+
+    /** What is shown: the filter string (free text plus `repo:`, `role:`, `state:` terms) applied. */
     shown() {
-      const q = this.search.trim().toLowerCase();
-
-      return this.rows.filter((row) => {
-        const hit = workspaceHits(row.workspace, row.status, this.search) ||
-          (this.scope === 'all' && q && (
-            String(row.ownerName || '').toLowerCase().includes(q) ||
-            String(row.workspace.owner || '').toLowerCase().includes(q)
-          ));
-
-        return hit &&
-          (!this.only.running || row.run.state === 'running') &&
-          (!this.only.role || row.role === this.only.role);
-      });
+      return this.rows.filter((row) => workspaceFilterMatches(row, this.parsedFilter, { scope: this.scope }));
     },
 
     /** The groups that have rows: attention groups in Mine, owner groups in Shared with me and All. */
@@ -343,17 +335,6 @@ export default {
       }
 
       return held ? `${ count } · ${ held }` : count;
-    },
-
-    runningCount() {
-      return this.rows.filter((row) => row.run.state === 'running').length;
-    },
-
-    /** A chip per part you play in at least one workspace, when there is more than one. */
-    roleChips() {
-      const chips = ROLES.map((role) => ({ ...role, count: this.rows.filter((row) => row.role === role.id).length })).filter((role) => role.count);
-
-      return chips.length > 1 ? chips : [];
     },
 
     columns() {
@@ -506,9 +487,9 @@ export default {
     },
 
     /**
-     * Create workspace: a new conversation in the agent panel with the side menu's prompt for one in its box, unsent
-     * (make-prompts.mjs, by way of the Workspaces heading's "prompting an agent", DevSidebar promptAgent). It names the
-     * person's top assigned issue once My Work's data has been read, else the default repository.
+     * Create workspace: a new conversation in the agent panel with "Create a workspace to fix " in its box, unsent, the
+     * cursor after it for the person to type the issue, on a phone too (`typing`; make-prompts.mjs,
+     * CREATE_WORKSPACE_PROMPT). It names no issue itself, as the person asked.
      */
     async createWorkspace() {
       if (this.creating) {
@@ -517,8 +498,7 @@ export default {
       this.creating = true;
       this.error = '';
       try {
-        await refreshPromptFacts();
-        await promptAgentWith(headingPromptNow('workspace').prompt, 'new-workspace', 'Prompting an agent starts your coding agent.');
+        await promptAgentWith(CREATE_WORKSPACE_PROMPT, 'new-workspace', 'Prompting an agent starts your coding agent.', { typing: true });
       } catch (e) {
         this.error = e?.message || String(e);
       } finally {
@@ -645,6 +625,7 @@ export default {
         signal:       this.agentSignal(agent),
         fresh:        inSharedScope ? workspace.seen === false : !!(this.seenLoaded && unread(name, status)),
         refs:         workRefs(status?.links),
+        repo:         workspaceRepoOf(workspace, status),
         cluster:      workspace.cluster && workspace.cluster !== 'local' ? workspace.cluster : '',
         role:         roleOf(workspace),
         group:        inventoryGroup(status, agent),
@@ -682,13 +663,8 @@ export default {
       this.$router.push(row.to);
     },
 
-    toggleRole(id) {
-      this.only = { ...this.only, role: this.only.role === id ? '' : id };
-    },
-
     clear() {
       this.search = '';
-      this.only = { running: false, role: '' };
     },
 
     pick(row, id) {
@@ -878,73 +854,33 @@ export default {
         aria-label="Whose workspaces"
         data-testid="dev-workspaces-scope"
       />
+      <WorkspacesFilterBar
+        v-model="search"
+        :rows="rows"
+        :scope="scope"
+        :loading="loading"
+      />
       <Row
-        gap="3"
+        v-if="!loading && search.trim() && rows.length"
+        gap="2"
         align="center"
         wrap
+        data-testid="dev-workspaces-filter-line"
       >
-        <Box
-          fill
-          min-width="240px"
-          max-width="480px"
+        <UiText
+          size="xs"
+          tone="muted"
+          role="status"
         >
-          <UiInput
-            v-model="search"
-            type="search"
-            icon="icon-search"
-            clearable
-            :placeholder="scope === 'all' ? 'Find a workspace or person' : 'Find a workspace'"
-            :aria-label="scope === 'all' ? 'Find a workspace by title, issue, PR number or owner' : 'Find a workspace by title, issue or PR number'"
-            data-testid="dev-workspaces-search"
-            @keydown.esc.prevent="search = ''"
-          />
-        </Box>
-        <!-- The chips' place while the list comes: on a phone they are a line of their own under the search. -->
-        <UiSkeleton
-          v-if="loading"
-          size="control"
-          width="16em"
-        />
-        <Row
-          v-else-if="runningCount || only.running || roleChips.length"
-          gap="2"
-          align="center"
-          wrap
-          data-testid="dev-workspaces-filters"
+          Showing {{ shown.length }} of {{ rows.length }} workspace{{ rows.length === 1 ? '' : 's' }}
+        </UiText>
+        <UiLinkAction
+          size="xs"
+          data-testid="dev-workspaces-filter-clear"
+          @click="clear"
         >
-          <UiChip
-            v-if="runningCount || only.running"
-            toggle
-            :selected="only.running"
-            title="Only the workspaces whose agent or dev server is holding memory on the node"
-            data-testid="dev-workspaces-only-running"
-            @click="only = { ...only, running: !only.running }"
-          >
-            Running
-            <UiText
-              tone="muted"
-              tabular
-            >
-              {{ runningCount }}
-            </UiText>
-          </UiChip>
-          <UiChip
-            v-for="chip in roleChips"
-            :key="chip.id"
-            toggle
-            :selected="only.role === chip.id"
-            :data-testid="`dev-workspaces-only-${ chip.id }`"
-            @click="toggleRole(chip.id)"
-          >
-            {{ chip.label }}
-            <UiText
-              tone="muted"
-              tabular
-            >
-              {{ chip.count }}
-            </UiText>
-          </UiChip>
-        </Row>
+          Clear
+        </UiLinkAction>
       </Row>
 
       <UiBanner

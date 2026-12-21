@@ -60,6 +60,7 @@ import { isNarrow, onNarrowChange } from '../design/narrow';
 import { CHANNEL, LIVE_NOTE_EVENT, liveNoteNow } from '../channel'; // ── theme ── the live note on "Dev Live"
 import LiveMenu from '../components/LiveMenu.vue';
 import HookFailureBar from '../components/HookFailureBar.vue';
+import HooksSwitchRow from '../components/HooksSwitchRow.vue';
 import WhatsNewSheet from '../components/tour/WhatsNewSheet.vue';
 import { unplayedWhatsNew, whatsNewShown, workbenchMenuLabel } from '../whats-new.mjs';
 import { playedTours, syncPlayedTours } from '../tour-play';
@@ -92,13 +93,13 @@ import { resolvePageOverride } from '../hooks/page-lookup.mjs';
 import {
   hooksState, startHooksLoader, resolveActivePageHook, markHookFailuresSeen, toggleHooksInTab,
 } from '../hooks/loader';
-import { hooksBarPillView } from '../hooks/ui-state.mjs';
+import { hooksSwitchView } from '../hooks/ui-state.mjs';
 
 export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, SessionSigninModal, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, AccessGate, LiveMenu, HookFailureBar, WhatsNewSheet, LiveTourRow, WorkbenchCards, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, SessionSigninModal, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, AccessGate, LiveMenu, HookFailureBar, HooksSwitchRow, WhatsNewSheet, LiveTourRow, WorkbenchCards, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
   },
 
   data() {
@@ -255,16 +256,19 @@ export default {
     },
 
     /**
-     * The Workbench menu button pulses for either of two things not seen yet, each by its own rule: Live's above, and
-     * What's new's tour not played in this browser, in any tab, until it is played (whatsNewPulse).
+     * The Workbench menu button pulses for any of three things not seen yet, each by its own rule: Live's above, What's
+     * new's tour not played in this browser, in any tab, until it is played (whatsNewPulse), and a hook failing or a
+     * load that hung, until the menu (a phone's drawer) is opened, since the bar has no hooks pill to say it (hooksRow).
      */
     brandPulse() {
-      return this.pulse || this.whatsNewPulse;
+      return this.pulse || this.whatsNewPulse || Boolean(this.hooksRow?.pulse);
     },
 
-    /** The switcher's accessible name: what it is, which build, and why it pulses, saying both reasons when both apply. */
+    /** The switcher's accessible name: what it is, which build, and why it pulses, saying every reason that applies. */
     switcherLabel() {
-      return workbenchMenuLabel({ liveTab: this.liveTab, liveWhy: this.pulse ? this.liveDiff.why : '', whatsNew: this.whatsNewPulse });
+      const label = workbenchMenuLabel({ liveTab: this.liveTab, liveWhy: this.pulse ? this.liveDiff.why : '', whatsNew: this.whatsNewPulse });
+
+      return this.hooksRow?.pulse ? `${ label || 'Workbench menu' }. ${ this.hooksRow.why }` : label;
     },
 
     /** The installed version has a tour that plays in this tab (whats-new.mjs): What's new is in the menu only then (lap 6's T3). */
@@ -367,31 +371,17 @@ export default {
       return resolveActivePageHook(this.$route?.path || '');
     },
 
-    /** Bar UiBarPill model for Live Hooks (reviews/phase2-plan-design.md §3.1). */
-    hooksPill() {
-      return hooksBarPillView(this.hooksState, this.activePageHook.hook ? this.activePageHook : null);
+    /** Under the duty switch, read with it: that this browser's copy is what is on, and a failure to save it. */
+    dutyDescription() {
+      return [
+        this.duty.local && { text: this.dutyNote, tone: 'muted' },
+        this.duty.error && { text: this.duty.error, tone: 'error' },
+      ].filter(Boolean);
     },
 
-    /** Show the mobile drawer Hooks toggle whenever the person has hooks or hooks are off in this tab. */
-    showDrawerHooksSwitch() {
-      return (Array.isArray(this.hooksState.hooks) && this.hooksState.hooks.length > 0)
-        || this.hooksState.tabState === 'off'
-        || Boolean(this.hooksPill && this.hooksPill.tone !== 'error');
-    },
-
-    /** Effective on/off state of the mobile drawer Hooks toggle. */
-    drawerHooksOn() {
-      return this.hooksState.tabState === 'on'
-        && this.hooksState.clusterEnabled !== false
-        && !this.hooksState.adminOffBy
-        && !this.hooksState.cannotRun;
-    },
-
-    /** Disabled when hooks are turned off cluster-wide, by an admin, or blocked by CSP. */
-    drawerHooksDisabled() {
-      return this.hooksState.clusterEnabled === false
-        || Boolean(this.hooksState.adminOffBy)
-        || Boolean(this.hooksState.cannotRun);
+    /** The Hooks switch, under Live in the menu and in a phone's drawer (hooks/ui-state.mjs has its rules); null for none. */
+    hooksRow() {
+      return hooksSwitchView(this.hooksState, this.activePageHook.hook ? this.activePageHook : null, { admin: this.install.admin === true });
     },
 
     /** Active page-hook override for the current route, or null for the stock `<RouterView>`. */
@@ -420,6 +410,7 @@ export default {
     menu(open) {
       if (open) {
         this.readLab();
+        markHookFailuresSeen();
       }
       clearTimeout(this.switcherSeenTimer);
       if (open && !this.liveTab) {
@@ -439,6 +430,7 @@ export default {
       this.drawerMoved(open);
       if (open) {
         this.readLab();
+        markHookFailuresSeen();
       }
       clearTimeout(this.switcherSeenTimer);
       if (open && !this.liveTab) {
@@ -779,8 +771,8 @@ export default {
       }).catch(() => undefined);
     },
 
-    /** The bar's hooks pill: acknowledge failure pulse and open Tools → Hooks. */
-    openHooksMenu() {
+    /** The Hooks row's failing hooks: Tools, at Hooks, where each one's failure is. */
+    openHooksTools() {
       markHookFailuresSeen();
       this.$router?.push?.({ path: `/${ DEV_PRODUCT }/c/${ BLANK_CLUSTER }/tools`, hash: '#hooks' });
     },
@@ -836,8 +828,8 @@ export default {
       this.conversations = true;
     },
 
-    /** Toggle hooks on/off in this tab from the mobile nav drawer switch. */
-    toggleDrawerHooks(on) {
+    /** The Hooks switch, in the menu or a phone's drawer: hooks on or off in this tab. */
+    toggleHooks(on) {
       void toggleHooksInTab(Boolean(on)).catch(() => undefined);
     },
 
@@ -976,9 +968,9 @@ export default {
   <AppShell
     :bare="blockingSetup"
     :drawer-open="drawer"
-    :compact-narrow="Boolean(duty.on && labShown && hooksPill)"
     @close-drawer="drawer = false"
   >
+    <!-- A phone's Workbench menu: it breathes as the desktop's button does, for the same things (brandPulse). -->
     <template #mobile-toggle>
       <UiIconButton
         :icon="drawer ? 'icon-close' : 'icon-menu'"
@@ -1024,7 +1016,6 @@ export default {
             :pulse="!narrow && brandPulse"
             :aria-label="switcherLabel"
             data-testid="dev-menu-toggle"
-            :compact-narrow="Boolean(duty.on && labShown && hooksPill)"
             @click="narrow ? $router.push(homeTo) : (menu = !menu)"
           >
             <template #icon>
@@ -1051,7 +1042,22 @@ export default {
                   v-for="entry in workbenchMenuEntries"
                   :key="entry.id"
                 >
-                  <Divider v-if="entry.id === firstFooterMenuId" />
+                  <!--
+                    Hooks, the last of the main section: under Live for an admin, and for everyone, since hooks are each
+                    person's. It is not one of the menu's entries, so no menu hook can move or hide the switch that turns
+                    hooks off.
+                  -->
+                  <template v-if="entry.id === firstFooterMenuId">
+                    <HooksSwitchRow
+                      v-if="hooksRow"
+                      :row="hooksRow"
+                      :busy="hooksState.switching"
+                      data-testid="dev-menu-hooks"
+                      @toggle="toggleHooks"
+                      @open="menu = false; openHooksTools()"
+                    />
+                    <Divider />
+                  </template>
                   <UiMenuItem
                     v-if="entry.kind === 'home'"
                     :to="homeTo"
@@ -1092,24 +1098,10 @@ export default {
                       :label="entry.label"
                       :model-value="duty.on"
                       :busy="duty.saving"
+                      :description="dutyDescription"
                       data-testid="dev-menu-duty"
                       @update:model-value="toggleDuty"
                     />
-                    <UiText
-                      v-if="duty.local"
-                      size="xs"
-                      tone="muted"
-                    >
-                      {{ dutyNote }}
-                    </UiText>
-                    <UiText
-                      v-if="duty.error"
-                      size="xs"
-                      tone="error"
-                      role="alert"
-                    >
-                      {{ duty.error }}
-                    </UiText>
                   </template>
                   <!--
                     Live toggle, for an admin: switches this tab between Stable and Live. Hidden for non-admins.
@@ -1168,18 +1160,6 @@ export default {
           data-testid="dev-duty-indicator"
           @click="openDutyMenu"
         />
-        <!-- Live hooks status pill (desktop top bar only; shown inside the nav drawer on mobile to avoid crowding the wordmark). -->
-        <UiBarPill
-          v-if="!narrow && hooksPill"
-          :icon="hooksPill.icon"
-          :label="hooksPill.label"
-          :short-label="hooksPill.shortLabel"
-          :tone="hooksPill.tone"
-          :pulse="hooksPill.pulse"
-          :hint="hooksPill.hint"
-          data-testid="dev-hooks-indicator"
-          @click="openHooksMenu"
-        />
         <Spacer />
         <!--
           Conversations / Assistant button next to the notifications bell on both desktop and mobile.
@@ -1232,31 +1212,15 @@ export default {
                 v-for="entry in workbenchMenuEntries"
                 :key="`drawer-${ entry.id }`"
               >
+                <!-- The menu's Hooks switch, the same row in the same place. -->
                 <template v-if="entry.id === firstFooterMenuId">
-                  <UiMenuItem
-                    v-if="hooksPill && hooksPill.tone === 'error'"
-                    icon-tone="error"
-                    :pulse="hooksPill.pulse"
-                    data-testid="dev-drawer-hooks-status"
-                    @click="drawer = false; openHooksMenu()"
-                  >
-                    <template #icon>
-                      <UiIcon
-                        :name="hooksPill.icon || 'icon-code'"
-                        size="sm"
-                        tone="error"
-                      />
-                    </template>
-                    {{ hooksPill.label }}
-                  </UiMenuItem>
-                  <UiSwitch
-                    v-else-if="showDrawerHooksSwitch"
-                    label="Hooks"
-                    :model-value="drawerHooksOn"
+                  <HooksSwitchRow
+                    v-if="hooksRow"
+                    :row="hooksRow"
                     :busy="hooksState.switching"
-                    :disabled="drawerHooksDisabled"
-                    data-testid="dev-drawer-hooks-switch"
-                    @update:model-value="toggleDrawerHooks"
+                    data-testid="dev-drawer-hooks"
+                    @toggle="toggleHooks"
+                    @open="drawer = false; openHooksTools()"
                   />
                   <Divider />
                 </template>
@@ -1282,24 +1246,10 @@ export default {
                     :label="entry.label"
                     :model-value="duty.on"
                     :busy="duty.saving"
+                    :description="dutyDescription"
                     data-testid="dev-menu-duty"
                     @update:model-value="toggleDuty"
                   />
-                  <UiText
-                    v-if="duty.local"
-                    size="xs"
-                    tone="muted"
-                  >
-                    {{ dutyNote }}
-                  </UiText>
-                  <UiText
-                    v-if="duty.error"
-                    size="xs"
-                    tone="error"
-                    role="alert"
-                  >
-                    {{ duty.error }}
-                  </UiText>
                 </template>
                 <LiveMenu
                   v-else-if="entry.kind === 'live'"

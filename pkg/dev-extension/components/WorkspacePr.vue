@@ -3985,14 +3985,14 @@ function commitUrl(sha: string): string {
                 />
               </Row>
               <!--
-                The walk's boxes, condensed to one row once their grid has scrolled away: ‹, a segment each filling the
-                rest of the row (the tabs' on a wide screen, its own under the switcher on a phone), ›. Pressing the bar
-                opens every box under it.
+                The walk's boxes, condensed to one row once their grid has scrolled away: ‹, a segment each filling a row
+                of its own under the tabs at every width (the person, 2026-12-21), ›. Pressing the bar opens every box
+                under it.
               -->
               <Box
                 v-if="tab === 'conversation' && viewBoxes.length && !walkGrid"
                 fill
-                min-width="240px"
+                min-width="100%"
                 data-testid="pr-walk-condensed"
               >
                 <UiAttentionStrip

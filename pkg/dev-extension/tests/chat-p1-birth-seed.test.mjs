@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'c4f1'.repeat(16);
@@ -146,7 +147,7 @@ before(async() => {
   write(path.join(tmp, 'token'), TOKEN, 0o600);
 
   port = await freePort();
-  agents = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+  agents = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
       ...process.env,
       PATH:                 `${ bin }:${ process.env.PATH }`,

@@ -37,7 +37,7 @@ import { thoughtPreview } from '../chat-format.mjs';
 import { useImageFont } from '../draft-images.mjs';
 import { AGY_MODES } from '../agy-model.mjs';
 import { readDraft } from '../page-memory.mjs';
-import { takeConversationFocus, onConversationFocus, focusUnlessBusy } from '../chat-focus';
+import { takeConversationAsk, onConversationFocus, focusUnlessBusy } from '../chat-focus';
 import { announce, scrollHeld } from '../design/attention';
 import { askTop, followsGrowth } from '../chat-ask-pin.mjs';
 import PodFileViewer from './PodFileViewer.vue';
@@ -302,6 +302,8 @@ export default {
       coarse:         typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches,
       /** Whether the focus was last in the open card (noteCardFocus). */
       cardFocus:      false,
+      /** The box's next focus puts the caret at the end of words handed in to finish (takeFocus). */
+      caretToEnd:     false,
     };
   },
 
@@ -619,7 +621,9 @@ export default {
         return;
       }
       this.$nextTick(() => {
-        const next = this.askEl()?.querySelector?.('[data-testid="chat-dialog-option"], [data-field] input, [data-testid="chat-dialog-field"]');
+        // The card's face when it names one (a review's Submit answers), else its first answer, else its box.
+        const card = this.askEl();
+        const next = card?.querySelector?.('[data-card-face]') || card?.querySelector?.('[data-testid="chat-dialog-option"], [data-field] input, [data-testid="chat-dialog-field"]');
 
         if (next) {
           next.focus({ preventScroll: true });
@@ -937,7 +941,12 @@ export default {
       }
     },
 
-    /** The cursor into the box, when this conversation was asked to have it; not on a touch screen, where it is a keyboard. */
+    /**
+     * The cursor into the box, when this conversation was asked to have it. Not on a touch screen, where it is a
+     * keyboard, unless the box holds words for the person to finish (Create workspace's "Create a workspace to fix "):
+     * then they type next, after those words. A phone browser may refuse a focus that comes this long after the press,
+     * so the caret goes to the end on the box's next focus, which is then their first tap.
+     */
     takeFocus() {
       const saved = readDraft(this.paneId);
 
@@ -945,7 +954,12 @@ export default {
         this.draft = saved;
         this.$nextTick(() => this.autoGrow());
       }
-      if (takeConversationFocus(this.paneId) && !this.coarse) {
+      const asked = takeConversationAsk(this.paneId);
+
+      if (asked?.typing) {
+        this.caretToEnd = true;
+      }
+      if (asked && (!this.coarse || asked.typing)) {
         this.$nextTick(() => focusUnlessBusy(this.boxEl()));
       }
     },
@@ -1051,6 +1065,17 @@ export default {
 
     onBoxFocus() {
       this.focused = true;
+      if (this.caretToEnd) {
+        this.caretToEnd = false;
+        // After the frame, so a tap's own caret (set once its focus is heard) is the one moved.
+        requestAnimationFrame(() => {
+          const box = this.boxEl();
+          const end = box?.value?.length ?? 0;
+
+          box?.setSelectionRange?.(end, end);
+          this.syncCaret();
+        });
+      }
       // Only kept: the box takes the cursor itself when the chat opens on the desktop, which warms nothing (CC-4).
       this.composerFocus(true);
       if (this.atBottom) {

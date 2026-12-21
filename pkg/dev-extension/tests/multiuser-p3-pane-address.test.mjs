@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(PKG, rel), 'utf8');
@@ -351,7 +352,7 @@ function agentsApi(t, root, live) {
   fs.mkdirSync(path.join(dir, 'stubs'));
   fs.writeFileSync(path.join(dir, 'stubs', 'tmux'), `#!/bin/sh\n[ "$1" = list-sessions ] && [ -s '${ list }' ] && exec cat '${ list }'\necho 'no server running' >&2\nexit 1\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(dir, 'token'), token, { mode: 0o600 });
-  const service = spawn(process.execPath, [path.join(dir, 'state-api.mjs')], {
+  const service = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(dir, 'state-api.mjs')], {
     env: {
       ...process.env, PATH: `${ path.join(dir, 'stubs') }:${ process.env.PATH }`, STATE_API_PORT: String(port), STATE_API_SEED: dir, STATE_API_TOKEN_FILE: path.join(dir, 'token'), STATE_API_AGENT_ROOT: root,
     },

@@ -85,15 +85,15 @@ test('one findings section, the pull request view\'s walk: the rail draws none s
   assert.doesNotMatch(rail, /FindingsSection/, 'the rail draws no findings sheet');
   assert.doesNotMatch(pr, /findingsLayout|layout === 'findings'/, 'no second findings component');
   assert.doesNotMatch(rail, /<ThreadCard|<Pager|postAllFindings|findingsToPost/, 'the rail draws no second copy');
-  // One finding's actions with Delete behind ⋯ and asking first.
-  assert.match(section, /:items="\[\{ id: 'delete', label: 'Delete finding', icon: 'icon-delete', danger: true, testid: 'finding-delete' \}\]"/);
+  // One finding's actions, Delete asking first.
   assert.match(section, /title: {8}'Delete this finding\?',\n\s+message: {6}'It hasn\\'t been posted, and deleting it can\\'t be undone\.',/);
   assert.match(section, /\{\{ c\.status === 'approved' \? 'Marked good' : 'Mark good' \}\}/);
   assert.match(section, /:aria-pressed="c\.status === 'approved' \? 'true' : 'false'"/);
   assert.doesNotMatch(section, />\s*Approved\s*</, '"Approved" is GitHub\'s word for something else');
-  // A phone: Delete is in sight beside Edit and Discuss (the person, 2026-11-28), a 44 target in the error color on
-  // the secondary's shape; a desktop keeps it behind ⋯.
-  assert.match(section, /<UiButton\n\s+v-if="narrow"\n\s+size="large"\n\s+variant="danger"\n\s+:disabled="busy === c\.id"\n\s+data-testid="finding-delete"\n\s+@click="deleteFinding\(c\)"\n\s+>\n\s+Delete\n\s+<\/UiButton>\n\s+<UiMenu\n\s+v-else/);
+  // Delete is in sight beside Edit and Discuss at every size (the person: a phone 2026-11-28, a desktop 2026-12-21, no ⋯
+  // menu for one item), a 44 target on a phone, in the error color on the secondary's shape.
+  assert.match(section, /<UiButton\n\s+:size="narrow \? 'large' : 'small'"\n\s+variant="danger"\n\s+:disabled="busy === c\.id"\n\s+data-testid="finding-delete"\n\s+@click="deleteFinding\(c\)"\n\s+>\n\s+Delete\n\s+<\/UiButton>\n\s+<\/Row>/);
+  assert.doesNotMatch(section, /UiMenu|finding-more|Delete finding/, 'no menu for a lone Delete');
   assert.equal((section.match(/variant="danger"/g) || []).length, 1, 'nothing else destructive in sight');
   // Mark good goes on to the next one to go, with Undo.
   assert.match(section, /this\.undo = \{ c \};\n\s+this\.toNextToGo\(\);/);

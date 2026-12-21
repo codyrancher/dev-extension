@@ -336,10 +336,10 @@ test('LH3.5 (Phase 2 polish items): compactNarrow in DevShell (zero styles) and 
   const devShellSrc = read('pages/DevShell.vue');
   const hostSrc = read('components/HookPageHost.vue');
 
-  // Polish #1 (Guardrail #1): DevShell passes :compact-narrow to AppShell and UiBrandButton, zero <style>
+  // Polish #1 (Guardrail #1): zero <style>. The bar no longer has a hooks pill (2026-12-20), so no two pills share a
+  // phone's bar and DevShell no longer asks AppShell and UiBrandButton to make room for them (`compact-narrow`).
   assert.doesNotMatch(devShellSrc, /<style\b/i, 'DevShell must have zero <style> blocks (Guardrail #1)');
-  assert.match(devShellSrc, /<AppShell[\s\S]*?:compact-narrow="/);
-  assert.match(devShellSrc, /<UiBrandButton[\s\S]*?:compact-narrow="/);
+  assert.doesNotMatch(devShellSrc, /:compact-narrow="/);
 
   // Polish #3 (P-10): DevShell owns document.title (`${title} · Workbench`), guards unmounted ticks,
   // never snapshots another hook title as previousTitle, and restores only if still applied;

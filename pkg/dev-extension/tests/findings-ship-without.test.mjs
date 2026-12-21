@@ -86,11 +86,11 @@ test('the skipped findings: a folded "Skipped (N)" row, each restorable, with Un
   assert.match(section, /return t && !t\.all && t\.skipped \? shippedLine\(t\.skipped\) : '';/);
 });
 
-test('a phone: Delete in sight as a 44 danger button beside Edit and Discuss, no ⋯; it still asks', () => {
+test('Delete in sight as a danger button beside Edit and Discuss at every size (44 on a phone), no ⋯; it still asks', () => {
   const actions = section.slice(section.indexOf('data-testid="finding-actions"'), section.indexOf('<CommentDiscussion'));
 
-  assert.match(actions, /<UiButton\n\s+v-if="narrow"\n\s+size="large"\n\s+variant="danger"/);
-  assert.match(actions, /<UiMenu\n\s+v-else\n/, '⋯ only on a desktop, where it holds Delete');
+  assert.match(actions, /<UiButton\n\s+:size="narrow \? 'large' : 'small'"\n\s+variant="danger"/);
+  assert.doesNotMatch(actions, /<UiMenu|v-if="narrow"\n\s+size="large"\n\s+variant="danger"/, 'no ⋯ for a lone Delete, on a desktop either');
   assert.equal((actions.match(/variant="primary"/g) || []).length, 0, 'Mark good is the one filled button');
   assert.match(actions, /:variant="c\.status === 'approved' \? 'success' : 'primary'"/);
   assert.match(section, /async deleteFinding\(c\) \{\n\s+if \(!await this\.askQuestion\(\{\n\s+title: {8}'Delete this finding\?',\n\s+message: {6}'It hasn\\'t been posted, and deleting it can\\'t be undone\.',/);

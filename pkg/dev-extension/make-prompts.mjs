@@ -37,6 +37,13 @@ export function makePrompt(kind, {
   return null;
 }
 
+/**
+ * What the Workspaces page's Create workspace puts in a new conversation's box (the person, 2026-12-20: "I don't want
+ * to have the issue hardcoded in the injected prompt"): no issue, and the trailing space where the person types theirs,
+ * the caret after it. Not sent.
+ */
+export const CREATE_WORKSPACE_PROMPT = 'Create a workspace to fix ';
+
 /** What the agent panel offers before its first message (R16): orient, change the page, make something. */
 export function drawerPrompts({ customize = '', issue = null, defaultRepo = '' } = {}) {
   return [

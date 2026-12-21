@@ -86,9 +86,9 @@ test('the Workspaces page is an inventory of its own: grouped by what needs you,
   assert.match(page, /signal:\s+this\.agentSignal\(agent\),/);
   assert.match(page, /agentSignal\(agent\) \{\n\s+return agent === 'working' \|\| agent === 'input' \?/);
   assert.match(page, /const status = knownStatus\(name\);/);
-  // The search is the nav's; the role is a chip, not a heading.
-  assert.match(page, /workspaceHits\(row\.workspace, row\.status, this\.search\)/);
-  assert.match(page, /<UiChip\n\s+v-for="chip in roleChips"[\s\S]{0,80}toggle/);
+  // The filter bar matches My Work's NextUpFilterBar: one filter string plus Repository, Role and State pickers.
+  assert.match(page, /workspaceFilterMatches\(row, this\.parsedFilter, \{ scope: this\.scope \}\)/);
+  assert.match(page, /<WorkspacesFilterBar\n\s+v-model="search"/);
   assert.doesNotMatch(page, /<style|style="|class="/);
 });
 

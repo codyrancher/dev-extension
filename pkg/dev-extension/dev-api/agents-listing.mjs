@@ -100,7 +100,7 @@ function agentsListingAsk(ask) {
   }
   const tool = String(ask.tool || '');
 
-  return /^[\w.:-]{0,64}$/.test(tool) ? { tool, text: ask.text.slice(0, 300) } : null;
+  return /^[\w.:-]{0,64}$/.test(tool) ? { tool, text: ask.text.slice(0, 300), ...(ask.subagent === true ? { subagent: true } : {}) } : null;
 }
 
 /** A record's launch, each field checked as agents-api checked it; null for none, or for one that is not. */

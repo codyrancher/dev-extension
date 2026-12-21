@@ -35,12 +35,18 @@ export function asksToRun(tool, who = 'Claude') {
 
 /**
  * A structured chat's open request named as a permission (asksToRun), or '' for a question, which is not one even
- * with no words. A plan never comes to this: what it asks names it first (conversationQuestion).
+ * with no words: "A subagent asks to run Bash" when one of claude's subagents asks. A plan never comes to this: what it
+ * asks names it first (conversationQuestion). Next up's card title (next-up.mjs agentTitle) names a subagent's ask by
+ * it too, before claude's last words.
  */
-function permissionOf(c) {
+export function conversationPermission(c) {
   const tool = String(c?.ask?.tool || '');
 
-  return tool && tool !== 'AskUserQuestion' ? asksToRun(tool, c.cli === 'agy' ? 'Antigravity' : 'Claude') : '';
+  if (!tool || tool === 'AskUserQuestion') {
+    return '';
+  }
+
+  return asksToRun(tool, c.ask.subagent === true ? 'A subagent' : c.cli === 'agy' ? 'Antigravity' : 'Claude');
 }
 
 /**
@@ -65,7 +71,7 @@ export function asksFromConversations(source, { workspace = '' } = {}) {
     // waits on, else its number.
     const own = String(c.title || '').trim();
     const asked = conversationQuestion(c);
-    const permission = permissionOf(c);
+    const permission = conversationPermission(c);
     const title = (own && own !== conversationLabel(c.id) ? own : '') ||
       (asked.length > CHIP_QUESTION_MAX ? `${ asked.slice(0, CHIP_QUESTION_MAX - 1).trimEnd() }…` : asked) ||
       permission || conversationLabel(c.id);

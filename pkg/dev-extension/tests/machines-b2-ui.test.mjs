@@ -9,7 +9,8 @@ import {
 } from './sfc-mount-rig.mjs';
 import * as words from '../machine-words.mjs';
 import { footerStatus, machineRow } from '../footer-status.mjs';
-import { makePrompt } from '../make-prompts.mjs';
+import { CREATE_WORKSPACE_PROMPT, makePrompt } from '../make-prompts.mjs';
+import * as workspaceFilter from '../workspace-filter.mjs';
 import * as inventory from '../workspace-inventory.mjs';
 import { meRecordKeeps } from '../me-record.mjs';
 import { workspaceCostIn } from '../conversation-cost.mjs';
@@ -1103,6 +1104,11 @@ function workspacesPage({ start = null, answer = true } = {}) {
       },
     },
     MembersSheet:         stub('MembersSheet'),
+    // Main's filter bar (0.3.1033): the page's own words come through, the bar is a stub.
+    UiLinkAction:         stub('UiLinkAction'),
+    WorkspacesFilterBar:  stub('WorkspacesFilterBar'),
+    ...workspaceFilter,
+    CREATE_WORKSPACE_PROMPT,
     refreshPromptFacts:   async() => {},
     headingPromptNow:     (kind) => makePrompt(kind, { defaultRepo: 'example/app' }),
     promptAgentWith:      (...args) => {
@@ -1220,7 +1226,7 @@ test('the page reads the machines on their own topic; Create workspace is a spli
   assert.deepEqual(p.calls.prompts, [['Create a workspace on home in ~/', 'new-machine', 'Prompting an agent starts your coding agent.', { typing: true }]]);
   click(button.querySelector('[data-role="face"]'));
   await flush();
-  assert.equal(p.calls.prompts[1][0], 'Create a workspace in example/app', 'its face is the workspace prompt it was');
+  assert.equal(p.calls.prompts[1][0], CREATE_WORKSPACE_PROMPT, 'its face is the workspace prompt, naming no issue (0.3.1028)');
   p.unmount();
   assert.ok(p.calls.stops.includes('/me/machines'));
 });

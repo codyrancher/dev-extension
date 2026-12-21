@@ -21,6 +21,7 @@ import {
 } from '../next-up.mjs';
 import { asksFromConversations } from '../ask-chips.mjs';
 import { ClaudeStreamAdapter } from '../seed/agent/claude-stream-adapter.mjs';
+import { FakeTransport } from './claude-replay.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -149,6 +150,7 @@ test('My Work\'s row says the question, not what claude said before it; a permis
 
   assert.equal(permission.item.task, 'agent-permission');
   assert.equal(permission.line, 'yarn lint');
+  assert.equal(permission.item.title, SAID, 'claude\'s own permission: its words before the call, which are about it');
 
   const titled = cardOf({ id: 'agent-7', kind: 'drawer', workspace: '', title: 'Badge colors', ask: ask(requestFor('AskUserQuestion', { questions: QUESTIONS })) });
 
@@ -163,7 +165,7 @@ test('My Work\'s row says the question, not what claude said before it; a permis
 });
 
 test('the page\'s conversation type names the field', () => {
-  assert.match(read('conversations.ts'), /ask\?: \{ tool: string; text: string \};/);
+  assert.match(read('conversations.ts'), /ask\?: \{ tool: string; text: string; subagent\?: true \};/);
 });
 
 /** server.mjs's `function name(` to the end of its body. */
@@ -297,4 +299,65 @@ test('the next request with its own stamp, which the hook fold counts already: o
   await api.absorb(recordOf(overlay(write.kind, [write], '2026-12-20T10:00:05.000Z'), held));
   assert.equal(api.doc().asks, 2, 'counted once, by the stamp or by the request');
   assert.deepEqual(api.doc().ask, { tool: 'Write', text: 'Write Badge.vue' });
+});
+
+/**
+ * The recorded claude stream (the real 2.1.353 binary, claude-replay-corpus.test.mjs) played into an adapter up to the
+ * first background subagent's can_use_tool: claude's own turn ended before it ("Both subagents are still running."),
+ * so its last words are about something else.
+ */
+async function subagentAsk() {
+  const dir = path.join(PKG, 'tests', 'fixtures', 'claude', 'stream');
+  const rec = fs.readFileSync(path.join(dir, 'subagent-background-ask.ndjson'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const transport = new FakeTransport();
+  const adapter = new ClaudeStreamAdapter({ id: 'agent-7', transport, home: '/nonexistent' });
+  const tick = () => new Promise((r) => setImmediate(r));
+
+  adapter.on('error', () => {});
+  await adapter.startSession({ transport, home: '/nonexistent' });
+  for (const r of rec) {
+    if (r.k === 'in' && r.f?.type === 'user') {
+      adapter.sendTurn(r.f.message.content[0].text).catch(() => {});
+    } else if (r.k === 'out' && r.f) {
+      transport.stdout.emit('data', `${ JSON.stringify(r.f) }\n`);
+    }
+    await tick();
+    if (r.f?.type === 'control_request') {
+      break;
+    }
+  }
+
+  return adapter.snapshot();
+}
+
+test('a background subagent\'s ask, from claude\'s recorded stream: its row says a subagent asks to run Bash, never claude\'s last line', async() => {
+  const state = await subagentAsk();
+  const [request] = state.activeRequests;
+
+  assert.equal(state.phase, 'permission');
+  assert.equal(request.agentId, 'ad6642a0a159b0571', 'the recording\'s request is the subagent\'s');
+  assert.deepEqual(adapterAsk(state.activeRequests), { tool: 'Bash', text: 'mkdir made-by-one', subagent: true });
+  const record = recordOf(overlay(state.phase, state.activeRequests));
+  const row = agentsListingRow(record);
+
+  assert.deepEqual(row.ask, { tool: 'Bash', text: 'mkdir made-by-one', subagent: true }, 'dev-api\'s row says a subagent asks');
+  const said = state.turns.at(-1).text;
+  const card = cardOf({ id: 'agent-7', kind: 'drawer', workspace: '', ask: row.ask }, { said });
+
+  assert.equal(said, 'Both subagents are still running.', 'what claude said last, before the subagent asked');
+  assert.equal(card.item.task, 'agent-permission');
+  assert.equal(card.item.title, 'A subagent asks to run Bash');
+  assert.equal(card.line, 'mkdir made-by-one', 'its line is the command, as the main chat\'s is');
+  assert.equal(cardOf({ id: 'agent-7', kind: 'drawer', workspace: '', title: 'Badge colors', ask: row.ask }, { said }).item.title, 'Badge colors', 'a subject is still the title');
+  const [chip] = asksFromConversations([{ id: 'agent-7', state: 'input', alive: true, ask: row.ask }]);
+
+  assert.deepEqual([chip.title, chip.sentence], ['A subagent asks to run Bash', true], 'its chip says the same');
+  // Only a subagent's request is marked, whatever it asks, and dev-api keeps only a true mark.
+  assert.equal('subagent' in adapterAsk([requestFor('Bash', { command: 'ls' })]), false);
+  assert.deepEqual(adapterAsk([requestFor('AskUserQuestion', { questions: QUESTIONS }, 'cr-3', { agent_id: 'a1' })]), { tool: 'AskUserQuestion', text: 'Which color should the badge be?', subagent: true });
+  assert.deepEqual(adapterAsk([requestFor('ExitPlanMode', { plan: 'p' }, 'cr-4', { agent_id: 'a1' })]), { tool: 'ExitPlanMode', text: 'Plan ready', subagent: true });
+  assert.equal(agentsListingRow({ ...record, ask: { tool: 'Bash', text: 'ls', subagent: 'yes' } }).ask.subagent, undefined);
+  const question = { tool: 'AskUserQuestion', text: 'Which folder?', subagent: true };
+
+  assert.equal(cardOf({ id: 'agent-7', kind: 'drawer', workspace: '', ask: question }, { said }).item.title, 'Which folder?', 'a subagent\'s question is its title, as claude\'s is');
 });

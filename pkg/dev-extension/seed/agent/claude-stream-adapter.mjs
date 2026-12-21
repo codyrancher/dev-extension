@@ -26,7 +26,25 @@ import {
   truncateToolOutput,
   writeSessionId,
 } from './provider-adapter.mjs';
-import { claudeTranscriptPath, hydrateClaudeTurns, richerToolInput } from './adapter-history.mjs';
+import {
+  claudeTranscriptPath, hydrateClaudeTurns, readTailLines, richerToolInput,
+} from './adapter-history.mjs';
+
+/*
+ * A chat's subagent rows are made as the tmux road makes them (subagents.mjs, which the page and agents-api share): /seed
+ * holds it flat beside this file, the repository two directories up. Without it a chat lists no subagents, as before.
+ */
+const rowsLib = await import('./subagents.mjs').catch(() => import('../../subagents.mjs')).catch(() => null);
+
+/** The statuses claude ends a task with (task_notification). */
+const TASK_ENDED = /^(?:completed|failed|killed|stopped)$/;
+
+/** What is known of the subagents a claude runs: its ledger (launches, notes), each one's task and its own frames. */
+function newAgents() {
+  return {
+    ledger: rowsLib ? rowsLib.newLedger() : null, tasks: {}, folds: {}, said: '',
+  };
+}
 
 const DEFAULT_EXIT_GRACE_MS = 2_500;
 const DEFAULT_KILL_GRACE_MS = 1_500;
@@ -218,6 +236,11 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     this._resolveExit = null;
     // What claude refused the last start for (RESUME_NOT_FOUND, SESSION_IN_USE), for the start after it.
     this._startFailure = '';
+    // claude's init with no turn of ours going: it is starting one by itself (a background subagent's notification).
+    this._ownTurnNext = false;
+    // Its subagents, for state.subagents; and the clock their rows are read at.
+    this._agents = newAgents();
+    this._now = typeof opts.now === 'function' ? opts.now : Date.now;
   }
 
   /**
@@ -343,6 +366,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       if (hydrated.length > 0) {
         this.state.turns = hydrated;
       }
+      this._hydrateAgents(claudeTranscriptPath(resumeSessionId, { home: opts.home || this.opts.home, cwd }));
     }
     if (resumeSessionId) {
       this._persistSessionId(resumeSessionId);
@@ -553,6 +577,13 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       }
     }
 
+    // A subagent's own frames (parent_tool_use_id names its Agent or Task call) are its row's, never the main turn's.
+    if (msg.parent_tool_use_id && /^(?:assistant|user|stream_event)$/.test(msg.type) && this._isAgentCall(msg.parent_tool_use_id)) {
+      this._subagentFrame(msg);
+
+      return;
+    }
+
     switch (msg.type) {
     case 'system':
       this._handleSystemEvent(msg);
@@ -578,6 +609,11 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
   }
 
   _handleSystemEvent(msg) {
+    if (/^task_/.test(String(msg.subtype || ''))) {
+      this._taskEvent(msg);
+
+      return;
+    }
     if (msg.subtype !== 'init') {
       // claude says its mode as it changes (system/status: a plan approved, set_permission_mode), and only then: its
       // next init would say it a turn later. The chat follows at once, said as setMode says it.
@@ -590,6 +626,9 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     }
     const patch = {};
 
+    if (!this._activeTurn && this.proc && !this._exited && !this._shuttingDown) {
+      this._ownTurnNext = true;
+    }
     if (msg.session_id) {
       patch.sessionId = String(msg.session_id);
       this._persistSessionId(patch.sessionId);
@@ -688,6 +727,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     }
     const turn = this._ensureAssistantTurn();
 
+    this._ledgerFrame(msg);
+
     for (const block of content) {
       if (!block || typeof block !== 'object') {
         continue;
@@ -776,6 +817,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     if (!Array.isArray(content)) {
       return;
     }
+    this._ledgerFrame(msg);
 
     for (const block of content) {
       if (!block || block.type !== 'tool_result') {
@@ -840,6 +882,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       ]),
       questions,
       toolCall:  body.tool_name ? { toolCallId: body.tool_use_id || requestId, title: body.tool_name, rawInput: body.input ?? null } : null,
+      // A subagent's ask names it: its row is waiting on this.
+      ...(body.agent_id ? { agentId: String(body.agent_id) } : {}),
       createdAt: Date.now(),
     };
 
@@ -867,6 +911,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     }
     // One for a turn that already ended (a Stop ended here): its end has been said, and no turn is made for it.
     if (!turn) {
+      this._ownTurnNext = false;
+
       return;
     }
     if (stopped) {
@@ -942,7 +988,237 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     this._scheduleQueueFlush();
   }
 
+  /**
+   * A turn claude starts by itself: its answer to a background subagent's notification, after the turn that started the
+   * subagent ended. Working as any turn is, with no message of the person's; what they send meanwhile waits for it.
+   */
+  _startOwnTurn() {
+    this._ownTurnNext = false;
+    const turnId = `turn-${ crypto.randomBytes(6).toString('hex') }`;
+    const assistantTurn = {
+      id:        turnId,
+      role:      'assistant',
+      text:      '',
+      thought:   '',
+      toolCalls: [],
+      status:    'working',
+      createdAt: Date.now(),
+    };
+
+    this.state.turns.push(assistantTurn);
+    this._activeTurn = {
+      turnId, assistantTurn, handed: true, own: true, resolve: () => {}, reject: () => {},
+    };
+    // A subagent's ask still open is what the chat waits on.
+    this.updateState({ phase: this.state.activeRequests[0]?.kind || 'working', turnId, error: '' });
+  }
+
+  /** State changes carry the subagent rows as they are then: a request opened or answered moves a row in or out of waiting. */
+  updateState(patch = {}, broadcast = true) {
+    this._refreshAgents(patch.activeRequests);
+    super.updateState(patch, broadcast);
+  }
+
+  /** The rows again, said when they changed. */
+  _agentsChanged() {
+    if (this._refreshAgents()) {
+      super.updateState({});
+    }
+  }
+
+  /**
+   * `state.subagents` as agents-api sends a tmux read's (`{ rows, turnAt }`), once there is a row; whether it changed.
+   * `requests` are the ones open as of the state being made: a patch's, before they are the state's.
+   */
+  _refreshAgents(requests = this.state?.activeRequests) {
+    const a = this._agents;
+
+    if (!rowsLib || !a?.ledger) {
+      return false;
+    }
+    const subs = Object.entries(a.tasks).map(([id, t]) => ({
+      id,
+      meta:   {
+        toolUseId: t.toolUseId, description: t.description, agentType: t.agentType, spawnDepth: t.spawnDepth, parentAgentId: t.parentAgentId,
+      },
+      fold:   a.folds[t.toolUseId] || null,
+      killed: t.killed,
+    }));
+    const waits = {};
+
+    for (const req of requests || []) {
+      const callId = req.toolCall?.toolCallId;
+      const id = req.agentId || Object.keys(a.tasks).find((k) => callId && a.folds[a.tasks[k].toolUseId]?.pending[callId]);
+
+      if (id) {
+        waits[id] = true;
+      }
+    }
+    const rows = rowsLib.subagentRows({
+      cli: 'claude', subs, ledger: a.ledger, waits,
+    }, this._now()).map(rowsLib.wireRow);
+
+    if (!rows.length) {
+      return false;
+    }
+    const block = { rows, turnAt: a.ledger.turnAt };
+    const said = JSON.stringify(block);
+
+    if (said === a.said) {
+      return false;
+    }
+    a.said = said;
+    this.state.subagents = block;
+
+    return true;
+  }
+
+  /** A frame's time: claude's own, else now. */
+  _at(msg) {
+    return typeof msg.timestamp === 'string' && msg.timestamp ? msg.timestamp : new Date(this._now()).toISOString();
+  }
+
+  /** Whether a call is a subagent's: an Agent or Task call the ledger has, or one a task started for. */
+  _isAgentCall(id) {
+    const a = this._agents;
+
+    return a.ledger?.launches[id]?.kind === 'agent' || Object.values(a.tasks).some((t) => t.toolUseId === id);
+  }
+
+  /** A main-thread frame, for the calls that start work (Agent, Task, a background Bash, a Monitor) and their answers. */
+  _ledgerFrame(msg) {
+    if (!this._agents.ledger) {
+      return;
+    }
+    rowsLib.ledgerLine(this._agents.ledger, { ...msg, timestamp: this._at(msg) });
+    this._agentsChanged();
+  }
+
+  /** One of a subagent's own frames, folded into its row: what it is doing, its tools, its tokens, its last words. */
+  _subagentFrame(msg) {
+    if (msg.type !== 'assistant' && msg.type !== 'user') {
+      return;
+    }
+    const a = this._agents;
+    const id = String(msg.parent_tool_use_id);
+    const fold = a.folds[id] || (a.folds[id] = rowsLib.newFold());
+
+    rowsLib.foldLine(fold, { ...msg, timestamp: this._at(msg) });
+    this._agentsChanged();
+  }
+
+  /**
+   * claude's word on a task: a subagent started, or a task ended (task_notification, with its usage). A subagent's is
+   * its row's; a background command's ends the ledger's row for it, as a tmux read's notification does.
+   */
+  _taskEvent(msg) {
+    const a = this._agents;
+    const taskId = String(msg.task_id || '');
+
+    if (!a.ledger || !taskId) {
+      return;
+    }
+    const at = typeof msg.written_at === 'string' && msg.written_at ? msg.written_at : new Date(this._now()).toISOString();
+    const toolUseId = String(msg.tool_use_id || a.ledger.byAgent[taskId] || '');
+    const launch = a.ledger.launches[toolUseId] || null;
+    const status = String(msg.status || '');
+
+    // A background command's id comes in claude's answer to its call, which the ledger reads (_ledgerFrame).
+    if (msg.subtype === 'task_started') {
+      if (launch?.kind === 'agent' || msg.task_type === 'local_agent') {
+        a.tasks[taskId] = {
+          toolUseId,
+          description:   String(msg.description || launch?.description || ''),
+          agentType:     String(msg.subagent_type || launch?.type || ''),
+          spawnDepth:    Number(msg.spawn_depth) || 1,
+          // One a subagent started: its call is in that subagent's own frames, not the ledger's.
+          parentAgentId: Object.keys(a.tasks).find((k) => a.folds[a.tasks[k].toolUseId]?.pending[toolUseId]) || '',
+          killed:        false,
+        };
+      }
+    } else if (msg.subtype === 'task_notification' && TASK_ENDED.test(status)) {
+      const usage = msg.usage || {};
+
+      a.ledger.notes[taskId] = {
+        id:         taskId,
+        toolUseId,
+        status,
+        summary:    String(msg.summary || ''),
+        // A subagent's summary is its report, its last words whole: what a tmux notification says as <result>.
+        result:     a.tasks[taskId] ? String(msg.summary || '') : '',
+        outputFile: String(msg.output_file || ''),
+        tokens:     Number(usage.total_tokens) || 0,
+        toolUses:   Number(usage.tool_uses) || 0,
+        durationMs: Number(usage.duration_ms || msg.duration_ms) || 0,
+        at,
+        count:      (a.ledger.notes[taskId]?.count || 0) + 1,
+      };
+    } else if (msg.subtype === 'task_notification' && !status) {
+      // A Monitor's event: still going, as of now.
+      a.ledger.events[taskId] = at;
+    } else {
+      return;
+    }
+    this._agentsChanged();
+  }
+
+  /** When the person asked, for turnAt: a later one stands. */
+  _promptAt(ms) {
+    const at = new Date(ms).toISOString();
+
+    if (this._agents.ledger && at > this._agents.ledger.turnAt) {
+      this._agents.ledger.turnAt = at;
+    }
+  }
+
+  /** claude gone: nothing it ran in the background outlives it. A subagent with no end is stopped, as a command is. */
+  _agentsGone() {
+    const a = this._agents;
+
+    if (!a.ledger) {
+      return;
+    }
+    const now = new Date(this._now()).toISOString();
+
+    for (const [id, t] of Object.entries(a.tasks)) {
+      t.killed = t.killed || !a.ledger.notes[id];
+    }
+    for (const launch of Object.values(a.ledger.launches)) {
+      if (launch.kind !== 'agent' && launch.id && !a.ledger.notes[launch.id] && !a.ledger.stops[launch.id]) {
+        a.ledger.stops[launch.id] = now;
+      }
+    }
+    this._agentsChanged();
+  }
+
+  /**
+   * A chat opened again on a fresh adapter: its transcript's subagents (and background commands), every one of them
+   * ended with the claude that ran it, and when the person last asked, which a page reload or a restart keeps.
+   */
+  _hydrateAgents(transcript) {
+    const a = newAgents();
+
+    if (!a.ledger || !transcript) {
+      return;
+    }
+    for (const line of readTailLines(transcript)) {
+      rowsLib.ledgerLine(a.ledger, line);
+    }
+    for (const launch of Object.values(a.ledger.launches)) {
+      if (launch.kind === 'agent' && launch.id) {
+        a.tasks[launch.id] = {
+          toolUseId: launch.toolUseId, description: launch.description, agentType: launch.type, spawnDepth: 1, parentAgentId: '', killed: false,
+        };
+      }
+    }
+    this._agents = a;
+    this._agentsGone();
+  }
+
   _ensureAssistantTurn() {
+    if (!this._activeTurn && this._ownTurnNext) {
+      this._startOwnTurn();
+    }
     if (this._activeTurn?.assistantTurn) {
       return this._activeTurn.assistantTurn;
     }
@@ -1017,6 +1293,9 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     };
 
     this.state.turns.push(userTurn, assistantTurn);
+    this._ownTurnNext = false;
+    // When the person last asked: the subagent rows' turnAt, as a tmux read's is the last prompt's.
+    this._promptAt(userTurn.createdAt);
     this.updateState({ phase: 'working', turnId, error: '' });
 
     return new Promise((resolve, reject) => {
@@ -1374,6 +1653,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       return;
     }
     this._exited = true;
+    this._agentsGone();
     if (this._resolveExit) {
       this._resolveExit({ code, signal, err });
       this._resolveExit = null;

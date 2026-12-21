@@ -9,6 +9,61 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1035",
+    "date": "2026-12-21",
+    "summary": "The Hooks and Live switches say why in a line under them; the phone's menu button pulses like the bell; and a pull request's strip of boxes sits on its own row under the tabs."
+  },
+  {
+    "version": "0.3.1034",
+    "date": "2026-12-21",
+    "summary": "A failing page hook with more than one error is reported once and stays seen; an older copy of a hook can't replace a newer one; and a review finding's Delete is a button on desktop too."
+  },
+  {
+    "version": "0.3.1033",
+    "date": "2026-12-21",
+    "summary": "The Workspaces page now uses the same filter field and dropdown pickers as My Work, filtering by repository, role, and state alongside free text."
+  },
+  {
+    "version": "0.3.1032",
+    "date": "2026-12-20",
+    "summary": "A page hook that fails no longer reloads its page in a loop or keeps telling Workbench it failed; once seen, its failure stays seen, and an unseen one pulses on every page."
+  },
+  {
+    "version": "0.3.1031",
+    "date": "2026-12-20",
+    "summary": "On My Work, a background subagent asking permission is titled \"A subagent asks to run Bash\" (or its tool), not whatever claude said last."
+  },
+  {
+    "version": "0.3.1030",
+    "date": "2026-12-20",
+    "summary": "On My Work, a background subagent asking permission is titled \"A subagent asks to run Bash\" (or its tool), not whatever claude said last."
+  },
+  {
+    "version": "0.3.1029",
+    "date": "2026-12-20",
+    "summary": "The notification bell, the Assistant button and the phone's menu button pulse while something is unseen, a failing hook included; the bell no longer has an item for Live being ahead."
+  },
+  {
+    "version": "0.3.1028",
+    "date": "2026-12-20",
+    "summary": "Create workspace puts \"Create a workspace to fix \" in the box with the cursor after it, for the person to name the issue, and on a phone it opens the keyboard there too."
+  },
+  {
+    "version": "0.3.1027",
+    "date": "2026-12-20",
+    "summary": "Chats no longer keep a whole CPU core busy when the agent pod cannot write its log, as on a full disk; Workbench's tests no longer leave chat servers running behind them."
+  },
+  {
+    "version": "0.3.1026",
+    "date": "2026-12-20",
+    "summary": "The Hooks switch moves from the bar into the Workbench menu under Live, and failing hooks pulse the menu button; a structured claude chat shows its background subagents and commands."
+  },
+  {
+    "version": "0.3.1025",
+    "date": "2026-12-20",
+    "summary": "A structured chat says how long it has been working; the review of several answers has Back and Submit answers on the right, and Back and Next sit after the Other box."
+  },
+  {
     "version": "0.3.1024",
     "date": "2026-12-20",
     "summary": "On the Workspaces page, Create workspace replaces Members and opens an agent with the workspace prompt ready to send; the small working mark is moving from its first frame."
@@ -102,61 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1004",
     "date": "2026-12-16",
     "summary": "Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX."
-  },
-  {
-    "version": "0.3.1003",
-    "date": "2026-12-16",
-    "summary": "Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX."
-  },
-  {
-    "version": "0.3.1002",
-    "date": "2026-12-16",
-    "summary": "Automatically rolled over Antigravity conversations to a fresh session with text context when history hits the 24 MB inline media limit, retrying the turn seamlessly."
-  },
-  {
-    "version": "0.3.1001",
-    "date": "2026-12-16",
-    "summary": "Kept the top header fixed in place on mobile so page scrolling and focus changes cannot push it out of view."
-  },
-  {
-    "version": "0.3.1000",
-    "date": "2026-12-16",
-    "summary": "Improved realtime structured chat streaming (thought deltas, tool calls, live prompts, instant turn acks, no blank placeholders) and hid the Terminal toggle on structured chats."
-  },
-  {
-    "version": "0.3.999",
-    "date": "2026-12-16",
-    "summary": "Improved realtime structured chat streaming (thought deltas, tool calls, live prompts, instant turn acks, no blank placeholders) and hid the Terminal toggle on structured chats."
-  },
-  {
-    "version": "0.3.998",
-    "date": "2026-12-16",
-    "summary": "Acknowledged structured chat turns immediately so pending messages clear right away, hid the Terminal toggle on structured chats, and fixed stale CLI records on reused conversation IDs."
-  },
-  {
-    "version": "0.3.997",
-    "date": "2026-12-16",
-    "summary": "Marked idle structured conversations as started instead of unopened and treated running conversations as live in workspace rails so workspace chats open immediately."
-  },
-  {
-    "version": "0.3.996",
-    "date": "2026-12-16",
-    "summary": "Bumped conversation revision when running or resting state changes and refreshed the listing on start so newly started structured chats open immediately."
-  },
-  {
-    "version": "0.3.995",
-    "date": "2026-12-16",
-    "summary": "Ran structured chat agent processes as the workspace user instead of root and derived the CLI type for structured conversations without a terminal record."
-  },
-  {
-    "version": "0.3.994",
-    "date": "2026-12-16",
-    "summary": "Reported active structured chat conversations as running so newly created conversations open directly instead of showing the resting screen."
-  },
-  {
-    "version": "0.3.993",
-    "date": "2026-12-16",
-    "summary": "Enabled structured chat by default for new Antigravity and Claude Code conversations, with a Settings toggle for legacy tmux and full streaming parity."
   }
 ];
 

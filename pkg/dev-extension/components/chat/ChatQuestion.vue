@@ -134,6 +134,13 @@ const cardName = computed(() => {
   return what ? `${ who } asks: ${ what.length > 140 ? `${ what.slice(0, 139) }…` : what }` : `${ who } asks`;
 });
 const fields = computed(() => props.dialog.options.filter((o) => o.input && o.action));
+/**
+ * A structured review's answers, drawn as a step's bar is, Back then Submit answers (the face, where focus lands). The
+ * terminal's review keeps its chips, in the order its own screen lists them.
+ */
+const reviewBar = computed(() => (props.dialog.kind === 'review' && props.dialog.stepped
+  ? ['back', 'submit'].map((key) => chips.value.find((o) => o.key === key)).filter((o): o is DialogOption => !!o)
+  : []));
 /** The review's head: all of them only when every question has an answer. */
 const reviewHead = computed(() => {
   const of = props.dialog.step?.of || 0;
@@ -417,13 +424,6 @@ async function signIn(): Promise<void> {
       v-if="dialog.kind === 'review'"
       gap="2"
     >
-      <UiText
-        v-if="dialog.unanswered"
-        size="sm"
-        tone="attention"
-      >
-        Some questions are unanswered.
-      </UiText>
       <Stack
         v-for="(a, i) in dialog.answers"
         :key="i"
@@ -531,32 +531,7 @@ async function signIn(): Promise<void> {
     >
       <Stack gap="2">
         <Row
-          v-if="listed && (dialog.next || dialog.back)"
-          justify="end"
-          gap="2"
-        >
-          <!-- The question before this one, with what it was answered with. -->
-          <UiButton
-            v-if="dialog.back"
-            variant="secondary"
-            size="small"
-            data-testid="chat-dialog-back"
-            @click="emit('choose', { key: 'back', action: 'back' })"
-          >
-            Back
-          </UiButton>
-          <UiButton
-            v-if="dialog.next"
-            variant="primary"
-            size="small"
-            data-testid="chat-dialog-next"
-            @click="emit('next')"
-          >
-            {{ dialog.next }}
-          </UiButton>
-        </Row>
-        <Row
-          v-if="!listed && (chips.length || dialog.next)"
+          v-if="!listed && !reviewBar.length && (chips.length || dialog.next)"
           gap="2"
           wrap
         >
@@ -608,12 +583,13 @@ async function signIn(): Promise<void> {
           The choices are in the terminal; they show here once they are on its screen.
         </UiText>
 
-        <!-- Rows that want words: an answer of one's own, a "no" with what to do instead. -->
+        <!-- Rows that want words: an answer of one's own, a "no" with what to do instead. Wrapped, the button is at the right. -->
         <Row
           v-for="option in fields"
           :key="`field-${ option.key }`"
           gap="2"
           align="center"
+          justify="end"
           wrap
           :data-field="option.key"
         >
@@ -646,6 +622,44 @@ async function signIn(): Promise<void> {
             @click="chooseWith(option)"
           >
             {{ option.label }}
+          </UiButton>
+        </Row>
+
+        <!-- What moves the card on, after its answers: Back, then Next, or on a structured review Back, then Submit answers. -->
+        <Row
+          v-if="reviewBar.length || (listed && (dialog.next || dialog.back))"
+          justify="end"
+          gap="2"
+        >
+          <UiButton
+            v-for="option in reviewBar"
+            :key="option.key"
+            :variant="option.key === 'submit' ? 'primary' : 'secondary'"
+            size="small"
+            data-testid="chat-dialog-option"
+            :data-card-face="option.key === 'submit' ? '' : undefined"
+            @click="emit('choose', option)"
+          >
+            {{ option.label }}
+          </UiButton>
+          <!-- The question before this one, with what it was answered with. -->
+          <UiButton
+            v-if="dialog.back"
+            variant="secondary"
+            size="small"
+            data-testid="chat-dialog-back"
+            @click="emit('choose', { key: 'back', action: 'back' })"
+          >
+            Back
+          </UiButton>
+          <UiButton
+            v-if="dialog.next"
+            variant="primary"
+            size="small"
+            data-testid="chat-dialog-next"
+            @click="emit('next')"
+          >
+            {{ dialog.next }}
           </UiButton>
         </Row>
 

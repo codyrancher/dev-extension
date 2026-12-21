@@ -24,7 +24,7 @@ import { docsWorkRepoFor, docsWorkCodeRepoOf } from './docs-work.mjs';
 import { STAGE_LABELS } from './stage-derive.mjs';
 import { meRecordKeeps } from './me-record.mjs';
 import { conversationPrivate } from './conversation-id.mjs';
-import { conversationQuestion } from './ask-chips.mjs';
+import { conversationPermission, conversationQuestion } from './ask-chips.mjs';
 import { plural } from './format.mjs';
 
 export { workClassOf, workspaceClass, devRepos, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
@@ -368,6 +368,14 @@ export function agentTitle(c, { status = null, row = null, drawer = false } = {}
 
   if (asked) {
     return asked.slice(0, 160);
+  }
+  // A background subagent asks after claude's turn ended, so claude's last line is about something else ("started"):
+  // the row says who asks to run what, as its chip does (verifier's run, 2026-12-20). claude's own permission keeps
+  // its words before the call, which are about it.
+  const permission = c?.ask?.subagent === true ? conversationPermission(c) : '';
+
+  if (permission) {
+    return permission;
   }
   const said = plainLine(String(c?.said || '').split('\n').find((line) => line.trim()) || '');
 
