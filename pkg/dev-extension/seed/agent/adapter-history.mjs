@@ -282,7 +282,7 @@ export function hydrateClaudeTurns(sessionId, opts = {}) {
     const turns = [];
     const toolCallsById = new Map();
     let currentAssistant = null;
-    // Map message.id -> { texts, thoughts, toolIds } for deduplicating streaming partials inside currentAssistant.
+    // message.id -> its { texts, thoughts, toolCalls }, which the message's later lines add to (or replace).
     let currentSteps = [];
     let currentStepsById = new Map();
     let seq = 0;
@@ -438,8 +438,24 @@ export function hydrateClaudeTurns(sessionId, opts = {}) {
         }
 
         const prevStep = currentStepsById.get(msgId);
+        const model = entry.message?.model;
 
-        if (prevStep) {
+        // What ran, for a chat read back before claude says it again (its init comes only with a turn); not
+        // `<synthetic>`, claude's name for a message it wrote itself.
+        if (/^[^<]/.test(model || '')) {
+          currentAssistant.model = model;
+        }
+        if (prevStep && Array.isArray(content) && content.length === 1) {
+          // claude writes each block of a message on a line of its own under the message's id: each adds to it, and
+          // a text it already has (said again) is not added twice; a call said again is one (finalizeAssistant).
+          // Replacing kept only the last line, losing every text a tool call followed.
+          const add = (held, more) => held.push(...more.filter((t) => !held.includes(t)));
+
+          add(prevStep.texts, texts);
+          add(prevStep.thoughts, thoughts);
+          prevStep.toolCalls.push(...toolCalls);
+        } else if (prevStep) {
+          // Several blocks: the whole message so far, as older transcripts wrote it.
           prevStep.texts = texts;
           prevStep.thoughts = thoughts;
           prevStep.toolCalls = toolCalls;

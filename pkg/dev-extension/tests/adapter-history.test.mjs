@@ -142,6 +142,88 @@ test('hydrateClaudeTurns parses multi-step turns, deduplicates message.id partia
   }
 });
 
+/** One block a line, each under its message's id, as claude 2.1 writes its transcript (C9). */
+function blockLines(id, model, blocks, extra = {}) {
+  return blocks.map((block, i) => ({
+    type: 'assistant', uuid: `${ id }-${ i }`, timestamp: '2026-12-21T10:00:01Z', message: { id, role: 'assistant', model, content: [block] }, ...extra,
+  }));
+}
+
+test('hydrateClaudeTurns keeps every block of a message claude wrote a line at a time, once each, and the model of the last reply', () => {
+  const tmp = makeTmpDir();
+
+  try {
+    const filePath = path.join(tmp, 'blocks.jsonl');
+    const result = (id, text) => ({ type: 'user', uuid: `r-${ id }`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text }] } });
+
+    writeJsonl(filePath, [
+      { type: 'user', uuid: 'u-1', message: { role: 'user', content: 'Run the steps' } },
+      ...blockLines('msg_a', 'claude-opus-5-5', [
+        { type: 'thinking', thinking: 'Step one first.' },
+        { type: 'text', text: 'Done 1.' },
+        { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'echo 1' } },
+      ]),
+      result('toolu_1', 'one'),
+      // Two calls at once: each its own line, the text before them.
+      ...blockLines('msg_b', 'claude-opus-5-5', [
+        { type: 'text', text: 'Done 2.' },
+        { type: 'tool_use', id: 'toolu_2', name: 'Bash', input: { command: 'echo 2' } },
+        { type: 'tool_use', id: 'toolu_3', name: 'Bash', input: { command: 'echo 3' } },
+      ]),
+      result('toolu_2', 'two'),
+      result('toolu_3', 'three'),
+      // A block said again under its message's id is the same block, not a second one.
+      ...blockLines('msg_c', 'claude-opus-5-5', [
+        { type: 'thinking', thinking: 'Wrap up.' },
+        { type: 'thinking', thinking: 'Wrap up.' },
+        { type: 'text', text: 'All done.' },
+        { type: 'text', text: 'All done.' },
+        { type: 'tool_use', id: 'toolu_3', name: 'Bash', input: { command: 'echo 3' } },
+      ]),
+      { type: 'user', uuid: 'u-2', message: { role: 'user', content: 'Once more' } },
+      // claude's own message (`<synthetic>`) names no model that ran.
+      ...blockLines('msg_d', '<synthetic>', [{ type: 'text', text: 'No response requested.' }]),
+    ]);
+
+    const turns = hydrateClaudeTurns('unused', { filePath });
+
+    assert.deepEqual(turns.map((t) => [t.role, t.text]), [
+      ['user', 'Run the steps'],
+      ['assistant', 'Done 1.\n\nDone 2.\n\nAll done.'],
+      ['user', 'Once more'],
+      ['assistant', 'No response requested.'],
+    ]);
+    assert.equal(turns[1].thought, 'Step one first.\n\nWrap up.');
+    assert.deepEqual(turns[1].toolCalls.map((c) => [c.toolCallId, c.rawOutput]), [['toolu_1', 'one'], ['toolu_2', 'two'], ['toolu_3', 'three']]);
+    assert.equal(turns[1].status, 'completed');
+    assert.equal(turns[1].model, 'claude-opus-5-5');
+    assert.equal(turns[3].model, undefined, 'not <synthetic>');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('hydrateClaudeTurns: a turn cut off after a text keeps its text and is not read as never having replied', () => {
+  const tmp = makeTmpDir();
+
+  try {
+    const filePath = path.join(tmp, 'cut.jsonl');
+
+    writeJsonl(filePath, [
+      { type: 'user', uuid: 'u-1', message: { role: 'user', content: 'Run the steps' } },
+      ...blockLines('msg_a', 'claude-opus-5-5', [{ type: 'text', text: 'Done 1.' }, { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: {} }]),
+    ]);
+
+    const [, turn] = hydrateClaudeTurns('unused', { filePath });
+
+    assert.equal(turn.text, 'Done 1.');
+    // "Interrupted before replying" is for a turn with no text; this one replied.
+    assert.equal(turn.status, 'completed');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('hydrateAgyTurns parses native Antigravity transcript steps and prefers transcript_full.jsonl', () => {
   const tmp = makeTmpDir();
 
