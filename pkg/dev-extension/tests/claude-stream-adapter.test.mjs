@@ -461,6 +461,39 @@ test('ClaudeStreamAdapter surfaces error results and recovers from unexpected pr
   assert.equal(adapter.state.dialog, null);
 });
 
+test('a claude chat read back from its transcript says the model its last reply ran on; what it is started with is unchanged', async() => {
+  const { home, cwd } = spokenHome('');
+  const transcript = path.join(home, '.claude/projects', cwd.replace(/\//g, '-'), 'claude-ran-1.jsonl');
+
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  fs.writeFileSync(transcript, [
+    { type: 'user', message: { role: 'user', content: 'Old prompt' } },
+    { type: 'assistant', message: { id: 'm1', role: 'assistant', model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'Old reply' }] } },
+    { type: 'user', message: { role: 'user', content: 'Newer prompt, after /model' } },
+    { type: 'assistant', message: { id: 'm2', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Newer reply' }] } },
+  ].map((o) => JSON.stringify(o)).join('\n') + '\n');
+
+  try {
+    for (const [model, argv] of [['opus', ['--model', 'opus']], ['', []]]) {
+      const mock = createMockClaudeProcess();
+      const adapter = new ClaudeStreamAdapter({
+        id: 'conv-ran', home, cwd, sessionId: 'claude-ran-1', model, spawn: mock.spawn,
+      });
+
+      await adapter.startSession();
+      // Before its next reply: the chip says what ran, not the launch's alias marked unconfirmed (C9).
+      assert.equal(adapter.state.model, 'claude-opus-5-5', `started on ${ model || 'no model' }`);
+      const args = mock.getSpawned().args;
+      const at = args.indexOf('--model');
+
+      assert.deepEqual(at < 0 ? [] : args.slice(at, at + 2), argv, 'the argv is the launch\'s');
+      await adapter.close();
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test('ClaudeStreamAdapter pause() ends stdin, waits for exit, and resumes with --resume <sessionId>', async() => {
   const spawnedMocks = [];
   const spawnFactory = (bin, args, opts) => {

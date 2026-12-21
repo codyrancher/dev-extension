@@ -356,6 +356,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       this.sessionsDir = opts.sessionsDir;
     }
     const resumeSessionId = opts.sessionId || this.state.sessionId || this.opts.sessionId || '';
+    let ran;
 
     if (resumeSessionId && this.state.turns.length === 0) {
       const hydrated = hydrateClaudeTurns(resumeSessionId, {
@@ -365,6 +366,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
 
       if (hydrated.length > 0) {
         this.state.turns = hydrated;
+        ran = hydrated.findLast((t) => t.model)?.model;
       }
       this._hydrateAgents(claudeTranscriptPath(resumeSessionId, { home: opts.home || this.opts.home, cwd }));
     }
@@ -374,6 +376,10 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
 
     const args = this._buildArgs(opts);
     const transport = opts.transport || this.opts.transport;
+
+    // What its last reply ran on, for the chip, as its init said it: claude says it again only with its next turn. After
+    // the argv, which it does not decide: an alias, or a [1m] the transcript does not keep, still does.
+    ran && (this.state.model = ran);
 
     this._startFailure = '';
 
