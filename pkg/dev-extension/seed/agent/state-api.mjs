@@ -4479,6 +4479,14 @@ async function getAdapterManager() {
       }
       const mgr = new core.ProviderAdapterManager({ sessionsDir: SESSIONS_DIR });
 
+      // A first message names its tab (_titled): the lists the tabs are named by are read again, not answered up to
+      // 55 s old (settled), which kept the ordinal over a page's reload.
+      mgr.titled = () => {
+        for (const key of cache.keys()) {
+          key.startsWith('list:') && cache.delete(key);
+        }
+      };
+
       if (agy?.AgyAcpAdapter) {
         mgr.register('acp', (opts) => new agy.AgyAcpAdapter(opts));
       }

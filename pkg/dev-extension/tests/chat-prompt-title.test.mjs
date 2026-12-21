@@ -86,3 +86,14 @@ test('a chat with a message before this one is not named by it: a chat read back
   assert.equal(read(file), null);
   // Mutation: _titled without the earlier-message check - the file names it "Run these twelve commands".
 });
+
+test('the manager is told once the name is written, so what lists the tabs reads it again (state-api.mjs, titled)', async(t) => {
+  const { manager, file } = await rig(t);
+  const told = [];
+
+  manager.titled = () => told.push(read(file));
+  await manager.submitTurn('FAKE-chat-1', 'Name the tab');
+  await sleep(50);
+  assert.deepEqual(told, ['Name the tab'], 'after the write, not before it');
+  // Mutation: not told - nothing; told before the write's callback - null.
+});
