@@ -35,7 +35,7 @@ import {
   createConversation, machineConversationNames, onConversations, renameConversation, restConversation, whileHeld,
 } from '../conversations';
 import {
-  closedOf, closedLine, closeQuestion, stopQuestion,
+  closedOf, closedLine, closeQuestion, stopQuestion, unmarkMade,
 } from '../conversation-close.mjs';
 import {
   addMachineTerminal, checkMachine, machinesIn, readMachineWorkspace, removeMachineTerminal, renameMachineTerminal,
@@ -430,6 +430,7 @@ export default {
 
         this.held = '';
         this.choosing = false;
+        this.unmarkMade(made.id);
         if (!this.chats.some((c) => c.id === made.id)) {
           this.made = [...this.made, {
             id: made.id, title: made.title || '', cli: made.cli || cli, agent: '', alive: true, resting: false, born: Date.now(),
@@ -613,6 +614,19 @@ export default {
         this.error = `${ chat.title || 'Conversation' }: ${ e?.message || e }`;
       } finally {
         this.stopping = '';
+      }
+    },
+
+    /**
+     * A conversation just made under an id the person once closed (an ended one's, handed out again): its mark goes, here
+     * and in their other tabs. A write that fails costs nothing: closedOf reads a mark from before it started as stale.
+     */
+    unmarkMade(id) {
+      const unmarked = unmarkMade(this.closedMarks, id);
+
+      if (unmarked) {
+        this.closedMarks = unmarked.marks;
+        patchPrefs(unmarked.ops).catch(() => undefined);
       }
     },
 

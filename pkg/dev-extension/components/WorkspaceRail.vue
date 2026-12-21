@@ -81,7 +81,7 @@ import { updateWords } from '../chat-state.mjs';
 import { firstWaitsWords, keepsFirstMessage, setupNeedsWords } from '../setup-stage.mjs';
 import { startHeldOf } from '../start-holds.mjs';
 import {
-  closedPreviewOf, closedOf, closeQuestion, stopQuestion, closedLine,
+  closedPreviewOf, closedOf, closeQuestion, stopQuestion, closedLine, unmarkMade,
 } from '../conversation-close.mjs';
 import { saveArtifact, devServerState, stopDevServer } from '../workspace-tools';
 import {
@@ -1301,7 +1301,7 @@ export default {
        */
       // In the order the strip was dragged into; one it has not met goes at the end, where new tabs appear. One
       // closed from its tab is listed under the strip instead (closedConversations), until it is opened again.
-      return closedOf(orderedBy(this.mine(this.conversations), this.tabOrder), this.closedMarks, { preview: this.closedPreview }).open
+      return closedOf(orderedBy(this.mine(this.conversations), this.tabOrder), this.closedMarks, { preview: this.closedPreview, rows: this.convRows }).open
         .map((c) => ({
           ...c, alive: !!this.live[c.id], agent: this.live[c.id] || 'idle',
         }));
@@ -1309,7 +1309,7 @@ export default {
 
     /** The workspace's conversations closed from their tab, newest first: rested and kept, opened again from here. */
     closedConversations() {
-      return closedOf(this.mine(this.conversations), this.closedMarks, { preview: this.closedPreview }).closed;
+      return closedOf(this.mine(this.conversations), this.closedMarks, { preview: this.closedPreview, rows: this.convRows }).closed;
     },
 
     /** "1 closed conversation", for the line under the strip and the empty state. */
@@ -2808,6 +2808,7 @@ export default {
           if (conversation) {
             this.conversations = [...this.conversations, conversation];
             this.currentConversation = conversation.id;
+            this.unmarkMade(conversation.id);
           }
         } catch (e) {
           this.noteError(e);
@@ -3459,6 +3460,8 @@ export default {
         // and asking again would interrupt somebody in the middle of their work.
         const forked = await forkConversation(conversation.workspace || this.workspace.name, conversation);
 
+        this.unmarkMade(forked.id);
+
         // Its pane start held (UP-4): its chat is kept on show, saying when it starts, rather than "not running".
         if (startHeldOf(forked.id)) {
           this.keptChats = { ...this.keptChats, [forked.id]: true };
@@ -3523,6 +3526,7 @@ export default {
         });
 
         this.choosing = false;
+        this.unmarkMade(started.id);
 
         await this.loadConversations();
         // On its tab, with the cursor in its box: the strip has to be told, or the new tab sat behind the old one.
@@ -3676,6 +3680,19 @@ export default {
         this.noteError(e);
       } finally {
         this.stopping = '';
+      }
+    },
+
+    /**
+     * A conversation just made under an id the person once closed (an ended one's, handed out again): its mark goes, here
+     * and in their other tabs. A write that fails costs nothing: closedOf reads a mark from before it started as stale.
+     */
+    unmarkMade(id) {
+      const unmarked = unmarkMade(this.closedMarks, id);
+
+      if (unmarked) {
+        this.closedMarks = unmarked.marks;
+        patchPrefs(unmarked.ops).catch(() => undefined);
       }
     },
 

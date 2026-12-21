@@ -743,6 +743,7 @@ test('every page site that writes the preferences makes one patchPrefs per save,
     'pages/MachineWorkspace.vue': [
       /await patchPrefs\(\[\{ op: 'set', path: `closedConversations\.\$\{ chat\.id \}`, value: at \}\]\);/,
       /await patchPrefs\(\[\{ op: 'delete', path: `closedConversations\.\$\{ id \}` \}\]\);/,
+      /patchPrefs\(unmarked\.ops\)\.catch\(\(\) => undefined\);/,
     ],
     'ranchers.ts': [/export async function setDefaultRancher\(url: string\): Promise<void> \{\n\s+await patchPrefs\(\[\{ op: 'set', path: 'defaultRancher', value: url\.replace\(\/\\\/\$\/, ''\) \}\]\);\n\}/],
     'pages/Settings.vue': [
@@ -794,6 +795,8 @@ test('every page site that writes the preferences makes one patchPrefs per save,
     'components/WorkspaceRail.vue': [
       /await patchPrefs\(\[\{ op: 'set', path: `closedConversations\.\$\{ conversation\.id \}`, value: at \}\]\);/,
       /await patchPrefs\(\[\{ op: 'delete', path: `closedConversations\.\$\{ target \}` \}\]\);/,
+      // A conversation just made under an id once closed (an ended one's, reused): its mark dropped, one key.
+      /patchPrefs\(unmarked\.ops\)\.catch\(\(\) => undefined\);/,
     ],
     // Next up's interrupt duty (2026-11-27): the toggle's press, one key; a dev-api that refuses it keeps it in this browser.
     'home/interrupt-duty.ts': [/const prefs = await patchPrefs\(\[\{ op: 'set', path: 'interruptDuty', value \}\]\);/],
