@@ -10,6 +10,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -121,8 +122,8 @@ test('every place that spells the id bases takes `m-`, and refuses any other bas
     assert.equal('machineWorkspace' in ids.parseConversationId('h-lab-1'), false, 'only a machine\'s has the field');
 
     // No ninth place: whatever else spells the bases is one of the eight.
-    const sources = spawnSync('git', ['ls-files', '--', '*.mjs', '*.sh', '*.ts', '*.js', '*.vue'], { cwd: PKG, encoding: 'utf8' }).stdout.split('\n')
-      .filter((f) => f && !f.startsWith('tests/') && !/generated/.test(f));
+    const sources = fs.readdirSync(PKG, { recursive: true }).map(String)
+      .filter((f) => /\.(mjs|sh|ts|js|vue)$/.test(f) && !/^(tests|node_modules|dist|dist-pkg)\/|\/node_modules\/|generated/.test(f));
     const spelling = /\[p?h?m?\]-\[a-z0-9-\]|\[ph\]-|startsWith\('[phm]-'\)|BASE="[phm]-/;
     const spelled = sources.filter((f) => fs.existsSync(path.join(PKG, f)) && spelling.test(read(f)));
 
@@ -213,7 +214,7 @@ before(async() => {
       s.close(() => resolve(p));
     });
   });
-  agents = spawn(process.execPath, [path.join(seed, 'state-api.mjs')], {
+  agents = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
       ...process.env,
       PATH:                 `${ bin }:${ process.env.PATH }`,
@@ -275,4 +276,23 @@ test('/conversations/new with a machine makes `m-<workspace>`, keeps where it ru
   assert.equal(fs.readFileSync(path.join(tmp, 'pod-pane'), 'utf8'), 'p-lab-1\n');
   // Mutations: the `.machine` write gone - the deepEqual; the 409 in paneStart gone - the start (and pod-pane); the
   // upgrade's refusal gone - the 409 (and pod-pane); `place` taken without its checks - a 400.
+});
+
+test('/project-sessions and /project-sessions/now list a machine workspace\'s by `machine:<name>`, and take no other punctuation', async() => {
+  const get = async(route) => (await fetch(`http://127.0.0.1:${ port }${ route }`, { headers: { 'x-state-token': TOKEN } })).json();
+  const ids = (text) => String(text || '').split('\n').map((l) => l.split('\t')[0]).filter(Boolean);
+
+  for (const route of ['/project-sessions', '/project-sessions/now']) {
+    const listed = await get(`${ route }?project=machine:lab`);
+
+    assert.equal(listed.ok, true, `${ route }: ${ JSON.stringify(listed) }`);
+    assert.deepEqual(ids(listed.text), ['m-lab_here-1'], 'the machine workspace\'s, as sessions.sh lists them');
+    assert.deepEqual(ids((await get(`${ route }?project=lab`)).text), ['p-lab-1'], 'and a pod workspace of the same name is its own');
+    for (const bad of ['machine:Lab', 'machine:lab;id', 'machine:', 'machine:-x', 'machine:lab-', 'private:lab', 'x:lab', 'machine:lab:x', 'machine:lab x', 'lab:machine', 'machine:../lab', 'machine:la.b']) {
+      // Refused by the route itself, before sessions.sh is run with it (which would refuse it too, in its own words).
+      assert.equal((await get(`${ route }?project=${ encodeURIComponent(bad) }`)).error, 'That is not a project name.', `${ route } refuses ${ bad }`);
+    }
+  }
+  // Mutations: MACHINE_LIST gone from either route - its listing; MACHINE_LIST without its anchors or with `.` - the
+  // refusal comes from sessions.sh instead.
 });

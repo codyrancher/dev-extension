@@ -10,31 +10,14 @@ import * as words from '../machine-words.mjs';
 import {
   machinePageActions, machinePageEmpty, machineTerminalBox, machineTerminalCloseQuestion,
 } from '../machine-workspace-page.mjs';
-import { MACHINE_NEW_CHOICES } from '../agent-clis.mjs';
-import { terminalRetry, terminalStatus, TERMINAL_RETRY_MS } from '../terminal-socket.mjs';
+import { machineNewChoices, machineNewFace } from '../agent-clis.mjs';
+import {
+  machine, terminal, machinePage, page, mountPod, EVENTS, b64,
+} from './machines-c-rig.mjs';
+import { terminalStatus, TERMINAL_RETRY_MS } from '../terminal-socket.mjs';
 
 const { h } = Vue;
 
-/** A machine as the page holds it (GET /me/machines whole); neutral names throughout. */
-const machine = (extra = {}) => ({
-  id:         'k3x9q2m7ab',
-  name:       'home',
-  host:       'home.invalid',
-  port:       22,
-  user:       'dev',
-  signIn:     'key',
-  pinned:     { type: 'ssh-ed25519', fingerprint: 'SHA256:9fK2bQ7nT0yLmZpW4sXa71mZcVq1Wq1c' },
-  state:      'connected',
-  detail:     {},
-  tools:      { tmux: '3.3a', claude: false, agy: false },
-  made:       '2026-12-20T10:00:00.000Z',
-  workspaces: [],
-  ...extra,
-});
-
-const terminal = (tab, title, extra = {}) => ({
-  tab, title, made: '2026-12-21T09:00:00.000Z', ...extra,
-});
 
 // ── The page's words (sections 8 and 9) ───────────────────────────────────────────────────────────────────────────
 
@@ -56,14 +39,17 @@ test('the page action is Open <machine> unless the machine needs a fix, which is
   assert.equal(machinePageActions(machine()).caret.at(-1).danger, true);
 });
 
-test('with nothing open, the body says where a terminal opens and from what', () => {
+test('with nothing open, the body says where a terminal or a chat opens and from what', () => {
   assert.deepEqual(machinePageEmpty(machine(), '~/home-server'), {
-    title: 'Nothing open yet', text: 'Open a terminal on home, in ~/home-server, from New.',
+    title: 'Nothing open yet', text: 'Open a terminal or a chat on home, in ~/home-server, from New.',
   });
 });
 
-test('+ New offers Terminal alone in P1a, so its split has no caret (N1)', () => {
-  assert.deepEqual(MACHINE_NEW_CHOICES.map((c) => [c.id, c.label, c.icon]), [['terminal', 'Terminal', 'icon-terminal']]);
+test('+ New ends with Terminal, under a divider, and is Terminal on its face where no CLI was found (N1)', () => {
+  const rows = machineNewChoices(machine());
+
+  assert.deepEqual(rows.slice(-2).map((c) => [c.id, c.label || '', c.icon || '', !!c.divider]), [['divider', '', '', true], ['terminal', 'Terminal', 'icon-terminal', false]]);
+  assert.equal(machineNewFace(machine(), ''), 'terminal');
 });
 
 test('closing a tab asks only when a program other than the shell runs in it (T5)', () => {
@@ -118,138 +104,7 @@ test('a refusal opens its socket only to say why: open with a Status is never "n
 
 // ── PodTerminal on a host's socket ────────────────────────────────────────────────────────────────────────────────
 
-const EVENTS = {
-  EVENT_CONNECTED: 'connected', EVENT_CONNECTING: 'connecting', EVENT_DISCONNECTED: 'disconnected', EVENT_MESSAGE: 'message', EVENT_CONNECT_ERROR: 'connect_error',
-};
-const b64 = (text) => Buffer.from(text, 'utf8').toString('base64');
-
-function podTerminal() {
-  const calls = {
-    located: 0, sockets: [], probes: 0, heard: 0, attached: 0,
-  };
-
-  class Socket {
-    constructor(url) {
-      this.url = url;
-      this.handlers = {};
-      this.sent = [];
-      calls.sockets.push(this);
-      // The shell's Socket is an EventTarget, which Vue's data leaves as it is; the pane compares it by identity.
-      Vue.markRaw(this);
-    }
-
-    addEventListener(event, fn) {
-      (this.handlers[event] ||= []).push(fn);
-    }
-
-    emit(event, detail = {}) {
-      (this.handlers[event] || []).forEach((fn) => fn({ detail }));
-    }
-
-    connect() {
-      this.connecting = true;
-    }
-
-    send(frame) {
-      this.sent.push(frame);
-    }
-
-    disconnect() {
-      this.gone = true;
-    }
-  }
-  const named = {
-    Socket,
-    ...EVENTS,
-    terminalRetry,
-    base64Encode:             b64,
-    base64Decode:             (text) => Buffer.from(text, 'base64').toString('utf8'),
-    AGENT_NS:                 'agents',
-    AGENT_CONTAINER:          'agent',
-    IMAGE_MAX:                1,
-    kubectlPrefix:            () => [],
-    sessionCommand:           () => ['/seed/shell.sh', 'c-1'],
-    conversationLaunch:       () => null,
-    heardConversations:       async() => {
-      calls.heard++;
-
-      return null;
-    },
-    conversationTerminalUrl:  (id, mode, size, road) => `conversation:${ id }:${ road }`,
-    uiAggStreamProbe:         async() => {
-      calls.probes++;
-
-      return { absent: false };
-    },
-    takeConversationFocus:    () => false,
-    onConversationFocus:      () => () => {},
-    pageTerminalTheme:        () => ({}),
-    watchTerminalTheme:       () => () => {},
-    CONVERSATION_HEAD:        Symbol('head'),
-    CONVERSATION_VIEWS:       [],
-    isConversationId:         () => true,
-    allHash:                  async(o) => o,
-  };
-  const source = read('components/PodTerminal.vue').replace("import '@xterm/xterm/css/xterm.css';", '');
-  const names = [...source.matchAll(/^import[\s\S]*?from '[^']+';$/gm)].flatMap(([line]) => {
-    const inner = /\{([\s\S]*)\}/.exec(line);
-    const head = /^import\s+(\w+)/.exec(line);
-
-    return [...(head ? [head[1]] : []), ...(inner ? inner[1].split(',').map((n) => n.trim()).filter(Boolean) : [])];
-  });
-  const deps = Object.fromEntries(names.map((n) => [n, n in named ? named[n] : /^[A-Z]/.test(n) ? stub(n) : () => null]));
-  const Pod = compile('components/PodTerminal.vue', deps, source);
-  // No xterm in jsdom: the pane is mounted without its terminal, which none of this needs.
-  const Bare = {
-    ...Pod, mounted() {}, beforeUnmount() {}, methods: { ...Pod.methods, locatePod: async() => (calls.located++, null) },
-  };
-  // Its own mount and unmount, with what needs a real terminal or a laid-out page left out.
-  const Mounted = {
-    ...Pod,
-    methods: {
-      ...Pod.methods,
-      locatePod:        async() => (calls.located++, null),
-      setupTerminal:    async() => {},
-      attachTerminal() {
-        calls.attached++;
-      },
-      settleFits() {},
-      onViewportResize() {},
-      takeFocus() {},
-    },
-  };
-
-  return { Bare, Mounted, calls };
-}
-
-function mountPod(props, { own = false } = {}) {
-  const { Bare: Plain, Mounted, calls } = podTerminal();
-  const Bare = own ? Mounted : Plain;
-  const holder = Vue.ref(null);
-  const heard = { report: [], typed: 0, box: 0, state: [] };
-  const host = document.createElement('div');
-
-  document.body.appendChild(host);
-  const app = Vue.createApp({
-    render: () => h(Bare, {
-      ref:          holder,
-      ...props,
-      onReport:     (r) => heard.report.push(r),
-      onTyped:      () => heard.typed++,
-      'onBox-action': () => heard.box++,
-      onState:      (s) => heard.state.push(s),
-    }),
-  });
-
-  app.mount(host);
-
-  return {
-    calls, heard, host, vm: () => holder.value, unmount: () => {
-      app.unmount();
-      host.remove();
-    },
-  };
-}
+// The pane mounted with its imports handed in, podTerminal and mountPod, is in tests/machines-c-rig.mjs.
 
 test('a host socket opens its own address, with no pod to find, and no chat beside it', async(t) => {
   const asked = [];
@@ -499,6 +354,56 @@ function machineTerminal(props) {
   };
 }
 
+test('refused for its machine, the terminal waits for the fix: nothing asks again until the machine signs in, then once', async(t) => {
+  const m = machineTerminal({ machine: machine({ state: 'connected' }) });
+  const refusedReport = { state: 'closed', status: refused('Password refused.'), retrying: false, gaveUp: false, drawn: true };
+
+  t.after(m.unmount);
+  await flush();
+  m.vm().onReport(refusedReport);
+  m.state.machine = machine({ state: 'password-refused' });
+  await flush();
+  m.state.machine = machine({ state: 'connected', detail: { open: true } });
+  await flush();
+  assert.equal(m.seen.reconnects, 1, 'signed in again: asked once more');
+  m.state.machine = machine({ state: 'connecting' });
+  await flush();
+  m.state.machine = machine({ state: 'connected' });
+  await flush();
+  assert.equal(m.seen.reconnects, 2, 'and each time it is signed in again while still refused');
+  m.vm().onReport({ state: 'open', status: null, retrying: false, gaveUp: false, drawn: true });
+  m.state.machine = machine({ state: 'unreachable' });
+  await flush();
+  m.state.machine = machine({ state: 'connected' });
+  await flush();
+  assert.equal(m.seen.reconnects, 2, 'an open terminal is not asked for again');
+  m.vm().onReport({ ...refusedReport, state: 'connecting' });
+  m.state.machine = machine({ state: 'key-refused' });
+  await flush();
+  m.state.machine = machine({ state: 'connected' });
+  await flush();
+  assert.equal(m.seen.reconnects, 2, 'nor one already being asked for');
+});
+
+test('a refused socket is not asked again when its tab is come back to; a dropped one is', async(t) => {
+  const p = mountPod({ session: 'machine:home-server:a1', socketUrl: (size, road) => `ws://machine/${ road }` }, { own: true });
+
+  t.after(p.unmount);
+  await flush();
+  const reconnects = [];
+
+  p.vm().reconnect = () => reconnects.push(1);
+  p.vm().state = 'closed';
+  p.vm().heard = refused('Password refused.');
+  p.vm().reconnectIfDropped();
+  assert.deepEqual(reconnects, [], 'refused: the fix is the person\'s');
+  p.vm().heard = wait('Connecting to the machine; trying again.');
+  p.vm().reconnectIfDropped();
+  p.vm().heard = null;
+  p.vm().reconnectIfDropped();
+  assert.deepEqual(reconnects, [1, 1], 'a wait, or a drop with nothing said: asked again');
+});
+
 test('a terminal tab opens its own socket and says its machine\'s state in the box', async(t) => {
   const m = machineTerminal({ machine: machine({ state: 'key-refused' }) });
 
@@ -555,284 +460,8 @@ test('the no-tmux line goes with the first key, and comes back on the next open'
 
 // ── The page ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const Tabbed = {
-  name:    'ConversationTabbed',
-  props:   ['defaultTab', 'flat'],
-  emits:   ['changed'],
-  data:    () => ({ active: '' }),
-  methods: {
-    select(name) {
-      this.active = name;
-      this.$emit('changed', { tab: { name }, selectedName: name });
-    },
-  },
-  render() {
-    const tabs = (this.$slots.default?.() || []).flatMap((v) => (Array.isArray(v.children) && !v.props ? v.children : [v])).filter((v) => v.props?.name);
-    const on = this.active || this.defaultTab;
+// The page rig (machinePage, the stubs, the fixtures) is tests/machines-c-rig.mjs, shared with C2.
 
-    return h('div', { 'data-stub': 'ConversationTabbed', 'data-on': on || '' }, [
-      ...tabs.map((v) => h('div', { 'data-head': v.props.name }, this.$slots['tab-header']?.({ tab: { name: v.props.name, active: v.props.name === on } }))),
-      h('div', { 'data-extras': '' }, this.$slots['tab-row-extras']?.()),
-      ...tabs,
-    ]);
-  },
-};
-
-const Split = {
-  name:  'UiSplitButton',
-  props: ['options', 'menu', 'value', 'label', 'testid', 'variant', 'busy', 'disabled', 'block', 'moreSheet', 'moreLabel'],
-  emits: ['pick', 'more'],
-  render() {
-    const options = this.options || [];
-    const face = options.find((o) => o.id === this.value) || options[0];
-    const rows = (this.menu?.length ? this.menu : options.filter((o) => o !== face)).filter((r) => !r.divider);
-
-    return h('div', {
-      'data-stub': 'UiSplitButton', 'data-testid': this.testid, 'data-variant': this.variant || 'secondary', 'data-busy': this.busy ? '1' : null, 'data-block': this.block === '' || this.block === true ? '1' : null,
-    }, [
-      h('button', { 'data-face': face?.id, disabled: this.disabled, onClick: () => this.$emit('pick', face?.id) }, this.$slots.default?.()),
-      ...rows.map((r) => h('button', { 'data-row': r.id, onClick: () => this.$emit('pick', r.id) }, r.label)),
-      this.moreSheet === '' || this.moreSheet === true ? h('button', { 'data-more': '', onClick: () => this.$emit('more') }) : null,
-    ]);
-  },
-};
-
-const Menu = {
-  name:  'SMenu',
-  props: ['items'],
-  emits: ['select'],
-  render() {
-    return h('div', { 'data-stub': 'SMenu' }, [
-      this.$slots.toggle?.({ open: false, toggle: () => {} }),
-      ...(this.items || []).map((i) => h('button', { 'data-item': i.id, onClick: () => this.$emit('select', i.id) }, i.label)),
-    ]);
-  },
-};
-
-const Input = {
-  name:         'UiInput',
-  inheritAttrs: false,
-  props:        ['modelValue'],
-  emits:        ['update:modelValue'],
-  methods:      {
-    focus() {
-      this.$el.focus();
-    },
-  },
-  render() {
-    return h('input', { ...this.$attrs, value: this.modelValue, onInput: (e) => this.$emit('update:modelValue', e.target.value) });
-  },
-};
-
-const Dialog = {
-  name:  'UiDialog',
-  props: ['title', 'message', 'confirmLabel', 'danger'],
-  emits: ['confirm', 'cancel'],
-  render() {
-    return h('div', { 'data-stub': 'UiDialog', 'data-title': this.title, 'data-message': this.message }, [
-      h('button', { 'data-confirm': '', onClick: () => this.$emit('confirm') }, this.confirmLabel),
-      h('button', { 'data-cancel': '', onClick: () => this.$emit('cancel') }, 'Cancel'),
-    ]);
-  },
-};
-
-/** A stand-in for components/ask.ts: the question on screen, and the yes or no it resolves to. */
-const askMixin = {
-  data: () => ({ asking: null }),
-  methods: {
-    askQuestion(question) {
-      return new Promise((resolve) => {
-        this.asking = {
-          question, answer: (ok) => {
-            this.asking = null;
-            resolve(ok);
-          },
-        };
-      });
-    },
-  },
-};
-
-function machinePage({
-  doc = null, fail = null, machines = [], query = {}, narrow = false, add = null,
-} = {}) {
-  const calls = {
-    reads: 0, added: [], renamed: [], removed: [], checked: [], pushed: [], watched: {}, removeWorkspace: [], terminals: [], cards: [], modals: [], removedMachines: [],
-  };
-  const state = { doc, fail };
-  const Remove = {
-    name: 'RemoveMachine',
-    methods: {
-      async removeWorkspace(workspace, m) {
-        calls.removeWorkspace.push([workspace.name, m.name]);
-
-        return state.removeAnswer ?? true;
-      },
-      async removeMachine(m) {
-        calls.removedMachines.push(m.name);
-
-        return true;
-      },
-      async trust() {
-        return true;
-      },
-      useKey() {
-        return new Promise((resolve) => {
-          calls.useKey = resolve;
-        });
-      },
-    },
-    render: () => null,
-  };
-  const deps = {
-    defineAsyncComponent: () => stub('AddMachineSheet'),
-    Tab:                  stub('Tab'),
-    Box:                  stub('Box'),
-    Row:                  stub('Row'),
-    Spacer:               stub('Spacer'),
-    Stack:                stub('Stack'),
-    StickyBar:            stub('StickyBar'),
-    UiActionSheet:        {
-      name:  'UiActionSheet',
-      props: ['items', 'title'],
-      emits: ['pick', 'close'],
-      render() {
-        return h('div', { 'data-stub': 'UiActionSheet', title: this.title }, (this.items || []).filter((i) => !i.divider).map((i) => h('button', { 'data-item': i.id, onClick: () => this.$emit('pick', i.id) }, i.label)));
-      },
-    },
-    UiBanner:             stub('UiBanner'),
-    UiButton:             stub('UiButton', { tag: 'button' }),
-    UiDialog:             Dialog,
-    UiDot:                stub('UiDot'),
-    UiEmptyState:         stub('UiEmptyState', { slots: ['actions'] }),
-    UiHeading:            stub('UiHeading'),
-    UiIcon:               stub('UiIcon'),
-    UiIconButton:         stub('UiIconButton', { tag: 'button' }),
-    UiInput:              Input,
-    UiLoading:            stub('UiLoading'),
-    UiModal:              {
-      name:  'UiModal',
-      props: ['title', 'size', 'fill'],
-      emits: ['close'],
-      created() {
-        calls.modals.push(this);
-      },
-      render() {
-        return h('div', { 'data-stub': 'UiModal', title: this.title }, this.$slots.default?.());
-      },
-    },
-    UiSpinner:            stub('UiSpinner'),
-    UiSplitButton:        Split,
-    UiText:               stub('UiText'),
-    ConversationTabbed:   Tabbed,
-    SMenu:                Menu,
-    MachineTerminal:      {
-      name:  'MachineTerminal',
-      props: ['workspace', 'tab', 'machine'],
-      emits: ['fix', 'refused'],
-      created() {
-        calls.terminals.push(this);
-      },
-      render() {
-        return h('div', { 'data-stub': 'MachineTerminal', workspace: this.workspace, tab: this.tab });
-      },
-    },
-    MachineCard:          {
-      name:  'MachineCard',
-      props: ['machine', 'mode', 'working', 'said'],
-      emits: ['act', 'changed', 'close'],
-      created() {
-        calls.cards.push(this);
-      },
-      render() {
-        return h('div', {
-          'data-stub': 'MachineCard', mode: this.mode, 'data-working': this.working || '', 'data-said': this.said ? this.said.text : '',
-        });
-      },
-    },
-    RemoveMachine:        Remove,
-    ask:                  askMixin,
-    NarrowMixin:          { data: () => ({ narrow }) },
-    watch:                (path, cb, opts) => {
-      calls.watched[path] = { cb, every: opts?.every };
-
-      return () => {};
-    },
-    MACHINE_NEW_CHOICES,
-    addMachineTerminal:   async(name, title) => {
-      calls.added.push([name, title]);
-      if (add) {
-        return add();
-      }
-
-      return terminal(`t${ calls.added.length + 1 }`, `Terminal ${ calls.added.length + 1 }`);
-    },
-    checkMachine:         (id) => new Promise((resolve) => calls.checked.push([id, resolve])),
-    machinesIn:           (d) => d?.machines || [],
-    readMachineWorkspace: async(name) => {
-      calls.reads++;
-      if (state.fail) {
-        throw state.fail;
-      }
-
-      return JSON.parse(JSON.stringify(state.doc));
-    },
-    removeMachineTerminal: async(name, tab) => {
-      if (state.closeFails) {
-        throw new Error('dev-api is not answering');
-      }
-      calls.removed.push([name, tab]);
-    },
-    renameMachineTerminal: async(name, tab, title) => {
-      calls.renamed.push([name, tab, title]);
-      if (state.renameFails) {
-        throw new Error('dev-api is not answering');
-      }
-
-      return terminal(tab, title);
-    },
-    machineFolderShown:            words.machineFolderShown,
-    machineStatus:                 words.machineStatus,
-    machinePageActions,
-    machinePageEmpty,
-    machineTerminalCloseQuestion,
-    BLANK_CLUSTER:                 '_',
-    DEV_PRODUCT:                   'dev',
-    WORKSPACES_ROUTE:              'dev-c-cluster-workspaces',
-  };
-  const Page = compile('pages/MachineWorkspace.vue', deps);
-  const holder = Vue.ref(null);
-  const host = document.createElement('div');
-
-  document.body.appendChild(host);
-  const app = Vue.createApp({ render: () => h(Page, { ref: holder }) });
-
-  app.config.globalProperties.$route = { params: { name: 'home-server' }, query };
-  app.config.globalProperties.$router = { push: (to) => calls.pushed.push(to) };
-  app.directive('clean-tooltip', {});
-  app.mount(host);
-  calls.watched['/me/machines']?.cb({ machines });
-
-  return {
-    calls, state, host, vm: () => holder.value, unmount: () => {
-      app.unmount();
-      host.remove();
-    },
-    $: (sel) => host.querySelector(sel),
-    $$: (sel) => [...host.querySelectorAll(sel)],
-  };
-}
-
-const page = (m = machine(), terminals = [], extra = {}) => ({
-  workspace: {
-    name: 'home-server', machine: m?.id || 'k3x9q2m7ab', folder: '/home/dev/home-server', made: '', url: '/dashboard/dev/c/_/machine-workspaces/home-server',
-  },
-  machine:   m && {
-    id: m.id, name: m.name, state: m.state, detail: m.detail, tools: m.tools, signIn: m.signIn,
-  },
-  terminals,
-  ...extra,
-});
 
 test('loading, then a workspace that is not here or not yours, or whose machine is gone: one empty state', async(t) => {
   for (const [fail, doc] of [[Object.assign(new Error('no'), { status: 404 }), null], [Object.assign(new Error('no'), { status: 403 }), null], [null, page(null)]]) {
@@ -1000,7 +629,7 @@ test('the state on show is the page\'s own read, which a refusal brings forward,
   assert.equal(p.$('[data-testid="machine-workspace-action"] [data-face]').textContent, 'Add the key line');
 });
 
-test('nothing open: the strip has + New alone, the body says what to do, and New opens a terminal at once (N1, N2)', async(t) => {
+test('nothing open: the strip has + New alone, the body says what to do, and New opens a terminal at once (N2)', async(t) => {
   const m = machine({ state: 'password-refused' });
   const p = machinePage({ doc: page(m), machines: [m] });
 
@@ -1009,11 +638,11 @@ test('nothing open: the strip has + New alone, the body says what to do, and New
   const empty = p.$('[data-testid="machine-workspace-empty"]');
 
   assert.equal(empty.getAttribute('title'), 'Nothing open yet');
-  assert.equal(empty.getAttribute('description'), 'Open a terminal on home, in ~/home-server, from New.');
+  assert.equal(empty.getAttribute('description'), 'Open a terminal or a chat on home, in ~/home-server, from New.');
   assert.equal(empty.getAttribute('icon'), 'icon-terminal');
   const add = p.$('[data-testid="machine-terminal-new"]');
 
-  assert.deepEqual([...add.querySelectorAll('[data-row]')], [], 'Terminal alone: no caret rows');
+  assert.equal(add.querySelector('[data-face]').dataset.face, 'terminal', 'no CLI found here, so Terminal is the face');
   click(add.querySelector('[data-face]'));
   await flush();
   assert.deepEqual(p.calls.added, [['home-server', undefined]], 'opened while the machine is refused, with no setup asked first');
@@ -1166,17 +795,21 @@ test('a close dev-api refuses keeps the tab and says why', async(t) => {
   assert.equal(p.$('[data-stub="UiBanner"]').getAttribute('label'), 'Terminal 1: dev-api is not answering');
 });
 
-test('the tabs follow another browser\'s: read again every few seconds while the tab is in front (T6)', async(t) => {
+test('the tabs follow another browser\'s: dev-api pushes the workspace, and the page reads it where nothing pushes (T6)', async(t) => {
   const p = machinePage({ doc: page(machine(), [terminal('a1', 'Terminal 1')]) });
 
   t.after(p.unmount);
   await flush();
-  assert.ok(p.vm().timer, 'a read on a timer');
-  assert.match(read('pages/MachineWorkspace.vue'), /const READ_MS = 5_000;/);
-  assert.match(read('pages/MachineWorkspace.vue'), /if \(!document\.hidden\) \{\n\s+this\.read\(\);/);
-  p.state.doc = page(machine(), [terminal('a1', 'build'), terminal('a2', 'Terminal 2')]);
-  await p.vm().read();
+  const watched = p.calls.watched['/me/machine-workspaces/home-server'];
+
+  assert.equal(watched?.every, 5_000, 'watched at the hub\'s cadence');
+  const reads = p.calls.reads;
+
+  assert.deepEqual(await watched.read(), page(machine(), [terminal('a1', 'Terminal 1')]), 'with no socket, the page\'s own read is the poll');
+  assert.equal(p.calls.reads, reads + 1);
+  watched.cb(page(machine(), [terminal('a1', 'build'), terminal('a2', 'Terminal 2')]));
   await flush();
+  assert.equal(p.calls.reads, reads + 1, 'a push is taken as it is');
   assert.deepEqual(p.$$('[data-testid="machine-terminal-tab"] [data-stub="UiText"]').map((n) => n.textContent), ['build', 'Terminal 2']);
   p.state.doc = page(machine(), [terminal('a1', 'build'), terminal('a2', 'Terminal 2'), terminal('a3', 'Terminal 3')]);
   await p.vm().read();
@@ -1186,6 +819,15 @@ test('the tabs follow another browser\'s: read again every few seconds while the
   await p.vm().read();
   await flush();
   assert.equal(p.vm().shown, 'a2', 'the shown tab closed elsewhere: the one beside it, not the first');
+  // A push that is not the workspace changes nothing; removed in another browser, the hub cannot read the path, so it
+  // is polled with this page's read, which says why.
+  watched.cb(null);
+  await flush();
+  assert.equal(p.$$('[data-testid="machine-terminal-tab"]').length, 2);
+  p.state.fail = Object.assign(new Error('That workspace is not here.'), { status: 404 });
+  watched.cb(await watched.read());
+  await flush();
+  assert.ok(p.$('[data-testid="workspace-cant-open"]'));
 });
 
 test('a terminal refused for its machine reads the machine again, once for a burst; its box\'s fix opens the sheet', async(t) => {
@@ -1248,7 +890,7 @@ test('none of a pod workspace\'s rail is on the page (W3), and a pod workspace k
   const text = read('pages/MachineWorkspace.vue');
   const source = [...text.matchAll(/^import[\s\S]*?from '[^']+';$/gm)].map(([line]) => line).join('\n') + text.slice(text.indexOf('<template>'));
 
-  for (const part of ['WorkspaceRail', 'StageSteps', 'WorkspaceLinks', 'WorkspacePr', 'WorkspaceReview', 'WorkspacePreview', 'WorkspaceStart', 'MembersSheet', 'requireSetup', 'ConversationTab.vue']) {
+  for (const part of ['WorkspaceRail', 'StageSteps', 'WorkspaceLinks', 'WorkspacePr', 'WorkspaceReview', 'WorkspacePreview', 'WorkspaceStart', 'MembersSheet', 'requireSetup']) {
     assert.doesNotMatch(source, new RegExp(`\\b${ part.replace('.', '\\.') }\\b`), part);
   }
   const p = machinePage({ doc: page(machine(), [terminal('a1', 'Terminal 1')]) });
@@ -1285,7 +927,7 @@ test('a phone: the tabs are rows, New terminal is a row, the action is in a bar 
 
   assert.deepEqual(rows.map((r) => r.querySelector('[data-face]').textContent), ['Terminal 1', 'Terminal 2']);
   assert.deepEqual([...rows[0].querySelectorAll('[data-row]')].map((n) => n.textContent), ['Rename', 'Close']);
-  assert.equal(p.$('[data-testid="machine-terminal-new-phone"]').textContent, 'New terminal');
+  assert.equal(p.$('[data-testid="machine-terminal-new-phone"] [data-face]').textContent, 'New terminal');
   const bar = p.$('[data-stub="StickyBar"]');
 
   assert.equal(bar.getAttribute('edge'), 'bottom');

@@ -1,0 +1,233 @@
+/**
+ * Machines A3 through agents-api itself: a machine workspace's conversation made, started and typed into over the real
+ * state-api.mjs and machine-ssh.mjs, with a stand-in ssh first on its PATH that runs the machine's side here, in a
+ * home of the `User` its config names, where the claude stand-in is installed in ~/.local/bin.
+ *
+ * What it shows: the CLI runs on the machine, in the folder, under the holder and not under agents-api (C1), with no
+ * pod connection asked for (C3); agents-api stopping leaves it running, and the next agents-api attaches to it by
+ * offset and does not start another (C9); ending the conversation ends it there and removes its files (C10).
+ */
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DIE_WITH_PARENT } from './die-with-parent.mjs';
+
+const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const STUB = path.join(PKG, 'tests/fixtures/machine-stubs/claude');
+const TOKEN = 'e'.repeat(64);
+const MID = 'abcde12345';
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let dir;
+let port;
+let agents;
+
+// A master makes its socket and stays while it is there; a client runs its command as the config's User, in that
+// user's home, with its own stdin.
+const FAKE_SSH = `#!/bin/sh
+for a; do last=$a; done
+sock=; op=; master=; cfg=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -S) sock=$2; shift ;;
+    -O) op=$2; shift ;;
+    -F) cfg=$2; shift ;;
+    -M) master=1 ;;
+    -tt) echo "$*" >> "$HOME/tty-asked" ;;
+    -o) shift ;;
+  esac
+  shift
+done
+if [ "$op" = check ]; then [ -e "$sock" ]; exit $?; fi
+if [ "$op" = exit ]; then rm -f "$sock"; exit 0; fi
+if [ -n "$master" ]; then : > "$sock"; while [ -e "$sock" ]; do sleep 0.1; done; exit 255; fi
+[ -e "$sock" ] || { echo 'user@host: Permission denied (publickey).' >&2; exit 255; }
+HOME=$HOME/$(sed -n 's/^User //p' "$cfg"); export HOME
+cd "$HOME" || exit 1
+exec /bin/sh -c "$last"
+`;
+
+async function until(check, what, ms = 20_000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) {
+    if (await check()) {
+      return;
+    }
+  }
+  assert.fail(`timed out waiting for ${ what }`);
+}
+
+async function post(route, body) {
+  const res = await fetch(`http://127.0.0.1:${ port }${ route }`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-state-token': TOKEN }, body: JSON.stringify(body),
+  });
+
+  return { status: res.status, body: await res.json() };
+}
+
+const seedDir = () => path.join(dir, 'seed');
+const machineHome = () => path.join(dir, 'homes', 'dev');
+const holder = (conv) => path.join(machineHome(), '.workbench', MID, conv);
+const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** agents-api on the test's folders; resolves once it listens. */
+async function startAgents() {
+  agents = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seedDir(), 'state-api.mjs')], {
+    env: {
+      ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('TMUX'))),
+      PATH:                 `${ path.join(dir, 'bin') }:${ process.env.PATH }`,
+      HOME:                 path.join(dir, 'homes'),
+      CLAUDE_HARNESS_API:   'http://127.0.0.1:1',
+      STATE_API_PORT:       String(port),
+      STATE_API_SEED:       seedDir(),
+      STATE_API_TOKEN_FILE: path.join(dir, 'token'),
+      STATE_API_AGENT_ROOT: path.join(dir, 'agent'),
+      STATE_API_WORKSPACES: path.join(dir, 'workspaces'),
+      STATE_API_PROC:       path.join(dir, 'proc'),
+    },
+    stdio: ['ignore', 'ignore', fs.openSync(path.join(dir, 'agents.log'), 'a')],
+  });
+  await until(() => fetch(`http://127.0.0.1:${ port }/served`).then((r) => r.ok, () => false), 'agents-api to listen');
+}
+
+before(async() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'machines-a3-c-'));
+  const w = path.join(dir, 'agent');
+
+  for (const sub of ['seed', 'bin', 'agent/sessions', 'agent/conversations', 'agent/.home', 'workspaces', 'proc', 'homes/dev/proj', 'homes/dev/.local/bin']) {
+    fs.mkdirSync(path.join(dir, sub), { recursive: true });
+  }
+  for (const name of fs.readdirSync(path.join(PKG, 'seed/agent')).filter((n) => /\.(mjs|py)$/.test(n) || n === 'machine-askpass.sh')) {
+    fs.copyFileSync(path.join(PKG, 'seed/agent', name), path.join(seedDir(), name));
+  }
+  for (const shared of ['chat-read.mjs', 'chat-frames.mjs', 'chat-socket.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'agent-reads.mjs', 'terminal-socket.mjs', 'dev-api/ws-frame.mjs']) {
+    fs.copyFileSync(path.join(PKG, shared), path.join(seedDir(), path.basename(shared)));
+  }
+  fs.writeFileSync(path.join(seedDir(), 'sessions.sh'), fs.readFileSync(path.join(PKG, 'seed/agent/sessions.sh'), 'utf8')
+    .replace(/^(SESSIONS|WORKDIR|AGENT_HOME|PANES|IMAGES)=\/workspace\//gm, `$1=${ w }/`)
+    .replace('/bin/sh /seed/sessions.sh', `/bin/sh ${ seedDir() }/sessions.sh`), { mode: 0o755 });
+  // Anything started in the pod leaves a mark: a machine's conversation never does.
+  fs.writeFileSync(path.join(seedDir(), 'shell.sh'), `#!/bin/sh\necho "$1" >> ${ dir }/pod-pane\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'bin/claude'), `#!/bin/sh\necho "$@" >> ${ dir }/pod-claude\nexit 1\n`, { mode: 0o755 });
+  // The pod's connection helper, which a pod chat asks at every start (claude-stream-connection.mjs): never a machine's.
+  fs.writeFileSync(path.join(seedDir(), 'claude-platform-env.mjs'), `import fs from 'node:fs';\nfs.appendFileSync(${ JSON.stringify(path.join(dir, 'pod-connection')) }, process.argv.slice(2).join(' ') + '\\n');\n`);
+  fs.writeFileSync(path.join(dir, 'bin/tmux'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'bin/kubectl'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(machineHome(), '.local/bin/claude'), `#!/bin/sh\nexec ${ process.execPath } ${ STUB } "$@"\n`, { mode: 0o755 });
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', '', '-f', path.join(dir, 'hostkey')]);
+  const hostLine = fs.readFileSync(path.join(dir, 'hostkey.pub'), 'utf8').trim().split(' ').slice(0, 2).join(' ');
+
+  fs.writeFileSync(path.join(dir, 'bin/ssh'), FAKE_SSH, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'bin/ssh-keyscan'), `#!/bin/sh\necho "host ${ hostLine }"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'proc/stat'), `cpu 1 2 3\nbtime ${ Math.floor(Date.now() / 1000) - 3600 }\n`);
+  fs.writeFileSync(path.join(dir, 'token'), TOKEN, { mode: 0o600 });
+  port = await new Promise((resolve) => {
+    const probe = net.createServer().listen(0, '127.0.0.1', () => {
+      const { port: free } = probe.address();
+
+      probe.close(() => resolve(free));
+    });
+  });
+  await startAgents();
+  assert.equal((await post('/machines/key', { id: MID, name: 'dev' })).status, 200);
+  const scanned = (await post('/machines/scan', { id: MID, host: 'host', port: 22 })).body;
+
+  assert.equal((await post('/machines/pin', { id: MID, host: 'host', port: 22, type: scanned.type, key: scanned.key })).status, 200);
+  assert.equal((await post('/machines/check', { id: MID, host: 'host', port: 22, user: 'dev', signIn: 'key' })).body.state, 'connected');
+});
+
+after(async() => {
+  agents?.kill('SIGKILL');
+  if (dir) {
+    for (const conv of fs.existsSync(path.join(machineHome(), '.workbench', MID)) ? fs.readdirSync(path.join(machineHome(), '.workbench', MID)) : []) {
+      for (const name of ['pid', 'tpid']) {
+        try {
+          process.kill(Number(read(path.join(holder(conv), name))), 'SIGKILL');
+        } catch {}
+      }
+    }
+    for (const sock of fs.readdirSync(path.join(dir, 'agent/.machines', MID)).filter((n) => /^m\d+$/.test(n))) {
+      fs.rmSync(path.join(dir, 'agent/.machines', MID, sock), { force: true });
+    }
+    await sleep(300);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a machine chat runs its CLI on the machine; agents-api stopping leaves it there, the next attaches to it, and an end ends it (C1, C3, C9, C10)', async() => {
+  const folder = path.join(machineHome(), 'proj');
+  const made = await post('/conversations/new', { machine: { id: MID, workspace: 'lab', folder }, adapter: 'stream-json' });
+
+  assert.equal(made.body.id, 'm-lab-1', JSON.stringify(made.body));
+  const id = made.body.id;
+  const out = () => read(path.join(holder(id), 'out'));
+
+  assert.equal((await post('/conversations/start', { id, cli: 'claude' })).status, 200);
+  assert.equal((await post('/conversations/type', { id, text: 'STUB_HOSTNAME' })).status, 200);
+  await until(() => out().includes(folder), 'the folder said from the machine');
+  const pid = Number(read(path.join(holder(id), 'pid')));
+
+  // C1: on the machine, in the folder, under the holder, and not a child of agents-api.
+  assert.equal(fs.readlinkSync(`/proc/${ pid }/cwd`), fs.realpathSync(folder));
+  assert.notEqual(Number(read(`/proc/${ pid }/stat`).split(') ')[1].split(' ')[1]), agents.pid);
+  assert.match(read(`/proc/${ pid }/environ`), /HOME=[^\0]*\/homes\/dev\0/);
+  assert.doesNotMatch(read(`/proc/${ pid }/environ`), /(^|\0)(STATE_API_|CLAUDE_HARNESS_API)/, 'nothing of agents-api\'s environment');
+  assert.equal(read(path.join(dir, 'homes/tty-asked')), '', 'a chat\'s ssh asks for no terminal');
+  // C3: nothing of the pod's claude: no claude run here, no pane, and no connection record written for it.
+  assert.equal(read(path.join(dir, 'pod-claude')), '');
+  assert.equal(read(path.join(dir, 'pod-pane')), '');
+  assert.equal(read(path.join(dir, 'pod-connection')), '', 'the pod\'s connection helper is never asked');
+
+  // C9: a turn running, agents-api told to stop.
+  assert.equal((await post('/conversations/type', { id, text: 'STUB_SLOW 10 300' })).status, 200);
+  await until(() => (out().match(/tick \d+\/10/g) || []).length >= 2, 'two ticks');
+  const stopped = new Promise((resolve) => agents.on('exit', resolve));
+
+  agents.kill('SIGTERM');
+  await stopped;
+  assert.ok(alive(pid), 'the CLI goes on on the machine');
+  const had = Number(read(path.join(dir, 'agent/sessions', `${ id }.machine-offset`)));
+
+  assert.ok(had > 0 && had <= out().length, `the offset kept: ${ had }`);
+  await startAgents();
+  await until(() => out().includes('"result"') && out().includes('tick 10/10'), 'the turn to finish');
+  await until(() => Number(read(path.join(dir, 'agent/sessions', `${ id }.machine-offset`))) === fs.statSync(path.join(holder(id), 'out')).size, 'all of it read');
+  assert.equal(Number(read(path.join(holder(id), 'pid'))), pid, 'attached to, not started again');
+  // Its history, copied from the machine into the cache home before the attach.
+  const cached = path.join(dir, 'agent/.machine-cache', id, '.claude/projects', fs.realpathSync(folder).replace(/\//g, '-'));
+
+  assert.ok(fs.existsSync(cached) && fs.readdirSync(cached).some((n) => n.endsWith('.jsonl')), 'the transcript in the cache');
+  assert.equal((await post('/conversations/type', { id, text: 'after' })).status, 200);
+  await until(() => /stub reply \d+: /.test(out()), 'an answer after the restart');
+
+  // C10: ended, its CLI ends on the machine within 10 s and its files go.
+  const t0 = Date.now();
+
+  assert.equal((await post('/conversations/end', { id })).status, 200);
+  await until(() => !alive(pid) && !fs.existsSync(holder(id)), 'the CLI ended and its files gone', 10_000);
+  assert.ok(Date.now() - t0 < 10_000);
+  assert.equal(read(path.join(dir, 'pod-claude')), '', 'and nothing ran here at any point');
+
+  // One made with the terminal asked for, as the sign-in's is: on a machine it still runs structured, on the machine.
+  const other = (await post('/conversations/new', { machine: { id: MID, workspace: 'lab', folder }, adapter: 'tmux' })).body.id;
+  const started = await post('/conversations/start', { id: other, cli: 'claude' });
+
+  assert.equal(started.body.adapter, 'stream-json', JSON.stringify(started.body));
+  await until(() => fs.existsSync(path.join(holder(other), 'pid')), 'its holder on the machine');
+  assert.equal(read(path.join(dir, 'pod-pane')), '', 'never a pane here');
+  assert.equal((await post('/conversations/end', { id: other })).status, 200);
+  // Mutations: the detach on SIGTERM gone - the CLI ends with agents-api; machineOpts's spawn gone - claude runs here
+  // (pod-claude); `machine: true` gone - the pod's connection helper is asked; restore without the offset - ticks twice.
+});

@@ -174,8 +174,9 @@ export function claudeStreamConnected(Base, deps = {}) {
     }
 
     async startSession(opts = {}) {
-      // Already running: the base answers with what it has, and nothing is asked again.
-      if (this.proc && !this._exited && this.started && !this.paused) {
+      // Already running: the base answers with what it has, and nothing is asked again. A machine's runs on the
+      // machine's own sign-in, never this pod's (machines spec C3).
+      if (opts.machine || (this.proc && !this._exited && this.started && !this.paused)) {
         return super.startSession(opts);
       }
       const sessionsDir = this._connectionSessions(opts);

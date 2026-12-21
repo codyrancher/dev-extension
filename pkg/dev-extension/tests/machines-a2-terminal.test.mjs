@@ -76,7 +76,8 @@ function freePort() {
   });
 }
 
-async function until(check, what, ms = 8_000) {
+// Roomy: beside other suites a loaded pod takes seconds to draw a tmux screen.
+async function until(check, what, ms = 20_000) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) {
     if (await check()) {
       return;
@@ -224,6 +225,8 @@ test('a terminal types into the machine\'s shell in the folder and tmux session,
   assert.deepEqual(names.filter((n) => !['PWD', 'OLDPWD', 'SHLVL', '_', 'LC_CTYPE'].includes(n)), ['HOME', 'PATH', 'TERM']);
   assert.equal(tmuxOf('withtmux', 'list-sessions', '-F', '#{session_name} #{session_attached}').stdout.trim(), `${ session } 1`, 'inside the tab\'s session');
   first.type('top -b -d 60 | head -n 1 >/dev/null; sleep 600\r');
+  // In the session before the socket goes, or the reattach finds an idle prompt and shows nothing of T2.
+  await until(() => first.out.includes('sleep 600'), 'the long command typed');
   first.ws.close();
   await until(() => first.closed, 'the socket closed');
   await sleep(500);

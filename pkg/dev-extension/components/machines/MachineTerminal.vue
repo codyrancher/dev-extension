@@ -52,6 +52,18 @@ export default {
     },
   },
 
+  watch: {
+    /**
+     * Refused for the machine's sake, the terminal waits for the fix rather than asking again; once the machine is
+     * signed in again (the card's fix, then its check), it is asked for once more, by itself.
+     */
+    'machine.state'(state) {
+      if (state === 'connected' && Number(this.report?.status?.code) === 409 && this.report?.state === 'closed') {
+        this.$refs.terminal?.reconnect();
+      }
+    },
+  },
+
   methods: {
     socketUrl(size, road) {
       return machineTerminalUrl(this.workspace, this.tab, size, road);

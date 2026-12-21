@@ -100,6 +100,9 @@ export function machineLabel(machine) {
 export function machineStateLines(machine) {
   const { name } = machine;
   const { tone } = machineStatus(machine);
+  // agents-api says `open` when a refusal came while masters it signed in before still serve their tabs; without it,
+  // nothing open is being served, and saying it keeps working would not be true.
+  const open = machine.detail?.open ? ['What is open keeps working.'] : [];
 
   switch (machine.state) {
   case 'new':
@@ -107,13 +110,13 @@ export function machineStateLines(machine) {
   case 'connecting':
     return { tone, lines: ['Connecting…'], spinner: true };
   case 'key-refused':
-    return { tone, lines: [`${ name } refused the key.`] };
+    return { tone, lines: [`${ name } refused the key.`, ...open] };
   case 'password-refused': {
     const prompt = machinePrompt(machine);
 
     return prompt
       ? { tone, lines: [`${ name } asked "${ prompt }", which is not a password.`, 'Workbench can sign in with a password or a key only.'] }
-      : { tone, lines: [`${ name } refused the password.`, 'What is open keeps working.'] };
+      : { tone, lines: [`${ name } refused the password.`, ...open] };
   }
   case 'host-key-changed':
     return { tone, lines: [`${ name }'s host key changed.`, 'Trust the new one only if you changed it yourself.'] };
@@ -208,7 +211,8 @@ export function machineActions(machine, { sheet = false } = {}) {
 
   switch (machine.state) {
   case 'new':
-    return { face: { id: 'finish', label: 'Finish adding' }, caret: [remove] };
+    // Pinned already (an add sheet closed at the sign-in): Check signs in as it stands, Finish adding gives the step.
+    return { face: { id: 'finish', label: 'Finish adding' }, caret: machine.pinned ? [check, remove] : [remove] };
   case 'connecting':
     return {
       face: newWorkspace, faceDisabled: true, faceTitle: `Waits until ${ name } is connected`, caret: [remove],
