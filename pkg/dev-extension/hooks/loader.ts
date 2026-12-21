@@ -682,9 +682,6 @@ export async function applyHooksSnapshot(
 
   await hydrateMissingSources(records);
 
-  // F-6: set booting marker synchronously before evaluating hooks; clear on rAF after mount.
-  writeSession(BOOTING_KEY, '1');
-
   try {
     const runtime = await loadRuntimeChunk();
     const probe = runtime.probeHookRuntime();
@@ -715,6 +712,9 @@ export async function applyHooksSnapshot(
       return;
     }
     snapshotDrawn = seq;
+    // F-6: up only for the hooks' own evaluation and mount, which wait on nothing, and down on the frame after. Up
+    // during the chunk fetches above, a load stalled on the network (an outage, then a reload) would count as a hang.
+    writeSession(BOOTING_KEY, '1');
     const api = createHookApi({
       vue:          VueRuntime,
       rancherStore: opts.store ?? null,
