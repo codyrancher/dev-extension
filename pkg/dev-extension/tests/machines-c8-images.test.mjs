@@ -69,6 +69,8 @@ const agyProc = () => fakeProc(({ id, method }, say) => {
 /** A chat of `cli` with `opts`; `sent()` is the content of every message its CLI was sent. */
 async function chat(t, cli, opts = {}) {
   const proc = cli === 'claude' ? claudeProc(opts.slow) : agyProc();
+
+  t.proc = proc;
   const Adapter = cli === 'claude' ? ClaudeStreamAdapter : AgyAcpAdapter;
   const adapter = new Adapter({
     id: 'm-proj-a-1', exitGraceMs: 30, killGraceMs: 30, isLockHeld: () => false, ...opts, spawn: () => proc,
@@ -109,6 +111,17 @@ for (const cli of ['claude', 'agy']) {
     await assert.rejects(() => c.adapter.sendTurn(WORDS), /FAKE\.png is no longer here: attach it again\./);
     assert.deepEqual(c.sent(), []);
     assert.deepEqual(c.adapter.state.turns, []);
+  });
+
+  test(`${ cli } on a machine: what its transport still holds is the state's machineHeld, which the page draws as waiting (C8)`, async(t) => {
+    const c = await chat(t, cli, { machine: true });
+
+    assert.equal(c.adapter.state.machineHeld, undefined);
+    t.proc.emit('held', ['FAKE held']);
+    assert.deepEqual(c.adapter.snapshot().machineHeld, ['FAKE held']);
+    t.proc.emit('held', []);
+    assert.deepEqual(c.adapter.snapshot().machineHeld, []);
+    // Mutation: the adapter not listening.
   });
 
   test(`${ cli } in the pod: a path in the words stays words, as before`, async(t) => {

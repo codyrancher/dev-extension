@@ -1609,7 +1609,10 @@ export function updateWords(kind, { busy = null, until = '' } = {}, { locale, ti
  * the agent is waking, a message already on its way is still `queued`: it waits for the start, and "sending" for
  * twenty seconds would say something is stuck.
  *
- * @param {{ failed?: boolean, inQueue?: boolean, held?: boolean, queued?: boolean }} turn
+ * A machine chat's message the machine has not taken yet (`machineHeld`, machineHeldTurn) is queued too, waiting for
+ * the machine rather than for the socket.
+ *
+ * @param {{ failed?: boolean, inQueue?: boolean, held?: boolean, machineHeld?: boolean, queued?: boolean }} turn
  * @param {string} agent "Claude" or "Antigravity".
  * @param {{ waking?: boolean }} [opts]
  * @returns {{ word: string, tone: string, title: string } | null}
@@ -1627,6 +1630,9 @@ export function heldBadge(turn, agent = 'the agent', { waking = false } = {}) {
   if (turn.held) {
     return { word: 'queued', tone: 'waiting', title: 'Sends once connected' };
   }
+  if (turn.machineHeld) {
+    return { word: 'queued', tone: 'waiting', title: `Waiting for the machine: ${ agent } gets it once the machine answers` };
+  }
   if (turn.queued && waking) {
     return { word: 'queued', tone: 'waiting', title: `Sends once ${ agent } is ready` };
   }
@@ -1635,6 +1641,23 @@ export function heldBadge(turn, agent = 'the agent', { waking = false } = {}) {
   }
 
   return null;
+}
+
+/**
+ * The key of the person's newest message on a machine chat while the machine has not taken it (C8), or ''. agents-api
+ * names what it holds for a machine that is not answering (`machineHeld`, their texts) and keeps the turn `working`
+ * from the send, so without this the message was drawn as sent, with the agent at work on it. A message sent while an
+ * earlier turn runs waits in the queue (`inQueue`), not here: only the newest turn can be the one held.
+ *
+ * @param {Array<{ key: string, role: string, text?: string }>} messages
+ * @param {string[]} [held]
+ * @returns {string}
+ */
+export function machineHeldTurn(messages, held = []) {
+  const last = (messages || []).filter((m) => m?.role === 'user').at(-1);
+  const key = last ? promptKey(String(last.text || '')) : '';
+
+  return key && (held || []).some((text) => matchesPromptKey(promptKey(String(text || '')), key)) ? last.key : '';
 }
 
 /**

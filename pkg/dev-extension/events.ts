@@ -641,6 +641,7 @@ if (typeof document !== 'undefined') {
  */
 export function watch(path: string, onValue: Listener, opts: { every?: number; read?: () => Promise<Json> } = {}): () => void {
   let entry = watches.get(path);
+  const created = !entry;
 
   if (!entry) {
     entry = {
@@ -672,6 +673,18 @@ export function watch(path: string, onValue: Listener, opts: { every?: number; r
     // Registered and waiting: onSetupReleased starts polling and connects once Cluster Setup finishes.
   } else if (up) {
     sendSubscription();
+    // A path the socket's subscription still names, because the page that watched it let go in this same navigation
+    // and the next one asked before the subscription went out: the hub never saw it leave, so it sends nothing until
+    // the answer changes, and this watcher would be blank till then (the machine page's machines, C11). Read it once.
+    if (created && sent.split('\n').includes(path)) {
+      const fresh = entry;
+
+      fresh.read().then((value) => {
+        if (watches.get(path) === fresh && !fresh.seen) {
+          deliver(fresh, value);
+        }
+      }).catch(() => {});
+    }
   } else {
     startPolling(entry);
     connect();

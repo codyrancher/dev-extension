@@ -416,7 +416,8 @@ export default {
     /** Whether the agent or any subagent/background task is currently working. */
     anyWorking() {
       // Nothing until a read has landed: a kept copy (chat-cache.mjs) may have been working when it was kept.
-      return !!(this.polledAt && (this.working || this.subagents.some((r) => r && isLive(r))));
+      // Not on a machine chat's message the machine has not taken (C8): that row says it waits, and nothing works yet.
+      return !!(this.polledAt && ((this.working && !this.machineWaiting) || this.subagents.some((r) => r && isLive(r))));
     },
     /** Whether there are working subagents/tasks for the person to inspect. */
     hasWorkingSubagents() {
@@ -443,7 +444,7 @@ export default {
     },
 
     statusLeft() {
-      return !!((this.view === 'main' && (this.anyWorking || this.asksYou)) || (this.signedOut && this.isClaude) || this.pasting || this.reconnecting || this.connecting || this.restingShown || this.goneShown);
+      return !!((this.view === 'main' && (this.anyWorking || this.asksYou || this.machineWaiting)) || (this.signedOut && this.isClaude) || this.pasting || this.reconnecting || this.connecting || this.restingShown || this.goneShown);
     },
     /** The socket's one word (ST-1 to ST-3): connecting at first, reconnecting after a drop, and still connecting past 10 s. */
     connectionWords() {
@@ -2727,7 +2728,7 @@ export default {
               @press="toggleStrip"
             />
             <UiButton
-              v-if="view === 'main' && working"
+              v-if="view === 'main' && working && !machineWaiting"
               variant="link"
               size="xs"
               :busy="stopping"
@@ -2736,6 +2737,31 @@ export default {
             >
               {{ stopping ? 'Stopping…' : 'Stop' }}
             </UiButton>
+            <!--
+              A machine chat's message the machine has not taken (C8): agents-api says working from the send, but
+              nothing works on it until the machine answers. The disc and the word in the waiting token, as Connecting.
+              No Stop: an interrupt sent now would wait behind the message on the machine and end the turn it starts.
+            -->
+            <Row
+              v-if="view === 'main' && machineWaiting"
+              gap="2"
+              align="center"
+              role="status"
+              data-testid="chat-machine-waiting"
+            >
+              <UiDot
+                tone="waiting"
+                size="sm"
+              />
+              <UiText
+                size="sm"
+                tone="waiting"
+                truncate
+                :title="`${ agentName } gets your message once the machine answers.`"
+              >
+                Waiting for the machine
+              </UiText>
+            </Row>
             <!-- What is left of the line: its words truncate here, with the whole of them in their title. -->
             <Box
               v-if="(signedOut && isClaude) || pasting || reconnecting || connecting || restingShown || goneShown"

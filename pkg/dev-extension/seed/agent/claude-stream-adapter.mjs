@@ -392,6 +392,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     }
 
     this._attachProcessListeners(this.proc);
+    // What a machine's transport still holds of the person's messages (machine-transport.mjs, `held`).
+    this.proc.on?.('held', (texts) => this.updateState({ machineHeld: texts }));
 
     this.started = true;
     // Idle once claude has answered, and not before: a claude that exits at its start was said to be up, and a warm

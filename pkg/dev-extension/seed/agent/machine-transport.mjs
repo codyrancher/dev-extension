@@ -174,6 +174,7 @@ export function machineChat(at, { folder, argv, offsetFile, retryMs = 2_000, tim
     if (!done) {
       done = true;
       chats.delete(proc);
+      queue.length && proc.emit('held', []);
       words && stderr.emit('data', words);
       proc.emit('exit', code, null);
       proc.emit('close', code, null);
@@ -181,9 +182,21 @@ export function machineChat(at, { folder, argv, offsetFile, retryMs = 2_000, tim
     }
   };
   const signal = (name, file) => sh(at, SIGNAL, [name, file]).catch(() => null);
+  // The person's messages still here, oldest first, as their words (`held`): the chat draws them as waiting for the
+  // machine, not as a turn the CLI has (C8).
+  const held = () => proc.emit('held', queue.flatMap((line) => {
+    try {
+      const m = JSON.parse(line);
+      const text = [].concat(m.type === 'user' && m.message?.content || m.method === 'session/prompt' && m.params?.prompt || []).find((b) => b?.type === 'text')?.text;
+
+      return text ? [text] : [];
+    } catch {
+      return [];
+    }
+  }));
   // `n` lines on the machine now: those of them still queued here are gone from the queue.
   const shift = (n) => {
-    delivered >= 0 && queue.splice(0, n - delivered);
+    delivered >= 0 && queue.splice(0, n - delivered).length && held();
     delivered = n;
   };
   const say = () => {
@@ -274,6 +287,7 @@ export function machineChat(at, { folder, argv, offsetFile, retryMs = 2_000, tim
 
         typed = lines.pop();
         queue.push(...lines.map((line) => Buffer.from(`${ line }\n`)));
+        lines.length && held();
         pump();
         (typeof enc === 'function' ? enc : cb)?.();
 
