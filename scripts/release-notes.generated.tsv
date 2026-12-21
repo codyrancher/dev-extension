@@ -1,1 +1,1 @@
-0.3.1044	19c4e946b44b0aed	A Claude chat reopened after Workbench restarts its chat service shows every message, tool call and thought again, and its model, instead of only the last part of each reply.
+0.3.1045	19c4e946b44b0aed	A chat started in a workspace now always gets its tab. Before, a new chat that reused a closed chat's number was hidden under closed conversations.
