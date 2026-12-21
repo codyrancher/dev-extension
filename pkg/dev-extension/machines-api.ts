@@ -9,6 +9,7 @@ import { DEV_API, devFetch } from './api';
 import type { Json } from './api';
 import { socketAskSegment } from './socket-ask.mjs';
 import { uiAggStreamUrl } from './ui-aggregator-stream.mjs';
+import { conversationMachine } from './conversation-id.mjs';
 
 export type MachineState = 'new' | 'connecting' | 'connected' | 'key-refused' | 'password-refused' | 'host-key-changed' | 'unreachable';
 
@@ -73,6 +74,17 @@ export async function listMachines(): Promise<Machine[]> {
  */
 export function machineWorkspacePath(name: string): string {
   return `/dev/c/_/machine-workspaces/${ encodeURIComponent(name) }`;
+}
+
+/**
+ * Where a machine workspace's chat opens (spec C11): its workspace's page at that chat's tab, with the query a pod
+ * workspace's link takes (`?open=conversation&focus=<id>`, workspace-link.mjs). Read from the id itself, so every
+ * place that holds only an id opens it there rather than in the drawer. null for an id of any other kind.
+ */
+export function machineConversationRoute(id: string): { path: string; query: { open: 'conversation'; focus: string } } | null {
+  const name = conversationMachine(id);
+
+  return name ? { path: machineWorkspacePath(name), query: { open: 'conversation', focus: id } } : null;
 }
 
 /** Add one, state `new`: `{ name, host, port?, user, signIn }`. A key machine's answer has its `publicKey`. */

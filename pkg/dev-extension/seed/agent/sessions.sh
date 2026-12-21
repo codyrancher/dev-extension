@@ -80,8 +80,12 @@ ID=$2
 # A private workspace's conversations (multi-user phase 3) are a third kind, `h-<name>-<n>`, asked
 # for as `private:<name>` where the project goes. The `:` cannot occur in a project name, so the two
 # never meet; conversation-id.mjs parses the same base.
+#
+# A machine workspace's (designs/machines) are a fourth, `m-<name>-<n>`, asked for as `machine:<name>`. They run on the
+# machine: agents-api records where in `<id>.machine`, and nothing here starts their panes.
 PROJECT=''
 PRIVATE=''
+MACHINE=''
 LOCATION=''
 
 # Where a message waits for a pane to start, one file per conversation, beside the sessions so it
@@ -103,12 +107,13 @@ esac
 
 case "$PROJECT" in
   private:*) PRIVATE=${PROJECT#private:}; PROJECT='' ;;
+  machine:*) MACHINE=${PROJECT#machine:}; PROJECT='' ;;
 esac
 
-case "$PRIVATE" in
+case "$PRIVATE$MACHINE" in
   '') ;;
   *[!a-z0-9-]*|-*|*-)
-    echo "not a private workspace name: $PRIVATE" >&2
+    echo "not a private or machine workspace name: $PRIVATE$MACHINE" >&2
     exit 2
     ;;
 esac
@@ -140,6 +145,8 @@ esac
 
 if [ -n "$PRIVATE" ]; then
   BASE="h-$PRIVATE"
+elif [ -n "$MACHINE" ]; then
+  BASE="m-$MACHINE"
 elif [ -n "$PROJECT" ]; then
   BASE="p-$PROJECT"
 else
@@ -357,7 +364,7 @@ case "$VERB" in
     listed() {
       if [ "$VERB" = states-all ]; then
         case "$1" in
-          agent-*|agent_*-*|p-*-*|h-*-*) case "${1##*-}" in ''|*[!0-9]*) return 1 ;; esac ;;
+          agent-*|agent_*-*|p-*-*|h-*-*|m-*-*) case "${1##*-}" in ''|*[!0-9]*) return 1 ;; esac ;;
           *) return 1 ;;
         esac
       elif [ "$VERB" = state ]; then
@@ -564,7 +571,7 @@ case "$VERB" in
           # write it again after the pane is killed, and a reused id that kept it resumed the old
           # conversation - or ran fresh while the chat read the old, empty transcript (2026-11-26).
           # And which connection it started on (`<id>.connection`): the new one takes the cluster's choice.
-          rm -f "$QUEUE_DIR/$id" "$SESSIONS/$id.context.md" "$SESSIONS/$id.by" "$SESSIONS/$id.cost.json" "$SESSIONS/$id.launch" "$SESSIONS/$id.id" "$SESSIONS/$id.connection" 2>/dev/null || true
+          rm -f "$QUEUE_DIR/$id" "$SESSIONS/$id.context.md" "$SESSIONS/$id.by" "$SESSIONS/$id.cost.json" "$SESSIONS/$id.launch" "$SESSIONS/$id.id" "$SESSIONS/$id.connection" "$SESSIONS/$id.machine" "$SESSIONS/$id.machine-offset" 2>/dev/null || true
 
           # And its pane: the record shell.sh starts it from, and a tmux session still holding it.
           # A pane asked for again after `end` writes its record back with no directory beside it,

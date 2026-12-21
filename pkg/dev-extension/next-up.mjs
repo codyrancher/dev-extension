@@ -461,7 +461,9 @@ export function agentItems(conversations = [], {
     // its own origin, in its private workspace.
     const privateName = conversationPrivate(c.id) || String(c.private || '');
     const own = c.kind === 'private' || privateName ? privateName || 'a private workspace' : '';
-    const drawer = !own && (c.kind === 'drawer' || !c.workspace);
+    // Nor is a machine workspace's chat (designs/machines/spec.md, `m-<name>-<n>`): it opens on its machine workspace's page.
+    const machine = c.kind === 'machine' ? String(c.machineWorkspace || '') || 'a machine workspace' : '';
+    const drawer = !own && !machine && (c.kind === 'drawer' || !c.workspace);
 
     out.push({
       key:          `conv:${ c.id }`,
@@ -470,11 +472,12 @@ export function agentItems(conversations = [], {
       cls:          workClassOf({ conversation: c.id, kind: c.kind, workspace: c.workspace, row: rows.get(c.workspace) }),
       conversation: c.id,
       workspace:    c.workspace || '',
-      origin:       drawer ? 'drawer' : own ? 'private' : 'workspace',
+      ...(c.kind === 'machine' && c.machineWorkspace ? { machineWorkspace: String(c.machineWorkspace) } : {}),
+      origin:       drawer ? 'drawer' : own ? 'private' : machine ? 'machine' : 'workspace',
       // The work's subject, never the workspace's name (agentTitle).
       title:        agentTitle(c, { status: statuses[c.workspace], row: rows.get(c.workspace), drawer }),
-      where:        drawer ? 'drawer' : `in ${ own || placeOf(c.workspace, rows.get(c.workspace), statuses[c.workspace]) }`,
-      place:        drawer ? '' : own || placeOf(c.workspace, rows.get(c.workspace), statuses[c.workspace]),
+      where:        drawer ? 'drawer' : `in ${ own || machine || placeOf(c.workspace, rows.get(c.workspace), statuses[c.workspace]) }`,
+      place:        drawer ? '' : own || machine || placeOf(c.workspace, rows.get(c.workspace), statuses[c.workspace]),
       needs:        TASKS[task].label,
       why:          c.said ? String(c.said).slice(0, 300) : '',
       // A report's time is its agent's last turn: what Done holds it to, and what a newer turn moves.
@@ -1599,7 +1602,8 @@ const ALWAYS_STARTS = new Set(['review-asked', 'review-unstarted', 'issue-not-st
  * - `start` (2): starts the work in one press, then opens the modal on the started conversation;
  * - `pr` (3): a decision on a PR with no workspace: the workspace page's PR view in the modal;
  * - `drawer` (4): a drawer agent: the agent drawer at its conversation;
- * - `place` (5): GitHub in a new tab (Pick one, and the issue of a docs card whose docs repository is not known).
+ * - `place` (5): GitHub in a new tab (Pick one, and the issue of a docs card whose docs repository is not known);
+ * - `hooks-workspace` and `machine-workspace`: a private workspace's or a machine workspace's conversation, on its page.
  */
 export function faceRuleOf(item) {
   const task = item?.task;
@@ -1617,6 +1621,10 @@ export function faceRuleOf(item) {
   }
   if (String(item?.conversation || '').startsWith('h-') || String(item?.workspace || '').startsWith('h-')) {
     return 'hooks-workspace';
+  }
+  // A machine workspace's chat (designs/machines/spec.md C11): its workspace's page at its tab, never the drawer.
+  if (String(item?.conversation || '').startsWith('m-')) {
+    return 'machine-workspace';
   }
   if (isAgentCard(item) && !item.workspace) {
     return 'drawer';
@@ -1791,7 +1799,9 @@ export function nextUpRowActions(item, now = new Date()) {
   const pr = item?.number && item?.repo && !/^(issue|docs):/.test(String(item.subject || '')) ? { repo: item.repo, number: Number(item.number) } : null;
   const primary = {
     // A docs card that cannot start opens its issue (action-registry.mjs open-issue), not the pool's "Pick one".
-    id: item?.task === 'docs-not-started' && rule === 'place' ? 'open-issue' : { workspace: 'open', 'hooks-workspace': 'open-hooks-workspace', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url' }[rule],
+    id: item?.task === 'docs-not-started' && rule === 'place' ? 'open-issue' : {
+      workspace: 'open', 'hooks-workspace': 'open-hooks-workspace', 'machine-workspace': 'open-machine-workspace', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url',
+    }[rule],
     label: faceLabel(item, rule),
     rule,
     link,
@@ -1820,8 +1830,8 @@ export function nextUpRowActions(item, now = new Date()) {
       ...(item.workspace ? [{
         id: 'go-workspace', label: 'Go to the workspace page', leaves: true, link,
       }] : []),
-      // A drawer conversation's equivalent: the drawer, at it.
-      ...(!item.workspace && item.conversation ? [{ id: 'open-drawer', label: 'Open in the agent drawer' }] : []),
+      // A drawer conversation's equivalent: the drawer, at it. A machine chat's is its face, so it has none here.
+      ...(!item.workspace && item.conversation && rule !== 'machine-workspace' ? [{ id: 'open-drawer', label: 'Open in the agent drawer' }] : []),
     ].map((row) => ({ ...row, group: 'leave' })),
   ].filter((rows) => rows.length);
 
@@ -1881,6 +1891,8 @@ export function faceDoes(item, primary = nextUpRowActions(item).primary) {
     return `opens its workspace${ primary.link?.open === 'pr' && FACE_WORKSPACE_PR_AT[primary.link.focus] ? ` ${ FACE_WORKSPACE_PR_AT[primary.link.focus] }` : at(FACE_WORKSPACE_AT, primary.link?.open) }`;
   case 'drawer':
     return 'opens its conversation in the agent drawer';
+  case 'machine-workspace':
+    return 'opens its machine workspace at the conversation';
   case 'place':
     return 'opens GitHub in a new tab';
   default:

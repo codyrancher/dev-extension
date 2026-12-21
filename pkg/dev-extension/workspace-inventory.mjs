@@ -10,7 +10,7 @@
 //
 // Pure, so `node --test` loads it: tests/workspace-inventory.test.mjs.
 import { identityOf } from './workspace-identity.mjs';
-import { attentionRank, ATTENTION_RANK } from './stage-derive.mjs';
+import { attentionRank, ATTENTION_RANK, workspaceAgents } from './stage-derive.mjs';
 import { machineFolderShown, machineStatus, machineWorkspaceState } from './machine-words.mjs';
 
 /** What a row says after its stage, the status line's own copy of the stage taken off the front so it is said once. */
@@ -265,16 +265,24 @@ export function runSummary(states) {
 /**
  * The person's machine workspaces as the page's rows (designs/machines/screens-s1.md, section 7), from GET
  * /me/machines: each machine's workspaces, each naming its machine and its folder (`home · ~/home-server`). Mine only
- * (R1): another person's machine is none of the page's. A machine has no stages, and P1a no chats, so the Stage column
- * is empty and the row is in the rest; its State is the machine's, in its token, and its disc is the problem's while
- * there is one. `removing` holds the names whose remove was asked for, drawn as going until the list drops them.
+ * (R1): another person's machine is none of the page's. A machine has no stages, so the Stage column is empty; its
+ * State is the machine's, in its token, and its disc is the problem's while there is one. Its chats (dev-api's
+ * `/conversations`, `conversations`: the rows of `kind` machine, by `machineWorkspace`) group it as a pod workspace's
+ * agents do, so one asking puts it in Needs you (spec C11), and say when it last moved. `removing` holds the names whose
+ * remove was asked for, drawn as going until the list drops them.
  */
-export function machineWorkspaceRows(machines, { removing = {} } = {}) {
+export function machineWorkspaceRows(machines, { removing = {}, conversations = [] } = {}) {
+  const chats = (Array.isArray(conversations) ? conversations : []).filter((c) => c?.kind === 'machine' && c.machineWorkspace);
+  // The busiest chat of each, by the rule a pod workspace's agent is read by (workspaceAgents).
+  const agents = workspaceAgents(chats.map((c) => ({ ...c, workspace: c.machineWorkspace })));
+
   return (machines || []).flatMap((machine) => (machine?.workspaces || []).map((workspace) => {
     const going = !!removing[workspace.name];
     const state = machineWorkspaceState(machine, { removing: going });
     const problem = machineStatus(machine).level === 'problem';
-    const movedAt = Date.parse(workspace.made || '') || 0;
+    const own = chats.filter((c) => c.machineWorkspace === workspace.name);
+    const agent = going ? 'none' : agents[workspace.name] || 'none';
+    const movedAt = Math.max(Date.parse(workspace.made || '') || 0, ...own.map((c) => Date.parse(c.changedAt || c.at || '') || 0));
 
     return {
       key:       `machine:${ workspace.name }`,
@@ -290,16 +298,20 @@ export function machineWorkspaceRows(machines, { removing = {} } = {}) {
       stage:     '',
       next:      '',
       isMine:    true,
-      tone:      going || problem ? 'error' : 'muted',
+      tone:      going || problem ? 'error' : { input: 'asking', working: 'working' }[agent] || 'muted',
       dotTitle:  state.title,
+      // The page words it (agentLabel), as a pod workspace's: only an agent at work or waiting on you.
+      agent,
+      // The chat that asks, which Open lands on (spec C11).
+      asking:    going ? '' : own.find((c) => c.state === 'input')?.id || '',
       signal:    null,
       fresh:     false,
       refs:      [],
       cluster:   '',
       role:      '',
-      group:     'rest',
-      rank:      attentionRank(null),
-      run:       { state: going ? 'removing' : 'machine', live: [] },
+      group:     inventoryGroup(null, agent),
+      rank:      attentionRank({ agent }),
+      run:       { state: going ? 'removing' : 'machine', live: going ? [] : own.filter(liveConversation).map((c) => c.id) },
       runLabel:  state.word,
       runTone:   state.tone,
       runWhat:   state.title,

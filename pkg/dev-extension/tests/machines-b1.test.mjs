@@ -207,13 +207,14 @@ test('server.mjs serves each machine route once, under its op and class p:me, an
     // The id or name the path names, and the body for the routes that take one.
     assert.equal(serving[0].args, `${ /\{(id|name)\}/.test(route.path) ? ', m[1]' : '' }${ /\{tab\}/.test(route.path) ? ', m[2]' : '' }${ ['add', 'pin', 'password', 'workspaceAdd', 'terminalAdd', 'terminalRename'].includes(route.op) ? ', body' : '' }`, route.op);
   }
-  // The service's every route has a row, so nothing it can do is unguarded.
-  assert.deepEqual(Object.keys(machinesService({ k8s: async() => ({}), randomId: nextId })).sort(), MACHINES_ROUTES.map((r) => r.op).sort());
+  // The service's every route has a row, so nothing it can do is unguarded; chatPlace is POST /conversations' own, under
+  // MACHINES_CHAT's rights there (tests/machines-b3.test.mjs).
+  assert.deepEqual(Object.keys(machinesService({ k8s: async() => ({}), randomId: nextId })).sort(), [...MACHINES_ROUTES.map((r) => r.op), 'chatPlace'].sort());
 });
 
 test('machinesRun refuses by the caller\'s class before it reads the person, then runs the route as them with their own pod', async() => {
   const runs = [];
-  const make = (cls) => new Function('machinesRight', 'routeGuard', 'personHere', 'personIdOf', 'agentsApiFor', 'machines', `${ slice('machinesRun') }\nreturn machinesRun;`)(
+  const make = (cls) => new Function('machinesRight', 'routeGuard', 'personHere', 'personIdOf', 'agentsApiFor', 'machines', 'agentsHeldFor', 'conversationsRing', `${ slice('machinesRun') }\n${ slice('machinesWho') }\nreturn machinesRun;`)(
     machinesRight,
     { caller: async() => ({ class: cls }) },
     async() => {
@@ -235,6 +236,8 @@ test('machinesRun refuses by the caller\'s class before it reads the person, the
         return { machines: [] };
       },
     },
+    () => ({ conversations: new Map() }),
+    () => {},
   );
 
   await refused(make('agent')({}, 'scan', 'k3x9q2m7ab'), 403);

@@ -36,7 +36,7 @@ import { uiAggStatus } from './documents.mjs';
 
 /** The parts of a route a pattern may name: dev-api's own patterns for them, or a little wider. */
 const UI_AGG_ROUTE_PARTS = {
-  ':c':  '(?:agent(?:_[a-z0-9-]+)?-\\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\\d+)',
+  ':c':  '(?:agent(?:_[a-z0-9-]+)?-\\d+|[phm]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\\d+)',
   ':w':  '[a-z0-9][a-z0-9-]{0,120}',
   ':n':  '\\d+',
   ':p':  '(?:[\\w.-]+/[\\w.-]+/)?\\d+',

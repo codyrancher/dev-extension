@@ -63,6 +63,12 @@ export const MACHINES_ROUTES = [
   { method: 'GET', path: '/me/machine-workspaces/{name}/terminals/{tab}/terminal', op: 'terminal' },
 ];
 
+/**
+ * Starting a chat in a machine workspace (`POST /conversations` with `machineWorkspace`, plan step B3): not a route of its
+ * own, so not in MACHINES_ROUTES, but under the same rights as one the person's own agent pod may call.
+ */
+export const MACHINES_CHAT = { op: 'chat', agent: true };
+
 /** What agents-api says in `X-State-Features` once it serves `/machines/*` (seed/agent/state-api.mjs, step A1). */
 export const MACHINES_FEATURE = 'machines';
 
@@ -130,6 +136,39 @@ export function machinesWorkspaceName(name) {
   const text = String(name ?? '');
 
   return MACHINES_WORKSPACE_NAME.test(text) ? text : '';
+}
+
+/**
+ * The machine workspace a `POST /conversations` body asks for (`machineWorkspace`), '' for none; a 400 for a name that
+ * is not one, or for a body that names a workspace or a private workspace beside it (plan section 3).
+ */
+export function machinesChatAsked(body) {
+  const asked = body && typeof body === 'object' ? body.machineWorkspace : undefined;
+
+  if (asked === undefined || asked === null || asked === '') {
+    return '';
+  }
+  const name = typeof asked === 'string' ? machinesWorkspaceName(asked) : '';
+
+  if (!name) {
+    throw machinesFail(400, `"${ String(asked).slice(0, 60) }" is not a machine workspace's name.`);
+  }
+  if (body.workspace || body.private) {
+    throw machinesFail(400, 'A conversation is a workspace\'s, a private workspace\'s or a machine workspace\'s: only one of them.');
+  }
+
+  return name;
+}
+
+/**
+ * Whether `id` is a chat of machine workspace `name` as agents-api makes one: `m-<name>[_<location>]-<n>`. Asked by
+ * name, never by prefix: `m-lab-` is also the start of workspace `lab-2`'s ids.
+ */
+export function machinesOwnsId(name, id) {
+  const text = String(id || '');
+  const base = `m-${ name }`;
+
+  return !!machinesWorkspaceName(name) && text.startsWith(base) && /^(_[a-z0-9]([a-z0-9-]*[a-z0-9])?)?-\d+$/.test(text.slice(base.length));
 }
 
 /** A machine workspace's page. */
@@ -409,7 +448,7 @@ export function machinesWorkspaceList(items, userId) {
  * pod for the three routes marked `agent`; nobody else, a workspace's pod least of all. A 403 otherwise.
  */
 export function machinesRight(callerClass, op) {
-  const route = MACHINES_ROUTES.find((r) => r.op === op);
+  const route = op === MACHINES_CHAT.op ? MACHINES_CHAT : MACHINES_ROUTES.find((r) => r.op === op);
 
   if (!route) {
     throw machinesFail(404, 'No such path.');
@@ -472,6 +511,8 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
 
   /** The caller's machine workspace `name`, or a 404. */
   const workspaceOf = async(who, name) => (await workspaceRawOf(who, name)).workspace;
+  /** The chats of these machine workspaces in the caller's own pod's list (`who.conversations()`, their ids). */
+  const chatsOf = (who, names) => (who.conversations?.() || []).filter((id) => names.some((name) => machinesOwnsId(name, id)));
 
   /** The record's data changed by `data`, as a merge patch (server.mjs's k8s sends a PATCH as one). */
   function patch(who, machine, data) {
@@ -725,13 +766,14 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
     async remove(who, id) {
       const machine = await machineOf(who, id);
       const workspaces = await workspacesOf(who, machine);
+      const chats = chatsOf(who, workspaces.map((w) => w.name));
 
       await agent(who, '/machines/remove', {
         id:            machine.id,
         terminals:     workspaces.flatMap((w) => w.terminals.map((t) => `wb-${ machine.id }-${ t.tab }`)),
-        // A machine chat's id (`m-<workspace>`) comes with P1b's chats (plan step B3); until then there are none.
-        conversations: [],
+        conversations: chats,
       });
+      who.ended?.(chats);
       for (const w of workspaces) {
         await k8s(machinesRecordPath(who.userId, `${ MACHINES_WORKSPACE_PREFIX }${ w.name }`), { method: 'DELETE' }).catch(absent);
       }
@@ -784,6 +826,22 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       return machinesAnswer(201, { workspace: machinesWorkspaceView(machinesWorkspaceRecord(record)) });
     },
 
+    /**
+     * Where a chat of machine workspace `name` runs, as agents-api is told it on `/conversations/new` (plan section 3):
+     * `{ id, workspace, folder }`, read in the caller's own namespace, so another person's workspace is a 404. Made
+     * whatever the machine's state: agents-api holds a chat that cannot reach its machine until it can.
+     */
+    async chatPlace(who, name) {
+      const workspace = await workspaceOf(who, name);
+      const machine = await machineOf(who, workspace.machine).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+
+      if (!machine) {
+        throw machinesFail(409, `The machine ${ workspace.name } was on has been removed, so nothing can run there.`);
+      }
+
+      return { id: machine.id, workspace: workspace.name, folder: workspace.folder };
+    },
+
     async workspaceGet(who, name) {
       const workspace = await workspaceOf(who, name);
       const machine = await machineOf(who, workspace.machine).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
@@ -806,7 +864,15 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
     async workspaceRemove(who, name) {
       const workspace = await workspaceOf(who, name);
       const machine = await machineOf(who, workspace.machine).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+      const chats = chatsOf(who, [workspace.name]);
 
+      // Its chats' CLIs first, by their ids: ending one stops its CLI on the machine and keeps its transcript there (W6).
+      for (const chat of chats) {
+        if ((await agent(who, '/conversations/end', { id: chat }))?.ok !== true) {
+          throw machinesFail(502, `${ chat } could not be ended, so ${ workspace.name } is kept: ask again.`);
+        }
+      }
+      who.ended?.(chats);
       for (const t of machine ? workspace.terminals : []) {
         await agent(who, '/machines/terminal-end', { id: machine.id, session: `wb-${ machine.id }-${ t.tab }` });
       }

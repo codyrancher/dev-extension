@@ -77,6 +77,7 @@ import {
   assistantFeed, assistantView, followAssistant, markAssistantSeen, dismissAssistant, assistantSources, setFeedMode,
 } from '../assistant';
 import { workspaceRoute } from '../home/run-action';
+import { machineConversationRoute } from '../machines-api';
 import {
   createConversation, onConversations, heardConversations, sendToPane, whileHeld,
 } from '../conversations';
@@ -1196,7 +1197,13 @@ export default {
       if (action?.id === 'open-url' && message?.url) {
         window.open(message.url, '_blank', 'noopener');
       } else if (action?.id === 'open-conversation' && message?.conversation) {
-        if (message.workspace) {
+        // A machine workspace's chat is answered on its machine workspace's page, at its tab (spec C11): the drawer
+        // does not hold it. Read from the id, so the feed's other Open buttons, which pass only an id, go there too.
+        const onMachine = machineConversationRoute(message.conversation);
+
+        if (onMachine) {
+          router?.push(onMachine).catch(() => {});
+        } else if (message.workspace) {
           router?.push(workspaceRoute(message.workspace, { open: 'conversation', focus: message.conversation })).catch(() => {});
         } else {
           this.show(message.conversation);

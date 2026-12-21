@@ -863,7 +863,7 @@ export const OPENAPI = {
     '/me/machines/{id}': {
       delete: {
         operationId: 'removeMyMachine',
-        summary:     'Remove a machine: what runs there stops, its key, password, pin and records are deleted. The page\'s only.',
+        summary:     'Remove a machine: its workspaces\' chats and terminals stop, its key, password, pin and records are deleted. The page\'s only.',
         responses:   { 200: { description: '`{ removed: true, authorizedKeysComment }`: the comment of the authorized_keys line to take out by hand.' }, 404: { description: 'Not one of the caller\'s.' } },
       },
     },
@@ -923,8 +923,8 @@ export const OPENAPI = {
       },
       delete: {
         operationId: 'removeMyMachineWorkspace',
-        summary:     'Remove a machine workspace: its terminals end and its record goes; the folder stays as it was. The page\'s only.',
-        responses:   { 200: { description: '`{ removed: true }`.' }, 404: { description: 'Not one of the caller\'s.' } },
+        summary:     'Remove a machine workspace: its chats and terminals end and its record goes; the folder and the chats\' transcripts on the machine stay as they were. The page\'s only.',
+        responses:   { 200: { description: '`{ removed: true }`.' }, 404: { description: 'Not one of the caller\'s.' }, 502: { description: 'A chat could not be ended, so the workspace is kept.' } },
       },
     },
     '/me/machine-workspaces/{name}/terminals': {
@@ -1356,7 +1356,9 @@ export const OPENAPI = {
           '(`claude` or `agy`, for its pane), `model`, `effort` and `mode` (what that CLI starts with, every',
           'time its pane starts; each not named is GET /me/agent-defaults\' for the CLI, and \'\' the CLI\'s own),',
           '`by` (`panel` or `api`: whether the drawer lists it), `private` (one of the caller\'s private workspaces,',
-          'GET /me/private-workspaces: the id is `h-<name>-<n>`, and its pane runs in their own pod, in its tree), `start`',
+          'GET /me/private-workspaces: the id is `h-<name>-<n>`, and its pane runs in their own pod, in its tree),',
+          '`machineWorkspace` (one of the caller\'s machine workspaces, GET /me/machines: the id is `m-<name>-<n>`, and its CLI',
+          'runs on the machine, in the workspace\'s folder; neither `workspace` nor `private` beside it), `start`',
           '(start its pane detached now) and `prepare` (with `start`: start a stopped workspace and prepare',
           'it if its pod is up, never waiting for the pod; `prepared` says whether it was).',
           '',
@@ -1372,7 +1374,9 @@ export const OPENAPI = {
         responses:   {
           200: { description: '`{ id, title, workspace, cli, model, effort, mode, adapter, started, prepared?, queued? }`; `adapter` is the runtime its start ran when it was started, else the one the agent pod wrote for it (\'\' when it wrote none), with `fallback` when that start fell back to the terminal; and `queued` all that is waiting for its pane.' },
           400: { description: 'A field that is not what it should be.' },
-          409: { description: 'The workspace is being deleted.' },
+          403: { description: 'A workspace\'s pod asked for a machine workspace\'s chat, or a private or machine workspace was asked for by nobody\'s caller.' },
+          404: { description: 'The caller has no private workspace, or machine workspace, of that name.' },
+          409: { description: 'The workspace is being deleted, or the machine workspace\'s machine has been removed.' },
           502: { description: 'It was made, but its pane did not start.' },
           503: { description: 'agents-api could not be reached; see /system/agents-api.' },
         },

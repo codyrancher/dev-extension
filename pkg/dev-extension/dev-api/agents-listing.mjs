@@ -9,7 +9,7 @@
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name here is in the server's
 // scope: they all start with `agentsListing`/`AGENTS_LISTING`.
-import { isConversationId, conversationProject, conversationPrivate } from '../conversation-id.mjs';
+import { parseConversationId, isConversationId, conversationProject } from '../conversation-id.mjs';
 import { hookAsks } from '../agent-activity.mjs';
 
 /**
@@ -42,19 +42,24 @@ export function agentsListingEmpty() {
  */
 export function agentsListingRow(record) {
   const id = String(record?.id || '');
+  const parsed = parseConversationId(id);
 
-  if (!isConversationId(id)) {
+  if (!parsed) {
     return null;
   }
-  const workspace = conversationProject(id);
+  const workspace = parsed.project || '';
+  // A machine workspace's chat (`m-<name>`, designs/machines/spec.md 5.1) runs on its machine, not in a pod workspace.
+  const machineWorkspace = parsed.machineWorkspace || '';
   const wroteAgo = Number(record.wroteAgo);
   const cost = typeof record.cost === 'number' ? record.cost : NaN;
 
   return {
     id,
-    // A private workspace's (multi-user phase 3) has no workspace and is not the drawer's.
-    kind:         workspace ? 'workspace' : conversationPrivate(id) ? 'private' : 'drawer',
+    // A private workspace's (multi-user phase 3) has no workspace and is not the drawer's; nor has a machine workspace's.
+    kind:         workspace ? 'workspace' : parsed.privateWorkspace ? 'private' : machineWorkspace ? 'machine' : 'drawer',
     workspace,
+    // Which machine workspace, for the Assistant's asking row and the Workspaces page's groups (spec C11).
+    ...(machineWorkspace ? { machineWorkspace } : {}),
     // Which conversation under this id: the generation `sessions.sh new` stamped, or the directory's
     // birth for one made before there were stamps. See agentsListingReborn.
     born:         String(record.born || ''),

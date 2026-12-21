@@ -104,6 +104,7 @@ import { markConversationRead } from '../../../conversation-reads';
 import { taskDone } from '../../../task-done';
 import { listenForPresses, pressNow } from '../../../home/next-up-presses';
 import { workspaceRoute } from '../../../home/run-action';
+import { machineConversationRoute } from '../../../machines-api';
 import { WORKSPACE_ROUTE } from '../../../config/constants';
 import { NarrowMixin } from '../../../design/narrow';
 import { identityFromName } from '../../../workspace-identity.mjs';
@@ -2149,6 +2150,16 @@ export default {
         await this.openDrawer(item);
 
         return;
+      case 'machine-workspace': {
+        // Its machine workspace's page at the chat (spec C11); that page is not one the modal embeds.
+        const to = machineConversationRoute(String(item.conversation || ''));
+
+        if (to) {
+          this.$router.push(to);
+        }
+
+        return;
+      }
       case 'start':
         await this.begin(item, primary);
 

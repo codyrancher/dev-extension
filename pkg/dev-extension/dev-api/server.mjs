@@ -205,7 +205,9 @@ import { objectOwnerFor } from './object-owner.mjs';
 import {
   privateWorkspaceBody, privateWorkspaceList, privateWorkspaceListPath, privateWorkspaceOwnsId, privateWorkspaceTree, PRIVATE_WORKSPACE_HOOKS, PRIVATE_WORKSPACE_PREFIX,
 } from './private-workspaces.mjs';
-import { machinesRight, machinesService } from './machines.mjs';
+import {
+  machinesRight, machinesService, machinesOwnsId, MACHINES_CHAT,
+} from './machines.mjs';
 import { routeStatusOf } from './route-status.mjs';
 import {
   HOOKS_GUIDE_VERSION, hooksGuideMarkdown, hooksGuideStock,
@@ -7931,7 +7933,8 @@ const QUESTION_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
  * explained and tested. It is spelled again here because this file is one self-contained
  * script in a ConfigMap and can import nothing from the bundle - so when one changes, both do.
  */
-// `h-` is a private workspace's (multi-user phase 3, conversation-id.mjs); every route below takes the same three bases.
+// `h-` is a private workspace's (multi-user phase 3, conversation-id.mjs), and `m-` a machine workspace's chat (designs/machines
+// spec, X3); every route below takes the same four bases.
 const CONVERSATION_ID = new RegExp(`^${ CONV_ID_PATTERN }$`);
 
 /** agents-api's list as last heard, by id (agentsListingApply): what a listing folds into the document. */
@@ -8851,7 +8854,20 @@ async function machinesRun(req, op, ...args) {
   machinesRight((await routeGuard.caller(req))?.class, op);
   const person = await personHere(req);
 
-  return machines[op]({ userId: String(person.userId || personIdOf(person.owner) || ''), agents: () => agentsApiFor(person) }, ...args);
+  return machines[op](machinesWho(person), ...args);
+}
+
+/**
+ * `who` for the machine routes: whose namespace the records are in, their own pod's agents-api, the conversations that
+ * pod lists (a removal stops a machine workspace's chats, spec M9 and W6), and the pages to tell of those it ended.
+ */
+function machinesWho(person) {
+  return {
+    userId:        String(person.userId || personIdOf(person.owner) || ''),
+    agents:        () => agentsApiFor(person),
+    conversations: () => [...agentsHeldFor(person).conversations.keys()],
+    ended:         (ids) => ids.forEach((id) => conversationsRing(id, { ended: true })),
+  };
 }
 
 /** That `person` has private workspace `name`, or a 404: a conversation is started only in one of the caller's own. */
@@ -18655,12 +18671,12 @@ function agentsApiWrite(path, payload, opts) {
  * says it wrote: '' from one older than adapter-at-birth, which leaves the conversation flagless until its first start.
  */
 async function newConversation({
-  workspace = '', location = '', title = '', launch = null, own = '', cli = launch?.cli || '', adapter = '',
+  workspace = '', location = '', title = '', launch = null, own = '', machine = null, cli = launch?.cli || '', adapter = '',
 } = {}) {
   const asked = adapter === 'tmux' ? 'tmux' : await conversationAdapterFor(cli);
-  // `private` only when asked: an agents-api from before it ignores the field, which the id below catches.
+  // `private` and `machine` only when asked: an agents-api from before either ignores the field, which the id below catches.
   const made = await agentsApiWrite('/conversations/new', {
-    adapter: asked, workspace, location, title, ...(own ? { private: own } : {}),
+    adapter: asked, workspace, location, title, ...(own ? { private: own } : {}), ...(machine ? { machine } : {}),
   });
 
   if (!CONVERSATION_ID.test(String(made?.id || ''))) {
@@ -18669,6 +18685,11 @@ async function newConversation({
   if (own && !privateWorkspaceOwnsId(own, made.id)) {
     await endHeldConversation(made.id).catch(() => false);
     throw failure(503, `The agent pod made ${ made.id } for private workspace ${ own }: its agents-api is older than this Workbench, so ask again once it has been replaced.`);
+  }
+  // One made anywhere else would run in the pod, not on the machine: ended, never kept (spec 5.1).
+  if (machine && !machinesOwnsId(machine.workspace, made.id)) {
+    await endHeldConversation(made.id).catch(() => false);
+    throw failure(503, `The agent pod made ${ made.id } for machine workspace ${ machine.workspace }: its agents-api is older than this Workbench, so ask again once it has been replaced.`);
   }
   if (made.error) {
     console.error(`[dev-api] conversation ${ made.id }: ${ made.error }`);
@@ -19165,6 +19186,8 @@ async function conversationCreate(body, req) {
   const ask = conversationRequest(body);
   // A private workspace's (P3.10, plan 2.9): in the caller's own pod, in its tree there, and theirs alone.
   const own = ask.private || '';
+  // A machine workspace's (designs/machines/p1-plan.md, B3): run on the machine by the caller's own pod, theirs alone.
+  const onMachine = ask.machineWorkspace || '';
 
   // Only the sign-in conversation names its runtime (P-20): it drives the CLI's own sign-in screen by keys. Any other is
   // made on its owner's setting (newConversation), so a caller cannot make one structured for someone who opted out.
@@ -19185,6 +19208,17 @@ async function conversationCreate(body, req) {
       throw failure(403, 'A private workspace is a person\'s own, and this caller is nobody\'s.');
     }
     await privateOwn(person, own);
+  }
+  let machine = null;
+
+  if (onMachine) {
+    // A workspace's pod never, with a proof or without: its member's agent would run on the person's machine (spec 5.4).
+    machinesRight(req ? (await routeGuard.caller(req).catch(() => null))?.class : '', MACHINES_CHAT.op);
+    if (!person?.owner) {
+      throw failure(403, 'A machine workspace is a person\'s own, and this caller is nobody\'s.');
+    }
+    // Read in the caller's own namespace, so another person's machine workspace is a 404.
+    machine = await machines.chatPlace(machinesWho(person), onMachine);
   }
   if (ask.workspace && req) {
     const instance = await installationNamed(ask.workspace);
@@ -19212,7 +19246,7 @@ async function conversationCreate(body, req) {
     }
   }
   // An ask of the Assistant's (spec step 2b) is held to the day's limit on asks, here where every one is made.
-  const asked = !ask.workspace && !own && locationSlug(ask.from) === 'assistant';
+  const asked = !ask.workspace && !own && !onMachine && locationSlug(ask.from) === 'assistant';
 
   if (asked) {
     const cap = await assistantCapToday();
@@ -19226,7 +19260,7 @@ async function conversationCreate(body, req) {
   // message, and started once the pod has restarted with its tree, never now.
   const waits = !!ask.workspace && await conversationWaits(person);
   const born = await newConversation({
-    adapter: body?.adapter || '', workspace: ask.workspace, location: locationSlug(ask.from), title: ask.title, launch, own,
+    adapter: body?.adapter || '', workspace: ask.workspace, location: locationSlug(ask.from), title: ask.title, launch, own, machine,
   });
   const { id, title } = born;
 
@@ -19288,6 +19322,7 @@ async function conversationCreate(body, req) {
     title,
     workspace: ask.workspace,
     ...(own ? { private: own } : {}),
+    ...(onMachine ? { machineWorkspace: onMachine } : {}),
     cli:       launch.cli,
     ...Object.fromEntries(['model', 'effort', 'mode'].filter((k) => launch[k]).map((k) => [k, launch[k]])),
     // What its start ran, else its flag as agents-api wrote it ('' for none): the page routes it by this until the

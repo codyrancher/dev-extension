@@ -877,7 +877,7 @@ test('the routes are dev-api\'s own: dispatched with their bodies, documented, a
   }
   // Each write is a helper dev-api's own workspace service uses, and so goes where it goes.
   // Since multi-user P3.4 whether the caller's pod mounts the workspace yet is asked between the two (plan 2.1 rev 1).
-  assert.match(slice('conversationCreate'), /const launch = await launchOfAsk\(ask\.cli, ask\.launch\);\n(?:\s+\/\/.*\n)*\s+const waits = !!ask\.workspace && await conversationWaits\(person\);\n\s+const born = await newConversation\(\{\n\s+adapter: body\?\.adapter \|\| '', workspace: ask\.workspace, location: locationSlug\(ask\.from\), title: ask\.title, launch, own,\n\s+\}\);\n\s+const \{ id, title \} = born;/);
+  assert.match(slice('conversationCreate'), /const launch = await launchOfAsk\(ask\.cli, ask\.launch\);\n(?:\s+\/\/.*\n)*\s+const waits = !!ask\.workspace && await conversationWaits\(person\);\n\s+const born = await newConversation\(\{\n\s+adapter: body\?\.adapter \|\| '', workspace: ask\.workspace, location: locationSlug\(ask\.from\), title: ask\.title, launch, own, machine,\n\s+\}\);\n\s+const \{ id, title \} = born;/);
   assert.match(slice('conversationCreate'), /await stageContext\(id, ask\.context\);[\s\S]*await queueFirstMessage\(id, ask\.prompt\)/);
   assert.match(slice('conversationEnd'), /await endHeldConversation\(id\)/);
   assert.match(slice('conversationQueue'), /await queueFirstMessage\(id, text\)/);

@@ -2208,8 +2208,10 @@ const ROUTES = [
  */
 
 /** A conversation's id, as conversation-id.mjs and dev-api spell it; the only id a write takes. */
-// `h-` is a private workspace's (multi-user phase 3, conversation-id.mjs).
-const CONVERSATION = /^(agent(?:_[a-z0-9-]+)?-\d+|[ph]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/;
+// `h-` is a private workspace's (multi-user phase 3, conversation-id.mjs), and `m-` a machine workspace's (designs/machines).
+const CONVERSATION = /^(agent(?:_[a-z0-9-]+)?-\d+|[phm]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/;
+// A machine workspace's runs on its machine (machine-transport.mjs), never in this pod: no pane and no terminal here.
+const onMachine = (id) => id.startsWith('m-');
 /** A workspace's name and where a conversation was started from, as sessions.sh checks them. */
 const PROJECT = /^[a-z0-9]([a-z0-9-]{0,118}[a-z0-9])?$/;
 const LOCATION = /^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$/;
@@ -2381,10 +2383,20 @@ const WRITES = [
     if (refusal) {
       return refusal;
     }
-    if (out.workspace && out.private) {
-      return { status: 400, error: 'A conversation is a workspace\'s or a private workspace\'s, not both.' };
+    // A machine workspace's: `m-<workspace>-<n>`, and where it runs, `{ id, workspace, folder }`, kept as `<id>.machine`.
+    const machine = input.machine ?? null;
+    const { id: mid, workspace: mws, folder } = machine || {};
+    const place = [mid, mws, folder].every((v) => typeof v === 'string') && /^[a-z0-9]{10}$/.test(mid) && PROJECT.test(mws) && /^[^\x00-\x1f\x7f]{1,4096}$/.test(folder)
+      ? { id: mid, workspace: mws, folder }
+      : null;
+
+    if (machine && !place) {
+      return { status: 400, error: 'machine is { id, workspace, folder }: a machine of this pod\'s, a workspace name and a path on it.' };
     }
-    const made = await runWrite(['new', out.private ? `private:${ out.private }` : out.workspace, out.location]);
+    if ([out.workspace, out.private, place].filter(Boolean).length > 1) {
+      return { status: 400, error: 'A conversation is one workspace\'s: a workspace, a private workspace or a machine workspace.' };
+    }
+    const made = await runWrite(['new', place ? `machine:${ place.workspace }` : out.private ? `private:${ out.private }` : out.workspace, out.location]);
 
     if (made.status !== 200) {
       return made;
@@ -2397,8 +2409,12 @@ const WRITES = [
     const errors = [];
     let adapter = '';
 
+    if (place) {
+      fs.writeFileSync(`${ SESSIONS_DIR }/${ id }.machine`, JSON.stringify(place));
+    }
     try {
-      if (out.adapter) {
+      // A machine's is never the terminal's: with tmux asked, its start decides by its CLI (paneStart).
+      if (out.adapter && !(place && out.adapter === 'tmux')) {
         writeAdapterFlag(id, out.adapter, SESSIONS_DIR);
         adapter = out.adapter;
       } else {
@@ -2921,8 +2937,13 @@ async function paneStart(input) {
     } catch (e) {
       return { status: 500, error: `The tree of private workspace ${ own } could not be made: ${ e?.message || e }` };
     }
-    const decided = startAdapterOf(id, adapter);
+    let decided = startAdapterOf(id, adapter);
     let fallback = '';
+
+    // A machine's runs structured, on its machine, by its CLI (spec C12).
+    if (onMachine(id) && !isStructuredMode(decided.adapter)) {
+      decided = { adapter: (cli || (await readValidLaunch(id, SESSIONS_DIR))?.cli) === 'agy' ? 'acp' : 'stream-json', write: true, ignored: '' };
+    }
 
     if (decided.ignored) {
       say(`start ${ id }: asked for ${ adapter }, which is ignored: ${ decided.ignored }`);
@@ -2963,6 +2984,10 @@ async function paneStart(input) {
         conversationFold.factsAt = 0;
 
         return { status: 200, adapter: decided.adapter, ...first };
+      }
+      // Never this pod's terminal in its place: that would run a machine's conversation here.
+      if (onMachine(id)) {
+        return { status: 409, error: `This agent pod cannot run ${ decided.adapter } conversations, so none on a machine either.` };
       }
       // The flag says what runs (L16).
       fallback = mgr ? `this pod cannot run ${ decided.adapter } conversations` : 'this pod has no structured chat adapters';
@@ -3621,6 +3646,9 @@ async function terminalUpgrade(req, socket, head) {
 
   if (!machine && !CONVERSATION.test(id)) {
     return refuseUpgrade(socket, 400, 'Bad id.');
+  }
+  if (!machine && onMachine(id)) {
+    return refuseUpgrade(socket, 409, 'A machine workspace\'s conversation runs on its machine, so it has no terminal here.');
   }
   const [frames, shared, ids] = await Promise.all(['ws-frame.mjs', 'terminal-socket.mjs', 'conversation-id.mjs'].map(seedModule));
   const service = machine && await machinesOf();

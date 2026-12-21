@@ -64,6 +64,7 @@ function page({ facts = { issue: null, defaultRepo: '' }, start } = {}) {
     nudge:                          () => {},
     machinesIn:                     () => [],
     machineWorkspacePath:           (name) => `/dev/c/_/machine-workspaces/${ name }`,
+    machineConversationRoute:       () => null,
     removeMachineWorkspace:         async() => ({ removed: true }),
     machineWorkspaceRemoveQuestion: () => ({}),
     onConversations:     () => () => {},

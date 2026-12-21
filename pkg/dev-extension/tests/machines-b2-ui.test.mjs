@@ -18,6 +18,7 @@ import { ROLES, roleOf } from '../workspace-roles.mjs';
 import { ago } from '../chat-state.mjs';
 import { FIRST_RUN_EMPTY } from '../first-run-copy.mjs';
 import { attentionRank } from '../stage-derive.mjs';
+import { machineConversationRoute } from './machines-b-rig.mjs';
 
 const FP = 'SHA256:9fK2bQ7nT0yLmZpW4sXa71mZcVq1Wq1c';
 const FP2 = 'SHA256:Xa71mZbQ7nT0yLpQ0eW4sXcVq1pQ0e';
@@ -1132,10 +1133,15 @@ function workspacesPage({ start = null, answer = true } = {}) {
     nudge:                  (p, opts) => calls.nudged.push([p, opts]),
     machinesIn:             (doc) => doc?.machines || [],
     machineWorkspacePath:   (name) => `/dev/c/_/machine-workspaces/${ name }`,
+    machineConversationRoute,
     removeMachineWorkspace: async(name) => calls.removed.push(name),
     makePrompt,
     machineWorkspaceRemoveQuestion: words.machineWorkspaceRemoveQuestion,
-    onConversations:      () => () => {},
+    onConversations:      (cb) => {
+      calls.heard = cb;
+
+      return () => {};
+    },
     restConversation:     async() => {},
     workspaceStatuses:    async() => {},
     knownStatus:          () => null,
@@ -1146,7 +1152,7 @@ function workspacesPage({ start = null, answer = true } = {}) {
     workspaceTitle:       (w) => w.name,
     unread:               () => false,
     loadSeen:             async() => {},
-    agentLabel:           () => '',
+    agentLabel:           (state) => `agent ${ state }`,
     agentOf:              () => null,
     statusDoc:            { at: 1 },
     workspaceCostIn,
@@ -1278,6 +1284,37 @@ test('a machine\'s workspaces are rows of Mine, opened at their page; Remove ask
   assert.deepEqual(vm.mineRows.map((r) => r.key), ['machine:dashboard']);
   vm.pick(vm.mineRows[0], 'open');
   assert.deepEqual(p.calls.pushed, ['/dev/c/_/machine-workspaces/dashboard'], 'Open goes to its page');
+});
+
+test('B3: a machine workspace whose chat asks is in Needs you, and one whose chat works in Agent working (C11)', async(t) => {
+  const p = workspacesPage();
+
+  t.after(() => p.unmount());
+  await flush();
+  p.calls.watched['/me/machines'].cb({ machines: [machine({ workspaces: [{ name: 'home-server', folder: '/home/dev/home-server', made: '' }, { name: 'backups', folder: '/home/dev/backups', made: '' }] }), lab()] });
+  p.calls.heard({
+    conversations: [
+      { id: 'm-home-server-1', kind: 'machine', workspace: '', machineWorkspace: 'home-server', state: 'input', alive: true, changedAt: '2026-12-20T11:30:00.000Z' },
+      { id: 'm-backups-1', kind: 'machine', workspace: '', machineWorkspace: 'backups', state: 'working', alive: true, changedAt: '2026-12-20T11:20:00.000Z' },
+    ],
+  });
+  await flush();
+  const vm = p.vm();
+
+  assert.deepEqual(vm.groups.map((g) => [g.id, g.rows.map((r) => r.name)]), [
+    ['needs', ['home-server']], ['working', ['backups']], ['rest', ['dashboard']],
+  ]);
+  const [asking, working] = [vm.groups[0].rows[0], vm.groups[1].rows[0]];
+
+  assert.deepEqual([asking.signal, asking.tone], [{ words: 'agent input', tone: 'asking' }, 'asking']);
+  assert.deepEqual([working.signal, working.tone], [{ words: 'agent working', tone: 'working' }, 'working']);
+  assert.equal(vm.groups[2].rows[0].signal, null, 'nothing said for a quiet one');
+  assert.equal(asking.movedOn, new Date('2026-12-20T11:30:00.000Z').toLocaleString(), 'it moved when its chat did');
+  assert.deepEqual(asking.to, { path: '/dev/c/_/machine-workspaces/home-server', query: { open: 'conversation', focus: 'm-home-server-1' } }, 'Open lands on the chat that asks');
+  assert.equal(working.to, '/dev/c/_/machine-workspaces/backups');
+  vm.pick(asking, 'open');
+  assert.deepEqual(p.calls.pushed, [asking.to]);
+  // Mutations: the page not passing `conversations` - every machine workspace is in the rest; `to` without the query.
 });
 
 test('a no removes nothing; a failed remove says why; a phone\'s sheets are found by key, Create workspace\'s with its caption', async(t) => {

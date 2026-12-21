@@ -188,6 +188,8 @@ export function askingMessages(conversations = []) {
       why:          options.length ? `Options: ${ options.join(' · ') }` : 'Stopped until you answer',
       conversation: String(c.id),
       workspace:    String(c.workspace || ''),
+      // A machine chat's (designs/machines/spec.md C11): where Answer opens it, its machine workspace's page.
+      ...(c.machineWorkspace ? { machineWorkspace: String(c.machineWorkspace) } : {}),
       at:           c.changedAt || undefined,
       updatedAt:    c.changedAt || undefined,
       live:         true,

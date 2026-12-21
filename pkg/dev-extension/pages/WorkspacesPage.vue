@@ -27,7 +27,9 @@ import { installState } from '../install-state';
 import { meRecordKeeps } from '../me-record.mjs';
 import { listApps } from '../apps';
 import { watch, nudge } from '../events';
-import { machinesIn, machineWorkspacePath, removeMachineWorkspace } from '../machines-api';
+import {
+  machinesIn, machineWorkspacePath, machineConversationRoute, removeMachineWorkspace,
+} from '../machines-api';
 import { makePrompt } from '../make-prompts.mjs';
 import { machineWorkspaceRemoveQuestion } from '../machine-words.mjs';
 import { onConversations, restConversation } from '../conversations';
@@ -178,13 +180,17 @@ export default {
       ];
     },
 
-    /** The machine workspaces, in Mine only: no one else's machine is on this page (R1). */
+    /** The machine workspaces, in Mine only: no one else's machine is on this page (R1); grouped by their chats (C11). */
     machineRows() {
-      return machineWorkspaceRows(this.machines, { removing: this.machineRemoving }).map((row) => ({
+      const conversations = this.heard ? (this.heard.conversations || []) : [];
+
+      return machineWorkspaceRows(this.machines, { removing: this.machineRemoving, conversations }).map((row) => ({
         ...row,
+        signal:  this.agentSignal(row.agent),
         moved:   row.movedAt ? ago(new Date(Math.min(row.movedAt, this.now)).toISOString()) : '',
         movedOn: row.movedAt ? new Date(row.movedAt).toLocaleString() : '',
-        to:      machineWorkspacePath(row.name),
+        // At the chat that asks, as a pod workspace's row lands on a waiting one.
+        to:      machineConversationRoute(row.asking) || machineWorkspacePath(row.name),
       }));
     },
 
@@ -556,6 +562,11 @@ export default {
       }
     },
 
+    /** A row's agent, said only when out of the ordinary: at work, or waiting on you. Idle is every other row. */
+    agentSignal(agent) {
+      return agent === 'working' || agent === 'input' ? { words: agentLabel(agent), tone: agent === 'input' ? 'asking' : 'working' } : null;
+    },
+
     /** One workspace as a row: what it is about, what it needs, what it holds, when it moved, what it cost. */
     rowOf(workspace, conversations, inAllScope = false, inSharedScope = false) {
       const name = workspace.name;
@@ -631,8 +642,7 @@ export default {
         next:         ownWords(rawNext),
         tone,
         dotTitle:     lifecycle ? RUN_STATES[run.state].what : (status ? attentionReason({ ...status, agent }) : ''),
-        // Only what is out of the ordinary: an agent at work or waiting on you. Idle is every other row.
-        signal:       agent === 'working' || agent === 'input' ? { words: agentLabel(agent), tone: agent === 'input' ? 'asking' : 'working' } : null,
+        signal:       this.agentSignal(agent),
         fresh:        inSharedScope ? workspace.seen === false : !!(this.seenLoaded && unread(name, status)),
         refs:         workRefs(status?.links),
         cluster:      workspace.cluster && workspace.cluster !== 'local' ? workspace.cluster : '',

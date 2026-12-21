@@ -235,8 +235,8 @@ test('a conversation is started only in one of the caller\'s own: a name they ha
   assert.throws(() => conversationRequest({ private: 'hooks', workspace: 'lte-a' }), (e) => e.status === 400);
   assert.match(create, /if \(own\) \{\n\s+if \(!person\?\.owner\) \{\n\s+throw failure\(403,[^\n]+\n\s+\}\n\s+await privateOwn\(person, own\);\n\s+\}/);
   assert.ok(create.indexOf('await privateOwn(person, own)') < create.indexOf('await newConversation('));
-  assert.match(create, /launch, own,\n\s+\}\);/);
-  assert.match(create, /const asked = !ask\.workspace && !own && locationSlug/);
+  assert.match(create, /launch, own, machine,\n\s+\}\);/);
+  assert.match(create, /const asked = !ask\.workspace && !own && !onMachine && locationSlug/);
   assert.match(server, /\['GET', \/\^\\\/me\\\/private-workspaces\$\/, async\(m, url, body, req\) => privateMine\(req\), 'p:me'\],/);
 });
 
@@ -282,11 +282,11 @@ test('`h-hooks-1` never parses as a workspace\'s, and all three bases go both wa
   for (const bad of ['h--1', 'h-Hooks-1', 'h-hooks_-1', 'x-hooks-1']) {
     assert.equal(isConversationId(bad), false, bad);
   }
-  // dev-api's routes and agents-api take the third base too.
-  assert.match(read('dev-api/conv-route.mjs'), /export const CONV_ID_PATTERN = '\(agent\(\?:_\[a-z0-9-\]\+\)\?-\\\\d\+\|\[ph\]-/);
+  // dev-api's routes and agents-api take the third base too (and dev-api's a machine workspace's, tests/machines-b3).
+  assert.match(read('dev-api/conv-route.mjs'), /export const CONV_ID_PATTERN = '\(agent\(\?:_\[a-z0-9-\]\+\)\?-\\\\d\+\|\[phm\]-/);
   assert.match(server, /^const CONVERSATION_ID = new RegExp\(`\^\$\{ CONV_ID_PATTERN \}\$`\);/m);
   assert.equal(server.match(/\|p-\[a-z0-9-\]\+\(\?:_/g), null, 'no route left that takes only a workspace\'s');
-  assert.match(read('seed/agent/state-api.mjs'), /^const CONVERSATION = \/\^\(agent\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\|\[ph\]-/m);
+  assert.match(read('seed/agent/state-api.mjs'), /^const CONVERSATION = \/\^\(agent\(\?:_\[a-z0-9-\]\+\)\?-\\d\+\|\[phm\]-/m);
 });
 
 /** sessions.sh in a folder of its own, as tests/housekeeping.test.mjs runs it. */
@@ -343,8 +343,8 @@ test('agents-api runs its pane in the tree, with no tunnel, everywhere it says w
   assert.match(api, /const workdir = project \? `\/workspaces\/\$\{ project \}\/dashboard` : own \|\| '\/workspace\/conversations';/);
   assert.match(api, /privateWorkdir\(lib, out\.id\) !== own/, 'a fork stays in its private workspace');
   assert.match(slice('paneWorkdir', api), /`\$\{ AGENT_ROOT \}\/\$\{ own \? `\$\{ own \}\/work` : 'conversations' \}`/);
-  // The new route asks sessions.sh with `private:<name>`, and refuses a body that names both.
-  assert.match(api, /runWrite\(\['new', out\.private \? `private:\$\{ out\.private \}` : out\.workspace, out\.location\]\)/);
+  // The new route asks sessions.sh with `private:<name>` (or a machine workspace's `machine:<name>`), and refuses a body that names both.
+  assert.match(api, /runWrite\(\['new', place \? `machine:\$\{ place\.workspace \}` : out\.private \? `private:\$\{ out\.private \}` : out\.workspace, out\.location\]\)/);
 });
 
 test('both listings say a private workspace\'s conversation is its own kind, with no workspace', () => {
