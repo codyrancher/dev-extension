@@ -145,10 +145,11 @@ workspace "$(node -p '
 
 /**
  * The conditions that go with it: not my own, not a draft, commits since my review, and my review
- * wanted again - asked for by name, or dismissed (a repository that dismisses stale approvals does
- * that on the push itself, and nobody asks: the approval no longer counts, which is the same thing).
+ * wanted again - asked for by name, or any review of mine but an approval that stands. Commits after
+ * changes I asked for, or after comments, are the developer's answer and nobody asks again for them
+ * (rancher/dashboard#20151); a dismissed approval no longer counts; an approval alone stays quiet.
  */
-export const REVIEW_NEW_COMMITS_CONDITION = "!p.draft\n!p.roles.author\np.roles.requested || p.myReview?.state === 'DISMISSED'\np.newCommits";
+export const REVIEW_NEW_COMMITS_CONDITION = "!p.draft\n!p.roles.author\np.roles.requested || (p.myReview && p.myReview.state !== 'APPROVED')\np.newCommits";
 
 /**
  * "Address the feedback", for a review asking for changes on a pull request of mine: the developer

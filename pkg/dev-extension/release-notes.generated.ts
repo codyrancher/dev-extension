@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1039",
+    "date": "2026-12-21",
+    "summary": "Review the new commits now runs on its own after you asked for changes or left comments, not only when you are asked again; an approval still stays quiet."
+  },
+  {
     "version": "0.3.1038",
     "date": "2026-12-21",
     "summary": "A Rancher outage or a slow network while your hooks load no longer turns hooks off in that tab as if a hook had hung."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1008",
     "date": "2026-12-16",
     "summary": "Shrunk the agent seed bundle by stripping comments from the new adapter modules so updates roll into the agent pod reliably under the 1 MB request limit."
-  },
-  {
-    "version": "0.3.1007",
-    "date": "2026-12-16",
-    "summary": "Shrunk the agent seed bundle by stripping comments from its scripts so updates roll into the agent pod reliably under the 1 MB request limit."
   }
 ];
 

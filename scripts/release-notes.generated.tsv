@@ -1,1 +1,1 @@
-0.3.1038	19c4e946b44b0aed	A Rancher outage or a slow network while your hooks load no longer turns hooks off in that tab as if a hook had hung.
+0.3.1039	19c4e946b44b0aed	Review the new commits now runs on its own after you asked for changes or left comments, not only when you are asked again; an approval still stays quiet.
