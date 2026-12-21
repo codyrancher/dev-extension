@@ -9363,7 +9363,7 @@ function detailOf(row, root = AGENT_ROOT, sessions = AGENT_SESSIONS) {
   const detail = { said: '', question: null };
 
   if (!local) {
-    return hookAsk(row, detail, sessions);
+    return askedOf(row, hookAsk(row, detail, sessions));
   }
 
   const entries = [];
@@ -9376,7 +9376,7 @@ function detailOf(row, root = AGENT_ROOT, sessions = AGENT_SESSIONS) {
 
   // Antigravity's steps: its last reply and the ask_question it waits on (agy-listing.mjs).
   if (entries.some((e) => typeof e?.step_index === 'number' && typeof e?.source === 'string')) {
-    return agyListingDetail(entries, SAID_MAX);
+    return askedOf(row, agyListingDetail(entries, SAID_MAX));
   }
   const blocksOf = (e) => {
     const content = e?.message?.content;
@@ -9432,7 +9432,33 @@ function detailOf(row, root = AGENT_ROOT, sessions = AGENT_SESSIONS) {
     }
   }
 
-  return hookAsk(row, detail, sessions);
+  return askedOf(row, hookAsk(row, detail, sessions));
+}
+
+/**
+ * The question a structured chat waits on, by agents-api's `ask` (its adapter's open request, agent-conversations.mjs
+ * adapterAsk), over what its transcript and hook said: Antigravity over ACP runs no hooks, and a machine chat's transcript
+ * is on the machine, so without this neither was ever an Assistant's asking row. The open request says whether it asks
+ * a question at all, so a hook still holding an answered plan's is not taken for the Write that followed it. The
+ * transcript's or hook's question for the same tool is kept, since it carries claude's own header. A row with no `ask`
+ * (a tmux chat, or nothing open) is as it was read.
+ */
+function askedOf(row, detail) {
+  const ask = row?.ask;
+
+  if (!ask) {
+    return detail;
+  }
+  if (!QUESTION_TOOLS.has(ask.tool) || ask.subagent) {
+    return { ...detail, question: null };
+  }
+  if (detail.question?.tool === ask.tool) {
+    return detail;
+  }
+  return {
+    ...detail,
+    question: { tool: ask.tool, header: (ask.tool === 'ExitPlanMode' ? 'A plan to approve' : String(ask.text || '')).slice(0, 120), options: ask.options || [] },
+  };
 }
 
 /**
