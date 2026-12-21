@@ -287,6 +287,14 @@ export function machineRemoveQuestion(machine) {
   };
 }
 
+/**
+ * What a removal says of the chats it could not end (M9, W6): dev-api's answer and the shell's notice after a retry say
+ * it alike. The notice's Try again is what to do, so the sentence says only what happened.
+ */
+export function machineNotEndedSaid(count) {
+  return count === 1 ? 'A chat could not be ended.' : `${ count } chats could not be ended.`;
+}
+
 /** The confirmation for removing one machine workspace (W6): its terminals stop, its folder stays. */
 export function machineWorkspaceRemoveQuestion(workspace, machine) {
   const where = machine?.name || 'the machine';

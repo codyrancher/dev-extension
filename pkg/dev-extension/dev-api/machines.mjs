@@ -25,7 +25,7 @@
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name starts with `machines` or `MACHINES_`.
 import { personIdNamespace } from '../person-id.mjs';
 import { ROUTE_STATUS } from './route-status.mjs';
-import { machineUnreachableSentence } from '../machine-words.mjs';
+import { machineNotEndedSaid, machineUnreachableSentence } from '../machine-words.mjs';
 
 /** The labels that list each kind of record. */
 export const MACHINES_KIND = { key: 'dev.rancher.io/kind', value: 'machine' };
@@ -570,7 +570,7 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
   /**
    * Its chats ended by agents-api's own end (M9, W6), resting ones too, so nothing in the person's conversations names
    * a workspace or a machine that is gone. One that will not end does not keep what is being removed: the answer names
-   * it, and it stays in their conversations to end there. The pages are told of the ones that went.
+   * it, for the shell's notice to try again (machine-notice.mjs). The pages are told of the ones that went.
    */
   async function endChats(who, chats) {
     const ended = await Promise.all(chats.map((id) => agent(who, '/conversations/end', { id }).then((said) => said?.ok === true, () => false)));
@@ -578,9 +578,7 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
 
     who.ended?.(chats.filter((id, i) => ended[i]));
 
-    return kept.length ? {
-      notEnded: kept, said: `${ kept.length === 1 ? 'A chat' : `${ kept.length } chats` } could not be ended. ${ kept.length === 1 ? 'It stays' : 'They stay' } in your conversations: end ${ kept.length === 1 ? 'it' : 'them' } there.`,
-    } : {};
+    return kept.length ? { notEnded: kept, said: machineNotEndedSaid(kept.length) } : {};
   }
 
   /** The record's data changed by `data`, as a merge patch (server.mjs's k8s sends a PATCH as one). */

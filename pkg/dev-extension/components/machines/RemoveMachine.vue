@@ -15,6 +15,7 @@ import {
 import {
   checkMachine, pinMachine, removeMachine, removeMachineWorkspace, scanMachine, useKeyOnMachine,
 } from '../../machines-api';
+import { showMachineNotice } from '../../machine-notice.mjs';
 
 export default {
   name: 'RemoveMachine',
@@ -27,22 +28,39 @@ export default {
   emits: ['changed'],
 
   methods: {
-    /** Remove a machine and its workspaces: true once it is gone, false when the person kept it. */
+    /**
+     * Remove a machine and its workspaces: true once it is gone, false when the person kept it. Chats it could not end
+     * go to the shell's notice, which outlives this page.
+     */
     async removeMachine(machine) {
-      const gone = await this.askQuestion({ ...machineRemoveQuestion(machine), work: () => removeMachine(machine.id) });
+      let answer = null;
+      const gone = await this.askQuestion({
+        ...machineRemoveQuestion(machine),
+        work: async() => {
+          answer = await removeMachine(machine.id);
+        },
+      });
 
       if (gone) {
+        showMachineNotice(answer);
         this.$emit('changed');
       }
 
       return gone;
     },
 
-    /** Remove one machine workspace: its terminals and chats stop, its folder stays. */
+    /** Remove one machine workspace: its terminals and chats stop, its folder stays. Chats left go to the notice. */
     async removeWorkspace(workspace, machine) {
-      const gone = await this.askQuestion({ ...machineWorkspaceRemoveQuestion(workspace, machine), work: () => removeMachineWorkspace(workspace.name) });
+      let answer = null;
+      const gone = await this.askQuestion({
+        ...machineWorkspaceRemoveQuestion(workspace, machine),
+        work: async() => {
+          answer = await removeMachineWorkspace(workspace.name);
+        },
+      });
 
       if (gone) {
+        showMachineNotice(answer);
         this.$emit('changed');
       }
 

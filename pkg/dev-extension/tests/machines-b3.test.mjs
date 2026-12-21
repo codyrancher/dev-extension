@@ -415,7 +415,7 @@ test('a chat that will not end does not keep the machine: it goes, and the answe
   });
 
   assert.deepEqual(await r.service.remove(r.who, LAB), {
-    removed: true, authorizedKeysComment: '', notEnded: ['m-lab_here-3', 'm-lab-2-1'], said: '2 chats could not be ended. They stay in your conversations: end them there.',
+    removed: true, authorizedKeysComment: '', notEnded: ['m-lab_here-3', 'm-lab-2-1'], said: '2 chats could not be ended.',
   });
   assert.deepEqual(r.ended, ['m-lab-1'], 'only the one that went');
   assert.ok(r.writes.some((w) => w[0] === '/machines/remove'));
@@ -440,7 +440,7 @@ test('removing a machine workspace ends its chats, then its terminals, then its 
   const stuck = remover({ list: LIST, end: (id) => ({ ok: id !== 'm-lab-1' }) });
 
   assert.deepEqual(await stuck.service.workspaceRemove(stuck.who, 'lab'), {
-    removed: true, notEnded: ['m-lab-1'], said: 'A chat could not be ended. It stays in your conversations: end it there.',
+    removed: true, notEnded: ['m-lab-1'], said: 'A chat could not be ended.',
   });
   assert.deepEqual(stuck.writes.map((w) => w[0]), ['/conversations/end', '/conversations/end', '/machines/terminal-end']);
   assert.deepEqual(stuck.ended, ['m-lab_here-3']);

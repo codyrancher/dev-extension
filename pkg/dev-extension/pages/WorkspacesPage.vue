@@ -33,6 +33,7 @@ import {
 } from '../machines-api';
 import { makePrompt } from '../make-prompts.mjs';
 import { machineWorkspaceRemoveQuestion } from '../machine-words.mjs';
+import { showMachineNotice } from '../machine-notice.mjs';
 import { onConversations, restConversation } from '../conversations';
 import {
   workspaceStatuses, knownStatus, statusLine, stageName, attentionTone, attentionReason, workspaceTitle, unread, loadSeen,
@@ -527,13 +528,23 @@ export default {
       }
     },
 
-    /** Remove a machine workspace from its row, asked first: its terminals and chats stop, its folder stays (W6). */
+    /**
+     * Remove a machine workspace from its row, asked first: its terminals and chats stop, its folder stays (W6). Chats
+     * it could not end go to the shell's notice.
+     */
     async removeMachineWorkspace(row) {
       this.error = '';
       try {
-        const gone = await this.askQuestion({ ...machineWorkspaceRemoveQuestion(row.workspace, row.machine), work: () => removeMachineWorkspace(row.name) });
+        let answer = null;
+        const gone = await this.askQuestion({
+          ...machineWorkspaceRemoveQuestion(row.workspace, row.machine),
+          work: async() => {
+            answer = await removeMachineWorkspace(row.name);
+          },
+        });
 
         if (gone) {
+          showMachineNotice(answer);
           this.machineRemoving = { ...this.machineRemoving, [row.name]: true };
           nudge('/me/machines', { force: true });
         }

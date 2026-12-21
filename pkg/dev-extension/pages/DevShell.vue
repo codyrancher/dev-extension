@@ -22,6 +22,7 @@ import DevSidebar from '../components/DevSidebar.vue';
 import DevDestinations from '../components/DevDestinations.vue';
 import UsageMeters from '../components/UsageMeters.vue';
 import GlobalConversations from '../components/GlobalConversations.vue';
+import MachineNotice from '../components/machines/MachineNotice.vue';
 import { closeConversationModal } from '../components/ConversationModal.vue';
 import { drawerHistory } from '../drawer-history.mjs';
 import { dialogHistoryStart } from '../dialog-history.mjs';
@@ -99,7 +100,7 @@ export default {
   name: 'DevShell',
 
   components: {
-    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, ClaudeLogo, VpnLogin, GithubSignin, SessionSigninModal, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, AccessGate, LiveMenu, HookFailureBar, HooksSwitchRow, WhatsNewSheet, LiveTourRow, WorkbenchCards, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
+    WindowManager, ActionMenu, PromptRemove, ModalManager, GrowlManager, DevSidebar, DevDestinations, UsageMeters, GlobalConversations, MachineNotice, ClaudeLogo, VpnLogin, GithubSignin, SessionSigninModal, CreateWorkspaceModal, ConnectSheet, AgentSignin, VersionSheets, InboxBell, ChatMark, ClusterSetup, AccessGate, LiveMenu, HookFailureBar, HooksSwitchRow, WhatsNewSheet, LiveTourRow, WorkbenchCards, AppShell, Box, Divider, Row, Spacer, Stack, UiActionSheet, UiBanner, UiBrandButton, UiCode, UiEmptyState, UiIcon, UiIconButton, UiImage, UiLink, UiLoading, UiMenuItem, UiPopover, UiSplitButton, UiSwitch, UiBarPill, UiText, UiToast
   },
 
   data() {
@@ -1438,6 +1439,8 @@ export default {
       >
         {{ hooksState.toast.message }}
       </UiToast>
+      <!-- Chats a machine removal could not end: here, so it outlives the page the removal took away. -->
+      <MachineNotice />
       <!-- The Workbench's cards for the Assistant on every Dev page, drawing nothing (none while My Work draws its own). -->
       <WorkbenchCards />
     </template>

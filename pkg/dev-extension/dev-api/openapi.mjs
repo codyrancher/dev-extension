@@ -864,7 +864,7 @@ export const OPENAPI = {
       delete: {
         operationId: 'removeMyMachine',
         summary:     'Remove a machine: its workspaces\' chats and terminals stop, its key, password, pin and records are deleted. The page\'s only.',
-        responses:   { 200: { description: '`{ removed: true, authorizedKeysComment, notEnded?, said? }`: the comment of the authorized_keys line to take out by hand, and the chats that could not be ended, which stay in the caller\'s conversations.' }, 404: { description: 'Not one of the caller\'s.' } },
+        responses:   { 200: { description: '`{ removed: true, authorizedKeysComment, notEnded?, said? }`: the comment of the authorized_keys line to take out by hand, and the chats that could not be ended, for the page to try again.' }, 404: { description: 'Not one of the caller\'s.' } },
       },
     },
     '/me/machines/{id}/scan': {
@@ -924,7 +924,7 @@ export const OPENAPI = {
       delete: {
         operationId: 'removeMyMachineWorkspace',
         summary:     'Remove a machine workspace: its chats and terminals end and its record goes; the folder and the chats\' transcripts on the machine stay as they were. The page\'s only.',
-        responses:   { 200: { description: '`{ removed: true, notEnded?, said? }`: the chats that could not be ended, which stay in the caller\'s conversations.' }, 404: { description: 'Not one of the caller\'s.' } },
+        responses:   { 200: { description: '`{ removed: true, notEnded?, said? }`: the chats that could not be ended, for the page to try again.' }, 404: { description: 'Not one of the caller\'s.' } },
       },
     },
     '/me/machine-workspaces/{name}/terminals': {
