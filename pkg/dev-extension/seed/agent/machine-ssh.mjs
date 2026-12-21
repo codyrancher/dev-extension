@@ -38,7 +38,8 @@ const o = (text) => text.split(' ').flatMap((opt) => ['-o', opt]);
 // What no connection uses: an agent, host-based or GSSAPI sign-in, forwarding.
 const NEVER = o('IdentityAgent=none HostbasedAuthentication=no GSSAPIAuthentication=no ForwardAgent=no ForwardX11=no');
 // A client of a master. If the master has gone, ssh would connect by itself, so a client has nothing to sign in with.
-const CLIENT = [...NEVER, ...o('ControlMaster=no BatchMode=yes PubkeyAuthentication=no PasswordAuthentication=no KbdInteractiveAuthentication=no')];
+// Exported for the chats on a machine (P1b), which are clients too.
+export const MACHINES_CLIENT = [...NEVER, ...o('ControlMaster=no BatchMode=yes PubkeyAuthentication=no PasswordAuthentication=no KbdInteractiveAuthentication=no')];
 const KEY_SIGN_IN = 'BatchMode=yes IdentitiesOnly=yes PubkeyAuthentication=yes PasswordAuthentication=no KbdInteractiveAuthentication=no PreferredAuthentications=publickey';
 // One try per method, so a wrong password costs one failed line in sshd's log, not three (M-P4).
 const PASSWORD_SIGN_IN = 'BatchMode=no PubkeyAuthentication=no PasswordAuthentication=yes KbdInteractiveAuthentication=yes PreferredAuthentications=keyboard-interactive,password NumberOfPasswordPrompts=1 IdentityFile=none';
@@ -93,11 +94,27 @@ for t in tmux claude agy; do
 done
 echo @wb-end@
 `;
-// A folder on the machine as an absolute path: `~` is the home, and a relative one is from the home.
-const FOLDER = `f=$1
+// Into a folder on the machine: `~` is the home, and a relative one is from the home.
+const CD = `f=$1
 case $f in "~") f=$HOME ;; "~/"*) f=$HOME/\${f#"~/"} ;; -*) f=./$f ;; esac
-cd "$f" 2>/dev/null && echo "@wb-folder@$(pwd -P)"
+cd "$f"`;
+// The folder as an absolute path.
+const FOLDER = `${ CD } 2>/dev/null && echo "@wb-folder@$(pwd -P)"
 `;
+// A terminal tab (step A2, T1): the folder, then tmux session `$2`, made or attached to (T2); its shells are login
+// shells, as tmux starts them. Without tmux, a login shell, which nothing keeps once the connection goes (T8).
+const TERMINAL = `${ LOGIN_PATH }${ CD } || exit 1
+command -v tmux >/dev/null 2>&1 && exec tmux new -A -s "$2"
+echo 'No tmux on this machine: this terminal ends when the connection drops.'
+exec "\${SHELL:-/bin/sh}" -l
+`;
+// What a terminal on a machine in each refused state says to do, on the machine's card (spec 5.2).
+const FIXES = {
+  new: 'The machine is not set up yet: finish adding it on its card.',
+  'key-refused': 'The machine refused Workbench\'s key: add its line to ~/.ssh/authorized_keys there, then Check again on its card.',
+  'password-refused': 'The machine refused its password: enter it again on its card.',
+  'host-key-changed': 'The machine\'s host key has changed: compare the fingerprints on its card before trusting the new key.',
+};
 // Each session by its exact name: `=` stops tmux taking the name as a prefix of another (M9).
 const KILL = `${ LOGIN_PATH }for s; do tmux kill-session -t "=$s" 2>/dev/null; done
 `;
@@ -509,12 +526,31 @@ LogLevel ERROR
     return master;
   }
 
-  /** A script run by /bin/sh on the machine, over a master: `{ code, stdout, stderr }`, or null when none came up. */
+  /**
+   * ssh's arguments for `script` run by /bin/sh on the machine over the master at `socket`: the shell sshd runs a
+   * command with may be anything, so the command only hands the script to /bin/sh.
+   */
+  const clientArgs = (id, socket, tty, script, args) => ['-F', file(id, 'config'), ...MACHINES_CLIENT, '-S', socket, tty, `wb-${ id }`, `exec /bin/sh -c ${ [script, 'sh', ...args].map(machinesQuote).join(' ') }`];
+
+  /** A script run on the machine, over a master: `{ code, stdout, stderr }`, or null when none came up. */
   async function onMachine(m, script, args = []) {
     const master = await connect(m);
 
-    // The shell sshd runs a command with may be anything, so the command only hands the script to /bin/sh.
-    return master && run('ssh', ['-F', file(m.id, 'config'), ...CLIENT, '-S', master.socket, '-T', `wb-${ m.id }`, `exec /bin/sh -c ${ [script, 'sh', ...args].map(machinesQuote).join(' ') }`]);
+    return master && run('ssh', clientArgs(m.id, master.socket, '-T', script, args));
+  }
+
+  const roomy = (m) => live(m).find((x) => x.sessions < MACHINES_TABS_PER_MASTER);
+  // A tab's tmux session on machine `id` (dev-api's MACHINES_TAB).
+  const tabOf = (id, session) => ID.test(String(id)) && new RegExp(`^wb-${ id }-[a-z0-9]{1,16}$`).test(String(session));
+
+  /** A place on a live master with room, held until `release` (said once); null when none has room now. */
+  function placeOn(m) {
+    const master = roomy(m);
+    let held = true;
+
+    master && master.sessions++;
+
+    return master && { socket: master.socket, release: () => held && (held = false, master.sessions--) };
   }
 
   /**
@@ -660,7 +696,12 @@ LogLevel ERROR
       const probe = await onMachine(m, PROBE);
 
       if (probe?.stdout.includes('@wb-end@')) {
-        return { status: 200, state: 'connected', detail: {}, tools: machinesTools(probe.stdout) };
+        const tools = machinesTools(probe.stdout);
+
+        // Kept for the terminals, which say a drop ends a shell that no tmux holds (T8).
+        writeOwn(file(m.id, 'tools.json'), JSON.stringify(tools));
+
+        return { status: 200, state: 'connected', detail: {}, tools };
       }
       // Connected, and the tools not read: a login shell that never finished, or the master going under it.
       const up = probe && live(m)[0];
@@ -725,7 +766,7 @@ LogLevel ERROR
       const id = String(input?.id ?? '');
       const terminals = input?.terminals ?? [];
 
-      return !ID.test(id) || !Array.isArray(terminals) || !terminals.every((t) => new RegExp(`^wb-${ id }-[a-z0-9]{1,16}$`).test(t)) || !Array.isArray(input.conversations ?? [])
+      return !ID.test(id) || !Array.isArray(terminals) || !terminals.every((t) => tabOf(id, t)) || !Array.isArray(input.conversations ?? [])
         ? fail(400, `terminals are this machine's tmux sessions, each wb-${ id }-<tab>.`)
         : about([], async(m) => {
           const got = pinned(m.id) && m.where.host ? await onMachine(m, `${ KILL }rm -rf -- "$HOME/.workbench/${ m.id }"`, terminals) : null;
@@ -740,7 +781,7 @@ LogLevel ERROR
     },
 
     /** POST /machines/terminal-end `{ id, session }`: one tmux session ended by its exact name. */
-    terminalEnd: (input) => (!ID.test(String(input?.id)) || !new RegExp(`^wb-${ input.id }-[a-z0-9]{1,16}$`).test(String(input.session))
+    terminalEnd: (input) => (!tabOf(input?.id, input?.session)
       ? fail(400, 'session is one of this machine\'s tmux sessions, wb-<id>-<tab>.')
       : about([], async(m) => ({ status: 200, ended: (await onMachine(m, `${ KILL }exit 0`, [input.session]))?.code === 0 }))(input)),
 
@@ -757,17 +798,49 @@ LogLevel ERROR
       const m = of(id);
 
       m.where ||= whereOf(id);
-      const master = live(m).find((x) => x.sessions < MACHINES_TABS_PER_MASTER) || (live(m).length ? await openMaster(m) : await connect(m));
+      const placed = placeOn(m) || ((live(m).length ? await openMaster(m) : await connect(m)) && placeOn(m));
 
-      if (!master) {
-        return away(m);
-      }
-      let held = true;
-
-      master.sessions++;
-
-      return { status: 200, socket: master.socket, release: () => held && (held = false, master.sessions--) };
+      return placed ? { status: 200, ...placed } : away(m);
     }),
+
+    /**
+     * The upgrade /machines/terminal `{ machine, session, folder }` (step A2): `{ argv, env, tmux, release }`, ssh as a
+     * client of a master with room, under `-tt`. It answers at once, as an upgrade must: with no master up, one is
+     * opened in the machine's turn and this is 503, which the page asks again after (terminal-socket.mjs), as it is
+     * while the machine is unreachable; a refused machine is 409 with its fix. A terminal never signs in itself.
+     */
+    terminal({ machine: id, session, folder = '~' } = {}) {
+      if (!tabOf(id, session) || !/^[^\x00-\x1f\x7f]{1,4096}$/.test(folder)) {
+        return fail(400, 'machine, session and folder are a machine of this pod\'s, its wb-<machine>-<tab> session, and a path on it.');
+      }
+      if (!pinned(id)) {
+        return fail(422, 'That machine has no pinned host key here: scan and pin it first.', { unknown: true });
+      }
+      const m = of(id);
+
+      m.where ||= whereOf(id);
+      const placed = placeOn(m);
+      // One never checked has nowhere to connect to yet.
+      const state = m.where.signIn ? m.state : 'new';
+
+      if (!placed) {
+        if (FIXES[state]) {
+          return fail(409, FIXES[state], { state, detail: m.detail });
+        }
+        // Not if, by its turn, the machine was refused or lost: a refusal is the person's, and a loss its backoff's.
+        serial(id, () => roomy(m) || FIXES[m.state] || m.state === 'unreachable' || (live(m).length ? openMaster(m) : connect(m))).catch(() => {});
+
+        return fail(503, m.state === 'unreachable' ? `The machine cannot be reached (${ m.detail.why || 'refused' })` : 'Connecting to the machine', { state: m.state });
+      }
+
+      return {
+        status: 200,
+        ...placed,
+        argv:   clientArgs(id, placed.socket, '-tt', TERMINAL, [folder, session]),
+        env:    env(),
+        tmux:   JSON.parse(readOr(file(id, 'tools.json'), '{}')).tmux !== false,
+      };
+    },
 
     /**
      * After a restart: each machine's last state, its masters still running kept (their tabs are still on them), and

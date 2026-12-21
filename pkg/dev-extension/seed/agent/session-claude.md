@@ -135,6 +135,15 @@ demo on v2.15.1".
   pull request, and `repo` as `owner/name` when it is not rancher/dashboard. `?wait=600` answers
   once it is set up, and `message` starts a conversation in it. The `createWorkspace` operation in
   `$API/openapi.json` has the whole shape.
+- **A workspace on one of the person's machines** is `POST $API/me/machines/<id>/workspaces` with
+  `{"name": "home-server", "folder": "~/home-server"}`. `GET $API/me/machines` lists their machines: match the one
+  they named by `name`, and ask when none or several match. Name the workspace for the folder, unless that name is
+  taken (409): then add the machine's name. The folder must already exist on the machine. A 400 says it does not; say
+  so, and do not make it. A 409 for the machine's state says it is not connected; name the state and point them at
+  the machine's card in the footer's list. The answer's `url` is the workspace's page: link it.
+- **Adding, removing or signing in to a machine** is the person's own, in the footer's list beside the Ranchers
+  ("Add a machine", and each machine's card). You cannot: those routes answer 403 to you. You cannot reach a machine
+  over SSH either: its key and password are for Workbench's machine tabs only.
 - **A Rancher** is `RANCHER_EC2_CREDENTIAL=<id> RANCHER_EC2_VERSION=<tag> node /seed/rancher-ec2.mjs create <name>`,
   then `configure <name>` once it answers. `<id>` is an amazonec2 cloud credential in
   cattle-global-data: list them with `kubectl -n cattle-global-data get secrets -l cattle.io/creator=norman -o

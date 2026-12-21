@@ -972,7 +972,8 @@ test('rollout: new paths, not a new version; the seed carries the relay and the 
   assert.equal(Number(/^const VERSION = (\d+);$/m.exec(service)[1]), 3);
   assert.equal(Number(/^const WANT_VERSION = (\d+);$/m.exec(read('pod-state.ts'))[1]), 3);
   assert.equal(AGENTS_API_VERSION, 3);
-  assert.match(service, /if \(path !== '\/conversations\/terminal' \|\| req\.method !== 'GET'\) \{\n\s+return refuseUpgrade\(socket, 404, 'No such path\.'\);/);
+  // A machine's terminal (designs/machines, step A2) is the one other path.
+  assert.match(service, /const machine = path === '\/machines\/terminal';\n\n\s+if \(\(!machine && path !== '\/conversations\/terminal'\) \|\| req\.method !== 'GET'\) \{\n\s+return refuseUpgrade\(socket, 404, 'No such path\.'\);/);
   assert.match(service, /\['ws-frame\.mjs', 'terminal-socket\.mjs', 'conversation-id\.mjs'\]\.map\(seedModule\)/, 'loaded when wanted');
   assert.doesNotMatch(service, /^import .*(ws-frame|terminal-socket)/m);
 
@@ -983,7 +984,7 @@ test('rollout: new paths, not a new version; the seed carries the relay and the 
     assert.equal(files[name], await seedCopyOf(name, read(file)), `the seed carries this ${ name }`);
   }
   // The relay runs from the seed as python3 with nothing of the environment's: no site, no PYTHON* settings.
-  assert.match(service, /spawn\('python3', \['-I', '-S', PTY_RELAY, String\(cols\), String\(rows\), '--', '\/bin\/sh', `\$\{ SEED \}\/shell\.sh`, id, \.\.\.places\]/);
+  assert.match(service, /spawn\('python3', \['-I', '-S', PTY_RELAY, String\(cols\), String\(rows\), '--', \.\.\.\(machine \? \['ssh', \.\.\.machine\.argv\] : \['\/bin\/sh', `\$\{ SEED \}\/shell\.sh`, id, \.\.\.places\]\)\]/);
   assert.match(read('agent.ts'), /const boot = \['boot\.sh', 'tmux\.conf'\]/);
   assert.doesNotMatch(read('agent.ts'), /containerPort/);
   for (const hashed of ['seed/agent/boot.sh', 'seed/terminal-tools.sh', 'seed/tmux.conf']) {

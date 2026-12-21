@@ -3600,29 +3600,36 @@ function refuseUpgrade(socket, status, error) {
 async function terminalUpgrade(req, socket, head) {
   const url = new URL(req.url || '/', 'http://pod');
   const path = url.pathname.replace(/\/+$/, '');
+  // A terminal on one of the person's machines (designs/machines, step A2): the same socket, a tab's tmux session
+  // there in place of a pane here, and counted against the same TERMINAL_MAX.
+  const machine = path === '/machines/terminal';
 
-  if (path !== '/conversations/terminal' || req.method !== 'GET') {
+  if ((!machine && path !== '/conversations/terminal') || req.method !== 'GET') {
     return refuseUpgrade(socket, 404, 'No such path.');
   }
   if (!allowed(req)) {
     return refuseUpgrade(socket, 401, 'No.');
   }
   asked++;
-  served['WS /conversations/terminal'] = (served['WS /conversations/terminal'] || 0) + 1;
+  served[`WS ${ path }`] = (served[`WS ${ path }`] || 0) + 1;
   const key = String(req.headers['sec-websocket-key'] || '');
 
   if (!key || String(req.headers.upgrade || '').toLowerCase() !== 'websocket') {
     return refuseUpgrade(socket, 400, 'This is a WebSocket: ask for it with an Upgrade.');
   }
-  const id = url.searchParams.get('id') || '';
+  const id = url.searchParams.get(machine ? 'session' : 'id') || '';
 
-  if (!CONVERSATION.test(id)) {
+  if (!machine && !CONVERSATION.test(id)) {
     return refuseUpgrade(socket, 400, 'Bad id.');
   }
   const [frames, shared, ids] = await Promise.all(['ws-frame.mjs', 'terminal-socket.mjs', 'conversation-id.mjs'].map(seedModule));
+  const service = machine && await machinesOf();
 
   if (!frames || !shared || !ids) {
     return refuseUpgrade(socket, 501, 'This pod cannot serve a terminal: ws-frame.mjs, terminal-socket.mjs or conversation-id.mjs is not in its seed.');
+  }
+  if (machine && !service) {
+    return refuseUpgrade(socket, 501, 'This agent pod\'s seed has no machine-ssh.mjs.');
   }
   const ask = shared.terminalAsk(url.searchParams);
 
@@ -3655,6 +3662,14 @@ async function terminalUpgrade(req, socket, head) {
       return;
     }
   }
+  // A place on the machine's connection, or why there is none: 503 while it connects (the page asks again), 409 for
+  // a refusal and its fix. Answered at once, inside dev-api's wait for the upgrade; held until the socket closes.
+  const to = machine ? service.terminal(Object.fromEntries(url.searchParams)) : null;
+
+  if (to && to.status !== 200) {
+    return refuseUpgrade(socket, to.status, to.error);
+  }
+  to && socket.once('close', to.release);
   const protocol = shared.terminalProtocols(req.headers['sec-websocket-protocol'])[0] || '';
 
   socket.write(frames.handshakeResponse(key, (input) => crypto.createHash('sha1').update(input).digest('base64'), {
@@ -3662,7 +3677,7 @@ async function terminalUpgrade(req, socket, head) {
   }));
   answered = Date.now();
   openTerminal(socket, head, {
-    id, project: ids.conversationProject(id), own: privateWorkdir(ids, id), ...ask, binary: protocol === shared.TERMINAL_V4, frames, shared,
+    id, project: ids.conversationProject(id), own: privateWorkdir(ids, id), ...ask, binary: protocol === shared.TERMINAL_V4, frames, shared, machine: to,
   });
 }
 
@@ -3686,7 +3701,7 @@ function resizeLine(data) {
  * relay prints goes out in the chunk it was read in, so typing costs one hop more than the exec did.
  */
 function openTerminal(socket, head, {
-  id, project, own = '', mode, cols, rows, binary, frames, shared,
+  id, project, own = '', mode, cols, rows, binary, frames, shared, machine = null,
 }) {
   // The pane's own places, as a pane start gives them (paneStart): what shell.sh is given and records.
   const places = project
@@ -3709,8 +3724,10 @@ function openTerminal(socket, head, {
      * that as the shell having ended. Out of the group it is let go by closeTerminals, or by its stdin
      * closing if this process dies without getting there.
      */
-    child = spawn('python3', ['-I', '-S', PTY_RELAY, String(cols), String(rows), '--', '/bin/sh', `${ SEED }/shell.sh`, id, ...places], {
-      stdio: ['pipe', 'pipe', 'pipe', 'pipe'], env: { ...env, TERM: 'xterm-256color' }, detached: true,
+    // A machine's is ssh, as a client of the machine's master (machine-ssh.mjs, terminal), with nothing of this
+    // process's environment but its PATH and HOME.
+    child = spawn('python3', ['-I', '-S', PTY_RELAY, String(cols), String(rows), '--', ...(machine ? ['ssh', ...machine.argv] : ['/bin/sh', `${ SEED }/shell.sh`, id, ...places])], {
+      stdio: ['pipe', 'pipe', 'pipe', 'pipe'], env: { ...(machine?.env || env), TERM: 'xterm-256color' }, detached: true,
     });
   } catch (e) {
     child = null;
@@ -3816,6 +3833,13 @@ function openTerminal(socket, head, {
     const exit = code ?? (signal ? 128 + (os.constants.signals[signal] || 0) : 1);
     const why = complained.trim().split('\n').pop() || '';
 
+    // ssh's 255 is the connection gone: tmux kept the session, so the page asks again and reattaches (T3); with no
+    // tmux the shell went with it, and that is said, with nothing to ask again for (T8).
+    if (machine && exit === 255) {
+      return shut(machine.tmux ? shared.TERMINAL_CLOSE_RESTART : shared.TERMINAL_CLOSE_ENDED, 'the connection to the machine dropped', shared.terminalStatus(machine.tmux
+        ? { message: 'The connection to the machine dropped; trying again.', reason: 'ServiceUnavailable', code: 503, retryAfterSeconds: 2 }
+        : { message: 'The connection to the machine dropped, and with no tmux there the shell ended with it.', exitCode: exit }));
+    }
     shut(shared.TERMINAL_CLOSE_ENDED, exit ? `exit ${ exit }` : '', exit === 0
       ? shared.terminalStatus({ ok: true })
       : shared.terminalStatus({ message: `command terminated with non-zero exit code: ${ exit }${ why ? ` (${ why })` : '' }`, exitCode: exit }));

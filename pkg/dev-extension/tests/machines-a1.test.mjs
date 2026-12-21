@@ -19,8 +19,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { terminalRefusal } from '../terminal-socket.mjs';
 import {
-  MACHINES_TABS_PER_MASTER, machinesAppendKey, machinesFailure, machinesQuote, machinesSecretStore, machinesService, machinesTools,
+  MACHINES_CLIENT, MACHINES_TABS_PER_MASTER, machinesAppendKey, machinesFailure, machinesQuote, machinesSecretStore, machinesService, machinesTools,
 } from '../seed/agent/machine-ssh.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -340,6 +341,7 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
     return proc;
   };
 
+  machine.spawn = spawn;
   machine.service = (extra = {}) => machinesService({
     root, seed: SEED, spawn, store: machine.store, pollMs: 10, connectMs: 3_000, clientMs: 8_000, watchMs: 100, backoffMs: [60, 120, 240], ...extra,
   });
@@ -932,4 +934,195 @@ test('the Secret is written through kubectl\'s stdin, never its arguments, in th
   assert.ok(!JSON.stringify(runs.map((r) => r.args)).includes(Buffer.from('s3cret-value').toString('base64')), 'no value in argv');
   assert.ok(runs.find((r) => r.args.includes('create')).input.includes(Buffer.from('s3cret-value').toString('base64')), 'made from stdin');
   assert.deepEqual(JSON.parse(runs.at(-1).input), { data: { 'abcdefghij.key': null, 'abcdefghij.password': null } });
+});
+
+/* ── Terminals (step A2) ────────────────────────────────────────────────────────────────────── */
+
+/** What the page is told for a refused upgrade, as dev-api turns agents-api's answer into a Status (terminal-socket.mjs). */
+const pageSays = (answer) => terminalRefusal({ status: answer.status, error: answer.error }).status;
+
+test('a terminal is ssh -tt as a client of the master, with no way to sign in and no password, in the folder and tmux session (T1, M-P3)', async(t) => {
+  const m = rig(t, { accepts: ['password'] });
+  const id = newId();
+  const session = `wb-${ id }-t1`;
+
+  await m.add(id, 'password');
+  assert.equal((await m.svc.check(m.where(id, 'password'))).state, 'connected');
+  const to = m.svc.terminal({ machine: id, session, folder: '~/proj' });
+
+  assert.equal(to.status, 200);
+  assert.ok(to.argv.includes('-tt') && to.argv[to.argv.indexOf('-S') + 1] === to.socket);
+  for (const [name, value] of [['ControlMaster', 'no'], ['BatchMode', 'yes'], ['PubkeyAuthentication', 'no'], ['PasswordAuthentication', 'no'], ['KbdInteractiveAuthentication', 'no'], ['IdentityAgent', 'none']]) {
+    assert.equal(option(to.argv, name), value, name);
+  }
+  assert.ok(MACHINES_CLIENT.every((a) => to.argv.includes(a)), 'the exported client options are the ones used');
+  assert.deepEqual(Object.keys(to.env).sort(), ['HOME', 'PATH']);
+  assert.ok(!JSON.stringify(to).includes(m.password), 'no password in its argv or env');
+  assert.equal(to.tmux, true, 'the check found tmux');
+  // The scripts the service runs there (the check's probe here) have no TTY, so a login shell prints them plain.
+  const probe = m.calls.filter((c) => c.cmd === 'ssh' && c.args.includes('-S') && !c.args.includes('-O') && !c.args.includes('-M'));
+
+  assert.ok(probe.length && probe.every((c) => c.args.includes('-T') && !c.args.includes('-tt')));
+  // What the machine runs: the folder, then the tab's session made or attached to.
+  const ran = m.spawn('ssh', to.argv);
+  const code = await new Promise((resolve) => ran.on('close', resolve));
+
+  assert.equal(code, 0);
+  assert.equal(fs.readFileSync(path.join(m.dir, 'tmux.log'), 'utf8').trim(), `new -A -s ${ session }`);
+  to.release();
+});
+
+test('a terminal on a machine that is connecting is 503, asked again by the page, and its connection is opened meanwhile', async(t) => {
+  const m = rig(t);
+  const id = newId();
+
+  await m.add(id);
+  m.authorize(id);
+  await m.svc.check(m.where(id));
+  // A restarted agents-api that has not reached it yet.
+  const later = m.service();
+  const session = `wb-${ id }-t1`;
+
+  fs.rmSync(path.join(m.root, id, 'm0'));
+  const before = m.masterCalls().length;
+  const first = later.terminal({ machine: id, session, folder: '~' });
+
+  assert.equal(first.status, 503);
+  assert.match(first.error, /Connecting/);
+  assert.ok(pageSays(first).details.retryAfterSeconds > 0, 'the page asks again');
+  assert.equal(later.terminal({ machine: id, session, folder: '~' }).status, 503, 'asked again before it is up');
+  await until(() => later.terminal({ machine: id, session, folder: '~' }).status === 200, 'connected for it');
+  assert.equal(m.masterCalls().length, before + 1, 'one master for all the asks');
+});
+
+test('a terminal asked while the machine is being checked waits its turn, and a refusal or loss then is left alone (R5)', async(t) => {
+  for (const [state, lose] of [
+    ['key-refused', (m) => fs.rmSync(path.join(m.home, '.ssh', 'authorized_keys'))],
+    ['unreachable', (m) => (m.reach = 'name')],
+  ]) {
+    const m = rig(t);
+    const id = newId();
+
+    await m.add(id);
+    m.authorize(id);
+    await m.svc.check(m.where(id));
+    const later = m.service({ backoffMs: [60_000] });
+    const before = m.masterCalls().length;
+
+    fs.rmSync(path.join(m.root, id, 'm0'));
+    lose(m);
+    const checking = later.check(m.where(id));
+
+    assert.equal(later.terminal({ machine: id, session: `wb-${ id }-t1`, folder: '~' }).status, 503, `${ state }: asked while the check is under way`);
+    assert.equal((await checking).state, state);
+    await sleep(300);
+    assert.equal(m.masterCalls().length, before + 1, `${ state }: the check's connection, and none after it for the terminal`);
+  }
+});
+
+test('a terminal on an unreachable machine is 503 with what failed, and opens nothing itself (R5)', async(t) => {
+  const m = rig(t);
+  const id = newId();
+
+  await m.add(id);
+  m.authorize(id);
+  m.reach = 'name';
+  const svc = m.service({ backoffMs: [60_000] });
+
+  assert.equal((await svc.check(m.where(id))).state, 'unreachable');
+  const masters = m.masterCalls().length;
+  const to = svc.terminal({ machine: id, session: `wb-${ id }-t1`, folder: '~' });
+
+  assert.equal(to.status, 503);
+  assert.equal(to.error, 'The machine cannot be reached (name)');
+  assert.ok(pageSays(to).details.retryAfterSeconds > 0);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(m.masterCalls().length, masters, 'its own backoff is what tries again');
+});
+
+test('a terminal on a refused machine is 409 with the fix on its card, and the page does not ask again', async(t) => {
+  const cases = [
+    ['key-refused', async(m, id) => {
+      await m.add(id);
+      await m.svc.check(m.where(id));
+    }, /authorized_keys/],
+    ['password-refused', async(m, id) => {
+      await m.add(id, 'password');
+      fs.writeFileSync(path.join(m.root, id, 'password'), 'not it');
+      await m.svc.check(m.where(id, 'password'));
+    }, /enter it again/],
+    ['host-key-changed', async(m, id) => {
+      await m.add(id);
+      m.authorize(id);
+      m.key = hostKey(path.join(m.dir, 'keys'), 'other');
+      await m.svc.check(m.where(id));
+    }, /fingerprints/],
+  ];
+
+  for (const [state, make, fix] of cases) {
+    const m = rig(t, { accepts: state === 'password-refused' ? ['password'] : ['publickey'] });
+    const id = newId();
+
+    await make(m, id);
+    const to = m.svc.terminal({ machine: id, session: `wb-${ id }-t1`, folder: '~' });
+
+    assert.equal(to.status, 409, state);
+    assert.equal(to.state, state);
+    assert.match(to.error, fix, state);
+    assert.equal(pageSays(to).details?.retryAfterSeconds, undefined, `${ state }: said, and left for the person`);
+  }
+  const m = rig(t);
+  const id = newId();
+
+  assert.equal(m.svc.terminal({ machine: id, session: `wb-${ id }-t1` }).status, 422, 'a machine with no pin');
+  await m.add(id);
+  const never = m.svc.terminal({ machine: id, session: `wb-${ id }-t1`, folder: '~' });
+
+  assert.deepEqual([never.status, never.state], [409, 'new'], 'pinned and never checked: nowhere to connect to yet');
+  await sleep(200);
+  assert.equal(m.masterCalls().length, 0, 'and nothing tried');
+  for (const session of [`wb-${ id }-`, `wb-${ newId() }-t1`, `wb-${ id }-T1`, 'top']) {
+    assert.equal(m.svc.terminal({ machine: id, session, folder: '~' }).status, 400, session);
+  }
+  assert.equal(m.svc.terminal({ machine: id, session: `wb-${ id }-t1`, folder: 'a\nb' }).status, 400, 'a folder with a line break');
+});
+
+test('terminals take places on the master, the 8th opens a second master that signs in once more, and a closed one frees its place (T7, M-P2)', async(t) => {
+  const m = rig(t, { accepts: ['password'] });
+  const id = newId();
+
+  await m.add(id, 'password');
+  await m.svc.check(m.where(id, 'password'));
+  const open = [];
+
+  for (let i = 0; i < 7; i++) {
+    open.push(m.svc.terminal({ machine: id, session: `wb-${ id }-t${ i }`, folder: '~' }));
+  }
+  assert.ok(open.every((to) => to.status === 200 && to.socket === open[0].socket));
+  assert.equal(m.accepted, 1);
+  assert.equal(m.svc.terminal({ machine: id, session: `wb-${ id }-t7`, folder: '~' }).status, 503, 'the 8th waits for another connection');
+  await until(() => m.accepted === 2, 'a second master signs in');
+  const eighth = m.svc.terminal({ machine: id, session: `wb-${ id }-t7`, folder: '~' });
+
+  assert.equal(eighth.status, 200);
+  assert.notEqual(eighth.socket, open[0].socket);
+  open[0].release();
+  assert.equal(m.svc.terminal({ machine: id, session: `wb-${ id }-t8`, folder: '~' }).socket, open[0].socket, 'the place it freed');
+});
+
+test('a machine whose check found no tmux has terminals that say a drop ends them (T8)', async(t) => {
+  const m = rig(t);
+  const id = newId();
+
+  fs.rmSync(path.join(m.dir, 'stubs', 'tmux'));
+  fs.writeFileSync(path.join(m.home, '.profile'), `PATH=${ path.join(m.dir, 'stubs') }; export PATH\n`);
+  await m.add(id);
+  m.authorize(id);
+  assert.equal((await m.svc.check(m.where(id))).tools.tmux, false);
+  const to = m.svc.terminal({ machine: id, session: `wb-${ id }-t1`, folder: '~' });
+
+  assert.equal(to.tmux, false);
+  // And it is still known after a restart, from the machine's folder.
+  assert.equal(m.service().terminal({ machine: id, session: `wb-${ id }-t1`, folder: '~' }).status, 503);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(m.root, id, 'tools.json'), 'utf8')).tmux, false);
 });

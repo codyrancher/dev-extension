@@ -317,3 +317,26 @@ test('a machine service that answers 401, 404 or 405 is answered as 422, and a s
     }
   });
 });
+
+test('a terminal on a machine, from a seed without machine-ssh.mjs, is refused before the upgrade and says so (A2)', async() => {
+  const shared = Object.fromEntries(['terminal-socket.mjs', 'conversation-id.mjs', 'dev-api/ws-frame.mjs'].map((f) => [path.basename(f), fs.readFileSync(path.join(PKG, f), 'utf8')]));
+
+  await servedFrom(shared, async(at) => {
+    const answer = await new Promise((resolve, reject) => {
+      const s = net.connect(at, '127.0.0.1', () => s.write([
+        'GET /machines/terminal?machine=aaaaaaaaaa&session=wb-aaaaaaaaaa-t1 HTTP/1.1', 'Host: pod', `x-state-token: ${ TOKEN }`, 'Connection: Upgrade', 'Upgrade: websocket',
+        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==', 'Sec-WebSocket-Version: 13', '', '',
+      ].join('\r\n')));
+      let got = '';
+
+      s.on('data', (d) => {
+        got += d;
+      });
+      s.on('end', () => resolve(got));
+      s.on('error', reject);
+    });
+
+    assert.match(answer, /^HTTP\/1\.1 501 /);
+    assert.match(answer, /no machine-ssh\.mjs/);
+  });
+});
