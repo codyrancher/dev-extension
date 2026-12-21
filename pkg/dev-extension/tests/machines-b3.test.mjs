@@ -23,6 +23,7 @@ import {
   agentsListingRow, agentsListingEmpty, agentsListingKey, agentsListingState,
 } from '../dev-api/agents-listing.mjs';
 import { assistantAnswer } from '../dev-api/assistant-messages.mjs';
+import { adapterAsk } from '../agent-conversations.mjs';
 import { routeGuardFor } from '../dev-api/route-guard.mjs';
 import { objectOwnerFor } from '../dev-api/object-owner.mjs';
 import { personPodNamespace } from '../dev-api/person-pod.mjs';
@@ -445,19 +446,24 @@ test('a machine chat\'s row is its machine workspace\'s: not the drawer\'s, not 
   assert.equal(agentsListingRow({ id: 'x-lab-1' }), null);
 });
 
-/** A machine chat's agents-api record, through the listing, the fold and the hook's state file, as the document holds it. */
+/**
+ * A machine chat's agents-api record, through the listing and the fold, as the document holds it. It has nothing in the
+ * pod to read: no transcript, and no hook's state file in `dir`. What it asks is its adapter's open request, the
+ * listing's `ask` (agent-conversations.mjs adapterAsk), which dev-api's askedOf reads.
+ */
 function documented(dir, id = 'm-lab-1') {
+  const ask = adapterAsk([{
+    kind:      'question',
+    questions: [{ question: 'Which disk?', header: 'Disk', options: [{ label: 'sda' }, { label: 'sdb' }] }],
+    toolCall:  { title: 'AskUserQuestion', rawInput: {} },
+  }]);
   const record = {
-    id, rev: 2, state: 'input', alive: true, at: AT, transcript: '', born: AT, title: 'FAKE Check the backups', cli: 'claude', adapter: 'stream-json',
+    id, rev: 2, state: 'input', alive: true, at: AT, transcript: '', born: AT, title: 'FAKE Check the backups', cli: 'claude', adapter: 'stream-json', ask,
   };
   const row = agentsListingRow(record);
-
-  fs.writeFileSync(path.join(dir, `${ id }.state.json`), JSON.stringify({
-    event: 'PermissionRequest', permission: { tool: 'AskUserQuestion', input: { questions: [{ header: 'Which disk?', options: [{ label: 'sda' }, { label: 'sdb' }] }] } },
-  }));
   const { foldOne, detailOf } = built({
     SETTLED: new Set(['input', 'idle', 'finished']), QUESTION_TOOLS: new Set(['AskUserQuestion', 'ExitPlanMode']), AGENT_PREFIX: '/workspace/', AGENT_ROOT: '/nowhere', AGENT_SESSIONS: dir, fs,
-  }, [slice('foldOne'), slice('detailOf'), slice('hookAsk')].join('\n'), ['foldOne', 'detailOf']);
+  }, [slice('foldOne'), slice('detailOf'), slice('hookAsk'), slice('askedOf')].join('\n'), ['foldOne', 'detailOf']);
   const item = foldOne(null, row, agentsListingState(record), AT);
 
   return { ...Object.assign(item, detailOf(row, '/nowhere', dir)), title: 'FAKE Check the backups', owner: A.owner };
