@@ -4300,6 +4300,30 @@ async function buildStructuredAttachOpts(id, opts = {}) {
 }
 
 let machineChats = null;
+/** An image's type by its extension, as the page names it (chat-conversation.ts, attachImage). */
+const IMAGE_TYPES = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+};
+
+/**
+ * The pictures a machine chat's message names here (`/workspace/.images/<id>/<name>`, paneImage), as the CLI's blocks:
+ * the machine has no such path (C8). The bytes go in the blocks only, never in the turn the page is sent. One that is
+ * gone, over IMAGE_MAX or not a picture stops the message, in words.
+ */
+function machineImages(id, text) {
+  const names = new Set([...String(text).matchAll(/\/workspace\/\.images\/([\w-]+)\/([\w-]+\.[a-z0-9]{1,10})/g)].filter((m) => m[1] === id).map((m) => m[2]));
+
+  return [...names].map((name) => {
+    const mimeType = IMAGE_TYPES[name.split('.').pop()];
+    const size = fs.statSync(`${ IMAGES_DIR }/${ id }/${ name }`, { throwIfNoEntry: false })?.size;
+
+    if (!mimeType || !(size <= IMAGE_MAX)) {
+      throw new Error(!mimeType ? `${ name } is not a picture, and a chat on a machine takes only pictures.` : size ? `${ name } is ${ Math.ceil(size / 1000) } KB, over the 1 MB a picture can be.` : `${ name } is no longer here: attach it again.`);
+    }
+
+    return { data: fs.readFileSync(`${ IMAGES_DIR }/${ id }/${ name }`).toString('base64'), mimeType };
+  });
+}
 
 /**
  * A machine chat's attach options (A3, spec D5 and C3): its CLI started or attached to on the machine through
@@ -4326,6 +4350,7 @@ async function machineOpts(id, place, { cli, home, sessionId, sessionsDir }) {
     asPaneUser: null,
     isLockHeld: (lock) => machineChats.machineLockHeld(at, lock.slice(home.length + 1)),
     signedIn:   (yes) => service.signedIn(place.id, cli, yes),
+    images:     (text) => machineImages(id, text),
     spawn:      (bin, args) => machineChats.machineChat(at, {
       folder:     place.folder,
       // What the pod's env gives the CLI, and nothing else of this pod's.

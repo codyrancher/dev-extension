@@ -296,3 +296,43 @@ test('a machine chat is named by its first message, until a rename; one sent not
   assert.equal((await post('/conversations/end', { id })).status, 200);
   await until(() => !fs.existsSync(holder(id)), 'its files gone', 10_000);
 });
+
+test('a picture pasted into a machine chat reaches the CLI there as an image block of its bytes; one that cannot go says why (C8)', async() => {
+  const folder = path.join(machineHome(), 'proj');
+  const id = (await post('/conversations/new', { machine: { id: MID, workspace: 'lab', folder }, adapter: 'stream-json' })).body.id;
+  // Where the page's paste puts it (paneImage): this pod's image folder for the conversation, named in the words.
+  const images = path.join(dir, 'agent', '.images', id);
+  const picture = Buffer.from(Array.from({ length: 3000 }, (_, i) => (i * 7) % 256));
+  const named = (name, conv = id) => `/workspace/.images/${ conv }/${ name }`;
+  const sent = () => read(path.join(holder(id), 'in')).split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((m) => m.type === 'user');
+
+  fs.mkdirSync(images, { recursive: true });
+  fs.writeFileSync(path.join(images, '2026-12-21T20-00-00-000Z.png'), picture);
+  fs.writeFileSync(path.join(images, 'big.jpg'), Buffer.alloc(1_000_001));
+  fs.writeFileSync(path.join(images, 'notes.txt'), 'FAKE notes');
+  fs.rmSync(path.join(machineHome(), 'signed-out'), { force: true });
+  assert.equal((await post('/conversations/start', { id, cli: 'claude' })).status, 200);
+  const words = `what is in ${ named('2026-12-21T20-00-00-000Z.png') } (not ${ named('x.png', 'm-other-9') })? Again: ${ named('2026-12-21T20-00-00-000Z.png') }.`;
+
+  assert.equal((await post('/conversations/type', { id, text: words })).status, 200);
+  await until(() => sent().length === 1, 'the message on the machine');
+  const [text, image, ...more] = sent()[0].message.content;
+
+  assert.deepEqual(text, { type: 'text', text: words });
+  assert.equal(image.type, 'image');
+  assert.equal(image.source.media_type, 'image/png');
+  assert.ok(Buffer.from(image.source.data, 'base64').equals(picture), 'the file\'s own bytes');
+  assert.deepEqual(more, [], 'once, and another conversation\'s picture is not this one\'s to send');
+  await until(() => /stub reply 1: /.test(read(path.join(holder(id), 'out'))), 'an answer');
+
+  for (const [name, said] of [['gone.png', /gone\.png is no longer here: attach it again\./], ['big.jpg', /big\.jpg is 1001 KB, over the 1 MB a picture can be\./], ['notes.txt', /notes\.txt is not a picture, and a chat on a machine takes only pictures\./]]) {
+    const typed = await post('/conversations/type', { id, text: `and ${ named(name) }` });
+
+    assert.equal(typed.status, 500, name);
+    assert.match(typed.body.error, said);
+  }
+  assert.equal(sent().length, 1, 'none of those went');
+  assert.equal((await post('/conversations/end', { id })).status, 200);
+  await until(() => !fs.existsSync(holder(id)), 'its files gone', 10_000);
+  // Mutations: machineOpts without images; another conversation's path read; no size, type or presence check.
+});
