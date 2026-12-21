@@ -998,7 +998,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     if (!this.started || this.closed || this._exited) {
       throw new Error('Claude stream-json session is not active');
     }
-    const blocks = buildClaudeContentBlocks(text, attachments);
+    // A machine chat's pictures (state-api.mjs, machineImages): in the blocks, never in the turn the page is sent.
+    const blocks = buildClaudeContentBlocks(text, [].concat(attachments || [], this.opts.images?.(text) || []));
 
     if (blocks.length === 0) {
       throw new Error('Cannot send an empty turn');
