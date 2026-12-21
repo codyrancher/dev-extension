@@ -15,6 +15,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { WORKSPACE_REAPER } from '../workspace-reaper.mjs';
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const source = fs.readFileSync(path.join(HERE, '..', 'lte.ts'), 'utf8');
 
@@ -27,7 +29,7 @@ function lteScript() {
   const body = source.slice(start + 'const LTE_SCRIPT = '.length, end + "].join(' && ')".length);
 
   // eslint-disable-next-line no-new-func
-  return new Function('TOOLBELT', `return ${ body };`)('jq');
+  return new Function('TOOLBELT', 'WORKSPACE_REAPER', `return ${ body };`)('jq', WORKSPACE_REAPER);
 }
 
 /** The half that runs as uid 1000: what setpriv is handed, between its quotes. */
@@ -46,11 +48,15 @@ function boot(root, yarnExit) {
 
   fs.mkdirSync(bin, { recursive: true });
   fs.writeFileSync(path.join(bin, 'yarn'), `#!/bin/sh\necho yarn-ran >> "${ root }/yarn-calls"\n[ ${ yarnExit } = 0 ] && mkdir -p node_modules/pkg && echo installed\nexit ${ yarnExit }\n`, { mode: 0o755 });
-  const script = ownerHalf(lteScript())
+  const half = ownerHalf(lteScript());
+
+  // The reaper would hold the boot open as PID 1 does; tests/workspace-reaper.test.mjs runs it.
+  assert.ok(half.endsWith(` && ${ WORKSPACE_REAPER }`), 'the boot ends in the reaper');
+  const script = half
     .replaceAll('/workspaces/', `${ root }/`)
     .replaceAll('${install}', 'ws')
     .replaceAll('${repo}', 'example/other')
-    .replace('exec sleep infinity', 'true');
+    .replace(WORKSPACE_REAPER, 'true');
   const run = spawnSync('sh', ['-c', script], { env: { ...process.env, PATH: `${ bin }:${ process.env.PATH }` }, encoding: 'utf8' });
 
   return { code: run.status, out: run.stdout || '', err: run.stderr || '' };

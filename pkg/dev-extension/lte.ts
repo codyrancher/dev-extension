@@ -27,6 +27,7 @@ import {
 } from './config/constants';
 import { WORKSPACE_VUE_CONFIG } from './workspace-config';
 import { WORKSPACE_IMAGE_RELEASED } from './workspace-image.mjs';
+import { WORKSPACE_REAPER } from './workspace-reaper.mjs';
 // Before './api' on purpose: tests/livedev-phase0b.test.mjs runs this file's body from the line after that
 // import, with the names it uses given, so an import below it would be a statement it cannot run.
 import {
@@ -69,8 +70,8 @@ const TOOLBELT = 'ffmpeg jq lsof iproute2 imagemagick ripgrep unzip zip less fil
  * The same shape as the original App's (apps.ts, WORKSPACE_SCRIPT) - the IPv4 pin for apt, the
  * shared yarn/Cypress/node_modules caches, the git init-and-fetch rather than a clone - and it
  * ends differently: there is no `exec serve.sh` at the bottom, because a dev server here is a
- * tool with a pod of its own. The container's process is a sleep, and everything that happens
- * in this pod happens because a conversation forwarded a command into it.
+ * tool with a pod of its own. The container's process is the reaper (workspace-reaper.mjs), and
+ * everything that happens in this pod happens because a conversation forwarded a command into it.
  */
 const LTE_SCRIPT = [
   'set -e',
@@ -140,10 +141,11 @@ const LTE_SCRIPT = [
     // before it, which is how a failed install used to end in "[workspace] ready".
     '( [ -f .install-done ] || { yarn install --mutex file:$SHARED/yarn/.mutex --network-timeout 600000 && touch .install-done; } || { echo "[workspace] yarn install failed (see above): the tree is not ready; the pod starts again to retry" >&2; exit 1; } )',
     '( [ -n "$H" ] && [ -d node_modules ] && [ ! -d $SHARED/template/$H ] && (mkdir -p $SHARED/template/$H && cp -al node_modules $SHARED/template/$H/node_modules || rm -rf $SHARED/template/$H) || true )',
-    // And then nothing. The pod is here to hold the tree and to be exec-ed into; a tool that
-    // serves something is a tool, with a pod and a lease of its own.
+    // And then nothing but reaping what those commands leave behind. The pod is here to hold the
+    // tree and to be exec-ed into; a tool that serves something is a tool, with a pod and a lease
+    // of its own.
     'echo "[workspace] ready: the tree is at $WS, tools are started with \\`tools start <kind>\\`"',
-    'exec sleep infinity',
+    WORKSPACE_REAPER,
   ].join(' && ') }'`,
 ].join(' && ');
 
@@ -350,7 +352,7 @@ const LTE_SCRIPT_NONROOT = [
   'cd $WS/dashboard',
   ...TREE_MODULES,
   'echo "[workspace] ready: the tree is at $WS, tools are started with \\`tools start <kind>\\`"',
-  'exec sleep infinity',
+  WORKSPACE_REAPER,
 ].join(' && ');
 
 /** A list of plain objects (strings, numbers, booleans and objects of them) as block YAML, `indent` spaces in. */

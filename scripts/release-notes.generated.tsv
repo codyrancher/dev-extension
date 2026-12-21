@@ -1,1 +1,1 @@
-0.3.1042	19c4e946b44b0aed	A structured chat waiting on your answer, including Antigravity chats and chats on a machine, shows in the Assistant as asking you again, with its choices.
+0.3.1043	19c4e946b44b0aed	Workspace pods now clean up finished processes, so test runs no longer pile up leftover processes on the node; each workspace restarts once, when idle, to take it.

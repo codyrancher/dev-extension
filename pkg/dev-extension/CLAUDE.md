@@ -11,9 +11,9 @@ to run; the rules below still say what a workspace must never do.
   `node_modules` is in the checkout too, sharing hard links with
   `/workspaces/.shared/template/<yarn.lock hash>/node_modules`, and `.install-done` there says the
   install finished.
-- **The workspace pod runs nothing** (`sleep infinity`). You run in the agent pod, and each command is
-  sent into the workspace pod by the tree's `bin/dev-shell`. Its ServiceAccount can edit its own
-  namespace and little else.
+- **The workspace pod runs nothing**: its PID 1 only reaps what commands leave behind
+  (`workspace-reaper.mjs`). You run in the agent pod, and each command is sent into the workspace
+  pod by the tree's `bin/dev-shell`. Its ServiceAccount can edit its own namespace and little else.
 - **The tree's own `CLAUDE.md`** (one directory up) is laid out by ai-skills-priv's layout.mjs for
   rancher/dashboard. Where it and this file disagree about this repository, this file is right.
 - **Only a live tab runs your edit.** An edit changes this checkout, and the live build below when this

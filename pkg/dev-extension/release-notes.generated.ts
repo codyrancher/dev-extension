@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1043",
+    "date": "2026-12-21",
+    "summary": "Workspace pods now clean up finished processes, so test runs no longer pile up leftover processes on the node; each workspace restarts once, when idle, to take it."
+  },
+  {
     "version": "0.3.1042",
     "date": "2026-12-21",
     "summary": "A structured chat waiting on your answer, including Antigravity chats and chats on a machine, shows in the Assistant as asking you again, with its choices."
@@ -150,11 +155,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   },
   {
     "version": "0.3.1012",
-    "date": "2026-12-16",
-    "summary": "Fixed Antigravity transcript hydration so assistant replies are never swallowed by unmatched tool calls, and added an interrupted-turn notice with a Continue action when a turn is cut off mid-run."
-  },
-  {
-    "version": "0.3.1011",
     "date": "2026-12-16",
     "summary": "Fixed Antigravity transcript hydration so assistant replies are never swallowed by unmatched tool calls, and added an interrupted-turn notice with a Continue action when a turn is cut off mid-run."
   }

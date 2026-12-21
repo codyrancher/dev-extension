@@ -11,6 +11,7 @@
 // `collabExec` or `COLLAB_EXEC_`.
 import { personIdValid } from '../person-id.mjs';
 import { WORKSPACE_IMAGE_BASE, WORKSPACE_IMAGE_RELEASED } from '../workspace-image.mjs';
+import { WORKSPACE_REAPER } from '../workspace-reaper.mjs';
 import { treeVolumesPodSpec } from './tree-volumes.mjs';
 import { personProjectIsExcludedNamespace } from './person-project.mjs';
 
@@ -141,7 +142,7 @@ export function collabExecDeployment({
           containers: [{
             name:            COLLAB_EXEC_CONTAINER,
             image:           String(image || COLLAB_EXEC_IMAGE),
-            command:         ['/bin/sh', '-c', 'umask 002; exec sleep infinity'],
+            command:         ['/bin/sh', '-c', `umask 002; ${ WORKSPACE_REAPER }`],
             workingDir:      `/workspaces/${ ws }`,
             securityContext: {
               runAsNonRoot:             true,

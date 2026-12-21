@@ -1,3 +1,4 @@
+0.3.1043 2026-12-21 Workspace pods now clean up finished processes, so test runs no longer pile up leftover processes on the node; each workspace restarts once, when idle, to take it.
 0.3.1042 2026-12-21 A structured chat waiting on your answer, including Antigravity chats and chats on a machine, shows in the Assistant as asking you again, with its choices.
 0.3.1041 2026-12-21 A discussion started as a structured Antigravity chat gets its finding again: the comment, file and line go to the agent with your first message, without showing in the chat.
 0.3.1040 2026-12-21 A conversation is no longer put to sleep for being idle while a helper agent it started is still working, so long checks are not cut off.
