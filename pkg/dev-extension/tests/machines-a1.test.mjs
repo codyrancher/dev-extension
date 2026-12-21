@@ -1035,6 +1035,24 @@ test('a chat asks no new master of a machine the person has to look at, though o
   // Mutation: acquire opening a master whatever the state - one opens, and a place is given.
 });
 
+test('a CLI signed out on a machine is in its states, until a turn of it goes through (C3)', async(t) => {
+  const m = rig(t);
+  const id = newId();
+
+  await m.add(id);
+  m.authorize(id);
+  assert.equal((await m.svc.check(m.where(id))).state, 'connected');
+  m.svc.signedIn(id, 'claude', false);
+  assert.deepEqual(m.svc.states().states[id], { ...m.svc.states().states[id], state: 'connected', signedOut: ['claude'] });
+  m.svc.signedIn(id, 'agy', true);
+  assert.deepEqual(m.svc.states().states[id].signedOut, ['claude'], 'another CLI\'s word is its own');
+  m.svc.signedIn(id, 'claude', true);
+  assert.equal('signedOut' in m.svc.states().states[id], false);
+  m.svc.signedIn('zzzzzzzzzz', 'claude', false);
+  assert.equal(m.svc.states().states.zzzzzzzzzz, undefined, 'a machine this pod does not hold is none of it');
+  // Mutations: states without signedOut; signedIn(true) not clearing it.
+});
+
 test('a new pin forgets a refusal: what was refused was refused by the machine of the old key', async(t) => {
   const m = rig(t);
   const id = newId();

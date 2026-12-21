@@ -127,6 +127,21 @@ export function machineStateLines(machine) {
   }
 }
 
+/** Each CLI a machine chat runs: its name as the + New menu gives it, and how it is signed in on the machine. */
+const SIGNED_OUT = { claude: ['Claude Code', 'run claude and sign in with /login'], agy: ['Antigravity', 'run agy and sign in'] };
+
+/**
+ * A machine chat's line when `cli` is not signed in on the machine (C3): `{ text, button }`, the sentence and the label
+ * of the chat's way to a terminal there, or null for a CLI it does not know. A turn sent again once it is signed in goes
+ * through, so it does not say the chat waits.
+ */
+export function machineSignedOutWords(machine, cli) {
+  const { name } = machine;
+  const how = Object.hasOwn(SIGNED_OUT, cli) ? SIGNED_OUT[cli] : null;
+
+  return how ? { text: `${ how[0] } isn't signed in on ${ name }: in a terminal there, ${ how[1] }, then send again.`, button: 'Open a terminal' } : null;
+}
+
 /** Where it is: `<user>@<host>`, with `:<port>` only when the port is not 22. */
 export function machineWhere(machine) {
   const port = Number(machine?.port) || 22;

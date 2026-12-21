@@ -1028,6 +1028,38 @@ test('Surprise 8: a chat opened on an agent whose CLI exited prepares it again b
   // Mutation: never prepare a restart - one credential run for two starts.
 });
 
+test('a pod structured chat is named by its first message, until a rename (provider-adapter.mjs, _titled)', async() => {
+  const api = calm;
+  const id = await api.made({ adapter: 'stream-json' });
+  const title = async() => (await api.get(`/conversations/one?id=${ id }`)).body.conversation?.title;
+  const chat = api.chat(id);
+
+  await chat.find((f) => f.kind === 'adapter_state' && f.state.phase === 'idle', 'started');
+  assert.equal(await title(), id.split('-').pop(), 'the ordinal while nothing has been sent');
+  chat.send({ cmd: 'send_turn', cmdId: 'pt-1', text: 'Find out why the build on the release branch fails when the cache is cold, and fix it' });
+  await chat.ack('pt-1');
+  await until(async() => (await title()) === 'Find out why the build on the release branch fails when the…', 'named by its first message');
+  assert.equal((await api.post('/conversations/rename', { id, title: 'Release build' })).status, 200);
+  await until(async() => (await title()) === 'Release build', 'the rename first');
+  chat.ws.close();
+  // Mutation: readIdentity without .prompt-title - the ordinal stays.
+});
+
+test('claude\'s own title, when it writes one, comes before the first message\'s', async() => {
+  const api = calm;
+  const id = await api.restingClaude();
+  const title = async() => (await api.get(`/conversations/one?id=${ id }`)).body.conversation?.title;
+  const transcript = path.join(api.home, '.claude', 'projects', projectKey(path.join(api.w, 'conversations')), `FAKE-sid-${ id }.jsonl`);
+
+  // What claude's SessionStart hook writes, naming the transcript the listing reads titles from.
+  write(path.join(api.w, 'sessions', `${ id }.state.json`), JSON.stringify({ event: 'SessionStart', sessionId: `FAKE-sid-${ id }`, transcript }), 0o644);
+  write(path.join(api.w, 'sessions', id, '.prompt-title'), 'FAKE first message', 0o644);
+  await until(async() => (await title()) === 'FAKE first message', 'the first message, with no title of claude\'s');
+  fs.appendFileSync(transcript, `${ JSON.stringify({ type: 'ai-title', aiTitle: 'FAKE claude title', sessionId: `FAKE-sid-${ id }` }) }\n`);
+  await until(async() => (await title()) === 'FAKE claude title', 'claude\'s title first');
+  // Mutation: the first message before claude's title.
+});
+
 test('the chat socket keeps the start\'s rule: the page cannot turn a conversation that has run into another runtime', async() => {
   const api = calm;
 

@@ -2,7 +2,8 @@
 // A chat tab on a machine (designs/machines/p1-plan.md, C2): PodTerminal's chat for an `m-` conversation, whose CLI
 // runs on the machine through agents-api, so it is the chat alone, with no Terminal face (spec C12). Above it, while the
 // machine is not signed in, one line says so and that anything sent waits for it (C8), with the machine card's fix as
-// its button when the sign-in needs the person (machine-workspace-page.mjs, machineChatNotice), which the page opens.
+// its button when the sign-in needs the person (machine-workspace-page.mjs, machineChatNotice), which the page opens;
+// signed in, that its CLI is not signed in on the machine, with a terminal there as its button (C3).
 import PodTerminal from '../PodTerminal.vue';
 import {
   Box, Row, Stack, UiButton, UiSpinner, UiText,
@@ -29,12 +30,12 @@ export default {
     },
   },
 
-  /** `fix`: the line's button, by machinePageActions' ids (`key`, `password`, `compare`, `check`, `open`). */
+  /** `fix`: the line's button, by machinePageActions' ids (`key`, `password`, `compare`, `check`, `open`), or `terminal`. */
   emits: ['fix'],
 
   computed: {
     notice() {
-      return machineChatNotice(this.machine);
+      return machineChatNotice(this.machine, this.chat.cli || 'claude');
     },
   },
 };

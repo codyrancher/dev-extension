@@ -872,8 +872,20 @@ LogLevel ERROR
 
     /** GET /machines/states: each machine's state as this process knows it now, from memory, so a read connects nothing. */
     states: () => ({
-      states: Object.fromEntries([...machines.values()].filter((m) => STATES.includes(m.state)).map((m) => [m.id, { state: m.state, detail: m.detail, since: new Date(m.since).toISOString() }])),
+      states: Object.fromEntries([...machines.values()].filter((m) => STATES.includes(m.state)).map((m) => [m.id, {
+        state: m.state, detail: m.detail, since: new Date(m.since).toISOString(), ...m.out?.size && { signedOut: [...m.out] },
+      }])),
     }),
+
+    /**
+     * A CLI's sign-in on the machine, as a chat's last result there said it (C3): `signedOut` in states() names each CLI
+     * that is not, until a turn of it goes through. Kept in memory: the next chat says it again.
+     */
+    signedIn(id, cli, yes) {
+      const m = machines.get(id);
+
+      m && (m.out ||= new Set())[yes ? 'delete' : 'add'](cli);
+    },
 
     /**
      * A session's place on a master, for the terminals and chats (steps A2 and P1b): a master holds

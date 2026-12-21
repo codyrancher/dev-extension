@@ -729,6 +729,10 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
 
     this._ledgerFrame(msg);
 
+    // On a machine, claude's own words for not being signed in there are the machine's line's, not the turn's (C3).
+    if (this.opts.machine && msg.api_error === 'no_credential') {
+      return;
+    }
     for (const block of content) {
       if (!block || typeof block !== 'object') {
         continue;
@@ -898,6 +902,11 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     // A Stop's, claude's or ours: `aborted_tools` (or `aborted_streaming`) is how claude ends a turn it was told to stop.
     const stopped = Boolean(active?.stopping) || /^aborted_/.test(String(msg.terminal_reason || ''));
     const isError = !stopped && (Boolean(msg.is_error) || /^error/.test(String(msg.subtype || '')));
+    // Not signed in (`signed-out`, the ERROR event's `code`), or a turn that went through: a machine chat's `signedIn`
+    // tells the machine, whose line says it once (C3).
+    const out = msg.api_error === 'no_credential';
+
+    (out || !isError) && this.opts.signedIn?.(!out);
     const usage = msg.usage || msg.total_cost_usd !== undefined
       ? {
         ...(msg.usage || {}),
@@ -930,7 +939,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
     this._activeTurn = null;
 
     if (isError) {
-      const code = RESULT_CODES[msg.subtype] || 'failed';
+      const code = out ? 'signed-out' : RESULT_CODES[msg.subtype] || 'failed';
       // claude's own words when its result has them (an API error, a rate limit), which the page shows or not (M6).
       const errMsg = (typeof msg.result === 'string' && msg.result ? msg.result : 'Claude stream turn failed');
       const detail = Array.isArray(msg.errors) && msg.errors.length ? String(msg.errors[0]) : '';
