@@ -244,6 +244,8 @@ export default {
   },
 
   created() {
+    // Not reactive: the chats this tab has seen waiting for their first turn (firstTurns).
+    this.unturned = new Set();
     this.read();
   },
 
@@ -253,7 +255,7 @@ export default {
     }, { every: 15_000 });
     this.stopChats = onConversations((answer) => {
       this.heard = answer;
-      this.nameChats();
+      this.nameChats(this.firstTurns());
     });
     // The same preferences a pod workspace's strip reads, so + New and the closed chats mean the same thing here.
     readPrefs().then((prefs) => {
@@ -362,6 +364,25 @@ export default {
      * The chats' names, read again only when the document lists a chat that was not there at the last read, or when
      * asked (`again`), after one is made or renamed here. A read that fails keeps the names it had.
      */
+    /**
+     * Whether a chat this tab saw waiting for its first turn (no state, dev-api's `none`) has taken it: its first prompt
+     * is what agents-api names it by, so the names are read again then, once per chat. One first seen past it is named
+     * by the read its new id makes.
+     */
+    firstTurns() {
+      let turned = false;
+
+      for (const chat of this.chats) {
+        if (!chat.agent) {
+          this.unturned.add(chat.id);
+        } else if (this.unturned.delete(chat.id)) {
+          turned = true;
+        }
+      }
+
+      return turned;
+    },
+
     async nameChats(again = false) {
       const ids = this.chats.map((c) => c.id).join(',');
 
@@ -431,6 +452,8 @@ export default {
         this.held = '';
         this.choosing = false;
         this.unmarkMade(made.id);
+        // Its first turn is to come, however soon the document carries it already taken (firstTurns).
+        this.unturned.add(made.id);
         if (!this.chats.some((c) => c.id === made.id)) {
           this.made = [...this.made, {
             id: made.id, title: made.title || '', cli: made.cli || cli, agent: '', alive: true, resting: false, born: Date.now(),
