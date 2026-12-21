@@ -372,6 +372,14 @@ export default {
       return resolveActivePageHook(this.$route?.path || '');
     },
 
+    /** Under the duty switch, read with it: that this browser's copy is what is on, and a failure to save it. */
+    dutyDescription() {
+      return [
+        this.duty.local && { text: this.dutyNote, tone: 'muted' },
+        this.duty.error && { text: this.duty.error, tone: 'error' },
+      ].filter(Boolean);
+    },
+
     /** The Hooks switch, under Live in the menu and in a phone's drawer (hooks/ui-state.mjs has its rules); null for none. */
     hooksRow() {
       return hooksSwitchView(this.hooksState, this.activePageHook.hook ? this.activePageHook : null, { admin: this.install.admin === true });
@@ -969,7 +977,6 @@ export default {
         :icon="drawer ? 'icon-close' : 'icon-menu'"
         size="bar"
         :pulse="brandPulse && !drawer"
-        bar-pulse
         :aria-label="brandPulse ? switcherLabel : 'Workbench\'s pages'"
         :aria-expanded="drawer ? 'true' : 'false'"
         data-testid="dev-drawer-toggle"
@@ -1092,24 +1099,10 @@ export default {
                       :label="entry.label"
                       :model-value="duty.on"
                       :busy="duty.saving"
+                      :description="dutyDescription"
                       data-testid="dev-menu-duty"
                       @update:model-value="toggleDuty"
                     />
-                    <UiText
-                      v-if="duty.local"
-                      size="xs"
-                      tone="muted"
-                    >
-                      {{ dutyNote }}
-                    </UiText>
-                    <UiText
-                      v-if="duty.error"
-                      size="xs"
-                      tone="error"
-                      role="alert"
-                    >
-                      {{ duty.error }}
-                    </UiText>
                   </template>
                   <!--
                     Live toggle, for an admin: switches this tab between Stable and Live. Hidden for non-admins.
@@ -1181,7 +1174,6 @@ export default {
           :badge="narrow ? '' : (assistantBadge.count || '')"
           :badge-tone="assistantBadge.tone"
           :pulse="!narrow && assistantBadge.pulse"
-          bar-pulse
           aria-keyshortcuts="Control+Shift+Backquote"
           :aria-expanded="(narrow ? conversations : drawerLive.open) ? 'true' : 'false'"
           :active="narrow ? conversations : drawerLive.open"
@@ -1255,24 +1247,10 @@ export default {
                     :label="entry.label"
                     :model-value="duty.on"
                     :busy="duty.saving"
+                    :description="dutyDescription"
                     data-testid="dev-menu-duty"
                     @update:model-value="toggleDuty"
                   />
-                  <UiText
-                    v-if="duty.local"
-                    size="xs"
-                    tone="muted"
-                  >
-                    {{ dutyNote }}
-                  </UiText>
-                  <UiText
-                    v-if="duty.error"
-                    size="xs"
-                    tone="error"
-                    role="alert"
-                  >
-                    {{ duty.error }}
-                  </UiText>
                 </template>
                 <LiveMenu
                   v-else-if="entry.kind === 'live'"

@@ -233,7 +233,6 @@ export default {
       :badge="badge || ''"
       :badge-tone="badgeTone"
       :pulse="pulse"
-      bar-pulse
       :active="inbox.open"
       :aria-label="label"
       :aria-expanded="inbox.open ? 'true' : 'false'"
