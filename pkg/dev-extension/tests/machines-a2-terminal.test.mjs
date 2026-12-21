@@ -133,7 +133,10 @@ function terminal(query) {
   return seen;
 }
 
-const tmuxOf = (user, ...args) => spawnSync('tmux', args, { env: { ...process.env, TMUX_TMPDIR: path.join(dir, 'homes', user, '.tmux') }, encoding: 'utf8' });
+// Nothing of a tmux this test runs inside: with TMUX set, tmux talks to that server, and kill-server would end it.
+const ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('TMUX')));
+// The machine's own server, by its socket, which the fake ssh puts under the user's TMUX_TMPDIR.
+const tmuxOf = (user, ...args) => spawnSync('tmux', ['-S', path.join(dir, 'homes', user, '.tmux', `tmux-${ process.getuid() }`, 'default'), ...args], { env: ENV, encoding: 'utf8' });
 
 before(async() => {
   if (!HAS_TOOLS) {
@@ -172,7 +175,7 @@ before(async() => {
   port = await freePort();
   child = spawn(process.execPath, [...DIE_WITH_PARENT, path.join(seed, 'state-api.mjs')], {
     env: {
-      ...process.env,
+      ...ENV,
       PATH:                   `${ bin }:${ process.env.PATH }`,
       HOME:                   path.join(dir, 'homes'),
       CLAUDE_HARNESS_API:     'http://127.0.0.1:1',
