@@ -413,6 +413,8 @@ export class AgyAcpAdapter extends ProviderAdapter {
     }
 
     this._attachProcessListeners(this.proc);
+    // What a machine's transport still holds of the person's messages (machine-transport.mjs, `held`).
+    this.proc.on?.('held', (texts) => this.updateState({ machineHeld: texts }));
     // Until the start is over, an exit is its failure (the catch below), not a chat that went.
     this._starting = true;
     this.stderrChunks = [];

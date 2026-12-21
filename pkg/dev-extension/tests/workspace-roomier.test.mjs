@@ -49,7 +49,7 @@ test('the status row: the line as wide as its words with Show after it, the cost
   const pane = read('components/ChatPane.vue');
   const left = pane.slice(pane.indexOf('v-if="statusLeft"'), pane.indexOf('&#8593; mine'));
 
-  assert.match(left, /data-testid="chat-status-row"[\s\S]*data-testid="chat-status-work"\n\s+@press="toggleStrip"\n\s+\/>\n\s+<UiButton\n\s+v-if="view === 'main' && working"/, 'the unified working indicator, a link when subagents are working, Stop after it');
+  assert.match(left, /data-testid="chat-status-row"[\s\S]*data-testid="chat-status-work"\n\s+@press="toggleStrip"\n\s+\/>\n\s+<UiButton\n\s+v-if="view === 'main' && working && !machineWaiting"/, 'the unified working indicator, a link when subagents are working, Stop after it');
   assert.match(pane, /<!-- What this conversation has cost so far, beside the model that is costing it \(2026-11-27\)\. -->\n\s+<UiText\n\s+v-if="sessionCost"/);
   assert.match(read('ui/base/UiText.vue'), /&--tabular \{\n\s+font-variant-numeric: tabular-nums;/);
 });

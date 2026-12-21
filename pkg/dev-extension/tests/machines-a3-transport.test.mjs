@@ -279,6 +279,43 @@ it('a message sent during a drop is delivered once, and a 10 MB one arrives whol
   // Mutations: WRITE without its `delivered` check - a resend lands twice; the queue not shifted - "stub reply 3".
 });
 
+it('a message sent while the machine is away is the chat\'s machineHeld, and goes from it once the machine takes it (C8)', async(t) => {
+  const m = machine(t);
+  const chat = new ClaudeStreamAdapter(m.opts);
+
+  t.after(() => chat.close('test end').catch(() => {}));
+  await chat.startSession();
+  m.drop();
+  const first = chat.sendTurn('sent while it was down');
+
+  await until(() => chat.state.machineHeld?.length, 'held');
+  assert.deepEqual(chat.state.machineHeld, ['sent while it was down'], 'what the page draws as waiting for the machine');
+  assert.equal(chat.state.phase, 'working', 'the phase is the turn\'s, as agreed with the page');
+  m.back();
+  await first;
+  assert.deepEqual(chat.state.machineHeld, []);
+  // Mutations: the adapter not listening; the queue's shift not said.
+});
+
+it('what the transport holds is said as the messages\' words, claude\'s and agy\'s, never a control line, and nothing once it ends (C8)', (t) => {
+  const m = machine(t);
+
+  m.drop();
+  const proc = m.opts.spawn('claude', []);
+  const said = [];
+  const line = (o) => proc.stdin.write(`${ JSON.stringify(o) }\n`);
+
+  proc.on('held', (texts) => said.push(texts));
+  line({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+  line({ jsonrpc: '2.0', id: 2, method: 'session/prompt', params: { sessionId: 's', prompt: [{ type: 'text', text: 'agy words' }, { type: 'image', data: 'eA==', mimeType: 'image/png' }] } });
+  line({ type: 'control_response', response: { subtype: 'success', request_id: 'r1', response: {} } });
+  line({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'claude words' }] } });
+  assert.deepEqual(said, [[], ['agy words'], ['agy words'], ['agy words', 'claude words']]);
+  proc.detach();
+  assert.deepEqual(said.at(-1), [], 'what an ended transport held is no longer held');
+  // Mutations: control lines said; agy's prompt not read; the end not said.
+});
+
 it('the writer on the machine keeps a line whole or not at all, and once however often it is sent', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'machines-a3-w-'));
   const dir = path.join(root, '.workbench', MID, 'm-lab-1');

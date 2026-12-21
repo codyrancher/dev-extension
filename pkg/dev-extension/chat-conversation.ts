@@ -42,7 +42,7 @@ import {
 import {
   ago, deriveState, foldModel, noModelEvidence, parseEntries, reconcilePending, unwrapPasted,
   questionStep, isPreviewQuestion, chatAboutKey, paneAsk, isCliText, promptKey, matchesPromptKey, sentSeen,
-  sentVerdict, storedPending, sentCheckWait, resendPlan, SENT_SLACK_MS, updateWords, RAW_WORDS,
+  sentVerdict, storedPending, sentCheckWait, resendPlan, SENT_SLACK_MS, updateWords, RAW_WORDS, machineHeldTurn,
 } from './chat-state.mjs';
 import {
   dialogFromState, sendRoute, choiceKeys, stillShowing, highlighted, surveyOnScreen, composerDraft, paneHasComposer, chatRowOnScreen, onLastRow, permissionDetail,
@@ -560,6 +560,8 @@ export function projectAdapterState(
 
     // Why it is gone, when agents-api says: agy's `resume-failed` (CC-2) is said as such, not as "not running".
     closedReason: src.closedReason ? String(src.closedReason) : '',
+    // What agents-api holds for a machine that has not taken it (C8): a pod chat has none.
+    machineHeld:  Array.isArray(src.machineHeld) ? src.machineHeld.filter((t: any) => typeof t === 'string' && t) : [],
     resting:      !!src.resting,
     waking:       !!src.waking,
   };
@@ -1495,6 +1497,9 @@ export function useConversation(source: () => ConversationSource) {
 
   const workingAgents = computed(() => agentRows.value.filter((a) => a.working).length);
 
+  /** The newest message, when the machine has not taken it yet: drawn queued, not sent (C8, chat-state.mjs). */
+  const heldOnMachine = computed(() => machineHeldTurn(messages.value, state.value.machineHeld));
+
   const shown = computed<any[]>(() => {
     if (view.value !== 'main') {
       return sub.value.messages;
@@ -1557,8 +1562,10 @@ export function useConversation(source: () => ConversationSource) {
     });
 
     const extra = [...echoes.value, ...queued, ...remainingPending];
+    const held = heldOnMachine.value;
+    const said = held ? messages.value.map((m) => (m.key === held ? { ...m, structured: true, queued: true, machineHeld: true } : m)) : messages.value;
 
-    return extra.length ? [...messages.value, ...extra] : messages.value;
+    return extra.length ? [...said, ...extra] : said;
   });
 
   /** Every turn as something to draw. The one place a message becomes HTML. */
@@ -1773,6 +1780,9 @@ export function useConversation(source: () => ConversationSource) {
   }
 
   const working = computed(() => pane.value.busy);
+
+  /** Working only on a message the machine has not taken: the status row says it waits for the machine, not that it works. */
+  const machineWaiting = computed(() => working.value && !!heldOnMachine.value);
 
   /**
    * The pane is showing a full-screen picker no chat can draw.
@@ -5699,6 +5709,8 @@ export function useConversation(source: () => ConversationSource) {
       resting:        !!snap?.resting,
       waking:         !!snap?.waking,
       closedReason:   snap?.closedReason || '',
+      // Each snapshot's own, as agents-api sends its whole state: a new start's has none until its transport says.
+      machineHeld:    Array.isArray(snap?.machineHeld) ? snap.machineHeld : [],
     };
     if (typeof projectAdapterState === 'function') {
       const projected = projectAdapterState(adapterSnapshot, cli.value, onMachine.value);
@@ -6658,6 +6670,7 @@ export function useConversation(source: () => ConversationSource) {
     canForceSend,
     forcing,
     working,
+    machineWaiting,
     stopping,
     answering,
     pasting,

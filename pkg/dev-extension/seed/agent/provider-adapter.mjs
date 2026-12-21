@@ -464,7 +464,7 @@ export class ProviderAdapter extends EventEmitter {
       }
       this.state.phase = patch.phase;
     }
-    for (const key of ['turnId', 'error', 'model', 'effort', 'mode', 'usage', 'sessionId']) {
+    for (const key of ['turnId', 'error', 'model', 'effort', 'mode', 'usage', 'sessionId', 'machineHeld']) {
       if (patch[key] !== undefined) {
         this.state[key] = patch[key];
       }
