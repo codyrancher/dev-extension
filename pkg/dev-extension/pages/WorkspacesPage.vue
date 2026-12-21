@@ -1022,10 +1022,12 @@ export default {
                   gap="1"
                   fill
                 >
+                  <!-- By its key, not its name: a machine workspace may share a pod workspace's name, and its key is
+                       `machine:<name>` (workspace-inventory.mjs), so a pod row's ids stay what they were. -->
                   <UiLink
                     :to="row.to"
                     tone="default"
-                    :data-testid="`dev-workspaces-row-${ row.name }`"
+                    :data-testid="`dev-workspaces-row-${ row.key }`"
                   >
                     <UiText
                       size="lg"
@@ -1101,7 +1103,7 @@ export default {
                         :more-label="`More for ${ row.title }`"
                         :busy="!!busy[row.name]"
                         :pulse="row.fresh"
-                        :testid="`dev-workspaces-actions-${ row.name }`"
+                        :testid="`dev-workspaces-actions-${ row.key }`"
                         @pick="(id) => pick(row, id)"
                         @more="sheetFor = row.key"
                       >
@@ -1183,7 +1185,7 @@ export default {
                 v-else-if="col === 2"
                 :tone="row.runTone"
                 :title="row.runWhat"
-                :data-testid="`dev-workspaces-run-${ row.name }`"
+                :data-testid="`dev-workspaces-run-${ row.key }`"
               >
                 {{ row.runLabel }}
               </UiText>
@@ -1219,7 +1221,7 @@ export default {
                 :more-label="`More for ${ row.title }`"
                 :busy="!!busy[row.name]"
                 :pulse="row.fresh"
-                :testid="`dev-workspaces-actions-${ row.name }`"
+                :testid="`dev-workspaces-actions-${ row.key }`"
                 @pick="(id) => pick(row, id)"
               >
                 Open
