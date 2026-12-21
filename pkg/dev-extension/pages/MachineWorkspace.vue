@@ -335,7 +335,7 @@ export default {
       return this.terminals.find((t) => t.tab === tab) || null;
     },
 
-    onTabMenu(terminal, id) {
+    onTabAction(terminal, id) {
       if (id === 'rename') {
         this.startRename(terminal);
       } else if (id === 'close') {
@@ -564,7 +564,7 @@ export default {
           :options="[{ id: 'open', label: terminal.title }, ...TAB_MENU]"
           :disabled="closing === terminal.tab"
           value="open"
-          @pick="(id) => onTabMenu(terminal, id)"
+          @pick="(id) => onTabAction(terminal, id)"
         >
           <Row
             gap="2"
@@ -671,7 +671,7 @@ export default {
               </UiText>
               <SMenu
                 :items="TAB_MENU"
-                @select="(id) => onTabMenu(termOf(tab.name), id)"
+                @select="(id) => onTabAction(termOf(tab.name), id)"
               >
                 <template #toggle="{ open, toggle }">
                   <UiIconButton
