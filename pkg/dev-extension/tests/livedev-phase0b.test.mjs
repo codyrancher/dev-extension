@@ -32,6 +32,7 @@ import { nodeScript, checkoutScript, workspaceTree } from '../workspace-provisio
 import { identityLabels } from '../workspace-identity.mjs';
 import { renderFingerprint, RENDER_VERSION } from '../dev-api/render-bundles.mjs';
 import { EXT_SERVICES_URL } from '../dev-api/external-services.mjs';
+import { WORKSPACE_REAPER } from '../workspace-reaper.mjs';
 import { devApiSource, devApiAsSent } from './dev-api-shipped.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -471,6 +472,7 @@ function lteWorkspaceAppFromSource() {
     WORKSPACE_VUE_CONFIG: 'unused-here',
     // No image named, as every release before the image Job publishes one: the App renders exactly as it did.
     WORKSPACE_IMAGE_RELEASED: '',
+    WORKSPACE_REAPER,
   };
   const lte = read('lte.ts');
   const body = lte.slice(lte.indexOf("from './api';") + "from './api';".length);
@@ -489,21 +491,23 @@ test('the workspace App is unchanged: its render fingerprint for the cluster\'s 
   // App's half is what every one of them carries: a different one renders all of them again and restarts every
   // workspace pod. It moved on purpose from 2b95de70 to cf6926f9 on 2026-11-30 (issue #138), to d25e6c50 in
   // multi-user Phase 6 (S20 group-writable tree/fsGroup 1000 + S31 drop ClusterRole/edit & automountServiceAccountToken: false),
-  // and to bb7a736c when the projected external-services-api ServiceAccount token volume was added.
+  // to bb7a736c when the projected external-services-api ServiceAccount token volume was added, and to 0dc8c907 when
+  // the boot's last process became the reaper (workspace-reaper.mjs, 2026-12-21): each workspace pod restarts once,
+  // when the roll gate lets it, so that its PID 1 reaps the orphans of the commands run in it.
   const stamped = [
     {
       name: 'lte-pr-1253',
       spec: {
         app: 'lte-workspace', namespace: 'dev-lte-pr-1253', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com', repo: 'harvester/harvester-ui-extension' },
       },
-      stamp: '1.bb7a736c.b33667bb',
+      stamp: '1.0dc8c907.b33667bb',
     },
     {
       name: 'lte-e2e-experiment',
       spec: {
         app: 'lte-workspace', namespace: 'dev-lte-e2e-experiment', provisionCluster: { enabled: false }, targets: [{ clusterName: 'local' }], values: { hostCluster: 'local', rancherUrl: 'https://rancher.example.com' },
       },
-      stamp: '1.bb7a736c.d097087b',
+      stamp: '1.0dc8c907.d097087b',
     },
   ];
 

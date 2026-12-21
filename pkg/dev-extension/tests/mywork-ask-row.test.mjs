@@ -80,9 +80,11 @@ function cardOf(row, extra = {}) {
 
 test('each open request in the row\'s words: the question\'s text, the call\'s command or description, and Plan ready', () => {
   assert.deepEqual(adapterAsk([requestFor('AskUserQuestion', { questions: QUESTIONS })]), {
-    tool: 'AskUserQuestion', text: 'Which color should the badge be?',
-  }, 'the first question, which the card asks first');
-  assert.deepEqual(adapterAsk([requestFor('ExitPlanMode', { plan: '## Steps\n\n1. Make it.' })]), { tool: 'ExitPlanMode', text: 'Plan ready' });
+    tool: 'AskUserQuestion', text: 'Which color should the badge be?', options: ['Red', 'Blue'],
+  }, 'the first question, which the card asks first, and its own choices');
+  assert.deepEqual(adapterAsk([requestFor('ExitPlanMode', { plan: '## Steps\n\n1. Make it.' })]), {
+    tool: 'ExitPlanMode', text: 'Plan ready', options: ['Approve', 'No, keep planning'],
+  }, 'a plan\'s choices as its card names them');
   assert.deepEqual(adapterAsk([requestFor('Bash', { command: 'yarn test --watch=false', description: 'Run the unit tests' })]), {
     tool: 'Bash', text: 'yarn test --watch=false',
   }, 'the command, from the call\'s input');
@@ -93,6 +95,16 @@ test('each open request in the row\'s words: the question\'s text, the call\'s c
   assert.equal(adapterAsk([]), null);
   assert.equal(adapterAsk(undefined), null);
   assert.equal(adapterAsk([requestFor('ExitPlanMode', { plan: 'p' }), requestFor('Bash', { command: 'ls' }, 'cr-2')]).text, 'Plan ready', 'the first open request, as the card shows');
+});
+
+test('a row that answers in place gets the choices: a question\'s own, not its Other; a permission none (B\'s Assistant row)', () => {
+  assert.ok(!('options' in adapterAsk([requestFor('Bash', { command: 'ls' })])), 'a permission is answered in its card');
+  assert.ok(!('options' in adapterAsk([requestFor('AskUserQuestion', { questions: [{ question: 'Anything else?', options: [] }] })])), 'none, no key');
+  // agy's question (agy-acp-adapter.mjs): its options by name, with a row that wants words left out as claude's Other is.
+  assert.deepEqual(adapterAsk([{
+    requestId: 'q-1', kind: 'question', prompt: 'Which branch?', questions: [], options: [{ optionId: 'a', name: 'main' }, { optionId: 'b', name: 'release' }, { optionId: 'o', name: 'Other', input: true }], toolCall: null,
+  }]), { tool: 'AskUserQuestion', text: 'Which branch?', options: ['main', 'release'] });
+  // Mutations: options on a permission; an empty list kept; Other kept; agy's names not read.
 });
 
 test('the chat\'s open request travels the listing to dev-api\'s row, and goes when it is answered', () => {
@@ -107,7 +119,7 @@ test('the chat\'s open request travels the listing to dev-api\'s row, and goes w
   const record = recordOf(fact, held);
 
   assert.equal(record.state, 'input');
-  assert.deepEqual(record.ask, { tool: 'AskUserQuestion', text: 'Which color should the badge be?' });
+  assert.deepEqual(record.ask, { tool: 'AskUserQuestion', text: 'Which color should the badge be?', options: ['Red', 'Blue'] });
   const rev = record.rev;
 
   assert.equal(recordOf(fact, held).rev, rev, 'the same request in the next listing moves nothing');
@@ -354,8 +366,12 @@ test('a background subagent\'s ask, from claude\'s recorded stream: its row says
   assert.deepEqual([chip.title, chip.sentence], ['A subagent asks to run Bash', true], 'its chip says the same');
   // Only a subagent's request is marked, whatever it asks, and dev-api keeps only a true mark.
   assert.equal('subagent' in adapterAsk([requestFor('Bash', { command: 'ls' })]), false);
-  assert.deepEqual(adapterAsk([requestFor('AskUserQuestion', { questions: QUESTIONS }, 'cr-3', { agent_id: 'a1' })]), { tool: 'AskUserQuestion', text: 'Which color should the badge be?', subagent: true });
-  assert.deepEqual(adapterAsk([requestFor('ExitPlanMode', { plan: 'p' }, 'cr-4', { agent_id: 'a1' })]), { tool: 'ExitPlanMode', text: 'Plan ready', subagent: true });
+  assert.deepEqual(adapterAsk([requestFor('AskUserQuestion', { questions: QUESTIONS }, 'cr-3', { agent_id: 'a1' })]), {
+    tool: 'AskUserQuestion', text: 'Which color should the badge be?', options: ['Red', 'Blue'], subagent: true,
+  });
+  assert.deepEqual(adapterAsk([requestFor('ExitPlanMode', { plan: 'p' }, 'cr-4', { agent_id: 'a1' })]), {
+    tool: 'ExitPlanMode', text: 'Plan ready', options: ['Approve', 'No, keep planning'], subagent: true,
+  });
   assert.equal(agentsListingRow({ ...record, ask: { tool: 'Bash', text: 'ls', subagent: 'yes' } }).ask.subagent, undefined);
   const question = { tool: 'AskUserQuestion', text: 'Which folder?', subagent: true };
 

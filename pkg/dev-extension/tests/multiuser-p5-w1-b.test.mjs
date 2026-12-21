@@ -37,6 +37,7 @@ import {
 } from '../page-memory.mjs';
 import { lastWorkspace, rememberWorkspace } from '../recent.ts';
 import { LIVE_TOOL_KIND, LIVE_SERVE_PORT, LIVE_SERVICE_PORT, LIVE_CONFIG_MAP, LIVE_CONFIG_PATH, liveConfigFiles } from '../live-tool.mjs';
+import { WORKSPACE_REAPER } from '../workspace-reaper.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -50,7 +51,7 @@ function loadLte() {
     'LABEL_WORKSPACE', 'LABEL_APP', 'LABEL_CLUSTER', 'LABEL_TOOL', 'LABEL_TOOL_OF',
     'APP_KIND_LABEL', 'APP_KIND_WORKSPACE', 'LTE_APP', 'TOOL_APPS',
     'WORKSPACE_PORT_ANNOTATION', 'WORKSPACE_SCHEME_ANNOTATION', 'DEV_API_IN_CLUSTER',
-    'WORKSPACE_VUE_CONFIG', 'WORKSPACE_IMAGE_RELEASED',
+    'WORKSPACE_VUE_CONFIG', 'WORKSPACE_IMAGE_RELEASED', 'WORKSPACE_REAPER',
     'LIVE_TOOL_KIND', 'LIVE_SERVE_PORT', 'LIVE_SERVICE_PORT', 'LIVE_CONFIG_MAP', 'LIVE_CONFIG_PATH', 'liveConfigFiles',
     'GITHUB_BROWSER_CDP',
     `${ body }\nreturn { treeVolumes, treeStoreVolume, treePvcNames, lteWorkspaceApp, toolNamespaceTemplate, BASELINE_POD_SECURITY_LABELS, PROJECT_ID_ANNOTATION, EXEMPT_PROJECT_TOOLS };`,
@@ -61,7 +62,7 @@ function loadLte() {
     'dev.rancher.io/kind', 'workspace', 'lte-workspace',
     { 'dev-server': 'lte-dev-server', storybook: 'lte-storybook', rancher: 'lte-rancher', firefox: 'lte-firefox', e2e: 'lte-e2e', [LIVE_TOOL_KIND]: 'lte-extension-live' },
     'dev.rancher.io/port', 'dev.rancher.io/scheme', 'http://dev-api.dev-system.svc:8080',
-    'module.exports = {};', 'ghcr.io/rancher/ws:0.3.920',
+    'module.exports = {};', 'ghcr.io/rancher/ws:0.3.920', WORKSPACE_REAPER,
     LIVE_TOOL_KIND, LIVE_SERVE_PORT, LIVE_SERVICE_PORT, LIVE_CONFIG_MAP, LIVE_CONFIG_PATH, liveConfigFiles,
     'http://github-browser.dev-system.svc:9222',
   );

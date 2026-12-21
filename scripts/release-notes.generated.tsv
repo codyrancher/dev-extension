@@ -1,1 +1,1 @@
-0.3.1041	19c4e946b44b0aed	A discussion started as a structured Antigravity chat gets its finding again: the comment, file and line go to the agent with your first message, without showing in the chat.
+0.3.1043	19c4e946b44b0aed	Workspace pods now clean up finished processes, so test runs no longer pile up leftover processes on the node; each workspace restarts once, when idle, to take it.
