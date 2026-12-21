@@ -15,11 +15,12 @@ import { ROLES, roleOf } from '../workspace-roles.mjs';
 import { ago } from '../chat-state.mjs';
 import { FIRST_RUN_EMPTY } from '../first-run-copy.mjs';
 import * as inventory from '../workspace-inventory.mjs';
+import * as workspaceFilter from '../workspace-filter.mjs';
 import { attentionRank } from '../stage-derive.mjs';
 
 const UI = [
   'Box', 'Page', 'Row', 'Stack', 'UiActionSheet', 'UiBanner', 'UiChip', 'UiDialog', 'UiDot', 'UiEmptyState', 'UiHeading',
-  'UiInput', 'UiLink', 'UiRowTable', 'UiSkeleton', 'UiSplitButton', 'UiTabBar', 'UiText',
+  'UiInput', 'UiLink', 'UiLinkAction', 'UiRowTable', 'UiSkeleton', 'UiSplitButton', 'UiTabBar', 'UiText',
 ];
 
 /** The page with nothing listed, its agent path recorded. */
@@ -31,6 +32,7 @@ function page({ start } = {}) {
     UiButton:           stub('UiButton', { tag: 'button' }),
     ask:                { data: () => ({ asking: null }), methods: { askQuestion: async() => false } },
     MembersSheet:       stub('MembersSheet'),
+    WorkspacesFilterBar: stub('WorkspacesFilterBar'),
     CREATE_WORKSPACE_PROMPT,
     promptAgentWith:     (prompt, from, why, options) => {
       calls.prompts.push({ prompt, from, why, options });
@@ -74,6 +76,7 @@ function page({ start } = {}) {
     ago,
     FIRST_RUN_EMPTY,
     ...inventory,
+    ...workspaceFilter,
     attentionRank,
     LEGACY_WORKSPACE_APPS: [],
     DEV_PRODUCT:           'dev',

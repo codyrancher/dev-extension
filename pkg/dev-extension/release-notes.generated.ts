@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1033",
+    "date": "2026-12-21",
+    "summary": "The Workspaces page now uses the same filter field and dropdown pickers as My Work, filtering by repository, role, and state alongside free text."
+  },
+  {
     "version": "0.3.1032",
     "date": "2026-12-20",
     "summary": "A page hook that fails no longer reloads its page in a loop or keeps telling Workbench it failed; once seen, its failure stays seen, and an unseen one pulses on every page."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1002",
     "date": "2026-12-16",
     "summary": "Automatically rolled over Antigravity conversations to a fresh session with text context when history hits the 24 MB inline media limit, retrying the turn seamlessly."
-  },
-  {
-    "version": "0.3.1001",
-    "date": "2026-12-16",
-    "summary": "Kept the top header fixed in place on mobile so page scrolling and focus changes cannot push it out of view."
   }
 ];
 
