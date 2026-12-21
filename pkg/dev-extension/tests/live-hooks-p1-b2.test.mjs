@@ -180,6 +180,7 @@ test('LH1.4: config/constants.ts exports HOOK_CATCHALL_ROUTE and routing/index.t
   assert.deepEqual(routeNames, [
     'WORKSPACES_ROUTE',
     'WORKSPACE_ROUTE',
+    'MACHINE_WORKSPACE_ROUTE',
     'MY_WORK_ROUTE',
     'TOOLS_ROUTE',
     'SETTINGS_ROUTE',
@@ -193,7 +194,7 @@ test('LH1.4: config/constants.ts exports HOOK_CATCHALL_ROUTE and routing/index.t
     'HOME_ROUTE',
     'SETUP_ROUTE',
     'HOOK_CATCHALL_ROUTE',
-  ], 'HOOK_CATCHALL_ROUTE must come after all 14 stock child routes');
+  ], 'HOOK_CATCHALL_ROUTE must come after all 15 stock child routes');
 
   assert.match(childrenBlock, /name:\s*HOOK_CATCHALL_ROUTE,\s*path:\s*':hookPath\(\.\*\)\*',\s*component:\s*HookPageHost/);
 });

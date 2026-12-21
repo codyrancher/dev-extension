@@ -93,6 +93,16 @@ export const NEW_CONVERSATION_CHOICES = [
   },
 ];
 
+/**
+ * A machine workspace's + New (designs/machines/screens-s1.md, section 9). P1a opens terminals only, so it is the one
+ * row and the split draws no caret; P1b puts the CLIs above it.
+ */
+export const MACHINE_NEW_CHOICES = [
+  {
+    id: 'terminal', label: 'Terminal', icon: 'icon-terminal', what: 'A shell on the machine, in the workspace\'s folder.',
+  },
+];
+
 /** A CLI's mark by id, for the places that have the id and not the choice. */
 export function cliMark(id) {
   return (CLI_CHOICES.find((choice) => choice.id === id) || {}).mark || null;

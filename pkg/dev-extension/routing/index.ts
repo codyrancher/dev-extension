@@ -2,7 +2,7 @@ import { PluginRouteRecordRaw } from '@shell/core/types';
 import {
   BLANK_CLUSTER,
   DEV_PRODUCT, WORKSPACES_PAGE, MY_WORK_PAGE, SETTINGS_PAGE, AGENTS_PAGE,
-  DEV_SHELL_ROUTE, WORKSPACES_ROUTE, WORKSPACE_ROUTE,
+  DEV_SHELL_ROUTE, WORKSPACES_ROUTE, WORKSPACE_ROUTE, MACHINE_WORKSPACES_PAGE, MACHINE_WORKSPACE_ROUTE,
   MY_WORK_ROUTE, TOOLS_ROUTE, TOOLS_PAGE, SETTINGS_ROUTE, AGENTS_ROUTE, AGENT_EDIT_PAGE, AGENT_EDIT_ROUTE,
   SKILLS_PAGE, SKILLS_ROUTE, STRATA_PAGE, STRATA_ROUTE, STRATA_NOTE_PAGE, STRATA_NOTE_ROUTE,
   STRATA_LABEL_PAGE, STRATA_LABEL_ROUTE, RELEASES_PAGE, RELEASES_ROUTE
@@ -12,6 +12,7 @@ import AutomationEdit from '../pages/AutomationEdit.vue';
 import DevShell from '../pages/DevShell.vue';
 import WorkspacesPage from '../pages/WorkspacesPage.vue';
 import WorkspaceDetail from '../pages/WorkspaceDetail.vue';
+import MachineWorkspace from '../pages/MachineWorkspace.vue';
 import MyWork from '../pages/MyWork.vue';
 import Tools from '../pages/Tools.vue';
 import Settings from '../pages/Settings.vue';
@@ -86,6 +87,12 @@ const devRoutes: PluginRouteRecordRaw[] = [
           name:      WORKSPACE_ROUTE,
           path:      `${ WORKSPACES_PAGE }/:workspace`,
           component: WorkspaceDetail,
+          meta:      devMeta
+        },
+        {
+          name:      MACHINE_WORKSPACE_ROUTE,
+          path:      `${ MACHINE_WORKSPACES_PAGE }/:name`,
+          component: MachineWorkspace,
           meta:      devMeta
         },
         // There is no terminal page. The terminal is the drawer along the bottom, opened

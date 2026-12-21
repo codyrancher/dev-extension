@@ -186,7 +186,8 @@ test('workspace spec 8, 26: the status line is one control row (24) and its link
   assert.match(strip, /<UiWorking\n\s*ref="toggle"/);
   assert.match(source('ui/base/UiWorking.vue'), /&__press \{[^}]*min-height: {4}24px;/, 'its press is a control row tall');
   assert.match(source('ui/base/UiDisclosure.vue'), /min-height: {4}var\(--dev-control-row\);/, '"▸ Thinking" and "▸ N commands" at least 24');
-  assert.match(source('components/PodTerminal.vue'), /v-if="\(state !== 'open' \|\| switchWords\) && view === 'terminal'"\n\s*anchor="bottom-right"/);
+  assert.match(source('components/PodTerminal.vue'), /v-else-if="\(state !== 'open' \|\| switchWords\) && view === 'terminal'"\n\s*anchor="bottom-right"/);
+  assert.match(source('components/PodTerminal.vue'), /v-if="box && view === 'terminal'"\n\s*anchor="bottom-right"/, 'a host\'s words are terminal-only too');
 });
 
 test('workspace spec 8: one status row, one control row tall, role="status": the unified working indicator, resting, the cost; the announcer is not a status', () => {

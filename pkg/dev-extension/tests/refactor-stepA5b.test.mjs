@@ -860,7 +860,7 @@ test('the page: which terminals go through dev-api, and which are still the exec
   // connect points at one or the other, and nothing after the URL differs.
   const connect = methodOf(terminalVue, '    connect(pod) {');
 
-  assert.match(connect, /const target = this\.terminalTarget\(\);\n\s+const road = this\.road;\n\s+const because = this\.roadWhy;\n\s+const url = target \? conversationTerminalUrl\(target\.id, target\.mode, this\.terminalSize\(\), road\) : this\.podExecUrl\(pod\);\n\s+const socket = new Socket\(url, false, 0, 'base64\.channel\.k8s\.io'\);/);
+  assert.match(connect, /const target = this\.terminalTarget\(\);\n\s+const road = this\.road;\n\s+const because = this\.roadWhy;\n\s+const url = target\?\.url \? target\.url\(this\.terminalSize\(\), road\) : target \? conversationTerminalUrl\(target\.id, target\.mode, this\.terminalSize\(\), road\) : this\.podExecUrl\(pod\);\n\s+const socket = new Socket\(url, false, 0, 'base64\.channel\.k8s\.io'\);/);
   assert.doesNotMatch(connect, /execUrl\(/);
   assert.equal([...terminalVue.matchAll(/\bexecUrl\(/g)].length, 1, 'one exec URL in the component');
   assert.match(methodOf(terminalVue, '    podExecUrl(pod) {'), /return execUrl\(pod, argv, true, this\.container, this\.namespace\);/);
@@ -922,7 +922,7 @@ test('the page: a terminal that is not there yet is asked for again for two minu
   assert.match(methodOf(terminalVue, '    connect(pod) {'), /if \(target && !socket\.devLeaving\) \{\n\s+if \(!opened && road === 'ui-aggregator-api'\) \{\n\s+this\.afterAggregatorRefused\(socket, url, pod\);\n\s+\} else \{\n\s+this\.afterTerminalClose\(\);/);
   const reconnect = methodOf(terminalVue, '    async reconnect() {');
 
-  assert.match(reconnect, /if \(!this\.retrying\) \{\n\s+this\.retrySince = 0;\n\s+this\.retries = 0;\n\s+this\.notice = '';\n\s+\}/);
+  assert.match(reconnect, /if \(!this\.retrying\) \{\n\s+this\.retrySince = 0;\n\s+this\.retries = 0;\n\s+this\.notice = '';\n\s+this\.gaveUp = false;\n\s+\}/);
   assert.match(reconnect, /leaving\.devLeaving = true;\n\s+\}\n\s+await leaving\?\.disconnect\(\);/);
   assert.match(terminalVue, /<UiText[\s\S]{0,80}>[\s\n]*\{\{ error \|\| notice \|\| statusText \}\}[\s\n]*<\/UiText>/);
   // The resize on connect and on every fit is what it was: channel 4, the grid as JSON.

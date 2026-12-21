@@ -34,6 +34,10 @@ export const DEV_SHELL_ROUTE = `${ DEV_PRODUCT }-c-cluster`;
 
 export const WORKSPACES_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ WORKSPACES_PAGE }`;
 export const WORKSPACE_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ WORKSPACES_PAGE }-workspace`;
+// A machine workspace's page (designs/machines, MachineWorkspace.vue), at the path dev-api answers as its address
+// (machines-api.ts, machineWorkspacePath). Named under the Workspaces page's route, which lights Workspaces in the nav.
+export const MACHINE_WORKSPACES_PAGE = 'machine-workspaces';
+export const MACHINE_WORKSPACE_ROUTE = `${ WORKSPACES_ROUTE }-machine`;
 export const MY_WORK_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ MY_WORK_PAGE }`;
 export const TOOLS_ROUTE = `${ DEV_PRODUCT }-c-cluster-tools`;
 export const SETTINGS_ROUTE = `${ DEV_PRODUCT }-c-cluster-${ SETTINGS_PAGE }`;

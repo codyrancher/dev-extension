@@ -1137,7 +1137,7 @@ test('the page: a terminal\'s socket opens through the aggregator, and an open i
   const connect = methodOf('    connect(pod) {');
 
   // The road is taken for this open and put back for the next; whether it opened decides what a close means.
-  assert.match(connect, /const road = this\.road;\n\s+const because = this\.roadWhy;\n\s+const url = target \? conversationTerminalUrl\(target\.id, target\.mode, this\.terminalSize\(\), road\) : this\.podExecUrl\(pod\);/);
+  assert.match(connect, /const road = this\.road;\n\s+const because = this\.roadWhy;\n\s+const url = target\?\.url \? target\.url\(this\.terminalSize\(\), road\) : target \? conversationTerminalUrl\(target\.id, target\.mode, this\.terminalSize\(\), road\) : this\.podExecUrl\(pod\);/);
   assert.match(connect, /this\.road = 'ui-aggregator-api';\n\s+this\.roadWhy = '';/);
   assert.match(connect, /socket\.addEventListener\(EVENT_CONNECTED, \(\) => \{\n\s+opened = true;\n\s+if \(target\) \{\n\s+notePageStream\(\{\n\s+stream: 'terminal', path: road, status: 101, why: because,/);
   assert.match(connect, /if \(!opened && road === 'ui-aggregator-api'\) \{\n\s+this\.afterAggregatorRefused\(socket, url, pod\);\n\s+\} else \{\n\s+this\.afterTerminalClose\(\);/);

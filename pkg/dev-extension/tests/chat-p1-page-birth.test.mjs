@@ -95,7 +95,7 @@ test('PodTerminal has the adapter in data(), before any await, and opens a struc
   assert.equal(born({ adapter: 'tmux' }), '');
   assert.equal(born(null), '');
   assert.match(term, /prefAdapter: structured,/);
-  assert.match(term, /view: {9}structured \? 'chat' : rememberedView\(this\.session\),/);
+  assert.match(term, /view: {9}this\.socketUrl \? 'terminal' : \(structured \? 'chat' : rememberedView\(this\.session\)\),/);
   assert.ok(term.indexOf('const born = conversationLaunch(this.session)?.adapter;') < term.indexOf('await heardConversations()'), 'before the listing is read');
 });
 

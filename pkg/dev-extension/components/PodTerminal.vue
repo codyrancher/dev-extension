@@ -51,7 +51,7 @@ import { notePageStream } from '../page-calls';
 import { pageTerminalTheme, watchTerminalTheme, TERMINAL_MIN_CONTRAST } from '../terminal-theme.mjs';
 import ChatPane from './ChatPane.vue';
 import {
-  Box, Row, UiButton, UiChip, UiSegmented, UiText,
+  Box, Row, UiButton, UiChip, UiSegmented, UiSpinner, UiText,
 } from '../ui';
 import { CONVERSATION_HEAD } from '../conversation-head';
 import { CONVERSATION_VIEWS } from '../conversation-modal.mjs';
@@ -193,7 +193,7 @@ export default {
   name: 'PodTerminal',
 
   components: {
-    Box, ChatPane, PodFileViewer, Row, UiButton, UiChip, UiSegmented, UiText,
+    Box, ChatPane, PodFileViewer, Row, UiButton, UiChip, UiSegmented, UiSpinner, UiText,
   },
 
   /**
@@ -288,16 +288,47 @@ export default {
       type:    String,
       default: 'the agent',
     },
+
+    /**
+     * A socket of the host's own, for a terminal that is not one of the agent pod's conversations (a machine's,
+     * MachineTerminal.vue): `(size, road) => url`, speaking a conversation terminal's protocol. It is opened, refused,
+     * asked for again and given up on as a conversation's terminal is, with no pod to find and no chat beside it.
+     */
+    socketUrl: {
+      type:    Function,
+      default: null,
+    },
+
+    /**
+     * The box at the terminal's bottom right, worded by the host: `{ text, tone, spinner, button }`, drawn whatever the
+     * state, its button saying `box-action`. Null keeps the pane's own words and its Reconnect.
+     */
+    box: {
+      type:    Object,
+      default: null,
+    },
   },
 
-  // The connection's state, for whatever is drawing a dot for it - the Studio's session row.
-  emits: ['state'],
+  /**
+   * `state`: the connection's, for whatever is drawing a dot for it (the Studio's session row). `report`: what a host
+   * that words the box needs, `{ state, status, retrying, gaveUp, drawn }`, `status` being the last Status the socket
+   * sent. A refusal opens the socket for the Status that says why, so `state` is `open` with a `status` until it closes.
+   * `typed`: the first key typed since the socket opened. `box-action`: the host's box button.
+   */
+  emits: ['state', 'report', 'typed', 'box-action'],
 
   watch: {
     state: {
       immediate: true,
       handler(v) {
         this.$emit('state', v);
+      },
+    },
+
+    report: {
+      immediate: true,
+      handler(v) {
+        this.$emit('report', v);
       },
     },
   },
@@ -343,6 +374,12 @@ export default {
       retries:      0,
       retryTimer:   null,
       retrying:     false,
+      // A spell of asking again that ran out (terminalRetry's give-up), until a person reconnects or it opens.
+      gaveUp:       false,
+      // A key typed since the socket opened.
+      typed:        false,
+      // Output has come from a socket of this pane's: what a host words as reconnecting rather than connecting.
+      drawn:        false,
       // The road the next conversation's socket opens on (C5): ui-aggregator-api's unless the open
       // before it learned it is absent, and why ('' for the aggregator's).
       road:         'ui-aggregator-api',
@@ -361,7 +398,7 @@ export default {
       ctrlArmed:    false,
       dprTimer:     null,
       // The terminal, or the chat drawn over the same session. See ChatPane. A structured one has no terminal.
-      view:         structured ? 'chat' : rememberedView(this.session),
+      view:         this.socketUrl ? 'terminal' : (structured ? 'chat' : rememberedView(this.session)),
     };
   },
 
@@ -406,9 +443,15 @@ export default {
       return this.switching === 'chat' ? 'Connecting…' : this.switchFailed;
     },
 
-    /** Structured conversations stream directly over ACP / stream-json with no tmux view needed. */
+    /** Structured conversations stream directly over ACP / stream-json with no tmux view needed; a host's socket has no chat. */
     showViewSwitch() {
-      return !this.structuredAdapter();
+      return !this.socketUrl && !this.structuredAdapter();
+    },
+
+    report() {
+      return {
+        state: this.state, status: this.heard, retrying: this.retrySince > 0, gaveUp: this.gaveUp, drawn: this.drawn,
+      };
     },
   },
 
@@ -425,7 +468,7 @@ export default {
     // Settings' default, which overrode the new-conversation menu's Claude Code with Antigravity
     // (2026-12-09). Claude when nothing recorded one: shell.sh then takes the pane's own record or launch,
     // where an explicit `agy` would force it.
-    if (this.session) {
+    if (this.session && !this.socketUrl) {
       const heard = await heardConversations().catch(() => null);
       const record = (heard?.conversations || []).find((c) => c?.id === this.session);
 
@@ -735,6 +778,7 @@ export default {
 
       terminal.open(this.xtermEl());
       terminal.onData((input) => {
+        this.noteTyped();
         // Mobile soft keyboards (Android IME / iOS) often emit keydown with key='Unidentified',
         // bypassing attachCustomKeyEventHandler; apply an armed Ctrl here as well so Ctrl+<key>
         // chords work reliably on touch screens.
@@ -860,6 +904,11 @@ export default {
       // preference to the state and nothing else clears it until a socket
       // opens, which cannot happen while there is no pod.
       this.error = '';
+      if (this.socketUrl) {
+        this.connect(null);
+
+        return;
+      }
 
       while (!this.unmounted) {
         const pod = await this.locatePod();
@@ -898,7 +947,7 @@ export default {
       const target = this.terminalTarget();
       const road = this.road;
       const because = this.roadWhy;
-      const url = target ? conversationTerminalUrl(target.id, target.mode, this.terminalSize(), road) : this.podExecUrl(pod);
+      const url = target?.url ? target.url(this.terminalSize(), road) : target ? conversationTerminalUrl(target.id, target.mode, this.terminalSize(), road) : this.podExecUrl(pod);
       const socket = new Socket(url, false, 0, 'base64.channel.k8s.io');
       let opened = false;
 
@@ -920,6 +969,8 @@ export default {
           });
         }
         this.state = 'open';
+        this.gaveUp = false;
+        this.typed = false;
         this.fit();
         this.flush();
         this.terminal?.focus();
@@ -957,6 +1008,7 @@ export default {
             this.retries = 0;
             this.notice = '';
           }
+          this.drawn = true;
           this.terminal?.write(message);
 
           return;
@@ -994,6 +1046,9 @@ export default {
      * one, whose fourth argument is the mode. Null for anything else, which is an exec's.
      */
     terminalTarget() {
+      if (this.socketUrl) {
+        return { url: this.socketUrl };
+      }
       const id = this.agentConversation();
       const argv = this.command?.length ? this.command : sessionCommand(this.session, this.runs);
       const at = argv.indexOf('/seed/shell.sh');
@@ -1073,6 +1128,7 @@ export default {
         if (next.said) {
           this.error = next.said;
         }
+        this.gaveUp = Boolean(next.said);
         this.notice = '';
         this.retrySince = 0;
         this.retries = 0;
@@ -1119,6 +1175,7 @@ export default {
         this.retrySince = 0;
         this.retries = 0;
         this.notice = '';
+        this.gaveUp = false;
       }
       this.retrying = false;
       clearTimeout(this.retryTimer);
@@ -1327,7 +1384,7 @@ export default {
       const argv = this.command?.length ? this.command : sessionCommand(this.session, this.runs);
       const at = argv.indexOf('/seed/shell.sh');
 
-      if (this.findPod || this.namespace !== AGENT_NS || kubectlPrefix(argv).length) {
+      if (this.socketUrl || this.findPod || this.namespace !== AGENT_NS || kubectlPrefix(argv).length) {
         return '';
       }
 
@@ -1337,7 +1394,8 @@ export default {
     async onImages(event, source) {
       const files = [...(source?.files || [])].filter((file) => file.type.startsWith('image/'));
 
-      if (!files.length) {
+      // A host's socket reaches no pod an image could be written to.
+      if (!files.length || this.socketUrl) {
         return;
       }
 
@@ -1412,8 +1470,17 @@ export default {
      * getting here is what `sessions.sh reap-clients` is for. A conversation's terminal through dev-api
      * (step A5b) is hung up on by agents-api when its socket closes; detaching first costs nothing.
      */
+    /** The first key typed on an open socket, said once: a host's box may say something only until then. */
+    noteTyped() {
+      if (!this.typed && this.state === 'open') {
+        this.typed = true;
+        this.$emit('typed');
+      }
+    },
+
     detachClient() {
-      if (this.state === 'open') {
+      // A host's socket ends its own client when it closes; its tmux, if any, is the person's, prefix and all.
+      if (this.state === 'open' && !this.socketUrl) {
         this.socket.send(STDIN + base64Encode('\x02d'));
       }
     },
@@ -1759,7 +1826,42 @@ export default {
       composer; the chat says what it is doing in its own rows.
     -->
     <Box
-      v-if="(state !== 'open' || switchWords) && view === 'terminal'"
+      v-if="box && view === 'terminal'"
+      anchor="bottom-right"
+      pad="2"
+      tone="surface"
+      bordered
+      radius="ctl"
+      data-testid="terminal-box"
+    >
+      <Row
+        gap="2"
+        align="center"
+      >
+        <UiSpinner
+          v-if="box.spinner"
+          size="sm"
+        />
+        <UiText
+          size="xs"
+          :tone="box.tone || 'muted'"
+          role="status"
+        >
+          {{ box.text }}
+        </UiText>
+        <UiButton
+          v-if="box.button"
+          variant="link"
+          size="small"
+          data-testid="terminal-box-action"
+          @click="$emit('box-action')"
+        >
+          {{ box.button }}
+        </UiButton>
+      </Row>
+    </Box>
+    <Box
+      v-else-if="(state !== 'open' || switchWords) && view === 'terminal'"
       anchor="bottom-right"
       pad="2"
       tone="surface"
