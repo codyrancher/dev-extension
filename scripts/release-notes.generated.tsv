@@ -1,1 +1,1 @@
-0.3.1037	19c4e946b44b0aed	The menu button's spoken name no longer doubles a period when Live and a failing hook both need you.
+0.3.1040	19c4e946b44b0aed	A conversation is no longer put to sleep for being idle while a helper agent it started is still working, so long checks are not cut off.

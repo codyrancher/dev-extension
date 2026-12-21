@@ -9,6 +9,21 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1040",
+    "date": "2026-12-21",
+    "summary": "A conversation is no longer put to sleep for being idle while a helper agent it started is still working, so long checks are not cut off."
+  },
+  {
+    "version": "0.3.1039",
+    "date": "2026-12-21",
+    "summary": "Review the new commits now runs on its own after you asked for changes or left comments, not only when you are asked again; an approval still stays quiet."
+  },
+  {
+    "version": "0.3.1038",
+    "date": "2026-12-21",
+    "summary": "A Rancher outage or a slow network while your hooks load no longer turns hooks off in that tab as if a hook had hung."
+  },
+  {
     "version": "0.3.1037",
     "date": "2026-12-21",
     "summary": "The menu button's spoken name no longer doubles a period when Live and a failing hook both need you."
@@ -142,21 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1009",
     "date": "2026-12-16",
     "summary": "Automatically revived crashed structured chat processes on reconnect or send and capped stored turns and tool outputs so long conversations stay fast and stable."
-  },
-  {
-    "version": "0.3.1008",
-    "date": "2026-12-16",
-    "summary": "Shrunk the agent seed bundle by stripping comments from the new adapter modules so updates roll into the agent pod reliably under the 1 MB request limit."
-  },
-  {
-    "version": "0.3.1007",
-    "date": "2026-12-16",
-    "summary": "Shrunk the agent seed bundle by stripping comments from its scripts so updates roll into the agent pod reliably under the 1 MB request limit."
-  },
-  {
-    "version": "0.3.1006",
-    "date": "2026-12-16",
-    "summary": "Persisted structured sessions across restarts with transcript hydration, matched permission and workspace launch flags, and improved live thoughts, tool grouping, and reconnect UX."
   }
 ];
 

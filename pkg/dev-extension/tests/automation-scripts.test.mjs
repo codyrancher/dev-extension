@@ -175,7 +175,7 @@ test('address-feedback condition: my PR, changes asked for, a workspace that hol
   assert.deepEqual(ADDRESS_FEEDBACK_CONDITION.split('\n'), ['p.roles.author', "p.review.state === 'changes_requested'", 'workspace']);
 });
 
-test('new-commits condition: asked again by name, or my review dismissed by the push', async() => {
+test('new-commits condition: asked again by name, or any review of mine but an approval that stands', async() => {
   const vm = await import('node:vm');
   const { conditionScope } = await import('../dev-api/automation-rules.mjs');
   const holds = (payload) => REVIEW_NEW_COMMITS_CONDITION.split('\n').every((line) => vm.runInContext(`(${ line }\n)`, vm.createContext(conditionScope({ payload }, 'me'))));
@@ -188,6 +188,10 @@ test('new-commits condition: asked again by name, or my review dismissed by the 
   assert.equal(holds({ ...base, myReview: { state: 'DISMISSED' } }), true, 'the push dismissed my review (rancher/dashboard#19811)');
   assert.equal(holds({ ...base, myReview: { state: 'DISMISSED' }, newCommits: false }), false, 'nothing new to review');
   assert.equal(holds({ ...base, myReview: null }), false, 'never reviewed it');
+  assert.equal(holds({ ...base, myReview: { state: 'CHANGES_REQUESTED' } }), true, 'commits after the changes I asked for, nobody asking again (rancher/dashboard#20151)');
+  assert.equal(holds({ ...base, myReview: { state: 'COMMENTED' } }), true, 'commits after my comments');
+  assert.equal(holds({ ...base, myReview: { state: 'CHANGES_REQUESTED' }, newCommits: false }), false, 'a reply with no commits is not this');
+  assert.equal(holds({ ...base, roles: { author: true, requested: false }, myReview: { state: 'CHANGES_REQUESTED' } }), false, 'never my own');
 });
 
 const TEAM = 'reviewer-one reviewer-two reviewer-three reviewer-four';
