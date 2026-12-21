@@ -101,6 +101,18 @@ test('a row\'s accessible name, the card\'s state lines and the unreachable sent
   assert.equal(words.machineUnreachableSentence(machine({ detail: {} })), 'No answer from home.invalid.');
 });
 
+test('C3: a machine chat whose CLI is not signed in on the machine says which, where, how, and that a send goes through after', () => {
+  assert.deepEqual(words.machineSignedOutWords(machine(), 'claude'), {
+    text: 'Claude Code isn\'t signed in on home: in a terminal there, run claude and sign in with /login, then send again.', button: 'Open a terminal',
+  });
+  assert.deepEqual(words.machineSignedOutWords(machine({ name: 'lab' }), 'agy'), {
+    text: 'Antigravity isn\'t signed in on lab: in a terminal there, run agy and sign in, then send again.', button: 'Open a terminal',
+  });
+  for (const cli of ['tmux', '', undefined, 'toString', '__proto__']) {
+    assert.equal(words.machineSignedOutWords(machine(), cli), null, `no words for ${ cli }`);
+  }
+});
+
 test('where it is, its sign-in, its key and tools, and its folders with ~ for the home', () => {
   assert.equal(words.machineWhere(machine()), 'dev@home.invalid');
   assert.equal(words.machineWhere(machine({ port: 2222 })), 'dev@home.invalid:2222', 'the port only when it is not 22');

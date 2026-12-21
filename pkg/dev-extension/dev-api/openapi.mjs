@@ -850,8 +850,8 @@ export const OPENAPI = {
     '/me/machines': {
       get: {
         operationId: 'listMyMachines',
-        summary:     'The caller\'s machines: `{ machines: [{ id, name, host, port, user, signIn, publicKey?, pinned, state, detail, tools, made, workspaces }] }`.',
-        description: 'No secret of any kind. `state` is `new` (not pinned), `connecting`, `connected`, `key-refused`, `password-refused`, `host-key-changed` or `unreachable`, as the last check said or as the agent pod noticed since, whichever is newer; `tools` has `tmux`, `claude` and `agy`, each its version, false when not found, or null before a check. `workspaces` are `[{ name, folder, made, url }]`. Only the caller\'s, whoever the caller is. The agent pod may call this.',
+        summary:     'The caller\'s machines: `{ machines: [{ id, name, host, port, user, signIn, publicKey?, pinned, state, detail, tools, signedOut, made, workspaces }] }`.',
+        description: 'No secret of any kind. `state` is `new` (not pinned), `connecting`, `connected`, `key-refused`, `password-refused`, `host-key-changed` or `unreachable`, as the last check said or as the agent pod noticed since, whichever is newer; `tools` has `tmux`, `claude` and `agy`, each its version, false when not found, or null when no check read it. `signedOut` names the CLIs (`claude`, `agy`) whose last chat turn on the machine ended for want of their sign-in there; a turn that goes through clears it. `workspaces` are `[{ name, folder, made, url }]`. Only the caller\'s, whoever the caller is. The agent pod may call this.',
         responses:   { 200: { description: 'The caller\'s.' } },
       },
       post: {
@@ -918,7 +918,7 @@ export const OPENAPI = {
     '/me/machine-workspaces/{name}': {
       get: {
         operationId: 'readMyMachineWorkspace',
-        summary:     'A machine workspace: `{ workspace, machine: { id, name, state, detail, tools, signIn }, terminals }`. Each terminal is `{ tab, title, made }`, with `running` while its machine is connected: true when something other than the shell runs in it. The agent pod may call this.',
+        summary:     'A machine workspace: `{ workspace, machine: { id, name, state, detail, tools, signedOut, signIn }, terminals }`. Each terminal is `{ tab, title, made }`, with `running` while its machine is connected: true when something other than the shell runs in it. The agent pod may call this.',
         responses:   { 200: { description: 'The workspace.' }, 404: { description: 'Not one of the caller\'s.' } },
       },
       delete: {

@@ -16,7 +16,11 @@
 // screen (tab-scroll.mjs). A strip with more conversations than fit cut off the ones past its edge, the open one
 // included. The `tab-row-extras` slot sits after the scrolling tabs rather than inside them, so what a page puts
 // there (New, the closed conversations, the drawer's own close) stays put while the tabs scroll. When the tabs
-// fit, it looks as it did. Everything else here is the shell's, unchanged. Keep it that way.
+// fit, it looks as it did.
+//
+// And a fourth (2026-12-21): every tab says aria-selected true or false. The shell's Tab starts `active: null` and
+// the strip sets it only when one is chosen, so a tab that arrived afterward said neither until a reload.
+// Everything else here is the shell's, unchanged. Keep it that way.
 import head from 'lodash/head';
 import isEmpty from 'lodash/isEmpty';
 import { sortBy } from '@shell/utils/sort';
@@ -601,7 +605,7 @@ export default {
             :ref="(el) => { if (el) tabRefs[tab.name] = el; }"
             :data-testid="`btn-${tab.name}`"
             :aria-controls="tab.name"
-            :aria-selected="tab.active"
+            :aria-selected="tab.active ? 'true' : 'false'"
             :aria-label="tab.labelDisplay || ''"
             role="tab"
             :aria-keyshortcuts="reorderable ? 'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight' : null"

@@ -670,9 +670,12 @@ export default {
       }
     },
 
-    /** The page's split button, its caret, and a terminal box's button: machinePageActions' ids. */
+    /** The page's split button, its caret, and a terminal box's button: machinePageActions' ids; a chat's `terminal` (C3). */
     async act(id) {
       this.more = false;
+      if (id === 'terminal') {
+        return this.newTerminal();
+      }
       if (id === 'check') {
         return this.check();
       }

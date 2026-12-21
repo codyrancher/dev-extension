@@ -87,7 +87,7 @@ import {
   startConversationPane, typeIntoConversation, pressConversationKeys, readConversationPlace, conversationReady, setConversationThinking, writeConversationImage, writeConversationAttachment,
   conversationChatUrl, conversationsHeard, onConversations, conversationLaunch, restConversation, startedAdapter,
 } from './conversations';
-import { conversationProject } from './conversation-id.mjs';
+import { conversationMachine, conversationProject } from './conversation-id.mjs';
 import { createHookConversationContext } from './chat-blocks.mjs';
 import { pageVisit } from './visit-gate.mjs';
 import type { HookConversationContext, HookConversationModalOptions } from './hooks/surface';
@@ -518,6 +518,7 @@ export function dialogFromAdapterRequests(activeRequests: any, cli: 'claude' | '
 export function projectAdapterState(
   snap: any,
   cli: 'claude' | 'agy' = 'agy',
+  machine = false,
 ): {
   state: any;
   pane: { busy: boolean; idle: boolean; gone: boolean; dialog: ConversationDialog | null; picker: ConversationDialog | null; status: string };
@@ -555,7 +556,7 @@ export function projectAdapterState(
     mode:     String(src.mode || ''),
     cost:     src.usage && typeof src.usage === 'object' ? src.usage : (src.cost || null),
     // The warning box under the transcript (statusLine): never beside a status row that says it (N=2, ST-7).
-    error:    adapterErrorOf(src, cli === 'agy' ? 'Antigravity' : 'Claude'),
+    error:    adapterErrorOf(src, cli === 'agy' ? 'Antigravity' : 'Claude', machine),
 
     // Why it is gone, when agents-api says: agy's `resume-failed` (CC-2) is said as such, not as "not running".
     closedReason: src.closedReason ? String(src.closedReason) : '',
@@ -646,6 +647,13 @@ export const ADAPTER_CODE_WORDS: Readonly<Record<string, (agent: string) => stri
 });
 
 /**
+ * Codes a machine chat's page says above the chat instead (C3): `signed-out` is the CLI not signed in on the machine,
+ * which the machine's line says with a way to a terminal there (machineChatNotice), so the red line would say it twice.
+ * A pod chat's is said by its words, as any code's.
+ */
+export const MACHINE_SAID_CODES: ReadonlySet<string> = new Set(['signed-out']);
+
+/**
  * What the chat says for a live state's or an event's `error` (M6): a known code's words (ER-6 to ER-8); else an error
  * turn's words, which are claude's own message to the person (a usage limit, a prompt too long), as they are; ER-4 for the
  * adapter's own or anything raw; nothing for an exit. A gone state's is never drawn at all (adapterErrorOf).
@@ -672,9 +680,16 @@ export function saidByStatusRow(src: any): boolean {
   return src?.phase === 'gone' || src?.closedReason === 'resume-failed' || !!src?.resting;
 }
 
-/** The red line for an adapter's state, or the snapshot its events left: the one rule every road draws `error` by. */
-export function adapterErrorOf(src: any, agent: string): string {
-  return saidByStatusRow(src) ? '' : adapterErrorLine(src?.error, agent, src?.errorCode);
+/**
+ * The red line for an adapter's state, or the snapshot its events left: the one rule every road draws `error` by.
+ * `machine`: the conversation runs on one of the person's machines (conversationMachine).
+ */
+export function adapterErrorOf(src: any, agent: string, machine = false): string {
+  if (saidByStatusRow(src) || (machine && MACHINE_SAID_CODES.has(String(src?.errorCode || '')))) {
+    return '';
+  }
+
+  return adapterErrorLine(src?.error, agent, src?.errorCode);
 }
 
 export function escapeText(text: unknown): string {
@@ -948,6 +963,8 @@ export function useConversation(source: () => ConversationSource) {
    */
   const shellAt = computed(() => argv.value.indexOf('/seed/shell.sh'));
   const paneId = computed(() => (shellAt.value >= 0 ? argv.value[shellAt.value + 1] : from.value.session));
+  /** Whether it runs on one of the person's machines, whose page says some of what the red line would (C3). */
+  const onMachine = computed(() => !!conversationMachine(paneId.value));
   /** dev-api's conversations document, as last heard (onConversations, below): each pane's cost and CLI. */
   const heardList = ref<any>(conversationsHeard.answer || null);
   /*
@@ -5684,7 +5701,7 @@ export function useConversation(source: () => ConversationSource) {
       closedReason:   snap?.closedReason || '',
     };
     if (typeof projectAdapterState === 'function') {
-      const projected = projectAdapterState(adapterSnapshot, cli.value);
+      const projected = projectAdapterState(adapterSnapshot, cli.value, onMachine.value);
       const prevLen = messages.value.length;
       const before = state.value;
 
@@ -5727,7 +5744,7 @@ export function useConversation(source: () => ConversationSource) {
         }
       }
     }
-    const said = adapterErrorOf(snap, agentWord());
+    const said = adapterErrorOf(snap, agentWord(), onMachine.value);
 
     if (snap?.error && said !== String(snap.error).trim()) {
       devNote('chat', `${ paneId.value }: the adapter said`, String(snap.error));
@@ -5971,7 +5988,7 @@ export function useConversation(source: () => ConversationSource) {
     delete snap.turns;
     adapterSnapshot = snap;
     if (typeof projectAdapterState === 'function') {
-      const projected = projectAdapterState(adapterSnapshot, cli.value);
+      const projected = projectAdapterState(adapterSnapshot, cli.value, onMachine.value);
 
       state.value = projected.state;
       pane.value = withSteps(projected.pane);
@@ -5981,7 +5998,7 @@ export function useConversation(source: () => ConversationSource) {
     if (snap.error) {
       // An exit is said by the status row, not the red line (M6), and so is a failed reopen or warm; the adapter's own
       // words go to the log.
-      error.value = adapterErrorOf(snap, agentWord());
+      error.value = adapterErrorOf(snap, agentWord(), onMachine.value);
       if (error.value !== String(snap.error).trim()) {
         devNote('chat', `${ paneId.value }: the adapter said`, String(snap.error));
       }

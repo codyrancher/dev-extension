@@ -10,8 +10,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  machinesService, machinesState, machinesList, machinesRunning, MACHINES_ROUTES, MACHINES_FEATURE, MACHINES_PANES_FEATURE, MACHINES_TERMINALS_MAX,
-  MACHINES_AGENT_MS,
+  machinesService, machinesState, machinesList, machinesRunning, machinesSignedOut, MACHINES_ROUTES, MACHINES_FEATURE, MACHINES_PANES_FEATURE,
+  MACHINES_TERMINALS_MAX, MACHINES_AGENT_MS,
 } from '../dev-api/machines.mjs';
 import { AGENTS_API_WRITE_MS } from '../dev-api/agents-api.mjs';
 import { machineActions } from '../machine-words.mjs';
@@ -321,6 +321,34 @@ test('a state agents-api noticed on its own reaches the list, and the workspace,
   // The retry got through: agents-api says connected again, after the drop it noticed.
   states = { states: { [machine.id]: { state: 'connected', detail: {}, since: iso(r, 9_000) } } };
   assert.equal((await r.service.list(r.who(A))).machines[0].state, 'connected');
+});
+
+test('C3: the CLIs agents-api says are signed out on a machine reach the list and its workspace, whatever the check says', async() => {
+  let states = { states: {} };
+  const r = rig({ pod: { states: () => states } });
+  const machine = await connected(r);
+  const said = async() => {
+    const [listed] = (await r.service.list(r.who(A))).machines;
+    const read = await r.service.workspaceGet(r.who(A), ADD.name);
+
+    assert.deepEqual(read.machine.signedOut, listed.signedOut, 'the workspace page says the same as the list');
+
+    return [listed.state, listed.signedOut];
+  };
+
+  assert.deepEqual(await said(), ['connected', []], 'none said: none signed out');
+  states = { states: { [machine.id]: { state: 'connected', detail: {}, since: iso(r, 5_000), signedOut: ['claude'] } } };
+  assert.deepEqual(await said(), ['connected', ['claude']], 'still connected: a sign-in is not a connection state');
+  // A state older than the check is not taken, and the CLI's sign-in is still the machine's.
+  states = { states: { [machine.id]: { state: 'unreachable', detail: {}, since: iso(r, -5_000), signedOut: ['agy', 'claude'] } } };
+  assert.deepEqual(await said(), ['connected', ['claude', 'agy']], 'in the + New order');
+  states = { states: { [machine.id]: { state: 'connected', detail: {}, since: iso(r, 5_000) } } };
+  assert.deepEqual(await said(), ['connected', []], 'a turn that went through cleared it');
+
+  assert.deepEqual(machinesSignedOut({ signedOut: ['bash', 'claude', 'toString', 'claude', 'agy '] }), ['claude'], 'only the CLIs a chat runs, once each');
+  for (const live of [null, {}, { signedOut: 'claude' }, { signedOut: { claude: true } }]) {
+    assert.deepEqual(machinesSignedOut(live), [], JSON.stringify(live));
+  }
 });
 
 test('the newer of the two wins: a state from before the last check, or before the pin, is not this machine\'s now', async() => {

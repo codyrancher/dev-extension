@@ -2,7 +2,7 @@
 // pages/MachineWorkspace.vue so it is tested without mounting one: the page's split button for its machine's state, its
 // empty state, the box at a terminal tab's bottom right, its chats and the line over a chat. The machine's own words are
 // machine-words.mjs's, so the footer, the card and this page say a state the same way.
-import { machinePrompt } from './machine-words.mjs';
+import { machinePrompt, machineSignedOutWords } from './machine-words.mjs';
 import { conversationMachine } from './conversation-id.mjs';
 
 /**
@@ -88,8 +88,11 @@ export function machineTabs(terminals = [], chats = []) {
  * button, action }`, or null while it is. A chat's CLI keeps running on the machine through a drop, and a message sent
  * meanwhile waits for it (spec C8), so the line says that as well as the state; a sign-in the person has to mend has
  * the machine card's fix as its button, which the page opens (`action` is machinePageActions' id).
+ *
+ * Signed in, it is the chat's `cli` not signed in on the machine (C3: agents-api's `signedOut`, from the last turn
+ * there), with a terminal on the machine as its button (`terminal`), where the fix is; a sign-in line says first.
  */
-export function machineChatNotice(machine) {
+export function machineChatNotice(machine, cli = 'claude') {
   const name = machine?.name || 'the machine';
   const waits = 'Anything you send waits until it signs in again.';
 
@@ -118,8 +121,11 @@ export function machineChatNotice(machine) {
     return {
       text: `${ name }'s host key changed. ${ waits }`, tone: 'error', button: 'Compare the keys', action: 'compare',
     };
-  default:
-    return null;
+  default: {
+    const words = Array.isArray(machine?.signedOut) && machine.signedOut.includes(cli) ? machineSignedOutWords(machine, cli) : null;
+
+    return words && { ...words, tone: 'attention', action: 'terminal' };
+  }
   }
 }
 

@@ -533,7 +533,7 @@ test('the agent makes a workspace on a connected machine\'s folder: 201 with its
   const got = await r.service.workspaceGet(r.who(A), 'home-server');
 
   assert.deepEqual(got.machine, {
-    id: machine.id, name: 'home-server', state: 'connected', detail: {}, tools: { tmux: '3.3a', claude: '2.1.0', agy: false }, signIn: 'key',
+    id: machine.id, name: 'home-server', state: 'connected', detail: {}, tools: { tmux: '3.3a', claude: '2.1.0', agy: false }, signedOut: [], signIn: 'key',
   });
   assert.deepEqual(got.terminals, []);
   // Taken, from either machine: names are unique among the person's machine workspaces (W2).

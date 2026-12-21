@@ -231,3 +231,68 @@ test('a machine chat runs its CLI on the machine; agents-api stopping leaves it 
   // Mutations: the detach on SIGTERM gone - the CLI ends with agents-api; machineOpts's spawn gone - claude runs here
   // (pod-claude); `machine: true` gone - the pod's connection helper is asked; restore without the offset - ticks twice.
 });
+
+
+/** The machine's stand-in claude, signed out there while $HOME/signed-out is: each turn ends as claude's does with no credential. */
+const SIGNED_OUT_WRAP = `import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import readline from 'node:readline';
+const stub = spawn(process.execPath, [${ JSON.stringify(STUB) }, ...process.argv.slice(2)], { stdio: ['inherit', 'pipe', 'inherit'] });
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => stub.kill(s));
+stub.on('exit', (code) => process.exit(code ?? 1));
+readline.createInterface({ input: stub.stdout }).on('line', (line) => {
+  let e = null;
+  try { e = JSON.parse(line); } catch {}
+  if (e && fs.existsSync(process.env.HOME + '/signed-out') && ['assistant', 'stream_event', 'result'].includes(e.type)) {
+    if (e.type === 'result') {
+      out({ type: 'assistant', message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: 'Not logged in · Please run /login' }] }, session_id: e.session_id, error: 'authentication_failed', is_api_error_message: true, api_error: 'no_credential' });
+      out({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login', api_error: 'no_credential', terminal_reason: 'api_error', session_id: e.session_id, num_turns: 1 });
+    }
+    return;
+  }
+  process.stdout.write(line + '\\n');
+});
+`;
+
+test('claude signed out on the machine: agents-api says so of the machine, until a turn goes through (C3)', async() => {
+  const folder = path.join(machineHome(), 'proj');
+  const states = async() => (await (await fetch(`http://127.0.0.1:${ port }/machines/states`, { headers: { 'x-state-token': TOKEN } })).json()).states[MID];
+
+  fs.writeFileSync(path.join(machineHome(), '.local/bin/signed-out.mjs'), SIGNED_OUT_WRAP);
+  fs.writeFileSync(path.join(machineHome(), '.local/bin/claude'), `#!/bin/sh\nexec ${ process.execPath } ${ path.join(machineHome(), '.local/bin/signed-out.mjs') } "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(machineHome(), 'signed-out'), '');
+  const id = (await post('/conversations/new', { machine: { id: MID, workspace: 'lab', folder }, adapter: 'stream-json' })).body.id;
+  const out = () => read(path.join(holder(id), 'out'));
+
+  assert.equal((await post('/conversations/start', { id, cli: 'claude' })).status, 200);
+  assert.equal((await post('/conversations/type', { id, text: 'hello' })).status, 200);
+  await until(async() => (await states())?.signedOut?.includes('claude'), 'the machine said signed out');
+  assert.deepEqual((await states()).signedOut, ['claude']);
+  assert.equal((await states()).state, 'connected', 'the connection is not what is wrong');
+
+  // Signed in there: the next turn goes through, and the machine's word goes with it.
+  fs.rmSync(path.join(machineHome(), 'signed-out'));
+  assert.equal((await post('/conversations/type', { id, text: 'again' })).status, 200);
+  await until(() => /stub reply 2: /.test(out()), 'an answer');
+  await until(async() => !('signedOut' in (await states())), 'the word gone');
+  assert.equal((await post('/conversations/end', { id })).status, 200);
+  await until(() => !fs.existsSync(holder(id)), 'its files gone', 10_000);
+  // Mutation: machineOpts without signedIn - the machine is never told.
+});
+
+test('a machine chat is named by its first message, until a rename; one sent nothing keeps its ordinal', async() => {
+  const folder = path.join(machineHome(), 'proj');
+  const id = (await post('/conversations/new', { machine: { id: MID, workspace: 'lab', folder }, adapter: 'stream-json' })).body.id;
+  const title = async() => (await (await fetch(`http://127.0.0.1:${ port }/conversations/one?id=${ id }`, { headers: { 'x-state-token': TOKEN } })).json()).conversation?.title;
+
+  fs.rmSync(path.join(machineHome(), 'signed-out'), { force: true });
+  assert.equal((await post('/conversations/start', { id, cli: 'claude' })).status, 200);
+  assert.equal(await title(), id.split('-').pop(), 'the ordinal while nothing has been sent');
+  assert.equal((await post('/conversations/type', { id, text: 'Why does the nightly job on this box stop at the backup step' })).status, 200);
+  await until(async() => (await title()) === 'Why does the nightly job on this box stop at the backup step', 'named by its first message');
+  assert.equal((await post('/conversations/rename', { id, title: 'Nightly job' })).status, 200);
+  await until(async() => (await title()) === 'Nightly job', 'the rename first');
+  assert.equal((await post('/conversations/end', { id })).status, 200);
+  await until(() => !fs.existsSync(holder(id)), 'its files gone', 10_000);
+});

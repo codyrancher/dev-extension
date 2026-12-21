@@ -1113,7 +1113,7 @@ async function readIdentity(lib, id, transcript, deadline) {
   if (!stat?.isDirectory()) {
     return null;
   }
-  const [manual, pane, paneStat, ai, born, live, agyIdRaw, launchText, launchStat] = await Promise.all([
+  const [manual, pane, paneStat, ai, born, live, agyIdRaw, launchText, launchStat, prompted] = await Promise.all([
     readSmall(`${ SESSIONS_DIR }/${ id }/.title`),
     readSmall(`${ PANES_DIR }/${ id }`),
     fs.promises.lstat(`${ PANES_DIR }/${ id }`).catch(() => null),
@@ -1125,6 +1125,8 @@ async function readIdentity(lib, id, transcript, deadline) {
     // What its pane is started with (sessions.sh `launch`), and when that was written.
     readSmall(`${ SESSIONS_DIR }/${ id }.launch`),
     fs.promises.lstat(`${ SESSIONS_DIR }/${ id }.launch`).catch(() => null),
+    // A structured chat's first message (provider-adapter.mjs, _titled): after a rename and the CLI's own title.
+    readSmall(`${ SESSIONS_DIR }/${ id }/.prompt-title`),
   ]);
   const generation = lib.bornStamp(born);
   // Written after `new` stamped the generation, so one from before it is the previous holder's of a reused id.
@@ -1152,7 +1154,7 @@ async function readIdentity(lib, id, transcript, deadline) {
     id,
     born:    generation || bornOf(id, stat),
     stamped: !!generation,
-    title:   lib.titleOf(id, manual, ai || agyTitle),
+    title:   lib.titleOf(id, manual, ai || agyTitle || prompted),
     cli,
     cost:    lib.conversationCost(lib.liveCostOf(live, transcript), recorded),
     ...(asking ? { asking } : {}),
@@ -4319,6 +4321,7 @@ async function machineOpts(id, place, { cli, home, sessionId, sessionsDir }) {
     machine:    true,
     asPaneUser: null,
     isLockHeld: (lock) => machineChats.machineLockHeld(at, lock.slice(home.length + 1)),
+    signedIn:   (yes) => service.signedIn(place.id, cli, yes),
     spawn:      (bin, args) => machineChats.machineChat(at, {
       folder:     place.folder,
       // What the pod's env gives the CLI, and nothing else of this pod's.

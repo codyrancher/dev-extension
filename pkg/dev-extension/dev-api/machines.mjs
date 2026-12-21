@@ -425,6 +425,19 @@ export function machinesState(machine, live = null, at = Date.now()) {
   return { state: at - machinesWhen(machine.checking) < MACHINES_CHECKING_MS ? 'connecting' : 'new', detail: {} };
 }
 
+/** The CLIs a machine chat runs: all `signedOut` may name. */
+const MACHINES_CLIS = ['claude', 'agy'];
+
+/**
+ * The CLIs agents-api says are signed out on the machine: the last chat turn there ended for want of their sign-in (C3).
+ * That is not a connection state, so the check's newer-than rule does not apply; a turn that goes through clears it.
+ */
+export function machinesSignedOut(live) {
+  const said = Array.isArray(live?.signedOut) ? live.signedOut : [];
+
+  return MACHINES_CLIS.filter((cli) => said.includes(cli));
+}
+
 /** A machine workspace as it is answered. */
 function machinesWorkspaceView(w) {
   return {
@@ -448,6 +461,7 @@ function machinesView(machine, workspaces = [], live = null, at = Date.now()) {
     state,
     detail,
     tools:     machinesTools(machine.check?.tools),
+    signedOut: machinesSignedOut(live),
     // When it was added: the footer lists machines in that order (designs/machines/screens-s1.md, section 2).
     made:      machine.made,
     workspaces: workspaces.filter((w) => w.machine === machine.id).map(({
@@ -916,13 +930,14 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       const workspace = await workspaceOf(who, name);
       const machine = await machineOf(who, workspace.machine).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
       const states = machine ? await statesOf(who) : {};
-      const { state, detail } = machine ? machinesState(machine, Object.hasOwn(states, machine.id) ? states[machine.id] : null) : { state: '', detail: {} };
+      const live = machine && Object.hasOwn(states, machine.id) ? states[machine.id] : null;
+      const { state, detail } = machine ? machinesState(machine, live) : { state: '', detail: {} };
       const panes = machine ? await panesOf(who, machine, state, workspace.terminals) : {};
 
       return {
         workspace: machinesWorkspaceView(workspace),
         machine:   machine ? {
-          id: machine.id, name: machine.name, state, detail, tools: machinesTools(machine.check?.tools), signIn: machine.signIn,
+          id: machine.id, name: machine.name, state, detail, tools: machinesTools(machine.check?.tools), signedOut: machinesSignedOut(live), signIn: machine.signIn,
         } : null,
         // `running` only where agents-api said (T5): a tab it said nothing of closes as it did before.
         terminals: workspace.terminals.map((t) => {

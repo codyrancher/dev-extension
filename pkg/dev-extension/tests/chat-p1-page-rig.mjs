@@ -51,7 +51,7 @@ export function floorFn(name) {
 }
 
 export async function makeRig({
-  adapter = 'acp', cliName = 'agy', listing = null, launch = null, noWarm = false,
+  adapter = 'acp', cliName = 'agy', listing = null, launch = null, noWarm = false, session = 'conv-fake-1',
 } = {}) {
   const url = (file) => JSON.stringify(pathToFileURL(path.join(PKG, file)).href);
   const push = chatSource.slice(chatSource.indexOf('  const pushed = ref(false);'), chatSource.indexOf('  /* ── Kept by this browser'));
@@ -68,6 +68,7 @@ export async function makeRig({
     `import { RESTART_NONE, inTurn, restartFailure } from ${ url('chat-restart.mjs') };`,
     `import { decisionOf, planKey } from ${ url('chat-ask-record.mjs') };`,
     `import { freshSteps, stepChoose, stepDialog, stepQuestions } from ${ url('chat-ask-steps.mjs') };`,
+    `import { conversationMachine } from ${ url('conversation-id.mjs') };`,
     'type ChatMessage = any;',
     'type ChatToolCall = any;',
     'type ConversationDialog = any;',
@@ -109,9 +110,10 @@ export async function makeRig({
     'const POLL_MS = 1500;',
     'const enabled = ref(true);',
     'const inAgentPod = ref(true);',
-    'const paneId = ref("conv-fake-1");',
+    `const paneId = ref(${ JSON.stringify(session) });`,
+    lineOf(chatSource, '  const onMachine = computed('),
     `const cli = ref<any>(${ JSON.stringify(cliName) });`,
-    `const from = ref<any>({ session: "conv-fake-1", mode: ${ JSON.stringify(cliName) }${ adapter ? `, adapter: ${ JSON.stringify(adapter) }` : '' } });`,
+    `const from = ref<any>({ session: ${ JSON.stringify(session) }, mode: ${ JSON.stringify(cliName) }${ adapter ? `, adapter: ${ JSON.stringify(adapter) }` : '' } });`,
     `const heardList = ref<any>(${ JSON.stringify(listing) });`,
     `const conversationLaunch = (id: string) => (${ JSON.stringify(launch) });`,
     'const workdir = ref("/workspaces/fake/dashboard");',

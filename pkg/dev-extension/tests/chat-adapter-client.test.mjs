@@ -129,6 +129,7 @@ async function makeAdapterRig() {
     'const enabled = ref(true);',
     'const inAgentPod = ref(true);',
     'const paneId = ref("conv-adapter-1");',
+    'const onMachine = ref(false);',
     'const cli = ref<"claude" | "agy">("agy");',
     'const from = ref<any>({ session: "conv-adapter-1", mode: "agy", adapter: "acp" });',
     'const heardList = ref<any>(null);',
