@@ -8,27 +8,8 @@
 // route that moves client-side.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 
-import { makeLoaderRig, pass, PKG } from './hooks-loader-rig.mjs';
-import { hooksSwitchView } from '../hooks/ui-state.mjs';
-import { resolvePageOverride } from '../hooks/page-lookup.mjs';
-
-const Vue = await import('vue');
-const { h, createApp, reactive, nextTick } = Vue;
-const shell = fs.readFileSync(path.join(PKG, 'pages/DevShell.vue'), 'utf8');
-
-/** One of DevShell's computeds, with `names` given to it. */
-function member(head, names = {}) {
-  const at = shell.indexOf(`\n    ${ head }`, shell.indexOf('  computed: {'));
-
-  assert.ok(at >= 0, `DevShell has ${ head }`);
-  const body = shell.slice(at + 5, shell.indexOf('\n    },', at) + 6);
-
-  // eslint-disable-next-line no-new-func
-  return new Function(...Object.keys(names), `return function ${ body }`)(...Object.values(names));
-}
+import { makeLoaderRig, mountShellPage, pass } from './hooks-loader-rig.mjs';
 
 // The page throws in setup, with the words the test sets, and counts each time it is mounted.
 const PAGE = `<template><div>never drawn</div></template>
@@ -46,37 +27,9 @@ const { rig, loader } = await makeLoaderRig();
 globalThis.__hookPage = { mounts: 0, word: 'The page broke' };
 rig.records = [{ id: 'my-page', kind: 'page', title: 'My page', path: 'my-page', enabled: true, version: 1, source: PAGE }];
 
-// DevShell's page: its own pageOverride and activePageHook, drawn as its template draws them (no key on the component).
-const route = reactive({ path: '/dev/c/_/my-page' });
-const Host = {
-  data: () => ({ hooksState: loader.hooksState }),
-  computed: {
-    activePageHook: member('activePageHook() {', { resolveActivePageHook: loader.resolveActivePageHook }),
-    pageOverride:   member('pageOverride() {', { resolvePageOverride }),
-  },
-  render() {
-    return this.pageOverride && this.pageOverride.component ? h(this.pageOverride.component, this.pageOverride.props || {}) : h('main', 'a stock page');
-  },
-};
-const host = document.createElement('div');
-
-document.body.appendChild(host);
-const app = createApp(Host);
-
-app.config.globalProperties.$route = route;
-app.config.errorHandler = () => undefined; // as the shell's: an error a boundary let through is not this test's
-
-/** What the Workbench menu button would do now: whether it pulses for a hook, and what it says. */
-const button = () => {
-  const row = hooksSwitchView(loader.hooksState, null, { admin: true });
-
-  return { pulse: Boolean(row?.pulse), failing: row?.failing?.label || '' };
-};
-const go = async(to) => {
-  route.path = to;
-  await nextTick();
-  await pass(20);
-};
+const {
+  host, app, shell, mount, button, go,
+} = await mountShellPage(loader, '/dev/c/_/my-page');
 
 test('DevShell draws the override as the component itself, so the same component is never mounted twice', () => {
   assert.match(shell, /<component\n\s+:is="pageOverride\.component"\n\s+v-else-if="pageOverride && pageOverride\.component"\n\s+v-bind="pageOverride\.props \|\| \{\}"\n\s+\/>/);
@@ -96,7 +49,7 @@ after(() => {
 
 test('a page hook that throws is mounted once and reported once, however long the tab stays on it', async() => {
   stop = loader.startHooksLoader({ owner: 'person-a' });
-  app.mount(host);
+  mount();
   await pass(2000);
   assert.equal(globalThis.__hookPage.mounts, 1, 'mounted once');
   assert.deepEqual(rig.posts, [['my-page', { state: 'runtime-error', version: 1, error: 'The page broke' }]], 'one POST, of the failure');
@@ -111,7 +64,7 @@ test('a page hook that throws is mounted once and reported once, however long th
   assert.deepEqual(button(), { pulse: true, failing: '1 hook failing' }, 'unseen: the button pulses for it');
 });
 
-test('seen stays seen across pushes, a reopen of the menu and a return to the page, until the error or the version changes', async() => {
+test('seen stays seen across pushes, a reopen of the menu and a return to the page, until the version changes, however it fails', async() => {
   loader.markHookFailuresSeen(); // the menu or the drawer opened
   assert.deepEqual(button(), { pulse: false, failing: '1 hook failing' });
   const pushes = [];
@@ -134,14 +87,17 @@ test('seen stays seen across pushes, a reopen of the menu and a return to the pa
   await go('/dev/c/_/my-work');
   globalThis.__hookPage.word = 'The page broke another way';
   await go('/dev/c/_/my-page');
-  assert.deepEqual([rig.posts.length, rig.posts.at(-1)[1].error, button().pulse], [2, 'The page broke another way', true], 'a new error is new: said, and unseen');
-  loader.markHookFailuresSeen();
+  assert.deepEqual(
+    [globalThis.__hookPage.mounts, rig.posts.length, loader.hooksState.statuses['my-page'].runtimeError, button().pulse],
+    [3, 1, 'The page broke', false],
+    'the same version failing another way: not said, still seen, still its first words (10033)',
+  );
 
   rig.records = [{ ...rig.records[0], version: 2 }];
   rig.push();
   await pass(500);
   assert.equal(globalThis.__hookPage.mounts, 4, 'a new version is mounted, once');
-  assert.deepEqual([rig.posts.length, rig.posts.at(-1)[1].version, button().pulse], [3, 2, true], 'and its failure is new');
+  assert.deepEqual([rig.posts.length, rig.posts.at(-1)[1], button().pulse], [2, { state: 'runtime-error', version: 2, error: 'The page broke another way' }, true], 'and its failure is new');
 });
 
 test('off the page, a failure not seen yet pulses, from the moment it happened', async() => {
@@ -156,7 +112,7 @@ test('off the page, a failure not seen yet pulses, from the moment it happened',
     await pass(10);
   }
   assert.deepEqual(button(), { pulse: true, failing: '1 hook failing' });
-  assert.equal(rig.posts.length, 4);
+  assert.equal(rig.posts.length, 3);
 });
 
 test('a page that does not compile is said once and, once seen, stays seen through the snapshots its POST causes', async() => {

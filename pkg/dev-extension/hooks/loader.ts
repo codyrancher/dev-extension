@@ -168,6 +168,21 @@ const compiledPages = new Map<string, { sig: string; compiled: { component: Reco
  * applies, so telling it the same failure again was a loop (10031: about 1,680 POSTs in 25 s on a failing page).
  */
 const reportedStatus = new Map<string, string>();
+/**
+ * The version of each hook whose failure the person has seen. A failure is its hook's version, not its words: one
+ * version can fail many ways (10033: a setup that throws, then a template that uses what setup would have returned),
+ * and only a new version is news.
+ */
+const seenFailures = new Map<string, number>();
+/**
+ * The newest write of each hook this tab has applied: its version, and when dev-api saved it. A snapshot can come after
+ * a newer one (a poll begun before a save and answered after its push), and drawing it put the old version back for a
+ * moment: 10033 mounted v4, then v3, then v4 again.
+ */
+const appliedWrites = new Map<string, { version: number; at: number }>();
+/** Snapshots begun, and the last of them drawn: one that finishes after a later one was drawn is not drawn. */
+let snapshotsBegun = 0;
+let snapshotDrawn = 0;
 
 /** Lazily load the `@vue/compiler-dom` runtime chunk (`R-1`). */
 function loadRuntimeChunk(): Promise<typeof import('./runtime')> {
@@ -318,6 +333,8 @@ export function clearHooksCache(): void {
   appliedVersions.clear();
   compiledPages.clear();
   reportedStatus.clear();
+  seenFailures.clear();
+  appliedWrites.clear();
   pendingRecords = null;
   if (deferTimer) {
     clearTimeout(deferTimer);
@@ -345,9 +362,12 @@ function hookSig(h: HookRecord): string {
   return `${ Number(h.version || 1) }:${ Number(h.apiVersion || 1) }:${ source.length }:${ hash.toString(36) }`;
 }
 
-/** Tell dev-api a hook's status unless it is what this tab last told it: a repeat would only publish /me/hooks again. */
+/**
+ * Tell dev-api a hook's status unless this tab already told it that state of that version: a repeat would only publish
+ * /me/hooks again. The words are the first this version failed with; another way it fails is not news.
+ */
 function reportStatusOnce(id: string, status: { state: string; version?: number; error?: string }): void {
-  const said = JSON.stringify([status.state, Number(status.version || 1), status.error || '']);
+  const said = JSON.stringify([status.state, Number(status.version || 1)]);
 
   if (reportedStatus.get(id) === said) {
     return;
@@ -361,37 +381,27 @@ function reportStatusOnce(id: string, status: { state: string; version?: number;
   });
 }
 
-/**
- * Write a hook's failure. The same failure as the one already written (state, version and words) keeps whether it was
- * seen and dismissed: the person has seen it until the hook's version or its error changes.
- */
+/** Write a hook's failure: seen if the person has seen this version fail, however it failed then. */
 function setFailure(id: string, next: HookRuntimeStatus): void {
-  const prev = hooksState.statuses[id];
-
-  if (prev && prev.state === next.state && prev.version === next.version
-    && (prev.error || prev.runtimeError || '') === (next.error || next.runtimeError || '')) {
-    next.seenFailure = Boolean(prev.seenFailure);
-    if (prev.dismissed !== undefined) {
-      next.dismissed = prev.dismissed;
-    }
-  }
+  next.seenFailure = seenFailures.get(id) === next.version;
   hooksState.statuses[id] = next;
 }
 
 /**
- * A hook's error after it mounted. A new one is written unseen and told to dev-api; the same error from the same
- * version again (a page drawn again, a chat block re-rendered) changes nothing, so a seen failure stays seen.
+ * A hook's error after it mounted. The first from a version is written and told to dev-api; any other from the same
+ * version (the next error of the same mount, a page drawn again, a chat block re-rendered) changes nothing.
  */
 function noteRuntimeError(h: HookRecord, err: Error): void {
   const version = Number(h.version || 1);
-  const message = err.message || String(err);
   const prev = hooksState.statuses[h.id];
 
-  if (prev && prev.state === 'runtime-error' && prev.version === version && prev.runtimeError === message) {
+  if (prev && prev.state === 'runtime-error' && prev.version === version) {
     return;
   }
+  const message = err.message || String(err);
+
   hooksState.statuses[h.id] = {
-    state: 'runtime-error', version, runtimeError: message, dismissed: false, seenFailure: false,
+    state: 'runtime-error', version, runtimeError: message, dismissed: false, seenFailure: seenFailures.get(h.id) === version,
   };
   hooksState.versionBump++;
   reportStatusOnce(h.id, { state: 'runtime-error', version: h.version, error: message });
@@ -399,25 +409,62 @@ function noteRuntimeError(h: HookRecord, err: Error): void {
 
 /**
  * A hook that compiled: ok, unless this version already failed after it mounted. Compiling it again does not undo
- * that, so its failure is still counted, and still pulses until seen, on every page and not only its own.
+ * that, so its failure is still counted, and still pulses until seen, on every page and not only its own. A failure
+ * dev-api refused to keep is told again here, since nothing else would tell it: this version is not mounted again.
  */
 function compiledStatus(h: HookRecord): HookRuntimeStatus {
   const version = Number(h.version || 1);
   const prev = hooksState.statuses[h.id];
 
-  return prev && prev.state === 'runtime-error' && prev.version === version ? prev : { state: 'ok', version };
+  if (prev && prev.state === 'runtime-error' && prev.version === version) {
+    reportStatusOnce(h.id, { state: 'runtime-error', version: h.version, error: prev.runtimeError });
+
+    return prev;
+  }
+
+  return { state: 'ok', version };
 }
 
-/** Mark failing hook rows or hung state as seen (stops pill / row pulse). */
+/** When dev-api saved this write of a hook, in ms, or 0 when the record does not say. */
+function savedAt(h: HookRecord): number {
+  return Date.parse(String(h.updatedAt || '')) || 0;
+}
+
+/**
+ * Whether a snapshot is older than one this tab already applied: it names a hook at an earlier version, or at the same
+ * version saved earlier (an enable since undone). A hook deleted and made again starts again at version 1, so a lower
+ * version saved later is the newer.
+ */
+function olderThanApplied(records: HookRecord[]): boolean {
+  return records.some((h) => {
+    const applied = appliedWrites.get(h.id);
+
+    if (!applied) {
+      return false;
+    }
+    const version = Number(h.version || 1);
+    const at = savedAt(h);
+
+    if (version !== applied.version) {
+      return version < applied.version && !(at > applied.at);
+    }
+
+    return Boolean(at && applied.at) && at < applied.at;
+  });
+}
+
+/** Mark failing hook rows or hung state as seen (stops pill / row pulse), for as long as each hook is at this version. */
 export function markHookFailuresSeen(hookId?: string): void {
   hooksState.seenHung = true;
-  if (hookId && hooksState.statuses[hookId]) {
-    hooksState.statuses[hookId].seenFailure = true;
+  const ids = hookId ? [hookId].filter((id) => hooksState.statuses[id]) : Object.keys(hooksState.statuses);
 
-    return;
-  }
-  for (const st of Object.values(hooksState.statuses)) {
+  for (const id of ids) {
+    const st = hooksState.statuses[id];
+
     st.seenFailure = true;
+    if (st.state === 'failed' || st.state === 'runtime-error') {
+      seenFailures.set(id, st.version);
+    }
   }
 }
 
@@ -470,6 +517,7 @@ export function normalizeHooksList(raw: unknown): HookRecord[] {
       const rawAdminDisabledBy = pick('adminDisabledBy');
       const rawAdminDisabledReason = pick('adminDisabledReason');
       const rawAdminDisabledAt = pick('adminDisabledAt');
+      const rawUpdatedAt = pick('updatedAt');
 
       return {
         id:                  String(item.id),
@@ -500,6 +548,7 @@ export function normalizeHooksList(raw: unknown): HookRecord[] {
         adminDisabledBy:     typeof rawAdminDisabledBy === 'string' ? rawAdminDisabledBy : '',
         adminDisabledReason: typeof rawAdminDisabledReason === 'string' ? rawAdminDisabledReason : '',
         adminDisabledAt:     typeof rawAdminDisabledAt === 'string' ? rawAdminDisabledAt : '',
+        updatedAt:           typeof rawUpdatedAt === 'string' ? rawUpdatedAt : '',
       };
     });
 }
@@ -585,6 +634,14 @@ export async function applyHooksSnapshot(
     store?: unknown;
   } = {},
 ): Promise<void> {
+  if (olderThanApplied(records)) {
+    return;
+  }
+  for (const h of records) {
+    appliedWrites.set(h.id, { version: Number(h.version || 1), at: savedAt(h) });
+  }
+  const seq = ++snapshotsBegun;
+
   hooksState.hooks = records;
 
   const canRun = hooksState.clusterEnabled
@@ -595,6 +652,7 @@ export async function applyHooksSnapshot(
   const enabled = records.filter((h) => h.enabled !== false && !h.adminDisabled && h.kind !== 'tool');
 
   if (!canRun || enabled.length === 0) {
+    snapshotDrawn = seq;
     registerNavHook(null);
     clearHookPages();
     chatHooksBySigil.clear();
@@ -651,6 +709,12 @@ export async function applyHooksSnapshot(
     }
 
     const uiMod = await import('../ui').catch(() => ({} as Record<string, unknown>));
+
+    // A later snapshot was drawn while this one waited for its sources or the runtime: it is the newer.
+    if (seq < snapshotDrawn) {
+      return;
+    }
+    snapshotDrawn = seq;
     const api = createHookApi({
       vue:          VueRuntime,
       rancherStore: opts.store ?? null,

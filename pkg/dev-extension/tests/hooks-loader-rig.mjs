@@ -1,8 +1,9 @@
 // The hooks loader as a tab runs it: hooks/loader.ts and hooks/runtime.ts themselves, with Vue, its compiler and the
 // lookup modules real, and dev-api a fake that does what the real one does with a status: keeps it with a new
 // `updatedAt`, then publishes /me/hooks to every watcher (server.mjs's hooksPublishChange), a few milliseconds later as
-// the hub's push is. What reaches dev-api is counted (`rig.posts`), and so is each page hook compiled (`rig.compiles`).
-// Not a test file: hooks-page-once reads it.
+// the hub's push is. What reaches dev-api is counted (`rig.posts`), and so is each page hook compiled (`rig.compiles`)
+// and each error a hook's boundary catches (`rig.errors`, as [id, words]).
+// `mountShellPage` is DevShell's page area over it. Not a test file: hooks-page-once and hooks-failure-version read it.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,7 +29,7 @@ export async function makeLoaderRig() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hooks-loader-'));
   const vue = JSON.stringify(import.meta.resolve('vue'));
   const rig = {
-    posts: [], compiles: [], statusOf: {}, records: [], watchers: {}, clock: 0, delay: 3, refuse: 0,
+    posts: [], compiles: [], errors: [], statusOf: {}, records: [], watchers: {}, clock: 0, delay: 3, refuse: 0, details: {}, slow: 0,
     payload() {
       return { hooks: rig.records.map((r) => ({ ...r, status: rig.statusOf[r.id] || null })) };
     },
@@ -51,8 +52,13 @@ export async function makeLoaderRig() {
     '  setTimeout(() => rig.push(), rig.delay);',
     '  return { id, status: rig.statusOf[id] };',
     '}',
+    // A list without a hook's source makes the tab fetch it, which `rig.slow` makes take that many milliseconds.
+    'export async function getMyHook(id: string) {',
+    '  if (rig.slow) { await new Promise((resolve) => setTimeout(resolve, rig.slow)); }',
+    '  return rig.details[id] ? { hook: rig.details[id] } : {};',
+    '}',
     'const none = async () => ({});',
-    'export const getMyHook = none, putMyHook = none, setMyHookEnabled = none, restoreMyHookVersion = none, openMyHooksWorkspace = none, setClusterHooksEnabled = none, deleteMyHook = none, devFetch = none;',
+    'export const putMyHook = none, setMyHookEnabled = none, restoreMyHookVersion = none, openMyHooksWorkspace = none, setClusterHooksEnabled = none, deleteMyHook = none, devFetch = none;',
   ].join('\n'));
   fs.writeFileSync(path.join(dir, 'stubs.ts'), [
     'const rig = (globalThis as any).__hooksLoaderRig;',
@@ -80,6 +86,10 @@ export async function makeLoaderRig() {
     '',
     'function compilePageNow(hook: HookRecord, ctx: HookCompileContext): CompiledPageHook {',
   ].join('\n'));
+  runtime = swap(runtime, '            opts.onError?.(normalized, info);', [
+    '            (globalThis as any).__hooksLoaderRig.errors.push([opts.hookId, normalized.message]);',
+    '            opts.onError?.(normalized, info);',
+  ].join('\n'));
   fs.writeFileSync(path.join(dir, 'runtime.ts'), runtime);
 
   let loader = read('hooks/loader.ts');
@@ -104,3 +114,59 @@ export async function makeLoaderRig() {
 
 /** Real time passing, for timers and the fake hub's pushes. */
 export const pass = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * DevShell's page area over the rig's loader: its own pageOverride and activePageHook computeds, drawn as its template
+ * draws them (no key on the component), on a route that moves client-side. `button()` is what the Workbench menu button
+ * shows for hooks: whether it pulses, and what it says.
+ */
+export async function mountShellPage(loader, at) {
+  const { h, createApp, reactive, nextTick } = await import('vue');
+  const { resolvePageOverride } = await import('../hooks/page-lookup.mjs');
+  const { hooksSwitchView } = await import('../hooks/ui-state.mjs');
+  const shell = read('pages/DevShell.vue');
+  const member = (head, names = {}) => {
+    const start = shell.indexOf(`\n    ${ head }`, shell.indexOf('  computed: {'));
+
+    assert.ok(start >= 0, `DevShell has ${ head }`);
+    const body = shell.slice(start + 5, shell.indexOf('\n    },', start) + 6);
+
+    // eslint-disable-next-line no-new-func
+    return new Function(...Object.keys(names), `return function ${ body }`)(...Object.values(names));
+  };
+  const route = reactive({ path: at });
+  const Host = {
+    data: () => ({ hooksState: loader.hooksState }),
+    computed: {
+      activePageHook: member('activePageHook() {', { resolveActivePageHook: loader.resolveActivePageHook }),
+      pageOverride:   member('pageOverride() {', { resolvePageOverride }),
+    },
+    render() {
+      return this.pageOverride && this.pageOverride.component ? h(this.pageOverride.component, this.pageOverride.props || {}) : h('main', 'a stock page');
+    },
+  };
+  const host = document.createElement('div');
+
+  document.body.appendChild(host);
+  const app = createApp(Host);
+
+  app.config.globalProperties.$route = route;
+  app.config.errorHandler = () => undefined; // as the shell's: an error a boundary let through is not the test's
+
+  return {
+    host,
+    app,
+    shell,
+    mount: () => app.mount(host),
+    button: () => {
+      const row = hooksSwitchView(loader.hooksState, null, { admin: true });
+
+      return { pulse: Boolean(row?.pulse), failing: row?.failing?.label || '' };
+    },
+    go: async(to) => {
+      route.path = to;
+      await nextTick();
+      await pass(20);
+    },
+  };
+}

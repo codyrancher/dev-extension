@@ -45,7 +45,7 @@ import CommentDiscussion from '../pr/CommentDiscussion.vue';
 import DiscussButton from '../DiscussButton.vue';
 import { discussPress } from '../../discussion-button.mjs';
 import {
-  Box, Card, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiEmptyState, UiFeedRow, UiIconButton, UiMenu, UiSegmented, UiSkeleton,
+  Box, Card, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiEmptyState, UiFeedRow, UiIconButton, UiSegmented, UiSkeleton,
   UiText, UiTextarea, UiToast,
 } from '../../ui';
 
@@ -59,7 +59,7 @@ export default {
   name: 'FindingsSection',
 
   components: {
-    Box, Card, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiEmptyState, UiFeedRow, UiIconButton, UiMenu, UiSegmented, UiSkeleton,
+    Box, Card, Row, Stack, UiAttentionStrip, UiBadge, UiButton, UiDialog, UiDisclosure, UiEmptyState, UiFeedRow, UiIconButton, UiSegmented, UiSkeleton,
     UiText, UiTextarea, UiToast, ThreadCard, CommentDiscussion, DiscussButton,
   },
 
@@ -1447,10 +1447,8 @@ export default {
                       data-testid="finding-discuss"
                       @click="pressDiscuss(c)"
                     />
-                    <!-- A phone: Delete in sight beside the others (the person, 2026-11-28); a desktop keeps it behind ⋯. -->
                     <UiButton
-                      v-if="narrow"
-                      size="large"
+                      :size="narrow ? 'large' : 'small'"
                       variant="danger"
                       :disabled="busy === c.id"
                       data-testid="finding-delete"
@@ -1458,25 +1456,6 @@ export default {
                     >
                       Delete
                     </UiButton>
-                    <UiMenu
-                      v-else
-                      :items="[{ id: 'delete', label: 'Delete finding', icon: 'icon-delete', danger: true, testid: 'finding-delete' }]"
-                      align="left"
-                      @select="(id) => id === 'delete' && deleteFinding(c)"
-                    >
-                      <template #toggle="{ open: menuOpen, toggle }">
-                        <UiIconButton
-                          icon="icon-actions"
-                          size="md"
-                          tone="default"
-                          aria-label="More for this finding"
-                          :aria-expanded="menuOpen ? 'true' : 'false'"
-                          aria-haspopup="menu"
-                          data-testid="finding-more"
-                          @click="toggle"
-                        />
-                      </template>
-                    </UiMenu>
                   </Row>
                   </Stack>
                 </Box>
