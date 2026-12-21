@@ -1,17 +1,19 @@
 // Hooks are switched next to Live, and the bar has no hooks pill (the person, 2026-12-20: "Hooks should be togglable
 // next to live. We don't need that button in the header of pages"). The Workbench menu has a Hooks switch under Live,
 // for everyone, and a phone's drawer draws the same row in the same place. What the pill said beyond on and off is said
-// beside the switch: why it cannot be switched, a load that hung, a page a hook draws, and the hooks failing, which
-// open Tools at Hooks. A failure or a hang not seen yet pulses the menu button until the menu is opened. The model is
-// hooksSwitchView's, the row is HooksSwitchRow mounted from its .vue file, and DevShell's wiring is its own code.
+// with the switch: why it cannot be switched, a load that hung or a page a hook draws, under its label and read with it
+// (its description); then the hooks failing, which open Tools at Hooks. A failure or a hang not seen yet pulses the
+// menu button until the menu is opened. The model is hooksSwitchView's, the row is HooksSwitchRow mounted from its .vue
+// file with the real UiSwitch in it, and DevShell's wiring is its own code.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { JSDOM } from 'jsdom';
 import { parse, compileScript } from '@vue/compiler-sfc';
+
+import { primitive as uiPrimitive } from './ui-cascade.mjs';
 
 import { hooksSwitchView } from '../hooks/ui-state.mjs';
 import { workbenchMenuLabel } from '../whats-new.mjs';
@@ -102,14 +104,14 @@ test('a page a hook draws is said under the switch, and Workbench\'s own page in
 
 /* ── The row ──────────────────────────────────────────────────────────────────────────────────────────────────── */
 
-const dom = new JSDOM('<!doctype html><html><body></body></html>');
-
-Object.assign(globalThis, { window: dom.window, document: dom.window.document, Element: dom.window.Element, SVGElement: dom.window.SVGElement });
-
+// ui-cascade.mjs has made the document, and the one Vue that binds to it.
 const Vue = await import('vue');
 const { h, createApp, nextTick } = Vue;
 
-/** A ui/ stand-in: its slots in order, its DOM attributes, and the props the row sets, as `data-` marks. A switch toggles as UiSwitch does. */
+const TONES = JSON.parse(read('ui/tokens/index.ts').match(/export const TONES = (\[[^\]]*\])/)[1].replace(/'/g, '"'));
+const UiSwitch = uiPrimitive('ui/base/UiSwitch.vue', 'switch', { './UiText.vue': uiPrimitive('ui/base/UiText.vue', 'text', { '../tokens': { TONES } }).component }).component;
+
+/** A ui/ stand-in: its slots in order, its DOM attributes, and the props the row sets, as `data-` marks. */
 function primitive(name) {
   return {
     name,
@@ -130,15 +132,7 @@ function primitive(name) {
           attrs[mark] = String(prop(key));
         }
       }
-      if (name === 'UiSwitch') {
-        attrs.onClick = () => {
-          if (!prop('disabled') && !prop('busy')) {
-            this.$attrs['onUpdate:modelValue']?.(!prop('modelValue'));
-          }
-        };
-      }
-
-      return h(name === 'UiSwitch' || name === 'UiMenuItem' ? 'button' : 'div', attrs, Object.values(this.$slots).map((fn) => fn()).flat());
+      return h(name === 'UiMenuItem' ? 'button' : 'div', attrs, Object.values(this.$slots).map((fn) => fn()).flat());
     },
   };
 }
@@ -156,7 +150,7 @@ const HooksSwitchRow = (() => {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
   }).outputText.replace(/^import\s+([\s\S]*?)\s+from\s+["']([^"']+)["'];?$/gm, (_, what, from) => `const ${ what.replace(/\s+as\s+/g, ': ') } = __dep(${ JSON.stringify(from) });`)
     .replace('export default _sfc_main;', 'return _sfc_main;');
-  const deps = { '../ui': new Proxy({}, { get: (_, name) => primitive(String(name)) }) };
+  const deps = { '../ui': new Proxy({}, { get: (_, name) => (name === 'UiSwitch' ? UiSwitch : primitive(String(name))) }) };
   // eslint-disable-next-line no-new-func
   const component = new Function('__dep', code)((from) => {
     if (!(from in deps)) {
@@ -186,13 +180,19 @@ async function mount(row, busy = false) {
   return { host, emitted, unmount: () => app.unmount() };
 }
 
-/** What the row draws, in order: each item's kind, its words and its marks. */
+/**
+ * What the row draws, in order: each item's kind, its words and its marks. The switch is what a screen reader is given:
+ * its name, state, and the line its aria-describedby names, in that line's tone.
+ */
 function drawn(host) {
-  return [...host.querySelectorAll('[data-ui="UiSwitch"], [data-ui="UiText"]:not([data-ui="UiMenuItem"] *), [data-ui="UiMenuItem"]')].map((el) => {
+  return [...host.querySelectorAll('[role="switch"], [data-ui="UiText"]:not([data-ui="UiMenuItem"] *), [data-ui="UiMenuItem"]')].map((el) => {
     const d = el.dataset;
 
-    if (d.ui === 'UiSwitch') {
-      return `switch ${ d.label } on=${ d.on } busy=${ d.busy } disabled=${ d.disabled }`;
+    if (el.getAttribute('role') === 'switch') {
+      const line = document.getElementById(el.getAttribute('aria-describedby') || '-');
+      const said = line ? ` | ${ line.firstElementChild.className.match(/ui-text--tone-(\w+)/)[1] } "${ line.textContent.trim() }"` : '';
+
+      return `switch ${ el.querySelector('.ui-switch__label').textContent.trim() } on=${ el.getAttribute('aria-checked') } busy=${ el.getAttribute('aria-busy') === 'true' } disabled=${ el.disabled }${ said }`;
     }
     if (d.ui === 'UiMenuItem') {
       const words = el.querySelector('[data-ui="UiText"]');
@@ -205,7 +205,7 @@ function drawn(host) {
   });
 }
 
-test('the row: a Hooks switch, then the one line, then the hooks failing in the error tone, which open Tools', async() => {
+test('the row: a Hooks switch with its one line under its label, then the hooks failing in the error tone, which open Tools', async() => {
   const plain = await mount(hooksSwitchView(on()));
 
   assert.deepEqual(drawn(plain.host), ['switch Hooks on=true busy=false disabled=false']);
@@ -221,8 +221,7 @@ test('the row: a Hooks switch, then the one line, then the hooks failing in the 
   const failing = await mount(hooksSwitchView(on({ statuses: { 'my-work': { state: 'failed' }, 'my-nav': { state: 'failed' } } }), { hook: pageHook, showingOriginal: false, replaces: true }));
 
   assert.deepEqual(drawn(failing.host), [
-    'switch Hooks on=true busy=false disabled=false',
-    'text muted xs "This page is your hook."',
+    'switch Hooks on=true busy=false disabled=false | muted "This page is your hook."',
     'item error error "2 hooks failing" error',
   ]);
   failing.host.querySelector('[data-testid="dev-hooks-failing"]').click();
@@ -231,14 +230,14 @@ test('the row: a Hooks switch, then the one line, then the hooks failing in the 
 
   const blocked = await mount(hooksSwitchView(on({ clusterEnabled: false }), null, { admin: false }));
 
-  assert.deepEqual(drawn(blocked.host), ['switch Hooks on=false busy=false disabled=true', 'text muted xs "An administrator turned hooks off on this Rancher."']);
+  assert.deepEqual(drawn(blocked.host), ['switch Hooks on=false busy=false disabled=true | muted "An administrator turned hooks off on this Rancher."']);
   blocked.host.querySelector('[data-testid="dev-hooks-switch"]').click();
   assert.deepEqual(blocked.emitted, [], 'disabled: it asks for nothing');
   blocked.unmount();
 
   const hung = await mount(hooksSwitchView(on({ tabState: 'off', tabSource: 'hung' })));
 
-  assert.deepEqual(drawn(hung.host), ['switch Hooks on=false busy=false disabled=false', 'text attention xs "Off in this tab: the last load stopped while they were starting."']);
+  assert.deepEqual(drawn(hung.host), ['switch Hooks on=false busy=false disabled=false | attention "Off in this tab: the last load stopped while they were starting."']);
   hung.host.querySelector('[data-testid="dev-hooks-switch"]').click();
   assert.deepEqual(hung.emitted, [['toggle', true]], 'off: the switch asks for on');
   hung.unmount();

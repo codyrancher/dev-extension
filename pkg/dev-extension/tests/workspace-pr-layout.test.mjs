@@ -107,7 +107,8 @@ test('the conversation: one walk with no sections or filters, the ⓘ popover be
   // They are the boxes of the walk's view on show (Yours's in Yours).
   assert.match(template, /v-if="tab === 'conversation' && viewBoxes\.length && !walkGrid"[\s\S]{0,200}<UiAttentionStrip\n\s+condensed\n\s+:items="viewBoxes"\n\s+:current="walkAt"/);
   // The bar fills the rest of the row (the person, 2026-12-05: "just have the pagination fill the row").
-  assert.match(template, /v-if="tab === 'conversation' && viewBoxes\.length && !walkGrid"\n\s+fill\n\s+min-width="240px"/);
+  // Its own row under the tabs at every width, never beside them (the person, 2026-12-21).
+  assert.match(template, /v-if="tab === 'conversation' && viewBoxes\.length && !walkGrid"\n\s+fill\n\s+min-width="100%"/);
   assert.ok(template.indexOf('<UiAttentionStrip') < template.indexOf('</StickyBar>'), 'inside the tab bar');
   assert.match(template, /@walk="onWalk"/);
   // Overview's activity is still rows opened in place.

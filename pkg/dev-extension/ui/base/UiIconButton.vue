@@ -104,16 +104,6 @@ export default {
       type:    Boolean,
       default: false,
     },
-
-    /**
-     * At `size="bar"` a pulse is still, as the bar's buttons have no box, unless the button asks to breathe there as
-     * the Workbench menu button (UiBrandButton) does: the bell, the Assistant and a phone's ☰, each while what it opens
-     * holds something unseen (the person, 2026-12-20).
-     */
-    barPulse: {
-      type:    Boolean,
-      default: false,
-    },
   },
 
   computed: {
@@ -146,7 +136,7 @@ export default {
     :rel="tag === 'a' ? 'noopener noreferrer' : undefined"
     :type="tag === 'button' ? 'button' : undefined"
     class="ui-icon-btn"
-    :class="[`ui-icon-btn--${ size }`, `ui-icon-btn--tone-${ tone }`, { 'ui-icon-btn--active': active, 'ui-icon-btn--bleed': bleed, 'ui-icon-btn--pulse': pulse, 'ui-icon-btn--bar-pulse': barPulse, 'ui-icon-btn--labeled': !!label }]"
+    :class="[`ui-icon-btn--${ size }`, `ui-icon-btn--tone-${ tone }`, { 'ui-icon-btn--active': active, 'ui-icon-btn--bleed': bleed, 'ui-icon-btn--pulse': pulse, 'ui-icon-btn--labeled': !!label }]"
     :aria-label="ariaLabel || (label ? undefined : title || undefined)"
     v-clean-tooltip="tip()"
     :disabled="tag === 'button' ? disabled : undefined"
@@ -257,8 +247,8 @@ export default {
     color: var(--dev-accent);
   }
 
-  // Nothing is drawn behind a bar button, except the breathing tint of a pulse it asks for (`barPulse`).
-  &--bar:not(.ui-icon-btn--bar-pulse) {
+  // Nothing is drawn behind a bar button but a pulse's breathing tint, which an important background would hide.
+  &--bar:not(.ui-icon-btn--pulse) {
     background: transparent !important;
   }
 
@@ -290,11 +280,6 @@ export default {
   &--pulse:not(:disabled) {
     color:     var(--dev-accent);
     animation: dev-unseen-bar 2.4s ease-in-out var(--dev-unseen-cycles);
-  }
-
-  &--bar.ui-icon-btn--pulse:not(:disabled):not(.ui-icon-btn--bar-pulse) {
-    color:     var(--muted);
-    animation: none;
   }
 
   // Hovered, focused or pressed open, it is the control in its normal state.

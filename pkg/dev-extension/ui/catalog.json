@@ -135,8 +135,8 @@
     },
     "UiIconButton": {
       "source": "ui/base/UiIconButton.vue",
-      "purpose": "Accessible square icon-only button, router-link or external link; `size=\"bar\"` is a top-bar control (44px on a phone), `badge` a small count on its corner, `pulse` breathes (an accent tint and halo, the glyph in the accent) while something is unseen, and is still at `size=\"bar\"` unless `barPulse` (the bell, the Assistant, a phone's Workbench menu button); `label` adds words after the glyph at `size=\"bar\"` on a desktop (dropped under 760px), `hint` is hover text that says more than the name",
-      "props": ["icon", "ariaLabel", "label", "hint", "to", "href", "size", "tone", "active", "bleed", "disabled", "badge", "badgeTone", "pulse", "barPulse"],
+      "purpose": "Accessible square icon-only button, router-link or external link; `size=\"bar\"` is a top-bar control (44px on a phone), `badge` a small count on its corner, `pulse` breathes (an accent tint and halo, the glyph in the accent) at every size while something is unseen; `label` adds words after the glyph at `size=\"bar\"` on a desktop (dropped under 760px), `hint` is hover text that says more than the name",
+      "props": ["icon", "ariaLabel", "label", "hint", "to", "href", "size", "tone", "active", "bleed", "disabled", "badge", "badgeTone", "pulse"],
       "slots": ["default"],
       "replaces": ["button (icon-only)"]
     },
@@ -258,8 +258,8 @@
     },
     "UiSwitch": {
       "source": "ui/base/UiSwitch.vue",
-      "purpose": "On/off switch with the switch role, its label, and On or Off in words; `busy` while the change saves",
-      "props": ["modelValue", "label", "busy", "disabled"],
+      "purpose": "On/off switch with the switch role, its label, and On or Off in words; `busy` while the change saves; `description` is a line or lines under the label, at its inset, that a screen reader hears with the switch (words, or `{ text, tone }`; an error line is announced)",
+      "props": ["modelValue", "label", "busy", "disabled", "description"],
       "slots": [],
       "replaces": ["input[type=checkbox][role=switch]"]
     },
