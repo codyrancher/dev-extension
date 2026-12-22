@@ -1,0 +1,92 @@
+// The machine workspace page's frame and its machine's state (the designer's review of 0.3.10040, B1 and W5).
+// B1: the page was a bare Stack, so its title, line and strip ran from x=0 at both sizes and its button to the window's
+// right edge. It is drawn in Page now, as a pod workspace's and the Workspaces page are: the title, the machine line as
+// the lede, the split button as the page's actions on a desktop, and on a phone the bottom bar inside the page's inset.
+// Page fills as a column, so the strip below the header still runs to the foot.
+// W5: the page's own read was spread over the live machines record, so it said Connecting for seconds beside a footer
+// that said connected. The state is now whichever of the two came last.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { flush } from './sfc-mount-rig.mjs';
+import {
+  machine, terminal, machinePage, page,
+} from './machines-c-rig.mjs';
+
+const found = (extra = {}) => machine({ tools: { tmux: '3.3a', claude: '2.1.3', agy: false }, ...extra });
+
+test('the page is drawn in Page, filling: its title, the machine line as its lede, the split button as its actions', async(t) => {
+  const m = found();
+  const p = machinePage({ doc: page(m, [terminal('a1', 'Terminal 1', { made: '2026-12-21T09:00:00.000Z' })]), machines: [m] });
+
+  t.after(p.unmount);
+  await flush();
+  const frame = p.$('[data-stub="Page"]');
+
+  assert.ok(frame, 'in Page');
+  assert.equal(frame.dataset.testid, 'machine-workspace');
+  assert.equal(frame.dataset.fill, 'true');
+  assert.equal(p.$('[data-page-title]').textContent, 'home-server');
+  assert.ok(p.$('[data-page-lede] [data-testid="machine-workspace-line"]'), 'the machine line is the lede');
+  assert.ok(p.$('[data-page-actions] [data-testid="machine-workspace-action"]'), 'the split button is the page\'s action');
+  assert.equal(p.$$('[data-testid="machine-workspace-action"]').length, 1);
+  assert.ok(frame.querySelector(':scope > [data-stub="Stack"] [data-stub="Box"][aria-label^="Terminals and chats"]'), 'the strip, in the page');
+  assert.equal(p.$('[data-stub="StickyBar"]'), null);
+});
+
+test('on a phone: no actions in the header, and the bottom bar inside the page', async(t) => {
+  const m = found();
+  const p = machinePage({ doc: page(m), machines: [m], narrow: true });
+
+  t.after(p.unmount);
+  await flush();
+  assert.equal(p.$('[data-page-actions]'), null);
+  assert.equal(p.$('[data-testid="machine-workspace-action"]'), null);
+  assert.ok(p.$('[data-stub="Page"] [data-stub="StickyBar"] [data-testid="machine-workspace-action-phone"]'), 'the bar, inset with the page');
+  assert.ok(p.$('[data-page-lede] [data-testid="machine-workspace-line"]'));
+});
+
+test('Page with `fill` is a column that fills: its body takes the height its header leaves, on a phone the screen\'s', () => {
+  const css = fs.readFileSync(new URL('../ui/layout/Page.vue', import.meta.url), 'utf8');
+  const rule = /\n {2}&--fill \{([^}]*)\}/.exec(css)?.[1] || '';
+
+  assert.match(rule, /display:\s+flex;/);
+  assert.match(rule, /flex-direction:\s+column;/);
+  assert.match(rule, /flex:\s+1 0 auto;/);
+  assert.match(rule, /height:\s+100%;/);
+});
+
+test('the machine\'s state is whichever came last, the page\'s own read or the live machines list (W5)', async(t) => {
+  const connecting = found({ state: 'connecting' });
+  const p = machinePage({ doc: page(connecting), machines: [connecting] });
+  const said = () => p.$('[data-testid="machine-workspace-line"]').textContent.replace(/\s+/g, ' ').trim();
+
+  t.after(p.unmount);
+  await flush();
+  assert.match(said(), /Connecting/, 'both say connecting');
+  // The footer's record is told first: the page follows it rather than its own read of a moment ago.
+  p.calls.watched['/me/machines'].cb({ machines: [found({ state: 'connected' })] });
+  await flush();
+  assert.doesNotMatch(said(), /Connecting/);
+  assert.equal(p.vm().machine.state, 'connected');
+  assert.deepEqual(p.vm().machine.tools, { tmux: '3.3a', claude: '2.1.3', agy: false });
+  // A terminal refused: the page's read again comes after the list, and its state is the newer one.
+  const unreachable = found({ state: 'unreachable', detail: { why: 'timeout' } });
+
+  p.state.doc = page(unreachable);
+  await p.vm().read();
+  await flush();
+  assert.equal(p.vm().machine.state, 'unreachable');
+  assert.deepEqual(p.vm().machine.detail, { why: 'timeout' });
+  assert.match(said(), /Not answering/);
+  // The list again, with the same state for another reason: its reason with it.
+  p.calls.watched['/me/machines'].cb({ machines: [found({ state: 'unreachable', detail: { why: 'refused' } })] });
+  await flush();
+  assert.deepEqual(p.vm().machine.detail, { why: 'refused' });
+  assert.match(said(), /Not answering: connection refused/);
+  // A list with no state says nothing of it.
+  p.calls.watched['/me/machines'].cb({ machines: [{ ...found(), state: '' }] });
+  await flush();
+  assert.equal(p.vm().machine.state, 'unreachable');
+  assert.deepEqual(p.vm().machine.detail, { why: 'timeout' }, 'the page\'s own read');
+});
