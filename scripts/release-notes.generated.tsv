@@ -1,1 +1,1 @@
-0.3.1048	19c4e946b44b0aed	Read the discussion opens the pull request at the discussion, with its code and comment above it, even after the finding was posted or deleted. Bell actions lose their dark band.
+0.3.1049	19c4e946b44b0aed	A new finding that reuses an old number no longer reopens the old finding's discussion. Icon button tooltips wait for the mouse to move, so one no longer pops up under a still pointer.
