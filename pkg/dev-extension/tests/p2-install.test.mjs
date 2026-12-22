@@ -594,7 +594,11 @@ test('Grading 8: a failed download names the container that failed and its image
 
 test('Grading 3, 9: Apps Plus waits for its types; the phone keeps the setup action in view; Continue hands focus to Connect GitHub', () => {
   assert.match(read('apps-plus-product.ts'), /ifHaveType:\s+APP,/);
-  assert.match(read('components/setup/SetupAction.vue'), /<StickyBar\n\s+v-if="narrow"\n\s+edge="bottom"/);
+  // On a card's foot (not `bare`) the phone's control is in a bottom StickyBar; drawn, in setup-action-bare.test.mjs.
+  const action = read('components/setup/SetupAction.vue');
+
+  assert.match(action, /<component\n\s+:is="holder"\n\s+v-if="narrow"/);
+  assert.match(action, /return this\.bare \? Plain : StickyBar;[\s\S]*return this\.bare \? \{\} : \{ edge: 'bottom', tone: 'raised' \};/);
   const setup = read('components/setup/ClusterSetup.vue');
 
   assert.match(setup, /const CONNECT_GITHUB = '\[data-testid="home-setup-github"\]';/);

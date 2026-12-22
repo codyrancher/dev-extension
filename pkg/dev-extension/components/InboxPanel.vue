@@ -446,6 +446,7 @@ export default {
           </UiText>
           <SetupAction
             v-if="item.action"
+            bare
             :face="item.action"
             :menu="item.menu || []"
             :variant="item.action.variant || (item.group === 'needs' || item.action.id === 'update' || item.action.id === 'reload' ? 'primary' : 'secondary')"
@@ -477,6 +478,7 @@ export default {
         >
           <SetupAction
             v-if="item.action"
+            bare
             :face="item.action"
             :menu="item.menu || []"
             variant="primary"

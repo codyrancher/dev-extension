@@ -52,6 +52,7 @@ export default {
     <UiText><UiText weight="semibold">Workbench was added to this Rancher.</UiText> Open it to set it up.</UiText>
     <template #action>
       <SetupAction
+        bare
         :face="{ id: 'open', label: 'Open Workbench' }"
         :menu="[{ id: 'not-now', label: 'Not now' }]"
         variant="primary"

@@ -1615,6 +1615,7 @@ export default {
                 </UiStatusLine>
                 <SetupAction
                   v-if="agentLine.action"
+                  bare
                   :face="agentLine.action"
                   :about="agentLine.text"
                   :busy="!!agentNow.pressing"
