@@ -399,8 +399,6 @@ export default {
        * loading, kept }`, or null for a conversation that is not a discussion.
        */
       windowAnchor: null,
-      /** The pull request's anchor a link already read for the window it opened, `{ id, lookup }`, so it is read once. */
-      anchorHanded: null,
       /** The conversation being forked, by id, while its copy is being made. */
       forking:     '',
       /** Approving, for the spinner. */
@@ -1226,7 +1224,7 @@ export default {
         return '';
       }
 
-      return `${ this.evidence.map((e) => e.id).join() }|${ this.railConversations.map((c) => `${ c.id }:${ c.agent }:${ c.title || '' }`).join() }|${ this.reading }|${ this.columnRead }|${ this.status?.pr || 0 }`;
+      return `${ this.evidence.map((e) => e.id).join() }|${ this.railConversations.map((c) => `${ c.id }:${ c.agent }:${ c.title || '' }`).join() }|${ this.reading }|${ this.columnRead }|${ this.status ? this.status.pr || 0 : '-' }`;
     },
 
     /**
@@ -2560,6 +2558,10 @@ export default {
       // A conversation that is not one of the strip's (a discussion) is landed on itself, whatever the stage: beside
       // its finding or thread when that is on this page, else on its own (conversation-unread.md §3).
       if (found && !this.railConversations.some((c) => c.id === named)) {
+        // Whether it lands in the pull request view is the status's to say: waited for, until the link's wait is over.
+        if (!this.status && !late) {
+          return;
+        }
         this.linkWant = null;
         const key = discussionKey(found.title);
 
@@ -2649,23 +2651,22 @@ export default {
     },
 
     /**
-     * A discussion whose finding or thread this page does not draw (discussion-anchor.mjs `anchorReach`): the pull
-     * request view when it still draws it, which lands there with the discussion open under it; else the window, with
-     * what it is about at the top of the conversation (DiscussionContext). Reads only, and a slow read gives up rather
-     * than hold the landing.
+     * A discussion whose finding or thread this page does not draw (discussion-anchor.mjs `anchorReach`). With a pull
+     * request, its view's Conversation tab: at its place with the discussion open under it, or at the tab's top with what
+     * it was about when the tab has no place for it. A comment's by its key and its conversation, which the view lands in
+     * place only on that conversation's place (landsInPlace); any other by its conversation's id. With none, the window,
+     * with what it is about at the top of the conversation (DiscussionContext). Nothing is read first: a read that gave
+     * up after four seconds sent a finding still on the page to the window (the person, 2026-12-22).
      */
-    async landAway(id, title) {
-      const want = anchorOfTitle(title);
-      const key = discussionKey(title);
-      const lookup = want && this.status?.pr ? await lookAnchor(this.repo, this.status.pr, want, 4000).catch(() => null) : null;
+    landAway(id, title) {
+      if (anchorReach({ want: anchorOfTitle(title), pr: !!this.status?.pr }) === 'pr') {
+        const key = discussionKey(title);
 
-      if (key && anchorReach({ want, lookup }) === 'pr') {
         this.modal = 'pr';
-        this.prFocus = `discussion:${ key }`;
+        this.prFocus = `discussion:${ key ? `${ key }@${ id }` : id }`;
 
         return;
       }
-      this.anchorHanded = lookup ? { id, lookup } : null;
       this.currentConversation = id;
       this.popped = true;
       this.$nextTick(() => setTimeout(() => this.landOnConversation(id), 400));
@@ -2685,18 +2686,23 @@ export default {
 
         return;
       }
-      const handed = this.anchorHanded?.id === id ? this.anchorHanded.lookup : null;
-
-      this.anchorHanded = null;
       this.windowAnchor = {
         id, anchor: null, since: '', missing: '', loading: true, kept: false,
       };
-      const [kept, lookup] = await Promise.all([
-        keptAnchor(id).catch(() => null),
-        handed || (this.status?.pr ? lookAnchor(this.repo, this.status.pr, want).catch(() => null) : null),
-      ]);
+      const still = () => String(this.windowDiscussion || '').startsWith(`${ id }\n`);
+      const reading = this.status?.pr ? lookAnchor(this.repo, this.status.pr, want).catch(() => null) : null;
+      const kept = await keptAnchor(id).catch(() => null);
 
-      if (!String(this.windowDiscussion || '').startsWith(`${ id }\n`)) {
+      // The snapshot at once, rather than after the pull request's read, which can take seconds: until then the block
+      // was a spinner, and a window with nothing above the conversation.
+      if (kept && still()) {
+        this.windowAnchor = {
+          id, ...anchorShown(kept, null, want), loading: false, kept: true,
+        };
+      }
+      const lookup = await reading;
+
+      if (!still()) {
         return;
       }
       // A Jira conclusion with nothing kept is on the bug's own page; there is nothing else to read it from.
@@ -3146,9 +3152,9 @@ export default {
      */
     async goToAsk(ask) {
       if (ask.comment) {
-        // Its finding or thread is on this pull request: the view finds the discussion's conversation by its title.
+        // Its finding or thread is on this pull request: the view lands on it when it is this conversation's place.
         if (this.status?.pr && this.placeOfFinding(ask.comment)) {
-          this.showPullRequest(`discussion:${ ask.comment }`);
+          this.showPullRequest(`discussion:${ ask.comment }@${ ask.id }`);
 
           return;
         }

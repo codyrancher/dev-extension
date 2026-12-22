@@ -234,7 +234,7 @@ test('old links land on the right thing: a finding, a drafted reply, a gone one,
   const pr = read('../components/WorkspacePr.vue');
 
   assert.match(pr, /if \(name === 'findings' \|\| name === 'replies'\) \{/);
-  assert.match(pr, /function landWalk\(key: string, said = '', tries = 0\) \{/);
+  assert.match(pr, /function landWalk\(key: string, said = '', tries = 0, missed: \(\(\) => void\) \| null = null\) \{/);
   assert.match(read('../components/WorkspaceRail.vue'), /delete query\.focus;\n\s+delete query\.tab;/, 'taken off the address once read');
 });
 
