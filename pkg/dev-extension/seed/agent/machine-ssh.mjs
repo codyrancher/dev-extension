@@ -554,6 +554,10 @@ LogLevel ERROR
     ended || proc.kill('SIGTERM');
     const { state, detail } = ended ? machinesFailure(readOr(logFile), { signIn: where.signIn, refused: readOr(file(id, 'refused')) }) : { state: 'unreachable', detail: { why: 'timeout' } };
 
+    // ssh names no key when the machine no longer offers the pinned type, so what it offers now is read, with no
+    // sign-in, for the card to compare and Trust to pin. A scan that fails too leaves it unread, and Check again, which
+    // comes back here, reads it then.
+    state === 'host-key-changed' && !detail.offered && (detail.offered = (await offerOf(where.host, where.port || 22)).fingerprint);
     if (state.endsWith('-refused')) {
       m.refusal = { credential, state, detail };
       writeOwn(file(id, 'refusal.json'), JSON.stringify(m.refusal));
@@ -643,6 +647,19 @@ LogLevel ERROR
   }
 
   /**
+   * The host key `host` offers now, the best type first, as ssh-keyscan reads it with no sign-in: `{ type, key,
+   * fingerprint, stderr }`, the fingerprint '' when it offered none. The scan route and openMaster both read it this
+   * way, so the key a card compares is the one Trust pins (dev-api's pin scans again and pins that type).
+   */
+  async function offerOf(host, port) {
+    const got = await run('ssh-keyscan', ['-T', '8', '-p', String(port), '-t', 'ed25519,ecdsa,rsa', host], { timeoutMs: 12_000 });
+    const [, type, key] = got.stdout.split('\n').map((l) => l.trim().split(' ')).filter((f) => keyType(f[1]) && BASE64.test(f[2]))
+      .sort((a, b) => Object.keys(KEY_TYPES).indexOf(a[1]) - Object.keys(KEY_TYPES).indexOf(b[1]))[0] || [];
+
+    return { type, key, fingerprint: (type && await fingerprintOf(type, key)) || '', stderr: got.stderr };
+  }
+
+  /**
    * A route about one machine: its fields checked, then `verb(m, where)` in the machine's turn. `known` needs the
    * machine pinned here already, and a machine this process has no file of is 422 `{ unknown: true }`, never a 404.
    */
@@ -713,13 +730,10 @@ LogLevel ERROR
       if (refusal) {
         return refusal;
       }
-      const got = await run('ssh-keyscan', ['-T', '8', '-p', String(where.port), '-t', 'ed25519,ecdsa,rsa', where.host], { timeoutMs: 12_000 });
-      const [, type, key] = got.stdout.split('\n').map((l) => l.trim().split(' ')).filter((f) => keyType(f[1]) && BASE64.test(f[2]))
-        .sort((a, b) => Object.keys(KEY_TYPES).indexOf(a[1]) - Object.keys(KEY_TYPES).indexOf(b[1]))[0] || [];
-      const fingerprint = type && await fingerprintOf(type, key);
+      const { type, key, fingerprint, stderr } = await offerOf(where.host, where.port);
 
       if (!fingerprint) {
-        const { detail } = machinesFailure(got.stderr || 'timed out');
+        const { detail } = machinesFailure(stderr || 'timed out');
 
         return fail(422, `${ where.host }:${ where.port } offered no host key.`, { unreachable: true, why: detail.why });
       }

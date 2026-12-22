@@ -44,10 +44,10 @@ async function until(check, what, ms = 5_000) {
   assert.fail(`timed out waiting for ${ what }`);
 }
 
-function hostKey(dir, name) {
+function hostKey(dir, name, kind = 'ed25519') {
   const file = path.join(dir, name);
 
-  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', '', '-f', file]);
+  execFileSync('ssh-keygen', ['-q', '-t', kind, '-N', '', '-C', '', '-f', file]);
   const [type, key] = fs.readFileSync(`${ file }.pub`, 'utf8').trim().split(' ');
   const fingerprint = execFileSync('ssh-keygen', ['-lf', `${ file }.pub`], { encoding: 'utf8' }).split(' ')[1];
 
@@ -214,9 +214,11 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
     if (machine.reach === 'closed') {
       return `kex_exchange_identification: Connection closed by remote host\nConnection closed by 10.0.0.1 port ${ port }`;
     }
-    // A machine that offers none of the types the pin lets ssh ask for (the config's HostKeyAlgorithms).
-    if (machine.reach === 'no-type') {
-      return `Unable to negotiate with 10.0.0.1 port ${ port }: no matching host key type found. Their offer: rsa-sha2-512,rsa-sha2-256,ecdsa-sha2-nistp256`;
+    // The key exchange, before any key is checked: the machine's key type has to be one the pin lets ssh ask for.
+    const offer = machine.key.type === 'ssh-rsa' ? ['rsa-sha2-512', 'rsa-sha2-256'] : [machine.key.type];
+
+    if (!offer.some((a) => /HostKeyAlgorithms (\S+)/.exec(config)[1].split(',').includes(a))) {
+      return `Unable to negotiate with 10.0.0.1 port ${ port }: no matching host key type found. Their offer: ${ offer.join(',') }`;
     }
     const knownFile = /UserKnownHostsFile (\S+)/.exec(config)[1];
     const pinnedLine = fs.existsSync(knownFile) ? fs.readFileSync(knownFile, 'utf8').trim().split(' ') : [];
@@ -259,10 +261,12 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
 
     if (cmd === 'ssh-keyscan') {
       setImmediate(() => {
-        if (machine.reach !== 'yes') {
+        if (machine.reach !== 'yes' || machine.scanFails) {
           proc.end(0, '', machine.reach === 'name' ? 'getaddrinfo nohost.test: Name or service not known\n' : machine.reach === 'refused' ? 'connect (`host\'): Connection refused\n' : '');
         } else {
-          proc.end(0, `# host:22 SSH-2.0-OpenSSH_9.2p1\nhost ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDstandin\nhost ${ machine.key.type } ${ machine.key.key }\n`, '');
+          const standin = machine.key.type === 'ssh-rsa' ? '' : 'host ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDstandin\n';
+
+          proc.end(0, `# host:22 SSH-2.0-OpenSSH_9.2p1\n${ standin }host ${ machine.key.type } ${ machine.key.key }\n`, '');
         }
       });
 
@@ -600,11 +604,13 @@ test('a changed host key is host-key-changed with both fingerprints, sends no si
 
   m.authorize(id);
   m.key = hostKey(path.join(m.dir, 'keys'), 'rekeyed');
+  const scans = m.calls.filter((c) => c.cmd === 'ssh-keyscan').length;
   const checked = await m.svc.check(m.where(id));
 
   assert.equal(checked.state, 'host-key-changed');
   assert.equal(checked.detail.pinned, pinnedKey.fingerprint);
   assert.equal(checked.detail.offered, m.key.fingerprint);
+  assert.equal(m.calls.filter((c) => c.cmd === 'ssh-keyscan').length, scans, 'ssh named the key it was offered: nothing else is read');
   assert.equal(m.signIns, 0, 'nothing signed in');
   await sleep(600);
   assert.equal(m.masterCalls().length, 1);
@@ -615,19 +621,51 @@ test('a changed host key is host-key-changed with both fingerprints, sends no si
   assert.equal((await m.svc.check(m.where(id))).state, 'connected');
 });
 
-test('a machine that no longer offers the pinned key type is host-key-changed with no key read, in the unread-key words, and not tried again (verifier, 0.3.10043)', async(t) => {
+test('a machine that no longer offers the pinned key type is host-key-changed with the key it offers now, read with no sign-in, and Trust pins that type (verifier, 0.3.10043)', async(t) => {
   const m = rig(t);
   const id = newId();
   const pinnedKey = await m.add(id);
 
   m.authorize(id);
-  m.reach = 'no-type';
+  m.key = hostKey(path.join(m.dir, 'keys'), 'rsa-only', 'rsa');
+  const checked = await m.svc.check({ ...m.where(id), port: 2222 });
+
+  assert.equal(checked.state, 'host-key-changed', JSON.stringify(checked.detail));
+  assert.match(checked.detail.said, /no matching host key type/);
+  assert.equal(checked.detail.offered, m.key.fingerprint);
+  assert.deepEqual(m.calls.filter((c) => c.cmd === 'ssh-keyscan').at(-1).args.slice(-5), ['-p', '2222', '-t', 'ed25519,ecdsa,rsa', 'host'], 'read at the machine\'s own address');
+  assert.equal(checked.detail.pinned, pinnedKey.fingerprint);
+  assert.equal(m.signIns, 0, 'nothing signed in');
+  // The words of any changed key: both fingerprints to compare, and Trust on the sheet.
+  const machine = { name: 'box', host: 'host', ...checked };
+
+  assert.ok(!machineNewKeyUnread(machine));
+  assert.deepEqual(machineStateLines(machine).lines, ['box\'s host key changed.', 'Trust the new one only if you changed it yourself.']);
+  assert.equal(machineActions(machine).face.id, 'compare');
+  assert.equal(machineActions(machine, { sheet: true }).face.id, 'trust');
+  // Trust as dev-api's pin does it: the machine scanned again, pinned only as the fingerprint the person compared.
+  const scanned = await m.svc.scan({ id, host: 'host', port: 22 });
+
+  assert.deepEqual([scanned.type, scanned.fingerprint], ['ssh-rsa', checked.detail.offered]);
+  assert.equal((await m.svc.pin({ id, host: 'host', port: 22, type: scanned.type, key: scanned.key })).status, 200);
+  assert.match(fs.readFileSync(path.join(m.root, id, 'config'), 'utf8'), /HostKeyAlgorithms rsa-sha2-512,rsa-sha2-256/);
+  assert.equal((await m.svc.check(m.where(id))).state, 'connected');
+});
+
+test('a machine whose key type is gone and whose offer cannot be read either is the unread-key state, and Check again reads the key once it can (verifier, 0.3.10043)', async(t) => {
+  const m = rig(t);
+  const id = newId();
+  const pinnedKey = await m.add(id);
+  const scans = () => m.calls.filter((c) => c.cmd === 'ssh-keyscan').length;
+
+  m.authorize(id);
+  m.key = hostKey(path.join(m.dir, 'keys'), 'rsa-only', 'rsa');
+  m.scanFails = true;
   const checked = await m.svc.check(m.where(id));
 
   assert.equal(checked.state, 'host-key-changed', JSON.stringify(checked.detail));
   assert.equal(checked.detail.offered, '');
   assert.equal(checked.detail.pinned, pinnedKey.fingerprint);
-  assert.match(checked.detail.said, /no matching host key type/);
   assert.equal(m.signIns, 0, 'nothing signed in');
   // As the page and the footer say it: nothing to compare or trust, and Check again.
   const machine = { name: 'box', host: 'host', ...checked };
@@ -637,8 +675,31 @@ test('a machine that no longer offers the pinned key type is host-key-changed wi
   assert.deepEqual(machineStateLines(machine).lines, ['box\'s host key changed.', 'Check again to read the key it offers now.']);
   assert.deepEqual(machineActions(machine).face, { id: 'check', label: 'Check again' });
   assert.ok(![machineActions(machine), machineActions(machine, { sheet: true })].some((a) => [a.face, ...a.caret].some((x) => x.id === 'trust')));
+  const before = scans();
+
   await sleep(400);
-  assert.equal(m.masterCalls().length, 1, 'a key the person has to look at is not tried again by itself');
+  assert.deepEqual([m.masterCalls().length, scans()], [1, before], 'a key the person has to look at is not tried or read again by itself');
+  // Check again, with the machine's offer readable now: the key it offers, to compare.
+  m.scanFails = false;
+  const again = await m.svc.check(m.where(id));
+
+  assert.equal(again.state, 'host-key-changed');
+  assert.equal(again.detail.offered, m.key.fingerprint);
+  assert.equal(scans(), before + 1);
+  assert.equal(m.svc.states().states[id].detail.offered, m.key.fingerprint, 'and so does /machines/states');
+});
+
+test('a scan of a machine that offers no key says why, as dev-api words it (No answer from host: timed out.)', async(t) => {
+  const m = rig(t);
+  const id = newId();
+
+  for (const [reach, why] of [['name', 'name'], ['refused', 'refused'], ['timeout', 'timeout']]) {
+    m.reach = reach;
+    const scanned = await m.svc.scan({ id, host: 'host', port: 22 });
+
+    assert.equal(scanned.status, 422, reach);
+    assert.deepEqual([scanned.unreachable, scanned.why], [true, why], reach);
+  }
 });
 
 test('a port that closes the connection, or an ssh that ends with nothing said, still reads as refused', async(t) => {
@@ -652,6 +713,7 @@ test('a port that closes the connection, or an ssh that ends with nothing said, 
 
   assert.equal(checked.state, 'unreachable');
   assert.equal(checked.detail.why, 'refused');
+  assert.ok(!('offered' in checked.detail), 'a loss reads no key');
   assert.deepEqual(machinesFailure(''), { state: 'unreachable', detail: { why: 'refused', said: '' } });
 });
 
