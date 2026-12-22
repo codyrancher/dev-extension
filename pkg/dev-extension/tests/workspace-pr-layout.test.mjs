@@ -29,7 +29,7 @@ test('one component: the Conversation tab\'s walk is FindingsSection, and LocalC
   assert.doesNotMatch(template, /decision="host"/, 'the walk has only one host since the findings sheet went (2026-12-06)');
   assert.match(template, /:section="\{ id: 'pr-conversation', title: 'Conversation' \}"/);
   // A discussion the tab has no place for is drawn at its top, right before the walk (WorkspacePr showAway).
-  assert.match(template, /v-if="detail && tab === 'conversation'"\n\s+id="pr-view-conversation"\n\s+role="tabpanel"[\s\S]{0,2000}<Card\n\s+v-if="topDiscussion"[\s\S]{0,1400}<\/Card>\n\s+<FindingsSection/);
+  assert.match(template, /v-if="detail && tab === 'conversation'"\n\s+id="pr-view-conversation"\n\s+role="tabpanel"[\s\S]{0,2000}<Card\n\s+v-if="topDiscussion"[\s\S]{0,2600}<\/Card>\n\s+<FindingsSection/);
   assert.doesNotMatch(template, /data-pr-tracker-box|tab === 'findings'|tab === 'replies'/, 'no tracker over the tabs, no Findings or Replies tab');
   // Findings come from the rail's own builder, so the view draws what the rail counts.
   assert.match(pr, /findingsItem\(\{ \.\.\.detail\.value, localComments: localComments\.value \}, \{ pr: number\.value, repo: repo\.value, kinds: kinds\.value \}\)/);

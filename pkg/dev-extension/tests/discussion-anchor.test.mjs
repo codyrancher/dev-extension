@@ -199,7 +199,7 @@ test('landing: beside the anchor where the page draws it, in the pull request vi
   const rail = read('components/WorkspaceRail.vue');
   const away = rail.slice(rail.indexOf('    landAway('), rail.indexOf('    async loadWindowAnchor('));
 
-  assert.match(away, /if \(anchorReach\(\{ want: anchorOfTitle\(title\), pr: !!this\.status\?\.pr \}\) === 'pr'\) \{\n\s+const key = discussionKey\(title\);\n\n\s+this\.modal = 'pr';\n\s+this\.prFocus = `discussion:\$\{ key \? `\$\{ key \}@\$\{ id \}` : id \}`;/);
+  assert.match(away, /landAway\(id, title, key = discussionKey\(title\)\) \{\n\s+if \(anchorReach\(\{ want: anchorOfTitle\(title\) \|\| \(key \? \{ key \} : null\), pr: !!this\.status\?\.pr \}\) === 'pr'\) \{\n\s+this\.modal = 'pr';\n\s+this\.prFocus = `discussion:\$\{ key \? `\$\{ key \}@\$\{ id \}` : id \}`;/);
   assert.match(away, /this\.popped = true;/);
   assert.match(rail, /this\.landAway\(ask\.id, /, 'a question in a discussion off the page, the same way');
   assert.match(rail, /windowDiscussion\(\) \{\n\s+this\.loadWindowAnchor\(\);/);
@@ -287,8 +287,8 @@ test('a landing brings a discussion up: its dialog on a phone, drawn whole when 
   assert.match(code, /addEventListener\?\.\('dev-discussion-open', raise\)/);
   assert.match(code, /function raise\(\) \{\n\s+show\(false\);/, 'the cursor is the landing\'s');
   assert.match(code, /:data-shown="shown \? 'true' : null"/);
-  assert.match(code, /<Stack\n\s+gap="0"\n\s+fill\n\s+data-testid="discussion-sheet"\n\s+:data-conversation="current \|\| null"\n\s+>\n\s+<UiBanner/, 'the conversation alone in the phone\'s dialog');
-  assert.doesNotMatch(code, /DiscussionContext/);
+  assert.match(code, /<Stack\n\s+gap="0"\n\s+fill\n\s+data-testid="discussion-sheet"\n\s+:data-conversation="current \|\| null"\n\s+>\n\s+<slot name="sheet-top" \/>\n\s+<UiBanner/, 'the conversation in the phone\'s dialog, under only what its caller puts at its top');
+  assert.doesNotMatch(code, /DiscussionContext/, 'no context of its own');
   // Put back without a landing (a reload): nothing raises it.
   assert.match(read('components/pr/CommentDiscussion.vue'), /:sheet-on-mount="pressed && !collapsed"/);
 });

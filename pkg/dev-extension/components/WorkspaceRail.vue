@@ -100,7 +100,9 @@ import {
 import { attend, announce, attended, clearAttention } from '../design/attention';
 import DiscussionContext from './code/DiscussionContext.vue';
 import { keptAnchor, lookAnchor } from '../discussion-anchor';
-import { anchorOfTitle, anchorReach, anchorShown } from '../discussion-anchor.mjs';
+import {
+  anchorOfTitle, anchorReach, anchorShown, discussionKeyOf,
+} from '../discussion-anchor.mjs';
 import { onReadMarks, markConversationRead } from '../conversation-reads';
 import { taskDone } from '../task-done';
 import {
@@ -432,6 +434,12 @@ export default {
        * closed and opened again from there (W6). `?closed-preview=1` draws this workspace's as closed, for a capture.
        */
       closedMarks: {},
+      /**
+       * The person's discussion entries (`<repo>#<pr>:<key>`, `anchor:<id>`), which say what comment a conversation a link
+       * names is about when its title does not (discussionKeyOf); `prefsRead` once they have been read, or could not be.
+       */
+      discussionPrefs: {},
+      prefsRead:       false,
       closedPreview: closedPreviewOf(typeof window === 'undefined' ? '' : window.location.search),
       /** A tab's Stop or Close is under way, by conversation id. */
       stopping:  '',
@@ -1224,7 +1232,7 @@ export default {
         return '';
       }
 
-      return `${ this.evidence.map((e) => e.id).join() }|${ this.railConversations.map((c) => `${ c.id }:${ c.agent }:${ c.title || '' }`).join() }|${ this.reading }|${ this.columnRead }|${ this.status ? this.status.pr || 0 : '-' }`;
+      return `${ this.evidence.map((e) => e.id).join() }|${ this.railConversations.map((c) => `${ c.id }:${ c.agent }:${ c.title || '' }`).join() }|${ this.reading }|${ this.columnRead }|${ this.status ? this.status.pr || 0 : '-' }|${ this.prefsRead }`;
     },
 
     /**
@@ -1713,10 +1721,14 @@ export default {
     readPrefs().then((prefs) => {
       this.defaultCli = prefs.cli || '';
       this.closedMarks = prefs.closedConversations || {};
-    }).catch(() => undefined);
+      this.discussionPrefs = prefs.discussions || {};
+    }).catch(() => undefined).finally(() => {
+      this.prefsRead = true;
+    });
     // Closed or opened again in another tab or on another device: the person's preferences are pushed to every tab.
     this.stopClosedMarks = onPrefs((prefs) => {
       this.closedMarks = prefs?.closedConversations || {};
+      this.discussionPrefs = prefs?.discussions || {};
     });
     this.load();
     // The agent's state for this workspace's bodies; a preview draws its own (multi-user phase 3).
@@ -2558,17 +2570,20 @@ export default {
       // A conversation that is not one of the strip's (a discussion) is landed on itself, whatever the stage: beside
       // its finding or thread when that is on this page, else on its own (conversation-unread.md §3).
       if (found && !this.railConversations.some((c) => c.id === named)) {
-        // Whether it lands in the pull request view is the status's to say: waited for, until the link's wait is over.
-        if (!this.status && !late) {
+        // Whether it lands in the pull request view is the status's to say, and which comment it is about the title's or
+        // the person's entries': both waited for, until the link's wait is over.
+        if ((!this.status || !this.prefsRead) && !late) {
           return;
         }
         this.linkWant = null;
-        const key = discussionKey(found.title);
+        const key = discussionKeyOf(named, {
+          title: found.title, discussions: this.discussionPrefs, repo: this.repo, pr: this.status?.pr || 0,
+        });
 
         if (key && this.placeOfFinding(key)) {
           this.goToAsk({ id: named, comment: key });
         } else {
-          this.landAway(named, found.title);
+          this.landAway(named, found.title, key);
         }
 
         return;
@@ -2653,15 +2668,14 @@ export default {
     /**
      * A discussion whose finding or thread this page does not draw (discussion-anchor.mjs `anchorReach`). With a pull
      * request, its view's Conversation tab: at its place with the discussion open under it, or at the tab's top with what
-     * it was about when the tab has no place for it. A comment's by its key and its conversation, which the view lands in
-     * place only on that conversation's place (landsInPlace); any other by its conversation's id. With none, the window,
-     * with what it is about at the top of the conversation (DiscussionContext). Nothing is read first: a read that gave
-     * up after four seconds sent a finding still on the page to the window (the person, 2026-12-22).
+     * it was about when the tab has no place for it. A comment's by its key (its title's, or `key` as the person's entries
+     * say it, discussionKeyOf) and its conversation, which the view lands in place only on that conversation's place
+     * (landsInPlace); any other by its conversation's id. With none, the window, with what it is about at the top of the
+     * conversation (DiscussionContext). Nothing is read first: a read that gave up after four seconds sent a finding
+     * still on the page to the window (the person, 2026-12-22).
      */
-    landAway(id, title) {
-      if (anchorReach({ want: anchorOfTitle(title), pr: !!this.status?.pr }) === 'pr') {
-        const key = discussionKey(title);
-
+    landAway(id, title, key = discussionKey(title)) {
+      if (anchorReach({ want: anchorOfTitle(title) || (key ? { key } : null), pr: !!this.status?.pr }) === 'pr') {
         this.modal = 'pr';
         this.prFocus = `discussion:${ key ? `${ key }@${ id }` : id }`;
 
@@ -3161,12 +3175,11 @@ export default {
 
         /*
          * Its finding is not drawn on this stage - a discussion left from a round this view is
-         * not looking at, or a comment that has since gone. There is nowhere on the page to
-         * point at, so the window is the honest answer: a link that scrolls to nothing is worse
-         * than one that opens something. The pull request view, when it still draws it; else the
-         * window, with what it is about at its top (landAway).
+         * not looking at, or a comment that has since gone. The pull request view, at the top of
+         * its Conversation tab with what it was about; with no pull request, the window, with that
+         * at its top (landAway).
          */
-        this.landAway(ask.id, (this.conversations.find((c) => c.id === ask.id) || {}).title || ask.title || '');
+        this.landAway(ask.id, (this.conversations.find((c) => c.id === ask.id) || {}).title || ask.title || '', ask.comment);
 
         return;
       }

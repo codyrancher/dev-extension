@@ -422,6 +422,46 @@ export function discussionRef(text) {
   return at < 0 ? { key: ref, conversation: '' } : { key: ref.slice(0, at), conversation: ref.slice(at + 1) };
 }
 
+/** The key prefix of each comment kind's discussion, as discussionKey reads it from a title. */
+const KIND_KEY = {
+  finding: '', draft: 'rd', reply: 'gh', thread: 'gh',
+};
+
+/**
+ * The key a conversation is a comment's discussion under (`19`, `rd7`, `gh55`), for a link that names only the
+ * conversation (`?open=conversation&focus=<id>`: older Next up cards, the bell, the Assistant, the workspace page's own
+ * links), so it lands as `discussion:<key>@<id>` does. Its title says it (`Discuss comment #19`); else the person's
+ * `<repo>#<pr>:<key>` entry (`discussions`, their preferences) whose session it is, on this pull request when
+ * `repo` and `pr` are given; else the snapshot kept when it started (`anchor:<id>`). '' for a conversation that is
+ * no comment's discussion.
+ *
+ * @param {any} id
+ * @param {{ title?: string, discussions?: Record<string, any>, repo?: string, pr?: number }} [from]
+ */
+export function discussionKeyOf(id, {
+  title = '', discussions = {}, repo = '', pr = 0,
+} = {}) {
+  const titled = discussionKey(title);
+  const conversation = String(id || '');
+
+  if (titled || !conversation) {
+    return titled;
+  }
+  const all = discussions && typeof discussions === 'object' ? discussions : {};
+
+  for (const [key, d] of Object.entries(all)) {
+    const at = /^(.+)#(\d+):((?:rd|gh)?\d+)$/.exec(key);
+
+    if (at && String(d?.session || '') === conversation && (!repo || at[1] === repo) && (!pr || Number(at[2]) === Number(pr))) {
+      return at[3];
+    }
+  }
+  const kept = anchorSnapshot(all[anchorPrefKey(conversation)]?.anchor || null);
+  const prefix = kept ? KIND_KEY[kept.kind] : undefined;
+
+  return prefix !== undefined && /^\d+$/.test(kept.commentId) ? `${ prefix }${ kept.commentId }` : '';
+}
+
 /**
  * Whether a link lands at its place on the tab (`spot`, discussionSpot's) rather than at the tab's top (awayOf). A link
  * naming a conversation lands in place only on that conversation's place: one whose discussion (`session`) is that

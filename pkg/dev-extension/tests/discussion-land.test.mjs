@@ -24,7 +24,7 @@ import {
 import { linkOf, discussionKey } from '../workspace-link.mjs';
 import { focusTab } from '../components/pr/pr-view.mjs';
 import {
-  anchorOfTitle, anchorReach, anchorShown, anchorSnapshot, anchorLookup, discussionSpot, awayOf, discussionRef, landsInPlace,
+  anchorOfTitle, anchorReach, anchorShown, anchorSnapshot, anchorLookup, discussionSpot, awayOf, discussionRef, landsInPlace, discussionKeyOf,
 } from '../discussion-anchor.mjs';
 
 const WS = 'lte-pr-41';
@@ -74,27 +74,34 @@ const prView = read('components/WorkspacePr.vue');
 const TOP_START = prView.indexOf('              <Card\n                v-if="topDiscussion"');
 const TOP = prView.slice(TOP_START, prView.indexOf('              </Card>', TOP_START) + '              </Card>'.length);
 
-/** The tab's top card for `topDiscussion`: what each part was given, and the root (null when nothing is drawn). */
+/**
+ * The tab's top card for `topDiscussion`, mounted: what each part was given (`given.context` the card's context block,
+ * `given.discussion` the discussion, `given.sheet` the context block at the top of a phone's dialog, from
+ * CodeDiscussion's `sheet-top`), its state, and the mount.
+ */
 function drawTop(topDiscussion) {
   const { code, errors } = compileTemplate({
     source: TOP, filename: 'top.vue', id: 'top', compilerOptions: { mode: 'function' },
   });
 
   assert.deepEqual(errors, []);
-  const given = {};
+  const props = new Map();
   const record = (name) => ({
     name,
     inheritAttrs: false,
     render() {
-      given[name] = { ...this.$attrs };
+      props.set(this.$.uid, { ...this.$attrs });
 
-      return Vue.h('div', { 'data-stub': name }, this.$slots.default?.());
+      return Vue.h('div', { 'data-stub': name, 'data-uid': this.$.uid }, [
+        ...(this.$slots.default?.() || []),
+        ...(this.$slots['sheet-top'] ? [Vue.h('div', { 'data-sheet-top': '' }, this.$slots['sheet-top']())] : []),
+      ]);
     },
   });
   const state = Vue.reactive({ topDiscussion, workspace: { name: WS } });
   const view = {
     components: {
-      Card: stub('Card'), Stack: stub('Stack'), Box: stub('Box'), DiscussionContext: record('DiscussionContext'), CodeDiscussion: record('CodeDiscussion'),
+      Card: stub('Card'), Stack: stub('Stack'), Box: stub('Box'), Divider: stub('Divider'), DiscussionContext: record('DiscussionContext'), CodeDiscussion: record('CodeDiscussion'),
     },
     setup() {
       return { ...Vue.toRefs(state), topWhere: Vue.computed(() => (state.topDiscussion?.anchor ? 'pkg/RcSelectMulti.vue:408' : 'What this discussion is about')) };
@@ -102,6 +109,18 @@ function drawTop(topDiscussion) {
     render: new Function('Vue', code)(Vue),
   };
   const shown = mount(() => Vue.h(view));
+  const of = (el) => (el ? props.get(Number(el.getAttribute('data-uid'))) : null);
+  const given = {
+    get context() {
+      return of(shown.host.querySelector('[data-stub="DiscussionContext"]'));
+    },
+    get discussion() {
+      return of(shown.host.querySelector('[data-stub="CodeDiscussion"]'));
+    },
+    get sheet() {
+      return of(shown.host.querySelector('[data-sheet-top] > [data-stub="DiscussionContext"]'));
+    },
+  };
 
   return { given, state, shown };
 }
@@ -151,19 +170,27 @@ test('the person\'s case, the finding deleted: the Conversation tab, the snapsho
     const root = drawn.host.querySelector('[data-testid="pr-discussion-away"]');
 
     assert.ok(root, 'a card at the top of the tab');
-    assert.equal(given.DiscussionContext.anchor.body, 'The button skips the tab order.');
-    assert.deepEqual([given.DiscussionContext.since, given.DiscussionContext.kept, given.DiscussionContext.loading], ['deleted', true, false]);
-    assert.deepEqual([given.CodeDiscussion.session, given.CodeDiscussion.title, given.CodeDiscussion.workspace], [CONV, 'Discuss comment #19', WS]);
-    assert.equal(given.CodeDiscussion.where, 'pkg/RcSelectMulti.vue:408');
-    assert.equal(given.CodeDiscussion.context, '', 'nothing to tell an agent: it attaches to the conversation there is');
-    assert.equal(given.CodeDiscussion['sheet-on-mount'], false, 'a phone\'s sheet comes up with the landing, not by itself');
+    assert.equal(given.context.anchor.body, 'The button skips the tab order.');
+    assert.deepEqual([given.context.since, given.context.kept, given.context.loading], ['deleted', true, false]);
+    assert.deepEqual([given.discussion.session, given.discussion.title, given.discussion.workspace], [CONV, 'Discuss comment #19', WS]);
+    assert.equal(given.discussion.where, 'pkg/RcSelectMulti.vue:408');
+    assert.equal(given.discussion.context, '', 'nothing to tell an agent: it attaches to the conversation there is');
+    assert.equal(given.discussion['sheet-on-mount'], false, 'a phone\'s sheet comes up with the landing, not by itself');
+    // On a phone the discussion is a dialog over this card: what it was about at the dialog's top, then a rule, then the
+    // conversation (CodeDiscussion's sheet-top), as the card shows it on a desktop.
+    assert.ok(given.sheet, 'the context block at the top of the phone\'s dialog');
+    assert.deepEqual([given.sheet.anchor.body, given.sheet.anchor.line, given.sheet.anchor.rows.length], ['The button skips the tab order.', 408, 2]);
+    assert.deepEqual([given.sheet.since, given.sheet.kept, given.sheet.loading, given.sheet.missing], ['deleted', true, false, '']);
+    const top = root.querySelector('[data-sheet-top]');
+
+    assert.deepEqual([...top.children].map((el) => el.getAttribute('data-stub')), ['DiscussionContext', 'Divider']);
     const box = root.querySelector('[data-discussion-key="19"]');
 
     assert.ok(box && box.hasAttribute('data-discussion'), 'the box landTurn looks in');
     assert.ok(box.querySelector('[data-stub="CodeDiscussion"]'));
     assert.ok(!!(root.querySelector('[data-stub="DiscussionContext"]').compareDocumentPosition(box) & 4), 'what it was about, then the discussion');
     // Its × closes the card; the conversation keeps running.
-    given.CodeDiscussion.onClose();
+    given.discussion.onClose();
     await Vue.nextTick();
     assert.equal(state.topDiscussion, null);
     assert.equal(drawn.host.querySelector('[data-testid="pr-discussion-away"]'), null);
@@ -272,9 +299,10 @@ test('a deleted finding\'s number on a new finding: the top card for the old con
   });
 
   try {
-    assert.equal(given.DiscussionContext.anchor.body, 'The button skips the tab order.', 'the kept snapshot');
-    assert.equal(given.DiscussionContext.since, 'deleted');
-    assert.equal(given.CodeDiscussion.session, CONV);
+    assert.equal(given.context.anchor.body, 'The button skips the tab order.', 'the kept snapshot');
+    assert.equal(given.context.since, 'deleted');
+    assert.equal(given.discussion.session, CONV);
+    assert.deepEqual([given.sheet.anchor.body, given.sheet.since], ['The button skips the tab order.', 'deleted'], 'the phone\'s dialog too');
   } finally {
     drawn.unmount();
   }
@@ -317,6 +345,67 @@ test('a link\'s conversation, and when it lands in place', () => {
   assert.equal(anchorLookup(want, { detail, born: 1999 }).since, 'deleted', 'filed after');
   assert.equal(anchorLookup(want, { detail }).present, true, 'when it began unknown');
   assert.equal(anchorLookup(want, { detail: { localComments: [{ id: 19, body: 'x' }] }, born: 1999 }).present, true, 'when it was filed unknown');
+});
+
+test('a link naming only a discussion\'s conversation lands as discussion:<key>@<id>: the key from its title, the person\'s entry, or its snapshot', () => {
+  // The person's entries as their preferences hold them: the comment's (`<repo>#<pr>:<key>`) and the snapshot's (`anchor:<id>`).
+  const discussions = {
+    [`${ REPO }#41:19`]: { session: CONV, at: t(20) },
+    [`${ REPO }#41:rd7`]: { session: 'c-draft', at: t(30) },
+    [`${ REPO }#41:gh55`]: { session: 'c-reply', at: t(30) },
+    'o/other#41:22': { session: 'c-elsewhere', at: t(30) },
+    [`${ REPO }#42:23`]: { session: 'c-other-pr', at: t(30) },
+    [`anchor:${ CONV }`]: { session: CONV, at: t(20), anchor: KEPT },
+    'anchor:c-kept': { session: 'c-kept', at: t(20), anchor: { ...KEPT, commentId: '31' } },
+    'anchor:c-kept-draft': { session: 'c-kept-draft', anchor: anchorSnapshot({ kind: 'draft', commentId: 8, body: 'x' }) },
+    'anchor:c-kept-reply': { session: 'c-kept-reply', anchor: anchorSnapshot({ kind: 'reply', commentId: 56, body: 'x' }) },
+    'anchor:c-kept-thread': { session: 'c-kept-thread', anchor: anchorSnapshot({ kind: 'thread', commentId: 602, body: 'x' }) },
+    'anchor:c-kept-lines': { session: 'c-kept-lines', anchor: anchorSnapshot({ kind: 'lines', path: 'pkg/a.vue', line: 3 }) },
+    'anchor:c-kept-bare': { session: 'c-kept-bare', anchor: anchorSnapshot({ kind: 'draft', body: 'x' }) },
+    [`${ REPO }#41:24`]: { at: t(40) },
+  };
+  const on = { discussions, repo: REPO, pr: 41 };
+
+  assert.equal(discussionKeyOf(CONV, { ...on, title: 'Discuss comment #19' }), '19', 'its title');
+  assert.equal(discussionKeyOf(CONV, { ...on, title: 'Discuss draft #7' }), 'rd7', 'its title before its entry');
+  assert.equal(discussionKeyOf(CONV, { ...on, title: 'Review #41' }), '19', 'a title that does not say: its entry');
+  assert.equal(discussionKeyOf('c-draft', on), 'rd7');
+  assert.equal(discussionKeyOf('c-reply', on), 'gh55');
+  assert.equal(discussionKeyOf('c-elsewhere', on), '', 'another repository\'s entry');
+  assert.equal(discussionKeyOf('c-other-pr', on), '', 'another pull request\'s entry');
+  assert.equal(discussionKeyOf('c-other-pr', { discussions }), '23', 'any pull request\'s, when none is given');
+  assert.equal(discussionKeyOf('c-kept', on), '31', 'no entry: the snapshot kept when it started');
+  assert.equal(discussionKeyOf('c-kept-draft', on), 'rd8');
+  assert.equal(discussionKeyOf('c-kept-reply', on), 'gh56');
+  assert.equal(discussionKeyOf('c-kept-thread', on), 'gh602');
+  assert.equal(discussionKeyOf('c-kept-lines', on), '', 'lines are no comment\'s');
+  assert.equal(discussionKeyOf('c-kept-bare', on), '', 'a snapshot that names no comment');
+  assert.equal(discussionKeyOf('c-plain', { ...on, title: 'Fix the guard' }), '', 'not a discussion: a conversation, as before');
+  assert.equal(discussionKeyOf('', on), '', 'no conversation, not the entry with none');
+  assert.equal(discussionKeyOf(CONV), '', 'nothing read');
+  assert.equal(discussionKeyOf(CONV, { discussions: null }), '');
+  // Whatever said the key, the workspace page lands it in the pull request view as a Next up card does.
+  assert.equal(anchorReach({ want: anchorOfTitle('Review #41') || { key: '19' }, pr: true }), 'pr');
+  const rail = read('components/WorkspaceRail.vue');
+
+  assert.match(rail, /const key = discussionKeyOf\(named, \{\n\s+title: found\.title, discussions: this\.discussionPrefs, repo: this\.repo, pr: this\.status\?\.pr \|\| 0,\n\s+\}\);\n\n\s+if \(key && this\.placeOfFinding\(key\)\) \{\n\s+this\.goToAsk\(\{ id: named, comment: key \}\);\n\s+\} else \{\n\s+this\.landAway\(named, found\.title, key\);/);
+  assert.match(rail, /this\.prFocus = `discussion:\$\{ key \? `\$\{ key \}@\$\{ id \}` : id \}`;/);
+  assert.match(rail, /this\.landAway\(ask\.id, \(this\.conversations\.find\(\(c\) => c\.id === ask\.id\) \|\| \{\}\)\.title \|\| ask\.title \|\| '', ask\.comment\);/);
+  // The person's entries, read with the rest of their preferences and followed after; a link waits for them.
+  assert.match(rail, /this\.discussionPrefs = prefs\.discussions \|\| \{\};\n\s+\}\)\.catch\(\(\) => undefined\)\.finally\(\(\) => \{\n\s+this\.prefsRead = true;/);
+  assert.match(rail, /this\.closedMarks = prefs\?\.closedConversations \|\| \{\};\n\s+this\.discussionPrefs = prefs\?\.discussions \|\| \{\};/);
+});
+
+test('a link that arrives while the pull request view is opening keeps its landing: the view\'s own does not undo it', () => {
+  // The workspace page sends `?open=conversation` on once it has read where the conversation lands; by then the view,
+  // put back open from before, may be opening already. Its own landing (a Re-request on Overview) ran after the link's
+  // and took the tab from it.
+  assert.match(prView, /watch\(\(\) => props\.focus, \(key\) => \{\n\s+if \(key && begun\) \{\n\s+linked = true;\n\s+jumpToKey\(key\);/);
+  assert.match(prView, /if \(props\.focus\) \{\n\s+linked = true;\n\s+jumpToKey\(props\.focus\);/);
+  assert.match(prView, /function landDefault\(\) \{\n\s+whenRead\(\(\) => \{\n(\s+\/\/[^\n]*\n)*\s+if \(linked \|\| interacted \|\| unmounted/);
+  assert.match(prView, /if \(walkUnsent\.value && !props\.focus && !linked\) \{/);
+  assert.match(prView, /\} else if \(firstReview\.value && !tabRestored && !props\.focus && !linked\) \{/);
+  assert.match(prView, /^let linked = false;$/m);
 });
 
 test('the folded cards: a findings, post or replies card carrying a discussion lands on the discussion', () => {
@@ -388,11 +477,11 @@ test('the wiring: the view draws at its top what it has no place for, the worksp
   assert.ok(prView.indexOf('v-if="topDiscussion"') > prView.indexOf('data-testid="pr-github-pending"') && prView.indexOf('v-if="topDiscussion"') < prView.indexOf('<FindingsSection\n'), 'at the top of the tab, before the walk');
   assert.ok(prView.indexOf('v-if="topDiscussion"') > prView.indexOf('id="pr-view-conversation"'), 'inside the Conversation tab');
   // The workspace page's own landing: the status first, then the view whenever there is a pull request.
-  assert.match(rail, /if \(found && !this\.railConversations\.some\(\(c\) => c\.id === named\)\) \{\n(\s+\/\/[^\n]*\n)?\s+if \(!this\.status && !late\) \{\n\s+return;\n\s+\}\n\s+this\.linkWant = null;/);
-  assert.match(rail, /\|\$\{ this\.status \? this\.status\.pr \|\| 0 : '-' \}`;/, 'the status arriving runs the link again');
+  assert.match(rail, /if \(found && !this\.railConversations\.some\(\(c\) => c\.id === named\)\) \{\n(\s+\/\/[^\n]*\n)*\s+if \(\(!this\.status \|\| !this\.prefsRead\) && !late\) \{\n\s+return;\n\s+\}\n\s+this\.linkWant = null;/);
+  assert.match(rail, /\|\$\{ this\.status \? this\.status\.pr \|\| 0 : '-' \}\|\$\{ this\.prefsRead \}`;/, 'the status and the person\'s entries arriving run the link again');
   const away = rail.slice(rail.indexOf('    landAway('), rail.indexOf('    async loadWindowAnchor('));
 
-  assert.match(away, /if \(anchorReach\(\{ want: anchorOfTitle\(title\), pr: !!this\.status\?\.pr \}\) === 'pr'\) \{\n\s+const key = discussionKey\(title\);\n\n\s+this\.modal = 'pr';\n\s+this\.prFocus = `discussion:\$\{ key \? `\$\{ key \}@\$\{ id \}` : id \}`;\n\n\s+return;/);
+  assert.match(away, /if \(anchorReach\(\{ want: anchorOfTitle\(title\) \|\| \(key \? \{ key \} : null\), pr: !!this\.status\?\.pr \}\) === 'pr'\) \{\n\s+this\.modal = 'pr';\n\s+this\.prFocus = `discussion:\$\{ key \? `\$\{ key \}@\$\{ id \}` : id \}`;\n\n\s+return;/);
   assert.match(rail, /this\.showPullRequest\(`discussion:\$\{ ask\.comment \}@\$\{ ask\.id \}`\);/, 'a question in a discussion names its conversation too');
   assert.doesNotMatch(away, /lookAnchor/, 'nothing read before landing');
   assert.doesNotMatch(rail, /discussion-away|discussionAway|anchorHanded/);

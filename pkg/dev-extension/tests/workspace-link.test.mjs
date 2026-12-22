@@ -117,7 +117,7 @@ test('nextup-workspace-modal.md §3: a section\'s focus, a discussion\'s convers
   // A discussion's conversation goes to its finding, with the discussion open, rather than to the strip: in the pull
   // request view's Conversation tab, which has every finding and thread since their sheets went (2026-12-06).
   assert.match(rail, /if \(found && !this\.railConversations\.some\(\(c\) => c\.id === named\)\) \{/);
-  assert.match(rail, /const key = discussionKey\(found\.title\);/);
+  assert.match(rail, /const key = discussionKeyOf\(named, \{\n\s+title: found\.title, discussions: this\.discussionPrefs, repo: this\.repo, pr: this\.status\?\.pr \|\| 0,\n\s+\}\);/);
   assert.match(rail, /if \(this\.status\?\.pr && this\.placeOfFinding\(ask\.comment\)\) \{\n\s+this\.showPullRequest\(`discussion:\$\{ ask\.comment \}@\$\{ ask\.id \}`\);/, 'the view, on its discussion');
   // `open=reviewers` is the pull request view's reviewers strip, opened like any view by name; the dialog is gone.
   assert.doesNotMatch(rail, /want\.reviewers|dev-add-reviewer-modal|reviewerModal/);
@@ -205,7 +205,7 @@ test('conversation-unread.md: unread until clicked, a question until answered, m
   assert.match(read('components/tabbed/ConversationTabbed.vue'), /li\.tab:not\(\.active\) a:has\(\[data-unread\]\) \{\n\s+background-color: color-mix\(in srgb, var\(--dev-accent\) 12%, transparent\);/);
   // Whatever the stage: a discussion is landed beside its anchor when it is on the page, else where its anchor still is
   // (the pull request view) or on its own with what it is about at its top (landAway, discussion-anchor.mjs).
-  assert.match(rail, /if \(key && this\.placeOfFinding\(key\)\) \{\n\s+this\.goToAsk\(\{ id: named, comment: key \}\);\n\s+\} else \{\n\s+this\.landAway\(named, found\.title\);/);
+  assert.match(rail, /if \(key && this\.placeOfFinding\(key\)\) \{\n\s+this\.goToAsk\(\{ id: named, comment: key \}\);\n\s+\} else \{\n\s+this\.landAway\(named, found\.title, key\);/);
   // The "New" divider over what is unread, in a discussion and in the strip.
   assert.match(discussion, /provide\('devTurnsNewSince', newSince\);/);
   assert.match(rail, /provide\(\) \{\n\s+return \{ devTurnsNewSince: computed\(\(\) => this\.newSinceShown\), \[CONVERSATION_HEAD\]: this\.tabHead \};/);

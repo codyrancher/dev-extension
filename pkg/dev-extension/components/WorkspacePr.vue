@@ -422,9 +422,9 @@ async function begin() {
   restoreUiState();
   await load();
   // With something unsent the view opens on the Conversation tab, where the staged items are, not as it was left.
-  if (walkUnsent.value && !props.focus) {
+  if (walkUnsent.value && !props.focus && !linked) {
     tab.value = 'conversation';
-  } else if (firstReview.value && !tabRestored && !props.focus) {
+  } else if (firstReview.value && !tabRestored && !props.focus && !linked) {
     // A first look with nothing of the person's yet opens on the description, which is Overview's (§7.3).
     tab.value = 'overview';
   }
@@ -510,6 +510,7 @@ async function begin() {
   }
   setTimeout(stopNoting, 4500);
   if (props.focus) {
+    linked = true;
     jumpToKey(props.focus);
     emit('update:focus', '');
   } else {
@@ -532,6 +533,7 @@ watch(() => props.pr, async(pr) => {
 
 watch(() => props.focus, (key) => {
   if (key && begun) {
+    linked = true;
     jumpToKey(key);
     emit('update:focus', '');
   }
@@ -3283,7 +3285,7 @@ function discussionAround(box: HTMLElement): HTMLElement[] | null {
 function landDefault() {
   whenRead(() => {
     // Opened in Yours (a reload, a link): it stays there, at the top of the pass, rather than going to Needs you's first box.
-    if (interacted || unmounted || firstReview.value || walkView.value === 'yours') {
+    if (linked || interacted || unmounted || firstReview.value || walkView.value === 'yours') {
       return;
     }
     // The walk's first box still to go, else its first thread with new comments or waiting on an answer.
@@ -3553,6 +3555,12 @@ function draftRow(t: Json): string {
  * Never once the person has pressed or typed anything since the view opened.
  */
 let interacted = false;
+/**
+ * A link's place has been gone to (`focus`): the view's own landing (landDefault, begin's tab) does not follow it. A link
+ * that arrives while the view is still opening, as a workspace page's `?open=conversation` does once it has read
+ * where the conversation lands, was taken and then undone: the default landing's Re-request opened Overview over it.
+ */
+let linked = false;
 
 function settleRestoredFocus() {
   if (interacted || unmounted) {
@@ -4179,7 +4187,19 @@ function commitUrl(sha: string): string {
                       :session="topDiscussion.session"
                       :sheet-on-mount="false"
                       @close="topDiscussion = null"
-                    />
+                    >
+                      <!-- A phone's dialog covers this card: what it was about goes at the dialog's top, the conversation under it. -->
+                      <template #sheet-top>
+                        <DiscussionContext
+                          :anchor="topDiscussion.anchor"
+                          :since="topDiscussion.since"
+                          :missing="topDiscussion.missing"
+                          :loading="topDiscussion.loading"
+                          :kept="topDiscussion.kept"
+                        />
+                        <Divider />
+                      </template>
+                    </CodeDiscussion>
                   </Box>
                 </Stack>
               </Card>
