@@ -7,7 +7,7 @@
 // has `secrets`. Nothing else is read (R2, P2.15): before Finish /me answers 409, and a record whose store has not
 // moved gets no store, never the old one in dev-system that R1 read, which is kept only as it was at the copy.
 //
-// Imported by rancher-ec2.mjs and mcp-refresh.mjs (both in /seed beside it), and run by figma-mcp.sh as
+// Imported by rancher-ec2.mjs and mcp-sync.mjs (both in /seed beside it), and runnable as
 // `node /seed/person-store.mjs <KEY>`, which prints that one value and nothing else. Synchronous (curl and kubectl), so
 // a synchronous caller can ask too.
 import { execFileSync } from 'node:child_process';
