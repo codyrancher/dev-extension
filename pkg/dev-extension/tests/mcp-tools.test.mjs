@@ -242,7 +242,9 @@ test('3. a CLI that takes its tools on ACP gets them on session/new and session/
     name: 'x', command: 'c', args: [], env: [{ name: 'K', value: 'v' }],
   }]);
   // What agents-api builds a structured chat's start from carries them, and the adapter sends them on.
-  assert.match(read('seed/agent/state-api.mjs'), /\n {4}mcpServers: {2}\(await seedModule\('mcp-sync\.mjs'\)\)\?\.acpServers\(effectiveCli, home\) \|\| \[\],\n {2}\};\n\}/);
+  assert.match(read('seed/agent/state-api.mjs'), /\n {4}mcpServers: {2}\(await seedModule\('mcp-sync\.mjs'\)\)\?\.acpServers\(effectiveCli, home\) \|\| \[\],\n {4}\.\.\.machine,\n {2}\};\n\}/);
+  // A machine chat's options come after, and give it none of the pod's tools (spec M10).
+  assert.match(read('seed/agent/state-api.mjs'), /\n {4}machine: {4}true,\n(?: {4}\/\/.*\n)? {4}mcpServers: \[\],\n/);
   for (const sessionId of ['', 'held-1']) {
     const { proc, got } = acpServer();
     const adapter = new AgyAcpAdapter({
@@ -399,7 +401,7 @@ test('6. no MCP server, config or script is named outside the registry, its sync
   // The page names each tool's script from the registry; agents-api hands on what the sync answers; the adapter passes
   // on what it was handed.
   assert.ok(found['pkg/dev-extension/agent-mcp.ts'].every((line) => /`\$\{ name \}-mcp\.sh`|\/seed\/<name>-mcp\.sh|"\$0" -mcp\.sh|\/seed\/\*-mcp\.sh/.test(line)), found['pkg/dev-extension/agent-mcp.ts'].join('\n'));
-  assert.deepEqual(found['pkg/dev-extension/seed/agent/state-api.mjs'], ["mcpServers:  (await seedModule('mcp-sync.mjs'))?.acpServers(effectiveCli, home) || [],"]);
+  assert.deepEqual(found['pkg/dev-extension/seed/agent/state-api.mjs'], ["mcpServers:  (await seedModule('mcp-sync.mjs'))?.acpServers(effectiveCli, home) || [],", 'mcpServers: [],']);
   assert.ok(found['pkg/dev-extension/seed/agent/agy-acp-adapter.mjs'].every((line) => /^(const mcpServers = Array\.isArray\((this\.)?opts\.mcpServers\) \? (this\.)?opts\.mcpServers : \[\];|mcpServers,|.*\{ cwd(: this\.cwd)?, mcpServers \}\);?)$/.test(line)), found['pkg/dev-extension/seed/agent/agy-acp-adapter.mjs'].join('\n'));
 });
 
