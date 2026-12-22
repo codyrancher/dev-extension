@@ -176,6 +176,7 @@ export default {
           #actions
         >
           <SetupAction
+            bare
             :face="face"
             :menu="view.caret"
             :variant="face.variant || 'secondary'"
@@ -397,6 +398,7 @@ export default {
 
       <SetupAction
         v-if="face && narrow"
+        bare
         :face="face"
         :menu="view.caret"
         :variant="face.variant || 'secondary'"

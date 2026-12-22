@@ -86,7 +86,6 @@ export default {
 <template>
   <!-- E: one line above the rail while the dev server or the dependencies come up; boxed, quoted and with its action once stuck. -->
   <template v-if="view && view.kind === 'server'">
-    <!-- On a card's ground, which is what SetupAction's bar paints, so the bar is not a darker strip in a lighter box. -->
     <Box
       v-if="view.stuck"
       pad="3"
@@ -114,6 +113,7 @@ export default {
         </UiStatusLine>
         <!-- Outlined: a stuck dev server does not block the stage, so its action stays the page's one filled button. -->
         <SetupAction
+          bare
           :face="view.action.face"
           :menu="view.action.menu"
           :about="view.action.about"

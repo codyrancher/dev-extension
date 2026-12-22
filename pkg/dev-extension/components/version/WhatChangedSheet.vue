@@ -95,6 +95,7 @@ export default {
         fill
       >
         <SetupAction
+          bare
           :face="face"
           :menu="menu"
           :variant="form === 'before' ? 'primary' : 'secondary'"
