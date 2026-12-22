@@ -99,6 +99,33 @@ export function discussionRef(comment) {
 }
 
 /**
+ * Where a discussion's card lands (Read the discussion, Answer the agent's question, and a findings, post or replies card
+ * a discussion folded into). A discussion of a pull request's comment (a finding, a drafted reply, a reply or a thread:
+ * its `<repo>#<pr>:<ref>` entry) lands on its place in the pull request view's Conversation tab, with the discussion open
+ * under it (`discussion:<ref>@<conversation>`, WorkspacePr). The conversation is named because dev-api hands a deleted
+ * finding's number to the next one filed: the view lands in place only on that conversation's place, and draws the
+ * discussion at the tab's top, with what it was about, when the place is gone or another's. The conversation's own link
+ * left the place to the workspace page, which
+ * decided after it opened. It read the pull request again for that and gave up after four seconds, or did not read it
+ * at all while the workspace's status was still on its way. Either way a finding still on the page opened in a window
+ * of its own (the person, 2026-12-22: "not a separate modal with the discussion and no context"). Any other
+ * discussion, of lines, a file, the change or a bug, has no place on that tab and keeps its conversation's link, which
+ * the workspace page lands (WorkspaceRail landAway).
+ */
+export function discussionLinkOf(item) {
+  const discussion = item?.data?.discussion || {};
+  const ref = String(discussion.ref || '');
+
+  if (Number(item?.number) > 0 && /^(\d+|rd\d+|gh\d+)$/.test(ref)) {
+    const conversation = String(discussion.conversation || '');
+
+    return { open: 'pr', focus: `discussion:${ ref }${ conversation ? `@${ conversation }` : '' }` };
+  }
+
+  return discussion.link || { open: 'conversation', focus: String(discussion.conversation || '') };
+}
+
+/**
  * Where a card's face lands in its workspace (nextup-workspace-modal.md §3.2): `{ open, focus }`, the shape
  * workspaceRoute and the workspace modal take (workspace-link.mjs). One vocabulary for the page and the modal:
  * "Go to the workspace page" carries the same link. `started` is a start's result, whose conversation it opens.
@@ -110,8 +137,7 @@ export function workspaceLinkOf(item, started = null) {
     return { open: 'conversation', focus: String(started.conversation) };
   }
   if (discussion) {
-    // The conversation itself, which the workspace lands on wherever it is (conversation-unread.md §3).
-    return discussion.link || { open: 'conversation', focus: String(discussion.conversation || '') };
+    return discussionLinkOf(item);
   }
   switch (item?.task) {
   // The findings are the pull request view's Conversation tab since 2026-12-06 (their sheet is gone): the first still to
@@ -529,8 +555,8 @@ const askedIn = (c) => String(c?.question?.questions?.[0]?.question || c?.questi
  *   a discussion's own conversation never has one, so it is always here.
  * - A workspace with one waiting is a `discussion-question` card ("Answer the agent's question"), else a
  *   `discussion-done` card ("Read the discussion"), which nextUp folds into its PR's findings, post or replies card.
- * The card's link is the unread state's own: the conversation itself, which the workspace opens wherever it is,
- * whatever its stage (workspace-link.mjs). Its second line is the agent's words.
+ * The card keeps the unread state's link, the conversation itself, and lands where discussionLinkOf says: on its place
+ * in the pull request view, for a comment's. Its second line is the agent's words.
  */
 export function discussionItems(conversations = [], {
   discussions = {}, seenSince = 0, statuses = {}, workspaces = [], covered = new Set(), viewer = null,
@@ -1896,6 +1922,10 @@ export function faceDoes(item, primary = nextUpRowActions(item).primary) {
   case 'pr':
     return `opens the pull request${ at(FACE_PR_AT, primary.link?.focus) }`;
   case 'workspace':
+    if (String(primary.link?.focus || '').startsWith('discussion:')) {
+      return 'opens its workspace at the discussion, in the pull request';
+    }
+
     return `opens its workspace${ primary.link?.open === 'pr' && FACE_WORKSPACE_PR_AT[primary.link.focus] ? ` ${ FACE_WORKSPACE_PR_AT[primary.link.focus] }` : at(FACE_WORKSPACE_AT, primary.link?.open) }`;
   case 'drawer':
     return 'opens its conversation in the agent drawer';

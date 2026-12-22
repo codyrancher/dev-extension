@@ -185,28 +185,25 @@ test('what the pull request says of an anchor now, and whether the pull request 
   assert.deepEqual(anchorLookup(anchorOfTitle('Discuss comment #7'), { detail: null }), { anchor: null, since: '', present: false });
 });
 
-test('landing: beside the anchor where the page draws it, in the pull request view where that does, else the window with it', () => {
-  const present = { anchor: null, since: '', present: true };
-  const gone = { anchor: null, since: 'posted', present: false };
-
-  assert.equal(anchorReach({ inColumn: true, want: anchorOfTitle('Discuss comment #7'), lookup: gone }), 'column');
-  assert.equal(anchorReach({ want: anchorOfTitle('Discuss draft #7'), lookup: present }), 'pr');
-  assert.equal(anchorReach({ want: anchorOfTitle('Discuss comment #9'), lookup: present }), 'pr');
-  assert.equal(anchorReach({ want: anchorOfTitle('Discuss comment #7'), lookup: gone }), 'window', 'posted');
-  assert.equal(anchorReach({ want: anchorOfTitle('Discuss thread #601'), lookup: { ...gone, since: 'resolved' } }), 'window', 'resolved');
-  assert.equal(anchorReach({ want: anchorOfTitle('Discuss a.vue:12'), lookup: present }), 'window', 'lines: the window with their code');
-  assert.equal(anchorReach({ want: anchorOfTitle('Discuss draft #7'), lookup: null }), 'window', 'nothing read in time');
+test('landing: beside the anchor where the page draws it, in the pull request view whenever there is one, else the window with it', () => {
+  assert.equal(anchorReach({ inColumn: true, want: anchorOfTitle('Discuss comment #7'), pr: true }), 'column');
+  // With a pull request every discussion is its view's, gone or not, lines too (the person, 2026-12-22).
+  for (const title of ['Discuss draft #7', 'Discuss comment #9', 'Discuss thread #601', 'Discuss a.vue:12', 'Discuss a.vue', 'Discuss the change', 'Discuss SURE-1234']) {
+    assert.equal(anchorReach({ want: anchorOfTitle(title), pr: true }), 'pr', title);
+    assert.equal(anchorReach({ want: anchorOfTitle(title) }), 'window', `${ title }: no pull request`);
+  }
+  assert.equal(anchorReach({ want: null, pr: true }), 'window', 'not a discussion');
 
   // The rail: a link to a discussion off the page goes through landAway, and every window on a discussion reads its
   // anchor (a snapshot first, the pull request for what happened since), however it was opened.
   const rail = read('components/WorkspaceRail.vue');
-  const away = rail.slice(rail.indexOf('    async landAway('), rail.indexOf('    async loadWindowAnchor('));
+  const away = rail.slice(rail.indexOf('    landAway('), rail.indexOf('    async loadWindowAnchor('));
 
-  assert.match(away, /if \(key && anchorReach\(\{ want, lookup \}\) === 'pr'\) \{\n\s+this\.modal = 'pr';\n\s+this\.prFocus = `discussion:\$\{ key \}`;/);
+  assert.match(away, /landAway\(id, title, key = discussionKey\(title\)\) \{\n\s+if \(anchorReach\(\{ want: anchorOfTitle\(title\) \|\| \(key \? \{ key \} : null\), pr: !!this\.status\?\.pr \}\) === 'pr'\) \{\n\s+this\.modal = 'pr';\n\s+this\.prFocus = `discussion:\$\{ key \? `\$\{ key \}@\$\{ id \}` : id \}`;/);
   assert.match(away, /this\.popped = true;/);
   assert.match(rail, /this\.landAway\(ask\.id, /, 'a question in a discussion off the page, the same way');
   assert.match(rail, /windowDiscussion\(\) \{\n\s+this\.loadWindowAnchor\(\);/);
-  assert.match(rail, /keptAnchor\(id\)\.catch\(\(\) => null\),/);
+  assert.match(rail, /const kept = await keptAnchor\(id\)\.catch\(\(\) => null\);/);
   // A drafted reply is found in its thread's card, as a pending reply is.
   assert.match(rail, /item\.items\.findIndex\(\(c\) => \(c\.drafts \|\| \[\]\)\.some\(\(r\) => String\(r\.id\) === draft\[1\]\)\)/);
   // Beside the anchor: its card's code and comment kept in view above the "New" divider, in the pull request view's
@@ -254,7 +251,7 @@ test('the context block: the snapshot over the pull request now, what happened s
   assert.match(block, /const open = ref\(true\);/);
   assert.match(block, /<UiDisclosure\n\s+v-model:open="open"/);
   assert.match(block, /max-height="40%"\n\s+scroll="y"\n\s+:shrink="false"/);
-  assert.match(block, /<CodeView\n\s+v-if="rows\.length"\n\s+:rows="rows"/);
+  assert.match(block, /<CodeView\n\s+v-if="rows\.length && !brief"\n\s+:rows="rows"/, 'brief, the code is folded under the comment (discussion-land)');
   assert.doesNotMatch(block, /<style|<div|<span|style=|class=/);
   // In the window: the block over the conversation in one filling column, the conversation's Box taking the rest.
   const rail = read('components/WorkspaceRail.vue');
@@ -290,8 +287,8 @@ test('a landing brings a discussion up: its dialog on a phone, drawn whole when 
   assert.match(code, /addEventListener\?\.\('dev-discussion-open', raise\)/);
   assert.match(code, /function raise\(\) \{\n\s+show\(false\);/, 'the cursor is the landing\'s');
   assert.match(code, /:data-shown="shown \? 'true' : null"/);
-  assert.match(code, /<Stack\n\s+gap="0"\n\s+fill\n\s+data-testid="discussion-sheet"\n\s+:data-conversation="current \|\| null"\n\s+>\n\s+<UiBanner/, 'the conversation alone in the phone\'s dialog');
-  assert.doesNotMatch(code, /DiscussionContext/);
+  assert.match(code, /<Stack\n\s+gap="0"\n\s+fill\n\s+data-testid="discussion-sheet"\n\s+:data-conversation="current \|\| null"\n\s+>\n\s+<slot name="sheet-top" \/>\n\s+<UiBanner/, 'the conversation in the phone\'s dialog, under only what its caller puts at its top');
+  assert.doesNotMatch(code, /DiscussionContext/, 'no context of its own');
   // Put back without a landing (a reload): nothing raises it.
   assert.match(read('components/pr/CommentDiscussion.vue'), /:sheet-on-mount="pressed && !collapsed"/);
 });

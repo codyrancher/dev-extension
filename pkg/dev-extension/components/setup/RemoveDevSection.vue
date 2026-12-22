@@ -51,6 +51,7 @@ export default {
       </template>
       <template #actions>
         <SetupAction
+          bare
           :face="{ id: 'remove', label: 'Remove Workbench…' }"
           variant="secondary"
           about="Workbench on this Rancher"

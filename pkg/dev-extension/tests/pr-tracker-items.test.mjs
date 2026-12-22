@@ -36,7 +36,7 @@ test('FindingsSection passes threadActions and collapsed to its cards; the view\
 
 test('the view collapses what was only remembered open: a press, a link, a question or an unread answer draws it whole', () => {
   assert.match(view, /const trackerCollapsed = computed\(\(\) => collapsedDiscussions\(sectionDiscussing\.value, \{\n\s+marks: {2}Object\.fromEntries\(unreadDiscussions\.value\.map\(\(d\) => \[d\.key, d\.mark\]\)\),\n\s+opened: \{ \.\.\.raised, \.\.\.linkedDiscussions \},/);
-  assert.match(view, /function landDiscussion\(key: string\) \{\n\s+linkedDiscussions\[key\] = true;/, 'a link naming the discussion opens it');
+  assert.match(view, /function landDiscussion\(ref: string\) \{\n\s+const \{ key, conversation \} = discussionRef\(ref\);\n\n\s+linkedDiscussions\[key\] = true;/, 'a link naming the discussion opens it, by its key without the conversation');
   assert.match(view, /return kind \? \{ \.\.\.d, mark: kind === 'question' \? 'asks' : 'new' \} : null;/, 'the same marks the tracker\'s dots and the feed use');
 });
 

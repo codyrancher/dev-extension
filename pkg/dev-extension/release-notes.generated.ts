@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1048",
+    "date": "2026-12-22",
+    "summary": "Read the discussion opens the pull request at the discussion, with its code and comment above it, even after the finding was posted or deleted. Bell actions lose their dark band."
+  },
+  {
     "version": "0.3.1047",
     "date": "2026-12-22",
     "summary": "On a workspace's Conversation tab on desktop, the stage's action shows once, at the top: the copy under the conversation is gone. Phones keep their bottom bar."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1017",
     "date": "2026-12-19",
     "summary": "New chats start structured everywhere when Structured chat is on, the drawer's + included; chats connect at once, and a message sent before then goes once connected."
-  },
-  {
-    "version": "0.3.1016",
-    "date": "2026-12-17",
-    "summary": "0.3.1015 again, which a slow install rolled back: on a phone, Back closes the menu drawer and never leaves Workbench for the login page."
   }
 ];
 

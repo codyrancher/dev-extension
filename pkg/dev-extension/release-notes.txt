@@ -1,3 +1,4 @@
+0.3.1048 2026-12-22 Read the discussion opens the pull request at the discussion, with its code and comment above it, even after the finding was posted or deleted. Bell actions lose their dark band.
 0.3.1047 2026-12-22 On a workspace's Conversation tab on desktop, the stage's action shows once, at the top: the copy under the conversation is gone. Phones keep their bottom bar.
 0.3.1046 2026-12-22 Antigravity chats get the same tools as Claude, starting with Figma, and every tool added later reaches every chat program automatically. A tool added by hand to one is shared with the others.
 0.3.1045 2026-12-21 A chat started in a workspace now always gets its tab. Before, a new chat that reused a closed chat's number was hidden under closed conversations.

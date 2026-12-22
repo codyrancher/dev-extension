@@ -1,1 +1,1 @@
-0.3.1047	19c4e946b44b0aed	On a workspace's Conversation tab on desktop, the stage's action shows once, at the top: the copy under the conversation is gone. Phones keep their bottom bar.
+0.3.1048	19c4e946b44b0aed	Read the discussion opens the pull request at the discussion, with its code and comment above it, even after the finding was posted or deleted. Bell actions lose their dark band.

@@ -39,7 +39,11 @@
  * `anchor` is what the discussion is about, kept with it when it starts (discussion-anchor.ts): the comment and the
  * code around it, so a link to the discussion can show them after they change or go. A phone's dialog does not draw
  * them: its header names the place ("Discussing: <file>:<line>"), and the transcript and the composer keep the screen
- * (the person, 2026-12-05: "The discuss modal doesn't need to show the relevant code in the modal on mobile").
+ * (the person, 2026-12-05: "The discuss modal doesn't need to show the relevant code in the modal on mobile"). A
+ * caller whose discussion has no place on the screen behind the dialog puts what it was about at the dialog's top
+ * (`sheet-top`): the pull request view's discussion whose comment is gone, drawn at its Conversation tab's top
+ * (WorkspacePr), which the dialog would otherwise cover (the person, 2026-12-22: "not a separate modal with the
+ * discussion and no context").
  *
  * A landing raises it with a `dev-discussion-open` event on its box (WorkspaceRail landOnDiscussion): it is drawn (on a
  * phone, its dialog comes up) without taking the cursor, so the landing can light its first unread turn.
@@ -469,13 +473,14 @@ onBeforeUnmount(() => {
     <template #actions>
       <slot name="actions" />
     </template>
-    <!-- The conversation alone, under a header that names its place: no code over it on a phone. -->
+    <!-- The conversation under a header that names its place: no code over it on a phone, but what a caller puts at its top. -->
     <Stack
       gap="0"
       fill
       data-testid="discussion-sheet"
       :data-conversation="current || null"
     >
+      <slot name="sheet-top" />
       <UiBanner
         v-if="error"
         color="error"
