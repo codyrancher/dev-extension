@@ -2,12 +2,14 @@
 // pages/MachineWorkspace.vue so it is tested without mounting one: the page's split button for its machine's state, its
 // empty state, the box at a terminal tab's bottom right, its chats and the line over a chat. The machine's own words are
 // machine-words.mjs's, so the footer, the card and this page say a state the same way.
-import { machinePrompt, machineSignedOutWords } from './machine-words.mjs';
+import { machinePrompt, machineSignedOutWords, machineNewKeyUnread } from './machine-words.mjs';
 import { conversationMachine } from './conversation-id.mjs';
 
 /**
  * The page's one split button: its face, whether the face is a fix (drawn primary), and the caret's rows. Every face
- * that is a fix opens the machine's sheet where that fix is, except Check again, which runs here.
+ * that is a fix opens the machine's sheet where that fix is, except Check again, which runs here. A changed host key
+ * whose new key has not been read (machineNewKeyUnread) has nothing to compare yet, so it is Check again, as on the
+ * machine's card and sheet; so are a chat's notice and a terminal's box below.
  */
 export function machinePageActions(machine) {
   const name = machine?.name || 'the machine';
@@ -16,6 +18,7 @@ export function machinePageActions(machine) {
   const divider = { id: 'divider', divider: true };
   const remove = { id: 'remove', label: 'Remove the workspace…', danger: true };
   const fix = (face) => ({ face, fix: true, caret: [check, open, divider, remove] });
+  const checkHere = { face: check, fix: true, caret: [open, divider, remove] };
 
   switch (machine?.state) {
   case 'key-refused':
@@ -23,9 +26,9 @@ export function machinePageActions(machine) {
   case 'password-refused':
     return machinePrompt(machine) ? { face: open, fix: false, caret: [check, divider, remove] } : fix({ id: 'password', label: 'Enter the new password' });
   case 'host-key-changed':
-    return fix({ id: 'compare', label: 'Compare the keys' });
+    return machineNewKeyUnread(machine) ? checkHere : fix({ id: 'compare', label: 'Compare the keys' });
   case 'unreachable':
-    return { face: check, fix: true, caret: [open, divider, remove] };
+    return checkHere;
   case 'connecting':
     return { face: open, fix: false, caret: [divider, remove] };
   default:
@@ -149,7 +152,7 @@ export function machineChatNotice(machine, cli = 'claude') {
       };
   case 'host-key-changed':
     return {
-      text: `${ name }'s host key changed. ${ waits }`, tone: 'error', button: 'Compare the keys', action: 'compare',
+      text: `${ name }'s host key changed. ${ waits }`, tone: 'error', ...keyChangedButton(machine),
     };
   default: {
     const words = Array.isArray(machine?.signedOut) && machine.signedOut.includes(cli) ? machineSignedOutWords(machine, cli) : null;
@@ -157,6 +160,13 @@ export function machineChatNotice(machine, cli = 'claude') {
     return words && { ...words, tone: 'attention', action: 'terminal' };
   }
   }
+}
+
+/** A changed host key's button in a chat's notice and a terminal's box: the page's face for it, so all three agree. */
+function keyChangedButton(machine) {
+  const { face } = machinePageActions(machine);
+
+  return { button: face.label, action: face.id };
 }
 
 /** The exit code a Status carries (terminal-socket.mjs, terminalStatus), or null. */
@@ -207,7 +217,7 @@ export function machineTerminalBox({
         };
     case 'host-key-changed':
       return {
-        text: `${ name }'s host key changed.`, tone: 'error', button: 'Compare the keys', action: 'compare',
+        text: `${ name }'s host key changed.`, tone: 'error', ...keyChangedButton(machine),
       };
     default:
       // The machine as the page last read it does not say why yet: the words agents-api sent, until it is read again.

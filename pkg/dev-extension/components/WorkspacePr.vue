@@ -32,7 +32,7 @@ import {
 } from './pr/diff';
 import type { DiffRow } from './pr/diff';
 import {
-  Box, Row, Spacer, SplitLayout, Stack, StickyBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiIcon, UiIconButton, UiLink, UiModal, UiPopover,
+  Box, Card, Row, Spacer, SplitLayout, Stack, StickyBar, UiBadge, UiBanner, UiButton, UiChip, UiCode, UiIcon, UiIconButton, UiLink, UiModal, UiPopover,
   UiRichText, UiSkeleton, UiSpinner, UiTabBar, UiText, UiTextarea, UiToast, UiFacts, UiDot, UiModalHead, UiDisclosure, UiFeedRow, Divider, UiAttentionStrip
 } from '../ui';
 // Aliased: this file already has an `isNarrow` ref (the Files tab's media query), which shadowed the import.
@@ -50,6 +50,8 @@ import {
 import { actionsDoc } from '../actions-store';
 import { editedPrompt, runPromptAction } from '../home/run-action';
 import CommentDiscussion from './pr/CommentDiscussion.vue';
+import CodeDiscussion from './code/CodeDiscussion.vue';
+import DiscussionContext from './code/DiscussionContext.vue';
 import { vGrow } from './pr/grow';
 import Reviewers from './pr/Reviewers.vue';
 import ThreadCard from './pr/ThreadCard.vue';
@@ -87,6 +89,10 @@ import { readKept, writeKept } from '../page-memory.mjs';
 import { LINK_WAIT_MS } from '../workspace-link.mjs';
 import { conversationUnread } from '../conversation-unread.mjs';
 import { discussionSessionsKnown } from '../discussion-button.mjs';
+import {
+  discussionSpot, discussionRef, landsInPlace, awayOf, anchorLookup, anchorShown, anchorWhere, entryBelongs,
+} from '../discussion-anchor.mjs';
+import { keptAnchor } from '../discussion-anchor';
 import { onReadMarks, markConversationRead } from '../conversation-reads';
 import {
   repliesTally, itemTally, shipWithoutQuestion, shippedLine, postFindings, uploadsIn, uploadBlocker
@@ -416,9 +422,9 @@ async function begin() {
   restoreUiState();
   await load();
   // With something unsent the view opens on the Conversation tab, where the staged items are, not as it was left.
-  if (walkUnsent.value && !props.focus) {
+  if (walkUnsent.value && !props.focus && !linked) {
     tab.value = 'conversation';
-  } else if (firstReview.value && !tabRestored && !props.focus) {
+  } else if (firstReview.value && !tabRestored && !props.focus && !linked) {
     // A first look with nothing of the person's yet opens on the description, which is Overview's (§7.3).
     tab.value = 'overview';
   }
@@ -504,6 +510,7 @@ async function begin() {
   }
   setTimeout(stopNoting, 4500);
   if (props.focus) {
+    linked = true;
     jumpToKey(props.focus);
     emit('update:focus', '');
   } else {
@@ -526,6 +533,7 @@ watch(() => props.pr, async(pr) => {
 
 watch(() => props.focus, (key) => {
   if (key && begun) {
+    linked = true;
     jumpToKey(key);
     emit('update:focus', '');
   }
@@ -1604,7 +1612,7 @@ function saveShared(id: number | string, session: string) {
   });
 }
 
-function mergeShared(open: Record<string, { session: string }>) {
+function mergeShared(open: Record<string, { session: string; at?: string }>) {
   const shut = Object.keys(sharedHeard).filter((id) => !open[id] && !sharedSaving.has(id));
 
   sharedHeard = { ...open };
@@ -1628,6 +1636,13 @@ function mergeShared(open: Record<string, { session: string }>) {
     const made = localComments.value.find((c) => c.id === num)?.created_at;
 
     if (!Number.isFinite(num) || made === undefined) {
+      continue;
+    }
+    const row = ((heardDoc.value?.conversations || []) as Json[]).find((r) => String(r?.id) === d.session);
+
+    // An entry from before this finding was made is the one its number had before (entryBelongs): opened here, it put
+    // that conversation under a finding never discussed. It stays in the preferences; its conversation keeps its links.
+    if (!entryBelongs({ at: d.at, born: row?.bornAt, made })) {
       continue;
     }
     openDiscussions.add(num);
@@ -2858,7 +2873,7 @@ function walkKeyOf(key: string): string {
  * reply (`rd:`, a gone one's `u:`), a thread (`t:`) or a review (`r:`, `review-<id>`), a folded one opened first. One
  * that does not come within the wait falls back to the first thing that needs the person, and says so.
  */
-function landWalk(key: string, said = '', tries = 0) {
+function landWalk(key: string, said = '', tries = 0, missed: (() => void) | null = null) {
   const want = walkKeyOf(key);
 
   withWalk((walk) => {
@@ -2866,7 +2881,9 @@ function landWalk(key: string, said = '', tries = 0) {
       return;
     }
     if (stillWaiting() && tries < 20) {
-      setTimeout(() => landWalk(key, said, tries + 1), 300);
+      setTimeout(() => landWalk(key, said, tries + 1, missed), 300);
+    } else if (missed) {
+      missed();
     } else {
       landNeedsYou('Couldn\'t find that comment; showing the first that needs you.');
     }
@@ -3064,40 +3081,114 @@ function landDescription() {
   });
 }
 
-/** A discussion's item or entry, with the discussion open (`discussion:<key>`): `12` a finding's, `rd<id>` a draft's, `gh<id>` a thread's or message's. */
-function landDiscussion(key: string) {
-  linkedDiscussions[key] = true;
-  whenRead(() => {
-    let spot = '';
+/**
+ * A discussion's item or entry, with the discussion open (`discussion:<key>@<conversation>`, or `discussion:<key>`):
+ * `12` a finding's, `rd<id>` a draft's, `gh<id>` a thread's or message's. One the tab has no place for (posted,
+ * deleted, its card gone, a conversation's id for lines, a file, the change or a bug, or a place that is now another
+ * finding's, landsInPlace) is drawn at the tab's top with what it was about (showAway). Landing on the first thing
+ * that needs the person instead left the discussion unopened behind a "Couldn't find that comment".
+ */
+function landDiscussion(ref: string) {
+  const { key, conversation } = discussionRef(ref);
 
-    if (/^\d+$/.test(key)) {
+  linkedDiscussions[key] = true;
+  whenRead(async() => {
+    // When the conversation began tells a finding from the one with its number before it (landsInPlace).
+    if (conversation && /^\d+$/.test(key) && !heardDoc.value) {
+      await readConversations();
+    }
+    const spot = discussionSpot(key, { local: localComments.value, cards: allCards.value });
+    const session = String(sectionSessions.value[key] || '');
+    const row = ((heardDoc.value?.conversations || []) as Json[]).find((r) => String(r?.id) === conversation);
+    const made = Date.parse(localComments.value.find((c) => String(c.id) === key)?.created_at || '') || 0;
+
+    if (!landsInPlace({
+      spot, conversation, session, born: Date.parse(row?.bornAt || '') || 0, made,
+    })) {
+      showAway(key, conversation);
+
+      return;
+    }
+    // Another discussion at the top would read as the one this link named.
+    if (topDiscussion.value?.key !== key) {
+      topDiscussion.value = null;
+    }
+    // A place with no discussion yet takes the linked conversation as its own, rather than starting another under it.
+    if (spot.startsWith('l:')) {
       const c = localComments.value.find((x) => x.id === Number(key));
 
+      if (c && conversation && !session) {
+        rememberDiscussion(c.id, conversation);
+      }
       if (c && !openDiscussions.has(c.id)) {
         discuss(c);
       }
-      spot = `l:${ key }`;
     } else {
+      if (conversation && !session) {
+        threadSessions[key] = conversation;
+      }
       if (!threadDiscussing[key]) {
         setThreadDiscussing(key, true);
       }
-      const id = Number(key.slice(2));
-      const card = key.startsWith('rd') ? allCards.value.find((c: Json) => (c.drafts || []).some((d: Json) => d.id === id)) : allCards.value.find((c: Json) => Number(c.id) === id || (c.thread || []).some((m: Json) => m.id === id));
-
-      spot = card ? `t:${ card.id }` : '';
     }
     const mark = marks.value[spot] || '';
     const place = spot.startsWith('l:') ? (walkItem.value?.items || []).find((c: Json) => `l:${ c.id }` === spot)?.where || 'a finding' : (allCards.value.find((c: Json) => `t:${ c.id }` === spot)?.where || 'the conversation');
     const said = mark === 'asks' ? `The agent asks you something in ${ place }` : `New reply in the discussion of ${ place }`;
 
-    if (spot) {
-      landWalk(spot, said);
-      landTurn(key);
-    } else {
-      landNeedsYou('Couldn\'t find that comment; showing the first that needs you.');
-    }
+    // A place the walk cannot bring up: at the top, unless its discussion is drawn somewhere for landTurn to find.
+    landWalk(spot, said, 0, () => {
+      if (!elOf(rootEl.value)?.querySelector?.(`[data-discussion-key="${ CSS.escape(key) }"]`)) {
+        showAway(key, conversation);
+      }
+    });
+    landTurn(key);
   });
 }
+
+/**
+ * The discussion a link named that the Conversation tab has no place for, drawn at its top (discussion-anchor.mjs
+ * awayOf): what it was about, as kept when it started, over the pull request as it is now for what happened since, and
+ * its conversation open under it, as a finding's is under its card (the person, 2026-12-22: "not a separate modal ...
+ * when it's in a pr"). With no conversation to open, the first thing that needs the person, said.
+ */
+async function showAway(key: string, conversation = '') {
+  const find = () => awayOf(key, { sessions: sectionSessions.value, conversations: conversations.value, conversation });
+  let found = find();
+
+  if (!found) {
+    await readConversations();
+    found = find();
+  }
+  if (!found) {
+    landNeedsYou('That discussion isn\'t in this workspace any more; showing the first that needs you.');
+
+    return;
+  }
+  tab.value = 'conversation';
+  const row = ((heardDoc.value?.conversations || []) as Json[]).find((r) => String(r?.id) === found.session);
+  const lookup = found.want ? anchorLookup(found.want, {
+    repo: repo.value, pr: number.value, detail: detail.value, threads: threadList.value, born: Date.parse(row?.bornAt || '') || 0,
+  }) : null;
+
+  topDiscussion.value = {
+    ...found, ...anchorShown(null, lookup, found.want), loading: true, kept: false,
+  };
+  const kept = await keptAnchor(found.session).catch(() => null);
+
+  if (topDiscussion.value?.key !== key) {
+    return;
+  }
+  topDiscussion.value = {
+    ...topDiscussion.value, ...anchorShown(kept, lookup, found.want), loading: false, kept: !!kept,
+  };
+  landTurn(key);
+}
+
+/** The discussion at the tab's top, from showAway; null for none. Closing it leaves its conversation running. */
+const topDiscussion = ref<Json | null>(null);
+
+/** Where the discussion at the tab's top is about, as its header says it. */
+const topWhere = computed(() => anchorWhere(topDiscussion.value?.anchor) || 'What this discussion is about');
 
 /**
  * A discussion a link named, switched to once the walk has landed its item (the workspace's findings sheet did this
@@ -3201,7 +3292,7 @@ function discussionAround(box: HTMLElement): HTMLElement[] | null {
 function landDefault() {
   whenRead(() => {
     // Opened in Yours (a reload, a link): it stays there, at the top of the pass, rather than going to Needs you's first box.
-    if (interacted || unmounted || firstReview.value || walkView.value === 'yours') {
+    if (linked || interacted || unmounted || firstReview.value || walkView.value === 'yours') {
       return;
     }
     // The walk's first box still to go, else its first thread with new comments or waiting on an answer.
@@ -3471,6 +3562,12 @@ function draftRow(t: Json): string {
  * Never once the person has pressed or typed anything since the view opened.
  */
 let interacted = false;
+/**
+ * A link's place has been gone to (`focus`): the view's own landing (landDefault, begin's tab) does not follow it. A link
+ * that arrives while the view is still opening, as a workspace page's `?open=conversation` does once it has read
+ * where the conversation lands, was taken and then undone: the default landing's Re-request opened Overview over it.
+ */
+let linked = false;
 
 function settleRestoredFocus() {
   if (interacted || unmounted) {
@@ -4063,6 +4160,57 @@ function commitUrl(sha: string): string {
                   {{ githubPendingSaid }}
                 </UiText>
               </Row>
+              <!--
+                A discussion a link named that this tab has no place for (posted, deleted, its card gone, or lines, a file,
+                the change or a bug): a card at the top, what it was about as kept when it started, and its conversation
+                open under it, as a finding's discussion is under the finding (showAway).
+              -->
+              <Card
+                v-if="topDiscussion"
+                as="article"
+                pad="3"
+                flat
+                data-testid="pr-discussion-away"
+              >
+                <Stack gap="3">
+                  <DiscussionContext
+                    :key="topDiscussion.session"
+                    :anchor="topDiscussion.anchor"
+                    :since="topDiscussion.since"
+                    :missing="topDiscussion.missing"
+                    :loading="topDiscussion.loading"
+                    :kept="topDiscussion.kept"
+                  />
+                  <Box
+                    data-discussion
+                    :data-discussion-key="topDiscussion.key"
+                  >
+                    <CodeDiscussion
+                      :key="topDiscussion.session"
+                      :workspace="workspace.name || ''"
+                      :title="topDiscussion.title"
+                      :where="topWhere"
+                      context=""
+                      :session="topDiscussion.session"
+                      :sheet-on-mount="false"
+                      @close="topDiscussion = null"
+                    >
+                      <!-- A phone's dialog covers this card: what it was about goes at the dialog's top, the conversation under it. -->
+                      <template #sheet-top>
+                        <DiscussionContext
+                          :anchor="topDiscussion.anchor"
+                          :since="topDiscussion.since"
+                          :missing="topDiscussion.missing"
+                          :loading="topDiscussion.loading"
+                          :kept="topDiscussion.kept"
+                          brief
+                        />
+                        <Divider />
+                      </template>
+                    </CodeDiscussion>
+                  </Box>
+                </Stack>
+              </Card>
               <FindingsSection
                 v-if="walkItem"
                 ref="walkRef"

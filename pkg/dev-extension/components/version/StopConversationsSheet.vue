@@ -55,6 +55,7 @@ export default {
         fill
       >
         <SetupAction
+          bare
           :face="{ id: 'update', label: 'Update and stop them' }"
           :menu="[]"
           variant="danger"

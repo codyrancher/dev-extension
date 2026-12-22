@@ -33,9 +33,6 @@ const ANCHOR_ROWS_MAX = (ANCHOR_CONTEXT * 2) + 2;
 /** The kinds of place a discussion can be about. */
 export const ANCHOR_KINDS = ['finding', 'draft', 'reply', 'thread', 'lines', 'file', 'change', 'conclusion'];
 
-/** The kinds that are a comment: a link can land on them where the page draws them. */
-const ANCHOR_COMMENTS = ['finding', 'draft', 'reply', 'thread'];
-
 /** What the context block says changed since the discussion started. */
 export const ANCHOR_SINCE_SAID = { posted: 'posted since', resolved: 'resolved since', deleted: 'deleted since' };
 
@@ -265,13 +262,14 @@ function rowsOfComment(files, c) {
  *
  * `want` is anchorOfTitle's; `detail` prDetail's composite (`localComments`, `replyDrafts`, `reviewComments`,
  * `discussion`, `files`, `meta`); `threads` dev-api's `/threads` (`commentId`, `resolved`); `file` the text of the
- * anchor's file at the head, for lines and a file.
+ * anchor's file at the head, for lines and a file. `born` is when the discussion's conversation began, when known: a
+ * finding filed after it holds a deleted finding's number (dev-api hands it to the next one filed), and is not this one.
  *
  * @param {any} want
- * @param {{ repo?: string, pr?: number, detail?: any, threads?: any[], file?: string | null }} [from]
+ * @param {{ repo?: string, pr?: number, detail?: any, threads?: any[], file?: string | null, born?: number }} [from]
  */
 export function anchorLookup(want, {
-  repo = '', pr = 0, detail = null, threads = [], file = null,
+  repo = '', pr = 0, detail = null, threads = [], file = null, born = 0,
 } = {}) {
   const none = { anchor: null, since: '', present: false };
 
@@ -286,7 +284,7 @@ export function anchorLookup(want, {
   if (want.kind === 'finding') {
     const c = (detail.localComments || []).find((x) => Number(x.id) === want.id);
 
-    if (!c) {
+    if (!c || (born && (Date.parse(c.created_at || '') || 0) > born)) {
       return { ...none, since: 'deleted' };
     }
     const posted = !!c.submitted_at;
@@ -370,18 +368,173 @@ export function anchorLookup(want, {
 
 /**
  * Where a link to a discussion lands: 'column' (its finding or thread is on the page, the discussion opened under
- * it), 'pr' (the pull request view still draws it, and lands there with the discussion under it), or 'window' (the
- * conversation on its own, with the context block at its top).
+ * it), 'pr' (the workspace has a pull request: its view's Conversation tab, at the discussion's place, or at the tab's
+ * top with what it was about when the tab has no place for it, discussionSpot and awayOf), or 'window' (no pull
+ * request: the conversation on its own, with the context block at its top). The pull request is not read to decide:
+ * that read gave up after four seconds and sent a finding still on the page to the window, and a discussion in a pull
+ * request is never a window of its own (the person, 2026-12-22: "not a separate modal ... when it's in a pr").
  */
-export function anchorReach({ inColumn = false, want = null, lookup = null } = {}) {
+export function anchorReach({ inColumn = false, want = null, pr = false } = {}) {
   if (inColumn) {
     return 'column';
   }
-  if (want && ANCHOR_COMMENTS.includes(want.kind) && lookup?.present) {
-    return 'pr';
+
+  return want && pr ? 'pr' : 'window';
+}
+
+/**
+ * Where the pull request view draws a discussion's place (`discussion:<key>`), as its walk keys it: `l:<id>` for a
+ * finding not yet posted, `t:<card>` for the thread card holding a reply, a draft or a thread. '' when the tab has no
+ * place for it (posted, deleted, its card gone, or a key that is a conversation's): the view draws it at the tab's top
+ * instead (awayOf), rather than landing on the first thing that needs the person with the discussion unopened.
+ * `local` is the review's findings (`localComments`), `cards` its thread cards.
+ *
+ * @param {any} key
+ * @param {{ local?: any[], cards?: any[] }} [from]
+ */
+export function discussionSpot(key, { local = [], cards = [] } = {}) {
+  const text = String(key || '');
+
+  if (/^\d+$/.test(text)) {
+    const finding = (Array.isArray(local) ? local : []).find((c) => Number(c?.id) === Number(text));
+
+    return finding && !finding.submitted_at ? `l:${ text }` : '';
+  }
+  // Any other key is NaN here, and names no card.
+  const [, kind, number] = /^(rd|gh)(\d+)$/.exec(text) || [];
+  const id = Number(number);
+  const card = (Array.isArray(cards) ? cards : []).find((c) => (kind === 'rd'
+    ? (c?.drafts || []).some((d) => Number(d?.id) === id)
+    : Number(c?.id) === id || (c?.thread || []).some((m) => Number(m?.id) === id)));
+
+  return card ? `t:${ card.id }` : '';
+}
+
+/**
+ * A `discussion:` link's key and the conversation it names: `<key>@<conversation>` (Next up's and the workspace
+ * page's since 2026-12-22), or `<key>` alone, as links made before and the workspace page's sections still send, which
+ * names none. A conversation's id never holds an `@` (conversation-id.mjs).
+ */
+export function discussionRef(text) {
+  const ref = String(text ?? '');
+  const at = ref.indexOf('@');
+
+  return at < 0 ? { key: ref, conversation: '' } : { key: ref.slice(0, at), conversation: ref.slice(at + 1) };
+}
+
+/** The key prefix of each comment kind's discussion, as discussionKey reads it from a title. */
+const KIND_KEY = {
+  finding: '', draft: 'rd', reply: 'gh', thread: 'gh',
+};
+
+/**
+ * The key a conversation is a comment's discussion under (`19`, `rd7`, `gh55`), for a link that names only the
+ * conversation (`?open=conversation&focus=<id>`: older Next up cards, the bell, the Assistant, the workspace page's own
+ * links), so it lands as `discussion:<key>@<id>` does. Its title says it (`Discuss comment #19`); else the person's
+ * `<repo>#<pr>:<key>` entry (`discussions`, their preferences) whose session it is, on this pull request when
+ * `repo` and `pr` are given; else the snapshot kept when it started (`anchor:<id>`). '' for a conversation that is
+ * no comment's discussion.
+ *
+ * @param {any} id
+ * @param {{ title?: string, discussions?: Record<string, any>, repo?: string, pr?: number }} [from]
+ */
+export function discussionKeyOf(id, {
+  title = '', discussions = {}, repo = '', pr = 0,
+} = {}) {
+  const titled = discussionKey(title);
+  const conversation = String(id || '');
+
+  if (titled || !conversation) {
+    return titled;
+  }
+  const all = discussions && typeof discussions === 'object' ? discussions : {};
+
+  for (const [key, d] of Object.entries(all)) {
+    const at = /^(.+)#(\d+):((?:rd|gh)?\d+)$/.exec(key);
+
+    if (at && String(d?.session || '') === conversation && (!repo || at[1] === repo) && (!pr || Number(at[2]) === Number(pr))) {
+      return at[3];
+    }
+  }
+  const kept = anchorSnapshot(all[anchorPrefKey(conversation)]?.anchor || null);
+  const prefix = kept ? KIND_KEY[kept.kind] : undefined;
+
+  return prefix !== undefined && /^\d+$/.test(kept.commentId) ? `${ prefix }${ kept.commentId }` : '';
+}
+
+/**
+ * Whether a link lands at its place on the tab (`spot`, discussionSpot's) rather than at the tab's top (awayOf). A link
+ * naming a conversation lands in place only on that conversation's place: one whose discussion (`session`) is that
+ * conversation, or that has none yet. A place made (`made`) after the conversation began (`born`) is another finding
+ * with a deleted one's number, whatever its session says: dev-api hands the number to the next one filed. A link naming
+ * no conversation lands on its key, as it always did.
+ */
+export function landsInPlace({
+  spot = '', conversation = '', session = '', born = 0, made = 0,
+} = {}) {
+  if (!spot) {
+    return false;
+  }
+  if (!conversation) {
+    return true;
+  }
+  if (born && made > born) {
+    return false;
   }
 
-  return 'window';
+  return !session || session === conversation;
+}
+
+/**
+ * Whether the person's entry for an open discussion under a finding's number (`<repo>#<pr>:<n>`, open-discussions.ts)
+ * is that finding's. dev-api hands a deleted finding's number to the next one filed, and the entry stays under the
+ * number, so it is the finding's only when it was written (`at`) or its conversation began (`born`) no earlier than
+ * the finding was made (`made`). A finding whose making is not known keeps it, as every finding did.
+ *
+ * @param {{ at?: any, born?: any, made?: any }} [when] each an ISO time or milliseconds
+ */
+export function entryBelongs({ at = '', born = '', made = '' } = {}) {
+  const ms = (/** @type {any} */ t) => (typeof t === 'number' ? t : Date.parse(String(t || ''))) || 0;
+
+  return Math.max(ms(at), ms(born)) >= ms(made);
+}
+
+/** The title a comment's discussion has, from its key alone: a reply and a thread are both `gh`, read as a thread. */
+const KEY_TITLE = { '': 'comment', rd: 'draft', gh: 'thread' };
+
+/**
+ * The discussion the pull request view draws at the top of its Conversation tab when a link names one the tab has no
+ * place for (discussionSpot ''): a comment's that was posted, deleted or lost its card, or one of lines, a file, the
+ * change or a bug, which the tab never draws in place. `key` is a comment's (`19`, `rd7`, `gh55`) or, for the
+ * others, the conversation's id. Its conversation is the one the link named (`conversation`), while it is still in
+ * `conversations`; for a link naming none, the view's for that key (`sessions`), else the last of `conversations`
+ * (`{ id, title }`, as listConversations answers) with that key in its title. Answers `{ key, session, title, want }`,
+ * `want` as anchorOfTitle reads the title, or null when there is no conversation to open: a discussion drawn
+ * without one would start another.
+ *
+ * @param {any} key
+ * @param {{ sessions?: Record<string, string>, conversations?: any[], conversation?: string }} [from]
+ */
+export function awayOf(key, { sessions = {}, conversations = [], conversation = '' } = {}) {
+  const text = String(key || '');
+  const rows = (Array.isArray(conversations) ? conversations : []).filter((c) => c?.id);
+  const [comment, prefix = '', id] = /^(rd|gh)?(\d+)$/.exec(text) || [];
+  const listed = (one) => (one && rows.some((c) => String(c.id) === one) ? one : '');
+  let session = listed(String(conversation || ''));
+
+  if (!conversation) {
+    session = comment ? String(sessions?.[text] || [...rows].reverse().find((c) => discussionKey(c.title) === text)?.id || '') : listed(text);
+  }
+
+  if (!session) {
+    return null;
+  }
+  const title = String(rows.find((c) => String(c.id) === session)?.title || '');
+  const want = anchorOfTitle(title) || (comment ? anchorOfTitle(`Discuss ${ KEY_TITLE[prefix] } #${ id }`) : null);
+
+  return {
+    key: text, session, title: title || (comment ? `Discuss ${ KEY_TITLE[prefix] } #${ id }` : ''), want,
+  };
 }
 
 /** Where an anchor is, as the context block's heading says it: `path:12-14`, a path, the change's title, the bug. */
@@ -409,6 +562,10 @@ export function anchorWhere(anchor) {
  * What the context block shows: `{ anchor, since, missing }`. The snapshot wins over the pull request as it is now,
  * because it is the comment as it was when the discussion started; what happened to it since is the lookup's. With
  * neither, `missing` is the one muted line that says so.
+ *
+ * @param {any} kept
+ * @param {any} lookup
+ * @param {any} [want]
  */
 export function anchorShown(kept, lookup, want = null) {
   const anchor = kept || lookup?.anchor || null;

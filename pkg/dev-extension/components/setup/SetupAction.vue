@@ -3,16 +3,27 @@
 // on a desktop, full width on a phone with its caret as an action sheet, and on both kept in view at the bottom of the
 // screen while the card is taller than it (StickyBar): a cold reader who unfolded the object names pressed where the
 // button had been. The face is the most likely action; every other one is a caret row. `hint` is the one quiet line left of it ("Setup is blocked by 1 check.").
+//
+// `bare` is the same control anywhere else: in a row, a notice, a list or a sheet's footer, where a bar would be a
+// band of the card's color round the button and would stick to the bottom of whatever scrolls the row.
 import {
   Row, Spacer, Stack, StickyBar, UiActionSheet, UiSplitButton, UiText,
 } from '../../ui';
 import { NarrowMixin } from '../../design/narrow';
 
+/** The bare form's holder: what it is given, with nothing round it. */
+const Plain = {
+  name: 'SetupActionPlain',
+  render() {
+    return this.$slots.default?.();
+  },
+};
+
 export default {
   name: 'SetupAction',
 
   components: {
-    Row, Spacer, Stack, StickyBar, UiActionSheet, UiSplitButton, UiText,
+    Row, Spacer, Stack, UiActionSheet, UiSplitButton, UiText,
   },
 
   mixins: [NarrowMixin],
@@ -36,6 +47,8 @@ export default {
     pulse: { type: Boolean, default: false },
     /** The face is off until something is chosen; the caret still opens (Finish's chooser, design 2.1). */
     faceDisabled: { type: Boolean, default: false },
+    /** Just the action, for a row, notice, list or footer: no bar, no band, not kept in view. A phone's still fills its width. */
+    bare: { type: Boolean, default: false },
   },
 
   emits: ['pick'],
@@ -47,6 +60,14 @@ export default {
   computed: {
     rows() {
       return this.menu.filter((r) => r.id);
+    },
+
+    holder() {
+      return this.bare ? Plain : StickyBar;
+    },
+
+    held() {
+      return this.bare ? {} : { edge: 'bottom', tone: 'raised' };
     },
   },
 
@@ -60,10 +81,10 @@ export default {
 </script>
 
 <template>
-  <StickyBar
+  <component
+    :is="holder"
     v-if="narrow"
-    edge="bottom"
-    tone="raised"
+    v-bind="held"
   >
     <Stack
       gap="2"
@@ -104,11 +125,11 @@ export default {
         @close="sheet = false"
       />
     </Stack>
-  </StickyBar>
-  <StickyBar
+  </component>
+  <component
+    :is="holder"
     v-else
-    edge="bottom"
-    tone="raised"
+    v-bind="held"
   >
     <Row
       gap="3"
@@ -142,5 +163,5 @@ export default {
         {{ face.label }}
       </UiSplitButton>
     </Row>
-  </StickyBar>
+  </component>
 </template>

@@ -8,7 +8,7 @@ import {
 } from './sfc-mount-rig.mjs';
 import * as words from '../machine-words.mjs';
 import {
-  machinePageActions, machinePageEmpty, machineTerminalBox, machineTerminalCloseQuestion,
+  machinePageActions, machinePageEmpty, machineTerminalBox, machineTerminalCloseQuestion, machineChatNotice,
 } from '../machine-workspace-page.mjs';
 import { machineNewChoices, machineNewFace } from '../agent-clis.mjs';
 import {
@@ -34,8 +34,10 @@ test('the page action is Open <machine> unless the machine needs a fix, which is
   assert.deepEqual(row(machine({ state: 'password-refused', detail: { prompt: 'Verification code:' } })), ['open', 'Open home', false, ['Check again', '—', remove]]);
   assert.deepEqual(row(machine({ state: 'key-refused' })), ['key', 'Add the key line', true, ['Check again', 'Open home', '—', remove]]);
   assert.deepEqual(row(machine({ state: 'password-refused' })), ['password', 'Enter the new password', true, ['Check again', 'Open home', '—', remove]]);
-  assert.deepEqual(row(machine({ state: 'host-key-changed' })), ['compare', 'Compare the keys', true, ['Check again', 'Open home', '—', remove]]);
+  assert.deepEqual(row(machine({ state: 'host-key-changed', detail: { offered: 'SHA256:VMcZnew' } })), ['compare', 'Compare the keys', true, ['Check again', 'Open home', '—', remove]]);
   assert.deepEqual(row(machine({ state: 'unreachable' })), ['check', 'Check again', true, ['Open home', '—', remove]]);
+  // A changed key whose new one is not read yet has nothing to compare: unreachable's actions (reviews/p1a-10044-designer.md).
+  assert.deepEqual(row(machine({ state: 'host-key-changed' })), ['check', 'Check again', true, ['Open home', '—', remove]]);
   assert.equal(machinePageActions(machine()).caret.at(-1).danger, true);
 });
 
@@ -83,7 +85,8 @@ test('the box says each state of section 10 in its token, with its button', () =
   assert.deepEqual(box(machine({ state: 'unreachable' }), { state: 'connecting', retrying: true }), ['No answer from home.', 'attention', false, 'Reconnect', 'reconnect']);
   assert.deepEqual(box(machine({ state: 'key-refused' }), { state: 'closed', status: refused('x') }), ['home refused the key.', 'error', false, 'Add the key line', 'key']);
   assert.deepEqual(box(machine({ state: 'password-refused' }), { state: 'closed', status: refused('x') }), ['home refused the password.', 'error', false, 'Enter the new password', 'password']);
-  assert.deepEqual(box(machine({ state: 'host-key-changed' }), { state: 'closed', status: refused('x') }), ["home's host key changed.", 'error', false, 'Compare the keys', 'compare']);
+  assert.deepEqual(box(machine({ state: 'host-key-changed', detail: { offered: 'SHA256:VMcZnew' } }), { state: 'closed', status: refused('x') }), ["home's host key changed.", 'error', false, 'Compare the keys', 'compare']);
+  assert.deepEqual(box(machine({ state: 'host-key-changed' }), { state: 'closed', status: refused('x') }), ["home's host key changed.", 'error', false, 'Check again', 'check'], 'the new key not read: Check again');
   assert.deepEqual(box(home, { state: 'closed', status: refused('The machine refused its password: enter it again on its card.') }),
     ['The machine refused its password: enter it again on its card.', 'error', false, 'Open home', 'open'], 'a machine read before the refusal: agents-api\'s words');
   assert.deepEqual(box(home, { state: 'closed', status: terminalStatus({ message: 'The connection to the machine dropped, and with no tmux there the shell ended with it.', exitCode: 255 }) }),
@@ -566,16 +569,50 @@ test('connected: no word, a secondary Open home that opens the machine sheet; co
 });
 
 test('each fix face opens the machine sheet, where that fix is', async(t) => {
-  for (const state of ['key-refused', 'password-refused', 'host-key-changed']) {
-    const m = machine({ state });
+  for (const extra of [{ state: 'key-refused' }, { state: 'password-refused' }, { state: 'host-key-changed', detail: { offered: 'SHA256:VMcZnew' } }]) {
+    const m = machine(extra);
     const p = machinePage({ doc: page(m), machines: [m] });
 
     t.after(p.unmount);
     await flush();
     click(p.$('[data-testid="machine-workspace-action"] [data-face]'));
     await flush();
-    assert.ok(p.$('[data-stub="MachineCard"]'), state);
+    assert.ok(p.$('[data-stub="MachineCard"]'), extra.state);
+    assert.deepEqual(p.calls.checked, [], extra.state);
   }
+});
+
+test('a changed host key not read yet: the page, a chat\'s notice and a terminal\'s box all say Check again, as the card does, and it runs on the page', async(t) => {
+  const said = (m) => {
+    const notice = machineChatNotice(m);
+    const terminalBox = machineTerminalBox({ machine: m, report: { state: 'closed', status: refused('x') } });
+
+    return [machinePageActions(m).face.label, [notice.button, notice.action], [terminalBox.button, terminalBox.action], words.machineActions(m).face.label];
+  };
+
+  assert.deepEqual(said(machine({ state: 'host-key-changed' })), ['Check again', ['Check again', 'check'], ['Check again', 'check'], 'Check again']);
+  assert.deepEqual(said(machine({ state: 'host-key-changed', detail: { offered: 'SHA256:VMcZnew' } })), ['Compare the keys', ['Compare the keys', 'compare'], ['Compare the keys', 'compare'], 'Compare the keys'], 'read: Compare the keys everywhere');
+  // On the page: a primary Check again that checks here, Open <machine> and Remove in its caret, and no sheet.
+  const m = machine({ state: 'host-key-changed' });
+  const p = machinePage({ doc: page(m), machines: [m] });
+
+  t.after(p.unmount);
+  await flush();
+  const action = p.$('[data-testid="machine-workspace-action"]');
+
+  assert.equal(action.dataset.variant, 'primary');
+  assert.equal(action.querySelector('[data-face]').textContent, 'Check again');
+  assert.deepEqual([...action.querySelectorAll('[data-row]')].map((n) => n.textContent), ['Open home', 'Remove the workspace…']);
+  click(action.querySelector('[data-face]'));
+  await flush();
+  assert.deepEqual(p.calls.checked.map(([id]) => id), [m.id]);
+  assert.equal(p.$('[data-stub="MachineCard"]'), null, 'no sheet');
+  // Once a check reads the new key, it is Compare the keys again, which opens the sheet.
+  p.calls.checked[0][1]({ state: 'host-key-changed' });
+  p.state.doc = page(machine({ state: 'host-key-changed', detail: { offered: 'SHA256:VMcZnew' } }));
+  await p.vm().read();
+  await flush();
+  assert.equal(p.$('[data-testid="machine-workspace-action"] [data-face]').textContent, 'Compare the keys');
 });
 
 test('the sheet\'s own fixes: removing the machine leaves the page; Use a key instead spins the card, then says what came of it', async(t) => {

@@ -1,1 +1,1 @@
-0.3.1047	19c4e946b44b0aed	On a workspace's Conversation tab on desktop, the stage's action shows once, at the top: the copy under the conversation is gone. Phones keep their bottom bar.
+0.3.1049	19c4e946b44b0aed	A new finding that reuses an old number no longer reopens the old finding's discussion. Icon button tooltips wait for the mouse to move, so one no longer pops up under a still pointer.

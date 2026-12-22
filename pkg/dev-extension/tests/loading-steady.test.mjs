@@ -233,7 +233,7 @@ test('a deep link\'s first render is its tab, and no Overview comes first', () =
   const overview = [...pr.matchAll(/tab\.value = 'overview';/g)];
 
   assert.equal(overview.length, 2);
-  assert.match(pr, /\} else if \(firstReview\.value && !tabRestored && !props\.focus\) \{\n(\s+\/\/[^\n]*\n)*\s+tab\.value = 'overview';/);
+  assert.match(pr, /\} else if \(firstReview\.value && !tabRestored && !props\.focus && !linked\) \{\n(\s+\/\/[^\n]*\n)*\s+tab\.value = 'overview';/);
   assert.match(pr, /function openSummary\(\) \{\n\s+tab\.value = 'overview';/);
   // While it is read: the status line's, the tabs' and the cards' places (PrViewLoading), not a spinner's line.
   assert.match(pr, /<PrViewLoading\n\s+v-else-if="resolving"\n\s+part="all"\n\s+:tabs="tabs"\n\s+:tab="shownTab"/);

@@ -263,7 +263,7 @@ test('the bar pulse: 6% to 18% of the accent with a 3px halo every 2.4s, never o
 
 // ── conversation-unread.md: one card per workspace with conversations that need the person ──
 
-test('unread conversations: one card per workspace, "Answer the agent\'s question" while one waits, the agent\'s words, the conversation\'s own link', () => {
+test('unread conversations: one card per workspace, "Answer the agent\'s question" while one waits, the agent\'s words, the discussion\'s place', () => {
   const now = Date.now();
   const t = (min) => new Date(now - min * 60_000).toISOString();
   const conversations = [
@@ -280,10 +280,10 @@ test('unread conversations: one card per workspace, "Answer the agent\'s questio
   assert.equal(nextUpRowActions(ask).primary.label, 'Answer the agent\'s question');
   assert.equal(prepLineOf(ask).text, 'Which branch should I use?');
   assert.ok(agentFigure(ask), 'the agent mark before its words');
-  // The unread state's own link: the conversation itself, which the workspace lands on whatever its stage.
-  assert.deepEqual(workspaceLinkOf(ask), { open: 'conversation', focus: 's2' });
+  // Its place in the pull request view, the discussion open under it (discussion-land.test.mjs).
+  assert.deepEqual(workspaceLinkOf(ask), { open: 'pr', focus: 'discussion:12@s2' });
   assert.deepEqual(nextUpRowActions(done).primary, {
-    id: 'open', label: 'Read the discussion', rule: 'workspace', link: { open: 'conversation', focus: 's3' },
+    id: 'open', label: 'Read the discussion', rule: 'workspace', link: { open: 'pr', focus: 'discussion:rd3@s3' },
   });
   assert.equal(prepLineOf(done).text, 'Done. Nothing else to change.');
   assert.equal(done.url, 'https://github.com/rancher/dashboard/pull/6');

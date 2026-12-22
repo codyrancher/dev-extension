@@ -1,7 +1,12 @@
 <script>
 // Accessible square icon-only button, or a link drawn as one (`to` in the app, `href` out of it).
+import { tipAfterMove } from '../tip-after-move.mjs';
+
 export default {
   name: 'UiIconButton',
+
+  // Its tooltip waits for the pointer to move over it: one that arrives under a still pointer stays quiet.
+  directives: { tipAfterMove },
 
   props: {
     /** Hover text, drawn as Workbench's own tooltip rather than the browser's native one. */
@@ -138,6 +143,7 @@ export default {
     class="ui-icon-btn"
     :class="[`ui-icon-btn--${ size }`, `ui-icon-btn--tone-${ tone }`, { 'ui-icon-btn--active': active, 'ui-icon-btn--bleed': bleed, 'ui-icon-btn--pulse': pulse, 'ui-icon-btn--labeled': !!label }]"
     :aria-label="ariaLabel || (label ? undefined : title || undefined)"
+    v-tip-after-move
     v-clean-tooltip="tip()"
     :disabled="tag === 'button' ? disabled : undefined"
   >
