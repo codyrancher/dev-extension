@@ -17,7 +17,9 @@ import assert from 'node:assert/strict';
 import {
   Vue, read, stub, mount,
 } from './sfc-mount-rig.mjs';
-import { compileTemplate } from '@vue/compiler-sfc';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { compileTemplate, compileScript, parse } from '@vue/compiler-sfc';
 import {
   discussionItems, foldDiscussions, workspaceLinkOf, discussionLinkOf, nextUpRowActions, faceDoes,
 } from '../next-up.mjs';
@@ -26,6 +28,9 @@ import { focusTab } from '../components/pr/pr-view.mjs';
 import {
   anchorOfTitle, anchorReach, anchorShown, anchorSnapshot, anchorLookup, discussionSpot, awayOf, discussionRef, landsInPlace, discussionKeyOf,
 } from '../discussion-anchor.mjs';
+import * as anchorModule from '../discussion-anchor.mjs';
+
+const ts = createRequire(import.meta.url)('typescript');
 
 const WS = 'lte-pr-41';
 const REPO = 'o/r';
@@ -181,6 +186,9 @@ test('the person\'s case, the finding deleted: the Conversation tab, the snapsho
     assert.ok(given.sheet, 'the context block at the top of the phone\'s dialog');
     assert.deepEqual([given.sheet.anchor.body, given.sheet.anchor.line, given.sheet.anchor.rows.length], ['The button skips the tab order.', 408, 2]);
     assert.deepEqual([given.sheet.since, given.sheet.kept, given.sheet.loading, given.sheet.missing], ['deleted', true, false, '']);
+    // Brief there, where it has about 290px: the finding's words first, the code folded (the block itself, below).
+    assert.equal(given.sheet.brief, '', 'the dialog\'s block is brief');
+    assert.ok(!('brief' in given.context), 'the card\'s block on a desktop draws the code first, whole');
     const top = root.querySelector('[data-sheet-top]');
 
     assert.deepEqual([...top.children].map((el) => el.getAttribute('data-stub')), ['DiscussionContext', 'Divider']);
@@ -197,6 +205,170 @@ test('the person\'s case, the finding deleted: the Conversation tab, the snapsho
   } finally {
     drawn.unmount();
   }
+});
+
+// ── The context block itself, mounted: brief at the top of a phone's dialog ──
+
+/**
+ * DiscussionContext as the build compiles it, each ui/ primitive and CodeView a div naming itself (`data-ui`) that
+ * records what it was given (`givenTo(el)`); its fold opens and shuts as the real one does, drawing its body only open.
+ */
+function contextBlock(props) {
+  const given = new Map();
+  const part = (name) => ({
+    name,
+    inheritAttrs: false,
+    render() {
+      given.set(this.$.uid, { ...this.$attrs });
+
+      return Vue.h('div', { 'data-ui': name, 'data-uid': this.$.uid }, this.$slots.default?.());
+    },
+  });
+  const fold = {
+    name:         'UiDisclosure',
+    props:        ['open'],
+    emits:        ['update:open'],
+    inheritAttrs: false,
+    render() {
+      given.set(this.$.uid, { ...this.$attrs, open: this.open });
+
+      return Vue.h('div', { 'data-ui': 'UiDisclosure', 'data-uid': this.$.uid }, [
+        Vue.h('button', { 'data-fold': '', onClick: () => this.$emit('update:open', !this.open) }, this.$slots.summary?.()),
+        ...(this.open ? this.$slots.default?.() || [] : []),
+      ]);
+    },
+  };
+  const file = 'components/code/DiscussionContext.vue';
+  const { descriptor } = parse(read(file), { filename: path.basename(file), sourceMap: false });
+  const script = compileScript(descriptor, {
+    id: 'discussion-context', inlineTemplate: true, isProd: true, genDefaultAs: '_sfc_main',
+  });
+  const code = ts.transpileModule(`${ script.content }\nexport default _sfc_main;`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+  }).outputText.replace(/^import\s+([\s\S]*?)\s+from\s+["']([^"']+)["'];?$/gm, (_, what, from) => (what.startsWith('{') ? `const ${ what.replace(/\s+as\s+/g, ': ') } = __dep(${ JSON.stringify(from) });` : `const ${ what } = __dep(${ JSON.stringify(from) }).default;`))
+    .replace('export default _sfc_main;', 'return _sfc_main;');
+  const deps = {
+    vue:                          Vue,
+    '../../ui':                   new Proxy({}, { get: (_, name) => (name === 'UiDisclosure' ? fold : part(String(name))) }),
+    './CodeView.vue':             { default: part('CodeView') },
+    '../pr/diff':                 { highlightLines: (_, lines) => lines, escapeHtml: (text) => text },
+    '../../workspace-rail':       { renderBody: (text) => text },
+    '../../discussion-anchor.mjs': anchorModule,
+  };
+  // eslint-disable-next-line no-new-func
+  const component = new Function('__dep', code)((from) => {
+    assert.ok(from in deps, `DiscussionContext imports ${ from }`);
+
+    return deps[from];
+  });
+  const shown = mount(() => Vue.h(component, props));
+  const givenTo = (el) => given.get(Number(el.getAttribute('data-uid')));
+  // What the open block draws, in order: the Stack inside its fold.
+  const drawn = () => [...shown.host.querySelector('[data-ui="UiDisclosure"] > [data-ui="Stack"]').children];
+
+  return {
+    shown, givenTo, drawn,
+  };
+}
+
+/** A finding as the person's was kept (2026-12-22): seven added lines, the commented one marked, and about as long. */
+const FINDING = {
+  kind:  'finding',
+  repo:  REPO,
+  pr:    41,
+  path:  'pkg/RcSelectMulti.vue',
+  line:  408,
+  rows:  [405, 406, 407, 408, 409, 410, 411].map((n) => ({
+    k: 'add', o: null, n, x: `                  attr${ n }="${ 'value '.repeat(n % 4 + 1) }"`, ...(n === 408 ? { m: true } : {}),
+  })),
+  body: `The more button is out of the tab order, so a keyboard cannot reach the values it hides when the field is disabled or past five selections, and a screen reader never hears of them. That fails WCAG 2.1.1 (Keyboard).\n\n[[attach:more-button.png]]\n\nThe tags look to have the same gap when they close; worth a pass over the keyboard paths through the whole field.`,
+};
+
+test('on a phone, the dialog\'s block shows the finding\'s words first, five whole lines and the rest a tap away; the code is folded under them', async() => {
+  // The person's case, captured at 390px: seven rows wrapping to about 210px left the finding behind half a line at
+  // the block's cap. Brief, the comment comes first, cut at five lines with Show the rest, and the code is a fold.
+  const brief = contextBlock({
+    anchor: FINDING, since: 'deleted', kept: true, brief: true,
+  });
+
+  try {
+    assert.deepEqual(brief.drawn().map((el) => el.getAttribute('data-ui')), ['Box', 'UiDisclosure'], 'the comment, then the code\'s fold; no code before it');
+    const [comment, codeFold] = brief.drawn();
+    const words = brief.givenTo(comment.querySelector('[data-ui="UiRichText"]'));
+
+    assert.match(words.html, /^The more button is out of the tab order/);
+    assert.equal(words.clamp, 'calc(var(--dev-font-sm-lh) * 5)', 'five lines of the comment');
+    assert.equal(words['clamp-label'], 'Show the rest');
+    assert.match(comment.textContent, /The finding, as it was when the discussion started/);
+    // Folded: one row, "The code, 7 lines", nothing drawn under it until it is opened.
+    assert.equal(brief.givenTo(codeFold)['data-testid'], 'discussion-context-code');
+    assert.equal(brief.givenTo(codeFold).open, false);
+    assert.equal(codeFold.querySelector('[data-fold]').textContent.replace(/\s+/g, ' ').trim(), 'The code 7 lines');
+    assert.equal(brief.shown.host.querySelector('[data-ui="CodeView"]'), null, 'no code until asked for');
+    codeFold.querySelector('[data-fold]').dispatchEvent(new window.Event('click'));
+    await Vue.nextTick();
+    const code = brief.givenTo(brief.drawn()[1].querySelector('[data-ui="CodeView"]'));
+
+    assert.deepEqual([code.rows.length, code.rows.findIndex((r) => r.marked), code.rows[3].new, code.name], [7, 3, 408, 'The code at pkg/RcSelectMulti.vue:408'], 'opened, all of it, the commented line marked');
+  } finally {
+    brief.shown.unmount();
+  }
+
+  // Not brief (the card on a desktop, the window): the code first, whole, and the comment whole under it.
+  const whole = contextBlock({ anchor: FINDING, since: 'deleted', kept: true });
+
+  try {
+    assert.deepEqual(whole.drawn().map((el) => el.getAttribute('data-ui')), ['CodeView', 'Box']);
+    assert.equal(whole.givenTo(whole.drawn()[0]).rows.length, 7);
+    assert.equal(whole.givenTo(whole.drawn()[1].querySelector('[data-ui="UiRichText"]')).clamp, '', 'the comment whole');
+    assert.equal(whole.shown.host.querySelectorAll('[data-fold]').length, 1, 'only the block\'s own fold');
+  } finally {
+    whole.shown.unmount();
+  }
+});
+
+test('a brief block for a reply, one line, a hunk header, or no code: each comment cut the same, the fold counting lines', () => {
+  const reply = {
+    ...FINDING, kind: 'reply', replyTo: { author: 'octo', body: 'Why the new guard?' }, body: 'It keeps the old path.', rows: [{ k: 'hunk', x: '@@ -1,2 +1,2 @@' }, FINDING.rows[3]],
+  };
+  const brief = contextBlock({ anchor: reply, brief: true });
+
+  try {
+    assert.deepEqual(brief.drawn().map((el) => el.getAttribute('data-ui')), ['Box', 'Box', 'UiDisclosure'], 'the comment it answers, the reply, the code\'s fold');
+    const [asked, said] = brief.drawn().slice(0, 2).map((el) => brief.givenTo(el.querySelector('[data-ui="UiRichText"]')));
+
+    assert.deepEqual([asked.html, asked.clamp, asked['clamp-label']], ['Why the new guard?', 'calc(var(--dev-font-sm-lh) * 5)', 'Show the rest']);
+    assert.deepEqual([said.html, said.clamp, said['clamp-label']], ['It keeps the old path.', 'calc(var(--dev-font-sm-lh) * 5)', 'Show the rest']);
+    assert.equal(brief.drawn()[2].querySelector('[data-fold]').textContent.replace(/\s+/g, ' ').trim(), 'The code 1 line', 'its hunk header is not a line');
+  } finally {
+    brief.shown.unmount();
+  }
+  const whole = contextBlock({ anchor: reply });
+
+  try {
+    assert.deepEqual(whole.drawn().map((el) => el.getAttribute('data-ui')), ['CodeView', 'Box', 'Box']);
+    assert.equal(whole.givenTo(whole.drawn()[1].querySelector('[data-ui="UiRichText"]')).clamp, '', 'the comment it answers, whole');
+  } finally {
+    whole.shown.unmount();
+  }
+  // Two lines under a header: two. No code at all (a question about the change): no fold.
+  const two = contextBlock({ anchor: { ...reply, rows: [...reply.rows, FINDING.rows[4]] }, brief: true });
+
+  try {
+    assert.equal(two.drawn()[2].querySelector('[data-fold]').textContent.replace(/\s+/g, ' ').trim(), 'The code 2 lines');
+  } finally {
+    two.shown.unmount();
+  }
+  const change = contextBlock({ anchor: { kind: 'change', title: 'Add it', body: 'Why the new guard?', rows: [] }, brief: true });
+
+  try {
+    assert.deepEqual(change.drawn().map((el) => el.getAttribute('data-ui')), ['Box'], 'the question alone');
+  } finally {
+    change.shown.unmount();
+  }
+  // Five lines of the comment are five whole lines: the clamp counts in the line height its text is set in.
+  assert.match(read('ui/base/UiRichText.vue'), /&--size-sm \{ font-size: var\(--dev-font-sm\); line-height: var\(--dev-font-sm-lh\); \}/);
+  assert.equal((read('components/code/DiscussionContext.vue').match(/<UiRichText\n\s+size="sm"\n/g) || []).length, 2);
 });
 
 test('every kind, with a pull request: its view, at the place or at the tab\'s top; with none, the window with its block', () => {

@@ -251,7 +251,7 @@ test('the context block: the snapshot over the pull request now, what happened s
   assert.match(block, /const open = ref\(true\);/);
   assert.match(block, /<UiDisclosure\n\s+v-model:open="open"/);
   assert.match(block, /max-height="40%"\n\s+scroll="y"\n\s+:shrink="false"/);
-  assert.match(block, /<CodeView\n\s+v-if="rows\.length"\n\s+:rows="rows"/);
+  assert.match(block, /<CodeView\n\s+v-if="rows\.length && !brief"\n\s+:rows="rows"/, 'brief, the code is folded under the comment (discussion-land)');
   assert.doesNotMatch(block, /<style|<div|<span|style=|class=/);
   // In the window: the block over the conversation in one filling column, the conversation's Box taking the rest.
   const rail = read('components/WorkspaceRail.vue');

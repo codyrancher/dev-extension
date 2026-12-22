@@ -4196,6 +4196,7 @@ function commitUrl(sha: string): string {
                           :missing="topDiscussion.missing"
                           :loading="topDiscussion.loading"
                           :kept="topDiscussion.kept"
+                          brief
                         />
                         <Divider />
                       </template>
