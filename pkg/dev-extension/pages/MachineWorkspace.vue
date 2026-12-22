@@ -26,7 +26,7 @@ import MachineCard from '../components/machines/MachineCard.vue';
 import RemoveMachine from '../components/machines/RemoveMachine.vue';
 import ask from '../components/ask';
 import { NarrowMixin } from '../design/narrow';
-import { watch } from '../events';
+import { watch, nudge } from '../events';
 import { readPrefs, onPrefs, patchPrefs } from '../prefs';
 import { focusConversation } from '../chat-focus';
 import { updateWords } from '../chat-state.mjs';
@@ -262,6 +262,8 @@ export default {
   created() {
     // Not reactive: each chat still without a name, by where its document row was last (unnamedMoved).
     this.moves = new Map();
+    // Not reactive either: the machine state this page last asked the list to catch up with (listBehind).
+    this.listAsked = '';
     this.read();
   },
 
@@ -315,6 +317,23 @@ export default {
       this.missing = !doc?.workspace || !doc?.machine;
       this.readError = '';
       this.loaded = true;
+      this.listBehind(doc?.machine);
+    },
+
+    /**
+     * This page reads its machine every 5 s and the list (the footer, its cards, the Workspaces page) is read every 15:
+     * a read here that says another state than the list holds has the list read now, so they all catch up with the page
+     * at once rather than up to 15 s later, at an outage's edges (reviews/p1a-10043-designer.md, 1). Once for each
+     * state read, so a list still behind is not asked again on every read.
+     */
+    listBehind(own) {
+      const listed = own?.state && this.machines.find((m) => m.id === own.id);
+      const behind = listed?.state && listed.state !== own.state ? `${ own.id }:${ own.state }` : '';
+
+      if (behind && behind !== this.listAsked) {
+        nudge('/me/machines', { force: true });
+      }
+      this.listAsked = behind;
     },
 
     async read() {
