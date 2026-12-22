@@ -174,7 +174,8 @@ test('the line over a chat says the machine\'s state, that a message waits, and 
   assert.deepEqual(line({ state: 'key-refused' }), ['home refused the key. Anything you send waits until it signs in again.', 'error', 'Add the key line', 'key', false]);
   assert.deepEqual(line({ state: 'password-refused', signIn: 'password' }), ['home refused the password. Anything you send waits until it signs in again.', 'error', 'Enter the new password', 'password', false]);
   assert.deepEqual(line({ state: 'password-refused', signIn: 'password', detail: { prompt: 'Verification code:' } }), ['home asks for more than a password. Anything you send waits until it signs in again.', 'error', 'Check again', 'check', false]);
-  assert.deepEqual(line({ state: 'host-key-changed' }), ['home\'s host key changed. Anything you send waits until it signs in again.', 'error', 'Compare the keys', 'compare', false]);
+  assert.deepEqual(line({ state: 'host-key-changed', detail: { offered: 'SHA256:VMcZnew' } }), ['home\'s host key changed. Anything you send waits until it signs in again.', 'error', 'Compare the keys', 'compare', false]);
+  assert.deepEqual(line({ state: 'host-key-changed' }), ['home\'s host key changed. Anything you send waits until it signs in again.', 'error', 'Check again', 'check', false], 'the new key not read: Check again');
   assert.deepEqual(line({ state: 'new' }), ['home is not set up.', 'attention', 'Finish adding', 'open', false]);
 });
 
