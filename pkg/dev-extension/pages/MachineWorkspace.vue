@@ -42,7 +42,8 @@ import {
 } from '../machines-api';
 import { machineFolderShown, machineStatus } from '../machine-words.mjs';
 import {
-  machinePageActions, machinePageEmpty, machineTabs, machineTerminalCloseQuestion, machineWorkspaceChats,
+  machineChatGeneration, machineChatUnnamed, machinePageActions, machinePageEmpty, machineTabs, machineTerminalCloseQuestion,
+  machineWorkspaceChats,
 } from '../machine-workspace-page.mjs';
 import { BLANK_CLUSTER, DEV_PRODUCT, WORKSPACES_ROUTE } from '../config/constants';
 
@@ -244,8 +245,8 @@ export default {
   },
 
   created() {
-    // Not reactive: the chats this tab has seen waiting for their first turn (firstTurns).
-    this.unturned = new Set();
+    // Not reactive: each chat still without a name, by where its document row was last (unnamedMoved).
+    this.moves = new Map();
     this.read();
   },
 
@@ -255,7 +256,7 @@ export default {
     }, { every: 15_000 });
     this.stopChats = onConversations((answer) => {
       this.heard = answer;
-      this.nameChats(this.firstTurns());
+      this.nameChats(this.unnamedMoved());
     });
     // The same preferences a pod workspace's strip reads, so + New and the closed chats mean the same thing here.
     readPrefs().then((prefs) => {
@@ -361,28 +362,39 @@ export default {
     },
 
     /**
+     * Whether a chat with no name of its own yet (machineChatUnnamed) has moved in the document since the last answer:
+     * agents-api names a chat from its first prompt, so its names are worth reading again then, once per move, and not
+     * once it has a name. A move rather than a state: a machine chat's row says `idle` from its SessionStart, before any
+     * turn (`stops: 0`), and its first prompt moves it to `working`, its end back to `idle` with a stop. A chat made
+     * here starts from nothing carried (`''`), and is followed until the document carries it, named or not: a read
+     * made that soon can still be answered with the name of the ended chat whose id it was given.
+     */
+    unnamedMoved() {
+      const rows = new Map((this.heard?.conversations || []).map((row) => [String(row?.id || ''), row]));
+      const now = new Map();
+      let moved = false;
+
+      for (const chat of this.chats) {
+        const own = rows.get(chat.id);
+        // A made chat over an ended one's row (`over`): that row is not this chat's.
+        const row = own && !(chat.over && machineChatGeneration(own) === chat.over) ? own : null;
+        const at = row ? `${ row.state }|${ Number(row.stops) || 0 }` : '';
+
+        if (!machineChatUnnamed(chat) && this.moves.get(chat.id) !== '') {
+          continue;
+        }
+        moved = moved || (this.moves.has(chat.id) && this.moves.get(chat.id) !== at);
+        now.set(chat.id, at);
+      }
+      this.moves = now;
+
+      return moved;
+    },
+
+    /**
      * The chats' names, read again only when the document lists a chat that was not there at the last read, or when
      * asked (`again`), after one is made or renamed here. A read that fails keeps the names it had.
      */
-    /**
-     * Whether a chat this tab saw waiting for its first turn (no state, dev-api's `none`) has taken it: its first prompt
-     * is what agents-api names it by, so the names are read again then, once per chat. One first seen past it is named
-     * by the read its new id makes.
-     */
-    firstTurns() {
-      let turned = false;
-
-      for (const chat of this.chats) {
-        if (!chat.agent) {
-          this.unturned.add(chat.id);
-        } else if (this.unturned.delete(chat.id)) {
-          turned = true;
-        }
-      }
-
-      return turned;
-    },
-
     async nameChats(again = false) {
       const ids = this.chats.map((c) => c.id).join(',');
 
@@ -452,11 +464,20 @@ export default {
         this.held = '';
         this.choosing = false;
         this.unmarkMade(made.id);
-        // Its first turn is to come, however soon the document carries it already taken (firstTurns).
-        this.unturned.add(made.id);
+        // A name held for its id is the ended chat's that had it before; this one is named from its first prompt.
+        if (this.names?.has(made.id)) {
+          this.names = new Map([...this.names].filter(([id]) => id !== made.id));
+        }
+        if (!this.moves.has(made.id)) {
+          this.moves.set(made.id, '');
+        }
         if (!this.chats.some((c) => c.id === made.id)) {
+          // Nor is the ended chat's row its id may still have this one's (machineWorkspaceChats, `over`).
+          const before = (this.heard?.conversations || []).find((row) => row?.id === made.id);
+
           this.made = [...this.made, {
             id: made.id, title: made.title || '', cli: made.cli || cli, agent: '', alive: true, resting: false, born: Date.now(),
+            over: before ? machineChatGeneration(before) : '',
           }];
         }
         this.open(made.id);
