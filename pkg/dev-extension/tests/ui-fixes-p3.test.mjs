@@ -205,18 +205,23 @@ test('agy chats and unknown/unpolled CLIs never trigger Claude signed-out or not
   assert.match(rail, /:mode="phoneChatConversation\.cli \|\| ''"/, 'WorkspaceRail passes phoneChatConversation.cli to StudioTerminal');
 });
 
-test('WorkspaceRail renders stage actions at the bottom of the Conversation tab on desktop and phone', () => {
+// The person, 2026-12-22: "We don't need to have the action duplicated down at the bottom, it's sufficient to just have it
+// at the top." A desktop page has the stage action once, at the top; the bottom keeps it only where the top is out of
+// reach: a phone, whose bar is where its actions live, and the popped conversation, a dialog over the page.
+test('WorkspaceRail has the stage action once on a desktop page, and at the bottom only on a phone and when popped', () => {
   const rail = read('components/WorkspaceRail.vue');
 
-  // Desktop Conversation tab footer: right-aligned ActionButton wired to railButton + runRailAction.
-  const desktopIdx = rail.indexOf('data-testid="dev-conversation-stage-actions"');
+  assert.equal(rail.indexOf('data-testid="dev-conversation-stage-actions"'), -1, 'no copy under the desktop Conversation tab');
+  assert.equal(rail.indexOf('data-testid="dev-conversation-stage-primary"'), -1);
+  assert.equal(rail.split(':button="railButton"').length - 1, 4, 'the top, the phone bar, the popped dialog, the phone conversation');
 
-  assert.ok(desktopIdx > 0, 'desktop Conversation tab has stage actions container');
-  const desktopBlock = rail.slice(desktopIdx, desktopIdx + 900);
+  // The top, the page's own under the stage steps, and the phone's bar: the two that say dev-stage-primary.
+  const tops = [...rail.matchAll(/data-testid="dev-stage-primary"/g)].map((m) => m.index);
+  const bar = rail.indexOf('data-testid="dev-stage-phone-bar"');
 
-  assert.match(desktopBlock, /<Row justify="end">/, 'desktop Conversation tab stage action is right-aligned');
-  assert.match(desktopBlock, /:button="railButton"/, 'desktop uses railButton');
-  assert.match(desktopBlock, /@run="runRailAction"/, 'desktop wires runRailAction');
+  assert.equal(tops.length, 2, 'the top and the phone bar');
+  assert.ok(tops[0] < bar && bar < tops[1], 'one before the phone bar, one in it');
+  assert.match(rail.slice(tops[0] - 400, tops[0]), /:button="railButton"/);
 
   // Phone Conversation modal footer: full-width ActionButton with sheet wired to railButton + runRailAction.
   const phoneIdx = rail.indexOf('data-testid="dev-conversation-stage-actions-phone"');
