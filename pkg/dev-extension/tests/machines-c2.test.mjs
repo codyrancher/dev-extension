@@ -367,7 +367,8 @@ test('the strip has the workspace\'s chats beside its terminals, in the order th
     ['deploy notes', 'claude', 'idle', 'stop'], ['Conversation', 'agy', 'working', 'stop'],
   ]);
   assert.deepEqual(p.calls.namesRead, ['home-server']);
-  p.hear(chats(chatRow(3, { cli: 'agy', state: 'idle' }), chatRow(1)));
+  // A named chat at work, and an unnamed one as it was (machines-first-turn-name.test.mjs has its moves).
+  p.hear(chats(chatRow(3, { cli: 'agy', state: 'working' }), chatRow(1, { state: 'working' })));
   await flush();
   assert.deepEqual(p.calls.namesRead, ['home-server'], 'the same chats: not read again');
   p.hear(chats(chatRow(3), chatRow(1), chatRow(5)));

@@ -45,15 +45,24 @@ export function machinePageEmpty(machine, folderShown) {
  * The workspace's chats in dev-api's conversations document (`answer`), oldest first: each `m-<name>` row as a tab
  * reads it. `names` is the agent pod's list (conversations.ts, machineConversationNames), which alone has titles; null
  * while it has not answered. `agent` is what its CLI is doing, for the tab's dot: '' when the document has no state.
- * `made` are the chats made on this page, in this shape, drawn after the document's until it carries them.
+ * `made` are the chats made on this page, in this shape, drawn after the document's until it carries them; `over` is
+ * the generation (machineChatGeneration) of the document's row for its id when it was made, if it had one.
  *
  * An ended chat stays in the document as `gone` for six hours, and has no title in the pod's list: it draws no tab,
  * as every other reader of the document skips it, and one made here goes with it rather than coming back from `made`.
+ * But an id is handed out again once `end` frees it, so a chat made under one whose ended row is still there is not
+ * that row's chat: it stays until the document carries a generation of its own (0.3.10040, where + New lost the new
+ * tab and the strip fell back to its first).
  */
 export function machineWorkspaceChats(answer, name, names = null, made = []) {
   const all = (Array.isArray(answer?.conversations) ? answer.conversations : []).filter((c) => name && conversationMachine(String(c?.id || '')) === name);
   const rows = all.filter((c) => c.state !== 'gone');
-  const carried = new Set(all.map((c) => String(c.id)));
+  const byId = new Map(all.map((c) => [String(c.id), c]));
+  const carries = (c) => {
+    const row = byId.get(String(c.id));
+
+    return !!row && !(row.state === 'gone' && c.over && machineChatGeneration(row) === c.over);
+  };
   const born = (c) => Date.parse(c.born || c.bornAt || '') || 0;
 
   return [...rows.sort((a, b) => born(a) - born(b)).map((c) => {
@@ -68,7 +77,22 @@ export function machineWorkspaceChats(answer, name, names = null, made = []) {
       resting: Boolean(c.resting),
       born:    born(c),
     };
-  }), ...(made || []).filter((c) => !carried.has(String(c.id)))];
+  }), ...(made || []).filter((c) => !carries(c))];
+}
+
+/** Which conversation a document row is, of those that have held its id: dev-api's `bornAt` moves with each one. */
+export function machineChatGeneration(row) {
+  return String(row?.bornAt || row?.born || '');
+}
+
+/**
+ * Whether a chat's tab has no name of its own yet: none, or only its ordinal, which is what the pod's list gives a chat
+ * agents-api has not named from a first prompt.
+ */
+export function machineChatUnnamed(chat) {
+  const title = String(chat?.title || '');
+
+  return !title || title === (/-(\d+)$/.exec(String(chat?.id || '')) || [])[1];
 }
 
 /**

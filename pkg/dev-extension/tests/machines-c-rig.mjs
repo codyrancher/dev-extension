@@ -7,7 +7,8 @@ import { terminalRetry } from '../terminal-socket.mjs';
 import { conversationMachine } from '../conversation-id.mjs';
 import * as words from '../machine-words.mjs';
 import {
-  machinePageActions, machinePageEmpty, machineTabs, machineTerminalCloseQuestion, machineWorkspaceChats,
+  machineChatGeneration, machineChatUnnamed, machinePageActions, machinePageEmpty, machineTabs, machineTerminalCloseQuestion,
+  machineWorkspaceChats,
 } from '../machine-workspace-page.mjs';
 import { CLI_CHOICES, machineNewChoices, machineNewFace } from '../agent-clis.mjs';
 import {
@@ -166,6 +167,7 @@ const ChatTab = {
  */
 export function machinePage({
   doc = null, fail = null, machines = [], query = {}, narrow = false, add = null, conversations = { conversations: [] }, names = null, prefs = {}, create = null,
+  strip = null,
 } = {}) {
   const calls = {
     created: [], rested: [], patched: [], focused: [], renamedChats: [], chats: [], namesRead: [],
@@ -241,6 +243,8 @@ export function machinePage({
     UiText:               stub('UiText'),
     ConversationTabbed:   Tabbed,
     SMenu:                Menu,
+    // The real strip and the shell's Tab, for what only their own choosing of a tab shows (realStrip).
+    ...strip,
     MachineTerminal:      {
       name:  'MachineTerminal',
       props: ['workspace', 'tab', 'machine'],
@@ -366,6 +370,8 @@ export function machinePage({
     stopQuestion,
     machineTabs,
     machineWorkspaceChats,
+    machineChatGeneration,
+    machineChatUnnamed,
     addMachineTerminal:   async(name, title) => {
       calls.added.push([name, title]);
       if (add) {
@@ -581,4 +587,49 @@ export function mountPod(props, { own = false } = {}) {
       host.remove();
     },
   };
+}
+
+/**
+ * ConversationTabbed and the shell's Tab as they are, for machinePage's `strip`: the strip picks its own tab when the one
+ * it shows goes, which the stand-in above does not, and `$route.hash` is read only with `useHash`.
+ */
+export async function realStrip() {
+  const fs = await import('node:fs');
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+
+  globalThis.getComputedStyle ??= window.getComputedStyle.bind(window);
+  const Tab = compile('Tab.vue', {
+    useTabCountWatcher: () => ({ count: Vue.ref(0), isCountVisible: Vue.ref(false) }),
+  }, fs.readFileSync(require.resolve('@rancher/shell/components/Tabbed/Tab.vue'), 'utf8'));
+  const order = (key) => (t) => (key === 'weight:desc' ? -(t.weight || 0) : String(t[key] ?? ''));
+  const ConversationTabbed = compile('components/tabbed/ConversationTabbed.vue', {
+    head:      (list) => list[0],
+    isEmpty:   (value) => value == null || (typeof value === 'object' && !Object.keys(value).length) || value === '',
+    sortBy:    (list, keys) => [...list].sort((a, b) => {
+      for (const key of keys) {
+        const [x, y] = [order(key)(a), order(key)(b)];
+
+        if (x !== y) {
+          return x < y ? -1 : 1;
+        }
+      }
+
+      return 0;
+    }),
+    findIndex:                          (list, test) => list.findIndex(test),
+    ...await import('../tab-order.mjs'),
+    ...await import('../tab-scroll.mjs'),
+    ExtensionPoint:                     { TAB: 'Tab' },
+    TabLocation:                        { OTHER: 'other' },
+    getApplicableExtensionEnhancements: () => [],
+    Tab,
+    ref:                                Vue.ref,
+    useIsInResourceDetailDrawer:        () => false,
+    useIsInResourceDetailPage:          () => false,
+    useIsInResourceCreatePage:          () => false,
+    useIsInResourceEditPage:            () => false,
+  });
+
+  return { ConversationTabbed, Tab };
 }
