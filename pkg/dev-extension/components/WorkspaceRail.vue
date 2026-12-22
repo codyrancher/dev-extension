@@ -5019,49 +5019,6 @@ export default {
             </UiText>
           </template>
         </UiEmptyState>
-        <!-- Stage actions at the bottom of the Conversation tab too, driven by the current stage. -->
-        <Divider v-if="railShown && steps.length" />
-        <Box
-          v-if="railShown && steps.length"
-          compact
-          pad="3"
-          role="group"
-          :aria-label="action ? action.headline : 'Actions'"
-          data-testid="dev-conversation-stage-actions"
-        >
-          <Row justify="end">
-            <ActionButton
-              :button="railButton"
-              :vars="railVars"
-              :disabled="!!busy"
-              variant="primary"
-              :block="false"
-              :sheet="false"
-              :sheet-title="title"
-              :more-label="`More actions for ${ workspace.name }`"
-              data-testid="dev-conversation-stage-primary"
-              @run="runRailAction"
-            >
-              <template #default="{ face }">
-                <UiSpinner
-                  v-if="busy"
-                  size="sm"
-                />
-                <UiIcon
-                  v-else-if="railDone"
-                  name="icon-checkmark"
-                  size="sm"
-                />
-                <UiIcon
-                  v-else-if="face && face.kind !== 'builtin'"
-                  name="icon-ai"
-                  size="sm"
-                />
-                {{ railDone ? doneLabel() : (face ? face.label : 'Edit actions…') }}
-              </template>
-            </ActionButton>
-          </Row>
-        </Box>
       </Box>
     </template>
 

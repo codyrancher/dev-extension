@@ -116,17 +116,27 @@ export default {
   padding:    var(--dev-page-top, var(--dev-space-2)) var(--dev-inset) var(--dev-inset);
   overflow-y: auto;
 
-  /*
-   * A column, so a body that fills (a Stack or Box with `fill`) takes the height the header leaves: a machine
-   * workspace's terminal strip down to the footer. At least the screen's height on a phone too, where the page grows
-   * with its rows, so an action bar after a Spacer sits at the foot of the screen rather than under the last row.
-   */
   &--fill {
+    height:     100%;
+    min-height: 0;
+  }
+
+  /*
+   * A fill page with a body that fills (a Stack or Box with `fill` directly in it) is a column, and that body alone
+   * grows into the height the header leaves: a machine workspace's terminal strip down to the footer. It is at least
+   * the screen's height on a phone too, where the page grows with its rows, so an action bar after a Spacer sits at the
+   * foot of the screen. Every other child keeps its own height. A fill page without such a body stays a block: as a
+   * column, Automations on a phone lost its lede's second line under the tab switcher, and its first line of content
+   * fell to the foot of the screen (N1).
+   */
+  &--fill:has(> .stack--fill, > .ui-box--fill) {
     display:        flex;
     flex:           1 0 auto;
     flex-direction: column;
-    height:         100%;
-    min-height:     0;
+
+    > :not(.stack--fill):not(.ui-box--fill) {
+      flex: none;
+    }
   }
 
   /* Each of the page's blocks, its header included, stops at the column's width; nothing centers them. */

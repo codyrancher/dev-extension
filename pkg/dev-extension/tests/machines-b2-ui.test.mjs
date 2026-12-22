@@ -93,7 +93,11 @@ test('a row\'s accessible name, the card\'s state lines and the unreachable sent
   assert.deepEqual(words.machineStateLines(machine({ state: 'password-refused', detail: { open: false } })).lines, ['home refused the password.']);
   assert.deepEqual(words.machineStateLines(machine({ state: 'password-refused', detail: { prompt: 'Verification code:', open: true } })).lines,
     ['home asked "Verification code:", which is not a password.', 'Workbench can sign in with a password or a key only.'], 'a prompt says what it asked');
-  assert.deepEqual(words.machineStateLines(machine({ state: 'host-key-changed', detail: open })).lines, ['home\'s host key changed.', 'Trust the new one only if you changed it yourself.']);
+  assert.deepEqual(words.machineStateLines(machine({ state: 'host-key-changed', detail: { ...open, offered: FP2 } })).lines, ['home\'s host key changed.', 'Trust the new one only if you changed it yourself.']);
+  assert.deepEqual(words.machineStateLines(machine({ state: 'host-key-changed', detail: open })).lines, ['home\'s host key changed.', 'Check again to read the key it offers now.'], 'a new key not read yet');
+  assert.deepEqual([words.machineNewKeyUnread(machine({ state: 'host-key-changed' })), words.machineNewKeyUnread(machine({ state: 'host-key-changed', detail: { offered: FP2 } })), words.machineNewKeyUnread(machine({ state: 'unreachable' }))], [true, false, false]);
+  assert.equal(words.machineKeyUnreadSaid(machine()), 'home\'s new key has not been read yet. Check again first.');
+  assert.equal(words.MACHINE_KEY_NOT_READ, 'Not read yet');
   assert.deepEqual(words.machineStateLines(machine({ state: 'unreachable', detail: { why: 'timeout', open: true } })).lines, ['No answer from home.invalid: timed out.', 'Workbench keeps trying.']);
   assert.deepEqual(words.machineStateLines(machine({ state: 'connected', detail: open })).lines, [], 'connected says nothing');
   assert.deepEqual(words.machineStateLines(machine({ state: 'key-refused', detail: undefined })).lines, ['home refused the key.'], 'no detail at all');
@@ -165,8 +169,8 @@ test('the card\'s one split button in each state: its face, whether only the fac
   assert.deepEqual(at(machine({ state: 'password-refused', detail: { prompt: 'Code:' } })), ['check', 'Check again', false, '', ['remove']]);
   assert.deepEqual(at(machine({ state: 'host-key-changed', detail: { offered: FP2 } })), ['compare', 'Compare the keys', false, '', ['remove']], 'the card opens the sheet');
   assert.deepEqual(at(machine({ state: 'host-key-changed', detail: { offered: FP2 } }), { sheet: true }), ['trust', 'Trust the new key…', false, '', ['remove']], 'the only way to the question');
-  assert.deepEqual(at(machine({ state: 'host-key-changed' }), { sheet: true }), ['trust', 'Trust the new key…', true, 'Check again to read the key home offers now', ['check', 'remove']], 'a key it cannot show waits for a check');
-  assert.deepEqual(at(machine({ state: 'host-key-changed' })), ['compare', 'Compare the keys', false, '', ['remove']], 'the card\'s face opens the sheet either way');
+  assert.deepEqual(at(machine({ state: 'host-key-changed' }), { sheet: true }), ['check', 'Check again', false, '', ['remove']], 'a key not read yet: a check reads it, and Trust is not offered');
+  assert.deepEqual(at(machine({ state: 'host-key-changed' })), ['check', 'Check again', false, '', ['remove']], 'nor Compare on the card');
   assert.deepEqual(at(machine({ state: 'unreachable' })), ['check', 'Check again', false, '', ['remove']]);
   const remove = words.machineActions(machine()).caret.at(-1);
 
@@ -189,16 +193,17 @@ test('the confirmations say what goes and what stays (section 6, M9, W6)', () =>
   const one = words.machineWorkspaceRemoveQuestion({ name: 'home-server', folder: '/home/dev/home-server' }, machine());
 
   assert.deepEqual(one, {
-    title: 'Remove the workspace home-server?', message: 'Its terminals and chats on home stop. The folder ~/home-server and its files stay as they are.', confirmLabel: 'Remove', danger: true,
+    title: 'Remove the workspace home-server?', message: 'Its terminals and chats on home stop. The folder ~/home-server and its files stay as they are.', whole: ['home'], confirmLabel: 'Remove', danger: true,
   });
+  assert.deepEqual(two.whole, ['home', 'workbench-k3x9q2m7ab', 'home-server', 'dashboard'], 'names drawn unbroken');
   const trust = words.machineTrustQuestion(machine({ state: 'host-key-changed', detail: { offered: FP2 } }));
 
   assert.equal(trust.title, 'Trust home\'s new host key?');
   assert.equal(trust.message, 'Trust it only if you changed home\'s host key yourself, for example by reinstalling it. Otherwise another computer may be answering as home.', 'two sentences; the sheet shows the keys');
-  assert.deepEqual([trust.confirmLabel, trust.danger], ['Trust the new key', true]);
+  assert.deepEqual([trust.confirmLabel, trust.danger, trust.whole], ['Trust the new key', true, ['home']]);
   const useKey = words.machineUseKeyQuestion(machine({ signIn: 'password' }));
 
-  assert.deepEqual([useKey.title, useKey.confirmLabel, useKey.danger], ['Sign in to home with a key?', 'Use a key', undefined]);
+  assert.deepEqual([useKey.title, useKey.confirmLabel, useKey.danger, useKey.whole], ['Sign in to home with a key?', 'Use a key', undefined, ['dev', 'home']]);
   assert.equal(useKey.message, 'Workbench adds one line to ~/.ssh/authorized_keys for dev on home, then tries the key. If home takes it, it signs in with the key from now on and no longer needs the password.');
   assert.deepEqual(words.machineUseKeyResult(machine(), true), { tone: 'done', text: 'home now signs in with a key.' });
   assert.deepEqual(words.machineUseKeyResult(machine(), false), {
@@ -474,6 +479,11 @@ test('the card in each state that has a fix: its state line, the fix\'s content,
   assert.deepEqual([...changed.q('[data-testid="machine-changed-keys"]').children].map(said), ['Was SHA256:9fK2…Wq1c', 'Now SHA256:Xa71…pQ0e'], 'cut in the card');
   assert.deepEqual([...changed.q('[data-testid="machine-sign-in"]').children].map(said), ['Signs in with a key'], 'no Host key: Was says it');
   assert.equal(changed.face().dataset.face, 'compare');
+  const unread = await at(machine({ state: 'host-key-changed' }));
+
+  assert.deepEqual([...unread.q('[data-testid="machine-changed-keys"]').children].map(said), ['Was SHA256:9fK2…Wq1c', 'Now Not read yet'], 'a new key not read yet');
+  assert.equal(said(unread.q('[data-testid="machine-state-line"]')), 'home\'s host key changed. Check again to read the key it offers now.');
+  assert.equal(unread.face().dataset.face, 'check', 'a check reads it');
   assert.equal((await at(machine())).q('[data-testid="machine-sign-in"] [data-k="Host key"]') !== null, true, 'in every other state it is there');
 
   const connecting = await at(machine({ state: 'connecting' }));
@@ -531,7 +541,7 @@ test('a check that fails says why on the card; the card asks the page for the fi
   assert.equal(said(c.q('[data-testid="machine-result"]')), 'The agent pod did not answer.');
   click(c.face().querySelector('[data-row="remove"]'));
   assert.deepEqual(c.events.at(-1), ['act', 'remove']);
-  for (const [m, id] of [[machine({ state: 'new' }), 'finish'], [machine({ state: 'password-refused' }), 'password'], [machine({ state: 'host-key-changed' }), 'compare']]) {
+  for (const [m, id] of [[machine({ state: 'new' }), 'finish'], [machine({ state: 'password-refused' }), 'password'], [machine({ state: 'host-key-changed', detail: { offered: FP2 } }), 'compare']]) {
     const other = shown(Card, { machine: m });
 
     t.after(() => other.unmount());
@@ -625,6 +635,16 @@ test('the sheet: what a machine is and is for, the card\'s parts, and a primary 
   assert.deepEqual([...keys.querySelectorAll('[data-stub="UiCode"]')].map((el) => [said(el), el.hasAttribute('wrap'), el.hasAttribute('balance')]), [[FP, true, true], [FP2, true, true]], 'whole, in even lines, to compare by character');
   assert.deepEqual([...c.q('[data-testid="machine-sign-in"]').children].map(said), ['Signs in with a key'], 'no Host key here either');
   assert.equal(c.face().dataset.face, 'trust', 'the sheet asks');
+  const unread = shown(Card, { machine: machine({ state: 'host-key-changed' }), mode: 'sheet' });
+
+  t.after(() => unread.unmount());
+  await flush();
+  const notRead = unread.q('[data-testid="machine-key-not-read"]');
+
+  assert.deepEqual([...unread.q('[data-testid="machine-changed-keys"]').querySelectorAll('[data-stub="UiCode"]')].map(said), [FP], 'Was whole, and no Now to compare');
+  assert.deepEqual([said(notRead), notRead.getAttribute('size'), notRead.getAttribute('tone')], ['Not read yet', 'sm', 'muted']);
+  assert.deepEqual([unread.face().dataset.face, [...unread.face().querySelectorAll('[data-row]')].map((el) => el.dataset.row)], ['check', ['remove']], 'Check again, and no Trust at all');
+  assert.equal(c.q('[data-testid="machine-key-not-read"]'), null, 'a key that was read is not said to be unread');
   assert.deepEqual([c.face().dataset.variant, c.face().dataset.testid, c.face().dataset.block], ['primary', 'machine-sheet-face', 'false']);
   click(c.q('[data-role="close"]'));
   assert.deepEqual(c.events, [['close']]);
@@ -1091,7 +1111,7 @@ test('trusting a changed key pins the one the sheet showed, then checks; one it 
   assert.deepEqual(calls, [['pin', 'k3x9q2m7ab', FP2], ['check', 'k3x9q2m7ab']]);
   calls.length = 0;
   // Checked before the rejection is awaited: a question asked instead would wait for an answer that never comes.
-  const refused = assert.rejects(d.vm().trust(machine({ state: 'host-key-changed' })), { message: 'Check again to read the key home offers now.' });
+  const refused = assert.rejects(d.vm().trust(machine({ state: 'host-key-changed' })), { message: 'home\'s new key has not been read yet. Check again first.' });
 
   await flush();
   assert.equal(d.vm().asking, null, 'no question for a key nobody saw');
@@ -1562,11 +1582,32 @@ test('HoverCard draws its foot last, right-aligned, only when it is given one; D
   const paragraphs = [...noted.host.querySelectorAll('p')].map((el) => [el.dataset.testid || '', el.textContent.trim()]);
 
   assert.deepEqual(paragraphs, [['', 'Its terminals stop.'], ['dev-dialog-note', 'Remove the line yourself.']]);
-  const bare = mount(() => Vue.h(Dialog, { title: 'Remove home?', message: 'Its terminals stop.' }));
+  const bare = mount(() => Vue.h(Dialog, { title: 'Remove home?', message: 'Its terminals stop. Its files stay.' }));
 
   t.after(() => bare.unmount());
   await flush();
   assert.equal(bare.host.querySelector('[data-testid="dev-dialog-note"]'), null, 'no note, no paragraph');
+  // Names that must not break at their hyphen (review 10042, b): each one a box of its own, where it stands as a word.
+  const named = mount(() => Vue.h(Dialog, {
+    title: 'Remove m-dev?', message: 'Its workspaces go too: m-dev-2 and proj-a. Nothing on m-dev is deleted, nor on m-devpw or xm-dev.', note: 'Remove the line that ends in workbench-k3x9 on m-dev yourself.', whole: ['m-dev', 'm-dev-2', 'proj-a', 'workbench-k3x9', '', null],
+  }));
+
+  t.after(() => named.unmount());
+  await flush();
+  const [message, note] = [...named.host.querySelectorAll('p')];
+  const pieces = (p) => [...p.querySelectorAll('.dev-dialog__whole')].map((el) => el.textContent);
+
+  assert.deepEqual(pieces(message), ['m-dev-2', 'proj-a', 'm-dev'], 'not inside m-devpw or xm-dev');
+  assert.equal(message.textContent, 'Its workspaces go too: m-dev-2 and proj-a. Nothing on m-dev is deleted, nor on m-devpw or xm-dev.', 'the words as they were');
+  assert.deepEqual(pieces(note), ['workbench-k3x9', 'm-dev']);
+  const dotted = mount(() => Vue.h(Dialog, { title: 'Remove?', message: 'On axb, a.b and a.b.c.', whole: ['a.b', 'a.b.c'] }));
+
+  t.after(() => dotted.unmount());
+  await flush();
+  assert.deepEqual(pieces(dotted.host.querySelector('p')), ['a.b', 'a.b.c'], 'matched as written, not as a pattern, the longer name first');
+  assert.equal(bare.host.querySelector('.dev-dialog__whole'), null, 'none named, the message as it is');
+  assert.equal(bare.host.querySelector('p').textContent, 'Its terminals stop. Its files stay.');
+  assert.match(read('components/DevDialog.vue').split('<style')[1].replace(/\s+/g, ' '), /&__whole \{ display: inline-block; \}/, 'a box that moves whole, and breaks inside only when wider than the dialog');
 });
 
 // ── The source rules ─────────────────────────────────────────────────────────────────────────────────────────────

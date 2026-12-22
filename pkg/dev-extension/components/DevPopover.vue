@@ -698,7 +698,11 @@ export default {
       const box = panel.getBoundingClientRect();
       const height = Math.max(box.height, panel.scrollHeight + panel.offsetHeight - panel.clientHeight);
 
-      this.at = placeMenu(anchor, { width: box.width, height }, { width: window.innerWidth, height: window.innerHeight }, {
+      // The window less its footer (--dev-footer-h, which AppShell keeps on the document while it draws one): a card off
+      // the footer's list of machines ran down over its meters at 1440.
+      const footer = parseFloat(document.documentElement.style.getPropertyValue('--dev-footer-h')) || 0;
+
+      this.at = placeMenu(anchor, { width: box.width, height }, { width: window.innerWidth, height: window.innerHeight - footer }, {
         align: this.align, side: this.side, ...(this.pointer ? { gap: POINT_GAP } : {}), ...(this.gap !== null ? { gap: this.gap } : {}),
       });
       this.point = this.pointer && this.side === 'right' ? pointAt(anchor, this.at, box.width, this.at.maxHeight || height) : { edge: '', y: 0 };

@@ -16,7 +16,7 @@ import { NarrowMixin } from '../../design/narrow';
 import { promptAgentWith } from '../../overlay';
 import { makePrompt } from '../../make-prompts.mjs';
 import {
-  machineActions, machineFingerprintShort, machineFolderShown, machinePrompt, machineSignInWords, machineStateLines,
+  MACHINE_KEY_NOT_READ, machineActions, machineFingerprintShort, machineFolderShown, machinePrompt, machineSignInWords, machineStateLines,
   machineToolRows, machineWhere,
 } from '../../machine-words.mjs';
 import { checkMachine, setMachinePassword, machineWorkspacePath } from '../../machines-api';
@@ -129,7 +129,10 @@ export default {
       return this.machine.state === 'key-refused' ? String(this.machine.publicKey || '') : '';
     },
 
-    /** The two fingerprints, when its host key changed: cut in the card, whole in the sheet, to compare by character. */
+    /**
+     * The two fingerprints, when its host key changed: cut in the card, whole in the sheet, to compare by character.
+     * A new key not read yet is said to be so, in the words the card and the sheet both use.
+     */
     changedKeys() {
       if (this.machine.state !== 'host-key-changed') {
         return null;
@@ -137,7 +140,9 @@ export default {
       const was = this.machine.pinned?.fingerprint || '';
       const now = String(this.machine.detail?.offered || '');
 
-      return { was, now, rows: [{ k: 'Was', v: machineFingerprintShort(was) }, ...(now ? [{ k: 'Now', v: machineFingerprintShort(now) }] : [])] };
+      return {
+        was, now, unread: now ? '' : MACHINE_KEY_NOT_READ, rows: [{ k: 'Was', v: machineFingerprintShort(was) }, { k: 'Now', v: now ? machineFingerprintShort(now) : MACHINE_KEY_NOT_READ }],
+      };
     },
 
     where() {
@@ -397,21 +402,28 @@ export default {
               >
                 {{ changedKeys.was }}
               </UiCode>
-              <template v-if="changedKeys.now">
-                <UiText
-                  size="sm"
-                  tone="muted"
-                >
-                  Now
-                </UiText>
-                <UiCode
-                  block
-                  wrap
-                  balance
-                >
-                  {{ changedKeys.now }}
-                </UiCode>
-              </template>
+              <UiText
+                size="sm"
+                tone="muted"
+              >
+                Now
+              </UiText>
+              <UiCode
+                v-if="changedKeys.now"
+                block
+                wrap
+                balance
+              >
+                {{ changedKeys.now }}
+              </UiCode>
+              <UiText
+                v-else
+                size="sm"
+                tone="muted"
+                data-testid="machine-key-not-read"
+              >
+                {{ changedKeys.unread }}
+              </UiText>
             </Stack>
             <UiFacts
               v-else

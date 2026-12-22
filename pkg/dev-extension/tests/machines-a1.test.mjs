@@ -774,6 +774,91 @@ test('the backoff starts again from its first step once a retry has connected', 
   assert.equal(delays.slice(from).find((ms) => ms > 600), 601);
 });
 
+/**
+ * A service whose every master's spawn notes its machine's state at that moment, for each of `ids`: a try says
+ * `connecting` just before it spawns ssh, and nothing else sets a state between that and the master's answer, so a try
+ * that stayed unreachable notes `unreachable` here.
+ */
+function noting(m, ids, extra = {}) {
+  const seen = Object.fromEntries(ids.map((id) => [id, []]));
+  const svc = m.service({
+    ...extra,
+    spawn: (cmd, args, opts) => {
+      const id = args.includes('-M') && path.basename(path.dirname(args[args.indexOf('-F') + 1]));
+
+      seen[id]?.push(svc.states().states[id]?.state);
+
+      return m.spawn(cmd, args, opts);
+    },
+  });
+
+  return { svc, seen };
+}
+
+test('a machine lost mid-session stays unreachable through the tries Workbench makes by itself, and is connected once it answers; Check again is connecting (review 10042 d)', async(t) => {
+  const m = rig(t);
+  const id = newId();
+  const { svc, seen: { [id]: seen } } = noting(m, [id]);
+
+  await m.add(id);
+  m.authorize(id);
+  assert.equal((await svc.check(m.where(id))).state, 'connected');
+  assert.deepEqual(seen, ['connecting'], 'a first connect says so');
+  m.reach = 'timeout';
+  m.lastMaster.drop();
+  await until(() => svc.states().states[id]?.state === 'unreachable', 'the drop seen');
+  const lost = svc.states().states[id];
+
+  await until(() => seen.length >= 4, 'three tries by itself');
+  assert.deepEqual(seen.slice(1), seen.slice(1).map(() => 'unreachable'), 'no try by itself said connecting');
+  assert.equal(svc.states().states[id].since, lost.since, 'the outage is one, from the drop');
+  m.reach = 'yes';
+  await until(() => svc.states().states[id]?.state === 'connected', 'back by itself');
+  assert.deepEqual(seen.slice(1), seen.slice(1).map(() => 'unreachable'), 'and from unreachable straight to connected');
+
+  // Check again pressed during an outage is the person's: connecting while it runs.
+  m.reach = 'timeout';
+  m.lastMaster.drop();
+  await until(() => svc.states().states[id]?.state === 'unreachable', 'the second drop seen');
+  const before = seen.length;
+
+  assert.equal((await svc.check(m.where(id))).state, 'unreachable');
+  assert.ok(seen.slice(before).includes('connecting'), JSON.stringify(seen.slice(before)));
+
+  // A second master, for room, opens beside a live one: the machine is connected all along.
+  m.reach = 'yes';
+  await until(() => svc.states().states[id]?.state === 'connected', 'back again');
+  for (let i = 0; i <= MACHINES_TABS_PER_MASTER; i++) {
+    assert.equal((await svc.acquire(id)).status, 200);
+  }
+  assert.equal(seen.at(-1), 'connected');
+});
+
+test('after a restart, a machine that was unreachable stays unreachable through its try by itself, and one that was connected is connecting (review 10042 d)', async(t) => {
+  const m = rig(t);
+  const id = newId();
+  const was = newId();
+  const svc = m.service({ backoffMs: [60_000] });
+
+  for (const x of [was, id]) {
+    await m.add(x);
+    m.authorize(x);
+  }
+  assert.equal((await svc.check(m.where(was))).state, 'connected');
+  // Its master gone with the pod's restart, so the folder says connected and no socket answers.
+  fs.rmSync(path.join(m.root, was, 'm0'));
+  m.reach = 'timeout';
+  assert.equal((await svc.check(m.where(id))).state, 'unreachable');
+  const lost = svc.states().states[id];
+  const { svc: later, seen } = noting(m, [id, was], { backoffMs: [60_000] });
+
+  await later.restore();
+  await until(() => seen[id].length && seen[was].length, 'their tries after the restart');
+  await sleep(200);
+  assert.deepEqual(seen, { [id]: ['unreachable'], [was]: ['connecting'] });
+  assert.deepEqual(later.states().states[id], lost, 'the try over, and the outage the same one');
+});
+
 /* ── Use a key, folders, remove ─────────────────────────────────────────────────────────────── */
 
 test('use a key: one line appended however often, nothing else changed, then the key alone; the password goes (M-P5)', async(t) => {

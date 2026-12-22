@@ -2,15 +2,14 @@
 // B1: the page was a bare Stack, so its title, line and strip ran from x=0 at both sizes and its button to the window's
 // right edge. It is drawn in Page now, as a pod workspace's and the Workspaces page are: the title, the machine line as
 // the lede, the split button as the page's actions on a desktop, and on a phone the bottom bar inside the page's inset.
-// Page fills as a column, so the strip below the header still runs to the foot.
+// Page fills as a column, so the strip below the header still runs to the foot (page-fill-column.test.mjs).
 // W5: the page's own read was spread over the live machines record, so it said Connecting for seconds beside a footer
 // that said connected. The state is now whichever of the two came last.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { flush } from './sfc-mount-rig.mjs';
 import {
-  machine, terminal, machinePage, page,
+  machine, terminal, chatRow, machinePage, page,
 } from './machines-c-rig.mjs';
 
 const found = (extra = {}) => machine({ tools: { tmux: '3.3a', claude: '2.1.3', agy: false }, ...extra });
@@ -46,16 +45,6 @@ test('on a phone: no actions in the header, and the bottom bar inside the page',
   assert.ok(p.$('[data-page-lede] [data-testid="machine-workspace-line"]'));
 });
 
-test('Page with `fill` is a column that fills: its body takes the height its header leaves, on a phone the screen\'s', () => {
-  const css = fs.readFileSync(new URL('../ui/layout/Page.vue', import.meta.url), 'utf8');
-  const rule = /\n {2}&--fill \{([^}]*)\}/.exec(css)?.[1] || '';
-
-  assert.match(rule, /display:\s+flex;/);
-  assert.match(rule, /flex-direction:\s+column;/);
-  assert.match(rule, /flex:\s+1 0 auto;/);
-  assert.match(rule, /height:\s+100%;/);
-});
-
 test('the machine\'s state is whichever came last, the page\'s own read or the live machines list (W5)', async(t) => {
   const connecting = found({ state: 'connecting' });
   const p = machinePage({ doc: page(connecting), machines: [connecting] });
@@ -89,4 +78,56 @@ test('the machine\'s state is whichever came last, the page\'s own read or the l
   await flush();
   assert.equal(p.vm().machine.state, 'unreachable');
   assert.deepEqual(p.vm().machine.detail, { why: 'timeout' }, 'the page\'s own read');
+});
+
+// W3: a phone with nothing open said nothing above its New row. It says what 1440 says, with no action of its own.
+const before = (a, b) => !!(a.compareDocumentPosition(b) & 4);
+
+test('a phone with nothing open: "Nothing open yet" and where to open one, above the New row, with no action of its own (W3)', async(t) => {
+  const m = found();
+  const p = machinePage({ doc: page(m), machines: [m], narrow: true });
+
+  t.after(p.unmount);
+  await flush();
+  const empty = p.$('[data-testid="machine-workspace-empty-phone"]');
+
+  assert.ok(empty);
+  assert.equal(empty.getAttribute('title'), 'Nothing open yet');
+  assert.equal(empty.getAttribute('icon'), 'icon-terminal');
+  assert.equal(empty.getAttribute('description'), 'Open a terminal or a chat on home, in ~/home-server, from New.');
+  assert.equal(empty.hasAttribute('fill'), false);
+  assert.equal(empty.querySelector('button, [data-stub="UiSplitButton"]'), null, 'no action of its own');
+  assert.ok(before(empty, p.$('[data-testid="machine-terminal-new-phone"]')), 'above the New row');
+  assert.equal(p.$('[data-testid="machine-workspace-empty"]'), null, 'not the 1440 one');
+  assert.ok(!p.$('[role="list"]').contains(empty), 'not a row of the list');
+});
+
+test('with only closed chats, the phone says what is kept, and Open is the closed row\'s alone', async(t) => {
+  const m = found();
+  const p = machinePage({
+    doc: page(m), machines: [m], narrow: true, conversations: { conversations: [chatRow(1, { alive: false })] }, prefs: { closedConversations: { 'm-home-server-1': '2026-12-21T09:05:00.000Z' } },
+  });
+
+  t.after(p.unmount);
+  await flush();
+  const empty = p.$('[data-testid="machine-workspace-empty-phone"]');
+
+  assert.equal(empty.getAttribute('description'), '1 closed conversation. Everything said in it is kept.');
+  assert.equal(p.$('[data-testid="machine-chat-reopen"]'), null);
+  assert.ok(before(empty, p.$('[data-testid="machine-chat-closed-phone"]')));
+});
+
+test('the phone\'s empty state goes once something is open, and a desktop never draws it', async(t) => {
+  const m = found();
+  const phone = machinePage({ doc: page(m, [terminal('a1', 'Terminal 1', { made: '2026-12-21T09:00:00.000Z' })]), machines: [m], narrow: true });
+  const desk = machinePage({ doc: page(m), machines: [m] });
+
+  t.after(() => {
+    phone.unmount();
+    desk.unmount();
+  });
+  await flush();
+  assert.equal(phone.$('[data-testid="machine-workspace-empty-phone"]'), null);
+  assert.equal(desk.$('[data-testid="machine-workspace-empty-phone"]'), null);
+  assert.ok(desk.$('[data-testid="machine-workspace-empty"]'));
 });

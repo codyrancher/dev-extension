@@ -253,6 +253,31 @@ for (const [cli, adapter, model] of [['claude', 'stream-json', 'claude-stand-in-
     // claude's model the launch's).
   });
 
+  test(`machine ${ cli }: rested, the chat draws its turns from the history cached here, and the machine is not asked`, async() => {
+    const { id } = await begin();
+
+    await type(id, 'STEPS 3 40');
+    const was = view(await pageState(id, cli, adapter, done(3), 'the turn to end'));
+
+    assert.equal((await post('/conversations/rest', { id })).status, 200);
+    await until(() => fs.existsSync(path.join(dir, 'agent/sessions', `${ id }.resting`)), 'the rest');
+    // The machine out of reach, and every ask of it written down: a resting chat is read here or not at all.
+    const ssh = path.join(dir, 'bin/ssh');
+    const asked = path.join(dir, `asked-${ id }`);
+
+    fs.renameSync(ssh, `${ ssh }.kept`);
+    fs.writeFileSync(ssh, `#!/bin/sh\necho "$*" >> ${ asked }\nexit 255\n`, { mode: 0o755 });
+    try {
+      const rested = await pageState(id, cli, adapter, (s) => s.resting, 'the resting chat');
+
+      assert.deepEqual(view(rested).turns, was.turns, 'every turn, as the live chat had it');
+      assert.equal(read(asked), '', 'the machine is not asked');
+    } finally {
+      fs.renameSync(`${ ssh }.kept`, ssh);
+    }
+    // Mutation: the page's home and the pod's folder for it, as a pod chat's - no turns ("Nothing has been said yet").
+  });
+
   test(`machine ${ cli }: a restart in the middle of a turn says it is working, then takes the rest of it, every step once, a message sent meanwhile after it, and a restart after it changes nothing`, async() => {
     const { id, out } = await begin();
     let ended;
@@ -294,6 +319,25 @@ for (const [cli, adapter, model] of [['claude', 'stream-json', 'claude-stand-in-
     // what waited.
   });
 }
+
+test('machine claude: a chat whose history cannot be copied at its rest rests all the same', async() => {
+  const folder = path.join(machineHome(), 'proj');
+  const { body: { id } } = await post('/conversations/new', { machine: { id: MID, workspace: 'rig', folder }, adapter: 'stream-json' });
+
+  made += 1;
+  assert.equal((await post('/conversations/start', { id, cli: 'claude' })).status, 200);
+  await post('/conversations/type', { id, text: 'STEPS 1 40' });
+  await pageState(id, 'claude', 'stream-json', done(1), 'the turn to end');
+  // Its cache made a file, so the copy into it fails.
+  const cache = path.join(dir, 'agent/.machine-cache', id);
+
+  fs.rmSync(cache, { recursive: true, force: true });
+  fs.writeFileSync(cache, '');
+  assert.equal((await post('/conversations/rest', { id })).status, 200);
+  assert.ok(fs.existsSync(path.join(dir, 'agent/sessions', `${ id }.resting`)));
+  assert.match(read(path.join(dir, 'agents.log')), new RegExp(`RESTED ${ id } stream-json rest`));
+  // Mutation: the copy's failure not caught - the rest answers 500 and the agent is left running.
+});
 
 test('machine claude: an agents-api killed in the middle of a turn keeps nothing, and the rest of the turn comes in one turn that its end ends', async() => {
   const cli = 'claude';

@@ -960,3 +960,17 @@ test('a phone: the tabs are rows, New terminal is a row, the action is in a bar 
   await flush();
   assert.equal(p.$('[data-stub="UiModal"] [data-stub="MachineTerminal"]').getAttribute('tab'), 't2', 'a new terminal opens in its sheet');
 });
+
+test('a Trust refused while the new key is unread is said in the sheet, as the footer says it; any other refusal is the page\'s', async(t) => {
+  for (const [offered, inSheet] of [[undefined, true], ['SHA256:new', false]]) {
+    const p = machinePage({ doc: page(machine({ state: 'host-key-changed', detail: offered ? { offered } : {} }), []) });
+
+    t.after(p.unmount);
+    await flush();
+    p.state.trustFails = new Error("home's new key has not been read yet. Check again first.");
+    await p.vm().sheetAct('trust');
+    await flush();
+    assert.deepEqual(p.vm().said, inSheet ? { tone: 'error', text: "home's new key has not been read yet. Check again first." } : null);
+    assert.equal(p.vm().error, inSheet ? '' : "home: home's new key has not been read yet. Check again first.");
+  }
+});

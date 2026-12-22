@@ -465,12 +465,16 @@ LogLevel ERROR
   /** Tried again by itself only while it is unreachable, as it is when the time comes (R5). */
   function retryLater(m) {
     timers.clearTimeout(m.retry);
-    m.retry = timers.setTimeout(() => serial(m.id, () => m.state === 'unreachable' && connect(m)).catch(() => {}), backoffMs[Math.min(m.tries++, backoffMs.length - 1)]);
+    m.retry = timers.setTimeout(() => serial(m.id, () => m.state === 'unreachable' && connect(m, true)).catch(() => {}), backoffMs[Math.min(m.tries++, backoffMs.length - 1)]);
     m.retry.unref?.();
   }
 
-  /** One more master for `m`, signed in once with no TTY; null, with the state set to what went wrong. */
-  async function openMaster(m) {
+  /**
+   * One more master for `m`, signed in once with no TTY; null, with the state set to what went wrong. `auto` is a try
+   * Workbench made by itself (the backoff's, a restart's): an unreachable machine stays unreachable through it, so the
+   * page and the card do not flip to Connecting every few seconds of an outage (screens-s1.md, review 10042 item d).
+   */
+  async function openMaster(m, auto) {
     const { id, where } = m;
     const password = where.signIn === 'password';
     let n = 0;
@@ -505,7 +509,7 @@ LogLevel ERROR
     for (const name of [`m${ n }`, 'refused']) {
       fs.rmSync(file(id, name), { force: true });
     }
-    live(m).length || setState(m, 'connecting');
+    live(m).length || (auto && m.state === 'unreachable') || setState(m, 'connecting');
     // Its stderr is a file of this process's, so a master that outlives a restart still says why it ended.
     const logFile = file(id, `m${ n }.log`);
     const fd = fs.openSync(logFile, 'w', 0o600);
@@ -560,7 +564,7 @@ LogLevel ERROR
   }
 
   /** A live master for `m`, opening the first if there is none; an unreachable machine is then tried again later. */
-  async function connect(m) {
+  async function connect(m, auto) {
     const up = live(m)[0];
 
     if (up && await alive(m.id, up.socket)) {
@@ -568,7 +572,7 @@ LogLevel ERROR
     }
     up && dropped(m, up);
     timers.clearTimeout(m.retry);
-    const master = await openMaster(m);
+    const master = await openMaster(m, auto);
 
     master || retryLater(m);
 
@@ -963,7 +967,7 @@ LogLevel ERROR
           for (const name of readdir(file(id)).filter((n) => /^m\d+$/.test(n)).sort()) {
             await alive(id, file(id, name)) ? adopt(m, file(id, name)) : fs.rmSync(file(id, name), { force: true });
           }
-          live(m).length || !/^(connected|connecting|unreachable)$/.test(m.state) || !m.where.host || await connect(m);
+          live(m).length || !/^(connected|connecting|unreachable)$/.test(m.state) || !m.where.host || await connect(m, true);
         }).catch((e) => log(`machines: ${ id }'s restore: ${ e?.message || e }`));
       }
     },

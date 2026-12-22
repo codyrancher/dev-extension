@@ -431,6 +431,20 @@ test('only an agents-api that says it has machines is asked, and one that cannot
   assert.equal(MACHINES_FEATURE, 'machines');
 });
 
+test('an automatic try keeps a machine unreachable: dev-api says connecting only before a first check (review 10042, d)', () => {
+  const pinned = { at: '2026-12-20T12:00:00Z' };
+  const check = { state: 'unreachable', at: '2026-12-20T12:01:00Z', detail: { why: 'timeout', open: false } };
+  const at = Date.parse('2026-12-20T12:05:00Z');
+  // The seed's backoff and a restart's restore try again with no Check pressed: the state stays, `since` at the drop.
+  const retrying = { state: 'unreachable', detail: { why: 'refused', open: false }, since: '2026-12-20T12:02:00Z' };
+
+  assert.deepEqual(machinesState({ pinned, check, checking: '2026-12-20T12:04:59Z' }, null, at), { state: 'unreachable', detail: check.detail }, 'a check running over a known one is not connecting');
+  assert.deepEqual(machinesState({ pinned, check }, retrying, at), { state: 'unreachable', detail: retrying.detail }, 'a later try\'s reason is said');
+  assert.deepEqual(machinesState({ pinned, check }, { ...retrying, since: '2026-12-20T12:00:30Z' }, at), { state: 'unreachable', detail: check.detail }, 'a drop older than the check is the check\'s');
+  assert.deepEqual(machinesState({ pinned, check }, { state: 'connected', detail: {}, since: '2026-12-20T12:04:00Z' }, at), { state: 'connected', detail: {} }, 'back: straight to connected');
+  assert.equal(machinesState({ pinned, check: null, checking: '2026-12-20T12:04:59Z' }, null, at).state, 'connecting', 'only a first check is');
+});
+
 test('machinesList overlays by id and only its own machines', () => {
   const r = { metadata: { namespace: `dev-u-${ A }`, name: 'machine-k3x9q2m7ab', labels: { 'dev.rancher.io/kind': 'machine' } } };
 

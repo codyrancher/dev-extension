@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1047",
+    "date": "2026-12-22",
+    "summary": "On a workspace's Conversation tab on desktop, the stage's action shows once, at the top: the copy under the conversation is gone. Phones keep their bottom bar."
+  },
+  {
     "version": "0.3.1046",
     "date": "2026-12-22",
     "summary": "Antigravity chats get the same tools as Claude, starting with Figma, and every tool added later reaches every chat program automatically. A tool added by hand to one is shared with the others."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1016",
     "date": "2026-12-17",
     "summary": "0.3.1015 again, which a slow install rolled back: on a phone, Back closes the menu drawer and never leaves Workbench for the login page."
-  },
-  {
-    "version": "0.3.1015",
-    "date": "2026-12-17",
-    "summary": "On a phone, the back gesture closes the menu drawer instead of leaving Workbench, and a login page reached while you are still signed in returns you to Workbench."
   }
 ];
 

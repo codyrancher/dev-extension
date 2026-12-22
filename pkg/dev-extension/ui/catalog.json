@@ -381,8 +381,8 @@
     },
     "UiDialog": {
       "source": "components/DevDialog.vue",
-      "purpose": "Confirmation dialog",
-      "props": ["title", "message", "confirmLabel", "danger", "work"],
+      "purpose": "Confirmation dialog; `whole` names words in its message and note (a machine's name, a key's comment) drawn unbroken",
+      "props": ["title", "message", "note", "whole", "confirmLabel", "danger", "work"],
       "replaces": ["dialog"]
     },
     "UiPopover": {

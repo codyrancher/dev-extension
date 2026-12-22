@@ -2220,6 +2220,10 @@ const ROUTES = [
 const CONVERSATION = /^(agent(?:_[a-z0-9-]+)?-\d+|[phm]-[a-z0-9-]+(?:_[a-z0-9-]+)?-\d+)$/;
 // A machine workspace's runs on its machine (machine-transport.mjs), never in this pod: no pane and no terminal here.
 const onMachine = (id) => id.startsWith('m-');
+/** A machine chat's place (A3) as /conversations/new kept it, and null for one in the pod. */
+const machinePlace = (id, dir) => (onMachine(id) ? JSON.parse(fs.readFileSync(`${ dir }/${ id }.machine`, 'utf8')) : null);
+/** Its history here: the home its CLI's transcript is read from, which the transport fills from the machine. */
+const machineCache = (id) => `${ AGENT_ROOT }/.machine-cache/${ id }`;
 /** A workspace's name and where a conversation was started from, as sessions.sh checks them. */
 const PROJECT = /^[a-z0-9]([a-z0-9-]{0,118}[a-z0-9])?$/;
 const LOCATION = /^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$/;
@@ -4242,8 +4246,8 @@ async function buildStructuredAttachOpts(id, opts = {}) {
   const sessionsDir = opts.sessionsDir || SESSIONS_DIR;
   // A machine workspace's runs on its machine (A3): where, as /conversations/new kept it; its home here is the history
   // cache, and its cwd the folder there, which is where its transcript is named from.
-  const place = onMachine(id) ? JSON.parse(fs.readFileSync(`${ sessionsDir }/${ id }.machine`, 'utf8')) : null;
-  const home = place ? `${ AGENT_ROOT }/.machine-cache/${ id }` : opts.home || PANE_HOME;
+  const place = machinePlace(id, sessionsDir);
+  const home = place ? machineCache(id) : opts.home || PANE_HOME;
   const ids = await seedModule('conversation-id.mjs');
   const project = opts.project !== undefined
     ? opts.project
@@ -4356,20 +4360,34 @@ function machineImages(id, text) {
   });
 }
 
-/**
- * A machine chat's attach options (A3, spec D5 and C3): its CLI started or attached to on the machine through
- * machine-transport.mjs, as a process made per start; no pod user, no shell prefix, no pod connection; its history
- * copied into `home` first, and agy's lock asked of the machine.
- */
-async function machineOpts(id, place, { cli, home, sessionId, sessionsDir }) {
+/** A machine chat's machine, as machine-transport.mjs reaches it. */
+async function machineAt(id, place) {
   const service = await machinesOf();
 
   machineChats = await seedModule('machine-transport.mjs');
   if (!service || !machineChats) {
     throw new Error('This agent pod cannot reach machines: machine-ssh.mjs or machine-transport.mjs is not in its seed.');
   }
-  const at = { service, machine: place.id, conv: id, spawn };
+
+  return { service, machine: place.id, conv: id, spawn };
+}
+
+/** Its CLI's transcript copied from the machine into `home` (spec 4): what its history, rested or not, is read from. */
+function machineCopy(at, place, cli, sessionId, home) {
   const logs = `.gemini/antigravity-cli/brain/${ sessionId }/.system_generated/logs`;
+
+  return sessionId && machineChats.machineHistory(at, home, cli === 'agy'
+    ? [`${ logs }/transcript_full.jsonl`, `${ logs }/transcript.jsonl`]
+    : [`.claude/projects/${ place.folder.replace(/\//g, '-') }/${ sessionId }.jsonl`]);
+}
+
+/**
+ * A machine chat's attach options (A3, spec D5 and C3): its CLI started or attached to on the machine through
+ * machine-transport.mjs, as a process made per start; no pod user, no shell prefix, no pod connection; its history
+ * copied into `home` first, and agy's lock asked of the machine.
+ */
+async function machineOpts(id, place, { cli, home, sessionId, sessionsDir }) {
+  const at = await machineAt(id, place);
   const offsetFile = `${ sessionsDir }/${ id }.machine-offset`;
   let kept;
 
@@ -4379,9 +4397,7 @@ async function machineOpts(id, place, { cli, home, sessionId, sessionsDir }) {
   } catch {}
 
   fs.mkdirSync(home, { recursive: true });
-  sessionId && await machineChats.machineHistory(at, home, cli === 'agy'
-    ? [`${ logs }/transcript_full.jsonl`, `${ logs }/transcript.jsonl`]
-    : [`.claude/projects/${ place.folder.replace(/\//g, '-') }/${ sessionId }.jsonl`]);
+  await machineCopy(at, place, cli, sessionId, home);
 
   return {
     machine:    true,
@@ -4390,7 +4406,7 @@ async function machineOpts(id, place, { cli, home, sessionId, sessionsDir }) {
     kept,
     asPaneUser: null,
     isLockHeld: (lock) => machineChats.machineLockHeld(at, lock.slice(home.length + 1)),
-    signedIn:   (yes) => service.signedIn(place.id, cli, yes),
+    signedIn:   (yes) => at.service.signedIn(place.id, cli, yes),
     images:     (text) => machineImages(id, text),
     spawn:      (bin, args) => machineChats.machineChat(at, {
       folder:     place.folder,
@@ -4609,6 +4625,13 @@ async function restStructured(id, reason) {
     say(`rest ${ id }: not marked resting: ${ e?.message || e }`);
   }
   commandAt.delete(id);
+  // A rested machine chat is drawn from its cache (openAdapterChat's restState): brought up to its last turn first,
+  // while its machine is still to hand, so the read needs nothing of the machine. A copy that fails keeps the last.
+  onMachine(id) && await (async() => {
+    const place = machinePlace(id, SESSIONS_DIR);
+
+    await machineCopy(await machineAt(id, place), place, mode === 'acp' ? 'agy' : 'claude', readSessionId(id), machineCache(id));
+  })().catch(() => {});
   await adapterManager.close(id, { reason }).catch((e) => say(`rest ${ id }: adapter close failed: ${ e?.message || e }`));
   say(`RESTED ${ id } ${ mode } ${ reason }`);
   cache.delete(`state:${ id }`);
@@ -4712,10 +4735,12 @@ function openAdapterChat(socket, head, {
   });
   const live = () => wake(mgr, id, () => attachOpts(activeMode));
   const restingFile = `${ sessions }/${ id }.resting`;
-  // CC-3: a resting chat, as its transcript has it, with no agent started for it.
+  // CC-3: a resting chat, as its transcript has it, with no agent started for it. A machine chat's is the cache its
+  // agent read it from, named from its folder there, so the machine is not asked.
   const restState = async() => {
+    const place = machinePlace(id, sessions);
     const turns = (await seedModule('adapter-history.mjs'))?.hydrateAdapterHistory(activeMode, readSessionId(id, sessions), {
-      home, cwd: await paneWorkdir(id), maxTurns: 200,
+      home: place ? machineCache(id) : home, cwd: place ? place.folder : await paneWorkdir(id), maxTurns: 200,
     }) || [];
 
     return shared.chatSocketAdapterState(id, {

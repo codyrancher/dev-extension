@@ -99,7 +99,7 @@ export default {
     </template>
     <Box
       ref="card"
-      pad="3"
+      pad="4"
       min-width="240px"
       max-width="340px"
     >
