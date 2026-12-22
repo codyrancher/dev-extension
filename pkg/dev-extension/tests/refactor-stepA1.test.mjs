@@ -751,8 +751,8 @@ test('the browser and dev-api want the same version, so neither replaces what th
 test('the seed carries the new modules flat, and its service loads them without a top-level import', () => {
   // pane-fork.mjs joined them in step A4b, for agents-api's fork, pane-send.mjs in A5a, for its typing,
   // terminal-socket.mjs and dev-api's ws-frame.mjs in A5b, for its terminals, and chat-frames.mjs and
-  // chat-socket.mjs in A5c, for the chat's push.
-  assert.match(source('../../scripts/gen-seed.mjs'), /const SHARED = \['chat-read\.mjs', 'chat-frames\.mjs', 'subagents\.mjs', 'agy-state\.mjs', 'agy-listing\.mjs', 'chat-socket\.mjs', 'agent-reads\.mjs', 'agent-conversations\.mjs', 'agent-activity\.mjs', 'conversation-id\.mjs', 'terminal-socket\.mjs', 'dev-api\/ws-frame\.mjs', 'pane-fork\.mjs', 'pane-send\.mjs', 'ui-aggregator-api\/owner-name\.mjs'\];/);
+  // chat-socket.mjs in A5c, for the chat's push, and mcp-tools.mjs and mcp-sync.mjs for every CLI's tools.
+  assert.match(source('../../scripts/gen-seed.mjs'), /const SHARED = \['chat-read\.mjs', 'chat-frames\.mjs', 'subagents\.mjs', 'agy-state\.mjs', 'agy-listing\.mjs', 'chat-socket\.mjs', 'agent-reads\.mjs', 'agent-conversations\.mjs', 'agent-activity\.mjs', 'conversation-id\.mjs', 'terminal-socket\.mjs', 'dev-api\/ws-frame\.mjs', 'pane-fork\.mjs', 'pane-send\.mjs', 'ui-aggregator-api\/owner-name\.mjs', 'mcp-tools\.mjs', 'mcp-sync\.mjs'\];/);
   const generated = source('seed.generated.ts');
 
   for (const name of ['state-api.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs']) {

@@ -144,7 +144,7 @@ test('R2: every workspace pane strips KUBERNETES_SERVICE_HOST and _PORT, and nev
   assert.equal(rig.listed(), null);
 });
 
-/** Every file of the seed as the pod gets it: seed/, and the extension's own additions in agent-mcp.ts. */
+/** Every file of the seed as the pod gets it: seed/, the MCP sync it shares, and agent-mcp.ts's additions. */
 function seedTexts() {
   const out = {};
   const walk = (dir) => {
@@ -160,9 +160,10 @@ function seedTexts() {
   };
 
   walk(path.join(PKG, 'seed'));
+  out['mcp-sync.mjs'] = read('mcp-sync.mjs');
   const mcp = read('agent-mcp.ts');
 
-  for (const name of ['FIGMA_MCP_WRAPPER', 'MCP_REFRESH']) {
+  for (const name of ['TOOL_MCP_WRAPPER', 'MCP_REFRESH']) {
     const from = mcp.indexOf(`export const ${ name } = \``);
 
     assert.ok(from >= 0, name);
@@ -180,7 +181,7 @@ test('no seed file falls back to the address: KUBECONFIG=/dev/null is gone, and 
     assert.doesNotMatch(text, /KUBERNETES_SERVICE_(HOST|PORT):=/, `${ name } sets the address`);
   }
   // Mutation: registrar-state.sh's `KUBECONFIG=/dev/null kubectl` back - the first assertion fails.
-  for (const name of ['seed/agent/rancher-credential.sh', 'seed/agent/registrar-state.sh', 'agent-mcp.ts FIGMA_MCP_WRAPPER']) {
+  for (const name of ['seed/agent/rancher-credential.sh', 'seed/agent/registrar-state.sh', 'agent-mcp.ts TOOL_MCP_WRAPPER']) {
     assert.ok(texts[name].includes(`KUBECONFIG=${ MARKER }`), name);
   }
   assert.match(texts['seed/claude-credentials.mjs'], /const POD_KUBECONFIG = '\/seed\/pod-kubeconfig';/);

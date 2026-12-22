@@ -4177,6 +4177,30 @@ function ensureAgyTrust(cwd, home) {
   } catch { /* best-effort */ }
 }
 
+let mcpPass = null;
+let mcpSaid = '';
+const MCP_EVERY_MS = Number(process.env.STATE_API_MCP_MS) || 60_000;
+
+/**
+ * Every CLI's MCP config in step with Workbench's tools (mcp-sync.mjs), as the pane user so the files stay theirs:
+ * with the person's store read, or, `quick` before a chat starts, with its last answer and any hand change since. One
+ * at a time (a call while one runs gets that one), and said only when the answer changes: it is names, never values.
+ */
+function syncMcpTools(quick) {
+  mcpPass ||= (async() => {
+    if (fs.existsSync(`${ SEED }/mcp-sync.mjs`)) {
+      const got = await runOnce(asPaneUser(['node', `${ SEED }/mcp-sync.mjs`, 'sync', PANE_HOME, ...(quick ? ['quick'] : [])]), 30_000);
+      const line = got.ok ? got.text.trim() : `not kept in step: ${ got.error }`;
+
+      line === mcpSaid || say(`mcp tools: ${ (mcpSaid = line) }`);
+    }
+  })().finally(() => {
+    mcpPass = null;
+  });
+
+  return mcpPass;
+}
+
 async function prepareStructuredEnv({
   cli, cwd, home, prefix,
 }) {
@@ -4189,6 +4213,8 @@ async function prepareStructuredEnv({
       await runOnce(['/bin/sh', `${ SEED }/${ script }`, ...args], preflightTimeout);
     }
   }
+  // Not held up past the others' bound by a pass reading the store: the next chat has what that one finds.
+  await Promise.race([syncMcpTools(true), new Promise((resolve) => setTimeout(resolve, preflightTimeout))]);
   if (cli === 'agy') {
     ensureAgyTrust(cwd, home);
   } else if (cli === 'claude') {
@@ -4298,6 +4324,8 @@ async function buildStructuredAttachOpts(id, opts = {}) {
     allowDangerouslySkipPermissions,
     env,
     asPaneUser,
+    // For a CLI that takes its tools on ACP's session/new rather than from a file (mcp-tools.mjs, SINKS' `acp`).
+    mcpServers:  (await seedModule('mcp-sync.mjs'))?.acpServers(effectiveCli, home) || [],
     ...machine,
   };
 }
@@ -4357,6 +4385,8 @@ async function machineOpts(id, place, { cli, home, sessionId, sessionsDir }) {
 
   return {
     machine:    true,
+    // Nothing of the pod's tools reaches a machine (mcp-tools.mjs EXCLUDED, spec M10).
+    mcpServers: [],
     kept,
     asPaneUser: null,
     isLockHeld: (lock) => machineChats.machineLockHeld(at, lock.slice(home.length + 1)),
@@ -5640,6 +5670,9 @@ server.listen(PORT, '0.0.0.0', () => {
   say(`version ${ VERSION } listening on ${ PORT }${ token ? '' : ' (no token yet; serving nothing until one appears)' }`);
   restoreStructuredSessions().catch((e) => say(`restore structured: ${ e?.message || e }`));
   machinesOf().then((service) => service?.restore()).catch((e) => say(`restore machines: ${ e?.message || e }`));
+  // The pod's boot used to start this (mcp-refresh.mjs); here it changes with every release, not with the pod.
+  syncMcpTools();
+  setInterval(syncMcpTools, MCP_EVERY_MS).unref?.();
   seedModule('structured-idle.mjs').then((lib) => lib && setInterval(() => {
     restIdleStructured(lib).catch((e) => say(`idle pass: ${ e?.message || e }`));
   }, lib.PASS_MS).unref?.());

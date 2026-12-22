@@ -35,9 +35,11 @@ const PKG = path.join(here, '..', 'pkg', 'dev-extension');
  * dev-api/, which /seed holds flat as `ws-frame.mjs`) and what the page, dev-api and agents-api agree
  * a terminal's socket says (terminal-socket.mjs). Since step A5c it pushes an open chat on one too:
  * what that socket says (chat-socket.mjs), and the chat's frames taken apart (chat-frames.mjs), which
- * it reads to follow the offsets and to send only a read that says something new.
+ * it reads to follow the offsets and to send only a read that says something new. The MCP tools every
+ * CLI is given (mcp-tools.mjs, which the page reads too) and what keeps each CLI's config in step with
+ * them and starts them (mcp-sync.mjs, the pod's alone).
  */
-const SHARED = ['chat-read.mjs', 'chat-frames.mjs', 'subagents.mjs', 'agy-state.mjs', 'agy-listing.mjs', 'chat-socket.mjs', 'agent-reads.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'terminal-socket.mjs', 'dev-api/ws-frame.mjs', 'pane-fork.mjs', 'pane-send.mjs', 'ui-aggregator-api/owner-name.mjs'];
+const SHARED = ['chat-read.mjs', 'chat-frames.mjs', 'subagents.mjs', 'agy-state.mjs', 'agy-listing.mjs', 'chat-socket.mjs', 'agent-reads.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'terminal-socket.mjs', 'dev-api/ws-frame.mjs', 'pane-fork.mjs', 'pane-send.mjs', 'ui-aggregator-api/owner-name.mjs', 'mcp-tools.mjs', 'mcp-sync.mjs'];
 const OUT = path.join(here, '..', 'pkg', 'dev-extension', 'seed.generated.ts');
 
 // shell.sh un-flattens skill directories with the separator this product's pods use. The token
