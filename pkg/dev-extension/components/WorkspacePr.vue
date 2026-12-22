@@ -90,7 +90,7 @@ import { LINK_WAIT_MS } from '../workspace-link.mjs';
 import { conversationUnread } from '../conversation-unread.mjs';
 import { discussionSessionsKnown } from '../discussion-button.mjs';
 import {
-  discussionSpot, discussionRef, landsInPlace, awayOf, anchorLookup, anchorShown, anchorWhere,
+  discussionSpot, discussionRef, landsInPlace, awayOf, anchorLookup, anchorShown, anchorWhere, entryBelongs,
 } from '../discussion-anchor.mjs';
 import { keptAnchor } from '../discussion-anchor';
 import { onReadMarks, markConversationRead } from '../conversation-reads';
@@ -1612,7 +1612,7 @@ function saveShared(id: number | string, session: string) {
   });
 }
 
-function mergeShared(open: Record<string, { session: string }>) {
+function mergeShared(open: Record<string, { session: string; at?: string }>) {
   const shut = Object.keys(sharedHeard).filter((id) => !open[id] && !sharedSaving.has(id));
 
   sharedHeard = { ...open };
@@ -1636,6 +1636,13 @@ function mergeShared(open: Record<string, { session: string }>) {
     const made = localComments.value.find((c) => c.id === num)?.created_at;
 
     if (!Number.isFinite(num) || made === undefined) {
+      continue;
+    }
+    const row = ((heardDoc.value?.conversations || []) as Json[]).find((r) => String(r?.id) === d.session);
+
+    // An entry from before this finding was made is the one its number had before (entryBelongs): opened here, it put
+    // that conversation under a finding never discussed. It stays in the preferences; its conversation keeps its links.
+    if (!entryBelongs({ at: d.at, born: row?.bornAt, made })) {
       continue;
     }
     openDiscussions.add(num);

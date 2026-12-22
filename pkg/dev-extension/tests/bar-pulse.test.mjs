@@ -14,8 +14,9 @@ import {
 } from './ui-cascade.mjs';
 import { inboxView } from '../inbox-items.mjs';
 import { inboxStateMark } from '../inbox-state.mjs';
+import { tipAfterMove } from '../ui/tip-after-move.mjs';
 
-const button = primitive('ui/base/UiIconButton.vue', 'icon-btn');
+const button = primitive('ui/base/UiIconButton.vue', 'icon-btn', { '../tip-after-move.mjs': { tipAfterMove } });
 const PHONE = { width: 390, reducedMotion: false, hover: false };
 const DESKTOP = { width: 1440, reducedMotion: false, hover: false };
 const BREATHES = 'dev-unseen-bar 2.4s ease-in-out var(--dev-unseen-cycles)';

@@ -485,6 +485,20 @@ export function landsInPlace({
   return !session || session === conversation;
 }
 
+/**
+ * Whether the person's entry for an open discussion under a finding's number (`<repo>#<pr>:<n>`, open-discussions.ts)
+ * is that finding's. dev-api hands a deleted finding's number to the next one filed, and the entry stays under the
+ * number, so it is the finding's only when it was written (`at`) or its conversation began (`born`) no earlier than
+ * the finding was made (`made`). A finding whose making is not known keeps it, as every finding did.
+ *
+ * @param {{ at?: any, born?: any, made?: any }} [when] each an ISO time or milliseconds
+ */
+export function entryBelongs({ at = '', born = '', made = '' } = {}) {
+  const ms = (/** @type {any} */ t) => (typeof t === 'number' ? t : Date.parse(String(t || ''))) || 0;
+
+  return Math.max(ms(at), ms(born)) >= ms(made);
+}
+
 /** The title a comment's discussion has, from its key alone: a reply and a thread are both `gh`, read as a thread. */
 const KEY_TITLE = { '': 'comment', rd: 'draft', gh: 'thread' };
 
