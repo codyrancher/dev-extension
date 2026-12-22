@@ -11,7 +11,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   {
     "version": "0.3.1048",
     "date": "2026-12-22",
-    "summary": "Read the discussion opens the pull request at the discussion, with its code and comment above it, even when the finding was since posted or deleted. It no longer opens a separate window."
+    "summary": "Read the discussion opens the pull request at the discussion, with its code and comment above it, even after the finding was posted or deleted. Bell actions lose their dark band."
   },
   {
     "version": "0.3.1047",
