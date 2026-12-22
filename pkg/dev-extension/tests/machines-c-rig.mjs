@@ -191,6 +191,10 @@ export function machinePage({
         return true;
       },
       async trust() {
+        if (state.trustFails) {
+          throw state.trustFails;
+        }
+
         return true;
       },
       useKey() {
@@ -422,6 +426,7 @@ export function machinePage({
       return terminal(tab, title);
     },
     machineFolderShown:            words.machineFolderShown,
+    machineNewKeyUnread:           words.machineNewKeyUnread,
     machineStatus:                 words.machineStatus,
     machinePageActions,
     machinePageEmpty,
