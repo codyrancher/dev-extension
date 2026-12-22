@@ -1,1 +1,1 @@
-0.3.1046	19c4e946b44b0aed	Antigravity chats get the same tools as Claude, starting with Figma, and every tool added later reaches every chat program automatically. A tool added by hand to one is shared with the others.
+0.3.1047	19c4e946b44b0aed	On a workspace's Conversation tab on desktop, the stage's action shows once, at the top: the copy under the conversation is gone. Phones keep their bottom bar.
