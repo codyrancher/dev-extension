@@ -202,6 +202,13 @@ export default {
       return machinePageEmpty(this.machine, this.folder);
     },
 
+    /** Under "Nothing open yet": where to open one, or what is kept of the chats closed here. */
+    emptyText() {
+      const closed = this.closedChats.length;
+
+      return closed ? `${ this.closedWords }. Everything said in ${ closed === 1 ? 'it' : 'them' } is kept.` : this.empty.text;
+    },
+
     /** Its words while Check again runs, which only the machine line says (section 8). */
     signingIn() {
       const name = this.machine?.name || 'the machine';
@@ -920,6 +927,17 @@ export default {
         @close="error = ''"
       />
 
+      <!--
+        A phone with nothing open: the same words as 1440, above the New row, which is how to act on them; closed chats
+        keep their own row (designs/machines/screens-s1.md, section 8, W3).
+      -->
+      <UiEmptyState
+        v-if="narrow && !tabs.length"
+        icon="icon-terminal"
+        :title="empty.title"
+        :description="emptyText"
+        data-testid="machine-workspace-empty-phone"
+      />
       <!-- A phone: the tabs are rows, each opening its terminal or chat in a sheet, as a pod workspace's conversations are. -->
       <Stack
         v-if="narrow"
@@ -1194,7 +1212,7 @@ export default {
           v-if="!tabs.length"
           icon="icon-terminal"
           :title="empty.title"
-          :description="closedChats.length ? `${ closedWords }. Everything said in ${ closedChats.length === 1 ? 'it' : 'them' } is kept.` : empty.text"
+          :description="emptyText"
           fill
           data-testid="machine-workspace-empty"
         >

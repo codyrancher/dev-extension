@@ -65,14 +65,14 @@ function observers(t) {
   return made;
 }
 
-/** A list over an item at the window's foot, whose panel measures `size.height`. */
-function list(t, size) {
+/** A list over an item at the window's foot (or `at`, on `side`), whose panel measures `size.height`. */
+function list(t, size, { side = 'above', at = { top: 700, bottom: 724 } } = {}) {
   const rect = HTMLElement.prototype.getBoundingClientRect;
 
   HTMLElement.prototype.getBoundingClientRect = function() {
     if (this.id === 'item') {
       return {
-        top: 700, bottom: 724, left: 900, right: 1000, width: 100, height: 24,
+        ...at, left: 900, right: 1000, width: 100, height: at.bottom - at.top,
       };
     }
     if (this.classList.contains('dev-popover')) {
@@ -92,7 +92,7 @@ function list(t, size) {
   item.id = 'item';
   document.body.appendChild(item);
   const shown = mount(() => h(Pop, {
-    open: state.open, anchor: item, side: 'above', role: 'group', 'aria-label': 'Machines', onClose: () => (state.open = false),
+    open: state.open, anchor: item, side, role: 'group', 'aria-label': 'Machines', onClose: () => (state.open = false),
   }, { default: () => [h('div', 'rows')] }));
 
   t.after(() => {
@@ -130,4 +130,34 @@ test('a list whose rows grow while it is open is placed again, still above its i
   assert.equal(made.length, 2, 'opened again: watched again');
   assert.equal(made[0].gone, true);
   assert.equal(made[1].gone, false);
+});
+
+test('a popover stops at the footer\'s top: one that fits below its control only over the footer goes above it (c)', async(t) => {
+  observers(t);
+  const root = document.documentElement;
+
+  t.after(() => root.style.removeProperty('--dev-footer-h'));
+  const size = { height: 150 };
+  const placed = async(footer) => {
+    if (footer) {
+      root.style.setProperty('--dev-footer-h', footer);
+    } else {
+      root.style.removeProperty('--dev-footer-h');
+    }
+    const ui = list(t, size, { side: 'below', at: { top: 580, bottom: 600 } });
+
+    ui.state.open = true;
+    await flush();
+    const top = parseFloat(ui.panel().style.top);
+
+    ui.state.open = false;
+    await flush();
+
+    return top;
+  };
+
+  assert.equal(window.innerHeight, 768);
+  assert.equal(await placed(''), 604, 'no footer: below, down to y 754');
+  assert.equal(await placed('40px'), 580 - 4 - 150, 'a 40px footer from y 728: above its control instead');
+  assert.equal(await placed('4px'), 604, 'a footer it clears: below as before');
 });
