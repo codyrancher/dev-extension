@@ -222,7 +222,20 @@ export function machinePage({
     UiDialog:             Dialog,
     UiDot:                stub('UiDot'),
     UiEmptyState:         stub('UiEmptyState', { slots: ['actions'] }),
-    UiHeading:            stub('UiHeading'),
+    // Page's frame: its title, then the lede and the actions as they are slotted, then the body.
+    Page:                 {
+      name:         'Page',
+      inheritAttrs: false,
+      props:        { title: String, fill: Boolean },
+      render() {
+        return Vue.h('div', { 'data-stub': 'Page', 'data-fill': String(!!this.fill), ...this.$attrs }, [
+          Vue.h('h1', { 'data-page-title': '' }, this.title),
+          Vue.h('div', { 'data-page-lede': '' }, this.$slots.lede?.()),
+          this.$slots.actions ? Vue.h('div', { 'data-page-actions': '' }, this.$slots.actions()) : null,
+          ...(this.$slots.default?.() || []),
+        ]);
+      },
+    },
     UiIcon:               stub('UiIcon'),
     UiIconButton:         stub('UiIconButton', { tag: 'button' }),
     UiInput:              Input,

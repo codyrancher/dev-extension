@@ -116,9 +116,17 @@ export default {
   padding:    var(--dev-page-top, var(--dev-space-2)) var(--dev-inset) var(--dev-inset);
   overflow-y: auto;
 
+  /*
+   * A column, so a body that fills (a Stack or Box with `fill`) takes the height the header leaves: a machine
+   * workspace's terminal strip down to the footer. At least the screen's height on a phone too, where the page grows
+   * with its rows, so an action bar after a Spacer sits at the foot of the screen rather than under the last row.
+   */
   &--fill {
-    height:     100%;
-    min-height: 0;
+    display:        flex;
+    flex:           1 0 auto;
+    flex-direction: column;
+    height:         100%;
+    min-height:     0;
   }
 
   /* Each of the page's blocks, its header included, stops at the column's width; nothing centers them. */

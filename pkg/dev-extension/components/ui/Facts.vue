@@ -104,10 +104,16 @@ export default {
 
   /* ── workspace design ── one wrapping line: "label value · label value" */
   &--strip {
+    // Every fact has its `·` before it, and the strip starts that far to the left with the `·` clipped off: where it
+    // wraps, the next line does not start with one either. The 4px after it is the fact's own gap.
+    --dev-facts-sep: 19px;
+
     display:     flex;
     flex-wrap:   wrap;
     align-items: center;
     gap:         2px 0;
+    margin-left: calc(-1 * (var(--dev-facts-sep) + 4px));
+    clip-path:   inset(-4px -4px -4px var(--dev-facts-sep));
     font-size:   var(--dev-font-sm, 12px);
     line-height: var(--dev-font-sm-lh, 16px);
 
@@ -119,10 +125,12 @@ export default {
       white-space: nowrap;
     }
 
-    > :deep(div + div)::before {
-      content: '·';
-      margin:  0 8px;
-      color:   var(--muted);
+    > :deep(div)::before {
+      content:    '·';
+      flex:       none;
+      width:      var(--dev-facts-sep);
+      text-align: center;
+      color:      var(--muted);
     }
 
     :deep(dt) {

@@ -5,138 +5,45 @@
 // there is lost the next time it is regenerated. `agentSourceFiles()` is the seam the extension
 // owns, and these files are added through it.
 //
-// Only Figma today. The shape is general because the second one will want the same three things:
-// a key in the person's own secret store, a wrapper that fetches it at spawn time, and a line in
-// the agent's CLAUDE file saying the tool exists.
+// Which servers there are, and how each CLI takes them, is mcp-tools.mjs's alone: a tool added there
+// reaches every CLI, and a CLI added to agent-clis.mjs needs its way of taking them there too.
+
+import { TOOLS } from './mcp-tools.mjs';
 
 /**
- * Fetch the key and exec the server, rather than writing the key into a config file.
+ * What a CLI starts a Workbench tool with: `/seed/<name>-mcp.sh` for each tool in mcp-tools.mjs, which runs that tool
+ * by its own name (mcp-sync.mjs `run`). The key is fetched as the server starts rather than written into a config:
+ * `~/.claude.json` lives on a hostPath that outlives the pod, and a token written there sits in plain text on the node
+ * for as long as the volume does. Revoking the key in Settings is enough to stop it working.
  *
- * `~/.claude.json` lives on a hostPath that outlives the pod, and a token written into it is a
- * token sitting in plain text on the node for as long as the volume exists. The pod is already
- * cluster-admin, so it can read the Secret itself at the moment the server starts; nothing is
- * stored, and revoking the key in Settings is enough to stop it working.
- *
- * The store is the pod's own person's, by name (seed/agent/person-store.mjs): GET $API/me says whose
- * this pod is, and their store is `dev-u-<id>/secrets` once Finish has moved it. Before that there is
- * no key, never the old store in dev-system. Not the first store a label finds: the pod is shared,
- * and that was whoever's store sorted first.
+ * The store is the pod's own person's, by name (seed/agent/person-store.mjs): GET $API/me says whose this pod is, and
+ * their store is `dev-u-<id>/secrets` once Finish has moved it. Before that there is no key, never the old store in
+ * dev-system, and never the first store a label finds: the pod is shared.
  */
-export const FIGMA_MCP_WRAPPER = `#!/bin/sh
-# Started by claude as an MCP server; speaks stdio, so nothing may be printed on stdout.
+export const TOOL_MCP_WRAPPER = `#!/bin/sh
+# Started by a CLI as an MCP server; speaks stdio, so nothing may be printed on stdout.
 set -e
 
-# Assume nothing about the environment. An MCP client may hand a server a bare one, and this
-# script needs three things that are normally inherited: a PATH that has kubectl, node and npx on it,
-# a HOME for npx to work in, and a kubeconfig for the key lookup. Without them the lookup below fails
-# and the server exits before it speaks, which the client reports as the connection closing rather
-# than as anything diagnosable. The kubeconfig is the pod's own account by name (multi-user phase 3,
-# I8): the store is read as the pod, and a pane has no apiserver address for kubectl to fall back on.
+# Assume nothing about the environment. An MCP client may hand a server a bare one, and this needs three things that
+# are normally inherited: a PATH with kubectl, node and npx on it, a HOME for npx to work in, and a kubeconfig for the
+# key lookup. Without them the lookup fails and the server exits before it speaks, which the client reports as the
+# connection closing rather than as anything diagnosable. The kubeconfig is the pod's own account by name (multi-user
+# phase 3, I8): the store is read as the pod, and a pane has no apiserver address for kubectl to fall back on.
 PATH="\${PATH:-}:/workspace/.home/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export PATH
 : "\${HOME:=/workspace/.home}"
 KUBECONFIG=/seed/pod-kubeconfig
 export HOME KUBECONFIG
 
-KEY=$(node /seed/person-store.mjs FIGMA_API_KEY 2>/dev/null || true)
-
-if [ -z "$KEY" ]; then
-  echo "No Figma key is set; add one in Workbench's Settings." >&2
-  exit 1
-fi
-
-# Images land somewhere deliberate. Without --image-dir the server writes them under its own
-# working directory, which for a server claude spawns is \`/\` - so a download would scatter
-# files into the container root. Under the workspace instead, which is the durable half of this
-# pod and already where everything else a conversation produces goes.
-IMAGES=/workspace/.figma-images
-mkdir -p "$IMAGES" 2>/dev/null || true
-
-# No telemetry: this runs on somebody's own machine against their own designs, and the usage
-# ping is not theirs to send.
-# A cache of its own, and a pinned version below.
-#
-# Shared with the agent's own npm cache this breaks the moment anything runs npm as root in that
-# HOME: the cache fills with root-owned files and every later run as node fails EACCES, which
-# reaches claude as a server that will not start rather than as a permissions error.
-export npm_config_cache=/workspace/.npm-mcp
-mkdir -p "$npm_config_cache" 2>/dev/null || true
-
-FIGMA_API_KEY="$KEY" DO_NOT_TRACK=1 FRAMELINK_TELEMETRY=off \
-  exec npx -y figma-developer-mcp@0.13.2 --stdio --image-dir="$IMAGES"
+exec node /seed/mcp-sync.mjs run "$(basename "$0" -mcp.sh)"
 `;
 
 /**
- * Put the server in the agent's claude config when a key is set, and take it out when it is not.
- *
- * Run on a loop rather than once at boot, because the key is set on a web page and the pod is
- * not going to be restarted for it: a key saved in Settings should mean the next conversation
- * opened has Figma, not the next time somebody rolls this deployment.
- *
- * claude reads this file when it starts, so a conversation already running does not gain the
- * server; the one opened after it does.
+ * What the pod's boot still starts (withMcpBoot). It kept `~/.claude.json` in step until the loop moved to agents-api
+ * (mcp-sync.mjs), which a release restarts where this needed the pod to. It ends at once: boot.sh and the splice stay
+ * as they are, so the pod is not rolled for it.
  */
-export const MCP_REFRESH = `// Keep ~/.claude.json's mcpServers in step with the secret store. See agent-mcp.ts.
-import fs from 'node:fs';
-import path from 'node:path';
-import { personStoreValue } from './person-store.mjs';
-
-// Not \`process.env.HOME\`. boot.sh runs as root, so a process it starts inherits \`/root\`,
-// while the panes - and therefore claude, and therefore the config this has to edit - run as
-// node out of the workspace. Taking HOME on trust meant writing a file nobody reads, and
-// because the config was simply missing there, doing it silently.
-const HOME = process.env.CLAUDE_HOME || '/workspace/.home';
-const CONFIG = path.join(HOME, '.claude.json');
-const EVERY_MS = 60000;
-
-const SERVERS = {
-  // No \`env\` key. Given one, claude hands the server that environment and only that, so an
-  // empty object means a server spawned with no PATH, no HOME and none of the Kubernetes
-  // service variables - which is a wrapper that cannot find kubectl, exits 1, and reaches
-  // claude as CONNECTION_CLOSED. The wrapper now also stands on its own; this is the other half.
-  figma: { command: '/bin/sh', args: ['/seed/figma-mcp.sh'] },
-};
-
-/** Which servers have the secret they need, in the pod's own person's store (person-store.mjs). */
-function available() {
-  return personStoreValue('FIGMA_API_KEY') ? { figma: SERVERS.figma } : {};
-}
-
-function tick() {
-  let config = {};
-
-  try {
-    config = JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
-  } catch {
-    // A pod whose claude has not run yet has no config; there is nothing to add it to, and the
-    // next tick will find one. Writing a file claude has not created is how its own defaults
-    // get lost.
-    return;
-  }
-
-  const want = available();
-  const have = config.mcpServers || {};
-  // Only the servers this file owns are touched; anything a person added by hand stays.
-  const ours = Object.keys(SERVERS);
-  const next = { ...have };
-
-  for (const name of ours) {
-    if (want[name]) {
-      next[name] = want[name];
-    } else {
-      delete next[name];
-    }
-  }
-  if (JSON.stringify(next) === JSON.stringify(have)) {
-    return;
-  }
-  config.mcpServers = next;
-  fs.writeFileSync(CONFIG, JSON.stringify(config, null, 2));
-  console.log(\`[mcp] servers now: \${ Object.keys(next).join(', ') || 'none' }\`);
-}
-
-tick();
-setInterval(tick, EVERY_MS);
+export const MCP_REFRESH = `// The MCP loop is agents-api's now (mcp-sync.mjs); see agent-mcp.ts.
 `;
 
 /** What the agent is told about the servers, appended to its CLAUDE file. */
@@ -162,7 +69,7 @@ keeping:
 /** The extension's own files, added to the generated seed. */
 export function mcpSeedFiles(): Record<string, string> {
   return {
-    'figma-mcp.sh': FIGMA_MCP_WRAPPER,
+    ...Object.fromEntries(Object.keys(TOOLS).map((name) => [`${ name }-mcp.sh`, TOOL_MCP_WRAPPER])),
     'mcp-refresh.mjs': MCP_REFRESH,
   };
 }

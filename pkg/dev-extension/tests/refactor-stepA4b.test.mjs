@@ -1254,7 +1254,7 @@ test('new routes, not a new version, and nothing the agent pod\'s template hashe
   assert.equal(AGENTS_API_VERSION, 3);
   assert.ok(service.includes("['/conversations/fork', async(input) => {"), 'agents-api writes /conversations/fork');
   assert.ok(service.includes("['/conversations/screen', async(url) => {"), 'agents-api reads /conversations/screen');
-  assert.match(read('../../scripts/gen-seed.mjs'), /'pane-fork\.mjs', 'pane-send\.mjs', 'ui-aggregator-api\/owner-name\.mjs'\];/);
+  assert.match(read('../../scripts/gen-seed.mjs'), /'pane-fork\.mjs', 'pane-send\.mjs', 'ui-aggregator-api\/owner-name\.mjs', 'mcp-tools\.mjs', 'mcp-sync\.mjs'\];/);
   const generated = read('seed.generated.ts');
   const files = Function(`return ${ generated.slice(generated.indexOf('{'), generated.lastIndexOf('}') + 1) }`)();
 

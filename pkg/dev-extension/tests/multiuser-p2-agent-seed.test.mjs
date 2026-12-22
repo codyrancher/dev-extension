@@ -117,8 +117,8 @@ test('static: no secrets list and no .items[0] in agent-mcp.ts or the agent pod\
     assert.doesNotMatch(text, /items\[0\]/, file);
     assert.doesNotMatch(text, /'get', 'secrets', '-n', 'dev-system'/, file);
   }
-  assert.match(templateOf(read('agent-mcp.ts'), 'FIGMA_MCP_WRAPPER'), /^KEY=\$\(node \/seed\/person-store\.mjs FIGMA_API_KEY 2>\/dev\/null \|\| true\)$/m);
-  assert.match(templateOf(read('agent-mcp.ts'), 'MCP_REFRESH'), /import \{ personStoreValue \} from '\.\/person-store\.mjs';/);
+  assert.match(templateOf(read('agent-mcp.ts'), 'TOOL_MCP_WRAPPER'), /^exec node \/seed\/mcp-sync\.mjs run "\$\(basename "\$0" -mcp\.sh\)"$/m);
+  assert.match(read('mcp-sync.mjs'), /const \{ personStoreValue \} = await import\('\.\/person-store\.mjs'\);/);
   // It reaches /seed as an executable; its comments do not (scripts/seed-strip.mjs).
   assert.match(read('seed.generated.ts'), /"person-store\.mjs": "#!\/usr\/bin\/env node\\n/, 'it reaches /seed');
 });
@@ -188,13 +188,20 @@ test('rancher-ec2.mjs takes the AWS network from the caller\'s store, with two s
   assert.match(ec2, /const store = personStoreData\(\);\n\s+const id = personStoreValue\('GITHUB_OAUTH_CLIENT_ID', store\);/);
 });
 
+/** The three files /seed has that start and offer a tool, beside each other in the fakes' folder, as they are there. */
+function seedMcp(dir) {
+  for (const file of ['mcp-sync.mjs', 'mcp-tools.mjs', 'seed/agent/person-store.mjs']) {
+    fs.copyFileSync(path.join(PKG, file), path.join(dir, path.basename(file)));
+  }
+}
+
 test('the Figma wrapper starts the server with the person\'s own key, and without one says so', (t) => {
-  const wrapper = templateOf(read('agent-mcp.ts'), 'FIGMA_MCP_WRAPPER').replace('/seed/person-store.mjs', path.join(PKG, 'seed/agent/person-store.mjs'));
   const run = (me) => {
     const f = fakes(t, { me, stores: TWO_STORES });
     const script = path.join(f.dir, 'figma-mcp.sh');
 
-    fs.writeFileSync(script, wrapper);
+    seedMcp(f.dir);
+    fs.writeFileSync(script, templateOf(read('agent-mcp.ts'), 'TOOL_MCP_WRAPPER').replace('/seed/mcp-sync.mjs', path.join(f.dir, 'mcp-sync.mjs')));
 
     return spawnSync('/bin/sh', [script], { encoding: 'utf8', env: { ...f.env, HOME: f.dir }, cwd: f.dir });
   };
@@ -211,23 +218,28 @@ test('the Figma wrapper starts the server with the person\'s own key, and withou
   }
 });
 
-test('the refresher offers Figma by the person\'s own store, not by whoever has a key', (t) => {
-  const refresh = templateOf(read('agent-mcp.ts'), 'MCP_REFRESH');
+test('the sync offers Figma by the person\'s own store, not by whoever has a key, to every CLI', (t) => {
   const tick = (me) => {
     const f = fakes(t, { me, stores: TWO_STORES });
+    const home = path.join(f.dir, 'home');
 
-    fs.writeFileSync(path.join(f.dir, 'mcp-refresh.mjs'), refresh);
-    fs.copyFileSync(path.join(PKG, 'seed/agent/person-store.mjs'), path.join(f.dir, 'person-store.mjs'));
-    fs.writeFileSync(path.join(f.dir, '.claude.json'), '{"mcpServers":{}}');
-    // It ticks once at start and then every minute: the first tick is all that is waited for.
-    spawnSync(process.execPath, [path.join(f.dir, 'mcp-refresh.mjs')], { encoding: 'utf8', env: { ...f.env, CLAUDE_HOME: f.dir }, timeout: 2500 });
+    seedMcp(f.dir);
+    fs.mkdirSync(home);
+    fs.writeFileSync(path.join(home, '.claude.json'), '{"mcpServers":{}}');
+    const done = spawnSync(process.execPath, [path.join(f.dir, 'mcp-sync.mjs'), 'sync', home], { encoding: 'utf8', env: f.env, timeout: 10_000 });
 
-    return Object.keys(JSON.parse(fs.readFileSync(path.join(f.dir, '.claude.json'), 'utf8')).mcpServers);
+    assert.equal(done.status, 0, done.stderr);
+    assert.doesNotMatch(done.stdout + done.stderr, /FAKE-figma/, 'names only');
+
+    // agy's is made for a server to go in, and not for none.
+    return ['.claude.json', '.gemini/config/mcp_config.json'].map((file) => (fs.existsSync(path.join(home, file))
+      ? Object.keys(JSON.parse(fs.readFileSync(path.join(home, file), 'utf8')).mcpServers)
+      : []));
   };
 
-  assert.deepEqual(tick(MOVED_ME), ['figma']);
-  assert.deepEqual(tick({ ...MOVED_ME, owner: 'local---u-ccccc', userId: 'u-ccccc' }), [], 'B has a key, and C is not offered it');
-  assert.deepEqual(tick(LEGACY_ME), [], 'A\'s old store has a key, and it is not read before the move');
+  assert.deepEqual(tick(MOVED_ME), [['figma'], ['figma']]);
+  assert.deepEqual(tick({ ...MOVED_ME, owner: 'local---u-ccccc', userId: 'u-ccccc' }), [[], []], 'B has a key, and C is not offered it');
+  assert.deepEqual(tick(LEGACY_ME), [[], []], 'A\'s old store has a key, and it is not read before the move');
 });
 
 test('the guide writes the person\'s own layout through dev-api, and the cluster\'s only after can-i', () => {

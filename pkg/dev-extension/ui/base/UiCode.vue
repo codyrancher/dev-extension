@@ -25,6 +25,15 @@ export default {
       default: false,
     },
 
+    /**
+     * With `wrap`, for a block holding a key, a fingerprint or a token: it breaks anywhere and its lines come out even,
+     * so a wrapped one never leaves a character or two on a line of their own, which reads as a different value.
+     */
+    balance: {
+      type:    Boolean,
+      default: false,
+    },
+
     /** Optional max-height constraint for scrollable code blocks (e.g. '260px'). */
     maxHeight: {
       type:    String,
@@ -66,7 +75,7 @@ export default {
       ref="pre"
       v-clean-tooltip="title || undefined"
       class="ui-code ui-code--block"
-      :class="{ 'ui-code--wrap': wrap }"
+      :class="{ 'ui-code--wrap': wrap, 'ui-code--balance': wrap && balance }"
       :style="maxHeight ? { maxHeight } : undefined"
     ><code><slot /></code></pre>
   </div>
@@ -74,7 +83,7 @@ export default {
     v-clean-tooltip="title || undefined"
     v-else-if="block"
     class="ui-code ui-code--block"
-    :class="{ 'ui-code--wrap': wrap }"
+    :class="{ 'ui-code--wrap': wrap, 'ui-code--balance': wrap && balance }"
     :style="maxHeight ? { maxHeight } : undefined"
   ><code><slot /></code></pre>
   <code
@@ -121,6 +130,11 @@ export default {
   &--wrap {
     white-space: pre-wrap;
     word-break:  break-word;
+  }
+
+  &--balance {
+    word-break: break-all;
+    text-wrap:  balance;
   }
 }
 

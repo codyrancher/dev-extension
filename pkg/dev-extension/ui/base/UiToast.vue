@@ -131,14 +131,21 @@ export default {
 </template>
 
 <style lang="scss" scoped>
+/*
+ * Every bottom stands on the window's footer (--dev-footer-h, which AppShell keeps on the document while it draws one,
+ * and none on a phone), so a toast that waits to be closed is never over its meters. A centered toast is as wide as its
+ * words, up to the window less 16px a side: placed at 50% with no width, it shrank to the half of the window right of
+ * its left edge, and five words took four lines on a phone.
+ */
 .ui-toast {
   position:      fixed;
   left:          50%;
-  bottom:        calc(var(--dev-space-5, 24px) + env(safe-area-inset-bottom, 0px));
+  bottom:        calc(var(--dev-space-5, 24px) + var(--dev-footer-h, 0px) + env(safe-area-inset-bottom, 0px));
   z-index:       var(--dev-z-toast, 200);
   display:       inline-flex;
   align-items:   center;
   gap:           var(--dev-space-3);
+  width:         max-content;
   max-width:     min(720px, calc(100vw - 2 * var(--dev-space-4, 16px)));
   padding:       var(--dev-space-2) var(--dev-space-4);
   border:        1px solid var(--border);
@@ -151,13 +158,13 @@ export default {
   transform:     translateX(-50%);
 
   &--offset-bar {
-    bottom: calc(var(--dev-space-5, 24px) + 64px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--dev-space-5, 24px) + 64px + var(--dev-footer-h, 0px) + env(safe-area-inset-bottom, 0px));
   }
 
   &--placement-end {
     left:           auto;
     right:          calc(20px + env(safe-area-inset-right, 0px));
-    bottom:         calc(20px + env(safe-area-inset-bottom, 0px));
+    bottom:         calc(20px + var(--dev-footer-h, 0px) + env(safe-area-inset-bottom, 0px));
     flex-direction: column;
     align-items:    stretch;
     width:          360px;
@@ -168,7 +175,7 @@ export default {
     @media (max-width: 760px) {
       left:   var(--dev-space-4, 16px);
       right:  var(--dev-space-4, 16px);
-      bottom: calc(var(--dev-space-4, 16px) + env(safe-area-inset-bottom, 0px));
+      bottom: calc(var(--dev-space-4, 16px) + var(--dev-footer-h, 0px) + env(safe-area-inset-bottom, 0px));
       width:  auto;
     }
   }

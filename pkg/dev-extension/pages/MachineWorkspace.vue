@@ -13,7 +13,7 @@
 import { defineAsyncComponent } from 'vue';
 import Tab from '@shell/components/Tabbed/Tab';
 import {
-  Box, Row, Spacer, Stack, StickyBar, UiActionSheet, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading, UiIcon,
+  Box, Page, Row, Spacer, Stack, StickyBar, UiActionSheet, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiIcon,
   UiIconButton, UiInput, UiLoading, UiModal, UiSpinner, UiSplitButton, UiText,
 } from '../ui';
 import ConversationTabbed from '../components/tabbed/ConversationTabbed.vue';
@@ -60,8 +60,8 @@ export default {
 
   components: {
     AddMachineSheet, Box, ConversationTab, ConversationTabbed, MachineCard, MachineChat, MachineTerminal, NewConversationModal,
-    RemoveMachine, Row, SMenu, Spacer, Stack, StickyBar, Tab, UiActionSheet, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState,
-    UiHeading, UiIcon, UiIconButton, UiInput, UiLoading, UiModal, UiSpinner, UiSplitButton, UiText,
+    Page, RemoveMachine, Row, SMenu, Spacer, Stack, StickyBar, Tab, UiActionSheet, UiBanner, UiButton, UiDialog, UiDot,
+    UiEmptyState, UiIcon, UiIconButton, UiInput, UiLoading, UiModal, UiSpinner, UiSplitButton, UiText,
   },
 
   mixins: [NarrowMixin, ask],
@@ -76,6 +76,8 @@ export default {
       readError: '',
       // The person's machines whole (GET /me/machines), for the machine's sheet, its user and its newest state.
       machines:  [],
+      // Whether the machines list came after the page's own read (machine).
+      listLast:  false,
       shown:     '',
       // The link's tab once it has been shown, so a later read does not take the person back to it.
       focused:   '',
@@ -121,14 +123,20 @@ export default {
     },
 
     /**
-     * The machine whole when the machines list has it, for its user and its sheet; its state as the page last read the
-     * workspace, which it reads every few seconds and again as soon as a terminal is refused.
+     * The machine whole when the machines list has it, for its user and its sheet. Its state is whichever came last: the
+     * page's own read (every few seconds, and again as soon as a terminal is refused) or the list, the record the footer
+     * and the cards draw, which is told of a change as it happens. The read alone won, so the page said Connecting for
+     * seconds beside a footer that said connected (W5).
      */
     machine() {
       const own = this.doc?.machine || null;
       const whole = own && this.machines.find((m) => m.id === own.id);
 
-      return whole ? { ...whole, ...own } : own;
+      if (!whole) {
+        return own;
+      }
+
+      return { ...whole, ...own, ...(this.listLast && whole.state ? { state: whole.state, detail: whole.detail } : {}) };
     },
 
     terminals() {
@@ -253,6 +261,7 @@ export default {
   mounted() {
     this.stopMachines = watch('/me/machines', (doc) => {
       this.machines = machinesIn(doc);
+      this.listLast = true;
     }, { every: 15_000 });
     this.stopChats = onConversations((answer) => {
       this.heard = answer;
@@ -295,6 +304,7 @@ export default {
 
     take(doc) {
       this.doc = doc;
+      this.listLast = false;
       this.missing = !doc?.workspace || !doc?.machine;
       this.readError = '';
       this.loaded = true;
@@ -835,32 +845,15 @@ export default {
       </template>
     </UiEmptyState>
   </Box>
-  <Stack
+  <!-- A pod workspace's frame (designs/machines/screens-s1.md, section 8): the page's inset at both sizes, the machine's
+       line under the title, and what acts on it beside them on a desktop. -->
+  <Page
     v-else
-    gap="3"
+    :title="workspace.name"
     fill
     data-testid="machine-workspace"
   >
-    <UiBanner
-      v-if="readError"
-      color="error"
-      :label="readError"
-    />
-    <UiBanner
-      v-if="error"
-      color="error"
-      :label="error"
-      closable
-      @close="error = ''"
-    />
-    <UiHeading :level="1">
-      {{ workspace.name }}
-    </UiHeading>
-    <Row
-      gap="3"
-      align="center"
-      wrap
-    >
+    <template #lede>
       <Row
         gap="2"
         align="center"
@@ -892,9 +885,12 @@ export default {
           {{ folder }}
         </UiText>
       </Row>
-      <Spacer v-if="!narrow" />
+    </template>
+    <template
+      v-if="!narrow"
+      #actions
+    >
       <UiSplitButton
-        v-if="!narrow"
         :variant="actions.fix ? 'primary' : 'secondary'"
         :options="[actions.face]"
         :menu="actions.caret"
@@ -906,395 +902,412 @@ export default {
       >
         {{ actions.face.label }}
       </UiSplitButton>
-    </Row>
-
-    <!-- A phone: the tabs are rows, each opening its terminal or chat in a sheet, as a pod workspace's conversations are. -->
+    </template>
     <Stack
-      v-if="narrow"
       gap="3"
-      role="list"
-      aria-label="Terminals and chats"
+      fill
     >
-      <Row
-        v-for="tab in tabs"
-        :key="tab.key"
-        gap="2"
-        align="center"
-        role="listitem"
-      >
-        <template v-if="renaming === tab.key">
-          <UiInput
-            ref="renameInput"
-            v-model="draft"
-            type="text"
-            :aria-label="`Rename ${ tab.title }`"
-            @keyup.enter="saveRename(tab)"
-            @keyup.esc="renaming = ''"
-          />
-          <UiButton
-            variant="secondary"
-            @click="saveRename(tab)"
-          >
-            Save
-          </UiButton>
-        </template>
-        <UiSplitButton
-          v-else
-          variant="secondary"
-          block
-          :label="tab.title"
-          testid="machine-terminal-row-phone"
-          :options="phoneRows(tab)"
-          :disabled="closing === tab.key || stopping === tab.key"
-          value="open"
-          @pick="(id) => onTabAction(tab, id)"
-        >
-          <Row
-            gap="2"
-            align="center"
-            fill
-          >
-            <UiIcon
-              :name="tab.kind === 'chat' ? 'icon-ai' : 'icon-terminal'"
-              size="sm"
-            />
-            <UiText truncate>
-              {{ tab.title }}
-            </UiText>
-            <Spacer />
-            <UiIcon
-              :name="closing === tab.key || stopping === tab.key ? 'icon-spinner' : 'icon-chevron-right'"
-              :spin="closing === tab.key || stopping === tab.key"
-              size="sm"
-              tone="muted"
-            />
-          </Row>
-        </UiSplitButton>
-      </Row>
-      <UiSplitButton
-        variant="secondary"
-        block
-        :label="newFace === 'terminal' ? 'New terminal' : 'New conversation'"
-        testid="machine-terminal-new-phone"
-        :options="newChoices"
-        :value="newFace"
-        :disabled="opening"
-        @pick="pickNew"
+      <UiBanner
+        v-if="readError"
+        color="error"
+        :label="readError"
+      />
+      <UiBanner
+        v-if="error"
+        color="error"
+        :label="error"
+        closable
+        @close="error = ''"
+      />
+
+      <!-- A phone: the tabs are rows, each opening its terminal or chat in a sheet, as a pod workspace's conversations are. -->
+      <Stack
+        v-if="narrow"
+        gap="3"
+        role="list"
+        aria-label="Terminals and chats"
       >
         <Row
+          v-for="tab in tabs"
+          :key="tab.key"
           gap="2"
           align="center"
+          role="listitem"
         >
-          <UiIcon
-            :name="opening ? 'icon-spinner' : 'icon-plus'"
-            :spin="opening"
-            size="sm"
-          />
-          <UiText>{{ newFace === 'terminal' ? 'New terminal' : 'New conversation' }}</UiText>
-        </Row>
-      </UiSplitButton>
-      <UiSplitButton
-        v-if="closedChats.length"
-        variant="secondary"
-        block
-        :label="`${ closedWords }: open the newest`"
-        testid="machine-chat-closed-phone"
-        :options="closedChoices"
-        :value="closedChoices[0].id"
-        @pick="reopenChat"
-      >
-        {{ closedWords }} · Open
-      </UiSplitButton>
-      <UiText
-        v-if="held"
-        size="sm"
-        tone="muted"
-        data-testid="rail-start-held-phone"
-      >
-        {{ held }}
-      </UiText>
-    </Stack>
-
-    <Box
-      v-else
-      as="section"
-      fill
-      bordered
-      radius="ctl"
-      tone="raised"
-      clip
-      min-height="320px"
-      :aria-label="`Terminals and chats on ${ machine.name }`"
-    >
-      <ConversationTabbed
-        ref="tabs"
-        flat
-        :default-tab="shown"
-        @changed="onTab"
-      >
-        <template #tab-header="{ tab }">
-          <!-- A chat's tab is a pod workspace's: its CLI's mark, its dot, its title renamed in place, and its menu. -->
-          <ConversationTab
-            v-if="chatOf(tab.name)"
-            :conversation="chatOf(tab.name)"
-            :agent="chatOf(tab.name).agent"
-            :cli="chatOf(tab.name).cli"
-            :active="tab.active"
-            :busy="stopping === tab.name"
-            :actions="chatRunning(chatOf(tab.name)) ? ['stop'] : []"
-            keeps-on-close
-            data-testid="machine-chat-tab"
-            :data-tab="tab.name"
-            @rename="renameChat(chatOf(tab.name), $event)"
-            @stop="stopChat(chatOf(tab.name))"
-            @close="closeChat(chatOf(tab.name))"
-          />
-          <Row
-            v-else-if="termOf(tab.name)"
-            gap="2"
-            align="center"
-            data-testid="machine-terminal-tab"
-            :data-tab="tab.name"
-          >
+          <template v-if="renaming === tab.key">
             <UiInput
-              v-if="renaming === tab.name"
               ref="renameInput"
               v-model="draft"
               type="text"
-              :aria-label="`Rename ${ termOf(tab.name).title }`"
-              @click.stop
-              @mousedown.stop
-              @keydown.enter.stop.prevent="saveRename(tabOf(tab.name))"
-              @keydown.esc.stop.prevent="renaming = ''"
-              @keydown.stop
-              @focusout="saveRename(tabOf(tab.name))"
+              :aria-label="`Rename ${ tab.title }`"
+              @keyup.enter="saveRename(tab)"
+              @keyup.esc="renaming = ''"
             />
-            <template v-else>
-              <UiIcon
-                name="icon-terminal"
-                size="sm"
-              />
-              <UiText
-                size="md"
-                truncate
-                :title="termOf(tab.name).title"
-              >
-                {{ termOf(tab.name).title }}
-              </UiText>
-              <SMenu
-                :items="TAB_MENU"
-                @select="(id) => onTabAction(tabOf(tab.name), id)"
-              >
-                <template #toggle="{ open, toggle }">
-                  <UiIconButton
-                    :icon="closing === tab.name ? 'icon-spinner icon-spin' : 'icon-chevron-down'"
-                    :aria-label="`Actions for ${ termOf(tab.name).title }`"
-                    size="sm"
-                    :disabled="closing === tab.name"
-                    data-testid="machine-terminal-tab-menu"
-                    :aria-expanded="open ? 'true' : 'false'"
-                    aria-haspopup="menu"
-                    @click.stop.prevent="toggle"
-                    @mousedown.stop
-                  />
-                </template>
-              </SMenu>
-            </template>
-          </Row>
-        </template>
-        <template #tab-row-extras>
-          <Box>
-            <UiSplitButton
-              label="New"
-              testid="machine-terminal-new"
-              :options="newChoices"
-              :value="newFace"
-              :disabled="opening"
-              @pick="pickNew"
+            <UiButton
+              variant="secondary"
+              @click="saveRename(tab)"
             >
-              <UiSpinner
-                v-if="opening"
-                size="sm"
-              />
-              <UiIcon
-                v-else
-                name="icon-plus"
-                size="sm"
-              />
-              <UiText size="md">
-                New
-              </UiText>
-            </UiSplitButton>
-          </Box>
-          <UiText
-            v-if="held"
-            size="sm"
-            tone="muted"
-            truncate
-            data-testid="rail-start-held"
+              Save
+            </UiButton>
+          </template>
+          <UiSplitButton
+            v-else
+            variant="secondary"
+            block
+            :label="tab.title"
+            testid="machine-terminal-row-phone"
+            :options="phoneRows(tab)"
+            :disabled="closing === tab.key || stopping === tab.key"
+            value="open"
+            @pick="(id) => onTabAction(tab, id)"
           >
-            {{ held }}
-          </UiText>
-          <!-- The chats closed from their tab: kept, and opened again from here, the newest first (C10). -->
-          <Box v-if="closedChats.length && tabs.length">
+            <Row
+              gap="2"
+              align="center"
+              fill
+            >
+              <UiIcon
+                :name="tab.kind === 'chat' ? 'icon-ai' : 'icon-terminal'"
+                size="sm"
+              />
+              <UiText truncate>
+                {{ tab.title }}
+              </UiText>
+              <Spacer />
+              <UiIcon
+                :name="closing === tab.key || stopping === tab.key ? 'icon-spinner' : 'icon-chevron-right'"
+                :spin="closing === tab.key || stopping === tab.key"
+                size="sm"
+                tone="muted"
+              />
+            </Row>
+          </UiSplitButton>
+        </Row>
+        <UiSplitButton
+          variant="secondary"
+          block
+          :label="newFace === 'terminal' ? 'New terminal' : 'New conversation'"
+          testid="machine-terminal-new-phone"
+          :options="newChoices"
+          :value="newFace"
+          :disabled="opening"
+          @pick="pickNew"
+        >
+          <Row
+            gap="2"
+            align="center"
+          >
+            <UiIcon
+              :name="opening ? 'icon-spinner' : 'icon-plus'"
+              :spin="opening"
+              size="sm"
+            />
+            <UiText>{{ newFace === 'terminal' ? 'New terminal' : 'New conversation' }}</UiText>
+          </Row>
+        </UiSplitButton>
+        <UiSplitButton
+          v-if="closedChats.length"
+          variant="secondary"
+          block
+          :label="`${ closedWords }: open the newest`"
+          testid="machine-chat-closed-phone"
+          :options="closedChoices"
+          :value="closedChoices[0].id"
+          @pick="reopenChat"
+        >
+          {{ closedWords }} · Open
+        </UiSplitButton>
+        <UiText
+          v-if="held"
+          size="sm"
+          tone="muted"
+          data-testid="rail-start-held-phone"
+        >
+          {{ held }}
+        </UiText>
+      </Stack>
+
+      <Box
+        v-else
+        as="section"
+        fill
+        bordered
+        radius="ctl"
+        tone="raised"
+        clip
+        min-height="320px"
+        :aria-label="`Terminals and chats on ${ machine.name }`"
+      >
+        <ConversationTabbed
+          ref="tabs"
+          flat
+          :default-tab="shown"
+          @changed="onTab"
+        >
+          <template #tab-header="{ tab }">
+            <!-- A chat's tab is a pod workspace's: its CLI's mark, its dot, its title renamed in place, and its menu. -->
+            <ConversationTab
+              v-if="chatOf(tab.name)"
+              :conversation="chatOf(tab.name)"
+              :agent="chatOf(tab.name).agent"
+              :cli="chatOf(tab.name).cli"
+              :active="tab.active"
+              :busy="stopping === tab.name"
+              :actions="chatRunning(chatOf(tab.name)) ? ['stop'] : []"
+              keeps-on-close
+              data-testid="machine-chat-tab"
+              :data-tab="tab.name"
+              @rename="renameChat(chatOf(tab.name), $event)"
+              @stop="stopChat(chatOf(tab.name))"
+              @close="closeChat(chatOf(tab.name))"
+            />
+            <Row
+              v-else-if="termOf(tab.name)"
+              gap="2"
+              align="center"
+              data-testid="machine-terminal-tab"
+              :data-tab="tab.name"
+            >
+              <UiInput
+                v-if="renaming === tab.name"
+                ref="renameInput"
+                v-model="draft"
+                type="text"
+                :aria-label="`Rename ${ termOf(tab.name).title }`"
+                @click.stop
+                @mousedown.stop
+                @keydown.enter.stop.prevent="saveRename(tabOf(tab.name))"
+                @keydown.esc.stop.prevent="renaming = ''"
+                @keydown.stop
+                @focusout="saveRename(tabOf(tab.name))"
+              />
+              <template v-else>
+                <UiIcon
+                  name="icon-terminal"
+                  size="sm"
+                />
+                <UiText
+                  size="md"
+                  truncate
+                  :title="termOf(tab.name).title"
+                >
+                  {{ termOf(tab.name).title }}
+                </UiText>
+                <SMenu
+                  :items="TAB_MENU"
+                  @select="(id) => onTabAction(tabOf(tab.name), id)"
+                >
+                  <template #toggle="{ open, toggle }">
+                    <UiIconButton
+                      :icon="closing === tab.name ? 'icon-spinner icon-spin' : 'icon-chevron-down'"
+                      :aria-label="`Actions for ${ termOf(tab.name).title }`"
+                      size="sm"
+                      :disabled="closing === tab.name"
+                      data-testid="machine-terminal-tab-menu"
+                      :aria-expanded="open ? 'true' : 'false'"
+                      aria-haspopup="menu"
+                      @click.stop.prevent="toggle"
+                      @mousedown.stop
+                    />
+                  </template>
+                </SMenu>
+              </template>
+            </Row>
+          </template>
+          <template #tab-row-extras>
+            <Box>
+              <UiSplitButton
+                label="New"
+                testid="machine-terminal-new"
+                :options="newChoices"
+                :value="newFace"
+                :disabled="opening"
+                @pick="pickNew"
+              >
+                <UiSpinner
+                  v-if="opening"
+                  size="sm"
+                />
+                <UiIcon
+                  v-else
+                  name="icon-plus"
+                  size="sm"
+                />
+                <UiText size="md">
+                  New
+                </UiText>
+              </UiSplitButton>
+            </Box>
+            <UiText
+              v-if="held"
+              size="sm"
+              tone="muted"
+              truncate
+              data-testid="rail-start-held"
+            >
+              {{ held }}
+            </UiText>
+            <!-- The chats closed from their tab: kept, and opened again from here, the newest first (C10). -->
+            <Box v-if="closedChats.length && tabs.length">
+              <UiSplitButton
+                :label="`${ closedWords }: open the newest`"
+                testid="machine-chat-closed"
+                :value="closedChoices[0].id"
+                :options="closedChoices"
+                @pick="reopenChat"
+              >
+                <UiText
+                  size="md"
+                  tone="secondary"
+                >
+                  {{ closedWords }} · Open
+                </UiText>
+              </UiSplitButton>
+            </Box>
+          </template>
+          <Tab
+            v-for="(tab, i) in tabs"
+            :key="tab.key"
+            :name="tab.key"
+            :label="tab.title"
+            :weight="tabs.length - i"
+          >
+            <!-- Every tab's terminal stays attached while another is on show, as a browser's tabs do; a chat from the
+                 first time it is shown. -->
+            <MachineTerminal
+              v-if="tab.kind === 'terminal'"
+              :workspace="workspace.name"
+              :tab="tab.key"
+              :machine="machine"
+              @fix="act"
+              @refused="reread"
+            />
+            <MachineChat
+              v-else-if="seen.includes(tab.key)"
+              :chat="tab.chat"
+              :machine="machine"
+              @fix="act"
+            />
+          </Tab>
+        </ConversationTabbed>
+        <UiEmptyState
+          v-if="!tabs.length"
+          icon="icon-terminal"
+          :title="empty.title"
+          :description="closedChats.length ? `${ closedWords }. Everything said in ${ closedChats.length === 1 ? 'it' : 'them' } is kept.` : empty.text"
+          fill
+          data-testid="machine-workspace-empty"
+        >
+          <template
+            v-if="closedChats.length"
+            #actions
+          >
             <UiSplitButton
-              :label="`${ closedWords }: open the newest`"
-              testid="machine-chat-closed"
+              variant="primary"
+              label="Open"
+              testid="machine-chat-reopen"
               :value="closedChoices[0].id"
               :options="closedChoices"
               @pick="reopenChat"
             >
-              <UiText
-                size="md"
-                tone="secondary"
-              >
-                {{ closedWords }} · Open
-              </UiText>
+              Open
             </UiSplitButton>
-          </Box>
-        </template>
-        <Tab
-          v-for="(tab, i) in tabs"
-          :key="tab.key"
-          :name="tab.key"
-          :label="tab.title"
-          :weight="tabs.length - i"
-        >
-          <!-- Every tab's terminal stays attached while another is on show, as a browser's tabs do; a chat from the
-               first time it is shown. -->
-          <MachineTerminal
-            v-if="tab.kind === 'terminal'"
-            :workspace="workspace.name"
-            :tab="tab.key"
-            :machine="machine"
-            @fix="act"
-            @refused="reread"
-          />
-          <MachineChat
-            v-else-if="seen.includes(tab.key)"
-            :chat="tab.chat"
-            :machine="machine"
-            @fix="act"
-          />
-        </Tab>
-      </ConversationTabbed>
-      <UiEmptyState
-        v-if="!tabs.length"
-        icon="icon-terminal"
-        :title="empty.title"
-        :description="closedChats.length ? `${ closedWords }. Everything said in ${ closedChats.length === 1 ? 'it' : 'them' } is kept.` : empty.text"
-        fill
-        data-testid="machine-workspace-empty"
-      >
-        <template
-          v-if="closedChats.length"
-          #actions
-        >
-          <UiSplitButton
-            variant="primary"
-            label="Open"
-            testid="machine-chat-reopen"
-            :value="closedChoices[0].id"
-            :options="closedChoices"
-            @pick="reopenChat"
-          >
-            Open
-          </UiSplitButton>
-        </template>
-      </UiEmptyState>
-    </Box>
+          </template>
+        </UiEmptyState>
+      </Box>
 
-    <!-- Takes the room the rows leave, so the bar is at the foot of the screen, as a phone's actions are. -->
-    <Spacer v-if="narrow" />
-    <StickyBar
-      v-if="narrow"
-      edge="bottom"
-      role="group"
-      :aria-label="`Actions for ${ workspace.name }`"
-    >
-      <UiSplitButton
-        :variant="actions.fix ? 'primary' : 'secondary'"
-        block
-        :options="[actions.face]"
-        :menu="actions.caret"
-        :label="actions.face.label"
-        :busy="checking && actions.face.id === 'check'"
-        more-sheet
-        :more-label="`More for ${ workspace.name }`"
-        testid="machine-workspace-action-phone"
+      <!-- Takes the room the rows leave, so the bar is at the foot of the screen, as a phone's actions are. -->
+      <Spacer v-if="narrow" />
+      <StickyBar
+        v-if="narrow"
+        edge="bottom"
+        role="group"
+        :aria-label="`Actions for ${ workspace.name }`"
+      >
+        <UiSplitButton
+          :variant="actions.fix ? 'primary' : 'secondary'"
+          block
+          :options="[actions.face]"
+          :menu="actions.caret"
+          :label="actions.face.label"
+          :busy="checking && actions.face.id === 'check'"
+          more-sheet
+          :more-label="`More for ${ workspace.name }`"
+          testid="machine-workspace-action-phone"
+          @pick="act"
+          @more="more = true"
+        >
+          {{ actions.face.label }}
+        </UiSplitButton>
+      </StickyBar>
+      <UiActionSheet
+        v-if="more"
+        :title="workspace.name"
+        :items="actions.caret"
         @pick="act"
-        @more="more = true"
+        @close="more = false"
+      />
+
+      <UiModal
+        v-if="narrow && phoneOpen"
+        :title="phoneOpen.title"
+        size="large"
+        fill
+        @close="phoneTab = ''"
       >
-        {{ actions.face.label }}
-      </UiSplitButton>
-    </StickyBar>
-    <UiActionSheet
-      v-if="more"
-      :title="workspace.name"
-      :items="actions.caret"
-      @pick="act"
-      @close="more = false"
-    />
-
-    <UiModal
-      v-if="narrow && phoneOpen"
-      :title="phoneOpen.title"
-      size="large"
-      fill
-      @close="phoneTab = ''"
-    >
-      <MachineTerminal
-        v-if="phoneOpen.kind === 'terminal'"
-        :workspace="workspace.name"
-        :tab="phoneOpen.key"
-        :machine="machine"
-        @fix="act"
-        @refused="reread"
+        <MachineTerminal
+          v-if="phoneOpen.kind === 'terminal'"
+          :workspace="workspace.name"
+          :tab="phoneOpen.key"
+          :machine="machine"
+          @fix="act"
+          @refused="reread"
+        />
+        <MachineChat
+          v-else
+          :chat="phoneOpen.chat"
+          :machine="machine"
+          @fix="act"
+        />
+      </UiModal>
+      <NewConversationModal
+        v-if="choosing"
+        :initial-cli="newFace === 'terminal' ? '' : newFace"
+        :clis="newClis"
+        :busy="opening"
+        :held="held"
+        @start="(asked) => newChat(asked.cli, asked)"
+        @close="choosing = false"
       />
-      <MachineChat
-        v-else
-        :chat="phoneOpen.chat"
-        :machine="machine"
-        @fix="act"
-      />
-    </UiModal>
-    <NewConversationModal
-      v-if="choosing"
-      :initial-cli="newFace === 'terminal' ? '' : newFace"
-      :clis="newClis"
-      :busy="opening"
-      :held="held"
-      @start="(asked) => newChat(asked.cli, asked)"
-      @close="choosing = false"
-    />
 
-    <RemoveMachine
-      ref="machineAsk"
-      @changed="read"
-    />
-    <UiDialog
-      v-if="asking"
-      v-bind="asking.question"
-      data-testid="machine-workspace-dialog"
-      @confirm="asking.answer(true)"
-      @cancel="asking.answer(false)"
-    />
-    <MachineCard
-      v-if="sheet && machine && machine.user"
-      mode="sheet"
-      :machine="machine"
-      :working="working"
-      :said="said"
-      @act="sheetAct"
-      @changed="read"
-      @close="sheet = false"
-    />
-    <AddMachineSheet
-      v-if="adding && machine"
-      :machine="machine"
-      :machines="machines"
-      @changed="read"
-      @close="adding = false"
-    />
-  </Stack>
+      <RemoveMachine
+        ref="machineAsk"
+        @changed="read"
+      />
+      <UiDialog
+        v-if="asking"
+        v-bind="asking.question"
+        data-testid="machine-workspace-dialog"
+        @confirm="asking.answer(true)"
+        @cancel="asking.answer(false)"
+      />
+      <MachineCard
+        v-if="sheet && machine && machine.user"
+        mode="sheet"
+        :machine="machine"
+        :working="working"
+        :said="said"
+        @act="sheetAct"
+        @changed="read"
+        @close="sheet = false"
+      />
+      <AddMachineSheet
+        v-if="adding && machine"
+        :machine="machine"
+        :machines="machines"
+        @changed="read"
+        @close="adding = false"
+      />
+    </Stack>
+  </Page>
 </template>

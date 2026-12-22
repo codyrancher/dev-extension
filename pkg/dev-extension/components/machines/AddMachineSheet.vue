@@ -452,7 +452,7 @@ export default {
           {{ kind.shown }}  {{ offered && offered.fingerprint }}
         </UiCode>
         <UiText>
-          To check, run <UiCode>ssh-keygen -lf /etc/ssh/ssh_host_{{ kind.file }}_key.pub</UiCode> on {{ name }} and compare.
+          To check, run <UiCode>ssh-keygen -lf /etc/ssh/ssh_host_{{ kind.file }}_key.pub</UiCode> on <UiText nowrap>{{ name }}</UiText> and compare.
         </UiText>
         <UiText>If it ever changes, Workbench stops and asks you.</UiText>
       </Stack>
@@ -463,11 +463,13 @@ export default {
         data-testid="add-machine-sign-in-step"
       >
         <template v-if="signIn === 'key'">
-          <UiText>Add this line to ~/.ssh/authorized_keys for {{ user }} on {{ name }}:</UiText>
+          <UiText>
+            Add this line to ~/.ssh/authorized_keys for <UiText nowrap>{{ user }}</UiText> on <UiText nowrap>{{ name }}</UiText>:
+          </UiText>
           <UiCode
             block
             wrap
-            copy
+            :copy="(made && made.publicKey) || ''"
             copy-label="Copy the line"
             data-testid="add-machine-key-line"
           >

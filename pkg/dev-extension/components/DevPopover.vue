@@ -349,7 +349,15 @@ export default {
       // column - and its scroll does not bubble to the window.
       window.addEventListener('scroll', this.place, true);
       window.addEventListener('resize', this.place);
-      this.$nextTick(this.place);
+      this.$nextTick(() => {
+        this.place();
+        // And again when its own size changes while it is open: rows that grow (six machines each taking "Not
+        // answering") ran a list placed for its shorter rows down over the control it opened from.
+        if (this.$refs.panel && typeof ResizeObserver !== 'undefined') {
+          this.resized = new ResizeObserver(() => this.place());
+          this.resized.observe(this.$refs.panel);
+        }
+      });
     },
 
     /**
@@ -616,6 +624,7 @@ export default {
       this.closeLayer = null;
       window.removeEventListener('scroll', this.place, true);
       window.removeEventListener('resize', this.place);
+      this.resized?.disconnect();
     },
 
     anchorEl() {

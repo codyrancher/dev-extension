@@ -191,8 +191,8 @@
     },
     "UiCode": {
       "source": "ui/base/UiCode.vue",
-      "purpose": "Inline code span or scrollable code block; a block's `copy` (its whole text, which may be more than is shown) puts a UiCopyButton in its corner, named by `copyLabel`",
-      "props": ["block", "wrap", "maxHeight", "copy", "copyLabel"],
+      "purpose": "Inline code span or scrollable code block; a block's `copy` (its whole text, which may be more than is shown) puts a UiCopyButton in its corner, named by `copyLabel`; `balance` with `wrap`, for a key, a fingerprint or a token, breaks anywhere in even lines",
+      "props": ["block", "wrap", "balance", "maxHeight", "copy", "copyLabel"],
       "replaces": ["code", "pre"]
     },
     "UiCodeEditor": {
@@ -469,7 +469,7 @@
     },
     "UiActionSheet": {
       "source": "ui/base/UiActionSheet.vue",
-      "purpose": "A bottom sheet of actions over a scrim (a card's caret on a phone): title, why, 48px rows (a row with children swaps them in place with Back; `{ id, divider: true }` draws a rule between groups, as a split button's menu does; a row's `count` is a badge in its `countTone`), Cancel; `current` marks one row (aria-current, a tick) and starts focus there; `list` makes the rows a list of places, each a list item, named by `rowsLabel`",
+      "purpose": "A bottom sheet of actions over a scrim (a card's caret on a phone): title, why, 48px rows (a row with children swaps them in place with Back; `{ id, divider: true }` draws a rule between groups, as a split button's menu does; a row's `count` is a badge in its `countTone`; a `danger` row is in the error color), Cancel; `current` marks one row (aria-current, a tick) and starts focus there; `list` makes the rows a list of places, each a list item, named by `rowsLabel`",
       "props": ["title", "description", "items", "current", "list", "rowsLabel"],
       "replaces": ["div.action-sheet", "a menu opened as a sheet"]
     },

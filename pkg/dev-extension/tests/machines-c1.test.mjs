@@ -514,7 +514,7 @@ test('the title, the machine line in its state with the folder under the home, a
 
   t.after(p.unmount);
   await flush();
-  assert.equal(p.$('[data-stub="UiHeading"]').textContent, 'home-server');
+  assert.equal(p.$('[data-page-title]').textContent, 'home-server');
   const line = p.$('[data-testid="machine-workspace-line"]');
 
   assert.equal(line.querySelector('[data-stub="UiDot"]').getAttribute('tone'), 'attention');

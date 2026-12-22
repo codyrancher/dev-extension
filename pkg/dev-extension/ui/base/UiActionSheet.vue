@@ -37,7 +37,8 @@ export default {
      * reached, so its description (what it waits on) is read out, but a press does nothing. `{ id, divider: true }`
      * is a rule between two groups, as a split button's menu draws one; a row's `caption` names the group it starts,
      * in small muted words over it, not a control (Snooze's "Until it changes" and "For a while", 2026-12-02). A row's
-     * `count` is a badge after its label, in its `countTone`.
+     * `count` is a badge after its label, in its `countTone`. A `danger` row (a remove) is in the error color, as a
+     * desktop menu draws it.
      */
     items: {
       type:    Array,
@@ -277,7 +278,7 @@ export default {
               <button
                 type="button"
                 class="ui-action-sheet__row"
-                :class="{ 'ui-action-sheet__row--current': !!current && row.id === current, 'ui-action-sheet__row--pulse': !!row.pulse && row.id !== current }"
+                :class="{ 'ui-action-sheet__row--current': !!current && row.id === current, 'ui-action-sheet__row--pulse': !!row.pulse && row.id !== current, 'ui-action-sheet__row--danger': !!row.danger }"
                 :data-testid="`ui-action-sheet-${ row.id }`"
                 :data-no-first-focus="row.noFirstFocus ? 'true' : null"
                 :aria-haspopup="row.children && row.children.length ? 'true' : undefined"
@@ -463,6 +464,9 @@ export default {
   color:     var(--muted);
   font-size: 16px;
 }
+
+.ui-action-sheet__row--danger,
+.ui-action-sheet__row--danger .ui-action-sheet__icon { color: var(--error); }
 
 // The current choice (`current`): its label bold and a tick in the accent; the other rows keep the tick's room,
 // so every label and badge lines up.
