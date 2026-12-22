@@ -10,10 +10,10 @@
 import { UiDialog } from '../../ui';
 import ask from '../ask';
 import {
-  machineRemoveQuestion, machineTrustQuestion, machineUseKeyQuestion, machineUseKeyResult, machineWorkspaceRemoveQuestion,
+  machineKeyUnread, machineRemoveQuestion, machineTrustQuestion, machineUseKeyQuestion, machineUseKeyResult, machineWorkspaceRemoveQuestion,
 } from '../../machine-words.mjs';
 import {
-  checkMachine, pinMachine, removeMachine, removeMachineWorkspace, scanMachine, useKeyOnMachine,
+  checkMachine, pinMachine, removeMachine, removeMachineWorkspace, useKeyOnMachine,
 } from '../../machines-api';
 import { showMachineNotice } from '../../machine-notice.mjs';
 
@@ -68,13 +68,18 @@ export default {
     },
 
     /**
-     * Trust the key the machine offers now. The dialog names it whole, so it is the one pinned: dev-api scans again and
-     * refuses the pin (409) if the machine has moved on to another since. Then one check, so the state is the new key's.
+     * Trust the key the machine offers now. The machine sheet, the only way here, shows it whole, so it is the one
+     * pinned: dev-api scans again and refuses the pin (409) if the machine has moved on to another since. Then one
+     * check, so the state is the new key's. A key the sheet could not show is never asked about: nothing named it.
      */
     async trust(machine) {
-      const offered = String(machine.detail?.offered || '') || (await scanMachine(machine.id)).fingerprint;
+      const offered = String(machine.detail?.offered || '');
+
+      if (!offered) {
+        throw new Error(`${ machineKeyUnread(machine) }.`);
+      }
       const trusted = await this.askQuestion({
-        ...machineTrustQuestion({ ...machine, detail: { ...machine.detail, offered } }),
+        ...machineTrustQuestion(machine),
         work: async() => {
           await pinMachine(machine.id, offered);
           await checkMachine(machine.id);

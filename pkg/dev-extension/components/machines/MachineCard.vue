@@ -66,8 +66,8 @@ export default {
   },
 
   /**
-   * `act`: a fix for the page to run, by its id (machine-words.mjs, machineActions): `finish`, `password`, `trust`,
-   * `use-key` or `remove`. `changed`: something was written, so the page reads the machines again. `chose`: the card
+   * `act`: a fix for the page to run, by its id (machine-words.mjs, machineActions): `finish`, `password`, `compare`,
+   * `trust`, `use-key` or `remove`. `changed`: something was written, so the page reads the machines again. `chose`: the card
    * opened somewhere else (the agent panel), so the list it came from goes. `close`: the sheet's ×, or its done.
    */
   emits: ['act', 'changed', 'chose', 'close'],
@@ -144,8 +144,9 @@ export default {
       return machineWhere(this.machine);
     },
 
+    /** How it signs in, and its host key: none while the key changed, where Was says it. */
     signInRows() {
-      const pinned = this.machine.pinned?.fingerprint;
+      const pinned = this.changedKeys ? '' : this.machine.pinned?.fingerprint;
 
       return [
         { k: 'Signs in with', v: machineSignInWords(this.machine) },
@@ -359,12 +360,18 @@ export default {
             gap="1"
           >
             <UiText size="sm">
-              Add this line to ~/.ssh/authorized_keys for {{ machine.user }} on {{ machine.name }}:
+              Add this line to ~/.ssh/authorized_keys for <UiText
+                size="sm"
+                nowrap
+              >{{ machine.user }}</UiText> on <UiText
+                size="sm"
+                nowrap
+              >{{ machine.name }}</UiText>:
             </UiText>
             <UiCode
               block
               wrap
-              copy
+              :copy="keyLine"
               copy-label="Copy the line"
               data-testid="machine-key-line"
             >
@@ -386,6 +393,7 @@ export default {
               <UiCode
                 block
                 wrap
+                balance
               >
                 {{ changedKeys.was }}
               </UiCode>
@@ -399,6 +407,7 @@ export default {
                 <UiCode
                   block
                   wrap
+                  balance
                 >
                   {{ changedKeys.now }}
                 </UiCode>

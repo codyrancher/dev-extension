@@ -133,7 +133,8 @@ export default {
 
 <style lang="scss" scoped>
 .dev-dialog {
-  &__message { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
+  // Anywhere: a long name or path in a message breaks inside the dialog rather than running past its edge.
+  &__message { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
 
   &__input {
     width:         100%;

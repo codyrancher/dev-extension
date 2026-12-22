@@ -128,6 +128,13 @@ test('where it is, its sign-in, its key and tools, and its folders with ~ for th
   assert.deepEqual(words.machineToolRows(machine().tools), [{ k: 'tmux', v: '3.3a' }, { k: 'Claude Code', v: '2.1.4' }, { k: 'Antigravity', v: 'Not found' }]);
   assert.deepEqual(words.machineToolRows({ tmux: false }, { explainTmux: true }), [{ k: 'tmux', v: 'Not found: a terminal ends if the connection drops.' }]);
   assert.deepEqual(words.machineToolRows({ tmux: null, claude: '', agy: undefined }), [], 'nothing before the first check');
+  // What the probes print: the tool's name around the version, beside a label that already says it (B6).
+  assert.deepEqual(words.machineToolRows({ tmux: 'tmux 3.3a', claude: '2.1.353 (Claude Code)', agy: '1.6.1' }), [
+    { k: 'tmux', v: '3.3a' }, { k: 'Claude Code', v: '2.1.353' }, { k: 'Antigravity', v: '1.6.1' },
+  ]);
+  for (const [out, version] of [['tmux next-3.4', '3.4'], ['tmux 3.3', '3.3'], ['claude 10.20.30b extra', '10.20.30b'], ['v1.2', '1.2'], ['tmux master', 'tmux master'], ['tmux 3', 'tmux 3'], ['', '']]) {
+    assert.equal(words.machineToolVersion(out), version, out);
+  }
   assert.deepEqual(words.machineKeyKind('ssh-ed25519'), { shown: 'ED25519', file: 'ed25519' });
   assert.deepEqual(words.machineKeyKind('ecdsa-sha2-nistp256'), { shown: 'ECDSA', file: 'ecdsa' });
   assert.deepEqual(words.machineKeyKind('ssh-rsa'), { shown: 'RSA', file: 'rsa' });
@@ -156,7 +163,10 @@ test('the card\'s one split button in each state: its face, whether only the fac
   assert.deepEqual(at(machine({ state: 'password-refused' })), ['password', 'Enter the new password', false, '', ['check', 'remove']]);
   assert.deepEqual(at(machine({ state: 'password-refused' }), { sheet: true }), ['save', 'Check and save', false, '', ['check', 'remove']], 'the sheet takes it');
   assert.deepEqual(at(machine({ state: 'password-refused', detail: { prompt: 'Code:' } })), ['check', 'Check again', false, '', ['remove']]);
-  assert.deepEqual(at(machine({ state: 'host-key-changed' })), ['trust', 'Trust the new key…', false, '', ['remove']]);
+  assert.deepEqual(at(machine({ state: 'host-key-changed', detail: { offered: FP2 } })), ['compare', 'Compare the keys', false, '', ['remove']], 'the card opens the sheet');
+  assert.deepEqual(at(machine({ state: 'host-key-changed', detail: { offered: FP2 } }), { sheet: true }), ['trust', 'Trust the new key…', false, '', ['remove']], 'the only way to the question');
+  assert.deepEqual(at(machine({ state: 'host-key-changed' }), { sheet: true }), ['trust', 'Trust the new key…', true, 'Check again to read the key home offers now', ['check', 'remove']], 'a key it cannot show waits for a check');
+  assert.deepEqual(at(machine({ state: 'host-key-changed' })), ['compare', 'Compare the keys', false, '', ['remove']], 'the card\'s face opens the sheet either way');
   assert.deepEqual(at(machine({ state: 'unreachable' })), ['check', 'Check again', false, '', ['remove']]);
   const remove = words.machineActions(machine()).caret.at(-1);
 
@@ -184,7 +194,7 @@ test('the confirmations say what goes and what stays (section 6, M9, W6)', () =>
   const trust = words.machineTrustQuestion(machine({ state: 'host-key-changed', detail: { offered: FP2 } }));
 
   assert.equal(trust.title, 'Trust home\'s new host key?');
-  assert.equal(trust.message, `Workbench knew home by ${ FP }. It now offers ${ FP2 }. Trust it only if you changed home's host key yourself, for example by reinstalling it. Otherwise another computer may be answering as home.`);
+  assert.equal(trust.message, 'Trust it only if you changed home\'s host key yourself, for example by reinstalling it. Otherwise another computer may be answering as home.', 'two sentences; the sheet shows the keys');
   assert.deepEqual([trust.confirmLabel, trust.danger], ['Trust the new key', true]);
   const useKey = words.machineUseKeyQuestion(machine({ signIn: 'password' }));
 
@@ -448,9 +458,10 @@ test('the card in each state that has a fix: its state line, the fix\'s content,
 
   assert.deepEqual([...served.host.querySelectorAll('[data-testid="machine-state-line"] [data-stub="UiText"]')].map(said),
     ['home refused the key.', 'What is open keeps working.'], 'each line its own, while masters still serve the open tabs');
-  assert.match(refused.text(), /Add this line to ~\/\.ssh\/authorized_keys for dev on home:/);
+  assert.match(refused.text(), /Add this line to ~\/\.ssh\/authorized_keys for dev on home ?:/);
+  assert.deepEqual([...refused.host.querySelectorAll('[data-stub="UiText"][nowrap]')].map((el) => [said(el), el.getAttribute('size')]), [['dev', 'sm'], ['home', 'sm']], 'names do not break at a hyphen');
   assert.equal(said(refused.q('[data-testid="machine-key-line"]')), KEY);
-  assert.equal(refused.q('[data-testid="machine-key-line"]').getAttribute('copy-label'), 'Copy the line');
+  assert.deepEqual(['copy', 'copy-label'].map((a) => refused.q('[data-testid="machine-key-line"]').getAttribute(a)), [KEY, 'Copy the line'], 'the line itself is what Copy copies');
   assert.equal(refused.face().dataset.face, 'check');
   assert.equal((await at(machine({ state: 'connected' }))).q('[data-testid="machine-key-line"]'), null, 'a key that was taken needs no line');
   const typed = await at(machine({ state: 'password-refused', signIn: 'password' }));
@@ -461,7 +472,9 @@ test('the card in each state that has a fix: its state line, the fix\'s content,
   const changed = await at(machine({ state: 'host-key-changed', detail: { offered: FP2 } }));
 
   assert.deepEqual([...changed.q('[data-testid="machine-changed-keys"]').children].map(said), ['Was SHA256:9fK2…Wq1c', 'Now SHA256:Xa71…pQ0e'], 'cut in the card');
-  assert.equal(changed.face().dataset.face, 'trust');
+  assert.deepEqual([...changed.q('[data-testid="machine-sign-in"]').children].map(said), ['Signs in with a key'], 'no Host key: Was says it');
+  assert.equal(changed.face().dataset.face, 'compare');
+  assert.equal((await at(machine())).q('[data-testid="machine-sign-in"] [data-k="Host key"]') !== null, true, 'in every other state it is there');
 
   const connecting = await at(machine({ state: 'connecting' }));
 
@@ -518,7 +531,7 @@ test('a check that fails says why on the card; the card asks the page for the fi
   assert.equal(said(c.q('[data-testid="machine-result"]')), 'The agent pod did not answer.');
   click(c.face().querySelector('[data-row="remove"]'));
   assert.deepEqual(c.events.at(-1), ['act', 'remove']);
-  for (const [m, id] of [[machine({ state: 'new' }), 'finish'], [machine({ state: 'password-refused' }), 'password'], [machine({ state: 'host-key-changed' }), 'trust']]) {
+  for (const [m, id] of [[machine({ state: 'new' }), 'finish'], [machine({ state: 'password-refused' }), 'password'], [machine({ state: 'host-key-changed' }), 'compare']]) {
     const other = shown(Card, { machine: m });
 
     t.after(() => other.unmount());
@@ -609,7 +622,9 @@ test('the sheet: what a machine is and is for, the card\'s parts, and a primary 
   assert.match(c.text(), /^A machine Workbench signs in to over SSH\. Its workspaces' terminals and chats run on it\./);
   const keys = c.q('[data-testid="machine-changed-keys"]');
 
-  assert.deepEqual([...keys.querySelectorAll('[data-stub="UiCode"]')].map(said), [FP, FP2], 'whole, to compare by character');
+  assert.deepEqual([...keys.querySelectorAll('[data-stub="UiCode"]')].map((el) => [said(el), el.hasAttribute('wrap'), el.hasAttribute('balance')]), [[FP, true, true], [FP2, true, true]], 'whole, in even lines, to compare by character');
+  assert.deepEqual([...c.q('[data-testid="machine-sign-in"]').children].map(said), ['Signs in with a key'], 'no Host key here either');
+  assert.equal(c.face().dataset.face, 'trust', 'the sheet asks');
   assert.deepEqual([c.face().dataset.variant, c.face().dataset.testid, c.face().dataset.block], ['primary', 'machine-sheet-face', 'false']);
   click(c.q('[data-role="close"]'));
   assert.deepEqual(c.events, [['close']]);
@@ -806,6 +821,7 @@ test('Next makes the machine and asks it for its key; It matches pins exactly th
   assert.match(s.text(), /home\.invalid says its host key is:/);
   assert.equal(said(s.q('[data-testid="add-machine-fingerprint"]')), `ED25519 ${ FP }`);
   assert.match(s.text(), /To check, run ssh-keygen -lf \/etc\/ssh\/ssh_host_ed25519_key\.pub on home and compare\. If it ever changes, Workbench stops and asks you\./);
+  assert.deepEqual([...s.host.querySelectorAll('[data-stub="UiText"][nowrap]')].map(said), ['home'], 'its name does not break at a hyphen');
   assert.deepEqual([s.face().dataset.face, [...s.face().querySelectorAll('[data-row]')].map((el) => el.dataset.row)], ['pin', ['back', 'rescan']]);
   assert.equal(calls.checks, 0, 'no sign-in before the person compared');
   assert.ok(s.events.some(([e]) => e === 'changed'), 'the list hears of the new machine');
@@ -813,8 +829,10 @@ test('Next makes the machine and asks it for its key; It matches pins exactly th
   assert.deepEqual(calls.pins, [FP], 'the key the person saw');
   assert.equal(s.step(), 'sign-in');
   assert.equal(calls.checks, 0, 'and still none until Check');
-  assert.match(s.text(), /Add this line to ~\/\.ssh\/authorized_keys for dev on home:/);
+  assert.match(s.text(), /Add this line to ~\/\.ssh\/authorized_keys for dev on home ?:/);
+  assert.deepEqual([...s.host.querySelectorAll('[data-stub="UiText"][nowrap]')].map(said), ['dev', 'home'], 'names do not break at a hyphen');
   assert.equal(said(s.q('[data-testid="add-machine-key-line"]')), KEY);
+  assert.equal(s.q('[data-testid="add-machine-key-line"]').getAttribute('copy'), KEY, 'the line itself is what Copy copies');
   await s.press('back');
   assert.equal(s.step(), 'key', 'Back goes a step');
   await s.press('back');
@@ -1056,7 +1074,7 @@ test('each confirmation asks first in section 6\'s words, then runs its work wit
   assert.deepEqual(calls.at(-1), ['remove-workspace', 'home-server']);
 });
 
-test('trusting a changed key pins the one the dialog named, scanning for it when the state did not say, then checks', async(t) => {
+test('trusting a changed key pins the one the sheet showed, then checks; one it could not show is never asked about', async(t) => {
   const { Ask, calls } = asker();
   const d = dialogs(Ask);
 
@@ -1065,19 +1083,20 @@ test('trusting a changed key pins the one the dialog named, scanning for it when
   const said = d.vm().trust(machine({ state: 'host-key-changed', detail: { offered: FP2 } }));
 
   await flush();
-  assert.match(d.dialog().getAttribute('message'), new RegExp(`It now offers ${ FP2 }\\.`));
+  assert.equal(d.dialog().getAttribute('title'), 'Trust home\'s new host key?');
+  assert.ok(!d.dialog().getAttribute('message').includes('SHA256:'), 'the question names no key');
+  assert.deepEqual(calls, [], 'nothing before the answer');
   await d.answer(true);
   assert.equal(await said, true);
   assert.deepEqual(calls, [['pin', 'k3x9q2m7ab', FP2], ['check', 'k3x9q2m7ab']]);
   calls.length = 0;
-  const scanned = d.vm().trust(machine({ state: 'host-key-changed' }));
+  // Checked before the rejection is awaited: a question asked instead would wait for an answer that never comes.
+  const refused = assert.rejects(d.vm().trust(machine({ state: 'host-key-changed' })), { message: 'Check again to read the key home offers now.' });
 
-  await flush(8);
-  assert.deepEqual(calls, [['scan', 'k3x9q2m7ab']], 'asked for the key it offers before the question');
-  assert.match(d.dialog().getAttribute('message'), new RegExp(`It now offers ${ FP2 }\\.`));
-  await d.answer(true);
-  await scanned;
-  assert.deepEqual(calls.slice(1), [['pin', 'k3x9q2m7ab', FP2], ['check', 'k3x9q2m7ab']]);
+  await flush();
+  assert.equal(d.vm().asking, null, 'no question for a key nobody saw');
+  assert.deepEqual(calls, [], 'no scan and no pin');
+  await refused;
 });
 
 test('Use a key instead answers its result line: taken, or refused naming the line it added', async(t) => {

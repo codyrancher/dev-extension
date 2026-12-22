@@ -608,7 +608,8 @@ export default {
       if (id === 'finish') {
         return this.openAddMachine(machine);
       }
-      if (id === 'password') {
+      // Both open the machine sheet: the password is typed there, and the keys are whole there to compare.
+      if (id === 'password' || id === 'compare') {
         this.chose();
         this.machineSheet = machine.id;
 

@@ -228,7 +228,7 @@ const machineCard = {
       'data-stub': 'MachineCard', 'data-mode': this.mode || 'card', 'data-machine': this.machine?.id, 'data-working': this.working || '', 'data-said': this.said?.text || '',
     }, [
       ...(this.$slots.trigger?.({ attrs: {} }) || []),
-      ...['finish', 'password', 'trust', 'use-key', 'remove'].map((id) => Vue.h('button', { 'data-act': id, onClick: () => this.$emit('act', id) })),
+      ...['finish', 'password', 'compare', 'trust', 'use-key', 'remove'].map((id) => Vue.h('button', { 'data-act': id, onClick: () => this.$emit('act', id) })),
       Vue.h('button', { 'data-changed': '', onClick: () => this.$emit('changed') }),
       Vue.h('button', { 'data-close': '', onClick: () => this.$emit('close') }),
     ]);
@@ -798,6 +798,11 @@ test('a card\'s fixes are run outside the list: Finish adding, the sheet, and th
   assert.equal(sheet()?.dataset.machine, refused.id, 'Enter the new password opens its sheet');
   await press(sheet(), '[data-close]');
   assert.equal(sheet(), null, 'and its × shuts it');
+  await press((await open())(fresh.id), '[data-act="compare"]');
+  assert.equal(listPanel(), null, 'Compare the keys puts the list away');
+  assert.equal(sheet()?.dataset.machine, fresh.id, 'and opens the sheet, where both keys are whole');
+  assert.deepEqual(side.calls.asked, [], 'nothing is asked from the card');
+  await press(sheet(), '[data-close]');
   await press((await open())(refused.id), '[data-act="remove"]');
   await press((await open())(refused.id), '[data-act="trust"]');
   await press((await open())(refused.id), '[data-act="use-key"]');

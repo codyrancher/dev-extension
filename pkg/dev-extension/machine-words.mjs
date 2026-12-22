@@ -189,9 +189,19 @@ export function machineSignInWords(machine) {
   return machineRefusesKeys(machine) ? `a password (${ machine.name } does not take keys)` : 'a password';
 }
 
+/**
+ * A tool's version as the rows say it: the probe's output names the tool around it (`tmux 3.3a`, `2.1.353 (Claude
+ * Code)`) beside a label that already does, so only the version is kept. Output with no version in it is shown whole.
+ */
+export function machineToolVersion(said) {
+  const text = String(said || '');
+
+  return /\d+(?:\.\d+)+[a-z]?/.exec(text)?.[0] || text;
+}
+
 /** The tools it was found to have, as UiFacts rows: a version, `Not found`, or nothing before the first check. */
 export function machineToolRows(tools, { explainTmux = false } = {}) {
-  const said = (value, missing = 'Not found') => (value === false ? missing : (typeof value === 'string' ? value : ''));
+  const said = (value, missing = 'Not found') => (value === false ? missing : (typeof value === 'string' ? machineToolVersion(value) : ''));
 
   return [
     { k: 'tmux', v: said(tools?.tmux, explainTmux ? 'Not found: a terminal ends if the connection drops.' : 'Not found') },
@@ -216,7 +226,8 @@ export function machineFolderShown(folder, machine) {
 
 /**
  * The card's (and the sheet's) one split button for the state: its face, whether only the face is disabled and why,
- * and the caret's rows. `sheet` is the machine sheet, where a new password is typed: its face saves it.
+ * and the caret's rows. `sheet` is the machine sheet, where a new password is typed: its face saves it. A changed host
+ * key is trusted only from the sheet, where both fingerprints are whole: the card's face opens it.
  */
 export function machineActions(machine, { sheet = false } = {}) {
   const { name } = machine;
@@ -249,7 +260,13 @@ export function machineActions(machine, { sheet = false } = {}) {
 
     return sheet ? { face: { id: 'save', label: 'Check and save' }, caret: [check, remove] } : { face: { id: 'password', label: 'Enter the new password' }, caret: [check, remove] };
   case 'host-key-changed':
-    return { face: { id: 'trust', label: 'Trust the new key…' }, caret: [remove] };
+    if (!sheet) {
+      return { face: { id: 'compare', label: 'Compare the keys' }, caret: [remove] };
+    }
+    // The question no longer names the new key, so a key the sheet cannot show is not trusted until a check reads it.
+    return machine.detail?.offered ? { face: { id: 'trust', label: 'Trust the new key…' }, caret: [remove] } : {
+      face: { id: 'trust', label: 'Trust the new key…' }, faceDisabled: true, faceTitle: machineKeyUnread(machine), caret: [check, remove],
+    };
   case 'key-refused':
   case 'unreachable':
     return { face: check, caret: [remove] };
@@ -307,13 +324,18 @@ export function machineWorkspaceRemoveQuestion(workspace, machine) {
   };
 }
 
-/** The confirmation for trusting a changed host key, with both fingerprints whole. */
+/** Why a changed host key cannot be trusted yet: the check did not read the new one, so nothing showed it. */
+export function machineKeyUnread(machine) {
+  return `Check again to read the key ${ machine.name } offers now`;
+}
+
+/** The confirmation for trusting a changed host key. The sheet it is asked from shows both fingerprints whole. */
 export function machineTrustQuestion(machine) {
   const { name } = machine;
 
   return {
     title:        `Trust ${ name }'s new host key?`,
-    message:      `Workbench knew ${ name } by ${ machine.pinned?.fingerprint || 'its old key' }. It now offers ${ machine.detail?.offered || 'another key' }. Trust it only if you changed ${ name }'s host key yourself, for example by reinstalling it. Otherwise another computer may be answering as ${ name }.`,
+    message:      `Trust it only if you changed ${ name }'s host key yourself, for example by reinstalling it. Otherwise another computer may be answering as ${ name }.`,
     confirmLabel: 'Trust the new key',
     danger:       true,
   };
