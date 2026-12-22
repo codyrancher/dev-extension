@@ -9258,9 +9258,12 @@ async function absorb(records, pod, podStartedMs, started, unheard = () => '') {
     } : before;
     const next = foldOne(base, row, state, now);
 
-    // A request answered: the row has no `ask`, and the one before it is not kept over that.
+    // A request answered: the row has no `ask`, and the one before it is not kept over that. A name taken back likewise.
     if (!row.ask) {
       delete next.ask;
+    }
+    if (!row.tabTitle) {
+      delete next.tabTitle;
     }
     /*
      * A new request while it still waits (a plan approved, then claude's Write asks, within one listing): a new ask,
@@ -9285,7 +9288,9 @@ async function absorb(records, pod, podStartedMs, started, unheard = () => '') {
       // What it was started with, written just after it was made: the chat's pill waits on it.
       JSON.stringify(next.launch || null) !== JSON.stringify(before.launch || null) ||
       // What a structured chat asks, which changes while it waits when a second request follows the first.
-      JSON.stringify(next.ask || null) !== JSON.stringify(before.ask || null);
+      JSON.stringify(next.ask || null) !== JSON.stringify(before.ask || null) ||
+      // A tab renamed: the Assistant's asking row calls the chat by it.
+      (next.tabTitle || '') !== (before.tabTitle || '');
     items[key] = next;
   }
 

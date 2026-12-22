@@ -9,7 +9,9 @@
 //
 // Inlined into server.mjs by gen-dev-api.mjs, so every top-level name here is in the server's
 // scope: they all start with `agentsListing`/`AGENTS_LISTING`.
-import { parseConversationId, isConversationId, conversationProject } from '../conversation-id.mjs';
+import {
+  parseConversationId, isConversationId, conversationProject, conversationLabel,
+} from '../conversation-id.mjs';
 import { hookAsks } from '../agent-activity.mjs';
 
 /**
@@ -90,7 +92,19 @@ export function agentsListingRow(record) {
     ...(record.owner ? { owner: String(record.owner) } : {}),
     // What a structured chat's open request asks (agent-conversations.mjs adapterAsk): My Work's row says it.
     ...(agentsListingAsk(record.ask) ? { ask: agentsListingAsk(record.ask) } : {}),
+    // The name its tab shows, for the Assistant's asking row to call it by (askingMessages).
+    ...(agentsListingTabTitle(record) ? { tabTitle: agentsListingTabTitle(record) } : {}),
   };
+}
+
+/**
+ * The title a conversation's tab shows, when it has one of its own: typed, or given by its CLI. agents-api otherwise
+ * titles it with what its id says (titleOf: `8` for `m-proj-a-8`), which is no name, so that is none here.
+ */
+function agentsListingTabTitle(record) {
+  const title = String(record?.title || '').trim().slice(0, 200);
+
+  return title && title !== conversationLabel(String(record?.id || '')) ? title : '';
 }
 
 /**

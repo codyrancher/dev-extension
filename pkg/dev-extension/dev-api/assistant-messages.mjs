@@ -15,6 +15,8 @@
  * calls these.
  */
 
+import { conversationLabel } from '../conversation-id.mjs';
+
 export const ASSISTANT_LEVELS = ['asking', 'needs', 'fyi', 'idea'];
 
 const RANK = Object.fromEntries(ASSISTANT_LEVELS.map((l, i) => [l, i]));
@@ -171,6 +173,18 @@ export function runMessage(run) {
   };
 }
 
+/**
+ * What an asking row calls its chat: the name its tab shows, else its workspace's (a machine workspace's or a pod
+ * workspace's), and never its id, which says nothing to the person (machines review 10042: "m-proj-a-8"). A `title`
+ * that is only what the id says (agents-api's `8` for an unnamed `m-proj-a-8`) is no name either.
+ */
+function askingName(c) {
+  const title = String(c.tabTitle || '').trim() || String(c.title || '').trim();
+  const named = title && title !== conversationLabel(String(c.id || '')) ? title : '';
+
+  return named || String(c.machineWorkspace || c.workspace || '') || 'Conversation';
+}
+
 /** An agent stopped on a question (the conversations document's rows at `input` with a question), as Asking. */
 export function askingMessages(conversations = []) {
   return (conversations || []).filter((c) => c?.state === 'input' && c?.question).map((c) => {
@@ -183,7 +197,7 @@ export function askingMessages(conversations = []) {
       fp:           String(c.changedAt || q.header || ''),
       kind:         'agent-asking',
       level:        'asking',
-      title:        `${ c.title || c.id } is asking you`,
+      title:        `${ askingName(c) } is asking you`,
       text:         String(q.header || 'It is waiting for your answer.'),
       why:          options.length ? `Options: ${ options.join(' · ') }` : 'Stopped until you answer',
       conversation: String(c.id),

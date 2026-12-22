@@ -20,7 +20,8 @@ import { CONV_ID_PATTERN, convRoute } from '../dev-api/conv-route.mjs';
 import { conversationRequest } from '../dev-api/workspace-setup.mjs';
 import { privateWorkspaceOwnsId } from '../dev-api/private-workspaces.mjs';
 import {
-  agentsListingRow, agentsListingEmpty, agentsListingKey, agentsListingState,
+  agentsListingRow, agentsListingEmpty, agentsListingKey, agentsListingState, agentsListingApply, agentsListingMerge, agentsListingReborn,
+  agentsListingUnseen,
 } from '../dev-api/agents-listing.mjs';
 import { assistantAnswer } from '../dev-api/assistant-messages.mjs';
 import { adapterAsk } from '../agent-conversations.mjs';
@@ -493,7 +494,7 @@ function documented(dir, id = 'm-lab-1') {
   }, [slice('foldOne'), slice('detailOf'), slice('hookAsk'), slice('askedOf')].join('\n'), ['foldOne', 'detailOf']);
   const item = foldOne(null, row, agentsListingState(record), AT);
 
-  return { ...Object.assign(item, detailOf(row, '/nowhere', dir)), title: 'FAKE Check the backups', owner: A.owner };
+  return { ...Object.assign(item, detailOf(row, '/nowhere', dir)), owner: A.owner };
 }
 
 test('GET /assistant: a machine chat stopped on a question is an Asking row, with its machine workspace to open', async(t) => {
@@ -521,6 +522,96 @@ test('GET /assistant: a machine chat stopped on a question is an Asking row, wit
 
   assert.equal('machineWorkspace' in pod, false);
   // Mutation: askingMessages without its machineWorkspace - the deepEqual's last field.
+});
+
+// ── The asking row's name (machines review 10042, item 3) ─────────────────────────────────────────────────────────
+
+test('the document keeps the title a chat\'s tab shows only when it is a name: not what its id says', () => {
+  const titled = (id, title) => agentsListingRow({ id, title })?.tabTitle;
+
+  assert.equal(titled('m-proj-a-8', 'FAKE Back up the disks'), 'FAKE Back up the disks');
+  assert.equal(titled('m-proj-a-8', '  FAKE Back up the disks  '), 'FAKE Back up the disks', 'trimmed');
+  assert.equal(titled('m-proj-a-8', 'x'.repeat(300)).length, 200, 'a long one cut');
+  assert.equal(titled('m-proj-a-8', '8'), undefined, 'agents-api\'s ordinal for an unnamed chat is no name');
+  assert.equal(titled('p-lte-a_review-2', 'review'), undefined, 'nor a location');
+  assert.equal(titled('p-lte-a_review-2', '2'), '2', 'the ordinal of an id with a location is a name someone gave it');
+  assert.equal(titled('m-proj-a-8', ''), undefined);
+  assert.equal(titled('m-proj-a-8', '   '), undefined);
+  assert.equal(titled('m-proj-a-8', undefined), undefined);
+  assert.equal('tabTitle' in agentsListingRow({ id: 'm-proj-a-8', title: '8' }), false, 'no key at all');
+  assert.equal('title' in agentsListingRow({ id: 'm-proj-a-8', title: 'FAKE Back up the disks' }), false, 'not `title`, which Next up reads as its subject');
+});
+
+test('an asking row is called by its tab\'s title, else its workspace\'s name, and never by its id', () => {
+  const asking = (row) => assistantAnswer(null, [{
+    state: 'input', question: { header: 'Which disk?', options: ['sda'] }, changedAt: AT, ...row,
+  }]).messages[0]?.title;
+
+  assert.equal(asking({ id: 'm-proj-a-8', tabTitle: 'FAKE Back up the disks', machineWorkspace: 'proj-a' }), 'FAKE Back up the disks is asking you');
+  assert.equal(asking({ id: 'm-proj-a-8', machineWorkspace: 'proj-a', workspace: '' }), 'proj-a is asking you', 'unnamed: its machine workspace');
+  assert.equal(asking({ id: 'p-lte-a-3', workspace: 'lte-a' }), 'lte-a is asking you', 'a pod workspace\'s likewise');
+  assert.equal(asking({ id: 'm-proj-a-8', title: '8', machineWorkspace: 'proj-a' }), 'proj-a is asking you', 'an ordinal title is no name');
+  assert.equal(asking({ id: 'p-lte-a_review-2', title: 'review', workspace: 'lte-a' }), 'lte-a is asking you', 'nor a location');
+  assert.equal(asking({ id: 'agent-7', title: 'Review #16021' }), 'Review #16021 is asking you', 'a title a caller holds is still used');
+  assert.equal(asking({ id: 'm-proj-a-8', tabTitle: '  ', title: 'FAKE typed', machineWorkspace: 'proj-a' }), 'FAKE typed is asking you');
+  assert.equal(asking({ id: 'agent-7' }), 'Conversation is asking you', 'with nothing else, not its id');
+  assert.equal(asking({ id: 'odd one', title: 'odd one' }), 'Conversation is asking you', 'an id that does not parse is no name either');
+});
+
+/** server.mjs's fold over an in-memory document: what `absorb` writes, and each write's `changed`. */
+function fold() {
+  const written = [];
+  let held = { v: 1, items: {} };
+  const absorb = built({
+    conversationDoc:    async() => held,
+    listingDocHeld:     false,
+    agentsListingRow,
+    agentsListingReborn,
+    agentsListingState,
+    agentsListingUnseen,
+    watch:              { first: false },
+    hookGap:            () => null,
+    SETTLED:            new Set(['input', 'idle', 'finished']),
+    detailOf:           () => ({ said: '', question: null }),
+    agentRootOf:        () => '/nowhere',
+    ITEM_CAP:           400,
+    GONE_TTL_MS:        6 * 3600_000,
+    writeConversations: async(doc, changed) => {
+      held = structuredClone(doc);
+      written.push(changed);
+    },
+    console:            { log: () => {} },
+  }, [slice('absorb'), slice('foldOne')].join('\n'), ['absorb']).absorb;
+
+  return { absorb, doc: () => held, written };
+}
+
+test('a tab renamed, named or unnamed is written to the document, which the Assistant reads it from', async() => {
+  const f = fold();
+  const listed = (title, rev) => agentsListingMerge([{
+    owner: A.owner,
+    held:  agentsListingApply(agentsListingEmpty(), {
+      ok: true, rev, at: AT, full: true, conversations: [{ id: 'm-proj-a-8', rev: 1, state: 'idle', alive: true, at: AT, transcript: '', born: AT, title }],
+    }).held,
+    running: true,
+  }]);
+  const key = agentsListingKey('m-proj-a-8', A.owner);
+  const stored = () => f.doc().items[key]?.tabTitle;
+
+  const changed = () => f.written.at(-1);
+
+  await f.absorb(listed('8', 1), 'agent-x', 0, Date.now());
+  assert.equal(stored(), undefined, 'unnamed');
+  await f.absorb(listed('8', 2), 'agent-x', 0, Date.now());
+  assert.equal(changed(), false, 'nothing moved');
+  await f.absorb(listed('FAKE Back up the disks', 3), 'agent-x', 0, Date.now());
+  assert.deepEqual([stored(), changed()], ['FAKE Back up the disks', true], 'named: a change, though nothing else moved');
+  await f.absorb(listed('FAKE Back up the disks', 4), 'agent-x', 0, Date.now());
+  assert.equal(changed(), false, 'the same name again is none');
+  await f.absorb(listed('FAKE Restore them', 5), 'agent-x', 0, Date.now());
+  assert.deepEqual([stored(), changed()], ['FAKE Restore them', true], 'renamed');
+  await f.absorb(listed('', 6), 'agent-x', 0, Date.now());
+  assert.deepEqual([stored(), 'tabTitle' in f.doc().items[key], changed()], [undefined, false, true], 'a name taken back is not kept');
 });
 
 test('Next up: a machine chat asking is its machine workspace\'s card, whose face opens its page, with no drawer row', () => {

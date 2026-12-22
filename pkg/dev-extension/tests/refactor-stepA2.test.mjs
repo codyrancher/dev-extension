@@ -88,7 +88,8 @@ const answer = (conversations, extra = {}) => ({
  */
 // `subagents` since the background work panel (2026-11-27): how many are writing, for the tab's count.
 // `background` since Next up's darker blue (2026-12-01): working for its subagents alone, its main agent stopped.
-const ROW_KEYS = ['id', 'kind', 'workspace', 'born', 'event', 'notification', 'message', 'reason', 'at', 'transcript', 'alive', 'resting', 'wroteAgo', 'cost', 'cli', 'subagents', 'background'];
+// `tabTitle` since the Assistant named a machine chat by its id (2026-12-22): a real name, never an unnamed chat's number.
+const ROW_KEYS = ['id', 'kind', 'workspace', 'born', 'event', 'notification', 'message', 'reason', 'at', 'transcript', 'alive', 'resting', 'wroteAgo', 'cost', 'cli', 'subagents', 'background', 'tabTitle'];
 
 test('an agents-api record becomes the row the exec listing made, and nothing more', () => {
   const row = agentsListingRow(record('p-lte-pr-9_review-2', 'working', {
@@ -96,7 +97,7 @@ test('an agents-api record becomes the row the exec listing made, and nothing mo
   }));
 
   // `born` since step A4, so a reused id can be told from the conversation that held it before.
-  assert.deepEqual(Object.keys(row), ROW_KEYS, 'title, rev and state stay out of the document');
+  assert.deepEqual(Object.keys(row), ROW_KEYS, 'rev and state stay out of the document, and a real title rides as tabTitle');
   assert.equal(row.kind, 'workspace');
   assert.equal(row.workspace, 'lte-pr-9');
   assert.equal(row.message.length, 500);

@@ -13,6 +13,7 @@ import {
 import {
   footerStatus, rancherStatus, browserStatus, setupStatus, tokenWaits, stuckSetups, nextStuckAt, unseenProblems, TOKEN_GRACE_MS, FOOTER_LEVELS,
 } from '../footer-status.mjs';
+import { machineNewKeyUnread } from '../machine-words.mjs';
 
 const GiB = 1024 ** 3;
 const room = (health, tight = []) => ({
@@ -225,7 +226,7 @@ const machineCard = {
   emits:        ['act', 'changed', 'chose', 'close'],
   render() {
     return Vue.h('div', {
-      'data-stub': 'MachineCard', 'data-mode': this.mode || 'card', 'data-machine': this.machine?.id, 'data-working': this.working || '', 'data-said': this.said?.text || '',
+      'data-stub': 'MachineCard', 'data-mode': this.mode || 'card', 'data-machine': this.machine?.id, 'data-working': this.working || '', 'data-said': this.said?.text || '', 'data-said-tone': this.said?.tone || '',
     }, [
       ...(this.$slots.trigger?.({ attrs: {} }) || []),
       ...['finish', 'password', 'compare', 'trust', 'use-key', 'remove'].map((id) => Vue.h('button', { 'data-act': id, onClick: () => this.$emit('act', id) })),
@@ -248,6 +249,9 @@ function removeMachine(calls) {
       },
       async trust(machine) {
         calls.asked.push(['trust', machine.id]);
+        if (calls.trustFails) {
+          throw new Error(calls.trustFails);
+        }
 
         return true;
       },
@@ -370,6 +374,7 @@ function sidebar({
     WorkspaceModalStub: stub('WorkspaceModal'),
     // The machines (designs/machines): read on their own path, each row its card, the fixes drawn outside the list.
     machinesIn:         (doc) => (Array.isArray(doc?.machines) ? doc.machines : []),
+    machineNewKeyUnread,
     nudge:              (p, opts) => calls.nudged.push([p, opts]),
     MachineCard:        machineCard,
     RemoveMachine:      removeMachine(calls),
@@ -766,6 +771,38 @@ test('each machine is a row after a rule under the Ranchers, its card off it, in
 
   assert.ok(sheet, 'and opens its sheet');
   assert.equal(sheet.dataset.machine, 'none', 'for a new machine');
+});
+
+test('a Trust refused for a key not read yet is said on the sheet\'s error line, until a check reads the key', async(t) => {
+  const side = sidebar();
+
+  t.after(() => side.unmount());
+  await flush();
+  const unread = machineOf('lab', { state: 'host-key-changed', pinned: { type: 'ssh-ed25519', fingerprint: 'SHA256:old' }, detail: {} });
+
+  side.calls.watched['/me/machines'].cb({ machines: [unread] });
+  await flush();
+  click(side.item());
+  await flush();
+  const card = () => document.querySelector(`[data-stub="MachineCard"][data-machine="${ unread.id }"]:not([data-mode="sheet"])`);
+  const sheet = () => document.querySelector('[data-stub="MachineCard"][data-mode="sheet"]');
+
+  click(card().querySelector('[data-act="compare"]'));
+  await flush();
+  assert.equal(sheet()?.dataset.said, '', 'nothing said before a Trust');
+  side.calls.trustFails = 'lab\'s new key has not been read yet. Check again first.';
+  click(sheet().querySelector('[data-act="trust"]'));
+  await flush();
+  assert.deepEqual([sheet()?.dataset.said, sheet()?.dataset.saidTone], ['lab\'s new key has not been read yet. Check again first.', 'error'], 'on the sheet it came from');
+  assert.equal(side.host.querySelector('[data-stub="UiBanner"]'), null, 'and not in the page\'s error');
+  side.calls.watched['/me/machines'].cb({ machines: [{ ...unread, detail: { offered: 'SHA256:new' } }] });
+  await flush();
+  assert.equal(sheet()?.dataset.said, '', 'gone once a check has read the new key');
+  side.calls.trustFails = 'The agent pod did not answer.';
+  click(sheet().querySelector('[data-act="trust"]'));
+  await flush();
+  assert.equal(sheet()?.dataset.said, '', 'any other failure is not the sheet\'s');
+  assert.equal(side.host.querySelector('[data-stub="UiBanner"]')?.getAttribute('label'), 'lab: The agent pod did not answer.', 'it is the page\'s, as before');
 });
 
 test('a card\'s fixes are run outside the list: Finish adding, the sheet, and the questions; a write reads the machines again', async(t) => {

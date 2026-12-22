@@ -55,6 +55,7 @@ import {
 } from '../ui';
 import { watch, nudge } from '../events';
 import { machinesIn } from '../machines-api';
+import { machineNewKeyUnread } from '../machine-words.mjs';
 import { requireSetup } from '../setup-status';
 
 const REFRESH_MS = 5000;
@@ -242,6 +243,8 @@ export default {
       /** Machine id -> what runs on it from here (`use-key`), and what it came to, for its card. */
       machineWorking: {},
       machineSaid:    {},
+      /** Machine id -> why a Trust was refused (its new key not read): the sheet's error line while that holds. */
+      machineRefused: {},
     };
   },
 
@@ -275,6 +278,14 @@ export default {
 
     sheetMachine() {
       return this.machines.find((m) => m.id === this.machineSheet) || null;
+    },
+
+    /** The sheet's error line for a refused Trust, gone once a check has read the new key. */
+    sheetRefused() {
+      const machine = this.sheetMachine;
+      const text = machine && machineNewKeyUnread(machine) ? this.machineRefused[machine.id] : '';
+
+      return text ? { tone: 'error', text } : null;
     },
 
     /** A problem the list has not been opened on since it appeared: the disc pulses (UiDot's own) until it is. */
@@ -622,7 +633,15 @@ export default {
         if (id === 'remove') {
           await ask?.removeMachine(machine);
         } else if (id === 'trust') {
-          await ask?.trust(machine);
+          try {
+            await ask?.trust(machine);
+          } catch (e) {
+            // A key not read yet: said on the sheet the Trust came from, not in the page's error.
+            if (!machineNewKeyUnread(machine)) {
+              throw e;
+            }
+            this.machineRefused = { ...this.machineRefused, [machine.id]: e?.message || String(e) };
+          }
         } else if (id === 'use-key') {
           this.machineWorking = { ...this.machineWorking, [machine.id]: 'use-key' };
           const said = await ask?.useKey(machine);
@@ -1119,6 +1138,7 @@ export default {
         v-if="sheetMachine"
         mode="sheet"
         :machine="sheetMachine"
+        :said="sheetRefused"
         @act="(id) => machineAct(sheetMachine, id)"
         @changed="machinesChanged"
         @close="machineSheet = ''"

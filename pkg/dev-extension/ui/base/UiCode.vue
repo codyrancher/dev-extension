@@ -138,19 +138,22 @@ export default {
   }
 }
 
-// The block's box for its copy control: positioned, so the control keeps to the corner while the block scrolls.
+// The block's box for its copy control: positioned, so the control keeps to the corner while the block scrolls. The
+// block keeps the control's width free at its end, so no text is ever under it: a key line to copy has to be read whole.
+// The control is 24 at 4 from the corner; 4 more keeps the text off it, and a one-line block is as tall as it.
 .ui-code-copy {
   position:  relative;
   min-width: 0;
 
   > .ui-code--block {
-    box-sizing: border-box;
-    min-height: 28px;
+    box-sizing:          border-box;
+    min-height:          28px;
+    padding-inline-end:  32px;
   }
 }
 
-// A phone's glyph is 28 at 5 from the corner: a one-line block is that tall, so the glyph stays on it.
+// A phone's glyph is 28 at 5 from the corner, and always drawn: a one-line block is that tall, so the glyph stays on it.
 @media (max-width: 760px) {
-  .ui-code-copy > .ui-code--block { min-height: 34px; }
+  .ui-code-copy > .ui-code--block { min-height: 34px; padding-inline-end: 40px; }
 }
 </style>

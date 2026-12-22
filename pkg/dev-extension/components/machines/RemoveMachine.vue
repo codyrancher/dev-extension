@@ -10,7 +10,7 @@
 import { UiDialog } from '../../ui';
 import ask from '../ask';
 import {
-  machineKeyUnread, machineRemoveQuestion, machineTrustQuestion, machineUseKeyQuestion, machineUseKeyResult, machineWorkspaceRemoveQuestion,
+  machineKeyUnreadSaid, machineRemoveQuestion, machineTrustQuestion, machineUseKeyQuestion, machineUseKeyResult, machineWorkspaceRemoveQuestion,
 } from '../../machine-words.mjs';
 import {
   checkMachine, pinMachine, removeMachine, removeMachineWorkspace, useKeyOnMachine,
@@ -76,7 +76,7 @@ export default {
       const offered = String(machine.detail?.offered || '');
 
       if (!offered) {
-        throw new Error(`${ machineKeyUnread(machine) }.`);
+        throw new Error(machineKeyUnreadSaid(machine));
       }
       const trusted = await this.askQuestion({
         ...machineTrustQuestion(machine),

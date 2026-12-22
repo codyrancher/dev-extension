@@ -10,6 +10,22 @@ import { RcButton } from '@components/RcButton';
 import DevModal from './DevModal.vue';
 import UiField from '../ui/base/UiField.vue';
 
+/**
+ * `text` as pieces, each of `whole`'s words a piece of its own (`whole: true`) where it stands as a word, not inside a
+ * longer one; the longest first, so a name that holds another (`m-dev-2`, `m-dev`) stays one piece.
+ */
+function wholePieces(text, whole) {
+  const words = (whole || []).map((w) => String(w || '')).filter(Boolean).sort((a, b) => b.length - a.length);
+
+  if (!words.length) {
+    return [{ text, whole: false }];
+  }
+  const pattern = new RegExp(`(?<![\\w-])(${ words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') })(?![\\w-])`);
+
+  // split's capturing group puts each word found at an odd index.
+  return String(text).split(pattern).map((piece, i) => ({ text: piece, whole: i % 2 === 1 }));
+}
+
 export default {
   name: 'DevDialog',
 
@@ -20,6 +36,11 @@ export default {
     message:      { type: String, default: '' },
     /** A second paragraph under the message, for what the person has to do themselves afterwards (removing a machine). */
     note:         { type: String, default: '' },
+    /**
+     * Words in the message and the note that must not break where they hold a hyphen: a machine's name, a key's
+     * comment. Each moves to the next line whole; one wider than the dialog still breaks, as the message's last resort.
+     */
+    whole:        { type: Array, default: () => [] },
     /** Ask for text: the box, its placeholder and its starting value. */
     input:        { type: Boolean, default: false },
     /**
@@ -65,6 +86,10 @@ export default {
   },
 
   methods: {
+    piecesOf(text) {
+      return wholePieces(text, this.whole);
+    },
+
     confirm() {
       if (this.confirmDisabled) {
         if (this.input && !this.optional && !this.text.trim()) {
@@ -88,14 +113,32 @@ export default {
       v-if="message"
       class="dev-dialog__message"
     >
-      {{ message }}
+      <template
+        v-for="(piece, i) in piecesOf(message)"
+        :key="i"
+      >
+        <span
+          v-if="piece.whole"
+          class="dev-dialog__whole"
+        >{{ piece.text }}</span>
+        <template v-else>{{ piece.text }}</template>
+      </template>
     </p>
     <p
       v-if="note"
       class="dev-dialog__message"
       data-testid="dev-dialog-note"
     >
-      {{ note }}
+      <template
+        v-for="(piece, i) in piecesOf(note)"
+        :key="i"
+      >
+        <span
+          v-if="piece.whole"
+          class="dev-dialog__whole"
+        >{{ piece.text }}</span>
+        <template v-else>{{ piece.text }}</template>
+      </template>
     </p>
     <UiField
       v-if="input"
@@ -135,6 +178,10 @@ export default {
 .dev-dialog {
   // Anywhere: a long name or path in a message breaks inside the dialog rather than running past its edge.
   &__message { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+
+  // One box: it goes to the next line whole rather than breaking at its hyphen, and breaks inside only when it is
+  // wider than the dialog (nowrap would run it past the edge instead).
+  &__whole { display: inline-block; }
 
   &__input {
     width:         100%;

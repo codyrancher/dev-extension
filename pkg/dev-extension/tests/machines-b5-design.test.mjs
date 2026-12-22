@@ -75,3 +75,61 @@ test('an action sheet draws a danger row in the error color, as a desktop menu d
   assert.ok(!row('check').classList.contains('ui-action-sheet__row--danger'));
   assert.match(style('ui/base/UiActionSheet.vue'), /\.ui-action-sheet__row--danger, \.ui-action-sheet__row--danger \.ui-action-sheet__icon \{ color: var\(--error\); \}/);
 });
+
+// ── The 0.3.10042 review (reviews/p1a-10042-designer.md) ───────────────────────────────────────────────────────────
+
+test('a block with a copy control keeps room at its end for it, so no text is ever under the control (a)', async(t) => {
+  const c = code({ block: true, wrap: true, copy: FP });
+
+  t.after(() => c.unmount());
+  await flush();
+  assert.equal(c.el().parentElement.classList.contains('ui-code-copy'), true, 'the block is the copy box\'s own child');
+  const css = style('ui/base/UiCode.vue');
+  const button = style('ui/base/UiCopyButton.vue');
+  const px = (text, pattern) => Number(pattern.exec(text)?.[1]);
+  const desk = /\.ui-code-copy \{[^}]*?> \.ui-code--block \{ box-sizing: border-box; min-height: (\d+)px; padding-inline-end: (\d+)px; \}/.exec(css);
+  const phone = /@media \(max-width: 760px\) \{ \.ui-code-copy > \.ui-code--block \{ min-height: (\d+)px; padding-inline-end: (\d+)px; \} \}/.exec(css);
+
+  assert.ok(desk && phone, 'both sizes');
+  // The control's own measures: 24 at 4 from the corner on a desktop, a 28 face at 5 in the phone's 44 target.
+  const deskEdge = px(button, /&--corner \{[^}]*right: (\d+)px;/) + px(button, /\.ui-copy-btn__button \{[^}]*width: (\d+)px;/);
+  const phoneEdge = px(button, /\.ui-copy-btn--corner \.ui-copy-btn__button \{[^}]*padding: (\d+)px;/) + px(button, /\.ui-copy-btn__face \{ width: (\d+)px;/);
+
+  assert.deepEqual([deskEdge, phoneEdge], [28, 33]);
+  assert.deepEqual([Number(desk[2]), Number(phone[2])], [32, 40], 'about 32 at 1440 and 40 on a phone');
+  assert.ok(Number(desk[2]) >= deskEdge + 4 && Number(phone[2]) >= phoneEdge + 4, 'clear of the control by a gap');
+  assert.ok(Number(desk[1]) >= deskEdge && Number(phone[1]) >= phoneEdge, 'a one-line block is as tall as the control');
+});
+
+test('a block without a copy control keeps its own padding', async(t) => {
+  const c = code({ block: true, wrap: true });
+
+  t.after(() => c.unmount());
+  await flush();
+  assert.equal(c.host.querySelector('.ui-code-copy'), null);
+  assert.doesNotMatch(style('ui/base/UiCode.vue').split('.ui-code-copy')[0], /padding-inline-end/, 'the room is the copy box\'s rule only');
+});
+
+test('a hover card is inset by the fourth step, the Rancher card\'s too (f)', async(t) => {
+  const { placeMenu } = await import('../menu-place.mjs');
+  const { openLayer, depthOf } = await import('../components/layers.ts');
+  const { hoverOpen } = await import('../components/hover-open.ts');
+  const UiPopover = compile('components/DevPopover.vue', {
+    placeMenu, depthOf, openLayer, hoverOpen,
+  });
+  const Box = { name: 'Box', props: ['pad'], render() {
+    return Vue.h('div', { 'data-stub': 'Box', 'data-pad': this.pad }, this.$slots.default?.());
+  } };
+  const Card = compile('components/HoverCard.vue', {
+    ...Object.fromEntries(['Row', 'Stack', 'UiIcon', 'UiLink', 'UiText'].map((n) => [n, stub(n)])), Box, UiPopover,
+  });
+  const anchor = document.createElement('button');
+
+  document.body.appendChild(anchor);
+  t.after(() => anchor.remove());
+  const view = mount(() => Vue.h(Card, { card: { title: 'home', anchor } }, { body: () => Vue.h('p') }));
+
+  t.after(() => view.unmount());
+  await flush();
+  assert.deepEqual([...document.querySelectorAll('[data-stub="Box"]')].map((el) => el.dataset.pad), ['4']);
+});

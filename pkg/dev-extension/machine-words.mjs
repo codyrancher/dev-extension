@@ -119,7 +119,7 @@ export function machineStateLines(machine) {
       : { tone, lines: [`${ name } refused the password.`, ...open] };
   }
   case 'host-key-changed':
-    return { tone, lines: [`${ name }'s host key changed.`, 'Trust the new one only if you changed it yourself.'] };
+    return { tone, lines: [`${ name }'s host key changed.`, machineNewKeyUnread(machine) ? 'Check again to read the key it offers now.' : 'Trust the new one only if you changed it yourself.'] };
   case 'unreachable':
     return { tone, lines: [machineUnreachableSentence(machine), 'Workbench keeps trying.'] };
   default:
@@ -260,13 +260,12 @@ export function machineActions(machine, { sheet = false } = {}) {
 
     return sheet ? { face: { id: 'save', label: 'Check and save' }, caret: [check, remove] } : { face: { id: 'password', label: 'Enter the new password' }, caret: [check, remove] };
   case 'host-key-changed':
-    if (!sheet) {
-      return { face: { id: 'compare', label: 'Compare the keys' }, caret: [remove] };
+    // A new key not read yet has nothing to compare or trust: a check reads it, and Trust is not offered until then.
+    if (machineNewKeyUnread(machine)) {
+      return { face: check, caret: [remove] };
     }
-    // The question no longer names the new key, so a key the sheet cannot show is not trusted until a check reads it.
-    return machine.detail?.offered ? { face: { id: 'trust', label: 'Trust the new key…' }, caret: [remove] } : {
-      face: { id: 'trust', label: 'Trust the new key…' }, faceDisabled: true, faceTitle: machineKeyUnread(machine), caret: [check, remove],
-    };
+
+    return { face: sheet ? { id: 'trust', label: 'Trust the new key…' } : { id: 'compare', label: 'Compare the keys' }, caret: [remove] };
   case 'key-refused':
   case 'unreachable':
     return { face: check, caret: [remove] };
@@ -299,6 +298,7 @@ export function machineRemoveQuestion(machine) {
       ? `Its workspaces go too: ${ names(workspaces) }. Their terminals and chats stop. The folders and files on ${ name } stay as they are.`
       : `Its terminals and chats stop. Nothing on ${ name } is deleted.`,
     note:         comment ? `Workbench does not edit authorized_keys. Remove the line that ends in ${ comment } from ~/.ssh/authorized_keys on ${ name } yourself.` : '',
+    whole:        [name, comment, ...workspaces],
     confirmLabel: 'Remove',
     danger:       true,
   };
@@ -319,14 +319,26 @@ export function machineWorkspaceRemoveQuestion(workspace, machine) {
   return {
     title:        `Remove the workspace ${ workspace.name }?`,
     message:      `Its terminals and chats on ${ where } stop. The folder ${ machineFolderShown(workspace.folder, machine) } and its files stay as they are.`,
+    whole:        [machine?.name],
     confirmLabel: 'Remove',
     danger:       true,
   };
 }
 
-/** Why a changed host key cannot be trusted yet: the check did not read the new one, so nothing showed it. */
-export function machineKeyUnread(machine) {
-  return `Check again to read the key ${ machine.name } offers now`;
+/** `Now`, in the card and the sheet, while the new key has not been read. */
+export const MACHINE_KEY_NOT_READ = 'Not read yet';
+
+/**
+ * Whether a machine's host key changed and the new one has not been read (it stopped answering before a check read
+ * it): nothing can show it, so there is nothing to compare or trust yet.
+ */
+export function machineNewKeyUnread(machine) {
+  return machine?.state === 'host-key-changed' && !machine.detail?.offered;
+}
+
+/** What a Trust says that arrives with no new key read, from a page that had not caught up: the sheet's error line. */
+export function machineKeyUnreadSaid(machine) {
+  return `${ machine.name }'s new key has not been read yet. Check again first.`;
 }
 
 /** The confirmation for trusting a changed host key. The sheet it is asked from shows both fingerprints whole. */
@@ -336,6 +348,7 @@ export function machineTrustQuestion(machine) {
   return {
     title:        `Trust ${ name }'s new host key?`,
     message:      `Trust it only if you changed ${ name }'s host key yourself, for example by reinstalling it. Otherwise another computer may be answering as ${ name }.`,
+    whole:        [name],
     confirmLabel: 'Trust the new key',
     danger:       true,
   };
@@ -348,6 +361,7 @@ export function machineUseKeyQuestion(machine) {
   return {
     title:        `Sign in to ${ name } with a key?`,
     message:      `Workbench adds one line to ~/.ssh/authorized_keys for ${ user } on ${ name }, then tries the key. If ${ name } takes it, it signs in with the key from now on and no longer needs the password.`,
+    whole:        [user, name],
     confirmLabel: 'Use a key',
   };
 }

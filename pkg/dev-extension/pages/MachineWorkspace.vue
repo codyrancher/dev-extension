@@ -40,7 +40,7 @@ import {
 import {
   addMachineTerminal, checkMachine, machinesIn, readMachineWorkspace, removeMachineTerminal, renameMachineTerminal,
 } from '../machines-api';
-import { machineFolderShown, machineStatus } from '../machine-words.mjs';
+import { machineFolderShown, machineNewKeyUnread, machineStatus } from '../machine-words.mjs';
 import {
   machineChatGeneration, machineChatUnnamed, machinePageActions, machinePageEmpty, machineTabs, machineTerminalCloseQuestion,
   machineWorkspaceChats,
@@ -813,7 +813,12 @@ export default {
           }
         }
       } catch (e) {
-        this.error = `${ machine.name }: ${ e?.message || e }`;
+        // A Trust refused while the new key is unread is the sheet's to say, as the footer's sheet says it.
+        if (id === 'trust' && machineNewKeyUnread(machine)) {
+          this.said = { tone: 'error', text: String(e?.message || e) };
+        } else {
+          this.error = `${ machine.name }: ${ e?.message || e }`;
+        }
       } finally {
         this.working = '';
         this.read();
