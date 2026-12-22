@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { machineActions, machineNewKeyUnread, machineStateLines, machineStatus } from '../machine-words.mjs';
 import { terminalRefusal } from '../terminal-socket.mjs';
 import {
   MACHINES_CLIENT, MACHINES_TABS_PER_MASTER, machinesAppendKey, machinesFailure, machinesQuote, machinesSecretStore, machinesService, machinesTools,
@@ -209,6 +210,14 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
     if (machine.reach === 'timeout') {
       return `ssh: connect to host host port ${ port }: Connection timed out`;
     }
+    // A port that takes the connection and closes it before anything: one line at ERROR, then one at INFO.
+    if (machine.reach === 'closed') {
+      return `kex_exchange_identification: Connection closed by remote host\nConnection closed by 10.0.0.1 port ${ port }`;
+    }
+    // A machine that offers none of the types the pin lets ssh ask for (the config's HostKeyAlgorithms).
+    if (machine.reach === 'no-type') {
+      return `Unable to negotiate with 10.0.0.1 port ${ port }: no matching host key type found. Their offer: rsa-sha2-512,rsa-sha2-256,ecdsa-sha2-nistp256`;
+    }
     const knownFile = /UserKnownHostsFile (\S+)/.exec(config)[1];
     const pinnedLine = fs.existsSync(knownFile) ? fs.readFileSync(knownFile, 'utf8').trim().split(' ') : [];
 
@@ -228,6 +237,16 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
 
     return '';
   }
+
+  /**
+   * What ssh writes of `text` at the LogLevel it runs at: the first one it reads, argv's `-o` before the -F config's.
+   * The lines OpenSSH logs at INFO are left out below it, as a real ssh at ERROR ends with nothing said.
+   */
+  const heard = (args, text) => {
+    const level = option(args, 'LogLevel') || /LogLevel (\S+)/.exec(fs.readFileSync(args[args.indexOf('-F') + 1], 'utf8'))?.[1] || 'INFO';
+
+    return /^(INFO|VERBOSE|DEBUG)/i.test(level) ? text : text.split('\n').filter((l) => !/^(Unable to negotiate|Timeout, server|Connection closed by)/.test(l)).join('\n');
+  };
 
   const spawn = (cmd, args, opts = {}) => {
     machine.calls.push({ cmd, args: [...args], env: { ...(opts.env || {}) } });
@@ -281,7 +300,7 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
       proc.drop = (words = 'Timeout, server host not responding.') => {
         machine.masters.delete(socket);
         fs.rmSync(socket, { force: true });
-        fs.appendFileSync(logFile, `${ words }\n`);
+        fs.appendFileSync(logFile, `${ heard(args, words) }\n`);
         proc.end(255);
       };
       // ssh takes a moment to end on SIGTERM, and its socket goes as it does.
@@ -299,7 +318,7 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
           machine.lastMaster = proc;
           fs.writeFileSync(socket, '');
         } else {
-          fs.appendFileSync(logFile, `${ signed }\n`);
+          fs.appendFileSync(logFile, `${ heard(args, signed) }\n`);
           proc.end(255);
         }
       });
@@ -312,7 +331,7 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
         const before = reachable(args);
         const signed = before || await signIn(args, opts.env);
 
-        proc.end(signed === true ? 0 : 255, '', signed === true ? '' : `${ signed }\n`);
+        proc.end(signed === true ? 0 : 255, '', signed === true ? '' : `${ heard(args, signed) }\n`);
       });
 
       return proc;
@@ -594,6 +613,46 @@ test('a changed host key is host-key-changed with both fingerprints, sends no si
 
   await m.svc.pin({ id, host: 'host', port: 22, type: scanned.type, key: scanned.key });
   assert.equal((await m.svc.check(m.where(id))).state, 'connected');
+});
+
+test('a machine that no longer offers the pinned key type is host-key-changed with no key read, in the unread-key words, and not tried again (verifier, 0.3.10043)', async(t) => {
+  const m = rig(t);
+  const id = newId();
+  const pinnedKey = await m.add(id);
+
+  m.authorize(id);
+  m.reach = 'no-type';
+  const checked = await m.svc.check(m.where(id));
+
+  assert.equal(checked.state, 'host-key-changed', JSON.stringify(checked.detail));
+  assert.equal(checked.detail.offered, '');
+  assert.equal(checked.detail.pinned, pinnedKey.fingerprint);
+  assert.match(checked.detail.said, /no matching host key type/);
+  assert.equal(m.signIns, 0, 'nothing signed in');
+  // As the page and the footer say it: nothing to compare or trust, and Check again.
+  const machine = { name: 'box', host: 'host', ...checked };
+
+  assert.ok(machineNewKeyUnread(machine));
+  assert.equal(machineStatus(machine).says, 'box\'s host key changed');
+  assert.deepEqual(machineStateLines(machine).lines, ['box\'s host key changed.', 'Check again to read the key it offers now.']);
+  assert.deepEqual(machineActions(machine).face, { id: 'check', label: 'Check again' });
+  assert.ok(![machineActions(machine), machineActions(machine, { sheet: true })].some((a) => [a.face, ...a.caret].some((x) => x.id === 'trust')));
+  await sleep(400);
+  assert.equal(m.masterCalls().length, 1, 'a key the person has to look at is not tried again by itself');
+});
+
+test('a port that closes the connection, or an ssh that ends with nothing said, still reads as refused', async(t) => {
+  const m = rig(t);
+  const id = newId();
+
+  await m.add(id);
+  m.authorize(id);
+  m.reach = 'closed';
+  const checked = await m.svc.check(m.where(id));
+
+  assert.equal(checked.state, 'unreachable');
+  assert.equal(checked.detail.why, 'refused');
+  assert.deepEqual(machinesFailure(''), { state: 'unreachable', detail: { why: 'refused', said: '' } });
 });
 
 test('an unreachable machine says which, is tried again by itself, and is connected once it answers (M7, M11)', async(t) => {

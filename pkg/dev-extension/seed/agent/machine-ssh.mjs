@@ -510,7 +510,10 @@ LogLevel ERROR
       fs.rmSync(file(id, name), { force: true });
     }
     live(m).length || (auto && m.state === 'unreachable') || setState(m, 'connecting');
-    // Its stderr is a file of this process's, so a master that outlives a restart still says why it ended.
+    // Its stderr is a file of this process's, so a master that outlives a restart still says why it ended. At INFO, not
+    // the config's ERROR: OpenSSH says a host key type the machine no longer offers ("no matching host key type") and a
+    // ServerAlive timeout only at INFO, and at ERROR they end with nothing said, which reads as a refused connection.
+    // INFO adds only the machine's own banner and sign-in notes otherwise; a client keeps ERROR, so no terminal shows them.
     const logFile = file(id, `m${ n }.log`);
     const fd = fs.openSync(logFile, 'w', 0o600);
     const sign = password
@@ -521,7 +524,7 @@ LogLevel ERROR
     let proc;
 
     try {
-      proc = spawn('ssh', ['-F', file(id, 'config'), ...NEVER, ...sign[0], '-M', '-N', '-T', '-S', socket, '-o', 'ControlPersist=no', `wb-${ id }`], {
+      proc = spawn('ssh', ['-F', file(id, 'config'), ...NEVER, ...sign[0], '-M', '-N', '-T', '-S', socket, ...o('ControlPersist=no LogLevel=INFO'), `wb-${ id }`], {
         env: sign[1], stdio: ['ignore', 'ignore', fd], detached: true,
       });
     } finally {
