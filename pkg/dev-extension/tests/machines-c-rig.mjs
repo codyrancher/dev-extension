@@ -172,6 +172,7 @@ export function machinePage({
   const calls = {
     created: [], rested: [], patched: [], focused: [], renamedChats: [], chats: [], namesRead: [],
     reads: 0, added: [], renamed: [], removed: [], checked: [], pushed: [], watched: {}, removeWorkspace: [], terminals: [], cards: [], modals: [], removedMachines: [],
+    nudged: [],
   };
   const state = {
     doc, fail, conversations, names, prefs,
@@ -294,6 +295,7 @@ export function machinePage({
 
       return () => {};
     },
+    nudge:                (path, opts) => calls.nudged.push([path, opts]),
     ConversationTab:      ChatTab,
     MachineChat:          {
       name:  'MachineChat',
