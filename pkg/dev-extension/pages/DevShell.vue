@@ -165,9 +165,9 @@ export default {
       /**
        * The terminal drawer's conversations, open over the page (GlobalConversations).
        *
-       * Not closed by a route change the way the drawer is: closing the list's own history entry
+       * Not closed by any route change the way the drawer is: closing the list's own history entry
        * is a popstate, which vue-router reports as one, and that would close the list from under
-       * the conversation that was open over it.
+       * the conversation that was open over it. A move to another page closes it (closeListOnNavigation).
        */
       // Open again after a reload of this tab, if it was open (page-memory.mjs).
       conversations: readKept('conversations-open', 'session') === '1',
@@ -186,6 +186,7 @@ export default {
       hookPreviousTitle:  '',
       hookAppliedTitle:   '',
       stopHookTitleGuard: null,
+      stopListOnMove:     null,
     };
   },
 
@@ -639,6 +640,7 @@ export default {
       this.stopHookTitleGuard = this.$router.afterEach(() => {
         this.syncHookDocumentTitle(this.activePageHookTitle);
       });
+      this.stopListOnMove = this.closeListOnNavigation();
     }
   },
 
@@ -663,6 +665,7 @@ export default {
     this.stopHooks?.();
     this.stopHookTitleGuard?.();
     this.stopHookTitleGuard = null;
+    this.stopListOnMove?.();
     if (typeof document !== 'undefined' && this.hookPreviousTitle && this.hookAppliedTitle && document.title === this.hookAppliedTitle) {
       document.title = this.hookPreviousTitle;
     }
@@ -673,6 +676,22 @@ export default {
   },
 
   methods: {
+    /**
+     * A move to another page closes the conversations list over this one (W1: an app link pressed in an answer), or the
+     * person sees nothing change. Rancher's blank template keys its router-view on the path, so the page is drawn by a
+     * new shell, which reads the list's kept mark as it is made: the mark goes here, as the move is made and before the
+     * new shell is. A move that keeps the page (the list's own history entries going, a query) keeps the list. Its
+     * conversation stays kept (`conversations-chat`), so the Assistant button opens it again where it was.
+     */
+    closeListOnNavigation() {
+      return this.$router.afterEach((to, from, failure) => {
+        if (!failure && to?.path !== from?.path) {
+          writeKept('conversations-open', '', 'session');
+          this.conversations = false;
+        }
+      });
+    },
+
     startHooksForSession() {
       currentOwner().then((owner) => {
         this.owner = owner;

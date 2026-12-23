@@ -202,17 +202,6 @@ export default {
     },
   },
 
-  watch: {
-    /**
-     * A page this was over moved to another (an app link pressed in an answer, W1): the list goes, as a drawer goes on
-     * navigation, or the person sees nothing change until they close it by hand. Its conversation is kept
-     * (`conversations-chat`), so the Assistant button opens it again where it was.
-     */
-    '$route.path'() {
-      this.$emit('close');
-    },
-  },
-
   created() {
     // Only push the list's history entry when opening on the list; when resuming straight into a
     // chat, ConversationModal pushes its own entry so closing via the header toggle or nav drawer
