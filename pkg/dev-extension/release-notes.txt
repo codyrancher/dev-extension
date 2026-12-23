@@ -1,3 +1,4 @@
+0.3.1050 2026-12-23 Next up lists your own work, including Code-stage workspaces and draft pull requests, before Dependabot bumps and advisories. Reviews for others stay first.
 0.3.1049 2026-12-22 A new finding that reuses an old number no longer reopens the old finding's discussion. Icon button tooltips wait for the mouse to move, so one no longer pops up under a still pointer.
 0.3.1048 2026-12-22 Read the discussion opens the pull request at the discussion, with its code and comment above it, even after the finding was posted or deleted. Bell actions lose their dark band.
 0.3.1047 2026-12-22 On a workspace's Conversation tab on desktop, the stage's action shows once, at the top: the copy under the conversation is gone. Phones keep their bottom bar.

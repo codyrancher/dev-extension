@@ -1,1 +1,1 @@
-0.3.1049	19c4e946b44b0aed	A new finding that reuses an old number no longer reopens the old finding's discussion. Icon button tooltips wait for the mouse to move, so one no longer pops up under a still pointer.
+0.3.1050	19c4e946b44b0aed	Next up lists your own work, including Code-stage workspaces and draft pull requests, before Dependabot bumps and advisories. Reviews for others stay first.
