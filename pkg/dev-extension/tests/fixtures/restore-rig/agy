@@ -9,8 +9,9 @@
  *   anything else    "Reply: <text>"
  *
  * As agy 1.6.1 answers: `session/resume` (which it offers, so the adapter takes it over `load`) of a session it has a
- * transcript of, its model in `models.currentModelId` from `session/new` and `session/resume`. Its stdin closing or a
- * SIGTERM ends it at once, mid-turn too.
+ * transcript of, its model in `models.currentModelId` from `session/new` and `session/resume`. A resume or a load while
+ * it answers a prompt ends that prompt `cancelled`, after answering the resume, as a holder's frames on 0.3.10044 show
+ * agy doing; so does `session/cancel` (Stop). Its stdin closing or a SIGTERM ends it at once, mid-turn too.
  *
  * Node builtins only, CommonJS.
  */
@@ -28,6 +29,8 @@ const logsOf = (id) => path.join(os.homedir(), '.gemini', 'antigravity-cli', 'br
 const transcriptOf = (id) => path.join(logsOf(id), 'transcript.jsonl');
 let sessionId = '';
 let steps = 0;
+// The prompt being answered: `cut()` ends it `cancelled`.
+let running = null;
 
 const write = (frame) => process.stdout.write(`${ JSON.stringify({ jsonrpc: '2.0', ...frame }) }\n`);
 const update = (u) => write({ method: 'session/update', params: { sessionId, update: u } });
@@ -43,6 +46,8 @@ async function prompt(msg) {
   const m = /STEPS\s+(\d+)\s+(\d+)/.exec(text);
 
   record({ source: 'USER_EXPLICIT', type: 'USER_INPUT', content: `<USER_REQUEST>\n${ text }\n</USER_REQUEST>` });
+  const cut = new Promise((resolve) => (running = { cut: () => resolve(true) }));
+
   if (m) {
     const n = Number(m[1]);
 
@@ -53,11 +58,18 @@ async function prompt(msg) {
       say(`Done ${ i }.`);
       update({ sessionUpdate: 'tool_call', toolCallId, title: `echo step-${ i }`, kind: 'execute', status: 'in_progress', rawInput: args });
       record({ source: 'MODEL', type: 'PLANNER_RESPONSE', model: MODEL, content: `Done ${ i }.`, tool_calls: [{ name: 'run_command', args }] });
-      await sleep(Number(m[2]));
+      if (await Promise.race([cut, sleep(Number(m[2]))])) {
+        running = null;
+        update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'failed', rawOutput: 'cancelled' });
+        write({ id: msg.id, result: { stopReason: 'cancelled' } });
+
+        return;
+      }
       update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', rawOutput: `step-${ i }` });
       record({ source: 'MODEL', type: 'GENERIC', content: `Created At: ${ new Date().toISOString() }\nOutput:\nstep-${ i }` });
     }
   }
+  running = null;
   const said = m ? `All ${ m[1] } done.` : `Reply: ${ text }`;
 
   say(said);
@@ -99,6 +111,10 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
       sessionId = msg.params.sessionId;
       steps = fs.readFileSync(transcriptOf(sessionId), 'utf8').split('\n').filter(Boolean).length;
       write({ id: msg.id, result: { models } });
+      running?.cut();
+      break;
+    case 'session/cancel':
+      running?.cut();
       break;
     case 'session/prompt':
       queue = queue.then(() => prompt(msg));

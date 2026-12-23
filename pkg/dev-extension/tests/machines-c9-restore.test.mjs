@@ -320,6 +320,44 @@ for (const [cli, adapter, model] of [['claude', 'stream-json', 'claude-stand-in-
   });
 }
 
+test('machine agy: a turn whose agy ended while agents-api was down is said interrupted, and the chat goes on with a new agy', async() => {
+  const [cli, adapter] = ['agy', 'acp'];
+  const folder = path.join(machineHome(), 'proj');
+  const { body: { id } } = await post('/conversations/new', { machine: { id: MID, workspace: 'rig', folder }, adapter });
+
+  made += 1;
+  assert.equal((await post('/conversations/start', { id, cli })).status, 200);
+  await post('/conversations/type', { id, text: 'STEPS 6 2000' });
+  await until(() => read(path.join(holder(id), 'out')).includes('Done 2.'), 'two steps said on the machine');
+  // agents-api down, and agy with it on the machine: at the next attach its holder starts a new one (`new`).
+  const log = path.join(dir, 'agents.log');
+  const had = read(log).split(`restored structured session ${ id } (`).length;
+  const gone = new Promise((resolve) => agents.on('exit', resolve));
+
+  agents.kill('SIGTERM');
+  await gone;
+  process.kill(Number(read(path.join(holder(id), 'pid'))), 'SIGKILL');
+  await until(() => fs.existsSync(path.join(holder(id), 'exit')), 'the holder to see agy end');
+  await startAgents();
+  await until(() => read(log).split(`restored structured session ${ id } (`).length > had, `${ id } attached again`);
+  const cut = view(await pageState(id, cli, adapter, (s) => s.phase === 'idle' && s.turns.length === 2, 'the restored state'));
+
+  // What it said after the byte the last agents-api had went with its holder: the steps up to there, in order.
+  assert.deepEqual([cut.turn, cut.turns[1].status, said(cut).slice(0, 1)], [null, 'interrupted', ['Done 1.']]);
+  assert.deepEqual(said(cut), steps(6).slice(0, said(cut).length));
+  // The new agy was opened as any is, in the chat's session, and the chat goes on in it.
+  const [init, reopen] = read(path.join(holder(id), 'in')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+
+  assert.equal(init.method, 'initialize');
+  assert.match(reopen.method, /^session\/(resume|load)$/);
+  assert.equal(reopen.params.sessionId, read(path.join(dir, 'agent/sessions', `${ id }.id`)).trim());
+  await post('/conversations/type', { id, text: 'again' });
+  const next = view(await pageState(id, cli, adapter, (s) => s.phase === 'idle' && s.turns.length === 4, 'the next turn'));
+
+  assert.deepEqual(said(next), [...said(cut), 'Reply: again']);
+  // Mutations: the holder taken as live (nothing opens the new agy), or the kept prompt left waiting (working for ever).
+});
+
 test('machine claude: a chat whose history cannot be copied at its rest rests all the same', async() => {
   const folder = path.join(machineHome(), 'proj');
   const { body: { id } } = await post('/conversations/new', { machine: { id: MID, workspace: 'rig', folder }, adapter: 'stream-json' });

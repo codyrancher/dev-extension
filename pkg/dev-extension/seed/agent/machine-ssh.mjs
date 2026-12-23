@@ -652,11 +652,14 @@ LogLevel ERROR
    * way, so the key a card compares is the one Trust pins (dev-api's pin scans again and pins that type).
    */
   async function offerOf(host, port) {
+    const at = now();
     const got = await run('ssh-keyscan', ['-T', '8', '-p', String(port), '-t', 'ed25519,ecdsa,rsa', host], { timeoutMs: 12_000 });
     const [, type, key] = got.stdout.split('\n').map((l) => l.trim().split(' ')).filter((f) => keyType(f[1]) && BASE64.test(f[2]))
       .sort((a, b) => Object.keys(KEY_TYPES).indexOf(a[1]) - Object.keys(KEY_TYPES).indexOf(b[1]))[0] || [];
 
-    return { type, key, fingerprint: (type && await fingerprintOf(type, key)) || '', stderr: got.stderr };
+    // ssh-keyscan says nothing of a refused port, nor of its own -T 8 running out: how long it took tells them apart, a
+    // refusal coming in milliseconds (M7).
+    return { type, key, fingerprint: (type && await fingerprintOf(type, key)) || '', stderr: got.stderr || (now() - at < 7_000 ? 'Connection refused' : 'timed out') };
   }
 
   /**
@@ -733,7 +736,7 @@ LogLevel ERROR
       const { type, key, fingerprint, stderr } = await offerOf(where.host, where.port);
 
       if (!fingerprint) {
-        const { detail } = machinesFailure(stderr || 'timed out');
+        const { detail } = machinesFailure(stderr);
 
         return fail(422, `${ where.host }:${ where.port } offered no host key.`, { unreachable: true, why: detail.why });
       }

@@ -435,7 +435,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
     this._attachProcessListeners(this.proc);
     // What a machine's transport still holds of the person's messages (machine-transport.mjs, `held`).
     this.proc.on?.('held', (texts) => this.updateState({ machineHeld: texts }));
-    this.proc.on?.('keep', (save) => save(this._kept({ rpc: this._nextRpcId, prompt: this._activePrompt?.rpc })));
+    this.proc.on?.('keep', (save) => save(this._kept({ rpc: this._nextRpcId, prompt: this._activePrompt?.rpc, init: this._init })));
     // A prompt agy was answering when the last agents-api let go (C9): its turn takes the frames after the kept byte, and
     // its answer ends it. Ids go on from the last one's, so none of its answers is taken for one of this one's.
     const { rpc, prompt } = this.opts.kept || {};
@@ -446,7 +446,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
         const turn = this._currentTurn;
         const stopReason = r instanceof Error ? 'error' : r?.stopReason || 'end_turn';
 
-        turn && (turn.status = /^(error|cancelled)$/.test(stopReason) ? stopReason : 'completed');
+        turn && (turn.status = stopReason === 'cancelled' ? this._cancelled(this._activePrompt) : stopReason === 'error' ? 'error' : 'completed');
         this._activePrompt = this._currentTurn = null;
         this.updateState({ phase: this.state.activeRequests[0]?.kind || 'idle', turnId: null });
         this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, { turnId: turn?.id, stopReason, text: turn?.text });
@@ -462,7 +462,16 @@ export class AgyAcpAdapter extends ProviderAdapter {
     this.stderrChunks = [];
 
     try {
-      const initResult = await this._sendRpc('initialize', {
+      // That prompt's agy still running on the machine has its session open, and is asked nothing again: agy 1.6.1
+      // cancels a prompt it is answering when asked to resume (a holder's frames on 0.3.10044: a second initialize and
+      // session/resume answered, then the prompt `cancelled`). What it said at its initialize is kept with the prompt.
+      // Waited for as an initialize's answer would be, so a machine out of reach fails the start as it did, in the same
+      // words (the page's ER-4, chat-conversation.ts ADAPTER_OWN_WORDS), asking agy nothing.
+      const live = this._activePrompt?.handed && await Promise.race([this.proc.live, new Promise((_, no) => setTimeout(no, this.rpcTimeoutMs, new Error(`ACP RPC "initialize" timed out after ${ this.rpcTimeoutMs }ms`)).unref?.())]);
+
+      // A new agy in its place instead (the holder's ended while no agents-api had it): the prompt went with the old one.
+      live === false && this._pendingRpc.get(this._activePrompt.rpc).resolve({ stopReason: 'cancelled' });
+      const initResult = this._init = live ? this.opts.kept.init : await this._sendRpc('initialize', {
         protocolVersion:    ACP_PROTOCOL_VERSION,
         clientCapabilities: opts.clientCapabilities || {},
         clientInfo:         opts.clientInfo || { name: 'workbench', version: '1.0.0' },
@@ -494,7 +503,9 @@ export class AgyAcpAdapter extends ProviderAdapter {
       if (mustReopen && !requestedSessionId) {
         throw notReopened();
       }
-      if (requestedSessionId) {
+      if (live) {
+        // The session agy has open is this chat's: requestedSessionId, as the last agents-api had it.
+      } else if (requestedSessionId) {
         const sessionCaps = this.capabilities.sessionCapabilities || this.capabilities.session_capabilities || {};
         const canResume = Boolean(sessionCaps.resume);
         const canLoad = Boolean(this.capabilities.loadSession || this.capabilities.load_session || sessionCaps.load);
@@ -598,10 +609,11 @@ export class AgyAcpAdapter extends ProviderAdapter {
       const desiredEffort = opts.effort || this.opts.effort || '';
       const desiredMode = opts.mode || this.opts.mode || '';
 
-      if (desiredModel && desiredModel !== this.state.model) {
+      // Nothing is set mid-prompt either: the kept state's model and mode are those agy runs.
+      if (!live && desiredModel && desiredModel !== this.state.model) {
         await this.setModel(desiredModel, desiredEffort || undefined).catch(() => {});
       }
-      if (desiredMode && desiredMode !== this.state.mode) {
+      if (!live && desiredMode && desiredMode !== this.state.mode) {
         await this.setMode(desiredMode).catch(() => {});
       }
 
@@ -1085,7 +1097,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
       const result = await promptPromise;
       const stopReason = result?.stopReason || 'end_turn';
 
-      assistantTurn.status = stopReason === 'cancelled' ? 'cancelled' : 'completed';
+      assistantTurn.status = stopReason === 'cancelled' ? this._cancelled(active) : 'completed';
       assistantTurn.stopReason = stopReason;
       delete assistantTurn._needsThoughtSeparator;
       if (result?.usage || result?._meta?.usage) {
@@ -1120,7 +1132,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
       this._currentTurn = null;
       const cancelled = err?.code === -32800 || /cancel/i.test(err?.message || '');
 
-      assistantTurn.status = cancelled ? 'cancelled' : 'error';
+      assistantTurn.status = cancelled ? this._cancelled(active) : 'error';
       delete assistantTurn._needsThoughtSeparator;
       if (cancelled) {
         this.updateState({ phase: this._exited ? 'gone' : 'idle', turnId: null });
@@ -1203,7 +1215,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
       const result = await active.promise;
       const stopReason = result?.stopReason || 'end_turn';
 
-      assistantTurn.status = stopReason === 'cancelled' ? 'cancelled' : 'completed';
+      assistantTurn.status = stopReason === 'cancelled' ? this._cancelled(active) : 'completed';
       assistantTurn.stopReason = stopReason;
       delete assistantTurn._needsThoughtSeparator;
       if (result?.usage || result?._meta?.usage) {
@@ -1257,6 +1269,14 @@ export class AgyAcpAdapter extends ProviderAdapter {
     return Boolean(this._activePrompt);
   }
 
+  /**
+   * A cancelled turn's status: `cancelled` when Stop asked for it, else `interrupted`, a turn agy ended by itself, which
+   * the page says (chat-conversation.ts normalizeAdapterTurn) rather than going quietly idle.
+   */
+  _cancelled(active) {
+    return active?.stop ? 'cancelled' : 'interrupted';
+  }
+
 
   /**
    * Interrupt the active turn via `session/cancel` notification.
@@ -1289,6 +1309,8 @@ export class AgyAcpAdapter extends ProviderAdapter {
       this.updateState({ phase: this._activePrompt ? 'working' : 'idle' });
     }
 
+    // A cancel this asked for is a Stop: any other is agy's own (_cancelled).
+    this._activePrompt && (this._activePrompt.stop = true);
     try {
       this._sendNotification('session/cancel', { sessionId: this.state.sessionId });
     } catch {

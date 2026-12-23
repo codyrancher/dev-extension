@@ -121,6 +121,33 @@ function copyAttr(text: string): string {
   return ` data-copy="${ escapeHtml(text).replace(/\[/g, '&#91;') }"`;
 }
 
+/**
+ * A page of this Rancher, written as its address's path (`/dashboard/dev/c/_/machine-workspaces/w1dir`), the way an agent
+ * links a page it made: a link in the same tab, which a chat opens through the router (chat-links.mjs, appLinkPressed).
+ * Only `/dashboard` and what is under it: `//host` and a scheme stay text, and so does any other path, which linkPaths may
+ * read as a file.
+ */
+function appLink(path: string, label: string): string {
+  return /^\/dashboard(?:[/?#]|$)/.test(path) && !path.startsWith('/dashboard//') ? `<a href="${ path }" data-app-link>${ label }</a>` : '';
+}
+
+/** `fn` over the text in no link and no code: a path in a link's own words is that link's, and in code it is code. */
+function outsideLinks(html: string, fn: (text: string) => string): string {
+  let depth = 0;
+
+  return html.split(/(<(?:a\b[^>]*|code)>|<\/(?:a|code)>)/).map((part) => {
+    if (/^<(a\b|code>)/.test(part)) {
+      depth++;
+    } else if (part.startsWith('</')) {
+      depth--;
+    } else if (!depth) {
+      return fn(part);
+    }
+
+    return part;
+  }).join('');
+}
+
 function inline(text: string): string {
   let out = escapeHtml(text);
 
@@ -128,7 +155,15 @@ function inline(text: string): string {
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   out = out.replace(/(^|[\s(])\*([^*\s][^*]*)\*(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>');
   out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  out = out.replace(/\[([^\]]+)\]\((\/dashboard[^)\s]*)\)/g, (m, label, path) => appLink(path, label) || m);
   out = out.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
+  // A bare path, without the full stop or comma that ends its sentence.
+  out = outsideLinks(out, (part) => part.replace(/(^|[\s(])(\/dashboard[^\s<)]*)/g, (m, before, raw) => {
+    const path = raw.replace(/[.,:!?]+$/, '');
+    const link = appLink(path, path);
+
+    return link ? `${ before }${ link }${ raw.slice(path.length) }` : m;
+  }));
 
   return out;
 }
@@ -433,7 +468,9 @@ export function projectKey(cwd: string): string {
 
 // ── Paths in what was said, as things to open ───────────────────────────────────────────────
 
-export { mediaKind, isPastedShot, linkPaths } from './chat-links.mjs';
+export {
+  mediaKind, isPastedShot, linkPaths, appLinkPressed,
+} from './chat-links.mjs';
 import { linkPaths } from './chat-links.mjs';
 
 /**
