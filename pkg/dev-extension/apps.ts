@@ -24,7 +24,9 @@ import {
   DEV_API_IN_CLUSTER,
 } from './config/constants';
 import { CHANNEL } from './channel';
-import { WORKSPACE_VUE_CONFIG } from './workspace-config';
+import {
+  WORKSPACE_VUE_CONFIG, WORKSPACE_VITE_CONFIG, WORKSPACE_DEV_SERVER, DEV_SERVER_PROCESS
+} from './workspace-config';
 // The leased-tooling Apps: the slim workspace and the tools it attaches. Seeded here with the
 // rest, so one pass over Apps Plus writes every definition this product owns.
 import {
@@ -763,8 +765,8 @@ const WORKSPACE_SERVE = [
   // when it is gone. (The agent has `dev-server --api URL` to retarget this one instead.)
   //
   // Only node processes, by their command line: a shell or a grep that merely mentions the
-  // server would otherwise count, and stop this one for nothing. Ours is the one in the process
-  // group the server was started in.
+  // server would otherwise count, and stop this one for nothing. Either kind, webpack or Vite
+  // (DEV_SERVER_PROCESS). Ours is the one in the process group the server was started in.
   // Stopped on purpose, and it stays stopped. A workspace whose PR is up for review has
   // nothing to serve, and a webpack holding two gigabytes for nobody is the most expensive
   // idle thing on the node - so `dev-server stop` (or the button on the page, which runs it)
@@ -772,7 +774,7 @@ const WORKSPACE_SERVE = [
   // than a signal because the supervisor outlives any one command, and because the state has
   // to survive the pod restarting.
   'PAUSED=$WS/.dev-server.off',
-  'servers() { pgrep -f "^[^ ]*node .*vue-cli-service serve" 2>/dev/null; }',
+  `servers() { pgrep -f "${ DEV_SERVER_PROCESS }" 2>/dev/null; }`,
   'foreign() { local p; for p in $(servers); do [ "$(ps -o pgid= -p "$p" 2>/dev/null | tr -d " ")" = "$SERVER" ] || echo "$p"; done; }',
   'SERVER=""',
   'stop_ours() { if [ -n "$SERVER" ]; then kill -TERM -- -"$SERVER" 2>/dev/null; wait "$SERVER" 2>/dev/null; SERVER=""; fi; }',
@@ -795,9 +797,13 @@ const WORKSPACE_SERVE = [
   // setsid, so the server and everything it starts are one process group that a stop can
   // signal as a whole; tee, so the log is in the tree for `dev-server logs` as well as in the
   // pod's own. The log starts over with each server.
+  //
+  // Which server, webpack or Vite, is dev-server.sh's to say each time it starts one
+  // (workspace-config.ts, WORKSPACE_DEV_SERVER), and it exits when a branch switch changes the
+  // answer, which this loop takes as any other exit.
   '  STAMP=$(stat -c %Y "$RETARGET" 2>/dev/null || echo 0)',
   '  [ -f "$RETARGET" ] && echo "[workspace] the dev server runs against $(grep "^API=" "$RETARGET" | cut -d= -f2-) (see $RETARGET)"',
-  '  setsid bash -c \'if [ -f "$RETARGET" ]; then set -a; . "$RETARGET"; set +a; fi; nice -n 15 $IONICE env VUE_CLI_SERVICE_CONFIG_PATH=/dev-config/vue.config.js yarn dev --port "$PORT" 2>&1 | tee "$LOG"\' &',
+  '  setsid bash -c \'if [ -f "$RETARGET" ]; then set -a; . "$RETARGET"; set +a; fi; nice -n 15 $IONICE /bin/bash /dev-config/dev-server.sh "$PORT" 2>&1 | tee "$LOG"\' &',
   '  SERVER=$!',
   // `sleep & wait`, not `sleep`: a trap runs once the foreground command returns, and a
   // stop that waited out the sleep left the server running for the check that followed.
@@ -925,6 +931,10 @@ export function rancherWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED)
             'data:',
             '  vue.config.js: |',
             yamlBlock(WORKSPACE_VUE_CONFIG, 4),
+            '  vite.config.mjs: |',
+            yamlBlock(WORKSPACE_VITE_CONFIG, 4),
+            '  dev-server.sh: |',
+            yamlBlock(WORKSPACE_DEV_SERVER, 4),
             '  serve.sh: |',
             yamlBlock(WORKSPACE_SERVE, 4),
             // vue-cli decides whether a config file is ESM from the nearest package.json above
@@ -962,6 +972,10 @@ export function rancherWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED)
             // same rolls nothing. So the scripts' hash is on the template, and a definition that
             // changes them is a pod that restarts onto them - which is what the fingerprint
             // re-render was taken to do, and did not.
+            //
+            // Not dev-server.sh or vite.config.mjs: they are read from the mounted ConfigMap each
+            // time a server starts, and the kubelet updates that mount in place, so a change to
+            // them reaches the pod at its next server start without restarting the pod.
             '      annotations:',
             `        dev.rancher.io/config: ${ definitionVersion((nonroot ? WORKSPACE_TREE_OWNER + WORKSPACE_SCRIPT_NONROOT : WORKSPACE_SCRIPT) + WORKSPACE_SERVE + WORKSPACE_VUE_CONFIG) }`,
             '    spec:',
@@ -1264,8 +1278,11 @@ export function rancherWorkspaceApp(released: string = WORKSPACE_IMAGE_RELEASED)
  * absolute URLs, so through the proxy it named files that could not be fetched. This takes the
  * script and link tags out of the markup and puts them back from a script, which the rewriter
  * never reads; what the app loads after that is its own doing, at the base it was built for.
+ *
+ * A module script goes back as a module, with its crossorigin: a Vite build's entry is one, and a
+ * webpack build's tags come out as before.
  */
-export const UNREWRITE_B64 = 'Ly8gUmFuY2hlciBwcm94aWVzIGEgU2VydmljZSB0aHJvdWdoIHRoZSBhcGlzZXJ2ZXIsIGFuZCB0aGUgYXBpc2VydmVyIHJld3JpdGVzIGV2ZXJ5IGFic29sdXRlCi8vIFVSTCBpbiBhbiBIVE1MIHJlc3BvbnNlIHRvIHNpdCB1bmRlciBpdHMgb3duIHByb3h5IHBhdGggLSBhIHBhdGggUmFuY2hlciB0aGVuIGRvZXMgbm90IHNlcnZlLgovLyBTbyB0aGUgYnVpbHQgaW5kZXgncyBzY3JpcHQgYW5kIGxpbmsgdGFncyBhcmUgdGFrZW4gb3V0IG9mIHRoZSBtYXJrdXAgYW5kIHB1dCBiYWNrIGJ5IGEKLy8gc2NyaXB0LCB3aGljaCB0aGUgcmV3cml0ZXIgZG9lcyBub3QgcmVhZC4gRXZlcnl0aGluZyB0aGUgYXBwIGxvYWRzIGFmdGVyIHRoYXQgaXMgSmF2YVNjcmlwdCdzCi8vIGRvaW5nLCBhdCB0aGUgYmFzZSBpdCB3YXMgYnVpbHQgZm9yLgpjb25zdCBmcyA9IHJlcXVpcmUoJ2ZzJyk7CmNvbnN0IGZpbGUgPSBwcm9jZXNzLmFyZ3ZbMl07CmxldCBodG1sID0gZnMucmVhZEZpbGVTeW5jKGZpbGUsICd1dGY4Jyk7CmNvbnN0IHRhZ3MgPSBbXTsKaHRtbCA9IGh0bWwucmVwbGFjZSgvPHNjcmlwdFxiW14+XSpcc3NyYz0iKFteIl0rKSJbXj5dKj48XC9zY3JpcHQ+L2csICh3aG9sZSwgc3JjKSA9PiB7IHRhZ3MucHVzaCh7IHQ6ICdzY3JpcHQnLCB1OiBzcmMgfSk7IHJldHVybiAnJzsgfSk7Cmh0bWwgPSBodG1sLnJlcGxhY2UoLzxsaW5rXGJbXj5dKlxzaHJlZj0iKFteIl0rKSJbXj5dKj4vZywgKHdob2xlLCBocmVmKSA9PiB7CiAgY29uc3QgcmVsID0gKC9cYnJlbD0iKFteIl0rKSIvLmV4ZWMod2hvbGUpIHx8IFtdKVsxXSB8fCAnc3R5bGVzaGVldCc7CiAgY29uc3QgYXMgPSAoL1xiYXM9IihbXiJdKykiLy5leGVjKHdob2xlKSB8fCBbXSlbMV0gfHwgJyc7CiAgdGFncy5wdXNoKHsgdDogJ2xpbmsnLCB1OiBocmVmLCByZWwsIGFzIH0pOwogIHJldHVybiAnJzsKfSk7CmNvbnN0IGJvb3QgPSAnPHNjcmlwdD4oZnVuY3Rpb24oKXt2YXIgdGFncz0nICsgSlNPTi5zdHJpbmdpZnkodGFncykgKyAnO3RhZ3MuZm9yRWFjaChmdW5jdGlvbih4KXt2YXIgZTtpZih4LnQ9PT0ic2NyaXB0Iil7ZT1kb2N1bWVudC5jcmVhdGVFbGVtZW50KCJzY3JpcHQiKTtlLnNyYz14LnU7ZS5kZWZlcj10cnVlO31lbHNle2U9ZG9jdW1lbnQuY3JlYXRlRWxlbWVudCgibGluayIpO2UuaHJlZj14LnU7ZS5yZWw9eC5yZWw7aWYoeC5hcyl7ZS5hcz14LmFzO319ZG9jdW1lbnQuaGVhZC5hcHBlbmRDaGlsZChlKTt9KTt9KSgpOzwvc2NyaXB0Pic7Cmh0bWwgPSBodG1sLnJlcGxhY2UoJzwvaGVhZD4nLCBib290ICsgJzwvaGVhZD4nKTsKZnMud3JpdGVGaWxlU3luYyhmaWxlLCBodG1sKTsKY29uc29sZS5sb2coJ2luZGV4OiAnICsgdGFncy5sZW5ndGggKyAnIHRhZ3MgbW92ZWQgaW50byBhIHNjcmlwdCcpOwo=';
+export const UNREWRITE_B64 = 'Ly8gUmFuY2hlciBwcm94aWVzIGEgU2VydmljZSB0aHJvdWdoIHRoZSBhcGlzZXJ2ZXIsIGFuZCB0aGUgYXBpc2VydmVyIHJld3JpdGVzIGV2ZXJ5IGFic29sdXRlCi8vIFVSTCBpbiBhbiBIVE1MIHJlc3BvbnNlIHRvIHNpdCB1bmRlciBpdHMgb3duIHByb3h5IHBhdGggLSBhIHBhdGggUmFuY2hlciB0aGVuIGRvZXMgbm90IHNlcnZlLgovLyBTbyB0aGUgYnVpbHQgaW5kZXgncyBzY3JpcHQgYW5kIGxpbmsgdGFncyBhcmUgdGFrZW4gb3V0IG9mIHRoZSBtYXJrdXAgYW5kIHB1dCBiYWNrIGJ5IGEKLy8gc2NyaXB0LCB3aGljaCB0aGUgcmV3cml0ZXIgZG9lcyBub3QgcmVhZC4gRXZlcnl0aGluZyB0aGUgYXBwIGxvYWRzIGFmdGVyIHRoYXQgaXMgSmF2YVNjcmlwdCdzCi8vIGRvaW5nLCBhdCB0aGUgYmFzZSBpdCB3YXMgYnVpbHQgZm9yLgovLwovLyBBIFZpdGUgYnVpbGQncyBlbnRyeSBpcyBhIG1vZHVsZSBzY3JpcHQgYW5kIGl0cyBsaW5rcyBhcmUgbW9kdWxlIHByZWxvYWRzLCB3aXRoIGNyb3Nzb3JpZ2luIG9uCi8vIGVhY2g6IHB1dCBiYWNrIGFzIGEgY2xhc3NpYyBzY3JpcHQsIHRoZSBlbnRyeSBkaWVzIG9uIGl0cyBmaXJzdCBpbXBvcnQuIFNvIGJvdGggZ28gYmFjayBvbiBhcwovLyB0aGV5IHdlcmUuIEEgd2VicGFjayBidWlsZCBoYXMgbmVpdGhlciwgYW5kIGl0cyB0YWdzIGNvbWUgb3V0IGFzIHRoZXkgYWx3YXlzIGRpZC4KY29uc3QgZnMgPSByZXF1aXJlKCdmcycpOwpjb25zdCBmaWxlID0gcHJvY2Vzcy5hcmd2WzJdOwpsZXQgaHRtbCA9IGZzLnJlYWRGaWxlU3luYyhmaWxlLCAndXRmOCcpOwpjb25zdCB0YWdzID0gW107CmNvbnN0IGNyb3Nzb3JpZ2luID0gKHRhZywgaW50bykgPT4gewogIGNvbnN0IGMgPSAvXHNjcm9zc29yaWdpbig/Oj0iKFteIl0qKSIpPyg/PVtccz5dKS8uZXhlYyh0YWcpOwoKICBpZiAoYykgewogICAgaW50by5jID0gY1sxXSB8fCAnJzsKICB9CgogIHJldHVybiBpbnRvOwp9OwpodG1sID0gaHRtbC5yZXBsYWNlKC88c2NyaXB0XGJbXj5dKlxzc3JjPSIoW14iXSspIltePl0qPjxcL3NjcmlwdD4vZywgKHdob2xlLCBzcmMpID0+IHsKICB0YWdzLnB1c2goY3Jvc3NvcmlnaW4od2hvbGUsIC9cc3R5cGU9Im1vZHVsZSIvLnRlc3Qod2hvbGUpID8geyB0OiAnc2NyaXB0JywgdTogc3JjLCBtOiAxIH0gOiB7IHQ6ICdzY3JpcHQnLCB1OiBzcmMgfSkpOwogIHJldHVybiAnJzsKfSk7Cmh0bWwgPSBodG1sLnJlcGxhY2UoLzxsaW5rXGJbXj5dKlxzaHJlZj0iKFteIl0rKSJbXj5dKj4vZywgKHdob2xlLCBocmVmKSA9PiB7CiAgY29uc3QgcmVsID0gKC9cYnJlbD0iKFteIl0rKSIvLmV4ZWMod2hvbGUpIHx8IFtdKVsxXSB8fCAnc3R5bGVzaGVldCc7CiAgY29uc3QgYXMgPSAoL1xiYXM9IihbXiJdKykiLy5leGVjKHdob2xlKSB8fCBbXSlbMV0gfHwgJyc7CiAgdGFncy5wdXNoKGNyb3Nzb3JpZ2luKHdob2xlLCB7IHQ6ICdsaW5rJywgdTogaHJlZiwgcmVsLCBhcyB9KSk7CiAgcmV0dXJuICcnOwp9KTsKY29uc3QgYm9vdCA9ICc8c2NyaXB0PihmdW5jdGlvbigpe3ZhciB0YWdzPScgKyBKU09OLnN0cmluZ2lmeSh0YWdzKSArICc7dGFncy5mb3JFYWNoKGZ1bmN0aW9uKHgpe3ZhciBlO2lmKHgudD09PSJzY3JpcHQiKXtlPWRvY3VtZW50LmNyZWF0ZUVsZW1lbnQoInNjcmlwdCIpO2Uuc3JjPXgudTtpZih4Lm0pe2UudHlwZT0ibW9kdWxlIjt9ZWxzZXtlLmRlZmVyPXRydWU7fX1lbHNle2U9ZG9jdW1lbnQuY3JlYXRlRWxlbWVudCgibGluayIpO2UuaHJlZj14LnU7ZS5yZWw9eC5yZWw7aWYoeC5hcyl7ZS5hcz14LmFzO319aWYoeC5jIT09dW5kZWZpbmVkKXtlLmNyb3NzT3JpZ2luPXguYzt9ZG9jdW1lbnQuaGVhZC5hcHBlbmRDaGlsZChlKTt9KTt9KSgpOzwvc2NyaXB0Pic7Cmh0bWwgPSBodG1sLnJlcGxhY2UoJzwvaGVhZD4nLCBib290ICsgJzwvaGVhZD4nKTsKZnMud3JpdGVGaWxlU3luYyhmaWxlLCBodG1sKTsKY29uc29sZS5sb2coJ2luZGV4OiAnICsgdGFncy5sZW5ndGggKyAnIHRhZ3MgbW92ZWQgaW50byBhIHNjcmlwdCcpOwo=';
 
 const PREVIEW_BUILD = [
   'set -e',

@@ -155,3 +155,178 @@ base.devServer = {
 
 module.exports = base;
 `;
+
+/**
+ * The vite.config.mjs a workspace's dev server runs with when its checkout is on Vite.
+ *
+ * rancher/dashboard's master moved from vue-cli to Vite (rancher/dashboard#19667); its release
+ * branches are still webpack. This is WORKSPACE_VUE_CONFIG's counterpart for the Vite side: the same
+ * two ways of being reached, the checkout's own config wrapped rather than replaced, handed to Vite
+ * by path (`--config`, WORKSPACE_DEV_SERVER) from the same read-only ConfigMap.
+ *
+ * Much of what the webpack wrapper sets, the shell's Vite config already does at its own origin: TLS
+ * with the shell's certificate, every Host allowed, no compression, a fallback to index.html that
+ * does not care about dots in a route, and a hot-reload client that takes its host and port from the
+ * page. What is left is the port the pod serves on and, behind a proxy path, the base.
+ */
+export const WORKSPACE_VITE_CONFIG = `// Written by the Dev extension. See pkg/dev-extension/workspace-config.ts.
+//
+// Reached either at an origin of its own, with no prefix, or behind the apiserver's service proxy at
+// DEV_PROXY_PATH, as vue.config.js beside this file explains.
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const proxyPath = (process.env.DEV_PROXY_PATH || '').replace(/\\/$/, '');
+
+// Read by the shell's config as it runs, as it is by vue.config.js.
+process.env.ROUTER_BASE = proxyPath ? proxyPath + '/' : '/';
+
+// The checkout's own config, in the order Vite itself looks for one. Imported rather than handed to
+// Vite, because Vite takes one config file and this is it.
+const root = process.cwd();
+const own = ['vite.config.js', 'vite.config.mjs', 'vite.config.ts', 'vite.config.cjs', 'vite.config.mts', 'vite.config.cts']
+  .find((name) => fs.existsSync(path.join(root, name)));
+
+if (!own) {
+  throw new Error(\`There is no vite.config in \${ root }, and this config only wraps the checkout's own.\`);
+}
+
+export default async(env) => {
+  const loaded = (await import(pathToFileURL(path.join(root, own)).href)).default;
+  const config = await (typeof loaded === 'function' ? loaded(env) : loaded);
+  const server = config.server || {};
+  const base = proxyPath ? proxyPath + '/' : config.base;
+
+  return {
+    ...config,
+    base,
+    server: {
+      ...server,
+      // Requests arrive with whatever Host the proxy chain last set. The shell's config allows them
+      // all already; a checkout whose config does not would answer every one with a 403.
+      allowedHosts: true,
+      // Behind the proxy: plain http, which is all Rancher will speak to on the way through, and none
+      // of the shell's API proxying. Every request that reaches this server behind the prefix is for
+      // the app itself - the dashboard calls its API on the origin the page came from, which is the
+      // Rancher in front - and the prefix starts /k8s/, which the shell proxies to the API.
+      ...(proxyPath ? { https: false, proxy: {} } : {}),
+      // The error overlay would cover the whole framed dashboard for whoever is looking when an edit
+      // fails to compile, as vue.config.js says.
+      hmr: server.hmr === false ? false : { ...(typeof server.hmr === 'object' ? server.hmr : {}), overlay: false },
+    },
+    plugins: [
+      ...(proxyPath ? [proxyPathPlugin(base, proxyPath)] : []),
+      ...(config.plugins || []),
+    ],
+  };
+};
+
+// Behind the proxy every URL handed out has to carry the prefix, which is what base does; Vite's
+// module imports are absolute, so the browser could not find them under the prefix otherwise. The
+// prefix is stripped before a request lands here, so it is put back for Vite's base to take off
+// again, on the hot-reload socket's upgrade too.
+//
+// And the apiserver rewrites absolute URLs in HTML onto a path of its own, which is not the path
+// Rancher serves it at. So the index's module scripts become inline imports, which it does not read;
+// what is left in an attribute loses the prefix and is the proxy's to add, as vue.config.js has it.
+function proxyPathPlugin(base, proxyPath) {
+  const put = (req) => {
+    if (req.url && !req.url.startsWith(base)) {
+      req.url = proxyPath + req.url;
+    }
+  };
+
+  return {
+    name:    'dev-workspace:proxy-path',
+    enforce: 'pre',
+    configureServer(server) {
+      server.httpServer?.prependListener('upgrade', put);
+      server.middlewares.use((req, res, next) => {
+        put(req);
+        next();
+      });
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        return html
+          .replace(/<script\\b([^>]*?)\\ssrc="([^"]+)"([^>]*)><\\/script>/g, (whole, before, src, after) => (/\\btype="module"/.test(before + after) ? \`<script type="module">import \${ JSON.stringify(src) };</script>\` : whole))
+          .replace(/(\\s(?:src|href)=")([^"]+)"/g, (whole, lead, url) => (url.startsWith(base) ? \`\${ lead }\${ url.slice(proxyPath.length) }"\` : whole));
+      },
+    },
+  };
+}
+`;
+
+/**
+ * The script a workspace's dev server is started with, beside the two configs in the same ConfigMap:
+ * the supervisor (apps.ts, WORKSPACE_SERVE) and the dev-server tool (lte.ts, devServerToolApp) both
+ * run it, so which server a checkout gets is decided in one place.
+ *
+ * It is decided as the server starts rather than once for a pod, and again while it runs, because a
+ * branch switch moves a checkout from one to the other: master is Vite, the release branches are
+ * webpack, and a server of the other kind goes on serving a tree that no longer has its config.
+ * Vite needs both its config and its binary; a checkout with only the config is a Vite branch whose
+ * dependencies are not installed yet, and is left to webpack's waiting exactly as before.
+ */
+export const WORKSPACE_DEV_SERVER = `#!/bin/bash
+# Written by the Dev extension. See pkg/dev-extension/workspace-config.ts.
+#
+#   dev-server.sh PORT          the checkout's dev server on PORT, webpack or Vite, with the config beside this
+#   dev-server.sh --kind        which of the two the checkout in this directory runs: webpack or vite
+#   dev-server.sh --installed   whether that one is installed yet
+CONFIG=$(cd "$(dirname "$0")" && pwd)
+kind() {
+  local f
+  if [ -x node_modules/.bin/vite ]; then
+    for f in vite.config.js vite.config.mjs vite.config.ts vite.config.cjs vite.config.mts vite.config.cts; do
+      [ -f "$f" ] && { echo vite; return; }
+    done
+  fi
+  echo webpack
+}
+case "$1" in
+  --kind) kind; exit 0 ;;
+  --installed) [ "$(kind)" = vite ] || [ -x node_modules/.bin/vue-cli-service ]; exit ;;
+esac
+PORT=$1
+KIND=$(kind)
+echo "[dev-server] $KIND on port $PORT"
+if [ "$KIND" = vite ]; then
+  # The checkout's own \`yarn dev\`, bash -c 'source ./scripts/version && NODE_ENV=dev ./node_modules/.bin/vite', run
+  # here rather than through yarn: yarn adds --port after the bash -c, where bash takes it for $0 and Vite never sees
+  # it. The native loader, because Vite's own writes a copy of its config beside it, and this directory is read-only.
+  ( [ ! -f scripts/version ] || source ./scripts/version
+    NODE_ENV=dev exec ./node_modules/.bin/vite --config "$CONFIG/vite.config.mjs" --configLoader native --port "$PORT" ) &
+else
+  env VUE_CLI_SERVICE_CONFIG_PATH="$CONFIG/vue.config.js" yarn dev --port "$PORT" &
+fi
+SERVER=$!
+# The server and whatever it started, children first. By the tree rather than by process group: the
+# supervisor stops a server by its group, and that has to stay the group it started.
+stop() { local p; for p in $(pgrep -P "$1" 2>/dev/null); do stop "$p"; done; kill -TERM "$1" 2>/dev/null; }
+trap 'stop "$SERVER"; wait "$SERVER" 2>/dev/null; exit 143' TERM INT
+# A second at a time, so a server that exits is seen to at once, as it was when it was the process.
+# \`sleep & wait\`, so a TERM is handled as it arrives.
+while kill -0 "$SERVER" 2>/dev/null; do
+  sleep 1 & wait $!
+  NOW=$(kind)
+  if [ "$NOW" != "$KIND" ]; then
+    # Exiting is the restart: the supervisor starts a server again, the tool's container is restarted.
+    echo "[dev-server] the checkout runs $NOW now, not $KIND; restarting the dev server"
+    stop "$SERVER"
+    wait "$SERVER" 2>/dev/null
+    exit 0
+  fi
+done
+wait "$SERVER"
+`;
+
+/**
+ * A running dev server of either kind, as \`pgrep -f\` reads command lines (extended regular
+ * expressions): a node process serving through vue-cli-service, or Vite's binary with no command or
+ * \`serve\`/\`dev\`, which leaves out \`vite build\` and \`vite preview\` - a share build in the same pod is
+ * not a second dev server. Only node processes, so a shell or a grep that mentions one does not count.
+ */
+export const DEV_SERVER_PROCESS = String.raw`^[^ ]*node (.*vue-cli-service serve|[^ ]*node_modules/(\.bin/vite|vite/bin/vite\.js)( +(serve|dev)( |$)| +-|$))`;
