@@ -628,6 +628,20 @@ export function formatHookSavedBy(savedBy) {
 }
 
 /**
+ * The confirm before a personal tool stops (2026-12-23): Stop deletes the tool's namespace, and with it whatever it
+ * kept there, its data disk and its sign-ins too, so the person is told before, not after.
+ */
+export function personalToolStopCopy(hook) {
+  const title = hook ? hookDisplayTitle(hook) : 'this tool';
+
+  return {
+    title:        `Stop ${ title }?`,
+    message:      `Stopping signs ${ title } out and clears its disk. When you start it again, it starts empty and you sign in again.`,
+    confirmLabel: 'Stop',
+  };
+}
+
+/**
  * Kind-specific delete confirmation copy (`reviews/phase3-plan-design.md` §1, `design.md` §3.6).
  * Returns `{ title, message, confirmLabel }` for `UiDialog` (`danger`, zero Cancel button per N4).
  */

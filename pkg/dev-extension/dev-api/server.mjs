@@ -222,6 +222,7 @@ import {
   USER_TOOL_SCOPE_LABEL,
   userToolAllowedForCaller,
   userToolApply,
+  userToolDefaultStorageClass,
   userToolIsKind,
   userToolIsPersonalNamespace,
   userToolLimitCheck,
@@ -5977,6 +5978,16 @@ async function userToolsForPerson(req) {
   return { workspace: 'me', tools: out };
 }
 
+/**
+ * The cluster's default StorageClass for a tool's data disk, `{ defaultClass }` ('' for none), or null when the list
+ * cannot be read: then nothing is refused for it, and the claim says why it waits.
+ */
+async function userToolStorage() {
+  const list = await k8s('/apis/storage.k8s.io/v1/storageclasses').catch(() => null);
+
+  return list ? { defaultClass: userToolDefaultStorageClass(list) } : null;
+}
+
 /** Start one of the caller's standing personal tools (`POST /tools/me/:kind`). */
 async function startPersonalTool(kind, req) {
   if (!userToolIsKind(kind)) {
@@ -6006,6 +6017,7 @@ async function startPersonalTool(kind, req) {
   const checked = hooksValidateToolYaml(hook.source, {
     allowedImages: settings.hooksToolsImages,
     limits:        settings.hooksToolsLimits,
+    storage:       await userToolStorage(),
   });
 
   if (!checked.ok) {
@@ -6536,6 +6548,7 @@ async function networkPolicyInputs() {
       return {
         namespace: ns.metadata.name,
         workspace: ns.metadata?.labels?.[LABEL_TOOL_OF] || '',
+        scope:     ns.metadata?.labels?.[USER_TOOL_SCOPE_LABEL] === 'personal' ? 'personal' : 'workspace',
         kind,
         port:      TOOL_PORTS[kind] || Number(ns.metadata?.annotations?.[USER_TOOL_PORT_ANNOTATION] || 0),
         scheme:    TOOL_SCHEMES[kind] || ns.metadata?.annotations?.[USER_TOOL_SCHEME_ANNOTATION] || 'http',
@@ -10603,6 +10616,7 @@ const hooksStore = hooksStoreCreate({
       ...access,
       allowedImages: s.hooksToolsImages,
       limits:        s.hooksToolsLimits,
+      storage:       await userToolStorage(),
     };
   },
   onToolDeleted: async(person, toolKind) => {

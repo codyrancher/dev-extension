@@ -27,10 +27,19 @@ export const HOOKS_VALIDATE_INJECT_CONTEXT = Object.freeze(['auto', 'manual']);
 export const HOOKS_VALIDATE_TOOL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,19}$/;
 const HOOKS_VALIDATE_TOOL_KEYS = new Set([
   'kind', 'apiVersion', 'name', 'label', 'what', 'scope', 'image', 'command', 'args',
-  'env', 'port', 'scheme', 'mounts', 'resources', 'lease', 'ready',
+  'env', 'port', 'scheme', 'mounts', 'resources', 'lease', 'ready', 'dataSize', 'fsGroup',
 ]);
 const HOOKS_VALIDATE_TOOL_SCOPES = new Set(['workspace', 'personal']);
-const HOOKS_VALIDATE_TOOL_MOUNTS = new Set(['scratch', 'workspace']);
+const HOOKS_VALIDATE_TOOL_MOUNTS = new Set(['scratch', 'workspace', 'data']);
+/**
+ * A personal tool's `data` disk (2026-12-23: a personal tool such as the comms bridge keeps its sign-in across updates):
+ * a PersistentVolumeClaim of `dataSize` in the tool's own namespace, mounted at /data, made on the cluster's default
+ * storage class. It lives as long as the namespace: Update and pod restarts keep it, Stop and deleting the hook take it.
+ */
+export const HOOKS_VALIDATE_TOOL_DATA_SIZE = Object.freeze({ default: '1Gi', max: '5Gi' });
+/** The data disk's group when the hook names none. It is added to the container's groups, so any user can write. */
+export const HOOKS_VALIDATE_TOOL_FS_GROUP_DEFAULT = 1000;
+const HOOKS_VALIDATE_TOOL_FS_GROUP_MAX = 2147483647;
 const HOOKS_VALIDATE_TOOL_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const HOOKS_VALIDATE_TOOL_DEFAULT_IMAGES = Object.freeze(['quay.io', 'ghcr.io', 'docker.io/library']);
 const HOOKS_VALIDATE_TOOL_DEFAULT_LIMITS = Object.freeze({
@@ -793,6 +802,8 @@ function hooksValidateParseFlowMap(raw) {
 export function hooksValidateToolYaml(source, {
   allowedImages = HOOKS_VALIDATE_TOOL_DEFAULT_IMAGES,
   limits = HOOKS_VALIDATE_TOOL_DEFAULT_LIMITS,
+  // `{ defaultClass }`, the cluster's default StorageClass ('' for none), when it is known: a data disk needs one.
+  storage = null,
 } = {}) {
   const effectiveLimits = {
     cpu:           Number(limits?.cpu) > 0 ? Number(limits.cpu) : HOOKS_VALIDATE_TOOL_DEFAULT_LIMITS.cpu,
@@ -992,7 +1003,7 @@ export function hooksValidateToolYaml(source, {
       const m = String(rawM || '').trim();
 
       if (!HOOKS_VALIDATE_TOOL_MOUNTS.has(m)) {
-        addErr('mounts', `Field "mounts" entry "${ m }" is not allowed; only "scratch" and "workspace" are permitted.`);
+        addErr('mounts', `Field "mounts" entry "${ m }" is not allowed; only "scratch", "workspace" and "data" are permitted.`);
       } else if (!mounts.includes(m)) {
         mounts.push(m);
       }
@@ -1000,6 +1011,31 @@ export function hooksValidateToolYaml(source, {
   }
   if (scope === 'personal' && mounts.includes('workspace')) {
     addErr('mounts', 'Personal tools cannot mount a workspace tree; use scratch or omit mounts.');
+  }
+  const keepsData = mounts.includes('data');
+
+  if (keepsData && scope !== 'personal') {
+    addErr('mounts', 'Only a personal tool (scope: personal) can keep a data disk: a workspace tool\'s disk would go when its lease ends.');
+  }
+  if (keepsData && storage && !String(storage.defaultClass || '').trim()) {
+    addErr('mounts', 'This cluster has no default storage class, so a tool cannot keep a data disk here. An administrator can mark one as the default; until then, leave data out of mounts.');
+  }
+  const dataSize = doc.dataSize === undefined || doc.dataSize === '' ? HOOKS_VALIDATE_TOOL_DATA_SIZE.default : String(doc.dataSize).trim();
+  const dataBytes = hooksValidateParseMemory(dataSize);
+
+  if (doc.dataSize !== undefined && !keepsData) {
+    addErr('dataSize', 'Field "dataSize" is the size of the data disk: add data to mounts, or leave dataSize out.');
+  } else if (!Number.isFinite(dataBytes)) {
+    addErr('dataSize', `Field "dataSize" ("${ dataSize }") is not a size, such as 1Gi.`);
+  } else if (dataBytes > hooksValidateParseMemory(HOOKS_VALIDATE_TOOL_DATA_SIZE.max)) {
+    addErr('dataSize', `Field "dataSize" ("${ dataSize }") is more than the ${ HOOKS_VALIDATE_TOOL_DATA_SIZE.max } a data disk can have.`);
+  }
+  const fsGroup = doc.fsGroup === undefined || doc.fsGroup === '' ? HOOKS_VALIDATE_TOOL_FS_GROUP_DEFAULT : Number(doc.fsGroup);
+
+  if (doc.fsGroup !== undefined && !keepsData) {
+    addErr('fsGroup', 'Field "fsGroup" is the data disk\'s group: add data to mounts, or leave fsGroup out.');
+  } else if (!Number.isInteger(fsGroup) || fsGroup < 1 || fsGroup > HOOKS_VALIDATE_TOOL_FS_GROUP_MAX) {
+    addErr('fsGroup', `Field "fsGroup" must be a group id between 1 and ${ HOOKS_VALIDATE_TOOL_FS_GROUP_MAX }.`);
   }
   const rawRes = doc.resources && typeof doc.resources === 'object' ? doc.resources : {};
 
@@ -1057,6 +1093,7 @@ export function hooksValidateToolYaml(source, {
       port:       Number.isInteger(port) ? port : 0,
       scheme,
       mounts,
+      data:       keepsData ? { size: dataSize, fsGroup } : null,
       resources:  { cpu: cpuRaw, memory: memRaw },
       lease:      Number.isInteger(lease) ? lease : 90,
       ready,

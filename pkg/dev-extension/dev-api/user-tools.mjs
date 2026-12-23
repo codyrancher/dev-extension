@@ -16,6 +16,10 @@ export const USER_TOOL_PORT_ANNOTATION = 'dev.rancher.io/tool-port';
 export const USER_TOOL_SCHEME_ANNOTATION = 'dev.rancher.io/tool-scheme';
 export const USER_TOOL_LABEL_ANNOTATION = 'dev.rancher.io/tool-label';
 export const USER_TOOL_SCRATCH_LIMIT = '10Gi';
+/** A personal tool's data disk (hooks-validate.mjs HOOKS_VALIDATE_TOOL_DATA_SIZE): its claim's name and where it is mounted. */
+export const USER_TOOL_DATA_CLAIM = 'data';
+export const USER_TOOL_DATA_PATH = '/data';
+const USER_TOOL_DEFAULT_CLASS_ANNOTATIONS = ['storageclass.kubernetes.io/is-default-class', 'storageclass.beta.kubernetes.io/is-default-class'];
 
 /** Build the Kubernetes Namespace name for a standing personal tool (`dev-u-<uid>-<kind>`, max 63 chars). */
 export function userToolPersonalNamespace(ownerUid, kind) {
@@ -253,6 +257,53 @@ export function userToolNamespace({
   };
 }
 
+/** The cluster's default StorageClass from a StorageClass list, or '' when none is marked as the default. */
+export function userToolDefaultStorageClass(list) {
+  const marked = (list?.items || []).filter((sc) => USER_TOOL_DEFAULT_CLASS_ANNOTATIONS.some((a) => sc?.metadata?.annotations?.[a] === 'true'));
+
+  return String(marked[0]?.metadata?.name || '');
+}
+
+/** Whether a tool spec keeps a data disk: personal, with the `data` mount and its size. */
+function userToolKeepsData(spec, scope) {
+  return scope === 'personal' && Array.isArray(spec?.mounts) && spec.mounts.includes('data') && !!spec?.data?.size;
+}
+
+/**
+ * A personal tool's data disk: one ReadWriteOnce claim on the default StorageClass (no class named) in the tool's own
+ * namespace, so it goes with the namespace, when the tool is stopped or its hook deleted. Null for any other tool.
+ */
+export function userToolDataClaim({
+  kind, spec, ownerUid, scope = '', namespace: nsOverride = '',
+}) {
+  const effectiveScope = (scope || spec?.scope) === 'personal' ? 'personal' : 'workspace';
+
+  if (!userToolKeepsData(spec, effectiveScope)) {
+    return null;
+  }
+  const namespace = nsOverride || userToolPersonalNamespace(ownerUid, kind);
+
+  return {
+    apiVersion: 'v1',
+    kind:       'PersistentVolumeClaim',
+    metadata:   {
+      name:   USER_TOOL_DATA_CLAIM,
+      namespace,
+      labels: {
+        app:                            namespace,
+        'dev.rancher.io/tool':          kind,
+        [USER_TOOL_SCOPE_LABEL]:        'personal',
+        [USER_TOOL_LABEL]:              'true',
+        'app.kubernetes.io/managed-by': 'dev-api',
+      },
+    },
+    spec: {
+      accessModes: ['ReadWriteOnce'],
+      resources:   { requests: { storage: String(spec.data.size) } },
+    },
+  };
+}
+
 /** Build the restricted Deployment manifest for a user tool (`T-3`: non-root, drop ALL, RuntimeDefault, zero hostPath). */
 export function userToolDeployment({
   workspace = '', kind, spec, owner, ownerUid, scope = '', namespace: nsOverride = '',
@@ -274,6 +325,12 @@ export function userToolDeployment({
 
     volumes.push(...tree.volumes);
     volumeMounts.push(...tree.mounts);
+  }
+  const keepsData = userToolKeepsData(spec, effectiveScope);
+
+  if (keepsData) {
+    volumes.push({ name: 'data', persistentVolumeClaim: { claimName: USER_TOOL_DATA_CLAIM } });
+    volumeMounts.push({ name: 'data', mountPath: USER_TOOL_DATA_PATH });
   }
   const env = Object.entries(spec?.env || {}).map(([name, value]) => ({ name, value: String(value) }));
   const scheme = String(spec?.scheme || 'http').toUpperCase();
@@ -324,6 +381,10 @@ export function userToolDeployment({
     },
     spec: {
       replicas: 1,
+      // A ReadWriteOnce disk: the old pod goes before the new one starts, so two never hold it at once. rollingUpdate is
+      // nulled because an Update is a merge patch, and a Deployment that was RollingUpdate keeps its parameters otherwise,
+      // which the apiserver refuses beside Recreate.
+      ...(keepsData ? { strategy: { type: 'Recreate', rollingUpdate: null } } : {}),
       selector: { matchLabels: { app: namespace } },
       template: {
         metadata: {
@@ -344,6 +405,8 @@ export function userToolDeployment({
           securityContext:              {
             runAsNonRoot:   true,
             seccompProfile: { type: 'RuntimeDefault' },
+            // The disk's group, which the container's user is given too; its files are only re-owned when the top is not.
+            ...(keepsData ? { fsGroup: Number(spec.data.fsGroup), fsGroupChangePolicy: 'OnRootMismatch' } : {}),
           },
           containers: [container],
           ...(volumes.length ? { volumes } : {}),
@@ -405,7 +468,7 @@ async function userToolUpsert(client, collectionPath, itemPath, object) {
 }
 
 /**
- * Apply Namespace, optional workspace PV/PVC, Deployment, and ClusterIP Service for a user tool,
+ * Apply Namespace, optional workspace PV/PVC or personal data claim, Deployment, and ClusterIP Service for a user tool,
  * impersonating `caller` for all namespaced/project objects (`T-1`, `T-2`, `T-3`, `T-5`).
  */
 export async function userToolApply({
@@ -434,8 +497,16 @@ export async function userToolApply({
   const svcObj = userToolService({
     workspace, kind, spec, ownerUid, scope: effectiveScope, namespace,
   });
+  const dataObj = userToolDataClaim({
+    kind, spec, ownerUid, scope: effectiveScope, namespace,
+  });
 
   await userToolUpsert(asUser, '/api/v1/namespaces', `/api/v1/namespaces/${ namespace }`, nsObj);
+  if (dataObj) {
+    // Made once and then kept as it is: an Update that changes dataSize does not resize a disk already made.
+    await asUser(`/api/v1/namespaces/${ namespace }/persistentvolumeclaims`, { method: 'POST', body: JSON.stringify(dataObj) })
+      .catch((e) => (e?.status === 409 ? null : Promise.reject(e)));
+  }
 
   if (effectiveScope !== 'personal' && Array.isArray(spec?.mounts) && spec.mounts.includes('workspace')) {
     const { pvs, pvcs } = treeVolumesObjects({
@@ -471,5 +542,6 @@ export async function userToolApply({
     nsObj,
     depObj,
     svcObj,
+    dataObj,
   };
 }
