@@ -262,7 +262,10 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
     if (cmd === 'ssh-keyscan') {
       setImmediate(() => {
         if (machine.reach !== 'yes' || machine.scanFails) {
-          proc.end(0, '', machine.reach === 'name' ? 'getaddrinfo nohost.test: Name or service not known\n' : machine.reach === 'refused' ? 'connect (`host\'): Connection refused\n' : '');
+          // As ssh-keyscan 9.2 does (checked against a closed port): getaddrinfo's words for a name; nothing at all, exit
+          // 1, for a refused port, at once, or for its -T 8 running out, which moves the service's clock past it.
+          machine.later += machine.scanMs ?? (machine.reach === 'timeout' ? 8_000 : 0);
+          proc.end(1, '', machine.reach === 'name' ? 'getaddrinfo nohost.test: Name or service not known\n' : '');
         } else {
           const standin = machine.key.type === 'ssh-rsa' ? '' : 'host ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDstandin\n';
 
@@ -366,8 +369,9 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
   };
 
   machine.spawn = spawn;
+  machine.later = 0;
   machine.service = (extra = {}) => machinesService({
-    root, seed: SEED, spawn, store: machine.store, pollMs: 10, connectMs: 3_000, clientMs: 8_000, watchMs: 100, backoffMs: [60, 120, 240], ...extra,
+    now: () => Date.now() + machine.later, root, seed: SEED, spawn, store: machine.store, pollMs: 10, connectMs: 3_000, clientMs: 8_000, watchMs: 100, backoffMs: [60, 120, 240], ...extra,
   });
   machine.svc = machine.service();
   machine.where = (id, signIn = 'key') => ({ id, host: 'host', port: 22, user: 'user', signIn });
@@ -689,16 +693,24 @@ test('a machine whose key type is gone and whose offer cannot be read either is 
   assert.equal(m.svc.states().states[id].detail.offered, m.key.fingerprint, 'and so does /machines/states');
 });
 
-test('a scan of a machine that offers no key says why, as dev-api words it (No answer from host: timed out.)', async(t) => {
+test('a scan of a machine that offers no key says why: a name not found, a refused port at once, a timeout past its -T (M7)', async(t) => {
   const m = rig(t);
   const id = newId();
 
+  // ssh-keyscan says nothing of either of the last two: a refusal is not taken for a timeout (verifier, 0.3.10044).
   for (const [reach, why] of [['name', 'name'], ['refused', 'refused'], ['timeout', 'timeout']]) {
     m.reach = reach;
     const scanned = await m.svc.scan({ id, host: 'host', port: 22 });
 
     assert.equal(scanned.status, 422, reach);
     assert.deepEqual([scanned.unreachable, scanned.why], [true, why], reach);
+  }
+  // Said nothing, by how long it took: well under 7 s a refusal, from 7 s on its -T 8 running out. The clock is the real
+  // one moved on, so its own few milliseconds come on top: no case sits a millisecond under the line.
+  m.reach = 'refused';
+  for (const [ms, why] of [[6_000, 'refused'], [7_000, 'timeout']]) {
+    m.scanMs = ms;
+    assert.equal((await m.svc.scan({ id, host: 'host', port: 22 })).why, why, String(ms));
   }
 });
 

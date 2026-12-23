@@ -17,14 +17,14 @@
  * writes `data-path` into the rendered HTML, and there are hundreds of them in a long log.
  */
 import {
-  computed, nextTick, onBeforeUnmount, onMounted, ref, watch,
+  computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, ref, watch,
 } from 'vue';
 import ChatTurn from './ChatTurn.vue';
 import SubagentStrip from './SubagentStrip.vue';
 import {
   Box, Row, Stack, UiButton, UiChip, UiSpinner, UiText,
 } from '../../ui';
-import { thumbInto } from '../../chat';
+import { appLinkPressed, thumbInto } from '../../chat';
 import { isNarrow } from '../../design/narrow';
 import { askTop, followsGrowth } from '../../chat-ask-pin.mjs';
 import type { ConversationTurn } from '../../chat-conversation';
@@ -33,6 +33,8 @@ const props = defineProps<{
   turns: ConversationTurn[];
   /** claude is mid-turn, and what it says it is doing. */
   working?: boolean;
+  /** Its socket dropped and is being opened again: a turn's Continue waits for it (ChatTurn). */
+  reconnecting?: boolean;
   status?: string;
   /** Subagents at work, each said under claude's own working row: `{ id, description, last }`. */
   agents?: { id: string; description: string; last?: string }[];
@@ -67,6 +69,8 @@ const emit = defineEmits<{
   (e: 'discard', turn: ConversationTurn): void;
   (e: 'path', path: string): void;
   (e: 'stop'): void;
+  /** Continue, under a turn its CLI ended by itself (ChatTurn). */
+  (e: 'continue'): void;
   /** "+N more" in the live strip: the host's panel of everything running, hung from that control. */
   (e: 'subagents', from: Element | null): void;
 }>();
@@ -242,11 +246,14 @@ function onScroll(): void {
   atBottom.value = near;
 }
 
-/** A click anywhere in the log that landed on something with a path. */
+// The host's router, from the instance: an extension's own vue-router finds none in useRouter() (strata/router.ts).
+const self = getCurrentInstance();
+
+/** A click anywhere in the log that landed on something with a path, or on a page link. */
 function onClick(event: Event): void {
   const hit = (event.target as HTMLElement | null)?.closest?.('[data-path]') as HTMLElement | null;
 
-  if (!hit) {
+  if (appLinkPressed(event, (self?.proxy as { $router?: { push(path: string): Promise<unknown> } } | null)?.$router) || !hit) {
     return;
   }
   event.preventDefault();
@@ -365,8 +372,11 @@ defineExpose({ scrollToEnd, atBottom });
           :commands="commands"
           :agent="agent || 'Claude'"
           :subagents="subagents"
+          :working="working"
+          :reconnecting="reconnecting"
           @resend="emit('resend', $event)"
           @discard="emit('discard', $event)"
+          @continue="emit('continue')"
         >
           <!-- This turn's question or plan, open: where its record goes once it is answered. -->
           <template v-if="asking && turn.asking" #ask>

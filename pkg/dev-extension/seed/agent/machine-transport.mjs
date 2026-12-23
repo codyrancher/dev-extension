@@ -147,6 +147,9 @@ export function machineChat(at, { folder, argv, offsetFile, retryMs = 2_000, tim
   let reader = null;
   let waited = '';
   let ended;
+  let liveOf;
+  // Whether its CLI was running when this one attached, as against started now (`new`): what the adapter asks again.
+  const live = new Promise((resolve) => (liveOf = resolve));
   const before = ends.get(at.conv);
 
   ends.set(at.conv, new Promise((resolve) => {
@@ -173,6 +176,7 @@ export function machineChat(at, { folder, argv, offsetFile, retryMs = 2_000, tim
   const exit = (code, words = '') => {
     if (!done) {
       done = true;
+      liveOf(false);
       chats.delete(proc);
       queue.length && proc.emit('held', []);
       words && stderr.emit('data', words);
@@ -258,6 +262,7 @@ export function machineChat(at, { folder, argv, offsetFile, retryMs = 2_000, tim
         return exit(held.code || null, held.out.toString().replace('@wb-gone@', 'The chat\'s holder on the machine is gone.'));
       }
       started = true;
+      liveOf(!fresh);
       if (done) {
         return signal('TERM', 'pid');
       }
@@ -279,6 +284,7 @@ export function machineChat(at, { folder, argv, offsetFile, retryMs = 2_000, tim
   Object.assign(proc, {
     stdout,
     stderr,
+    live,
     stdin: {
       destroyed: false,
       on: () => {},

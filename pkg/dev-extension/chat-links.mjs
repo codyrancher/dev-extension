@@ -71,3 +71,24 @@ export function linkPaths(html) {
 
   return parts.join('');
 }
+
+/**
+ * A press on a page link a chat wrote (chat.ts, appLink): the page through the router, in this tab, without loading the
+ * dashboard again. True when it was one. A press for a new tab or window (a modifier key, or not the main button) is
+ * left to the browser, as a router link leaves it. The router's paths have no `/dashboard`: that is its base.
+ *
+ * @param {Event} event
+ * @param {{ push(path: string): Promise<unknown> } | undefined} router
+ */
+export function appLinkPressed(event, router) {
+  const link = /** @type {Element} */ (event.target).closest('a[data-app-link]');
+  const press = /** @type {MouseEvent} */ (event);
+
+  if (!link || !router || press.button > 0 || press.metaKey || press.ctrlKey || press.shiftKey || press.altKey) {
+    return false;
+  }
+  event.preventDefault();
+  router.push(String(link.getAttribute('href')).replace(/^\/dashboard/, '') || '/').catch(() => {});
+
+  return true;
+}

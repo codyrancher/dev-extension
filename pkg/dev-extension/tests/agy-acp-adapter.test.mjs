@@ -825,3 +825,128 @@ test('AgyAcpAdapter persists <id>.id, folds model/effort/mode flags + RPCs, hydr
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+/* ── A prompt agy is still answering on a machine (C9, 0.3.10044) ─────────────────────────────────────────────────── */
+
+/** An adapter on `mock` as a machine chat's next agents-api makes it: the state the last one kept, prompt 7 running. */
+function keptAdapter(mock, live, more = {}) {
+  mock.proc.live = Promise.resolve(live);
+
+  return new AgyAcpAdapter({
+    id:         'm-rig-1',
+    sessionId:  'sess-kept',
+    spawn:      mock.spawn,
+    isLockHeld: () => false,
+    kept:       {
+      phase:  'working',
+      turnId: 'turn-kept',
+      model:  'kept-model',
+      turns:  [{ id: 'user-turn-kept', role: 'user', text: 'twelve steps' }, {
+        id: 'turn-kept', role: 'assistant', text: 'Done 1. Done 2.', toolCalls: [], status: 'working',
+      }],
+      rpc:    8,
+      prompt: 7,
+      init:   { agentCapabilities: { loadSession: true }, agentInfo: { name: 'kept agy' } },
+    },
+    ...more,
+  });
+}
+
+test('AgyAcpAdapter: a kept prompt agy is still answering is asked nothing at the attach, and its answer ends its turn', async() => {
+  const mock = createMockAcpServer();
+  // A model asked of the attach is not set mid-prompt either.
+  const adapter = keptAdapter(mock, true, { model: 'another-model' });
+  const started = await adapter.startSession();
+
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(mock.received.map((m) => m.method), [], 'no initialize, no session/resume, no set_model');
+  assert.equal(started.sessionId, 'sess-kept');
+  assert.deepEqual([started.agentInfo, started.capabilities], [{ name: 'kept agy' }, { loadSession: true }]);
+  assert.deepEqual([adapter.state.phase, adapter.state.turnId], ['working', 'turn-kept']);
+  mock.send({ jsonrpc: '2.0', id: 7, result: { stopReason: 'end_turn' } });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual([adapter.state.phase, adapter.state.turnId, adapter.state.turns.at(-1).status], ['idle', null, 'completed']);
+  // What it said at its initialize is kept again for the next one.
+  let saved;
+
+  mock.proc.emit('keep', (state) => (saved = state));
+  assert.deepEqual(saved.init, { agentCapabilities: { loadSession: true }, agentInfo: { name: 'kept agy' } });
+  await adapter.close();
+});
+
+test('AgyAcpAdapter: a kept prompt whose agy was started again (a new holder) is opened as any start is, and its turn is interrupted', async() => {
+  const mock = createMockAcpServer({
+    'session/resume': ({ id }, { send }) => send({ jsonrpc: '2.0', id, result: {} }),
+  });
+  const adapter = keptAdapter(mock, false);
+
+  await adapter.startSession();
+  assert.deepEqual(mock.received.map((m) => m.method).slice(0, 2), ['initialize', 'session/resume']);
+  assert.equal(mock.received[0].id, 8, 'ids go on from the kept one');
+  // The prompt went with the agy that ended: its turn says so, and nothing waits for it.
+  assert.deepEqual([adapter.state.phase, adapter.state.turnId, adapter.state.turns.at(-1).status], ['idle', null, 'interrupted']);
+  await adapter.close();
+});
+
+test('AgyAcpAdapter: a turn agy cancels by itself is interrupted, one Stop cancelled is cancelled', async() => {
+  for (const [stop, answer, status] of [
+    [false, { result: { stopReason: 'cancelled' } }, 'interrupted'],
+    [false, { error: { code: -32800, message: 'Request cancelled' } }, 'interrupted'],
+    [true, { result: { stopReason: 'cancelled' } }, 'cancelled'],
+    [true, { error: { code: -32800, message: 'Request cancelled' } }, 'cancelled'],
+  ]) {
+    let prompt;
+    const mock = createMockAcpServer({
+      'session/prompt': ({ id }) => {
+        prompt = id;
+      },
+      'session/cancel': () => {},
+    });
+    const adapter = new AgyAcpAdapter({ id: 'conv-cut', spawn: mock.spawn, isLockHeld: () => false });
+
+    await adapter.startSession();
+    const turn = adapter.sendTurn('long running');
+
+    await new Promise((r) => setTimeout(r, 15));
+    stop && await adapter.interruptTurn();
+    mock.send({ jsonrpc: '2.0', id: prompt, ...answer });
+    await turn;
+    assert.equal(adapter.state.turns.at(-1).status, status, JSON.stringify(answer));
+    assert.equal(adapter.state.phase, 'idle');
+    await adapter.close();
+  }
+  // And a kept one, ended by agy (the resume an older agents-api sent).
+  const mock = createMockAcpServer();
+  const adapter = keptAdapter(mock, true);
+
+  await adapter.startSession();
+  mock.send({ jsonrpc: '2.0', id: 7, result: { stopReason: 'cancelled' } });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(adapter.state.turns.at(-1).status, 'interrupted');
+  await adapter.close();
+});
+
+test('AgyAcpAdapter: a turn retried in a fresh session after the media limit, and cancelled there by agy, is interrupted', async() => {
+  let sessions = 0;
+  const mock = createMockAcpServer({
+    'session/new': ({ id }, { send }) => send({ jsonrpc: '2.0', id, result: { sessionId: `sess-${ ++sessions }` } }),
+    'session/prompt': ({ id, params }, { send }) => send(params.sessionId === 'sess-1'
+      ? { jsonrpc: '2.0', id, error: { code: -32000, message: 'Error types: *modelapicpa.ModelAwareError (exceeds 25165824 bytes)' } }
+      : { jsonrpc: '2.0', id, result: { stopReason: 'cancelled' } }),
+  });
+  const adapter = new AgyAcpAdapter({ id: 'conv-rollover-cut', spawn: mock.spawn, isLockHeld: () => false });
+
+  await adapter.startSession();
+  assert.equal((await adapter.sendTurn('a big picture')).rolledOver, true);
+  assert.equal(adapter.state.turns.at(-1).status, 'interrupted');
+  await adapter.close();
+});
+
+test('AgyAcpAdapter: a kept prompt whose machine does not answer fails the start as an initialize would, asking agy nothing', async() => {
+  const mock = createMockAcpServer();
+  const adapter = keptAdapter(mock, true, { rpcTimeoutMs: 50 });
+
+  mock.proc.live = new Promise(() => {});
+  await assert.rejects(() => adapter.startSession(), /^Error: ACP RPC "initialize" timed out after 50ms$/);
+  assert.deepEqual(mock.received, []);
+});

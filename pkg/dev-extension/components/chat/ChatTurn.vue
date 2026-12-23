@@ -25,6 +25,7 @@ import { hasWorkbenchFence, parseChatBlocks } from '../../chat-blocks.mjs';
 import { hasActiveChatHooks } from '../../hooks/loader';
 import { credentialWaitsOf } from '../../chat-transcript.mjs';
 import { launchRow, LAUNCH_TOOLS } from '../../subagents.mjs';
+import { interruptedLine } from '../../chat-interrupted.mjs';
 import {
   Box, Row, Spacer, Stack, UiBadge, UiButton, UiCode, UiCopyButton, UiDisclosure, UiImage, UiRichText, UiSplitButton, UiText, UiWorking,
 } from '../../ui';
@@ -49,6 +50,9 @@ const props = defineProps<{
   subagents?: any[];
   /** Optional conversation handle for interactive `workbench:<sigil>` chat hooks. */
   conversation?: HookConversationContext | null;
+  /** The conversation is working, or waiting on its socket again: what its interrupted line offers (chat-interrupted.mjs). */
+  working?: boolean;
+  reconnecting?: boolean;
 }>();
 
 /** Its tool calls, folded once there are two or more: see toolGroup in chat-state.mjs. */
@@ -72,7 +76,12 @@ function onCmdsToggle(event: Event) {
 const emit = defineEmits<{
   (e: 'resend', turn: ConversationTurn): void;
   (e: 'discard', turn: ConversationTurn): void;
+  /** Continue, under a turn its CLI ended by itself. */
+  (e: 'continue'): void;
 }>();
+
+/** The line under a turn its CLI ended by itself, or null: the drawer's rule (ChatPane). */
+const interrupted = computed(() => interruptedLine(props.turn, { latest: !!props.latest, working: !!props.working, reconnecting: !!props.reconnecting }));
 
 const who = computed(() => {
   switch (props.turn.role) {
@@ -344,6 +353,10 @@ const hookSegments = computed(() => {
         :copyable="turn.role === 'assistant'"
         data-copy-body
       />
+      <Row v-if="interrupted" gap="2" align="center" data-testid="chat-turn-interrupted">
+        <UiText size="xs" tone="muted">{{ interrupted.words }}</UiText>
+        <UiButton v-if="interrupted.canContinue" variant="link" size="small" data-testid="chat-continue-interrupted" @click="emit('continue')">Continue</UiButton>
+      </Row>
       <!-- What a note carries under its line: a background agent's report, a command's output. -->
       <UiDisclosure
         v-if="turn.role === 'note' && turn.detail"

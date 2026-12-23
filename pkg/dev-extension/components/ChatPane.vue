@@ -26,7 +26,7 @@
 // a different shape overrides one of them rather than forking the file.
 import { markRaw, ref, watch } from 'vue';
 import { useConversation, customizeFor } from '../chat-conversation';
-import { linkPaths, renderMarkdown, thumbInto } from '../chat';
+import { appLinkPressed, linkPaths, renderMarkdown, thumbInto } from '../chat';
 import { hasWorkbenchFence, parseChatBlocks } from '../chat-blocks.mjs';
 import { hasActiveChatHooks } from '../hooks/loader';
 import { readLook } from '../look';
@@ -66,6 +66,7 @@ import {
 import { CONNECTION_CHAT_WARNING } from '../connections.mjs';
 import { SIGNIN_CHAT } from '../agent-signin.mjs';
 import { restartQuestion } from '../chat-restart.mjs';
+import { continueAfterInterrupted, interruptedLine } from '../chat-interrupted.mjs';
 
 /**
  * How many earlier pages (a quarter of a megabyte each) one press of the "mine" buttons reads looking
@@ -223,11 +224,7 @@ export default {
       },
 
       continueInterrupted() {
-        if (conversation.working.value || conversation.reconnecting.value) {
-          return;
-        }
-        conversation.draft.value = 'Continue where you left off.';
-        conversation.send();
+        continueAfterInterrupted(conversation);
       },
 
       async openManager(name) {
@@ -751,6 +748,11 @@ export default {
   },
 
   methods: {
+    /** The line under a turn its CLI ended by itself, or null: InlineChat's ChatTurn says it by the same rule. */
+    interruptedOf(m) {
+      return interruptedLine(m, { latest: this.isLatestTurn(m), working: this.working, reconnecting: this.reconnecting });
+    },
+
     /**
      * Whether the focus is in the open card, which an answer replaces or takes away (the `cardShape` watcher). A
      * focused button removed with its card moves nothing, so the last place it was is what counts.
@@ -1499,11 +1501,11 @@ export default {
       }
     },
 
-    /** A click on a path or a thumbnail: the viewer, or a word about a file that is not there. */
+    /** A click on a path or a thumbnail: the viewer, or a word about a file that is not there. A page link: that page. */
     async onLogClick(event) {
       const hit = event.target.closest('[data-path]');
 
-      if (!hit) {
+      if (appLinkPressed(event, this.$router) || !hit) {
         return;
       }
       event.preventDefault();
@@ -2311,8 +2313,9 @@ export default {
                     transcript
                     data-copy-body
                   />
+                  <!-- A turn its CLI ended by itself, after what it said (chat-interrupted.mjs). -->
                   <Row
-                    v-else-if="m.role === 'assistant' && m.interrupted && !m.text && !(working && isLatestTurn(m))"
+                    v-if="interruptedOf(m)"
                     gap="2"
                     align="center"
                     data-testid="chat-turn-interrupted"
@@ -2321,10 +2324,10 @@ export default {
                       size="xs"
                       tone="muted"
                     >
-                      Interrupted before replying.
+                      {{ interruptedOf(m).words }}
                     </UiText>
                     <UiButton
-                      v-if="isLatestTurn(m) && !working && !reconnecting"
+                      v-if="interruptedOf(m).canContinue"
                       variant="link"
                       size="small"
                       data-testid="chat-continue-interrupted"

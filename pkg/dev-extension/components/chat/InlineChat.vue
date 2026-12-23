@@ -23,6 +23,7 @@ import SubagentPanel from './SubagentPanel.vue';
 import ChatComposer from './ChatComposer.vue';
 import ChatQuestion from './ChatQuestion.vue';
 import { useConversation } from '../../chat-conversation';
+import { continueAfterInterrupted } from '../../chat-interrupted.mjs';
 import { readLook } from '../../look';
 import { AGENT_NS } from '../../pod';
 import { AGENT_CONTAINER } from '../../agent';
@@ -222,7 +223,9 @@ function onCode(text: string): void {
           :restarted="restarted"
           :thumb="chat.thumbFor"
           :asking="!!pane.dialog"
+          :reconnecting="chat.reconnecting.value"
           @resend="chat.resend($event)"
+          @continue="continueAfterInterrupted(chat)"
           @discard="chat.discard($event)"
           @stop="chat.stop()"
           @subagents="openSubagents"
