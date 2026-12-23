@@ -340,6 +340,103 @@ for (const [cli, adapter, model] of [['claude', 'stream-json', 'claude-stand-in-
   });
 }
 
+/** A page's chat socket on chat `id`: every frame it is sent, and `cmd` to send one of the page's commands. */
+function chatSocket(id, cli, adapter) {
+  const url = `ws://127.0.0.1:${ port }/conversations/chat?id=${ id }&${ chatSocketQuery({
+    off: 0, soff: 0, sub: '', proj: '-workspace-conversations', home: path.join(dir, 'agent/.home'), cli, adapter,
+  }) }`;
+  const ws = new WebSocket(url, { headers: { 'x-state-token': TOKEN } });
+  const frames = [];
+
+  ws.onmessage = (event) => frames.push(JSON.parse(event.data));
+  ws.onerror = () => {};
+
+  return {
+    frames,
+    open: until(() => ws.readyState === 1, 'the chat socket to open'),
+    cmd:  (got) => ws.send(JSON.stringify(got)),
+    close: () => ws.close(),
+  };
+}
+
+test('machine agy: a message that starts an agy slow to open its session says waking, and goes once though its page took the socket for lost meanwhile (10046)', async() => {
+  const [cli, adapter] = ['agy', 'acp'];
+  const folder = path.join(machineHome(), 'proj');
+  const { body: { id } } = await post('/conversations/new', { machine: { id: MID, workspace: 'rig', folder }, adapter });
+  const slow = path.join(machineHome(), '.agy-open-ms');
+
+  made += 1;
+  assert.equal((await post('/conversations/start', { id, cli })).status, 200);
+  await post('/conversations/type', { id, text: 'first' });
+  await pageState(id, cli, adapter, (s) => s.phase === 'idle' && s.turns.length === 2, 'the first reply');
+  const a = chatSocket(id, cli, adapter);
+
+  try {
+    await a.open;
+    await until(() => a.frames.some((f) => f.kind === 'adapter_state' && f.state.phase === 'idle'), 'page A to have the chat');
+    // To an agy that runs: no waking said.
+    a.cmd({ cmd: 'send_turn', text: 'second', cmdId: 'a-0' });
+    assert.equal((await until(() => a.frames.find((f) => f.kind === 'adapter_ack' && f.cmdId === 'a-0'), 'the ack to a running agy')).ok, true);
+    await pageState(id, cli, adapter, (s) => s.phase === 'idle' && s.turns.at(-1)?.text?.includes('Reply: second'), 'the second reply');
+    assert.equal(a.frames.some((f) => f.state?.waking), false);
+    // agy gone on the machine, and the next one opens its session 4 s after it starts, as agy waits on its backend.
+    fs.writeFileSync(slow, '4000');
+    process.kill(Number(read(path.join(holder(id), 'pid'))), 'SIGKILL');
+    await until(() => a.frames.some((f) => f.kind === 'adapter_state' && f.state.phase === 'gone'), 'page A to see agy gone');
+    a.cmd({ cmd: 'send_turn', text: 'again', cmdId: 'a-1' });
+    // Waking, as a warm's start says: the page's own waking state, not a chat gone quiet.
+    await until(() => a.frames.some((f) => f.kind === 'adapter_state' && f.state.waking === true), 'page A to be told it wakes');
+    assert.equal(a.frames.some((f) => f.cmdId === 'a-1'), false, 'no ack before agy has the turn');
+    // Page A gives up on its ack and opens another socket, B, which sends the message again (SEND_TURN_ACK_MS).
+    a.close();
+    const b = chatSocket(id, cli, adapter);
+
+    try {
+      await b.open;
+      await until(() => b.frames.some((f) => f.kind === 'adapter_state'), 'page B to have a state');
+      b.cmd({ cmd: 'send_turn', text: 'again', cmdId: 'b-1' });
+      await until(() => b.frames.some((f) => f.kind === 'adapter_state' && f.state.waking === true), 'page B to be told it wakes');
+      const ack = await until(() => b.frames.find((f) => f.kind === 'adapter_ack' && f.cmdId === 'b-1'), 'the ack, once agy has the turn');
+
+      assert.equal(ack.ok, true, JSON.stringify(ack));
+      const states = b.frames.filter((f) => f.kind === 'adapter_state').map((f) => f.state);
+
+      // Waking until agy has the session: no state between says otherwise, as one would end the page's waking line.
+      assert.equal(states[states.findIndex((st) => st.waking) + 1]?.phase, 'idle', JSON.stringify(states.map((st) => st.phase)));
+      const next = view(await pageState(id, cli, adapter, (s) => s.phase === 'idle' && s.turns.at(-1)?.text?.includes('Reply: again'), 'the reply'));
+
+      // Once: page A's send, whose socket went, is not run as well.
+      assert.deepEqual(next.turns.filter((t) => t.role === 'user').map((t) => t.text), ['first', 'second', 'again']);
+      await sleep(500);
+      assert.deepEqual(view(await pageState(id, cli, adapter, (s) => s.phase === 'idle', 'the chat after')).turns.filter((t) => t.role === 'user').length, 3);
+      // Gone again, and its session not to be had: waking, then gone as the reopen failed, and the message refused with
+      // its code, which the page draws "not sent" with Send again (drainHeld).
+      fs.rmSync(slow);
+      const sessionId = states.at(-1).sessionId;
+
+      const live = b.frames.length;
+
+      process.kill(Number(read(path.join(holder(id), 'pid'))), 'SIGKILL');
+      await until(() => b.frames.slice(live).some((f) => f.state?.phase === 'gone'), 'page B to see agy gone');
+      await sleep(200);
+      fs.rmSync(path.join(machineHome(), '.gemini', 'antigravity-cli', 'brain', sessionId), { recursive: true });
+      const from = b.frames.length;
+
+      b.cmd({ cmd: 'send_turn', text: 'lost', cmdId: 'b-2' });
+      const refused = await until(() => b.frames.find((f) => f.cmdId === 'b-2'), 'the refusal');
+      const after = b.frames.slice(from).filter((f) => f.kind === 'adapter_state').map((f) => f.state);
+
+      assert.deepEqual([refused.ok, refused.code], [false, 'resume-failed'], JSON.stringify(refused));
+      assert.deepEqual(after.map((st) => [!!st.waking, st.phase, st.closedReason || '']), [[true, 'gone', ''], [false, 'gone', 'resume-failed']]);
+    } finally {
+      b.close();
+    }
+  } finally {
+    a.close();
+    fs.rmSync(slow, { force: true });
+  }
+});
+
 test('machine agy: a turn whose agy ended while agents-api was down is said interrupted, and the chat goes on with a new agy', async() => {
   const [cli, adapter] = ['agy', 'acp'];
   const folder = path.join(machineHome(), 'proj');

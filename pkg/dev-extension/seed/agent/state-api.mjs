@@ -4783,6 +4783,9 @@ function openAdapterChat(socket, head, {
       ...(got.cmdId ? { cmdId: got.cmdId } : {}),
       ...extra,
     }));
+    const waking = () => send(shared.chatSocketAdapterState(id, {
+      id, adapter: activeMode, phase: 'gone', resting: false, waking: true,
+    }));
 
     try {
       await ready;
@@ -4797,9 +4800,7 @@ function openAdapterChat(socket, head, {
         if (running(mgr.get(id)) || mgr.starting(id) || wakes.has(id)) {
           return ack(true, { already: true });
         }
-        send(shared.chatSocketAdapterState(id, {
-          id, adapter: activeMode, phase: 'gone', resting: false, waking: true,
-        }));
+        waking();
         try {
           send(shared.chatSocketAdapterState(id, (await live()).snapshot()));
         } catch (e) {
@@ -4817,7 +4818,17 @@ function openAdapterChat(socket, head, {
       }
       // A rest or idle close leaves the socket open: a command that needs the agent brings it back first (CC-3).
       if (!['interrupt', 'handoff_to_tmux', 'handoff_to_adapter', 'set_adapter'].includes(got.cmd)) {
+        // An agent that has gone, or that a start is waking: said as a warm's start is, so the page shows its waking
+        // state, not a chat gone quiet, as agy's open can take a minute (10046). Its start failing says gone after it
+        // (startSession); one at rest the page says waking itself.
+        const was = mgr.get(id);
+
+        was && (!running(was) || wakes.has(id)) && waking();
         await live();
+        // Its page took this socket for lost meanwhile (no ack in its SEND_TURN_ACK_MS) and sends it again on the next.
+        if (!chat.alive) {
+          return;
+        }
       }
       if (got.cmd === 'send_turn') {
         // Acked once the CLI has the turn or queued it (L3).
