@@ -19,14 +19,36 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { replay, COVERAGE, FakeTransport } from './claude-replay.mjs';
 import { ClaudeStreamAdapter } from '../seed/agent/claude-stream-adapter.mjs';
+import { callEnded, interruptedLine } from '../chat-interrupted.mjs';
+import { fnOf } from './chat-p1-page-rig.mjs';
 
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'claude', 'stream');
 const RECORDINGS = fs.readdirSync(DIR).filter((f) => f.endsWith('.ndjson')).sort();
 const run = (name) => replay(path.join(DIR, `${ name }.ndjson`), ClaudeStreamAdapter);
+const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** chat-conversation.ts's normalizeAdapterTurn, which every state frame's turns go through, as a module of its own. */
+async function pageNormalize() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-normalize-'));
+  const file = path.join(dir, 'normalize.ts');
+
+  fs.writeFileSync(file, [
+    `import { formatToolOutput } from ${ JSON.stringify(pathToFileURL(path.join(PKG, 'chat-format.mjs')).href) };`,
+    'type ChatMessage = any; type ChatToolCall = any;',
+    fnOf(fs.readFileSync(path.join(PKG, 'chat-conversation.ts'), 'utf8'), 'export function normalizeAdapterTurn('),
+  ].join('\n'));
+  try {
+    return (await import(pathToFileURL(file).href)).normalizeAdapterTurn;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+const normalizeAdapterTurn = await pageNormalize();
 
 test('the corpus is there: every scenario D recorded for claude but the probe, and the background work', () => {
   assert.deepEqual(RECORDINGS.map((f) => f.replace(/\.ndjson$/, '')).sort(), [
@@ -78,11 +100,19 @@ test('Stop on a claude recorded with SIGINT: stopped, and its exit after is said
   assert.deepEqual(got.events.filter((e) => e.type === 'error').map((e) => e.failure), ['cli-exited']);
 });
 
-test('a crash mid-tool ends the tool with its turn: nothing left spinning', async() => {
+test('a crash mid-tool ends the tool with its turn: nothing left spinning, the call cut off and not failed, and the turn said interrupted, with Continue', async() => {
   const got = await run('kill');
 
   assert.equal(got.view.phase, 'gone');
-  assert.deepEqual(got.view.turns.slice(1).map((t) => [t.status, t.toolCalls.map((c) => [c.title, c.status])]), [['error', [['Bash', 'error']]]]);
+  assert.deepEqual(got.view.turns.slice(1).map((t) => [t.status, t.toolCalls.map((c) => [c.title, c.status, c.output])]), [['interrupted', [['Bash', 'interrupted', '']]]]);
+  // As the page reads it (normalizeAdapterTurn, its own): no result and no error, so the call is drawn "Interrupted" in
+  // the idle tone, not as a command that failed; and the turn's line, not a silent end.
+  const turn = normalizeAdapterTurn({ ...got.view.turns.at(-1), id: 'a-kill' }, 1);
+  const [call] = turn.tools;
+
+  assert.deepEqual([call.result, call.isError], [undefined, false]);
+  assert.deepEqual(callEnded(call.result, null, turn.ended), { word: 'Interrupted', part: 'interrupted' });
+  assert.deepEqual(interruptedLine(turn, { latest: true }), { words: 'Interrupted before replying.', canContinue: true });
 });
 
 test('an error result carries its code, and claude\'s diagnostics only on the event, for the log', async() => {

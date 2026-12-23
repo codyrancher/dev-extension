@@ -13,13 +13,13 @@
   },
   {
    "role": "assistant",
-   "status": "error",
+   "status": "interrupted",
    "text": "",
    "thought": "",
    "toolCalls": [
     {
      "title": "Bash",
-     "status": "error",
+     "status": "interrupted",
      "output": ""
     }
    ]
