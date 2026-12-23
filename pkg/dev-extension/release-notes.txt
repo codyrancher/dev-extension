@@ -1,3 +1,4 @@
+0.3.1052 2026-12-23 A personal tool can keep a small disk of its own, so an update keeps what it saved, such as a sign-in. The shared GitHub browser no longer reaches personal tools.
 0.3.1051 2026-12-23 After an update installs, chats can be started and listed at once: Workbench no longer refuses them for up to ten minutes when its parts start in an unlucky order.
 0.3.1050 2026-12-23 Next up lists your own work, including Code-stage workspaces and draft pull requests, before Dependabot bumps and advisories. Reviews for others stay first.
 0.3.1049 2026-12-22 A new finding that reuses an old number no longer reopens the old finding's discussion. Icon button tooltips wait for the mouse to move, so one no longer pops up under a still pointer.

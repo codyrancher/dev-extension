@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1052",
+    "date": "2026-12-23",
+    "summary": "A personal tool can keep a small disk of its own, so an update keeps what it saved, such as a sign-in. The shared GitHub browser no longer reaches personal tools."
+  },
+  {
     "version": "0.3.1051",
     "date": "2026-12-23",
     "summary": "After an update installs, chats can be started and listed at once: Workbench no longer refuses them for up to ten minutes when its parts start in an unlucky order."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1023",
     "date": "2026-12-20",
     "summary": "Answers survive Back and Next; question cards arrive numbered and named inside claude's turn; a moving mark says working; My Work shows each chat's real question; the Claude meter is its icon."
-  },
-  {
-    "version": "0.3.1022",
-    "date": "2026-12-20",
-    "summary": "The footer's Ranchers and shared browser are one status item; a chat's questions, permissions and plans sit in its history, plans shown in full and several questions asked one at a time."
   }
 ];
 

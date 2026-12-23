@@ -1,1 +1,1 @@
-0.3.1051	19c4e946b44b0aed	After an update installs, chats can be started and listed at once: Workbench no longer refuses them for up to ten minutes when its parts start in an unlucky order.
+0.3.1052	19c4e946b44b0aed	A personal tool can keep a small disk of its own, so an update keeps what it saved, such as a sign-in. The shared GitHub browser no longer reaches personal tools.
