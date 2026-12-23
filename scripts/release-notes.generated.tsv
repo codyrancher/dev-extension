@@ -1,1 +1,1 @@
-0.3.1049	19c4e946b44b0aed	A new finding that reuses an old number no longer reopens the old finding's discussion. Icon button tooltips wait for the mouse to move, so one no longer pops up under a still pointer.
+0.3.1051	19c4e946b44b0aed	After an update installs, chats can be started and listed at once: Workbench no longer refuses them for up to ten minutes when its parts start in an unlucky order.

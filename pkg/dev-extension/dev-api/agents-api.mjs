@@ -443,6 +443,8 @@ export function agentsApiSupervisor({
     holdSleepers: new Set(),
     // The last answer's `X-State-Features`, space- or comma-separated (`adapter-at-birth`).
     features:    '',
+    // Whether the last answer was a 401: no token is held, or not this process's.
+    refused:     false,
   };
 
   /** Whether the process that answered last says it does `name` (agents-api's X-State-Features). */
@@ -496,6 +498,7 @@ export function agentsApiSupervisor({
     }
     if (answer.status) {
       held.answeredAt = now();
+      held.refused = answer.status === 401;
     }
     held.seed = answer.seed || held.seed || '';
     // What the process that answered does beyond its VERSION (`X-State-Features`): none said is none, an older one.
@@ -522,9 +525,26 @@ export function agentsApiSupervisor({
    * and once when it ends. A hold that ends is followed by the restart, so it is dropped here.
    */
   async function restartWaits() {
-    const count = await Promise.resolve().then(busy).catch(() => null);
-    const turns = Number.isInteger(count) ? count : null;
+    let count = await Promise.resolve().then(busy).catch(() => null);
     const had = held.restartHeld;
+
+    /*
+     * Not counted for want of the token alone (checks.md, 0.3.10045): a dev-api pod whose first answer was a stale seed's
+     * 401 lists nothing, and the restart it held was the one exec that would say the token, so the hold ran its ten
+     * minutes with no chat listed or made, and cut whatever was running at the end. `status` says the token and changes
+     * nothing; the turns are then counted from agents-api's own list, and held for as a listed count is. A hold already
+     * at its bound restarts anyway, and the restart says the token.
+     */
+    if (!Number.isInteger(count) && held.refused && agentsApiRestartWaits({ busy: null, since: had?.since || 0, now: now() })) {
+      log('its turns cannot be counted without its token; running state-api.sh status');
+      if (await ran('status', '')) {
+        // One not `ok` carries the last list agents-api had, which is not the truth (listingWork).
+        const { body } = await ask('/conversations');
+
+        count = body?.ok ? agentsApiStructuredBusy(body.conversations) : null;
+      }
+    }
+    const turns = Number.isInteger(count) ? count : null;
     const turnsSaid = turns === null ? 'its conversations cannot be listed' : `${ turns } structured turn${ turns === 1 ? '' : 's' } running`;
 
     if (agentsApiRestartWaits({ busy: turns, since: had?.since || 0, now: now() })) {
@@ -647,28 +667,7 @@ export function agentsApiSupervisor({
         }
         held.backoffMs = lacking ? AGENTS_API_BACKOFF_MS : agentsApiBackoff(held.backoffMs);
         held.retryAt = now() + held.backoffMs;
-        const at = new Date(now()).toISOString();
-
-        try {
-          const { out, pod } = await exec(verb);
-          const said = String(out || '').split('\n').find((line) => line.trim() && !line.startsWith('token ')) || '';
-          const token = agentsApiTokenOf(out);
-
-          if (token) {
-            held.token = token;
-          }
-          // `started` only when this exec made the process: `already running` is somebody else's.
-          held.claiming = verb !== 'status' && /\bstarted\b/.test(said);
-          held.lastStart = {
-            at, verb, pod: pod || '', ok: !!token, said: said.slice(0, 200),
-          };
-          log(`${ verb }${ pod ? ` in ${ pod }` : '' }: ${ said || 'it printed nothing' }${ token ? '' : '; no token, so nothing changes' }. Next exec no sooner than ${ Math.round(held.backoffMs / 1000) }s from now.`);
-        } catch (e) {
-          held.lastStart = {
-            at, verb, pod: '', ok: false, said: String(e?.message || e).slice(0, 200),
-          };
-          log(`${ verb } could not run: ${ e?.message || e }`);
-        }
+        await ran(verb, ` Next exec no sooner than ${ Math.round(held.backoffMs / 1000) }s from now.`);
       })().finally(() => {
         held.running = null;
         // An exec ran (a restart the hold let go, or a start): whoever slept on the hold asks again now.
@@ -679,6 +678,36 @@ export function agentsApiSupervisor({
     }
 
     return held.running;
+  }
+
+  /** `sh /seed/state-api.sh <verb>`, what it said kept for /system/agents-api and logged with `next`: the token it printed, or ''. */
+  async function ran(verb, next) {
+    const at = new Date(now()).toISOString();
+
+    try {
+      const { out, pod } = await exec(verb);
+      const said = String(out || '').split('\n').find((line) => line.trim() && !line.startsWith('token ')) || '';
+      const token = agentsApiTokenOf(out);
+
+      if (token) {
+        held.token = token;
+      }
+      // `started` only when this exec made the process: `already running` is somebody else's.
+      held.claiming = verb !== 'status' && /\bstarted\b/.test(said);
+      held.lastStart = {
+        at, verb, pod: pod || '', ok: !!token, said: said.slice(0, 200),
+      };
+      log(`${ verb }${ pod ? ` in ${ pod }` : '' }: ${ said || 'it printed nothing' }${ token ? '' : '; no token, so nothing changes' }.${ next }`);
+
+      return token;
+    } catch (e) {
+      held.lastStart = {
+        at, verb, pod: '', ok: false, said: String(e?.message || e).slice(0, 200),
+      };
+      log(`${ verb } could not run: ${ e?.message || e }`);
+
+      return '';
+    }
   }
 
   /** The hold is over: every patient caller asleep on it asks again now (W3), not up to the base wait later. */
