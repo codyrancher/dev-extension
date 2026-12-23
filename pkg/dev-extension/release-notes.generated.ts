@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1053",
+    "date": "2026-12-23",
+    "summary": "A personal tool's disk is now a folder on the node, so it works on a Rancher with no storage class."
+  },
+  {
     "version": "0.3.1052",
     "date": "2026-12-23",
     "summary": "A personal tool can keep a small disk of its own, so an update keeps what it saved, such as a sign-in. The shared GitHub browser no longer reaches personal tools."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1024",
     "date": "2026-12-20",
     "summary": "On the Workspaces page, Create workspace replaces Members and opens an agent with the workspace prompt ready to send; the small working mark is moving from its first frame."
-  },
-  {
-    "version": "0.3.1023",
-    "date": "2026-12-20",
-    "summary": "Answers survive Back and Next; question cards arrive numbered and named inside claude's turn; a moving mark says working; My Work shows each chat's real question; the Claude meter is its icon."
   }
 ];
 

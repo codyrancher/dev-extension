@@ -1,1 +1,1 @@
-0.3.1052	19c4e946b44b0aed	A personal tool can keep a small disk of its own, so an update keeps what it saved, such as a sign-in. The shared GitHub browser no longer reaches personal tools.
+0.3.1053	19c4e946b44b0aed	A personal tool's disk is now a folder on the node, so it works on a Rancher with no storage class.
