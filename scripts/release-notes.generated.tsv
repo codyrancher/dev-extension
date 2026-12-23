@@ -1,1 +1,1 @@
-0.3.1050	19c4e946b44b0aed	Next up lists your own work, including Code-stage workspaces and draft pull requests, before Dependabot bumps and advisories. Reviews for others stay first.
+0.3.1051	19c4e946b44b0aed	After an update installs, chats can be started and listed at once: Workbench no longer refuses them for up to ten minutes when its parts start in an unlucky order.
