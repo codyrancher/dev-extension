@@ -13,6 +13,9 @@
  * it answers a prompt ends that prompt `cancelled`, after answering the resume, as a holder's frames on 0.3.10044 show
  * agy doing; so does `session/cancel` (Stop). Its stdin closing or a SIGTERM ends it at once, mid-turn too.
  *
+ * `~/.agy-open-ms`, when there: how long after it starts it opens a session (new, resume or load), as agy 1.6.1 waits
+ * on its backend's loadCodeAssist first (58 s on a machine of 10046). initialize is answered at once, as agy's is.
+ *
  * Node builtins only, CommonJS.
  */
 'use strict';
@@ -29,6 +32,14 @@ const logsOf = (id) => path.join(os.homedir(), '.gemini', 'antigravity-cli', 'br
 const transcriptOf = (id) => path.join(logsOf(id), 'transcript.jsonl');
 let sessionId = '';
 let steps = 0;
+const openAt = Date.now() + (() => {
+  try {
+    return Number(fs.readFileSync(path.join(os.homedir(), '.agy-open-ms'), 'utf8')) || 0;
+  } catch {
+    return 0;
+  }
+})();
+const opened = (fn) => (openAt > Date.now() ? setTimeout(fn, openAt - Date.now()) : fn());
 // The prompt being answered: `cut()` ends it `cancelled`.
 let running = null;
 
@@ -99,19 +110,24 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
       });
       break;
     case 'session/new':
-      sessionId = crypto.randomUUID();
-      write({ id: msg.id, result: { sessionId, models } });
+      opened(() => {
+        sessionId = crypto.randomUUID();
+        write({ id: msg.id, result: { sessionId, models } });
+      });
       break;
     case 'session/resume':
     case 'session/load':
-      if (!fs.existsSync(transcriptOf(msg.params?.sessionId || ''))) {
-        write({ id: msg.id, error: { code: -32002, message: 'Session not found' } });
-        break;
-      }
-      sessionId = msg.params.sessionId;
-      steps = fs.readFileSync(transcriptOf(sessionId), 'utf8').split('\n').filter(Boolean).length;
-      write({ id: msg.id, result: { models } });
-      running?.cut();
+      opened(() => {
+        if (!fs.existsSync(transcriptOf(msg.params?.sessionId || ''))) {
+          write({ id: msg.id, error: { code: -32002, message: 'Session not found' } });
+
+          return;
+        }
+        sessionId = msg.params.sessionId;
+        steps = fs.readFileSync(transcriptOf(sessionId), 'utf8').split('\n').filter(Boolean).length;
+        write({ id: msg.id, result: { models } });
+        running?.cut();
+      });
       break;
     case 'session/cancel':
       running?.cut();

@@ -736,6 +736,9 @@ test('a socket on a resting chat shows its transcript and starts nothing; interr
   assert.match(log.find((l) => l.spawn).spawn.join(' '), new RegExp(`--resume FAKE-sid-${ id }\\b`), 'its own session');
   assert.equal(log.filter((l) => l.said).length, 1, 'said once');
   assert.equal(resting(id, api), false, 'not resting now');
+  // Not said waking by agents-api, as a send to an agent that went is (10046): the page says it waking itself, and a
+  // start failing before it has an adapter would say nothing after.
+  assert.equal(chat.frames.some((f) => f.state?.waking), false);
   // What the page gates `warm` on: the first frame says it, and so does every state; nothing else carries it.
   const FEATURES = ['adapter-at-birth', 'warm'];
 

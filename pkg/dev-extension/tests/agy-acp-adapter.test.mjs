@@ -1004,6 +1004,78 @@ test('AgyAcpAdapter: a turn retried in a fresh session after the media limit, an
   await adapter.close();
 });
 
+test('AgyAcpAdapter: a session agy opens only once its backend has answered, a minute on, is opened; one it never opens fails at two minutes in all, as a reopen does (10046)', async(t) => {
+  const io = async() => {
+    for (let i = 0; i < 4; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  // `promise` on the mocked clock, moved on half a second at a time: what it came to, and when.
+  const timed = async(promise) => {
+    let out;
+
+    promise.then((value) => (out = { value, at: Date.now() }), (error) => (out = { error, at: Date.now() }));
+    for (let ms = 0; !out && ms <= 300_000; ms += 500) {
+      await io();
+      out || t.mock.timers.tick(500);
+    }
+    await io();
+
+    return out;
+  };
+  const later = (ms, answer) => ({ id }, { send }) => setTimeout(() => send({ jsonrpc: '2.0', id, ...answer }), ms);
+  const opened = { result: { models: { currentModelId: 'gemini-2.5-pro' } } };
+  const silent = () => {};
+  const loadOnly = ({ id }, { send }) => send({ jsonrpc: '2.0', id, result: { protocolVersion: ACP_PROTOCOL_VERSION, agentCapabilities: { loadSession: true } } });
+
+  for (const [name, handlers, reopen, at] of [
+    ['resumed a minute on', { 'session/resume': later(60_000, opened) }, true, 60_000],
+    ['loaded a minute on', { initialize: loadOnly, 'session/load': later(60_000, opened) }, true, 60_000],
+    ['resume refused at once, loaded a minute on', { 'session/resume': later(0, { error: { code: -32002, message: 'Session not found' } }), 'session/load': later(60_000, opened) }, true, 60_000],
+    ['a new one a minute on', { 'session/new': later(60_000, { result: { sessionId: 'sess-slow' } }) }, false, 60_000],
+  ]) {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+    const mock = createMockAcpServer(handlers);
+    const adapter = new AgyAcpAdapter({ id: 'conv-slow-open', spawn: mock.spawn, isLockHeld: () => false });
+    const got = await timed(adapter.startSession(reopen ? { sessionId: 'sess-old', createIfMissing: false } : {}));
+
+    assert.equal(got.error, undefined, `${ name }: ${ got.error?.message }`);
+    assert.ok(got.at >= at && got.at < at + 1_000, `${ name }: opened at ${ got.at / 1000 } s`);
+    assert.deepEqual([adapter.state.phase, adapter.state.sessionId], ['idle', reopen ? 'sess-old' : 'sess-slow'], name);
+    t.mock.timers.reset();
+    await adapter.close();
+  }
+  // Never: one budget for the open, whichever of resume and load it asks, and the reopen's failure at its end.
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  const mock = createMockAcpServer({ 'session/resume': silent, 'session/load': silent });
+  const adapter = new AgyAcpAdapter({ id: 'conv-never-open', cwd: '/work/here', spawn: mock.spawn, isLockHeld: () => false });
+  const got = await timed(adapter.startSession({ sessionId: 'sess-old', createIfMissing: false, mcpServers: [{ name: 'docs' }] }));
+
+  t.mock.timers.reset();
+  assert.ok(got.at >= 120_000 && got.at < 125_000, `failed at ${ got.at / 1000 } s`);
+  assert.deepEqual([got.error?.code, got.error?.message], ['resume-failed', 'ACP RPC "session/load" timed out after 120000ms']);
+  assert.deepEqual([adapter.state.phase, adapter.state.closedReason], ['gone', 'resume-failed']);
+  const asked = { sessionId: 'sess-old', cwd: '/work/here', mcpServers: [{ name: 'docs' }] };
+
+  assert.deepEqual(mock.received.filter((m) => m.method.startsWith('session/')).map((m) => [m.method, m.params]), [['session/resume', asked], ['session/load', asked]]);
+  await adapter.close();
+});
+
+test('AgyAcpAdapter: what a machine holds is said when it changes, not on each line of a start it holds, as a state then would end the page\'s waking (10046)', async() => {
+  const mock = createMockAcpServer();
+  const adapter = new AgyAcpAdapter({ id: 'conv-held', spawn: mock.spawn, isLockHeld: () => false });
+  const said = [];
+
+  adapter.on('state', (st) => said.push(st.machineHeld));
+  await adapter.startSession();
+  said.length = 0;
+  for (const texts of [[], [], ['hello'], ['hello'], [], []]) {
+    mock.proc.emit('held', texts);
+  }
+  assert.deepEqual(said, [['hello'], []]);
+  await adapter.close();
+});
+
 test('AgyAcpAdapter: a kept prompt whose machine does not answer fails the start as an initialize would, asking agy nothing', async() => {
   const mock = createMockAcpServer();
   const adapter = keptAdapter(mock, true, { rpcTimeoutMs: 50 });

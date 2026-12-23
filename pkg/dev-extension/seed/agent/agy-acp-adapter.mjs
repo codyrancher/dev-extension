@@ -57,6 +57,13 @@ export const RESUME_FAILED = 'resume-failed';
 /** A start agy did not answer (it exited, or an RPC of the start failed): agents-api acks a warm with it (ST-9). */
 export const START_FAILED = 'start-failed';
 const DEFAULT_RPC_TIMEOUT_MS = 30_000;
+/**
+ * How long opening a session (resume, load or new, however many it takes) may take in all. agy answers it once its
+ * backend has answered (loadCodeAssist first: 58 s on a machine of 10046, where the 30 s of an RPC lost the person's
+ * Continue twice), not as it answers initialize, at once. About twice that, so a slow backend opens and a dead one
+ * fails, as before, with the reopen's words.
+ */
+const OPEN_TIMEOUT_MS = 120_000;
 const DEFAULT_CLOSE_RPC_TIMEOUT_MS = 2_000;
 const DEFAULT_EXIT_GRACE_MS = 2_500;
 const DEFAULT_KILL_GRACE_MS = 1_500;
@@ -434,7 +441,8 @@ export class AgyAcpAdapter extends ProviderAdapter {
 
     this._attachProcessListeners(this.proc);
     // What a machine's transport still holds of the person's messages (machine-transport.mjs, `held`).
-    this.proc.on?.('held', (texts) => this.updateState({ machineHeld: texts }));
+    // Said when it changes: the lines of a start it holds say nothing new, and a state each would end the page's waking.
+    this.proc.on?.('held', (texts) => JSON.stringify(texts) === JSON.stringify(this.state.machineHeld || []) || this.updateState({ machineHeld: texts }));
     this.proc.on?.('keep', (save) => save(this._kept({ rpc: this._nextRpcId, prompt: this._activePrompt?.rpc, init: this._init })));
     // A prompt agy was answering when the last agents-api let go (C9): its turn takes the frames after the kept byte, and
     // its answer ends it. Ids go on from the last one's, so none of its answers is taken for one of this one's.
@@ -484,6 +492,12 @@ export class AgyAcpAdapter extends ProviderAdapter {
 
       const requestedSessionId = opts.sessionId || this.state.sessionId || this.opts.sessionId || '';
       const mcpServers = Array.isArray(opts.mcpServers) ? opts.mcpServers : [];
+      const at = (more) => Object.assign(more, { cwd, mcpServers });
+      const by = Date.now() + OPEN_TIMEOUT_MS;
+      // Each with what is left of the open's time; one asked past it says the open's.
+      const open = (method, more = {}) => this._sendRpc(method, at(more), { timeoutMs: Math.max(1, by - Date.now()) }).catch((e) => {
+        throw Date.now() < by ? e : new Error(`ACP RPC "${ method }" timed out after ${ OPEN_TIMEOUT_MS }ms`);
+      });
       let sessionResult = null;
       let resolvedSessionId = requestedSessionId;
       /*
@@ -513,55 +527,43 @@ export class AgyAcpAdapter extends ProviderAdapter {
 
         if (canResume && opts.preferLoad !== true) {
           try {
-            sessionResult = await this._sendRpc('session/resume', {
-              sessionId: requestedSessionId,
-              cwd,
-              mcpServers,
-            });
+            sessionResult = await open('session/resume', { sessionId: requestedSessionId });
           } catch (resumeErr) {
             if (canLoad) {
               try {
-                sessionResult = await this._sendRpc('session/load', {
-                  sessionId: requestedSessionId,
-                  cwd,
-                  mcpServers,
-                });
+                sessionResult = await open('session/load', { sessionId: requestedSessionId });
               } catch (loadErr) {
                 if (mustReopen) {
                   throw notReopened(loadErr);
                 }
-                sessionResult = await this._sendRpc('session/new', { cwd, mcpServers });
+                sessionResult = await open('session/new');
                 resolvedSessionId = sessionResult?.sessionId || '';
               }
             } else if (mustReopen) {
               throw notReopened(resumeErr);
             } else {
-              sessionResult = await this._sendRpc('session/new', { cwd, mcpServers });
+              sessionResult = await open('session/new');
               resolvedSessionId = sessionResult?.sessionId || '';
             }
           }
         } else if (canLoad) {
           try {
-            sessionResult = await this._sendRpc('session/load', {
-              sessionId: requestedSessionId,
-              cwd,
-              mcpServers,
-            });
+            sessionResult = await open('session/load', { sessionId: requestedSessionId });
           } catch (loadErr) {
             if (mustReopen) {
               throw notReopened(loadErr);
             }
-            sessionResult = await this._sendRpc('session/new', { cwd, mcpServers });
+            sessionResult = await open('session/new');
             resolvedSessionId = sessionResult?.sessionId || '';
           }
         } else if (mustReopen) {
           throw notReopened();
         } else {
-          sessionResult = await this._sendRpc('session/new', { cwd, mcpServers });
+          sessionResult = await open('session/new');
           resolvedSessionId = sessionResult?.sessionId || '';
         }
       } else {
-        sessionResult = await this._sendRpc('session/new', { cwd, mcpServers });
+        sessionResult = await open('session/new');
         resolvedSessionId = sessionResult?.sessionId || '';
       }
 
