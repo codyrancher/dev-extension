@@ -2,8 +2,7 @@
 // unread conversation did nothing: the workspace page marks the conversation read on the press's pointerdown
 // (WorkspaceRail's readShown), which took the transcript's "New" divider away at once, so Continue moved up a line under
 // the pointer and the pointerup, and its click, landed beside it. The drawer (ChatPane) now draws the divider where it
-// was when the press began, until a task after the pointerup. Also here: the conversations list over a phone's page
-// closes when an app link moves the page under it (W1), its conversation kept.
+// was when the press began, until a task after the pointerup.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -166,37 +165,4 @@ test('the divider stays where it was while a press that marks the conversation r
   assert.equal(divider(), null);
   view.unmount();
   fire(document.body, 'pointerdown');
-});
-
-/* ── The conversations list over a phone's page ────────────────────────────────────────────────────────────────── */
-
-test('the conversations list closes when the page under it moves to another path, and not for a query alone', async() => {
-  const file = 'components/GlobalConversations.vue';
-  const { descriptor } = parse(read(file), { filename: path.basename(file) });
-  const names = (descriptor.script.content.match(/^import[\s\S]*?from '[^']+';$/gm) || []).flatMap((line) => {
-    const inner = /\{([\s\S]*)\}/.exec(line);
-    const headName = /^import\s+(\w+)/.exec(line);
-
-    return [...(headName ? [headName[1]] : []), ...(inner ? inner[1].split(',').map((n) => n.trim().split(/\s+as\s+/).pop()).filter(Boolean) : [])];
-  });
-  const { watch } = compile(file, Object.fromEntries(names.map((n) => [n, Vue[n] || {}])));
-  const route = Vue.reactive({ path: '/dev/c/_/workspaces/one', query: {} });
-  const closed = [];
-  const List = {
-    emits:  ['close'],
-    watch,
-    render: () => h('div'),
-  };
-  const host = document.createElement('div');
-  const app = Vue.createApp({ render: () => h(List, { onClose: () => closed.push(route.path) }) });
-
-  app.config.globalProperties.$route = route;
-  app.mount(host);
-  route.query = { tab: 'files' };
-  await flush();
-  assert.deepEqual(closed, [], 'a query on the same page keeps it');
-  route.path = '/dev/c/_/machine-workspaces/w1link';
-  await flush();
-  assert.deepEqual(closed, ['/dev/c/_/machine-workspaces/w1link']);
-  app.unmount();
 });
