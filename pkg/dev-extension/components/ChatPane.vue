@@ -1974,7 +1974,7 @@ export default {
                     >
                       <template #summary>
                         <template v-if="g.running && !groupOpen(m.key)">
-                          <UiWorking size="sm" />
+                          <UiWorking size="sm" data-testid="chat-group-running" />
                           <UiText
                             size="xs"
                             tone="muted"

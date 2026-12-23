@@ -272,7 +272,7 @@ test('ChatPane, which the drawer, the Conversations page, the rail and the phone
   assert.match(pane, /<UiWorking\n\s*v-else-if="view === 'main' && anyWorking"\n\s*:label="workingWords"\n\s*:pressable="hasWorkingSubagents"\n\s*:announce="`\$\{ agentName \} is working\.`"\n\s*:aria-label="showName"\n\s*:aria-expanded="String\(stripOpen\)"\n\s*:aria-controls="stripListId"\n\s*data-testid="chat-status-work"\n\s*@press="toggleStrip"\n\s*\/>/);
   assert.match(pane, /stripToggleEl\(\) \{\n\s*return this\.\$el\?\.querySelector\?\.\('\[data-testid="chat-status-work"\] \[data-ui-working-press\]'\) \|\| null;/, 'Escape gives the focus back to the words');
   assert.match(pane, /<template v-if="isThinkingLive\(m\)">\n\s*<UiWorking size="sm" \/>/, 'a live thought');
-  assert.match(pane, /<template v-if="g\.running && !groupOpen\(m\.key\)">\n\s*<UiWorking size="sm" \/>/, 'a running tool group');
+  assert.match(pane, /<template v-if="g\.running && !groupOpen\(m\.key\)">\n\s*<UiWorking size="sm" data-testid="chat-group-running" \/>/, 'a running tool group, with the id ChatTurn\'s has');
   assert.equal(pane.match(/<UiWorking\n\s*v-if="t\.result === undefined && !t\.ended"\n\s*size="sm"\n\s*data-testid="chat-tool-running"\n\s*\/>/g)?.length, 2, 'a running tool row, in a group and alone, until its turn ends (C13), with the id ChatToolRow\'s has');
   assert.equal(pane.match(/<UiWorking\b/g).length, 5, 'the row and the four running items, nothing else');
   assert.doesNotMatch(pane, /<UiDot\n\s*tone="working"/, 'no still working disc left');
