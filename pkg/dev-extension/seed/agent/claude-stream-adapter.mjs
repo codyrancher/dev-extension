@@ -1707,8 +1707,9 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       this._activeTurn = null;
       // Gone mid-turn without a Stop (that is _endStopped's): said as a turn claude ended itself, with Continue (10045).
       active.assistantTurn.status = 'interrupted';
-      // A crash mid-tool: its tool is over too (D's `kill`).
-      settleToolCalls(active.assistantTurn, 'error');
+      // A crash mid-tool: its tool is over too (D's `kill`), cut off and not failed: no result and no error, which the
+      // page draws "Interrupted" (chat-interrupted.mjs callEnded), as agy's. An error result keeps its red.
+      settleToolCalls(active.assistantTurn, 'interrupted');
       // A claude that went before it had the turn never had it: the turn goes, as one whose write failed does.
       if (!active.handed) {
         this.forgetTurns(active.userTurn, active.assistantTurn);
