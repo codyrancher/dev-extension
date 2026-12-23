@@ -151,9 +151,13 @@ export function networkPoliciesPersonBrowser(namespace, { apiserverSources = [] 
  * more than one pod, as Rancher's is). The owner's tools reach each other because that is how they are used: an e2e
  * runner drives the dev server and the Rancher tool by their Service names, and a dev server's API proxy talks to the
  * Rancher tool it is pointed at.
+ *
+ * A personal tool (`scope: personal`, `dev-u-<uid>-<kind>`) leaves the shared browser out (2026-12-23): it is one person's,
+ * it may hold their sign-ins, and it is never opened in the shared browser. Its page comes through the apiserver, an
+ * agent through its Service.
  */
 export function networkPoliciesTool({
-  namespace, ownerNamespaces = [], toolNamespaces = [], apiserverSources = [],
+  namespace, ownerNamespaces = [], toolNamespaces = [], apiserverSources = [], scope = 'workspace',
 }) {
   const own = String(namespace);
   const owners = networkPoliciesNamespaces([...ownerNamespaces, ...toolNamespaces].filter((n) => String(n || '') !== own));
@@ -164,7 +168,7 @@ export function networkPoliciesTool({
       ...(owners ? [owners] : []),
       networkPoliciesAgent(),
       networkPoliciesDevApi(),
-      networkPoliciesBrowser(),
+      ...(scope === 'personal' ? [] : [networkPoliciesBrowser()]),
       ...networkPoliciesSources(apiserverSources),
     ],
   }]);
@@ -174,7 +178,7 @@ export function networkPoliciesTool({
  * Every policy dev-api should hold.
  *
  * - `workspaces`: `{ name, namespace, owner }`, the AppInstances on this cluster (owner '' when unowned).
- * - `tools`: `{ namespace, workspace }`, the tool namespaces.
+ * - `tools`: `{ namespace, workspace, scope }`, the tool namespaces (`scope` 'personal' for a personal tool's).
  * - `browserOwner`: whose the shared browser is (the standing owner in phase 1).
  * - `apiserverSources`: the apiserver's source addresses.
  * - `personNamespaces`: each person's own namespace their pod is made in (phase 3), for agents-api's rule there.
@@ -231,7 +235,7 @@ export function networkPoliciesWanted({
     const known = owner !== undefined;
 
     wanted.push(tool({
-      namespace: t.namespace, ownerNamespaces: known ? byOwner.get(owner) || [] : [], toolNamespaces: known ? toolsByOwner.get(owner) || [] : [], apiserverSources,
+      namespace: t.namespace, ownerNamespaces: known ? byOwner.get(owner) || [] : [], toolNamespaces: known ? toolsByOwner.get(owner) || [] : [], apiserverSources, scope: t.scope,
     }));
   }
   if (includeWorkspaces) {

@@ -31,6 +31,7 @@ import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import * as liveTool from '../live-tool.mjs';
 import { WORKSPACE_REAPER } from '../workspace-reaper.mjs';
+import { WORKSPACE_VUE_CONFIG, WORKSPACE_VITE_CONFIG, WORKSPACE_DEV_SERVER } from '../workspace-config.ts';
 import {
   LIVE_LIBRARY, LIVE_SERVE_PORT, LIVE_SERVICE_PORT, LIVE_CONFIG_MAP, LIVE_VUE_CONFIG, LIVE_DONE_PLUGIN, LIVE_SERVE,
   LIVE_BUILD_SCRIPT, liveConfigFiles, liveDirOf,
@@ -109,7 +110,9 @@ function appsFromSource() {
     ...Object.fromEntries(['LABEL_WORKSPACE', 'LABEL_APP', 'LABEL_CLUSTER', 'LABEL_TOOL', 'LABEL_TOOL_OF', 'APP_KIND_LABEL', 'APP_KIND_WORKSPACE', 'LTE_APP', 'WORKSPACE_PORT_ANNOTATION', 'WORKSPACE_SCHEME_ANNOTATION', 'DEV_API_IN_CLUSTER'].map((n) => [n, one(n)])),
     TOOL_APPS:            built({}, `const apps = ${ toolApps[1] };`, 'apps'),
     GITHUB_BROWSER_CDP:   one('GITHUB_BROWSER_CDP', read('api.ts')),
-    WORKSPACE_VUE_CONFIG: built({}, stripTypeScriptTypes(read('workspace-config.ts')).replace(/^export /gm, ''), 'WORKSPACE_VUE_CONFIG'),
+    WORKSPACE_VUE_CONFIG,
+    WORKSPACE_VITE_CONFIG,
+    WORKSPACE_DEV_SERVER,
     // No workspace image named, as in a release the image Job has not published one for.
     WORKSPACE_IMAGE_RELEASED: '',
     WORKSPACE_REAPER,
@@ -255,7 +258,10 @@ test('every existing App is unchanged: its fingerprint from the source is the on
     // workspace's tree rather than the whole trees root, and their Services are ClusterIP; Firefox's port env values
     // reach the apiserver as strings. Each moved on purpose; a tool is rendered when it starts, so nothing running
     // restarts for it. lte-workspace stays: its uid 1000 template renders only once a release names an image.
-    'lte-dev-server': '0.3.677|b69d26fd',
+    // And the dev server on 2026-12-23: Vite's config and the start script that picks webpack or Vite, in its ConfigMap
+    // and its command (workspace-config.ts, WORKSPACE_DEV_SERVER). Moved on purpose; rendered when a tool starts, so a
+    // running one keeps the server it has until its next `tools start dev-server`.
+    'lte-dev-server': '0.3.1054|55f31c1',
     'lte-storybook':  '0.3.478|3b3fa468',
     // The Rancher tool's admin password, made for each tool since 2026-11-28 rather than one literal default
     // (tool-password.mjs): its App moved on purpose. No lte-rancher Installation existed on the cluster then,

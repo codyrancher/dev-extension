@@ -12,6 +12,7 @@ import {
 } from './api';
 import { nodeScript, nodeCommand } from './workspace-provision.mjs';
 import { UNREWRITE_B64 } from './apps';
+import { DEV_SERVER_PROCESS } from './workspace-config';
 import { treeVolumes } from './lte';
 import { workspaceRoot } from './config/constants';
 
@@ -102,8 +103,8 @@ const devServerAsked = new Map<string, { at: number; answer: Promise<{ running: 
 /**
  * Whether this workspace is running a dev server, and whether one has been stopped on purpose.
  *
- * One exec, from the page: `pgrep` for the server and a look for the pause file the supervisor
- * reads. Cheap enough to ask on every stage, which is the point - a webpack holding two
+ * One exec, from the page: `pgrep` for the server, webpack or Vite, and a look for the pause file
+ * the supervisor reads. Cheap enough to ask on every stage, which is the point - a webpack holding two
  * gigabytes for a workspace nobody is looking at is the most expensive idle thing on the node,
  * and it cannot be turned off from a page that does not know it is there.
  */
@@ -116,7 +117,7 @@ export function devServerState(workspace: string): Promise<{ running: boolean; p
 
   const answer = readInWorkspace(workspace, [
     'cd $WS 2>/dev/null || exit 0',
-    'pgrep -f "^[^ ]*node .*vue-cli-service serve" >/dev/null 2>&1 && echo RUNNING',
+    `pgrep -f "${ DEV_SERVER_PROCESS }" >/dev/null 2>&1 && echo RUNNING`,
     '[ -f $WS/.dev-server.off ] && echo PAUSED',
   ].join('\n')).catch(() => null).then((out) => {
     // A failed read is not worth remembering: the next caller may as well try again.

@@ -25,7 +25,7 @@ import {
   APP_KIND_LABEL, APP_KIND_WORKSPACE, LTE_APP, TOOL_APPS,
   WORKSPACE_PORT_ANNOTATION, WORKSPACE_SCHEME_ANNOTATION, DEV_API_IN_CLUSTER,
 } from './config/constants';
-import { WORKSPACE_VUE_CONFIG } from './workspace-config';
+import { WORKSPACE_VUE_CONFIG, WORKSPACE_VITE_CONFIG, WORKSPACE_DEV_SERVER } from './workspace-config';
 import { WORKSPACE_IMAGE_RELEASED } from './workspace-image.mjs';
 import { WORKSPACE_REAPER } from './workspace-reaper.mjs';
 // Before './api' on purpose: tests/livedev-phase0b.test.mjs runs this file's body from the line after that
@@ -852,13 +852,18 @@ function devServerToolApp(): Json {
           apiVersion: 'v1',
           kind:       'ConfigMap',
           metadata:   { name: 'dev-config', namespace: '${namespace}' },
-          data:       { 'vue.config.js': WORKSPACE_VUE_CONFIG, 'package.json': '{"name": "dev-workspace-config", "private": true}' },
+          data:       {
+            'vue.config.js':   WORKSPACE_VUE_CONFIG,
+            'vite.config.mjs': WORKSPACE_VITE_CONFIG,
+            'dev-server.sh':   WORKSPACE_DEV_SERVER,
+            'package.json':    '{"name": "dev-workspace-config", "private": true}',
+          },
         }),
         toolDeployment('dev-server', {
           containers: [{
             name:       'dev-server',
             image:      '${image}',
-            // One webpack: 4 GB of heap and the cores it can get. The ceiling is what a single
+            // One dev server: 4 GB of heap and the cores it can get. The ceiling is what a single
             // compile takes and no more, because there is nothing else in this pod - which is
             // the whole difference between this and the container it came out of, where a
             // type-check beside the server was what kept OOM-killing both.
@@ -871,8 +876,12 @@ function devServerToolApp(): Json {
               // The workspace installs the dependencies; this waits rather than installing a
               // second copy. Exiting is the wait: the kubelet backs off and tries again, and
               // the tool comes up by itself once the tree is ready.
-              '[ -x node_modules/.bin/vue-cli-service ] || { echo "[dev-server] waiting for the workspace to finish installing its dependencies"; sleep 20; exit 1; }',
-              'exec setpriv --reuid=1000 --regid=1000 --init-groups nice -n 10 env VUE_CLI_SERVICE_CONFIG_PATH=/dev-config/vue.config.js yarn dev --port ${port}',
+              //
+              // Webpack or Vite is dev-server.sh's to say (workspace-config.ts, WORKSPACE_DEV_SERVER),
+              // each time the container starts. It exits when a branch switch changes the answer,
+              // and the kubelet starting the container again is the restart onto the other one.
+              '/bin/bash /dev-config/dev-server.sh --installed || { echo "[dev-server] waiting for the workspace to finish installing its dependencies"; sleep 20; exit 1; }',
+              'exec setpriv --reuid=1000 --regid=1000 --init-groups nice -n 10 /bin/bash /dev-config/dev-server.sh ${port}',
             ].join(' && ')],
             ports:      [{ name: 'http', containerPort: '${port}' }],
             env:        [
