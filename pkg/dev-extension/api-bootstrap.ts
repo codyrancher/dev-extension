@@ -1356,9 +1356,6 @@ export async function ensureWorkspaceApi(cluster = ''): Promise<void> {
       {
         apiGroups: [''], resources: ['persistentvolumes', 'persistentvolumeclaims'], verbs: ['get', 'list', 'create', 'update', 'patch', 'delete']
       },
-      // Which StorageClass is the cluster's default: a personal tool's data disk is made on it, and a save says so
-      // when there is none (dev-api/user-tools.mjs userToolDefaultStorageClass).
-      { apiGroups: ['storage.k8s.io'], resources: ['storageclasses'], verbs: ['get', 'list'] },
       // delete + patch: the teardown reconciler removes a `dev-<name>` namespace whose
       // Installation is gone, and strips a workspace label stranded on a shared namespace. `watch`
       // for the workspace and tool namespaces (step 10).

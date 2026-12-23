@@ -3,9 +3,12 @@
 // Inlined into dev-api/server.mjs by scripts/gen-dev-api.mjs, so every top-level identifier starts
 // with `userTool` or `USER_TOOL_`.
 import { DEV_SETTINGS_HOOKS_TOOLS_IMAGES_DEFAULT, DEV_SETTINGS_HOOKS_TOOLS_LIMITS_DEFAULT } from '../dev-settings.mjs';
-import { personIdNamespace } from '../person-id.mjs';
+import { personIdNamespace, personIdValid } from '../person-id.mjs';
 import { HOOKS_VALIDATE_TOOL_NAME_RE, hooksValidateImageAllowed } from './hooks-validate.mjs';
-import { TREE_VOLUMES_ROOT, treeVolumesObjects, treeVolumesPodSpec } from './tree-volumes.mjs';
+import { PERSON_RECORD_MOUNTS, PERSON_RECORD_UID } from './person-record.mjs';
+import {
+  TREE_VOLUMES_ROOT, TREE_VOLUMES_STORAGE_CLASS, treeVolumesObjects, treeVolumesPodSpec,
+} from './tree-volumes.mjs';
 
 export const USER_TOOL_PREFIX = 'u-';
 export const USER_TOOL_LABEL = 'dev.rancher.io/user-tool';
@@ -16,10 +19,21 @@ export const USER_TOOL_PORT_ANNOTATION = 'dev.rancher.io/tool-port';
 export const USER_TOOL_SCHEME_ANNOTATION = 'dev.rancher.io/tool-scheme';
 export const USER_TOOL_LABEL_ANNOTATION = 'dev.rancher.io/tool-label';
 export const USER_TOOL_SCRATCH_LIMIT = '10Gi';
-/** A personal tool's data disk (hooks-validate.mjs HOOKS_VALIDATE_TOOL_DATA_SIZE): its claim's name and where it is mounted. */
+/**
+ * A personal tool's data disk (hooks-validate.mjs HOOKS_VALIDATE_TOOL_DATA_SIZE): its claim's name, where it is mounted,
+ * and its folder in its person's home on the node, `users/<uid>/tool-data/<kind>`.
+ */
 export const USER_TOOL_DATA_CLAIM = 'data';
 export const USER_TOOL_DATA_PATH = '/data';
-const USER_TOOL_DEFAULT_CLASS_ANNOTATIONS = ['storageclass.kubernetes.io/is-default-class', 'storageclass.beta.kubernetes.io/is-default-class'];
+export const USER_TOOL_DATA_DIR = 'tool-data';
+/**
+ * Group-writable and setgid: the folder is the tool's group's (its fsGroup), whatever uid its image runs as, because
+ * Kubernetes never re-owns a node folder for fsGroup the way it does a provisioned disk.
+ */
+export const USER_TOOL_DATA_MODE = 0o2770;
+/** How long a Start waits for the PersistentVolume a Stop deleted to go, before saying to start again. */
+const USER_TOOL_DATA_GONE_TRIES = 20;
+const USER_TOOL_DATA_GONE_WAIT_MS = 1000;
 
 /** Build the Kubernetes Namespace name for a standing personal tool (`dev-u-<uid>-<kind>`, max 63 chars). */
 export function userToolPersonalNamespace(ownerUid, kind) {
@@ -257,24 +271,34 @@ export function userToolNamespace({
   };
 }
 
-/** The cluster's default StorageClass from a StorageClass list, or '' when none is marked as the default. */
-export function userToolDefaultStorageClass(list) {
-  const marked = (list?.items || []).filter((sc) => USER_TOOL_DEFAULT_CLASS_ANNOTATIONS.some((a) => sc?.metadata?.annotations?.[a] === 'true'));
-
-  return String(marked[0]?.metadata?.name || '');
-}
-
 /** Whether a tool spec keeps a data disk: personal, with the `data` mount and its size. */
 function userToolKeepsData(spec, scope) {
   return scope === 'personal' && Array.isArray(spec?.mounts) && spec.mounts.includes('data') && !!spec?.data?.size;
 }
 
+/** The PersistentVolume name of a personal tool's data disk, `dev-tool-data-<uid>-<kind>`; '' for a bad uid or kind. */
+export function userToolDataVolumeName(ownerUid, kind) {
+  return personIdValid(ownerUid) && userToolIsKind(kind) ? `dev-tool-data-${ ownerUid }-${ kind }` : '';
+}
+
 /**
- * A personal tool's data disk: one ReadWriteOnce claim on the default StorageClass (no class named) in the tool's own
- * namespace, so it goes with the namespace, when the tool is stopped or its hook deleted. Null for any other tool.
+ * A personal tool's data folder under a users root: the node's (`<nodeRoot>/users`) for the PersistentVolume, or
+ * dev-api's own mount of it for making and clearing the folder. '' for a bad uid or kind, so no path is ever built from one.
  */
-export function userToolDataClaim({
-  kind, spec, ownerUid, scope = '', namespace: nsOverride = '',
+export function userToolDataDir(usersRoot, ownerUid, kind) {
+  const root = String(usersRoot || '').replace(/\/+$/, '');
+
+  return root.startsWith('/') && userToolDataVolumeName(ownerUid, kind) ? `${ root }/${ ownerUid }/${ USER_TOOL_DATA_DIR }/${ kind }` : '';
+}
+
+/**
+ * A personal tool's data disk, as the workspace trees are kept (tree-volumes.mjs): a static Retain PersistentVolume on a
+ * folder in its person's home on the node (`usersRoot` is the node's users folder), held for the claim `data` in the
+ * tool's namespace alone, and that claim, bound to it by name. No StorageClass is needed, so it works on a cluster that
+ * has none. A node folder has no size: `dataSize` is the capacity both say, not a limit. Null for any other tool.
+ */
+export function userToolDataVolumes({
+  kind, spec, ownerUid, scope = '', namespace: nsOverride = '', usersRoot,
 }) {
   const effectiveScope = (scope || spec?.scope) === 'personal' ? 'personal' : 'workspace';
 
@@ -282,26 +306,116 @@ export function userToolDataClaim({
     return null;
   }
   const namespace = nsOverride || userToolPersonalNamespace(ownerUid, kind);
+  const pvName = userToolDataVolumeName(ownerUid, kind);
+  const hostPath = userToolDataDir(usersRoot, ownerUid, kind);
+
+  if (!hostPath) {
+    throw Object.assign(new Error('A personal tool\'s data disk needs its person, its kind and the node\'s users folder.'), { status: 400 });
+  }
+  const size = String(spec.data.size);
+  const labels = {
+    'dev.rancher.io/tool':          kind,
+    [USER_TOOL_SCOPE_LABEL]:        'personal',
+    [USER_TOOL_OWNER_UID_LABEL]:    String(ownerUid),
+    [USER_TOOL_LABEL]:              'true',
+    'app.kubernetes.io/managed-by': 'dev-api',
+  };
 
   return {
-    apiVersion: 'v1',
-    kind:       'PersistentVolumeClaim',
-    metadata:   {
-      name:   USER_TOOL_DATA_CLAIM,
-      namespace,
-      labels: {
-        app:                            namespace,
-        'dev.rancher.io/tool':          kind,
-        [USER_TOOL_SCOPE_LABEL]:        'personal',
-        [USER_TOOL_LABEL]:              'true',
-        'app.kubernetes.io/managed-by': 'dev-api',
+    pv: {
+      apiVersion: 'v1',
+      kind:       'PersistentVolume',
+      metadata:   { name: pvName, labels },
+      spec:       {
+        capacity:                      { storage: size },
+        accessModes:                   ['ReadWriteOnce'],
+        persistentVolumeReclaimPolicy: 'Retain',
+        storageClassName:              TREE_VOLUMES_STORAGE_CLASS,
+        claimRef:                      { namespace, name: USER_TOOL_DATA_CLAIM },
+        hostPath:                      { path: hostPath, type: 'DirectoryOrCreate' },
       },
     },
-    spec: {
-      accessModes: ['ReadWriteOnce'],
-      resources:   { requests: { storage: String(spec.data.size) } },
+    pvc: {
+      apiVersion: 'v1',
+      kind:       'PersistentVolumeClaim',
+      metadata:   { name: USER_TOOL_DATA_CLAIM, namespace, labels: { app: namespace, ...labels } },
+      spec:       {
+        accessModes:      ['ReadWriteOnce'],
+        // Named, so a cluster with a default StorageClass does not put its own on the claim, which would then never bind.
+        storageClassName: TREE_VOLUMES_STORAGE_CLASS,
+        volumeName:       pvName,
+        resources:        { requests: { storage: size } },
+      },
     },
   };
+}
+
+/**
+ * Make a data folder ready for its tool: `fresh` (a Start) empties it first. It is the tool's group's and setgid
+ * (USER_TOOL_DATA_MODE), in a `tool-data` folder owned as the home is. `dir` is the folder as this pod mounts it.
+ */
+export async function userToolDataFolder({
+  fs, dir, gid, fresh = false, uid = PERSON_RECORD_UID,
+}) {
+  if (fresh) {
+    await userToolDataClear({ fs, dir });
+  }
+  const parent = dir.replace(/\/[^/]+$/, '');
+
+  await fs.promises.mkdir(dir, { recursive: true });
+  await fs.promises.chown(parent, uid, uid);
+  await fs.promises.chmod(parent, 0o700);
+  await fs.promises.chown(dir, uid, Number(gid));
+  await fs.promises.chmod(dir, USER_TOOL_DATA_MODE);
+}
+
+/**
+ * Remove a data folder and everything in it. The folder itself goes too: a pod still stopping holds it open, and
+ * nothing it writes after that lands anywhere. Retried, because such a pod can add a file while a folder is emptied.
+ */
+export async function userToolDataClear({ fs, dir }) {
+  if (dir) {
+    await fs.promises.rm(dir, {
+      recursive: true, force: true, maxRetries: 5, retryDelay: 200,
+    });
+  }
+}
+
+/**
+ * Take a personal tool's data disk away, for Stop, an administrator's stop and deleting its hook: dev-api's
+ * PersistentVolume (it goes once the stopping namespace's claim has), then the folder on the node. `usersDir` is the
+ * users folder as this pod mounts it.
+ */
+export async function userToolDataRelease({
+  k8s, fs, ownerUid, kind, usersDir = PERSON_RECORD_MOUNTS.users,
+}) {
+  const pvName = userToolDataVolumeName(ownerUid, kind);
+
+  if (!pvName) {
+    return;
+  }
+  await k8s(`/api/v1/persistentvolumes/${ pvName }`, { method: 'DELETE' }).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  await userToolDataClear({ fs, dir: userToolDataDir(usersDir, ownerUid, kind) });
+}
+
+/**
+ * Before a Start makes the PersistentVolume again: one a Stop deleted can still be going, and one left `Released` holds
+ * the old claim's uid, so a new claim would never bind to either. Deleted and waited for; a 409 when it stays.
+ */
+async function userToolDataVolumeGone(k8s, pvName, sleep) {
+  const read = () => k8s(`/api/v1/persistentvolumes/${ pvName }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+
+  if (!(await read())) {
+    return;
+  }
+  await k8s(`/api/v1/persistentvolumes/${ pvName }`, { method: 'DELETE' }).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+  for (let i = 0; i < USER_TOOL_DATA_GONE_TRIES; i++) {
+    if (!(await read())) {
+      return;
+    }
+    await sleep(USER_TOOL_DATA_GONE_WAIT_MS);
+  }
+  throw Object.assign(new Error('The disk this tool had is still being removed. Start it again in a minute.'), { status: 409 });
 }
 
 /** Build the restricted Deployment manifest for a user tool (`T-3`: non-root, drop ALL, RuntimeDefault, zero hostPath). */
@@ -405,8 +519,9 @@ export function userToolDeployment({
           securityContext:              {
             runAsNonRoot:   true,
             seccompProfile: { type: 'RuntimeDefault' },
-            // The disk's group, which the container's user is given too; its files are only re-owned when the top is not.
-            ...(keepsData ? { fsGroup: Number(spec.data.fsGroup), fsGroupChangePolicy: 'OnRootMismatch' } : {}),
+            // The data folder's group (userToolDataFolder): Kubernetes does not re-own a node folder for it, but it does
+            // give the group to the container's user, whatever uid the image runs as, so the folder is theirs to write.
+            ...(keepsData ? { fsGroup: Number(spec.data.fsGroup) } : {}),
           },
           containers: [container],
           ...(volumes.length ? { volumes } : {}),
@@ -468,8 +583,12 @@ async function userToolUpsert(client, collectionPath, itemPath, object) {
 }
 
 /**
- * Apply Namespace, optional workspace PV/PVC or personal data claim, Deployment, and ClusterIP Service for a user tool,
+ * Apply Namespace, optional workspace PV/PVC or personal data disk, Deployment, and ClusterIP Service for a user tool,
  * impersonating `caller` for all namespaced/project objects (`T-1`, `T-2`, `T-3`, `T-5`).
+ *
+ * A data disk needs `data`: `fs`, `usersRoot` (the node's users folder, for the PersistentVolume), `usersDir` (this pod's
+ * mount of it) and `fresh`, true for a Start (no namespace yet) and false for an Update. A Start empties the folder
+ * before anything can mount it, so it never holds what an earlier run left; an Update keeps it.
  */
 export async function userToolApply({
   k8s,
@@ -484,6 +603,7 @@ export async function userToolApply({
   appInstanceUid = '',
   scope = '',
   root = TREE_VOLUMES_ROOT,
+  data = null,
 }) {
   const effectiveScope = (scope || spec?.scope) === 'personal' ? 'personal' : 'workspace';
   const asUser = userToolK8sAsUser(k8s, caller);
@@ -497,14 +617,27 @@ export async function userToolApply({
   const svcObj = userToolService({
     workspace, kind, spec, ownerUid, scope: effectiveScope, namespace,
   });
-  const dataObj = userToolDataClaim({
-    kind, spec, ownerUid, scope: effectiveScope, namespace,
+  const dataObjs = userToolDataVolumes({
+    kind, spec, ownerUid, scope: effectiveScope, namespace, usersRoot: data?.usersRoot,
   });
 
+  // Before the namespace: a Start that fails here leaves nothing behind, so the next one is a Start again and empties
+  // the folder, where a namespace left without its Deployment would make it an Update that keeps what is there.
+  if (dataObjs) {
+    if (data.fresh) {
+      await userToolDataVolumeGone(k8s, dataObjs.pv.metadata.name, data.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms))));
+    }
+    await userToolDataFolder({
+      fs: data.fs, dir: userToolDataDir(data.usersDir || PERSON_RECORD_MOUNTS.users, ownerUid, kind), gid: spec.data.fsGroup, fresh: !!data.fresh,
+    });
+  }
   await userToolUpsert(asUser, '/api/v1/namespaces', `/api/v1/namespaces/${ namespace }`, nsObj);
-  if (dataObj) {
-    // Made once and then kept as it is: an Update that changes dataSize does not resize a disk already made.
-    await asUser(`/api/v1/namespaces/${ namespace }/persistentvolumeclaims`, { method: 'POST', body: JSON.stringify(dataObj) })
+  if (dataObjs) {
+    // Cluster-scoped, so dev-api's own, as a workspace tree's is. Made once and then kept as it is: an Update that changes
+    // dataSize does not change a disk already made.
+    await k8s('/api/v1/persistentvolumes', { method: 'POST', body: JSON.stringify(dataObjs.pv) })
+      .catch((e) => (e?.status === 409 ? null : Promise.reject(e)));
+    await asUser(`/api/v1/namespaces/${ namespace }/persistentvolumeclaims`, { method: 'POST', body: JSON.stringify(dataObjs.pvc) })
       .catch((e) => (e?.status === 409 ? null : Promise.reject(e)));
   }
 
@@ -542,6 +675,6 @@ export async function userToolApply({
     nsObj,
     depObj,
     svcObj,
-    dataObj,
+    dataObjs,
   };
 }

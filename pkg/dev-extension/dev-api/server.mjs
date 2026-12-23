@@ -222,7 +222,7 @@ import {
   USER_TOOL_SCOPE_LABEL,
   userToolAllowedForCaller,
   userToolApply,
-  userToolDefaultStorageClass,
+  userToolDataRelease,
   userToolIsKind,
   userToolIsPersonalNamespace,
   userToolLimitCheck,
@@ -5979,13 +5979,27 @@ async function userToolsForPerson(req) {
 }
 
 /**
- * The cluster's default StorageClass for a tool's data disk, `{ defaultClass }` ('' for none), or null when the list
- * cannot be read: then nothing is refused for it, and the claim says why it waits.
+ * Where a personal tool's data disk is on the node and in this pod, for userToolApply's `data` (`fresh`: a Start).
+ * Read only for a tool that keeps one, so a cluster without the users mount still runs every other tool.
  */
-async function userToolStorage() {
-  const list = await k8s('/apis/storage.k8s.io/v1/storageclasses').catch(() => null);
+async function userToolDataPlaces(spec, fresh) {
+  if (!spec?.data) {
+    return null;
+  }
+  const roots = await personPodRoots.get().catch(() => {
+    throw failure(503, 'dev-api cannot tell where the node keeps people\'s homes, so a tool cannot keep a data disk yet.');
+  });
 
-  return list ? { defaultClass: userToolDefaultStorageClass(list) } : null;
+  return {
+    fs, fresh, usersRoot: `${ roots.nodeRoot }/users`, usersDir: PERSON_RECORD_MOUNTS.users,
+  };
+}
+
+/** A personal tool's data disk, taken away with it (Stop, an administrator's stop, deleting its hook). */
+function userToolDataReleaseFor(ownerUid, kind) {
+  return userToolDataRelease({
+    k8s, fs, ownerUid, kind, usersDir: PERSON_RECORD_MOUNTS.users,
+  });
 }
 
 /** Start one of the caller's standing personal tools (`POST /tools/me/:kind`). */
@@ -6017,14 +6031,21 @@ async function startPersonalTool(kind, req) {
   const checked = hooksValidateToolYaml(hook.source, {
     allowedImages: settings.hooksToolsImages,
     limits:        settings.hooksToolsLimits,
-    storage:       await userToolStorage(),
   });
 
   if (!checked.ok) {
     throw Object.assign(failure(422, checked.errors[0]), { errors: checked.errors, fields: checked.fields });
   }
+  const nsName = userToolPersonalNamespace(caller.userId, kind);
 
   return inToolTurn('user-tools', async() => {
+    // No namespace is a Start, one is an Update; one on its way out is a Stop that has not finished, and its pod may
+    // still be writing to the data folder a Start would empty.
+    const current = await k8s(`/api/v1/namespaces/${ nsName }`).catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+
+    if (current?.metadata?.deletionTimestamp) {
+      throw failure(409, `${ checked.spec.label || kind } is still stopping. Start it again in a moment.`);
+    }
     const namespaces = kubeList('toolNamespaces') || await k8s(`/api/v1/namespaces?labelSelector=${ encodeURIComponent(LABEL_TOOL) }`).catch(() => ({ items: [] }));
     const limitCheck = userToolLimitCheck(caller.userId, 'me', kind, namespaces?.items || [], settings.hooksToolsLimits?.maxRunning);
 
@@ -6044,9 +6065,9 @@ async function startPersonalTool(kind, req) {
       ownerUid:  caller.userId,
       projectId,
       scope:     'personal',
+      data:      await userToolDataPlaces(checked.spec, !current),
     });
     toolsMoved('me');
-    const nsName = userToolPersonalNamespace(caller.userId, kind);
 
     console.log(`[dev-api] started personal user tool ${ kind } (owner=${ caller.owner } uid=${ caller.userId })`);
 
@@ -6086,10 +6107,13 @@ async function stopPersonalTool(kind, req) {
   hooksStoreRequireCaller(caller);
   const nsName = userToolPersonalNamespace(caller.userId, kind);
 
-  await k8s(`/api/v1/namespaces/${ nsName }`, { method: 'DELETE' }).catch((e) => {
-    if (e.status !== 404) {
-      throw e;
-    }
+  await inToolTurn('user-tools', async() => {
+    await k8s(`/api/v1/namespaces/${ nsName }`, { method: 'DELETE' }).catch((e) => {
+      if (e.status !== 404) {
+        throw e;
+      }
+    });
+    await userToolDataReleaseFor(caller.userId, kind);
   });
   toolsMoved('me');
   console.log(`[dev-api] stopped personal user tool ${ kind } (owner=${ caller.owner } uid=${ caller.userId })`);
@@ -6146,10 +6170,13 @@ async function adminStopUserTool(workspace, kind, req, body = {}) {
     ownerUid = String(rec?.userId || personIdOf(wsOwner) || '');
   }
   if (isPersonalTarget) {
-    await k8s(`/api/v1/namespaces/${ nsName }`, { method: 'DELETE' }).catch((e) => {
-      if (e.status !== 404) {
-        throw e;
-      }
+    await inToolTurn('user-tools', async() => {
+      await k8s(`/api/v1/namespaces/${ nsName }`, { method: 'DELETE' }).catch((e) => {
+        if (e.status !== 404) {
+          throw e;
+        }
+      });
+      await userToolDataReleaseFor(ownerUid, kind);
     });
     toolsMoved('me');
   } else {
@@ -10616,7 +10643,6 @@ const hooksStore = hooksStoreCreate({
       ...access,
       allowedImages: s.hooksToolsImages,
       limits:        s.hooksToolsLimits,
-      storage:       await userToolStorage(),
     };
   },
   onToolDeleted: async(person, toolKind) => {
@@ -10632,6 +10658,8 @@ const hooksStore = hooksStoreCreate({
         }
       }
     }
+    // Whether it was running or not: a namespace deleted by hand leaves the disk behind, and no Start will come to empty it.
+    await inToolTurn('user-tools', () => userToolDataReleaseFor(person.userId, toolKind)).catch((e) => console.error(`[dev-api] ${ toolKind }'s data disk could not be removed:`, e.message || e));
   },
   runningToolsForUser: (userId) => userToolRunningListForUser(userId),
   isHooksEnabled:      async() => (await devSettingsRefresh()).hooksEnabled !== false,

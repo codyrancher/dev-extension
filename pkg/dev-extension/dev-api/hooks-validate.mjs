@@ -33,8 +33,10 @@ const HOOKS_VALIDATE_TOOL_SCOPES = new Set(['workspace', 'personal']);
 const HOOKS_VALIDATE_TOOL_MOUNTS = new Set(['scratch', 'workspace', 'data']);
 /**
  * A personal tool's `data` disk (2026-12-23: a personal tool such as the comms bridge keeps its sign-in across updates):
- * a PersistentVolumeClaim of `dataSize` in the tool's own namespace, mounted at /data, made on the cluster's default
- * storage class. It lives as long as the namespace: Update and pod restarts keep it, Stop and deleting the hook take it.
+ * a folder in its person's home on the node, mounted at /data through a static PersistentVolume and its claim
+ * (user-tools.mjs userToolDataVolumes), so no StorageClass is needed. Update and pod restarts keep it; Stop and deleting
+ * the hook take it, and a Start begins with it empty. A node folder has no size, so `dataSize` is what the disk says it
+ * holds, not a limit; the most it may say is `max`.
  */
 export const HOOKS_VALIDATE_TOOL_DATA_SIZE = Object.freeze({ default: '1Gi', max: '5Gi' });
 /** The data disk's group when the hook names none. It is added to the container's groups, so any user can write. */
@@ -802,8 +804,6 @@ function hooksValidateParseFlowMap(raw) {
 export function hooksValidateToolYaml(source, {
   allowedImages = HOOKS_VALIDATE_TOOL_DEFAULT_IMAGES,
   limits = HOOKS_VALIDATE_TOOL_DEFAULT_LIMITS,
-  // `{ defaultClass }`, the cluster's default StorageClass ('' for none), when it is known: a data disk needs one.
-  storage = null,
 } = {}) {
   const effectiveLimits = {
     cpu:           Number(limits?.cpu) > 0 ? Number(limits.cpu) : HOOKS_VALIDATE_TOOL_DEFAULT_LIMITS.cpu,
@@ -1016,9 +1016,6 @@ export function hooksValidateToolYaml(source, {
 
   if (keepsData && scope !== 'personal') {
     addErr('mounts', 'Only a personal tool (scope: personal) can keep a data disk: a workspace tool\'s disk would go when its lease ends.');
-  }
-  if (keepsData && storage && !String(storage.defaultClass || '').trim()) {
-    addErr('mounts', 'This cluster has no default storage class, so a tool cannot keep a data disk here. An administrator can mark one as the default; until then, leave data out of mounts.');
   }
   const dataSize = doc.dataSize === undefined || doc.dataSize === '' ? HOOKS_VALIDATE_TOOL_DATA_SIZE.default : String(doc.dataSize).trim();
   const dataBytes = hooksValidateParseMemory(dataSize);
