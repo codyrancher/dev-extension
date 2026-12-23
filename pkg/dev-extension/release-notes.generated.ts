@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1054",
+    "date": "2026-12-23",
+    "summary": "Workspace dev servers work on dashboard master again, which moved to Vite on Dec 21, and still work on release branches. Share links of those branches load too."
+  },
+  {
     "version": "0.3.1053",
     "date": "2026-12-23",
     "summary": "A personal tool's disk is now a folder on the node, so it works on a Rancher with no storage class."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1025",
     "date": "2026-12-20",
     "summary": "A structured chat says how long it has been working; the review of several answers has Back and Submit answers on the right, and Back and Next sit after the Other box."
-  },
-  {
-    "version": "0.3.1024",
-    "date": "2026-12-20",
-    "summary": "On the Workspaces page, Create workspace replaces Members and opens an agent with the workspace prompt ready to send; the small working mark is moving from its first frame."
   }
 ];
 

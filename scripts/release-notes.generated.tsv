@@ -1,1 +1,1 @@
-0.3.1053	19c4e946b44b0aed	A personal tool's disk is now a folder on the node, so it works on a Rancher with no storage class.
+0.3.1054	19c4e946b44b0aed	Workspace dev servers work on dashboard master again, which moved to Vite on Dec 21, and still work on release branches. Share links of those branches load too.
