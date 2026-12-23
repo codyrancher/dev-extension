@@ -67,6 +67,7 @@ import { CONNECTION_CHAT_WARNING } from '../connections.mjs';
 import { SIGNIN_CHAT } from '../agent-signin.mjs';
 import { restartQuestion } from '../chat-restart.mjs';
 import { continueAfterInterrupted, interruptedLine } from '../chat-interrupted.mjs';
+import { pressHold } from '../chat-press-hold.mjs';
 
 /**
  * How many earlier pages (a quarter of a megabyte each) one press of the "mine" buttons reads looking
@@ -261,6 +262,8 @@ export default {
        * was clicked in, until it is closed or clicked again. It was a 5-second banner over the composer.
        */
       pathError:      null,
+      /** Where the "New" divider was as a press began, kept until it is over (holdNewLine); null when none is down. */
+      newHeld:        null,
       /** What the "mine" buttons found (or did not), beside them, for a few seconds. */
       mineNote:       '',
       mineNoteTimer:  null,
@@ -339,6 +342,11 @@ export default {
       const first = turns.find((m) => m.role === 'assistant' && time(m.at) > seen);
 
       return first ? first.key : '';
+    },
+
+    /** Where the divider is drawn: where it was when a press began, until the press is over (chat-press-hold.mjs). */
+    newKey() {
+      return this.newHeld === null ? this.firstNewKey : this.newHeld;
     },
 
     /**
@@ -731,6 +739,7 @@ export default {
     };
     this.$el?.addEventListener?.('keydown', this.onEscape);
     document.addEventListener('focusin', this.noteCardFocus, true);
+    this.stopPressHold = pressHold(window, () => this.holdNewLine(), () => this.releaseNewLine());
   },
 
   updated() {
@@ -745,9 +754,20 @@ export default {
     this.stopFocus?.();
     this.$el?.removeEventListener?.('keydown', this.onEscape);
     document.removeEventListener('focusin', this.noteCardFocus, true);
+    this.stopPressHold?.();
   },
 
   methods: {
+    /** A press began: the divider stays where it is, though the press marks the conversation read under it. */
+    holdNewLine() {
+      this.newHeld = this.firstNewKey;
+    },
+
+    /** The press is over, its click dispatched: the divider goes where the reading now puts it, or away. */
+    releaseNewLine() {
+      this.newHeld = null;
+    },
+
     /** The line under a turn its CLI ended by itself, or null: InlineChat's ChatTurn says it by the same rule. */
     interruptedOf(m) {
       return interruptedLine(m, { latest: this.isLatestTurn(m), working: this.working, reconnecting: this.reconnecting });
@@ -1666,7 +1686,7 @@ export default {
           >
             <!-- What the person has not seen of a discussion starts here: a 1px accent rule and "New". -->
             <Row
-              v-if="m.key === firstNewKey"
+              v-if="m.key === newKey"
               gap="3"
               align="center"
               data-testid="chat-new-divider"
@@ -2032,6 +2052,7 @@ export default {
                               <UiWorking
                                 v-if="t.result === undefined && !t.ended"
                                 size="sm"
+                                data-testid="chat-tool-running"
                               />
                               <UiText
                                 size="xs"
@@ -2179,6 +2200,7 @@ export default {
                             <UiWorking
                               v-if="t.result === undefined && !t.ended"
                               size="sm"
+                              data-testid="chat-tool-running"
                             />
                             <UiText
                               size="xs"

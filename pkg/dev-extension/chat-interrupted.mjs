@@ -48,14 +48,15 @@ export function callEnded(result, decided, end) {
 }
 
 /**
- * Continue pressed: the conversation is asked to carry on, unless it already is or cannot hear it yet.
+ * Continue pressed: a message, sent as any message is, so never dropped. A chat still connecting or reconnecting holds it
+ * until it can go ("1 message will send once connected."), and one still working queues it behind its turn. What the
+ * person had typed goes with it, ahead of it, as a hook's message goes after a draft (chat-conversation.ts, hookContext).
  *
- * @param {{ working: { value: boolean }, reconnecting: { value: boolean }, draft: { value: string }, send(): unknown }} conversation
+ * @param {{ draft: { value: string }, send(): unknown }} conversation
  */
 export function continueAfterInterrupted(conversation) {
-  if (conversation.working.value || conversation.reconnecting.value) {
-    return;
-  }
-  conversation.draft.value = CONTINUE_WORDS;
+  const typed = conversation.draft.value.trimEnd();
+
+  conversation.draft.value = typed ? `${ typed }\n${ CONTINUE_WORDS }` : CONTINUE_WORDS;
   conversation.send();
 }
