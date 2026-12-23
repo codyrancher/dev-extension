@@ -271,6 +271,7 @@ const hookSegments = computed(() => {
         <template #summary>
           <UiText size="xs" tone="muted">{{ group.label }}</UiText>
           <UiText v-if="group.failed" size="xs" tone="error">{{ group.failed }} failed</UiText>
+          <UiText v-if="group.ended" size="xs" tone="idle" data-testid="chat-group-ended">{{ group.ended }}</UiText>
           <template v-if="group.running && !cmdsOpen">
             <UiWorking size="sm" data-testid="chat-group-running" />
             <UiText size="xs" tone="accent" truncate>{{ group.running.label || group.running.name }}</UiText>

@@ -2007,6 +2007,15 @@ export default {
                           >
                             · {{ g.failed }} failed
                           </UiText>
+                          <UiText
+                            v-if="g.ended"
+                            size="xs"
+                            tone="idle"
+                            nowrap
+                            data-testid="chat-group-ended"
+                          >
+                            · {{ g.ended }}
+                          </UiText>
                         </template>
                       </template>
                       <Stack gap="1">
@@ -2016,12 +2025,12 @@ export default {
                         >
                           <UiDisclosure
                             :open="toolOpen(t.id)"
-                            :tone="t.resultIsError ? 'error' : t.result === undefined ? 'accent' : 'default'"
+                            :tone="t.resultIsError ? 'error' : t.result === undefined && !t.ended ? 'accent' : 'default'"
                             @toggle="toggleTool(t.id)"
                           >
                             <template #summary>
                               <UiWorking
-                                v-if="t.result === undefined"
+                                v-if="t.result === undefined && !t.ended"
                                 size="sm"
                               />
                               <UiText
@@ -2053,6 +2062,16 @@ export default {
                                   {{ t.decided.word }}
                                 </UiText>
                               </template>
+                              <!-- Its turn ended without its result, which nothing will bring now: how it ended, as the mark (callEnded). -->
+                              <UiText
+                                v-if="t.ended"
+                                size="xs"
+                                tone="idle"
+                                nowrap
+                                data-testid="chat-tool-ended"
+                              >
+                                {{ t.ended.word }}
+                              </UiText>
                             </template>
                             <Stack gap="1">
                               <UiText
@@ -2070,7 +2089,7 @@ export default {
                                 {{ JSON.stringify(t.input, null, 2) }}
                               </UiCode>
                               <UiText
-                                v-if="t.result !== undefined"
+                                v-if="t.result !== undefined || t.ended"
                                 size="xs"
                                 tone="muted"
                                 weight="semibold"
@@ -2087,6 +2106,14 @@ export default {
                               >
                                 {{ t.result.slice(0, 6000) }}{{ t.result.length > 6000 ? '\n…' : '' }}
                               </UiCode>
+                              <UiText
+                                v-else-if="t.ended"
+                                size="xs"
+                                tone="muted"
+                                data-testid="chat-tool-nothing"
+                              >
+                                Nothing came back.
+                              </UiText>
                             </Stack>
                           </UiDisclosure>
                           <UiText
@@ -2145,12 +2172,12 @@ export default {
                       >
                         <UiDisclosure
                           :open="toolOpen(t.id)"
-                          :tone="t.resultIsError ? 'error' : t.result === undefined ? 'accent' : 'default'"
+                          :tone="t.resultIsError ? 'error' : t.result === undefined && !t.ended ? 'accent' : 'default'"
                           @toggle="toggleTool(t.id)"
                         >
                           <template #summary>
                             <UiWorking
-                              v-if="t.result === undefined"
+                              v-if="t.result === undefined && !t.ended"
                               size="sm"
                             />
                             <UiText
@@ -2182,6 +2209,16 @@ export default {
                                 {{ t.decided.word }}
                               </UiText>
                             </template>
+                            <!-- Its turn ended without its result, which nothing will bring now: how it ended, as the mark (callEnded). -->
+                            <UiText
+                              v-if="t.ended"
+                              size="xs"
+                              tone="idle"
+                              nowrap
+                              data-testid="chat-tool-ended"
+                            >
+                              {{ t.ended.word }}
+                            </UiText>
                           </template>
                           <Stack gap="1">
                             <UiText
@@ -2199,7 +2236,7 @@ export default {
                               {{ JSON.stringify(t.input, null, 2) }}
                             </UiCode>
                             <UiText
-                              v-if="t.result !== undefined"
+                              v-if="t.result !== undefined || t.ended"
                               size="xs"
                               tone="muted"
                               weight="semibold"
@@ -2216,6 +2253,14 @@ export default {
                             >
                               {{ t.result.slice(0, 6000) }}{{ t.result.length > 6000 ? '\n…' : '' }}
                             </UiCode>
+                            <UiText
+                              v-else-if="t.ended"
+                              size="xs"
+                              tone="muted"
+                              data-testid="chat-tool-nothing"
+                            >
+                              Nothing came back.
+                            </UiText>
                           </Stack>
                         </UiDisclosure>
                         <UiText

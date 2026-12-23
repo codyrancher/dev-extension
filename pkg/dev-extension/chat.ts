@@ -57,6 +57,8 @@ export interface ChatMessage {
   thinking: string;
   /** True when a hydrated assistant turn ended mid-run before writing a reply. */
   interrupted?: boolean;
+  /** How its adapter said it ended (chat-interrupted.mjs, turnEnd): a call it left without a result is not running. */
+  ended?: 'stopped' | 'interrupted' | 'completed';
   /** Files a user message attached (the paths claude was handed). */
   images: string[];
   /** A user message split into what was typed and what was pasted; see renderPlain. */

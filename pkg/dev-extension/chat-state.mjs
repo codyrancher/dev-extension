@@ -1724,7 +1724,9 @@ export const TOOL_GROUP_AT = 2;
 
 export function toolGroup(rows) {
   const list = Array.isArray(rows) ? rows : [];
-  const running = [...list].reverse().find((row) => row && row.result === undefined) || null;
+  // A call its ended turn left without a result is not running, and is counted by how the turn ended (chat-interrupted.mjs, callEnded).
+  const running = [...list].reverse().find((row) => row && row.result === undefined && !row.ended) || null;
+  const unfinished = list.filter((row) => row && row.result === undefined && row.ended);
   const failed = list.filter((row) => row && (row.resultIsError || row.isError)).length;
   const images = list.flatMap((row) => (row && Array.isArray(row.images) ? row.images : []));
   const counts = new Map();
@@ -1760,6 +1762,7 @@ export function toolGroup(rows) {
     breakdown,
     failed,
     running,
+    ended: unfinished.length ? `${ unfinished.length } ${ unfinished[0].ended.part }` : '',
     images,
   };
 }
