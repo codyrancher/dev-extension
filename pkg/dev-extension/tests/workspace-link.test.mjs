@@ -211,7 +211,8 @@ test('conversation-unread.md: unread until clicked, a question until answered, m
   assert.match(rail, /provide\(\) \{\n\s+return \{ devTurnsNewSince: computed\(\(\) => this\.newSinceShown\), \[CONVERSATION_HEAD\]: this\.tabHead \};/);
   const pane = read('components/ChatPane.vue');
 
-  assert.match(pane, /v-if="m\.key === firstNewKey"[\s\S]{0,200}data-testid="chat-new-divider"/);
+  // Drawn at newKey, which is firstNewKey but for the moment a press is down (machines-c-press-hold.test.mjs).
+  assert.match(pane, /v-if="m\.key === newKey"[\s\S]{0,200}data-testid="chat-new-divider"/);
   assert.match(pane, /:data-turn-new="m\.key === firstNewKey \? 'first' : null"/);
 });
 

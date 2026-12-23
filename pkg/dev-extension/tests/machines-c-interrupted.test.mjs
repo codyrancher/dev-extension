@@ -256,22 +256,18 @@ test('only an assistant\'s turn has the line', () => {
   assert.deepEqual(interrupted.interruptedLine({ role: 'assistant', interrupted: true, text: 'x' }, { latest: true }), { words: 'Stopped before it finished.', canContinue: true });
 });
 
-test('Continue asks the conversation to carry on, once, and not while it works or reconnects', () => {
+test('Continue is a message: sent whatever the chat is doing, with what the person had typed ahead of it', () => {
   const sent = [];
-  const conversation = (working, reconnecting) => ({
-    working: { value: working }, reconnecting: { value: reconnecting }, draft: { value: 'half typed' }, send() {
+  const conversation = (draft) => ({
+    draft: { value: draft }, send() {
       sent.push(this.draft.value);
     },
   });
 
-  for (const [working, reconnecting] of [[true, false], [false, true]]) {
-    const c = conversation(working, reconnecting);
-
-    interrupted.continueAfterInterrupted(c);
-    assert.equal(c.draft.value, 'half typed');
-  }
-  interrupted.continueAfterInterrupted(conversation(false, false));
-  assert.deepEqual(sent, ['Continue where you left off.']);
+  interrupted.continueAfterInterrupted(conversation(''));
+  interrupted.continueAfterInterrupted(conversation('  \n'));
+  interrupted.continueAfterInterrupted(conversation('and skip step 5  \n'));
+  assert.deepEqual(sent, ['Continue where you left off.', 'Continue where you left off.', 'and skip step 5\nContinue where you left off.']);
 });
 
 // ChatPane's Continue is in its setup, over its conversation, which these stand-ins do not make.

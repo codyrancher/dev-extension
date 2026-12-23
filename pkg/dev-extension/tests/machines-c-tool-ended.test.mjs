@@ -280,6 +280,7 @@ async function drawn(skin, status, calls) {
   return {
     view,
     row,
+    rowOf,
     running: view.host.querySelectorAll('[data-stub="UiWorking"]').length,
     group:   group ? [group.textContent.trim(), group.dataset.tone] : null,
   };
@@ -297,6 +298,8 @@ for (const skin of Object.keys(SKINS)) {
     assert.deepEqual(live.row(4), {
       tone: 'accent', running: true, word: null, wordTone: null, nothing: null, out: false,
     });
+    // The id a check reads the running mark by, in both chats (10046: the drawer's had none).
+    assert.equal(live.view.host.querySelector('[data-stub="UiWorking"]')?.getAttribute('data-testid'), 'chat-tool-running');
     live.view.unmount();
   });
 
@@ -317,6 +320,7 @@ for (const skin of Object.keys(SKINS)) {
 
     assert.ok(live.running >= 1, 'running while the turn is');
     assert.equal(live.group, null);
+    assert.equal(live.rowOf(4).querySelector('[data-stub="UiWorking"]')?.getAttribute('data-testid'), 'chat-tool-running', 'in a group too');
     live.view.unmount();
     const over = await drawn(skin, 'interrupted', THREE);
 
