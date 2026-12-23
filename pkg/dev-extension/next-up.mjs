@@ -203,8 +203,11 @@ export const NEXT_UP_ORDER = [
   // issues in progress, by priority.
   { id: 'issues', title: 'Issues and bugs', empty: 'No issue or bug is waiting.', cls: 'work', tasks: ['jira-urgent', 'stalled', 'fix-running', 'issue-in-progress', 'jira-bug', 'issue-not-started', 'docs-not-started', 'pick-up'] },
   {
+    // Dependabot last: the person's own work, from a branch with no PR to one waiting on a merge, comes before any bump or
+    // advisory (the person, 2026-12-23: "I should see my workspaces that are already in code or draft pr to come before
+    // dependabot"). Reviews for others stay above, in their own group.
     id: 'smaller', title: 'Smaller tasks', empty: 'Nothing small is waiting.', cls: 'work',
-    tasks: ['conflicts', 'pr-red', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'dependabot', 'docs-in-progress', 'pr-ongoing', 'merge'],
+    tasks: ['conflicts', 'pr-red', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'docs-in-progress', 'pr-ongoing', 'merge', 'dependabot'],
   },
   {
     id: 'other', title: 'Other: Workbench and drawer', note: 'Not about issues or reviews: the drawer, the live build, other workspaces.', empty: 'Nothing else is waiting.', cls: 'other',
