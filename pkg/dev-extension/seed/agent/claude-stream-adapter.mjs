@@ -1705,7 +1705,8 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
       const active = this._activeTurn;
 
       this._activeTurn = null;
-      active.assistantTurn.status = 'error';
+      // Gone mid-turn without a Stop (that is _endStopped's): said as a turn claude ended itself, with Continue (10045).
+      active.assistantTurn.status = 'interrupted';
       // A crash mid-tool: its tool is over too (D's `kill`).
       settleToolCalls(active.assistantTurn, 'error');
       // A claude that went before it had the turn never had it: the turn goes, as one whose write failed does.

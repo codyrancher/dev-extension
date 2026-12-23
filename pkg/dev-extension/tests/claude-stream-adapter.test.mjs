@@ -461,6 +461,45 @@ test('ClaudeStreamAdapter surfaces error results and recovers from unexpected pr
   assert.equal(adapter.state.dialog, null);
 });
 
+test('ClaudeStreamAdapter: claude gone in the middle of a turn it had is interrupted, a Stop then is cancelled, an error result an error (10045)', async() => {
+  for (const [stop, end, status] of [[false, 'exit', 'interrupted'], [true, 'exit', 'cancelled'], [false, 'error', 'error']]) {
+    const mock = createMockClaudeProcess({
+      onMessage: (msg, { send }) => {
+        // Taken (said back), and then nothing until the test says how it ends.
+        msg.type === 'user' && send({ ...msg, isReplay: true });
+      },
+    });
+    const adapter = new ClaudeStreamAdapter({ id: 'conv-gone', spawn: mock.spawn });
+
+    await adapter.startSession();
+    const turn = adapter.sendTurn('long running').catch((e) => e);
+
+    await new Promise((r) => setTimeout(r, 15));
+    stop && await adapter.interruptTurn();
+    end === 'exit' ? mock.exit(1, null) : mock.send({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'FAKE API error' });
+    await turn;
+    assert.deepEqual([adapter.state.turns.length, adapter.state.turns.at(-1).status], [2, status], `${ stop ? 'Stop, then ' : '' }${ end }`);
+    await adapter.close();
+  }
+  // A turn kept from the last agents-api on a machine (C9), claude gone while this one has it: the same.
+  const mock = createMockClaudeProcess();
+  const adapter = new ClaudeStreamAdapter({
+    id:      'm-rig-1',
+    spawn:   mock.spawn,
+    machine: true,
+    kept:    {
+      phase: 'working', turnId: 'turn-kept', turns: [{ id: 'user-turn-kept', role: 'user', text: 'twelve steps' }, { id: 'turn-kept', role: 'assistant', text: 'Done 1.', status: 'working' }],
+    },
+  });
+
+  await adapter.startSession();
+  assert.equal(adapter.state.phase, 'working');
+  mock.exit(1, null);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual([adapter.state.phase, adapter.state.turnId, adapter.state.turns.at(-1).status], ['gone', null, 'interrupted']);
+  await adapter.close();
+});
+
 test('a claude chat read back from its transcript says the model its last reply ran on; what it is started with is unchanged', async() => {
   const { home, cwd } = spokenHome('');
   const transcript = path.join(home, '.claude/projects', cwd.replace(/\//g, '-'), 'claude-ran-1.jsonl');
