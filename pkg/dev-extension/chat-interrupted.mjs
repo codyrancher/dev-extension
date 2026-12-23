@@ -1,5 +1,6 @@
-// A turn the agent's CLI ended by itself, said the same way in both chats: the drawer's (ChatPane) and the one in a
-// workspace's page (InlineChat's ChatTurn).
+// How a turn that is over reads, the same in both chats, the drawer's (ChatPane) and the one in a workspace's page
+// (InlineChat's ChatTurn): its line when the agent's CLI ended it by itself, and the calls it left without a result
+// (designs/machines/reviews/c13-tool-row-ended-designer.md).
 
 /** What Continue sends. */
 export const CONTINUE_WORDS = 'Continue where you left off.';
@@ -23,6 +24,27 @@ export function interruptedLine(turn, { latest = false, working = false, reconne
     words:       turn.text ? 'Stopped before it finished.' : 'Interrupted before replying.',
     canContinue: latest && !reconnecting,
   };
+}
+
+/** A call's word once its turn ended without its result, and the group line's part for each such call. */
+export const CALL_ENDED = {
+  stopped:     { word: 'Stopped', part: 'stopped' },
+  interrupted: { word: 'Interrupted', part: 'interrupted' },
+  completed:   { word: 'No result', part: 'without a result' },
+};
+
+/**
+ * A call its turn left without a result, once that turn has ended (`end`: a message's `ended`): nothing will finish it,
+ * and drawn as running it would spin for ever. Every such call in a turn takes the turn's cause. Null while the turn can
+ * still finish it, for a call with a result (an error is one), and for one the person decided, whose word is theirs.
+ *
+ * @param {unknown} result
+ * @param {{ word?: string } | null | undefined} decided
+ * @param {'stopped' | 'interrupted' | 'completed' | '' | undefined} end
+ * @returns {{ word: string, part: string } | null}
+ */
+export function callEnded(result, decided, end) {
+  return end && result === undefined && !decided?.word ? CALL_ENDED[end] : null;
 }
 
 /**

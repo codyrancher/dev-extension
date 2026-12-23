@@ -39,6 +39,7 @@ async function recordsOf(shownTurns, asks) {
   fs.writeFileSync(file, [
     `import { canonicalTool } from ${ url('chat-format.mjs') };`,
     `import { ASKING_TOOLS, askRecord, looseRecord, permissionMark, planKey } from ${ url('chat-ask-record.mjs') };`,
+    `import { callEnded } from ${ url('chat-interrupted.mjs') };`,
     'type ChatMessage = any; type ChatToolCall = any; type ConversationTurn = any; type AskRecord = any;',
     'const ref = (value: any) => ({ value });',
     'const computed = (fn: any) => ({ get value() { return fn(); } });',

@@ -24,7 +24,7 @@ const CUT = 6000;
   <UiDisclosure
     v-model:open="open"
     bordered
-    :tone="call.resultIsError ? 'error' : call.result === undefined ? 'accent' : 'default'"
+    :tone="call.resultIsError ? 'error' : call.result === undefined && !call.ended ? 'accent' : 'default'"
   >
     <template #summary>
       <UiText
@@ -42,10 +42,20 @@ const CUT = 6000;
       />
       <!-- Still running: the mark that moves while something works, where a still "…" was. -->
       <UiWorking
-        v-if="call.result === undefined && !(call.decided && call.decided.word)"
+        v-if="call.result === undefined && !call.ended && !(call.decided && call.decided.word)"
         size="sm"
         data-testid="chat-tool-running"
       />
+      <!-- Its turn ended without its result, which nothing will bring now: how it ended, as the mark (callEnded). -->
+      <UiText
+        v-if="call.ended"
+        size="xs"
+        tone="idle"
+        nowrap
+        data-testid="chat-tool-ended"
+      >
+        {{ call.ended.word }}
+      </UiText>
       <!-- What the person chose when it asked, at its end (QH3): a permission leaves no record of its own. -->
       <template v-if="call.decided && call.decided.word">
         <UiIcon
@@ -70,6 +80,10 @@ const CUT = 6000;
       <template v-if="call.result !== undefined">
         <UiText size="xs" weight="semibold" tone="muted">OUT</UiText>
         <UiCode block wrap max-height="240px" :copy="call.result" copy-label="Copy output">{{ call.result.slice(0, CUT) }}{{ call.result.length > CUT ? '\n…' : '' }}</UiCode>
+      </template>
+      <template v-else-if="call.ended">
+        <UiText size="xs" weight="semibold" tone="muted">OUT</UiText>
+        <UiText size="xs" tone="muted" data-testid="chat-tool-nothing">Nothing came back.</UiText>
       </template>
     </Stack>
   </UiDisclosure>

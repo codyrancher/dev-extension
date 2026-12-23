@@ -446,7 +446,8 @@ export class AgyAcpAdapter extends ProviderAdapter {
         const turn = this._currentTurn;
         const stopReason = r instanceof Error ? 'error' : r?.stopReason || 'end_turn';
 
-        turn && (turn.status = stopReason === 'cancelled' ? this._cancelled(this._activePrompt) : stopReason === 'error' ? 'error' : 'completed');
+        // An exit is agy gone mid-turn, as said for a turn it cancelled itself: the person did not stop it (10045).
+        turn && (turn.status = stopReason === 'cancelled' || this._exited ? this._cancelled(this._activePrompt) : stopReason === 'error' ? 'error' : 'completed');
         this._activePrompt = this._currentTurn = null;
         this.updateState({ phase: this.state.activeRequests[0]?.kind || 'idle', turnId: null });
         this.emitEvent(ADAPTER_EVENT_TYPES.TURN_END, { turnId: turn?.id, stopReason, text: turn?.text });
@@ -1132,7 +1133,8 @@ export class AgyAcpAdapter extends ProviderAdapter {
       this._currentTurn = null;
       const cancelled = err?.code === -32800 || /cancel/i.test(err?.message || '');
 
-      assistantTurn.status = cancelled ? this._cancelled(active) : 'error';
+      // agy gone mid-turn (its exit rejects the prompt, _handleProcessExit) is interrupted, not an error agy answered.
+      assistantTurn.status = cancelled || this._exited ? this._cancelled(active) : 'error';
       delete assistantTurn._needsThoughtSeparator;
       if (cancelled) {
         this.updateState({ phase: this._exited ? 'gone' : 'idle', turnId: null });
@@ -1177,6 +1179,8 @@ export class AgyAcpAdapter extends ProviderAdapter {
    * text-only context (dropping accumulated binary media from history) and retrying the turn once.
    */
   async _rolloverSessionForMediaLimit(turnId, userTurn, assistantTurn, blocks) {
+    let active;
+
     this._retryingRollover = true;
     try {
       const priorTurns = this.state.turns.filter((t) => t !== userTurn && t !== assistantTurn);
@@ -1205,8 +1209,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
         : blocks;
       // The turn started when its first prompt was handed over; this one is its retry, not another start. Active
       // before the write, as in sendTurn, so an answer read during it finds the turn.
-      const active = { turnId, userTurn, handed: true };
-
+      active = { turnId, userTurn, handed: true };
       this._activePrompt = active;
       active.promise = this._sendRpc('session/prompt', {
         sessionId: nextSessionId,
@@ -1250,7 +1253,8 @@ export class AgyAcpAdapter extends ProviderAdapter {
     } catch (retryErr) {
       this._activePrompt = null;
       this._currentTurn = null;
-      assistantTurn.status = 'error';
+      // As sendTurn's: agy gone during the retry is interrupted.
+      assistantTurn.status = this._exited ? this._cancelled(active) : 'error';
       const retryMessage = retryErr?.message || String(retryErr);
 
       this.updateState({

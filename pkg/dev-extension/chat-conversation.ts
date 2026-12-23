@@ -88,6 +88,7 @@ import {
   conversationChatUrl, conversationsHeard, onConversations, conversationLaunch, restConversation, startedAdapter,
 } from './conversations';
 import { conversationMachine, conversationProject } from './conversation-id.mjs';
+import { callEnded } from './chat-interrupted.mjs';
 import { createHookConversationContext } from './chat-blocks.mjs';
 import { pageVisit } from './visit-gate.mjs';
 import type { HookConversationContext, HookConversationModalOptions } from './hooks/surface';
@@ -174,7 +175,8 @@ export interface ConversationTurn extends ChatMessage {
   refused?: string;
   /** Sent, and the agent rests or wakes: its badge says it goes once the agent is ready (BD-1w). */
   waking?: boolean;
-  toolRows: (ChatToolCall & { summary: string; summaryHtml: string; decided?: AskMark | null })[];
+  /** `ended`: a call its turn left without a result, once the turn ended (chat-interrupted.mjs, callEnded). */
+  toolRows: (ChatToolCall & { summary: string; summaryHtml: string; decided?: AskMark | null; ended?: { word: string; part: string } })[];
   /** What an answered question, plan or subagent's permission left here, drawn after the tool rows (QH3). */
   records?: AskRecord[];
   /** The open card is this turn's question or plan, so it is drawn here, where its record goes once answered. */
@@ -396,6 +398,9 @@ export function normalizeAdapterTurn(raw: any, index = 0): ChatMessage {
     } as ChatToolCall;
   });
   const rawAt = raw?.at ?? raw?.timestamp ?? raw?.createdAt ?? '';
+  // How its adapter said it ended: the person's Stop, an error or the CLI ending it by itself, or done (callEnded).
+  const turnStatus = String(raw?.status || '');
+  const ended: ChatMessage['ended'] = turnStatus === 'cancelled' ? 'stopped' : (turnStatus === 'completed' ? 'completed' : (['interrupted', 'error', 'failed'].includes(turnStatus) ? 'interrupted' : undefined));
   const at = typeof rawAt === 'number' && Number.isFinite(rawAt) ? new Date(rawAt).toISOString() : String(rawAt || '');
 
   return {
@@ -410,6 +415,7 @@ export function normalizeAdapterTurn(raw: any, index = 0): ChatMessage {
     ...(raw?.tone ? { tone: raw.tone } : {}),
     ...(raw?.detail !== undefined ? { detail: raw.detail } : {}),
     ...(raw?.status === 'interrupted' || raw?.interrupted ? { interrupted: true } : {}),
+    ...(ended ? { ended } : {}),
   } as ChatMessage;
 }
 
@@ -1621,6 +1627,9 @@ export function useConversation(source: () => ConversationSource) {
     return tool && last && !String(last.text || '').trim() && (last.tools || []).some(mine) ? last.key : '';
   });
 
+  /** The agent's last turn: one before it has ended whatever its adapter says, as the agent speaks again only once a turn's calls are done. */
+  const lastSaid = computed(() => shown.value.map((m) => m.role).lastIndexOf('assistant'));
+
   const turns = computed<ConversationTurn[]>(() => shown.value.map((m, at) => ({
     ...m,
     ...agyReportNote(m),
@@ -1647,9 +1656,10 @@ export function useConversation(source: () => ConversationSource) {
 
       // Turned down, or stopped while it asked, is the person's doing: muted, never in the error tone of a call that failed.
       const quiet = decided && (decided.word === 'Denied' || !decided.word) ? { resultIsError: false } : {};
+      const ended = callEnded(t.result, decided, m.ended || (at < lastSaid.value ? 'completed' : ''));
 
       return {
-        ...call, ...(read.length && !call.images?.length ? { images: read } : {}), summaryHtml: linkPaths(`${ escapeText(call.summary) }${ output }`), ...(decided ? { decided, ...quiet } : {}),
+        ...call, ...(read.length && !call.images?.length ? { images: read } : {}), summaryHtml: linkPaths(`${ escapeText(call.summary) }${ output }`), ...(decided ? { decided, ...quiet } : {}), ...(ended ? { ended } : {}),
       };
     }),
     records: [

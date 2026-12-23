@@ -926,6 +926,68 @@ test('AgyAcpAdapter: a turn agy cancels by itself is interrupted, one Stop cance
   await adapter.close();
 });
 
+test('AgyAcpAdapter: agy gone in the middle of a turn is interrupted, a Stop then is cancelled, and an error agy answers is an error (10045)', async() => {
+  const internal = { code: -32603, message: 'Internal error: FAKE tool crashed' };
+
+  for (const [stop, end, status] of [[false, 'exit', 'interrupted'], [true, 'exit', 'cancelled'], [false, 'error', 'error']]) {
+    let prompt;
+    const mock = createMockAcpServer({
+      'session/prompt': ({ id }) => {
+        prompt = id;
+      },
+      'session/cancel': () => {},
+    });
+    const adapter = new AgyAcpAdapter({ id: 'conv-gone', spawn: mock.spawn, isLockHeld: () => false });
+
+    await adapter.startSession();
+    const turn = adapter.sendTurn('long running').catch((e) => e);
+
+    await new Promise((r) => setTimeout(r, 15));
+    stop && await adapter.interruptTurn();
+    end === 'exit' ? mock.exit(1, null) : mock.send({ jsonrpc: '2.0', id: prompt, error: internal });
+    await turn;
+    assert.deepEqual([adapter.state.turns.length, adapter.state.turns.at(-1).status], [2, status], `${ stop ? 'Stop, then ' : '' }${ end }`);
+    assert.equal(adapter.state.phase, end === 'exit' ? 'gone' : 'idle');
+    await adapter.close();
+  }
+  // A kept prompt (C9's attach to an agy still answering it): the same.
+  for (const [stop, end, status] of [[false, 'exit', 'interrupted'], [true, 'exit', 'cancelled'], [false, 'error', 'error']]) {
+    const mock = createMockAcpServer({ 'session/cancel': () => {} });
+    const adapter = keptAdapter(mock, true);
+
+    await adapter.startSession();
+    stop && await adapter.interruptTurn();
+    end === 'exit' ? mock.exit(1, null) : mock.send({ jsonrpc: '2.0', id: 7, error: internal });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual([adapter.state.turnId, adapter.state.turns.at(-1).status], [null, status], `kept: ${ stop ? 'Stop, then ' : '' }${ end }`);
+    await adapter.close();
+  }
+  // And the media limit's retry in a fresh session.
+  for (const [stop, end, status] of [[false, 'exit', 'interrupted'], [true, 'exit', 'cancelled'], [false, 'error', 'error']]) {
+    let sessions = 0;
+    let retry;
+    const mock = createMockAcpServer({
+      'session/new': ({ id }, { send }) => send({ jsonrpc: '2.0', id, result: { sessionId: `sess-${ ++sessions }` } }),
+      'session/prompt': ({ id, params }, { send }) => (params.sessionId === 'sess-1'
+        ? send({ jsonrpc: '2.0', id, error: { code: -32000, message: 'Error types: *modelapicpa.ModelAwareError (exceeds 25165824 bytes)' } })
+        : (retry = id)),
+      'session/cancel': () => {},
+    });
+    const adapter = new AgyAcpAdapter({ id: 'conv-rollover-gone', spawn: mock.spawn, isLockHeld: () => false });
+
+    await adapter.startSession();
+    const turn = adapter.sendTurn('a big picture').catch((e) => e);
+
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(retry, 'the retry is asked');
+    stop && await adapter.interruptTurn();
+    end === 'exit' ? mock.exit(1, null) : mock.send({ jsonrpc: '2.0', id: retry, error: internal });
+    await turn;
+    assert.equal(adapter.state.turns.at(-1).status, status, `retry: ${ stop ? 'Stop, then ' : '' }${ end }`);
+    await adapter.close();
+  }
+});
+
 test('AgyAcpAdapter: a turn retried in a fresh session after the media limit, and cancelled there by agy, is interrupted', async() => {
   let sessions = 0;
   const mock = createMockAcpServer({

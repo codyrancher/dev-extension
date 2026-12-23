@@ -318,6 +318,26 @@ for (const [cli, adapter, model] of [['claude', 'stream-json', 'claude-stand-in-
     // ids from 1; the phase idle at the start's end; the kept turn's end leaving it working or running, or not sending
     // what waited.
   });
+
+  test(`machine ${ cli }: its CLI gone on the machine in the middle of a turn kept across a restart is said interrupted, and the chat goes on (10045)`, async() => {
+    const { id, out } = await begin();
+
+    await type(id, 'STEPS 8 1500');
+    await until(() => out().includes('Done 2.'), 'two steps said on the machine');
+    await restart(id);
+    await until(() => out().includes('Done 3.'), 'a step said with this agents-api attached');
+    process.kill(Number(read(path.join(holder(id), 'pid'))), 'SIGKILL');
+    const cut = view(await pageState(id, cli, adapter, (s) => s.turns.at(-1)?.role === 'assistant' && s.turns.at(-1).status !== 'working', 'the turn to end'));
+
+    // Not an error, and not a turn that ended quietly: the page says it stopped before it finished, with Continue.
+    assert.deepEqual([cut.turn, cut.turns.length, cut.turns.at(-1).status], [null, 2, 'interrupted'], JSON.stringify(cut));
+    assert.deepEqual(said(cut), steps(8).slice(0, said(cut).length));
+    assert.ok(said(cut).includes('Done 3.'), said(cut).join(' '));
+    await type(id, 'again');
+    const next = view(await pageState(id, cli, adapter, (s) => s.phase === 'idle' && s.turns.length === 4, 'the next turn'));
+
+    assert.deepEqual(said(next), [...said(cut), 'Reply: again']);
+  });
 }
 
 test('machine agy: a turn whose agy ended while agents-api was down is said interrupted, and the chat goes on with a new agy', async() => {

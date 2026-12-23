@@ -9,6 +9,16 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1051",
+    "date": "2026-12-23",
+    "summary": "After an update installs, chats can be started and listed at once: Workbench no longer refuses them for up to ten minutes when its parts start in an unlucky order."
+  },
+  {
+    "version": "0.3.1050",
+    "date": "2026-12-23",
+    "summary": "Next up lists your own work, including Code-stage workspaces and draft pull requests, before Dependabot bumps and advisories. Reviews for others stay first."
+  },
+  {
     "version": "0.3.1049",
     "date": "2026-12-22",
     "summary": "A new finding that reuses an old number no longer reopens the old finding's discussion. Icon button tooltips wait for the mouse to move, so one no longer pops up under a still pointer."
@@ -147,16 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1022",
     "date": "2026-12-20",
     "summary": "The footer's Ranchers and shared browser are one status item; a chat's questions, permissions and plans sit in its history, plans shown in full and several questions asked one at a time."
-  },
-  {
-    "version": "0.3.1021",
-    "date": "2026-12-20",
-    "summary": "On a phone the menu opens at once and Back stays in Workbench; a terminal chat never shows another chat's history; No on a permission refuses it; the Claude meter no longer says login."
-  },
-  {
-    "version": "0.3.1018",
-    "date": "2026-12-19",
-    "summary": "Stop ends a claude reply at once and follow-ups go in order; a workspace made during an update keeps its first message and sends it after; a chat's errors say what to do next."
   }
 ];
 

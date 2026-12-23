@@ -96,13 +96,14 @@ test('Order v2, inside group 4 on interrupt duty: urgent Jira, stalled, in progr
   assert.deepEqual(off.map((i) => i.n), [7, 6, 3, 2, 1]);
 });
 
-test('Order v2, inside group 5: conflicts first, merge, then a reviewed PR still open, last (A2)', () => {
+test('Order v2, inside group 5: conflicts first, merge last of the person\'s own, then Dependabot (A2)', () => {
   const tasks = NEXT_UP_ORDER.find((g) => g.id === 'smaller').tasks;
   const got = rank([...tasks].reverse().map((t, n) => item(t, { n })));
 
   assert.equal(got[0].task, 'conflicts');
-  // Merge last; the idle reviewed PR is out of Next up (resolve-in-card.md §3).
-  assert.equal(ids(got)[ids(got).length - 1], 'merge');
+  // Merge the last of the person's own work, Dependabot after it (next-up-own-first.test.mjs); the idle reviewed PR is
+  // out of Next up (resolve-in-card.md §3).
+  assert.deepEqual(ids(got).slice(-2), ['merge', 'dependabot']);
   assert.ok(!tasks.includes('reviewing-open'));
 });
 
@@ -121,7 +122,7 @@ test('every task has a primary and a why line, reviewing-open is the last of gro
   const smaller = NEXT_UP_ORDER.find((g) => g.id === 'smaller').tasks;
   const issues = NEXT_UP_ORDER.find((g) => g.id === 'issues').tasks;
 
-  assert.equal(smaller[smaller.length - 1], 'merge');
+  assert.deepEqual(smaller.slice(-2), ['merge', 'dependabot']);
   // A PR you reviewed, still open, with nothing new asks nothing: no item at all.
   assert.deepEqual(reviewingItems([{ repo: 'rancher/dashboard', number: 3, title: 't', reviewedAt: ago(60), pushedAt: ago(120) }]), []);
   assert.equal(issues[issues.length - 1], 'pick-up');

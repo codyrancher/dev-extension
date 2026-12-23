@@ -3,7 +3,8 @@
 // what is the person's to move, then what waits on somebody else, then what is moving or not started, done last. A card
 // with a workspace is ranked as its workspace is, or by its own state when that is more urgent (a red check under a PR
 // in review); one without by its own state alone, the tone its left edge is drawn in (next-up-tone.mjs). Inside a
-// rank, a milestone due soon first, then the kind of work, then by the last change (workbenchWithin); while focus is in the list it is held
+// rank, a milestone due soon first, then the kind of work, then by the last change (workbenchWithin), Dependabot's cards last
+// and in their own order (WORKBENCH_AS_RANKED); while focus is in the list it is held
 // still (NextUpWidget's frozen order), so nothing shuffles under the pointer. Pure, for tests/workbench-order.test.mjs.
 
 import { ATTENTION_RANK } from './stage-derive.mjs';
@@ -31,22 +32,33 @@ export function workbenchRank(tone, workspaceRank = 0) {
 /**
  * What kind of work a card's task is, for the order inside a section (the design review, 2026-12-01: "unblocking a
  * teammate beats starting backlog"): 0 somebody waits on the person's review; 1 a reviewer waits on the person's
- * answer; 2 the person's pull request is stuck (conflicts, red checks, nobody asked); 3 work under way; 4 not started.
- * A task not listed is 3.
+ * answer; 2 the person's pull request is stuck (conflicts, red checks, nobody asked); 3 work under way; 4 not started;
+ * 5 Dependabot's bumps and advisories, after all of the person's own, as in Next up's table (the person, 2026-12-23: "I
+ * should see my workspaces that are already in code or draft pr to come before dependabot"). A task not listed is 3.
  */
 export const WORKBENCH_KIND = {
   'review-post': 0, 'review-findings': 0, 'review-response': 0, 'review-look-again': 0, 'review-asked': 0, 'review-unstarted': 0,
   'reply-drafts': 1, 'changes-requested': 1, 'fix-feedback': 1, rerequest: 1,
   conflicts: 2, 'pr-red': 2, 'needs-reviewers': 2, 'jira-urgent': 2,
   'issue-not-started': 4, 'docs-not-started': 4, 'jira-bug': 4, 'pick-up': 4,
+  dependabot: 5,
 };
 
 /**
- * Waiting on others has its own two kinds (the design review's second round, 2026-12-01: the section is where the
+ * Waiting on others has its own kinds (the design review's second round, 2026-12-01: the section is where the
  * person decides whom to nudge): 0 the person's own work waiting on somebody - the longest waiting first; 1 what the
- * person reviewed and its author now moves - the latest activity first, so one abandoned for weeks sinks.
+ * person reviewed and its author now moves - the latest activity first, so one abandoned for weeks sinks; 2 a
+ * Dependabot card (its review's workspace waiting), after both.
  */
-export const WORKBENCH_THEIRS_KIND = { 'pr-ongoing': 0, 'docs-in-progress': 0 };
+export const WORKBENCH_THEIRS_KIND = { 'pr-ongoing': 0, 'docs-in-progress': 0, dependabot: 2 };
+
+/**
+ * Tasks whose cards keep Next up's own order among themselves, the order they came in: no milestone or date moves them.
+ * Dependabot orders its cards itself (next-up.mjs dependabotItems: by its review's verdict and checks, an advisory by
+ * its severity), and a bump's milestone is the release it ships in, not a deadline of the person's: a bump in a
+ * milestone due soon does not jump ahead of the person's own work.
+ */
+export const WORKBENCH_AS_RANKED = ['dependabot'];
 
 /** An epic is a plan, not a fix to start (the design review's second round): as late as work not started. */
 export const workbenchEpic = (item) => /^\s*\[epic\]/i.test(String(item?.title || '').replace(/^#\d+\s+/, '')) || (item?.labels || item?.data?.issue?.labels || []).some((l) => /(^|\/)epic$/i.test(String(l?.name || l)));
@@ -61,9 +73,10 @@ export const workbenchEpic = (item) => /^\s*\[epic\]/i.test(String(item?.title |
 export function workbenchWithin({
   milestone = null, refs = [], task = '', epic = false,
 } = {}, now = Date.now()) {
+  const ranked = WORKBENCH_AS_RANKED.includes(task);
   const due = Date.parse(milestone?.due || '');
-  const soon = ['error', 'attention'].includes(milestoneDue(milestone?.due, now)?.tone);
-  const dated = (refs || []).filter((r) => r?.updatedAt && Number.isFinite(Date.parse(r.updatedAt)));
+  const soon = !ranked && ['error', 'attention'].includes(milestoneDue(milestone?.due, now)?.tone);
+  const dated = ranked ? [] : (refs || []).filter((r) => r?.updatedAt && Number.isFinite(Date.parse(r.updatedAt)));
   const lead = dated.find((r) => r.kind === 'pr') || dated[0];
 
   return {
@@ -71,7 +84,7 @@ export function workbenchWithin({
     due:       soon ? due : 0,
     kind:      epic ? 4 : (WORKBENCH_KIND[task] ?? 3),
     theirs:    WORKBENCH_THEIRS_KIND[task] ?? 1,
-    milestone: milestone?.title ? 0 : 1,
+    milestone: milestone?.title && !ranked ? 0 : 1,
     updated:   lead ? Date.parse(lead.updatedAt) : 0,
   };
 }
