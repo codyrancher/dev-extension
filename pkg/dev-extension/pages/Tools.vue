@@ -9,7 +9,7 @@
  */
 import LabeledSelect from '@shell/components/form/LabeledSelect';
 import {
-  Box, Divider, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTab, UiTable, UiTabs, UiText
+  Box, Divider, Page, Row, Section, Stack, UiBadge, UiBanner, UiButton, UiDialog, UiFacts, UiLink, UiSkeleton, UiSpinner, UiSplitButton, UiStatusLine, UiTab, UiTable, UiTabs, UiText
 } from '../ui';
 import HooksPage from './HooksPage.vue';
 import { readKept, writeKept } from '../page-memory.mjs';
@@ -35,7 +35,7 @@ import {
   checkUserToolsAccess,
   formatYourToolsSummary,
 } from '../hooks/tool-yaml.mjs';
-import { hookDisplayTitle } from '../hooks/ui-state.mjs';
+import { hookDisplayTitle, personalToolStopCopy } from '../hooks/ui-state.mjs';
 import { settingsSource } from '../settings-source';
 import HookPromptHelp from '../components/hooks/HookPromptHelp.vue';
 import ToolStartModal from '../components/hooks/ToolStartModal.vue';
@@ -146,6 +146,8 @@ export default {
       /** The VPN had a section on the last visit: its skeleton is drawn first while the page reads. */
       vpnWas:     readKept(VPN_KEPT) === '1',
       busy:     '',
+      /** The personal tool whose Stop waits on its confirm: stopping clears its disk and signs it out. */
+      stopHook: null,
       /*
        * rancher-master, which is not a row per workspace like the rest: one Installation, read
        * from dev-api, with what a person can do to it - install it on a Rancher, hold it, move it
@@ -175,6 +177,11 @@ export default {
   },
 
   computed: {
+    /** The words of the Stop confirm for a personal tool (hooks/ui-state.mjs personalToolStopCopy). */
+    stopCopy() {
+      return personalToolStopCopy(this.stopHook);
+    },
+
     /** The page's first reads are in: draw its sections, once, with the VPN where it goes. */
     settled() {
       return (this.toolsRead && this.vpnHeard && this.masterRead) || this.waited;
@@ -891,16 +898,7 @@ export default {
         return;
       }
       if (actionId === 'stop') {
-        this.busy = `me/${ tk }`;
-        this.error = '';
-        try {
-          await this.sources.stopTool('me', tk);
-          await this.refresh();
-        } catch (e) {
-          this.error = e?.message || String(e);
-        } finally {
-          this.busy = '';
-        }
+        this.stopHook = hook;
 
         return;
       }
@@ -930,6 +928,24 @@ export default {
         await toggleSingleHook(hook.id, actionId === 'turn-on').catch((e) => {
           this.error = e?.message || String(e);
         });
+      }
+    },
+
+    /** Stop the personal tool the confirm asked about, once the person said so. */
+    async stopPersonal() {
+      const tk = this.userToolKind(this.stopHook);
+
+      this.busy = `me/${ tk }`;
+      this.error = '';
+      try {
+        await this.sources.stopTool('me', tk);
+        this.stopHook = null;
+        await this.refresh();
+      } catch (e) {
+        this.error = e?.message || String(e);
+        this.stopHook = null;
+      } finally {
+        this.busy = '';
       }
     },
 
@@ -1900,6 +1916,17 @@ export default {
       :max-running="userToolMaxRunning"
       @close="startModalHook = null"
       @started="refresh"
+    />
+
+    <UiDialog
+      v-if="stopHook"
+      :title="stopCopy.title"
+      :message="stopCopy.message"
+      :confirm-label="stopCopy.confirmLabel"
+      danger
+      :busy="busy === `me/${ userToolKind(stopHook) }`"
+      @confirm="stopPersonal"
+      @cancel="stopHook = null"
     />
   </Page>
 </template>

@@ -1,1 +1,1 @@
-0.3.1051	19c4e946b44b0aed	After an update installs, chats can be started and listed at once: Workbench no longer refuses them for up to ten minutes when its parts start in an unlucky order.
+0.3.1054	19c4e946b44b0aed	Workspace dev servers work on dashboard master again, which moved to Vite on Dec 21, and still work on release branches. Share links of those branches load too.

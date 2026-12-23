@@ -11,6 +11,9 @@ import { fileURLToPath } from 'node:url';
 import * as liveTool from '../live-tool.mjs';
 import { WORKSPACE_REAPER } from '../workspace-reaper.mjs';
 import { renderSourceVolume } from '../render-core.mjs';
+import {
+  WORKSPACE_VUE_CONFIG, WORKSPACE_VITE_CONFIG, WORKSPACE_DEV_SERVER, DEV_SERVER_PROCESS,
+} from '../workspace-config.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, '..');
@@ -43,7 +46,9 @@ function names() {
     GITHUB_BROWSER_CDP:       one('GITHUB_BROWSER_CDP', read('api.ts')),
     // The browser beside every workspace, pinned by the shared browser's digest since main's workspace start (0.3.895).
     GITHUB_BROWSER_IMAGE:     one('GITHUB_BROWSER_IMAGE', read('api.ts')),
-    WORKSPACE_VUE_CONFIG:     built({}, stripTypeScriptTypes(read('workspace-config.ts')).replace(/^export /gm, ''), 'WORKSPACE_VUE_CONFIG'),
+    // The dev server's configs, its start script and the pattern that finds it running, as the module exports them:
+    // the Vite config's own `export default` would not survive the line-start `export ` strip the others take.
+    WORKSPACE_VUE_CONFIG, WORKSPACE_VITE_CONFIG, WORKSPACE_DEV_SERVER, DEV_SERVER_PROCESS,
     // What a release the image Job has not published one for ships; each App takes the image as an argument.
     WORKSPACE_IMAGE_RELEASED: '',
     WORKSPACE_REAPER,
