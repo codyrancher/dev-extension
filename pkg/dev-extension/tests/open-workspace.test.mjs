@@ -9,7 +9,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import {
-  TASKS, nextUpRowActions, faceRuleOf, otherItems, workspaceItems, oneRowPerSubject, reviewingItems, orderSettled, allThreadsAnswered,
+  TASKS, nextUpRowActions, faceRuleOf, otherItems, workspaceItems, oneRowPerSubject, reviewingItems, orderSettled, readyToAskAgain,
 } from '../next-up.mjs';
 import { withReasonRows } from '../snooze-reasons.mjs';
 import { ACTIONS, needsOf } from '../row-actions.mjs';
@@ -396,9 +396,10 @@ function method(signature, globals = {}) {
 const agentStartedIn = method('agentStartedIn(name)');
 const workspaceTaken = method('workspaceTaken(name)');
 const withMade = method('withMade(actions, item)');
-const actionsOf = method('actionsOf(item)', { withReasonRows, nextUpRowActions, allThreadsAnswered });
+const actionsOf = method('actionsOf(item)', { withReasonRows, nextUpRowActions, readyToAskAgain });
+const askContextOf = method('askContextOf(item)');
 const board = (made = {}, context = {}) => ({
-  made, started: {}, reasons: [], data: { context }, work: { login: 'me' }, withMade,
+  made, started: {}, reasons: [], data: { context }, work: { login: 'me' }, withMade, askContextOf, prOf: () => null,
 });
 
 test('an agent counts as started in a workspace only once the conversations say so', () => {

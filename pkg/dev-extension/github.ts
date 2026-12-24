@@ -98,6 +98,8 @@ export interface GithubPr {
   reviewedAt: string;
   /** Who has been asked for a review: logins, and team names for a team request. */
   reviewers: string[];
+  /** Whose change request is their latest verdict, asked to look again or not (next-up-refs.mjs changesStand). */
+  changesBy?: string[];
   /** The description, as much of it as matters for telling whether there is one. */
   body: string;
   /**

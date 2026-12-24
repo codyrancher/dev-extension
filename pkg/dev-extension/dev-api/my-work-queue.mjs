@@ -64,7 +64,9 @@ export const MY_WORK_QUEUE_SHAPE = 1;
 //    `defaultBranchRef`), and never for a line a port copied from the pull request it ports when that one closes the
 //    issue itself (myWorkPortOf); the person's own PR's description names its issue only without a Related Issue;
 //    each linked pull request's `closedAt`, so one linked long after it closed does not wake a snoozed card.
-export const MY_WORK_SHOW_VERSION = 24;
+// 25 (2026-12-24): `changesBy`, whose change request is their latest verdict, those asked to look again included: GitHub's
+//    decision stays "changes requested" until they review again (rancher/dashboard#20199, asked again and still a card).
+export const MY_WORK_SHOW_VERSION = 25;
 
 /** The four searches, in the order their sections are drawn. The poll's `workspace` set is not one. */
 export const MY_WORK_SETS = ['assigned', 'requested', 'reviewed', 'authored'];
@@ -115,6 +117,7 @@ export const MY_WORK_PR_FIELDS = `
     closingIssuesReferences(first: 1) { nodes { number url milestone { title url dueOn } } }
     myWorkLabels: labels(first: 10) { nodes { name color } }
     latestReviews(first: 20) { nodes { author { login } state submittedAt } }
+    latestOpinionatedReviews(first: 10) { nodes { author { login } state } }
     myWorkHead: commits(last: 1) {
       nodes {
         commit {
@@ -525,6 +528,8 @@ export function myWorkShow(node, me = '') {
       reviewers:      myWorkNodes(node.reviewRequests).map((r) => String(r.requestedReviewer?.login || r.requestedReviewer?.name || '')).filter(Boolean),
       // Each reviewer's latest review (Next up's reviewers): who approved, who asked for changes, who commented.
       reviews:        myWorkNodes(node.latestReviews).map((r) => ({ login: String(r.author?.login || ''), state: String(r.state || ''), at: String(r.submittedAt || '') })).filter((r) => r.login),
+      // Whose change request stands, asked again or not: `reviews` leaves out a reviewer who is asked now.
+      changesBy:      myWorkNodes(node.latestOpinionatedReviews).filter((r) => r.state === 'CHANGES_REQUESTED').map((r) => String(r.author?.login || '')).filter(Boolean),
       relatedIssue:   related,
       // Enough to tell a description from the absence of one, which is all anything reads of it.
       body:           String(node.bodyText || '').slice(0, 1000),
@@ -919,6 +924,7 @@ export function myWorkQueue({
       heardText:      show.heardText || '',
       reviewers:      show.reviewers || [],
       reviews:        show.reviews || [],
+      changesBy:      show.changesBy || [],
       relatedIssue:   show.relatedIssue ?? null,
       labels:         show.labels || [],
       milestone:      show.milestone || '',

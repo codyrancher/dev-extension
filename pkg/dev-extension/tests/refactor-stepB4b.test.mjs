@@ -247,7 +247,7 @@ const POOL = { list: [myWorkIssueOf(issueNode(99, 'rancher/dashboard', { comment
 // ── The grouping ──────────────────────────────────────────────────────────────────────────────
 
 test('the poll reads what a row draws: the display fields are in its whole read, and a team asked is named', () => {
-  for (const field of ['reviewDecision', 'changedFiles', 'additions', 'deletions', 'bodyText', 'closingIssuesReferences(first: 1)', 'latestReviews(first: 20)', 'myWorkHead: commits(last: 1)', 'contexts(first: 100)', 'checkSuite { workflowRun { databaseId url } }']) {
+  for (const field of ['reviewDecision', 'changedFiles', 'additions', 'deletions', 'bodyText', 'closingIssuesReferences(first: 1)', 'latestReviews(first: 20)', 'latestOpinionatedReviews(first: 10)', 'myWorkHead: commits(last: 1)', 'contexts(first: 100)', 'checkSuite { workflowRun { databaseId url } }']) {
     assert.ok(GITHUB_NODES_QUERY.includes(field), field);
   }
   assert.match(GITHUB_NODES_QUERY, /\.\.\. on Issue \{[\s\S]*milestone \{ title url dueOn \}[\s\S]*timelineItems\(last: 20, itemTypes: \[ASSIGNED_EVENT\]\)/);
@@ -329,6 +329,7 @@ test('a row draws what the page drew: the decision, the closing issue, the size,
     reviewers:       [ME, 'ui'],
     // Since 2026-12-01 (show v4): each reviewer's latest review, and a "Related Issue" section's issue, for Next up.
     reviews:         [],
+    changesBy:       [],
     relatedIssue:    null,
     // Since 2026-12-01 (show v13): its own labels, for the Workbench's views.
     labels:          [],

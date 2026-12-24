@@ -26,6 +26,7 @@ import { meRecordKeeps } from './me-record.mjs';
 import { conversationPrivate } from './conversation-id.mjs';
 import { conversationPermission, conversationQuestion } from './ask-chips.mjs';
 import { plural } from './format.mjs';
+import { changesStand } from './next-up-refs.mjs';
 
 export { workClassOf, workspaceClass, devRepos, LIVE_WORKSPACE, isDevRepo } from './work-class.mjs';
 
@@ -857,7 +858,8 @@ export function mineItems(mine = [], { workspaceOf = () => '', context = {} } = 
       at: pr.updatedAt || pr.createdAt || '', changedAt: pr.pushedAt || pr.updatedAt || '', origin: 'pr', cls: workClassOf({ repo: pr.repo }), data: { pr, draft: !!pr.draft },
     };
     const push = (task, extra = {}) => out.push({ ...base, task, needs: TASKS[task].label, why: '', ...extra, data: { ...base.data, ...(extra.data || {}) } });
-    const changes = pr.reviewDecision === 'CHANGES_REQUESTED';
+    // Not once whoever asked for them is asked to look again: then it waits on them (rancher/dashboard#20199).
+    const changes = changesStand(pr);
     const asked = (pr.reviewers || []).length > 0;
     const drafts = context[subject]?.drafts || [];
 
@@ -1341,7 +1343,7 @@ export const PREP_LINE = {
     const open = (ctx?.threads || []).filter((x) => !x.resolved);
     const theirs = open.filter((x) => !me || lower(x.lastAuthor) !== me);
 
-    if (allThreadsAnswered(ctx?.threads, ctx?.me)) {
+    if (readyToAskAgain(ctx, ctx?.me)) {
       // Its button asks them again (NextUpWidget actionsOf): the line says why, and whom.
       const again = ctx?.again?.length ? atNames(ctx.again) : 'the reviewer';
 
@@ -1353,6 +1355,11 @@ export const PREP_LINE = {
 
     if (t) {
       return text(`${ t.lastAuthor ? `@${ t.lastAuthor }: ` : '' }“${ said(t.body).slice(0, 140) }”`);
+    }
+
+    if (open.length && !theirs.length) {
+      // Answered, and whoever would be asked is asked already: what else waits, as its workspace says it.
+      return text(plainLine(item.why || '') || 'Changes were requested');
     }
 
     return text(open.length ? `${ n(open.length, 'open thread', 'open threads') } · changes requested` : 'Changes were requested');
@@ -1418,6 +1425,11 @@ export function allThreadsAnswered(threads = [], me = '') {
   const open = (threads || []).filter((t) => !t.resolved);
 
   return !!who && open.length > 0 && open.every((t) => lower(t.lastAuthor) === who);
+}
+
+/** Whether asking the reviewers again is a feedback card's next step: every thread answered, and somebody not asked already (`again`, once read). */
+export function readyToAskAgain(ctx, me = '') {
+  return allThreadsAnswered(ctx?.threads, me) && (!Array.isArray(ctx.again) || ctx.again.length > 0);
 }
 
 /**

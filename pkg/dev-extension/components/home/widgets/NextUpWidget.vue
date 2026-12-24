@@ -28,7 +28,7 @@ import { actionsDoc } from '../../../actions-store';
 import { queueFacts } from '../../../stage-facts.mjs';
 import { advisoryOf } from '../../../reviews';
 import {
-  agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, startedReviews, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, groupOf, prepLineOf, agentFigure, allThreadsAnswered,
+  agentItems, discussionItems, workspaceItems, mineItems, reviewingItems, startedReviews, myReviewOf, otherItems, dependabotItems, jiraItems, nextUp, nextUpRowActions, workspaceLinkOf, isAgent, factsOf, groupOf, prepLineOf, agentFigure, readyToAskAgain,
   snoozeKeyOf, doneMatches,
   orderSettled, ORDER_HOLD_MS, faceDoes,
 } from '../../../next-up.mjs';
@@ -1901,7 +1901,7 @@ export default {
       }
       // Every open thread answered (the design review's second round, 2026-12-01): the next step is asking the
       // reviewer to look again, so that is the button; addressing feedback stays one press away in its menu.
-      if (['changes-requested', 'fix-feedback'].includes(item.task) && allThreadsAnswered(this.data.context[item.subject]?.threads, this.work.login)) {
+      if (['changes-requested', 'fix-feedback'].includes(item.task) && readyToAskAgain(this.askContextOf(item), this.work.login)) {
         const ask = nextUpRowActions({ ...item, task: 'rerequest' }).primary;
         const address = { id: 'run-primary', label: actions.primary.label, primary: actions.primary, group: 'look' };
         // Open workspace stays first, in its own group (open-workspace-brief spec v1); the moved face goes after it.
@@ -1932,7 +1932,15 @@ export default {
     /** A card's prep line, with what was read for it (its approvals). */
     prepOf(item) {
       // The person's login, so a feedback card quotes the reviewer, not the person's own last reply.
-      return prepLineOf(this.withPr(item), { ...(this.data.context[item.subject] || {}), me: this.work.login || '' });
+      return prepLineOf(this.withPr(item), { ...this.askContextOf(item), me: this.work.login || '' });
+    },
+
+    /** What was read for a card, less the reviewers asked since: nobody is offered to be asked twice. */
+    askContextOf(item) {
+      const context = this.data.context[item.subject] || {};
+      const asked = (this.prOf(item)?.reviewers || []).map((who) => String(who).toLowerCase());
+
+      return Array.isArray(context.again) ? { ...context, again: context.again.filter((who) => !asked.includes(String(who).toLowerCase())) } : context;
     },
 
     /** The rank's group an item is in, for what its hidden facts say (no group is drawn). */

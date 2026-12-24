@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1061",
+    "date": "2026-12-24",
+    "summary": "A pull request you asked a reviewer to look at again moves to Waiting on others in My Work, instead of still offering Re-request review."
+  },
+  {
     "version": "0.3.1060",
     "date": "2026-12-24",
     "summary": "My Work suggests deleting a workspace once its pull request is merged, before anything else. It checks first, and tells you about any commits or files that are not on GitHub."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1032",
     "date": "2026-12-20",
     "summary": "A page hook that fails no longer reloads its page in a loop or keeps telling Workbench it failed; once seen, its failure stays seen, and an unseen one pulses on every page."
-  },
-  {
-    "version": "0.3.1031",
-    "date": "2026-12-20",
-    "summary": "On My Work, a background subagent asking permission is titled \"A subagent asks to run Bash\" (or its tool), not whatever claude said last."
   }
 ];
 

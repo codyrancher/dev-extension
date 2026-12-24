@@ -527,7 +527,9 @@ test('the poll is as it was: its output on the fixtures and its code, against 03
   // Re-pinned 2026-12-09: a pull request's repository's default branch (MY_WORK_PR_FIELDS), and each timeline PR's base,
   // default branch and `closedAt` (MY_WORK_ISSUE_FIELDS), so a description links an issue only for a pull request into a
   // release branch, and a pull request linked long after it closed does not wake a snoozed card (backport-done).
-  assert.equal(sha(GITHUB_NODES_QUERY), '3d69a5487ab3e045ccebc01bbd675ad3442f05d53309d620c90a1f1f58bca0f9', 'GITHUB_NODES_QUERY is still read');
+  // Re-pinned 2026-12-24: each reviewer's latest verdict (MY_WORK_PR_FIELDS' latestOpinionatedReviews), so changes asked
+  // for by somebody asked to look again are not the person's to answer (rancher/dashboard#20199).
+  assert.equal(sha(GITHUB_NODES_QUERY), 'c9f3eedde1788bc0f40313228b2db61281838e25812f3526d28e6a7a2be0a071', 'GITHUB_NODES_QUERY is still read');
   const pins = {
     // Re-pinned 2026-11-28: a batch GitHub could not answer (cut off, ~29s) is read again in sevens (myWorkNodesRead),
     // and the status counts what came back with nothing (`unread`); the poll is otherwise as it was.

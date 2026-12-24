@@ -1,3 +1,4 @@
+0.3.1061 2026-12-24 A pull request you asked a reviewer to look at again moves to Waiting on others in My Work, instead of still offering Re-request review.
 0.3.1060 2026-12-24 My Work suggests deleting a workspace once its pull request is merged, before anything else. It checks first, and tells you about any commits or files that are not on GitHub.
 0.3.1059 2026-12-24 New Claude chats run Opus 5.6 and Sonnet 5.6, in workspaces and on machines too, unless you chose a model. A chat no longer sticks on "Waiting for the conversation to begin".
 0.3.1058 2026-12-24 A chat shows each thing the agent says above the steps it took next, and nested lists keep their shape. Removing a machine says why when it fails, and lets you try again.

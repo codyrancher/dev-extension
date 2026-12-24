@@ -1,1 +1,1 @@
-0.3.1060	19c4e946b44b0aed	My Work suggests deleting a workspace once its pull request is merged, before anything else. It checks first, and tells you about any commits or files that are not on GitHub.
+0.3.1061	19c4e946b44b0aed	A pull request you asked a reviewer to look at again moves to Waiting on others in My Work, instead of still offering Re-request review.

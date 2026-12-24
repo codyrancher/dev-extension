@@ -239,6 +239,18 @@ export function reviewerName(login, me = '') {
 }
 
 /**
+ * Whether a change request on a pull request is still its author's to answer: one stands, and whoever made it is not
+ * asked to look again. GitHub's decision alone does not say: it stays "changes requested" until they review again
+ * (rancher/dashboard#20199). True while the queue's row does not say whose it is (`changesBy`, a row read before that).
+ */
+export function changesStand(pr) {
+  const asked = new Set((pr?.reviewers || []).map(lower));
+  const by = pr?.changesBy || [];
+
+  return pr?.reviewDecision === 'CHANGES_REQUESTED' && (!by.length || by.some((who) => !asked.has(lower(who))));
+}
+
+/**
  * A pull request's reviewers, `{ login, name, state, avatar, title }` each: everyone with a review (their latest) and
  * everyone asked who has none, the author left out. Asked again after a review is `again`. Changes first, then
  * approvals, then whoever is being waited on, then comments. `me` is the person, named "you".
@@ -255,9 +267,11 @@ export function prReviewers(pr, { me = '' } = {}) {
       people.set(lower(who), { login: who, state: asked.has(lower(who)) ? 'again' : VERDICT[r.state] });
     }
   }
+  const changesBy = new Set((pr?.changesBy || []).map(lower));
+
   for (const who of pr?.reviewers || []) {
     if (who && !people.has(lower(who)) && lower(who) !== author) {
-      people.set(lower(who), { login: who, state: 'awaiting' });
+      people.set(lower(who), { login: who, state: changesBy.has(lower(who)) ? 'again' : 'awaiting' });
     }
   }
 
@@ -279,7 +293,8 @@ export function prReviewers(pr, { me = '' } = {}) {
  *   - someone else's pull request (in amber, the person's turn; orange is an agent asking, 2026-12-01): "Your review needed" when they are asked and have not reviewed, "Re-review
  *     requested" when they are asked again after a review, "You reviewed" when they have and nobody asked again (it waits
  *     to be asked again), then GitHub's verdict only when it is one (approved, changes requested);
- *   - their own: a draft, then GitHub's decision, its "Review required" said as "Waiting for review".
+ *   - their own: a draft, then GitHub's decision, its "Review required" said as "Waiting for review", and so are changes
+ *     requested by reviewers who are all asked to look again (changesStand).
  */
 export function prDecision(pr, { me = '' } = {}) {
   if (!pr) {
@@ -309,6 +324,9 @@ export function prDecision(pr, { me = '' } = {}) {
     }
 
     return [...out, ...(yours ? [yours] : []), ...(verdicts[pr.reviewDecision] ? [verdicts[pr.reviewDecision]] : [])];
+  }
+  if (!pr.draft && pr.reviewDecision === 'CHANGES_REQUESTED' && !changesStand(pr)) {
+    return [{ label: 'Waiting for review', tone: 'waiting', title: 'Changes were requested, and whoever asked for them is asked to look again' }];
   }
   // A draft is not waiting for review (the design review, 2026-12-01: "Draft" beside "Waiting for review" said two states).
   const decision = {
