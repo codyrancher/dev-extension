@@ -56,7 +56,7 @@ test('sections in rank order, each with its first cards and the rest behind its 
   const long = at(2, 70);
 
   assert.deepEqual([0, 1, 2, 4].map((n) => workbenchSections(long, (i) => i.r, { mine: n })[0].shown.length), [6, 26, 46, 70], 'twenty more a step');
-  assert.deepEqual(WORKBENCH_SECTIONS.map((s) => s.title), ['Agents asking you', 'Your turn', 'Waiting on others', 'In progress', 'Ready to wrap up']);
+  assert.deepEqual(WORKBENCH_SECTIONS.map((s) => s.title), ['Ready to delete', 'Agents asking you', 'Your turn', 'Waiting on others', 'In progress', 'Ready to wrap up']);
 });
 
 // ── Inside a section (2026-12-01): due soon, then the kind of work, then a milestone, then the last change ──

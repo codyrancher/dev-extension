@@ -11,6 +11,7 @@ import {
   podExecDetail, workspacePod, workspaceNamespace, WORKSPACE_CONTAINER, devFetch, clusterBase
 } from './api';
 import { nodeScript, nodeCommand } from './workspace-provision.mjs';
+import { holdsOf, holdsScript } from './workspace-holds.mjs';
 import { UNREWRITE_B64 } from './apps';
 import { DEV_SERVER_PROCESS } from './workspace-config';
 import { treeVolumes } from './lte';
@@ -149,6 +150,18 @@ export async function startDevServer(workspace: string): Promise<string> {
 
 export async function readInWorkspace(workspace: string, script: string): Promise<string> {
   return asNode(await workspaceTarget(workspace), script);
+}
+
+/** How long a delete waits to hear what the workspace holds before it asks without knowing. */
+const HOLDS_WAIT_MS = 15_000;
+
+/** What the checkout holds that GitHub does not (workspace-holds.mjs). Never thrown: a stopped workspace, or one that does not answer, is not known. */
+export async function workspaceHolds(workspace: string, about: { repo?: string; pr?: number } = {}): Promise<ReturnType<typeof holdsOf>> {
+  const late = new Promise<string>((resolve) => {
+    setTimeout(() => resolve(''), HOLDS_WAIT_MS);
+  });
+
+  return holdsOf(await Promise.race([readInWorkspace(workspace, holdsScript(about)).catch(() => ''), late]));
 }
 
 // ── Sharing: the checkout, built, for nginx to serve ────────────────────────────────────────

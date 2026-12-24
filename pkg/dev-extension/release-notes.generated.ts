@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1060",
+    "date": "2026-12-24",
+    "summary": "My Work suggests deleting a workspace once its pull request is merged, before anything else. It checks first, and tells you about any commits or files that are not on GitHub."
+  },
+  {
     "version": "0.3.1059",
     "date": "2026-12-24",
     "summary": "New Claude chats run Opus 5.6 and Sonnet 5.6, in workspaces and on machines too, unless you chose a model. A chat no longer sticks on \"Waiting for the conversation to begin\"."
@@ -150,11 +155,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
   },
   {
     "version": "0.3.1031",
-    "date": "2026-12-20",
-    "summary": "On My Work, a background subagent asking permission is titled \"A subagent asks to run Bash\" (or its tool), not whatever claude said last."
-  },
-  {
-    "version": "0.3.1030",
     "date": "2026-12-20",
     "summary": "On My Work, a background subagent asking permission is titled \"A subagent asks to run Bash\" (or its tool), not whatever claude said last."
   }

@@ -98,7 +98,7 @@ test('Dependabot is the last of Smaller tasks; every other task keeps its place'
   const smaller = NEXT_UP_ORDER.find((g) => g.id === 'smaller');
 
   assert.deepEqual(smaller.tasks, ['conflicts', 'pr-red', 'needs-reviewers', 'no-pr', 'draft-to-read', 'draft-green', 'behind', 'thin', 'docs-in-progress', 'pr-ongoing', 'merge', 'dependabot']);
-  assert.deepEqual(NEXT_UP_ORDER.map((g) => g.id), ['agents', 'reviews', 'responding', 'issues', 'smaller', 'other'], 'reviews still above the person\'s work');
+  assert.deepEqual(NEXT_UP_ORDER.map((g) => g.id), ['cleanup', 'agents', 'reviews', 'responding', 'issues', 'smaller', 'other'], 'a workspace to delete first, and reviews still above the person\'s work');
   assert.equal(NEXT_UP_ORDER.filter((g) => g.tasks.flat().includes('dependabot')).length, 1, 'in one group only');
 });
 

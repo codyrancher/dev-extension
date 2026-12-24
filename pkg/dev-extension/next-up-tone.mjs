@@ -49,6 +49,7 @@ const TASK_TONES = {
   'docs-in-progress': ['waiting', 'Its docs pull request is open and waits on review'],
   // Ongoing (the Workbench): waiting on its reviewers or checks; a draft is the person's to finish.
   'pr-ongoing':       ['waiting', 'Waiting on its review or its checks'],
+  'workspace-merged': ['done', 'Its pull request is merged: the workspace can go'],
   // A review whose agent is at it, should its workspace's own tone not be read yet.
   'review-running':   ['working', 'Your review agent is at it'],
   // A fix whose agent is at it with no pull request yet, likewise.

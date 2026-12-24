@@ -612,7 +612,7 @@ const valuesOf = (field) => {
   }
 
   return {
-    toggle: 'true, false', repos: 'owner/name entries', choice: 'text', choices: 'Next up rule names, such as bot-green or pick-up',
+    toggle: 'true, false', repos: 'owner/name entries', choice: 'text', choices: 'Next up rule names, such as workspace-merged or pick-up',
   }[field.kind] || field.kind;
 };
 const yamlOf = (value) => (Array.isArray(value) ? `[${ value.join(', ') }]` : (value === '' ? "''" : String(value)));

@@ -22,8 +22,14 @@ export const TONE_RANK = {
   done:       ATTENTION_RANK.done,
 };
 
+/** Before every rank of the sidebar's: a workspace to delete frees memory and disk now (the person, 2026-12-24). */
+export const CLEANUP_RANK = 0.5;
+
 /** A card's rank: its tone's, and its workspace's (attentionRank) when it has one, whichever needs the person more. */
-export function workbenchRank(tone, workspaceRank = 0) {
+export function workbenchRank(tone, workspaceRank = 0, task = '') {
+  if (task === 'workspace-merged') {
+    return CLEANUP_RANK;
+  }
   const own = TONE_RANK[tone] ?? ATTENTION_RANK.moving;
 
   return workspaceRank > 0 ? Math.min(own, workspaceRank) : own;
@@ -123,6 +129,9 @@ export function workbenchOrder(items, rankOf, withinOf = null) {
  * show and the rest behind its own Show more. An agent asking is never folded away.
  */
 export const WORKBENCH_SECTIONS = [
+  {
+    rank: CLEANUP_RANK, id: 'cleanup', title: 'Ready to delete', hint: 'Merged: the workspace only takes up memory and disk now', cap: 3,
+  },
   {
     rank: ATTENTION_RANK.asking, id: 'asking', title: 'Agents asking you', hint: 'Stopped until you answer', cap: Infinity,
   },

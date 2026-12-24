@@ -82,7 +82,20 @@ export const TASKS = {
   thin:                { label: 'PR says nothing about itself', primary: { id: 'describe', label: 'Describe it', starts: true } },
   dependabot:          { label: 'Dependabot', primary: { id: 'bot-review', label: 'Review', starts: true } },
   merge:               { label: 'Approved and checks passing', primary: { id: 'open-source', label: 'Merge', opens: true } },
+  // A workspace whose work is over (WORK_OVER): what is left of it is memory and disk (the person, 2026-12-24).
+  'workspace-merged':  { label: 'Merged, its workspace still here', primary: { id: 'delete-workspace', label: 'Delete workspace', opens: true } },
 };
+
+/**
+ * The stages whose workspace My Work suggests deleting. Merged alone for now; the person may add the reviews they
+ * approved later (2026-12-24), which is `approved` for a review.
+ */
+const WORK_OVER = { fix: ['merged'], review: ['merged'] };
+
+/** Whether a workspace's work is over: at one of those stages, and not a pull request closed unmerged (stageLabel Closed). */
+export function workOver(status) {
+  return !!status?.pr && (WORK_OVER[status.kind] || []).includes(status.stage) && status.stageLabel !== 'Closed';
+}
 
 /** A discussion's place in its pull request's sheets, from its key's comment (`<repo>#<pr>:<comment>`). */
 export function discussionRef(comment) {
@@ -196,6 +209,8 @@ const AGENT_TASKS = [['agent-plan', 'agent-permission', 'agent-question', 'discu
  * the same order inside it, agents first. The person's order is this table and nothing else.
  */
 export const NEXT_UP_ORDER = [
+  // First, since each one frees what it holds (the person, 2026-12-24: "those should probably be highest priority").
+  { id: 'cleanup', title: 'Ready to delete', empty: 'No workspace is ready to delete.', cls: 'work', tasks: ['workspace-merged'] },
   { id: 'agents', title: 'Agents waiting on you', empty: 'No agent is waiting on you on issue or review work.', cls: 'work', tasks: AGENT_TASKS },
   { id: 'reviews', title: 'Reviews for others', empty: 'No review is waiting on you.', cls: 'work', tasks: ['review-post', 'review-findings', 'review-response', 'review-look-again', 'review-running', 'review-asked', 'review-unstarted'] },
   { id: 'responding', title: 'Reviewers answered you', empty: 'No reviewer is waiting on an answer.', cls: 'work', tasks: ['reply-drafts', 'changes-requested', 'fix-feedback', 'rerequest'] },
@@ -683,6 +698,15 @@ export function workspaceItems({
     const ctx = context[subject] || {};
     // Nobody is moving it: no conversation in it working or asking, and the status's agent is not.
     const idle = !busy.has(w.name) && ['idle', 'finished', 'none', ''].includes(s.agent || '');
+
+    if (workOver(s) && idle && w.state !== 'removing') {
+      // Its own subject: a card about the pull request itself (a discussion to read) keeps its place beside it.
+      const over = s.othersAt ? at : (w.createdAt || '');
+
+      push('workspace-merged', {
+        key: `delete:${ w.name }`, subject: `delete:${ w.name }`, at: over, changedAt: over,
+      });
+    }
 
     if (s.kind === 'review') {
       if (s.stage === 'findings') {
@@ -1370,6 +1394,8 @@ export const PREP_LINE = {
 
     return text([bump, verdict].filter(Boolean).join(' · ') || (item.data?.kind === 'advisory' ? item.why : ''));
   },
+  // None: its Merged badge says it, and the section why.
+  'workspace-merged':  () => null,
   merge:               (item, ctx) => {
     const approval = (ctx?.approvals || [])[0];
 
@@ -1518,6 +1544,7 @@ const DONE_TASKS = {
   'marked-ready':        ['draft-green', 'draft-to-read'],
   'reviewers-requested': ['needs-reviewers', 'rerequest'],
   'ci-rerun':            ['pr-red'],
+  'workspace-deleted':   ['workspace-merged'],
   'agent-started':       ['review-asked', 'review-unstarted', 'issue-not-started', 'issue-in-progress', 'jira-bug', 'jira-urgent', 'changes-requested', 'fix-feedback', 'pr-red', 'dependabot'],
 };
 
@@ -1640,11 +1667,15 @@ const ALWAYS_STARTS = new Set(['review-asked', 'review-unstarted', 'issue-not-st
  * - `pr` (3): a decision on a PR with no workspace: the workspace page's PR view in the modal;
  * - `drawer` (4): a drawer agent: the agent drawer at its conversation;
  * - `place` (5): GitHub in a new tab (Pick one, and the issue of a docs card whose docs repository is not known);
+ * - `delete`: its workspace deleted, after a check for work GitHub does not have and a question (DeleteWorkspace.vue);
  * - `hooks-workspace` and `machine-workspace`: a private workspace's or a machine workspace's conversation, on its page.
  */
 export function faceRuleOf(item) {
   const task = item?.task;
 
+  if (task === 'workspace-merged') {
+    return 'delete';
+  }
   if (task === 'docs-not-started') {
     // Start doc where the docs repository is known (docs-work.mjs); else the issue on GitHub, as before Start doc.
     return item.data?.docsRepo ? 'start' : 'place';
@@ -1777,6 +1808,8 @@ function faceLabel(item, rule) {
     return item.data?.review ? 'Review again' : 'Review';
   case 'pick-up':
     return 'Pick one';
+  case 'workspace-merged':
+    return 'Delete workspace…';
   default:
     return (TASKS[task] || TASKS['review-asked']).primary.label;
   }
@@ -1837,7 +1870,7 @@ export function nextUpRowActions(item, now = new Date()) {
   const primary = {
     // A docs card that cannot start opens its issue (action-registry.mjs open-issue), not the pool's "Pick one".
     id: item?.task === 'docs-not-started' && rule === 'place' ? 'open-issue' : {
-      workspace: 'open', 'hooks-workspace': 'open-hooks-workspace', 'machine-workspace': 'open-machine-workspace', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url',
+      workspace: 'open', 'hooks-workspace': 'open-hooks-workspace', 'machine-workspace': 'open-machine-workspace', start: startOf(item), pr: 'open-pr', drawer: 'open-drawer', place: 'open-url', delete: 'delete-workspace',
     }[rule],
     label: faceLabel(item, rule),
     rule,
@@ -1936,6 +1969,8 @@ export function faceDoes(item, primary = nextUpRowActions(item).primary) {
     return 'opens its machine workspace at the conversation';
   case 'place':
     return 'opens GitHub in a new tab';
+  case 'delete':
+    return 'checks its workspace for work GitHub does not have, then asks before deleting it';
   default:
     return '';
   }

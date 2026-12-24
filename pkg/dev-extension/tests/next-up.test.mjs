@@ -405,7 +405,7 @@ test('every task\'s face has a rule and a link, and nothing but "Go to the works
     const { primary, menu } = nextUpRowActions(item(task, { workspace: 'lte-issue-1', url: 'https://github.com/x', conversation: task.startsWith('agent') ? 'c' : undefined }));
     const leaving = [primary, ...menu].filter((a) => a.leaves);
 
-    assert.ok(['workspace', 'start', 'pr', 'drawer', 'place'].includes(primary.rule), `${ task }: ${ primary.rule }`);
+    assert.ok(['workspace', 'start', 'pr', 'drawer', 'place', 'delete'].includes(primary.rule), `${ task }: ${ primary.rule }`);
     assert.ok(primary.link && primary.link.open, `${ task } has a link`);
     if (task !== 'pick-up') {
       assert.deepEqual(leaving.map((a) => a.label), ['Go to the workspace page'], task);
@@ -509,12 +509,13 @@ test('the faces read §2.2\'s words, and a label naming a write the press does n
   assert.equal(face('stalled'), 'Reply');
   assert.equal(face('agent-stuck'), 'See what happened');
   assert.equal(face('pick-up', { workspace: '' }), 'Pick one');
-  // None of them writes on its press: every "…" is the workspace's own control.
+  assert.equal(face('workspace-merged'), 'Delete workspace…');
+  // None of them writes on its press: every "…" is the workspace's own control, or a delete, which asks first.
   for (const task of allTasks()) {
     const { primary } = nextUpRowActions(item(task, { workspace: 'lte-pr-3', conversation: 'c' }));
 
     if (/…$/.test(primary.label)) {
-      assert.ok(['workspace', 'pr'].includes(primary.rule), `${ task } names a write it does not make`);
+      assert.ok(['workspace', 'pr', 'delete'].includes(primary.rule), `${ task } names a write it does not make`);
     }
   }
 });

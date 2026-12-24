@@ -74,6 +74,7 @@ const snoozeWords = (label) => {
 };
 
 const SECTION_COLORS = {
+  cleanup: 'var(--status-done)',
   asking: 'var(--status-asking)', mine: 'var(--status-attention)', theirs: 'var(--status-waiting)', moving: 'var(--status-working)', done: 'var(--status-done)',
 };
 import { patchPrefs } from '../../../prefs';
@@ -99,6 +100,7 @@ import {
 import { agoOf } from '../../../assistant-feed.mjs';
 import SnoozeReasonsModal from '../SnoozeReasonsModal.vue';
 import SnoozedSection from '../SnoozedSection.vue';
+import DeleteWorkspace from '../DeleteWorkspace.vue';
 import { workspaceEmbeds } from '../../../home/open-workspace';
 import { markConversationRead } from '../../../conversation-reads';
 import { taskDone } from '../../../task-done';
@@ -203,7 +205,7 @@ export default {
   components: {
     Box, Row, Spacer, Stack, StickyBar, UiBadge, UiButton, UiChip, UiDecisionStack, UiDot, UiEmptyState, UiHeading, UiIcon, UiImage, UiItemCard, UiLink, UiList, UiNoticeRow, UiQuote, UiSkeleton, ActionButton, UiSplitButton,
     UiText, WorkspaceModal,
-    NextUpFilterBar, NextUpSkeleton, QueueSyncLine, WorkbenchViews, WorkbenchFilterField, SnoozeReasonsModal, SnoozedSection,
+    NextUpFilterBar, NextUpSkeleton, QueueSyncLine, WorkbenchViews, WorkbenchFilterField, SnoozeReasonsModal, SnoozedSection, DeleteWorkspace,
   },
 
   props: {
@@ -695,7 +697,7 @@ export default {
     },
 
     /**
-     * The list in its sections (workbench-order.mjs workbenchSections): Agents asking you, Your turn, Waiting on
+     * The list in its sections (workbench-order.mjs workbenchSections): Ready to delete, Agents asking you, Your turn, Waiting on
      * others, In progress, Ready to wrap up - each its first cards, the rest behind its own Show more (`whole` by
      * section). While focus holds the list still, each card stays in the section it was in.
      */
@@ -1582,13 +1584,15 @@ export default {
       }
 
       const docsIssue = this.docsIssueOf(item);
-      const milestone = nextUpMilestone(item, this.refsContext);
+      // A workspace to delete: the work is over, so its plan (milestone, board) is not what the card is about.
+      const over = item.task === 'workspace-merged';
+      const milestone = over ? null : nextUpMilestone(item, this.refsContext);
       const named = this.workspaceNameOf(item);
 
       return {
         repo:    repoBadge(nextUpRepoOf(item, this.filterContext)),
         refs,
-        review,
+        review: over ? { badges: [{ label: 'Merged', tone: 'done', title: 'Its pull request is merged' }], people: [] } : review,
         // A docs card's code pull requests and where they stand, the line above its review (next-up-refs.mjs codePrs).
         code:    docsIssue ? codePrs(issueTracks(docsIssue, this.openByIssue), { prRows: this.queueRows.prRows, me: this.work.login || '' }) : null,
         // Its milestone on every GitHub or Jira card, "No milestone" said too (next-up-refs.mjs nextUpMilestone).
@@ -1596,7 +1600,7 @@ export default {
         // The workspace it is worked in, or none (the person, 2026-12-01: "clear which ones do not have a workspace").
         workspace: named ? { name: named.replace(/^lte-/, ''), full: named } : null,
         // Its issue's board column(s), and an issue card's labels, a running fix's too (next-up-labels.mjs).
-        board:     nextUpBoards(item, this.refsContext, issue?.ref || '', prRow),
+        board:     over ? [] : nextUpBoards(item, this.refsContext, issue?.ref || '', prRow),
         labels:    item.origin === 'issue' || item.task === 'fix-running' ? issueLabels(item.data?.issue) : [],
         updated: updatedLine(refs),
         tone:    nextUpTone(item, { started: !!this.started[item.key], workspace, review }),
@@ -1627,7 +1631,7 @@ export default {
       // A running fix is the agent's to move, never the person's turn, whatever its status says before it catches up.
       const status = item.workspace && item.task !== 'fix-running' ? this.data.statuses?.[item.workspace] : null;
 
-      return workbenchRank(this.infoOf(item).tone.tone, status ? attentionRank(status) : 0);
+      return workbenchRank(this.infoOf(item).tone.tone, status ? attentionRank(status) : 0, item.task);
     },
 
     /**
@@ -2036,6 +2040,8 @@ export default {
         // A docs pull request is the person's when it is one of their open ones (link-rules.mjs openPrsByIssue), which
         // nobody starts a review of; anyone else's they may review.
         ...(task === 'docs-in-progress' ? { own: !!item.data?.docsPr?.mine } : {}),
+        // Merged, so it has left the queue that would say so: nothing starts a review of it.
+        ...(task === 'workspace-merged' ? { open: false } : {}),
       };
     },
 
@@ -2164,6 +2170,10 @@ export default {
         await this.begin(item, primary);
 
         return;
+      case 'delete':
+        await this.deleteWorkspaceOf(item);
+
+        return;
       default:
         if (primary.external && primary.url) {
           window.open(primary.url, '_blank', 'noopener');
@@ -2224,7 +2234,8 @@ export default {
     refIndexOf(items) {
       const index = new Map();
 
-      for (const item of items) {
+      // Not a workspace to delete: it comes first, and an issue's own card would lose its place to it.
+      for (const item of items.filter((i) => i.task !== 'workspace-merged')) {
         const { issue, pr } = nextUpRefs(item, this.refsContext);
 
         for (const r of [pr, issue].filter(Boolean)) {
@@ -2321,6 +2332,27 @@ export default {
       } else {
         this.focusAfter(item, true);
       }
+    },
+
+    /** Delete a merged pull request's workspace: checked, asked, then its card is what happened for a moment (DeleteWorkspace.vue). */
+    async deleteWorkspaceOf(item) {
+      const name = item.workspace;
+
+      this.errors = { ...this.errors, [item.key]: '' };
+      this.busy = item.key;
+      const gone = await this.$refs.remover.remove(name, { repo: item.repo, pr: Number(item.number) }).finally(() => {
+        this.busy = '';
+      });
+
+      if (!gone) {
+        return;
+      }
+      // Said like every finished task, so the card does not come back before the list has dropped its workspace.
+      taskDone({ task: 'workspace-deleted', workspace: name });
+      this.settle(item, `✓ Deleted ${ name.replace(/^lte-/, '') }`);
+      this.clear(item);
+      this.notice(`The workspace ${ name } is deleted.`);
+      this.focusAfter(item, true);
     },
 
     async mark(item, mark) {
@@ -2972,7 +3004,7 @@ export default {
           -->
           <!-- One card per row, full width (the person, 2026-11-27): each card is where the item is resolved. -->
           <!--
-            In sections (the designer's pass, 2026-12-01): each rank its heading, count and few words - Agents asking
+            In sections (the designer's pass, 2026-12-01): each rank its heading, count and few words - Ready to delete, Agents asking
             you, Your turn, Waiting on others, In progress, Ready to wrap up - its first cards, and its own Show more.
           -->
           <!--
@@ -3823,6 +3855,7 @@ export default {
       @save="saveReasonEdits"
       @close="reasonModal = null"
     />
+    <DeleteWorkspace ref="remover" />
     <WorkspaceModal
       v-if="modal"
       :name="modal.name"

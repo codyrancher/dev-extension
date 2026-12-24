@@ -22,6 +22,7 @@ export type TaskDoneKind =
   | 'marked-ready'        // the draft was marked ready for review
   | 'reviewers-requested' // reviewers were asked (or asked again)
   | 'ci-rerun'            // the failed checks were run again
+  | 'workspace-deleted'   // a merged pull request's workspace was deleted
   | 'agent-started';      // an agent was started on the work (a red PR's fix, feedback to address)
 
 /** The event's detail: what it was about, with whichever of these the place that wrote knows. */

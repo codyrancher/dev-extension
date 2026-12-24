@@ -242,7 +242,7 @@ function nextContext(task) {
   // An issue's docs track (link-rules.mjs): not started writes its docs (or opens its issue where Start doc does not
   // know its docs repository); its docs pull request opens in its view.
   const docs = { 'docs-not-started': ['doc-issue', 'open-issue'], 'docs-in-progress': ['open-pr-view', 'open-at-item'] }[task];
-  const offers = docs || (task === 'pick-up' ? ['pick-one'] : task === 'dependabot' ? ['bot-review', 'alert-fix', 'open-at-item', 'open-pr-view'] : [
+  const offers = docs || (task === 'pick-up' ? ['pick-one'] : task === 'workspace-merged' ? ['delete-workspace'] : task === 'dependabot' ? ['bot-review', 'alert-fix', 'open-at-item', 'open-pr-view'] : [
     ...(NEXT_STARTS[task] ? [NEXT_STARTS[task]] : []),
     'open-at-item',
     ...(agent ? ['open-drawer'] : (issue || bug ? [] : ['open-pr-view'])),
