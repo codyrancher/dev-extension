@@ -509,6 +509,11 @@ function devApiReadsReady(): Promise<boolean> {
   return uiAggGroupReady();
 }
 
+/** Whether dev-api itself answered a failed call with this status, rather than the road to it: its 404 says the thing is gone. */
+export function devApiSaid(error: any, status: number): boolean {
+  return error?.status === status && error?.[UI_AGG_ANSWERED_BY] === 'dev-api';
+}
+
 /**
  * One read of the local dev-api answered as the Response, for a module that reads its status and headers itself
  * (pod-state.ts): devFetch's road for a read, through ui-aggregator-api from this page's first read (P1.3).

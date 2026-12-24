@@ -30,7 +30,7 @@
 // and `hover="cascade"` for a card off one of its rows. Every other caller keeps `open`.
 import { placeMenu } from '../menu-place.mjs';
 import { depthOf, openLayer } from './layers';
-import { hoverOpen } from './hover-open';
+import { aimAt, hoverOpen } from './hover-open';
 
 /** Room between the anchor and a panel with a pointer, for the point to sit in. */
 const POINT_GAP = 10;
@@ -133,7 +133,7 @@ export default {
      *   arrows move between them. Escape closes it back to the control, and Tab past its last row closes it and goes
      *   on to the control after it.
      * - `cascade`: a card off a row of a hover panel, beside the row (`side="left"` or `right`). The pointer opens it
-     *   and keeps both it and the panel it came from open; focus on the row alone does not, so the arrows can run down
+     *   and keeps both it and the panel it came from open, on its way to it over the other rows too (hover-open.ts, aimAt); focus on the row alone does not, so the arrows can run down
      *   the rows. Enter or the arrow toward it opens it on its first control; Escape or the arrow away goes back. One
      *   cascade off a panel is open at a time.
      *
@@ -266,8 +266,11 @@ export default {
     // Any popover opened from inside this one's panel: focus in it is still focus in this one.
     this.parentPopover = this.devPopoverParent;
     this.parentPopover?.cascades.add(this);
+    // Ends the pointer's way from the row to this card, while it is on it (aimAt).
+    this.endAim = null;
     this.hoverTimer = hoverOpen(() => {
-      if (this.wanted()) {
+      // Not over a card the pointer is on its way to: this row is only being crossed, and asks again if it stops here.
+      if (this.wanted() && ![...this.parentPopover?.cascades || []].some((other) => other !== this && other.endAim)) {
         this.shown = true;
       }
     }, () => {
@@ -284,6 +287,7 @@ export default {
   },
 
   beforeUnmount() {
+    this.endAim?.();
     this.hoverTimer.cancel();
     this.parentPopover?.cascades.delete(this);
     this.parentPopover?.cascadePointer(this, false);
@@ -437,6 +441,7 @@ export default {
       }
       this.triggerEl = event.currentTarget;
       this.pointerOn.add('trigger');
+      this.endAim?.();
       this.sync();
     },
 
@@ -445,7 +450,27 @@ export default {
         return;
       }
       this.pointerOn.delete('trigger');
+      this.aim(event);
       this.sync();
+    },
+
+    /** From the row toward its open card: the card stays up while the pointer is on its way, and no other row's opens. */
+    aim(event) {
+      if (this.hoverMode !== 'cascade' || !this.shown || !Number.isFinite(event?.clientX)) {
+        return;
+      }
+      this.pointerOn.add('aim');
+      this.endAim = aimAt({ x: event.clientX, y: event.clientY }, () => this.$refs.panel?.getBoundingClientRect(), () => {
+        this.endAim = null;
+        this.pointerOn.delete('aim');
+        this.sync();
+        // The row it came to rest on, if it is on one, opens its own card now.
+        for (const other of this.parentPopover?.cascades || []) {
+          if (other !== this) {
+            other.sync();
+          }
+        }
+      });
     },
 
     triggerFocus(event) {
@@ -490,6 +515,7 @@ export default {
       }
       if (on) {
         this.pointerOn.add('panel');
+        this.endAim?.();
       } else {
         this.pointerOn.delete('panel');
       }
@@ -530,6 +556,7 @@ export default {
 
       this.pinned = false;
       this.quiet = true;
+      this.endAim?.();
       this.pointerOn.clear();
       this.hoverTimer.cancel();
       this.shown = false;

@@ -40,6 +40,7 @@
 import {
   agySystemMessage, agyLine, agyExitCode, agyStepsBusy, agyScreen,
 } from './agy-state.mjs';
+import { callsAfter } from './chat-format.mjs';
 
 /**
  * What a new conversation can be held with, in the order the split button offers them: the
@@ -506,6 +507,8 @@ export function parseAgyTranscript(lines) {
       id:    `${ entry.step_index }-${ i }`,
       name:  String(call?.name || ''),
       input: call?.args ?? {},
+      // A step's calls come after what it says.
+      ...(role === 'assistant' ? { textAt: text.length } : {}),
     }));
     const thinking = role === 'assistant' && typeof entry.thinking === 'string' ? entry.thinking.trim() : '';
 
@@ -548,8 +551,8 @@ export function parseAgyTranscript(lines) {
     // Consecutive steps of the agent's are one turn, as claude's lines are (chat.ts, sameTurn: no user
     // turn between and within 90 seconds): a turn of twelve commands was twelve cards (2026-11-20).
     if (role === 'assistant' && last?.role === 'assistant' && Math.abs(Date.parse(message.at) - Date.parse(last.at)) < 90_000) {
+      last.tools.push(...callsAfter(last.text, text, tools));
       last.text = [last.text, text].filter(Boolean).join('\n\n');
-      last.tools.push(...tools);
       last.thinking = [last.thinking, thinking].filter(Boolean).join('\n\n');
       last.running = last.running || message.running;
       continue;

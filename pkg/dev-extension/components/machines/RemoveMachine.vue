@@ -10,12 +10,21 @@
 import { UiDialog } from '../../ui';
 import ask from '../ask';
 import {
-  machineKeyUnreadSaid, machineRemoveQuestion, machineTrustQuestion, machineUseKeyQuestion, machineUseKeyResult, machineWorkspaceRemoveQuestion,
+  machineKeyUnreadSaid, machineNotRemovedSaid, machineRemoveQuestion, machineTrustQuestion, machineUseKeyQuestion, machineUseKeyResult, machineWorkspaceRemoveQuestion,
 } from '../../machine-words.mjs';
 import {
   checkMachine, pinMachine, removeMachine, removeMachineWorkspace, useKeyOnMachine,
 } from '../../machines-api';
 import { showMachineNotice } from '../../machine-notice.mjs';
+import { devApiSaid } from '../../api';
+
+/** dev-api's own 404 to a remove: it went in another tab, or in a try whose answer was lost. That is what was asked for. */
+function goneAlready(e) {
+  if (devApiSaid(e, 404)) {
+    return null;
+  }
+  throw e;
+}
 
 export default {
   name: 'RemoveMachine',
@@ -37,8 +46,9 @@ export default {
       const gone = await this.askQuestion({
         ...machineRemoveQuestion(machine),
         work: async() => {
-          answer = await removeMachine(machine.id);
+          answer = await removeMachine(machine.id).catch(goneAlready);
         },
+        failed: (e) => machineNotRemovedSaid(machine.name, e),
       });
 
       if (gone) {
@@ -55,8 +65,9 @@ export default {
       const gone = await this.askQuestion({
         ...machineWorkspaceRemoveQuestion(workspace, machine),
         work: async() => {
-          answer = await removeMachineWorkspace(workspace.name);
+          answer = await removeMachineWorkspace(workspace.name).catch(goneAlready);
         },
+        failed: (e) => machineNotRemovedSaid(workspace.name, e),
       });
 
       if (gone) {

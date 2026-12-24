@@ -1208,23 +1208,28 @@ function asker({
   scanned = FP2, useKey = { signIn: 'key', accepted: true, publicKey: KEY }, fail = null, removed = { removed: true },
 } = {}) {
   const calls = [];
+  const fails = [fail].flat().filter(Boolean).map((e) => (typeof e === 'string' ? new Error(e) : e));
   const Ask = compile('components/machines/RemoveMachine.vue', {
-    UiDialog:  stub('UiDialog'),
+    UiDialog:           stub('UiDialog'),
     ask,
     ...words,
     showMachineNotice,
+    devApiSaid: (e, status) => e?.status === status && e.answeredBy === 'dev-api',
     checkMachine:           async(id) => calls.push(['check', id]),
     pinMachine:             async(id, fp) => calls.push(['pin', id, fp]),
     removeMachine:          async(id) => {
       calls.push(['remove', id]);
-      if (fail) {
-        throw new Error(fail);
+      if (fails.length) {
+        throw fails.shift();
       }
 
       return removed;
     },
     removeMachineWorkspace: async(name) => {
       calls.push(['remove-workspace', name]);
+      if (fails.length) {
+        throw fails.shift();
+      }
 
       return removed;
     },
@@ -1243,6 +1248,16 @@ function asker({
   return { Ask, calls };
 }
 
+/** A dialog nothing went wrong in has no alert. */
+function noAlert(mounted, Dialog) {
+  const plain = mounted(() => Vue.h(Dialog, { title: 'Remove home?' }));
+  const alert = plain.host.querySelector('[role="alert"]');
+
+  plain.unmount();
+
+  return alert;
+}
+
 function dialogs(Ask) {
   const holder = Vue.ref(null);
   const events = [];
@@ -1259,6 +1274,59 @@ function dialogs(Ask) {
     ...view, vm: () => holder.value, dialog, answer, events,
   };
 }
+
+test('a remove that failed says so in its dialog, which stays up, and the same press tries again', async(t) => {
+  const { Ask, calls } = asker({ fail: ['The agent pod did not answer.', Object.assign(new Error('signal is aborted'), { name: 'AbortError' }), new TypeError('Failed to fetch')] });
+  const d = dialogs(Ask);
+
+  t.after(() => d.unmount());
+  await flush();
+  const gone = d.vm().removeMachine(machine());
+  let settled = false;
+
+  gone.finally(() => (settled = true));
+  await flush();
+  for (const said of ['home was not removed: The agent pod did not answer.', 'home was not removed: it took too long to answer.', 'home was not removed: this Rancher could not be reached.']) {
+    await d.answer(true);
+    assert.equal(d.dialog()?.getAttribute('error'), said);
+    assert.notEqual(d.dialog().getAttribute('busy'), 'true', 'its button can be pressed again');
+    assert.deepEqual([settled, d.events], [false, []]);
+  }
+  await d.answer(true);
+  assert.equal(await gone, true);
+  assert.deepEqual([d.dialog(), calls.length, d.events], [null, 4, ['changed']]);
+});
+
+test('a failed remove can be given up, and one already gone is a remove that worked', async(t) => {
+  const { Ask, calls } = asker({ fail: ['no', Object.assign(new Error('You have no machine k3x9q2m7ab.'), { status: 404, answeredBy: 'dev-api' }), Object.assign(new Error('gone'), { status: 404 }), 'no'] });
+  const d = dialogs(Ask);
+
+  t.after(() => d.unmount());
+  await flush();
+  const kept = d.vm().removeMachine(machine());
+
+  await flush();
+  await d.answer(true);
+  await d.answer(false);
+  assert.deepEqual([await kept, d.dialog()], [false, null]);
+
+  const gone = d.vm().removeMachine(machine());
+
+  await flush();
+  await d.answer(true);
+  assert.equal(await gone, true, 'dev-api says there is no such machine');
+
+  const workspace = d.vm().removeWorkspace({ name: 'home-server', folder: '~' }, machine());
+
+  await flush();
+  await d.answer(true);
+  assert.equal(d.dialog().getAttribute('error'), 'home-server was not removed: gone', 'a 404 of something else is a failure');
+  // Closed while the next try runs: with no dialog to say it in, the failure is the caller's to say.
+  d.vm().asking.answer(true);
+  d.vm().asking.answer(false);
+  await assert.rejects(workspace, /^Error: no$/);
+  assert.deepEqual([d.dialog(), calls.length], [null, 4]);
+});
 
 test('each confirmation asks first in section 6\'s words, then runs its work with the dialog up', async(t) => {
   const { Ask, calls } = asker();
@@ -1346,22 +1414,6 @@ test('Use a key instead answers its result line: taken, or refused naming the li
   await e.answer(false);
   assert.equal(await not, null);
   assert.deepEqual(no.calls, [['use-key', 'k3x9q2m7ab']], 'a no tries nothing');
-});
-
-test('a removal that fails rejects with what it threw, for the page to say', async(t) => {
-  const { Ask } = asker({ fail: 'The agent pod did not answer.' });
-  const d = dialogs(Ask);
-
-  t.after(() => d.unmount());
-  await flush();
-  const gone = d.vm().removeMachine(machine());
-
-  await flush();
-  const settled = assert.rejects(gone, /The agent pod did not answer\./);
-
-  await d.answer(true);
-  await settled;
-  assert.deepEqual(d.events, []);
 });
 
 // ── The Workspaces page (section 7, W5, W6) ──────────────────────────────────────────────────────────────────
@@ -1749,9 +1801,9 @@ test('UiRadioGroup draws a choice\'s description under its label, and a choice w
 test('HoverCard draws its foot last, right-aligned, only when it is given one; DevDialog its note under the message', async(t) => {
   const { placeMenu } = await import('../menu-place.mjs');
   const { openLayer, depthOf } = await import('../components/layers.ts');
-  const { hoverOpen } = await import('../components/hover-open.ts');
+  const { aimAt, hoverOpen } = await import('../components/hover-open.ts');
   const UiPopover = compile('components/DevPopover.vue', {
-    placeMenu, depthOf, openLayer, hoverOpen,
+    placeMenu, depthOf, openLayer, hoverOpen, aimAt,
   });
   const Row = { name: 'Row', props: ['justify'], render() {
     return Vue.h('div', { 'data-stub': 'Row', 'data-justify': this.justify || '' }, this.$slots.default?.());
@@ -1786,6 +1838,10 @@ test('HoverCard draws its foot last, right-aligned, only when it is given one; D
   const Dialog = compile('components/DevDialog.vue', {
     RcButton: { ...stub('RcButton', { tag: 'button' }), methods: { focus() {} } }, DevModal: stub('DevModal', { slots: ['footer'] }), UiField: stub('UiField'),
   });
+  const failed = mount(() => Vue.h(Dialog, { title: 'Remove home?', error: 'home was not removed: no.' }));
+
+  assert.deepEqual([failed.host.querySelector('[role="alert"]')?.textContent.trim(), noAlert(mount, Dialog)], ['home was not removed: no.', null]);
+  failed.unmount();
   const noted = mount(() => Vue.h(Dialog, { title: 'Remove home?', message: 'Its terminals stop.', note: 'Remove the line yourself.' }));
 
   t.after(() => noted.unmount());

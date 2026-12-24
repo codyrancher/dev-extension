@@ -133,6 +133,7 @@ test('hydrateClaudeTurns parses multi-step turns, deduplicates message.id partia
       status:     'completed',
       rawInput:   { command: 'git status' },
       rawOutput:  'On branch main\nnothing to commit',
+      textAt:     0,
     });
     assert.equal(turns[1].toolCalls[1].toolCallId, 'toolu_2');
     assert.equal(turns[1].toolCalls[1].status, 'error');
@@ -195,6 +196,7 @@ test('hydrateClaudeTurns keeps every block of a message claude wrote a line at a
     ]);
     assert.equal(turns[1].thought, 'Step one first.\n\nWrap up.');
     assert.deepEqual(turns[1].toolCalls.map((c) => [c.toolCallId, c.rawOutput]), [['toolu_1', 'one'], ['toolu_2', 'two'], ['toolu_3', 'three']]);
+    assert.deepEqual(turns[1].toolCalls.map((c) => turns[1].text.slice(0, c.textAt)), ['Done 1.', 'Done 1.\n\nDone 2.', 'Done 1.\n\nDone 2.'], 'each after what was said before it');
     assert.equal(turns[1].status, 'completed');
     assert.equal(turns[1].model, 'claude-opus-5-5');
     assert.equal(turns[3].model, undefined, 'not <synthetic>');

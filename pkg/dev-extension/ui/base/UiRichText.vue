@@ -489,6 +489,9 @@ export default {
   :deep(h6) { font-size: var(--dev-font-md); line-height: var(--dev-font-md-lh); color: inherit; text-transform: none; }
   :deep(:is(h1, h2, h3, h4, h5, h6):first-child) { margin-top: 0; }
   :deep(ul), :deep(ol) { margin: var(--dev-space-1) 0 var(--dev-space-2); padding-left: 22px; }
+  :deep(li > :is(ul, ol)) { margin: var(--dev-space-1) 0 0; }
+  :deep(li > p) { margin: var(--dev-space-1) 0 0; }
+  :deep(li + li) { margin-top: var(--dev-space-1); }
   // ── A GitHub document (components/pr/md-html.mjs finishMd: a description, a comment, an issue) ── Its blocks a step
   // apart and its headings a size apart, as GitHub spaces them: 4px paragraphs ran a pull request template's sections
   // into one block, and its `### Summary` at 14px over 13px text read as one more line. The chat keeps its own map.

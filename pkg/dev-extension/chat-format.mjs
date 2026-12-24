@@ -364,3 +364,49 @@ export function canonicalTool(call) {
     summary: mcp ? `${ mcp[1] } · ${ mcp[2] }${ summary ? ` · ${ summary }` : '' }` : summary,
   };
 }
+
+/**
+ * WHERE A CALL CAME. A turn is one text and one list of calls, and claude writes a line, runs some steps, and writes the
+ * next line: drawn as all the calls and then all the text, a turn of eighty steps was eleven sentences in a row with
+ * nothing to say what each was about (2026-12-24). So each call carries `textAt`, how much of its turn's text came
+ * before it, and turnBlocks cuts the text there.
+ *
+ * `callsAfter` is for a reader joining a later line's calls to a turn: `calls` moved past the text already there.
+ */
+export function callsAfter(turnText, moreText, calls) {
+  const by = String(turnText || '').length + (turnText && moreText ? 2 : 0);
+
+  for (const call of calls) {
+    call.textAt = (call.textAt || 0) + by;
+  }
+
+  return calls;
+}
+
+/**
+ * A turn's words and calls in the order they came: `{ blocks, tail }`.
+ *
+ * `blocks` are what is drawn above the turn's last words, each `{ key, text, items }`: something it said and the calls
+ * it made next. `tail` is the text after the last call, its answer once it is done. A turn whose calls all came before
+ * its words, or that says nothing of where they came (an adapter from before `textAt`), is one block with no text and
+ * its whole text as the tail, as every turn was drawn.
+ */
+export function turnBlocks(text, items) {
+  const whole = String(text || '');
+  const list = (Array.isArray(items) ? items : []).map((item) => ({ item, at: Math.min(Math.max(Number(item?.textAt) || 0, 0), whole.length) }));
+  const blocks = [];
+  let from = 0;
+
+  // In the order the calls were made: one whose place is before the last one's (its text was cut) stays after it.
+  for (const { item, at } of list) {
+    const said = at > from ? whole.slice(from, at).trim() : '';
+
+    from = Math.max(from, at);
+    if (said || !blocks.length) {
+      blocks.push({ key: blocks.length, text: said, items: [] });
+    }
+    blocks[blocks.length - 1].items.push(item);
+  }
+
+  return { blocks, tail: from ? whole.slice(from).trim() : whole };
+}

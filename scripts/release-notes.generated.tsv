@@ -1,1 +1,1 @@
-0.3.1057	19c4e946b44b0aed	Adding a machine takes the ssh command you already use and asks for a password only when the machine wants one. Then you pick one of its folders to open as a workspace.
+0.3.1058	19c4e946b44b0aed	A chat shows each thing the agent says above the steps it took next, and nested lists keep their shape. Removing a machine says why when it fails, and lets you try again.

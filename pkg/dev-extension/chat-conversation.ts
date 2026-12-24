@@ -30,7 +30,7 @@
 // is silently dead in the installed plugin. A host creates one of these and passes what it
 // returns to its children as props, which is the one arrangement that cannot break that way.
 
-import { canonicalTool, formatToolOutput } from './chat-format.mjs';
+import { canonicalTool, formatToolOutput, turnBlocks } from './chat-format.mjs';
 import {
   computed, nextTick, onBeforeUnmount, onMounted, ref, watch,
 } from 'vue';
@@ -159,6 +159,15 @@ export interface ConversationSource {
   enabled?: boolean;
 }
 
+/** Something a turn said and what it did next. */
+export interface ConversationBlock {
+  key: string;
+  text: string;
+  html: string;
+  rows: ConversationTurn['toolRows'];
+  records: AskRecord[];
+}
+
 /** One message as something to draw: the parsed turn, plus the HTML and the tool rows. */
 export interface ConversationTurn extends ChatMessage {
   html: string;
@@ -177,6 +186,13 @@ export interface ConversationTurn extends ChatMessage {
   waking?: boolean;
   /** `ended`: a call its turn left without a result, once the turn ended (chat-interrupted.mjs, callEnded). */
   toolRows: (ChatToolCall & { summary: string; summaryHtml: string; decided?: AskMark | null; ended?: { word: string; part: string } })[];
+  /**
+   * What is drawn above the turn's last words, in the order it came: each something it said and the steps it took next,
+   * with the records of what it asked among them (chat-format.mjs, turnBlocks). One block with no text for a turn that
+   * took its steps before it spoke. `said` is the text after them, which `html` draws.
+   */
+  blocks?: ConversationBlock[];
+  said?: string;
   /** What an answered question, plan or subagent's permission left here, drawn after the tool rows (QH3). */
   records?: AskRecord[];
   /** The open card is this turn's question or plan, so it is drawn here, where its record goes once answered. */
@@ -395,6 +411,7 @@ export function normalizeAdapterTurn(raw: any, index = 0): ChatMessage {
       result:        formatted,
       resultIsError: isErr,
       isError:       isErr,
+      ...(Number.isFinite(t?.textAt) ? { textAt: t.textAt } : {}),
     } as ChatToolCall;
   });
   const rawAt = raw?.at ?? raw?.timestamp ?? raw?.createdAt ?? '';
@@ -1630,11 +1647,11 @@ export function useConversation(source: () => ConversationSource) {
   /** The agent's last turn: one before it has ended whatever its adapter says, as the agent speaks again only once a turn's calls are done. */
   const lastSaid = computed(() => shown.value.map((m) => m.role).lastIndexOf('assistant'));
 
-  const turns = computed<ConversationTurn[]>(() => shown.value.map((m, at) => ({
+  const turns = computed<ConversationTurn[]>(() => shown.value.map((m, at) => inOrder({
     ...m,
     ...agyReportNote(m),
     ...(askingTurn.value && m.key === askingTurn.value ? { asking: true } : {}),
-    html:     m.role === 'user' ? renderPlain(m.text, m.parts) : linkPaths(renderMarkdown(m.text)),
+    html:     m.role === 'user' ? renderPlain(m.text, m.parts) : '',
     queued:   !!m.queued,
     inQueue:  !!m.inQueue,
     failed:   !!m.failed,
@@ -1669,7 +1686,42 @@ export function useConversation(source: () => ConversationSource) {
         .map(([call, memo]) => looseRecord(memo, call))
         .filter(Boolean),
     ] as AskRecord[],
-  })));
+  } as ConversationTurn)));
+
+  /**
+   * The turn with its words among its steps, where they came. A turn that spoke only after its steps is drawn as it
+   * always was: its rows in one block, its records after them, its text at the end.
+   */
+  function inOrder(turn: ConversationTurn): ConversationTurn {
+    if (turn.role === 'user') {
+      return turn;
+    }
+    const draw = (text: string) => linkPaths(renderMarkdown(text));
+    const { blocks, tail } = turnBlocks(turn.text, turn.tools);
+    const mixed = blocks.some((block: any) => block.text);
+    const rows = new Map(turn.toolRows.map((row) => [row.id, row]));
+    const placed = new Set<AskRecord>();
+    const out = (mixed ? blocks : [{ key: 0, text: '', items: turn.tools }]).map((block: any): ConversationBlock => {
+      const records = mixed ? block.items.map((call: ChatToolCall) => recordOf(call)).filter(Boolean) as AskRecord[] : [];
+
+      records.forEach((record) => placed.add(record));
+
+      return {
+        // The first block's fold keeps the turn's own key: what was opened before the turn spoke again stays open.
+        key: block.key ? `${ turn.key }:${ block.key }` : turn.key,
+        text: block.text,
+        html: block.text ? draw(block.text) : '',
+        rows: block.items.map((call: ChatToolCall) => rows.get(call.id)).filter(Boolean),
+        records,
+      };
+    }).filter((block: ConversationBlock) => block.text || block.rows.length || block.records.length);
+    const said = mixed ? tail : turn.text;
+    const keys = new Set([...placed].map((record) => record.key));
+
+    return {
+      ...turn, blocks: out, said, html: draw(said), records: (turn.records || []).filter((record) => !keys.has(record.key)),
+    };
+  }
 
   /** The record a question or plan call has once answered, with what this page chose for it when it did. */
   function recordOf(t: ChatToolCall): AskRecord | null {
@@ -6006,6 +6058,8 @@ export function useConversation(source: () => ConversationSource) {
           result:        formatted,
           resultIsError: isErr,
           isError:       isErr,
+          // Where it came in the turn's text: as its adapter says, or, from one that does not, here (turnBlocks).
+          textAt:        tool.textAt ?? prevTool?.textAt ?? String(cur.text || '').length,
         };
 
         if (tIdx >= 0) {

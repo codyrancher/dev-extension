@@ -202,11 +202,11 @@ test('the room\'s shortfall, structured, from the same thresholds as its issues 
 
 const { placeMenu } = await import('../menu-place.mjs');
 const { openLayer, depthOf } = await import('../components/layers.ts');
-const { hoverOpen } = await import('../components/hover-open.ts');
+const { aimAt, hoverOpen } = await import('../components/hover-open.ts');
 const footerModule = await import('../footer-status.mjs');
 
 const UiPopover = compile('components/DevPopover.vue', {
-  placeMenu, depthOf, openLayer, hoverOpen,
+  placeMenu, depthOf, openLayer, hoverOpen, aimAt,
 });
 const ui = (names, tag = 'div') => Object.fromEntries(names.map((n) => [n, stub(n, { tag })]));
 const HoverCard = compile('components/HoverCard.vue', {

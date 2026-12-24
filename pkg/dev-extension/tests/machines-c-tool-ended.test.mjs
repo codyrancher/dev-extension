@@ -54,7 +54,7 @@ async function turnsOf(messages) {
   const at = chatSource.indexOf('  /** The calls drawn in this transcript');
 
   return (await sliced('turns', [
-    `import { canonicalTool } from ${ url('chat-format.mjs') };`,
+    `import { canonicalTool, turnBlocks } from ${ url('chat-format.mjs') };`,
     `import { ASKING_TOOLS, askRecord, looseRecord, permissionMark, planKey } from ${ url('chat-ask-record.mjs') };`,
     `import { callEnded } from ${ url('chat-interrupted.mjs') };`,
     'type ChatMessage = any; type ChatToolCall = any; type ConversationTurn = any; type AskRecord = any;',
@@ -201,14 +201,14 @@ const ui = new Proxy({}, { get: (_, name) => primitive(String(name)) });
 /** The drawer: ChatPane's tool rows for a turn, its own template from the group to the last row, with its own methods. */
 function drawer() {
   const { descriptor } = parse(read('components/ChatPane.vue'), { filename: 'ChatPane.vue' });
-  const find = (node) => ((node.props || []).some((p) => p.name === 'for' && /toolGroup\(m\.toolRows\)/.test(p.exp?.content || ''))
+  const find = (node) => ((node.props || []).some((p) => p.name === 'for' && /toolGroup\(b\.rows\)/.test(p.exp?.content || ''))
     ? node
     : (node.children || []).map(find).find(Boolean));
   const rows = find(descriptor.template.ast);
 
   assert.ok(rows, 'ChatPane draws a turn\'s tool rows from toolGroup');
   const { code, errors } = compileTemplate({
-    source: `<div>${ rows.loc.source }</div>`, filename: 'ChatPane.vue', id: 'tool-rows', compilerOptions: { mode: 'function' },
+    source: `<div><template v-for="b in m.blocks" :key="b.key">${ rows.loc.source }</template></div>`, filename: 'ChatPane.vue', id: 'tool-rows', compilerOptions: { mode: 'function' },
   });
 
   assert.deepEqual(errors, []);

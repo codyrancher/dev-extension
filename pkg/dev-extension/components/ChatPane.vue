@@ -178,12 +178,15 @@ export default {
 
     const hookConversation = conversation.hookContext(openHookModal);
 
-    function turnSegments(m) {
-      if (!m || (m.role !== 'assistant' && m.role !== 'user') || !hasActiveChatHooks() || !hasWorkbenchFence(m.text)) {
+    /** A stretch of a turn's words with its hook blocks cut out, or null when it has none: its last words, or a block's. */
+    function turnSegments(m, block = null) {
+      const text = block ? block.text : m?.said ?? m?.text;
+
+      if (!m || (m.role !== 'assistant' && m.role !== 'user') || !hasActiveChatHooks() || !hasWorkbenchFence(text)) {
         return null;
       }
 
-      return parseChatBlocks(m.text, (md) => linkPaths(renderMarkdown(md)), { turnKey: m.key });
+      return parseChatBlocks(text, (md) => linkPaths(renderMarkdown(md)), { turnKey: block ? `${ block.key }:said` : m.key });
     }
 
     function isLatestTurn(m) {
@@ -945,6 +948,11 @@ export default {
       if ((short || was.focus) && frames < 60) {
         requestAnimationFrame(() => this.applyRestore(false, frames + 1));
       }
+    },
+
+    /** A turn's blocks (chat-conversation.ts, inOrder); a turn made without them is its rows. */
+    blocksOf(m) {
+      return m.blocks || (m.toolRows?.length ? [{ key: m.key, text: '', rows: m.toolRows }] : []);
     },
 
     /** The subagents a message's tool calls started, each with the row that says how it is doing. */
@@ -1961,86 +1969,261 @@ export default {
                       {{ m.thinking }}
                     </UiCode>
                   </UiDisclosure>
+                  <!-- What it said and did, in the order it did: each line of its words over the steps it took next. -->
                   <Stack
-                    v-for="g in (m.toolRows.length ? [toolGroup(m.toolRows)] : [])"
-                    :key="`cmds-${ m.key }`"
+                    v-for="b in blocksOf(m)"
+                    :key="`block-${ b.key }`"
                     gap="1"
+                    data-chat-block
                   >
-                    <UiDisclosure
-                      v-if="g.grouped"
-                      :open="groupOpen(m.key)"
-                      indented
-                      @toggle="toggleGroup(m.key)"
+                    <template
+                      v-for="seg in (b.text ? turnSegments(m, b) || [{ kind: 'markdown', key: `${ b.key }:said`, html: b.html }] : [])"
+                      :key="seg.key"
                     >
-                      <template #summary>
-                        <template v-if="g.running && !groupOpen(m.key)">
-                          <UiWorking size="sm" data-testid="chat-group-running" />
-                          <UiText
-                            size="xs"
-                            tone="muted"
-                            nowrap
-                          >
-                            {{ g.label }}
-                          </UiText>
-                          <UiText
-                            size="xs"
-                            weight="semibold"
-                            mono
-                            nowrap
-                          >
-                            {{ g.running.label || g.running.name }}
-                          </UiText>
-                          <UiRichText
-                            inline
-                            :html="g.running.summaryHtml"
-                          />
-                          <UiText
-                            v-if="g.failed"
-                            size="xs"
-                            tone="error"
-                            nowrap
-                          >
-                            · {{ g.failed }} failed
-                          </UiText>
+                      <UiRichText
+                        v-if="seg.kind === 'markdown' && seg.html"
+                        :html="seg.html"
+                        :size="richSize"
+                        copyable
+                        transcript
+                      />
+                      <ChatHookBlock
+                        v-else-if="seg.kind === 'hook'"
+                        :segment="seg"
+                        :turn="{ key: m.key, at: m.at, latest: isLatestTurn(m) }"
+                        :conversation="hookConversation"
+                        :rich-size="richSize"
+                        transcript
+                      />
+                    </template>
+                    <Stack
+                      v-for="g in (b.rows.length ? [toolGroup(b.rows)] : [])"
+                      :key="`cmds-${ b.key }`"
+                      gap="1"
+                    >
+                      <UiDisclosure
+                        v-if="g.grouped"
+                        :open="groupOpen(b.key)"
+                        indented
+                        @toggle="toggleGroup(b.key)"
+                      >
+                        <template #summary>
+                          <template v-if="g.running && !groupOpen(b.key)">
+                            <UiWorking size="sm" data-testid="chat-group-running" />
+                            <UiText
+                              size="xs"
+                              tone="muted"
+                              nowrap
+                            >
+                              {{ g.label }}
+                            </UiText>
+                            <UiText
+                              size="xs"
+                              weight="semibold"
+                              mono
+                              nowrap
+                            >
+                              {{ g.running.label || g.running.name }}
+                            </UiText>
+                            <UiRichText
+                              inline
+                              :html="g.running.summaryHtml"
+                            />
+                            <UiText
+                              v-if="g.failed"
+                              size="xs"
+                              tone="error"
+                              nowrap
+                            >
+                              · {{ g.failed }} failed
+                            </UiText>
+                          </template>
+                          <template v-else>
+                            <UiText
+                              size="xs"
+                              tone="muted"
+                              nowrap
+                            >
+                              {{ g.label }}
+                            </UiText>
+                            <UiText
+                              v-if="!groupOpen(b.key) && g.breakdown"
+                              size="xs"
+                              tone="muted"
+                              truncate
+                            >
+                              · {{ g.breakdown }}
+                            </UiText>
+                            <UiText
+                              v-if="g.failed"
+                              size="xs"
+                              tone="error"
+                              nowrap
+                            >
+                              · {{ g.failed }} failed
+                            </UiText>
+                            <UiText
+                              v-if="g.ended"
+                              size="xs"
+                              tone="idle"
+                              nowrap
+                              data-testid="chat-group-ended"
+                            >
+                              · {{ g.ended }}
+                            </UiText>
+                          </template>
                         </template>
-                        <template v-else>
-                          <UiText
-                            size="xs"
-                            tone="muted"
-                            nowrap
+                        <Stack gap="1">
+                          <template
+                            v-for="t in b.rows"
+                            :key="t.id"
                           >
-                            {{ g.label }}
-                          </UiText>
-                          <UiText
-                            v-if="!groupOpen(m.key) && g.breakdown"
-                            size="xs"
-                            tone="muted"
-                            truncate
-                          >
-                            · {{ g.breakdown }}
-                          </UiText>
-                          <UiText
-                            v-if="g.failed"
-                            size="xs"
-                            tone="error"
-                            nowrap
-                          >
-                            · {{ g.failed }} failed
-                          </UiText>
-                          <UiText
-                            v-if="g.ended"
-                            size="xs"
-                            tone="idle"
-                            nowrap
-                            data-testid="chat-group-ended"
-                          >
-                            · {{ g.ended }}
-                          </UiText>
-                        </template>
-                      </template>
-                      <Stack gap="1">
+                            <UiDisclosure
+                              :open="toolOpen(t.id)"
+                              :tone="t.resultIsError ? 'error' : t.result === undefined && !t.ended ? 'accent' : 'default'"
+                              @toggle="toggleTool(t.id)"
+                            >
+                              <template #summary>
+                                <UiWorking
+                                  v-if="t.result === undefined && !t.ended"
+                                  size="sm"
+                                  data-testid="chat-tool-running"
+                                />
+                                <UiText
+                                  size="xs"
+                                  weight="semibold"
+                                  mono
+                                  nowrap
+                                  :tone="t.resultIsError ? 'error' : 'default'"
+                                >
+                                  {{ t.label || t.name }}
+                                </UiText>
+                                <UiRichText
+                                  inline
+                                  :html="t.summaryHtml"
+                                />
+                                <template v-if="t.decided && t.decided.word">
+                                  <UiIcon
+                                    v-if="t.decided.check"
+                                    name="icon-checkmark"
+                                    size="xs"
+                                    :tone="t.decided.tone"
+                                  />
+                                  <UiText
+                                    size="xs"
+                                    :tone="t.decided.tone"
+                                    nowrap
+                                    data-testid="chat-tool-decided"
+                                  >
+                                    {{ t.decided.word }}
+                                  </UiText>
+                                </template>
+                                <!-- Its turn ended without its result, which nothing will bring now: how it ended, as the mark (callEnded). -->
+                                <UiText
+                                  v-if="t.ended"
+                                  size="xs"
+                                  tone="idle"
+                                  nowrap
+                                  data-testid="chat-tool-ended"
+                                >
+                                  {{ t.ended.word }}
+                                </UiText>
+                              </template>
+                              <Stack gap="1">
+                                <UiText
+                                  size="xs"
+                                  tone="muted"
+                                  weight="semibold"
+                                >
+                                  IN
+                                </UiText>
+                                <UiCode
+                                  block
+                                  wrap
+                                  max-height="320px"
+                                >
+                                  {{ JSON.stringify(t.input, null, 2) }}
+                                </UiCode>
+                                <UiText
+                                  v-if="t.result !== undefined || t.ended"
+                                  size="xs"
+                                  tone="muted"
+                                  weight="semibold"
+                                >
+                                  OUT
+                                </UiText>
+                                <UiCode
+                                  v-if="t.result !== undefined"
+                                  block
+                                  wrap
+                                  max-height="320px"
+                                  :copy="t.result"
+                                  copy-label="Copy output"
+                                >
+                                  {{ t.result.slice(0, 6000) }}{{ t.result.length > 6000 ? '\n…' : '' }}
+                                </UiCode>
+                                <UiText
+                                  v-else-if="t.ended"
+                                  size="xs"
+                                  tone="muted"
+                                  data-testid="chat-tool-nothing"
+                                >
+                                  Nothing came back.
+                                </UiText>
+                              </Stack>
+                            </UiDisclosure>
+                            <UiText
+                              v-if="t.decided && t.decided.label"
+                              size="xs"
+                              tone="muted"
+                            >
+                              {{ t.decided.label }}
+                            </UiText>
+                            <UiText
+                              v-for="line in (t.decided ? t.decided.lines : [])"
+                              :key="line"
+                              size="sm"
+                              :tone="/^You said:/.test(line) ? 'default' : 'muted'"
+                            >
+                              {{ line }}
+                            </UiText>
+                            <Row
+                              v-if="t.images && t.images.length"
+                              gap="2"
+                              wrap
+                            >
+                              <UiImage
+                                v-for="(image, i) in t.images"
+                                :key="i"
+                                :src="image"
+                                alt="image the tool returned"
+                                width="160px"
+                                @click="viewerData = image"
+                              />
+                            </Row>
+                          </template>
+                        </Stack>
+                      </UiDisclosure>
+                      <Row
+                        v-if="g.grouped && !groupOpen(b.key) && g.images.length"
+                        gap="2"
+                        wrap
+                      >
+                        <UiImage
+                          v-for="(image, i) in g.images"
+                          :key="i"
+                          :src="image"
+                          alt="image a command returned"
+                          width="160px"
+                          @click="viewerData = image"
+                        />
+                      </Row>
+                      <Stack
+                        v-if="!g.grouped"
+                        gap="1"
+                      >
                         <template
-                          v-for="t in m.toolRows"
+                          v-for="t in b.rows"
                           :key="t.id"
                         >
                           <UiDisclosure
@@ -2168,154 +2351,12 @@ export default {
                           </Row>
                         </template>
                       </Stack>
-                    </UiDisclosure>
-                    <Row
-                      v-if="g.grouped && !groupOpen(m.key) && g.images.length"
-                      gap="2"
-                      wrap
-                    >
-                      <UiImage
-                        v-for="(image, i) in g.images"
-                        :key="i"
-                        :src="image"
-                        alt="image a command returned"
-                        width="160px"
-                        @click="viewerData = image"
-                      />
-                    </Row>
-                    <Stack
-                      v-if="!g.grouped"
-                      gap="1"
-                    >
-                      <template
-                        v-for="t in m.toolRows"
-                        :key="t.id"
-                      >
-                        <UiDisclosure
-                          :open="toolOpen(t.id)"
-                          :tone="t.resultIsError ? 'error' : t.result === undefined && !t.ended ? 'accent' : 'default'"
-                          @toggle="toggleTool(t.id)"
-                        >
-                          <template #summary>
-                            <UiWorking
-                              v-if="t.result === undefined && !t.ended"
-                              size="sm"
-                              data-testid="chat-tool-running"
-                            />
-                            <UiText
-                              size="xs"
-                              weight="semibold"
-                              mono
-                              nowrap
-                              :tone="t.resultIsError ? 'error' : 'default'"
-                            >
-                              {{ t.label || t.name }}
-                            </UiText>
-                            <UiRichText
-                              inline
-                              :html="t.summaryHtml"
-                            />
-                            <template v-if="t.decided && t.decided.word">
-                              <UiIcon
-                                v-if="t.decided.check"
-                                name="icon-checkmark"
-                                size="xs"
-                                :tone="t.decided.tone"
-                              />
-                              <UiText
-                                size="xs"
-                                :tone="t.decided.tone"
-                                nowrap
-                                data-testid="chat-tool-decided"
-                              >
-                                {{ t.decided.word }}
-                              </UiText>
-                            </template>
-                            <!-- Its turn ended without its result, which nothing will bring now: how it ended, as the mark (callEnded). -->
-                            <UiText
-                              v-if="t.ended"
-                              size="xs"
-                              tone="idle"
-                              nowrap
-                              data-testid="chat-tool-ended"
-                            >
-                              {{ t.ended.word }}
-                            </UiText>
-                          </template>
-                          <Stack gap="1">
-                            <UiText
-                              size="xs"
-                              tone="muted"
-                              weight="semibold"
-                            >
-                              IN
-                            </UiText>
-                            <UiCode
-                              block
-                              wrap
-                              max-height="320px"
-                            >
-                              {{ JSON.stringify(t.input, null, 2) }}
-                            </UiCode>
-                            <UiText
-                              v-if="t.result !== undefined || t.ended"
-                              size="xs"
-                              tone="muted"
-                              weight="semibold"
-                            >
-                              OUT
-                            </UiText>
-                            <UiCode
-                              v-if="t.result !== undefined"
-                              block
-                              wrap
-                              max-height="320px"
-                              :copy="t.result"
-                              copy-label="Copy output"
-                            >
-                              {{ t.result.slice(0, 6000) }}{{ t.result.length > 6000 ? '\n…' : '' }}
-                            </UiCode>
-                            <UiText
-                              v-else-if="t.ended"
-                              size="xs"
-                              tone="muted"
-                              data-testid="chat-tool-nothing"
-                            >
-                              Nothing came back.
-                            </UiText>
-                          </Stack>
-                        </UiDisclosure>
-                        <UiText
-                          v-if="t.decided && t.decided.label"
-                          size="xs"
-                          tone="muted"
-                        >
-                          {{ t.decided.label }}
-                        </UiText>
-                        <UiText
-                          v-for="line in (t.decided ? t.decided.lines : [])"
-                          :key="line"
-                          size="sm"
-                          :tone="/^You said:/.test(line) ? 'default' : 'muted'"
-                        >
-                          {{ line }}
-                        </UiText>
-                        <Row
-                          v-if="t.images && t.images.length"
-                          gap="2"
-                          wrap
-                        >
-                          <UiImage
-                            v-for="(image, i) in t.images"
-                            :key="i"
-                            :src="image"
-                            alt="image the tool returned"
-                            width="160px"
-                            @click="viewerData = image"
-                          />
-                        </Row>
-                      </template>
                     </Stack>
+                    <ChatAskRecord
+                      v-for="record in b.records || []"
+                      :key="record.key"
+                      :record="record"
+                    />
                   </Stack>
                   <!-- What an answered question or plan left, in place of its row; a subagent's permission, where it was answered. -->
                   <ChatAskRecord

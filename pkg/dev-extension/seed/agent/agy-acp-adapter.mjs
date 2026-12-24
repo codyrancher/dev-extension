@@ -887,6 +887,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
         status:     update.status || 'in_progress',
         rawInput:   update.rawInput ?? update.input ?? null,
         rawOutput:  truncateToolOutput(update.rawOutput ?? update.output ?? null),
+        textAt:     turn.text.length,
       };
 
       turn.toolCalls.push(call);
@@ -915,6 +916,7 @@ export class AgyAcpAdapter extends ProviderAdapter {
           status:     update.status || 'completed',
           rawInput:   update.rawInput ?? null,
           rawOutput:  null,
+          textAt:     turn.text.length,
         };
         turn.toolCalls.push(call);
       }

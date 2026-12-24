@@ -17,7 +17,7 @@
 //     read "Partial answer API Error: Connection lost mid-response…" as one bubble.
 import { splitPasted, promptTextOf, metaTurnStart } from './chat-state.mjs';
 import { elapsedText } from './subagents.mjs';
-import { toolKind, plain } from './chat-format.mjs';
+import { callsAfter, toolKind, plain } from './chat-format.mjs';
 
 /*
  * Who the log is for.
@@ -524,11 +524,16 @@ export function parseClaudeTranscript(lines) {
       at:       when,
     };
 
+    const said = [];
+
     for (const block of blocks) {
+      if (block.type === 'text') {
+        said.push(String(block.text || ''));
+      }
       // claude's own tools, and the ones the API runs for it (web search and fetch, code
       // execution, MCP through the API), whose results arrive in the same line.
       if (block.type === 'tool_use' || block.type === 'server_tool_use' || block.type === 'mcp_tool_use') {
-        const call = { id: block.id, name: block.type === 'tool_use' ? block.name : `${ block.server_name ? `${ block.server_name } · ` : '' }${ block.name }`, input: block.input };
+        const call = { id: block.id, name: block.type === 'tool_use' ? block.name : `${ block.server_name ? `${ block.server_name } · ` : '' }${ block.name }`, input: block.input, textAt: said.join('\n').trim().length };
 
         calls.set(block.id, call);
         message.tools.push(call);
@@ -547,8 +552,8 @@ export function parseClaudeTranscript(lines) {
       const last = messages[messages.length - 1];
 
       if (last && last.role === 'assistant' && last.at && when && Math.abs(Date.parse(when) - Date.parse(last.at)) < 90_000) {
+        last.tools.push(...callsAfter(last.text, message.text, message.tools));
         last.text = [last.text, message.text].filter(Boolean).join('\n\n');
-        last.tools.push(...message.tools);
         last.thinking = [last.thinking, message.thinking].filter(Boolean).join('\n\n');
       } else {
         messages.push(message);

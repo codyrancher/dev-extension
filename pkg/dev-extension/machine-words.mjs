@@ -286,6 +286,15 @@ function names(list) {
   return shown.length > 1 ? `${ shown.slice(0, -1).join(', ') } and ${ shown[shown.length - 1] }` : shown.join('');
 }
 
+/** What a Remove's dialog says when it failed: `name` is still there, and why (components/ask.ts, `failed`). */
+export function machineNotRemovedSaid(name, error) {
+  const why = error?.name === 'AbortError' ? 'it took too long to answer.'
+    : error instanceof TypeError ? 'this Rancher could not be reached.'
+      : String(error?.message || error);
+
+  return `${ name } was not removed: ${ why }`;
+}
+
 /** The confirmation for removing a machine (M9): what goes, what stays, and the authorized_keys line left to the person. */
 export function machineRemoveQuestion(machine) {
   const { name } = machine;

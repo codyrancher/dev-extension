@@ -55,8 +55,9 @@ const props = defineProps<{
   reconnecting?: boolean;
 }>();
 
-/** Its tool calls, folded once there are two or more: see toolGroup in chat-state.mjs. */
-const group = computed(() => toolGroup(props.turn.toolRows));
+/** What it said and did, in the order it did, each stretch of calls folded once there are two or more: see toolGroup in chat-state.mjs. */
+const blocks = computed(() => (props.turn.blocks || (props.turn.toolRows?.length ? [{ key: props.turn.key, text: '', html: '', rows: props.turn.toolRows, records: [] }] : []))
+  .map((block) => ({ ...block, group: toolGroup(block.rows), said: block.text ? segmentsOf(block.text, `${ block.key }:said`) || [{ kind: 'markdown', key: `${ block.key }:said`, html: block.html }] : [] })));
 // A credential this turn was refused for, with a way to connect it: the inbox item's copy in place.
 const waits = computed(() => (props.turn.role === 'assistant' || props.turn.role === 'note'
   ? credentialWaitsOf(props.turn.text, props.turn.toolRows)
@@ -64,14 +65,11 @@ const waits = computed(() => (props.turn.role === 'assistant' || props.turn.role
 const launches = computed(() => (props.subagents?.length ? (props.turn.toolRows || []).filter((t: any) => LAUNCH_TOOLS.includes(t.name)).map((t: any) => ({ call: t, row: launchRow(props.subagents || [], t) })).filter((l: any) => l.row) : []));
 
 /** Followed from the `<details>` itself, so the images a call returned show while it is folded. */
-const cmdsOpen = ref(!!props.commands);
+const cmdsOpen = ref<Record<string, boolean>>({});
+const cmdsShown = (key: string) => cmdsOpen.value[key] ?? !!props.commands;
 const thoughtOpen = ref(!!props.thoughts);
 const summaryOpen = ref(false);
 const detailOpen = ref(false);
-
-function onCmdsToggle(event: Event) {
-  cmdsOpen.value = (event.target as HTMLDetailsElement).open;
-}
 
 const emit = defineEmits<{
   (e: 'resend', turn: ConversationTurn): void;
@@ -148,13 +146,15 @@ const firstLine = computed(() => (props.turn.text || '').split('\n').find((l) =>
 const copyable = computed(() => (props.turn.role === 'user' || props.turn.role === 'assistant') && !!(props.turn.text || '').trim());
 
 /** Fast-path to `<UiRichText>` when no chat hooks are active or no `workbench:` fence appears. */
-const hookSegments = computed(() => {
-  if ((props.turn.role !== 'assistant' && props.turn.role !== 'user') || !hasActiveChatHooks() || !hasWorkbenchFence(props.turn.text)) {
+const hookSegments = computed(() => segmentsOf(props.turn.said ?? props.turn.text, props.turn.key));
+
+function segmentsOf(text: string, turnKey: string): any[] | null {
+  if ((props.turn.role !== 'assistant' && props.turn.role !== 'user') || !hasActiveChatHooks() || !hasWorkbenchFence(text)) {
     return null;
   }
 
-  return parseChatBlocks(props.turn.text, (md: string) => linkPaths(renderMarkdown(md)), { turnKey: props.turn.key });
-});
+  return parseChatBlocks(text, (md: string) => linkPaths(renderMarkdown(md)), { turnKey });
+}
 </script>
 
 <template>
@@ -260,50 +260,63 @@ const hookSegments = computed(() => {
       </UiDisclosure>
 
       <!--
-        What it ran, under its thinking and above what it said: the order it happened in. Two or
-        more fold into one Commands row whose head says how many, what failed and what is running.
+        What it said and ran, under its thinking: each line of its words over the calls it made next. Two or
+        more calls fold into one Commands row whose head says how many, what failed and what is running.
       -->
-      <UiDisclosure
-        v-if="group.grouped"
-        v-model:open="cmdsOpen"
-        indented
-      >
-        <template #summary>
-          <UiText size="xs" tone="muted">{{ group.label }}</UiText>
-          <UiText v-if="group.failed" size="xs" tone="error">{{ group.failed }} failed</UiText>
-          <UiText v-if="group.ended" size="xs" tone="idle" data-testid="chat-group-ended">{{ group.ended }}</UiText>
-          <template v-if="group.running && !cmdsOpen">
-            <UiWorking size="sm" data-testid="chat-group-running" />
-            <UiText size="xs" tone="accent" truncate>{{ group.running.label || group.running.name }}</UiText>
-          </template>
-        </template>
-        <Stack gap="1">
-          <ChatToolRow
-            v-for="call in turn.toolRows"
-            :key="call.id"
-            :call="call"
-            :tool-io="toolIo"
+      <Stack v-for="b in blocks" :key="`block-${ b.key }`" gap="1" data-chat-block>
+        <template v-for="seg in b.said" :key="seg.key">
+          <UiRichText v-if="seg.kind === 'markdown' && seg.html" :html="seg.html" copyable />
+          <ChatHookBlock
+            v-else-if="seg.kind === 'hook'"
+            :segment="seg"
+            :turn="{ key: turn.key, at: turn.at, latest: Boolean(latest) }"
+            :conversation="conversation || null"
           />
-        </Stack>
-      </UiDisclosure>
-      <Row v-if="group.grouped && !cmdsOpen && group.images.length" gap="2" wrap>
-        <UiImage
-          v-for="(image, i) in group.images"
-          :key="i"
-          :src="image"
-          alt="image a command returned"
-          width="180px"
-          height="120px"
-          fit="contain"
-          radius="xs"
+        </template>
+        <UiDisclosure
+          v-if="b.group.grouped"
+          :open="cmdsShown(b.key)"
+          @update:open="(on: boolean) => (cmdsOpen = { ...cmdsOpen, [b.key]: on })"
+          indented
+        >
+          <template #summary>
+            <UiText size="xs" tone="muted">{{ b.group.label }}</UiText>
+            <UiText v-if="b.group.failed" size="xs" tone="error">{{ b.group.failed }} failed</UiText>
+            <UiText v-if="b.group.ended" size="xs" tone="idle" data-testid="chat-group-ended">{{ b.group.ended }}</UiText>
+            <template v-if="b.group.running && !cmdsShown(b.key)">
+              <UiWorking size="sm" data-testid="chat-group-running" />
+              <UiText size="xs" tone="accent" truncate>{{ b.group.running.label || b.group.running.name }}</UiText>
+            </template>
+          </template>
+          <Stack gap="1">
+            <ChatToolRow
+              v-for="call in b.rows"
+              :key="call.id"
+              :call="call"
+              :tool-io="toolIo"
+            />
+          </Stack>
+        </UiDisclosure>
+        <Row v-if="b.group.grouped && !cmdsShown(b.key) && b.group.images.length" gap="2" wrap>
+          <UiImage
+            v-for="(image, i) in b.group.images"
+            :key="i"
+            :src="image"
+            alt="image a command returned"
+            width="180px"
+            height="120px"
+            fit="contain"
+            radius="xs"
+          />
+        </Row>
+        <ChatToolRow
+          v-for="call in (b.group.grouped ? [] : b.rows)"
+          :key="call.id"
+          :call="call"
+          :tool-io="toolIo"
         />
-      </Row>
-      <ChatToolRow
-        v-for="call in (group.grouped ? [] : turn.toolRows)"
-        :key="call.id"
-        :call="call"
-        :tool-io="toolIo"
-      />
+        <ChatAskRecord v-for="record in b.records || []" :key="record.key" :record="record" />
+      </Stack>
       <!-- What an answered question or plan left, in place of its row; a subagent's permission, where it was answered. -->
       <ChatAskRecord v-for="record in turn.records || []" :key="record.key" :record="record" />
       <!-- The open card, when it is this turn's question or plan (ChatTurns passes it): where its record goes. -->

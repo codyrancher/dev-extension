@@ -271,7 +271,7 @@ test('AgyAcpAdapter runs full JSON-RPC lifecycle with streaming deltas, tool cal
 
   assert.equal(events.some((e) => e.type === ADAPTER_EVENT_TYPES.TURN_START), true);
   assert.equal(events.some((e) => e.type === ADAPTER_EVENT_TYPES.TURN_DELTA && e.channel === 'thought'), true);
-  assert.equal(events.some((e) => e.type === ADAPTER_EVENT_TYPES.TOOL_CALL && e.toolCall.toolCallId === 'tc-1'), true);
+  assert.equal(events.find((e) => e.type === ADAPTER_EVENT_TYPES.TOOL_CALL && e.toolCall.toolCallId === 'tc-1').toolCall.textAt, 'ACP is '.length, 'after what it had said');
   assert.equal(events.some((e) => e.type === ADAPTER_EVENT_TYPES.TOOL_RESULT && e.toolCall.status === 'completed'), true);
   assert.equal(events.some((e) => e.type === ADAPTER_EVENT_TYPES.TURN_END), true);
 

@@ -57,6 +57,14 @@ export interface AskQuestion {
    * rejects with what it threw.
    */
   work?: (text: string) => Promise<unknown>;
+  /**
+   * With `work`: what the dialog says when the work throws, staying up so the same press tries again. Without it the
+   * dialog closes and the page says the failure somewhere else, which reads as a press that did nothing when that
+   * place is far from the dialog (a machine's Remove, said only in the footer's corner).
+   */
+  failed?: (error: unknown) => string;
+  /** Set by this file from `failed`; DevDialog says it. */
+  error?: string;
   /** Set by this file while `work` runs; DevDialog draws it. */
   busy?: boolean;
 }
@@ -74,16 +82,20 @@ export interface Asking {
 
 function put(q: AskQuestion, show: (asking: Asking | null) => void): Promise<string | null> {
   // The work is this file's to run, not a prop for the dialog.
-  const { work, ...question } = q;
+  const { work, failed, ...question } = q;
 
   return new Promise((resolve, reject) => {
     let answered = false;
+    // Closed, or its page gone, while the work ran: a failure then has no dialog to be said in.
+    let left = false;
 
     const answer = (ok: boolean, text = '') => {
       // Escape and the backdrop both reach here, and so does unmounting - and so does all of
       // that while the work runs: answering twice would resolve a promise that has already
       // moved on.
       if (answered) {
+        left = left || !ok;
+
         return;
       }
       answered = true;
@@ -93,6 +105,12 @@ function put(q: AskQuestion, show: (asking: Asking | null) => void): Promise<str
           show(null);
           resolve(text);
         }, (e) => {
+          if (failed && !left) {
+            answered = false;
+            show({ question: { ...question, error: failed(e) }, answer });
+
+            return;
+          }
           show(null);
           reject(e);
         });

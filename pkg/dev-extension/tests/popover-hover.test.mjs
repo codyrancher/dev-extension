@@ -10,10 +10,10 @@ import {
 
 const { placeMenu } = await import('../menu-place.mjs');
 const { openLayer, depthOf } = await import('../components/layers.ts');
-const { hoverOpen } = await import('../components/hover-open.ts');
+const { aimAt, hoverOpen, onTheWay } = await import('../components/hover-open.ts');
 
 const Pop = compile('components/DevPopover.vue', {
-  placeMenu, depthOf, openLayer, hoverOpen,
+  placeMenu, depthOf, openLayer, hoverOpen, aimAt,
 });
 const { h, ref } = Vue;
 
@@ -456,4 +456,100 @@ test('an arrow in a field inside a hover panel moves its caret, not the focus', 
   assert.equal(key(document.activeElement, 'ArrowDown').defaultPrevented, false);
   assert.equal(document.activeElement.id, 'field');
   assert.equal(key(document.activeElement, 'Home').defaultPrevented, false);
+});
+
+/** Two machines' rows with a card each to their left, laid out as the footer's list is at 1440 (home over lab). */
+function twoCards(t) {
+  const cascade = (name) => h(Pop, { hover: 'cascade', side: 'left', role: 'dialog', 'aria-label': name }, {
+    trigger: ({ attrs }) => h('button', { ...attrs, id: `row-${ name }` }, name),
+    default: () => [h('button', {}, `Remove ${ name }`)],
+  });
+  const shown = mount(() => h(Pop, { hover: true, side: 'above', role: 'group', 'aria-label': 'Machines' }, {
+    trigger: ({ attrs }) => h('button', { ...attrs, id: 'machines' }, '2 problems'),
+    default: () => [cascade('home'), cascade('lab')],
+  }));
+
+  t.after(() => shown.unmount());
+  click(document.getElementById('machines'));
+
+  const at = (target, type, x, y) => {
+    const event = new window.Event(type, { bubbles: type === 'pointermove' });
+
+    Object.defineProperties(event, { pointerType: { value: 'mouse' }, clientX: { value: x }, clientY: { value: y } });
+    target.dispatchEvent(event);
+  };
+
+  return {
+    at,
+    row:  (name) => document.getElementById(`row-${ name }`),
+    card: () => [...document.querySelectorAll('[role="dialog"].dev-popover')].map((el) => el.getAttribute('aria-label')).join(),
+    async open(name) {
+      at(this.row(name), 'pointerenter', 1290, 771);
+      await tick(300);
+      const panel = document.querySelector('[role="dialog"].dev-popover');
+
+      panel.getBoundingClientRect = () => ({ left: 850, right: 1150, top: 560, bottom: 850, width: 300, height: 290 });
+
+      return panel;
+    },
+  };
+}
+
+test('on its way to a card the pointer crosses another row, and the card stays the one it was heading for', async(t) => {
+  const ui = twoCards(t);
+
+  await flush();
+  const panel = await ui.open('home');
+
+  assert.equal(ui.card(), 'home');
+  // Down and to the left, over lab's row for longer than its card takes to open, to home's button.
+  ui.at(ui.row('home'), 'pointerleave', 1262, 789);
+  ui.at(ui.row('lab'), 'pointerenter', 1262, 789);
+  for (let i = 1; i <= 5; i++) {
+    ui.at(document.body, 'pointermove', 1262 - i * 20, 789 + i * 5);
+    await tick(120);
+    assert.equal(ui.card(), 'home', `${ i * 120 } ms over lab's row`);
+  }
+  ui.at(ui.row('lab'), 'pointerleave', 1155, 815);
+  ui.at(panel, 'pointerenter', 1149, 817);
+  await tick(2000);
+  assert.equal(ui.card(), 'home', 'and it is still home\'s once the pointer is on it');
+});
+
+test('a pointer that comes to rest on the other row gets that row\'s card', async(t) => {
+  const ui = twoCards(t);
+
+  await flush();
+  await ui.open('home');
+  ui.at(ui.row('home'), 'pointerleave', 1262, 789);
+  ui.at(ui.row('lab'), 'pointerenter', 1262, 789);
+  ui.at(document.body, 'pointermove', 1250, 792);
+  await tick(250);
+  assert.equal(ui.card(), 'home', 'resting: not yet');
+  await tick(300);
+  assert.equal(ui.card(), 'lab', 'it came to rest on lab');
+});
+
+test('straight down the rows there is no wait beyond the card\'s own', async(t) => {
+  const ui = twoCards(t);
+
+  await flush();
+  await ui.open('home');
+  ui.at(ui.row('home'), 'pointerleave', 1290, 789);
+  ui.at(ui.row('lab'), 'pointerenter', 1290, 789);
+  ui.at(document.body, 'pointermove', 1290, 806);
+  await tick(300);
+  assert.equal(ui.card(), 'lab');
+});
+
+test('the way to a card is the triangle to its near edge, on either side', () => {
+  const box = { left: 850, right: 1150, top: 560, bottom: 850 };
+  const from = { x: 1262, y: 789 };
+
+  assert.equal(onTheWay(from, { x: 1200, y: 805 }, box), true);
+  assert.equal(onTheWay(from, { x: 1200, y: 700 }, box), true, 'up to the card\'s top');
+  assert.equal(onTheWay(from, { x: 1255, y: 830 }, box), false, 'down the rows');
+  assert.equal(onTheWay(from, { x: 1300, y: 789 }, box), false, 'away from it');
+  assert.equal(onTheWay({ x: 700, y: 789 }, { x: 790, y: 805 }, box), true, 'a card to the right');
+  assert.equal(onTheWay({ x: 1000, y: 900 }, { x: 1000, y: 870 }, box), false, 'not beside it');
 });

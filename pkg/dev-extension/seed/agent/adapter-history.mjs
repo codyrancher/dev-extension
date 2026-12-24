@@ -282,7 +282,7 @@ export function hydrateClaudeTurns(sessionId, opts = {}) {
     const turns = [];
     const toolCallsById = new Map();
     let currentAssistant = null;
-    // message.id -> its { texts, thoughts, toolCalls }, which the message's later lines add to (or replace).
+    // message.id -> its { texts, thoughts, toolCalls, after }, `after` being how many of its texts each call followed, which the message's later lines add to (or replace).
     let currentSteps = [];
     let currentStepsById = new Map();
     let seq = 0;
@@ -300,12 +300,17 @@ export function hydrateClaudeTurns(sessionId, opts = {}) {
         for (const t of step.thoughts) {
           thought = appendSection(thought, t);
         }
+        // How long the turn's text is before the step's first text, its second, and so on: where each call came in it.
+        const lengths = [text.length];
+
         for (const t of step.texts) {
           text = appendSection(text, t);
+          lengths.push(text.length);
         }
         for (const call of step.toolCalls) {
           if (!seenTools.has(call.toolCallId)) {
             seenTools.add(call.toolCallId);
+            call.textAt = lengths[step.after.get(call.toolCallId)] ?? text.length;
             toolCalls.push(call);
           }
         }
@@ -399,6 +404,7 @@ export function hydrateClaudeTurns(sessionId, opts = {}) {
         const texts = [];
         const thoughts = [];
         const toolCalls = [];
+        const after = new Map();
 
         if (typeof content === 'string') {
           if (content) {
@@ -433,6 +439,7 @@ export function hydrateClaudeTurns(sessionId, opts = {}) {
               }
               toolCallsById.set(toolCallId, call);
               toolCalls.push(call);
+              after.set(toolCallId, texts.length);
             }
           }
         }
@@ -451,16 +458,26 @@ export function hydrateClaudeTurns(sessionId, opts = {}) {
           // Replacing kept only the last line, losing every text a tool call followed.
           const add = (held, more) => held.push(...more.filter((t) => !held.includes(t)));
 
+          const had = prevStep.texts.length;
+
           add(prevStep.texts, texts);
           add(prevStep.thoughts, thoughts);
           prevStep.toolCalls.push(...toolCalls);
+          for (const [id, n] of after) {
+            if (!prevStep.after.has(id)) {
+              prevStep.after.set(id, had + n);
+            }
+          }
         } else if (prevStep) {
           // Several blocks: the whole message so far, as older transcripts wrote it.
           prevStep.texts = texts;
           prevStep.thoughts = thoughts;
           prevStep.toolCalls = toolCalls;
+          prevStep.after = after;
         } else {
-          const step = { texts, thoughts, toolCalls };
+          const step = {
+            texts, thoughts, toolCalls, after,
+          };
 
           currentStepsById.set(msgId, step);
           currentSteps.push(step);
@@ -607,6 +624,7 @@ export function hydrateAgyTurns(sessionId, opts = {}) {
           rawOutput: entry.rawOutput ?? entry.output ?? null,
         };
 
+        call.textAt = turn.text.length;
         turn.toolCalls.push(call);
         toolCallsById.set(toolCallId, call);
         pendingCalls.push(call);
@@ -666,6 +684,7 @@ export function hydrateAgyTurns(sessionId, opts = {}) {
             rawOutput: c.rawOutput ?? c.output ?? null,
           };
 
+          call.textAt = turn.text.length;
           turn.toolCalls.push(call);
           toolCallsById.set(toolCallId, call);
           if (call.rawOutput === null) {

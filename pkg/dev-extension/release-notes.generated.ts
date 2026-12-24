@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1058",
+    "date": "2026-12-24",
+    "summary": "A chat shows each thing the agent says above the steps it took next, and nested lists keep their shape. Removing a machine says why when it fails, and lets you try again."
+  },
+  {
     "version": "0.3.1057",
     "date": "2026-12-24",
     "summary": "Adding a machine takes the ssh command you already use and asks for a password only when the machine wants one. Then you pick one of its folders to open as a workspace."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1029",
     "date": "2026-12-20",
     "summary": "The notification bell, the Assistant button and the phone's menu button pulse while something is unseen, a failing hook included; the bell no longer has an item for Live being ahead."
-  },
-  {
-    "version": "0.3.1028",
-    "date": "2026-12-20",
-    "summary": "Create workspace puts \"Create a workspace to fix \" in the box with the cursor after it, for the person to name the issue, and on a phone it opens the keyboard there too."
   }
 ];
 

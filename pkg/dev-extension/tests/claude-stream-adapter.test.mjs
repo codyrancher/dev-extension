@@ -280,7 +280,8 @@ test('ClaudeStreamAdapter parses streaming deltas, tool_use, tool_result, and re
 
   assert.equal(events.some((e) => e.type === ADAPTER_EVENT_TYPES.TURN_START), true);
   assert.equal(events.some((e) => e.type === ADAPTER_EVENT_TYPES.TURN_DELTA && e.channel === 'thought'), true);
-  assert.equal(events.some((e) => e.type === ADAPTER_EVENT_TYPES.TOOL_CALL && e.toolCall.toolCallId === 'toolu_1'), true);
+  assert.equal(events.find((e) => e.type === ADAPTER_EVENT_TYPES.TOOL_CALL && e.toolCall.toolCallId === 'toolu_1').toolCall.textAt, 'Found '.length, 'after what it had said');
+  assert.equal(adapter.state.turns.at(-1).toolCalls[0].textAt, 'Found '.length);
   assert.equal(events.some((e) => e.type === ADAPTER_EVENT_TYPES.TOOL_RESULT && e.toolCall.status === 'completed' && e.toolCall.rawOutput === 'export const x = 1;'), true);
   assert.equal(events.some((e) => e.type === ADAPTER_EVENT_TYPES.TURN_END), true);
 

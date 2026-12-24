@@ -192,7 +192,8 @@ test('ChatTurn draws its ask slot right after its records, where an answered que
   const ELEMENT = 1;
   const root = parse(read('components/chat/ChatTurn.vue'), { filename: 'ChatTurn.vue' }).descriptor.template.ast;
   const find = (node, keep, under = null) => (keep(node) ? [{ node, under }] : []).concat(...(node.children || []).filter((c) => c.type === ELEMENT).map((c) => find(c, keep, node)));
-  const [record] = find(root, (n) => n.tag === 'ChatAskRecord');
+  // The last of them: the ones before it are drawn in the blocks of a turn that spoke between its steps.
+  const record = find(root, (n) => n.tag === 'ChatAskRecord').at(-1);
   const slots = find(root, (n) => n.tag === 'slot' && (n.props || []).some((p) => p.name === 'name' && p.value?.content === 'ask'));
 
   assert.equal(slots.length, 1);

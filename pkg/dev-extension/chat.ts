@@ -24,6 +24,8 @@ import { parseClaudeTranscript, noteFrom as noteFromTranscript } from './chat-tr
 import { unmargin } from './chat-dialog.mjs';
 
 export interface ChatToolCall {
+  /** How much of its turn's text came before it (chat-format.mjs, turnBlocks). */
+  textAt?: number;
   id: string;
   name: string;
   input: unknown;
@@ -204,6 +206,73 @@ function isTableStart(lines: string[], i: number): boolean {
   return i + 1 < lines.length && lines[i].includes('|') && isDelimiterRow(lines[i + 1]);
 }
 
+/** A list item's line: its indent, its marker, the room after it, its words. */
+const LIST_ITEM = /^(\s*)([-*+]|\d+\.)(\s+)(.*)$/;
+/** What starts a block of its own inside an item, rather than carrying its first line on. */
+const ITEM_BLOCK = /^\s*(?:```|>|\||#{1,6}\s|(?:[-*+]|\d+\.)\s)/;
+
+/**
+ * The list that starts at `lines[from]`, and the line after it.
+ *
+ * An item holds what is indented under it: more words, a nested list, a fence, a second paragraph. A blank line between
+ * two items leaves them one list, and a list goes on from the number it is written with: numbered points with bullets
+ * under them were drawn as a new list for every point, each a 1 and a 2 (2026-12-24).
+ */
+function renderList(lines: string[], from: number): { html: string; next: number } {
+  const first = LIST_ITEM.exec(lines[from]) as RegExpExecArray;
+  const indent = first[1].length;
+  const ordered = /\d/.test(first[2]);
+  const depth = (line: string) => line.length - line.trimStart().length;
+  const sibling = (line: string) => {
+    const item = LIST_ITEM.exec(line);
+
+    return !!item && item[1].length < indent + 2 && /\d/.test(item[2]) === ordered;
+  };
+  const items: string[] = [];
+  let i = from;
+
+  while (i < lines.length && sibling(lines[i])) {
+    const item = LIST_ITEM.exec(lines[i++]) as RegExpExecArray;
+    const within = item[1].length + item[2].length + item[3].length;
+    let words = item[4];
+
+    while (i < lines.length && depth(lines[i]) >= 2 && lines[i].trim() && !ITEM_BLOCK.test(lines[i])) {
+      words += ` ${ lines[i++].trim() }`;
+    }
+    const under: string[] = [];
+    let fenced = false;
+
+    while (i < lines.length) {
+      const line = lines[i];
+      // Past blank lines, what is indented is still the item's.
+      const next = fenced ? line : lines.slice(i).find((l) => l.trim());
+
+      if (!fenced && (next === undefined || depth(next) < indent + 2)) {
+        break;
+      }
+      if (/^\s*```/.test(line)) {
+        fenced = !fenced;
+      }
+      under.push(line.slice(Math.min(depth(line), within)));
+      i++;
+    }
+    items.push(`<li>${ inline(words) }${ under.length ? renderMarkdown(under.join('\n')) : '' }</li>`);
+    // Blank lines between two items of one list are not its end.
+    let ahead = i;
+
+    while (ahead < lines.length && !lines[ahead].trim()) {
+      ahead++;
+    }
+    if (ahead < lines.length && sibling(lines[ahead])) {
+      i = ahead;
+    }
+  }
+  const tag = ordered ? 'ol' : 'ul';
+  const start = ordered && Number.parseInt(first[2], 10) !== 1 ? ` start="${ Number.parseInt(first[2], 10) }"` : '';
+
+  return { html: `<${ tag }${ start }>${ items.join('') }</${ tag }>`, next: i };
+}
+
 /**
  * Markdown to HTML: paragraphs, headings, fenced code, lists, tables, blockquotes, inline code,
  * bold, italics and links. What claude writes in a reply; anything else stays as text.
@@ -239,21 +308,11 @@ export function renderMarkdown(text: string): string {
       continue;
     }
 
-    if (/^\s*([-*+]|\d+\.)\s+/.test(line)) {
-      const ordered = /^\s*\d+\./.test(line);
-      const items: string[] = [];
+    if (LIST_ITEM.test(line)) {
+      const list = renderList(lines, i);
 
-      while (i < lines.length && /^\s*([-*+]|\d+\.)\s+/.test(lines[i])) {
-        let item = lines[i].replace(/^\s*([-*+]|\d+\.)\s+/, '');
-
-        i++;
-        // Continuation lines, indented.
-        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+\.)\s+/.test(lines[i])) {
-          item += ` ${ lines[i++].trim() }`;
-        }
-        items.push(`<li>${ inline(item) }</li>`);
-      }
-      out.push(`<${ ordered ? 'ol' : 'ul' }>${ items.join('') }</${ ordered ? 'ol' : 'ul' }>`);
+      out.push(list.html);
+      i = list.next;
       continue;
     }
 
@@ -301,7 +360,7 @@ export function renderMarkdown(text: string): string {
 
     const para: string[] = [];
 
-    while (i < lines.length && lines[i].trim() && !/^\s*```/.test(lines[i]) && !/^(#{1,6})\s+/.test(lines[i]) && !/^\s*([-*+]|\d+\.)\s+/.test(lines[i]) && !/^\s*>\s?/.test(lines[i]) && !isTableStart(lines, i)) {
+    while (i < lines.length && lines[i].trim() && !/^\s*```/.test(lines[i]) && !/^(#{1,6})\s+/.test(lines[i]) && !LIST_ITEM.test(lines[i]) && !/^\s*>\s?/.test(lines[i]) && !isTableStart(lines, i)) {
       para.push(lines[i++]);
     }
     out.push(`<p>${ inline(para.join('\n')).replace(/\n/g, '<br>') }</p>`);

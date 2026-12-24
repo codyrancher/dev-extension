@@ -724,6 +724,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
           status:    'in_progress',
           rawInput:  block.input ?? null,
           rawOutput: null,
+          textAt:    turn.text.length,
         };
 
         turn.toolCalls.push(call);
@@ -819,6 +820,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
             status:    'in_progress',
             rawInput:  block.input ?? null,
             rawOutput: null,
+            textAt:    turn.text.length,
           };
 
           turn.toolCalls.push(call);
@@ -864,6 +866,7 @@ export class ClaudeStreamAdapter extends ProviderAdapter {
           status:     block.is_error ? 'error' : 'completed',
           rawInput:   null,
           rawOutput:  null,
+          textAt:     turn.text.length,
         };
         turn.toolCalls.push(call);
       }

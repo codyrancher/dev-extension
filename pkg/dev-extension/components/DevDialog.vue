@@ -67,6 +67,8 @@ export default {
      * is seen to be happening in the dialog that asked for it.
      */
     busy:         { type: Boolean, default: false },
+    /** Why the last confirm did not work: the dialog is still up, and confirming tries again (ask.ts, `failed`). */
+    error:        { type: String, default: '' },
   },
 
   emits: ['confirm', 'cancel'],
@@ -78,6 +80,15 @@ export default {
   computed: {
     confirmDisabled() {
       return this.busy || (this.input && !this.optional && !this.text.trim());
+    },
+  },
+
+  watch: {
+    // The button was disabled while the work ran, which drops its focus: it takes it back to be pressed again.
+    busy(now) {
+      if (!now && this.error) {
+        this.$nextTick(() => this.$refs.ok?.focus());
+      }
     },
   },
 
@@ -154,6 +165,14 @@ export default {
         @keydown.enter.prevent="confirm"
       >
     </UiField>
+    <p
+      v-if="error"
+      class="dev-dialog__error"
+      role="alert"
+      data-testid="dev-dialog-error"
+    >
+      {{ error }}
+    </p>
     <template #footer>
       <RcButton
         ref="ok"
@@ -178,6 +197,8 @@ export default {
 .dev-dialog {
   // Anywhere: a long name or path in a message breaks inside the dialog rather than running past its edge.
   &__message { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+
+  &__error { margin: 0; font-size: 13px; color: var(--error); line-height: 1.5; overflow-wrap: anywhere; }
 
   // One box: it goes to the next line whole rather than breaking at its hyphen, and breaks inside only when it is
   // wider than the dialog (nowrap would run it past the edge instead).

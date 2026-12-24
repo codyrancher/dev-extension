@@ -113,9 +113,9 @@ test('a block without a copy control keeps its own padding', async(t) => {
 test('a hover card is inset by the fourth step, the Rancher card\'s too (f)', async(t) => {
   const { placeMenu } = await import('../menu-place.mjs');
   const { openLayer, depthOf } = await import('../components/layers.ts');
-  const { hoverOpen } = await import('../components/hover-open.ts');
+  const { aimAt, hoverOpen } = await import('../components/hover-open.ts');
   const UiPopover = compile('components/DevPopover.vue', {
-    placeMenu, depthOf, openLayer, hoverOpen,
+    placeMenu, depthOf, openLayer, hoverOpen, aimAt,
   });
   const Box = { name: 'Box', props: ['pad'], render() {
     return Vue.h('div', { 'data-stub': 'Box', 'data-pad': this.pad }, this.$slots.default?.());
