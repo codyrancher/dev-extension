@@ -111,3 +111,57 @@ test('no read carries more than the cap, and following the sizes it reports read
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('a transcript whose uuid lives in another project folder is found across projects, while traversal or glob uuids are rejected', async() => {
+  const { execFileSync } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { readFrames } = await import('../chat-frames.mjs');
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-read-xproj-'));
+  const home = path.join(root, 'home');
+  const proj = path.join(home, '.claude', 'projects', '-workspace-conversations');
+  const other = path.join(home, '.claude', 'projects', '-tmp');
+  const sessions = path.join(root, 'sessions');
+  const uuid = '48646f0e-ee93-4ee9-81c5-a08f0b3c2fab';
+  const line = '{"type":"user","message":{"role":"user","content":"hello from cross-project"}}\n';
+
+  fs.mkdirSync(proj, { recursive: true });
+  fs.mkdirSync(other, { recursive: true });
+  fs.mkdirSync(sessions, { recursive: true });
+  // Multiple unrelated transcripts in $PROJ so the single-file fallback does not trigger.
+  fs.writeFileSync(path.join(proj, '11111111-0000-4000-8000-000000000001.jsonl'), '{"type":"user","n":1}\n');
+  fs.writeFileSync(path.join(proj, '22222222-0000-4000-8000-000000000002.jsonl'), '{"type":"user","n":2}\n');
+  fs.writeFileSync(path.join(other, `${ uuid }.jsonl`), line);
+
+  const run = (idContent) => {
+    fs.writeFileSync(path.join(sessions, 'p-demo-1.id'), `${ idContent }\n`);
+    const script = at({ projKey: '-workspace-conversations' });
+    const out = execFileSync('bash', ['-c', script], { env: { ...process.env, HOME: home } }).toString();
+
+    return readFrames(out, 'n0nce123');
+  };
+
+  try {
+    const found = run(uuid);
+
+    assert.equal(found.file, path.join(other, `${ uuid }.jsonl`), 'resolves cross-project transcript');
+    assert.equal(found.data, line, 'emits cross-project transcript turns');
+
+    // Path traversal or glob characters in .id must never resolve a file.
+    assert.equal(run(`../-tmp/${ uuid }`).file, '', 'rejects path traversal in uuid');
+    assert.equal(run('*').file, '', 'rejects wildcard glob in uuid');
+
+    // When $PROJ/$uuid.jsonl also exists, $PROJ takes precedence over other project folders.
+    const localLine = '{"type":"user","message":{"role":"user","content":"local"}}\n';
+
+    fs.writeFileSync(path.join(proj, `${ uuid }.jsonl`), localLine);
+    const local = run(uuid);
+
+    assert.equal(local.file, path.join(proj, `${ uuid }.jsonl`));
+    assert.equal(local.data, localLine);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

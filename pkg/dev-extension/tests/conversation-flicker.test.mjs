@@ -29,7 +29,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { activityBucket } from '../agent-activity.mjs';
+import { activityBucket, AGY_AUTH_SETTLE_MS } from '../agent-activity.mjs';
 import { parseStates, foldConversation, foldConversations } from '../agent-conversations.mjs';
 import { agentsListingUnseen } from '../dev-api/agents-listing.mjs';
 
@@ -383,4 +383,79 @@ test('the fold\'s guarantees hold for the new facts: rev only goes up, a reused 
   assert.ok(reused.record.rev > first.record.rev);
   assert.equal(reused.record.state, 'none', 'none of the last holder\'s hook or subagents: factsOfGeneration keeps only its pane');
   assert.equal(reused.record.subagents, 0);
+});
+
+test('agy startup authenticating pulse is held in doubt for AGY_AUTH_SETTLE_MS before becoming input', () => {
+  assert.equal(AGY_AUTH_SETTLE_MS, 5_000);
+  const auth = (agoMs, over = {}) => ({
+    alive: true, resting: false, event: 'AgyWaiting', notification: 'agent_needs_input', agyWaiting: 'auth', at: iso(T0 - agoMs), wroteAgo: agoMs / 1000, ...over,
+  });
+
+  // activityBucket: auth wait under 5 s (or missing timestamp) returns '' (doubt); >= 5 s returns 'input'.
+  assert.equal(activityBucket(auth(0), POD, T0), '');
+  assert.equal(activityBucket(auth(300), POD, T0), '');
+  assert.equal(activityBucket(auth(4_999), POD, T0), '');
+  assert.equal(activityBucket(auth(300, { at: '' }), POD, T0), '');
+  assert.equal(activityBucket(auth(5_000), POD, T0), 'input');
+
+  // Non-auth AgyWaiting transitions to input immediately at 0 ms.
+  for (const kind of ['review', 'permission', 'question', '']) {
+    assert.equal(activityBucket(auth(0, { agyWaiting: kind }), POD, T0), 'input', `non-auth wait (${ kind || 'empty' }) is immediate`);
+  }
+
+  // parseStates preserves agyWaiting from the state file head.
+  const authHook = {
+    event: 'AgyWaiting', at: iso(T0), sessionId: '', notification: 'agent_needs_input', agyWaiting: 'auth', message: 'Antigravity needs you to sign in', cli: 'agy',
+  };
+  const parsed = parseStates(`${ line('p-lte-pr-1-1', { wrote: 1, hook: authHook }) }\n@@end\n`).facts.get('p-lte-pr-1-1');
+
+  assert.equal(parsed.agyWaiting, 'auth');
+
+  // foldConversation: a 300 ms auth pulse on an idle agy pane never flickers to input or moves rev.
+  const held = new Map();
+  const dir = {
+    id: 'p-lte-pr-1-1', born: iso(T0 - 300_000), stamped: true, title: 'Review', cli: 'agy', cost: 0.1,
+  };
+  const idleFact = {
+    alive: true, resting: false, wroteAgo: 200, event: 'AgyIdle', notification: '', at: iso(T0 - 200_000), stamp: T0 - 200_000,
+  };
+  const initial = foldConversation(held, dir, idleFact, { podStartedMs: POD, at: T0 - 1_000, now: T0 - 1_000 });
+
+  assert.equal(initial.record.state, 'idle');
+
+  const pulse = foldConversation(held, dir, parsed, { podStartedMs: POD, at: T0 + 300, now: T0 + 300 });
+
+  assert.equal(pulse.record.state, 'idle', 'keeps prior idle state during 300 ms auth pulse');
+  assert.equal(pulse.moved, false);
+  assert.equal(pulse.record.rev, initial.record.rev);
+
+  const cleared = foldConversation(held, dir, {
+    alive: true, resting: false, wroteAgo: 200, event: 'AgyIdle', notification: '', at: iso(T0 + 300), stamp: T0 + 300,
+  }, { podStartedMs: POD, at: T0 + 600, now: T0 + 600 });
+
+  assert.equal(cleared.record.state, 'idle');
+
+  // A genuinely stuck auth wait promotes to input at >= 5000 ms.
+  const stuck = foldConversation(held, dir, parsed, { podStartedMs: POD, at: T0 + 5_000, now: T0 + 5_000 });
+
+  assert.equal(stuck.record.state, 'input');
+  assert.equal(stuck.moved, true);
+
+  // Without prior state, an unsettled auth pulse stays '' (never 'input').
+  const freshHeld = new Map();
+  const freshPulse = foldConversation(freshHeld, dir, parsed, { podStartedMs: POD, at: T0 + 300, now: T0 + 300 });
+
+  assert.equal(freshPulse.record.state, '');
+
+  // If transcript asking is true, input still wins even while auth is settling.
+  const askingPulse = foldConversation(new Map(), { ...dir, asking: true }, parsed, { podStartedMs: POD, at: T0 + 300, now: T0 + 300 });
+
+  assert.equal(askingPulse.record.state, 'input');
+
+  // Non-auth AgyWaiting in foldConversation promotes immediately at 0 ms.
+  for (const kind of ['review', 'permission', 'question']) {
+    const nonAuth = foldConversation(new Map(), dir, { ...parsed, agyWaiting: kind }, { podStartedMs: POD, at: T0, now: T0 });
+
+    assert.equal(nonAuth.record.state, 'input', `foldConversation promotes ${ kind } immediately`);
+  }
 });

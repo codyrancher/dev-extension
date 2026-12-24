@@ -4398,6 +4398,7 @@ async function machineOpts(id, place, { cli, home, sessionId, sessionsDir }) {
 
   fs.mkdirSync(home, { recursive: true });
   await machineCopy(at, place, cli, sessionId, home);
+  const models = (await seedModule('claude-defaults.mjs'))?.CLAUDE_MODELS;
 
   return {
     machine:    true,
@@ -4411,7 +4412,7 @@ async function machineOpts(id, place, { cli, home, sessionId, sessionsDir }) {
     spawn:      (bin, args) => machineChats.machineChat(at, {
       folder:     place.folder,
       // What the pod's env gives the CLI, and nothing else of this pod's.
-      argv:       ['env', cli === 'agy' ? 'AGY_CLI_HIDE_ACCOUNT_INFO=1' : 'CLAUDE_AFK_TIMEOUT_MS=86400000', cli, ...args],
+      argv:       machineChats.machineArgv(cli, args, models),
       offsetFile,
     }),
   };

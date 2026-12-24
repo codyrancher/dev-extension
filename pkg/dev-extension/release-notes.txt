@@ -1,3 +1,4 @@
+0.3.1059 2026-12-24 New Claude chats run Opus 5.6 and Sonnet 5.6, in workspaces and on machines too, unless you chose a model. A chat no longer sticks on "Waiting for the conversation to begin".
 0.3.1058 2026-12-24 A chat shows each thing the agent says above the steps it took next, and nested lists keep their shape. Removing a machine says why when it fails, and lets you try again.
 0.3.1057 2026-12-24 Adding a machine takes the ssh command you already use and asks for a password only when the machine wants one. Then you pick one of its folders to open as a workspace.
 0.3.1056 2026-12-24 A chat that is reopening after a crash says it is waking on every open tab, and a message waits for it to be ready instead of going early.

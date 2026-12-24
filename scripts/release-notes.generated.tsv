@@ -1,1 +1,1 @@
-0.3.1058	19c4e946b44b0aed	A chat shows each thing the agent says above the steps it took next, and nested lists keep their shape. Removing a machine says why when it fails, and lets you try again.
+0.3.1059	19c4e946b44b0aed	New Claude chats run Opus 5.6 and Sonnet 5.6, in workspaces and on machines too, unless you chose a model. A chat no longer sticks on "Waiting for the conversation to begin".

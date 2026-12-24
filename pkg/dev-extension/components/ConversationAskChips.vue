@@ -5,7 +5,9 @@
 import {
   Row, UiChip, UiIcon, UiText,
 } from '../ui';
-import { asksFromConversations, askDestination } from '../ask-chips.mjs';
+import {
+  ASK_CHIP_SETTLE_MS, asksFromConversations, askDestination, nextAskSettleMs,
+} from '../ask-chips.mjs';
 import { onConversations } from '../conversations';
 import { workspaceRoute } from '../home/run-action';
 import { openAgentPanel } from '../overlay';
@@ -46,8 +48,10 @@ export default {
 
   data() {
     return {
-      heard: null,
-      stop:  null,
+      heard:       null,
+      stop:        null,
+      now:         Date.now(),
+      settleTimer: null,
     };
   },
 
@@ -57,7 +61,11 @@ export default {
         return this.asks;
       }
 
-      return asksFromConversations(this.heard, { workspace: this.workspace });
+      return asksFromConversations(this.heard, {
+        workspace: this.workspace,
+        now:       this.now,
+        settleMs:  ASK_CHIP_SETTLE_MS,
+      });
     },
   },
 
@@ -68,21 +76,57 @@ export default {
         if (Array.isArray(val)) {
           this.stop?.();
           this.stop = null;
+          this.clearSettleTimer();
         } else if (!this.stop) {
           this.stop = onConversations((answer) => {
             this.heard = answer;
+            this.scheduleSettle();
           });
         }
       },
+    },
+    workspace() {
+      this.scheduleSettle();
     },
   },
 
   beforeUnmount() {
     this.stop?.();
     this.stop = null;
+    this.clearSettleTimer();
   },
 
   methods: {
+    clearSettleTimer() {
+      if (this.settleTimer !== null) {
+        clearTimeout(this.settleTimer);
+        this.settleTimer = null;
+      }
+    },
+
+    scheduleSettle() {
+      this.clearSettleTimer();
+      if (Array.isArray(this.asks)) {
+        return;
+      }
+      const now = Date.now();
+
+      this.now = now;
+      const wait = nextAskSettleMs(this.heard, {
+        workspace: this.workspace,
+        now,
+        settleMs:  ASK_CHIP_SETTLE_MS,
+      });
+
+      if (wait > 0) {
+        // Add a small cushion so an early-firing browser timer does not stall until the next poll.
+        this.settleTimer = setTimeout(() => {
+          this.settleTimer = null;
+          this.scheduleSettle();
+        }, wait + 20);
+      }
+    },
+
     onClick(ask) {
       if (typeof this.$.vnode?.props?.onPick === 'function') {
         this.$emit('pick', ask);

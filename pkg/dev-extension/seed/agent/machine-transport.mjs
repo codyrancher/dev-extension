@@ -105,6 +105,17 @@ async function sh({ service, machine, conv, spawn }, script, args, { input, onDa
   });
 }
 
+/**
+ * A machine CLI's command, with what the pod's env gives it. claude's aliases run the models claude-defaults.mjs names
+ * (CLAUDE_MODELS) where the machine's env names none; its own settings.json wins over both, as claude puts its
+ * settings' env over its process env (measured on 2.1.354), and Workbench writes nothing of the machine's settings.
+ */
+export function machineArgv(cli, args, models) {
+  const set = Object.entries(cli === 'claude' && models || {}).map(([key, id]) => `${ key }="\${${ key }:-${ id }}"`).join(' ');
+
+  return [...(set ? ['sh', '-c', `export ${ set }; exec "$@"`, 'sh'] : []), 'env', cli === 'agy' ? 'AGY_CLI_HIDE_ACCOUNT_INFO=1' : 'CLAUDE_AFK_TIMEOUT_MS=86400000', cli, ...args];
+}
+
 /** The cache home's copy of the first of `rels` the machine has: its last 2 MB, for the adapter's history (spec 4). */
 export async function machineHistory(at, home, rels) {
   const got = await sh(at, CACHE, rels).catch(() => null);

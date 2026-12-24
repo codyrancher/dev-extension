@@ -53,6 +53,59 @@ if (!SESSION) {
   process.exit(0);
 }
 
+// Antigravity (`agy`) sends camelCase hook payloads (`hookEventName`, `conversationId`, `transcriptPath`).
+const isAgyHook = Boolean(payload.hookEventName || payload.conversationId);
+
+/**
+ * Whether this hook was invoked by a nested `claude` subprocess rather than the pane's own top-level
+ * `claude` (whose parent PID is `MC_LOOP_PID` from `claude-session.sh`).
+ *
+ * Every process inside a tmux pane inherits `MC_SESSION`, so a nested `claude -p` probe launched from
+ * a tool call or subshell would otherwise overwrite `<SESSION>.id`, `.state.json`, `.cost.json`, and
+ * `.events.jsonl`. Walking `/proc/<pid>` catches both nested `claude` -> `claude` ancestry (even on
+ * panes started before `MC_LOOP_PID`) and any `claude` whose parent is not `MC_LOOP_PID`.
+ */
+function isNestedClaudeHook({
+  ppid = process.ppid,
+  loopPid = Number(process.env.MC_LOOP_PID || 0),
+  procDir = process.env.MC_PROC_DIR || '/proc',
+} = {}) {
+  const claudes = [];
+  const seen = new Set();
+  let cur = Number(ppid);
+
+  for (let hops = 0; hops < 16 && Number.isInteger(cur) && cur > 1 && !seen.has(cur); hops++) {
+    seen.add(cur);
+    let comm = '';
+    let status = '';
+
+    try {
+      comm = fs.readFileSync(path.join(procDir, String(cur), 'comm'), 'utf8').trim();
+      status = fs.readFileSync(path.join(procDir, String(cur), 'status'), 'utf8');
+    } catch {
+      break;
+    }
+    const parent = Number(/^PPid:\s*(\d+)/m.exec(status)?.[1] || 0);
+
+    if (comm === 'claude') {
+      claudes.push({ pid: cur, ppid: parent });
+    }
+    cur = parent;
+  }
+  if (claudes.length >= 2) {
+    return true;
+  }
+  if (Number.isInteger(loopPid) && loopPid > 1 && claudes.length === 1 && claudes[0].ppid !== loopPid) {
+    return true;
+  }
+
+  return false;
+}
+
+if (process.argv[2] !== 'title' && !isAgyHook && isNestedClaudeHook()) {
+  process.exit(0);
+}
+
 /*
  * The status line (claude-defaults.mjs), which claude runs after each reply with what the session
  * has cost so far.
@@ -162,7 +215,10 @@ if (process.argv[2] === 'title') {
         fs.writeFileSync(`${ state }.${ process.pid }`, `${ JSON.stringify(wrote) }\n`);
         fs.renameSync(`${ state }.${ process.pid }`, state);
         fs.appendFileSync(path.join(DIR, `${ SESSION }.events.jsonl`), `${ JSON.stringify(wrote) }\n`);
-        await fetch(`${ process.env.CLAUDE_HARNESS_API || 'http://dev-api.dev-system.svc.cluster.local:8080' }/conversations/ring?id=${ encodeURIComponent(SESSION) }`, { method: 'POST', signal: AbortSignal.timeout(1000) }).catch(() => {});
+        // Startup token checks emit AgyWaiting(auth) for ~300 ms; skip the immediate ring so agents-api's tick promotes only a sign-in stuck past AGY_AUTH_SETTLE_MS.
+        if (!(wrote.event === 'AgyWaiting' && wrote.agyWaiting === 'auth')) {
+          await fetch(`${ process.env.CLAUDE_HARNESS_API || 'http://dev-api.dev-system.svc.cluster.local:8080' }/conversations/ring?id=${ encodeURIComponent(SESSION) }`, { method: 'POST', signal: AbortSignal.timeout(1000) }).catch(() => {});
+        }
       }
     } catch { /* a status that cannot be kept costs the chat one change, and never agy anything */ }
   }
@@ -292,8 +348,6 @@ function estimateAgyTranscriptCost(transcriptFile) {
   return steps > 0 ? Math.round(total * 10000) / 10000 : null;
 }
 
-// Antigravity (`agy`) sends camelCase hook payloads (`hookEventName`, `conversationId`, `transcriptPath`).
-const isAgyHook = Boolean(payload.hookEventName || payload.conversationId);
 const rawEvent = payload.hook_event_name || payload.hookEventName || process.argv[2] || 'unknown';
 
 /*

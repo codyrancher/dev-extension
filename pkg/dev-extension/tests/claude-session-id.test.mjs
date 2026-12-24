@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -174,4 +174,114 @@ test('once the hook has named its session, the watcher stops looking', async(t) 
   assert.equal(r.id, OWN);
   assert.equal(r.watching, false, 'its watcher stopped by itself');
   // Mutation: record_seen without its first look at the id file - the watcher is still there 30 s on.
+});
+
+test('claude-session.sh exports MC_LOOP_PID and chat-hook.mjs ignores nested or mismatched-loop claude hooks', (t) => {
+  const sessionSh = fs.readFileSync(SESSION_SH, 'utf8');
+
+  assert.match(sessionSh, /^export MC_LOOP_PID=\$\$$/m, 'claude-session.sh exports MC_LOOP_PID=$$');
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nested-claude-hook-'));
+  const home = path.join(root, '.home');
+  const sessions = path.join(root, 'sessions');
+  const hook = path.join(PKG, 'seed/chat-hook.mjs');
+
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(sessions, { recursive: true });
+
+  // Build a fake /proc tree rooted at process.pid (which is the child hook's real process.ppid).
+  const makeProc = (name, chain) => {
+    const dir = path.join(root, `proc-${ name }`);
+
+    for (const { pid, comm, ppid } of chain) {
+      const p = path.join(dir, String(pid));
+
+      fs.mkdirSync(p, { recursive: true });
+      fs.writeFileSync(path.join(p, 'comm'), `${ comm }\n`);
+      fs.writeFileSync(path.join(p, 'status'), `Name:\t${ comm }\nPPid:\t${ ppid }\n`);
+    }
+
+    return dir;
+  };
+
+  const runHook = (args, payload, envOver = {}) => spawnSync(process.execPath, [hook, ...args], {
+    input:    JSON.stringify(payload),
+    env:      {
+      ...process.env, HOME: home, MC_SESSION: 'agent-8', CLAUDE_HARNESS_API: 'http://127.0.0.1:9', ...envOver,
+    },
+    encoding: 'utf8',
+  });
+
+  const idFile = path.join(sessions, 'agent-8.id');
+  const stateFile = path.join(sessions, 'agent-8.state.json');
+  const costFile = path.join(sessions, 'agent-8.cost.json');
+  const eventsFile = path.join(sessions, 'agent-8.events.jsonl');
+
+  fs.writeFileSync(idFile, `${ OWN }\n`);
+  fs.writeFileSync(stateFile, JSON.stringify({ event: 'Stop', sessionId: OWN }) + '\n');
+  fs.writeFileSync(costFile, JSON.stringify({ usd: 1.25, sessionId: OWN }) + '\n');
+  fs.writeFileSync(eventsFile, JSON.stringify({ event: 'Stop', sessionId: OWN }) + '\n');
+
+  const snap = () => ({
+    id:     fs.readFileSync(idFile, 'utf8'),
+    state:  fs.readFileSync(stateFile, 'utf8'),
+    cost:   fs.readFileSync(costFile, 'utf8'),
+    events: fs.readFileSync(eventsFile, 'utf8'),
+  });
+  const before = snap();
+
+  // Case 1: nested claude -> bash -> claude (2 claude ancestors), even without MC_LOOP_PID.
+  const nestedProc = makeProc('nested', [
+    { pid: process.pid, comm: 'claude', ppid: 50001 },
+    { pid: 50001, comm: 'bash', ppid: 50002 },
+    { pid: 50002, comm: 'claude', ppid: 50003 },
+    { pid: 50003, comm: 'claude-session.', ppid: 1 },
+  ]);
+
+  for (const [args, payload] of [
+    [[], { hook_event_name: 'SessionStart', session_id: STRANGER, cwd: '/tmp' }],
+    [[], { hook_event_name: 'UserPromptSubmit', session_id: STRANGER, prompt: 'Reply ok' }],
+    [['status'], { session_id: STRANGER, cost: { total_cost_usd: 0.01 } }],
+  ]) {
+    const res = runHook(args, payload, { MC_PROC_DIR: nestedProc, MC_LOOP_PID: '' });
+
+    assert.equal(res.status, 0);
+  }
+  assert.deepEqual(snap(), before, 'nested claude hook leaves .id, .state.json, .cost.json, and .events.jsonl untouched');
+
+  // Case 2: single claude ancestor whose parent PID !== MC_LOOP_PID (e.g. subshell probe).
+  const mismatchProc = makeProc('mismatch', [
+    { pid: process.pid, comm: 'claude', ppid: 60001 },
+    { pid: 60001, comm: 'bash', ppid: 60002 },
+    { pid: 60002, comm: 'claude-session.', ppid: 1 },
+  ]);
+
+  for (const [args, payload] of [
+    [[], { hook_event_name: 'SessionStart', session_id: STRANGER, cwd: '/tmp' }],
+    [['status'], { session_id: STRANGER, cost: { total_cost_usd: 0.01 } }],
+  ]) {
+    const res = runHook(args, payload, { MC_PROC_DIR: mismatchProc, MC_LOOP_PID: '60002' });
+
+    assert.equal(res.status, 0);
+  }
+  assert.deepEqual(snap(), before, 'claude whose parent !== MC_LOOP_PID leaves all session files untouched');
+
+  // Case 3: top-level claude whose parent PID === MC_LOOP_PID (via sh wrapper -> claude -> claude-session).
+  const topProc = makeProc('top', [
+    { pid: process.pid, comm: 'sh', ppid: 70001 },
+    { pid: 70001, comm: 'claude', ppid: 70002 },
+    { pid: 70002, comm: 'claude-session.', ppid: 1 },
+  ]);
+
+  assert.equal(runHook([], { hook_event_name: 'SessionStart', session_id: LATER, cwd: '/w' }, { MC_PROC_DIR: topProc, MC_LOOP_PID: '70002' }).status, 0);
+  assert.equal(runHook(['status'], { session_id: LATER, cost: { total_cost_usd: 2.5 } }, { MC_PROC_DIR: topProc, MC_LOOP_PID: '70002' }).status, 0);
+  assert.equal(fs.readFileSync(idFile, 'utf8').trim(), LATER, 'top-level claude updates .id');
+  assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).sessionId, LATER, 'top-level claude updates .state.json');
+  assert.equal(JSON.parse(fs.readFileSync(costFile, 'utf8')).usd, 2.5, 'top-level claude updates .cost.json');
+  assert.ok(fs.readFileSync(eventsFile, 'utf8').includes(LATER), 'top-level claude appends to .events.jsonl');
+
+  // Case 4: legacy pane (single claude ancestor, MC_LOOP_PID unset) still writes normally.
+  assert.equal(runHook([], { hook_event_name: 'SessionStart', session_id: OWN, cwd: '/w' }, { MC_PROC_DIR: topProc, MC_LOOP_PID: '' }).status, 0);
+  assert.equal(fs.readFileSync(idFile, 'utf8').trim(), OWN, 'legacy pane without MC_LOOP_PID still updates .id');
 });

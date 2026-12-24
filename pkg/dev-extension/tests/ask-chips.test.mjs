@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  asksFromConversations, askDestination, asksToRun, conversationQuestion,
+  ASK_CHIP_SETTLE_MS, asksFromConversations, askDestination, asksToRun, conversationQuestion, nextAskSettleMs,
 } from '../ask-chips.mjs';
 import { agentTitle } from '../next-up.mjs';
 import {
@@ -110,8 +110,10 @@ test('a permission\'s chip is named as its card is, by whose it is, and says no 
     UiChip:                stub('UiChip', { tag: 'button' }),
     UiIcon:                stub('UiIcon'),
     UiText:                stub('UiText', { tag: 'span' }),
+    ASK_CHIP_SETTLE_MS,
     asksFromConversations,
     askDestination,
+    nextAskSettleMs,
     onConversations:       () => () => {},
     workspaceRoute:        () => ({}),
     openAgentPanel:        async() => {},
@@ -121,4 +123,105 @@ test('a permission\'s chip is named as its card is, by whose it is, and says no 
 
   assert.deepEqual(words, ['Claude asks to run Bash', 'A plan to approve needs an answer', 'Handed in needs an answer'], 'a list handed in without `sentence` says it');
   view.unmount();
+});
+
+test('asksFromConversations settleMs hides fresh input pulses, handles ISO/numeric timestamps and clock skew, and nextAskSettleMs returns shortest delay', () => {
+  assert.equal(ASK_CHIP_SETTLE_MS, 1_500);
+  const T = Date.parse('2026-12-21T15:10:00.000Z');
+  const iso = (ms) => new Date(ms).toISOString();
+  const list = [
+    { id: 'fresh-iso', workspace: 'ws-a', title: 'Fresh ISO', state: 'input', alive: true, hookAt: iso(T - 300) },
+    { id: 'edge-1499', workspace: 'ws-a', title: 'Edge 1499', state: 'input', alive: true, changedAt: T - 1_499 },
+    { id: 'settled-1500', workspace: 'ws-a', title: 'Settled 1500', state: 'input', alive: true, at: iso(T - 1_500) },
+    { id: 'no-ts', workspace: 'ws-a', title: 'No timestamp', state: 'input', alive: true },
+    { id: 'bad-ts', workspace: 'ws-a', title: 'Bad timestamp', state: 'input', alive: true, hookAt: 'not-a-date' },
+    { id: 'minor-drift', workspace: 'ws-a', title: 'Minor drift', state: 'input', alive: true, hookAt: iso(T + 500) },
+    { id: 'far-future', workspace: 'ws-a', title: 'Far future skew', state: 'input', alive: true, hookAt: iso(T + 2_001) },
+    { id: 'other-ws-fresh', workspace: 'ws-b', title: 'Other ws', state: 'input', alive: true, hookAt: iso(T - 1_400) },
+    { id: 'dead-fresh', workspace: 'ws-a', title: 'Dead', state: 'input', alive: false, hookAt: iso(T - 100) },
+  ];
+
+  // Default settleMs = 0 shows all live input rows immediately.
+  assert.equal(asksFromConversations(list, { now: T }).length, 8);
+
+  // With settleMs = 1500: fresh-iso, edge-1499, minor-drift, and other-ws-fresh are hidden;
+  // settled-1500, no-ts, bad-ts, and far-future (clock skew > 2s) appear immediately.
+  assert.deepEqual(
+    asksFromConversations(list, { workspace: 'ws-a', now: T, settleMs: ASK_CHIP_SETTLE_MS }).map((a) => a.id),
+    ['settled-1500', 'no-ts', 'bad-ts', 'far-future'],
+  );
+
+  // Shortest remaining delay in ws-a is edge-1499 (1 ms).
+  assert.equal(nextAskSettleMs(list, { workspace: 'ws-a', now: T, settleMs: ASK_CHIP_SETTLE_MS }), 1);
+  // Across ws-b only: other-ws-fresh has 100 ms remaining.
+  assert.equal(nextAskSettleMs(list, { workspace: 'ws-b', now: T, settleMs: ASK_CHIP_SETTLE_MS }), 100);
+  // Once 1 ms passes, edge-1499 appears and shortest remaining in ws-a is fresh-iso (1199 ms).
+  assert.equal(nextAskSettleMs(list, { workspace: 'ws-a', now: T + 1, settleMs: ASK_CHIP_SETTLE_MS }), 1_199);
+  // Minor future drift (+500 ms) waits settleMs + 500 = 2000 ms; once settled, nextAskSettleMs is 0.
+  assert.equal(nextAskSettleMs([list[5]], { workspace: 'ws-a', now: T, settleMs: ASK_CHIP_SETTLE_MS }), 2_000);
+  assert.equal(nextAskSettleMs([list[5]], { workspace: 'ws-a', now: T + 2_000, settleMs: ASK_CHIP_SETTLE_MS }), 0);
+  // Far future skew (> 2000 ms) returns 0 (shown immediately).
+  assert.equal(nextAskSettleMs([list[6]], { workspace: 'ws-a', now: T, settleMs: ASK_CHIP_SETTLE_MS }), 0);
+});
+
+test('ConversationAskChips self-fed mode settles fresh asks, clears timer on unmount, and keeps explicit :asks synchronous', async() => {
+  let push = null;
+  const Chips = compile('components/ConversationAskChips.vue', {
+    Row:                   stub('Row'),
+    UiChip:                stub('UiChip', { tag: 'button' }),
+    UiIcon:                stub('UiIcon'),
+    UiText:                stub('UiText', { tag: 'span' }),
+    ASK_CHIP_SETTLE_MS,
+    asksFromConversations,
+    askDestination,
+    nextAskSettleMs,
+    onConversations:       (fn) => {
+      push = fn;
+
+      return () => {
+        push = null;
+      };
+    },
+    workspaceRoute:        () => ({}),
+    openAgentPanel:        async() => {},
+  });
+
+  const view = mount(() => Vue.h(Chips, { showWorkspace: true }));
+
+  // Fresh ask (40 ms shy of ASK_CHIP_SETTLE_MS) is hidden initially, then appears once settled.
+  push({
+    conversations: [{
+      id: 'p-ws-1', workspace: 'ws', title: 'Need input', state: 'input', alive: true, hookAt: new Date(Date.now() - (ASK_CHIP_SETTLE_MS - 40)).toISOString(),
+    }],
+  });
+  await Vue.nextTick();
+  assert.equal(view.host.querySelectorAll('[data-testid="conversation-ask-chips-item"]').length, 0, 'hidden before settle');
+
+  await new Promise((r) => setTimeout(r, 90));
+  await Vue.nextTick();
+  assert.equal(view.host.querySelectorAll('[data-testid="conversation-ask-chips-item"]').length, 1, 'visible after settle');
+
+  // Leaving input removes the chip immediately.
+  push({
+    conversations: [{
+      id: 'p-ws-1', workspace: 'ws', title: 'Need input', state: 'idle', alive: true, hookAt: new Date().toISOString(),
+    }],
+  });
+  await Vue.nextTick();
+  assert.equal(view.host.querySelectorAll('[data-testid="conversation-ask-chips-item"]').length, 0, 'removed immediately on idle');
+
+  // Push a brand-new ask (timer pending for ~1.5 s) and unmount — timer must be cleared so process exits cleanly.
+  push({
+    conversations: [{
+      id: 'p-ws-2', workspace: 'ws', title: 'Fresh', state: 'input', alive: true, hookAt: new Date().toISOString(),
+    }],
+  });
+  await Vue.nextTick();
+  view.unmount();
+
+  const src = read('components/ConversationAskChips.vue');
+
+  assert.match(src, /beforeUnmount\(\)\s*\{[^}]*this\.clearSettleTimer\(\);/, 'clears settle timer in beforeUnmount');
+  assert.match(src, /clearTimeout\(this\.settleTimer\)/, 'uses plain clearTimeout');
+  assert.match(src, /setTimeout\(\(\) => \{/, 'uses plain setTimeout');
 });

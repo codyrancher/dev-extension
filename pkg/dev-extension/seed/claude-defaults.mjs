@@ -16,6 +16,16 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 const HOME = process.env.HOME || '/app/.home';
+
+/**
+ * What claude's aliases run: `opus` and `sonnet` are its own newest only as of its release, and 2.1.354 still says
+ * claude-opus-5-5 for `opus`. Set where a person has not set them, in settings.json here and in the process env of a
+ * machine's claude (state-api.mjs, machineOpts), whose settings Workbench does not write. Moved on with each model.
+ */
+export const CLAUDE_MODELS = {
+  ANTHROPIC_DEFAULT_OPUS_MODEL:   'claude-opus-5-6',
+  ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-5-6',
+};
 const CONFIG = path.join(HOME, '.claude.json');
 const SETTINGS = path.join(HOME, '.claude', 'settings.json');
 
@@ -86,7 +96,7 @@ function claudeVersion() {
   }
 }
 
-const changed = [
+const answer = () => [
   update(CONFIG, (config) => {
     // Skips the whole first-run flow, the theme picker included.
     config.hasCompletedOnboarding = true;
@@ -124,6 +134,9 @@ const changed = [
     // earlier build wrote here, which is the one this replaces.
     if (!settings.model || /fable/i.test(String(settings.model))) {
       settings.model = 'opus';
+    }
+    for (const [key, id] of Object.entries(CLAUDE_MODELS)) {
+      settings.env?.[key] || ((settings.env ||= {})[key] = id);
     }
 
     // Stop, not a session end: it runs every time claude finishes a response,
@@ -236,4 +249,8 @@ const changed = [
   }),
 ].some(Boolean);
 
-console.log(changed ? '[claude] defaults written' : '[claude] defaults already set');
+// Run as a script (`node /seed/claude-defaults.mjs`), and not when agents-api imports it for CLAUDE_MODELS. Told by
+// name, not by URL: /seed's files are links, which a main-module check takes for another file.
+if (/claude-defaults\.mjs$/.test(process.argv[1] || '')) {
+  console.log(answer() ? '[claude] defaults written' : '[claude] defaults already set');
+}

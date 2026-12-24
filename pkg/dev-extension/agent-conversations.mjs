@@ -11,7 +11,7 @@
 // previous holder of a reused id's, so it is not this conversation's state either.
 //
 // Copied flat into /seed by gen-seed.mjs with the two modules it imports, which import nothing.
-import { activityBucket } from './agent-activity.mjs';
+import { activityBucket, AGY_AUTH_SETTLE_MS } from './agent-activity.mjs';
 import { conversationProject, conversationPrivate, conversationLabel, isConversationId } from './conversation-id.mjs';
 
 /** What a title may hold, as sessions.sh's title_of cuts it. */
@@ -149,6 +149,7 @@ export function parseStates(text) {
       ...(hook.fullyIdle === false ? { fullyIdle: false } : {}),
       event:        String(hook.event || ''),
       notification: String(hook.notification || ''),
+      ...(hook.agyWaiting ? { agyWaiting: String(hook.agyWaiting) } : {}),
       message:      String(hook.message || '').slice(0, MESSAGE_MAX),
       reason:       String(hook.reason || '').slice(0, REASON_MAX),
       at:           String(hook.at || ''),
@@ -458,7 +459,9 @@ export function foldConversation(held, dir, found, { podStartedMs = 0, at, now }
    * `asking`, agy-listing.mjs), or what its title command last said it waits on (`AgyWaiting`). agy has
    * no Notification hook to say so, and an agy started before the title command never says it at all.
    */
-  const agyWaiting = dir.cli === 'agy' && !!fact?.alive && !fact?.resting && (!!dir.asking || fact?.event === 'AgyWaiting');
+  const agyAuthStamp = Number.isFinite(fact?.stamp) ? fact.stamp : Date.parse(fact?.at || '');
+  const agyAuthSettling = fact?.event === 'AgyWaiting' && fact?.agyWaiting === 'auth' && (!Number.isFinite(agyAuthStamp) || (at - agyAuthStamp) < AGY_AUTH_SETTLE_MS);
+  const agyWaiting = dir.cli === 'agy' && !!fact?.alive && !fact?.resting && (!!dir.asking || (fact?.event === 'AgyWaiting' && !agyAuthSettling));
   const bucket = agyWaiting ? 'input' : activityBucket(signals, podStartedMs, at);
   /*
    * claude stopped with work it started in the background still going (`backgroundLive`, which agents-api reads off

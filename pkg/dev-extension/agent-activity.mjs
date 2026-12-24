@@ -15,7 +15,7 @@
 // The browser ran one until step A3, and takes each state from dev-api's document now.
 
 /**
- * @typedef {{ alive: boolean, resting?: boolean, event: string, notification: string, at: string,
+ * @typedef {{ alive: boolean, resting?: boolean, event: string, notification: string, agyWaiting?: string, at: string,
  *   wroteAgo: number, mainAgo?: number, subAgo?: number, subOpenAgo?: number, fullyIdle?: boolean, reason?: string }} ActivitySignals
  */
 
@@ -69,6 +69,15 @@ export function hookAsks(hook) {
 export const POD_SETTLE_MS = 120_000;
 
 /**
+ * Five seconds: how long an agy `authenticating` wait must last before it counts as `input`.
+ *
+ * Every agy pane emits `agent_state: "authenticating"` for ~300 ms on startup while loading its saved
+ * OAuth token, then returns to `idle`. Holding `auth` waits in doubt for this window suppresses the
+ * startup flicker while still surfacing a genuinely expired sign-in within seconds.
+ */
+export const AGY_AUTH_SETTLE_MS = 5_000;
+
+/**
  * `''` means nothing believable - the caller folds it in as no change at all.
  *
  * A state file caught between the hook's write and its rename, and an `alive: no` from a pod
@@ -109,6 +118,11 @@ export function activityBucket(a, podStartedMs = 0, now = Date.now()) {
     }
 
     return 'finished';
+  }
+
+  // agy startup auth pulse: hold in doubt until AGY_AUTH_SETTLE_MS elapses so a ~300 ms token load never flickers to input.
+  if (a.event === 'AgyWaiting' && a.agyWaiting === 'auth' && (!hookMs || now - hookMs < AGY_AUTH_SETTLE_MS)) {
+    return '';
   }
 
   const hookAgo = (now - hookMs) / 1000;

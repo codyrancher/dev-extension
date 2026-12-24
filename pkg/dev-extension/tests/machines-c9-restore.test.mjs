@@ -20,6 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { chatSocketQuery } from '../chat-socket.mjs';
+import { CLAUDE_MODELS } from '../seed/claude-defaults.mjs';
 import { DIE_WITH_PARENT } from './die-with-parent.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -128,7 +129,7 @@ before(async() => {
   for (const name of fs.readdirSync(path.join(PKG, 'seed/agent')).filter((n) => /\.(mjs|py)$/.test(n) || n === 'machine-askpass.sh')) {
     fs.copyFileSync(path.join(PKG, 'seed/agent', name), path.join(seedDir(), name));
   }
-  for (const shared of ['chat-read.mjs', 'chat-frames.mjs', 'chat-socket.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'agent-reads.mjs', 'terminal-socket.mjs', 'dev-api/ws-frame.mjs', 'agy-state.mjs']) {
+  for (const shared of ['chat-read.mjs', 'chat-frames.mjs', 'chat-socket.mjs', 'agent-conversations.mjs', 'agent-activity.mjs', 'conversation-id.mjs', 'agent-reads.mjs', 'terminal-socket.mjs', 'dev-api/ws-frame.mjs', 'agy-state.mjs', 'seed/claude-defaults.mjs']) {
     fs.copyFileSync(path.join(PKG, shared), path.join(seedDir(), path.basename(shared)));
   }
   fs.writeFileSync(path.join(seedDir(), 'sessions.sh'), fs.readFileSync(path.join(PKG, 'seed/agent/sessions.sh'), 'utf8')
@@ -586,6 +587,10 @@ test('machine claude: a chat whose history cannot be copied at its rest rests al
   assert.equal((await post('/conversations/start', { id, cli: 'claude' })).status, 200);
   await post('/conversations/type', { id, text: 'STEPS 1 40' });
   await pageState(id, 'claude', 'stream-json', done(1), 'the turn to end');
+  // Its claude was given the models its aliases run (claude-defaults.mjs), the machine's env naming none.
+  const environ = fs.readFileSync(`/proc/${ read(path.join(holder(id), 'pid')).trim() }/environ`, 'utf8').split('\0');
+
+  assert.deepEqual(Object.entries(CLAUDE_MODELS).filter(([key, value]) => environ.includes(`${ key }=${ value }`)).length, 2, environ.filter((e) => /^ANTHROPIC/.test(e)).join(' '));
   // Its cache made a file, so the copy into it fails.
   const cache = path.join(dir, 'agent/.machine-cache', id);
 

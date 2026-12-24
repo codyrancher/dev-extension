@@ -7,6 +7,53 @@ const CHIP_QUESTION_MAX = 80;
 /** What a plan asks, in the words dev-api's `question` gives it (server.mjs detailOf's header). */
 const PLAN_ASKS = 'A plan to approve';
 
+/** How long a newly-entered `input` conversation must persist before a self-fed ask chip appears. */
+export const ASK_CHIP_SETTLE_MS = 1_500;
+
+/** Future timestamps beyond this drift are treated as settled so a skewed browser clock never hides a real ask. */
+const ASK_CHIP_SKEW_MS = 2_000;
+
+function parseAskTime(value) {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : NaN;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return Date.parse(value);
+  }
+
+  return NaN;
+}
+
+function askTimestamp(c) {
+  for (const field of [c?.hookAt, c?.at, c?.changedAt]) {
+    const ms = parseAskTime(field);
+
+    if (Number.isFinite(ms)) {
+      return ms;
+    }
+  }
+
+  return NaN;
+}
+
+function askRemainingSettleMs(c, now, settleMs) {
+  if (!(settleMs > 0)) {
+    return 0;
+  }
+  const stamp = askTimestamp(c);
+
+  if (!Number.isFinite(stamp)) {
+    return 0;
+  }
+  const age = now - stamp;
+
+  if (age < -ASK_CHIP_SKEW_MS || age >= settleMs) {
+    return 0;
+  }
+
+  return settleMs - age;
+}
+
 /**
  * What a waiting conversation asks, in its own words, or '': a structured chat's open request (`ask`,
  * agent-conversations.mjs adapterAsk) when it has one, which is what it waits on now, where `question` was read when it
@@ -53,7 +100,7 @@ export function conversationPermission(c) {
  * Extract conversations currently waiting on the person (`state === 'input'`) from a `/conversations` payload or array.
  * Optionally filter to one workspace name.
  */
-export function asksFromConversations(source, { workspace = '' } = {}) {
+export function asksFromConversations(source, { workspace = '', now = Date.now(), settleMs = 0 } = {}) {
   const list = Array.isArray(source) ? source : (Array.isArray(source?.conversations) ? source.conversations : []);
   const wantWs = String(workspace || '').trim();
   const out = [];
@@ -65,6 +112,9 @@ export function asksFromConversations(source, { workspace = '' } = {}) {
     const ws = String(c.workspace || '').trim();
 
     if (wantWs && ws !== wantWs) {
+      continue;
+    }
+    if (askRemainingSettleMs(c, now, settleMs) > 0) {
       continue;
     }
     // Its own title where its source has one (dev-api's document has none), else what it asks, else the permission it
@@ -88,6 +138,36 @@ export function asksFromConversations(source, { workspace = '' } = {}) {
   }
 
   return out;
+}
+
+/**
+ * Shortest remaining settle delay (in ms) across eligible `input` conversations, or 0 when none are settling.
+ */
+export function nextAskSettleMs(source, { workspace = '', now = Date.now(), settleMs = ASK_CHIP_SETTLE_MS } = {}) {
+  if (!(settleMs > 0)) {
+    return 0;
+  }
+  const list = Array.isArray(source) ? source : (Array.isArray(source?.conversations) ? source.conversations : []);
+  const wantWs = String(workspace || '').trim();
+  let shortest = 0;
+
+  for (const c of list) {
+    if (!c || !c.id || c.state !== 'input' || c.alive === false || c.endedByShare) {
+      continue;
+    }
+    const ws = String(c.workspace || '').trim();
+
+    if (wantWs && ws !== wantWs) {
+      continue;
+    }
+    const rem = askRemainingSettleMs(c, now, settleMs);
+
+    if (rem > 0 && (!shortest || rem < shortest)) {
+      shortest = rem;
+    }
+  }
+
+  return shortest;
 }
 
 /**

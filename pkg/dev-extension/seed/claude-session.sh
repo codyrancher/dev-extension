@@ -14,6 +14,10 @@
 # only for a pane started some other way.
 export HOME=${HOME:-/app/.home}
 
+# Mark this pane loop's PID so chat-hook.mjs can tell the pane's own top-level claude apart from
+# nested claude subprocesses launched inside the pane's shell.
+export MC_LOOP_PID=$$
+
 # Ctrl-C at the prompt below leaves you in a shell rather than closing the pane.
 # While claude is running it is claude that gets the signal, not this script, so
 # this only fires where it is offered.

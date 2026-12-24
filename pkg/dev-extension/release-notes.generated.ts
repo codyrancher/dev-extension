@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1059",
+    "date": "2026-12-24",
+    "summary": "New Claude chats run Opus 5.6 and Sonnet 5.6, in workspaces and on machines too, unless you chose a model. A chat no longer sticks on \"Waiting for the conversation to begin\"."
+  },
+  {
     "version": "0.3.1058",
     "date": "2026-12-24",
     "summary": "A chat shows each thing the agent says above the steps it took next, and nested lists keep their shape. Removing a machine says why when it fails, and lets you try again."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1030",
     "date": "2026-12-20",
     "summary": "On My Work, a background subagent asking permission is titled \"A subagent asks to run Bash\" (or its tool), not whatever claude said last."
-  },
-  {
-    "version": "0.3.1029",
-    "date": "2026-12-20",
-    "summary": "The notification bell, the Assistant button and the phone's menu button pulse while something is unseen, a failing hook included; the bell no longer has an item for Live being ahead."
   }
 ];
 

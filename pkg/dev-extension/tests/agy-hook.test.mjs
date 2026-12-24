@@ -11,9 +11,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { agyRunAs } from '../seed/agent/plan-usage.mjs';
@@ -37,16 +38,33 @@ function pod() {
   return {
     root,
     sessions: path.join(root, 'sessions'),
-    run(args, payload) {
+    run(args, payload, envOver = {}) {
       const out = spawnSync(process.execPath, [path.join(seed, 'chat-hook.mjs'), ...args], {
         input: JSON.stringify(payload),
         env:   {
-          ...process.env, HOME: path.join(root, '.home'), MC_SESSION: 'p-test-1', CLAUDE_HARNESS_API: 'http://127.0.0.1:9',
+          ...process.env, HOME: path.join(root, '.home'), MC_SESSION: 'p-test-1', CLAUDE_HARNESS_API: 'http://127.0.0.1:9', ...envOver,
         },
         encoding: 'utf8',
       });
 
       return out.stdout;
+    },
+    runAsync(args, payload, envOver = {}) {
+      return new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [path.join(seed, 'chat-hook.mjs'), ...args], {
+          env: {
+            ...process.env, HOME: path.join(root, '.home'), MC_SESSION: 'p-test-1', CLAUDE_HARNESS_API: 'http://127.0.0.1:9', ...envOver,
+          },
+        });
+        let out = '';
+
+        child.stdout.on('data', (chunk) => {
+          out += chunk;
+        });
+        child.on('error', reject);
+        child.on('close', () => resolve(out));
+        child.stdin.end(JSON.stringify(payload));
+      });
     },
     read(name) {
       try {
@@ -287,6 +305,63 @@ test('a quota error agy wrote only to its database is what the title status says
     p.run(['title'], { conversation_id: 'c-1', agent_state: 'idle', transcript_path: '/nowhere/transcript.jsonl' });
     assert.equal(p.read('p-test-1.agy.json').error, '');
   } finally {
+    p.done();
+  }
+});
+
+test('agy title authenticating writes AgyWaiting(auth) without ringing dev-api, while AgyIdle and non-auth waits ring immediately', async() => {
+  const p = pod();
+  const rings = [];
+  const server = http.createServer((req, res) => {
+    rings.push(`${ req.method } ${ req.url }`);
+    res.writeHead(200);
+    res.end('ok');
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const api = `http://127.0.0.1:${ server.address().port }`;
+
+  try {
+    // Startup authenticating pulse: writes state + events, skips immediate doorbell ring.
+    await p.runAsync(['title'], {
+      conversation_id: '', agent_state: 'authenticating', tool_confirmation_pending: false, transcript_path: '/nowhere/transcript.jsonl',
+    }, { CLAUDE_HARNESS_API: api });
+    const authState = p.read('p-test-1.state.json');
+
+    assert.equal(authState.event, 'AgyWaiting');
+    assert.equal(authState.agyWaiting, 'auth');
+    assert.equal(rings.length, 0, 'AgyWaiting(auth) does not ring dev-api immediately');
+
+    // Clearing to idle writes AgyIdle and rings immediately.
+    await p.runAsync(['title'], {
+      conversation_id: 'c-1', agent_state: 'idle', tool_confirmation_pending: false, transcript_path: '/nowhere/transcript.jsonl',
+    }, { CLAUDE_HARNESS_API: api });
+    const idleState = p.read('p-test-1.state.json');
+
+    assert.equal(idleState.event, 'AgyIdle');
+    assert.equal(idleState.agyWaitEnded, 'auth');
+    assert.equal(rings.length, 1, 'AgyIdle rings dev-api');
+    assert.equal(rings[0], 'POST /conversations/ring?id=p-test-1');
+
+    // Non-auth wait (review) writes AgyWaiting(review) and rings immediately.
+    await p.runAsync(['title'], {
+      conversation_id: 'c-1', agent_state: 'reviewing', tool_confirmation_pending: false, transcript_path: '/nowhere/transcript.jsonl',
+    }, { CLAUDE_HARNESS_API: api });
+    const reviewState = p.read('p-test-1.state.json');
+
+    assert.equal(reviewState.event, 'AgyWaiting');
+    assert.equal(reviewState.agyWaiting, 'review');
+    assert.equal(rings.length, 2, 'non-auth AgyWaiting rings dev-api immediately');
+
+    const lines = fs.readFileSync(path.join(p.sessions, 'p-test-1.events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+
+    assert.deepEqual(lines.map((l) => [l.event, l.agyWaiting || l.agyWaitEnded || '']), [
+      ['AgyWaiting', 'auth'],
+      ['AgyIdle', 'auth'],
+      ['AgyWaiting', 'review'],
+    ]);
+  } finally {
+    server.close();
     p.done();
   }
 });
