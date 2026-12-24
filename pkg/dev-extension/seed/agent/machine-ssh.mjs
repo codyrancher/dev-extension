@@ -86,14 +86,29 @@ export function machinesFailure(text, { signIn = 'key', refused = '' } = {}) {
 export const LOGIN_PATH = `L=$("\${SHELL:-/bin/sh}" -lc 'echo "@wb-path@$PATH"' </dev/null 2>/dev/null | sed -n 's/^@wb-path@//p' | tail -n 1)
 PATH="\${L:-$PATH}:$HOME/.local/bin"; export PATH
 `;
-// The tools a check looks for, read between marker lines, since a login shell may say anything first.
-const PROBE = `${ LOGIN_PATH }echo @wb-tools@
-for t in tmux claude agy; do
-  p=$(command -v "$t") || { echo "$t"; continue; }
-  [ "$t" = tmux ] && v=$("$p" -V </dev/null 2>&1) || v=$("$p" --version </dev/null 2>/dev/null)
-  v=$(echo "$v" | head -n 1)
-  echo "$t \${v:-found}"
-done
+// After LOGIN_PATH, the PATH a terminal there has, for a chat's CLI and what it runs: a claude that is a node script needs
+// node, and nvm and its like put node on the PATH in ~/.bashrc or ~/.zshrc, which only an interactive shell reads (Debian's
+// ends at once for any other), some of them once node is first run. Killed after 5 seconds, and with no answer the login
+// PATH stands. Read from a file: what an rc leaves running would hold a pipe open.
+export const CLI_PATH = `{ T=$(mktemp) && {
+  "\${SHELL:-/bin/sh}" -ilc 'node -v >/dev/null 2>&1; echo "@wb-path@$PATH"' </dev/null >"$T" & s=$!
+  (sleep 5; kill -9 $s) >/dev/null & w=$!
+  wait $s; kill $w
+  I=$(sed -n 's/^@wb-path@//p' "$T" | tail -n 1); rm -f "$T"
+  PATH="\${I:+$I:}$PATH"
+}; } 2>/dev/null
+`;
+// The tools a check looks for, read between marker lines, since a login shell may say anything first: tmux where a
+// terminal looks for it, claude and agy where a chat does.
+const PROBE = `${ LOGIN_PATH }tool() {
+  p=$(command -v "$1") || { echo "$1"; return; }
+  v=$("$p" "$2" </dev/null 2>/dev/null | head -n 1)
+  echo "$1 \${v:-found}"
+}
+echo @wb-tools@
+tool tmux -V
+${ CLI_PATH }tool claude --version
+tool agy --version
 echo @wb-end@
 `;
 // Into a folder on the machine: `~` is the home, and a relative one is from the home.
@@ -594,10 +609,10 @@ LogLevel ERROR
   const clientArgs = (id, socket, tty, script, args) => ['-F', file(id, 'config'), ...MACHINES_CLIENT, '-S', socket, tty, `wb-${ id }`, `exec /bin/sh -c ${ [script, 'sh', ...args].map(machinesQuote).join(' ') }`];
 
   /** A script run on the machine, over a master: `{ code, stdout, stderr }`, or null when none came up. */
-  async function onMachine(m, script, args = []) {
+  async function onMachine(m, script, args = [], options = {}) {
     const master = await connect(m);
 
-    return master && run('ssh', clientArgs(m.id, master.socket, '-T', script, args));
+    return master && run('ssh', clientArgs(m.id, master.socket, '-T', script, args), options);
   }
 
   const roomy = (m) => live(m).find((x) => x.sessions < MACHINES_TABS_PER_MASTER);
@@ -777,7 +792,8 @@ LogLevel ERROR
           return { status: 200, state: m.state, detail: m.detail, tools: NO_TOOLS };
         }
       }
-      const probe = await onMachine(m, PROBE);
+      // Two shells of the person's and three tools: longer than any other script here.
+      const probe = await onMachine(m, PROBE, [], { timeoutMs: 2 * clientMs });
 
       if (probe?.stdout.includes('@wb-end@')) {
         const tools = machinesTools(probe.stdout);

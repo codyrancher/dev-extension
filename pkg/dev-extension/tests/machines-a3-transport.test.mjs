@@ -20,7 +20,7 @@ import { machineChat, machineHistory, machineLockHeld, machinesDetachChats } fro
 const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STUB = path.join(PKG, 'tests/fixtures/machine-stubs/claude');
 const MID = 'abcde12345';
-const POSIX = ['sh', 'cat', 'tail', 'mkdir', 'rm', 'mv', 'mkfifo', 'wc', 'sleep', 'ls', 'grep', 'nohup', 'env', 'sed', 'head'];
+const POSIX = ['sh', 'cat', 'tail', 'mkdir', 'rm', 'mv', 'mkfifo', 'wc', 'sleep', 'ls', 'grep', 'nohup', 'env', 'sed', 'head', 'mktemp'];
 const it = (name, fn) => test(name, { timeout: 60_000 }, fn);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -58,7 +58,8 @@ function machine(t, conv = 'm-lab-1') {
   // as a profile setting none would, so no system PATH with node on it comes in.
   fs.mkdirSync(path.join(home, '.local/bin'), { recursive: true });
   fs.writeFileSync(path.join(home, '.local/bin/claude'), `#!/bin/sh\nexec ${ process.execPath } ${ STUB } "$@"\n`, { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, 'login-sh'), '#!/bin/sh\n[ "$1" = -lc ] && shift\nexec /bin/sh -c "$@"\n', { mode: 0o755 });
+  // An interactive one (-ilc) reads the home's rc first, when a test has one, and is counted.
+  fs.writeFileSync(path.join(bin, 'login-sh'), `#!/bin/sh\n[ "$1" = -ilc ] && { echo i >> ${ root }/interactive; [ -f "$HOME/rc" ] && . "$HOME/rc"; }\nshift\nexec /bin/sh -c "$@"\n`, { mode: 0o755 });
   const service = {
     state:    'connected',
     acquired: 0,
@@ -554,6 +555,42 @@ it('a reader the connection dropped gives way to the next one, and to its holder
     fs.rmSync(root, { recursive: true, force: true });
   }
   // Mutations: the reader check gone from the loop - the first never ends, nor the second on removal.
+});
+
+it('a CLI that is a script runs in what an interactive shell there finds, said plainly when it finds none; a reconnect asks no shell for it', async(t) => {
+  const m = machine(t);
+  const claude = path.join(m.home, '.local/bin/claude');
+  const interactive = () => fs.readFileSync(path.join(m.home, '../interactive'), 'utf8').length / 2;
+
+  fs.mkdirSync(path.join(m.home, 'later'));
+  fs.renameSync(claude, path.join(m.home, 'later/wb-runtime.real'));
+  fs.writeFileSync(path.join(m.home, 'later/wb-runtime'), `#!/bin/sh\nshift\nexec ${ path.join(m.home, 'later/wb-runtime.real') } "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(claude, '#!/usr/bin/env wb-runtime\n', { mode: 0o755 });
+  const refused = new ClaudeStreamAdapter(m.opts);
+
+  t.after(() => refused.close('test end').catch(() => {}));
+  await assert.rejects(refused.startSession(), (e) => e.message === 'The machine\'s shell does not find wb-runtime, which claude there needs to run. Install it there, then try again.');
+  fs.rmSync(claude);
+  const none = new ClaudeStreamAdapter(m.opts);
+
+  t.after(() => none.close('test end').catch(() => {}));
+  await assert.rejects(none.startSession(), (e) => e.message === 'The machine\'s shell does not find claude. Install it there, then try again.');
+
+  fs.writeFileSync(claude, '#!/usr/bin/env wb-runtime\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(m.home, 'rc'), 'PATH=$HOME/later:$PATH\n');
+  const chat = new ClaudeStreamAdapter(m.opts);
+
+  t.after(() => chat.close('test end').catch(() => {}));
+  await chat.startSession();
+  assert.equal((await chat.sendTurn('STUB_HOSTNAME')).stopReason, 'end_turn');
+  const asked = interactive();
+
+  assert.equal(asked, 3, 'once a start');
+  m.drop();
+  m.back();
+  await until(() => m.spawned.filter((s) => s.startsWith('exec 2>&1')).length > 3, 'the reconnect');
+  assert.equal((await chat.sendTurn('STUB_HOSTNAME')).stopReason, 'end_turn');
+  assert.equal(interactive(), asked, 'attaching starts no CLI, so it reads no rc');
 });
 
 it('every machine-side command is sh and POSIX tools: no node, python or perl', () => {

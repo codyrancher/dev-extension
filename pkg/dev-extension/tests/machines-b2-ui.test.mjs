@@ -133,6 +133,7 @@ test('where it is, its sign-in, its key and tools, and its folders with ~ for th
   assert.deepEqual(words.machineToolRows(machine().tools), [{ k: 'tmux', v: '3.3a' }, { k: 'Claude Code', v: '2.1.4' }, { k: 'Antigravity', v: 'Not found' }]);
   assert.deepEqual(words.machineToolRows({ tmux: false }, { explainTmux: true }), [{ k: 'tmux', v: 'Not found: a terminal ends if the connection drops.' }]);
   assert.deepEqual(words.machineToolRows({ tmux: null, claude: '', agy: undefined }), [], 'nothing before the first check');
+  assert.deepEqual(words.machineToolRows({ claude: 'found' }), [{ k: 'Claude Code', v: 'Installed, but it does not run' }]);
   // What the probes print: the tool's name around the version, beside a label that already says it (B6).
   assert.deepEqual(words.machineToolRows({ tmux: 'tmux 3.3a', claude: '2.1.353 (Claude Code)', agy: '1.6.1' }), [
     { k: 'tmux', v: '3.3a' }, { k: 'Claude Code', v: '2.1.353' }, { k: 'Antigravity', v: '1.6.1' },

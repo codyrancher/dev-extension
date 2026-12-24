@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { machineActions, machineNewKeyUnread, machineStateLines, machineStatus } from '../machine-words.mjs';
 import { terminalRefusal } from '../terminal-socket.mjs';
 import {
-  MACHINES_CLIENT, MACHINES_TABS_PER_MASTER, machinesAppendKey, machinesFailure, machinesQuote, machinesSecretStore, machinesService, machinesTools,
+  CLI_PATH, MACHINES_CLIENT, MACHINES_TABS_PER_MASTER, machinesAppendKey, machinesFailure, machinesQuote, machinesSecretStore, machinesService, machinesTools,
 } from '../seed/agent/machine-ssh.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -351,7 +351,7 @@ function rig(t, { accepts = ['publickey'], password = crypto.randomBytes(24).toS
         return;
       }
       const remote = realSpawn('/bin/sh', ['-c', args[args.length - 1]], {
-        cwd: home, env: { HOME: home, SHELL: '/bin/sh', USER: 'user', PATH: '/usr/bin:/bin' }, stdio: ['ignore', 'pipe', 'pipe'],
+        cwd: home, env: { HOME: home, SHELL: machine.shell || '/bin/sh', USER: 'user', PATH: '/usr/bin:/bin' }, stdio: ['ignore', 'pipe', 'pipe'],
       });
       let out = '';
       let err = '';
@@ -563,6 +563,57 @@ test('a key machine connects once its line is in authorized_keys, and the check 
 
   assert.equal(option(client, 'ControlMaster'), 'no');
   assert.equal(option(client, 'PubkeyAuthentication'), 'no', 'a client has nothing to sign in with');
+});
+
+// The person's machine, 2026-12-24: "/usr/bin/env: ‘node’: No such file or directory", from a claude that is a node script,
+// with nvm at the end of a ~/.bashrc that ends at once for a shell that is not interactive, as Debian's does.
+test('the check runs claude with the PATH a terminal there has: what ~/.bashrc puts on it for an interactive shell alone', { skip: !fs.existsSync('/bin/bash') }, async(t) => {
+  const m = rig(t);
+  const id = newId();
+  const later = path.join(m.home, 'versions/bin');
+  const rc = (more) => fs.writeFileSync(path.join(m.home, '.bashrc'), `case $- in *i*) ;; *) return ;; esac\necho a greeting\n${ more }\n`);
+
+  fs.mkdirSync(later, { recursive: true });
+  fs.writeFileSync(path.join(later, 'wb-runtime'), '#!/bin/sh\necho \'2.0.1 (Claude Code)\'\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(m.home, '.local/bin/claude'), '#!/usr/bin/env wb-runtime\n', { mode: 0o755 });
+  fs.appendFileSync(path.join(m.home, '.profile'), '. "$HOME/.bashrc"\n');
+  m.shell = '/bin/bash';
+  await m.add(id);
+  m.authorize(id);
+  const claude = async() => (await m.svc.check(m.where(id))).tools;
+
+  rc('');
+  assert.deepEqual(await claude(), { tmux: 'tmux 3.3a', claude: 'found', agy: false }, 'there, and it does not run');
+  rc(`PATH=${ later }:$PATH`);
+  assert.equal((await claude()).claude, '2.0.1 (Claude Code)');
+  // nvm set to load late is a function named node, which puts the real one on the PATH when first run.
+  rc(`node() { PATH=${ later }:$PATH; }`);
+  assert.equal((await claude()).claude, '2.0.1 (Claude Code)', 'loaded late');
+  // An rc that hands over to another program answers nothing: the login PATH stands.
+  rc('exec true');
+  assert.deepEqual(await claude(), { tmux: 'tmux 3.3a', claude: 'found', agy: false });
+});
+
+test('an rc that never ends holds a check up for seconds, not for good, and what it leaves running not at all', { skip: !fs.existsSync('/bin/bash') }, (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'machines-rc-'));
+  const go = (rc) => {
+    fs.writeFileSync(path.join(home, '.profile'), `${ rc }\n`);
+    const at = Date.now();
+    const said = execFileSync('/bin/sh', ['-c', `${ CLI_PATH.replace('sleep 5', 'sleep 1') }echo "$PATH"`], { env: { HOME: home, SHELL: '/bin/bash', PATH: '/usr/bin:/bin' }, encoding: 'utf8' }).trim();
+
+    return { said, ms: Date.now() - at };
+  };
+
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const hung = go('sleep 20');
+
+  assert.equal(hung.said, '/usr/bin:/bin', 'the PATH it had');
+  assert.ok(hung.ms < 10_000, `${ hung.ms } ms`);
+  const left = go('PATH=/rc:$PATH; sleep 20 &');
+
+  assert.ok(left.said.startsWith('/rc:') && left.said.endsWith(':/usr/bin:/bin'), left.said);
+  assert.ok(left.ms < 10_000, `${ left.ms } ms`);
+  assert.match(CLI_PATH, /sleep 5;/);
 });
 
 test('a refused sign-in is never tried again by itself (R5)', async(t) => {
@@ -1633,10 +1684,11 @@ test('terminals take places on the master, the 8th opens a second master that si
   assert.ok(open.every((to) => to.status === 200 && to.socket === open[0].socket));
   assert.equal(m.accepted, 1);
   assert.equal(m.svc.terminal({ machine: id, session: `wb-${ id }-t7`, folder: '~' }).status, 503, 'the 8th waits for another connection');
-  await until(() => m.accepted === 2, 'a second master signs in');
-  const eighth = m.svc.terminal({ machine: id, session: `wb-${ id }-t7`, folder: '~' });
+  let eighth;
 
-  assert.equal(eighth.status, 200);
+  // Signed in, and then its socket: a moment later.
+  await until(() => (eighth = m.svc.terminal({ machine: id, session: `wb-${ id }-t7`, folder: '~' })).status === 200, 'a second master signs in');
+  assert.equal(m.accepted, 2);
   assert.notEqual(eighth.socket, open[0].socket);
   open[0].release();
   assert.equal(m.svc.terminal({ machine: id, session: `wb-${ id }-t8`, folder: '~' }).socket, open[0].socket, 'the place it freed');

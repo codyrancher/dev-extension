@@ -199,9 +199,12 @@ export function machineToolVersion(said) {
   return /\d+(?:\.\d+)+[a-z]?/.exec(text)?.[0] || text;
 }
 
-/** The tools it was found to have, as UiFacts rows: a version, `Not found`, or nothing before the first check. */
+/**
+ * The tools it was found to have, as UiFacts rows: a version, `Not found`, or nothing before the first check. `found` is
+ * the probe's word for one that is there and said no version: it does not run, like a claude with no node.
+ */
 export function machineToolRows(tools, { explainTmux = false } = {}) {
-  const said = (value, missing = 'Not found') => (value === false ? missing : (typeof value === 'string' ? machineToolVersion(value) : ''));
+  const said = (value, missing = 'Not found') => (value === false ? missing : (value === 'found' ? 'Installed, but it does not run' : (typeof value === 'string' ? machineToolVersion(value) : '')));
 
   return [
     { k: 'tmux', v: said(tools?.tmux, explainTmux ? 'Not found: a terminal ends if the connection drops.' : 'Not found') },

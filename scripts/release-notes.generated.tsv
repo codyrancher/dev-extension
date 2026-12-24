@@ -1,1 +1,1 @@
-0.3.1061	19c4e946b44b0aed	A pull request you asked a reviewer to look at again moves to Waiting on others in My Work, instead of still offering Re-request review.
+0.3.1062	19c4e946b44b0aed	Claude chats start on a machine where Claude Code needs Node and only your own terminal finds it, as with nvm. If one still cannot start, it says what is missing.

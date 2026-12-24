@@ -9,15 +9,16 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
-import { LOGIN_PATH, CD } from './machine-ssh.mjs';
+import { LOGIN_PATH, CLI_PATH, CD } from './machine-ssh.mjs';
 
 const AT = 'D=$HOME/.workbench/$1/$2\n';
 // Start the CLI ($4...) in the folder ($3), `@wb-held@0 new`, or attach to the one running, `@wb-held@<delivered>`.
 // With no folder it only attaches, so a reconnect never starts a second CLI; a start over one that has exited starts
 // afresh. A holder whose CLI has gone without an exit file (the machine restarted) is given one. Everything is said
-// on stdout, cd's refusal included.
+// on stdout, cd's refusal included. The PATH is read before the look for one running, never between it and the start: a
+// drop in between would let the next try start a second CLI.
 const HOLD = `exec 2>&1
-${ LOGIN_PATH }${ AT }if [ -f "$D/pid" ]; then
+${ LOGIN_PATH }[ -z "$3" ] || ${ CLI_PATH }${ AT }if [ -f "$D/pid" ]; then
   p=$(cat "$D/pid")
   [ -f "$D/exit" ] || [ -z "$p" ] || kill -0 "$p" 2>/dev/null || echo 255 > "$D/exit"
   [ -f "$D/exit" ] && [ -n "$3" ] || { echo "@wb-held@$(cat "$D/delivered")"; exit 0; }
@@ -58,6 +59,8 @@ const FINISH = `${ AT }cd "$D" || exit 3
 tail -c 2000 err > e; echo "$(cat exit) $(wc -c < e)"; cat e; tail -c +$(($3 + 1)) out
 `;
 const SIGNAL = `${ AT }kill -$3 "$(cat "$D/$4")"`;
+// env's own words for a program it did not find: the CLI, or the node a CLI that is a node script runs in.
+const MISSING = /env: \W*([\w.-]+)\W*: No such file or directory/;
 const END = `${ AT }rm -rf -- "$D"`;
 // The history cache's file: the first of $3... under the home that is there, named, then its last 2 MB.
 const CACHE = `${ AT }shift 2; for r; do [ -f "$HOME/$r" ] && { echo "$r"; exec tail -c 2097152 "$HOME/$r"; }; done; exit 1`;
@@ -252,7 +255,10 @@ export function machineChat(at, { folder, argv, offsetFile, retryMs = 2_000, tim
 
     parts = [];
     take(got.out.subarray(nl + 1 + size));
-    stderr.emit('data', got.out.subarray(nl + 1, nl + 1 + size));
+    const words = got.out.subarray(nl + 1, nl + 1 + size).toString();
+    const missing = MISSING.exec(words)?.[1];
+
+    stderr.emit('data', missing ? `The machine's shell does not find ${ missing }${ argv.includes(missing) ? '' : `, which ${ argv.includes('agy') ? 'agy' : 'claude' } there needs to run` }. Install it there, then try again.` : words);
     await sh(at, END, []);
     fs.rmSync(offsetFile, { force: true });
     exit(status >= 0 ? status : null);
