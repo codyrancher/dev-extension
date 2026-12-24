@@ -1047,6 +1047,37 @@ test('a folder resolves to an absolute path on the machine, and one that is not 
     assert.deepEqual(await m.svc.folder({ ...m.where(id), folder }), { status: 422, error: `No folder ${ folder } on the machine.`, missing: true }, folder);
   }
   assert.equal((await m.svc.folder({ ...m.where(id), folder: 'a\nb' })).status, 400);
+
+  // With `list`, the folders in it by name: links to folders and hidden ones too, and no file.
+  const home = fs.realpathSync(m.home);
+
+  fs.mkdirSync(path.join(home, 'proj', 'Home Server'));
+  fs.mkdirSync(path.join(home, 'proj', '.hidden'));
+  fs.writeFileSync(path.join(home, 'proj', 'notes'), '');
+  fs.symlinkSync(path.join(home, 'proj', 'Home Server'), path.join(home, 'proj', 'link'));
+  fs.symlinkSync(path.join(home, 'nowhere'), path.join(home, 'proj', 'broken'));
+  const listed = await m.svc.folder({ ...m.where(id), folder: '~/proj', list: true });
+
+  assert.deepEqual({ ...listed, folders: [...listed.folders].sort() }, { status: 200, folder: real, folders: ['.hidden', 'Home Server', 'link'] });
+  assert.deepEqual(await m.svc.folder({ ...m.where(id), folder: '~/proj/.hidden', list: true }), { status: 200, folder: path.join(real, '.hidden'), folders: [] }, 'an empty folder has none');
+});
+
+test('a password tried before the key was taken goes, from the disk and the Secret, once the key signs in', async(t) => {
+  const m = rig(t);
+  const id = newId();
+
+  await m.add(id);
+  await m.svc.password({ id, password: m.password });
+  assert.equal((await m.svc.check(m.where(id))).state, 'key-refused');
+  assert.ok(fs.existsSync(path.join(m.root, id, 'password')), 'kept while the key is refused');
+  m.authorize(id);
+  assert.equal((await m.svc.check(m.where(id))).state, 'connected');
+  assert.equal(fs.existsSync(path.join(m.root, id, 'password')), false);
+  assert.deepEqual(m.secret.drops.at(-1), { id, names: ['password'] });
+  const drops = m.secret.drops.length;
+
+  await m.svc.check(m.where(id));
+  assert.equal(m.secret.drops.length, drops, 'nothing to drop, nothing dropped');
 });
 
 test('remove ends each recorded tmux session by its exact name, deletes ~/.workbench/<id>, and every copy here (M9, M10)', async(t) => {

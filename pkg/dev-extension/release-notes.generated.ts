@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1057",
+    "date": "2026-12-24",
+    "summary": "Adding a machine takes the ssh command you already use and asks for a password only when the machine wants one. Then you pick one of its folders to open as a workspace."
+  },
+  {
     "version": "0.3.1056",
     "date": "2026-12-24",
     "summary": "A chat that is reopening after a crash says it is waking on every open tab, and a message waits for it to be ready instead of going early."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1028",
     "date": "2026-12-20",
     "summary": "Create workspace puts \"Create a workspace to fix \" in the box with the cursor after it, for the person to name the issue, and on a phone it opens the keyboard there too."
-  },
-  {
-    "version": "0.3.1027",
-    "date": "2026-12-20",
-    "summary": "Chats no longer keep a whole CPU core busy when the agent pod cannot write its log, as on a full disk; Workbench's tests no longer leave chat servers running behind them."
   }
 ];
 

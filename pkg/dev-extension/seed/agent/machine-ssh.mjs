@@ -100,8 +100,9 @@ echo @wb-end@
 export const CD = `f=$1
 case $f in "~") f=$HOME ;; "~/"*) f=$HOME/\${f#"~/"} ;; -*) f=./$f ;; esac
 cd "$f"`;
-// The folder as an absolute path.
-const FOLDER = `${ CD } 2>/dev/null && echo "@wb-folder@$(pwd -P)"
+// The folder as an absolute path, then with `$2` the folders in it, a name a line: -p ends a folder's name with a slash
+// and -L has a link to one count as one.
+const FOLDER = `${ CD } 2>/dev/null && echo "@wb-folder@$(pwd -P)" && [ -n "$2" ] && ls -1ALp 2>/dev/null | sed -n 's|/$||p' | head -n 1000
 `;
 // A terminal tab (step A2, T1): the folder, then tmux session `$2`, made or attached to (T2); its shells are login
 // shells, as tmux starts them. Without tmux, a login shell, which nothing keeps once the connection goes (T8).
@@ -783,6 +784,11 @@ LogLevel ERROR
 
         // Kept for the terminals, which say a drop ends a shell that no tmux holds (T8).
         writeOwn(file(m.id, 'tools.json'), JSON.stringify(tools));
+        // The key was taken: a password tried before it, while the machine was being added, is not kept.
+        if (m.where.signIn === 'key' && fs.existsSync(file(m.id, 'password'))) {
+          fs.rmSync(file(m.id, 'password'));
+          await secret.drop(m.id, ['password']);
+        }
 
         return { status: 200, state: 'connected', detail: {}, tools };
       }
@@ -830,14 +836,14 @@ LogLevel ERROR
       return { status: 200, accepted: true };
     })(input),
 
-    /** POST /machines/folder `{ id, host, port, user, signIn, folder }`: `{ folder }` absolute, or 422 `{ missing: true }`. */
+    /** POST /machines/folder `{ id, host, port, user, signIn, folder, list }`: `{ folder }` absolute and, with `list`, `folders` in it; or 422 `{ missing: true }`. */
     folder: (input) => (typeof input?.folder !== 'string' || !input.folder || input.folder.length > 4096 || /[\x00-\x1f\x7f]/.test(input.folder)
       ? fail(400, 'folder is a path on the machine.')
       : about(['host', 'port', 'user', 'signIn'], async(m) => {
-        const got = await onMachine(m, FOLDER, [input.folder]);
-        const folder = got?.stdout.split('@wb-folder@')[1]?.trim() || '';
+        const got = await onMachine(m, FOLDER, [input.folder, ...input.list ? ['1'] : []]);
+        const [folder, ...folders] = (got?.stdout.split('@wb-folder@')[1] || '').trim().split('\n');
 
-        return !got ? away(m) : folder.startsWith('/') ? { status: 200, folder } : fail(422, `No folder ${ input.folder } on the machine.`, { missing: true });
+        return !got ? away(m) : folder.startsWith('/') ? { status: 200, folder, ...input.list && { folders } } : fail(422, `No folder ${ input.folder } on the machine.`, { missing: true });
       })(input)),
 
     /**

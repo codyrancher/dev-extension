@@ -103,7 +103,7 @@ function cluster({ leaky = false } = {}) {
 
 /** A person's agents-api, as agents-api.mjs's client is used: `write(path, body)`, recorded. */
 function pod({
-  offered = FP, check = { state: 'connected', detail: {}, tools: { tmux: '3.3a', claude: '2.1.0', agy: 'not found' } }, folder = (f) => f.replace(/^~/, '/home/dev'), refuse = {}, accepted = true,
+  offered = FP, check = { state: 'connected', detail: {}, tools: { tmux: '3.3a', claude: '2.1.0', agy: 'not found' } }, folder = (f) => f.replace(/^~/, '/home/dev'), folders = undefined, refuse = {}, accepted = true,
 } = {}) {
   const writes = [];
   const client = {
@@ -119,7 +119,7 @@ function pod({
       case '/machines/password': return null;
       case '/machines/check': return check;
       case '/machines/use-key': return { accepted };
-      case '/machines/folder': return { folder: folder(body.folder) };
+      case '/machines/folder': return { folder: folder(body.folder), ...(body.list ? { folders } : {}) };
       case '/machines/remove': return { removed: true };
       case '/machines/terminal-end': return { ended: true };
       default: throw new Error(`no ${ p }`);
@@ -206,7 +206,7 @@ test('server.mjs serves each machine route once, under its op and class p:me, an
     assert.equal(serving[0].op, route.op, `${ route.method } ${ route.path } runs ${ route.op }`);
     assert.equal(serving[0].cls, 'p:me', 'the caller\'s own');
     // The id or name the path names, and the body for the routes that take one.
-    assert.equal(serving[0].args, `${ /\{(id|name)\}/.test(route.path) ? ', m[1]' : '' }${ /\{tab\}/.test(route.path) ? ', m[2]' : '' }${ ['add', 'pin', 'password', 'workspaceAdd', 'terminalAdd', 'terminalRename'].includes(route.op) ? ', body' : '' }`, route.op);
+    assert.equal(serving[0].args, `${ /\{(id|name)\}/.test(route.path) ? ', m[1]' : '' }${ /\{tab\}/.test(route.path) ? ', m[2]' : '' }${ ['add', 'pin', 'password', 'check', 'workspaceAdd', 'terminalAdd', 'terminalRename'].includes(route.op) ? ', body' : '' }${ route.op === 'folders' ? ', url.searchParams.get(\'folder\') || \'\'' : '' }`, route.op);
   }
   // The service's every route has a row, so nothing it can do is unguarded; chatPlace is POST /conversations' own, under
   // MACHINES_CHAT's rights there (tests/machines-b3.test.mjs).
@@ -433,8 +433,12 @@ test('a check keeps what it said, and the list says it; a refusal stays until th
   assert.deepEqual(r.pods[A].writes.at(-1), ['/machines/check', {
     id: machine.id, host: ADD.host, port: 22, user: 'dev', signIn: 'key',
   }], 'where it is and how it signs in, with the call');
-  const [listed] = (await r.service.list(r.who(A))).machines;
+  let [listed] = (await r.service.list(r.who(A))).machines;
 
+  assert.deepEqual([listed.state, listed.detail], ['new', { line: 'ignored' }], 'still being added: a step of that, not a problem');
+  // Once it has connected, a refusal is one.
+  r.store.get([...r.store.keys()][0]).data.adding = '';
+  [listed] = (await r.service.list(r.who(A))).machines;
   assert.equal(listed.state, 'key-refused');
   const writes = r.pods[A].writes.length;
 
@@ -459,11 +463,11 @@ test('the found tools: a version, false where not found', async() => {
 test('a check that never read the tools keeps each one unknown, so the card says none is missing', async() => {
   // agents-api's answer for a check that did not sign in, or signed in and could not read them.
   const NO_TOOLS = { tmux: null, claude: null, agy: null };
-  const r = rig({ pod: { check: { state: 'key-refused', detail: {}, tools: NO_TOOLS } } });
+  const r = rig({ pod: { check: { state: 'unreachable', detail: {}, tools: NO_TOOLS } } });
   const machine = await connected(r);
   const [listed] = (await r.service.list(r.who(A))).machines;
 
-  assert.deepEqual([listed.state, listed.tools], ['key-refused', NO_TOOLS]);
+  assert.deepEqual([listed.state, listed.tools], ['unreachable', NO_TOOLS]);
   assert.deepEqual(machineToolRows(listed.tools), [], 'no "Not found" row');
   const write = r.pods[A].agents().write;
   const said = async(tools) => {
@@ -477,6 +481,81 @@ test('a check that never read the tools keeps each one unknown, so the card says
   assert.deepEqual(await said({ tmux: 'x'.repeat(121) }), { tmux: 'x'.repeat(120), claude: null, agy: null }, 'a version is kept short');
   assert.deepEqual(await said('3.3a'), NO_TOOLS, 'not an object: nothing read');
   assert.deepEqual((await r.service.list(r.who(A))).machines[0].tools, NO_TOOLS, 'and the list says what the check kept');
+});
+
+// ── Adding one as ssh does: the key first, then what the machine takes ──────────────────────────────────────────
+
+test('a machine being added is tried with its key, then takes a password, or goes back to the key; once connected the choice is made', async() => {
+  const r = rig({ pod: { check: { state: 'key-refused', detail: { methods: 'publickey,password' }, tools: null } } });
+  const { machine } = await r.service.add(r.who(A), ADD);
+  const { id } = machine;
+  const listed = async() => (await r.service.list(r.who(A))).machines[0];
+  const answer = (state, detail = {}) => {
+    const write = pod().agents().write;
+
+    r.pods[A].agents().write = async(p, body) => {
+      r.pods[A].writes.push([p, structuredClone(body)]);
+
+      return p === '/machines/check' ? { state, detail, tools: null } : write(p, body);
+    };
+  };
+
+  await refused(r.service.check(r.who(A), id, { signIn: 'key' }), 409, /fingerprint first/);
+  await r.service.pin(r.who(A), id, { fingerprint: FP });
+  assert.equal((await r.service.check(r.who(A), id, {})).state, 'key-refused', 'the check itself says what happened');
+  assert.deepEqual([(await listed()).state, (await listed()).detail], ['new', { methods: 'publickey,password' }], 'the list: not set up, and what it takes');
+
+  // A password handed over: it signs in with that, and no key line is left to be called refused.
+  await r.service.password(r.who(A), id, { password: MARKED });
+  assert.deepEqual([(await listed()).signIn, (await listed()).publicKey, (await listed()).state], ['password', undefined, 'new']);
+  answer('password-refused', { methods: 'publickey,password' });
+  await r.service.check(r.who(A), id, {});
+  assert.equal(r.pods[A].writes.at(-1)[1].signIn, 'password');
+  assert.equal((await listed()).state, 'new', 'a wrong password while adding is a step too');
+
+  // Back to the key: the same line, tried as a key.
+  answer('connected');
+  assert.equal((await r.service.check(r.who(A), id, { signIn: 'key' })).state, 'connected');
+  assert.equal(r.pods[A].writes.at(-1)[1].signIn, 'key');
+  assert.deepEqual([(await listed()).signIn, (await listed()).publicKey, (await listed()).state], ['key', machine.publicKey, 'connected']);
+
+  // Connected once: a refusal is a problem, and neither way changes the sign-in any more.
+  answer('key-refused');
+  await r.service.check(r.who(A), id, {});
+  assert.equal((await listed()).state, 'key-refused');
+  await refused(r.service.password(r.who(A), id, { password: MARKED }), 409, /signs in with a key/);
+  const second = await connected(rigFor(r), { ...ADD, name: 'other', signIn: 'password' });
+
+  await refused(r.service.check(r.who(A), second.id, { signIn: 'key' }), 409, /Use a key instead/);
+});
+
+/** The same service with a pod that answers as usual again. */
+function rigFor(r) {
+  r.pods[A].agents().write = pod().agents().write;
+
+  return r;
+}
+
+test('Open a folder: a connected machine\'s folders by name, the home unless one is asked for', async() => {
+  const r = rig({ pod: { folders: ['app', 'Home Server', 'a/b', 'bad\nname', '', '.config'] } });
+  const machine = await connected(r);
+
+  assert.deepEqual(await r.service.folders(r.who(A), machine.id, ''), { folder: '/home/dev', folders: ['app', 'Home Server', '.config'] }, 'a name that is no one folder\'s is left out');
+  assert.deepEqual([r.pods[A].writes.at(-1)[1].folder, r.pods[A].writes.at(-1)[1].list], ['~', true]);
+  assert.equal((await r.service.folders(r.who(A), machine.id, '~/app/')).folder, '/home/dev/app/');
+  await refused(r.service.folders(r.who(A), machine.id, 'app'), 400, /A folder is a path/);
+  await refused(r.service.folders(r.who(B), machine.id, ''), 404);
+  const old = rig();
+  const before = await connected(old);
+
+  assert.deepEqual((await old.service.folders(old.who(A), before.id, '')).folders, [], 'an agents-api from before it lists none');
+  const { machine: fresh } = await r.service.add(r.who(A), { ...ADD, name: 'fresh' });
+
+  await refused(r.service.folders(r.who(A), fresh.id, ''), 409, /fresh is new, not connected/);
+  const missing = rig({ pod: { refuse: { '/machines/folder': Object.assign(new Error('No folder'), { status: 422 }) } } });
+  const there = await connected(missing);
+
+  await refused(missing.service.folders(missing.who(A), there.id, '~/nope'), 400, /^No folder ~\/nope on home-server\.$/);
 });
 
 // ── "Use a key instead" (R4, M-P5) ───────────────────────────────────────────────────────────────────────────────

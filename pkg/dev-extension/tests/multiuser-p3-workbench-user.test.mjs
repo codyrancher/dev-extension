@@ -143,6 +143,7 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
     'GET \\/me\\/machine-workspaces\\/([a-z0-9][a-z0-9-]{0,62})',
     'GET \\/me\\/machine-workspaces\\/([a-z0-9][a-z0-9-]{0,62})\\/terminals\\/([a-z0-9]{1,16})\\/terminal(?:\\/[A-Za-z0-9_-]{1,2048})?',
     'GET \\/me\\/machines',
+    'GET \\/me\\/machines\\/([a-z0-9][a-z0-9-]{0,62})\\/folders',
     'GET \\/me\\/private-workspaces',
     'GET \\/me\\/ranchers\\/ec2',
     'GET \\/me\\/session-asks',
@@ -202,8 +203,8 @@ test('N=42: the caller\'s own routes, and nothing else, are `p:me`', () => {
   // Conversation Hooks Phase 1 added `GET /me/hooks/context` (+1 = 60), Hook Primitives v1.2 added 10 `/me/hook-events`,
   // `/me/session-asks*`, and `/tools/me*` routes (+10 = 70), and hooks private repo sync added 4 `/me/hooks/repo*` routes (+4 = 74).
   // Machines (step B1) added 11 `/me/machines*` and `/me/machine-workspaces/:name` routes (+11 = 85), and step B2 a
-  // machine workspace's four terminal-tab routes (+4 = 89).
-  assert.equal((server.match(/'p:me'/g) || []).length, 89, 'and no other');
+  // machine workspace's four terminal-tab routes (+4 = 89). Open a folder reads a machine's folders (+1 = 90).
+  assert.equal((server.match(/'p:me'/g) || []).length, 90, 'and no other');
 });
 
 /** personHere as server.mjs has it: `person` with no record yet, `caller` as the guard classified them. */

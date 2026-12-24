@@ -102,14 +102,22 @@ export async function pinMachine(id: string, fingerprint: string): Promise<Machi
   return (await devFetch(`${ DEV_API }/me/machines/${ encodeURIComponent(id) }/pin`, { method: 'POST', body: JSON.stringify({ fingerprint }), timeoutMs: 60_000 }))?.machine;
 }
 
-/** Hand a password machine's password to the person's agent pod. It is in no answer. */
+/** Hand a machine's password to the person's agent pod: one that has never connected signs in with it from then on. It is in no answer. */
 export async function setMachinePassword(id: string, password: string): Promise<void> {
   await devFetch(`${ DEV_API }/me/machines/${ encodeURIComponent(id) }/password`, { method: 'POST', body: JSON.stringify({ password }), timeoutMs: 30_000 });
 }
 
-/** Connect once and say how it went: `{ state, detail, tools, at }`. */
-export function checkMachine(id: string): Promise<{ state: MachineState; detail: Json; tools: Machine['tools']; at: string }> {
-  return devFetch(`${ DEV_API }/me/machines/${ encodeURIComponent(id) }/check`, { method: 'POST', body: JSON.stringify({}), timeoutMs: 60_000 });
+/**
+ * Connect once and say how it went: `{ state, detail, tools, at }`. `signIn` `key` takes one that has never connected
+ * back to its key from a password it was given.
+ */
+export function checkMachine(id: string, signIn: 'key' | '' = ''): Promise<{ state: MachineState; detail: Json; tools: Machine['tools']; at: string }> {
+  return devFetch(`${ DEV_API }/me/machines/${ encodeURIComponent(id) }/check`, { method: 'POST', body: JSON.stringify(signIn ? { signIn } : {}), timeoutMs: 60_000 });
+}
+
+/** A folder of a connected machine as it resolved it, and the names of the folders in it. */
+export function readMachineFolders(id: string, folder: string): Promise<{ folder: string; folders: string[] }> {
+  return devFetch(`${ DEV_API }/me/machines/${ encodeURIComponent(id) }/folders?folder=${ encodeURIComponent(folder) }`, { timeoutMs: 45_000 });
 }
 
 /** On a password machine, add the key to authorized_keys and try it alone: `{ signIn, accepted, publicKey }`. */

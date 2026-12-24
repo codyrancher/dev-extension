@@ -233,7 +233,7 @@ export function machineActions(machine, { sheet = false } = {}) {
   const { name } = machine;
   const remove = { id: 'remove', label: `Remove ${ name }…`, danger: true };
   const check = { id: 'check', label: 'Check again' };
-  const newWorkspace = { id: 'new-workspace', label: 'New workspace' };
+  const openFolder = { id: 'open-folder', label: 'Open a folder' };
 
   switch (machine.state) {
   case 'new':
@@ -241,11 +241,11 @@ export function machineActions(machine, { sheet = false } = {}) {
     return { face: { id: 'finish', label: 'Finish adding' }, caret: machine.pinned ? [check, remove] : [remove] };
   case 'connecting':
     return {
-      face: newWorkspace, faceDisabled: true, faceTitle: `Waits until ${ name } is connected`, caret: [remove],
+      face: openFolder, faceDisabled: true, faceTitle: `Waits until ${ name } is connected`, caret: [remove],
     };
   case 'connected':
     return {
-      face:  newWorkspace,
+      face:  openFolder,
       caret: [
         check,
         machine.signIn === 'key' ? { id: 'copy-key', label: 'Copy the key line' } : { id: 'use-key', label: 'Use a key instead' },

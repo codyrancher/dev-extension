@@ -8,6 +8,7 @@ import {
   Vue, compile, mount, flush, click, key, read, stub,
 } from './sfc-mount-rig.mjs';
 import * as words from '../machine-words.mjs';
+import * as ssh from '../ssh-command.mjs';
 import { footerStatus, machineRow } from '../footer-status.mjs';
 import { CREATE_WORKSPACE_PROMPT, makePrompt } from '../make-prompts.mjs';
 import * as workspaceFilter from '../workspace-filter.mjs';
@@ -160,8 +161,8 @@ test('the card\'s one split button in each state: its face, whether only the fac
 
   assert.deepEqual(at(machine({ state: 'new', pinned: null })), ['finish', 'Finish adding', false, '', ['remove']], 'not pinned: nothing to check yet');
   assert.deepEqual(at(machine({ state: 'new' })), ['finish', 'Finish adding', false, '', ['check', 'remove']], 'pinned (N2): Check signs in as it stands');
-  assert.deepEqual(at(machine({ state: 'connecting' })), ['new-workspace', 'New workspace', true, 'Waits until home is connected', ['remove']]);
-  assert.deepEqual(at(machine()), ['new-workspace', 'New workspace', false, '', ['check', 'copy-key', 'divider', 'remove']], 'a key machine copies its line');
+  assert.deepEqual(at(machine({ state: 'connecting' })), ['open-folder', 'Open a folder', true, 'Waits until home is connected', ['remove']]);
+  assert.deepEqual(at(machine()), ['open-folder', 'Open a folder', false, '', ['check', 'copy-key', 'divider', 'remove']], 'a key machine copies its line');
   assert.deepEqual(at(machine({ signIn: 'password' })).at(-1), ['check', 'use-key', 'divider', 'remove'], 'a password machine can move to a key');
   assert.deepEqual(at(machine({ state: 'key-refused' })), ['check', 'Check again', false, '', ['remove']]);
   assert.deepEqual(at(machine({ state: 'password-refused' })), ['password', 'Enter the new password', false, '', ['check', 'remove']]);
@@ -247,11 +248,6 @@ test('machines are rows after the Ranchers, in the item\'s worst level, with the
   assert.equal(machineRow(machine()).id, 'machine:k3x9q2m7ab');
 });
 
-test('the machine prompt: its home folder, for the person to finish', () => {
-  assert.deepEqual(makePrompt('machine', { machine: machine() }), { what: 'workspace', prompt: 'Create a workspace on home in ~/' });
-  assert.equal(makePrompt('machine', {}), null, 'no machine, no prompt');
-});
-
 test('a machine workspace is a row of Mine: its machine and folder, the machine\'s state, and Remove in its caret', () => {
   const rows = inventory.machineWorkspaceRows([machine(), machine({ id: 'lab0000001', name: 'lab', state: 'password-refused', workspaces: [{ name: 'dashboard', folder: '/srv/dashboard', made: '' }] })]);
 
@@ -327,7 +323,7 @@ const SecretInput = {
   },
   render() {
     return Vue.h('input', {
-      'data-stub': 'UiSecretInput', 'data-secret': this.connection, 'aria-label': this.ariaLabel, value: this.modelValue, onInput: (e) => this.$emit('update:modelValue', e.target.value), onKeydown: (e) => e.key === 'Enter' && this.$emit('enter'),
+      'data-stub': 'UiSecretInput', 'data-secret': this.connection, 'data-readonly': String(!!this.readonly), 'aria-label': this.ariaLabel, value: this.modelValue, onInput: (e) => this.$emit('update:modelValue', e.target.value), onKeydown: (e) => e.key === 'Enter' && this.$emit('enter'),
     });
   },
 };
@@ -356,16 +352,10 @@ const UI = {
 
 /** MachineCard with its writes recorded: `answers` is what each check answers, in turn. */
 function card({ answers = [{ state: 'connected', detail: {}, tools: {}, at: '' }], fail = null, check = null } = {}) {
-  const calls = { checks: [], passwords: [], prompts: [] };
+  const calls = { checks: [], passwords: [] };
   const Card = compile('components/machines/MachineCard.vue', {
     ...UI,
     HoverCard:          slotted('HoverCard', ['trigger', 'body', 'foot']),
-    promptAgentWith:    async(...args) => {
-      calls.prompts.push(args);
-
-      return 'conversation-1';
-    },
-    makePrompt,
     ...words,
     checkMachine:       async(id) => {
       calls.checks.push(id);
@@ -439,7 +429,7 @@ test('the card: a cascade to the list\'s left titled with the name, its parts, a
   assert.deepEqual(c.events, [['chose']], 'a workspace opened puts the list away');
   const face = c.face();
 
-  assert.deepEqual([face.dataset.face, face.dataset.variant, face.dataset.testid], ['new-workspace', 'secondary', 'machine-card-face']);
+  assert.deepEqual([face.dataset.face, face.dataset.variant, face.dataset.testid], ['open-folder', 'secondary', 'machine-card-face']);
   assert.deepEqual([...face.querySelectorAll('[data-row]')].map((el) => el.dataset.row), ['check', 'use-key', 'divider', 'remove']);
   assert.ok(c.q('[data-stub="HoverCard"] > [data-stub="Row"] > [data-stub="UiSplitButton"]'), 'in the card\'s foot');
   assert.equal(c.q('[data-stub="UiSecretInput"]'), null, 'nothing is typed in the card');
@@ -601,25 +591,16 @@ test('Copy the key line copies the line and says so for two seconds', async(t) =
   assert.equal(c.q('[data-testid="machine-result"]'), null, 'and gone at two');
 });
 
-test('New workspace opens the agent with "Create a workspace on home in ~/", the caret after it, and the list goes', async(t) => {
-  const { Card, calls } = card();
-  const c = shown(Card, { machine: machine() });
+test('Open a folder is the page\'s to open, from the card and from the sheet', async(t) => {
+  for (const mode of ['card', 'sheet']) {
+    const c = shown(card().Card, { machine: machine(), mode });
 
-  t.after(() => c.unmount());
-  await flush();
-  click(c.face().querySelector('[data-role="face"]'));
-  await flush();
-  assert.deepEqual(calls.prompts, [['Create a workspace on home in ~/', 'new-machine', 'Prompting an agent starts your coding agent.', { typing: true }]]);
-  assert.deepEqual(c.events, [['chose']], 'the card is no sheet: nothing to close');
-  const { Card: Sheet, calls: sheetCalls } = card();
-  const sheet = shown(Sheet, { machine: machine(), mode: 'sheet' });
-
-  t.after(() => sheet.unmount());
-  await flush();
-  click(sheet.face().querySelector('[data-role="face"]'));
-  await flush();
-  assert.deepEqual(sheet.events, [['chose'], ['close']], 'the sheet closes for the agent');
-  assert.equal(sheetCalls.prompts.length, 1);
+    t.after(() => c.unmount());
+    await flush();
+    click(c.face().querySelector('[data-role="face"]'));
+    await flush();
+    assert.deepEqual(c.events, [['act', 'open-folder']], mode);
+  }
 });
 
 test('the sheet: what a machine is and is for, the card\'s parts, and a primary split button, full width on a phone', async(t) => {
@@ -728,28 +709,30 @@ const Field = {
   },
 };
 
-function adder({ machines = [], scan = [{ type: 'ssh-ed25519', fingerprint: FP }], pin = [], checks = [{ state: 'connected', detail: {}, tools: { tmux: false, claude: '2.1.4', agy: false } }], add = null } = {}) {
+/** What a first try with a key the machine has not seen comes to, on one that takes `methods`. */
+const refusal = (methods, state = 'key-refused') => ({ state, detail: { methods } });
+const CONNECTED = { state: 'connected', detail: {}, tools: { tmux: false, claude: '2.1.4', agy: false } };
+
+function adder({ scan = [], pin = [], checks = [], add = null } = {}) {
   const calls = {
-    added: [], scans: 0, pins: [], passwords: [], checks: 0, removed: [], prompts: [],
+    added: [], scans: 0, pins: [], passwords: [], checks: [], removed: [],
   };
   const fail = (what) => (what instanceof Error ? Promise.reject(what) : Promise.resolve(what));
+  let made = machine({ state: 'new', pinned: null });
   const Sheet = compile('components/machines/AddMachineSheet.vue', {
     ...UI,
     UiField:            Field,
     UiInput:            Input,
-    UiRadioGroup:       stub('UiRadioGroup'),
-    promptAgentWith:    async(...args) => {
-      calls.prompts.push(args);
-    },
-    makePrompt,
     ...words,
+    ...ssh,
     addMachine:         async(asked) => {
       calls.added.push(asked);
       if (add) {
         throw add;
       }
+      made = { ...machine({ state: 'new', pinned: null }), ...asked };
 
-      return { ...machine({ state: 'new', pinned: null }), ...asked, publicKey: asked.signIn === 'key' ? KEY : undefined };
+      return made;
     },
     scanMachine:        () => {
       calls.scans += 1;
@@ -759,246 +742,462 @@ function adder({ machines = [], scan = [{ type: 'ssh-ed25519', fingerprint: FP }
     pinMachine:         (id, fingerprint) => {
       calls.pins.push(fingerprint);
 
-      return fail(pin.shift() || machine({ state: 'new' }));
+      return fail(pin.shift() || { ...made, pinned: { type: 'ssh-ed25519', fingerprint } });
     },
     setMachinePassword: async(id, password) => {
       calls.passwords.push(password);
     },
-    checkMachine:       () => {
-      calls.checks += 1;
+    checkMachine:       (id, signIn) => {
+      calls.checks.push(signIn);
 
-      return fail(checks.shift() || { state: 'connected' });
+      return fail(checks.shift() || CONNECTED);
     },
     removeMachine:      async(id) => {
       calls.removed.push(id);
     },
   });
 
-  return { Sheet, calls, machines };
+  return { Sheet, calls };
 }
 
 function sheet(Sheet, props = {}) {
-  const view = shown(Sheet, props);
-  const type = async(label, value) => {
-    const el = view.q(`[data-stub="UiInput"][aria-label="${ label }"]`);
-
+  const connected = [];
+  const view = shown(Sheet, { ...props, onConnected: (m) => connected.push(m) });
+  const fill = async(el, value) => {
     el.value = value;
     el.dispatchEvent(new window.Event('input'));
     await flush();
   };
+  const input = (label) => view.q(`[data-stub="UiInput"][aria-label="${ label }"]`);
+  const secret = () => view.q('[data-stub="UiSecretInput"]');
 
   return {
-    ...view, type, step: () => view.q('[data-step]').dataset.step, result: () => said(view.q('[data-testid="add-machine-result"]')), errorOf: (label) => view.q(`[data-stub="UiField"][data-label="${ label }"]`).dataset.error, press: async(id = 'face') => {
+    ...view,
+    connected,
+    input,
+    secret,
+    type:    (label, value) => fill(input(label), value),
+    password: (value) => fill(secret(), value),
+    step:    () => view.q('[data-step]').dataset.step,
+    result:  () => said(view.q('[data-testid="add-machine-result"]')),
+    errorOf: (label) => view.q(`[data-stub="UiField"][data-label="${ label }"]`).dataset.error,
+    label:   () => said(view.face().querySelector('[data-role="face"]')),
+    rows:    () => [...view.face().querySelectorAll('[data-row]')].map((el) => el.dataset.row),
+    title:   () => [view.q('[data-stub="UiModal"]').dataset.title, view.q('[data-stub="UiModal"]').dataset.subtitle],
+    press:   async(id = 'face') => {
       click(id === 'face' ? view.face().querySelector('[data-role="face"]') : view.face().querySelector(`[data-row="${ id }"]`));
       await flush(10);
     },
   };
 }
 
-test('step 1 refuses each field in the sheet\'s words before anything is made', async(t) => {
+test('one line says how to connect: the name follows it until one is typed, and what is wrong is said before anything is made', async(t) => {
   const { Sheet, calls } = adder();
   const s = sheet(Sheet, { machines: [machine()] });
 
   t.after(() => s.unmount());
   await flush();
-  assert.deepEqual([s.q('[data-stub="UiModal"]').dataset.title, s.q('[data-stub="UiModal"]').dataset.subtitle], ['Add a machine', 'Step 1 of 3']);
+  assert.deepEqual(s.title(), ['Add a machine', '']);
   assert.match(s.text(), /^A computer you reach over SSH, such as a server or a VM\. Each of its folders can be a workspace, with terminals and chats that run on it\./);
   assert.deepEqual([...s.host.querySelectorAll('[data-stub="UiInput"]')].map((el) => [el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.value]),
-    [['Name', 'home', ''], ['Address', 'home.lan or 10.0.0.5', ''], ['User', 'dev', ''], ['Port', null, '22']]);
-  assert.equal(s.face().dataset.face, 'next');
+    [['SSH command', 'ssh dev@home-server', ''], ['Name', 'home-server', '']]);
+  assert.deepEqual([s.label(), s.rows()], ['Connect', []]);
   await s.press();
-  assert.deepEqual(['Name', 'Address', 'User', 'Port'].map(s.errorOf), ['Give it a name.', 'Add its address.', 'Add the user to sign in as.', '']);
+  assert.deepEqual([s.errorOf('SSH command'), s.errorOf('Name')], ['Type how you connect to it, such as ssh dev@home-server.', ''], 'one thing to do, said once');
+  await s.type('SSH command', 'ssh home.example.com');
+  assert.equal(s.errorOf('SSH command'), '', 'typing on takes the error away');
+  assert.equal(s.input('Name').value, 'home-2', 'named for its address, past the machine called home');
+  await s.press();
+  assert.equal(s.errorOf('SSH command'), 'Add the user to sign in as, such as dev@home.example.com.');
+  await s.type('SSH command', 'ssh dev@home.invalid');
+  await s.press();
+  assert.equal(s.errorOf('SSH command'), 'You already have this machine: it is home.');
   await s.type('Name', 'home');
-  await s.type('Port', '65536');
   await s.press();
-  assert.deepEqual([s.errorOf('Name'), s.errorOf('Port')], ['You already have a machine called home.', 'Use a port from 1 to 65535.']);
-  await s.type('Name', '-home');
-  await s.type('Port', '0');
+  assert.deepEqual([s.errorOf('SSH command'), s.errorOf('Name')], ['You already have this machine: it is home.', ''], 'the same machine by the same name is said once');
+  await s.type('SSH command', 'ssh dev@lab.example.com');
+  assert.equal(s.input('Name').value, 'home', 'a typed name stays');
   await s.press();
-  assert.deepEqual([s.errorOf('Name'), s.errorOf('Port')], ['Use letters, digits and dashes.', 'Use a port from 1 to 65535.']);
-  await s.type('Port', '65535');
+  assert.deepEqual([s.errorOf('SSH command'), s.errorOf('Name')], ['', 'You already have a machine called home.']);
+  await s.type('Name', '-lab');
   await s.press();
-  assert.equal(s.errorOf('Port'), '', 'the top port is a port');
-  assert.deepEqual(calls.added, [], 'nothing made while a field is wrong');
+  assert.equal(s.errorOf('Name'), 'Use letters, digits and dashes.');
+  await s.type('Name', '');
+  await s.press();
+  assert.equal(s.errorOf('Name'), 'Give it a name.');
+  await s.type('SSH command', 'ssh dev@lab2.example.com');
+  assert.equal(s.input('Name').value, 'lab2', 'emptied, it follows the command again');
+  assert.deepEqual([calls.added, calls.scans], [[], 0], 'nothing made while something is wrong');
 });
 
-test('Next makes the machine and asks it for its key; It matches pins exactly that key, and nothing signs in before (M3)', async(t) => {
-  const { Sheet, calls } = adder();
+test('Connect, the fingerprint, Continue, then the password a machine asks for; nothing signs in before Continue (M3)', async(t) => {
+  const { Sheet, calls } = adder({ checks: [refusal('publickey,password'), refusal('publickey,password', 'password-refused'), CONNECTED] });
   const s = sheet(Sheet);
 
   t.after(() => s.unmount());
   await flush();
-  await s.type('Name', 'home');
-  await s.type('Address', 'home.invalid');
-  await s.type('User', 'dev');
-  await s.press();
+  await s.type('SSH command', 'ssh dev@home.example.com -p 2222');
+  key(s.input('SSH command'), 'Enter');
+  await flush(10);
   assert.deepEqual(calls.added, [{
-    name: 'home', host: 'home.invalid', user: 'dev', port: 22, signIn: 'key',
+    name: 'home', host: 'home.example.com', user: 'dev', port: 2222, signIn: 'key',
   }]);
-  assert.equal(calls.scans, 1);
-  assert.equal(s.step(), 'key');
-  assert.equal(s.q('[data-stub="UiModal"]').dataset.subtitle, 'Step 2 of 3');
-  assert.match(s.text(), /home\.invalid says its host key is:/);
+  assert.deepEqual([calls.scans, s.step(), s.title()], [1, 'key', ['Connect to home', 'dev@home.example.com:2222']]);
   assert.equal(said(s.q('[data-testid="add-machine-fingerprint"]')), `ED25519 ${ FP }`);
-  assert.match(s.text(), /To check, run ssh-keygen -lf \/etc\/ssh\/ssh_host_ed25519_key\.pub on home and compare\. If it ever changes, Workbench stops and asks you\./);
-  assert.deepEqual([...s.host.querySelectorAll('[data-stub="UiText"][nowrap]')].map(said), ['home'], 'its name does not break at a hyphen');
-  assert.deepEqual([s.face().dataset.face, [...s.face().querySelectorAll('[data-row]')].map((el) => el.dataset.row)], ['pin', ['back', 'rescan']]);
-  assert.equal(calls.checks, 0, 'no sign-in before the person compared');
-  assert.ok(s.events.some(([e]) => e === 'changed'), 'the list hears of the new machine');
+  assert.match(s.text(), /home\.example\.com has this fingerprint:.*Are you sure you want to continue\? To check it, run ssh-keygen -lf \/etc\/ssh\/ssh_host_ed25519_key\.pub on home and compare\./);
+  assert.deepEqual([s.label(), s.rows()], ['Continue', ['back']]);
+  assert.deepEqual([calls.checks, calls.pins], [[], []], 'no sign-in before the person said so');
   await s.press();
-  assert.deepEqual(calls.pins, [FP], 'the key the person saw');
-  assert.equal(s.step(), 'sign-in');
-  assert.equal(calls.checks, 0, 'and still none until Check');
-  assert.match(s.text(), /Add this line to ~\/\.ssh\/authorized_keys for dev on home ?:/);
-  assert.deepEqual([...s.host.querySelectorAll('[data-stub="UiText"][nowrap]')].map(said), ['dev', 'home'], 'names do not break at a hyphen');
-  assert.equal(said(s.q('[data-testid="add-machine-key-line"]')), KEY);
-  assert.equal(s.q('[data-testid="add-machine-key-line"]').getAttribute('copy'), KEY, 'the line itself is what Copy copies');
-  await s.press('back');
-  assert.equal(s.step(), 'key', 'Back goes a step');
-  await s.press('back');
-  assert.equal(s.step(), 'where');
+  assert.deepEqual([calls.pins, calls.checks], [[FP], ['']], 'the key the person saw is pinned, then Workbench\'s key is tried');
+  assert.deepEqual([s.step(), s.result()], ['sign-in', ''], 'its refusal is no error: the machine wants a password');
+  assert.deepEqual([s.secret().getAttribute('aria-label'), s.secret().dataset.secret, document.activeElement === s.secret()], ['Password for dev', 'MACHINE_PASSWORD', true]);
+  assert.deepEqual([s.label(), s.face().dataset.faceDisabled, s.rows()], ['Connect', 'true', ['use-key', 'back']]);
+  key(s.secret(), 'Enter');
+  await flush(10);
+  assert.equal(calls.checks.length, 1, 'nothing typed: nothing sent');
+  await s.password('one');
+  key(s.secret(), 'Enter');
+  await flush(10);
+  assert.deepEqual([s.result(), s.secret().value, document.activeElement === s.secret()], ['home refused the password.', '', true]);
+  await s.password('two');
   await s.press();
-  assert.equal(calls.added.length, 1, 'made once: Next again only asks for the key again');
-  assert.equal(calls.scans, 2);
+  assert.deepEqual([calls.passwords, calls.checks], [['one', 'two'], ['', '', '']], 'one sign-in a press');
+  assert.equal(s.connected.length, 1);
+  assert.deepEqual([s.connected[0].state, s.connected[0].id, s.connected[0].tools.tmux], ['connected', 'k3x9q2m7ab', false], 'handed to the page, which opens a folder on it');
+  assert.ok(s.events.some(([e]) => e === 'changed'), 'the list hears of it');
 });
 
-test('N2: Finish adding on a key machine closed after the pin opens at its sign-in, with the key line to copy and Check', async(t) => {
-  const { Sheet, calls } = adder({ checks: [{ state: 'connected', detail: {}, tools: { tmux: '3.3a', claude: false, agy: false } }] });
-  const s = sheet(Sheet, { machine: machine({ state: 'new' }) });
+test('a machine that takes only keys gives one command to run, with the person\'s own ssh options; a password is not offered', async(t) => {
+  const { Sheet, calls } = adder({ checks: [refusal('publickey'), refusal('publickey'), CONNECTED] });
+  const s = sheet(Sheet);
+  const command = `ssh -i "~/my key.pem" dev@home.example.com "umask 077; mkdir -p ~/.ssh; printf '\\n%s\\n' '${ KEY }' >> ~/.ssh/authorized_keys"`;
 
   t.after(() => s.unmount());
   await flush();
-  assert.equal(s.step(), 'sign-in', 'the pin is not asked again');
-  assert.equal(calls.scans, 0, 'nor is the machine scanned');
-  assert.equal(said(s.q('[data-testid="add-machine-key-line"]')), KEY);
-  assert.deepEqual([s.face().dataset.face, s.face().dataset.faceDisabled], ['check', 'false']);
+  await s.type('SSH command', 'ssh -i "~/my key.pem" dev@home.example.com');
   await s.press();
-  assert.equal(calls.checks, 1);
+  await s.press();
+  assert.equal(s.step(), 'sign-in');
+  assert.equal(s.secret(), null);
+  assert.match(s.text(), /Run this where you already sign in to home ?, then connect\. It adds Workbench's key\./);
+  assert.equal(s.q('[data-testid="add-machine-key-command"]').getAttribute('copy'), command);
+  assert.deepEqual([s.face().dataset.faceDisabled, s.rows()], ['false', ['copy-key', 'back']]);
+  await s.press();
+  assert.equal(s.result(), 'home refused the key. Run the command above, then connect again.');
+  await s.press();
+  assert.deepEqual([s.connected.length, calls.passwords], [1, []]);
 });
 
-test('a machine that offers another key at the pin is compared again; one that cannot be reached stays on step 1', async(t) => {
-  const changed = Object.assign(new Error('home now offers another key'), { status: 409 });
-  const { Sheet, calls } = adder({ scan: [{ type: 'ssh-ed25519', fingerprint: FP }, { type: 'ssh-ed25519', fingerprint: FP2 }], pin: [changed] });
+test('password and key are changed for each other, and dev-api is told when it goes back to the key', async(t) => {
+  const { Sheet, calls } = adder({ checks: [refusal('publickey,password'), refusal('publickey,password', 'password-refused'), refusal('publickey,password'), CONNECTED] });
   const s = sheet(Sheet);
 
   t.after(() => s.unmount());
   await flush();
-  await s.type('Name', 'home');
-  await s.type('Address', 'home.invalid');
-  await s.type('User', 'dev');
+  await s.type('SSH command', 'dev@home.example.com');
   await s.press();
   await s.press();
-  assert.equal(s.step(), 'key', 'nothing pinned: still comparing');
-  assert.equal(s.result(), 'home.invalid offered a different key just now. Compare this one.');
-  assert.equal(said(s.q('[data-testid="add-machine-fingerprint"]')), `ED25519 ${ FP2 }`, 'the new one is shown');
+  await s.press('use-key');
+  assert.ok(s.q('[data-testid="add-machine-key-command"]').getAttribute('copy').startsWith('ssh dev@home.example.com "umask'));
+  assert.deepEqual(s.rows(), ['use-password', 'copy-key', 'back']);
+  await s.press('use-password');
+  await s.password('one');
   await s.press();
-  assert.deepEqual(calls.pins, [FP, FP2]);
+  await s.press('use-key');
+  assert.equal(s.result(), '', 'the password\'s refusal goes with it');
+  await s.press();
+  assert.equal(calls.checks.at(-1), 'key', 'its record says password by now');
+  await s.press();
+  assert.equal(calls.checks.at(-1), '', 'said once');
+  assert.equal(s.connected.length, 1);
+});
+
+test('what a machine asks that is no password, or takes no password, says to use a key', async(t) => {
+  const { Sheet } = adder({ checks: [refusal('keyboard-interactive'), { state: 'password-refused', detail: { prompt: 'Verification code:' } }, refusal('publickey', 'password-refused')] });
+  const s = sheet(Sheet);
+
+  t.after(() => s.unmount());
+  await flush();
+  await s.type('SSH command', 'dev@home.example.com');
+  await s.press();
+  await s.press();
+  await s.password('one');
+  await s.press();
+  assert.equal(s.result(), 'home asked "Verification code:", which is not a password. Use a key instead.');
+  await s.password('one');
+  await s.press();
+  assert.equal(s.result(), 'home does not take passwords. Use a key instead.');
+});
+
+test('a key that changed before Continue is compared again; a machine not reached keeps its step; a corrected command makes it again', async(t) => {
+  const changed = Object.assign(new Error('home now offers another key'), { status: 409 });
+  const { Sheet, calls } = adder({
+    scan: [{ type: 'ssh-ed25519', fingerprint: FP }, { type: 'ssh-ed25519', fingerprint: FP2 }], pin: [changed], checks: [{ state: 'unreachable', detail: { why: 'timeout' } }, refusal('password')],
+  });
+  const s = sheet(Sheet);
+
+  t.after(() => s.unmount());
+  await flush();
+  await s.type('SSH command', 'dev@home.example.com');
+  await s.press();
+  await s.press();
+  assert.deepEqual([s.step(), s.result(), calls.checks], ['key', 'home.example.com offered a different key just now. Compare this one.', []], 'nothing pinned, nothing tried');
+  assert.equal(said(s.q('[data-testid="add-machine-fingerprint"]')), `ED25519 ${ FP2 }`);
+  await s.press();
+  assert.deepEqual([calls.pins, s.step(), s.result()], [[FP, FP2], 'key', 'No answer from home.example.com: timed out.'], 'lost after the pin: Continue tries again');
+  await s.press();
   assert.equal(s.step(), 'sign-in');
+  await s.press('back');
+  assert.deepEqual([s.step(), s.input('SSH command').value], ['where', 'dev@home.example.com']);
+  await s.press();
+  assert.deepEqual([calls.added.length, s.step()], [1, 'sign-in'], 'unchanged and pinned: straight back to the sign-in');
+  await s.press('back');
+  await s.type('SSH command', 'dev@home2.example.com');
+  await s.press();
+  assert.deepEqual([calls.removed, calls.added.length, calls.added[1].host, s.step()], [['k3x9q2m7ab'], 2, 'home2.example.com', 'key'], 'what was made with the old address goes');
 
   // dev-api's 502 for a machine the agent pod could not reach says it in section 1's words (dev-api/machines.mjs).
-  const gone = Object.assign(new Error('No answer from lab.lan: timed out.'), { status: 502 });
-  const far = adder({ scan: [gone] });
+  const far = adder({ scan: [Object.assign(new Error('No answer from lab.example.com: timed out.'), { status: 502 })] });
   const f = sheet(far.Sheet);
 
   t.after(() => f.unmount());
   await flush();
-  await f.type('Name', 'lab');
-  await f.type('Address', 'lab.lan');
-  await f.type('User', 'dev');
+  await f.type('SSH command', 'dev@lab.example.com');
   await f.press();
-  assert.equal(f.step(), 'where');
-  assert.equal(f.result(), 'No answer from lab.lan: timed out.');
-  assert.equal(f.face().dataset.face, 'next', 'Next again, to try again');
-  await f.type('Address', 'lab2.lan');
-  await f.press();
-  assert.deepEqual(far.calls.removed, ['k3x9q2m7ab'], 'what was made with the old address goes');
-  assert.equal(far.calls.added.length, 2);
-  assert.equal(f.step(), 'key');
+  assert.deepEqual([f.step(), f.result(), f.label()], ['where', 'No answer from lab.example.com: timed out.', 'Connect']);
 
-  const taken = adder({ add: Object.assign(new Error('You already have a machine called home.'), { status: 409 }) });
-  const d = sheet(taken.Sheet);
+  const taken = sheet(adder({ add: Object.assign(new Error('You already have a machine called home.'), { status: 409 }) }).Sheet);
 
-  t.after(() => d.unmount());
+  t.after(() => taken.unmount());
   await flush();
-  await d.type('Name', 'home');
-  await d.type('Address', 'home.invalid');
-  await d.type('User', 'dev');
-  await d.press();
-  assert.equal(d.errorOf('Name'), 'You already have a machine called home.', 'dev-api\'s refusal under the field');
+  await taken.type('SSH command', 'dev@home.example.com');
+  await taken.press();
+  assert.equal(taken.errorOf('Name'), 'You already have a machine called home.', 'dev-api\'s refusal under the field');
 });
 
-test('step 3 signs in once per press and says each refusal in its words; connected is the done screen', async(t) => {
-  const { Sheet, calls } = adder({
-    checks: [
-      { state: 'password-refused', detail: {} },
-      { state: 'password-refused', detail: { prompt: 'Verification code:' } },
-      { state: 'unreachable', detail: { why: 'refused' } },
-      { state: 'connected', detail: {}, tools: { tmux: false, claude: '2.1.4', agy: false } },
-    ],
-  });
-  const s = sheet(Sheet, { machine: machine({ state: 'new', signIn: 'password', publicKey: undefined }) });
-
-  t.after(() => s.unmount());
-  await flush();
-  assert.equal(s.step(), 'sign-in', 'finishing a pinned machine opens at its sign-in');
-  const field = () => s.q('[data-stub="UiSecretInput"]');
-
-  assert.deepEqual([field().getAttribute('aria-label'), field().dataset.secret], ['Password for dev', 'MACHINE_PASSWORD']);
-  assert.deepEqual([s.face().dataset.face, s.face().dataset.faceDisabled], ['check', 'true']);
-  field().value = 'one';
-  field().dispatchEvent(new window.Event('input'));
-  await flush();
-  key(field(), 'Enter');
-  await flush(10);
-  assert.deepEqual([calls.passwords, calls.checks], [['one'], 1]);
-  assert.equal(s.result(), 'home refused the password.');
-  assert.equal(field().value, '');
-  assert.equal(document.activeElement, field());
-  assert.equal(said(s.face().querySelector('[data-role="face"]')), 'Check again');
-  field().value = 'two';
-  field().dispatchEvent(new window.Event('input'));
-  await flush();
-  await s.press();
-  assert.equal(s.result(), 'home asked "Verification code:", which is not a password. Workbench can sign in with a password or a key only.');
-  await s.press();
-  assert.equal(s.result(), 'home.invalid refused the connection on port 22. Workbench keeps trying.');
-  await s.press();
-  assert.equal(s.step(), 'done');
-  assert.equal(s.q('[data-stub="UiModal"]').dataset.subtitle, '', 'no step on the done screen');
-  assert.deepEqual([s.q('[data-testid="add-machine-result"]').dataset.tone, s.result()], ['done', 'Connected to home.']);
-  assert.deepEqual([...s.q('[data-testid="add-machine-tools"]').children].map(said),
-    ['tmux Not found: a terminal ends if the connection drops.', 'Claude Code 2.1.4', 'Antigravity Not found']);
-  assert.match(s.text(), /Next, make a workspace for one of its folders\./);
-  assert.deepEqual([s.face().dataset.face, s.face().querySelectorAll('[data-row]').length], ['new-workspace', 0], 'no caret');
-  assert.equal(said(s.face().querySelector('[data-role="face"]')), 'New workspace on home');
-  await s.press();
-  assert.deepEqual(calls.prompts, [['Create a workspace on home in ~/', 'new-machine', 'Prompting an agent starts your coding agent.', { typing: true }]]);
-  assert.ok(s.events.some(([e]) => e === 'close'), 'and the sheet goes');
-  const key2 = adder({ checks: [{ state: 'key-refused', detail: {} }] });
-  const k = sheet(key2.Sheet, { machine: machine({ state: 'new' }) });
-
-  t.after(() => k.unmount());
-  await flush();
-  assert.equal(k.face().dataset.faceDisabled, 'false', 'a key machine has nothing to type');
-  await k.press();
-  assert.equal(k.result(), 'home refused the key. Add the line above, then check again.');
-  assert.equal(key2.calls.passwords.length, 0, 'no password for a key machine');
+test('N2: Finish adding opens where it stopped: never pinned, at the key it offers now; pinned, with the key tried again first', async(t) => {
   const never = adder();
   const fresh = sheet(never.Sheet, { machine: machine({ state: 'new', pinned: null }) });
 
   t.after(() => fresh.unmount());
-  assert.equal(fresh.step(), 'key', 'finishing one never pinned opens at its key');
-  assert.equal(fresh.face().dataset.faceDisabled, 'true', 'It matches waits for a key to compare');
+  assert.deepEqual([fresh.step(), fresh.face().dataset.faceDisabled], ['key', 'true'], 'Continue waits for a key to show');
   await flush();
-  assert.equal(never.calls.scans, 1, 'which it asks the machine for');
-  assert.equal(said(fresh.q('[data-testid="add-machine-fingerprint"]')), `ED25519 ${ FP }`);
-  assert.equal(fresh.face().dataset.faceDisabled, 'false');
-  const pinned = adder();
-  const again = sheet(pinned.Sheet, { machine: machine({ state: 'new' }) });
+  assert.deepEqual([never.calls.scans, fresh.face().dataset.faceDisabled], [1, 'false']);
 
-  t.after(() => again.unmount());
+  const added = adder();
+  const done = sheet(added.Sheet, { machine: machine({ state: 'new' }) });
+
+  t.after(() => done.unmount());
+  await flush(10);
+  assert.deepEqual([added.calls.scans, added.calls.checks, done.connected.length], [0, [''], 1], 'its line was added meanwhile: nothing to ask');
+
+  const only = adder({ checks: [refusal('publickey')] });
+  const keys = sheet(only.Sheet, { machine: machine({ state: 'new', port: 2222, detail: { methods: 'publickey' } }) });
+
+  t.after(() => keys.unmount());
+  await flush(10);
+  assert.ok(keys.q('[data-testid="add-machine-key-command"]').getAttribute('copy').startsWith('ssh -p 2222 dev@home.invalid "umask'), 'the plain command, as what was typed is not kept');
+
+  const typed = adder();
+  const password = sheet(typed.Sheet, { machine: machine({ state: 'new', signIn: 'password', publicKey: undefined }) });
+
+  t.after(() => password.unmount());
+  await flush(10);
+  assert.deepEqual([typed.calls.checks, !!password.secret()], [[], true], 'one given a password asks for it, and tries nothing by itself');
+});
+
+test('a password typed while the key is tried by itself is kept when the key is refused', async(t) => {
+  let answer;
+  const { Sheet, calls } = adder({ checks: [new Promise((resolve) => {
+    answer = resolve;
+  }), CONNECTED] });
+  const s = sheet(Sheet, { machine: machine({ state: 'new', detail: { methods: 'publickey,password' } }) });
+
+  t.after(() => s.unmount());
   await flush();
-  assert.equal(pinned.calls.scans, 0, 'one pinned already is not asked again');
+  assert.equal(s.secret().dataset.readonly, 'false');
+  await s.password('typed early');
+  answer(refusal('publickey,password'));
+  await flush(10);
+  assert.equal(s.secret().value, 'typed early');
+  await s.press();
+  assert.deepEqual([calls.passwords, s.connected.length], [['typed early'], 1]);
+});
+
+// ── Open a folder ────────────────────────────────────────────────────────────────────────────────────────────
+
+function opener({ tree = { '~/': ['/home/dev', ['app', 'Home Server', '.config']] }, add = [] } = {}) {
+  const calls = { read: [], added: [], pushed: [] };
+  const Sheet = compile('components/machines/OpenFolderSheet.vue', {
+    ...UI,
+    ...ui(['Box', 'UiIcon']),
+    UiButton:             stub('UiButton', { tag: 'button' }),
+    UiNavItem:            stub('UiNavItem', { tag: 'button', slots: ['glyph', 'name'] }),
+    UiField:              Field,
+    UiInput:              Input,
+    ...words,
+    ...ssh,
+    addMachineWorkspace:  async(id, asked) => {
+      calls.added.push([id, asked]);
+      const next = add.shift();
+
+      if (next instanceof Error) {
+        throw next;
+      }
+
+      return { name: asked.name };
+    },
+    machineWorkspacePath: (name) => `/dev/c/_/machine-workspaces/${ name }`,
+    readMachineFolders:   async(id, folder) => {
+      calls.read.push(folder);
+      if (typeof tree[folder] === 'function') {
+        return tree[folder]();
+      }
+      if (!tree[folder]) {
+        throw Object.assign(new Error(`No folder ${ folder } on home.`), { status: 400 });
+      }
+
+      return { folder: tree[folder][0], folders: tree[folder][1] };
+    },
+  });
+
+  Sheet.mixins = [...(Sheet.mixins || []), { beforeCreate() {
+    this.$router = { push: (to) => calls.pushed.push(to) };
+  } }];
+
+  return { Sheet, calls };
+}
+
+function folderSheet(Sheet, props = {}) {
+  const view = shown(Sheet, { machine: machine(), machines: [machine()], ...props });
+  const input = () => view.q('[data-stub="UiInput"]');
+
+  return {
+    ...view,
+    input,
+    rows:   () => [...view.host.querySelectorAll('[data-testid="open-folder-row"]')],
+    names:  () => [...view.host.querySelectorAll('[data-testid="open-folder-row"]')].map(said),
+    list:   () => said(view.q('[data-testid="open-folder-list"]')),
+    result: () => said(view.q('[data-testid="open-folder-result"]')),
+    type:   async(value) => {
+      input().value = value;
+      input().dispatchEvent(new window.Event('input'));
+      await flush();
+    },
+    open: async() => {
+      click(view.q('[data-testid="open-folder-open"]'));
+      await flush(10);
+    },
+  };
+}
+
+test('Open a folder starts in the home, goes in and up by press, and Open makes a workspace named for the folder', async(t) => {
+  const { Sheet, calls } = opener({
+    tree: {
+      '~/': ['/home/dev', ['app', 'Home Server', '.config']], '~/Home Server/': ['/home/dev/Home Server', []], '/home/': ['/home', ['dev']], '/': ['/', ['home']],
+    },
+  });
+  const s = folderSheet(Sheet);
+
+  t.after(() => s.unmount());
+  await flush(10);
+  assert.deepEqual([s.q('[data-stub="UiModal"]').dataset.title, s.q('[data-stub="UiModal"]').dataset.subtitle], ['Open a folder on home', 'dev@home.invalid']);
+  assert.match(s.text(), /^The folder becomes a workspace, with terminals and chats that run in it\./);
+  assert.deepEqual([calls.read, s.input().value, s.names()], [['~/'], '~/', ['app', 'Home Server']], 'hidden ones are left out');
+  assert.equal(s.q('[data-testid="open-folder-no-tmux"]'), null);
+  click(s.rows()[1]);
+  await flush(10);
+  assert.deepEqual([s.input().value, s.list()], ['~/Home Server/', '.. No folders in here.']);
+  click(s.q('[data-testid="open-folder-up"]'));
+  await flush(10);
+  assert.equal(s.input().value, '~/', 'up from a folder of the home is the home');
+  click(s.q('[data-testid="open-folder-up"]'));
+  await flush(10);
+  click(s.q('[data-testid="open-folder-up"]'));
+  await flush(10);
+  assert.deepEqual([s.input().value, s.q('[data-testid="open-folder-up"]')], ['/', null], 'nothing is above the root');
+  await s.type('~/Home Server/');
+  key(s.input(), 'Enter');
+  await flush(10);
+  assert.deepEqual(calls.added, [['k3x9q2m7ab', { name: 'home-server-2', folder: '~/Home Server' }]], 'home-server is taken by another folder');
+  assert.deepEqual([calls.pushed, s.events], [['/dev/c/_/machine-workspaces/home-server-2'], [['changed'], ['close']]]);
+});
+
+test('typing narrows the list, a dot shows hidden folders, and a slash reads the folder it names', async(t) => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => mock.timers.reset());
+  const { Sheet, calls } = opener({ tree: { '~/': ['/home/dev', ['app', 'Home Server', '.config']], '~/app/': ['/home/dev/app', ['src']] } });
+  const s = folderSheet(Sheet, { machine: machine({ tools: { tmux: false } }) });
+
+  t.after(() => s.unmount());
+  await flush();
+  assert.equal(said(s.q('[data-testid="open-folder-no-tmux"]')), 'home has no tmux, so a terminal ends if the connection drops.');
+  await s.type('~/ser');
+  assert.deepEqual([s.names(), calls.read.length], [['Home Server'], 1], 'nothing more is read for that');
+  await s.type('~/.c');
+  assert.deepEqual(s.names(), ['.config']);
+  await s.type('~/zz');
+  assert.match(s.list(), /No folder here matches\./);
+  await s.type('~/app/');
+  mock.timers.tick(249);
+  await flush();
+  assert.equal(calls.read.length, 1);
+  mock.timers.tick(1);
+  await flush();
+  assert.deepEqual([calls.read.at(-1), s.names()], ['~/app/', ['src']]);
+  await s.type('~/nope/');
+  mock.timers.tick(250);
+  await flush();
+  assert.deepEqual([s.names(), s.result()], [[], 'No folder ~/nope/ on home.']);
+  await s.type('~/');
+  assert.equal(s.result(), '', 'typing on takes the error away');
+});
+
+test('an answer to a folder left since is not shown', async(t) => {
+  let late;
+  const { Sheet } = opener({ tree: { '~/': ['/home/dev', ['app']], '~/app/': () => new Promise((resolve) => {
+    late = resolve;
+  }) } });
+  const s = folderSheet(Sheet);
+
+  t.after(() => s.unmount());
+  await flush(10);
+  click(s.rows()[0]);
+  await flush(10);
+  await s.type('~/');
+  late({ folder: '/home/dev/app', folders: ['src'] });
+  await flush(10);
+  assert.deepEqual(s.names(), ['app']);
+  assert.equal(s.q('[data-testid="open-folder-result"]').dataset.busy, 'false', 'and nothing is left spinning');
+});
+
+test('a folder that is a workspace already is gone back to; a name taken meanwhile is stepped past; any other refusal is said', async(t) => {
+  const again = opener();
+  const s = folderSheet(again.Sheet, { machines: [machine({ workspaces: [{ name: 'mine', folder: '/home/dev/app' }] })] });
+
+  t.after(() => s.unmount());
+  await flush(10);
+  await s.type('~/app');
+  await s.open();
+  assert.deepEqual([again.calls.added, again.calls.pushed], [[], ['/dev/c/_/machine-workspaces/mine']]);
+
+  const taken = () => Object.assign(new Error('You already have a machine workspace called app.'), { status: 409 });
+  const raced = opener({ add: [taken()] });
+  const r = folderSheet(raced.Sheet);
+
+  t.after(() => r.unmount());
+  await flush(10);
+  await r.type('~/app');
+  await r.open();
+  assert.deepEqual(raced.calls.added.map(([, asked]) => asked.name), ['app', 'app-2']);
+
+  const away = opener({ add: [Object.assign(new Error('home is unreachable, not connected.'), { status: 409 })] });
+  const a = folderSheet(away.Sheet);
+
+  t.after(() => a.unmount());
+  await flush(10);
+  await a.open();
+  assert.deepEqual([away.calls.added, a.result(), away.calls.pushed], [[['k3x9q2m7ab', { name: 'home', folder: '~' }]], 'home is unreachable, not connected.', []], 'the home itself is named for the machine');
 });
 
 // ── The confirmations (section 6) ────────────────────────────────────────────────────────────────────────────────
@@ -1194,6 +1393,11 @@ function workspacesPage({ start = null, answer = true, removedAnswer = { removed
       },
     },
     MembersSheet:         stub('MembersSheet'),
+    OpenFolderSheet:      {
+      name: 'OpenFolderSheet', props: ['machine', 'machines'], emits: ['close', 'changed'], render() {
+        return Vue.h('div', { 'data-stub': 'OpenFolderSheet', 'data-machine': this.machine.id, onClick: () => this.$emit('changed'), onDblclick: () => this.$emit('close') });
+      },
+    },
     // Main's filter bar (0.3.1033): the page's own words come through, the bar is a stub.
     UiLinkAction:         stub('UiLinkAction'),
     WorkspacesFilterBar:  stub('WorkspacesFilterBar'),
@@ -1236,7 +1440,6 @@ function workspacesPage({ start = null, answer = true, removedAnswer = { removed
       return removedAnswer;
     },
     showMachineNotice:      (said) => calls.notices.push(said),
-    makePrompt,
     machineWorkspaceRemoveQuestion: words.machineWorkspaceRemoveQuestion,
     onConversations:      (cb) => {
       calls.heard = cb;
@@ -1295,7 +1498,7 @@ const lab = () => machine({
   id: 'lab0000001', name: 'lab', state: 'password-refused', made: '2026-12-20T09:00:00.000Z', workspaces: [{ name: 'dashboard', folder: '/home/dev/dashboard', made: '' }],
 });
 
-test('the page reads the machines on their own topic; Create workspace is a split button offering a workspace on each', async(t) => {
+test('the page reads the machines on their own topic; Create workspace is a split button opening a folder on each', async(t) => {
   const p = workspacesPage();
 
   t.after(() => p.unmount());
@@ -1309,24 +1512,32 @@ test('the page reads the machines on their own topic; Create workspace is a spli
   assert.deepEqual([button.dataset.stub, button.dataset.face, button.dataset.variant], ['UiSplitButton', 'create', 'primary'], 'Create workspace is still its face');
   assert.deepEqual([...button.querySelectorAll('[data-row]')].map((el) => [el.dataset.row, el.dataset.caption, el.textContent, el.dataset.disabled, el.dataset.description]), [
     ['on-a-machine', 'On a machine', 'On a machine', 'false', ''],
-    ['machine:k3x9q2m7ab', '', 'Create a workspace on home', 'false', ''],
-    ['machine:lab0000001', '', 'Create a workspace on lab', 'true', 'lab is not connected'],
+    ['machine:k3x9q2m7ab', '', 'Open a folder on home', 'false', ''],
+    ['machine:lab0000001', '', 'Open a folder on lab', 'true', 'lab is not connected'],
   ]);
   click(button.querySelector('[data-row="machine:lab0000001"]'));
   click(button.querySelector('[data-row="on-a-machine"]'));
   await flush();
-  assert.deepEqual(p.calls.prompts, [], 'a machine not connected, and the caption, start nothing');
+  const folder = () => p.host.querySelector('[data-stub="OpenFolderSheet"]');
+
+  assert.equal(folder(), null, 'a machine not connected, and the caption, open nothing');
   click(button.querySelector('[data-row="machine:k3x9q2m7ab"]'));
   await flush();
-  assert.deepEqual(p.calls.prompts, [['Create a workspace on home in ~/', 'new-machine', 'Prompting an agent starts your coding agent.', { typing: true }]]);
+  assert.equal(folder().dataset.machine, 'k3x9q2m7ab');
+  click(folder());
+  assert.deepEqual(p.calls.nudged, [['/me/machines', { force: true }]], 'a workspace made: the machines are read again now');
+  folder().dispatchEvent(new window.Event('dblclick'));
+  await flush();
+  assert.equal(folder(), null);
+  assert.deepEqual(p.calls.prompts, [], 'and no agent is started for it');
   click(button.querySelector('[data-role="face"]'));
   await flush();
-  assert.equal(p.calls.prompts[1][0], CREATE_WORKSPACE_PROMPT, 'its face is the workspace prompt, naming no issue (0.3.1028)');
+  assert.equal(p.calls.prompts[0][0], CREATE_WORKSPACE_PROMPT, 'its face is the workspace prompt, naming no issue (0.3.1028)');
   p.unmount();
   assert.ok(p.calls.stops.includes('/me/machines'));
 });
 
-test('a workspace on a machine spins Create workspace while the agent opens, and a failure says why', async(t) => {
+test('Create workspace spins while the agent opens, and a failure says why', async(t) => {
   let open;
   const p = workspacesPage({
     start: () => new Promise((resolve, reject) => {
@@ -1338,10 +1549,10 @@ test('a workspace on a machine spins Create workspace while the agent opens, and
   await flush();
   p.calls.watched['/me/machines'].cb({ machines: [machine()] });
   await flush();
-  click(p.create().querySelector('[data-row="machine:k3x9q2m7ab"]'));
+  click(p.create().querySelector('[data-role="face"]'));
   await flush();
   assert.equal(p.create().dataset.busy, 'true');
-  click(p.create().querySelector('[data-row="machine:k3x9q2m7ab"]'));
+  click(p.create().querySelector('[data-role="face"]'));
   await flush();
   assert.equal(p.calls.prompts.length, 1, 'a second press starts nothing');
   open.reject(new Error('No agent pod.'));
@@ -1507,7 +1718,7 @@ test('a no removes nothing; a failed remove says why; a phone\'s sheets are foun
   assert.deepEqual(vm.sheetRow.actions.map((a) => [a.id, a.caption || '']), [['machine:k3x9q2m7ab', 'On a machine']], 'the group named on its first row');
   assert.equal(vm.sheetRow.title, 'Create workspace');
   await vm.pick(vm.sheetRow, 'machine:k3x9q2m7ab');
-  assert.equal(no.calls.prompts[0][0], 'Create a workspace on home in ~/', 'and its rows prompt as the caret\'s do');
+  assert.equal(vm.folderMachine?.id, 'k3x9q2m7ab', 'and its rows open a folder as the caret\'s do');
   assert.equal(vm.sheetFor, '', 'the sheet goes');
 });
 
@@ -1613,7 +1824,7 @@ test('HoverCard draws its foot last, right-aligned, only when it is given one; D
 // ── The source rules ─────────────────────────────────────────────────────────────────────────────────────────────
 
 test('the card, the sheet and the confirmations are drawn with the ui primitives only, the password in UiSecretInput', () => {
-  for (const file of ['components/machines/MachineCard.vue', 'components/machines/AddMachineSheet.vue', 'components/machines/RemoveMachine.vue']) {
+  for (const file of ['components/machines/MachineCard.vue', 'components/machines/AddMachineSheet.vue', 'components/machines/OpenFolderSheet.vue', 'components/machines/RemoveMachine.vue']) {
     const source = read(file);
 
     assert.doesNotMatch(source, /<style|style="|:style=|\sclass="|:class=/, `${ file }: no styles of its own`);

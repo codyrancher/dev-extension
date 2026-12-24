@@ -758,6 +758,10 @@ export const MU_P3_USER_ROUTES = [
     from: ['machines-api.ts:addMachineWorkspace'],
   },
   {
+    call: 'GET /me/machines/{x}/folders', now: 'p:me', where: 'the footer\'s machines and the Workspaces page', decision: 'own',
+    from: ['machines-api.ts:readMachineFolders'],
+  },
+  {
     call: 'GET /me/machine-workspaces/{x}', now: 'p:me', where: 'a machine workspace\'s page', decision: 'own',
     from: ['machines-api.ts:readMachineWorkspace'],
   },

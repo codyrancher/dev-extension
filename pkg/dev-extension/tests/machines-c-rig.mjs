@@ -207,7 +207,7 @@ export function machinePage({
     render: () => null,
   };
   const deps = {
-    defineAsyncComponent: () => stub('AddMachineSheet'),
+    defineAsyncComponent: (load) => stub(/OpenFolderSheet/.test(String(load)) ? 'OpenFolderSheet' : 'AddMachineSheet'),
     Tab:                  stub('Tab'),
     Box:                  stub('Box'),
     Row:                  stub('Row'),

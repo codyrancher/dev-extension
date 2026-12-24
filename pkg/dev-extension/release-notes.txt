@@ -1,3 +1,4 @@
+0.3.1057 2026-12-24 Adding a machine takes the ssh command you already use and asks for a password only when the machine wants one. Then you pick one of its folders to open as a workspace.
 0.3.1056 2026-12-24 A chat that is reopening after a crash says it is waking on every open tab, and a message waits for it to be ready instead of going early.
 0.3.1055 2026-12-24 Machines: connect to a server with a key or a password, create workspaces on it, and open agent or terminal tabs there. Chats say when a turn was cut off, with Continue.
 0.3.1054 2026-12-23 Workspace dev servers work on dashboard master again, which moved to Vite on Dec 21, and still work on release branches. Share links of those branches load too.

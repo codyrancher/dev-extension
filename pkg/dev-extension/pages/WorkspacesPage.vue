@@ -15,6 +15,7 @@ import {
 } from '../ui';
 import ask from '../components/ask';
 import MembersSheet from '../components/MembersSheet.vue';
+import OpenFolderSheet from '../components/machines/OpenFolderSheet.vue';
 import WorkspacesFilterBar from '../components/WorkspacesFilterBar.vue';
 import { CREATE_WORKSPACE_PROMPT } from '../make-prompts.mjs';
 import { promptAgentWith } from '../overlay';
@@ -31,7 +32,6 @@ import { watch, nudge } from '../events';
 import {
   machinesIn, machineWorkspacePath, machineConversationRoute, removeMachineWorkspace,
 } from '../machines-api';
-import { makePrompt } from '../make-prompts.mjs';
 import { machineWorkspaceRemoveQuestion } from '../machine-words.mjs';
 import { showMachineNotice } from '../machine-notice.mjs';
 import { onConversations, restConversation } from '../conversations';
@@ -84,7 +84,7 @@ export default {
   name: 'DevWorkspacesPage',
 
   components: {
-    MembersSheet, Page, Row, Stack, UiActionSheet, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading,
+    MembersSheet, OpenFolderSheet, Page, Row, Stack, UiActionSheet, UiBanner, UiButton, UiDialog, UiDot, UiEmptyState, UiHeading,
     UiLink, UiLinkAction, UiRowTable, UiSkeleton, UiSplitButton, UiTabBar, UiText, WorkspacesFilterBar,
   },
 
@@ -121,6 +121,8 @@ export default {
       waited:       false,
       /** The person's machines (GET /me/machines), whose workspaces are rows of Mine and who Create workspace offers. */
       machines:     [],
+      /** The machine a folder is being opened on, or null. */
+      folderMachine: null,
       /** Machine workspace names whose remove was asked for, drawn as going until the list drops them. */
       machineRemoving: {},
     };
@@ -196,8 +198,8 @@ export default {
     },
 
     /**
-     * Create workspace's caret, once the person has a machine: one row per machine, each prompting for a workspace on
-     * it; one not connected is drawn and refused, as the agent's route would refuse it (409).
+     * Create workspace's caret, once the person has a machine: one row per machine, each opening a folder on it; one not
+     * connected is drawn and refused, as dev-api would refuse it (409).
      */
     createMenu() {
       if (!this.machines.length) {
@@ -208,7 +210,7 @@ export default {
         { id: 'on-a-machine', caption: 'On a machine' },
         ...this.machines.map((machine) => ({
           id:          `machine:${ machine.id }`,
-          label:       `Create a workspace on ${ machine.name }`,
+          label:       `Open a folder on ${ machine.name }`,
           disabled:    machine.state !== 'connected',
           description: machine.state === 'connected' ? '' : `${ machine.name } is not connected`,
         })),
@@ -507,24 +509,20 @@ export default {
       }
     },
 
-    /** Create workspace's caret: a machine's row prompts for a workspace on it, the caret after the folder, unsent. */
-    async createPicked(id) {
+    /** A workspace was made on a machine: the list is read again now, not at the next poll. */
+    machinesChanged() {
+      nudge('/me/machines', { force: true });
+    },
+
+    /** Create workspace's caret: a machine's row opens a folder on it, which becomes the workspace. */
+    createPicked(id) {
       const machine = this.machines.find((m) => `machine:${ m.id }` === id);
 
       if (id === 'create') {
         return this.createWorkspace();
       }
-      if (!machine || machine.state !== 'connected' || this.creating) {
-        return;
-      }
-      this.creating = true;
-      this.error = '';
-      try {
-        await promptAgentWith(makePrompt('machine', { machine }).prompt, 'new-machine', 'Prompting an agent starts your coding agent.', { typing: true });
-      } catch (e) {
-        this.error = e?.message || String(e);
-      } finally {
-        this.creating = false;
+      if (machine?.state === 'connected') {
+        this.folderMachine = machine;
       }
     },
 
@@ -821,7 +819,7 @@ export default {
       just have the same pattern of opening an agent with a prefilled prompt"). A workspace's own members are its rail's.
     -->
     <template #actions>
-      <!-- With a machine, the caret offers a workspace on each (designs/machines/screens-s1.md, section 7). -->
+      <!-- With a machine, the caret opens a folder on each (designs/machines/screens-s1.md, section 7). -->
       <UiSplitButton
         v-if="createMenu.length"
         variant="primary"
@@ -829,7 +827,7 @@ export default {
         value="create"
         :menu="createMenu"
         label="Create workspace"
-        more-label="Create a workspace on a machine"
+        more-label="Open a folder on a machine"
         :busy="creating"
         :block="narrow"
         :more-sheet="narrow"
@@ -1257,6 +1255,14 @@ export default {
       v-bind="asking.question"
       @confirm="asking.answer(true, $event)"
       @cancel="asking.answer(false)"
+    />
+
+    <OpenFolderSheet
+      v-if="folderMachine"
+      :machine="folderMachine"
+      :machines="machines"
+      @changed="machinesChanged"
+      @close="folderMachine = null"
     />
 
     <!-- The inbox's Open Members lands here (`?open=members`), for a member whose roles need a fix. -->

@@ -4,8 +4,8 @@
 // parts in both, so a phone, which has no footer, reaches every fix from a machine workspace page's sheet.
 //
 // Nothing is typed in the card: it closes when the pointer leaves, which would lose a half-typed password, so a fix that
-// needs typing opens the sheet. What the card runs itself is what needs no question: Check again, Copy the key line, New
-// workspace, and in the sheet the new password. A fix that asks first (remove, trust a changed key, use a key) or opens
+// needs typing opens the sheet. What the card runs itself is what needs no question: Check again, Copy the key line, and in
+// the sheet the new password. Opening a folder (OpenFolderSheet.vue) is the page's too. A fix that asks first (remove, trust a changed key, use a key) or opens
 // a sheet is emitted as `act`, for the page that draws the card to answer outside the list, which a dialog would close.
 import {
   Row, Stack, UiActionSheet, UiCode, UiFacts, UiField, UiModal, UiNavItem, UiResultLine, UiSecretInput, UiSpinner,
@@ -13,8 +13,6 @@ import {
 } from '../../ui';
 import HoverCard from '../HoverCard.vue';
 import { NarrowMixin } from '../../design/narrow';
-import { promptAgentWith } from '../../overlay';
-import { makePrompt } from '../../make-prompts.mjs';
 import {
   MACHINE_KEY_NOT_READ, machineActions, machineFingerprintShort, machineFolderShown, machinePrompt, machineSignInWords, machineStateLines,
   machineToolRows, machineWhere,
@@ -67,8 +65,8 @@ export default {
 
   /**
    * `act`: a fix for the page to run, by its id (machine-words.mjs, machineActions): `finish`, `password`, `compare`,
-   * `trust`, `use-key` or `remove`. `changed`: something was written, so the page reads the machines again. `chose`: the card
-   * opened somewhere else (the agent panel), so the list it came from goes. `close`: the sheet's ×, or its done.
+   * `trust`, `use-key`, `open-folder` or `remove`. `changed`: something was written, so the page reads the machines again. `chose`: the card
+   * opened somewhere else (a workspace), so the list it came from goes. `close`: the sheet's ×, or its done.
    */
   emits: ['act', 'changed', 'chose', 'close'],
 
@@ -212,9 +210,6 @@ export default {
       if (id === 'copy-key') {
         return this.copyKey();
       }
-      if (id === 'new-workspace') {
-        return this.newWorkspace();
-      }
       this.$emit('act', id);
     },
 
@@ -281,19 +276,6 @@ export default {
         this.timer = setTimeout(() => {
           this.result = null;
         }, COPIED_MS);
-      } catch (e) {
-        this.result = { tone: 'error', text: e?.message || String(e) };
-      }
-    },
-
-    /** The agent panel with "Create a workspace on home in ~/" in its box, the caret after it, not sent. */
-    async newWorkspace() {
-      this.$emit('chose');
-      if (this.sheet) {
-        this.$emit('close');
-      }
-      try {
-        await promptAgentWith(makePrompt('machine', { machine: this.machine }).prompt, 'new-machine', 'Prompting an agent starts your coding agent.', { typing: true });
       } catch (e) {
         this.result = { tone: 'error', text: e?.message || String(e) };
       }

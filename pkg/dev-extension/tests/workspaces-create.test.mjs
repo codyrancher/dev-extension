@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {
   Vue, compile, stub, flush, click, read,
 } from './sfc-mount-rig.mjs';
-import { CREATE_WORKSPACE_PROMPT, makePrompt } from '../make-prompts.mjs';
+import { CREATE_WORKSPACE_PROMPT } from '../make-prompts.mjs';
 import { meRecordKeeps } from '../me-record.mjs';
 import { workspaceCostIn } from '../conversation-cost.mjs';
 import { stopQuestion } from '../conversation-close.mjs';
@@ -32,6 +32,7 @@ function page({ start } = {}) {
     UiButton:           stub('UiButton', { tag: 'button' }),
     ask:                { data: () => ({ asking: null }), methods: { askQuestion: async() => false } },
     MembersSheet:       stub('MembersSheet'),
+    OpenFolderSheet:    stub('OpenFolderSheet'),
     WorkspacesFilterBar: stub('WorkspacesFilterBar'),
     CREATE_WORKSPACE_PROMPT,
     promptAgentWith:     (prompt, from, why, options) => {
@@ -56,7 +57,6 @@ function page({ start } = {}) {
     listApps:            async() => [],
     watch:               () => () => {},
     // Its machines (designs/machines): none here, so Create workspace is the plain button.
-    makePrompt,
     nudge:                          () => {},
     machinesIn:                     () => [],
     machineWorkspacePath:           (name) => `/dev/c/_/machine-workspaces/${ name }`,

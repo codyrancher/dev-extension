@@ -645,6 +645,20 @@ test('the sheet\'s own fixes: removing the machine leaves the page; Use a key in
   assert.deepEqual(p.calls.pushed, [{ name: 'dev-c-cluster-workspaces', params: { product: 'dev', cluster: '_' } }]);
 });
 
+test('Open a folder in the machine\'s sheet opens another of its folders, and the sheet goes', async(t) => {
+  const m = machine();
+  const p = machinePage({ doc: page(m), machines: [m] });
+
+  t.after(p.unmount);
+  await flush();
+  click(p.$('[data-testid="machine-workspace-action"] [data-face]'));
+  await flush();
+  p.calls.cards.at(-1).$emit('act', 'open-folder');
+  await flush();
+  assert.ok(p.$('[data-stub="OpenFolderSheet"]'));
+  assert.equal(p.$('[data-stub="MachineCard"]'), null);
+});
+
 test('a machine not set up opens Add a machine where the sheet would be', async(t) => {
   const m = machine({ state: 'new' });
   const p = machinePage({ doc: page(m), machines: [m] });

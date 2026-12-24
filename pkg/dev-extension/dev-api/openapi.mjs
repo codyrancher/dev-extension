@@ -892,7 +892,8 @@ export const OPENAPI = {
       post: {
         operationId: 'checkMyMachine',
         summary:     'Connect once and say how it went: `{ state, detail, tools, at }`. The page\'s only.',
-        responses:   { 200: { description: '`{ state, detail, tools, at }`.' }, 409: { description: 'Before the pin.' } },
+        description: '`{ signIn: "key" }` takes a machine that has never connected back to the key from a password it was given.',
+        responses:   { 200: { description: '`{ state, detail, tools, at }`. A refusal\'s `detail.methods` is what the machine takes, such as `publickey,password`.' }, 409: { description: 'Before the pin, or `signIn` on a password machine that has connected.' } },
       },
     },
     '/me/machines/{id}/use-key': {
@@ -900,6 +901,14 @@ export const OPENAPI = {
         operationId: 'useKeyOnMyMachine',
         summary:     'On a password machine, append Workbench\'s key to the user\'s authorized_keys and try it alone. The page\'s only.',
         responses:   { 200: { description: '`{ signIn, accepted, publicKey }`: on true the machine signs in with the key and its password is deleted. `publicKey` is the line appended to authorized_keys either way.' }, 409: { description: 'Before the pin, or a key machine.' } },
+      },
+    },
+    '/me/machines/{id}/folders': {
+      get: {
+        operationId: 'listMyMachineFolders',
+        summary:     'A folder of a connected machine and the names of the folders in it: `{ folder, folders }`. The page\'s only.',
+        description: '`?folder=` is absolute or from `~/`; without it, the user\'s home.',
+        responses:   { 200: { description: '`{ folder, folders }`, the folder as the machine resolved it.' }, 400: { description: 'No such folder there.' }, 409: { description: 'The machine is not connected.' } },
       },
     },
     '/me/machines/{id}/workspaces': {

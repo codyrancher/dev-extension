@@ -53,6 +53,7 @@ export const MACHINES_ROUTES = [
   { method: 'POST', path: '/me/machines/{id}/check', op: 'check' },
   { method: 'POST', path: '/me/machines/{id}/use-key', op: 'useKey' },
   { method: 'DELETE', path: '/me/machines/{id}', op: 'remove' },
+  { method: 'GET', path: '/me/machines/{id}/folders', op: 'folders' },
   { method: 'POST', path: '/me/machines/{id}/workspaces', op: 'workspaceAdd', agent: true },
   { method: 'GET', path: '/me/machine-workspaces/{name}', op: 'workspaceGet', agent: true },
   { method: 'DELETE', path: '/me/machine-workspaces/{name}', op: 'workspaceRemove' },
@@ -266,7 +267,7 @@ export function machinesBody(userId, id, asked, { publicKey = '', at = new Date(
       labels: { [MACHINES_KIND.key]: MACHINES_KIND.value, 'app.kubernetes.io/managed-by': 'dev-api' },
     },
     data: {
-      id, name: asked.name, host: asked.host, port: String(asked.port), user: asked.user, signIn: asked.signIn, publicKey, pinned: '', check: '', made: at,
+      id, name: asked.name, host: asked.host, port: String(asked.port), user: asked.user, signIn: asked.signIn, publicKey, pinned: '', check: '', adding: 'true', made: at,
     },
   };
 }
@@ -371,6 +372,8 @@ function machinesRecord(c) {
     check:     machinesJson(d.check),
     // When a check began that has not answered yet, or ''.
     checking:  String(d.checking || ''),
+    // Until it first signs in: how it signs in is still being found out, and a refusal is a step of adding it.
+    adding:    d.adding === 'true',
     made:      String(d.made || ''),
   };
 }
@@ -405,8 +408,18 @@ const machinesWhen = (text) => Date.parse(String(text || '')) || 0;
  * (an add sheet closed after the pin, or Use a key instead's record before its check). `live` is what agents-api says of it now (`GET /machines/states`, `{ state, detail,
  * since }`), which is used when it began after that check and after the pin: a state about an older key or an older
  * check is not this machine's now. A GET never connects: a refusal is the person's to try again (R5).
+ *
+ * A machine still being added that refused a sign-in is `new`, with the refusal's detail (the methods it takes): Add a
+ * machine tries the key first, as ssh does, so every machine that wants a password refuses once before it is asked for,
+ * and that is not a problem for the footer to turn red over.
  */
 export function machinesState(machine, live = null, at = Date.now()) {
+  const said = machinesStateSaid(machine, live, at);
+
+  return machine?.adding && /^(key|password)-refused$/.test(said.state) ? { state: 'new', detail: said.detail } : said;
+}
+
+function machinesStateSaid(machine, live, at) {
   if (!machine?.pinned) {
     return { state: 'new', detail: {} };
   }
@@ -598,6 +611,44 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
     }
   }
 
+  /** The key's line for authorized_keys, the same however often it is asked; anything else could not be pasted there. */
+  async function keyLineOf(who, id, name) {
+    const publicKey = String((await agent(who, '/machines/key', { id, name }))?.publicKey || '');
+
+    if (!/^ssh-[a-z0-9-]+ [A-Za-z0-9+/=]+ \S+$/.test(publicKey) || publicKey.length > 2000) {
+      throw machinesFail(502, 'The agent pod made no key that reads as a public key.');
+    }
+
+    return publicKey;
+  }
+
+  /**
+   * `folder` as a connected machine has it: `{ folder, folders }`, its absolute path and, with `list`, the names of the
+   * folders in it. A 409 for one that is not connected, a 400 for a folder it does not have.
+   */
+  async function folderOn(who, machine, folder, list = false) {
+    const { state } = machinesState(machine);
+    const none = () => machinesFail(400, `No folder ${ folder } on ${ machine.name }.`);
+    let said;
+
+    if (state !== 'connected') {
+      throw machinesFail(409, `${ machine.name } is ${ state }, not connected: its card in the footer's list says what to do.`, { state });
+    }
+    try {
+      said = await agent(who, '/machines/folder', { ...where(machine), folder, ...(list ? { list } : {}) });
+    } catch (e) {
+      // agents-api's own refusal of a folder that is not there, or not a directory (its 422).
+      throw e?.status === 422 || e?.answer?.missing === true ? none() : e;
+    }
+    const resolved = String(said?.folder || '');
+
+    if (!resolved.startsWith('/') || /[\x00-\x1f\x7f]/.test(resolved)) {
+      throw none();
+    }
+
+    return { folder: resolved, folders: (Array.isArray(said.folders) ? said.folders : []).map(String).filter((name) => name && !/[\x00-\x1f\x7f/]/.test(name)) };
+  }
+
   async function workspacesOf(who, machine) {
     return machinesWorkspaceList(await records(who, MACHINES_WORKSPACE_KIND), who.userId).filter((w) => w.machine === machine.id);
   }
@@ -731,15 +782,7 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       if (taken) {
         throw machinesFail(409, `You already have a machine called ${ asked.name }.`);
       }
-      let publicKey = '';
-
-      if (asked.signIn === 'key') {
-        publicKey = String((await agent(who, '/machines/key', { id, name: asked.name }))?.publicKey || '');
-        // One line, an OpenSSH public key: anything else would be a line the person cannot paste into authorized_keys.
-        if (!/^ssh-[a-z0-9-]+ [A-Za-z0-9+/=]+ \S+$/.test(publicKey) || publicKey.length > 2000) {
-          throw machinesFail(502, 'The agent pod made no key that reads as a public key.');
-        }
-      }
+      const publicKey = asked.signIn === 'key' ? await keyLineOf(who, id, asked.name) : '';
       const record = machinesBody(who.userId, id, asked, { publicKey, at: now() });
 
       await k8s(`/api/v1/namespaces/${ record.metadata.namespace }/configmaps`, { method: 'POST', body: JSON.stringify(record) });
@@ -775,14 +818,16 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
 
     /**
      * The password, to the pod's two copies and no further. Nothing of it is said here: an error from agents-api is
-     * answered with the password taken out of its words, and none of it is logged.
+     * answered with the password taken out of its words, and none of it is logged. A machine still being added that
+     * was tried with the key signs in with the password from here on; its key line, never taken there, goes from the
+     * record, so nothing says the machine refused a key the person never gave it.
      */
     async password(who, id, body) {
       const machine = await machineOf(who, id);
       const password = body?.password;
 
       pinnedFirst(machine);
-      if (machine.signIn !== 'password') {
+      if (machine.signIn !== 'password' && !machine.adding) {
         throw machinesFail(409, `${ machine.name } signs in with a key, not a password.`);
       }
       // A line break would end the askpass helper's answer early; a password is one line.
@@ -794,14 +839,25 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       } catch (e) {
         throw machinesFail(Number(e?.status) || 502, String(e?.message || 'The agent pod did not keep the password.').split(password).join('[password]'));
       }
+      if (machine.signIn !== 'password') {
+        await patch(who, machine, { signIn: 'password', publicKey: '', check: '' });
+      }
 
       return machinesAnswer(204, {});
     },
 
-    async check(who, id) {
-      const machine = await machineOf(who, id);
+    /** Connect once. `{ signIn: 'key' }` takes a machine still being added back to the key from a password it was given. */
+    async check(who, id, body) {
+      let machine = await machineOf(who, id);
 
       pinnedFirst(machine);
+      if (body?.signIn === 'key' && machine.signIn !== 'key') {
+        if (!machine.adding) {
+          throw machinesFail(409, `${ machine.name } signs in with a password: "Use a key instead" on its card moves it to a key.`);
+        }
+        machine = { ...machine, signIn: 'key', publicKey: await keyLineOf(who, machine.id, machine.name) };
+        await patch(who, machine, { signIn: 'key', publicKey: machine.publicKey, check: '' });
+      }
       // Recorded, so every reader (another tab, another dev-api) says `connecting` for as long as this one runs.
       await patch(who, machine, { checking: now() });
       let check;
@@ -819,7 +875,7 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
         await patch(who, machine, { checking: '' }).catch(() => {});
         throw e;
       }
-      await patch(who, machine, { check: JSON.stringify(check), checking: '' });
+      await patch(who, machine, { check: JSON.stringify(check), checking: '', ...(check.state === 'connected' ? { adding: '' } : {}) });
 
       return check;
     },
@@ -832,11 +888,8 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       if (machine.signIn !== 'password') {
         throw machinesFail(409, `${ machine.name } already signs in with a key.`);
       }
-      const publicKey = String((await agent(who, '/machines/key', { id: machine.id, name: machine.name }))?.publicKey || '');
+      const publicKey = await keyLineOf(who, machine.id, machine.name);
 
-      if (!/^ssh-[a-z0-9-]+ [A-Za-z0-9+/=]+ \S+$/.test(publicKey) || publicKey.length > 2000) {
-        throw machinesFail(502, 'The agent pod made no key that reads as a public key.');
-      }
       // Kept whether the machine takes it or not: the card names the line that was appended (M-P5).
       await patch(who, machine, { publicKey });
       const tried = await agent(who, '/machines/use-key', {
@@ -882,6 +935,16 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
     },
 
     /**
+     * A folder of a connected machine and the folders in it, for the page's Open a folder (VS Code's, over SSH):
+     * `{ folder, folders }`, the home unless one is asked for. Only their names: no file and nothing in one.
+     */
+    async folders(who, id, folder) {
+      const machine = await machineOf(who, id);
+
+      return folderOn(who, machine, machinesFolderAsked(folder || '~'), true);
+    },
+
+    /**
      * A workspace on a folder of the machine (R3, spec 5.4): a name not taken, a machine that is connected, and a
      * folder the machine has, which it resolves to an absolute path.
      */
@@ -898,25 +961,7 @@ export function machinesService({ k8s, randomId, now = () => new Date().toISOStr
       if (taken) {
         throw machinesFail(409, `You already have a machine workspace called ${ name }.`);
       }
-      const { state } = machinesState(machine);
-
-      if (state !== 'connected') {
-        throw machinesFail(409, `${ machine.name } is ${ state }, not connected: its card in the footer's list says what to do.`, { state });
-      }
-      let resolved;
-
-      try {
-        resolved = String((await agent(who, '/machines/folder', { ...where(machine), folder }))?.folder || '');
-      } catch (e) {
-        // agents-api's own refusal of a folder that is not there, or not a directory (its 422).
-        if (e?.status === 422 || e?.answer?.missing === true) {
-          throw machinesFail(400, `No folder ${ folder } on ${ machine.name }.`);
-        }
-        throw e;
-      }
-      if (!resolved.startsWith('/') || /[\x00-\x1f\x7f]/.test(resolved)) {
-        throw machinesFail(400, `No folder ${ folder } on ${ machine.name }.`);
-      }
+      const { folder: resolved } = await folderOn(who, machine, folder);
       const record = machinesWorkspaceBody(who.userId, name, machine.id, resolved, now());
 
       await k8s(`/api/v1/namespaces/${ record.metadata.namespace }/configmaps`, { method: 'POST', body: JSON.stringify(record) })

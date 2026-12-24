@@ -229,7 +229,7 @@ const machineCard = {
       'data-stub': 'MachineCard', 'data-mode': this.mode || 'card', 'data-machine': this.machine?.id, 'data-working': this.working || '', 'data-said': this.said?.text || '', 'data-said-tone': this.said?.tone || '',
     }, [
       ...(this.$slots.trigger?.({ attrs: {} }) || []),
-      ...['finish', 'password', 'compare', 'trust', 'use-key', 'remove'].map((id) => Vue.h('button', { 'data-act': id, onClick: () => this.$emit('act', id) })),
+      ...['finish', 'password', 'compare', 'trust', 'use-key', 'open-folder', 'remove'].map((id) => Vue.h('button', { 'data-act': id, onClick: () => this.$emit('act', id) })),
       Vue.h('button', { 'data-changed': '', onClick: () => this.$emit('changed') }),
       Vue.h('button', { 'data-close': '', onClick: () => this.$emit('close') }),
     ]);
@@ -380,15 +380,21 @@ function sidebar({
     RemoveMachine:      removeMachine(calls),
     // Add a machine, saying which machine it was opened for: none, or the one Finish adding names.
     AddMachineSheetStub: {
-      name: 'AddMachineSheet', props: ['machine'], render() {
-        return Vue.h('div', { 'data-stub': 'AddMachineSheet', 'data-machine': this.machine?.id ?? 'none' });
+      name: 'AddMachineSheet', props: ['machine'], emits: ['connected', 'close', 'changed'], render() {
+        return Vue.h('div', { 'data-stub': 'AddMachineSheet', 'data-machine': this.machine?.id ?? 'none', onClick: () => this.$emit('connected', { id: 'made000001', name: 'made' }) });
+      },
+    },
+    OpenFolderSheetStub: {
+      name: 'OpenFolderSheet', props: ['machine', 'machines'], emits: ['close', 'changed'], render() {
+        return Vue.h('div', { 'data-stub': 'OpenFolderSheet', 'data-machine': this.machine.id, 'data-machines': String(this.machines.length), onClick: () => this.$emit('close') });
       },
     },
     UiIcon:             stub('UiIcon', { tag: 'span' }),
   };
   const source = read('components/DevSidebar.vue')
     .replace("defineAsyncComponent(() => import('./WorkspaceModal.vue'))", 'WorkspaceModalStub')
-    .replace("defineAsyncComponent(() => import('./machines/AddMachineSheet.vue'))", 'AddMachineSheetStub');
+    .replace("defineAsyncComponent(() => import('./machines/AddMachineSheet.vue'))", 'AddMachineSheetStub')
+    .replace("defineAsyncComponent(() => import('./machines/OpenFolderSheet.vue'))", 'OpenFolderSheetStub');
 
   // What the last page load drew, which the column draws before its first read (the module reads it as it loads).
   localStorage.setItem('dev-extension.nav', JSON.stringify({
@@ -829,6 +835,20 @@ test('a card\'s fixes are run outside the list: Finish adding, the sheet, and th
   await press((await open())(fresh.id), '[data-act="finish"]');
   assert.equal(listPanel(), null, 'the list goes');
   assert.equal(document.querySelector('[data-stub="AddMachineSheet"]')?.dataset.machine, fresh.id, 'Finish adding opens Add a machine at it');
+  const folder = () => document.querySelector('[data-stub="OpenFolderSheet"]');
+
+  click(document.querySelector('[data-stub="AddMachineSheet"]'));
+  await flush();
+  assert.equal(document.querySelector('[data-stub="AddMachineSheet"]'), null, 'connected: adding is done');
+  assert.deepEqual([folder()?.dataset.machine, folder()?.dataset.machines], ['made000001', '2'], 'and a folder is opened on it');
+  click(folder());
+  await flush();
+  assert.equal(folder(), null);
+  await press((await open())(refused.id), '[data-act="open-folder"]');
+  assert.equal(listPanel(), null, 'Open a folder puts the list away');
+  assert.equal(folder()?.dataset.machine, refused.id, 'from a card too');
+  click(folder());
+  await flush();
   await press((await open())(refused.id), '[data-act="password"]');
   const sheet = () => document.querySelector('[data-stub="MachineCard"][data-mode="sheet"]');
 

@@ -54,12 +54,13 @@ const READ_MS = 5_000;
 const REREAD_MS = 3_000;
 // Only for a machine that is not set up, which a workspace's machine seldom is: loaded when it is.
 const AddMachineSheet = defineAsyncComponent(() => import('../components/machines/AddMachineSheet.vue'));
+const OpenFolderSheet = defineAsyncComponent(() => import('../components/machines/OpenFolderSheet.vue'));
 
 export default {
   name: 'MachineWorkspace',
 
   components: {
-    AddMachineSheet, Box, ConversationTab, ConversationTabbed, MachineCard, MachineChat, MachineTerminal, NewConversationModal,
+    AddMachineSheet, OpenFolderSheet, Box, ConversationTab, ConversationTabbed, MachineCard, MachineChat, MachineTerminal, NewConversationModal,
     Page, RemoveMachine, Row, SMenu, Spacer, Stack, StickyBar, Tab, UiActionSheet, UiBanner, UiButton, UiDialog, UiDot,
     UiEmptyState, UiIcon, UiIconButton, UiInput, UiLoading, UiModal, UiSpinner, UiSplitButton, UiText,
   },
@@ -104,6 +105,8 @@ export default {
       checking:  false,
       sheet:     false,
       adding:    false,
+      /** Another folder of the machine is being opened, from its sheet. */
+      opening:   false,
       more:      false,
       // A phone's open tab, in its sheet (UiModal); the strip's tabs are rows there.
       phoneTab:  '',
@@ -816,6 +819,9 @@ export default {
         if (id === 'finish') {
           this.sheet = false;
           this.adding = true;
+        } else if (id === 'open-folder') {
+          this.sheet = false;
+          this.opening = true;
         } else if (id === 'remove') {
           this.sheet = false;
           if (await asker?.removeMachine(machine)) {
@@ -1348,7 +1354,15 @@ export default {
         :machine="machine"
         :machines="machines"
         @changed="read"
+        @connected="adding = false"
         @close="adding = false"
+      />
+      <OpenFolderSheet
+        v-if="opening && machine"
+        :machine="machine"
+        :machines="machines"
+        @changed="read"
+        @close="opening = false"
       />
     </Stack>
   </Page>

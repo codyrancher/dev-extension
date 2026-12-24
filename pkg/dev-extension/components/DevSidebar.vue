@@ -169,6 +169,8 @@ const WorkspaceModal = defineAsyncComponent(() => import('./WorkspaceModal.vue')
 
 // Add a machine, loaded when it is first opened.
 const AddMachineSheet = defineAsyncComponent(() => import('./machines/AddMachineSheet.vue'));
+// Open a folder on one, which a machine just added goes straight to.
+const OpenFolderSheet = defineAsyncComponent(() => import('./machines/OpenFolderSheet.vue'));
 
 /** How often the machines are read with no socket to hear them on: well inside M11's 30 s (dev-api's hub reads them every 15). */
 const MACHINES_MS = 15_000;
@@ -177,7 +179,7 @@ export default {
   name: 'DevSidebar',
 
   components: {
-    AddMachineSheet, Box, Divider, DevDestinations, UsageMeters, Spacer, Stack, DevDialog, RancherPicker, HoverCard, MachineCard, RancherAccess, RemoveMachine, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiLink, UiNavItem, UiPopover, UiProgressBar, UiSpinner, UiText, WorkspaceModal
+    AddMachineSheet, OpenFolderSheet, Box, Divider, DevDestinations, UsageMeters, Spacer, Stack, DevDialog, RancherPicker, HoverCard, MachineCard, RancherAccess, RemoveMachine, UiBanner, UiCopyText, UiDot, UiIcon, UiIconButton, UiLink, UiNavItem, UiPopover, UiProgressBar, UiSpinner, UiText, WorkspaceModal
   },
 
   mixins: [hoverCard, NarrowMixin],
@@ -240,6 +242,8 @@ export default {
       machineSheet: '',
       /** Add a machine is open: `{ machine }`, the one to finish adding or null for a new one; or null when shut. */
       addingMachine: null,
+      /** The machine a folder is being opened on, or null. */
+      folderMachine: null,
       /** Machine id -> what runs on it from here (`use-key`), and what it came to, for its card. */
       machineWorking: {},
       machineSaid:    {},
@@ -611,6 +615,13 @@ export default {
       this.addingMachine = { machine };
     },
 
+    /** Open a folder on `machine`: from its card, or as Add a machine's last step once it connected. */
+    openFolder(machine) {
+      this.chose();
+      this.addingMachine = null;
+      this.folderMachine = machine;
+    },
+
     /**
      * A machine card's fix that the card cannot run itself (MachineCard.vue, `act`): a sheet, or a question, which are
      * drawn here because a card goes when the pointer leaves it.
@@ -618,6 +629,9 @@ export default {
     async machineAct(machine, id) {
       if (id === 'finish') {
         return this.openAddMachine(machine);
+      }
+      if (id === 'open-folder') {
+        return this.openFolder(machine);
       }
       // Both open the machine sheet: the password is typed there, and the keys are whole there to compare.
       if (id === 'password' || id === 'compare') {
@@ -1148,7 +1162,15 @@ export default {
         :machine="addingMachine.machine"
         :machines="machines"
         @changed="machinesChanged"
+        @connected="openFolder"
         @close="addingMachine = null"
+      />
+      <OpenFolderSheet
+        v-if="folderMachine"
+        :machine="folderMachine"
+        :machines="machines"
+        @changed="machinesChanged"
+        @close="folderMachine = null"
       />
     </template>
 
