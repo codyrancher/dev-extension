@@ -1,3 +1,4 @@
+0.3.1055 2026-12-24 Machines: connect to a server with a key or a password, create workspaces on it, and open agent or terminal tabs there. Chats say when a turn was cut off, with Continue.
 0.3.1054 2026-12-23 Workspace dev servers work on dashboard master again, which moved to Vite on Dec 21, and still work on release branches. Share links of those branches load too.
 0.3.1053 2026-12-23 A personal tool's disk is now a folder on the node, so it works on a Rancher with no storage class.
 0.3.1052 2026-12-23 A personal tool can keep a small disk of its own, so an update keeps what it saved, such as a sign-in. The shared GitHub browser no longer reaches personal tools.

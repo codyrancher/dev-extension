@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1055",
+    "date": "2026-12-24",
+    "summary": "Machines: connect to a server with a key or a password, create workspaces on it, and open agent or terminal tabs there. Chats say when a turn was cut off, with Continue."
+  },
+  {
     "version": "0.3.1054",
     "date": "2026-12-23",
     "summary": "Workspace dev servers work on dashboard master again, which moved to Vite on Dec 21, and still work on release branches. Share links of those branches load too."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1026",
     "date": "2026-12-20",
     "summary": "The Hooks switch moves from the bar into the Workbench menu under Live, and failing hooks pulse the menu button; a structured claude chat shows its background subagents and commands."
-  },
-  {
-    "version": "0.3.1025",
-    "date": "2026-12-20",
-    "summary": "A structured chat says how long it has been working; the review of several answers has Back and Submit answers on the right, and Back and Next sit after the Other box."
   }
 ];
 

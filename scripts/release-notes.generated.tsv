@@ -1,1 +1,1 @@
-0.3.1054	19c4e946b44b0aed	Workspace dev servers work on dashboard master again, which moved to Vite on Dec 21, and still work on release branches. Share links of those branches load too.
+0.3.1055	19c4e946b44b0aed	Machines: connect to a server with a key or a password, create workspaces on it, and open agent or terminal tabs there. Chats say when a turn was cut off, with Continue.
