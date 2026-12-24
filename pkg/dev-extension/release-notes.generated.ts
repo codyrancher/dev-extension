@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1056",
+    "date": "2026-12-24",
+    "summary": "A chat that is reopening after a crash says it is waking on every open tab, and a message waits for it to be ready instead of going early."
+  },
+  {
     "version": "0.3.1055",
     "date": "2026-12-24",
     "summary": "Machines: connect to a server with a key or a password, create workspaces on it, and open agent or terminal tabs there. Chats say when a turn was cut off, with Continue."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1027",
     "date": "2026-12-20",
     "summary": "Chats no longer keep a whole CPU core busy when the agent pod cannot write its log, as on a full disk; Workbench's tests no longer leave chat servers running behind them."
-  },
-  {
-    "version": "0.3.1026",
-    "date": "2026-12-20",
-    "summary": "The Hooks switch moves from the bar into the Workbench menu under Live, and failing hooks pulse the menu button; a structured claude chat shows its background subagents and commands."
   }
 ];
 

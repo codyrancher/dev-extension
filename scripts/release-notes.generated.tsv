@@ -1,1 +1,1 @@
-0.3.1055	19c4e946b44b0aed	Machines: connect to a server with a key or a password, create workspaces on it, and open agent or terminal tabs there. Chats say when a turn was cut off, with Continue.
+0.3.1056	19c4e946b44b0aed	A chat that is reopening after a crash says it is waking on every open tab, and a message waits for it to be ready instead of going early.
