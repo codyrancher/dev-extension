@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1064",
+    "date": "2026-12-24",
+    "summary": "A pull request's Overview says who filed the issue it closes, linked to their GitHub page."
+  },
+  {
     "version": "0.3.1063",
     "date": "2026-12-24",
     "summary": "A machine no longer needs a workspace: create them on it and remove them from its card whenever you like. A new chat never shows the messages or price of an ended one."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1035",
     "date": "2026-12-21",
     "summary": "The Hooks and Live switches say why in a line under them; the phone's menu button pulses like the bell; and a pull request's strip of boxes sits on its own row under the tabs."
-  },
-  {
-    "version": "0.3.1034",
-    "date": "2026-12-21",
-    "summary": "A failing page hook with more than one error is reported once and stays seen; an older copy of a hook can't replace a newer one; and a review finding's Delete is a button on desktop too."
   }
 ];
 

@@ -610,6 +610,13 @@ export async function prOnGithub(num: number, repo: string): Promise<{ milestone
   };
 }
 
+/** Who filed an issue, or null when GitHub names nobody. Throws when the issue cannot be read. */
+export async function issueFiler(num: number, repo: string): Promise<{ login: string; url: string } | null> {
+  const user = (await gh('GET', `/repos/${ repo }/issues/${ num }`))?.user;
+
+  return user?.login ? { login: String(user.login), url: String(user.html_url || `https://github.com/${ user.login }`) } : null;
+}
+
 /**
  * The pull request's events, oldest first: asked to review, marked ready, force-pushed, assigned,
  * milestoned, labeled - GitHub's timeline beside the comments. A dev-api older than 2026-11-26 refuses

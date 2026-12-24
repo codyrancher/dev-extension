@@ -27,3 +27,24 @@ export function closingRefs(body, repo) {
 
   return refs;
 }
+
+/** A closed issue's key in `filed`. */
+export const refKey = (ref) => `${ ref.repo }#${ ref.number }`;
+
+/**
+ * Who filed the issues a pull request closes, each person once, with the issues they filed as `title`.
+ * `filed` is `{ login, url }` by refKey; an issue not read has no entry.
+ */
+export function issueFilers(refs, filed) {
+  const people = new Map();
+
+  for (const ref of refs) {
+    const by = filed[refKey(ref)];
+
+    if (by) {
+      people.set(by.login, { ...by, issues: [...(people.get(by.login)?.issues || []), `#${ ref.number }`] });
+    }
+  }
+
+  return [...people.values()].map(({ login, url, issues }) => ({ login, url, title: `Filed ${ issues.join(', ') }` }));
+}

@@ -1,1 +1,1 @@
-0.3.1063	19c4e946b44b0aed	A machine no longer needs a workspace: create them on it and remove them from its card whenever you like. A new chat never shows the messages or price of an ended one.
+0.3.1064	19c4e946b44b0aed	A pull request's Overview says who filed the issue it closes, linked to their GitHub page.

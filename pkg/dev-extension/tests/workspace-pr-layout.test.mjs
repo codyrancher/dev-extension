@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { issueFilers, refKey } from '../linked-refs.mjs';
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(PKG, file), 'utf8');
@@ -90,6 +91,43 @@ test('the sentence over the tabs as a status row; Overview: the reviewers strip 
   assert.match(pr, /reviewerSuggestions\(detail\.value, /);
   assert.match(template, /<UiFacts\n\s+layout="strip"\n\s+:rows="detailFacts"/);
   assert.match(template, /aria-label="Description"/);
+});
+
+test('Overview says who filed the issue it closes, asking GitHub about each once and again only after a failure', async() => {
+  const from = pr.indexOf('const filed = ref');
+  const code = pr.slice(from, pr.indexOf('}, { immediate: true });', from) + 24)
+    .replace(/ref<.*>\(/, 'ref(').replace(/ as Json\[\]/, '');
+  const linkedIssues = { value: [{ repo: 'acme/lab', number: 1 }] };
+  const asked = [];
+  let fail = true;
+  let heard;
+  const issueFiler = async(...a) => {
+    asked.push(a);
+    if (fail) {
+      throw new Error('502');
+    }
+
+    return { login: 'ada', url: 'https://github.com/ada' };
+  };
+  const filers = new Function('ref', 'computed', 'watch', 'issueFilers', 'refKey', 'linkedIssues', 'issueFiler', `${ code }\nreturn filers;`)(
+    (value) => ({ value }), (get) => ({ get value() { return get(); } }), (of, then) => { heard = then; then(of.value); }, issueFilers, refKey, linkedIssues, issueFiler,
+  );
+  const again = async() => {
+    heard(linkedIssues.value);
+    await new Promise((r) => setImmediate(r));
+
+    return [asked.length, filers.value.map((by) => by.login)];
+  };
+
+  heard(linkedIssues.value);
+  assert.deepEqual(asked, [[1, 'acme/lab']], 'once while it is read');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(filers.value, [], 'it failed');
+  fail = false;
+  assert.deepEqual(await again(), [2, ['ada']]);
+  assert.deepEqual(await again(), [2, ['ada']]);
+  assert.match(pr, /if \(filers\.value\.length\) \{\n\s+rows\.push\(\{ k: 'Filed by', .* slot: 'filed' \}\);/);
+  assert.match(template, /<template #value:filed>\n\s+<UiLink\n\s+v-for="by in filers"\n\s+:key="by\.login"\n\s+:href="by\.url"\n\s+external/);
 });
 
 test('the conversation: one walk with no sections or filters, the ⓘ popover beside the tabs, the boxes condensed into the tab bar', () => {

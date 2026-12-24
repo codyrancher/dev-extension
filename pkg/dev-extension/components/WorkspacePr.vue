@@ -59,13 +59,13 @@ import FindingsSection from './review/FindingsSection.vue';
 import FileTree from './code/FileTree.vue';
 import { withGaps, gapLabel, GAP_CHUNK } from './code/diff-gaps.mjs';
 import { discussionTitle } from '../branch-review.mjs';
-import { closingRefs } from '../linked-refs.mjs';
+import { closingRefs, issueFilers, refKey } from '../linked-refs.mjs';
 import ApprovalDetails from './ApprovalDetails.vue';
 import { useAsk } from './ask';
 import {
   prDetail, holdPr, addComment, approveWithNothing, mergePr, rerunPrCi,
   prFile, commitsDiff, ciFailures, ciFailureDetail, reviewRun, cancelReview,
-  startPrReview, startCiTriage, prReviews, checkRunsOf, prThreads, amendPrReviewers, ghAssetKind, prEvents, prOnGithub, prReviewIds, DEFAULT_REPO,
+  startPrReview, startCiTriage, prReviews, checkRunsOf, prThreads, amendPrReviewers, ghAssetKind, prEvents, prOnGithub, issueFiler, prReviewIds, DEFAULT_REPO,
   sendReplyDrafts
 } from '../reviews';
 import type { LocalComment as LocalCommentData, ReviewRun } from '../reviews';
@@ -2112,6 +2112,24 @@ const timelineItems = computed(() => timeline({
 }));
 /** The issues the description says it closes ("Fixes #13537"), as GitHub links them. */
 const linkedIssues = computed(() => closingRefs(String(detail.value?.meta?.body || ''), repo.value));
+/** Who filed each of them, by refKey, null while it is read: each issue is asked about once, again only after a failure. */
+const filed = ref<Record<string, { login: string; url: string } | null>>({});
+const filers = computed(() => issueFilers(linkedIssues.value, filed.value));
+
+watch(linkedIssues, (refs) => {
+  for (const issue of refs as Json[]) {
+    const key = refKey(issue);
+
+    if (!(key in filed.value)) {
+      filed.value[key] = null;
+      issueFiler(issue.number, issue.repo).then((by) => {
+        filed.value[key] = by;
+      }).catch(() => {
+        delete filed.value[key];
+      });
+    }
+  }
+}, { immediate: true });
 
 // ── The header's state badge ──
 const STATE_TONE: Record<string, string> = {
@@ -2650,6 +2668,9 @@ const detailFacts = computed(() => {
   });
   if (linkedIssues.value.length) {
     rows.push({ k: 'Closes', v: linkedIssues.value.map((ref: Json) => `#${ ref.number }`).join(', '), slot: 'closes' });
+  }
+  if (filers.value.length) {
+    rows.push({ k: 'Filed by', v: filers.value.map((by) => `@${ by.login }`).join(', '), slot: 'filed' });
   }
   if (ghMeta.value?.milestone) {
     rows.push({ k: 'Milestone', v: ghMeta.value.milestone.title, slot: 'milestone' });
@@ -4316,6 +4337,17 @@ function commitUrl(sha: string): string {
                     title="The issue this closes when it merges"
                   >
                     {{ ref.repo === repo ? '' : ref.repo }}#{{ ref.number }}
+                  </UiLink>
+                </template>
+                <template #value:filed>
+                  <UiLink
+                    v-for="by in filers"
+                    :key="by.login"
+                    :href="by.url"
+                    external
+                    :title="by.title"
+                  >
+                    @{{ by.login }}
                   </UiLink>
                 </template>
                 <template #value:milestone>
