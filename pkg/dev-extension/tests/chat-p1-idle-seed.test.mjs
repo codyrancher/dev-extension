@@ -788,6 +788,34 @@ test('warm starts a resting chat with no turn: resting, waking, then its own sta
   // queue as paneStart does.
 });
 
+test('a socket opened while a warm wakes a resting chat says waking at once, and waits on that start: one claude, one preparation (10046)', async(t) => {
+  const api = calm;
+
+  const id = await api.restingClaude();
+  const first = api.chat(id);
+
+  write(path.join(api.logs, 'slow'), '', 0o644);
+  t.after(() => fs.rmSync(path.join(api.logs, 'slow'), { force: true }));
+  await first.find((f) => f.kind === 'adapter_state', 'its resting state');
+  const prepared = api.credentials();
+
+  first.send({ cmd: 'warm', cmdId: 'w-9' });
+  await first.find((f) => f.state?.waking, 'the waking state');
+  const opened = Date.now();
+  const second = api.chat(id);
+  const state = await second.find((f) => f.kind === 'adapter_state', 'its first state');
+
+  assert.ok(Date.now() - opened < 1_000);
+  assert.deepEqual([state.state.waking, state.state.resting], [true, false], 'waking, not at rest');
+  assert.equal((await first.ack('w-9')).ok, true);
+  await second.find((f) => f.state?.phase === 'idle', 'the agent');
+  await sleep(200);
+  assert.equal(api.log(id, 'claude').filter((l) => l.spawn).length, 1, 'one claude');
+  assert.equal(api.credentials() - prepared, 1, 'one preparation');
+  first.ws.close();
+  second.ws.close();
+});
+
 test('a send 50 ms after a warm waits on the same start: one claude, one turn, one preparation', async(t) => {
   const api = calm;
 

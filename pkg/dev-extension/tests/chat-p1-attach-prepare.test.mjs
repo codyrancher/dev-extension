@@ -9,6 +9,14 @@ import path from 'node:path';
 
 import { ProviderAdapter, ProviderAdapterManager } from '../seed/agent/provider-adapter.mjs';
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async(check) => {
+  for (let i = 0; i < 200 && !check(); i++) {
+    await sleep(5);
+  }
+  assert.ok(check(), 'timed out');
+};
+
 class FakeAdapter extends ProviderAdapter {
   async startSession(opts = {}) {
     this.started = true;
@@ -94,4 +102,65 @@ test('attach prepares for a start in another mode, and calls prepare once for at
   const plain = await r.manager.attach('FAKE-c5', { adapter: 'acp', cwd: '/tmp/FAKE-plain' });
 
   assert.equal(plain.startedWith.at(-1).cwd, '/tmp/FAKE-plain');
+});
+
+test('a restart of an agent that went is a start in flight: what comes meanwhile waits on it, a turn goes after it, and one it fails is never sent (10046)', async(t) => {
+  const r = rig(t);
+  const adapter = await r.manager.attach('FAKE-c6', { adapter: 'acp', prepare: r.prepare });
+  const said = [];
+  let open;
+
+  // Its restarts open as the test says, as agy's waits on its backend, and as agy's it is not `_exited` meanwhile.
+  adapter.startSession = async function(opts) {
+    said.push('start');
+    this._exited = false;
+    try {
+      await new Promise((resolve, reject) => (open = { resolve, reject }));
+    } catch (e) {
+      this._exited = true;
+      throw e;
+    }
+    this.startedWith.push(opts);
+  };
+  adapter.sendTurn = async(text) => said.push(`turn ${ text }`);
+
+  for (const [how, end] of [['opened', () => open.resolve()], ['failed', () => open.reject(Object.assign(new Error('FAKE could not reopen'), { code: 'resume-failed' }))]]) {
+    adapter._exited = true;
+    said.length = 0;
+    const first = r.manager.attach('FAKE-c6', { adapter: 'acp', prepare: r.prepare });
+
+    await until(() => open && said.length === 1);
+    assert.ok(r.manager.starting('FAKE-c6'), `${ how }: starting`);
+    const second = r.manager.attach('FAKE-c6', { adapter: 'acp', prepare: r.prepare });
+    const turn = r.manager.submitTurn('FAKE-c6', 'FAKE meanwhile');
+
+    await sleep(20);
+    assert.deepEqual(said, ['start'], `${ how }: one start, and no turn before it is over`);
+    end();
+    open = null;
+    if (how === 'opened') {
+      assert.deepEqual([await first, await second], [adapter, adapter]);
+      await turn;
+      assert.deepEqual(said, ['start', 'turn FAKE meanwhile']);
+    } else {
+      for (const p of [first, second, turn]) {
+        await assert.rejects(p, { code: 'resume-failed' });
+      }
+      assert.deepEqual(said, ['start'], 'never sent');
+    }
+    assert.equal(r.manager.starting('FAKE-c6'), null, `${ how }: over`);
+  }
+  // A turn's own restart (_live) is one too, and its waiters get the adapter.
+  adapter._exited = true;
+  said.length = 0;
+  const turn = r.manager.submitTurn('FAKE-c6', 'FAKE after');
+
+  await until(() => open);
+  const waiting = r.manager.starting('FAKE-c6');
+
+  assert.ok(waiting);
+  open.resolve();
+  assert.equal(await waiting, adapter);
+  await turn;
+  assert.deepEqual(said, ['start', 'turn FAKE after']);
 });

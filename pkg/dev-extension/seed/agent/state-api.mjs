@@ -4734,6 +4734,17 @@ function openAdapterChat(socket, head, {
     proj,
   });
   const live = () => wake(mgr, id, () => attachOpts(activeMode));
+  const waking = () => send(shared.chatSocketAdapterState(id, {
+    id, adapter: activeMode, phase: 'gone', resting: false, waking: true,
+  }));
+  // A wake in flight, or one this asks of an agent that went, said waking to each socket before it waits on it, so none
+  // says gone meanwhile, as agy's open of its session can take a minute (10046). A new agent's start is not a wake, and
+  // one at rest the page says waking itself; a start that fails says gone after it (startSession).
+  const woken = () => {
+    const was = mgr.get(id);
+
+    (wakes.has(id) || was?.started && (!running(was) || mgr.starting(id))) && waking();
+  };
   const restingFile = `${ sessions }/${ id }.resting`;
   // CC-3: a resting chat, as its transcript has it, with no agent started for it. A machine chat's is the cache its
   // agent read it from, named from its folder there, so the machine is not asked.
@@ -4764,8 +4775,10 @@ function openAdapterChat(socket, head, {
     if (!mgr.get(id) && !mgr.starting(id) && !wakes.has(id) && fs.existsSync(restingFile)) {
       return send(await restState());
     }
-    // Prepared only if this starts it: a chat opened on a running agent is handed it as it is (Surprise 8).
-    const adapter = await mgr.attach(id, { adapter: activeMode, prepare: () => attachOpts(activeMode) });
+    woken();
+    // Prepared only if this starts it: a chat opened on a running agent is handed it as it is (Surprise 8). One in a
+    // wake is the wake's, which is not attaching yet while it prepares.
+    const adapter = await (wakes.get(id) || mgr.attach(id, { adapter: activeMode, prepare: () => attachOpts(activeMode) }));
 
     if (!chat.alive) {
       return;
@@ -4783,9 +4796,9 @@ function openAdapterChat(socket, head, {
       ...(got.cmdId ? { cmdId: got.cmdId } : {}),
       ...extra,
     }));
-    const waking = () => send(shared.chatSocketAdapterState(id, {
-      id, adapter: activeMode, phase: 'gone', resting: false, waking: true,
-    }));
+    // A start in flight as it came (this socket's open, or another's wake): one that fails fails this too, and is not
+    // made again for it, which would be a minute more of agy's open (10046).
+    const pending = wakes.get(id) || mgr?.starting(id);
 
     try {
       await ready;
@@ -4818,12 +4831,8 @@ function openAdapterChat(socket, head, {
       }
       // A rest or idle close leaves the socket open: a command that needs the agent brings it back first (CC-3).
       if (!['interrupt', 'handoff_to_tmux', 'handoff_to_adapter', 'set_adapter'].includes(got.cmd)) {
-        // An agent that has gone, or that a start is waking: said as a warm's start is, so the page shows its waking
-        // state, not a chat gone quiet, as agy's open can take a minute (10046). Its start failing says gone after it
-        // (startSession); one at rest the page says waking itself.
-        const was = mgr.get(id);
-
-        was && (!running(was) || wakes.has(id)) && waking();
+        await pending;
+        woken();
         await live();
         // Its page took this socket for lost meanwhile (no ack in its SEND_TURN_ACK_MS) and sends it again on the next.
         if (!chat.alive) {

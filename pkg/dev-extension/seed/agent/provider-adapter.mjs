@@ -964,7 +964,7 @@ export class ProviderAdapterManager {
     const startOpts = async() => ({ ...told, ...(prepare ? await prepare() : {}) });
 
     if (existing && !existing.closed && existing.adapter === desiredMode) {
-      if (existing.paused || existing._exited) {
+      return existing.paused || existing._exited ? this._started(id, (async() => {
         const opts = await startOpts();
 
         await existing.startSession({
@@ -973,9 +973,9 @@ export class ProviderAdapterManager {
           sessionId: opts.sessionId || existing.state?.sessionId || '',
         });
         existing.paused = false;
-      }
 
-      return existing;
+        return existing;
+      })()) : existing;
     }
 
     const startPromise = (async() => {
@@ -1056,9 +1056,17 @@ export class ProviderAdapterManager {
       return adapter;
     })();
 
-    this._starting.set(id, startPromise);
+    return this._started(id, startPromise);
+  }
+
+  /**
+   * A start in flight, as `starting(id)`, a restart too: what comes meanwhile waits on it (attach, _live), as agy's open
+   * of a session can take a minute, and a turn sent before agy has its session goes to none (10046).
+   */
+  async _started(id, start) {
+    this._starting.set(id, start);
     try {
-      return await startPromise;
+      return await start;
     } finally {
       this._starting.delete(id);
     }
@@ -1066,6 +1074,8 @@ export class ProviderAdapterManager {
 
   /** A conversation's adapter, its CLI started again if it had exited on its own; throws when there is none. */
   async _live(id) {
+    // A start in flight first: its failure is this turn's, never sent (10046).
+    await this._starting.get(id);
     const adapter = this.sessions.get(id);
 
     if (!adapter) {
@@ -1075,11 +1085,11 @@ export class ProviderAdapterManager {
       const sessionId = adapter.state?.sessionId || '';
 
       // Its own session again, or a stop with the reason: never a new one in its place (L15).
-      await adapter.startSession({
+      await this._started(id, adapter.startSession({
         ...(adapter.opts || {}),
         sessionId,
         ...(sessionId ? { createIfMissing: false } : {}),
-      });
+      }).then(() => adapter));
     }
 
     return adapter;

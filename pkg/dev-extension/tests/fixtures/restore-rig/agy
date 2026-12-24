@@ -14,7 +14,8 @@
  * agy doing; so does `session/cancel` (Stop). Its stdin closing or a SIGTERM ends it at once, mid-turn too.
  *
  * `~/.agy-open-ms`, when there: how long after it starts it opens a session (new, resume or load), as agy 1.6.1 waits
- * on its backend's loadCodeAssist first (58 s on a machine of 10046). initialize is answered at once, as agy's is.
+ * on its backend's loadCodeAssist first (58 s on a machine of 10046). initialize is answered at once, as agy's is. It
+ * then says in `~/.agy-asked`, in order, each method it was asked and each open it answered.
  *
  * Node builtins only, CommonJS.
  */
@@ -32,14 +33,23 @@ const logsOf = (id) => path.join(os.homedir(), '.gemini', 'antigravity-cli', 'br
 const transcriptOf = (id) => path.join(logsOf(id), 'transcript.jsonl');
 let sessionId = '';
 let steps = 0;
-const openAt = Date.now() + (() => {
+const slow = (() => {
   try {
     return Number(fs.readFileSync(path.join(os.homedir(), '.agy-open-ms'), 'utf8')) || 0;
   } catch {
-    return 0;
+    return null;
   }
 })();
-const opened = (fn) => (openAt > Date.now() ? setTimeout(fn, openAt - Date.now()) : fn());
+const openAt = Date.now() + (slow || 0);
+const note = (what) => slow !== null && fs.appendFileSync(path.join(os.homedir(), '.agy-asked'), `${ what }\n`);
+const opened = (msg, fn) => {
+  const open = () => {
+    fn();
+    note(`answered ${ msg.method }`);
+  };
+
+  openAt > Date.now() ? setTimeout(open, openAt - Date.now()) : open();
+};
 // The prompt being answered: `cut()` ends it `cancelled`.
 let running = null;
 
@@ -100,6 +110,7 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
     } catch {
       return;
     }
+    msg.method && note(`asked ${ msg.method }`);
     switch (msg.method) {
     case 'initialize':
       write({
@@ -110,14 +121,14 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
       });
       break;
     case 'session/new':
-      opened(() => {
+      opened(msg, () => {
         sessionId = crypto.randomUUID();
         write({ id: msg.id, result: { sessionId, models } });
       });
       break;
     case 'session/resume':
     case 'session/load':
-      opened(() => {
+      opened(msg, () => {
         if (!fs.existsSync(transcriptOf(msg.params?.sessionId || ''))) {
           write({ id: msg.id, error: { code: -32002, message: 'Session not found' } });
 
