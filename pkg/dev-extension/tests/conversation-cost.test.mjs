@@ -203,6 +203,28 @@ test('agents-api: each identity read takes the status line\'s file and the trans
   assert.match(api, /Object\.assign\(held, \{ size: stat\.size, title: title \|\| held\.title, cost: cost \?\? held\.cost \}\);/);
 });
 
+test('a chat\'s cost never goes down, and is never that of the last chat to have its id (2026-12-24, $10.87 on a new one)', () => {
+  const source = read('chat-conversation.ts');
+  const from = source.indexOf("  let costFloorPane = '';");
+  const body = source.slice(from, source.indexOf('\n  });\n', from) + 7).replace('computed<number | null>', 'computed').replace(/\(c: any\)/g, '(c)');
+  const heardList = { value: null };
+  const paneId = { value: 'agent-6' };
+  const state = { value: { cost: null } };
+  const cost = new Function('computed', 'chatCost', 'conversationCostIn', 'heardList', 'paneId', 'state', `${ body }\nreturn sessionCost;`)((f) => f, chatCost, conversationCostIn, heardList, paneId, state);
+  const hear = (row) => {
+    heardList.value = { conversations: [{ id: 'agent-6', ...row }] };
+
+    return cost();
+  };
+
+  assert.equal(cost(), null, 'nothing heard yet');
+  assert.equal(hear({ state: 'gone', born: '2026-12-15T10:00:00.000Z', cost: 10.87 }), null, 'the ended one\'s, still in the document');
+  assert.equal(hear({ state: 'idle', born: '2026-12-15T10:00:00.000Z', cost: 10.87 }), 10.87);
+  assert.equal(hear({ state: 'idle', born: '2026-12-15T10:00:00.000Z', cost: null }), 10.87, 'the same chat keeps its highest');
+  assert.equal(hear({ state: 'idle', born: '2026-12-24T19:38:39.487Z', cost: null }), null, 'another chat under the id starts at none');
+  assert.equal(hear({ state: 'idle', born: '2026-12-24T19:38:39.487Z', cost: 0.2 }), 0.2);
+});
+
 test('the page: the chat line and the sidebar\'s workspace card read the document\'s cost', () => {
   const pane = read('components/ChatPane.vue');
 
@@ -214,7 +236,7 @@ test('the page: the chat line and the sidebar\'s workspace card read the documen
   assert.match(pane, /toLocaleString\('en-US', \{ style: 'currency', currency: 'USD' \}\)/);
   assert.doesNotMatch(pane.slice(pane.indexOf('data-testid="chat-status-row"'), pane.indexOf('&#8593; mine')), /sessionCost/, 'not in the status row');
   assert.doesNotMatch(pane, /state\.cost\.totalCostUSD\.toFixed/);
-  assert.match(read('chat-conversation.ts'), /const raw = chatCost\(\n\s+heardList\.value \? conversationCostIn\(heardList\.value, paneId\.value\) : null,\n\s+state\.value\?\.cost\?\.totalCostUSD,/);
+  assert.match(read('chat-conversation.ts'), /const listed = row && row\.state !== 'gone';[\s\S]*?const raw = chatCost\(\n\s+listed \? conversationCostIn\(heardList\.value, paneId\.value\) : null,\n\s+state\.value\?\.cost\?\.totalCostUSD,/);
 
   // Not on the workspace page any more (2026-11-26): the "For review" row was clutter.
   const rail = read('components/WorkspaceRail.vue');

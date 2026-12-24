@@ -162,8 +162,8 @@ test('the card\'s one split button in each state: its face, whether only the fac
 
   assert.deepEqual(at(machine({ state: 'new', pinned: null })), ['finish', 'Finish adding', false, '', ['remove']], 'not pinned: nothing to check yet');
   assert.deepEqual(at(machine({ state: 'new' })), ['finish', 'Finish adding', false, '', ['check', 'remove']], 'pinned (N2): Check signs in as it stands');
-  assert.deepEqual(at(machine({ state: 'connecting' })), ['open-folder', 'Open a folder', true, 'Waits until home is connected', ['remove']]);
-  assert.deepEqual(at(machine()), ['open-folder', 'Open a folder', false, '', ['check', 'copy-key', 'divider', 'remove']], 'a key machine copies its line');
+  assert.deepEqual(at(machine({ state: 'connecting' })), ['open-folder', 'Create workspace', true, 'Waits until home is connected', ['remove']]);
+  assert.deepEqual(at(machine()), ['open-folder', 'Create workspace', false, '', ['check', 'copy-key', 'divider', 'remove']], 'a key machine copies its line');
   assert.deepEqual(at(machine({ signIn: 'password' })).at(-1), ['check', 'use-key', 'divider', 'remove'], 'a password machine can move to a key');
   assert.deepEqual(at(machine({ state: 'key-refused' })), ['check', 'Check again', false, '', ['remove']]);
   assert.deepEqual(at(machine({ state: 'password-refused' })), ['password', 'Enter the new password', false, '', ['check', 'remove']]);
@@ -195,7 +195,7 @@ test('the confirmations say what goes and what stays (section 6, M9, W6)', () =>
   const one = words.machineWorkspaceRemoveQuestion({ name: 'home-server', folder: '/home/dev/home-server' }, machine());
 
   assert.deepEqual(one, {
-    title: 'Remove the workspace home-server?', message: 'Its terminals and chats on home stop. The folder ~/home-server and its files stay as they are.', whole: ['home'], confirmLabel: 'Remove', danger: true,
+    title: 'Remove the workspace home-server?', message: 'Its terminals and chats stop. home, the folder ~/home-server and its files stay as they are.', whole: ['home'], confirmLabel: 'Remove', danger: true,
   });
   assert.deepEqual(two.whole, ['home', 'workbench-k3x9q2m7ab', 'home-server', 'dashboard'], 'names drawn unbroken');
   const trust = words.machineTrustQuestion(machine({ state: 'host-key-changed', detail: { offered: FP2 } }));
@@ -339,7 +339,8 @@ const ResultLine = {
 
 const ui = (names, tag = 'div') => Object.fromEntries(names.map((n) => [n, stub(n, { tag })]));
 const UI = {
-  ...ui(['Row', 'Stack', 'UiField']),
+  ...ui(['Box', 'Row', 'Stack', 'UiField']),
+  ...ui(['UiIconButton'], 'button'),
   ...ui(['UiText', 'UiCode', 'UiSpinner'], 'span'),
   UiNavItem:      stub('UiNavItem', { tag: 'a', slots: ['name', 'detail'] }),
   UiActionSheet:  stub('UiActionSheet'),
@@ -379,7 +380,7 @@ function shown(Card, props) {
   const events = [];
   const view = mount(() => Vue.h(Card, {
     ...props,
-    onAct:     (id) => events.push(['act', id]),
+    onAct:     (...said) => events.push(['act', ...said]),
     onChanged: () => events.push(['changed']),
     onChose:   () => events.push(['chose']),
     onClose:   () => events.push(['close']),
@@ -434,6 +435,22 @@ test('the card: a cascade to the list\'s left titled with the name, its parts, a
   assert.deepEqual([...face.querySelectorAll('[data-row]')].map((el) => el.dataset.row), ['check', 'use-key', 'divider', 'remove']);
   assert.ok(c.q('[data-stub="HoverCard"] > [data-stub="Row"] > [data-stub="UiSplitButton"]'), 'in the card\'s foot');
   assert.equal(c.q('[data-stub="UiSecretInput"]'), null, 'nothing is typed in the card');
+});
+
+test('each workspace on the card and the sheet has its own remove, which the page asks about: the machine stays', async(t) => {
+  for (const mode of ['card', 'sheet']) {
+    const c = shown(card().Card, { machine: machine({ state: 'unreachable', workspaces: [...machine().workspaces, { name: 'dashboard', folder: '/home/dev/dashboard', made: '' }] }), mode });
+
+    t.after(() => c.unmount());
+    await flush();
+    const buttons = [...c.host.querySelectorAll('[data-testid^="machine-remove-workspace-"]')];
+
+    assert.deepEqual(buttons.map((el) => el.getAttribute('aria-label') || el.getAttribute('arialabel')), ['Remove the workspace home-server', 'Remove the workspace dashboard'], 'whatever the machine\'s state');
+    assert.ok(buttons.every((el) => !el.closest('[data-stub="UiNavItem"]')), 'beside the link, not in it');
+    click(buttons[1]);
+    await flush();
+    assert.deepEqual(c.events.map(([name, id, w]) => [name, id, w?.name, w?.folder]), [['act', 'remove-workspace', 'dashboard', '/home/dev/dashboard']], mode);
+  }
 });
 
 test('the card in each state that has a fix: its state line, the fix\'s content, and its face', async(t) => {
@@ -592,7 +609,7 @@ test('Copy the key line copies the line and says so for two seconds', async(t) =
   assert.equal(c.q('[data-testid="machine-result"]'), null, 'and gone at two');
 });
 
-test('Open a folder is the page\'s to open, from the card and from the sheet', async(t) => {
+test('Create workspace is the page\'s to open, from the card and from the sheet', async(t) => {
   for (const mode of ['card', 'sheet']) {
     const c = shown(card().Card, { machine: machine(), mode });
 
@@ -763,7 +780,8 @@ function adder({ scan = [], pin = [], checks = [], add = null } = {}) {
 
 function sheet(Sheet, props = {}) {
   const connected = [];
-  const view = shown(Sheet, { ...props, onConnected: (m) => connected.push(m) });
+  const created = [];
+  const view = shown(Sheet, { ...props, onConnected: () => connected.push(true), onCreate: (m) => created.push(m) });
   const fill = async(el, value) => {
     el.value = value;
     el.dispatchEvent(new window.Event('input'));
@@ -775,6 +793,7 @@ function sheet(Sheet, props = {}) {
   return {
     ...view,
     connected,
+    created,
     input,
     secret,
     type:    (label, value) => fill(input(label), value),
@@ -864,7 +883,18 @@ test('Connect, the fingerprint, Continue, then the password a machine asks for; 
   await s.press();
   assert.deepEqual([calls.passwords, calls.checks], [['one', 'two'], ['', '', '']], 'one sign-in a press');
   assert.equal(s.connected.length, 1);
-  assert.deepEqual([s.connected[0].state, s.connected[0].id, s.connected[0].tools.tmux], ['connected', 'k3x9q2m7ab', false], 'handed to the page, which opens a folder on it');
+  // Added, and nothing else is asked for: a workspace on it is the caret's (the person, 2026-12-24).
+  assert.deepEqual([s.step(), s.title(), s.label(), s.rows()], ['connected', ['home is connected', 'dev@home.example.com:2222'], 'Done', ['create']]);
+  assert.equal(said(s.q('[data-testid="add-machine-connected"]')), 'You can create a workspace on it now, or whenever you want one.');
+  assert.deepEqual([s.secret(), s.q('[data-testid="add-machine-result"]')], [null, null], 'nothing of the sign-in is left');
+  const closes = () => s.events.filter(([name]) => name === 'close').length;
+
+  assert.deepEqual([s.created, closes()], [[], 0], 'nothing by itself');
+  await s.press('create');
+  assert.deepEqual(s.created.map((m) => [m.id, m.state, m.tools.tmux]), [['k3x9q2m7ab', 'connected', false]], 'handed to the page as it is now');
+  assert.equal(closes(), 0);
+  await s.press();
+  assert.deepEqual([closes(), s.created.length], [1, 1], 'Done closes it');
   assert.ok(s.events.some(([e]) => e === 'changed'), 'the list hears of it');
 });
 
@@ -1025,7 +1055,7 @@ test('a password typed while the key is tried by itself is kept when the key is 
   assert.deepEqual([calls.passwords, s.connected.length], [['typed early'], 1]);
 });
 
-// ── Open a folder ────────────────────────────────────────────────────────────────────────────────────────────
+// ── Create workspace on a machine ────────────────────────────────────────────────────────────────────────────────────────────
 
 function opener({ tree = { '~/': ['/home/dev', ['app', 'Home Server', '.config']] }, add = [] } = {}) {
   const calls = { read: [], added: [], pushed: [] };
@@ -1092,7 +1122,7 @@ function folderSheet(Sheet, props = {}) {
   };
 }
 
-test('Open a folder starts in the home, goes in and up by press, and Open makes a workspace named for the folder', async(t) => {
+test('Create workspace on a machine starts in the home, goes in and up by press, and makes one named for the folder', async(t) => {
   const { Sheet, calls } = opener({
     tree: {
       '~/': ['/home/dev', ['app', 'Home Server', '.config']], '~/Home Server/': ['/home/dev/Home Server', []], '/home/': ['/home', ['dev']], '/': ['/', ['home']],
@@ -1102,8 +1132,8 @@ test('Open a folder starts in the home, goes in and up by press, and Open makes 
 
   t.after(() => s.unmount());
   await flush(10);
-  assert.deepEqual([s.q('[data-stub="UiModal"]').dataset.title, s.q('[data-stub="UiModal"]').dataset.subtitle], ['Open a folder on home', 'dev@home.invalid']);
-  assert.match(s.text(), /^The folder becomes a workspace, with terminals and chats that run in it\./);
+  assert.deepEqual([s.q('[data-stub="UiModal"]').dataset.title, s.q('[data-stub="UiModal"]').dataset.subtitle], ['Create a workspace on home', 'dev@home.invalid']);
+  assert.match(s.text(), /^Pick its folder\. Its terminals and chats run there\./);
   assert.deepEqual([calls.read, s.input().value, s.names()], [['~/'], '~/', ['app', 'Home Server']], 'hidden ones are left out');
   assert.equal(s.q('[data-testid="open-folder-no-tmux"]'), null);
   click(s.rows()[1]);
@@ -1178,7 +1208,11 @@ test('a folder that is a workspace already is gone back to; a name taken meanwhi
 
   t.after(() => s.unmount());
   await flush(10);
+  const label = () => said(s.q('[data-testid="open-folder-open"]'));
+
+  assert.equal(label(), 'Create workspace');
   await s.type('~/app');
+  assert.equal(label(), 'Open mine', 'said before it is pressed');
   await s.open();
   assert.deepEqual([again.calls.added, again.calls.pushed], [[], ['/dev/c/_/machine-workspaces/mine']]);
 
@@ -1565,8 +1599,8 @@ test('the page reads the machines on their own topic; Create workspace is a spli
   assert.deepEqual([button.dataset.stub, button.dataset.face, button.dataset.variant], ['UiSplitButton', 'create', 'primary'], 'Create workspace is still its face');
   assert.deepEqual([...button.querySelectorAll('[data-row]')].map((el) => [el.dataset.row, el.dataset.caption, el.textContent, el.dataset.disabled, el.dataset.description]), [
     ['on-a-machine', 'On a machine', 'On a machine', 'false', ''],
-    ['machine:k3x9q2m7ab', '', 'Open a folder on home', 'false', ''],
-    ['machine:lab0000001', '', 'Open a folder on lab', 'true', 'lab is not connected'],
+    ['machine:k3x9q2m7ab', '', 'Create workspace on home', 'false', ''],
+    ['machine:lab0000001', '', 'Create workspace on lab', 'true', 'lab is not connected'],
   ]);
   click(button.querySelector('[data-row="machine:lab0000001"]'));
   click(button.querySelector('[data-row="on-a-machine"]'));

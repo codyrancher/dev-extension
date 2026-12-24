@@ -7,9 +7,11 @@
 //    the refusal names what the machine does take.
 // 3. The password, when it takes one; else one command that adds Workbench's key. Either can be changed for the other.
 //
-// Connected is no step of its own: `connected` hands the machine to the page, which opens a folder on it
-// (OpenFolderSheet.vue). A sheet closed after the first step leaves the machine in the list as `Not set up`, and its
-// card's Finish adding opens this again (`machine`): before the pin, at the key; after it, at the sign-in.
+// 4. Connected, and that is all a machine needs: a workspace on it is offered, never made or asked for (the person,
+//    2026-12-24: workspaces come and go while the machine stays).
+//
+// A sheet closed after the first step leaves the machine in the list as `Not set up`, and its card's Finish adding opens
+// this again (`machine`): before the pin, at the key; after it, at the sign-in.
 import {
   Row, Stack, UiActionSheet, UiCode, UiField, UiInput, UiModal, UiResultLine, UiSecretInput, UiSplitButton, UiText,
 } from '../../ui';
@@ -52,10 +54,11 @@ export default {
   },
 
   /**
-   * `changed`: a machine was made, pinned or checked, so the list is read again. `connected`: it signed in, with the
-   * machine as it is now: the page closes this and opens a folder on it. `close`: the header's ×.
+   * `changed`: a machine was made, pinned or checked, so the list is read again. `connected`: it signed in; a page about
+   * this machine already closes this. `create`: a workspace on it was asked for, with the machine as it is now, so the
+   * page closes this and opens OpenFolderSheet.vue. `close`: the header's ×, or Done.
    */
-  emits: ['changed', 'connected', 'close'],
+  emits: ['changed', 'connected', 'create', 'close'],
 
   data() {
     seq += 1;
@@ -92,6 +95,10 @@ export default {
     },
 
     title() {
+      if (this.step === 'connected') {
+        return `${ this.made.name } is connected`;
+      }
+
       return this.step === 'where' ? 'Add a machine' : `Connect to ${ this.made.name }`;
     },
 
@@ -109,6 +116,10 @@ export default {
     },
 
     face() {
+      if (this.step === 'connected') {
+        return { id: 'done', label: 'Done' };
+      }
+
       return this.step === 'key' ? { id: 'pin', label: 'Continue' } : { id: this.step === 'where' ? 'next' : 'check', label: 'Connect' };
     },
 
@@ -117,6 +128,9 @@ export default {
 
       if (this.step === 'where') {
         return [];
+      }
+      if (this.step === 'connected') {
+        return [{ id: 'create', label: 'Create workspace' }];
       }
       if (this.step === 'key') {
         return [back];
@@ -176,6 +190,11 @@ export default {
     async pick(id) {
       this.moreSheet = false;
       if (this.busy) {
+        return;
+      }
+      if (id === 'done' || id === 'create') {
+        this.$emit(id === 'done' ? 'close' : 'create', this.made);
+
         return;
       }
       if (id === 'use-key' || id === 'use-password') {
@@ -367,7 +386,11 @@ export default {
       };
 
       if (answer.state === 'connected') {
-        this.$emit('connected', { ...machine, tools: answer.tools || null });
+        this.made = { ...machine, tools: answer.tools || null };
+        this.result = null;
+        this.password = '';
+        this.go('connected');
+        this.$emit('connected');
 
         return;
       }
@@ -491,6 +514,14 @@ export default {
         </template>
       </Stack>
 
+      <UiText
+        v-else-if="step === 'connected'"
+        as="p"
+        data-testid="add-machine-connected"
+      >
+        You can create a workspace on it now, or whenever you want one.
+      </UiText>
+
       <Stack
         v-else
         gap="2"
@@ -528,6 +559,7 @@ export default {
       </Stack>
 
       <UiResultLine
+        v-if="step !== 'connected'"
         :id="ids.result"
         :tone="result ? result.tone : 'secondary'"
         :busy="busy"

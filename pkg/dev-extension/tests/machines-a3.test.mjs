@@ -100,7 +100,8 @@ test('every place that spells the id bases takes `m-`, and refuses any other bas
       assert.ok(listed.includes(id), `states-all lists ${ id }: ${ listed.join(' ') }`);
     }
     assert.ok(!listed.includes('x-lab-1'));
-    // A reused id starts with nothing of its last holder's place.
+    // A reused id, which only a base past 999 has, starts with nothing of its last holder's place.
+    fs.writeFileSync(path.join(root, '.numbers/m-lab'), '999\n');
     fs.writeFileSync(path.join(root, 'sessions/m-lab-3.machine'), '{}');
     fs.writeFileSync(path.join(root, 'sessions/m-lab-3.machine-offset'), '9');
     assert.equal(made('machine:lab'), 'm-lab-3');

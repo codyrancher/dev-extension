@@ -85,7 +85,7 @@ import {
 import { podStateText, PodStateUnavailable } from './pod-state';
 import {
   startConversationPane, typeIntoConversation, pressConversationKeys, readConversationPlace, conversationReady, setConversationThinking, writeConversationImage, writeConversationAttachment,
-  conversationChatUrl, conversationsHeard, onConversations, conversationLaunch, restConversation, startedAdapter,
+  conversationChatUrl, conversationsHeard, onConversations, conversationBorn, conversationLaunch, restConversation, startedAdapter,
 } from './conversations';
 import { conversationMachine, conversationProject } from './conversation-id.mjs';
 import { callEnded } from './chat-interrupted.mjs';
@@ -4685,14 +4685,17 @@ export function useConversation(source: () => ConversationSource) {
   let costFloorPane = '';
   let costFloorUsd = 0;
   const sessionCost = computed<number | null>(() => {
-    const currentPane = paneId.value || '';
+    const row = (heardList.value?.conversations || []).find((c: any) => c?.id === paneId.value);
+    // An ended row is of the last conversation to have this id, and so is a floor from before the row's `born` moved.
+    const listed = row && row.state !== 'gone';
+    const currentPane = `${ paneId.value || '' }|${ listed ? row.born || '' : '' }`;
 
     if (currentPane !== costFloorPane) {
       costFloorPane = currentPane;
       costFloorUsd = 0;
     }
     const raw = chatCost(
-      heardList.value ? conversationCostIn(heardList.value, paneId.value) : null,
+      listed ? conversationCostIn(heardList.value, paneId.value) : null,
       state.value?.cost?.totalCostUSD,
     );
 
@@ -6392,7 +6395,8 @@ export function useConversation(source: () => ConversationSource) {
     }
     keptOwner ||= owner;
     const key = chatCacheKey(owner, pane);
-    const fits = (snap: any) => chatCacheFits(snap, { owner, id: pane, cli: cli.value }) && pane === paneId.value && !offset.value && !lines.value.length;
+    const born = conversationBorn(pane, (heardList.value?.conversations || []).find((c: any) => c?.id === pane));
+    const fits = (snap: any) => chatCacheFits(snap, { owner, id: pane, cli: cli.value, born }) && pane === paneId.value && !offset.value && !lines.value.length;
 
     if (!key) {
       return;

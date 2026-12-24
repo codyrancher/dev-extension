@@ -800,18 +800,19 @@ export default {
       }
     },
 
-    async removeWorkspace() {
+    /** This page's workspace, or another of its machine's from the sheet: only this one's removal leaves the page. */
+    async removeWorkspace(workspace = this.workspace) {
       try {
-        if (await this.$refs.machineAsk?.removeWorkspace(this.workspace, this.machine)) {
+        if (await this.$refs.machineAsk?.removeWorkspace(workspace, this.machine) && workspace.name === this.workspace.name) {
           this.goToWorkspaces();
         }
       } catch (e) {
-        this.error = `${ this.workspace.name }: ${ e?.message || e }`;
+        this.error = `${ workspace.name }: ${ e?.message || e }`;
       }
     },
 
     /** The sheet's fixes that ask first (MachineCard, `act`), as the footer answers them (DevSidebar, machineAct). */
-    async sheetAct(id) {
+    async sheetAct(id, workspace = null) {
       const machine = this.machine;
       const asker = this.$refs.machineAsk;
 
@@ -827,6 +828,9 @@ export default {
           if (await asker?.removeMachine(machine)) {
             this.goToWorkspaces();
           }
+        } else if (id === 'remove-workspace') {
+          this.sheet = false;
+          await this.removeWorkspace(workspace);
         } else if (id === 'trust') {
           await asker?.trust(machine);
         } else if (id === 'use-key') {

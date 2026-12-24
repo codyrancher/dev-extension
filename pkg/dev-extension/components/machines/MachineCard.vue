@@ -5,11 +5,11 @@
 //
 // Nothing is typed in the card: it closes when the pointer leaves, which would lose a half-typed password, so a fix that
 // needs typing opens the sheet. What the card runs itself is what needs no question: Check again, Copy the key line, and in
-// the sheet the new password. Opening a folder (OpenFolderSheet.vue) is the page's too. A fix that asks first (remove, trust a changed key, use a key) or opens
+// the sheet the new password. Creating a workspace (OpenFolderSheet.vue) is the page's too. A fix that asks first (remove, trust a changed key, use a key) or opens
 // a sheet is emitted as `act`, for the page that draws the card to answer outside the list, which a dialog would close.
 import {
-  Row, Stack, UiActionSheet, UiCode, UiFacts, UiField, UiModal, UiNavItem, UiResultLine, UiSecretInput, UiSpinner,
-  UiSplitButton, UiText,
+  Box, Row, Stack, UiActionSheet, UiCode, UiFacts, UiField, UiIconButton, UiModal, UiNavItem, UiResultLine, UiSecretInput,
+  UiSpinner, UiSplitButton, UiText,
 } from '../../ui';
 import HoverCard from '../HoverCard.vue';
 import { NarrowMixin } from '../../design/narrow';
@@ -31,7 +31,7 @@ export default {
   name: 'MachineCard',
 
   components: {
-    HoverCard, Row, Stack, UiActionSheet, UiCode, UiFacts, UiField, UiModal, UiNavItem, UiResultLine, UiSecretInput,
+    Box, HoverCard, Row, Stack, UiActionSheet, UiCode, UiFacts, UiField, UiIconButton, UiModal, UiNavItem, UiResultLine, UiSecretInput,
     UiSpinner, UiSplitButton, UiText,
   },
 
@@ -65,7 +65,7 @@ export default {
 
   /**
    * `act`: a fix for the page to run, by its id (machine-words.mjs, machineActions): `finish`, `password`, `compare`,
-   * `trust`, `use-key`, `open-folder` or `remove`. `changed`: something was written, so the page reads the machines again. `chose`: the card
+   * `trust`, `use-key`, `open-folder`, `remove`, or `remove-workspace` with the workspace. `changed`: something was written, so the page reads the machines again. `chose`: the card
    * opened somewhere else (a workspace), so the list it came from goes. `close`: the sheet's ×, or its done.
    */
   emits: ['act', 'changed', 'chose', 'close'],
@@ -482,22 +482,38 @@ export default {
                 No workspaces yet.
               </UiText>
             </Row>
-            <UiNavItem
+            <!-- Each goes by itself: its machine stays. -->
+            <Row
               v-for="w in workspaces"
               :key="w.name"
-              as="router-link"
-              :to="w.to"
-              compact
-              :data-testid="`machine-workspace-${ w.name }`"
-              @click="$emit('chose')"
+              gap="1"
+              align="center"
             >
-              <template #name>
-                {{ w.name }}
-              </template>
-              <template #detail>
-                {{ w.shown }}
-              </template>
-            </UiNavItem>
+              <Box fill>
+                <UiNavItem
+                  as="router-link"
+                  :to="w.to"
+                  compact
+                  :data-testid="`machine-workspace-${ w.name }`"
+                  @click="$emit('chose')"
+                >
+                  <template #name>
+                    {{ w.name }}
+                  </template>
+                  <template #detail>
+                    {{ w.shown }}
+                  </template>
+                </UiNavItem>
+              </Box>
+              <UiIconButton
+                icon="icon-delete"
+                :aria-label="`Remove the workspace ${ w.name }`"
+                tone="error"
+                size="sm"
+                :data-testid="`machine-remove-workspace-${ w.name }`"
+                @click="$emit('act', 'remove-workspace', w)"
+              />
+            </Row>
           </Stack>
           <UiResultLine
             v-if="shownResult || sheet"

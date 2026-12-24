@@ -384,6 +384,11 @@ export interface ConversationAsk {
  */
 const launchesMade = new Map<string, ConversationLaunch & { at: number }>();
 
+/** When a conversation was made, in ms: as this tab made it, or as its record says if later; 0 when neither says. */
+export function conversationBorn(id: string, record?: Json): number {
+  return Math.max(launchesMade.get(id)?.at || 0, Date.parse(record?.born || '') || 0);
+}
+
 /**
  * What a conversation was started with, from the document's record or from this tab's own making of it; null when neither says.
  *

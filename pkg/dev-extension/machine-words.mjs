@@ -236,7 +236,7 @@ export function machineActions(machine, { sheet = false } = {}) {
   const { name } = machine;
   const remove = { id: 'remove', label: `Remove ${ name }…`, danger: true };
   const check = { id: 'check', label: 'Check again' };
-  const openFolder = { id: 'open-folder', label: 'Open a folder' };
+  const openFolder = { id: 'open-folder', label: 'Create workspace' };
 
   switch (machine.state) {
   case 'new':
@@ -324,13 +324,11 @@ export function machineNotEndedSaid(count) {
   return count === 1 ? 'A chat could not be ended.' : `${ count } chats could not be ended.`;
 }
 
-/** The confirmation for removing one machine workspace (W6): its terminals stop, its folder stays. */
+/** The confirmation for removing one machine workspace (W6): its terminals stop, its machine and its folder stay. */
 export function machineWorkspaceRemoveQuestion(workspace, machine) {
-  const where = machine?.name || 'the machine';
-
   return {
     title:        `Remove the workspace ${ workspace.name }?`,
-    message:      `Its terminals and chats on ${ where } stop. The folder ${ machineFolderShown(workspace.folder, machine) } and its files stay as they are.`,
+    message:      `Its terminals and chats stop. ${ machine?.name ? `${ machine.name }, the folder` : 'The folder' } ${ machineFolderShown(workspace.folder, machine) } and its files stay as they are.`,
     whole:        [machine?.name],
     confirmLabel: 'Remove',
     danger:       true,

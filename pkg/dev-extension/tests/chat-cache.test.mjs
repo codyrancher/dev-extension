@@ -347,6 +347,11 @@ test('a kept conversation is its owner\'s alone: keyed by owner and id, and chec
   assert.equal(chatCacheFits(alice, {
     owner: 'u-alice', id: 'agent-4', cli: 'claude', now: 1_000 + CHAT_CACHE_KEEP_MS,
   }), false, 'too old');
+  const born = (at) => chatCacheFits(alice, {
+    owner: 'u-alice', id: 'agent-4', cli: 'claude', now: 2_000, born: at,
+  });
+
+  assert.deepEqual([born(0), born(1_000), born(1_001)], [true, true, false], 'kept before this conversation was made: the last one to have its id');
   assert.equal(chatCacheFits(null, { owner: 'u-alice', id: 'agent-4' }), false);
 });
 
@@ -479,7 +484,7 @@ test('the chat: a kept copy is drawn before the first read, which then reads on 
   const restore = body('  async function restore(');
 
   assert.match(restore, /currentOwner\(\)/);
-  assert.match(restore, /chatCacheFits\(snap, \{ owner, id: pane, cli: cli\.value \}\) && pane === paneId\.value && !offset\.value && !lines\.value\.length/);
+  assert.match(restore, /chatCacheFits\(snap, \{ owner, id: pane, cli: cli\.value, born \}\) && pane === paneId\.value && !offset\.value && !lines\.value\.length/);
   assert.match(restore, /let snap: any = chatCacheHeld\(key\);[\s\S]*?KEPT\.get\(key\)/);
   assert.match(restore, /offset\.value = snap\.offset;\n\s+historyStart\.value = snap\.start;/);
   assert.doesNotMatch(restore, /derive\(\)/, 'whether it is running or working is the first read\'s to say');

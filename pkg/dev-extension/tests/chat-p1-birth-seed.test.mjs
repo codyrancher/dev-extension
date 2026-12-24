@@ -195,7 +195,8 @@ test('a conversation made with a runtime has its flag from the moment it is made
 });
 
 test('one made without a runtime has no flag, not even one its id\'s last holder left', async() => {
-  // What an ended agent-3 left beside its id: sessions.sh end and new keep `<id>.adapter`.
+  // What an ended agent-3 left beside its id: sessions.sh end and new keep `<id>.adapter`. Ids are reused past 999.
+  write(path.join(w, '.numbers', 'agent'), '999\n', 0o644);
   write(path.join(w, 'sessions', 'agent-3.adapter'), 'acp\n', 0o644);
   const made = await post('/conversations/new', {});
 

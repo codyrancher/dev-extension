@@ -191,6 +191,8 @@ test('new stamps the generation it hands an id out at, and clears what the last 
   const pod = podRig(t);
 
   // What the previous p-ws-1 left beside where its directory was: `end` keeps the hook's two files.
+  // Its number comes round again once the base has been past 999.
+  pod.put('.numbers/p-ws', '999\n');
   pod.put('sessions/p-ws-1.state.json', '{"event":"Stop","at":"2026-01-01T00:00:00.000Z"}\n');
   pod.put('sessions/p-ws-1.events.jsonl', '{"event":"Stop","at":"2026-01-01T00:00:00.000Z"}\n');
   pod.put('sessions/p-ws-1.context.md', 'what the old one was to be told');
@@ -641,8 +643,9 @@ test('a reused id is a new generation: the old conversation\'s state file is not
   assert.equal(first.stamped, true);
   assert.equal(first.born, bornStamp(fs.readFileSync(inW('sessions', id, '.born'), 'utf8')));
 
-  // Ended, and the id handed out again - a workspace deleted and made again under its name.
+  // Ended, and the id handed out again, as it is once its base has been past 999.
   await post('/conversations/end', { id });
+  writeFile(inW('.numbers', 'p-seven'), '999\n');
   await sleep(5);
   assert.equal((await post('/conversations/new', { workspace: 'seven' })).answer.id, id);
   assert.ok(fs.existsSync(inW('sessions', `${ id }.state.json`)), 'the old state file is still there');

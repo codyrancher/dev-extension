@@ -9,6 +9,11 @@ export interface ReleaseNote {
 /** The newest releases' summaries, newest first, this bundle's own first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    "version": "0.3.1063",
+    "date": "2026-12-24",
+    "summary": "A machine no longer needs a workspace: create them on it and remove them from its card whenever you like. A new chat never shows the messages or price of an ended one."
+  },
+  {
     "version": "0.3.1062",
     "date": "2026-12-24",
     "summary": "Claude chats start on a machine where Claude Code needs Node and only your own terminal finds it, as with nvm. If one still cannot start, it says what is missing."
@@ -152,11 +157,6 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     "version": "0.3.1034",
     "date": "2026-12-21",
     "summary": "A failing page hook with more than one error is reported once and stays seen; an older copy of a hook can't replace a newer one; and a review finding's Delete is a button on desktop too."
-  },
-  {
-    "version": "0.3.1033",
-    "date": "2026-12-21",
-    "summary": "The Workspaces page now uses the same filter field and dropdown pickers as My Work, filtering by repository, role, and state alongside free text."
   }
 ];
 

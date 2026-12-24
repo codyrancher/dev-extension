@@ -277,11 +277,16 @@ export function chatCacheJoins(data) {
   }
 }
 
-/** Whether a kept copy may be drawn for this conversation: whose and which it is, its CLI, and its age. */
-export function chatCacheFits(snap, { owner, id, cli, now = Date.now() }) {
+/**
+ * Whether a kept copy may be drawn for this conversation: whose and which it is, its CLI, and its age. `born` is when
+ * the conversation was made, in ms, 0 when not known: a copy kept before that is of the last one to have its id.
+ */
+export function chatCacheFits(snap, {
+  owner, id, cli, born = 0, now = Date.now(),
+}) {
   return !!snap && snap.key === chatCacheKey(owner, id) && snap.owner === owner && snap.id === id &&
     (!snap.cli || !cli || snap.cli === cli) && Array.isArray(snap.lines) && snap.lines.length > 0 &&
-    now - (Number(snap.at) || 0) < CHAT_CACHE_KEEP_MS;
+    now - (Number(snap.at) || 0) < CHAT_CACHE_KEEP_MS && (Number(snap.at) || 0) >= born;
 }
 
 /**

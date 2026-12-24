@@ -121,7 +121,7 @@ export default {
       waited:       false,
       /** The person's machines (GET /me/machines), whose workspaces are rows of Mine and who Create workspace offers. */
       machines:     [],
-      /** The machine a folder is being opened on, or null. */
+      /** The machine a workspace is being created on, or null. */
       folderMachine: null,
       /** Machine workspace names whose remove was asked for, drawn as going until the list drops them. */
       machineRemoving: {},
@@ -198,7 +198,7 @@ export default {
     },
 
     /**
-     * Create workspace's caret, once the person has a machine: one row per machine, each opening a folder on it; one not
+     * Create workspace's caret, once the person has a machine: one row per machine, each making one on it; one not
      * connected is drawn and refused, as dev-api would refuse it (409).
      */
     createMenu() {
@@ -210,7 +210,7 @@ export default {
         { id: 'on-a-machine', caption: 'On a machine' },
         ...this.machines.map((machine) => ({
           id:          `machine:${ machine.id }`,
-          label:       `Open a folder on ${ machine.name }`,
+          label:       `Create workspace on ${ machine.name }`,
           disabled:    machine.state !== 'connected',
           description: machine.state === 'connected' ? '' : `${ machine.name } is not connected`,
         })),
@@ -514,7 +514,7 @@ export default {
       nudge('/me/machines', { force: true });
     },
 
-    /** Create workspace's caret: a machine's row opens a folder on it, which becomes the workspace. */
+    /** Create workspace's caret: a machine's row asks which folder of it becomes the workspace. */
     createPicked(id) {
       const machine = this.machines.find((m) => `machine:${ m.id }` === id);
 
@@ -819,7 +819,7 @@ export default {
       just have the same pattern of opening an agent with a prefilled prompt"). A workspace's own members are its rail's.
     -->
     <template #actions>
-      <!-- With a machine, the caret opens a folder on each (designs/machines/screens-s1.md, section 7). -->
+      <!-- With a machine, the caret makes one on each (designs/machines/screens-s1.md, section 7). -->
       <UiSplitButton
         v-if="createMenu.length"
         variant="primary"
@@ -827,7 +827,7 @@ export default {
         value="create"
         :menu="createMenu"
         label="Create workspace"
-        more-label="Open a folder on a machine"
+        more-label="Create workspace on a machine"
         :busy="creating"
         :block="narrow"
         :more-sheet="narrow"

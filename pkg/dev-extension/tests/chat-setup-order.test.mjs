@@ -61,6 +61,7 @@ export function onConversations(listener) {
   if (rig.heard.answer) { listener(rig.heard.answer); }
   return () => rig.listeners.delete(listener);
 }
+export const conversationBorn = () => 0;
 export const conversationLaunch = () => null;
 export const restConversation = async () => ({});
 export const startedAdapter = () => '';

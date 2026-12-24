@@ -169,7 +169,7 @@ const WorkspaceModal = defineAsyncComponent(() => import('./WorkspaceModal.vue')
 
 // Add a machine, loaded when it is first opened.
 const AddMachineSheet = defineAsyncComponent(() => import('./machines/AddMachineSheet.vue'));
-// Open a folder on one, which a machine just added goes straight to.
+// Create a workspace on one, in a folder of it.
 const OpenFolderSheet = defineAsyncComponent(() => import('./machines/OpenFolderSheet.vue'));
 
 /** How often the machines are read with no socket to hear them on: well inside M11's 30 s (dev-api's hub reads them every 15). */
@@ -615,7 +615,7 @@ export default {
       this.addingMachine = { machine };
     },
 
-    /** Open a folder on `machine`: from its card, or as Add a machine's last step once it connected. */
+    /** Create a workspace on `machine`, in a folder of it: from its card, or from the end of Add a machine. */
     openFolder(machine) {
       this.chose();
       this.addingMachine = null;
@@ -626,7 +626,7 @@ export default {
      * A machine card's fix that the card cannot run itself (MachineCard.vue, `act`): a sheet, or a question, which are
      * drawn here because a card goes when the pointer leaves it.
      */
-    async machineAct(machine, id) {
+    async machineAct(machine, id, workspace = null) {
       if (id === 'finish') {
         return this.openAddMachine(machine);
       }
@@ -646,6 +646,8 @@ export default {
       try {
         if (id === 'remove') {
           await ask?.removeMachine(machine);
+        } else if (id === 'remove-workspace') {
+          await ask?.removeWorkspace(workspace, machine);
         } else if (id === 'trust') {
           try {
             await ask?.trust(machine);
@@ -1011,7 +1013,7 @@ export default {
             :machine="row.machine"
             :working="machineWorking[row.machine.id] || ''"
             :said="machineSaid[row.machine.id] || null"
-            @act="(id) => machineAct(row.machine, id)"
+            @act="(id, workspace) => machineAct(row.machine, id, workspace)"
             @changed="machinesChanged"
             @chose="chose"
           >
@@ -1153,7 +1155,7 @@ export default {
         mode="sheet"
         :machine="sheetMachine"
         :said="sheetRefused"
-        @act="(id) => machineAct(sheetMachine, id)"
+        @act="(id, workspace) => machineAct(sheetMachine, id, workspace)"
         @changed="machinesChanged"
         @close="machineSheet = ''"
       />
@@ -1162,7 +1164,7 @@ export default {
         :machine="addingMachine.machine"
         :machines="machines"
         @changed="machinesChanged"
-        @connected="openFolder"
+        @create="openFolder"
         @close="addingMachine = null"
       />
       <OpenFolderSheet

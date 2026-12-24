@@ -541,10 +541,9 @@ case "$VERB" in
     # The conversation's generation: when its id was handed out, written into its directory as
     # `.born`.
     #
-    # An id is reused - `end` frees the ordinal and the next `new` under that base takes the lowest
-    # free one, and a workspace deleted and made again under its name starts again at 1 - and what
-    # the last holder of the id left beside the directory is still there: the hook's state file and
-    # event log, which `end` keeps (see there). Without a stamp the new conversation started out as
+    # An id could be handed out again before NUMBERS below, and still is past 999, and what the last
+    # holder of the id left beside the directory is still there: the hook's state file and event
+    # log, which `end` keeps (see there). Without a stamp the new conversation started out as
     # the old one, `finished` with the old hook's time on it. agents-api reads this as the
     # conversation's `born` and takes a hook fact, a state file or an event-log line from before it
     # as the previous conversation's; dev-api starts the new one's counters afresh when it moves.
@@ -554,7 +553,19 @@ case "$VERB" in
     BORN=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ 2>/dev/null || true)
     case "$BORN" in *N*|'') BORN=$(date -u +%Y-%m-%dT%H:%M:%SZ) ;; esac
 
-    n=1
+    # A number is given out once: past the highest this base has had, not the lowest free. The next
+    # chat with an ended one's number showed that one's messages and price while it started
+    # (2026-12-24): the browser keeps a copy by id, and agents-api read the old state file as its own.
+    # The highest is NUMBERS' own, or that of anything still here for one from before it was kept.
+    NUMBERS="$(dirname "$SESSIONS")/.numbers"
+    last=$(sed -n '1s/^\([1-9][0-9]\{0,2\}\)$/\1/p' "$NUMBERS/$BASE" 2>/dev/null || true)
+    last=${last:-0}
+    for had in $(ls "$SESSIONS" 2>/dev/null | sed -n "s/^$BASE\(_[a-z0-9-]*\)\{0,1\}-\([1-9][0-9]\{0,2\}\)\(\..*\)\{0,1\}\$/\2/p"); do
+      if [ "$had" -gt "$last" ]; then last=$had; fi
+    done
+    n=$((last + 1))
+    # Past 999, the lowest free after all: the id has room for three digits (conversation-id.mjs).
+    [ "$n" -lt 1000 ] || n=1
 
     while [ "$n" -lt 1000 ]; do
       if ! ordinal_taken "$n"; then
@@ -562,6 +573,7 @@ case "$VERB" in
 
         if mkdir "$SESSIONS/$id" 2>/dev/null; then
           printf '%s\n' "$BORN" > "$SESSIONS/$id/.born" 2>/dev/null || true
+          { mkdir -p "$NUMBERS" && printf '%s\n' "$n" > "$NUMBERS/$BASE"; } 2>/dev/null || true
 
           # What the last holder of the id left that something would take without asking when it
           # was written: a message waiting for a pane, context waiting for a first prompt (the
@@ -618,9 +630,8 @@ case "$VERB" in
     # And the pane's record, or boot.sh would bring it back after the next restart.
     rm -f "$(dirname "$SESSIONS")/.panes/$ID"
 
-    # The directory as well as the session, because the directory is what `new` allocates
-    # against. Left behind it would be a name that can never be reused and a conversation that
-    # comes back from the dead the next time that name is handed out.
+    # The directory as well as the session, because the directory is what makes it a conversation:
+    # left behind, it would still be listed.
     rm -rf "$SESSIONS/$ID"
 
     # And anything still waiting to be said to it, which any open page would otherwise start.

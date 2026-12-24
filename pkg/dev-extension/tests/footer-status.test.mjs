@@ -230,6 +230,7 @@ const machineCard = {
     }, [
       ...(this.$slots.trigger?.({ attrs: {} }) || []),
       ...['finish', 'password', 'compare', 'trust', 'use-key', 'open-folder', 'remove'].map((id) => Vue.h('button', { 'data-act': id, onClick: () => this.$emit('act', id) })),
+      Vue.h('button', { 'data-act': 'remove-workspace', onClick: () => this.$emit('act', 'remove-workspace', { name: 'app' }) }),
       Vue.h('button', { 'data-changed': '', onClick: () => this.$emit('changed') }),
       Vue.h('button', { 'data-close': '', onClick: () => this.$emit('close') }),
     ]);
@@ -244,6 +245,11 @@ function removeMachine(calls) {
     methods: {
       async removeMachine(machine) {
         calls.asked.push(['remove', machine.id]);
+
+        return true;
+      },
+      async removeWorkspace(workspace, machine) {
+        calls.asked.push(['remove-workspace', workspace.name, machine.id]);
 
         return true;
       },
@@ -380,8 +386,8 @@ function sidebar({
     RemoveMachine:      removeMachine(calls),
     // Add a machine, saying which machine it was opened for: none, or the one Finish adding names.
     AddMachineSheetStub: {
-      name: 'AddMachineSheet', props: ['machine'], emits: ['connected', 'close', 'changed'], render() {
-        return Vue.h('div', { 'data-stub': 'AddMachineSheet', 'data-machine': this.machine?.id ?? 'none', onClick: () => this.$emit('connected', { id: 'made000001', name: 'made' }) });
+      name: 'AddMachineSheet', props: ['machine'], emits: ['connected', 'create', 'close', 'changed'], render() {
+        return Vue.h('div', { 'data-stub': 'AddMachineSheet', 'data-machine': this.machine?.id ?? 'none', onDblclick: () => this.$emit('connected'), onClick: () => this.$emit('create', { id: 'made000001', name: 'made' }) });
       },
     },
     OpenFolderSheetStub: {
@@ -837,15 +843,18 @@ test('a card\'s fixes are run outside the list: Finish adding, the sheet, and th
   assert.equal(document.querySelector('[data-stub="AddMachineSheet"]')?.dataset.machine, fresh.id, 'Finish adding opens Add a machine at it');
   const folder = () => document.querySelector('[data-stub="OpenFolderSheet"]');
 
+  document.querySelector('[data-stub="AddMachineSheet"]').dispatchEvent(new window.Event('dblclick'));
+  await flush();
+  assert.deepEqual([!!document.querySelector('[data-stub="AddMachineSheet"]'), folder()], [true, null], 'connected asks for no workspace');
   click(document.querySelector('[data-stub="AddMachineSheet"]'));
   await flush();
-  assert.equal(document.querySelector('[data-stub="AddMachineSheet"]'), null, 'connected: adding is done');
-  assert.deepEqual([folder()?.dataset.machine, folder()?.dataset.machines], ['made000001', '2'], 'and a folder is opened on it');
+  assert.equal(document.querySelector('[data-stub="AddMachineSheet"]'), null, 'Create workspace: adding is done');
+  assert.deepEqual([folder()?.dataset.machine, folder()?.dataset.machines], ['made000001', '2'], 'and a folder of it is asked for');
   click(folder());
   await flush();
   assert.equal(folder(), null);
   await press((await open())(refused.id), '[data-act="open-folder"]');
-  assert.equal(listPanel(), null, 'Open a folder puts the list away');
+  assert.equal(listPanel(), null, 'Create workspace puts the list away');
   assert.equal(folder()?.dataset.machine, refused.id, 'from a card too');
   click(folder());
   await flush();
@@ -861,9 +870,11 @@ test('a card\'s fixes are run outside the list: Finish adding, the sheet, and th
   assert.deepEqual(side.calls.asked, [], 'nothing is asked from the card');
   await press(sheet(), '[data-close]');
   await press((await open())(refused.id), '[data-act="remove"]');
+  await press((await open())(refused.id), '[data-act="remove-workspace"]');
+  assert.equal(listPanel(), null, 'the question is outside the list, which goes');
   await press((await open())(refused.id), '[data-act="trust"]');
   await press((await open())(refused.id), '[data-act="use-key"]');
-  assert.deepEqual(side.calls.asked, [['remove', refused.id], ['trust', refused.id], ['use-key', refused.id]], 'each asked by the page\'s RemoveMachine');
+  assert.deepEqual(side.calls.asked, [['remove', refused.id], ['remove-workspace', 'app', refused.id], ['trust', refused.id], ['use-key', refused.id]], 'each asked by the page\'s RemoveMachine');
   const card = (await open())(refused.id);
 
   assert.equal(card.dataset.said, 'lab now signs in with a key.', 'Use a key instead\'s result, on its card');

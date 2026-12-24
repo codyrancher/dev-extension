@@ -39,7 +39,8 @@ test('new: the id\'s last pane record, its tmux session and its Antigravity stat
   fs.writeFileSync(path.join(dir, 'tmux'), `#!/bin/sh\necho "$*" >> ${ dir }/tmux.calls\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(dir, 'sessions.sh'), fs.readFileSync(path.join(SEED, 'agent', 'sessions.sh'), 'utf8').replace('SESSIONS=/workspace/sessions', `SESSIONS=${ w }/sessions`), { mode: 0o755 });
   const script = `
-    mkdir -p ${ w }/sessions ${ w }/.panes
+    mkdir -p ${ w }/sessions ${ w }/.panes ${ w }/.numbers
+    echo 999 > ${ w }/.numbers/agent
     printf '%s\\n' agent-1 /workspace/conversations /workspace/.home start '' agy > ${ w }/.panes/agent-1
     echo '{}' > ${ w }/sessions/agent-1.agy.json
     echo '{}' > ${ w }/sessions/agent-1.agy-turn.json
@@ -51,6 +52,33 @@ test('new: the id\'s last pane record, its tmux session and its Antigravity stat
   assert.match(stdout, /^agent-1$/m, stderr);
   assert.doesNotMatch(stdout, /^kept /m);
   assert.match(stdout, /^kill-session -t mc-agent-1$/m);
+});
+
+test('new: a number is given out once, whatever the last chat to have it left behind (2026-12-24)', (t) => {
+  const dir = scratch(t);
+  const w = path.join(dir, 'w');
+
+  fs.writeFileSync(path.join(dir, 'tmux'), '#!/bin/sh\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'sessions.sh'), fs.readFileSync(path.join(SEED, 'agent', 'sessions.sh'), 'utf8').replace('SESSIONS=/workspace/sessions', `SESSIONS=${ w }/sessions`), { mode: 0o755 });
+  const run = (line) => {
+    const { stdout, stderr } = sh(`cd ${ dir }; export PATH=${ dir }:$PATH; ${ line }`);
+
+    assert.equal(stderr, '');
+
+    return stdout.trim().split('\n').filter((l) => l && l !== 'ok').join(' ');
+  };
+  const made = (...asked) => `/bin/sh sessions.sh new ${ asked.join(' ') }`;
+
+  sh(`mkdir -p ${ w }/sessions; chmod -R 777 ${ w }`);
+  assert.equal(run(`${ made() }; /bin/sh sessions.sh end agent-1; ${ made() }; ${ made('""', 'pr-7') }; /bin/sh sessions.sh end agent_pr-7-3; /bin/sh sessions.sh end agent-2; ${ made() }`), 'agent-1 agent-2 agent_pr-7-3 agent-4', 'ended ones too, from anywhere under the base');
+  // Before the count was kept: past what is still here for one, its files with no directory included.
+  assert.equal(run(`rm -r ${ w }/.numbers; touch ${ w }/sessions/agent-8.events.jsonl ${ w }/sessions/agent_pr-9-12.state.json; ${ made() }; ${ made() }`), 'agent-13 agent-14');
+  // Another base is another count, one whose name begins with it too.
+  assert.equal(run(`touch ${ w }/sessions/p-lab-40-3.events.jsonl ${ w }/sessions/p-lab-extra-9.events.jsonl; ${ made('lab') }; ${ made('lab-40') }; ${ made('lab-extra') }; ${ made('machine:lab') }; /bin/sh sessions.sh end m-lab-1; ${ made('machine:lab') }`), 'p-lab-1 p-lab-40-4 p-lab-extra-10 m-lab-1 m-lab-2');
+  // Past three digits, the lowest free: the id has no room for more.
+  assert.equal(run(`echo 998 > ${ w }/.numbers/agent; ${ made() }; ${ made() }; ${ made() }`), 'agent-999 agent-1 agent-2');
+  // A count that cannot be read is not a chat that cannot be made.
+  assert.equal(run(`echo junk09 > ${ w }/.numbers/p-new; ${ made('new') }; echo 08 > ${ w }/.numbers/p-new; ${ made('new') }`), 'p-new-1 p-new-2');
 });
 
 /** shell.sh's own lines from the pane record to the CLI it settles on, run with this pane's arguments. */

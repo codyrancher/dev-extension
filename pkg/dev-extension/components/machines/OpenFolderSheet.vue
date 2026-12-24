@@ -1,7 +1,7 @@
 <script>
-// Open a folder on a connected machine, as VS Code's Open Folder over SSH (the person, 2026-12-24): a path to type, the
-// folders in it to go through, and Open, which makes a workspace of the folder and goes to it. It opens by itself when a
-// machine first connects (AddMachineSheet.vue), and from its card and the Workspaces page after that.
+// Create a workspace on a connected machine, picked as VS Code's Open Folder over SSH picks one (the person, 2026-12-24):
+// a path to type, the folders in it to go through, and Create workspace, which makes one of the folder and goes to it.
+// Opened only when asked for: from the end of Add a machine, the machine's card, and the Workspaces page.
 //
 // The list is the machine's own, read over the connection it already has (GET /me/machines/{id}/folders). A folder that
 // is a workspace already opens that workspace, as VS Code goes back to a window's folder rather than making a second.
@@ -94,6 +94,13 @@ export default {
       return this.machine.tools?.tmux === false;
     },
 
+    /** The workspace the folder typed is already, or undefined: it is opened, not made again. */
+    already() {
+      const resolved = this.dir === this.listed.asked && this.listed.folder ? `${ this.listed.folder.replace(/\/$/, '') }${ this.leaf ? `/${ this.leaf }` : '' }` || '/' : '';
+
+      return resolved ? this.own.find((w) => w.folder === resolved) : undefined;
+    },
+
     own() {
       return this.machines.find((m) => m.id === this.machine.id)?.workspaces || this.machine.workspaces || [];
     },
@@ -169,15 +176,13 @@ export default {
       if (this.busy === 'open' || !asked) {
         return;
       }
-      const resolved = this.dir === this.listed.asked && this.listed.folder ? `${ this.listed.folder.replace(/\/$/, '') }${ this.leaf ? `/${ this.leaf }` : '' }` || '/' : '';
-      const already = resolved && this.own.find((w) => w.folder === resolved);
 
-      if (already) {
-        return this.goTo(already.name);
+      if (this.already) {
+        return this.goTo(this.already.name);
       }
       clearTimeout(this.timer);
       this.busy = 'open';
-      this.result = { tone: 'secondary', text: `Opening ${ asked }…` };
+      this.result = { tone: 'secondary', text: `Creating a workspace in ${ asked }…` };
       const taken = this.machines.flatMap((m) => (m.workspaces || []).map((w) => w.name));
 
       try {
@@ -214,7 +219,7 @@ export default {
 
 <template>
   <UiModal
-    :title="`Open a folder on ${ machine.name }`"
+    :title="`Create a workspace on ${ machine.name }`"
     :subtitle="where"
     width="sm"
     testid="open-folder-sheet"
@@ -222,7 +227,7 @@ export default {
   >
     <Stack gap="5">
       <UiText as="p">
-        The folder becomes a workspace, with terminals and chats that run in it.
+        Pick its folder. Its terminals and chats run there.
       </UiText>
       <Stack gap="2">
         <UiField label="Folder">
@@ -325,7 +330,7 @@ export default {
           data-testid="open-folder-open"
           @click="open"
         >
-          Open
+          {{ already ? `Open ${ already.name }` : 'Create workspace' }}
         </UiButton>
       </Row>
     </template>
